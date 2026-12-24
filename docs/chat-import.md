@@ -604,7 +604,10 @@ You can safely re-import the same export file:
 - **Gemini Apps.** Existing sessions are matched by the canonical UTC timestamp
   and its zero-based occurrence among records sharing that timestamp. Inserting
   or reordering records with other timestamps does not change existing IDs.
-  Content changes update the same session, and unchanged records are skipped.
+  AgentsView skips unchanged records and updates an activity if it has its
+  timestamp to itself. It can't tell activities sharing a timestamp apart,
+  so it refuses changed records at that timestamp as `diverged`. The
+  `--replace` option doesn't apply to Gemini Apps.
 
 Claude.ai and ChatGPT import results list each conversation that could not be
 imported under `refusals`, with its AgentsView session ID

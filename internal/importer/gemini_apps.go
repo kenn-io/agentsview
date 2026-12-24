@@ -64,12 +64,17 @@ func ImportGeminiApps(
 func replaceGeminiAppsActivity(ctx context.Context, store db.Store, result parser.ParseResult, msgs []db.Message) error {
 	at := result.Session.StartedAt
 	if result.Session.ID == parser.GeminiAppsTakeoutID(at, 0) {
-		second, err := store.GetSessionFull(ctx, parser.GeminiAppsTakeoutID(at, 1))
+		secondID := parser.GeminiAppsTakeoutID(at, 1)
+		second, err := store.GetSessionFull(ctx, secondID)
 		if err != nil {
 			return fmt.Errorf("checking for a second Gemini activity: %w", err)
 		}
-		if second == nil {
-			_, err = replaceSyncedConversation(ctx, store, result, msgs, true)
+		// A permanent deletion leaves only the exclusion behind.
+		exclusions, ok := store.(interface {
+			IsSessionExcluded(context.Context, string) bool
+		})
+		if second == nil && ok && !exclusions.IsSessionExcluded(ctx, secondID) {
+			_, err = replaceSyncedConversation(ctx, store, result, msgs, false)
 			return err
 		}
 	}

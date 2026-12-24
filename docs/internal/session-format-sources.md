@@ -2546,12 +2546,12 @@ fixtures retain this field; missing identities remain source-local.
   timestamps can be inserted or reordered without changing existing IDs; order
   remains a tie-breaker only for exact timestamp collisions.
   Deleting or reordering records can shift those positions, even when two
-  prompts are identical. When the archive has a second occurrence, re-import
-  refuses changed messages as `diverged` and keeps both activities live.
-  This also blocks later answer and formatting updates at that timestamp.
-  For a single occurrence, re-import keeps the previous version in Trash
-  when replacing messages. The same prompt can render differently across
-  versions, for example when table cells move onto one line.
+  prompts are identical. Re-import refuses changes as `diverged` if the
+  second occurrence exists, is in Trash, or was permanently deleted and
+  left an exclusion. This includes answer and formatting changes.
+  For a lone activity, re-import updates changed messages even if an older
+  parser rendered the prompt differently. It keeps a copy in Trash only
+  if the update would lose a pin or note.
 - **Timestamps:** English rendering such as `Nov 9, 2026, 9:15:42 PM PST`, with
   a plain or narrow no-break space before `AM`/`PM`. The zone is an
   abbreviation for the account's zone when the export ran, so a summer

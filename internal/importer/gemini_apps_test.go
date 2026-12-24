@@ -215,14 +215,32 @@ func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *t
 
 	page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
 	require.NoError(t, err)
-	prompts := make([]string, 0, len(page.Sessions))
+	ids := make(map[string]string)
 	for _, session := range page.Sessions {
 		messages, err := d.GetAllMessages(t.Context(), session.ID)
 		require.NoError(t, err)
 		require.Len(t, messages, 1)
-		prompts = append(prompts, messages[0].Content)
+		ids[messages[0].Content] = session.ID
 	}
-	assert.ElementsMatch(t, []string{"alpha", "beta"}, prompts)
+	require.Contains(t, ids, "alpha")
+	require.Contains(t, ids, "beta")
+
+	t.Run("second activity permanently deleted", func(t *testing.T) {
+		ctx := t.Context()
+		require.NoError(t, d.SoftDeleteSession(ctx, ids["beta"]))
+		count, err := d.EmptyTrash(ctx)
+		require.NoError(t, err)
+		require.Equal(t, 1, count)
+		require.True(t, d.IsSessionExcluded(ctx, ids["beta"]))
+
+		stats, err := ImportGeminiApps(ctx, d, root, nil)
+		require.NoError(t, err)
+		require.Len(t, stats.Refusals, 1)
+		assert.Equal(t, RefusalDiverged, stats.Refusals[0].Reason)
+		messages, err := d.GetAllMessages(ctx, ids["alpha"])
+		require.NoError(t, err)
+		assert.Equal(t, []string{"alpha"}, messageContents(messages))
+	})
 }
 
 func TestImportGeminiAppsReimportAfterReorderKeepsExistingSessions(t *testing.T) {
@@ -646,11 +664,6 @@ func TestImportGeminiAppsRefreshesRenderedPrompt(t *testing.T) {
 		msgs, err := d.GetAllMessages(t.Context(), id)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"A\tB\none\ntwo", "new"}, messageContents(msgs))
-		copies := replacedCopies(t, d, id)
-		require.Len(t, copies, 1)
-		old, err := d.GetAllMessages(t.Context(), copies[0].ID)
-		require.NoError(t, err)
-		require.Len(t, old, 2)
-		assert.Equal(t, "old", old[1].Content)
+		assert.Empty(t, replacedCopies(t, d, id))
 	}
 }
