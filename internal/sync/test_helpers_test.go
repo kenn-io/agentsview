@@ -30,58 +30,6 @@ const (
 	tsEarlyS5 = "2024-01-01T10:00:05Z"
 )
 
-type emptyDBFixture struct {
-	engine                  *sync.Engine
-	database                *db.DB
-	path, first, last, live string
-	messages                int
-	removeFirst, removeLast func()
-	recreate                func()
-}
-
-func testEmptyDBPreservesSessions(t *testing.T, setup func(*testing.T) emptyDBFixture) {
-	t.Helper()
-	for _, reset := range []string{"cleared", "recreated"} {
-		for _, method := range []string{"SyncAll", "SyncPaths", "ResyncAll"} {
-			t.Run(reset+"/"+method, func(t *testing.T) {
-				t.Parallel()
-				f := setup(t)
-				t.Cleanup(f.engine.Close)
-				require.Equal(t, 3, f.engine.SyncAll(t.Context(), nil).Synced)
-				f.removeFirst()
-				require.False(t, f.engine.SyncAll(t.Context(), nil).Aborted)
-				assertSessionMessageCount(t, f.database, f.first, f.messages)
-				if reset == "recreated" {
-					require.NoError(t, os.Remove(f.path))
-					f.recreate()
-				} else {
-					f.removeLast()
-				}
-				switch method {
-				case "SyncAll":
-					require.False(t, f.engine.SyncAll(t.Context(), nil).Aborted)
-				case "SyncPaths":
-					f.engine.SyncPaths([]string{f.path})
-				case "ResyncAll":
-					require.False(t, f.engine.ResyncAll(t.Context(), nil).Aborted)
-				}
-				for _, id := range []string{f.first, f.last} {
-					assertSessionMessageCount(t, f.database, id, f.messages)
-					if method != "ResyncAll" {
-						sess, err := f.database.GetSessionFull(t.Context(), id)
-						require.NoError(t, err)
-						assertSourceMissingState(t, sess)
-					}
-				}
-				page, err := f.database.Search(t.Context(), db.SearchFilter{Query: "hello"})
-				require.NoError(t, err)
-				require.Len(t, page.Results, 3)
-				assert.ElementsMatch(t, []string{f.first, f.last, f.live}, []string{page.Results[0].SessionID, page.Results[1].SessionID, page.Results[2].SessionID})
-			})
-		}
-	}
-}
-
 // --- Assertion Helpers ---
 
 func assertSessionState(t *testing.T, database *db.DB, sessionID string, check func(*db.Session)) {

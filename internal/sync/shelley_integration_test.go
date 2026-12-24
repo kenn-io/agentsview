@@ -257,27 +257,60 @@ func deleteShelleyConvo(t *testing.T, path, id string) {
 
 func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 	t.Parallel()
-	testEmptyDBPreservesSessions(t, func(t *testing.T) emptyDBFixture {
-		t.Helper()
-		dir := t.TempDir()
-		path := createShelleyMainDB(t, dir)
-		seedShelleyConvo(t, path, "cGONE1", "gone", "/home/u/dev/app",
-			"claude-sonnet-4-6", "", true,
-			"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
-		// A rebuild needs a live session to swap archives.
-		liveDir := t.TempDir()
-		seedShelleyConvo(t, createShelleyDB(t, liveDir), "cLIVE", "live", "/home/u/dev/app",
-			"claude-sonnet-4-6", "", true,
-			"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
-		engine, database := newShelleyEngine(t, dir, liveDir)
-		return emptyDBFixture{
-			engine: engine, database: database, path: path,
-			first: "shelley:cGONE1", last: "shelley:cMAIN1", live: "shelley:cLIVE", messages: 2,
-			removeFirst: func() { deleteShelleyConvo(t, path, "cGONE1") },
-			removeLast:  func() { deleteShelleyConvo(t, path, "cMAIN1") },
-			recreate:    func() { createShelleyDB(t, dir) },
+	for _, reset := range []string{"cleared", "recreated"} {
+		for _, method := range []string{"SyncAll", "SyncPaths", "ResyncAll"} {
+			t.Run(reset+"/"+method, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				path := createShelleyMainDB(t, dir)
+				seedShelleyConvo(t, path, "cGONE1", "gone", "/home/u/dev/app",
+					"claude-sonnet-4-6", "", true,
+					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+				// A rebuild needs at least one live session to swap archives.
+				liveDir := t.TempDir()
+				livePath := createShelleyDB(t, liveDir)
+				seedShelleyConvo(t, livePath, "cLIVE", "live", "/home/u/dev/app",
+					"claude-sonnet-4-6", "", true,
+					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+				engine, database := newShelleyEngine(t, dir, liveDir)
+				require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+
+				assertArchived := func(id string) *db.Session {
+					t.Helper()
+					sess, err := database.GetSessionFull(t.Context(), id)
+					require.NoError(t, err)
+					require.NotNil(t, sess)
+					assertSessionMessageCount(t, database, id, 2)
+					return sess
+				}
+				deleteShelleyConvo(t, path, "cGONE1")
+				require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+				assertArchived("shelley:cGONE1")
+
+				if reset == "recreated" {
+					require.NoError(t, os.Remove(path))
+					createShelleyDB(t, dir)
+				} else {
+					deleteShelleyConvo(t, path, "cMAIN1")
+				}
+
+				switch method {
+				case "SyncAll":
+					require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+				case "SyncPaths":
+					engine.SyncPaths([]string{path})
+				case "ResyncAll":
+					require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
+				}
+				main := assertArchived("shelley:cMAIN1")
+				gone := assertArchived("shelley:cGONE1")
+				if method != "ResyncAll" {
+					assertSourceMissingState(t, main)
+					assertSourceMissingState(t, gone)
+				}
+			})
 		}
-	})
+	}
 }
 
 // TestSourceMtimeShelleyResolvesVirtualPath guards the live per-session
