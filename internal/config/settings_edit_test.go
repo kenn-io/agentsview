@@ -18,6 +18,7 @@ func TestEditRecallRejectsNonTables(t *testing.T) {
 	t.Parallel()
 	for _, key := range []string{"recall", "recall.extract", "recall.extract.servers", "recall.extract.servers.settings"} {
 		t.Run(key, func(t *testing.T) {
+			t.Parallel()
 			original := key + " = 42\n"
 			cfg := recallSetupConfig(t, original)
 			err := cfg.SaveRecallExtract(RecallExtractSetup{Enabled: true})
