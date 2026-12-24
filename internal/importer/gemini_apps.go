@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -39,6 +40,8 @@ func ImportGeminiApps(
 		return stats, errors.New("gemini apps provider does not support exports")
 	}
 
+	// Keep occurrences contiguous: checkGeminiActivity stops at the first missing ID.
+	failed := make(map[time.Time]error)
 	parseSummary, err := exporter.ParseGeminiAppsExport(
 		root,
 		func(result parser.ParseResult) error {
@@ -49,13 +52,19 @@ func ImportGeminiApps(
 			result.Session.Machine = resolvedImportMachine(
 				result.Session.Machine, machine,
 			)
-			id := result.Session.ID
-			err := checkGeminiActivity(ctx, store, result)
+			timestamp := result.Session.StartedAt.UTC()
+			err := failed[timestamp]
+			if err == nil {
+				err = checkGeminiActivity(ctx, store, result)
+			}
 			var status importStatus
 			if err == nil {
 				status, err = upsertConversation(ctx, store, result, fts, claudeAIMessages, sameMessages)
 			}
-			stats.record(id, status, err)
+			if err != nil && refusalReason(err) == RefusalTransient {
+				failed[timestamp] = err
+			}
+			stats.record(result.Session.ID, status, err)
 			cb.progress(stats)
 			return nil
 		},

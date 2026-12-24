@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"strings"
@@ -516,6 +517,54 @@ func geminiAppsSinglePromptHTML() string {
 		"",
 	)
 	return fixture
+}
+
+func TestImportGeminiAppsFailedMiddleWriteKeepsSameSecondAnswers(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := testDB(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "activity.html")
+	const timestamp = "Jan 2, 2025, 3:04:05 PM EDT"
+	prompt := geminiAppsImportPromptedCell(timestamp, "same")
+	first := strings.Replace(prompt, "<br></div>", "<br><p>first answer</p></div>", 1)
+	middle := geminiAppsImportPromptedCell(timestamp, "middle")
+	last := strings.Replace(prompt, "<br></div>", "<br><p>last answer</p></div>", 1)
+	other := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:06 PM EDT", "other")
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_middle BEFORE INSERT ON messages
+			WHEN NEW.content = 'middle' BEGIN SELECT RAISE(ABORT, 'disk full'); END`)
+		return err
+	}))
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(first, middle, other, last)), 0o644))
+	initial, err := ImportGeminiApps(ctx, d, root, nil)
+	require.NoError(t, err)
+	require.Equal(t, 2, initial.Imported)
+	require.Len(t, initial.Refusals, 2)
+	for _, refusal := range initial.Refusals {
+		assert.Equal(t, RefusalTransient, refusal.Reason)
+	}
+
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DROP TRIGGER fail_middle")
+		return err
+	}))
+	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(middle, other, last)), 0o644))
+	reimport, err := ImportGeminiApps(ctx, d, root, nil)
+	require.NoError(t, err)
+	require.Len(t, reimport.Refusals, 1)
+	assert.Equal(t, RefusalDiverged, reimport.Refusals[0].Reason)
+	page, err := d.ListSessions(ctx, db.SessionFilter{Agent: "gemini-apps"})
+	require.NoError(t, err)
+	var answers []string
+	for _, session := range page.Sessions {
+		messages, err := d.GetAllMessages(ctx, session.ID)
+		require.NoError(t, err)
+		if len(messages) == 2 {
+			answers = append(answers, messages[1].Content)
+		}
+	}
+	assert.ElementsMatch(t, []string{"first answer", "last answer"}, answers)
 }
 
 func TestImportGeminiAppsFailedMessageWrite(t *testing.T) {

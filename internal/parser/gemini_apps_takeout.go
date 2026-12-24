@@ -83,14 +83,14 @@ func parseGeminiAppsExport(root string, host *time.Location, callback func(Parse
 		summary.Skipped += plan.skipped
 		summary.Errors += plan.errors
 	}
-	occurrencesByTimestamp := make(map[time.Time]int)
+	occurrencesByTimestamp := make(map[string]int)
 	for planIndex := range plans {
 		for resultIndex := range plans[planIndex].results {
 			result := &plans[planIndex].results[resultIndex]
-			timestampKey := result.Session.StartedAt.UTC()
+			timestampKey := result.Session.StartedAt.UTC().Format(time.RFC3339Nano)
 			occurrence := occurrencesByTimestamp[timestampKey]
 			occurrencesByTimestamp[timestampKey] = occurrence + 1
-			result.Session.ID = GeminiAppsTakeoutID(timestampKey, occurrence)
+			result.Session.ID = GeminiAppsTakeoutID(result.Session.StartedAt, occurrence)
 		}
 	}
 	for _, plan := range plans {
