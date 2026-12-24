@@ -14,7 +14,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // Params controls one range aggregation. RangeStart/RangeEnd are the resolved
@@ -64,7 +63,8 @@ func (s SessionMeta) WithExplicitTitle(explicitTitle string) SessionMeta {
 	} else if s.Title == "" {
 		// Skip the host and agent prefixes in host~agent:id.
 		id := s.SessionID[strings.LastIndexAny(s.SessionID, "~:")+1:]
-		s.Title = stringutil.SafeTruncate(id, 8)
+		runes := []rune(id)
+		s.Title = string(runes[max(0, len(runes)-8):])
 	}
 	if s.Title == "" {
 		s.Title = s.SessionID

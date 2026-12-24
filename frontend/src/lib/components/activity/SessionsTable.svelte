@@ -382,7 +382,7 @@
      table scrolls sideways. */
   .table {
     width: 100%;
-    min-width: 66em;
+    min-width: 64em;
     table-layout: fixed;
     border-collapse: collapse;
     font-size: 11px;
