@@ -38,6 +38,24 @@ func TestAssembleTiming_HermesBackfilledEndedAtStopsReportingRunning(t *testing.
 		backfilledTiming.TotalDurationMs)
 }
 
+func TestAssembleTimingExcludesWithdrawnCalls(t *testing.T) {
+	t.Parallel()
+	start, end := "2026-04-26T10:00:00Z", "2026-04-26T10:00:10Z"
+	sess := &Session{StartedAt: &start, EndedAt: &end}
+	turns := []TurnRow{
+		{MessageID: 1, Role: "user", ContentLength: 3, Timestamp: start},
+		{MessageID: 2, Ordinal: 1, Role: "assistant", HasToolUse: true, Timestamp: start, IsSystem: true, SourceSubtype: "withdrawn"},
+	}
+	calls := []CallRow{{MessageID: 2, Category: "Bash", ToolName: "Bash", ExecutionStart: start, ExecutionEnd: end}}
+	got := AssembleTiming(sess, turns, calls, time.Now())
+	assert.Empty(t, got.Turns)
+	assert.Zero(t, got.TurnCount)
+	assert.Zero(t, got.ToolCallCount)
+	assert.Zero(t, got.ToolDurationMs)
+	assert.Empty(t, got.ByCategory)
+	assert.Nil(t, got.SlowestCall)
+}
+
 func TestGetSessionTiming_ReadOnlyFixture(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
