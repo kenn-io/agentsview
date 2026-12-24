@@ -40,6 +40,24 @@
       label: branchTokenLabel(token, m.shared_no_branch()),
     })),
   );
+  const selectedStatuses = $derived(
+    sessions.filters.termination
+      .split(",")
+      .filter((s) => s.length > 0),
+  );
+
+  function statusLabel(status: string): string {
+    switch (status) {
+      case "active":
+        return m.sidebar_active();
+      case "stale":
+        return m.sidebar_stale();
+      case "unclean":
+        return m.sidebar_unclean();
+      default:
+        return status;
+    }
+  }
 
   // Label, pull request, and message count filters narrow only the session
   // list, so this bar (shown on the usage page) neither lists nor counts them.
@@ -90,6 +108,10 @@
 
   function removeBranchTitle(label: string): string {
     return m.shared_active_filters_remove_branch({ branch: label });
+  }
+
+  function removeStatusTitle(status: string): string {
+    return m.analytics_filters_remove_status({ status: statusLabel(status) });
   }
 
   function removeAgent(agent: string) {
@@ -150,6 +172,15 @@
           style:background={agentColor(agent)}
         ></span>
         {agentLabel(agent)}
+      </RemovableFilterChip>
+    {/each}
+
+    {#each selectedStatuses as status (status)}
+      <RemovableFilterChip
+        onclick={() => sessions.toggleTerminationStatus(status)}
+        title={removeStatusTitle(status)}
+      >
+        {m.analytics_filters_status({ status: statusLabel(status) })}
       </RemovableFilterChip>
     {/each}
 
