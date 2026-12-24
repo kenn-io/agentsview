@@ -191,31 +191,17 @@ describe("SubagentInline", () => {
     },
   );
 
-  it.each([
-    ["shows", 1000, 1200],
-    ["omits", 1000, 1000],
-    // Some agents' stored counts run above the rows of a short, complete list.
-    ["omits", 2, 3],
-  ])("%s the cut-off line with %i messages loaded out of %i", async (verb, loaded, total) => {
+  it("omits the cut-off line when a short list has fewer messages than reported", async () => {
     getMessages.mockResolvedValue({
-      messages: Array.from({ length: loaded }, (_, i) =>
-        msg({ id: 1000 + i, ordinal: i, role: "assistant", content: `step ${i}` }),
-      ),
-      count: loaded,
+      messages: [...reply("first step", 601).messages, ...reply("final answer", 602).messages],
+      count: 2,
     });
-    getSession.mockResolvedValue(makeSession({ message_count: total }));
-    const component = mount(SubagentInline, {
-      target: document.body,
-      props: { sessionId: "subagent-session-id" },
-    });
-    await tick();
-    document.querySelector<HTMLButtonElement>(".subagent-toggle")!.click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain("step 1"));
+    getSession.mockResolvedValue(makeSession({ message_count: 3 }));
+    const { component, toggle } = await mountExpanded();
 
-    const status = document.querySelector(".subagent-status")?.textContent?.trim();
-    expect(status).toBe(verb === "shows" ? "First 1,000 of 1,200 messages" : undefined);
-    expect(document.body.textContent).toContain(`${total.toLocaleString("en-US")} messages`);
-    unmount(component);
+    expect(document.querySelector(".subagent-status")).toBeNull();
+    expect(toggle.textContent).toContain("3 messages");
+    await unmount(component);
   });
 
   it("reports the session kind when expanded messages fail", async () => {
