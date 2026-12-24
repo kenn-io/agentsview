@@ -71,8 +71,10 @@ func TestConversationExportToolSummaryKeepsWithdrawnCalls(t *testing.T) {
 	call.RepositoryTouches = []export.ProjectReference{{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}}}
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{
 		{SessionID: "chat", Ordinal: 2, Role: "user", SourceSubtype: "withdrawn", DirectSkills: SkillInvocations{{SkillName: "review"}}},
-		{SessionID: "chat", Ordinal: 3, Role: "assistant", SourceSubtype: "withdrawn", HasToolUse: true,
-			ToolCalls: []ToolCall{call}},
+		{
+			SessionID: "chat", Ordinal: 3, Role: "assistant", SourceSubtype: "withdrawn", HasToolUse: true,
+			ToolCalls: []ToolCall{call},
+		},
 	}))
 
 	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true})
