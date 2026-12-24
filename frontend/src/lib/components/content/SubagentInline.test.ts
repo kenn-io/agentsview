@@ -349,21 +349,27 @@ describe("SubagentInline", () => {
     },
   );
 
-  it("keeps the rows on screen when a refresh fails", async () => {
+  it.each([
+    ["the old rows", reply("first step", 201), "first step"],
+    ["no empty-state text", { messages: [], count: 0 }, ""],
+  ])("shows the error and %s when a refresh fails", async (_, first, rows) => {
     childSessions.set("subagent-session-id", makeSession({ transcript_revision: "1" }));
-    getMessages.mockResolvedValueOnce(reply("first step", 201));
+    getMessages.mockResolvedValueOnce(first);
     getSession.mockResolvedValue(makeSession());
-    const { component } = await mountExpanded();
+    const component = mount(SubagentInline, {
+      target: document.body,
+      props: { sessionId: "subagent-session-id" },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".subagent-toggle")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain(rows || "No messages"));
 
     getMessages.mockRejectedValueOnce(new Error("Messages failed"));
     childSessions.set("subagent-session-id", makeSession({ transcript_revision: "2" }));
-    await vi.waitFor(() => expect(getMessages).toHaveBeenCalledTimes(2));
-    // Lets the rejection reach the component.
-    await new Promise((resolve) => setTimeout(resolve));
-    await tick();
 
-    expect(document.body.textContent).toContain("first step");
-    expect(document.body.textContent).not.toContain("Messages failed");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Messages failed"));
+    expect(document.body.textContent).toContain(rows);
+    expect(document.body.textContent).not.toContain("No messages");
     unmount(component);
   });
 

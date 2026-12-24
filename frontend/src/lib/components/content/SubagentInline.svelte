@@ -194,28 +194,31 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       {/if}
       {#if loading}
         <div class="subagent-status">{m.subagent_inline_loading()}</div>
-      {:else if error && !messages}
-        <div class="subagent-status subagent-error" {@attach errorTelemetry("session")}>{error}</div>
-      {:else if messages && messages.length > 0}
-        {#each messages as message}
-          {#if isHookSuccessMessage(message)}
-            {#if ui.isBlockVisible("hook")}
-              <SystemBoundaryCard
-                subtype={message.source_subtype!}
-                content={message.content}
-                timestamp={message.timestamp}
+      {:else}
+        {#if error}
+          <div class="subagent-status subagent-error" {@attach errorTelemetry("session")}>{error}</div>
+        {/if}
+        {#if messages && messages.length > 0}
+          {#each messages as message}
+            {#if isHookSuccessMessage(message)}
+              {#if ui.isBlockVisible("hook")}
+                <SystemBoundaryCard
+                  subtype={message.source_subtype!}
+                  content={message.content}
+                  timestamp={message.timestamp}
+                />
+              {/if}
+            {:else}
+              <MessageContent
+                {message}
+                session={tokenSourceSession}
+                isSubagentContext={true}
               />
             {/if}
-          {:else}
-            <MessageContent
-              {message}
-              session={tokenSourceSession}
-              isSubagentContext={true}
-            />
-          {/if}
-        {/each}
-      {:else if messages}
-        <div class="subagent-status">{m.subagent_inline_no_messages()}</div>
+          {/each}
+        {:else if messages && !error}
+          <div class="subagent-status">{m.subagent_inline_no_messages()}</div>
+        {/if}
       {/if}
     </div>
   {/if}
