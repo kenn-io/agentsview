@@ -2470,7 +2470,7 @@ func TestRunDaemonRemoteSyncJSONRejectsAbortedUnifiedRebuild(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, agentsync.ErrUnifiedRebuildAborted)
-	assert.EqualError(t, err, message)
+	require.EqualError(t, err, message)
 	assert.Empty(t, failures)
 }
 
