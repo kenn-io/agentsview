@@ -606,11 +606,11 @@ You can safely re-import the same export file:
   or reordering records with other timestamps does not change existing IDs.
   Content changes update the same session, and unchanged records are skipped.
   AgentsView keeps the archived activity and reports `diverged` in two cases:
-  the prompt differs beyond whitespace, or the answer differs beyond whitespace
-  and another activity at the same second could be the same one. That other
-  activity is either archived with the same prompt or permanently deleted, which
-  leaves no prompt to compare. The `--replace` option doesn't apply to Gemini
-  Apps.
+  the prompt differs beyond whitespace, or the answer is added or changed in any
+  way, including whitespace, and another activity at the same second could be the
+  same one. That other activity is either archived with the same prompt or
+  permanently deleted, which leaves no prompt to compare. The `--replace` option
+  doesn't apply to Gemini Apps.
 
 Claude.ai and ChatGPT import results list each conversation that could not be
 imported under `refusals`, with its AgentsView session ID
