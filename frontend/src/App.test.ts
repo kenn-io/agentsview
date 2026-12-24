@@ -389,6 +389,21 @@ it("keeps the first analytics range for a window_days=90 deep link", async () =>
   expect(analytics.windowDays).toBe(90);
 });
 
+function mockAnalyticsPanels() {
+  for (const panel of [
+    "Summary",
+    "Projects",
+    "SessionShape",
+    "Velocity",
+    "Tools",
+    "Skills",
+    "TopSessions",
+    "Signals",
+  ] as const) {
+    vi.spyOn(analytics, `fetch${panel}`).mockResolvedValue("ok");
+  }
+}
+
 describe("App Recall availability", () => {
   it("opens Generated insights without querying the corpus on a read-only backend", async () => {
     vi.stubGlobal(
@@ -1644,18 +1659,7 @@ describe("App root Sessions landing", () => {
       vi.setSystemTime(new Date("2026-04-25T12:00:00"));
       stubAppDependencies();
       vi.spyOn(sessions, "load").mockResolvedValue();
-      for (const panel of [
-        "Summary",
-        "Projects",
-        "SessionShape",
-        "Velocity",
-        "Tools",
-        "Skills",
-        "TopSessions",
-        "Signals",
-      ] as const) {
-        vi.spyOn(analytics, `fetch${panel}`).mockResolvedValue("ok");
-      }
+      mockAnalyticsPanels();
       if (url === "/") setRootUrl();
       else {
         window.history.replaceState(null, "", url);
@@ -1699,18 +1703,7 @@ describe("App root Sessions landing", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-04-25T12:00:00"));
     stubAppDependencies();
-    for (const panel of [
-      "Summary",
-      "Projects",
-      "SessionShape",
-      "Velocity",
-      "Tools",
-      "Skills",
-      "TopSessions",
-      "Signals",
-    ] as const) {
-      vi.spyOn(analytics, `fetch${panel}`).mockResolvedValue("ok");
-    }
+    mockAnalyticsPanels();
     const index = { sessions: [], total: 1 };
     const list = vi.spyOn(SessionsService, "getApiV1SessionsSidebarIndex").mockResolvedValue(index);
     window.history.replaceState(null, "", "/sessions?window_days=30");
@@ -1742,18 +1735,7 @@ describe("App root Sessions landing", () => {
   it("shows no filter bar on Usage after a heatmap day is selected", async () => {
     stubAppDependencies();
     vi.spyOn(sessions, "load").mockResolvedValue();
-    for (const panel of [
-      "Summary",
-      "Projects",
-      "SessionShape",
-      "Velocity",
-      "Tools",
-      "Skills",
-      "TopSessions",
-      "Signals",
-    ] as const) {
-      vi.spyOn(analytics, `fetch${panel}`).mockResolvedValue("ok");
-    }
+    mockAnalyticsPanels();
     setRootUrl();
     component = mount(App, { target: document.body });
     await flushEffects();
