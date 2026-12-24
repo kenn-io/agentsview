@@ -106,7 +106,7 @@ func (db *DB) fileHistory(ctx context.Context, p FileHistoryParams, batchSize in
 	target := ResolveRecordedPath(p.Path, "")
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	query := fileHistoryQuery
-	query += "AND " + filePathPredicate("tc.file_path", name, b)
+	query += filePathSearchClause(name, b)
 	rows, err := tx.QueryContext(ctx, query, b.Args()...)
 	if err != nil {
 		return result, fmt.Errorf("querying file history: %w", err)
