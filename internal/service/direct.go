@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -759,15 +757,13 @@ func (b *directBackend) Sync(
 		if err != nil {
 			return nil, err
 		}
-		file, err := os.Open(sourcePath)
-		if errors.Is(err, fs.ErrPermission) {
+		// Permission changes can leave the stored file fingerprint unchanged.
+		if err := b.engine.ReparsePathsContext(ctx, []string{sourcePath}); err != nil {
 			return nil, err
 		}
-		if err == nil {
-			_ = file.Close()
-		}
+	} else {
+		_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
 	}
-	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
 
 	id := in.ID
 	if id == "" {

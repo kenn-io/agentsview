@@ -2012,26 +2012,28 @@ func TestDirectBackendSyncUnreadablePath(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("requires Unix file permissions and an unprivileged reader")
 	}
-	for _, saved := range []bool{false, true} {
-		t.Run(fmt.Sprintf("saved=%t", saved), func(t *testing.T) {
-			t.Parallel()
-			d := dbtest.OpenTestDB(t)
-			root := t.TempDir()
-			engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"})
-			t.Cleanup(engine.Close)
-			svc := service.NewDirectBackend(d, engine)
-			dir := filepath.Join(root, "data", "sessions", "example")
-			path := filepath.Join(dir, "example.json")
-			dbtest.WriteTestFile(t, path, []byte(`{"session_id":"example","cwd":"/workspace","started_at":"2026-09-12T10:00:00Z"}`))
-			dbtest.WriteTestFile(t, filepath.Join(dir, "example.messages.json"), []byte(`{"version":1,"messages":[{"id":"m1","role":"user","content":[{"type":"text","text":"start"}],"ts":1000}]}`))
-			if saved {
-				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-			}
-			require.NoError(t, os.Chmod(path, 0))
-			_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
-			require.ErrorContains(t, err, path)
-			require.ErrorContains(t, err, "permission denied")
-		})
+	for _, filename := range []string{"example.json", "example.messages.json"} {
+		for _, saved := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/saved=%t", filename, saved), func(t *testing.T) {
+				t.Parallel()
+				d := dbtest.OpenTestDB(t)
+				root := t.TempDir()
+				engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"})
+				t.Cleanup(engine.Close)
+				svc := service.NewDirectBackend(d, engine)
+				dir := filepath.Join(root, "data", "sessions", "example")
+				path := filepath.Join(dir, "example.json")
+				dbtest.WriteTestFile(t, path, []byte(`{"session_id":"example","cwd":"/workspace","started_at":"2026-09-12T10:00:00Z"}`))
+				dbtest.WriteTestFile(t, filepath.Join(dir, "example.messages.json"), []byte(`{"version":1,"messages":[{"id":"m1","role":"user","content":[{"type":"text","text":"start"}],"ts":1000}]}`))
+				if saved {
+					require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+				}
+				require.NoError(t, os.Chmod(filepath.Join(dir, filename), 0))
+				_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
+				require.ErrorContains(t, err, filepath.Join(dir, filename))
+				require.ErrorContains(t, err, "permission denied")
+			})
+		}
 	}
 }
 
