@@ -850,10 +850,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (262: interpret offset-free gptme timestamps as local time.)
 // (263: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
 // (264: retain Pi provider errors ahead of partial replies.)
-// (265: discard rewound turns in VS Code Copilot and Positron chats.)
+// (265: link OpenCode task calls and include delegated sessions in usage.)
+// (266: discard rewound turns in VS Code Copilot and Positron chats.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 265
+	dataVersion                         = 266
 )
 
 const archiveOnlyVersionBase = 1 << 20

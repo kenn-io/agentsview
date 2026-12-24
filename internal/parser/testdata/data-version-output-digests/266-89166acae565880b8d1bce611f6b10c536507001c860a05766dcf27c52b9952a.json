@@ -1,7 +1,7 @@
 {
-  "version": 265,
+  "version": 266,
   "bump": true,
-  "digest": "363bd516f3783ee648b77784a76059760e03118fe220fe7e3fd9b9aee6a8a0fa",
+  "digest": "89166acae565880b8d1bce611f6b10c536507001c860a05766dcf27c52b9952a",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -262,6 +262,8 @@
       "opencode-images.db#ses_images": "fc4a42ab96a786bd7ffbd5cc66e593654ecf90b08fa9966ba87bbbe2554f10d3",
       "opencode-reasoning.db#ses_edit": "c0c3a05929dbefba4d31e4f8a153c4135a3521c5c2751a818e2826deb9625042",
       "opencode-reasoning.db#ses_reason": "7da535178f586983a912ada06942f2ecc502c0a38e089e57c26bb4f5a586183b",
+      "opencode-task.db#ses_child": "d5ec853676af762a9d942bf986597ef13397cb610ec7eaa47e4f4e0af31c1db2",
+      "opencode-task.db#ses_parent": "625dae7bd7e7d434e00eedf434013530c73ea9348f784c2696d264a5726b7e17",
       "opencode-tools.db#ses_1": "a2dcc85811c1836964052a29d2b43b7debb7465d8d1e0b0ecaec8b2d1c20ed36",
       "opencode-typed.db#ses_files": "8c02e39017dcc187030a93aca347f0abbf640f37454ba0fb271ec791796911df",
       "opencode-typed.db#ses_typed": "b1005827d620d49c10414b0def9e3b571bb1cf6486d03a4f3ab38c434bbae56a",

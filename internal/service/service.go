@@ -593,6 +593,8 @@ type MessageFilter struct {
 // returned window's bounds (nil when Messages is empty) so callers can page
 // on with from = last_ordinal + 1.
 type MessageList struct {
+	Digests            []string       `json:"digests,omitempty" doc:"Digests in messages order"`
+	Unchanged          []int          `json:"unchanged,omitempty" doc:"Ordinals omitted because the caller already has their digests"`
 	Messages           []db.Message   `json:"messages"`
 	DialogueText       map[int]string `json:"dialogue_text,omitempty" doc:"Requested dialogue by message ordinal. An empty string means no dialogue. Missing ordinals have no classification."`
 	Count              int            `json:"count"`
