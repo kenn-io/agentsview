@@ -2439,10 +2439,12 @@ List conversation changes without message text, then fetch selected visible
 user and assistant messages in bounded chunks. For identity, content,
 checkpoint, and coverage rules, see
 [Conversation Export](/docs/conversation-export/).
-These exports can read an initialized index during a scoped parser upgrade.
-The daemon initializes a cold index before handing the archive to the upgrade
-worker; a large archive can delay the reparse. A first export without a daemon
-still needs writable access.
+These exports can read an existing index during a scoped parser upgrade, when
+AgentsView re-reads only the affected agents' files. If the daemon is running
+that upgrade, an archive's first export fails with a message to retry after it
+finishes. So can the first `--text-mode visible` export after updating from a
+release older than 0.47.0. A first export without a daemon still needs writable
+access.
 
 ```bash
 agentsview export conversations changes

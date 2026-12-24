@@ -20,7 +20,11 @@ syncing never pays that cost. If a daemon owns the archive, the build runs
 through the daemon and finishes even if the command is interrupted; the next
 `changes` call reads the index or waits for it. If the daemon stops during the
 build, the next call starts it again. Without a daemon, the build runs directly.
-If you try to read a message before that first `changes` call, the command fails
+While the daemon re-reads some agents' files after an update, a first `changes`
+call or [live stream](#follow-changes-live) connection fails with a message to
+retry after it finishes. The same can happen to the first `--text-mode visible`
+export or stream connection after updating from a release older than 0.47.0. If
+you try to read a message before that first `changes` call, the command fails
 without returning a checkpoint. Existing session and reporting exports keep
 their current formats.
 
