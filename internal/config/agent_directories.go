@@ -180,7 +180,7 @@ func convertAgentTableMap(raw map[string]any) (bool, error) {
 			}
 			field := keys[key]
 			if _, conflict := entry[field]; conflict {
-				return false, fmt.Errorf("both %s and agents.%s.%s are configured; remove one before migration", key, def.Type, field)
+				return false, fmt.Errorf("%w: both %s and agents.%s.%s are configured; remove one before migration", ErrConfigEdit, key, def.Type, field)
 			}
 			entry[field] = value
 			delete(raw, key)

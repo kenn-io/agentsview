@@ -4572,6 +4572,15 @@ func expandBracedEnv(env environ.Env, s string) (string, error) {
 	return result, nil
 }
 
+func setConfigKey(table map[string]any, name string, value any) {
+	for key := range table {
+		if key != name && strings.EqualFold(key, name) {
+			delete(table, key)
+		}
+	}
+	table[name] = value
+}
+
 // SaveTerminalConfig persists terminal settings to the config file.
 func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 	live := tc
@@ -4587,9 +4596,9 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 			if err != nil {
 				return err
 			}
-			terminal["mode"] = tc.Mode
-			terminal["custom_bin"] = tc.CustomBin
-			terminal["custom_args"] = tc.CustomArgs
+			setConfigKey(terminal, "mode", tc.Mode)
+			setConfigKey(terminal, "custom_bin", tc.CustomBin)
+			setConfigKey(terminal, "custom_args", tc.CustomArgs)
 			return nil
 		}); err != nil {
 			return err
@@ -4708,11 +4717,10 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				existing[key] = value
 			}
 
-			// When require_auth is written, remove the legacy
-			// remote_access key so it cannot override on next load.
+			// Remove legacy and mixed-case keys that could override require_auth on reload.
 			if _, ok := patch["require_auth"]; ok {
 				for key := range existing {
-					if strings.EqualFold(key, "remote_access") {
+					if strings.EqualFold(key, "remote_access") || key != "require_auth" && strings.EqualFold(key, "require_auth") {
 						delete(existing, key)
 					}
 				}

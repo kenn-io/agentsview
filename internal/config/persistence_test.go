@@ -84,7 +84,7 @@ func TestSaveSettingsUnsafeEditLeavesFileAlone(t *testing.T) {
 func TestSaveSettingsDisablesLegacyRemoteAccess(t *testing.T) {
 	dir := setupTestEnv(t)
 	const note = "# Local port\nport  =  9191\n"
-	writeRawConfig(t, dir, note+"REMOTE_ACCESS = true\nremote_access = true\nrequire_auth = true\n")
+	writeRawConfig(t, dir, note+"REMOTE_ACCESS = true\nremote_access = true\nrequire_auth = true\nRequire_Auth = true\n")
 	cfg, err := LoadMinimal()
 	require.NoError(t, err)
 	require.True(t, cfg.RequireAuth)
