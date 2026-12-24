@@ -191,6 +191,35 @@ describe("SubagentInline", () => {
     },
   );
 
+  it("shows the cut-off line when the inline limit leaves messages out", async () => {
+    const original = new Set(ui.visibleBlocks);
+    ui.setBlockVisible("hook", false);
+    try {
+      const hooks = Array.from({ length: 999 }, (_, i) =>
+        msg({
+          id: 1000 + i,
+          ordinal: i + 1,
+          is_system: true,
+          source_type: "attachment",
+          source_subtype: "hook_additional_context",
+          content: "Content:\nchild hook context",
+        }),
+      );
+      getMessages.mockResolvedValue({
+        messages: [...reply("first step", 603).messages, ...hooks],
+        count: 1000,
+      });
+      getSession.mockResolvedValue(makeSession({ message_count: 1200 }));
+      const { component } = await mountExpanded();
+      expect(document.querySelector(".subagent-status")?.textContent?.trim()).toBe(
+        "First 1,000 of 1,200 messages",
+      );
+      await unmount(component);
+    } finally {
+      ui.visibleBlocks = original;
+    }
+  });
+
   it("omits the cut-off line when a short list has fewer messages than reported", async () => {
     getMessages.mockResolvedValue({
       messages: [...reply("first step", 601).messages, ...reply("final answer", 602).messages],
