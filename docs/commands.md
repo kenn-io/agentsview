@@ -1141,13 +1141,21 @@ its descendants. If any ID fails, prune names it and changes nothing.
 Otherwise the summary lists every session ID it will delete. Prune keeps a
 source file that a session outside the prune still uses.
 
-Prune skips and names any session whose source file, or the `-wal` file beside
-it, has a newer modification time than the last sync recorded, such as a chat
-you resumed while the daemon was stopped. It also keeps that session's ancestors
-and subagents. With `--id`, one such session found before deletion starts stops
-the whole prune with an error. To prune a skipped session, run
+If a chat has its own transcript file, prune skips and names it when that file,
+or the `-wal` file beside it, is newer than the last sync recorded, such as
+after you resume the chat with the daemon stopped. Prune also keeps that
+session's ancestors and subagents. With `--id`, a changed session stops the
+whole prune with an error. To prune a skipped session, run
 `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`, then prune again. The updated
 session must still match your filters.
+
+For chats stored together in one file or database, such as Aider history, prune
+leaves the file in place and doesn't check for new turns. Run the same sync
+command before pruning them.
+
+Prune deletes archive records before transcript files. If a file changes between
+those steps, prune logs a warning and leaves the file, but its session is
+already gone from the archive.
 
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
 agent from entering the archive, add it to
@@ -1175,11 +1183,11 @@ agentsview session prune --first-message "test" --yes
 agentsview session prune --project "old-project" --max-messages 5 --before 2025-06-01
 ```
 
-Prune deletes the source file of each session it removes, except the shared
-`state.db` used by apps such as Hermes and Augure Desktop, which stays in place.
-The summary reports how many sessions were deleted, how much disk space was
-reclaimed, and how many source files stayed in place. Run with `--dry-run` first
-to preview the matches.
+Prune removes transcript files that belong only to the deleted sessions. Shared
+files, such as Aider history and the `state.db` used by Hermes and Augure
+Desktop, stay in place. The summary reports how many sessions and files were
+deleted and how much disk space was reclaimed. Run with `--dry-run` first to
+preview the matches.
 
 ______________________________________________________________________
 
