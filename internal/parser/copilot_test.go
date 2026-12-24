@@ -1460,8 +1460,8 @@ func TestCopilotResumedCharges(t *testing.T) {
 	t.Run("unchanged bill on quit", func(t *testing.T) {
 		path := writeCopilotJSONL(t, start, first, `{"type":"session.shutdown","data":{"totalNanoAiu":8000000000}}`, reply)
 		_, _, rows := parseCopilotFull(t, path, "local")
-		require.Len(t, rows, 3)
-		for i, want := range []int64{60000, 20000, 0} {
+		require.Len(t, rows, 2)
+		for i, want := range []int64{60000, 20000} {
 			require.NotNil(t, rows[i].Cost)
 			assert.Equal(t, want, rows[i].Cost.Microdollars)
 			assert.Equal(t, "copilot-settled", rows[i].CostSource)

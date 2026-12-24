@@ -484,13 +484,6 @@ func (b *copilotSessionBuilder) handleShutdown(
 	hasReportedCost := useReportedCost && totalNanoAiu.Type == gjson.Number &&
 		totalNanoAiu.Num >= 0
 
-	// totalNanoAiu is cumulative. Keep its authoritative cost on only the
-	// latest shutdown, including when that final value is zero.
-	if hasReportedCost {
-		b.clearReportedCost()
-		b.receiptAfterReportedCost = false
-	}
-
 	occurredAt := timeString(ts, b.startedAt)
 	var events []ParsedUsageEvent
 	data.Get("modelMetrics").ForEach(
@@ -523,13 +516,18 @@ func (b *copilotSessionBuilder) handleShutdown(
 	}
 
 	if hasReportedCost {
+		b.receiptAfterReportedCost = false
 		cost := copilotCost(totalNanoAiu.Int())
 		hasModels := len(events) > 0
-		if !hasModels {
-			if n := len(b.charges); n > 0 {
-				previous := b.charges[n-1]
-				hasModels = previous.hasModels && previous.total == cost
+		if n := len(b.charges); !hasModels && n > 0 {
+			previous := b.charges[n-1]
+			if previous.hasModels && previous.total == cost {
+				return
 			}
+		}
+		// Replace the cumulative total even when the new value is zero.
+		b.clearReportedCost()
+		if !hasModels {
 			events = append(events, ParsedUsageEvent{
 				Source:     "shutdown",
 				Model:      "copilot",
