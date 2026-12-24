@@ -91,12 +91,20 @@ func ftsTokens(input string) ([]ftsToken, error) {
 			term.WriteByte(input[i])
 			i++
 		}
-		tokens = append(tokens, ftsToken{kind: "term", text: term.String(), raw: input[start:i]})
+		tokens = append(tokens, ftsToken{kind: "term", text: term.String(), raw: singlePrefix(input[start:i])})
 	}
 	return tokens, nil
 }
 
 type ftsToken struct{ kind, text, raw string }
+
+// singlePrefix collapses a phrase's trailing '*' run into the one FTS5 accepts.
+func singlePrefix(raw string) string {
+	if base := strings.TrimRight(raw, "*"); base != raw {
+		return base + "*"
+	}
+	return raw
+}
 
 type ftsParser struct {
 	tokens []ftsToken

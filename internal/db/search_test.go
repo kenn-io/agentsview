@@ -1414,6 +1414,8 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "empty phrase", raw: `""`, want: `""`},
 		{name: "empty alternative", raw: `"" OR x`, want: `"" OR "x"`},
 		{name: "grouped prefixes", raw: `"one" OR ("two"* NOT three*)`, want: `"one" OR ( "two"* NOT "three"* )`},
+		{name: "repeated phrase prefix", raw: `"connection refused"**`, want: `"connection refused"*`},
+		{name: "repeated word prefix", raw: `"a" word**`, want: `"a" "word*"*`},
 		{name: "content path", raw: `"a" content:src/main.go`, want: `"a" content: "src/main.go"`},
 		{name: "content port prefix", raw: `"a" content:localhost:5432*`, want: `"a" content: "localhost:5432"*`},
 		{name: "rendered dot", raw: `"a" rendered:a.b`, want: `"a" rendered: "a.b"`},
