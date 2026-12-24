@@ -4,6 +4,7 @@
 package parser
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -69,8 +70,9 @@ type chatGPTThought struct {
 
 type chatGPTMeta struct {
 	Attachments []struct {
-		Name     string `json:"name"`
-		MIMEType string `json:"mime_type"`
+		Name          string `json:"name"`
+		MIMEType      string `json:"mime_type"`
+		MIMETypeCamel string `json:"mimeType"`
 	} `json:"attachments"`
 	Hidden            bool             `json:"is_visually_hidden_from_conversation"`
 	ModelSlug         string           `json:"model_slug"`
@@ -80,7 +82,7 @@ type chatGPTMeta struct {
 func (m chatGPTMeta) withAttachments(content string) string {
 	for _, file := range m.Attachments {
 		name := strings.TrimSpace(file.Name)
-		if name == "" || strings.HasPrefix(strings.ToLower(file.MIMEType), "image/") {
+		if name == "" || strings.HasPrefix(strings.ToLower(cmp.Or(file.MIMEType, file.MIMETypeCamel)), "image/") {
 			continue
 		}
 		if content != "" {

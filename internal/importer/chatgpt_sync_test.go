@@ -51,6 +51,7 @@ func TestChatGPTRecoverAttachments(t *testing.T) {
 	detail := strings.ReplaceAll(old, `"metadata":{}`, `"metadata":{"attachments":[
  {"name":"contract.pdf","mime_type":"application/pdf"},
  {"name":"scan.png","mime_type":"image/png"},
+ {"name":"photo.png","mimeType":"image/png"},
  {"name":"  "},{"name":"prices.xlsx"}]}`)
 	const files = "[Attachment: contract.pdf]\n[Attachment: prices.xlsx]"
 	for _, mode := range []string{"import", "sync"} {
