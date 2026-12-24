@@ -21,9 +21,9 @@ through the daemon and finishes even if the command is interrupted; the next
 `changes` call reads the index or waits for it. If the daemon stops during the
 build, the next call starts it again. Without a daemon, the build runs directly.
 While the daemon re-reads some agents' files after an update, a first `changes`
-call or [live stream](#follow-changes-live) connection fails with a message to
-retry after it finishes. If you try to read a message before that first
-`changes` call, the command fails without returning a checkpoint. Existing
+or `session` call or [live stream](#follow-changes-live) connection fails with a
+message to retry after it finishes. If you try to read a message before that
+first `changes` call, the command fails without returning a checkpoint. Existing
 session and reporting exports keep their current formats.
 
 Version 0.44.0 also fixes how Codex prompts are stored. Before you run read-only

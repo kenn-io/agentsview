@@ -211,6 +211,28 @@ func runSyncWorkerContext(
 	return nil
 }
 
+// prepareScopedConversationExport finishes a pending visible-text backfill
+// before a scoped reparse. The first export builds a missing index.
+func prepareScopedConversationExport(ctx context.Context, database *db.DB) error {
+	if database.NeedsResync() {
+		return nil
+	}
+	pending, err := database.ScopedUpgradePending(ctx)
+	if err != nil {
+		return fmt.Errorf("checking scoped upgrade: %w", err)
+	}
+	if pending {
+		active, err := database.ConversationExportActive(ctx)
+		if err != nil || !active {
+			return err
+		}
+		if _, err := database.EnsureConversationExportInitialized(ctx); err != nil {
+			return fmt.Errorf("initializing conversation export: %w", err)
+		}
+	}
+	return nil
+}
+
 type workerSessionEmitter func()
 
 func (emit workerSessionEmitter) Emit(scope string) {
