@@ -2329,7 +2329,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		WorktreeMappings               []worktree.Rule        `toml:"worktree_mappings"`
 		ModelAliases                   map[string]string      `toml:"model_aliases"`
 	}
-	meta, err := toml.Decode(data, &file)
+	meta, err := decodeConfigTOML(data, &file)
 	if err != nil {
 		return fmt.Errorf("parsing config: %w", err)
 	}
@@ -3056,6 +3056,32 @@ func (c *Config) writeConfigValue(key string, value any) error {
 	})
 }
 
+// decodeConfigTOML decodes data, reading a table spelled like
+// [vector.Embeddings] as [vector.embeddings]. Several of its settings are looked
+// up by exact name, so startup would otherwise drop them.
+func decodeConfigTOML(data string, v any) (toml.MetaData, error) {
+	var raw map[string]any
+	// A parse error is left for the decode below, which reads the original.
+	if _, err := toml.Decode(data, &raw); err == nil {
+		section, _ := raw["vector"].(map[string]any)
+		_, exact := section["embeddings"]
+		for name, table := range section {
+			if exact || !strings.EqualFold(name, "embeddings") {
+				continue
+			}
+			delete(section, name)
+			section["embeddings"] = table
+			encoded, err := toml.Marshal(raw)
+			if err != nil {
+				return toml.MetaData{}, err
+			}
+			data = string(encoded)
+			break
+		}
+	}
+	return toml.Decode(data, v)
+}
+
 // Unlike provider IDs, table names decoded into struct fields ignore case.
 func configStructTable(doc map[string]any, key string) (map[string]any, error) {
 	found := ""
@@ -3083,6 +3109,14 @@ func setConfigField(table map[string]any, key string, value any) {
 	}
 	if value != nil {
 		table[key] = value
+	}
+}
+
+// setOptionalConfigField writes value, but doesn't add an empty setting to a
+// table that never had it.
+func setOptionalConfigField(table map[string]any, key, value string) {
+	if value != "" || configField(table, key) != nil {
+		setConfigField(table, key, value)
 	}
 }
 
@@ -4632,8 +4666,8 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 				return err
 			}
 			setConfigField(terminal, "mode", tc.Mode)
-			setConfigField(terminal, "custom_bin", tc.CustomBin)
-			setConfigField(terminal, "custom_args", tc.CustomArgs)
+			setOptionalConfigField(terminal, "custom_bin", tc.CustomBin)
+			setOptionalConfigField(terminal, "custom_args", tc.CustomArgs)
 			return nil
 		}); err != nil {
 			return err
@@ -5029,8 +5063,8 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 	if apiKeyFile != "" {
 		server["api_key_file"] = apiKeyFile
 	}
-	existing, candidate, err := c.vectorSetupCandidateFrom(c.readConfigMapOrLegacy, func(section map[string]any) {
-		embeddings := childTable(section, "embeddings")
+	existing, candidate, err := c.vectorSetupCandidateFrom(c.readEmbeddingsConfigMap, func(section map[string]any) {
+		embeddings, _ := configStructTable(section, "embeddings") // checked on read
 		oldModel, _ := configField(embeddings, "model").(string)
 		hasServers := configField(embeddings, "servers") != nil
 		nomic := hasImplicitNomicRecipe(func(key string) bool { return configField(embeddings, key) != nil })
@@ -5098,6 +5132,21 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		return nil, Config{}, invalidVectorSetupError{err}
 	}
 	return existing, candidate, nil
+}
+
+// readEmbeddingsConfigMap is readConfigMapOrLegacy for a save that edits
+// [vector.embeddings], refusing a file where that table is ambiguous.
+func (c *Config) readEmbeddingsConfigMap() (map[string]any, error) {
+	existing, err := c.readConfigMapOrLegacy()
+	if err != nil {
+		return nil, err
+	}
+	if section, ok := existing["vector"].(map[string]any); ok {
+		if _, err := configStructTable(section, "embeddings"); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
+		}
+	}
+	return existing, nil
 }
 
 // VectorExplicitlyDisabled reports a saved opt-out.
