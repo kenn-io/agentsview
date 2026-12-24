@@ -45,7 +45,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		return fmt.Errorf("finding candidates: %w", err)
 	}
 
-	candidates, err = p.unchangedCandidates(ctx, &cfg.Filter, candidates, nil)
+	candidates, err = p.unchangedCandidates(ctx, &cfg.Filter, candidates)
 	if err != nil {
 		return err
 	}
@@ -90,7 +90,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 
 	// The transcript may have changed while the user read the prompt.
 	confirmed := len(candidates)
-	candidates, err = p.unchangedCandidates(ctx, &cfg.Filter, candidates, nil)
+	candidates, err = p.unchangedCandidates(ctx, &cfg.Filter, candidates)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 			return !selected[s.ID] || keepSourceFile(*s, shared)
 		})
 	}
-	return p.deleteCandidates(ctx, &cfg.Filter, candidates, removable, shared)
+	return p.deleteCandidates(ctx, candidates, removable, shared)
 }
 
 func checkPruneIDs(ids []string, candidates []db.Session) error {
@@ -133,13 +133,7 @@ func checkPruneIDs(ids []string, candidates []db.Session) error {
 	return nil
 }
 
-func (p *Pruner) deleteCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session, removable []*db.Session, shared map[string]bool) error {
-	removed, bytesReclaimed := deleteFiles(removable)
-	// A file can change between confirmation and its turn in deleteFiles.
-	candidates, err := p.unchangedCandidates(ctx, filter, candidates, removed)
-	if err != nil {
-		return err
-	}
+func (p *Pruner) deleteCandidates(ctx context.Context, candidates []db.Session, removable []*db.Session, shared map[string]bool) error {
 	ids := make([]string, len(candidates))
 	for i, s := range candidates {
 		ids[i] = s.ID
@@ -149,7 +143,7 @@ func (p *Pruner) deleteCandidates(ctx context.Context, filter *db.PruneFilter, c
 		return fmt.Errorf("deleting sessions: %w", err)
 	}
 	filesKept := keptSourceFiles(candidates, shared)
-	filesRemoved := len(removed)
+	filesRemoved, bytesReclaimed := deleteFiles(removable)
 	fmt.Fprintf(p.Out,
 		"\nDeleted %d session%s, removed %d file%s"+
 			" (%s reclaimed)",
@@ -162,10 +156,10 @@ func (p *Pruner) deleteCandidates(ctx context.Context, filter *db.PruneFilter, c
 	return nil
 }
 
-func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session, removed map[string]bool) ([]db.Session, error) {
+func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session) ([]db.Session, error) {
 	before := len(filter.KeepIDs)
 	for _, s := range candidates {
-		if s.FilePath == nil || s.FileMtime == nil || removed[*s.FilePath] {
+		if s.FilePath == nil || s.FileMtime == nil {
 			continue
 		}
 		path := *s.FilePath
@@ -184,10 +178,7 @@ func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter
 			return nil, fmt.Errorf("finding unchanged candidates: %w", err)
 		}
 	}
-	if removed == nil {
-		return candidates, checkPruneIDs(filter.IDs, candidates)
-	}
-	return candidates, nil
+	return candidates, checkPruneIDs(filter.IDs, candidates)
 }
 
 func confirm(r io.Reader, w io.Writer, msg string) bool {
@@ -308,8 +299,8 @@ func pruneFilePaths(sessions []db.Session, shared map[string]bool) []*db.Session
 	return paths
 }
 
-func deleteFiles(paths []*db.Session) (map[string]bool, int64) {
-	removed := make(map[string]bool)
+func deleteFiles(paths []*db.Session) (int, int64) {
+	var removed int
 	var reclaimed int64
 
 	for _, s := range paths {
@@ -328,7 +319,7 @@ func deleteFiles(paths []*db.Session) (map[string]bool, int64) {
 			}
 			continue
 		}
-		removed[path] = true
+		removed++
 		reclaimed += info.Size()
 
 		// Remove parent directory if empty (session subdirs).

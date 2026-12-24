@@ -186,7 +186,7 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 	}
 	kept := keptSourceFiles(sessions, nil)
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Empty(t, removed)
+	assert.Zero(t, removed)
 	assert.Zero(t, reclaimed)
 	assert.Equal(t, 1, kept)
 	assert.FileExists(t, path)
@@ -201,7 +201,7 @@ func TestDeleteFilesDoesNotSplitHashDirectory(t *testing.T) {
 	}
 	kept := keptSourceFiles(sessions, nil)
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Empty(t, removed)
+	assert.Zero(t, removed)
 	assert.Zero(t, reclaimed)
 	assert.Zero(t, kept)
 	assert.FileExists(t, prefix)
@@ -647,7 +647,7 @@ func TestDeleteFilesRemovesFiles(t *testing.T) {
 	}
 
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Len(t, removed, 1)
+	assert.Equal(t, 1, removed)
 	assert.Equal(t, int64(9), reclaimed)
 
 	// File should be gone.
@@ -666,7 +666,7 @@ func TestDeleteFilesMissingFile(t *testing.T) {
 	}
 
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Empty(t, removed)
+	assert.Zero(t, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
 
@@ -677,7 +677,7 @@ func TestDeleteFilesNilPath(t *testing.T) {
 	}
 
 	removed, reclaimed := deleteFiles(pruneFilePaths(sessions, nil))
-	assert.Empty(t, removed)
+	assert.Zero(t, removed)
 	assert.Equal(t, int64(0), reclaimed)
 }
 
@@ -763,7 +763,10 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 				files := pruneFilePaths(candidates, nil)
 				require.Len(t, files, 1)
 				change()
-				require.NoError(t, p.deleteCandidates(t.Context(), &filter, candidates, files, nil))
+				require.NoError(t, p.deleteCandidates(t.Context(), candidates, files, nil))
+				assert.FileExists(t, path)
+				assert.Contains(t, out.String(), "Deleted 3 sessions, removed 0 files")
+				return
 			} else {
 				if stage == "prompt" {
 					p.In = pruneConfirmation(change)
