@@ -396,11 +396,11 @@
   "subagent_inline_label": "Alt agent sessiyası",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} mesaj",
-        "countPlural=other": "{count} mesaj"
+        "countPlural=one": "{countLabel} mesaj",
+        "countPlural=other": "{countLabel} mesaj"
       }
     }
   ],

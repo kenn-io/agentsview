@@ -394,11 +394,11 @@
   "subagent_inline_label": "Subagent session",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} message",
-        "countPlural=other": "{count} messages"
+        "countPlural=one": "{countLabel} message",
+        "countPlural=other": "{countLabel} messages"
       }
     }
   ],

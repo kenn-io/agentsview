@@ -123,6 +123,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     tokenSourceSession
       ? m.subagent_inline_message_count({
           count: tokenSourceSession.message_count,
+          countLabel: formatFullCount(tokenSourceSession.message_count),
         })
       : null,
   );
@@ -373,6 +374,11 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .subagent-cut-off,
   .subagent-error {
     padding-inline: 16px;
+  }
+
+  /* Sits between the header and the first message, not in a panel of its own. */
+  .subagent-cut-off {
+    padding-block: 0;
   }
 
   .subagent-error {

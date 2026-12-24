@@ -214,6 +214,7 @@ describe("SubagentInline", () => {
 
     const status = document.querySelector(".subagent-status")?.textContent?.trim();
     expect(status).toBe(verb === "shows" ? "First 1,000 of 1,200 messages" : undefined);
+    expect(document.body.textContent).toContain(`${total.toLocaleString("en-US")} messages`);
     unmount(component);
   });
 
