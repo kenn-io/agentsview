@@ -26,6 +26,9 @@
 
   let { showPageFilters = true }: Props = $props();
 
+  // A URL can repeat a value in a list filter; each value gets one chip.
+  const unique = (values: string[]) => [...new Set(values)];
+
   const project = $derived(
     showPageFilters || analytics.projectMatchesSessions ? analytics.project : "",
   );
@@ -36,18 +39,18 @@
   );
   const selectedAgents = $derived(
     (showPageFilters || analytics.agentMatchesSessions) && analytics.agent
-      ? analytics.agent.split(",")
+      ? unique(analytics.agent.split(","))
       : [],
   );
   const selectedModels = $derived(
     showPageFilters && analytics.model
-      ? analytics.model.split(",").filter((model) => model.length > 0)
+      ? unique(analytics.model.split(",").filter((model) => model.length > 0))
       : [],
   );
-  const selectedMachines = $derived(sessions.selectedMachines);
+  const selectedMachines = $derived(unique(sessions.selectedMachines));
   const selectedBranches = $derived(
     analytics.branch
-      ? analytics.branch.split(BRANCH_LIST_SEP).map((token) => ({
+      ? unique(analytics.branch.split(BRANCH_LIST_SEP)).map((token) => ({
           token,
           label: branchTokenLabel(token, m.shared_no_branch()),
         }))
@@ -56,7 +59,7 @@
 
   const selectedStatuses = $derived(
     analytics.termination
-      ? analytics.termination.split(",").filter((s) => s.length > 0)
+      ? unique(analytics.termination.split(",").filter((s) => s.length > 0))
       : [],
   );
 
@@ -223,7 +226,7 @@
       </button>
     {/each}
 
-    {#each selectedAgents as agent}
+    {#each selectedAgents as agent (agent)}
       <button
         class="filter-chip"
         onclick={() => analytics.toggleAgent(agent)}

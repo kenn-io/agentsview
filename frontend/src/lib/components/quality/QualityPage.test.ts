@@ -12,7 +12,7 @@ import { events } from "../../stores/events.svelte.js";
 import { AnalyticsService, MetadataService } from "../../api/generated/index.js";
 import type { DbSignalsAnalyticsResponse as SignalsAnalyticsResponse } from "../../api/generated/index.js";
 import { sync } from "../../stores/sync.svelte.js";
-import { branchFilterToken } from "../../branchFilters.js";
+import { BRANCH_LIST_SEP, branchFilterToken } from "../../branchFilters.js";
 
 // @ts-ignore
 import QualityPage from "./QualityPage.svelte";
@@ -333,18 +333,71 @@ describe("QualityPage", () => {
     }
   });
 
-  it("shows the chips when the carried agent list repeats a name", async () => {
+  it("shows one chip per value when carried lists repeat one", async () => {
     const savedFilters = sessions.filters;
-    sessions.filters = { ...savedFilters, agent: "claude,claude" };
+    const branch = branchFilterToken("pl1:sha256:alpha", "main");
+    sessions.filters = {
+      ...savedFilters,
+      agent: "claude,claude",
+      branch: [branch, branch].join(BRANCH_LIST_SEP),
+      termination: "active,active",
+    };
 
     try {
       component = mount(QualityPage, { target: document.body });
       await tick();
 
-      expect(screen.getAllByTitle("Remove Claude filter")).toHaveLength(2);
+      expect(screen.getAllByTitle("Remove Claude filter")).toHaveLength(1);
+      expect(screen.getAllByTitle(/^Remove .*main filter$/)).toHaveLength(1);
+      expect(screen.getAllByTitle("Remove Active from status filter")).toHaveLength(1);
     } finally {
       sessions.filters = savedFilters;
       analytics.agent = "";
+      analytics.branch = "";
+      analytics.termination = "";
+    }
+  });
+
+  it("chips the Sessions filters while the saved machine filter is being checked", async () => {
+    const requests: string[][] = [];
+    vi.mocked(analytics.fetchSignalsForQuality).mockImplementation(async () => {
+      requests.push([analytics.machine, analytics.termination]);
+    });
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    vi.spyOn(sessions, "loadProjects").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    const metadata =
+      Promise.withResolvers<Awaited<ReturnType<typeof MetadataService.getApiV1Machines>>>();
+    vi.spyOn(MetadataService, "getApiV1Machines").mockReturnValue(metadata.promise);
+    router.params = { machine: "Workstation", termination: "active" };
+    const savedFilters = sessions.filters;
+    const savedMachine = analytics.machine;
+    sessions.initFromParams(router.params);
+    analytics.termination = "unclean";
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      expect(screen.queryByTitle("Remove Unclean from status filter")).toBeNull();
+      expect(screen.getByTitle("Remove Active from status filter")).not.toBeNull();
+      expect(requests).toEqual([]);
+
+      metadata.resolve({
+        machines: ["id-a"],
+        resolved_machines: ["id-a"],
+        machine_labels: { "id-a": "Workstation" },
+        machine_aliases: {},
+      });
+      await sessions.loadMachines();
+      await tick();
+
+      expect(requests).toEqual([["id-a", "active"]]);
+    } finally {
+      if (component) await unmount(component);
+      component = undefined;
+      sessions.filters = savedFilters;
+      analytics.machine = savedMachine;
+      analytics.termination = "";
     }
   });
 

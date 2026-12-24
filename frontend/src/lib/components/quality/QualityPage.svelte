@@ -258,6 +258,9 @@
   }
 
   function fetchQualitySignals() {
+    // The effect below fetches once the saved machine filter has been checked.
+    fetchDeferred = sessions.machineFilterPending;
+    if (fetchDeferred) return;
     analytics.fetchSignalsForQuality();
     const state = currentQualityPanelDate();
     if (state?.mode === "rolling" && qualityDateIntentEstablished) {
@@ -283,12 +286,6 @@
     analytics.automatedScope = scope;
     analytics.includeAutomated = scope !== "human";
     fetchQualitySignals();
-  }
-
-  function reloadAfterChipChange() {
-    // The effect below reloads once the saved machine filter has been checked.
-    if (sessions.machineFilterPending) fetchDeferred = true;
-    else fetchQualitySignals();
   }
 
   function handleRefresh() {
@@ -323,9 +320,8 @@
   onMount(() => {
     seedQualityYoke();
     sessions.refreshFilterOptions();
-    analytics.setFilterChangeHandler(reloadAfterChipChange);
-    fetchDeferred = sessions.machineFilterPending;
-    if (!fetchDeferred) fetchQualitySignals();
+    analytics.setFilterChangeHandler(fetchQualitySignals);
+    fetchQualitySignals();
     unsubEvents = events.subscribeDebounced(refreshAfterEvent);
   });
 
@@ -348,8 +344,9 @@
       includeAutomated: f.includeAutomated,
       automatedScope: (f.includeAutomated ? "all" : "human") as AutomatedScope,
     };
-    const deferred = fetchDeferred;
-    if (sessions.machineFilterPending) return;
+    // Copied even while the machine filter is being checked, so the chips and
+    // pickers never show filters other than the ones they change.
+    const deferred = fetchDeferred && !sessions.machineFilterPending;
 
     untrack(() => {
       const edits = Object.entries(header).filter(
@@ -359,7 +356,6 @@
       );
       appliedHeader = header;
       if (edits.length === 0 && !deferred) return;
-      fetchDeferred = false;
       Object.assign(analytics, Object.fromEntries(edits));
       fetchQualitySignals();
     });
