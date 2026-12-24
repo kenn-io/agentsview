@@ -434,6 +434,21 @@ AgentsView reports that as a failure instead of skipping the host.
   client or new OpenSSH wording, AgentsView reports an unreachable host as a
   failure instead of skipping it.
 
+## Unsupported agents
+
+Over HTTP or SSH, remote sync skips Goose, Forge, Charm Crush, Warp, Piebald,
+Devin, ZCode, Freebuff Desktop, Omnigent, Trae, Augure Desktop, Cursor IDE, and
+Codex Cloud. Their sessions and costs don't reach the collector.
+
+When the remote has folders for any of these agents, the sync names them:
+
+```text
+Skipped Goose, Warp on devbox: not supported by remote sync
+```
+
+An HTTP remote running an older AgentsView version doesn't report them, so the
+sync prints nothing.
+
 ## Incremental sync
 
 Starting in 0.37.4, HTTP remote sync keeps a persistent mirror of each remote

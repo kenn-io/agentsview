@@ -686,6 +686,9 @@ destination = "user@devbox.example.com" # optional; defaults to host
 interval = "15m" # optional; zero or omitted means manual sync only
 ```
 
+Both transports skip some agents. See
+[Unsupported agents](/docs/remote-access/#unsupported-agents).
+
 An archive-owning PostgreSQL push watcher collects positive-interval hosts at
 startup and on their intervals. Each scheduled remote pull (in both the daemon
 and the push watcher) is bounded by a 1-hour timeout once it starts, excluding

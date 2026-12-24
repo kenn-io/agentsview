@@ -450,6 +450,27 @@ func TestHTTPSyncFullArchiveExtractsOnlyManifestFetchSet(t *testing.T) {
 		"a full transfer must not mutate paths absent from the manifest delta")
 }
 
+func TestRemoteSyncReportsUnsupportedAgents(t *testing.T) {
+	targets, err := ResolveTargets(t.Context(), config.Config{AgentDirs: map[parser.AgentType][]string{
+		parser.AgentGoose: {t.TempDir(), t.TempDir()}, parser.AgentTrae: {t.TempDir()}, parser.AgentWarp: {filepath.Join(t.TempDir(), "missing")},
+	}})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"Goose", "Trae"}, targets.UnsupportedAgents)
+	remote := newMirrorTestRemote(t)
+	remote.targets.UnsupportedAgents = []string{"Goose", "Trae"}
+	_, hs := newMirrorSync(t, remote, t.TempDir())
+	var skipped []string
+	hs.Progress = func(p syncpkg.Progress) {
+		if strings.HasPrefix(p.Detail, "Skipped ") {
+			skipped = append(skipped, p.Detail)
+		}
+	}
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prepared.Close())
+	assert.Equal(t, []string{"Skipped Goose, Trae on devbox: not supported by remote sync"}, skipped)
+}
+
 func TestPrepareHTTPSyncReportsManifestComparisonBeforeTransfer(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "a.jsonl",

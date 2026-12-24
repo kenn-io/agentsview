@@ -936,8 +936,7 @@ token = "remote-token"
 	originalHTTP := runRemoteHostSync
 	runRemoteHostSync = func(
 		_ context.Context, _ config.Config, _ *db.DB,
-		rh config.RemoteHost, full bool,
-	) (remotesync.SyncStats, error) {
+		rh config.RemoteHost, full bool, _ agentsync.ProgressFunc) (remotesync.SyncStats, error) {
 		httpCalls++
 		assert.Equal(t, config.RemoteHost{Host: "one-box", URL: "https://one.example.test", Token: "remote-token"}, rh)
 		assert.True(t, full)
@@ -1056,6 +1055,19 @@ func TestRunRemoteHostsSkipsOfflineConfiguredHTTPHost(t *testing.T) {
 	})
 }
 
+func TestRunRemoteSyncOncePrintsSkippedAgents(t *testing.T) {
+	original := runRemoteHostSync
+	t.Cleanup(func() { runRemoteHostSync = original })
+	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, progress agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+		progress(agentsync.Progress{Detail: "Skipped Goose on devbox: not supported by remote sync"})
+		return remotesync.SyncStats{}, nil
+	}
+	out := captureStdout(t, func() {
+		require.NoError(t, runRemoteSyncOnce(t.Context(), config.Config{}, nil, config.RemoteHost{Host: "devbox"}, false))
+	})
+	assert.Equal(t, "  Skipped Goose on devbox: not supported by remote sync\n", out)
+}
+
 func TestRunRemoteSyncOnceDispatchesHTTP(t *testing.T) {
 	var called config.RemoteHost
 	restore := stubRemoteHostSyncForTest(t, func(
@@ -1109,7 +1121,7 @@ func TestRunRemoteSyncTransportRejectsUnknownTransportBeforeSync(t *testing.T) {
 	t.Parallel()
 	_, err := runRemoteSyncTransport(
 		t.Context(), config.Config{DataDir: t.TempDir()}, nil,
-		config.RemoteHost{Host: "devbox", Transport: "sftp"}, false,
+		config.RemoteHost{Host: "devbox", Transport: "sftp"}, false, nil,
 	)
 
 	require.EqualError(t, err, `invalid remote transport "sftp"; use http or ssh`)
@@ -1154,7 +1166,7 @@ func TestRunRemoteHostSyncHTTPRequiresExplicitHTTPToken(t *testing.T) {
 			Transport: config.RemoteTransportHTTP,
 			URL:       ts.URL,
 		},
-		false,
+		false, nil,
 	)
 
 	require.Error(t, err)
@@ -1173,8 +1185,7 @@ func stubRemoteHostSyncForTest(
 		_ config.Config,
 		_ *db.DB,
 		rh config.RemoteHost,
-		full bool,
-	) (remotesync.SyncStats, error) {
+		full bool, _ agentsync.ProgressFunc) (remotesync.SyncStats, error) {
 		return fn(ctx, rh, full)
 	}
 	return func() { runRemoteHostSync = orig }
@@ -1206,7 +1217,7 @@ func TestRunRemoteSyncTransportRetainsFailedHTTPCleanupUntilReleased(t *testing.
 	rh := config.RemoteHost{Host: "alpha", Transport: config.RemoteTransportHTTP}
 
 	_, err := runRemoteSyncTransport(
-		t.Context(), config.Config{}, nil, rh, false,
+		t.Context(), config.Config{}, nil, rh, false, nil,
 	)
 	require.Same(t, owner, err)
 	assert.Equal(t, 1, owner.retries,
@@ -1214,7 +1225,7 @@ func TestRunRemoteSyncTransportRetainsFailedHTTPCleanupUntilReleased(t *testing.
 	assert.Equal(t, 1, runs)
 
 	stats, err := runRemoteSyncTransport(
-		t.Context(), config.Config{}, nil, rh, false,
+		t.Context(), config.Config{}, nil, rh, false, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced)
@@ -1250,7 +1261,7 @@ func TestRunRemoteHostsStopsOnPendingHTTPCleanupWithoutMisattribution(t *testing
 	t.Cleanup(restore)
 	run := func(rh config.RemoteHost, full bool) error {
 		_, err := runRemoteSyncTransport(
-			t.Context(), config.Config{}, nil, rh, full,
+			t.Context(), config.Config{}, nil, rh, full, nil,
 		)
 		return err
 	}
@@ -2834,7 +2845,7 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 			URL:   ts.URL,
 			Token: "remote-token",
 		},
-		false,
+		false, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, manifestRequests,

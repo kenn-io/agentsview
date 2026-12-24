@@ -436,8 +436,10 @@ func runRemoteSyncOnce(
 	ctx context.Context, appCfg config.Config, database *db.DB,
 	rh config.RemoteHost, full bool,
 ) error {
+	progress := newRemoteProgressPrinter(os.Stdout, time.Now)
+	defer progress.Finish()
 	_, err := runRemoteSyncTransport(
-		ctx, appCfg, database, rh, full,
+		ctx, appCfg, database, rh, full, progress.Print,
 	)
 	return err
 }
@@ -448,9 +450,10 @@ func runRemoteSyncTransport(
 	database *db.DB,
 	rh config.RemoteHost,
 	full bool,
+	progress sync.ProgressFunc,
 ) (remotesync.SyncStats, error) {
 	return runRemoteSyncTransportWithCleanup(
-		ctx, appCfg, database, rh, full, true,
+		ctx, appCfg, database, rh, full, true, progress,
 	)
 }
 
@@ -461,12 +464,13 @@ func runRemoteSyncTransportWithCleanup(
 	rh config.RemoteHost,
 	full bool,
 	acquireHTTPCleanup bool,
+	progress sync.ProgressFunc,
 ) (remotesync.SyncStats, error) {
 	if !acquireHTTPCleanup {
-		return runRemoteHostSync(ctx, appCfg, database, rh, full)
+		return runRemoteHostSync(ctx, appCfg, database, rh, full, progress)
 	}
 	return httpRemoteCleanupRegistry.Run(func() (remotesync.SyncStats, error) {
-		return runRemoteHostSync(ctx, appCfg, database, rh, full)
+		return runRemoteHostSync(ctx, appCfg, database, rh, full, progress)
 	})
 }
 
@@ -536,12 +540,17 @@ func (l *preparedHTTPRebuildLeaseCLI) Commit() error {
 	return nil
 }
 
+func runBackgroundRemoteSync(ctx context.Context, cfg config.Config, database *db.DB, host config.RemoteHost, full bool) (remotesync.SyncStats, error) {
+	return runRemoteHostSync(ctx, cfg, database, host, full, nil)
+}
+
 var runRemoteHostSync = func(
 	ctx context.Context,
 	appCfg config.Config,
 	database *db.DB,
 	rh config.RemoteHost,
 	full bool,
+	progress sync.ProgressFunc,
 ) (remotesync.SyncStats, error) {
 	source, err := remotesource.For(rh, remotesource.Options{
 		Version: version, DataDir: appCfg.DataDir,
@@ -554,6 +563,7 @@ var runRemoteHostSync = func(
 		fullReason = remotesync.FullImportExplicit
 	}
 	return remotesync.RemoteSync{
+		Progress:                progress,
 		Host:                    rh.Host,
 		Source:                  source,
 		Full:                    full,
@@ -677,7 +687,7 @@ func runConfiguredLocalAndRemotes(
 		},
 		progress,
 		func(rh config.RemoteHost, remoteFull bool) error {
-			_, err := runRemoteSyncTransport(ctx, appCfg, database, rh, remoteFull)
+			_, err := runRemoteSyncTransport(ctx, appCfg, database, rh, remoteFull, progress)
 			return err
 		},
 	)
@@ -747,7 +757,7 @@ func pgWatchStartupSync(cfg config.Config, database *db.DB, hosts []config.Remot
 			func(host config.RemoteHost, _ bool) error {
 				attemptCtx, cancel := context.WithTimeout(ctx, scheduledRemoteSyncTimeout)
 				defer cancel()
-				_, hostErr := fullPulls.run(runRemoteHostSync)(attemptCtx, cfg, database, host, false)
+				_, hostErr := fullPulls.run(runBackgroundRemoteSync)(attemptCtx, cfg, database, host, false)
 				if _, ok := errors.AsType[interface {
 					error
 					RetryCleanup() error
