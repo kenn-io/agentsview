@@ -121,10 +121,12 @@ function envelopeRun(
 }
 
 /** Parses the text between folded envelopes on its own, so no marker spans a fold. */
-function segmentsAroundFolds(text: string, folds: Match[], hasToolUse: boolean): ContentSegment[] {
-  const between = (gap: string) =>
-    gap.trim() ? parseBody(gap.replace(/^\s*\n/, ""), hasToolUse, true) : [];
-  const segments: ContentSegment[] = [];
+function segmentsAroundFolds<S>(
+  text: string,
+  folds: Match[],
+  parseGap: (gap: string) => S[],
+): (S | ContentSegment)[] {
+  const segments: (S | ContentSegment)[] = [];
   let pos = 0;
   for (const fold of folds) {
     segments.push(...parseGap(text.slice(pos, fold.start)), fold.segment);
@@ -617,7 +619,9 @@ export function parseContent(
 
   const folds = isUser ? foldedXmlMatches(text) : [];
   const segments = folds.length
-    ? segmentsAroundFolds(text, folds, hasToolUse)
+    ? segmentsAroundFolds(text, folds, (gap) =>
+        gap.trim() ? parseBody(gap.replace(/^\s*\n/, ""), hasToolUse, true) : [],
+      )
     : parseBody(text, hasToolUse, isUser);
   if (cacheKey) segmentCache.set(cacheKey, segments);
   return segments;
@@ -627,6 +631,68 @@ function parseBody(text: string, hasToolUse: boolean, isUser: boolean): ContentS
   const matches = extractMatches(text, hasToolUse, isUser);
   if (!matches.length) return [{ type: "text", content: text.trimEnd() }];
   return mergeThinking(buildSegments(text, resolveOverlaps(matches)));
+}
+
+function imageRunMatches(text: string): Match<ImagesSegment>[] {
+  const matches: Match<ImagesSegment>[] = [];
+  let start = -1;
+  let end = 0;
+  const close = () => {
+    if (start < 0) return;
+    const content = text.slice(start, end);
+    const { groups } = splitUserImageLines(content);
+    matches.push({ start, end, segment: { type: "images", content, groups } });
+    start = -1;
+  };
+  let pos = 0;
+  for (const line of text.split("\n")) {
+    if (splitUserImageLines(line).groups.length > 0) {
+      if (start < 0) start = pos;
+      end = pos + line.length;
+    } else {
+      close();
+    }
+    pos += line.length + 1;
+  }
+  close();
+  return matches;
+}
+
+/** Splits typed text at closed code fences and picture lines, keeping the rest literal. */
+function typedSegments(text: string, afterBlock: boolean): PromptSegment[] {
+  const blocks = resolveOverlaps<PromptSegment>([
+    ...codeBlockMatches(text, []),
+    ...imageRunMatches(text),
+  ]);
+  const segments: PromptSegment[] = [];
+  let pos = 0;
+  const addText = (end: number, next?: PromptSegment) => {
+    let content = text.slice(pos, end);
+    // The newline that ends a block's last line is part of the block.
+    if (afterBlock || pos > 0) content = content.replace(/^\n/, "");
+    // So is the indent of a fence.
+    if (next?.type === "code") content = content.replace(/[ \t]+$/, "");
+    if (content) segments.push({ type: "text", content });
+  };
+  for (const block of blocks) {
+    addText(block.start, block.segment);
+    segments.push(block.segment);
+    pos = block.end;
+  }
+  addText(text.length);
+  return segments;
+}
+
+/**
+ * Parses a prompt someone typed, which shows as written: only closed code
+ * fences, folded harness envelopes, and picture lines are blocks.
+ */
+export function parseTypedPrompt(text: string): PromptSegment[] {
+  const folds = foldedXmlMatches(text);
+  if (folds.length === 0) return typedSegments(text, false);
+  // Folds start the message, so any other text follows one, and whitespace
+  // alone between them is the harness's.
+  return segmentsAroundFolds(text, folds, (gap) => (gap.trim() ? typedSegments(gap, true) : []));
 }
 
 /** Parses a stored message, separating attachments and folding harness envelopes in user turns. */
