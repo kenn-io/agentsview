@@ -9,9 +9,9 @@ import (
 	"go.kenn.io/agentsview/internal/signals"
 )
 
-func TestFailedCodexPatchesTriggerRetryLoop(t *testing.T) {
+func TestFailedCodexPatchesTriggerRunawayLoop(t *testing.T) {
 	var calls []RawToolCall
-	for i := range 3 {
+	for i := range 12 {
 		calls = append(calls, RawToolCall{
 			MessageOrdinal: i, ToolName: "apply_patch", InputJSON: "patch",
 			EventStatus: "completed", LastEventSource: "custom_tool_call_output",
@@ -20,8 +20,11 @@ func TestFailedCodexPatchesTriggerRetryLoop(t *testing.T) {
 	}
 	in := BuildSessionInput("s1", Dims{Agent: "codex"}, false, nil, calls, BuildOptions{})
 	got := DetectPatterns("s1", false, in.Patterns)
-	require.Len(t, got, 1)
-	assert.Equal(t, "pattern.retry_loop", got[0].Detector)
+	var detectors []string
+	for _, finding := range got {
+		detectors = append(detectors, finding.Detector)
+	}
+	assert.Contains(t, detectors, PatternDetector(PatternRunawayLoop))
 }
 
 func TestCodexPatchRowsDoNotInterruptRetryFinding(t *testing.T) {
