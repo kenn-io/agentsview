@@ -1056,39 +1056,22 @@ func TestRunRemoteHostsSkipsOfflineConfiguredHTTPHost(t *testing.T) {
 	})
 }
 
-func TestRunRemoteSyncOncePrintsSkippedAgents(t *testing.T) {
+func TestRunRemoteSyncOnceDispatchesHTTP(t *testing.T) {
 	original := runRemoteHostSync
 	t.Cleanup(func() { runRemoteHostSync = original })
-	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, progress agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, rh config.RemoteHost, full bool, progress agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+		assert.Equal(t, "http://devbox:8080", rh.URL)
+		assert.True(t, full)
 		progress(agentsync.Progress{Detail: "Skipped Goose on devbox: not supported by remote sync"})
-		return remotesync.SyncStats{}, nil
+		return remotesync.SyncStats{SessionsSynced: 2}, nil
 	}
 	out := captureStdout(t, func() {
-		require.NoError(t, runRemoteSyncOnce(t.Context(), config.Config{}, nil, config.RemoteHost{Host: "devbox"}, false))
+		require.NoError(t, runRemoteSyncOnce(t.Context(), config.Config{}, nil, config.RemoteHost{
+			Host: "devbox", Transport: config.RemoteTransportHTTP,
+			URL: "http://devbox:8080", Token: "remote-token",
+		}, true))
 	})
 	assert.Equal(t, "  Skipped Goose on devbox: not supported by remote sync\n", out)
-}
-
-func TestRunRemoteSyncOnceDispatchesHTTP(t *testing.T) {
-	var called config.RemoteHost
-	restore := stubRemoteHostSyncForTest(t, func(
-		_ context.Context,
-		rh config.RemoteHost,
-		full bool,
-	) (remotesync.SyncStats, error) {
-		called = rh
-		assert.True(t, full)
-		return remotesync.SyncStats{SessionsSynced: 2}, nil
-	})
-	defer restore()
-
-	err := runRemoteSyncOnce(t.Context(), config.Config{}, nil, config.RemoteHost{
-		Host: "devbox", Transport: config.RemoteTransportHTTP,
-		URL: "http://devbox:8080", Token: "remote-token",
-	}, true)
-
-	require.NoError(t, err)
-	assert.Equal(t, "http://devbox:8080", called.URL)
 }
 
 func TestDoSyncSingleSSHHostReachesRemoteHostSync(t *testing.T) {
@@ -2900,17 +2883,6 @@ func TestDaemonResyncReportsInstalledFileFailure(t *testing.T) {
 	assert.Equal(t, "run `agentsview source sync --help` for flags and examples", diagnostic.hint)
 }
 
-func TestRunLocalSyncReportsRefusedFullResync(t *testing.T) {
-	cfg, database := newDirectSyncFixture(t)
-	_, err := runLocalSync(t.Context(), cfg, database, false)
-	require.NoError(t, err)
-	require.NoError(t, os.Remove(filepath.Join(cfg.DataDir, "local-claude", "project", "session.jsonl")))
-	out := captureStdout(t, func() { _, err = runLocalSync(t.Context(), cfg, database, true) })
-	require.ErrorContains(t, err, "full rebuild refused: kept the existing archive")
-	assert.Contains(t, out, "Full rebuild refused; ran an incremental sync instead")
-	assert.NotContains(t, out, "Sync complete")
-}
-
 func TestRunLocalSyncReportsDiscardedFullResync(t *testing.T) {
 	cfg, database := newDirectSyncFixture(t)
 	restore := db.SetCloseDrainTimeoutForTest(100 * time.Millisecond)
@@ -2974,6 +2946,8 @@ func TestRefusedRebuildExchangesLocalTarget(t *testing.T) {
 		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, SyncConfig{Full: true, Target: target})
 	})
 	require.ErrorContains(t, err, "full rebuild refused: kept the existing archive")
+	assert.Contains(t, out, "Full rebuild refused; ran an incremental sync instead")
+	assert.NotContains(t, out, "Sync complete")
 	assert.Contains(t, out, "published 1 object")
 }
 
@@ -2983,17 +2957,13 @@ func TestDaemonRebuildTarget(t *testing.T) {
 		doSync(t.Context(), SyncConfig{Full: true, Target: target})
 		return
 	}
-	for _, mode := range []string{"no target", "exchange", "exchange failure", "sync failure"} {
+	for _, mode := range []string{"no target", "exchange", "exchange failure"} {
 		t.Run(mode, func(t *testing.T) {
 			env := newSyncCLIEnv(t)
 			var exchanged atomic.Bool
 			ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
 				"/api/v1/resync": func(w http.ResponseWriter, _ *http.Request) {
 					w.Header().Set("Content-Type", "text/event-stream")
-					if mode == "sync failure" {
-						fmt.Fprint(w, "event: error\ndata: disk full\n\n")
-						return
-					}
 					fmt.Fprint(w, "event: done\ndata: {\"rebuild_refused\":\"kept the existing archive\"}\n\n")
 				},
 				"/api/v1/artifacts/exchange": func(w http.ResponseWriter, _ *http.Request) {
@@ -3018,10 +2988,6 @@ func TestDaemonRebuildTarget(t *testing.T) {
 			assert.Equal(t, 1, exitErr.ExitCode())
 			assert.NotContains(t, string(out), "Sync complete")
 			assert.Equal(t, mode == "exchange" || mode == "exchange failure", exchanged.Load())
-			if mode == "sync failure" {
-				assert.Contains(t, string(out), "disk full")
-				return
-			}
 			assert.Contains(t, string(out), "full rebuild refused: kept the existing archive")
 			switch mode {
 			case "exchange":

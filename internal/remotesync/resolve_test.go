@@ -131,7 +131,8 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {claudeDir, missingDir},
 			parser.AgentCodex:  {codexDir},
-			parser.AgentDevin:  {devinDir},
+			parser.AgentDevin:  {devinDir, t.TempDir()},
+			parser.AgentGoose:  {missingDir},
 			parser.AgentWarp:   {warpDir},
 			parser.AgentAider:  {aiderRoot},
 			parser.AgentZed:    {filepath.Join(root, "zed")},
@@ -143,6 +144,7 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 
 	assert.Equal(t, []string{claudeDir}, targets.Dirs[parser.AgentClaude])
 	assert.Equal(t, []string{codexDir}, targets.Dirs[parser.AgentCodex])
+	assert.ElementsMatch(t, []string{"Devin", "Warp"}, targets.UnsupportedAgents)
 	assert.NotContains(t, targets.Dirs, parser.AgentDevin)
 	assert.NotContains(t, targets.Dirs, parser.AgentWarp)
 	assert.Equal(t, []string{aiderHistory}, targets.Dirs[parser.AgentAider])

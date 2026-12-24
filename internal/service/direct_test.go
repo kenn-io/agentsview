@@ -2011,51 +2011,51 @@ func TestDirectBackendSyncPathParentTraversal(t *testing.T) {
 
 func TestDirectBackendSyncUnreadablePath(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("requires Unix file permissions and an unprivileged reader")
-	}
-	for _, filename := range []string{"example.json", "example.messages.json"} {
-		for _, saved := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/saved=%t", filename, saved), func(t *testing.T) {
-				t.Parallel()
-				d := dbtest.OpenTestDB(t)
-				root := t.TempDir()
-				engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"})
-				t.Cleanup(engine.Close)
-				svc := service.NewDirectBackend(d, engine)
-				dir := filepath.Join(root, "data", "sessions", "example")
-				path := filepath.Join(dir, "example.json")
-				dbtest.WriteTestFile(t, path, []byte(`{"session_id":"example","cwd":"/workspace","started_at":"2026-09-12T10:00:00Z"}`))
-				dbtest.WriteTestFile(t, filepath.Join(dir, "example.messages.json"), []byte(`{"version":1,"messages":[{"id":"m1","role":"user","content":[{"type":"text","text":"start"}],"ts":1000}]}`))
-				if saved {
+	for _, tc := range []struct {
+		name, filename   string
+		saved, malformed bool
+	}{
+		{name: "session", filename: "example.json"},
+		{name: "messages", filename: "example.messages.json"},
+		{name: "saved messages", filename: "example.messages.json", saved: true},
+		{name: "remembered parse failure", filename: "example.json", malformed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if !tc.malformed && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
+				t.Skip("requires Unix file permissions and an unprivileged reader")
+			}
+			d := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"})
+			t.Cleanup(engine.Close)
+			svc := service.NewDirectBackend(d, engine)
+			dir := filepath.Join(root, "data", "sessions", "example")
+			path := filepath.Join(dir, "example.json")
+			dbtest.WriteTestFile(t, path, []byte(`{"session_id":"example","cwd":"/workspace","started_at":"2026-09-12T10:00:00Z"}`))
+			dbtest.WriteTestFile(t, filepath.Join(dir, "example.messages.json"), []byte(`{"version":1,"messages":[{"id":"m1","role":"user","content":[{"type":"text","text":"start"}],"ts":1000}]}`))
+			failedPath := filepath.Join(dir, tc.filename)
+			if tc.malformed {
+				dbtest.WriteTestFile(t, path, []byte(`{"session_id":}`))
+				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Failed)
+				require.Zero(t, engine.SyncAll(t.Context(), nil).Failed, "background syncs skip a remembered failure")
+			} else {
+				if tc.saved {
 					require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 				}
-				require.NoError(t, os.Chmod(filepath.Join(dir, filename), 0))
-				_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
-				require.ErrorContains(t, err, filepath.Join(dir, filename))
+				require.NoError(t, os.Chmod(failedPath, 0))
+			}
+			_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
+			require.ErrorContains(t, err, failedPath)
+			require.NotErrorIs(t, err, service.ErrSessionNotFound)
+			if !tc.malformed {
 				require.ErrorContains(t, err, "permission denied")
-			})
-		}
+				if failedPath == path {
+					require.ErrorIs(t, err, fs.ErrPermission)
+				}
+			}
+		})
 	}
-}
-
-func TestDirectBackendSyncPathReportsRememberedParseFailure(t *testing.T) {
-	t.Parallel()
-	d := dbtest.OpenTestDB(t)
-	root := t.TempDir()
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"})
-	t.Cleanup(engine.Close)
-	svc := service.NewDirectBackend(d, engine)
-	dir := filepath.Join(root, "data", "sessions", "example")
-	path := filepath.Join(dir, "example.json")
-	dbtest.WriteTestFile(t, path, []byte(`{"session_id":}`))
-	dbtest.WriteTestFile(t, filepath.Join(dir, "example.messages.json"), []byte(`{"version":1,"messages":[]}`))
-	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Failed)
-	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed, "background syncs skip a remembered failure")
-
-	_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
-	require.ErrorContains(t, err, path)
-	require.NotErrorIs(t, err, service.ErrSessionNotFound)
 }
 
 func TestDirectBackendSyncPathIgnoresBrokenSibling(t *testing.T) {
@@ -2089,13 +2089,6 @@ func TestDirectBackendSyncPathIgnoresBrokenSibling(t *testing.T) {
 	assert.Equal(t, "hermes:healthy", detail.ID)
 	_, err = svc.Sync(t.Context(), service.SyncInput{Path: parser.VirtualSourcePath(path, "broken")})
 	require.ErrorContains(t, err, "scan hermes message")
-
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		return
-	}
-	require.NoError(t, os.Chmod(path, 0))
-	_, err = svc.Sync(t.Context(), service.SyncInput{Path: parser.VirtualSourcePath(path, "healthy")})
-	require.ErrorIs(t, err, fs.ErrPermission)
 }
 
 func TestDirectBackendSyncPathWaitsAsLiveSync(t *testing.T) {

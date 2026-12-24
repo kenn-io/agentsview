@@ -2719,6 +2719,7 @@ func TestReconcileWatchRootsParseFailureCannotAcknowledgeComplete(t *testing.T) 
 	err := engine.ReconcileWatchRoots(t.Context(), []string{root}, false)
 
 	require.ErrorContains(t, err, "watch root reconciliation could not read session files")
+	require.ErrorContains(t, err, path)
 	result := engine.LastReconciliationResult()
 	assert.False(t, result.Complete)
 	assert.True(t, result.Aborted)
@@ -13039,17 +13040,4 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 			assert.Equal(t, 100, *s.HealthScore)
 		})
 	}
-}
-
-func TestReconcileWatchRootsNamesUnreadableFile(t *testing.T) {
-	t.Parallel()
-	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-	outcome := fixture.provider.parseOutcomes[fixture.deferredPath]
-	outcome.Results[0].DataVersion = parser.DataVersionCurrent
-	fixture.provider.parseOutcomes[fixture.deferredPath] = outcome
-	path := fixture.sources[7].Key
-	fixture.provider.faults = map[string]*streamingFault{path: {action: "fail"}}
-	err := fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false)
-	require.ErrorContains(t, err, path)
-	assert.ErrorContains(t, err, "could not read session files")
 }

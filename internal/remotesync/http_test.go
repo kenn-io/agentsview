@@ -451,11 +451,6 @@ func TestHTTPSyncFullArchiveExtractsOnlyManifestFetchSet(t *testing.T) {
 }
 
 func TestRemoteSyncReportsUnsupportedAgents(t *testing.T) {
-	targets, err := ResolveTargets(t.Context(), config.Config{AgentDirs: map[parser.AgentType][]string{
-		parser.AgentGoose: {t.TempDir(), t.TempDir()}, parser.AgentTrae: {t.TempDir()}, parser.AgentWarp: {filepath.Join(t.TempDir(), "missing")},
-	}})
-	require.NoError(t, err)
-	assert.ElementsMatch(t, []string{"Goose", "Trae"}, targets.UnsupportedAgents)
 	remote := newMirrorTestRemote(t)
 	remote.targets.UnsupportedAgents = []string{"Goose", "Trae"}
 	_, hs := newMirrorSync(t, remote, t.TempDir())
