@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.7 hash:d42cf29c0c982d3f116cafd9bf999825aa08a7f9046672392efe9fdaab16e87a — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.7 hash:6e408b4b8689fdd9a1fc2f3e25b31ea87a50841dac56ccdae4a7ad7d295a23e6 — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -53,11 +53,14 @@ decision.
 A `search_content` hit located in `thinking`, `tool_input`, or `tool_result` cannot be
 opened through `get_messages`, which returns message text and a `has_tool_use`
 flag but not tool payloads. The exception is tool output an agent saved as its
-own message, which also reports `tool_result`: read the hit's ordinal, adding
-the hit's role to `roles` when it is not `user` or `assistant` (for example,
-`tool`). Cite the message only if it has no `has_tool_use` flag and contains the
-match. Report other such hits as incomplete evidence. Name the hit, its
-location, and what could not be verified.
+own `user` or `assistant` message, which also reports `tool_result`: read the
+hit's ordinal, and cite the message only if it has no `has_tool_use` flag and
+contains the match. Report other `thinking`, `tool_input`, and `tool_result`
+hits as incomplete evidence. Name the hit, its location, and what could not be
+verified.
+
+Attached files, and shell output some agents save under the `tool` role, report
+`message`. Add `tool` to `roles` in `get_messages` to read them.
 
 Subordinate or sidechain work is supporting evidence. Corroborate user
 decisions with a parent session or equivalent direct evidence. Separate an

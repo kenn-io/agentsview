@@ -54,11 +54,14 @@ decision.
 A `search_content` hit located in `thinking`, `tool_input`, or `tool_result` cannot be
 opened through `get_messages`, which returns message text and a `has_tool_use`
 flag but not tool payloads. The exception is tool output an agent saved as its
-own message, which also reports `tool_result`: read the hit's ordinal, adding
-the hit's role to `roles` when it is not `user` or `assistant` (for example,
-`tool`). Cite the message only if it has no `has_tool_use` flag and contains the
-match. Report other such hits as incomplete evidence. Name the hit, its
-location, and what could not be verified.
+own `user` or `assistant` message, which also reports `tool_result`: read the
+hit's ordinal, and cite the message only if it has no `has_tool_use` flag and
+contains the match. Report other `thinking`, `tool_input`, and `tool_result`
+hits as incomplete evidence. Name the hit, its location, and what could not be
+verified.
+
+Attached files, and shell output some agents save under the `tool` role, report
+`message`. Add `tool` to `roles` in `get_messages` to read them.
 
 Subordinate or sidechain work is supporting evidence. Corroborate user
 decisions with a parent session or equivalent direct evidence. Separate an

@@ -29,12 +29,13 @@ hit's location. get_messages reads message text only and omits separate
 thinking and tool payloads. Adjacent dialogue does not verify a matching
 payload.
 
-Some agents save tool output as its own message with no tool call, and hits on
-it also report tool_result. For each tool_result hit, first read its ordinal
+Some agents save tool output as its own user or assistant message with no tool
+call, and hits on it also report tool_result. For each tool_result hit, first read its ordinal
 with get_messages. Cite that message only if it has no has_tool_use flag and
 contains the match. A flagged message can show the command, not its output.
 
-For a message or tool_result hit whose role is outside the default user and
+Attached files, and shell output some agents save under the tool role, report
+message. For a message hit whose role is outside the default user and
 assistant roles, include the hit role in the get_messages roles array when it
 is eligible (for example, tool). Verify that the returned ordinal contains
 the match before citing it. If the matching message cannot be read, disclose
