@@ -1079,6 +1079,40 @@ func TestQueryRecallEntriesWithoutTextUsesUpdatedListOrder(t *testing.T) {
 	assert.Equal(t, "older-source-first", page.RecallEntries[1].ID)
 }
 
+func TestQueryRecallEntriesLiteral(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s1", "agentsview")
+	for id, body := range map[string]string{"index": "数据库索引", "build": "Запустить сборку в CI"} {
+		_, err := d.InsertRecallEntry(ctx, RecallEntry{
+			ID: id, Type: "fact", Scope: "project", Status: "accepted",
+			Title: id, Body: body, Project: "agentsview", SourceSessionID: "s1",
+		})
+		require.NoError(t, err)
+	}
+
+	for _, tc := range []struct {
+		text string
+		want []string
+	}{
+		{"索引", []string{"index"}},
+		{"сборку", []string{"build"}},
+		{"CI", []string{"build"}},
+		{"東京タワー", nil},
+		{"%", nil},
+		{"  ", []string{"index", "build"}},
+	} {
+		page, err := d.QueryRecallEntries(ctx, RecallQuery{Text: tc.text})
+		require.NoError(t, err)
+		var ids []string
+		for _, entry := range page.RecallEntries {
+			ids = append(ids, entry.ID)
+		}
+		assert.ElementsMatch(t, tc.want, ids, "query %q", tc.text)
+	}
+}
+
 func TestQueryRecallEntriesPromptInjectionOnlyReturnsNoResults(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

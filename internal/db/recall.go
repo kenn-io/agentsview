@@ -720,8 +720,11 @@ func (db *DB) ListRecallEntries(
 	if err := ValidateRecallQuery(q); err != nil {
 		return nil, err
 	}
-	q = NormalizeRecallQuery(q)
-	where, args := buildRecallEntryWhere(q, false)
+	return db.listRecallEntries(ctx, NormalizeRecallQuery(q), false)
+}
+
+func (db *DB) listRecallEntries(ctx context.Context, q RecallQuery, includeText bool) ([]RecallEntry, error) {
+	where, args := buildRecallEntryWhere(q, includeText)
 	limit := RecallLimit(q.Limit)
 	if q.ProbeNext {
 		limit++
@@ -1039,15 +1042,18 @@ func (db *DB) QueryRecallEntries(
 func (db *DB) queryRecallEntriesLexical(
 	ctx context.Context, q RecallQuery,
 ) (RecallPage, error) {
-	if strings.TrimSpace(q.Text) == "" {
-		entries, err := db.ListRecallEntries(ctx, q)
+	q.Text = strings.TrimSpace(q.Text)
+	if q.Text != "" && strings.TrimSpace(corerecall.LexicalQueryText(q.Text)) == "" {
+		return RecallPage{RecallEntries: []RecallResult{}}, nil
+	}
+	terms := recallQueryTerms(q.Text)
+	temporal := corerecall.QueryUsesTemporalSignals(q.Text)
+	if len(terms) == 0 && !temporal {
+		entries, err := db.listRecallEntries(ctx, q, true)
 		if err != nil {
 			return RecallPage{}, err
 		}
 		return recallPageFromList(entries), nil
-	}
-	if strings.TrimSpace(corerecall.LexicalQueryText(q.Text)) == "" {
-		return RecallPage{RecallEntries: []RecallResult{}}, nil
 	}
 
 	candidateQuery := q
@@ -1057,11 +1063,11 @@ func (db *DB) queryRecallEntriesLexical(
 		return RecallPage{}, err
 	}
 	var supplemental []RecallEntry
-	if corerecall.QueryUsesTemporalSignals(q.Text) {
+	if temporal {
 		supplemental, err = db.listRecallEntriesForTemporalRanking(ctx, candidateQuery)
 	} else {
 		supplemental, err = db.listRecallMetadataCandidates(
-			ctx, candidateQuery, recallQueryTerms(q.Text),
+			ctx, candidateQuery, terms,
 		)
 	}
 	if err != nil {
