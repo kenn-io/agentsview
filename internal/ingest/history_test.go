@@ -1322,6 +1322,27 @@ func TestQwenPawMergesCompactedMessageText(t *testing.T) {
 	assert.Equal(t, "saved output", msg.ToolCalls[0].ResultContent)
 }
 
+func TestQwenPawReplacesGrownMessageText(t *testing.T) {
+	t.Parallel()
+	for name, fresh := range map[string]string{"grown line": "first line and more", "line added in front": "intro\nfirst line"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			message := func(content string) db.Message {
+				return db.Message{SourceUUID: "reply", Role: "assistant", Content: content}
+			}
+			prior := &ingest.PriorSession{Messages: []db.Message{message("first line")}}
+			candidate := ingest.Candidate{
+				Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+				Messages: []db.Message{message(fresh)},
+			}
+			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+			require.NoError(t, err)
+			require.Len(t, result.Candidate.Messages, 1)
+			assert.Equal(t, fresh, result.Candidate.Messages[0].Content)
+		})
+	}
+}
+
 func TestQwenPawUpdatesConvertedPromptPreview(t *testing.T) {
 	t.Parallel()
 	saved := "read\nsummarize"

@@ -810,12 +810,12 @@ func restoreQwenPawContent(old db.Message, fresh *db.Message) {
 }
 
 // joinQwenPawText joins saved and fresh on the lines ending one and starting
-// the other. An empty or contained fresh value keeps saved.
+// the other. A value that contains the other replaces it; empty keeps saved.
 func joinQwenPawText(saved, fresh string) string {
 	if strings.Contains(saved, fresh) {
 		return saved
 	}
-	if saved == "" {
+	if strings.Contains(fresh, saved) {
 		return fresh
 	}
 	old, lines := strings.Split(saved, "\n"), strings.Split(fresh, "\n")
