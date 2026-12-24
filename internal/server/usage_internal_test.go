@@ -26,6 +26,7 @@ import (
 const oneDayUsageRange = "from=2024-06-01&to=2024-06-01"
 
 func TestUsageInputAPIErrorMapsToBadRequest(t *testing.T) {
+	t.Parallel()
 	err := usageInputAPIError(&service.UsageInputError{
 		Code: service.UsageErrorCodeUnknownProjectKey,
 		Msg:  "wording may change",
@@ -55,6 +56,7 @@ type usageComparisonProjectKeySpy struct {
 }
 
 func TestUsageSummaryStreamUsesResolvedMachine(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	require.NoError(t, s.db.(*db.DB).SetSyncState(t.Context(), db.MachineLabelKeyPrefix+"id-a", "Workstation"))
 	spy := &usageSummaryCountsSpy{Store: s.db}
@@ -125,6 +127,7 @@ func (s *usageComparisonProjectKeySpy) BuildProjectIdentityMap(
 }
 
 func TestUsageSummaryResponseEmitsEmptyProjectsMap(t *testing.T) {
+	t.Parallel()
 	b, err := json.Marshal(UsageSummaryResponse{
 		SchemaVersion: 1,
 		Projects:      map[string]export.ProjectMapEntry{},
@@ -135,6 +138,7 @@ func TestUsageSummaryResponseEmitsEmptyProjectsMap(t *testing.T) {
 }
 
 func TestUsageSummaryResponsePreservesBranchProjectKey(t *testing.T) {
+	t.Parallel()
 	response := usageSummaryResponseFromService(&service.UsageSummaryResult{
 		BranchTotals: []service.BranchTotal{{
 			ProjectKey: "pl1:sha256:alpha",
@@ -207,6 +211,7 @@ func (s *usageSummaryCountsSpy) GetPlanUsageSessionCounts(
 }
 
 func TestUsageSummaryScansCurrentPeriodOnly(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -217,6 +222,7 @@ func TestUsageSummaryScansCurrentPeriodOnly(t *testing.T) {
 }
 
 func TestUsageSummaryDefaultsToBreakdowns(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -229,6 +235,7 @@ func TestUsageSummaryDefaultsToBreakdowns(t *testing.T) {
 }
 
 func TestUsageSummaryCanIncludeBranchBreakdowns(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -242,6 +249,7 @@ func TestUsageSummaryCanIncludeBranchBreakdowns(t *testing.T) {
 }
 
 func TestUsageSummaryCanSkipBreakdowns(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -254,6 +262,7 @@ func TestUsageSummaryCanSkipBreakdowns(t *testing.T) {
 }
 
 func TestUsageSummaryDefaultsToSessionCounts(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -265,6 +274,7 @@ func TestUsageSummaryDefaultsToSessionCounts(t *testing.T) {
 }
 
 func TestUsageSummaryCanSkipSessionCounts(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -277,6 +287,7 @@ func TestUsageSummaryCanSkipSessionCounts(t *testing.T) {
 }
 
 func TestUsageComparisonScansPriorPeriodOnly(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -300,6 +311,7 @@ func TestUsageComparisonScansPriorPeriodOnly(t *testing.T) {
 }
 
 func TestUsageComparisonCopiesGitBranchFilterToPriorPeriod(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 	branch := db.EncodeBranchFilterToken("alpha", "main")
@@ -341,6 +353,7 @@ func TestUsageComparisonCopiesResolvedProjectExclusionToPriorPeriod(
 }
 
 func TestUsageComparisonIntersectsSelectedGitBranch(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -355,6 +368,7 @@ func TestUsageComparisonIntersectsSelectedGitBranch(t *testing.T) {
 }
 
 func TestUsageComparisonRequiresCurrentCost(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -365,6 +379,7 @@ func TestUsageComparisonRequiresCurrentCost(t *testing.T) {
 }
 
 func TestUsageComparisonNoDefaultRangeRequiresConcreteRange(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -377,6 +392,7 @@ func TestUsageComparisonNoDefaultRangeRequiresConcreteRange(t *testing.T) {
 }
 
 func TestUsageComparisonAllowsZeroCurrentCost(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -389,6 +405,7 @@ func TestUsageComparisonAllowsZeroCurrentCost(t *testing.T) {
 }
 
 func TestUsageComparisonRejectsNegativeCurrentCost(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -400,6 +417,7 @@ func TestUsageComparisonRejectsNegativeCurrentCost(t *testing.T) {
 }
 
 func TestUsageSummarySetsUnsupportedUsageForCopilotNoTokenData(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{
 		matchingSessionCount: 2,
 		result: db.DailyUsageResult{
@@ -507,6 +525,7 @@ func TestUsageSummaryKeepsGenericKindForNonCopilotAICreditAgent(t *testing.T) {
 }
 
 func TestUsageSummarySkipsUnsupportedUsageForMixedAgentFilters(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{
 		matchingSessionCount: 2,
 		result: db.DailyUsageResult{
@@ -532,6 +551,7 @@ func TestUsageSummarySkipsUnsupportedUsageForMixedAgentFilters(t *testing.T) {
 }
 
 func TestUsagePairwiseComparisonScansTwoDailyFilters(t *testing.T) {
+	t.Parallel()
 	spy := &usageSummaryCountsSpy{}
 	s := newRoutedTestServerWithStore(t, spy)
 
@@ -555,6 +575,7 @@ func TestUsagePairwiseComparisonScansTwoDailyFilters(t *testing.T) {
 }
 
 func TestUsagePairwiseComparisonOpenAPIOptionalSideParams(t *testing.T) {
+	t.Parallel()
 	s := testServer(t, 30*time.Second)
 	spec := readOpenAPISpec(t, s.Handler())
 	op := requireOpenAPIOperation(t, spec, "get", "/api/v1/usage/pairwise-comparison")

@@ -15,6 +15,7 @@ import (
 )
 
 func TestWorkBuddyLateToolResultReplacesStoredCall(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "demo")
 	require.NoError(t, os.MkdirAll(project, 0o755))
@@ -60,8 +61,10 @@ func TestWorkBuddyLateToolResultReplacesStoredCall(t *testing.T) {
 }
 
 func TestWorkBuddyVersionUpgrade(t *testing.T) {
+	t.Parallel()
 	for _, prev := range []int{238, 249} {
 		t.Run(strconv.Itoa(prev), func(t *testing.T) {
+			t.Parallel()
 			testWorkBuddyVersionUpgrade(t, prev)
 		})
 	}

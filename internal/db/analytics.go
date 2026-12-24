@@ -1,16 +1,21 @@
 package db
 
 import (
+	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/mattn/go-sqlite3"
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
@@ -1333,7 +1338,7 @@ func (db *DB) getModelScopedToolCallCounts(
 			JOIN messages m
 				ON m.session_id = tc.session_id
 				AND m.id = tc.message_id
-			WHERE tc.session_id IN `+ph+`
+			WHERE `+NotWithdrawnSQL("m")+` AND tc.session_id IN `+ph+`
 			GROUP BY tc.session_id, m.model, COALESCE(m.timestamp, '')`,
 			args...,
 		)
@@ -1619,6 +1624,33 @@ func (db *DB) GetAnalyticsActivity(
 	}, nil
 }
 
+const (
+	analyticsToolMessageJoin = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id`
+	analyticsMetadataHint    = " INDEXED BY idx_messages_analytics_metadata"
+)
+
+// Read-only archives and bulk imports can lack the metadata index.
+func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*sql.Rows, error) {
+	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
+	if !ok || sqliteErr.Code != sqlite3.ErrError {
+		return rows, err
+	}
+	var exists bool
+	if checkErr := db.getReader().QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_messages_analytics_metadata'
+	)`).Scan(&exists); checkErr == nil && !exists {
+		return db.getReader().QueryContext(ctx, strings.Replace(q, analyticsMetadataHint, "", 1), args...)
+	}
+	return rows, err
+}
+
+func analyticsToolCountsSQL(ph string) string {
+	return `SELECT tc.session_id, COUNT(*) FROM tool_calls tc` + analyticsToolMessageJoin + `
+		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph + `
+		GROUP BY tc.session_id`
+}
+
 // mergeActivityToolCalls queries tool_calls for a chunk of
 // session IDs and adds counts to the matching activity buckets.
 func (db *DB) mergeActivityToolCalls(
@@ -1630,14 +1662,8 @@ func (db *DB) mergeActivityToolCalls(
 ) error {
 	ph, args := InPlaceholders(chunk)
 	q := `SELECT tc.session_id, COUNT(*)
-		FROM tool_calls tc`
-	if model != "" {
-		q += `
-		JOIN messages m
-			ON m.session_id = tc.session_id AND m.id = tc.message_id`
-	}
-	q += `
-		WHERE tc.session_id IN ` + ph
+		FROM tool_calls tc` + analyticsToolMessageJoin + `
+		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph
 	if modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 		"m.model", model,
 	); modelPred != "" {
@@ -3029,23 +3055,21 @@ func analyticsToolsQuery(
 	placeholders string,
 	modelPred string,
 	windowPred string,
-	includeMessageMeta bool,
+	useMetadataIndex bool,
 	groupExpr string,
 ) string {
 	query := `SELECT tc.session_id, tc.category,
-			TRIM(tc.tool_name), COUNT(*)`
-	if includeMessageMeta {
-		query += `, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
+			TRIM(tc.tool_name), ` + fmt.Sprintf(ToolCallCountSQL, "tc", "tc.message_id", sqlitePatchID, "tc.id") +
+		`, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
+	query += `
+		FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
+		LEFT JOIN messages m`
+	if useMetadataIndex {
+		query += analyticsMetadataHint
 	}
 	query += `
-		FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id`
-	if includeMessageMeta {
-		query += `
-		LEFT JOIN messages m
-			ON m.session_id = tc.session_id AND m.id = tc.message_id`
-	}
-	query += `
-		WHERE tc.session_id IN ` + placeholders
+			ON m.session_id = tc.session_id AND m.id = tc.message_id
+		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + placeholders
 	if modelPred != "" {
 		query += `
 			AND ` + modelPred
@@ -3055,10 +3079,7 @@ func analyticsToolsQuery(
 	}
 	query += `
 		GROUP BY tc.session_id, tc.category,
-			TRIM(tc.tool_name)`
-	if includeMessageMeta {
-		query += `, ` + groupExpr
-	}
+			TRIM(tc.tool_name), ` + groupExpr
 	return query
 }
 
@@ -3131,9 +3152,8 @@ func ToolsDatePeriods(f AnalyticsFilter) []ToolsDatePeriod {
 }
 
 const (
-	analyticsSkillMessageJoin  = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id`
 	analyticsSkillRowIDsSQL    = `SELECT rowid FROM tool_calls WHERE skill_name IS NOT NULL`
-	analyticsSkillReadAheadSQL = `SELECT tc.session_id, COALESCE(NULLIF(s.started_at, ''), s.created_at), s.agent, s.project, m.timestamp, m.model FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id` + analyticsSkillMessageJoin + ` WHERE tc.id = ?`
+	analyticsSkillReadAheadSQL = `SELECT tc.session_id, COALESCE(NULLIF(s.started_at, ''), s.created_at), s.agent, s.project, m.timestamp, m.model FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id` + analyticsToolMessageJoin + ` WHERE tc.id = ?`
 )
 
 // GetAnalyticsTools returns tool usage analytics aggregated
@@ -3245,10 +3265,15 @@ func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map
 		return nil, nil
 	}
 
-	// Query tool_calls for filtered sessions (chunked).
-	var toolRows []ToolAnalyticsRow
+	// On large archives SQLite can choose rowid lookups that read message bodies.
+	// Older read-only archives and daemons awaiting maintenance may lack the index.
+	useMetadataIndex, err := indexHasColumns(ctx, db.getReader(), "idx_messages_analytics_metadata", analyticsMetadataIndexColumns)
+	if err != nil {
+		return nil, err
+	}
 
-	err := queryChunked(sessionIDs,
+	var toolRows []ToolAnalyticsRow
+	err = queryChunked(sessionIDs,
 		func(chunk []string) error {
 			ph, chunkArgs := InPlaceholders(chunk)
 			modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
@@ -3269,11 +3294,9 @@ func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map
 				groupExpr = sqliteToolsDateKey(f)
 				chunkArgs = append(chunkArgs, f.Timezone)
 			}
-			q := analyticsToolsQuery(ph, modelPred, windowPred, true, groupExpr)
+			q := analyticsToolsQuery(ph, modelPred, windowPred, useMetadataIndex, groupExpr)
 			observeAnalyticsQuery(q)
-			rows, qErr := db.getReader().QueryContext(
-				ctx, q, chunkArgs...,
-			)
+			rows, qErr := db.queryAnalyticsTools(ctx, q, chunkArgs)
 			if qErr != nil {
 				return fmt.Errorf(
 					"querying tool_calls: %w", qErr,
@@ -3398,8 +3421,8 @@ func (db *DB) GetAnalyticsSkills(
 		db.readAheadRows(ctx, db.getReader(), analyticsSkillReadAheadSQL, analyticsSkillRowIDsSQL)
 	}
 	q := `SELECT tc.session_id, TRIM(tc.skill_name), COUNT(*), COALESCE(m.timestamp, ''), s.ts, s.agent, s.project
-		FROM ` + from + analyticsSkillMessageJoin + `
-		WHERE tc.skill_name IS NOT NULL AND TRIM(tc.skill_name) != ''`
+		FROM ` + from + analyticsToolMessageJoin + `
+		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.skill_name IS NOT NULL AND TRIM(tc.skill_name) != ''`
 	modelPred, modelArgs := sqliteAnalyticsCSVPredicate("m.model", f.Model)
 	if modelPred != "" {
 		q += " AND " + modelPred
@@ -3446,6 +3469,14 @@ func (db *DB) GetAnalyticsSkills(
 
 // --- Velocity ---
 
+// Preserve the parser's byte total, which may exclude display markup.
+// Correct separate reasoning only when its bytes contributed to that total.
+const VelocityCharsSQL = `CASE WHEN role = 'assistant' THEN
+	content_length - (octet_length(content) - length(content)) -
+	CASE WHEN content_length = octet_length(content) + octet_length(thinking_text)
+		THEN octet_length(thinking_text) - length(thinking_text) ELSE 0 END
+	ELSE content_length END`
+
 // queryVelocityMsgs fetches messages for a chunk of session IDs
 // and appends them to sessionMsgs, keyed by session ID.
 func (db *DB) queryVelocityMsgs(
@@ -3463,9 +3494,10 @@ func (db *DB) queryVelocityMsgs(
 	// crashing the analytics endpoint. This matches the NULL-safe
 	// PostgreSQL and ClickHouse velocity twins.
 	query := `SELECT session_id, ordinal, role,
-		COALESCE(timestamp, ''), content_length
-		FROM messages
+		COALESCE(timestamp, ''), ` + VelocityCharsSQL + `
+		FROM messages INDEXED BY idx_messages_velocity
 		WHERE ` + ExcludeClaudeHooksSQL("source_subtype") + ` AND session_id IN ` + ph + `
+			AND NOT (role = 'assistant' AND is_system AND content_length = 0)
 		ORDER BY session_id, ordinal`
 
 	rows, err := q.QueryContext(ctx, query, args...)
@@ -3516,7 +3548,7 @@ func (db *DB) getAnalyticsVelocityMessages(
 		return sessionMsgs, err
 	}
 
-	scope, err := db.resolveAnalyticsMessageScope(ctx, sessionIDs, f, false)
+	scope, err := db.readMessageScope(ctx, sessionIDs, f, false, scopeVelocity)
 	if err != nil {
 		return nil, err
 	}
@@ -3854,10 +3886,7 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 		err = queryChunked(sessionIDs,
 			func(chunk []string) error {
 				ph, chunkArgs := InPlaceholders(chunk)
-				q := `SELECT session_id, COUNT(*)
-					FROM tool_calls
-					WHERE session_id IN ` + ph + `
-					GROUP BY session_id`
+				q := analyticsToolCountsSQL(ph)
 				rows, qErr := db.getReader().QueryContext(
 					ctx, q, chunkArgs...,
 				)
@@ -4281,8 +4310,9 @@ func (db *DB) analyticsSignals(ctx context.Context, f AnalyticsFilter) (SignalsA
 
 // GetAnalyticsSignalSessions returns concrete examples for a
 // signal within the current analytics filter. Candidates are ranked by the
-// session-level signal counts (see GetAnalyticsSignals); under a model filter
-// the drill-down evidence is model-scoped while the ranking stays session-level.
+// session-level signal counts (see GetAnalyticsSignals). Under a model filter,
+// tool examples still show the causing call from any model; other evidence is
+// limited to the filtered model.
 func (db *DB) GetAnalyticsSignalSessions(
 	ctx context.Context,
 	f AnalyticsFilter,
@@ -4319,7 +4349,7 @@ func (db *DB) GetAnalyticsSignalSessions(
 		}
 	}
 	candidates := SignalCandidates(rows, signal, limit)
-	messages, err := db.signalMessages(ctx, candidates, f)
+	messages, err := LoadSignalMessages(ctx, candidates, f, signal, db.signalMessages, db.GetAllMessages)
 	if err != nil {
 		return SignalSessionsResponse{}, err
 	}
@@ -5827,7 +5857,7 @@ func (db *DB) getAnalyticsTopSessionsGo(
 			sessionIDs = append(sessionIDs, session.ID)
 		}
 		if needsGoSort {
-			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, true)
+			timing, err := db.readMessageScope(ctx, sessionIDs, f, false, scopeDuration)
 			if err != nil {
 				return TopSessionsResponse{}, err
 			}
@@ -5874,4 +5904,97 @@ func rankTopSessions(sessions []TopSession, needsGoSort bool) []TopSession {
 		sessions[i].ActiveDurationMin = Round1(sessions[i].ActiveDurationMin)
 	}
 	return sessions
+}
+
+// LoadSignalMessages loads complete tool results only for the selected tool examples.
+func LoadSignalMessages(
+	ctx context.Context, rows []SignalRow, f AnalyticsFilter, signal string,
+	load func(context.Context, []SignalRow, AnalyticsFilter) (map[string][]SignalMessage, error),
+	all func(context.Context, string) ([]Message, error),
+) (map[string][]SignalMessage, error) {
+	switch signal {
+	case "tool_failure_signals", "tool_retries", "edit_churn", "runaway_tool_loop_count":
+	default:
+		return load(ctx, rows, f)
+	}
+	var legacy []SignalRow
+	out := make(map[string][]SignalMessage, len(rows))
+	for _, row := range rows {
+		msgs, err := all(ctx, row.ID)
+		if err != nil {
+			return nil, err
+		}
+		call, ok := toolSignalCall(signal, ExtractToolCallRows(msgs))
+		if !ok {
+			legacy = append(legacy, row)
+			continue
+		}
+		stored := ToolCall{Category: call.Category, ToolName: call.ToolName, InputJSON: call.InputJSON}
+		if call.SourceSubtype == parser.SourceSubtypeCodexPatchEvent {
+			// The message has one header per file the patch changed.
+			stored.Rendering = "[Edit: " + call.FilePath + "]"
+		}
+		for _, m := range msgs {
+			if m.Ordinal != call.MessageOrdinal {
+				continue
+			}
+			full, _ := toolUseRenderingToReplace(m.Content, stored)
+			out[row.ID] = []SignalMessage{{
+				SessionID: row.ID, Ordinal: m.Ordinal, Content: cmp.Or(full, m.Content),
+				IsSystem: m.IsSystem, SourceSubtype: m.SourceSubtype, HasToolUse: m.HasToolUse,
+			}}
+			break
+		}
+	}
+	if len(legacy) > 0 {
+		messages, err := load(ctx, legacy, f)
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, messages)
+	}
+	return out, nil
+}
+
+func toolSignalCall(signal string, calls []signals.ToolCallRow) (signals.ToolCallRow, bool) {
+	at := func(pos signals.CallPos) (signals.ToolCallRow, bool) {
+		for _, c := range calls {
+			if c.MessageOrdinal == pos.MessageOrdinal && c.CallIndex == pos.CallIndex {
+				return c, true
+			}
+		}
+		return signals.ToolCallRow{}, false
+	}
+	switch signal {
+	case "tool_failure_signals":
+		for _, c := range signals.ProviderCalls(calls) {
+			if signals.IsFailure(c) {
+				return c, true
+			}
+		}
+	case "tool_retries":
+		if runs := signals.RetryRuns(calls); len(runs) > 0 {
+			return at(runs[0].Last)
+		}
+	case "edit_churn":
+		if files := signals.EditChurnFiles(calls); len(files) > 0 {
+			return at(files[0].Last)
+		}
+	case "runaway_tool_loop_count":
+		calls = signals.ProviderCalls(calls)
+		_, last, _, ok := signals.RunawayToolLoopSpan(calls)
+		if !ok {
+			return signals.ToolCallRow{}, false
+		}
+		// A qualifying run can end with a successful recovery.
+		for _, c := range slices.Backward(calls) {
+			if c.MessageOrdinal > last.MessageOrdinal || (c.MessageOrdinal == last.MessageOrdinal && c.CallIndex > last.CallIndex) {
+				continue
+			}
+			if signals.IsFailure(c) {
+				return c, true
+			}
+		}
+	}
+	return signals.ToolCallRow{}, false
 }

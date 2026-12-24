@@ -72,6 +72,7 @@ func TestLaunchedRunID(t *testing.T) {
 }
 
 func TestClaudeTranscriptLaunchedRuns(t *testing.T) {
+	t.Parallel()
 	use := func(uuid, parent, id, command string) string {
 		return `{"type":"assistant","uuid":"` + uuid + `","parentUuid":"` + parent + `","timestamp":"2026-10-01T10:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"` + id + `","name":"Bash","input":{"command":` + strconv.Quote(command) + `}}]}}`
 	}
@@ -91,6 +92,7 @@ func TestClaudeTranscriptLaunchedRuns(t *testing.T) {
 }
 
 func TestCodexTranscriptLaunchedRuns(t *testing.T) {
+	t.Parallel()
 	const parent = "019eb791-cf7d-75c1-8439-9ed74c122c80"
 	const codeModeClaude = "22222222-2222-4222-8222-222222222222"
 	const codeModeCodex = "33333333-3333-4333-8333-333333333333"

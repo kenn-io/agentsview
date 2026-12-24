@@ -407,6 +407,7 @@ export * from "./kataStatus.ts";
 export * from "./machinesResponse.ts";
 export * from "./machinesResponseMachineAliases.ts";
 export * from "./machinesResponseMachineLabels.ts";
+export * from "./messageChangesInputBody.ts";
 export * from "./modelTotal.ts";
 export * from "./moneyMoney.ts";
 export * from "./opener.ts";
@@ -448,6 +449,9 @@ export * from "./postApiV1RecallExtractionGenerationsByFingerprintRetirePathPara
 export * from "./postApiV1RecallImportParams.ts";
 export * from "./postApiV1SecretsScanParams.ts";
 export * from "./postApiV1SessionsByIdMessagesByMessageIdPinPathParameters.ts";
+export * from "./postApiV1SessionsByIdMessagesChangesDirection.ts";
+export * from "./postApiV1SessionsByIdMessagesChangesParams.ts";
+export * from "./postApiV1SessionsByIdMessagesChangesPathParameters.ts";
 export * from "./postApiV1SessionsByIdOpenPathParameters.ts";
 export * from "./postApiV1SessionsByIdPublishParams.ts";
 export * from "./postApiV1SessionsByIdPublishPathParameters.ts";

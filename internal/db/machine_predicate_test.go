@@ -8,6 +8,7 @@ import (
 )
 
 func TestMachinePredicatePreservesParameterOffset(t *testing.T) {
+	t.Parallel()
 	var calls int
 	var gotID, gotMachine string
 	var gotPlaceholders []string

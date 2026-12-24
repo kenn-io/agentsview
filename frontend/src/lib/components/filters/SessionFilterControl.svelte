@@ -172,9 +172,6 @@
     sessions.load();
   }
 
-  const branchProjects = $derived(
-    sessions.filters.project ? [sessions.filters.project] : [],
-  );
   const selectedBranchNames = $derived(
     branchPickerValues(sessions.selectedBranches),
   );
@@ -342,6 +339,18 @@
         ></span>
         <span class="toggle-label" title={m.sidebar_filters_hide_unknown()}>{m.sidebar_filters_hide_unknown()}</span>
       </button>
+      {#if showLabelFilters}
+        {#each sessions.filters.excludeProjects as project (project)}
+          <button
+            class="filter-toggle active"
+            title={m.sidebar_filters_hide_project({ project })}
+            onclick={() => sessions.removeExcludedProject(project)}
+          >
+            <span class="toggle-check on"></span>
+            <span class="filter-value">{m.sidebar_filters_hide_project({ project })}</span>
+          </button>
+        {/each}
+      {/if}
     </div>
     <div class="filter-section">
       <div class="filter-section-label">{m.sidebar_filters_agent()}</div>
@@ -465,7 +474,7 @@
       <BranchPicker
         mode="multi"
         selected={selectedBranchNames}
-        projects={branchProjects}
+        projects={sessions.selectedProjects}
         search={searchSessionBranches}
         label={m.sidebar_filters_branch()}
         allLabel={m.activity_all_branches()}

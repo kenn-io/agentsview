@@ -1,7 +1,7 @@
 {
   "version": 251,
   "bump": true,
-  "digest": "ea12cf8be7f8ddd4610b3c0408edd6e1b7be42a4c42c8bbe1c660dfd6542ac2e",
+  "digest": "12b87710b5cd54f02bd66c60fe8fc122e664c85a2eeb3dc00131dc88728b5588",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -102,8 +102,7 @@
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
       "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
       "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
-      "session-state/skills.jsonl": "c18b9b28e7d81b16d38379f92a0f0ca74dae63553de23a79455a0c4652d0af4b",
-      "session-state/named/events.jsonl": "8eb905778bd8fd3001be2ce167d233ff61c387180fc873e4df5c23027559bd83"
+      "session-state/skills.jsonl": "c18b9b28e7d81b16d38379f92a0f0ca74dae63553de23a79455a0c4652d0af4b"
     },
     "cortex": {
       "11111111-2222-3333-4444-555555555555.json": "511fb67333293e651619a8a3a496c74fc6e58add833328d8481d1ad24bfb6e20"
@@ -304,7 +303,7 @@
       "default/sessions/default_1.json": "53747c48b681d67ce973d20f79faff26a6ac6b1819bcd1197be0f5473fa4ecef"
     },
     "reasonix": {
-      "projects/project/sessions/session-123.jsonl": "282afaa3df93c3d7a6d46a9fa20cb57e979b8e1b9c4e3871e01bf311df239696"
+      "projects/project/sessions/session-123.jsonl": "9307ab41a3fe4025803972fdaea40c3225f6790af52357296250defdf32be645"
     },
     "roocode": {
       "tasks/test-task-tools/history_item.json": "56bfa9410d00edd007ff6b3d29a871bbbbe4d6e5cf56aece3fdbd6d635f38ff6"
@@ -334,8 +333,7 @@
     "vscode-copilot": {
       "workspaceStorage/encoded-workspace/chatSessions/session.json": "1900c5afff75f1fdf7c24e131dcd652ac807bfbf850b7e208e98b50ef50e43cd",
       "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52",
-      "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018",
-      "workspaceStorage/workspace-hash/chatSessions/terminal.json": "2cdfa2107820230c6036933e8da3673f9948dec0ba071baac8aeb52aa262a155"
+      "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018"
     },
     "warp": {
       "warp.sqlite#conv-001": "229b983ded2cb49f139a78808d1bd5a7a5cbf4a3602a33132fcffa7466e34f90"

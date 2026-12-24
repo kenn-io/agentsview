@@ -11,6 +11,7 @@ import (
 )
 
 func TestBulkImportWALAutocheckpointPages(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, 32768, bulkImportWALAutocheckpointPages(4096))
 	assert.Equal(t, 16384, bulkImportWALAutocheckpointPages(8192))
 	assert.Equal(t, 2048, bulkImportWALAutocheckpointPages(65536))

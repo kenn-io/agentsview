@@ -120,6 +120,7 @@ func TestStartOpenTelemetry(t *testing.T) {
 }
 
 func TestResourceNamesService(t *testing.T) {
+	t.Parallel()
 	for attributes, want := range map[string]bool{
 		"":               false,
 		"service.name=x": true,

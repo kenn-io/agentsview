@@ -149,15 +149,15 @@ install_from_release() {
     fi
 
     info "Extracting..."
-    tar -xzf "$tmpdir/release.tar.gz" -C "$tmpdir"
+    tar -xzf "$tmpdir/release.tar.gz" -C "$tmpdir" || return 1
 
     if [ -f "$tmpdir/${BINARY_NAME}" ]; then
         if [ -w "$install_dir" ]; then
-            mv "$tmpdir/${BINARY_NAME}" "$install_dir/"
+            mv "$tmpdir/${BINARY_NAME}" "$install_dir/" || return 1
         else
-            sudo mv "$tmpdir/${BINARY_NAME}" "$install_dir/"
+            sudo mv "$tmpdir/${BINARY_NAME}" "$install_dir/" || return 1
         fi
-        chmod +x "$install_dir/${BINARY_NAME}"
+        chmod +x "$install_dir/${BINARY_NAME}" || return 1
     else
         error "Binary not found in archive"
     fi

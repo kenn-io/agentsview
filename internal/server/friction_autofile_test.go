@@ -109,6 +109,7 @@ func TestFrictionJobFilesAutomaticallyOnTheHub(t *testing.T) {
 }
 
 func TestFrictionJobDoesNotFileWhereLinksCannotBeSaved(t *testing.T) {
+	t.Parallel()
 	s := katatest.New(t)
 	dir := tempDirWithRetryCleanup(t)
 	cfg := config.Config{
@@ -134,6 +135,7 @@ func TestFrictionJobDoesNotFileWhereLinksCannotBeSaved(t *testing.T) {
 // The local daemon starts the friction job after the server exists and
 // installs it with WithFriction then; automatic filing must still run.
 func TestFrictionJobFilesWhenInstalledAfterTheServer(t *testing.T) {
+	t.Parallel()
 	s := katatest.New(t)
 	fixed := time.Date(2026, 9, 16, 2, 30, 0, 0, time.UTC)
 	runner := &review.Runner{Loc: time.UTC, Now: func() time.Time { return fixed }, BackfillDays: 7}

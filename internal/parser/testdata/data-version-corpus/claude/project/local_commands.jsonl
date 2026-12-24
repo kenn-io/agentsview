@@ -1,0 +1,3 @@
+{"type":"user","uuid":"a","message":{"role":"user","content":"hello"}}
+{"type":"user","uuid":"b","parentUuid":"a","message":{"role":"user","content":"<bash-input>git status</bash-input>"}}
+{"type":"user","uuid":"c","parentUuid":"b","message":{"role":"user","content":"<command-name>/exit</command-name><command-message>exit</command-message><command-args></command-args>"}}

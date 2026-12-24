@@ -17,6 +17,7 @@ import (
 )
 
 func TestIncrementalRepositoryTouchKeepsSavedLocalKeys(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	root := t.TempDir()
@@ -60,6 +61,7 @@ func TestIncrementalRepositoryTouchKeepsSavedLocalKeys(t *testing.T) {
 // A local repository with no remote keeps an edit and a question in one row,
 // from a subfolder.
 func TestLocalRepositoryUsageStaysTogether(t *testing.T) {
+	t.Parallel()
 	database := openTestDB(t)
 	require.NoError(t, database.ConfigureArtifactLocalMachine(t.Context(), "0123456789abcdef0123456789abcdef"))
 	repo, err := filepath.EvalSymlinks(t.TempDir())

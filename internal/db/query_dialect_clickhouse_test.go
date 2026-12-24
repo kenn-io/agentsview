@@ -9,6 +9,7 @@ import (
 )
 
 func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
+	t.Parallel()
 	filter := SessionFilter{
 		Starred: true, IncludeChildren: true, IncludeOrphans: true,
 		Project: "p", DateTo: "2026-06-30", Timezone: "UTC",
@@ -27,10 +28,16 @@ func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 		"(root_session.parent_session_id IS NULL OR root_session.parent_session_id NOT IN (SELECT id FROM sessions))")
 	assert.Contains(t, normalized,
 		"COALESCE(root_session.started_at, root_session.created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
-	assert.Equal(t, []any{"p", "2026-07-01T00:00:00Z"}, args)
+	assert.Contains(t, normalized,
+		"COALESCE(p.started_at, p.created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
+	assert.Equal(t, []any{
+		"p", "2026-07-01T00:00:00Z", // root
+		"p", "2026-07-01T00:00:00Z", // parent
+	}, args)
 }
 
 func TestClickHouseRecentFileActivityCategoryAndSessionCounts(t *testing.T) {
+	t.Parallel()
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	query := BuildRecentFileActivityQuery(NormalizeRecentFileActivityParams(RecentFileActivityParams{
 		Category: "Read", Project: "proj", Search: "src/", Limit: 1, Offset: 2,
@@ -43,6 +50,7 @@ func TestClickHouseRecentFileActivityCategoryAndSessionCounts(t *testing.T) {
 }
 
 func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {
+	t.Parallel()
 	got, _ := BuildSessionFilterSQL(SessionFilter{
 		DateFrom: "2026-06-01", Timezone: "UTC",
 	}, ClickHouseQueryDialect())
@@ -52,6 +60,7 @@ func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {
 }
 
 func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
+	t.Parallel()
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	assert.Equal(t, "content ILIKE ? ", b.ContainsPredicate("content", "a_b%"))
 	assert.Equal(t, "match(content, concat('(?i)', ?))", b.RegexPredicate("content", "he+llo"))
@@ -71,6 +80,7 @@ func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
 }
 
 func TestRegexLiteralFilter(t *testing.T) {
+	t.Parallel()
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	assert.Empty(t, b.RegexLiteralFilter("body", nil))
 	assert.Equal(t, "AND body ILIKE ? AND body ILIKE ?", normalizeSQL(b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}})))
@@ -78,6 +88,7 @@ func TestRegexLiteralFilter(t *testing.T) {
 }
 
 func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
+	t.Parallel()
 	got, args := BuildSessionFilterSQL(
 		SessionFilter{Model: "m", Project: "p", IncludeChildren: true}, ClickHouseQueryDialect())
 	normalized := normalizeSQL(got)
@@ -92,6 +103,7 @@ func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
 }
 
 func TestClickHouseFlatModelLookupBindsLabelBeforeModel(t *testing.T) {
+	t.Parallel()
 	_, args := BuildSessionFilterSQL(
 		SessionFilter{Model: "m", Labels: []string{"skip"}, IncludeChildren: true, Flat: true},
 		ClickHouseQueryDialect())

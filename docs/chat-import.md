@@ -326,7 +326,8 @@ How Sync updates stored chats:
   change again creates no additional copy.
 - Your messages now store their ChatGPT message and parent IDs, while ChatGPT's
   replies do not. Sync fills these IDs and missing models into chats imported
-  earlier; ZIP re-imports do not.
+  earlier; ZIP re-imports fill only the models, and nothing in usage-only
+  archives.
 - ChatGPT does not signal when a reply is still being written. A chat synced
   mid-reply keeps that partial reply until its `update_time` changes. Sync
   normally fetches a conversation again if its list and detail timestamps
@@ -596,7 +597,10 @@ You can safely re-import the same export file:
   result. Shorter exports and other changes are reported as errors and leave
   the archive unchanged unless you explicitly replace the session with
   `--replace`. Trashed conversations are skipped, and user display names are
-  preserved.
+  preserved. A reply the export gives no model for is imported without one.
+  Re-importing keeps stored models and, except in usage-only archives, fills
+  missing ones that the new export names. When `--replace` replaces a chat, its
+  models come only from the new export.
 - **Gemini Apps.** Existing sessions are matched by the canonical UTC timestamp
   and its zero-based occurrence among records sharing that timestamp. Inserting
   or reordering records with other timestamps does not change existing IDs.

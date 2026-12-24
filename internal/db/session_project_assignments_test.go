@@ -1,6 +1,7 @@
 package db
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 )
 
 func TestAssignSessionProjectOverridesSyncAndFolderRules(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 
@@ -46,6 +48,7 @@ func TestAssignSessionProjectOverridesSyncAndFolderRules(t *testing.T) {
 }
 
 func TestClearSessionProjectAssignmentRestoresAutomaticFolderMapping(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 
@@ -78,6 +81,7 @@ func TestClearSessionProjectAssignmentRestoresAutomaticFolderMapping(t *testing.
 }
 
 func TestSessionProjectAssignmentMigrationBackfillsAutomaticProject(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	database, err := Open(ctx, path)
@@ -90,7 +94,7 @@ func TestSessionProjectAssignmentMigrationBackfillsAutomaticProject(t *testing.T
 	require.NoError(t, database.Close())
 
 	execRawSQLite(t, path,
-		`ALTER TABLE session_project_assignments DROP COLUMN original_project`)
+		`ALTER TABLE session_project_assignments DROP COLUMN inherited; ALTER TABLE session_project_assignments DROP COLUMN original_project`)
 	database, err = Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
@@ -101,6 +105,7 @@ func TestSessionProjectAssignmentMigrationBackfillsAutomaticProject(t *testing.T
 }
 
 func TestAssignedSessionProvidesSiblingFolderEvidence(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	ctx := t.Context()
 	sharedPath := filepath.Join(t.TempDir(), "sessions.jsonl")
@@ -133,6 +138,7 @@ func TestAssignedSessionProvidesSiblingFolderEvidence(t *testing.T) {
 }
 
 func TestCopySessionMetadataFromPreservesSessionProjectAssignment(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "source.db")
@@ -312,4 +318,332 @@ func TestCodexPageUpgradePreservesProjectAssignment(t *testing.T) {
 			assertSessionProject(t, destination, page, "saved_project")
 		})
 	}
+}
+
+func TestAssignSessionProjectFollowsSubagents(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	child := func(id, parent string) {
+		seedSubagentSession(t, d, id, parent, "shop", nil)
+	}
+	check := func(id, project string, assigned bool) {
+		t.Helper()
+		s, err := d.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		assert.Equal(t, project, s.Project, id)
+		assert.Equal(t, assigned, s.ProjectAssigned, id)
+	}
+	insertSession(t, d, "root", "shop")
+	child("trashed", "root")
+	require.NoError(t, d.SoftDeleteSession(ctx, "trashed"))
+	child("child", "root")
+	child("nested", "child")
+	insertSession(t, d, "fork", "shop", func(s *Session) {
+		s.ParentSessionID = new("root")
+		s.RelationshipType = "fork"
+	})
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	check("child", "billing", false)
+	check("nested", "billing", false)
+	exported, err := d.ListSessionsModifiedBetween(ctx, "", "", nil, nil)
+	require.NoError(t, err)
+	assigned := make(map[string]bool)
+	for _, session := range exported {
+		assigned[session.ID] = session.ProjectAssigned
+	}
+	assert.True(t, assigned["child"], "mirror folder rules must skip inherited assignments")
+	assert.True(t, assigned["nested"])
+	assert.False(t, assigned["fork"])
+	_, err = d.RestoreSession(ctx, "trashed")
+	require.NoError(t, err)
+	check("trashed", "billing", false)
+	child("early", "middle")
+	child("middle", "root")
+	check("early", "billing", false)
+	insertSession(t, d, "launched", "shop")
+	_, err = d.SetSessionExternalParent(ctx, "launched", "root")
+	require.NoError(t, err)
+	check("launched", "billing", false)
+	_, err = d.ClearSessionProjectAssignment(ctx, "child")
+	require.ErrorIs(t, err, sql.ErrNoRows)
+	check("fork", "shop", false)
+	child("late", "root")
+	check("late", "billing", false)
+	insertSession(t, d, "linked", "shop")
+	insertMessages(t, d, Message{
+		SessionID: "root", Role: "assistant", Content: "delegate", HasToolUse: true,
+		ToolCalls: []ToolCall{{ToolName: "subagent", Category: "Task", SubagentSessionID: "linked"}},
+	})
+	require.NoError(t, d.LinkSubagentSessions())
+	check("linked", "billing", false)
+	_, err = d.AssignSessionProject(ctx, "child", "other")
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "child")
+	require.NoError(t, err)
+	check("child", "billing", false)
+	check("nested", "billing", false)
+	_, err = d.AssignSessionProject(ctx, "child", "other")
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	require.NoError(t, err)
+	check("late", "shop", false)
+	check("child", "other", true)
+	check("nested", "other", false)
+	_, err = d.ClearSessionProjectAssignment(ctx, "child")
+	require.NoError(t, err)
+	check("child", "shop", false)
+	check("nested", "shop", false)
+}
+
+func TestRebuildSubagentProjects(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "source.db")
+	source := testDBAtPath(t, path, "source")
+	t.Cleanup(func() { _ = source.Close() })
+	child := func(s *Session) {
+		s.ParentSessionID = new("root")
+		s.RelationshipType = "subagent"
+		s.Cwd = "/work/shop"
+	}
+	insertSession(t, source, "root", "shop")
+	insertSession(t, source, "existing", "shop", child)
+	_, err := source.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+
+	d := testDB(t)
+	insertSession(t, d, "root", "shop")
+	insertSession(t, d, "existing", "shop", child)
+	insertSession(t, d, "new", "shop", child)
+	require.NoError(t, d.CopySessionMetadataFrom(ctx, path))
+	require.NoError(t, d.RestoreSubagentProjects(ctx))
+	_, err = d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: defaultMachine, PathPrefix: "/work", Project: "mapped", Enabled: true,
+	})
+	require.NoError(t, err)
+	result, err := d.ApplyWorktreeProjectMappings(ctx, defaultMachine)
+	require.NoError(t, err)
+	assert.Zero(t, result.MatchedSessions)
+	for _, id := range []string{"existing", "new"} {
+		s, err := d.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		assert.Equal(t, "billing", s.Project)
+		assert.False(t, s.ProjectAssigned)
+	}
+	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	require.NoError(t, err)
+	result, err = d.ApplyWorktreeProjectMappings(ctx, defaultMachine)
+	require.NoError(t, err)
+	assert.Equal(t, 2, result.MatchedSessions)
+}
+
+func TestInheritedProjectReachesMirrors(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	seedSubagentSession(t, d, "child", "root", "billing", nil)
+	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET created_at = '2024-01-01T00:00:00.000Z', local_modified_at = NULL")
+	require.NoError(t, err)
+	changed := func(since string) []string {
+		t.Helper()
+		sessions, err := d.ListSessionsForMirrorWindow(ctx, since, nil, nil)
+		require.NoError(t, err)
+		var ids []string
+		for _, s := range sessions {
+			assert.True(t, s.ProjectAssigned, s.ID)
+			ids = append(ids, s.ID)
+		}
+		return ids
+	}
+	const pushed = "2025-01-01T00:00:00.000Z"
+	require.Empty(t, changed(pushed))
+	_, err = d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"root", "child"}, changed(pushed))
+	snapshot, err := d.LoadSessionMirrorSnapshot(ctx, "child")
+	require.NoError(t, err)
+	assert.True(t, snapshot.Session.ProjectAssigned)
+
+	_, err = d.getWriter().ExecContext(ctx, "UPDATE sessions SET local_modified_at = NULL")
+	require.NoError(t, err)
+	require.NoError(t, d.RestoreSubagentProjects(ctx))
+	assert.Empty(t, changed(pushed), "an unchanged assignment must not be pushed again")
+}
+
+func TestResetSubagentAutomaticProjects(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	for _, id := range []string{"lib", "docs"} {
+		insertSession(t, d, id, id, func(s *Session) {
+			s.ParentSessionID = new("root")
+			s.RelationshipType = "subagent"
+			s.Machine = "local"
+			s.Cwd = "/work/" + id
+		})
+	}
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	_, err = d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: "local", PathPrefix: "/work/docs", Project: "manuals", Enabled: true,
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.SoftDeleteSession(ctx, "docs"))
+	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	require.NoError(t, err)
+	_, err = d.RestoreSession(ctx, "docs")
+	require.NoError(t, err)
+	assertSessionProject(t, d, "lib", "lib")
+	assertSessionProject(t, d, "docs", "manuals")
+	_, err = d.AssignSessionProject(ctx, "lib", "billing")
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "lib")
+	require.NoError(t, err)
+	assertSessionProject(t, d, "lib", "lib")
+}
+
+func TestSubagentSharedProjectEvidence(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	for _, id := range []string{"a", "b"} {
+		insertSession(t, d, id, "shop", func(s *Session) {
+			s.ParentSessionID = new("root")
+			s.RelationshipType = "subagent"
+			s.Machine = "local"
+		})
+		require.NoError(t, d.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+			SessionID: id, Project: "shop", Machine: "local", RootPath: "/work/shop",
+			GitRemote: "https://example.com/shop.git", ObservedAt: time.Now().UTC(),
+		}))
+	}
+	_, err := d.getWriter().ExecContext(ctx, `
+		CREATE TABLE rebuilds(project TEXT);
+		CREATE TRIGGER count_rebuilds AFTER INSERT ON project_identity_observations
+		WHEN NEW.root_path = '/work/shop' BEGIN INSERT INTO rebuilds VALUES (NEW.project); END;`)
+	require.NoError(t, err)
+	_, err = d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, "SELECT COUNT(*) FROM rebuilds WHERE project = 'billing'").Scan(&count))
+	assert.Equal(t, 1, count)
+}
+
+func TestSubagentProjectEvidenceAfterSync(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	child := Session{ID: "child", Machine: "local", Agent: "claude", Project: "shop", ParentSessionID: new("root"), RelationshipType: "subagent"}
+	require.NoError(t, d.UpsertSession(ctx, child))
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	_, err = d.SaveLaunchedRuns(ctx, "root", []string{"late"}, nil)
+	require.NoError(t, err)
+
+	obs := export.ProjectIdentityObservation{
+		SessionID: child.ID, Project: "shop", Machine: "local", RootPath: "/work/shop",
+		GitRemote: "https://example.com/shop.git", ObservedAt: time.Now().UTC(),
+	}
+	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, child, obs, "shop"))
+	obs.SessionID, obs.RootPath = "late", "/work/late"
+	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
+		Session:             Session{ID: "late", Machine: "local", Agent: "claude", Project: "shop"},
+		IdentityObservation: obs,
+	}})
+	require.NoError(t, err)
+
+	var shop, billing int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT COUNT(*) FILTER (WHERE project = 'shop'), COUNT(*) FILTER (WHERE project = 'billing')
+		FROM project_identity_observations WHERE root_path IN ('/work/shop', '/work/late')`).Scan(&shop, &billing))
+	assert.Zero(t, shop)
+	assert.Equal(t, 2, billing)
+}
+
+func TestResetIgnoresTrashedSiblingFolder(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.jsonl")
+	for _, id := range []string{"live", "trashed"} {
+		insertSession(t, d, id, "shop", func(s *Session) {
+			s.FilePath = &path
+			if id == "trashed" {
+				s.Cwd = "/work/docs"
+			}
+		})
+	}
+	require.NoError(t, d.SoftDeleteSession(ctx, "trashed"))
+	_, err := d.AssignSessionProject(ctx, "live", "billing")
+	require.NoError(t, err)
+	_, err = d.CreateWorktreeProjectMapping(ctx, WorktreeProjectMapping{
+		Machine: defaultMachine, PathPrefix: "/work/docs", Project: "manuals", Enabled: true,
+	})
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "live")
+	require.NoError(t, err)
+	assertSessionProject(t, d, "live", "shop")
+}
+
+func TestInheritedProjectArchiveExcludesOlderWriters(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "shop")
+	seedSubagentSession(t, d, "child", "root", "shop", nil)
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	version, _, err := readUserVersion(ctx, d.getReader())
+	require.NoError(t, err)
+	assert.Greater(t, version, 249, "version 249 writers leave stale follower marks on independent moves")
+}
+
+func TestRebuildDetachedSubagentProjects(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "source.db")
+	source := testDBAtPath(t, path, "source")
+	t.Cleanup(func() { _ = source.Close() })
+	insertSession(t, source, "root", "shop")
+	insertSession(t, source, "worker", "shop")
+	_, err := source.SetSessionExternalParent(ctx, "worker", "root")
+	require.NoError(t, err)
+	_, err = source.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	_, err = source.ClearSessionExternalParent(ctx, "worker")
+	require.NoError(t, err)
+
+	d := testDB(t)
+	insertSession(t, d, "root", "shop")
+	insertSession(t, d, "worker", "shop")
+	seedSubagentSession(t, d, "new", "worker", "shop", nil)
+	require.NoError(t, d.CopySessionMetadataFrom(ctx, path))
+	require.NoError(t, d.RestoreSubagentProjects(ctx))
+	assertSessionProject(t, d, "worker", "billing")
+	assertSessionProject(t, d, "new", "billing")
+}
+
+func TestNewSubagentFolderEvidence(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "root", "shop")
+	_, err := d.AssignSessionProject(ctx, "root", "billing")
+	require.NoError(t, err)
+	_, err = d.WriteSessionBatchContext(ctx, []SessionBatchWrite{{
+		Session: Session{
+			ID: "child", Machine: "local", Agent: "claude", Project: "shop", Cwd: "/work/shop/api",
+			ParentSessionID: new("root"), RelationshipType: "subagent",
+		},
+		IdentityObservation: export.ProjectIdentityObservation{
+			SessionID: "child", Project: "shop", Machine: "local", RootPath: "/work/shop",
+			GitRemote: "https://example.com/shop.git", ObservedAt: time.Now().UTC(),
+		},
+	}})
+	require.NoError(t, err)
+	_, err = d.ClearSessionProjectAssignment(ctx, "root")
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, d.getReader().QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM project_identity_observations
+		WHERE project = 'billing' AND root_path = '/work/shop/api'`).Scan(&count))
+	assert.Zero(t, count)
 }

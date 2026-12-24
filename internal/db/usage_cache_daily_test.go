@@ -11,6 +11,7 @@ import (
 )
 
 func TestRecordUsageFactsPricingSeparatesReportedAndBilledProvenance(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1_000_000}},
@@ -33,6 +34,7 @@ func TestRecordUsageFactsPricingSeparatesReportedAndBilledProvenance(t *testing.
 }
 
 func TestRecordUsageFactsPricingSkipsUnusedOverflowingReportedRate(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: math.MaxInt64}},
@@ -51,6 +53,7 @@ func TestRecordUsageFactsPricingSkipsUnusedOverflowingReportedRate(t *testing.T)
 }
 
 func TestAssembleDailyUsageFactsPropagatesBillingError(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: math.MaxInt64}},
@@ -67,6 +70,7 @@ func TestAssembleDailyUsageFactsPropagatesBillingError(t *testing.T) {
 }
 
 func TestPositBillingPublicAPIReproduction(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
 		ModelPattern: "repro-model",
@@ -110,6 +114,7 @@ func TestPositBillingPublicAPIReproduction(t *testing.T) {
 }
 
 func TestPositBillingUsesProviderPerUsageRow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{
 		ModelPattern: "mixed-provider-model",
@@ -148,6 +153,7 @@ func TestPositBillingUsesProviderPerUsageRow(t *testing.T) {
 }
 
 func TestRecordUsageFactsPricingBulkCounts(t *testing.T) {
+	t.Parallel()
 	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{
 		ModelPattern: "model", Rates: export.ModelRates{
 			InputPerMTok: money.Money{Microdollars: 1_000_000},

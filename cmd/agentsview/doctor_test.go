@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -17,6 +18,17 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 )
+
+func TestListDoctorResyncTempFiles(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "Data [December]")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	dbPath := filepath.Join(dir, "archive.db")
+	for _, suffix := range []string{"-resync-wal", "-resync", "-wal"} {
+		writeTestFile(t, dbPath+suffix, nil)
+	}
+	assert.Equal(t, []string{dbPath + "-resync", dbPath + "-resync-wal"}, listDoctorResyncTempFiles(dbPath))
+}
 
 func TestDoctorSyncTraeEncryptedLayout(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Trae", "User")
@@ -41,6 +53,23 @@ func TestDoctorSyncTraeEncryptedLayout(t *testing.T) {
 		TraeEncryptedRoots: collectDoctorTraeEncryptedRoots(t.Context(), []doctorAgentRoot{{Agent: parser.AgentTrae, Path: root, Exists: true}}),
 	})
 	assert.Contains(t, out.String(), "unsupported encrypted transcript layout")
+}
+
+func TestDoctorSyncShowsStartupErrorsAndPhaseTotals(t *testing.T) {
+	logPath := filepath.Join(testDataDir(t), "debug.log")
+	lines := []string{
+		"startup sync: database is locked",
+		"startup sync worker ran but did not complete: timeout",
+		"sync phase totals: prep=1s scan=2s write=3s",
+		"resync phase totals: prep=2s scan=3s write=4s",
+	}
+	require.NoError(t, os.WriteFile(logPath, []byte(strings.Join(lines, "\n")), 0o600))
+
+	out, err := executeCommand(newRootCommand(), "doctor", "sync")
+	require.NoError(t, err)
+	for _, line := range lines {
+		assert.Contains(t, out, line)
+	}
 }
 
 func TestDoctorSyncCurrentDatabaseReportsNormalStartupSync(t *testing.T) {
@@ -205,6 +234,7 @@ func TestDoctorSyncNewerDatabaseReportsRefusedStartup(t *testing.T) {
 }
 
 func TestWriteDoctorSummaryMode(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorSummaryMode(&buf, doctorSyncReport{
 		AntigravityCLITotal:   12,
@@ -218,6 +248,7 @@ func TestWriteDoctorSummaryMode(t *testing.T) {
 }
 
 func TestWriteDoctorSummaryModeSilentWhenNone(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorSummaryMode(&buf, doctorSyncReport{
 		AntigravityCLITotal: 12, AntigravityCLISummary: 0,
@@ -226,6 +257,7 @@ func TestWriteDoctorSummaryModeSilentWhenNone(t *testing.T) {
 }
 
 func TestWriteDoctorSummaryModeSilentOnErr(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorSummaryMode(&buf, doctorSyncReport{
 		AntigravityCLITotal:   12,
@@ -236,6 +268,7 @@ func TestWriteDoctorSummaryModeSilentOnErr(t *testing.T) {
 }
 
 func TestWriteDoctorUnknownSchema(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorUnknownSchema(&buf, doctorSyncReport{
 		AntigravityUnknownSchema: 3,
@@ -246,6 +279,7 @@ func TestWriteDoctorUnknownSchema(t *testing.T) {
 }
 
 func TestWriteDoctorUnknownSchemaSilentWhenNone(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorUnknownSchema(&buf, doctorSyncReport{
 		AntigravityUnknownSchema: 0,
@@ -254,6 +288,7 @@ func TestWriteDoctorUnknownSchemaSilentWhenNone(t *testing.T) {
 }
 
 func TestWriteDoctorUnknownSchemaSilentOnErr(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	writeDoctorUnknownSchema(&buf, doctorSyncReport{
 		AntigravityUnknownSchema: 3,
@@ -339,6 +374,7 @@ func TestInspectDoctorDBCountsUnknownSchema(t *testing.T) {
 }
 
 func TestDoctorSyncReportStatErrorDoesNotRenderAsMissingDatabase(t *testing.T) {
+	t.Parallel()
 	report := doctorSyncReport{
 		Config: config.Config{
 			DataDir: "/data",

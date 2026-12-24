@@ -2,18 +2,23 @@ package parser
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/ctxio"
 )
 
 // reasonixMessage represents a single line in a Reasonix JSONL
 // transcript.
 type reasonixMessage struct {
+	CreatedAt        int64              `json:"createdAt"`
 	Role             string             `json:"role"`
 	Content          string             `json:"content"`
 	ReasoningContent string             `json:"reasoning_content"`
@@ -62,13 +67,20 @@ func (b *reasonixSessionBuilder) processLine(line string) error {
 		return nil //nolint:nilerr // Malformed provider records are skipped without discarding the transcript.
 	}
 
+	return b.processMessage(msg, time.Time{})
+}
+
+func (b *reasonixSessionBuilder) processMessage(msg reasonixMessage, timestamp time.Time) error {
 	if msg.Role == "" {
 		return nil
 	}
 
+	if msg.CreatedAt != 0 {
+		timestamp = cursorIDETime(msg.CreatedAt)
+	}
 	roleName := strings.ToLower(msg.Role)
 	if roleName == "tool" {
-		return b.processToolResult(msg)
+		return b.processToolResult(msg, timestamp)
 	}
 
 	// Extract and normalize role
@@ -120,11 +132,9 @@ func (b *reasonixSessionBuilder) processLine(line string) error {
 		)
 	}
 
-	// Message ordering is tracked via ordinal; timestamps are
-	// set from metadata or file mtime after parsing completes.
-
 	b.messages = append(b.messages, ParsedMessage{
 		Ordinal:       b.ordinal,
+		Timestamp:     timestamp,
 		Role:          role,
 		Content:       content,
 		ContentLength: len(content),
@@ -139,7 +149,7 @@ func (b *reasonixSessionBuilder) processLine(line string) error {
 }
 
 func (b *reasonixSessionBuilder) processToolResult(
-	msg reasonixMessage,
+	msg reasonixMessage, timestamp time.Time,
 ) error {
 	if msg.ToolCallID == "" {
 		return nil
@@ -153,6 +163,7 @@ func (b *reasonixSessionBuilder) processToolResult(
 
 	b.messages = append(b.messages, ParsedMessage{
 		Ordinal:       b.ordinal,
+		Timestamp:     timestamp,
 		Role:          RoleUser,
 		Content:       "",
 		ContentLength: len(content),
@@ -165,6 +176,70 @@ func (b *reasonixSessionBuilder) processToolResult(
 	b.ordinal++
 
 	return nil
+}
+
+func reasonixEventPath(path string) string {
+	return strings.TrimSuffix(path, ".jsonl") + ".events.jsonl"
+}
+
+// Replay from an empty transcript. Indexes count raw messages, including
+// roles that AgentsView doesn't display. Any applied record skips the checkpoint.
+func (b *reasonixSessionBuilder) replayEvents(ctx context.Context, path string) (bool, error) {
+	f, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	dec := jsontext.NewDecoder(ctxio.Reader{Context: ctx, Reader: f})
+	count := 0
+	replayed := false
+	for {
+		var event struct {
+			CreatedAt time.Time         `json:"created_at"`
+			Schema    int               `json:"schema_version"`
+			Type      string            `json:"type"`
+			Index     int               `json:"message_index"`
+			Messages  []reasonixMessage `json:"messages"`
+		}
+		err := json.UnmarshalDecode(dec, &event)
+		if event.Schema > 5 {
+			return false, fmt.Errorf("%s: unsupported Reasonix event schema %d", path, event.Schema)
+		}
+		if err != nil {
+			if _, ok := errors.AsType[*os.PathError](err); ok {
+				return false, err
+			}
+			return replayed, ctx.Err()
+		}
+		switch {
+		case event.Schema >= 1 && event.Type == "replace":
+			// A replacement snapshots earlier turns, not their creation times.
+			event.CreatedAt = time.Time{}
+			b.messages = nil
+			b.ordinal = 0
+			b.firstMessage = ""
+			count = 0
+		case event.Schema >= 1 && event.Type == "append":
+			if event.Index != count {
+				return replayed, nil
+			}
+		default:
+			if !replayed {
+				return false, nil
+			}
+			return false, fmt.Errorf("%s: unsupported Reasonix event type %q (schema %d)", path, event.Type, event.Schema)
+		}
+		for _, msg := range event.Messages {
+			if err := b.processMessage(msg, event.CreatedAt); err != nil {
+				return false, err
+			}
+		}
+		count += len(event.Messages)
+		replayed = true
+	}
 }
 
 // parseReasonixSession parses a Reasonix JSONL session file.
@@ -181,14 +256,6 @@ func parseReasonixSession(
 		return nil, nil, nil, fmt.Errorf("stat %s: %w", path, err)
 	}
 
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("open %s: %w", path, err)
-	}
-	defer f.Close()
-
-	lr := newLineReaderContext(ctx, f, maxLineSize)
-	defer releaseLineReader(lr)
 	b := newReasonixSessionBuilder()
 
 	// Extract session ID from path
@@ -231,21 +298,30 @@ func parseReasonixSession(
 		}
 	}
 
-	// Parse JSONL lines
-	for {
-		line, ok := lr.next()
-		if !ok {
-			break
-		}
-		if line == "" {
-			continue
-		}
-		_ = b.processLine(line)
+	replayed, err := b.replayEvents(ctx, reasonixEventPath(path))
+	if err != nil {
+		return nil, nil, nil, err
 	}
+	var malformedLines int
+	if !replayed {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("open %s: %w", path, err)
+		}
+		defer f.Close()
 
-	if err := lr.Err(); err != nil {
-		return nil, nil, nil,
-			fmt.Errorf("reading reasonix %s: %w", path, err)
+		lr := newLineReaderContext(ctx, f, maxLineSize)
+		defer releaseLineReader(lr)
+		for line, ok := lr.next(); ok; line, ok = lr.next() {
+			if line != "" {
+				_ = b.processLine(line)
+			}
+		}
+		if err := lr.Err(); err != nil {
+			return nil, nil, nil,
+				fmt.Errorf("reading reasonix %s: %w", path, err)
+		}
+		malformedLines = lr.SkippedLines()
 	}
 
 	// Filter: require at least one message with content.
@@ -260,12 +336,8 @@ func parseReasonixSession(
 		return nil, nil, nil, nil
 	}
 
-	// Fall back to file mtime for sessions without metadata timestamps
-	if b.startedAt.IsZero() {
-		b.startedAt = info.ModTime()
-	}
-	if b.endedAt.IsZero() {
-		b.endedAt = info.ModTime()
+	if b.startedAt.IsZero() && b.endedAt.IsZero() {
+		b.startedAt, b.endedAt = cursorSessionBounds(b.messages, info.ModTime())
 	}
 
 	sessionID := "reasonix:" + b.sessionID
@@ -278,7 +350,7 @@ func parseReasonixSession(
 	}
 
 	sess := &ParsedSession{
-		MalformedLines:   lr.SkippedLines(),
+		MalformedLines:   malformedLines,
 		ID:               sessionID,
 		Project:          project,
 		Machine:          machine,

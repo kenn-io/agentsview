@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mattn/go-sqlite3"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -582,7 +583,7 @@ func (db *DB) searchContentSubstring(
 		defer release()
 	}
 	if words && db.messageFTSRepairPending.Load() {
-		return ContentSearchPage{}, errFTSUnavailable
+		return ContentSearchPage{}, ErrSearchRebuilding
 	}
 	if words && db.HasFTS(ctx) {
 		return db.searchContentWordsOrSubstring(ctx, f, q)
@@ -621,7 +622,7 @@ const substringOrder = "julianday(sort_ts) DESC, session_id ASC, ordinal ASC, sr
 func substringUnion(
 	f ContentSearchFilter, scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (string, []any) {
-	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := LexicalEventAnchorJoinSQL()
 
 	like := "%" + escapeLike(f.Pattern) + "%"
 	callSQL, callArgs := toolCallFilterSQL(f)
@@ -1338,7 +1339,7 @@ func regexCandidateRows(
 	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, groups [][]RegexText,
 	scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (*sql.Rows, error) {
-	eventAnchorJoin := LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := LexicalEventAnchorJoinSQL()
 	callSQL, callArgs := toolCallFilterSQL(f)
 	body := "tc.input_json"
 	if f.Operation != "" {
@@ -1691,6 +1692,34 @@ func requiredLiteralGroups(pattern string) [][]RegexText {
 	return regexLiteralGroups(pattern, true)
 }
 
+// Go factors zzfive|zzold into zz(?:five|old). Recover the full
+// literals so the index can also use trigrams spanning the split.
+func prefixedAlternatives(prefix, alt *syntax.Regexp) *syntax.Regexp {
+	if prefix.Op != syntax.OpLiteral {
+		return nil
+	}
+	for alt.Op == syntax.OpCapture {
+		alt = alt.Sub[0]
+	}
+	if alt.Op != syntax.OpAlternate || len(alt.Sub) > maxRegexAlternatives {
+		return nil
+	}
+	joined := &syntax.Regexp{Op: syntax.OpAlternate}
+	for _, branch := range alt.Sub {
+		var rest []*syntax.Regexp
+		if branch.Op == syntax.OpConcat {
+			branch, rest = branch.Sub[0], branch.Sub[1:]
+		}
+		if branch.Op != syntax.OpLiteral || branch.Flags&syntax.FoldCase != prefix.Flags&syntax.FoldCase {
+			return nil
+		}
+		literal := *branch
+		literal.Rune = slices.Concat(prefix.Rune, branch.Rune)
+		joined.Sub = append(joined.Sub, &syntax.Regexp{Op: syntax.OpConcat, Sub: append([]*syntax.Regexp{&literal}, rest...)})
+	}
+	return joined
+}
+
 func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 	re, _ := syntax.Parse(pattern, syntax.Perl)
 	var visit func(*syntax.Regexp) [][]RegexText
@@ -1725,8 +1754,18 @@ func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 			return result
 		case syntax.OpConcat:
 			result := empty
-			for _, sub := range re.Sub {
+			for i := 0; i < len(re.Sub); i++ {
+				sub := re.Sub[i]
+				var prefix *syntax.Regexp
+				if alternatives && i+1 < len(re.Sub) {
+					if joined := prefixedAlternatives(sub, re.Sub[i+1]); joined != nil {
+						sub, i, prefix = joined, i+1, sub
+					}
+				}
 				part := visit(sub)
+				if prefix != nil && (len(part[0]) == 0 || len(result)*len(part) > maxRegexAlternatives) {
+					part = visit(prefix)
+				}
 				if len(result)*len(part) > maxRegexAlternatives {
 					continue
 				}
@@ -1748,9 +1787,10 @@ func regexLiteralGroups(pattern string, alternatives bool) [][]RegexText {
 	return visit(re)
 }
 
-// OperationLiterals keeps the literals that stored input holds as written.
-// Operation text is decoded before it is matched, so a literal JSON would
-// escape can be absent from the stored text of a row that matches.
+// OperationLiterals keeps the literals that stored input holds as written or
+// behind LiteralEscapedText. Operation text is decoded before it is matched, so
+// a literal JSON would escape can be absent from the stored text of a row that
+// matches.
 func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText {
 	if f.Operation == "" {
 		return literals
@@ -1759,7 +1799,7 @@ func OperationLiterals(f ContentSearchFilter, literals []RegexText) []RegexText 
 	for _, literal := range literals {
 		for _, run := range strings.FieldsFunc(literal.Text, jsonEscapes) {
 			if len(run) >= 3 {
-				out = append(out, RegexText{Text: run, Fold: literal.Fold})
+				out = append(out, RegexText{Text: run, Fold: literal.Fold, Decoded: true})
 			}
 		}
 	}
@@ -1792,6 +1832,21 @@ func RegexRequiredText(re *regexp.Regexp) []RegexText {
 // failed to load), so both modes report the same capability gate.
 var errFTSUnavailable = errors.New("search: full-text search is unavailable")
 
+// SearchRebuildReason says why search is unavailable while the index rebuilds.
+const SearchRebuildReason = "AgentsView is rebuilding its search index, which can take several minutes"
+
+// ErrSearchRebuilding means search will work again once the pending index
+// rebuild finishes.
+var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Try again when it finishes")
+
+// FTSUnavailableError returns the rebuild reason when a pending repair blocks search.
+func (db *DB) FTSUnavailableError(fallback error) error {
+	if db != nil && db.BlockingSearchRepairPending() {
+		return ErrSearchRebuilding
+	}
+	return fallback
+}
+
 func (q messageFTSQuery) contentSQL(ctx context.Context, db *DB) (from, predicate, order string, args []any) {
 	if len(q.literals) != 0 {
 		words := "SELECT rowid FROM " + q.table + " WHERE " + q.table + ".content MATCH ?"
@@ -1819,7 +1874,7 @@ func (db *DB) searchContentFTS(
 		if err := ctx.Err(); err != nil {
 			return ContentSearchPage{}, err
 		}
-		return ContentSearchPage{}, errFTSUnavailable
+		return ContentSearchPage{}, db.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := db.acquireFTSLane(ctx)
@@ -1836,9 +1891,9 @@ func (db *DB) searchContentFTS(
 		return ContentSearchPage{}, err
 	}
 	scope, scopeArgs := sessionScopeSubquery(f)
-	sysPred := "1=1"
+	sysPred := NotWithdrawnSQL("m")
 	if f.ExcludeSystem {
-		sysPred = "m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
+		sysPred += " AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
 	}
 	// A row can match OR and NOT queries without every operand, so ask SQLite
 	// which operands this row matched. Snippets then follow a branch the row
@@ -2193,12 +2248,8 @@ func ValidateContentSearchScope(scope string) error {
 	}
 }
 
-// LexicalEventAnchorJoinSQL resolves sidechain flags for scoped result events.
-// Default and all scopes need no anchor lookup.
-func LexicalEventAnchorJoinSQL(scope string) string {
-	if scope != "top" && scope != "subordinate" {
-		return ""
-	}
+// LexicalEventAnchorJoinSQL resolves the message flags of result events.
+func LexicalEventAnchorJoinSQL() string {
 	return " LEFT JOIN messages m ON m.session_id = tre.session_id AND m.ordinal = tre.tool_call_message_ordinal "
 }
 
@@ -2206,13 +2257,19 @@ func LexicalEventAnchorJoinSQL(scope string) string {
 // be absent for orphan result events, which inherit only session lineage.
 func LexicalAnchorScopeSQL(f ContentSearchFilter, sessionAlias, anchorAlias string, dialect QueryDialect) string {
 	if f.Scope != "top" && f.Scope != "subordinate" {
-		return dialect.TrueLiteral()
+		return NotWithdrawnSQL(anchorAlias)
 	}
 	predicate := "(" + SubordinateSessionSQL(sessionAlias) + " OR COALESCE(" + anchorAlias + ".is_sidechain, " + dialect.FalseLiteral() + "))"
 	if f.Scope == "top" {
-		return "NOT " + predicate
+		return NotWithdrawnSQL(anchorAlias) + " AND NOT " + predicate
 	}
-	return predicate
+	return NotWithdrawnSQL(anchorAlias) + " AND " + predicate
+}
+
+// NotWithdrawnSQL drops rows the user rewound. Their tool calls and results
+// share the message anchor, so they go with them.
+func NotWithdrawnSQL(anchorAlias string) string {
+	return "COALESCE(" + anchorAlias + ".source_subtype, '') <> '" + parser.SourceSubtypeWithdrawn + "'"
 }
 
 // ScopeExcludes reports whether a unit with the given subordinate flag
@@ -2492,7 +2549,7 @@ func (db *DB) searchContentHybrid(
 		if err := ctx.Err(); err != nil {
 			return ContentSearchPage{}, err
 		}
-		return ContentSearchPage{}, errFTSUnavailable
+		return ContentSearchPage{}, db.FTSUnavailableError(errFTSUnavailable)
 	}
 	if f.SessionID == "" {
 		release, err := db.acquireFTSLane(ctx)
@@ -3009,7 +3066,7 @@ func (db *DB) enrichSemanticHits(
 				"COALESCE(s.parent_session_id, ''), m.is_sidechain, m.is_system " +
 				"FROM hits h " +
 				"JOIN messages m ON m.session_id = h.session_id AND m.ordinal = h.ordinal " +
-				"JOIN sessions s ON s.id = m.session_id"
+				"JOIN sessions s ON s.id = m.session_id WHERE " + NotWithdrawnSQL("m")
 
 			rows, err := db.getReader().QueryContext(ctx, query, args...)
 			if err != nil {

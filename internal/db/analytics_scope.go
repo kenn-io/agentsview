@@ -75,21 +75,36 @@ func UniqueAnalyticsIDs(ids []string) []string {
 	return unique
 }
 
-func analyticsScopeSQL(ph string, includeContent, timingOnly bool) string {
+type scopeProjection int
+
+const (
+	scopeStats scopeProjection = iota
+	scopeDuration
+	scopeVelocity
+)
+
+func analyticsScopeSQL(ph string, includeContent bool, projection scopeProjection) string {
 	contentExpr := "''"
 	if includeContent {
 		contentExpr = "content"
 	}
 
 	fields := "has_thinking, has_tool_use, COALESCE(timestamp, ''), output_tokens, has_output_tokens, content_length, " + contentExpr
-	if timingOnly {
+	table := "messages"
+	switch projection {
+	case scopeStats:
+		// Use the full set of fields above.
+	case scopeVelocity:
+		table += " INDEXED BY idx_messages_velocity"
+		fields = "0, 0, COALESCE(timestamp, ''), 0, 0, " + VelocityCharsSQL + ", ''"
+	case scopeDuration:
 		// Keep the duration scan covered by idx_messages_velocity.
 		fields = "0, 0, COALESCE(timestamp, ''), 0, 0, content_length, ''"
 	}
 	return `
 			SELECT session_id, ordinal, role, source_subtype, is_system, model,
 				` + fields + `
-			FROM messages
+			FROM ` + table + `
 			WHERE session_id IN ` + ph + `
 			ORDER BY session_id, ordinal`
 }
@@ -108,10 +123,10 @@ func (db *DB) resolveAnalyticsMessageScope(
 		return nil, nil
 	}
 
-	return db.readMessageScope(ctx, sessionIDs, f, includeContent, false)
+	return db.readMessageScope(ctx, sessionIDs, f, includeContent, scopeStats)
 }
 
-func (db *DB) readMessageScope(ctx context.Context, sessionIDs []string, f AnalyticsFilter, includeContent, timingOnly bool) (MessageScope, error) {
+func (db *DB) readMessageScope(ctx context.Context, sessionIDs []string, f AnalyticsFilter, includeContent bool, projection scopeProjection) (MessageScope, error) {
 	unique := UniqueAnalyticsIDs(sessionIDs)
 
 	flt := f.MessageScopeFilter()
@@ -124,7 +139,7 @@ func (db *DB) readMessageScope(ctx context.Context, sessionIDs []string, f Analy
 	if err := queryChunked(unique, func(chunk []string) error {
 		reducer := NewScopeReducer(flt, emit)
 		ph, args := InPlaceholders(chunk)
-		rows, err := db.getReader().QueryContext(ctx, analyticsScopeSQL(ph, includeContent, timingOnly),
+		rows, err := db.getReader().QueryContext(ctx, analyticsScopeSQL(ph, includeContent, projection),
 			args...,
 		)
 		if err != nil {

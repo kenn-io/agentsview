@@ -76,6 +76,7 @@ func TestCommandGroupsRootDiscovery(t *testing.T) {
 }
 
 func TestCommandGroupsAdvertisedExamplesParse(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{
 		"source", "project", "report", "replica", "index", "source cursor",
 		"source list", "source sync", "source import", "source chrome", "source raw",
@@ -157,6 +158,7 @@ func TestCommandGroupsHealthUsesSessionTransport(t *testing.T) {
 }
 
 func TestCommandGroupsFlagStateIsIndependent(t *testing.T) {
+	t.Parallel()
 	root := newRootCommand()
 	canonical, rest, err := root.Find([]string{"source", "sync"})
 	require.NoError(t, err)
@@ -190,6 +192,7 @@ func TestCommandGroupsKeepValidationBeforeStorage(t *testing.T) {
 }
 
 func TestCommandGroupsKeepHiddenProtocolPaths(t *testing.T) {
+	t.Parallel()
 	root := newRootCommand()
 	for _, path := range []string{"remote-sync probe", "remote-sync serve", "chrome-host", "sync-worker"} {
 		cmd, rest, err := root.Find(strings.Fields(path))

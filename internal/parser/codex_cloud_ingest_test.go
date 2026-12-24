@@ -49,6 +49,7 @@ func prepareCodexCloud(t *testing.T, items ...string) ingest.PreparedSession {
 }
 
 func TestCodexCloudStoredCountsExcludeResultCarriers(t *testing.T) {
+	t.Parallel()
 	prepared := prepareCodexCloud(t,
 		`{"type":"userMessage","id":"u1","content":[{"type":"text","text":"Run the tests"}]}`,
 		`{"type":"commandExecution","id":"c1","command":"go test ./...","aggregatedOutput":"ok","status":"completed"}`,
@@ -61,6 +62,7 @@ func TestCodexCloudStoredCountsExcludeResultCarriers(t *testing.T) {
 }
 
 func TestCodexCloudMultiFileChangeEveryFileGetsItsResult(t *testing.T) {
+	t.Parallel()
 	prepared := prepareCodexCloud(t,
 		`{"type":"fileChange","id":"f1","changes":[{"path":"/workspace/project-a/a.go"},{"path":"/workspace/project-a/b.go"}],"status":"failed"}`,
 	)

@@ -65,6 +65,7 @@ func TestPrunerKeepsSharedSourceFiles(t *testing.T) {
 }
 
 func TestPrunerAgentKeepsTrashedHermesStore(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	hermes := filepath.Join(t.TempDir(), "state.db")
 	claude := filepath.Join(t.TempDir(), "session.jsonl")
@@ -106,6 +107,7 @@ func TestPrunerAgentKeepsTrashedHermesStore(t *testing.T) {
 }
 
 func TestPrunerRemovesClaudeAndKeepsHermes(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	claude := filepath.Join(t.TempDir(), "session.jsonl")
 	hermes := filepath.Join(t.TempDir(), "state.db")
@@ -169,6 +171,7 @@ func TestPrunerRemovesStandaloneTranscripts(t *testing.T) {
 }
 
 func TestDeleteFilesCountsExistingContainers(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "profile#one", "state.db")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	require.NoError(t, os.WriteFile(path, []byte("app state"), 0o600))
@@ -187,6 +190,7 @@ func TestDeleteFilesCountsExistingContainers(t *testing.T) {
 }
 
 func TestDeleteFilesDoesNotSplitHashDirectory(t *testing.T) {
+	t.Parallel()
 	prefix := filepath.Join(t.TempDir(), "profile")
 	require.NoError(t, os.WriteFile(prefix, []byte("unrelated file"), 0o600))
 	sessions := []db.Session{
@@ -214,7 +218,81 @@ func TestPrunerEmptyFilterReturnsError(t *testing.T) {
 		"error should mention filter requirement")
 }
 
+func TestPrunerRejectsInvalidBeforeWithoutDeleting(t *testing.T) {
+	t.Parallel()
+	seed := func(t *testing.T) (*db.DB, string, string) {
+		t.Helper()
+		d := dbtest.OpenTestDB(t)
+		root := t.TempDir()
+		oldPath := filepath.Join(root, "old.jsonl")
+		recentPath := filepath.Join(root, "recent.jsonl")
+		require.NoError(t, os.WriteFile(oldPath, []byte("old transcript"), 0o600))
+		require.NoError(t, os.WriteFile(recentPath, []byte("recent transcript"), 0o600))
+		dbtest.SeedSession(t, d, "old", "proj", func(s *db.Session) {
+			s.Agent = "claude"
+			s.FilePath = new(oldPath)
+			s.EndedAt = new("2025-01-05T12:00:00Z")
+		})
+		dbtest.SeedSession(t, d, "recent", "proj", func(s *db.Session) {
+			s.Agent = "claude"
+			s.FilePath = new(recentPath)
+			s.EndedAt = new("2026-12-20T12:00:00Z")
+		})
+		return d, oldPath, recentPath
+	}
+
+	d, oldPath, recentPath := seed(t)
+
+	for _, before := range []string{"30d", "6/1/2025", "nonsense", "2026-02-29"} {
+		for _, dryRun := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/dryRun=%t", before, dryRun), func(t *testing.T) {
+				t.Parallel()
+				pruner, out := newTestPruner(t, d, "")
+				err := pruner.Prune(t.Context(), PruneConfig{
+					Filter: db.PruneFilter{Before: before},
+					DryRun: dryRun,
+					Yes:    true,
+				})
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), before)
+				assert.Contains(t, err.Error(), "YYYY-MM-DD")
+				assert.Empty(t, out.String())
+
+				for _, row := range []struct{ id, path string }{
+					{"old", oldPath},
+					{"recent", recentPath},
+				} {
+					session, getErr := d.GetSession(t.Context(), row.id)
+					require.NoError(t, getErr)
+					assert.NotNil(t, session, "session %s must remain after invalid --before %q", row.id, before)
+					assert.FileExists(t, row.path, "transcript %s must remain after invalid --before %q", row.path, before)
+				}
+			})
+		}
+	}
+
+	t.Run("valid_date", func(t *testing.T) {
+		t.Parallel()
+		d, oldPath, recentPath := seed(t)
+		pruner, _ := newTestPruner(t, d, "")
+		require.NoError(t, pruner.Prune(t.Context(), PruneConfig{
+			Filter: db.PruneFilter{Before: "2025-06-01"},
+			Yes:    true,
+		}))
+		oldSession, err := d.GetSession(t.Context(), "old")
+		require.NoError(t, err)
+		assert.Nil(t, oldSession)
+		assert.NoFileExists(t, oldPath)
+
+		recentSession, err := d.GetSession(t.Context(), "recent")
+		require.NoError(t, err)
+		assert.NotNil(t, recentSession)
+		assert.FileExists(t, recentPath)
+	})
+}
+
 func TestPrunerPrunesChainsInOnePass(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	rows := []struct{ id, parent string }{
@@ -269,6 +347,7 @@ func TestConfirm(t *testing.T) {
 }
 
 func TestWriteSummary(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{ID: "s1", Project: "projA", FileSize: new(int64(1024))},
 		{ID: "s2", Project: "projA", FileSize: new(int64(2048))},
@@ -311,6 +390,7 @@ func TestFormatBytes(t *testing.T) {
 }
 
 func TestPrunerMaxMessagesCountsUserOnly(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 
 	// Session with 1 user message + 49 assistant messages.
@@ -450,6 +530,7 @@ func TestPrunerIDs(t *testing.T) {
 }
 
 func TestPrunerIDsRejectIncompleteSelection(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedSession(t, d, "parent", "test")
 	dbtest.SeedSession(t, d, "child", "test", func(s *db.Session) { s.ParentSessionID = new("parent") })
@@ -468,6 +549,7 @@ func TestPrunerIDsRejectIncompleteSelection(t *testing.T) {
 }
 
 func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte("transcript"), 0o600))
@@ -481,6 +563,7 @@ func TestPrunerKeepsTranscriptReferencedByUnselectedSession(t *testing.T) {
 }
 
 func TestPrunerKeepsNonUTF8SharedPath(t *testing.T) {
+	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	path := filepath.Join(t.TempDir(), "shared-\xff.jsonl")
 	err := os.WriteFile(path, []byte("transcript"), 0o600)
@@ -548,6 +631,7 @@ func TestPrunerFilterSharedPaths(t *testing.T) {
 }
 
 func TestDeleteFilesRemovesFiles(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	subdir := filepath.Join(dir, "session1")
 	require.NoError(t, os.MkdirAll(subdir, 0o755))
@@ -573,6 +657,7 @@ func TestDeleteFilesRemovesFiles(t *testing.T) {
 }
 
 func TestDeleteFilesMissingFile(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{ID: "s1", FilePath: new("/nonexistent/path/file.jsonl")},
 	}
@@ -583,6 +668,7 @@ func TestDeleteFilesMissingFile(t *testing.T) {
 }
 
 func TestDeleteFilesNilPath(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{ID: "s1", FilePath: nil},
 	}

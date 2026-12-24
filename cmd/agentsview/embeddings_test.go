@@ -136,6 +136,7 @@ func seedEmbeddableArchiveWithAutomated(t *testing.T, dataDir string) {
 // be absent from the map (not present as ""), so configs written before these
 // keys existed keep their fingerprints; non-empty affixes cut a new generation.
 func TestVectorGenerationParams(t *testing.T) {
+	t.Parallel()
 	c := config.VectorEmbeddingsConfig{
 		Model:         "test-model",
 		Dimension:     3,
@@ -465,6 +466,7 @@ func TestVectorEncoderPrepareConcurrentFailure(t *testing.T) {
 }
 
 func TestVectorDocumentEncoderSetWiresBuildTokenBudget(t *testing.T) {
+	t.Parallel()
 	encoders, err := vectorDocumentEncoderSet(config.VectorEmbeddingsConfig{
 		Model:              "voyage-4-large",
 		Dimension:          1024,
@@ -517,6 +519,7 @@ endpoint = "http://localhost:11434/v1"
 }
 
 func TestRecallVectorGenerationExtendsExtractionFingerprint(t *testing.T) {
+	t.Parallel()
 	cfg := config.VectorEmbeddingsConfig{
 		Model: "embed-model", Dimension: 3, MaxInputChars: 4000,
 	}
@@ -531,6 +534,7 @@ func TestRecallVectorGenerationExtendsExtractionFingerprint(t *testing.T) {
 }
 
 func TestVectorStoreSpecIncludesRecall(t *testing.T) {
+	t.Parallel()
 	spec, err := vectorStoreSpec("recall")
 
 	require.NoError(t, err)
@@ -1141,6 +1145,7 @@ func TestPrintBuildProgressPhases(t *testing.T) {
 // polls prints nothing: a long scan renders one scan line, not one per poll,
 // and a stalled chunk counter is not repeated.
 func TestBuildProgressPrinterDeduplicates(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	var p buildProgressPrinter
 	p.print(&out, "scanning", 0, 0)
@@ -2430,6 +2435,7 @@ func TestEmbeddingsBuildRejectsRepairWithFullRebuild(t *testing.T) {
 }
 
 func TestPrintBuildSummaryReportsCleanRepairScan(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	printBuildSummary(&out, vector.BuildResult{
 		Repair: vector.RepairStats{
@@ -2441,6 +2447,7 @@ func TestPrintBuildSummaryReportsCleanRepairScan(t *testing.T) {
 }
 
 func TestPrintBuildSummaryReportsUnknownRemainingCount(t *testing.T) {
+	t.Parallel()
 	var out bytes.Buffer
 	printBuildSummary(&out, vector.BuildResult{
 		Repair: vector.RepairStats{
@@ -2629,6 +2636,7 @@ func TestDirectListGenerationsVersionMismatchSurfacesRebuildRequired(t *testing.
 }
 
 func TestCountEmbeddingStoreUnitsRoles(t *testing.T) {
+	t.Parallel()
 	dataDir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	dbtest.SeedSessionWithMessages(t, database, "s", "project", []db.Message{dbtest.UserMsg("s", 0, "question"), dbtest.AsstMsg("s", 1, "answer")})

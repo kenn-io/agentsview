@@ -141,6 +141,7 @@ func parseGeminiJSONL(
 		summary     string
 		records     = make([]gjson.Result, 0)
 		recordIDs   = make(map[string]int)
+		withdrawn   = make(map[int]bool)
 	)
 	for len(data) > 0 {
 		line, rest, _ := bytes.Cut(data, []byte("\n"))
@@ -185,8 +186,13 @@ func parseGeminiJSONL(
 			summary = value.Str
 		}
 
-		msgType := rec.Get("type").Str
-		if msgType != "user" && msgType != "gemini" {
+		if target := rec.Get("$rewindTo"); target.Exists() {
+			if start, ok := recordIDs[target.Str]; ok {
+				for i := start; i < len(records); i++ {
+					delete(recordIDs, records[i].Get("id").Str)
+					withdrawn[i] = true
+				}
+			}
 			continue
 		}
 		msgID := rec.Get("id").Str
@@ -210,8 +216,14 @@ func parseGeminiJSONL(
 	}
 
 	messages := make([]ParsedMessage, 0, len(records))
-	for _, rec := range records {
-		messages = append(messages, parseGeminiMessage(rec, len(messages))...)
+	for i, rec := range records {
+		parsed := parseGeminiMessage(rec, len(messages))
+		if withdrawn[i] {
+			for j := range parsed {
+				parsed[j].withdraw()
+			}
+		}
+		messages = append(messages, parsed...)
 	}
 	return buildGeminiSession(
 		path, project, machine, info,
@@ -274,9 +286,9 @@ func parseGeminiMessage(
 		_, session := wrappedText(text, "session_context")
 		_, hook := wrappedText(text, "hook_context")
 		parsed.IsSystem = session || hook
-		display := strings.Join(geminiTextParts(msg.Get("displayContent")), "\n\n")
+		display := strings.Join(geminiTextParts(msg.Get("displayContent"), false), "\n\n")
 		if !parsed.IsSystem && display != "" && display != content && strings.Contains(content, "--- Content from referenced files ---") {
-			parts := geminiTextParts(msg.Get("content"))
+			parts := geminiTextParts(msg.Get("content"), true)
 			if len(parts) > 1 {
 				parts = parts[1:]
 			}
@@ -378,7 +390,7 @@ func buildGeminiSession(
 	return sess
 }
 
-func geminiTextParts(content gjson.Result) []string {
+func geminiTextParts(content gjson.Result, showImages bool) []string {
 	var parts []string
 
 	if content.Type == gjson.String {
@@ -387,6 +399,9 @@ func geminiTextParts(content gjson.Result) []string {
 		}
 	} else if content.IsArray() {
 		content.ForEach(func(_, part gjson.Result) bool {
+			if showImages && geminiImagePart(part) {
+				parts = append(parts, imageMarker)
+			}
 			if t := part.Get("text").Str; t != "" {
 				parts = append(parts, t)
 			}
@@ -436,7 +451,9 @@ func extractGeminiContent(
 	}
 
 	// Extract main content (string or Part[] array)
-	parts = append(parts, geminiTextParts(msg.Get("content"))...)
+	content := msg.Get("content")
+	showImages := msg.Get("type").Str == "user" && !content.Get("#(functionResponse)").Exists()
+	parts = append(parts, geminiTextParts(content, showImages)...)
 
 	// Extract tool calls and inline results
 	toolCalls := msg.Get("toolCalls")
@@ -556,4 +573,9 @@ func GeminiSessionID(data []byte) string {
 		}
 	}
 	return ""
+}
+
+// Gemini CLI and Qwen Code use the same image part format.
+func geminiImagePart(part gjson.Result) bool {
+	return strings.HasPrefix(part.Get("inlineData.mimeType").Str, "image/") || strings.HasPrefix(part.Get("fileData.mimeType").Str, "image/")
 }

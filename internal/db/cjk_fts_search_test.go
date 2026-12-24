@@ -9,6 +9,7 @@ import (
 )
 
 func TestCJKFTSRenderedTranscript(t *testing.T) {
+	t.Parallel()
 	if !simpleFTSRuntimeConfig.available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
@@ -78,6 +79,29 @@ func TestCJKFTSJapaneseAndKoreanSearch(t *testing.T) {
 			assert.Equal(t, "match", content.Matches[0].SessionID)
 		})
 	}
+}
+
+func TestSearchUnspacedWords(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for _, tc := range []struct{ id, body, word string }{
+		{"thai", "แก้ไขข้อผิดพลาดในการเข้าสู่ระบบ", "เข้าสู่ระบบ"},
+		{"lao", "ຂ້ອຍຮັກພາສາລາວ", "ພາສາ"},
+		{"khmer", "ខ្ញុំស្រឡាញ់ភាសាខ្មែរ", "ភាសា"},
+		{"burmese", "မြန်မာဘာသာစကား", "ဘာသာ"},
+	} {
+		seedSearchSession(t, d, tc.id, "proj", [][2]string{{"assistant", tc.body}})
+		page, err := d.Search(t.Context(), SearchFilter{Query: tc.word})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1, tc.id)
+		assert.Equal(t, tc.id, page.Results[0].SessionID)
+		assert.Contains(t, page.Results[0].Snippet, "<mark>"+tc.word+"</mark>")
+	}
+	seedSearchSession(t, d, "partial", "proj", [][2]string{{"assistant", "สวัสดี"}})
+	content, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "สวัสดี ขอบคุณ"})
+	require.NoError(t, err)
+	require.Len(t, content.Matches, 1)
+	assert.Equal(t, "partial", content.Matches[0].SessionID)
 }
 
 func TestCJKSearchWithoutExtension(t *testing.T) {
@@ -170,7 +194,7 @@ func TestCJKLiteralSnippets(t *testing.T) {
 }
 
 func TestUncasedCJKLongVowel(t *testing.T) {
-	assert.True(t, uncasedCJKTerm("サーバー"))
+	assert.True(t, uncasedUnspacedTerm("サーバー"))
 }
 
 func TestCJKLiteralKeepsWordMatches(t *testing.T) {

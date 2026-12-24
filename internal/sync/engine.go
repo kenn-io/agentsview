@@ -4158,6 +4158,11 @@ func (e *Engine) lockSync(try bool) error {
 	return nil
 }
 
+// LiveSyncWaiting reports whether a live sync is next in line for the sync lock.
+func (e *Engine) LiveSyncWaiting() bool {
+	return e.syncMu.liveWaiting()
+}
+
 func (e *Engine) lockLiveSync(try bool) error {
 	if try {
 		return e.lockSync(true)
@@ -9568,6 +9573,12 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.RecordFailed()
 			if !isS3SourcePath(r.path) {
 				stats.fileFailures++
+				if stats.FileFailure == "" {
+					stats.FileFailure = r.err.Error()
+					if !strings.Contains(stats.FileFailure, r.path) {
+						stats.FileFailure = r.path + ": " + stats.FileFailure
+					}
+				}
 				stats.retainFailedPath(r.path)
 			}
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
@@ -11784,24 +11795,16 @@ func (e *Engine) providerSourceFreshnessByDB(ctx context.Context,
 func (e *Engine) classifyReasonixPath(
 	path string,
 ) (parser.DiscoveredFile, bool) {
+	path, ok := parser.ReasonixCheckpoint(path)
+	if !ok {
+		return parser.DiscoveredFile{}, false
+	}
 	sep := string(filepath.Separator)
 	for _, reasonixDir := range e.sources().agentDirs[parser.AgentReasonix] {
 		if reasonixDir == "" {
 			continue
 		}
 		if rel, ok := isUnder(reasonixDir, path); ok {
-			// Map .jsonl.meta sidecar events to sibling .jsonl
-			if strings.HasSuffix(path, ".jsonl.meta") {
-				jsonlPath := strings.TrimSuffix(path, ".meta")
-				if _, err := os.Stat(jsonlPath); err != nil {
-					continue
-				}
-				path = jsonlPath
-				rel = strings.TrimSuffix(rel, ".meta")
-			}
-			if !strings.HasSuffix(path, ".jsonl") {
-				continue
-			}
 			parts := strings.Split(rel, sep)
 
 			// Project sessions: projects/{project}/sessions/{id}.jsonl
@@ -14978,6 +14981,9 @@ func (e *Engine) SyncSingleSessionContext(
 	return e.syncSingleSessionContext(ctx, sessionID, false, false, true)
 }
 
+// ErrRemoteSessionSync indicates that a remote session cannot be refreshed locally.
+var ErrRemoteSessionSync = errors.New("cannot sync remote session")
+
 // ErrSourceFileNotFound indicates that a session's source could not be found.
 var ErrSourceFileNotFound = errors.New("source file not found")
 
@@ -15019,14 +15025,15 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	e.resetSourceClaims()
 	e.refreshSourceIdentities(ctx)
 
-	if strings.HasPrefix(e.db.GetSessionFilePath(ctx, sessionID), "archive://") {
+	storedPath := e.db.GetSessionFilePath(ctx, sessionID)
+	if strings.HasPrefix(storedPath, "archive://") {
 		return errors.New("reparse attached archive sessions with agentsview source sync --full")
 	}
-	host, _ := parser.StripHostPrefix(sessionID)
-	if host != "" && !isS3SourcePath(e.db.GetSessionFilePath(ctx, sessionID)) {
-		return fmt.Errorf(
-			"cannot sync remote session %s locally", sessionID,
-		)
+	if host, _ := parser.StripHostPrefix(sessionID); host != "" && !isS3SourcePath(storedPath) {
+		if storedPath == "" {
+			return fmt.Errorf("%w %s locally", ErrRemoteSessionSync, sessionID)
+		}
+		return fmt.Errorf("%w %s locally; run agentsview source sync --host %s", ErrRemoteSessionSync, sessionID, host)
 	}
 
 	def, ok := parser.AgentByPrefix(sessionID)

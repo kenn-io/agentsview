@@ -86,6 +86,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 		{"GET", "/api/ping", "test-bearer", "", 200},
 		{"GET", "/api/v1/version", "test-bearer", "", 200},
 		{"GET", "/api/v1/sessions", "test-bearer", "", 200},
+		{"POST", "/api/v1/sessions/stream-session/messages/changes", "test-bearer", `{"known":[]}`, 200},
 		{"GET", "/api/v1/recent-edits", "test-bearer", "", 200},
 		{"GET", "/api/v1/activity/report/r1/other", "test-bearer", "", 403},
 		{"POST", "/api/v1/recall/query", "test-bearer", `{"query":"missing","mode":"lexical"}`, 200},
@@ -218,6 +219,7 @@ func TestRestrictedIngressGrantsRequireNativeAuth(t *testing.T) {
 }
 
 func TestContributorGrantWithoutAuthTokenForbidsReaderRequest(t *testing.T) {
+	t.Parallel()
 	srv := testServer(t, 30*time.Second)
 	srv.cfg.RequireAuth = false
 	srv.cfg.AuthToken = ""

@@ -13,6 +13,7 @@ import (
 )
 
 func TestMemoryRefreshRouteQueuesBackgroundWork(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	requests := 0
 	srv := New(config.Config{
@@ -42,6 +43,7 @@ func TestMemoryRefreshRouteQueuesBackgroundWork(t *testing.T) {
 }
 
 func TestMemoryRefreshRouteUnavailableWithoutWritableScheduler(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	srv := New(config.Config{Host: "127.0.0.1", Port: 8080}, database, nil)
 

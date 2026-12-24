@@ -723,7 +723,7 @@ func exportHookLabel(msg db.Message) string {
 func filterExportHTMLMessages(msgs []db.Message) []db.Message {
 	filtered := make([]db.Message, 0, len(msgs))
 	for _, m := range msgs {
-		if db.IsGoalContextPrefixed(m.Content, m.Role) {
+		if m.SourceSubtype == parser.SourceSubtypeWithdrawn || db.IsGoalContextPrefixed(m.Content, m.Role) {
 			continue
 		}
 		filtered = append(filtered, m)
@@ -949,7 +949,7 @@ func formatTimestamp(ts string) string {
 	if !ok {
 		return ts
 	}
-	return t.Format("2006-01-02 15:04:05")
+	return t.Format("2006-01-02 15:04:05 -07:00")
 }
 
 func formatDateShort(ts *string) string {

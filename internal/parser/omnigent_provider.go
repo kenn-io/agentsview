@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 )
 
 // omnigentChangeTracker remembers each container's schema plus bounded rowid
@@ -27,7 +28,16 @@ type omnigentTrackedContainer struct {
 	itemTail          string
 }
 
-const omnigentChangePageSize = 128
+var omnigentChangePageSize = 128
+
+// SetOmnigentChangePageSizeForTest lets tests page through changes with a few
+// sessions. It must run before any test starts.
+func SetOmnigentChangePageSizeForTest(size int) {
+	if !testing.Testing() {
+		panic("parser: SetOmnigentChangePageSizeForTest called outside a test")
+	}
+	omnigentChangePageSize = size
+}
 
 type omnigentChangeTracker struct {
 	mu         sync.Mutex
