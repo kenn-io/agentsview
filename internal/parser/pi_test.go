@@ -2086,3 +2086,22 @@ func TestParsePiSession_BashExecution(t *testing.T) {
 		})
 	}
 }
+
+func TestPiProviderError(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason, content, want string
+	}{
+		{"partial", "error", `[{"type":"text","text":"Looks safe, but"}]`, "API Error: Timeout\nLooks safe, but"},
+		{"empty", "error", `[]`, "API Error: Timeout"},
+		{"success", "stop", `"Done"`, "Done"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			line := fmt.Sprintf(`{"message":{"role":"assistant","content":%s,"stopReason":%q,"errorMessage":"Timeout"}}`, tc.content, tc.reason)
+			msg := parsePiAssistantMessage(t.Context(), line, 0, "", "", "", "", "")
+			require.NotNil(t, msg)
+			assert.Equal(t, tc.want, msg.Content)
+			require.NotNil(t, msg.DialogueText)
+			assert.Equal(t, tc.want, *msg.DialogueText)
+		})
+	}
+}

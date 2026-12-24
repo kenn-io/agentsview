@@ -4309,6 +4309,13 @@ schemas keep their existing ordering behavior.
 
 ## Pi (`pi`)
 
+- **Provider errors:** When `message.stopReason` is `"error"`, prefix the
+  assistant reply and dialogue with `API Error: ` and `message.errorMessage`
+  so the outcome classifier sees the failure even after a partial reply.
+  See `AssistantMessage` in [Pi's types](https://github.com/earendil-works/pi/blob/acaa253cc8e3f159e6100b6f3874861b1f0bfc99/packages/ai/src/types.ts),
+  the same file in the pinned Oh My Pi, OMO (senpi), and Prime Agent sources,
+  and StepCode's pinned session format below.
+
 - [UserMessage](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/ai/src/types.ts) accepts a string or an array of text and image blocks. Images can accompany a skill expansion.
 
 - **Tool results (2026-12-19):** Pi's

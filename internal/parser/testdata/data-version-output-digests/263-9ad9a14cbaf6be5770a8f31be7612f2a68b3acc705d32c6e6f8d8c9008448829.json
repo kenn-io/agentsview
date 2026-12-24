@@ -1,0 +1,9 @@
+{
+  "version": 263,
+  "digest": "9ad9a14cbaf6be5770a8f31be7612f2a68b3acc705d32c6e6f8d8c9008448829",
+  "providers": {
+    "pi": {
+      "encoded-cwd/session-provider-error.jsonl": "66ce9fb41a531aa5d31bc66c634ff786397dc870cd9ab2ec3d5c271b18a17688"
+    }
+  }
+}

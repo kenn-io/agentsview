@@ -4567,3 +4567,53 @@ func TestPromptImageUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, "[image]", after[0].Content)
 	assert.Equal(t, before[1].Content, after[1].Content)
 }
+
+func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	root := t.TempDir()
+	source := filepath.Join(root, "encoded-cwd", "session-provider-error.jsonl")
+	corpus, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "pi", "encoded-cwd", "session-provider-error.jsonl"))
+	require.NoError(t, err)
+	lines := bytes.SplitAfterN(corpus, []byte("\n"), 5)
+	require.Len(t, lines, 5)
+	dbtest.WriteTestFile(t, source, bytes.Join(lines[:3], nil))
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	const id = "pi:provider-error"
+	msgs, err := database.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	msgs[1].Content = "Looks safe, but"
+	msgs[1].ContentLength = len(msgs[1].Content)
+	require.NoError(t, database.ReplaceSessionMessages(ctx, id, msgs))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=263, outcome='completed'; PRAGMA user_version=263")
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	check := func(outcome string, count int) {
+		t.Helper()
+		require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+		session, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, outcome, session.Outcome)
+		msgs, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, msgs, count)
+		assert.Equal(t, "API Error: Provider unavailable\nLooks safe, but", msgs[1].Content)
+	}
+	check("errored", 2)
+	dbtest.WriteTestFile(t, source, bytes.Join(lines[:4], nil))
+	check("completed", 3)
+}
