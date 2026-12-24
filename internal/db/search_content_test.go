@@ -998,10 +998,9 @@ func TestSearchContentFTSInvalidQuery(t *testing.T) {
 	seedSearchSession(t, d, "f2", "proj", [][2]string{
 		{"user", "hello world"},
 	})
-	// A lone double quote is an unbalanced FTS phrase, so SQLite raises a
-	// generic syntax error that must be classified as user input, not a 500.
+	// A dangling Boolean operator is a user input error.
 	_, err := d.SearchContent(t.Context(), ContentSearchFilter{
-		Pattern: `"`, Mode: "fts",
+		Pattern: `"hello" OR`, Mode: "fts",
 		Sources: []string{"messages"}, Limit: 50,
 	})
 	var inputErr *SearchInputError

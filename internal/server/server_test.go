@@ -2488,24 +2488,33 @@ func TestSearch_InvalidParams(t *testing.T) {
 	}
 }
 
-// A query that starts with a quote reaches FTS5 as written, so a malformed one
-// is the caller's mistake, as it is in content search, not a server failure.
-func TestSearch_MalformedQuotedQueryIsBadRequest(t *testing.T) {
+func TestSearch_LeadingQuotedPhrase(t *testing.T) {
 	te := setup(t)
 	te.requireFTS(t)
 	te.seedSession(t, "s1", "my-app", 1)
 	te.seedMessages(t, "s1", 1, func(_ int, m *db.Message) {
 		m.Role = "user"
-		m.Content = "fix the invoice rounding"
+		m.Content = "fix the invoice rounding on localhost:5432"
 		m.ContentLength = len(m.Content)
 	})
+
+	for _, query := range []string{
+		"q=%22invoice%20rounding%22%20localhost:5432",
+		"q=%22invoice%20rounding%22%20(localhost)",
+		"q=%22invoice",
+		"q=%22invoice&sort=recency",
+	} {
+		t.Run(query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?"+query)
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, w.Body.String(), `"session_id":"s1"`)
+		})
+	}
 
 	tests := []struct {
 		name  string
 		query string
 	}{
-		{"UnclosedQuote", "q=%22invoice"},
-		{"UnclosedQuoteNewestFirst", "q=%22invoice&sort=recency"},
 		{"DanglingAnd", "q=%22invoice%22%20AND"},
 		{"UnclosedGroup", "q=%22invoice%22%20OR%20("},
 	}

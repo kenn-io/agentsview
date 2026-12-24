@@ -1145,25 +1145,15 @@ func (db *DB) SearchSession(
 	return ordinals, rows.Err()
 }
 
-// PrepareFTSQuery turns a user's raw search input into a well-formed SQLite
-// FTS5 MATCH expression. Each whitespace-separated term is wrapped in double
-// quotes (with any embedded quote doubled, per FTS5 escaping), which makes
-// punctuation literal inside the term and combines the terms under FTS5's
-// implicit AND. Quoting is what prevents a single token containing an FTS5
-// operator character (e.g. "error-401" or "status:500") from being parsed as
-// query syntax and raising a malformed-query error (an HTTP 500).
-//
-// An empty/whitespace-only input is returned unchanged. An input the caller
-// already opened with a double quote is treated as a deliberate FTS5 expression
-// (including an explicit "exact phrase") and is passed through untouched, so
-// exact-phrase matching remains opt-in via a leading quote.
-//
-// SQLite session search, PostgreSQL search, and HTTP query preparation use this
-// helper. SQLite natural-content search prepares its word queries separately.
+// PrepareFTSQuery quotes ordinary search terms for FTS5's implicit AND.
+// A leading quote also allows phrases and explicit Boolean operators.
 func PrepareFTSQuery(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.HasPrefix(raw, `"`) {
+	if raw == "" {
 		return raw
+	}
+	if strings.HasPrefix(raw, `"`) {
+		return prepareQuotedFTS(raw)
 	}
 	prepared, err := literalFTSAnalyzer.PrepareLiteral(raw)
 	if err != nil {
@@ -1171,6 +1161,49 @@ func PrepareFTSQuery(raw string) string {
 		return raw
 	}
 	return prepared.Match
+}
+
+func prepareQuotedFTS(raw string) string {
+	tokens, err := ftsTokens(raw)
+	if err != nil {
+		// Complete a phrase while the user is typing it.
+		if strings.HasSuffix(raw, `"`) && len(raw) > 1 {
+			return raw
+		}
+		tokens, _ = ftsTokens(raw + `"`)
+	}
+	parts := make([]string, 0, len(tokens))
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		// Parentheses around a host after a phrase are punctuation.
+		// Keep groups introduced by an explicit operator.
+		if token.kind == "(" && i > 0 && tokens[i-1].kind == "term" &&
+			i+2 < len(tokens) && tokens[i+1].kind == "term" &&
+			!strings.HasPrefix(tokens[i+1].raw, `"`) && tokens[i+2].kind == ")" {
+			token = tokens[i+1]
+			i += 2
+		}
+		if token.kind != "term" {
+			parts = append(parts, token.kind)
+			continue
+		}
+		word := token.raw
+		switch {
+		case word == ":":
+			continue // JSON key/value separator
+		case word == "NEAR" && i+1 < len(tokens) && tokens[i+1].kind == "(":
+			return raw
+		case strings.HasPrefix(word, `"`), word == "+", strings.HasPrefix(word, "content:"), strings.HasPrefix(word, "^"):
+		default:
+			base, prefix := strings.CutSuffix(word, "*")
+			word = `"` + base + `"`
+			if prefix {
+				word += "*"
+			}
+		}
+		parts = append(parts, word)
+	}
+	return strings.Join(parts, " ")
 }
 
 // literalFTSAnalyzer quotes each whitespace-separated term, doubling embedded

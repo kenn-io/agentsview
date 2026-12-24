@@ -1403,6 +1403,11 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "single colon token quoted literal", raw: "status:500", want: `"status:500"`},
 		{name: "embedded quote doubled", raw: `say"hi`, want: `"say""hi"`},
 		{name: "leading quote is passthrough phrase", raw: `"fix bug"`, want: `"fix bug"`},
+		{name: "phrase and port", raw: `"connection refused" localhost:5432`, want: `"connection refused" "localhost:5432"`},
+		{name: "phrase and path", raw: `"connection refused" OR src/foo-bar.go`, want: `"connection refused" OR "src/foo-bar.go"`},
+		{name: "JSON", raw: `"name": "value"`, want: `"name" "value"`},
+		{name: "unfinished phrase", raw: `"connection refused`, want: `"connection refused"`},
+		{name: "grouped prefixes", raw: `"one" OR ("two"* NOT three*)`, want: `"one" OR ( "two"* NOT "three"* )`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
