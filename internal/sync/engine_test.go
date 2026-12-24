@@ -13206,17 +13206,22 @@ func TestQwenPawConvertedHistoryPrefersExactMatch(t *testing.T) {
 
 func TestQwenPawDistinctIDsAfterClear(t *testing.T) {
 	t.Parallel()
-	_, save := qwenPawHistoryFixture(t)
-	require.Len(t, save(`{"agent":{"memory":{"content":[
-		[{"id":"old","role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"hello"}]},[]]
-	]}}}`), 1)
-	save(`{"agent":{"state":{"context":[]}}}`)
-	msgs := save(`{"agent":{"state":{"context":[
-		{"id":"new","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"hello\nnew"}]}
-	]}}}`)
-	require.Len(t, msgs, 2)
-	assert.Equal(t, "old", msgs[0].SourceUUID)
-	assert.Equal(t, "new", msgs[1].SourceUUID)
+	for name, id := range map[string]string{"with ID": "old", "without ID": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, save := qwenPawHistoryFixture(t)
+			require.Len(t, save(`{"agent":{"memory":{"content":[
+				[{"id":"`+id+`","role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"hello"}]},[]]
+			]}}}`), 1)
+			save(`{"agent":{"state":{"context":[]}}}`)
+			msgs := save(`{"agent":{"state":{"context":[
+				{"id":"new","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"hello\nnew"}]}
+			]}}}`)
+			require.Len(t, msgs, 2)
+			assert.Equal(t, id, msgs[0].SourceUUID)
+			assert.Equal(t, "new", msgs[1].SourceUUID)
+		})
+	}
 }
 
 func TestQwenPawToolOutputGrows(t *testing.T) {

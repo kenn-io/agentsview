@@ -1300,24 +1300,48 @@ func TestQwenPawUsageOnlySameTimestampAfterClear(t *testing.T) {
 	assert.Equal(t, 2, result.Candidate.Session.MessageCount)
 }
 
-func TestQwenPawReplacesMessageText(t *testing.T) {
+func TestQwenPawMergesCompactedMessageText(t *testing.T) {
 	t.Parallel()
 	prior := &ingest.PriorSession{Messages: []db.Message{{
-		SourceUUID: "reply", Role: "assistant", Content: "old", ThinkingText: "old thought",
+		SourceUUID: "reply", Role: "assistant", Content: "start\nmiddle", ThinkingText: "plan\ncheck", HasThinking: true,
 		ToolCalls: []db.ToolCall{{ToolUseID: "read", ResultContent: "saved output"}},
 	}}}
 	candidate := ingest.Candidate{
 		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
-		Messages: []db.Message{{SourceUUID: "reply", Role: "assistant", Content: "new", ContentLength: 3}},
+		Messages: []db.Message{{SourceUUID: "reply", Role: "assistant", Content: "middle\nend", ContentLength: len("middle\nend")}},
 	}
 	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
 	require.NoError(t, err)
 	require.Len(t, result.Candidate.Messages, 1)
 	msg := result.Candidate.Messages[0]
-	assert.Equal(t, "new", msg.Content)
-	assert.Empty(t, msg.ThinkingText)
+	assert.Equal(t, "start\nmiddle\nend", msg.Content)
+	assert.Equal(t, len("start\nmiddle\nend"), msg.ContentLength)
+	assert.Equal(t, "plan\ncheck", msg.ThinkingText)
+	assert.True(t, msg.HasThinking)
 	require.Len(t, msg.ToolCalls, 1)
 	assert.Equal(t, "saved output", msg.ToolCalls[0].ResultContent)
+}
+
+func TestQwenPawUpdatesConvertedPromptPreview(t *testing.T) {
+	t.Parallel()
+	saved := "read\nsummarize"
+	converted := "read\nFile 'a.pdf' is available at: /a.pdf\nsummarize"
+	const timestamp = "2026-01-01T00:00:00Z"
+	prior := &ingest.PriorSession{
+		Session:  db.Session{FirstMessage: &saved},
+		Messages: []db.Message{{Role: "user", Timestamp: timestamp, Content: saved}},
+	}
+	candidate := ingest.Candidate{
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},
+		Session:  db.Session{FirstMessage: &converted},
+		Messages: []db.Message{{SourceUUID: "prompt", Role: "user", Timestamp: timestamp, Content: converted}},
+	}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	require.Len(t, result.Candidate.Messages, 1)
+	require.Equal(t, converted, result.Candidate.Messages[0].Content)
+	require.NotNil(t, result.Candidate.Session.FirstMessage)
+	assert.Equal(t, converted, *result.Candidate.Session.FirstMessage)
 }
 
 func TestQwenPawMatchesSavedLinesWithoutID(t *testing.T) {
