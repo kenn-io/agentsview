@@ -936,7 +936,8 @@ token = "remote-token"
 	originalHTTP := runRemoteHostSync
 	runRemoteHostSync = func(
 		_ context.Context, _ config.Config, _ *db.DB,
-		rh config.RemoteHost, full bool, _ agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+		rh config.RemoteHost, full bool, _ agentsync.ProgressFunc,
+	) (remotesync.SyncStats, error) {
 		httpCalls++
 		assert.Equal(t, config.RemoteHost{Host: "one-box", URL: "https://one.example.test", Token: "remote-token"}, rh)
 		assert.True(t, full)
@@ -1185,7 +1186,8 @@ func stubRemoteHostSyncForTest(
 		_ config.Config,
 		_ *db.DB,
 		rh config.RemoteHost,
-		full bool, _ agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+		full bool, _ agentsync.ProgressFunc,
+	) (remotesync.SyncStats, error) {
 		return fn(ctx, rh, full)
 	}
 	return func() { runRemoteHostSync = orig }
@@ -3021,9 +3023,10 @@ func TestDaemonRebuildTarget(t *testing.T) {
 				return
 			}
 			assert.Contains(t, string(out), "full rebuild refused: kept the existing archive")
-			if mode == "exchange" {
+			switch mode {
+			case "exchange":
 				assert.Contains(t, string(out), "Artifacts: exported 1 session")
-			} else if mode == "exchange failure" {
+			case "exchange failure":
 				assert.Contains(t, string(out), "daemon artifact exchange failed")
 			}
 		})

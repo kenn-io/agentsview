@@ -1527,7 +1527,8 @@ func TestRemoteHostSyncFuncAcquiresHTTPCleanupBeforeEngine(t *testing.T) {
 	originalHTTP := runRemoteHostSync
 	httpCalls := 0
 	runRemoteHostSync = func(
-		ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, _ agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+		ctx context.Context, _ config.Config, _ *db.DB, _ config.RemoteHost, _ bool, _ agentsync.ProgressFunc,
+	) (remotesync.SyncStats, error) {
 		release, err := agentsync.HoldWriteTurn(ctx)
 		if err != nil {
 			return remotesync.SyncStats{}, err

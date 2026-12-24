@@ -23,7 +23,7 @@ import (
 
 func TestAttachedDirectoryWithoutVault(t *testing.T) {
 	directory := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(directory, "sessions.db"), nil, 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "sessions.db"), nil, 0o600))
 	source := config.ArchiveSource{Name: "history", Directory: directory}
 	receiver := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: filepath.Dir(receiver.Path()), ArchiveSources: []config.ArchiveSource{source}, ArchiveContent: config.ArchiveContentFull}
@@ -34,8 +34,8 @@ func TestAttachedDirectoryWithoutVault(t *testing.T) {
 	defer manager.Close()
 	err = drainError(manager, t.Context(), nil)
 	require.ErrorContains(t, err, "original session files, which are required")
-	assert.ErrorContains(t, err, "agentsview archive capture <capture directory> --root claude=<Claude projects folder> --root codex=<Codex sessions folder>")
-	assert.ErrorContains(t, err, "AGENTSVIEW_DATA_DIR=<new directory> agentsview archive import --seed --spec <capture directory>/capture.json")
+	require.ErrorContains(t, err, "agentsview archive capture <capture directory> --root claude=<Claude projects folder> --root codex=<Codex sessions folder>")
+	require.ErrorContains(t, err, "AGENTSVIEW_DATA_DIR=<new directory> agentsview archive import --seed --spec <capture directory>/capture.json")
 	assert.NotContains(t, err.Error(), "retry")
 	_, err = RebuildContributors(t.Context(), cfg)
 	require.NoError(t, err)

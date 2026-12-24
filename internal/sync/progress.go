@@ -514,7 +514,7 @@ func (s *SyncStats) RecordFailed() {
 }
 
 // RebuildError reports a refused rebuild even when its fallback succeeded.
-func (s SyncStats) RebuildError() error {
+func (s *SyncStats) RebuildError() error {
 	if s.RebuildRefused != "" {
 		return errors.New("full rebuild refused: " + s.RebuildRefused)
 	}
