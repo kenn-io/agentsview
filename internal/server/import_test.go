@@ -944,6 +944,7 @@ func TestHandleImportBroadcastsAfterImportAttempts(t *testing.T) {
 // extraction schedulers, even when a later part of the export fails. An import
 // that writes no transcript leaves them alone.
 func TestHandleImportNotifiesMutationConsumers(t *testing.T) {
+	t.Parallel()
 	const claudeAI, chatGPT = "/api/v1/import/claude-ai", "/api/v1/import/chatgpt"
 	claudeAIExport := []byte("[" + claudeAIUploadConv + "]")
 	chatGPTExport := chatGPTExportZip(t, chatGPTRefusalConv)
@@ -955,6 +956,7 @@ func TestHandleImportNotifiesMutationConsumers(t *testing.T) {
 	}{
 		{"claude-ai new", claudeAI, "conversations.json", nil, claudeAIExport, http.StatusOK, 1},
 		{"claude-ai new then malformed", claudeAI, "conversations.json", nil, []byte("[" + claudeAIUploadConv + ",{"), http.StatusInternalServerError, 1},
+		{"claude-ai renamed", claudeAI, "conversations.json", claudeAIExport, bytes.ReplaceAll(claudeAIExport, []byte("SSE Test"), []byte("Renamed chat")), http.StatusOK, 1},
 		{"claude-ai unchanged", claudeAI, "conversations.json", claudeAIExport, claudeAIExport, http.StatusOK, 0},
 		{"chatgpt new", chatGPT, "export.zip", nil, chatGPTExport, http.StatusOK, 1},
 		{"chatgpt updated", chatGPT, "export.zip", chatGPTExport, chatGPTExportZip(t, chatGPTRefusalConvWithAppend), http.StatusOK, 1},
