@@ -2451,12 +2451,13 @@ func TestRunDaemonRemoteSyncJSONReturnsTopLevelErrorWithEarlierFailures(t *testi
 }
 
 func TestRunDaemonRemoteSyncJSONRejectsAbortedUnifiedRebuild(t *testing.T) {
+	message := agentsync.ErrUnifiedRebuildAborted.Error() + ": list s3://archive/claude: ExpiredToken"
 	ts := remoteSyncRouteTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, err := io.WriteString(w, `{
 			"local_stats":{"aborted":true},
 			"failures":[],
-			"error":"`+agentsync.ErrUnifiedRebuildAborted.Error()+`"
+			"error":"`+message+`"
 		}`)
 		if !assert.NoError(t, err) {
 			return
@@ -2469,6 +2470,7 @@ func TestRunDaemonRemoteSyncJSONRejectsAbortedUnifiedRebuild(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, agentsync.ErrUnifiedRebuildAborted)
+	assert.EqualError(t, err, message)
 	assert.Empty(t, failures)
 }
 

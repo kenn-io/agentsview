@@ -1245,11 +1245,7 @@ func daemonRemoteSyncResult(
 	if out.ErrorData != nil && *out.ErrorData != "" {
 		if (out.ErrorCode != nil && *out.ErrorCode == "unified_rebuild_aborted") ||
 			(out.LocalStats != nil && out.LocalStats.Aborted != nil && *out.LocalStats.Aborted) {
-			var warnings []string
-			if out.LocalStats != nil {
-				warnings = out.LocalStats.Warnings
-			}
-			return failures, unifiedRebuildAbortError(warnings)
+			return failures, fmt.Errorf("%w%s", sync.ErrUnifiedRebuildAborted, strings.TrimPrefix(*out.ErrorData, sync.ErrUnifiedRebuildAborted.Error()))
 		}
 		if out.ErrorCode != nil && *out.ErrorCode == server.S3ListingFailedCode {
 			return failures, sync.ListingError(*out.ErrorData)
