@@ -1,5 +1,10 @@
 import { describe, expect, it, beforeEach } from "vite-plus/test";
-import { defaultFilters, loadSavedFilters, saveFilters } from "./sessionFilters.js";
+import {
+  defaultFilters,
+  loadSavedFilters,
+  parseFiltersFromParams,
+  saveFilters,
+} from "./sessionFilters.js";
 
 describe("saved session filters", () => {
   beforeEach(() => localStorage.clear());
@@ -46,5 +51,14 @@ describe("saved session filters", () => {
     localStorage.setItem("session-filters", JSON.stringify({ version: 2, project: {} }));
     const loaded = loadSavedFilters();
     expect(loaded.filters.project).toBe("");
+  });
+});
+
+describe("parseFiltersFromParams", () => {
+  it("drops empty and repeated statuses from a link's status filter", () => {
+    expect(parseFiltersFromParams({ termination: ", ," }).termination).toBe("");
+    expect(parseFiltersFromParams({ termination: ",unclean,, stale,unclean" }).termination).toBe(
+      "unclean,stale",
+    );
   });
 });
