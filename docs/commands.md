@@ -173,6 +173,10 @@ case, the hook treats lines starting with any of `#;@!$%^&|:` as possible
 comments, so a message made only of those lines gets no trailer, and commits
 that start from a commit template get none either.
 
+If either hook already exists, the command changes nothing and prints the steps
+to add AgentsView to it. For a hook that isn't a shell script, such as one in
+Python, the steps rename it and call it from a small shell wrapper.
+
 The hooks record the absolute path of the executable that ran `git-hook install`.
 Update the hooks if the executable moves. If the binary is missing or fails, or
 if the session is missing, invalid, or ambiguous, the hook leaves your commit
