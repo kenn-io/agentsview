@@ -434,7 +434,7 @@ PERF_SIM_FLAGS ?=
 perf-sim: pricing-snapshot ensure-embed-dir
 	CGO_ENABLED=1 go run -buildvcs=true -tags fts5 ./cmd/perfsim $(PERF_SIM_FLAGS)
 
-# Check that the generated OpenAPI contract matches its API version record
+# Check API version history and new version records
 test-api-version: pricing-snapshot ensure-embed-dir
 	@base="$${API_VERSION_BASE:-}"; if [ -z "$$base" ]; then base=$$(git merge-base HEAD origin/main) || exit 1; fi; \
 	API_VERSION_BASE="$$base" go test -tags "fts5" ./cmd/agentsview -run '^(TestAPIVersionContract|TestCheckAPIVersionContract|TestLoadAPIVersionRecords|TestOpenAPIProsePreservesSchemaValues|TestBaseAPIVersionRecords)$$' -v
