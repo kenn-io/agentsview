@@ -97,12 +97,25 @@ func (db *DB) RecentFileActivity(
 	}
 	paths := b.Add(string(data))
 	query := BuildRecentFileActivityQuery(p, b, paths)
-	rows, err := db.queryAnalyticsTools(ctx, query, b.Args())
+	rows, err := db.queryFileActivity(ctx, query, b.Args())
 	if err != nil {
 		return RecentFileActivityResult{}, fmt.Errorf("querying recent file activity: %w", err)
 	}
 	defer rows.Close()
 	return ScanRecentFileActivity(rows, p)
+}
+
+// queryFileActivity forces the metadata index only when it has the columns the
+// Tools page requires.
+func (db *DB) queryFileActivity(ctx context.Context, q string, args []any) (*sql.Rows, error) {
+	covered, err := indexHasColumns(ctx, db.getReader(), "idx_messages_analytics_metadata", analyticsMetadataIndexColumns)
+	if err != nil {
+		return nil, err
+	}
+	if !covered {
+		q = strings.Replace(q, analyticsMetadataHint, "", 1)
+	}
+	return db.queryAnalyticsTools(ctx, q, args)
 }
 
 // ScanRecentFileActivity groups the matching tool calls into files,

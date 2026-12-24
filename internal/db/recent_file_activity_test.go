@@ -1,7 +1,6 @@
 package db
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -31,29 +30,18 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 	}
 }
 
-func TestRecentFileActivityLegacyMetadataIndex(t *testing.T) {
-	t.Parallel()
+func TestAnalyticsToolsMetadataIndexDroppedBeforeQuery(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
-	_, err := d.getWriter().Exec(ctx, `DROP INDEX idx_messages_analytics_metadata;
-		CREATE INDEX idx_messages_analytics_metadata ON messages(session_id, id, timestamp, model)`)
-	require.NoError(t, err)
+	seedEdit(t, d, "proj", "s1", 1, 0, "config.go", "2026-06-24T10:00:00Z")
+	previous := analyticsQueryObserver
+	t.Cleanup(func() { analyticsQueryObserver = previous })
+	// A bulk import drops the index after Tools has checked its columns.
+	analyticsQueryObserver = func(string) { require.NoError(t, d.DropBulkImportIndexes(ctx)) }
 
-	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
-	query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a"]]`))
-	rows, err := d.queryAnalyticsTools(ctx, "EXPLAIN QUERY PLAN "+query, b.Args())
+	res, err := d.GetAnalyticsTools(ctx, AnalyticsFilter{})
 	require.NoError(t, err)
-	defer rows.Close()
-	var details []string
-	for rows.Next() {
-		var id, parent, unused int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
-		details = append(details, detail)
-	}
-	require.NoError(t, rows.Err())
-	assert.Contains(t, strings.Join(details, "\n"), "SEARCH m USING INTEGER PRIMARY KEY")
+	assert.Equal(t, 1, res.TotalCalls)
 }
 
 func TestRecentFileActivityWithoutMetadataIndex(t *testing.T) {
