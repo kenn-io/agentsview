@@ -544,6 +544,8 @@ func finalizeArtifactExportOutcomesTx(
 	return nil
 }
 
+const artifactExportRejectedSQL = `rejected_generation IS NOT NULL AND last_error <> '' AND rejected_at IS NOT NULL`
+
 // GetArtifactExportRejection returns the deterministic rejection diagnostics
 // for a session's current clean generation, if present.
 func (db *DB) GetArtifactExportRejection(
@@ -554,9 +556,7 @@ func (db *DB) GetArtifactExportRejection(
 		SELECT session_id, rejected_generation, last_error, rejected_at
 		FROM artifact_export_queue
 		WHERE session_id = ?
-		  AND rejected_generation IS NOT NULL
-		  AND last_error <> ''
-		  AND rejected_at IS NOT NULL`, sessionID,
+		  AND `+artifactExportRejectedSQL, sessionID,
 	).Scan(
 		&rejection.SessionID, &rejection.Generation,
 		&rejection.Error, &rejection.RejectedAt,
@@ -962,7 +962,7 @@ func enqueueArtifactExportIfGenerationUnchangedTx(
 func (db *DB) StreamArtifactExportRejections(ctx context.Context, visit func(id, reason string)) error {
 	rows, err := db.getReader().QueryContext(ctx, `
 		SELECT session_id, last_error FROM artifact_export_queue
-		WHERE rejected_generation IS NOT NULL AND last_error <> '' AND rejected_at IS NOT NULL
+		WHERE `+artifactExportRejectedSQL+`
 		ORDER BY session_id`)
 	if err != nil {
 		return fmt.Errorf("reading artifact export rejections: %w", err)
