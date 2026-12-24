@@ -538,25 +538,19 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 		return err
 	}
 	return c.withConfigLock(func() error {
-		existing, extract, servers, err := c.readRecallExtractTables(in.Enabled)
+		existing, extract, err := c.readRecallExtractTables()
 		if err != nil {
 			return err
 		}
 		setConfigField(extract, "enabled", in.Enabled)
-		var name, oldKeyFile string
+		var oldKeyFile string
 		var server map[string]any
 		if in.Enabled {
 			setConfigField(extract, "model", strings.TrimSpace(in.Model))
-			name, _ = configField(extract, "server").(string)
-			if name == "" && len(servers) == 1 {
-				for name = range servers {
-				}
+			server, err = recallSettingsTable(extract)
+			if err != nil {
+				return fmt.Errorf("%w: %w", ErrConfigEdit, err)
 			}
-			if name == "" {
-				name = recallSettingsServer
-			}
-			setConfigField(extract, "server", name)
-			server = childTable(servers, name)
 			previous, _ := configField(server, "endpoint").(string)
 			endpoint := strings.TrimSpace(in.Endpoint)
 			if endpoint == "" {
@@ -666,33 +660,48 @@ func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractC
 	return extract, resolveRecallExtractSecrets(&extract)
 }
 
-// readRecallExtractTables reads config.toml and returns the tables a Recall
-// save edits, under the spelling the file already uses. The servers table is
-// only looked up, and created when absent, if withServers is set.
-func (c *Config) readRecallExtractTables(
-	withServers bool,
-) (existing, extract, servers map[string]any, err error) {
+func (c *Config) readRecallExtractTables() (existing, extract map[string]any, err error) {
 	if existing, err = c.readConfigMap(); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
-	extract, err = configStructTable(childTable(existing, "recall"), "extract")
-	if err == nil && withServers {
-		servers, err = configStructTable(extract, "servers")
+	recall, err := configTable(existing, "recall")
+	if err == nil {
+		extract, err = configStructTable(recall, "extract")
 	}
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
+		return nil, nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
 	}
-	return existing, extract, servers, nil
+	return existing, extract, nil
 }
 
-// childTable returns the table at parent[key], creating it when absent.
-func childTable(parent map[string]any, key string) map[string]any {
-	table, ok := parent[key].(map[string]any)
-	if !ok {
-		table = make(map[string]any)
-		parent[key] = table
+func recallSettingsTable(extract map[string]any) (map[string]any, error) {
+	servers, err := configStructTable(extract, "servers")
+	if err != nil {
+		return nil, err
 	}
-	return table
+	key, err := configFieldName(extract, "server")
+	if err != nil {
+		return nil, err
+	}
+	name, _ := extract[key].(string)
+	if name == "" && len(servers) == 1 {
+		for name = range servers {
+		}
+	}
+	if name == "" {
+		name = recallSettingsServer
+	}
+	setConfigField(extract, "server", name)
+	server, err := configTable(servers, name)
+	if err != nil {
+		return nil, err
+	}
+	for _, field := range []string{"endpoint", "api_key_file"} {
+		if _, err := configFieldName(server, field); err != nil {
+			return nil, err
+		}
+	}
+	return server, nil
 }
 
 // mergeRecallExtractTOML layers the config file's [recall.extract] section

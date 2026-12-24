@@ -2329,7 +2329,7 @@ func (c *Config) applyConfigTOML(data string) error {
 		WorktreeMappings               []worktree.Rule        `toml:"worktree_mappings"`
 		ModelAliases                   map[string]string      `toml:"model_aliases"`
 	}
-	meta, err := decodeConfigTOML(data, &file)
+	meta, err := toml.Decode(data, &file)
 	if err != nil {
 		return fmt.Errorf("parsing config: %w", err)
 	}
@@ -3056,39 +3056,21 @@ func (c *Config) writeConfigValue(key string, value any) error {
 	})
 }
 
-// decodeConfigTOML decodes data, reading a table spelled like
-// [vector.Embeddings] as [vector.embeddings]. Several of its settings are looked
-// up by exact name, so startup would otherwise drop them.
-func decodeConfigTOML(data string, v any) (toml.MetaData, error) {
-	var raw map[string]any
-	// A parse error is left for the decode below, which reads the original.
-	if _, err := toml.Decode(data, &raw); err == nil {
-		section, _ := raw["vector"].(map[string]any)
-		_, exact := section["embeddings"]
-		for name, table := range section {
-			if exact || !strings.EqualFold(name, "embeddings") {
-				continue
-			}
-			delete(section, name)
-			section["embeddings"] = table
-			encoded, err := toml.Marshal(raw)
-			if err != nil {
-				return toml.MetaData{}, err
-			}
-			data = string(encoded)
-			break
-		}
-	}
-	return toml.Decode(data, v)
-}
-
 // Unlike provider IDs, table names decoded into struct fields ignore case.
 func configStructTable(doc map[string]any, key string) (map[string]any, error) {
+	name, err := configFieldName(doc, key)
+	if err != nil {
+		return nil, err
+	}
+	return configTable(doc, name)
+}
+
+func configFieldName(doc map[string]any, key string) (string, error) {
 	found := ""
 	for name := range doc {
 		if strings.EqualFold(name, key) {
 			if found != "" {
-				return nil, fmt.Errorf("multiple spellings of [%s]; combine them before saving", key)
+				return "", fmt.Errorf("multiple spellings of [%s]; combine them before saving", key)
 			}
 			found = name
 		}
@@ -3096,7 +3078,7 @@ func configStructTable(doc map[string]any, key string) (map[string]any, error) {
 	if found != "" {
 		key = found
 	}
-	return configTable(doc, key)
+	return key, nil
 }
 
 // Startup matches struct fields without regard to case. Remove every spelling
@@ -5064,7 +5046,7 @@ func (c *Config) vectorEmbeddingsServerCandidate(
 		server["api_key_file"] = apiKeyFile
 	}
 	existing, candidate, err := c.vectorSetupCandidateFrom(c.readEmbeddingsConfigMap, func(section map[string]any) {
-		embeddings, _ := configStructTable(section, "embeddings") // checked on read
+		embeddings, _ := configTable(section, "embeddings") // checked on read
 		oldModel, _ := configField(embeddings, "model").(string)
 		hasServers := configField(embeddings, "servers") != nil
 		nomic := hasImplicitNomicRecipe(func(key string) bool { return configField(embeddings, key) != nil })
@@ -5141,12 +5123,24 @@ func (c *Config) readEmbeddingsConfigMap() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if section, ok := existing["vector"].(map[string]any); ok {
-		if _, err := configStructTable(section, "embeddings"); err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
-		}
+	section, _ := existing["vector"].(map[string]any)
+	if err := checkEmbeddingsTable(section); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
 	}
 	return existing, nil
+}
+
+func checkEmbeddingsTable(section map[string]any) error {
+	for name := range section {
+		if name != "embeddings" && strings.EqualFold(name, "embeddings") {
+			return fmt.Errorf("rename [vector.%s] to [vector.embeddings] before saving", name)
+		}
+	}
+	if section == nil {
+		return nil
+	}
+	_, err := configTable(section, "embeddings")
+	return err
 }
 
 // VectorExplicitlyDisabled reports a saved opt-out.

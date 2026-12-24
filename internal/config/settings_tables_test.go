@@ -24,11 +24,17 @@ func TestEditNestedTables(t *testing.T) {
 		assert.Len(t, reloadRecall(t, cfg).Servers, 2)
 	})
 	t.Run("embeddings", func(t *testing.T) {
-		cfg := recallSetupConfig(t, "[vector.Embeddings]\nmax_input_chars = 1234\n")
-		require.NoError(t, cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "embeddinggemma", 768, "", "", false))
+		const source = `[vector.Embeddings.servers.box]
+endpoint = "https://box.example/v1"
+`
+		cfg := recallSetupConfig(t, source)
+		require.NoError(t, cfg.applyConfigTOML(source))
+		assert.NotContains(t, cfg.Vector.Embeddings.Servers, "box")
+		err := cfg.SaveVectorEmbeddingsServer("https://embed.example/v1", "embeddinggemma", 768, "", "", false)
+		require.ErrorContains(t, err, "rename [vector.Embeddings] to [vector.embeddings]")
 		data, err := os.ReadFile(cfg.configPath())
 		require.NoError(t, err)
-		assert.NotContains(t, string(data), "[vector.embeddings]")
+		assert.Equal(t, source, string(data))
 	})
 	t.Run("ambiguous", func(t *testing.T) {
 		cfg := recallSetupConfig(t, "[recall.extract]\n[recall.Extract]\n")
@@ -42,4 +48,28 @@ func TestEditTerminalModeOnly(t *testing.T) {
 	data, err := os.ReadFile(cfg.configPath())
 	require.NoError(t, err)
 	assert.NotContains(t, string(data), "custom_")
+}
+
+func TestRecallSaveRefusesUnsafeFields(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, source, reason string }{
+		{"recall", `recall = "unfinished"`, "expected a TOML table"},
+		{"server", `recall.extract.servers.box = "unfinished"`, "expected a TOML table"},
+		{"endpoint", `[recall.extract.servers.box]
+endpoint = "https://one.example/v1"
+Endpoint = "https://two.example/v1"`, "multiple spellings"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := recallSetupConfig(t, tc.source)
+			setup := RecallExtractSetup{Enabled: true, Model: "new"}
+			if tc.name != "endpoint" {
+				setup.Endpoint = "https://box.example/v1"
+			}
+			err := cfg.SaveRecallExtract(setup)
+			require.ErrorContains(t, err, tc.reason)
+			data, err := os.ReadFile(cfg.configPath())
+			require.NoError(t, err)
+			assert.Equal(t, tc.source, string(data))
+		})
+	}
 }
