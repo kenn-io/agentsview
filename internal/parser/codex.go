@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -79,10 +80,13 @@ type codexSessionBuilder struct {
 	// sink receives every normalized operation; the collecting
 	// implementation keeps the slice-based behavior, the streaming one
 	// batches into a scratch store.
-	sink                        CodexSessionSink
-	resolveParentTurns          codexParentTurnResolver
-	parentTurnIDs               map[string]struct{}
-	firstMessage                string
+	sink               CodexSessionSink
+	resolveParentTurns codexParentTurnResolver
+	parentTurnIDs      map[string]struct{}
+	firstMessage       string
+	previewOrdinal     int
+	turnStarts         []int
+
 	startedAt                   time.Time
 	endedAt                     time.Time
 	sessionID                   string
@@ -586,6 +590,7 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 		b.handleFunctionCallOutput(ctx, payload, ts)
 		return
 	case "agent_message":
+		b.turnStarts = append(b.turnStarts, b.sink.NextOrdinal())
 		b.handleAgentMessage(payload, ts)
 		return
 	case "image_generation_call":
@@ -607,6 +612,9 @@ func (b *codexSessionBuilder) handleResponseItem(ctx context.Context,
 	}
 
 	textBlocks := extractCodexTextBlocks(payload)
+	if msgRole == RoleUser && !isCodexContextualUserMessage(payload) {
+		b.turnStarts = append(b.turnStarts, b.sink.NextOrdinal())
+	}
 	content := strings.Join(textBlocks, "\n")
 	if msgRole == RoleUser && (isCodexInjectedImage(payload) || b.handleSubagentNotification(ctx, content, ts)) {
 		return
@@ -821,8 +829,60 @@ func (b *codexSessionBuilder) observeFirstMessage(content string) {
 	}
 	preview := codexPreviewText(content, b.importedTurn)
 	if preview != "" {
+		b.previewOrdinal = b.sink.NextOrdinal()
 		b.firstMessage = truncate(strings.ReplaceAll(preview, "\n", " "), 300)
 	}
+}
+
+// Codex checks each input fragment before any transcript filtering.
+func isCodexContextualUserMessage(payload gjson.Result) bool {
+	for _, part := range payload.Get("content").Array() {
+		if part.Get("type").Str == "input_text" && isCodexContextualFragment(strings.TrimSpace(part.Get("text").Str)) {
+			return true
+		}
+	}
+	return false
+}
+
+var codexInternalContext = regexp.MustCompile(`^<codex_internal_context source="[a-z][a-z0-9_]*">`)
+
+func isCodexContextualFragment(text string) bool {
+	if strings.HasPrefix(text, "Warning: The maximum number of unified exec processes you can keep open is") ||
+		strings.HasPrefix(text, "Warning: Your account was flagged for potentially high-risk cyber activity") ||
+		strings.HasPrefix(text, "Warning: apply_patch was requested via ") && strings.HasSuffix(text, "Use the apply_patch tool instead of exec_command.") {
+		return true
+	}
+	if strings.HasPrefix(text, "<hook_prompt") {
+		var hook struct {
+			XMLName xml.Name `xml:"hook_prompt"`
+			RunID   string   `xml:"hook_run_id,attr"`
+		}
+		return strings.HasSuffix(text, "</hook_prompt>") && xml.Unmarshal([]byte(text), &hook) == nil && strings.TrimSpace(hook.RunID) != ""
+	}
+	if rest, ok := strings.CutPrefix(text, "<external_"); ok {
+		key, body, found := strings.Cut(rest, ">")
+		return found && strings.HasSuffix(body, "</external_"+key+">")
+	}
+	if codexInternalContext.MatchString(text) && strings.HasSuffix(text, "</codex_internal_context>") ||
+		strings.HasPrefix(text, "<goal_context>") && strings.HasSuffix(text, "</goal_context>") {
+		return true
+	}
+	for _, pair := range [][2]string{
+		{"# AGENTS.md instructions", "</INSTRUCTIONS>"},
+		{"<environment_context>", "</environment_context>"},
+		{"<agent_message_board_notification>", "</agent_message_board_notification>"},
+		{"<skill>", "</skill>"},
+		{"<user_shell_command>", "</user_shell_command>"},
+		{"<turn_aborted>", "</turn_aborted>"},
+		{"<subagent_notification>", "</subagent_notification>"},
+		{"<recommended_plugins>", "</recommended_plugins>"},
+	} {
+		start, end := pair[0], pair[1]
+		if len(text) >= max(len(start), len(end)) && strings.EqualFold(text[:len(start)], start) && strings.EqualFold(text[len(text)-len(end):], end) {
+			return true
+		}
+	}
+	return false
 }
 
 // handleReasoning keeps a reasoning item's readable text as a thinking row.
@@ -877,12 +937,30 @@ func (b *codexSessionBuilder) applyThreadSettings(payload gjson.Result) {
 func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.Result) {
 	eventType := payload.Get("type").Str
 	switch eventType {
+	case "thread_rolled_back":
+		n, err := strconv.Atoi(payload.Get("num_turns").Raw)
+		if err != nil || n <= 0 || len(b.turnStarts) == 0 {
+			return
+		}
+		if err := b.flushPendingAgentResultsContext(ctx); err != nil {
+			return
+		}
+		cut := max(0, len(b.turnStarts)-n)
+		start := b.turnStarts[cut]
+		b.turnStarts = b.turnStarts[:cut]
+		b.sink.WithdrawFrom(start)
+		if b.previewOrdinal >= start {
+			b.firstMessage = ""
+			b.firstUserSeen = false
+			b.sawUserTurnAfterFirst = false
+			b.mayReplayFirstUserPrompt = false
+		}
 	case "task_started", "task_complete", "turn_aborted":
 		b.importedTurn = eventType == "task_started" && strings.HasPrefix(payload.Get("turn_id").Str, "external-import-turn-")
 		b.observeTaskEvent(eventType)
 	case "token_count":
 		b.handleTokenCountEvent(payload)
-	case "item_completed", "patch_apply_end":
+	case "patch_apply_end", "item_completed":
 		b.handleCompletedPatch(ctx, payload)
 	case "collab_agent_spawn_end":
 		b.handleCollabAgentSpawnEnd(payload)
@@ -3780,7 +3858,7 @@ func (b *codexSessionBuilder) codexIncrementalNeedsFullParse(
 	case codexTypeEventMsg:
 		payload := gjson.Get(line, "payload")
 		switch payload.Get("type").Str {
-		case "collab_agent_spawn_end":
+		case "collab_agent_spawn_end", "thread_rolled_back":
 			return true
 		case "sub_agent_activity":
 			return payload.Get("kind").Str == "started"

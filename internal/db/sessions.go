@@ -253,7 +253,9 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // task starts.
 // Version 11 counts each multi-file patch once in health and tool observations.
 // Version 12 counts a failed agent in a mixed Codex wait reply.
-const CurrentQualitySignalVersion = 12
+// Version 13 counts OpenCode multi-file patches once and recognizes shell reads.
+// Version 14 updates context windows, tool failures, compactions, and recoveries.
+const CurrentQualitySignalVersion = 14
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -747,13 +749,6 @@ func sidebarStarredRootJoin(enabled bool) string {
 	return "JOIN eligible_roots e ON e.id = t.root_id"
 }
 
-// buildCanonicalRootWhere returns a WHERE fragment that identifies canonical root
-// sessions for sidebar pagination. Child rows remain nested under their parent
-// unless IncludeOrphans explicitly promotes missing-parent child rows to roots.
-func buildCanonicalRootWhere(includeOrphans bool) string {
-	return BuildCanonicalRootWhere(SQLiteQueryDialect(), "sessions", includeOrphans)
-}
-
 // SessionPage is a page of session results.
 type SessionPage struct {
 	ExclusionCounts *SessionExclusionCounts `json:"exclusion_counts,omitempty"`
@@ -911,10 +906,10 @@ func (db *DB) ListSessions(
 
 // HasVisibleSession reports whether the default sidebar has a session to show.
 func (db *DB) HasVisibleSession(ctx context.Context) (bool, error) {
-	where, args := buildSessionBaseFilter(SessionFilter{ExcludeAutomated: true})
+	where, args := BuildSidebarRootSQL(SessionFilter{ExcludeAutomated: true, IncludeOrphans: true}, SQLiteQueryDialect())
 	var exists bool
 	err := db.getReader().QueryRowContext(ctx,
-		"SELECT EXISTS(SELECT 1 FROM sessions WHERE "+where+" AND "+buildCanonicalRootWhere(true)+")", args...).Scan(&exists)
+		"SELECT EXISTS(SELECT 1 FROM sessions WHERE "+where+")", args...).Scan(&exists)
 	return exists, err
 }
 
@@ -935,11 +930,10 @@ func (db *DB) GetSidebarSessionIndex(
 	f.Cursor = ""
 	rootFilter := f
 	rootFilter.IncludeChildren = false
-	rootWhere, rootArgs := buildSessionBaseFilter(rootFilter)
-	canonicalRootWhere := buildCanonicalRootWhere(f.IncludeOrphans)
+	rootWhere, rootArgs := BuildSidebarRootSQL(rootFilter, SQLiteQueryDialect())
 	var total int
 	countQuery := "SELECT COUNT(*) FROM sessions WHERE " +
-		rootWhere + " AND " + canonicalRootWhere
+		rootWhere
 	if err := db.getReader().QueryRowContext(
 		ctx, countQuery, rootArgs...,
 	).Scan(&total); err != nil {
@@ -1025,10 +1019,9 @@ func (db *DB) GetSidebarSessionIndex(
 }
 
 type sidebarPredicates struct {
-	rootWhere          string
-	rootArgs           []any
-	canonicalRootWhere string
-	treeMemberWhere    string
+	rootWhere       string
+	rootArgs        []any
+	treeMemberWhere string
 }
 
 func buildSidebarPredicates(f SessionFilter) sidebarPredicates {
@@ -1036,14 +1029,12 @@ func buildSidebarPredicates(f SessionFilter) sidebarPredicates {
 	rootFilter.Cursor = ""
 	rootFilter.Starred = false
 	rootFilter.IncludeChildren = false
-	rootWhere, rootArgs := buildSessionBaseFilter(rootFilter)
-	canonicalRootWhere := buildCanonicalRootWhere(f.IncludeOrphans)
+	rootWhere, rootArgs := BuildSidebarRootSQL(rootFilter, SQLiteQueryDialect())
 	treeMemberWhere := SessionTreeMemberPredicate(f, SQLiteQueryDialect(), "s")
 	return sidebarPredicates{
-		rootWhere:          rootWhere,
-		rootArgs:           rootArgs,
-		canonicalRootWhere: canonicalRootWhere,
-		treeMemberWhere:    treeMemberWhere,
+		rootWhere:       rootWhere,
+		rootArgs:        rootArgs,
+		treeMemberWhere: treeMemberWhere,
 	}
 }
 
@@ -1071,7 +1062,6 @@ func sidebarRootPageQuery(f SessionFilter, cur SessionCursor, predicates sidebar
 			SELECT id
 			FROM sessions
 			WHERE ` + predicates.rootWhere + `
-			  AND ` + predicates.canonicalRootWhere + `
 		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates
@@ -1142,7 +1132,7 @@ func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, wind
 		root_candidates(id) AS (
 			SELECT sessions.id
 			FROM up CROSS JOIN sessions ON sessions.id = up.node_id
-			WHERE %s AND %s
+			WHERE %s
 		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates
@@ -1160,7 +1150,7 @@ func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, wind
 		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
 		FROM boundary LEFT JOIN root_activity ON (boundary.activity IS NULL OR root_activity.activity > boundary.activity)%s
 		ORDER BY root_activity.activity DESC, root_activity.id DESC`, bound, activity, sidebarRecentWhere(f), recentBound, activity, window, window,
-		predicates.treeMemberWhere, predicates.rootWhere, predicates.canonicalRootWhere,
+		predicates.treeMemberWhere, predicates.rootWhere,
 		predicates.treeMemberWhere, sidebarActivityExprSQLiteS, rootBound)
 }
 
@@ -1214,7 +1204,6 @@ func sidebarStarredRootCountQuery(predicates sidebarPredicates) string {
 			SELECT id
 			FROM sessions
 			WHERE ` + predicates.rootWhere + `
-			  AND ` + predicates.canonicalRootWhere + `
 		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates
@@ -1303,7 +1292,7 @@ func (db *DB) getSidebarSessionIndexPage(
 	group, groupCtx := errgroup.WithContext(ctx)
 	if total <= 0 {
 		group.Go(func() error {
-			countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere + " AND " + predicates.canonicalRootWhere
+			countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere
 			if f.Starred {
 				countQuery = sidebarStarredRootCountQuery(predicates)
 			}

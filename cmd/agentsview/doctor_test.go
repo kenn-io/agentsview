@@ -19,6 +19,17 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
+func TestListDoctorResyncTempFiles(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "Data [December]")
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	dbPath := filepath.Join(dir, "archive.db")
+	for _, suffix := range []string{"-resync-wal", "-resync", "-wal"} {
+		writeTestFile(t, dbPath+suffix, nil)
+	}
+	assert.Equal(t, []string{dbPath + "-resync", dbPath + "-resync-wal"}, listDoctorResyncTempFiles(dbPath))
+}
+
 func TestDoctorSyncTraeEncryptedLayout(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "Trae", "User")
 	state := filepath.Join(root, "globalStorage", "state.vscdb")

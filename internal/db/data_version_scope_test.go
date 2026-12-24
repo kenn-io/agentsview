@@ -155,7 +155,8 @@ func TestCompactionUpgradeScope(t *testing.T) {
 }
 
 func TestScopedDataVersionProviders(t *testing.T) {
-	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(259, 260))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(263, 264))
+	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(264, 265))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
 	assert.Contains(t, ScopedDataVersionProviders(197, 198), parser.AgentInterpreter, "every provider on the Codex parser reparses launched runs")
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(201, 202))
@@ -194,6 +195,9 @@ func TestScopedDataVersionProviders(t *testing.T) {
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentGemini, parser.AgentGptme, parser.AgentKiro, parser.AgentOpenHands,
 	}, ScopedDataVersionProviders(243, 244))
 	assert.Equal(t, []parser.AgentType{parser.AgentWorkBuddy}, ScopedDataVersionProviders(249, 250))
+	assert.Equal(t, []parser.AgentType{parser.AgentCline}, ScopedDataVersionProviders(259, 260))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentKimi, parser.AgentKimiWork, parser.AgentCline}, ScopedDataVersionProviders(257, 260))
+	assert.Equal(t, []parser.AgentType{parser.AgentGptme}, ScopedDataVersionProviders(261, 262))
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{
 		131: {parser.AgentHermes},
 		132: {parser.AgentAugureDesktop},
@@ -295,9 +299,10 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 }
 
 func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
-	t.Parallel()
 	// The version before preserving classification, even after later upgrades.
 	const completedVersion = 145
+	// Isolate the dialogue upgrade. Version 261 reparses Vibe for shell exit codes.
+	t.Cleanup(EmptyDataVersionScopesAfterForTest(146))
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "completed Codex upgrade")
 	for _, agent := range []string{"codex", "pi", "vibe"} {
@@ -709,5 +714,23 @@ func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentAntigravityCLI)))
 			assert.Equal(t, 213, d.GetSessionDataVersion(ctx, string(parser.AgentCursor)))
 		})
+	}
+}
+
+func TestRewindVersionScope(t *testing.T) {
+	d := testDB(t)
+	for agent, marker := range map[string]string{"codex": "thread_rolled_back", "gemini": "$rewindTo", "qwen": "rewind"} {
+		texts := []string{"ordinary"}
+		if agent != "qwen" {
+			texts = append(texts, marker)
+		}
+		for _, text := range texts {
+			path := filepath.Join(t.TempDir(), "example.jsonl")
+			require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
+			var matched bool
+			query := "SELECT " + dataVersionSessionScopes[263] + " FROM (SELECT ? AS agent, ? AS file_path)"
+			require.NoError(t, d.Reader().QueryRow(t.Context(), query, agent, path).Scan(&matched))
+			assert.Equal(t, agent == "qwen" || text == marker, matched, agent)
+		}
 	}
 }

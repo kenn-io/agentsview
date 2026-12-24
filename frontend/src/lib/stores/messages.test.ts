@@ -7,8 +7,10 @@ import type { Session } from "../api/types.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
 import type { ServiceMessageList as MessagesResponse } from "../api/generated/index.js";
 import { ApiError, TransportError } from "../api/runtime.js";
+import { SessionsService } from "../api/generated/index";
 
 const api = vi.hoisted(() => ({
+  changes: vi.fn(),
   getMessages: vi.fn(),
   getSession: vi.fn(),
 }));
@@ -44,6 +46,7 @@ vi.mock("./sessions.svelte.js", () => ({
 
 vi.mock("../api/generated/index", () => ({
   SessionsService: {
+    postApiV1SessionsByIdMessagesChanges: api.changes,
     getApiV1SessionsById: vi.fn(({ id }, options) => api.getSession(id, options)),
     getApiV1SessionsByIdMessages: vi.fn((path, params, options) =>
       api.getMessages(
@@ -151,6 +154,55 @@ describe("MessagesStore", () => {
     readProgress.reset();
     vi.clearAllMocks();
     runtimeMocks.signals.length = 0;
+  });
+
+  it("reuses unchanged rows when a tool finishes and a reply arrives", async () => {
+    const rows = [0, 1, 2].map(makeMessage);
+    const pending = { call_index: 0, category: "Read", tool_name: "Read", tool_use_id: "call-1" };
+    rows[1] = { ...rows[1]!, has_tool_use: true, tool_calls: [pending] };
+    const digests = ["a", "b", "c"];
+    api.getSession.mockResolvedValue(makeSession("s1", 3));
+    api.getMessages.mockResolvedValueOnce({ ...makeMessagesResponse(rows), digests });
+    await messages.loadSession("s1");
+
+    const requests = vi.mocked(SessionsService.getApiV1SessionsByIdMessages).mock.calls;
+    expect(requests[0]?.[1]).toMatchObject({ include_digests: true });
+
+    const changed = { ...rows[1]!, tool_calls: [{ ...pending, result_content: "done" }] };
+    api.getSession.mockResolvedValue(makeSession("s1", 4));
+    api.changes.mockResolvedValueOnce({
+      messages: [changed, makeMessage(3)],
+      digests: ["d", "e"],
+      unchanged: [0, 2],
+    });
+    await messages.reload();
+
+    expect(api.changes).toHaveBeenCalledOnce();
+    expect(api.changes.mock.calls[0]).toContainEqual({ known: digests });
+    expect(messages.messages).toEqual([rows[0], changed, rows[2], makeMessage(3)]);
+    expect(messages.messages[0]).toBe(rows[0]);
+    expect(messages.messages[2]).toBe(rows[2]);
+  });
+
+  it("keeps the second page's digests across a full reload", async () => {
+    const rows = Array.from({ length: 1002 }, (_, i) => makeMessage(i));
+    api.getSession.mockResolvedValue(makeSession("s1", 1002));
+    api.getMessages
+      .mockResolvedValueOnce({
+        messages: rows.slice(0, 1000),
+        digests: rows.slice(0, 1000).map((m) => String(m.ordinal)),
+      })
+      .mockResolvedValueOnce({ messages: rows.slice(1000), digests: ["1000", "1001"] });
+    await messages.loadSession("s1");
+    api.getSession.mockResolvedValue(makeSession("s1", 1001));
+    api.changes
+      .mockResolvedValueOnce({ messages: [], unchanged: rows.slice(0, 1000).map((m) => m.ordinal) })
+      .mockResolvedValueOnce({ messages: [], unchanged: [1000] });
+    await messages.reload();
+    expect(api.changes.mock.calls.map((call) => call[1].known.length)).toEqual([1000, 2]);
+    expect(api.changes.mock.calls[1]?.[1]).toEqual({ known: ["1000", "1001"] });
+    expect(messages.messages).toHaveLength(1001);
+    expect(messages.messages[1000]).toBe(rows[1000]);
   });
 
   it("reports a failed transcript load and recovers through retryLoad", async () => {

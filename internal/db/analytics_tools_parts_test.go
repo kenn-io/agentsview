@@ -637,18 +637,18 @@ func TestToolsPartsRestoredBackupDiverges(t *testing.T) {
 func TestToolsPatchAttempts(t *testing.T) {
 	d := testDB(t)
 	insertSession(t, d, "a", "project")
-	for i := range 3 {
+	for i, tool := range []string{"apply_patch", "apply_patch", "apply_patch", "patch"} {
 		msg := asstMsgAt("a", i, "call", "2025-03-10T12:00:00Z")
 		for j := range 6 {
 			id := "patch"
 			if i == 2 {
 				id += fmt.Sprintf("#%d", j)
 			}
-			msg.ToolCalls = append(msg.ToolCalls, ToolCall{SessionID: "a", ToolName: "apply_patch", Category: "Edit", ToolUseID: id})
+			msg.ToolCalls = append(msg.ToolCalls, ToolCall{SessionID: "a", ToolName: tool, Category: "Edit", ToolUseID: id})
 		}
 		insertMessages(t, d, msg)
 	}
 	got, err := d.GetAnalyticsTools(t.Context(), AnalyticsFilter{Timezone: "UTC"})
 	require.NoError(t, err)
-	assert.Equal(t, 3, got.TotalCalls)
+	assert.Equal(t, 4, got.TotalCalls)
 }

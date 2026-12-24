@@ -997,6 +997,7 @@ func TestParseClineSession_MessageMetricsZeroCostAuthoritative(t *testing.T) {
 
 	// Authoritative zero cost must be preserved on usage event with 0 tokens
 	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, copilotReportedCostSource, sess.UsageEvents[0].CostSource)
 	require.NotNil(t, sess.UsageEvents[0].Cost)
 	assert.Equal(t, money.MustParseDollars("0"), *sess.UsageEvents[0].Cost)
 	assert.Zero(t, sess.UsageEvents[0].InputTokens)
@@ -1727,4 +1728,20 @@ func TestParseClineTeammates_OneSessionPerFile(t *testing.T) {
 	require.Len(t, results[0].Messages, 2)
 	require.Len(t, results[0].Messages[0].ToolCalls, 1)
 	assert.Empty(t, results[0].Messages[0].ToolCalls[0].SubagentSessionID)
+}
+
+func TestClineImagePrompt(t *testing.T) {
+	s, msgs, err := parseClineSession(t.Context(), "testdata/data-version-corpus/cline/data/sessions/images/images.json", "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, "Review\n[Attachment: notes.txt]", msgs[1].Content)
+	assert.Equal(t, 2, s.UserMessageCount)
+	assert.Equal(t, "[image]", s.FirstMessage)
+	raw := []clineRawMessage{{Role: "user", Content: []clineRawBlock{{Type: "tool_result", ToolUseID: "call", Content: jsontext.Value(`"result"`)}, {Type: "image"}}}}
+	results, _, _ := parseClineRawMessages(t.Context(), raw, "", "")
+	require.Len(t, results, 1)
+	assert.Empty(t, results[0].Content)
+	require.Len(t, results[0].ToolResults, 1)
 }
