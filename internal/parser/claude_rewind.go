@@ -13,8 +13,8 @@ func isClaudeRewind(line []byte) bool {
 }
 
 type claudeRecord struct {
-	id, parent      string
-	prompt, command bool
+	id, parent              string
+	prompt, command, queued bool
 }
 
 type claudeRewinds struct {
@@ -38,8 +38,11 @@ func (r *claudeRewinds) observe(line []byte, kind string) {
 		parent = gjson.GetBytes(line, "logicalParentUuid").Str
 	}
 	row := claudeRecord{id: id, parent: parent}
-	if kind == "user" {
+	switch kind {
+	case "user":
 		row.prompt, row.command = claudeRewindUser(line)
+	case "attachment":
+		row.queued = gjson.GetBytes(line, "attachment.type").Str == "queued_command"
 	}
 	r.records = append(r.records, row)
 }
@@ -73,7 +76,6 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 		return false, nil
 	}
 	withdrawn, linear := make(map[string]bool), false
-	queued := queuedPromptIDs(attachments)
 	for _, marker := range r.markers {
 		replacement := r.replacement(marker)
 		if replacement < 0 {
@@ -96,7 +98,7 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 				continue
 			}
 			branch[row.id] = child
-			if i >= marker && (row.prompt || queued[row.id]) {
+			if i >= marker && (row.prompt || row.queued) {
 				resumed[child] = true
 			}
 		}
@@ -116,14 +118,4 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 		attachments[i].rewound = withdrawn[a.sourceUUID]
 	}
 	return linear, nil
-}
-
-func queuedPromptIDs(attachments []claudeAttachment) map[string]bool {
-	queued := make(map[string]bool)
-	for _, a := range attachments {
-		if a.sourceUUID != "" && a.hook == nil && !queuedCommandMessage(a).IsSystem {
-			queued[a.sourceUUID] = true
-		}
-	}
-	return queued
 }
