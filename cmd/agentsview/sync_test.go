@@ -237,6 +237,43 @@ func TestDoSyncConfiguredFullPreservesArchivedRemoteSessions(t *testing.T) {
 	assert.NotNil(t, preserved, "the rebuild must preserve previously imported remote sessions")
 }
 
+func TestDoSyncAbortedRemoteRebuildNamesSourceAndReason(t *testing.T) {
+	cfg, database := newDirectSyncFixture(t)
+	missingPath := filepath.Join(t.TempDir(), "deleted-remote-session.jsonl")
+	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+		ID: "http-box~archived", Project: "archive", Machine: "http-box",
+		Agent: "claude", FilePath: &missingPath, MessageCount: 1,
+	}))
+	emptyRoot := t.TempDir()
+	prepared := &fakeCLIPreparedHTTPRebuild{options: agentsync.RebuildOptions{
+		Contributors: []agentsync.RebuildContributor{{
+			Name: "http-box",
+			Config: agentsync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {emptyRoot}},
+				Machine:   "http-box", IDPrefix: "http-box~", Ephemeral: true,
+			},
+		}},
+	}}
+	originalPrepare := prepareHTTPRebuildCLI
+	prepareHTTPRebuildCLI = func(
+		context.Context, []remotesync.RemoteSync,
+	) (preparedHTTPRebuildCLI, error) {
+		return prepared, nil
+	}
+	t.Cleanup(func() { prepareHTTPRebuildCLI = originalPrepare })
+
+	_, _, err := runConfiguredLocalAndRemotes(
+		t.Context(), cfg, database,
+		[]config.RemoteHost{
+			{Host: "http-box", Transport: config.RemoteTransportHTTP, Token: "token"},
+		}, true, nil,
+	)
+
+	require.ErrorIs(t, err, agentsync.ErrUnifiedRebuildAborted)
+	require.ErrorContains(t, err, `sync source "http-box" did not finish`)
+	assert.ErrorContains(t, err, "found no session files")
+}
+
 func TestDoSyncAutomaticResyncUsesUnifiedHTTPContributor(t *testing.T) {
 	cfg, database := newDirectSyncFixture(t)
 	require.NoError(t, database.Close())
@@ -545,7 +582,7 @@ func TestRunLocalSyncZeroContributorRetainsAbortFallback(t *testing.T) {
 
 	didResync, err := runLocalSync(t.Context(), cfg, database, true)
 
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "full rebuild refused")
 	assert.True(t, didResync)
 	preserved, getErr := database.GetSession(t.Context(), "old-file-session")
 	require.NoError(t, getErr)
@@ -899,7 +936,7 @@ token = "remote-token"
 	originalHTTP := runRemoteHostSync
 	runRemoteHostSync = func(
 		_ context.Context, _ config.Config, _ *db.DB,
-		rh config.RemoteHost, full bool,
+		rh config.RemoteHost, full bool, _ agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
 		httpCalls++
 		assert.Equal(t, config.RemoteHost{Host: "one-box", URL: "https://one.example.test", Token: "remote-token"}, rh)
@@ -1020,25 +1057,21 @@ func TestRunRemoteHostsSkipsOfflineConfiguredHTTPHost(t *testing.T) {
 }
 
 func TestRunRemoteSyncOnceDispatchesHTTP(t *testing.T) {
-	var called config.RemoteHost
-	restore := stubRemoteHostSyncForTest(t, func(
-		_ context.Context,
-		rh config.RemoteHost,
-		full bool,
-	) (remotesync.SyncStats, error) {
-		called = rh
+	original := runRemoteHostSync
+	t.Cleanup(func() { runRemoteHostSync = original })
+	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *db.DB, rh config.RemoteHost, full bool, progress agentsync.ProgressFunc) (remotesync.SyncStats, error) {
+		assert.Equal(t, "http://devbox:8080", rh.URL)
 		assert.True(t, full)
+		progress(agentsync.Progress{Detail: "Skipped Goose on devbox: not supported by remote sync"})
 		return remotesync.SyncStats{SessionsSynced: 2}, nil
+	}
+	out := captureStdout(t, func() {
+		require.NoError(t, runRemoteSyncOnce(t.Context(), config.Config{}, nil, config.RemoteHost{
+			Host: "devbox", Transport: config.RemoteTransportHTTP,
+			URL: "http://devbox:8080", Token: "remote-token",
+		}, true))
 	})
-	defer restore()
-
-	err := runRemoteSyncOnce(t.Context(), config.Config{}, nil, config.RemoteHost{
-		Host: "devbox", Transport: config.RemoteTransportHTTP,
-		URL: "http://devbox:8080", Token: "remote-token",
-	}, true)
-
-	require.NoError(t, err)
-	assert.Equal(t, "http://devbox:8080", called.URL)
+	assert.Equal(t, "  Skipped Goose on devbox: not supported by remote sync\n", out)
 }
 
 func TestDoSyncSingleSSHHostReachesRemoteHostSync(t *testing.T) {
@@ -1072,7 +1105,7 @@ func TestRunRemoteSyncTransportRejectsUnknownTransportBeforeSync(t *testing.T) {
 	t.Parallel()
 	_, err := runRemoteSyncTransport(
 		t.Context(), config.Config{DataDir: t.TempDir()}, nil,
-		config.RemoteHost{Host: "devbox", Transport: "sftp"}, false,
+		config.RemoteHost{Host: "devbox", Transport: "sftp"}, false, nil,
 	)
 
 	require.EqualError(t, err, `invalid remote transport "sftp"; use http or ssh`)
@@ -1117,7 +1150,7 @@ func TestRunRemoteHostSyncHTTPRequiresExplicitHTTPToken(t *testing.T) {
 			Transport: config.RemoteTransportHTTP,
 			URL:       ts.URL,
 		},
-		false,
+		false, nil,
 	)
 
 	require.Error(t, err)
@@ -1136,7 +1169,7 @@ func stubRemoteHostSyncForTest(
 		_ config.Config,
 		_ *db.DB,
 		rh config.RemoteHost,
-		full bool,
+		full bool, _ agentsync.ProgressFunc,
 	) (remotesync.SyncStats, error) {
 		return fn(ctx, rh, full)
 	}
@@ -1169,7 +1202,7 @@ func TestRunRemoteSyncTransportRetainsFailedHTTPCleanupUntilReleased(t *testing.
 	rh := config.RemoteHost{Host: "alpha", Transport: config.RemoteTransportHTTP}
 
 	_, err := runRemoteSyncTransport(
-		t.Context(), config.Config{}, nil, rh, false,
+		t.Context(), config.Config{}, nil, rh, false, nil,
 	)
 	require.Same(t, owner, err)
 	assert.Equal(t, 1, owner.retries,
@@ -1177,7 +1210,7 @@ func TestRunRemoteSyncTransportRetainsFailedHTTPCleanupUntilReleased(t *testing.
 	assert.Equal(t, 1, runs)
 
 	stats, err := runRemoteSyncTransport(
-		t.Context(), config.Config{}, nil, rh, false,
+		t.Context(), config.Config{}, nil, rh, false, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced)
@@ -1213,7 +1246,7 @@ func TestRunRemoteHostsStopsOnPendingHTTPCleanupWithoutMisattribution(t *testing
 	t.Cleanup(restore)
 	run := func(rh config.RemoteHost, full bool) error {
 		_, err := runRemoteSyncTransport(
-			t.Context(), config.Config{}, nil, rh, full,
+			t.Context(), config.Config{}, nil, rh, full, nil,
 		)
 		return err
 	}
@@ -2489,6 +2522,44 @@ func TestRunDaemonRemoteSyncSSERejectsAbortedUnifiedRebuild(t *testing.T) {
 	assert.Empty(t, failures)
 }
 
+func TestRunDaemonRemoteSyncReportsWhyUnifiedRebuildAborted(t *testing.T) {
+	t.Parallel()
+	const reason = `sync source "alpha" did not finish: the rebuild found no session files`
+	base := agentsync.ErrUnifiedRebuildAborted.Error()
+	for _, tc := range []struct {
+		name     string
+		warnings []string
+		want     string
+	}{
+		{"rebuild reason", []string{"an earlier warning", "resync aborted: " + reason}, base + ": " + reason},
+		{"unrelated warning", []string{"skipping claude: permission denied"}, base},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			body, err := json.Marshal(map[string]any{
+				"local_stats": map[string]any{"aborted": true, "warnings": tc.warnings},
+				"failures":    []any{},
+				"error":       base,
+				"error_code":  "unified_rebuild_aborted",
+			})
+			require.NoError(t, err)
+			ts := remoteSyncRouteTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, err := io.WriteString(w, "event: done\ndata: "+string(body)+"\n\n")
+				assert.NoError(t, err)
+			})
+
+			_, err = runDaemonRemoteSync(
+				t.Context(), transport{URL: ts.URL}, "",
+				[]config.RemoteHost{{Host: "alpha"}}, true, true, false, nil,
+			)
+
+			require.ErrorIs(t, err, agentsync.ErrUnifiedRebuildAborted)
+			assert.EqualError(t, err, tc.want)
+		})
+	}
+}
+
 func TestDoSyncDaemonAbortedUnifiedRebuildExitsNonZero(t *testing.T) {
 	dataDir := t.TempDir()
 	cmd := exec.CommandContext(t.Context(),
@@ -2759,7 +2830,7 @@ func TestRunRemoteSyncWithOmittedTransportReachesHTTPMirrorPath(t *testing.T) {
 			URL:   ts.URL,
 			Token: "remote-token",
 		},
-		false,
+		false, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, manifestRequests,
@@ -2863,4 +2934,67 @@ func TestResyncProgressPrinterFailDoesNotReportCompletion(t *testing.T) {
 		"  Closing current database before swap...\n"+
 			"  Closing current database before swap stopped after 5s\n",
 		out.String())
+}
+
+func TestRefusedRebuildExchangesLocalTarget(t *testing.T) {
+	cfg, database := newDirectSyncFixture(t)
+	_, err := runLocalSync(t.Context(), cfg, database, false)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(cfg.DataDir, "local-claude", "project", "session.jsonl")))
+	target := t.TempDir()
+	out := captureStdout(t, func() {
+		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, SyncConfig{Full: true, Target: target})
+	})
+	require.ErrorContains(t, err, "full rebuild refused: kept the existing archive")
+	assert.Contains(t, out, "Full rebuild refused; ran an incremental sync instead")
+	assert.NotContains(t, out, "Sync complete")
+	assert.Contains(t, out, "published 1 object")
+}
+
+func TestDaemonRebuildTarget(t *testing.T) {
+	if mode := os.Getenv("AGENTSVIEW_TEST_REBUILD"); mode != "" {
+		target := os.Getenv("AGENTSVIEW_TEST_TARGET")
+		doSync(t.Context(), SyncConfig{Full: true, Target: target})
+		return
+	}
+	for _, mode := range []string{"no target", "exchange", "exchange failure"} {
+		t.Run(mode, func(t *testing.T) {
+			env := newSyncCLIEnv(t)
+			var exchanged atomic.Bool
+			ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+				"/api/v1/resync": func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "text/event-stream")
+					fmt.Fprint(w, "event: done\ndata: {\"rebuild_refused\":\"kept the existing archive\"}\n\n")
+				},
+				"/api/v1/artifacts/exchange": func(w http.ResponseWriter, _ *http.Request) {
+					exchanged.Store(true)
+					if mode == "exchange failure" {
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, `{"origin":"node-a1b2c3","exported_sessions":1}`)
+				},
+			})
+			registerSyncRouteTestRuntime(t, env.DataDir, ts.URL)
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestDaemonRebuildTarget$")
+			cmd.Env = append(os.Environ(), "AGENTSVIEW_TEST_REBUILD="+mode)
+			if mode != "no target" {
+				cmd.Env = append(cmd.Env, "AGENTSVIEW_TEST_TARGET="+t.TempDir())
+			}
+			out, err := cmd.CombinedOutput()
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, err, &exitErr)
+			assert.Equal(t, 1, exitErr.ExitCode())
+			assert.NotContains(t, string(out), "Sync complete")
+			assert.Equal(t, mode == "exchange" || mode == "exchange failure", exchanged.Load())
+			assert.Contains(t, string(out), "full rebuild refused: kept the existing archive")
+			switch mode {
+			case "exchange":
+				assert.Contains(t, string(out), "Artifacts: exported 1 session")
+			case "exchange failure":
+				assert.Contains(t, string(out), "daemon artifact exchange failed")
+			}
+		})
+	}
 }

@@ -58,6 +58,19 @@ test.describe("Runtime error diagnostics", () => {
     expect(monitor.all()).toEqual([]);
   });
 
+  test("ignores loads the browser cancels for a network change", async ({ page }) => {
+    const monitor = new RuntimeErrorMonitor(page);
+    await page.goto("/");
+
+    await page.evaluate(() => {
+      console.error("Failed to load resource: net::ERR_NETWORK_CHANGED");
+      console.error("Failed to load resource: net::ERR_CONNECTION_RESET");
+    });
+
+    await expect.poll(() => monitor.matching(/ERR_CONNECTION_RESET/)).toHaveLength(1);
+    expect(monitor.matching(/ERR_NETWORK_CHANGED/)).toEqual([]);
+  });
+
   test("identifies a failed HTTP response", async ({ page }) => {
     const monitor = new RuntimeErrorMonitor(page);
     await page.route("**/diagnostic-http-failure*", async (route) => {

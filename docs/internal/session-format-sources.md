@@ -4993,6 +4993,11 @@ schemas keep their existing ordering behavior.
     retains `assistant/chunk` and `tool/code-dispatch*`, allows assistant
     provenance, and uses `start`/`end` for surface replacements.
 
+    In `dsh-v0.4.0-alpha.1`, the [session header](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/core/session/src/types.ts#L114-L145)
+    allows three origins. AgentsView links `side` and `rewind` sessions to
+    `parentSession` as forks. Only `subagent` marks a delegated session.
+    A rewind replaces its source and names the archived session as its parent.
+
     The original format evidence remains pinned at
     `47f943859bef60e4160492346772ded9b24f765a` for the
     [JSONL layout, header, and scanner](https://github.com/deepseek-ai/deepseek-harness/blob/47f943859bef60e4160492346772ded9b24f765a/packages/session/session-persistence-jsonl/src/format.ts),

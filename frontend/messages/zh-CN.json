@@ -316,6 +316,7 @@
   "message_content_pin_message": "固定消息",
   "message_content_unpinned": "已取消固定",
   "message_content_pinned": "已固定",
+  "message_content_prompt_mode": "提示格式",
   "message_content_running_duration": "运行中 {duration}+",
   "message_content_turn_summary": [
     {
@@ -452,6 +453,10 @@
   "sidebar_clear_selection": "清除选择",
   "sidebar_batch_clear": "清除",
   "sidebar_batch_all": "全部",
+  "sidebar_message_count_range": "{min}-{max} 条消息",
+  "sidebar_message_count_min": "{min}+ 条消息",
+  "sidebar_message_count_max": "≤{max} 条消息",
+  "sidebar_clear_message_count_filter": "清除消息数筛选器",
   "sidebar_selected_count": "已选择 {countLabel} 个",
   "sidebar_move_selected_to_trash": "将选中的会话移至回收站",
   "sidebar_deleting": "正在删除...",

@@ -676,7 +676,6 @@
 
   <div
     class="usage-content"
-    class:querying={usage.isQuerying}
     aria-busy={usage.isQuerying}
     {@attach overlayScrollbars({ axis: "y" })}
   >
@@ -791,7 +790,6 @@
     flex-direction: column;
     gap: 16px;
     position: relative;
-    transition: opacity 0.12s;
   }
 
   .usage-content :global(.usage-note) {
@@ -800,10 +798,6 @@
     border-start-start-radius: 0;
     border-end-start-radius: 0;
     color: var(--text-secondary);
-  }
-
-  .usage-content.querying {
-    opacity: 0.88;
   }
 
   .query-progress {
