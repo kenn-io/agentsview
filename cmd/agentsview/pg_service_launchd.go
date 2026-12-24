@@ -111,7 +111,10 @@ func (m *launchdManager) install(
 }
 
 func (m *launchdManager) uninstall(ctx context.Context) error {
-	_, _ = m.run(ctx, "launchctl", "bootout", m.target())
+	// A job that still runs keeps its plist, so it can still be controlled.
+	if err := m.stop(ctx); err != nil {
+		return err
+	}
 	if err := os.Remove(m.unitPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -131,11 +134,20 @@ func (m *launchdManager) start(ctx context.Context) error {
 }
 
 func (m *launchdManager) stop(ctx context.Context) error {
-	// bootout unloads the job so KeepAlive cannot restart it.
-	// A non-zero exit means the job was not loaded (already
-	// stopped), which we treat as success, so stop is idempotent.
-	_, _ = m.run(ctx, "launchctl", "bootout", m.target())
-	return nil
+	// bootout unloads the job so KeepAlive cannot restart it. It also fails
+	// when the job is not loaded, which is success here. launchctl print tells
+	// the two apart: it finds only a loaded job.
+	out, err := m.run(ctx, "launchctl", "bootout", m.target())
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if _, printErr := m.run(ctx, "launchctl", "print", m.target()); printErr != nil {
+		return nil
+	}
+	return fmt.Errorf("launchctl bootout: %w: %s", err, out)
 }
 
 func (m *launchdManager) status(ctx context.Context) (string, error) {

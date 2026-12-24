@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -844,4 +846,58 @@ func TestBuildServiceSpec_PreservesStableHomebrewPathAcrossUpgrade(t *testing.T)
 	resolvedAfterUpgrade, err := filepath.EvalSymlinks(recordedBin)
 	require.NoError(t, err)
 	assert.Equal(t, newCellar, resolvedAfterUpgrade)
+}
+
+// refusingServiceManager stands in for launchctl and systemctl. It refuses to
+// stop a loaded service, and like the real commands it also fails for a
+// service it does not know.
+func refusingServiceManager(loaded bool) cmdRunner {
+	return func(_ context.Context, _ string, args ...string) (string, error) {
+		switch {
+		case !loaded:
+			return "no such service", errors.New("exit status 3")
+		case slices.Contains(args, "bootout"), slices.Contains(args, "disable"):
+			return "operation not permitted", errors.New("exit status 1")
+		}
+		return "", nil
+	}
+}
+
+func TestServiceStopAndUninstallReportRefusal(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	launchd := &launchdManager{kind: pgServiceKind, uid: 501, home: home}
+	systemd := &systemdManager{kind: pgServiceKind, user: "me", home: home}
+	for _, tt := range []struct {
+		name   string
+		mgr    serviceManager
+		setRun func(cmdRunner)
+	}{
+		{"launchd", launchd, func(run cmdRunner) { launchd.run = run }},
+		{"systemd", systemd, func(run cmdRunner) { systemd.run = run }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			unit := tt.mgr.unitPath()
+			require.NoError(t, os.MkdirAll(filepath.Dir(unit), 0o755))
+			require.NoError(t, os.WriteFile(unit, nil, 0o600))
+
+			tt.setRun(refusingServiceManager(true))
+			require.ErrorContains(t, tt.mgr.uninstall(t.Context()), "operation not permitted")
+			assert.FileExists(t, unit, "a service that still runs keeps its file")
+			if tt.name == "launchd" {
+				require.ErrorContains(t, tt.mgr.stop(t.Context()), "operation not permitted")
+
+				// A plist that was never loaded can be removed.
+				tt.setRun(refusingServiceManager(false))
+				require.NoError(t, tt.mgr.stop(t.Context()))
+				require.NoError(t, tt.mgr.uninstall(t.Context()))
+				assert.NoFileExists(t, unit)
+				return
+			}
+			// Uninstalling twice stays fine: systemctl fails without a unit file.
+			require.NoError(t, os.Remove(unit))
+			tt.setRun(refusingServiceManager(false))
+			require.NoError(t, tt.mgr.uninstall(t.Context()))
+		})
+	}
 }
