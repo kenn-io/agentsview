@@ -111,7 +111,7 @@ func routeContentWords(f ContentSearchFilter, allowLiteral bool) (ContentSearchF
 	if f.Mode != "fts" {
 		var quoted bool
 		f.Pattern, quoted = unquoteContentSearch(f.Pattern)
-		words = !quoted && len(strings.Fields(f.Pattern)) > 1
+		words = !quoted && hasSource(f, "messages") && len(strings.Fields(f.Pattern)) > 1
 		if words && allowLiteral && containsCJK(f.Pattern) {
 			return f, contentWords{terms: cjkContentTerms(f.Pattern), literal: true}, true
 		}
