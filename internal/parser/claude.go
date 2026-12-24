@@ -612,10 +612,9 @@ func claudeParseFile(
 			parentSessionID, fileInfo, subagentMap,
 			globalStart, globalEnd, meta,
 		)
-		if lineage != nil && !hasAnyUUID {
-			// A trim that left no uuid rows says nothing about linearity:
-			// later own branches may hang off a copied ancestor, so keep
-			// fork detection on for appends.
+		if linear || (lineage != nil && !hasAnyUUID) {
+			// Keep fork detection on: an append can resume a withdrawn
+			// branch or attach to a copied ancestor after a trim.
 			for i := range results {
 				results[i].Session.ClaudeLinearParse = new(false)
 			}

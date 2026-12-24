@@ -637,3 +637,23 @@ func TestClaudeRewindBranches(t *testing.T) {
 		})
 	}
 }
+
+func TestClaudeRewindCommand(t *testing.T) {
+	t.Parallel()
+	const prefix = `{"type":"user","uuid":"start","message":{"content":"start"}}
+{"type":"system","subtype":"turn_duration","uuid":"time","parentUuid":"start"}
+{"type":"user","uuid":"old","parentUuid":"time","message":{"content":"discard"}}
+{"type":"user","uuid":"caveat","parentUuid":"time","isMeta":true,"message":{"content":"<local-command-caveat>ignore</local-command-caveat>"}}
+{"type":"user","uuid":"cmd","parentUuid":"caveat","message":{"content":"<command-name>/model</command-name>"}}
+{"type":"user","uuid":"out","parentUuid":"cmd","message":{"content":"<local-command-stdout>changed</local-command-stdout>"}}
+`
+	const prompt = `{"type":"user","uuid":"new","parentUuid":"out","message":{"content":"replacement"}}` + "\n"
+	const marker = claudeRewindMarker + "\n"
+	for name, tail := range map[string]string{"before": marker + prompt, "after": prompt + marker} {
+		t.Run(name, func(t *testing.T) {
+			result := parseTestContent(t, "command.jsonl", prefix+tail, 1)[0]
+			assert.Equal(t, SourceSubtypeWithdrawn, result.Messages[1].SourceSubtype)
+			assert.Equal(t, "replacement", result.Messages[len(result.Messages)-1].Content)
+		})
+	}
+}

@@ -2,6 +2,7 @@ package parser
 
 import (
 	"context"
+	"strings"
 
 	"github.com/tidwall/gjson"
 )
@@ -12,8 +13,8 @@ func isClaudeRewind(line []byte) bool {
 }
 
 type claudeRecord struct {
-	id, parent string
-	prompt     bool
+	id, parent      string
+	prompt, command bool
 }
 
 type claudeRewinds struct {
@@ -36,10 +37,35 @@ func (r *claudeRewinds) observe(line []byte, kind string) {
 	if parent == "" {
 		parent = gjson.GetBytes(line, "logicalParentUuid").Str
 	}
-	prompt := kind == "user" && !gjson.GetBytes(line, "isMeta").Bool() &&
+	row := claudeRecord{id: id, parent: parent}
+	if kind == "user" {
+		row.prompt, row.command = claudeRewindUser(line)
+	}
+	r.records = append(r.records, row)
+}
+
+func claudeRewindUser(line []byte) (prompt, command bool) {
+	content := gjson.GetBytes(line, "message.content")
+	if content.Type == gjson.String {
+		_, command = extractCommandText(content.Str)
+		command = command || strings.HasPrefix(trimClaudeSystemMessagePrefix(content.Str), "<local-command-")
+	}
+	return !gjson.GetBytes(line, "isMeta").Bool() &&
 		!gjson.GetBytes(line, "isCompactSummary").Bool() && !gjson.GetBytes(line, "isSidechain").Bool() &&
-		!gjson.GetBytes(line, `message.content.#(type=="tool_result")`).Exists()
-	r.records = append(r.records, claudeRecord{id, parent, prompt})
+		!content.Get(`#(type=="tool_result")`).Exists(), command
+}
+
+// The marker can land between a slash command and the replacement prompt.
+// Both orderings fork at the first command record, including its caveat.
+func (r *claudeRewinds) replacement(marker int) int {
+	i := marker - 1
+	for i >= 0 && !r.records[i].prompt {
+		i--
+	}
+	for i > 0 && r.records[i-1].command && r.records[i-1].id == r.records[i].parent {
+		i--
+	}
+	return i
 }
 
 func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachments []claudeAttachment) (bool, error) {
@@ -49,10 +75,7 @@ func (r *claudeRewinds) apply(ctx context.Context, entries []dagEntry, attachmen
 	withdrawn := make(map[string]bool)
 	linear := false
 	for _, marker := range r.markers {
-		replacement := marker - 1
-		for replacement >= 0 && !r.records[replacement].prompt {
-			replacement--
-		}
+		replacement := r.replacement(marker)
 		if replacement < 0 {
 			continue
 		}
