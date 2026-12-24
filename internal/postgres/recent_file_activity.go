@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/jackc/pgx/v5"
+
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -14,8 +16,9 @@ func (s *Store) RecentFileActivity(
 ) (db.RecentFileActivityResult, error) {
 	p = db.NormalizeRecentFileActivityParams(p)
 	b := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)
-	var dirs, recorded, resolved, displays []string
-	err := db.ResolveActivityPaths(ctx, p, db.PostgresQueryDialect(), s.pg.QueryContext, func(dir, path, full, display string) error {
+	var projects, dirs, recorded, resolved, displays []string
+	err := db.ResolveActivityPaths(ctx, p, db.PostgresQueryDialect(), s.pg.QueryContext, func(project, dir, path, full, display string) error {
+		projects = append(projects, project)
 		dirs = append(dirs, dir)
 		recorded = append(recorded, path)
 		resolved = append(resolved, full)
@@ -25,9 +28,9 @@ func (s *Store) RecentFileActivity(
 	if err != nil {
 		return db.RecentFileActivityResult{}, err
 	}
-	paths := "unnest(" + b.Add(dirs) + "::text[], " + b.Add(recorded) + "::text[], " + b.Add(resolved) + "::text[], " + b.Add(displays) + "::text[]) AS paths(cwd, recorded, resolved, display)"
+	paths := "unnest(" + b.Add(projects) + "::text[], " + b.Add(dirs) + "::text[], " + b.Add(recorded) + "::text[], " + b.Add(resolved) + "::text[], " + b.Add(displays) + "::text[]) AS paths(project, cwd, recorded, resolved, display)"
 	query := db.BuildRecentFileActivityQuery(p, b, paths)
-	rows, err := s.pg.QueryContext(ctx, query, b.Args()...)
+	rows, err := s.pg.QueryContext(ctx, query, append([]any{pgx.QueryExecModeDescribeExec}, b.Args()...)...)
 	if err != nil {
 		return db.RecentFileActivityResult{}, fmt.Errorf("pg recent file activity: %w", err)
 	}

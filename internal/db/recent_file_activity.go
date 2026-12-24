@@ -80,9 +80,9 @@ func (db *DB) RecentFileActivity(
 	}
 	defer release()
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	var pairs [][4]string
-	err = ResolveActivityPaths(ctx, p, SQLiteQueryDialect(), db.getReader().QueryContext, func(cwd, recorded, key, display string) error {
-		pairs = append(pairs, [4]string{cwd, recorded, key, display})
+	var pairs [][5]string
+	err = ResolveActivityPaths(ctx, p, SQLiteQueryDialect(), db.getReader().QueryContext, func(project, cwd, recorded, key, display string) error {
+		pairs = append(pairs, [5]string{project, cwd, recorded, key, display})
 		return nil
 	})
 	if err != nil {
@@ -225,30 +225,31 @@ func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
 // new path pairs that arrived after discovery.
 func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
 	query func(context.Context, string, ...any) (*sql.Rows, error),
-	add func(cwd, recorded, resolved, display string) error,
+	add func(project, cwd, recorded, resolved, display string) error,
 ) error {
 	b := NewQueryBuilder(dialect, 0)
-	rows, err := query(ctx, `SELECT DISTINCT COALESCE(s.cwd, ''), tc.file_path
+	rows, err := query(ctx, `SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path
 	  FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 	  `+fileActivityFilters(p, b), b.Args()...)
 	if err != nil {
 		return fmt.Errorf("querying recorded paths: %w", err)
 	}
 	defer rows.Close()
-	type pair struct{ cwd, recorded, key, display string }
+	type pair struct{ project, cwd, recorded, key, display string }
 	var pairs []pair
-	matched := make(map[string]bool)
+	type fileKey struct{ project, path string }
+	matched := make(map[fileKey]bool)
 	search := foldFilePath(p.Search)
 	for rows.Next() {
-		var cwd, recorded string
-		if err := rows.Scan(&cwd, &recorded); err != nil {
+		var project, cwd, recorded string
+		if err := rows.Scan(&project, &cwd, &recorded); err != nil {
 			return err
 		}
 		key, display := recordedPathKey(recorded, cwd)
-		pairs = append(pairs, pair{cwd, recorded, key, display})
+		pairs = append(pairs, pair{project, cwd, recorded, key, display})
 		folded := foldFilePath(display)
 		if strings.Contains(folded, search) || strings.Contains(foldFilePath(recorded), search) {
-			matched[key] = true
+			matched[fileKey{project, key}] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -256,8 +257,8 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	}
 	// Include every spelling of a matching file in counts and expanded calls.
 	for _, path := range pairs {
-		if matched[path.key] {
-			if err := add(path.cwd, path.recorded, path.key, path.display); err != nil {
+		if matched[fileKey{path.project, path.key}] {
+			if err := add(path.project, path.cwd, path.recorded, path.key, path.display); err != nil {
 				return err
 			}
 		}
@@ -286,8 +287,8 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 	prefix := "WITH "
 	if b.dialect.name == "sqlite" {
 		// Materialize once so SQLite can index the join instead of walking JSON per edit.
-		prefix = `WITH paths(cwd, recorded, resolved, display) AS MATERIALIZED (
-  SELECT value ->> 0, CAST(value ->> 1 AS TEXT), value ->> 2, value ->> 3 FROM json_each(` + paths + `)
+		prefix = `WITH paths(project, cwd, recorded, resolved, display) AS MATERIALIZED (
+  SELECT value ->> 0, value ->> 1, CAST(value ->> 2 AS TEXT), value ->> 3, value ->> 4 FROM json_each(` + paths + `)
 ), `
 		paths = "paths"
 	} else {
@@ -303,7 +304,7 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
   FROM tool_calls tc
   JOIN messages m ON ` + messageJoin + `
   JOIN sessions s ON s.id = tc.session_id
-  INNER JOIN ` + paths + ` ON paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = tc.file_path
+  INNER JOIN ` + paths + ` ON paths.project = s.project AND paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = tc.file_path
   ` + filters + `
 ),
 ranked AS (

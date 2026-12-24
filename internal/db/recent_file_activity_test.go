@@ -432,6 +432,7 @@ func TestRecentFileActivitySearchIncludesAbsoluteEdits(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
+	seedEdit(t, d, "other", "other-absolute", 1, 0, "/proj/a.go", "2026-06-24T12:00:00Z")
 	seedEdit(t, d, "proj", "relative", 1, 0, "../a.go", "2026-06-24T10:00:00Z")
 	seedEdit(t, d, "proj", "absolute", 1, 0, "/proj/a.go", "2026-06-24T11:00:00Z")
 	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/proj/sub' WHERE id = 'relative'")
@@ -450,9 +451,8 @@ func TestRecentFileActivitySearchIncludesAbsoluteEdits(t *testing.T) {
 	assert.Equal(t, "relative", file.Calls[1].SessionID)
 }
 
-func TestResolveRecordedPathHome(t *testing.T) {
+func TestResolveRecordedPathLiteralTilde(t *testing.T) {
 	t.Parallel()
-	for _, cwd := range []string{"/repo", `C:\repo`} {
-		assert.Equal(t, "~/.config/app", ResolveRecordedPath("~/.config/app", cwd))
-	}
+	assert.Equal(t, "/repo/~/.config/app", ResolveRecordedPath("~/.config/app", "/repo"))
+	assert.Equal(t, "c:/repo/~/.config/app", ResolveRecordedPath("~/.config/app", "C:/repo"))
 }

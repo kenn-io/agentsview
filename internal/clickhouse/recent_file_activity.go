@@ -18,12 +18,12 @@ func (s *Store) RecentFileActivity(
 ) (db.RecentFileActivityResult, error) {
 	p = db.NormalizeRecentFileActivityParams(p)
 	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	table, err := ext.NewTable("activity_paths", ext.Column("cwd", "String"), ext.Column("recorded", "String"), ext.Column("resolved", "String"), ext.Column("display", "String"))
+	table, err := ext.NewTable("activity_paths", ext.Column("project", "String"), ext.Column("cwd", "String"), ext.Column("recorded", "String"), ext.Column("resolved", "String"), ext.Column("display", "String"))
 	if err != nil {
 		return db.RecentFileActivityResult{}, err
 	}
-	err = db.ResolveActivityPaths(ctx, p, db.ClickHouseQueryDialect(), s.queryContext, func(dir, path, full, display string) error {
-		return table.Append(dir, path, full, display)
+	err = db.ResolveActivityPaths(ctx, p, db.ClickHouseQueryDialect(), s.queryContext, func(project, dir, path, full, display string) error {
+		return table.Append(project, dir, path, full, display)
 	})
 	if err != nil {
 		return db.RecentFileActivityResult{}, err
