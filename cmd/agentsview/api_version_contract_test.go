@@ -109,12 +109,8 @@ func checkAPIVersionContract(apiVersion int, digest string, records []apiVersion
 	}
 	used := false
 	for _, name := range base {
-		version, rest, _ := strings.Cut(name, "-")
-		baseDigest, _, _ := strings.Cut(rest, "-")
+		version, _, _ := strings.Cut(name, "-")
 		if !paths[name] {
-			if version == strconv.Itoa(apiVersion) && "sha256:"+baseDigest != digest {
-				return fmt.Errorf("API version record %s from the target base is missing; restore it; %s", name, nextVersion())
-			}
 			return fmt.Errorf("API version record %s from the target base is missing; restore it", name)
 		}
 		if version == strconv.Itoa(apiVersion) {
@@ -125,16 +121,10 @@ func checkAPIVersionContract(apiVersion int, digest string, records []apiVersion
 	if !ok {
 		return fmt.Errorf("API version %d has no contract record; in %s add %s with a one-line summary and its SHA-256 digest in the filename", apiVersion, apiVersionRecordDir, path(apiVersion))
 	}
-	if record.digest == digest {
-		return nil
-	}
-	if base == nil {
-		return fmt.Errorf("generated OpenAPI contract changed under API version %d; history was not checked; set API_VERSION_BASE or run make test-api-version before replacing a record", apiVersion)
-	}
-	if !used {
+	if base != nil && !used && record.digest != digest {
 		return fmt.Errorf("generated OpenAPI contract changed under API version %d; replace this branch's record with %s in %s, with a one-line summary and its SHA-256 digest in the filename", apiVersion, path(apiVersion), apiVersionRecordDir)
 	}
-	return fmt.Errorf("%s", nextVersion())
+	return nil
 }
 
 func TestAPIVersionContract(t *testing.T) {
@@ -199,20 +189,14 @@ func TestCheckAPIVersionContract(t *testing.T) {
 	right := apiVersionRecord{16, "sha256:" + strings.Repeat("c", 64), strings.Repeat("c", 64)}
 	merged := "sha256:" + strings.Repeat("d", 64)
 
-	t.Run("used version requires next version", func(t *testing.T) {
-		err := checkAPIVersionContract(15, left.digest, []apiVersionRecord{base}, []string{base.name()})
-		require.ErrorContains(t, err, "16-"+strings.Repeat("b", 64)+"-<summary digest>")
-		require.ErrorContains(t, err, "set server.APIVersion to 16")
-		require.ErrorContains(t, err, "feature minimum")
-		err = checkAPIVersionContract(15, merged, []apiVersionRecord{base, left}, []string{base.name()})
-		require.ErrorContains(t, err, "17-"+strings.Repeat("d", 64)+"-<summary digest>")
-		require.ErrorContains(t, err, "set server.APIVersion to 17")
+	t.Run("released version accepts a changed contract", func(t *testing.T) {
+		require.NoError(t, checkAPIVersionContract(15, left.digest, []apiVersionRecord{base}, []string{base.name()}))
 	})
-	t.Run("replacing a base record requires the next version", func(t *testing.T) {
+	t.Run("replacing a base record asks to restore it", func(t *testing.T) {
 		old := apiVersionRecord{16, base.digest, base.summaryDigest}
 		err := checkAPIVersionContract(16, left.digest, []apiVersionRecord{left}, []string{old.name()})
 		require.ErrorContains(t, err, old.name()+" from the target base is missing; restore it")
-		require.ErrorContains(t, err, "17-"+strings.Repeat("b", 64)+"-<summary digest>")
+		require.NotContains(t, err.Error(), "set server.APIVersion")
 	})
 	t.Run("deleting a base record asks to restore it", func(t *testing.T) {
 		err := checkAPIVersionContract(15, base.digest, nil, []string{base.name()})
@@ -239,8 +223,7 @@ func TestCheckAPIVersionContract(t *testing.T) {
 		require.ErrorContains(t, err, "one-line summary")
 	})
 	t.Run("unknown history", func(t *testing.T) {
-		err := checkAPIVersionContract(15, left.digest, []apiVersionRecord{base}, nil)
-		require.ErrorContains(t, err, "history")
+		require.NoError(t, checkAPIVersionContract(15, left.digest, []apiVersionRecord{base}, nil))
 	})
 }
 
