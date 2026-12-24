@@ -9834,7 +9834,7 @@ func (e *Engine) collectAndBatchWithOptions(
 			if len(r.excludedSessionIDs) > 0 ||
 				len(deletedPlaceholders) > 0 ||
 				len(r.sourceMissingMembers) > 0 ||
-				(e.archiveStore != nil && len(r.emptyPlaceholderSessionIDs) > 0) {
+				(e.archiveStore != nil && (r.emptySharedContainer || len(r.emptyPlaceholderSessionIDs) > 0)) {
 				recordFileOK(r)
 				stats.parserExcludedFiles++
 				if e.archiveStore != nil {

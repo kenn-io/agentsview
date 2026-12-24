@@ -357,17 +357,15 @@ func TestZedEmptyDBPreservesSessions(t *testing.T) {
 		for _, method := range []string{"SyncAll", "SyncPaths", "ResyncAll"} {
 			t.Run(reset+"/"+method, func(t *testing.T) {
 				t.Parallel()
-				dir, liveDir := t.TempDir(), t.TempDir()
+				dir := t.TempDir()
 				path := filepath.Join(dir, "threads", "threads.db")
 				createZedThreadsDB(t, path, []zedThreadFixture{zedTestThread("first"), zedTestThread("last")})
-				// A rebuild needs a live session to swap archives.
-				createZedThreadsDB(t, filepath.Join(liveDir, "threads", "threads.db"), []zedThreadFixture{zedTestThread("live")})
 				database := dbtest.OpenTestDB(t)
 				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-					AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir, liveDir}},
+					AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir}},
 					Machine:   "local",
 				})
-				require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
+				require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
 				deleteZedThread(t, path, "first")
 				require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
 				assertSessionMessageCount(t, database, "zed:first", 1)
