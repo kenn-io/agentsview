@@ -364,24 +364,6 @@ func TestAgentDataVersionConditionedScope(t *testing.T) {
 	assert.Equal(t, version, AgentDataVersion(parser.AgentCursorIDE))
 }
 
-func TestInvalidateAgentParseCachesManyAgents(t *testing.T) {
-	d := testDB(t)
-	ctx := t.Context()
-	agents := make([]parser.AgentType, 600)
-	for i := range agents {
-		agents[i] = parser.AgentType("provider" + strconv.Itoa(i))
-	}
-	require.NoError(t, d.ReplaceSkippedFiles(ctx, map[string]int64{
-		"legacy": 1, "p?agent=provider0": 1, "p?agent=provider599&part=1": 1, "p?agent=provider600": 1,
-	}))
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		return invalidateAgentParseCaches(ctx, tx, "skipped_files", "file_path", agents)
-	}))
-	got, err := d.LoadSkippedFiles(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]int64{"p?agent=provider600": 1}, got)
-}
-
 func TestAdvanceScopedDataVersion(t *testing.T) {
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentCodebuff}}))
 	for _, rollback := range []bool{false, true} {

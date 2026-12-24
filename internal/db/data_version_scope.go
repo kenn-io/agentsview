@@ -544,20 +544,16 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 // invalidateAgentParseCaches deletes entries for affected agents and
 // unqualified entries, which could belong to any provider.
 func invalidateAgentParseCaches(ctx context.Context, tx *sql.Tx, table, key string, agents []parser.AgentType) error {
-	// Many versions share agents. Keep each DELETE below SQLite's
-	// expression depth limit of 1000 even for distinct agents (two ORs each).
 	slices.Sort(agents)
-	for batch := range slices.Chunk(slices.Compact(agents), 400) {
-		where := []string{"instr(" + key + ", ?) = 0"}
-		args := []any{ProviderAgentSkipMarker}
-		for _, agent := range batch {
-			qualifier := ProviderAgentSkipMarker + string(agent)
-			where = append(where, "instr("+key+" || '?', ?) > 0", "instr("+key+", ?) > 0")
-			args = append(args, qualifier+"?", qualifier+"&")
-		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE "+strings.Join(where, " OR "), args...); err != nil {
-			return fmt.Errorf("invalidating %s parser cache: %w", table, err)
-		}
+	where := []string{"instr(" + key + ", ?) = 0"}
+	args := []any{ProviderAgentSkipMarker}
+	for _, agent := range slices.Compact(agents) {
+		qualifier := ProviderAgentSkipMarker + string(agent)
+		where = append(where, "instr("+key+" || '?', ?) > 0", "instr("+key+", ?) > 0")
+		args = append(args, qualifier+"?", qualifier+"&")
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE "+strings.Join(where, " OR "), args...); err != nil {
+		return fmt.Errorf("invalidating %s parser cache: %w", table, err)
 	}
 	return nil
 }
