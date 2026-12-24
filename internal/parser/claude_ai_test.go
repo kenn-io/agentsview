@@ -602,10 +602,11 @@ func TestParseClaudeAIExport_ToolOnlyBlocksKeepTopLevelText(t *testing.T) {
 }]`
 	var results []ParseResult
 	p := &claudeAIImportOnlyProvider{}
-	require.NoError(t, p.ParseClaudeAIExport(strings.NewReader(export), func(r ParseResult) error {
+	require.NoError(t, p.ParseClaudeAIExport(strings.NewReader(export), func(r ParseResult, err error) error {
+		require.NoError(t, err)
 		results = append(results, r)
 		return nil
-	}, func(string, error) {}))
+	}))
 	require.Len(t, results, 1)
 	require.Len(t, results[0].Messages, 1)
 	assert.Equal(t, "Listing the folder.\n\n[Bash]\n$ ls", results[0].Messages[0].Content)
@@ -631,10 +632,11 @@ func TestParseClaudeAIExport_AttachmentWithMetadataOnlyBlocks(t *testing.T) {
 }]`
 	var results []ParseResult
 	p := &claudeAIImportOnlyProvider{}
-	require.NoError(t, p.ParseClaudeAIExport(strings.NewReader(export), func(r ParseResult) error {
+	require.NoError(t, p.ParseClaudeAIExport(strings.NewReader(export), func(r ParseResult, err error) error {
+		require.NoError(t, err)
 		results = append(results, r)
 		return nil
-	}, func(string, error) {}))
+	}))
 	require.Len(t, results, 1)
 	require.Len(t, results[0].Messages, 1)
 	assert.Equal(t, "[Attachment: agent.yaml]\nmode: debug", results[0].Messages[0].Content)

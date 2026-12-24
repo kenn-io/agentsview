@@ -22,7 +22,7 @@ type ImportStats struct {
 	Updated  int `json:"updated"`
 	Skipped  int `json:"skipped"`
 	Errors   int `json:"errors"`
-	// Refusals names each conversation a per-conversation write refused (each also counted in Errors); Gemini Apps parse errors are counted without an entry, and progress callbacks get counts only.
+	// Refusals names each conversation the import refused (each also counted in Errors); Gemini Apps parse errors are counted without an entry, and progress callbacks get counts only.
 	Refusals []ImportRefusal `json:"refusals,omitempty"`
 }
 
@@ -33,13 +33,14 @@ const (
 	RefusalDiverged      RefusalReason = "diverged"       // export rewrites archived messages
 	RefusalShorterExport RefusalReason = "shorter_export" // export has fewer messages than the archive
 	RefusalTrashed       RefusalReason = "trashed"        // session is in the trash
+	RefusalUnreadable    RefusalReason = "unreadable"     // invalid conversation data in the export
 	RefusalTransient     RefusalReason = "transient"      // anything else; a later import may succeed
 )
 
 // ImportRefusal identifies one conversation the import did not write.
 type ImportRefusal struct {
 	SessionID string        `json:"session_id"`
-	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,transient"`
+	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,unreadable,transient"`
 }
 
 // ImportCallbacks provides optional progress reporting.
@@ -166,24 +167,27 @@ func ImportClaudeAIWithOptions(
 	}
 
 	err := exporter.ParseClaudeAIExport(r, func(
-		result parser.ParseResult,
+		result parser.ParseResult, parseErr error,
 	) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
-		result.Session.Machine = resolvedImportMachine(
-			result.Session.Machine, machine,
-		)
-		status, err := claudeAIImport.importConversation(
-			ctx, store, result, fts, opts,
-		)
+		var status importStatus
+		var err error
+		if parseErr != nil {
+			err = refuse(RefusalUnreadable, parseErr)
+		} else {
+			result.Session.Machine = resolvedImportMachine(
+				result.Session.Machine, machine,
+			)
+			status, err = claudeAIImport.importConversation(
+				ctx, store, result, fts, opts,
+			)
+		}
 		stats.record(result.Session.ID, status, err)
 		cb.progress(stats)
-		return nil
-	}, func(sessionID string, err error) {
-		stats.record(sessionID, importNew, err)
-		cb.progress(stats)
+		return ctx.Err()
 	})
 
 	retErr = err

@@ -56,12 +56,10 @@ type claudeAIBlock struct {
 type ClaudeAIExportParser interface {
 	// ParseClaudeAIExport streams a Claude.ai conversations.json export and
 	// calls onConversation for each non-empty conversation. A conversation
-	// that cannot be converted goes to onUnreadable with its session ID, and
-	// parsing continues with the next one.
+	// that cannot be converted supplies only its session ID and the error.
 	ParseClaudeAIExport(
 		r io.Reader,
-		onConversation func(ParseResult) error,
-		onUnreadable func(sessionID string, err error),
+		onConversation func(ParseResult, error) error,
 	) error
 }
 
@@ -73,11 +71,10 @@ type claudeAIAttachment struct {
 
 // ParseClaudeAIExport streams a Claude.ai conversations.json
 // export and calls onConversation for each non-empty
-// conversation, or onUnreadable for one it cannot convert.
+// conversation until the callback returns an error.
 func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 	r io.Reader,
-	onConversation func(ParseResult) error,
-	onUnreadable func(sessionID string, err error),
+	onConversation func(ParseResult, error) error,
 ) error {
 	dec := jsontext.NewDecoder(r)
 
@@ -101,14 +98,9 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 
 		result, err := convertClaudeAIConversation(conv)
 		if err != nil {
-			onUnreadable(
-				claudeAISessionID(conv.UUID),
-				fmt.Errorf("converting conversation: %w", err),
-			)
-			continue
+			result.Session.ID = claudeAISessionID(conv.UUID)
 		}
-
-		if err := onConversation(result); err != nil {
+		if err := onConversation(result, err); err != nil {
 			return err
 		}
 	}
