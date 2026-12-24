@@ -677,6 +677,14 @@ func loadPiebaldToolCall(
 	if t.subAgentChatID.Valid {
 		call.SubagentSessionID = fmt.Sprintf("piebald:%d", t.subAgentChatID.Int64)
 	}
+	status := ""
+	if t.toolError.Valid && strings.TrimSpace(t.toolError.String) != "" {
+		status = "errored"
+	} else if t.toolState == "error" || t.toolState == "failed" {
+		status = "errored"
+	} else if t.toolState == "completed" {
+		status = "completed"
+	}
 	resultText := ""
 	if t.toolResult.Valid {
 		resultText = t.toolResult.String
@@ -686,12 +694,13 @@ func loadPiebaldToolCall(
 	if resultText == "" && t.toolState != "" && t.toolState != "completed" {
 		resultText = "[" + t.toolState + "]"
 	}
-	if resultText == "" {
+	if resultText == "" && status == "" {
 		return call, ParsedToolResult{}, nil
 	}
 	quoted, _ := json.Marshal(resultText)
 	return call, ParsedToolResult{
 		ToolUseID:     t.providerToolUseID,
+		Status:        status,
 		ContentLength: len(resultText),
 		ContentRaw:    string(quoted),
 	}, nil
