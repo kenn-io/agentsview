@@ -426,6 +426,28 @@ func TestParseQwenSession_CustomTitle(t *testing.T) {
 	}
 }
 
+func TestQwenStandaloneToolResult(t *testing.T) {
+	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
+	reply := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[{"text":"Reading it."}]}}`
+	result := `{"sessionId":"result","type":"tool_result","message":{"parts":[{"functionResponse":{"id":"call","name":"read","response":{"output":"done"}}}]}}`
+	path := createTestFile(t, "result.jsonl", strings.Join([]string{prompt, reply, result}, "\n"))
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[2].ToolResults, 1)
+	assert.False(t, msgs[2].IsSystem)
+}
+
+func TestQwenMainChatSkipsUsageOnly(t *testing.T) {
+	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
+	usage := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}`
+	path := createTestFile(t, "usage.jsonl", prompt+"\n"+usage+"\n"+prompt)
+	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, RoleUser, msgs[1].Role)
+}
+
 func TestQwenRewind(t *testing.T) {
 	data, err := os.ReadFile("testdata/data-version-corpus/qwen/project/chats/session-rewind.jsonl")
 	require.NoError(t, err)
