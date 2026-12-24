@@ -17,7 +17,22 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/server"
 )
+
+func TestExportConversationsMaintenanceAdvice(t *testing.T) {
+	database := seedExportSessionsArchive(t)
+	dir := filepath.Dir(database.Path())
+	ln, port := listenLoopback(t)
+	cfg := config.Config{DataDir: dir, Host: "127.0.0.1", Port: port}
+	startTestServer(t, ln, server.New(cfg, database, nil).Handler())
+	writeDaemonRuntimeForTest(t, dir, cfg.Host, port, "test", false)
+	require.NoError(t, database.CloseWriter())
+	defer func() { assert.NoError(t, database.ReopenWriter()) }()
+
+	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	require.ErrorContains(t, err, "initializing conversation export: archive is read-only for a maintenance pass; retry after it finishes")
+}
 
 func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 	for name, setup := range map[string]string{
