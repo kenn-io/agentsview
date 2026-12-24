@@ -3405,6 +3405,7 @@ func TestConversationExportStaleArchiveAdvice(t *testing.T) {
 	}{
 		{name: "no daemon", want: "daemon restart"},
 		{name: "busy daemon", daemon: busyExportDaemon, want: retry},
+		{name: "read-only daemon", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeReadOnly(true)}, want: "daemon restart"},
 		{name: "older daemon", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeAPIVersion(14)}, want: "daemon restart"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
