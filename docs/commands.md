@@ -1004,12 +1004,11 @@ first-use requirements, and exclusions. You cannot combine `--target` with
 
 If AgentsView refuses a `--full` rebuild, for example because the session files
 are gone, it keeps the existing archive, runs an incremental sync, prints the
-reason, and exits non-zero. With `--target`, it exchanges artifacts with the folder
-only if the incremental sync succeeds.
+reason, and exits non-zero. With `--target`, it exchanges artifacts with the
+folder only if the incremental sync succeeds.
 
-If a sync can't read a session file, the error names
-the first one that failed, and `GET /api/v1/sync/status` lists it under
-`stats.warnings`.
+If a sync can't read a session file, the error names the first one that failed,
+and `GET /api/v1/sync/status` lists it under `stats.warnings`.
 
 When you pass `--host`, AgentsView syncs only the matching `[[remote_hosts]]`
 entry from your config and fails fast on error. That works in offline mode with

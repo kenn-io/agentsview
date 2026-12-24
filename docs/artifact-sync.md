@@ -75,8 +75,9 @@ agentsview source sync --full --target /path/to/shared-folder
 ```
 
 If AgentsView refuses the full resync, for example because the session files are
-gone, it runs the exchange only if the incremental sync succeeds. The command then
-prints the reason and exits non-zero.
+gone, it runs an incremental sync and then exchanges artifacts only if that sync
+succeeds. Either way, the command prints the reason for the refusal and exits
+non-zero.
 
 If a writable local daemon owns SQLite, the CLI asks that daemon to run the
 exchange after normal session sync. Otherwise, direct mode runs the same

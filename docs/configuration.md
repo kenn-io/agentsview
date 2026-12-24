@@ -2590,7 +2590,7 @@ directory you can attach:
    any agent you don't use:
 
     ```bash
-    agentsview archive capture <capture> \
+    agentsview archive capture "<capture directory>" \
       --root claude="$HOME/.claude/projects" \
       --root codex="$HOME/.codex/sessions"
     ```
@@ -2600,7 +2600,8 @@ directory you can attach:
    fails:
 
     ```bash
-    AGENTSVIEW_DATA_DIR=<new directory> agentsview archive import --seed --spec <capture>/capture.json
+    AGENTSVIEW_DATA_DIR="<new directory>" agentsview archive import --seed \
+      --spec "<capture directory>/capture.json"
     ```
 
 3. Set `directory` to the new directory.
@@ -2610,9 +2611,9 @@ captured.
 
 You can also attach the output of `agentsview archive restore` or a
 Docbank-restored vault that still has its `application/sessions.db`. A vault
-with only blobs is not enough because the application database records accepted sources and their machine identities. Stop
-the source archive's AgentsView or Docbank process before attaching it. The
-directory must be writable for Docbank's catalog, locks, and maintenance, and
+with only blobs is not enough because the application database records accepted
+sources and their machine identities. Stop the source archive's AgentsView or
+Docbank process before attaching it. The directory must be writable for Docbank's catalog, locks, and maintenance, and
 AgentsView holds it exclusively during each import pass (opening it may apply
 Docbank catalog upgrades). AgentsView opens the source `sessions.db` read-only
 and writes parsed results to the receiving installation.
