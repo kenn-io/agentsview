@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -751,16 +753,21 @@ func (b *directBackend) Sync(
 	}
 
 	sourcePath := path
+	var pathErr error
 	if in.ID == "" {
 		var err error
 		path, sourcePath, err = b.resolveSyncPaths(ctx, path)
 		if err != nil {
 			return nil, err
 		}
-		// Permission changes can leave the stored file fingerprint unchanged.
-		if err := b.engine.ReparsePathsContext(ctx, []string{sourcePath}); err != nil {
+		file, err := os.Open(sourcePath)
+		if errors.Is(err, fs.ErrPermission) {
 			return nil, err
 		}
+		if err == nil {
+			_ = file.Close()
+		}
+		pathErr = b.engine.RetryPathsContext(ctx, []string{sourcePath})
 	} else {
 		_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
 	}
@@ -769,13 +776,29 @@ func (b *directBackend) Sync(
 	if id == "" {
 		resolved, err := b.resolveSessionIDByPath(ctx, path)
 		if err != nil {
+			if pathErr != nil {
+				return nil, pathErr
+			}
 			return nil, err
 		}
-		detail, err := b.Get(ctx, resolved)
-		if err == nil && detail == nil {
+		if b.local.IsSessionTrashed(ctx, resolved) {
 			return nil, syncTrashedError(resolved)
 		}
-		return detail, err
+		// Reread this session alone: a permission change can leave its file looking
+		// unchanged, and pathErr may belong to another session in a shared file.
+		err = b.engine.SyncSingleSessionContext(ctx, resolved)
+		if errors.Is(err, sync.ErrSourceFileNotFound) ||
+			parser.ResolveSourceFilePath(b.local.GetSessionFilePath(ctx, resolved)) != sourcePath {
+			err = pathErr
+		} else if err != nil {
+			// A shared file's unparsable session can reread as a missing source;
+			// pathErr holds the cause.
+			err = errors.Join(err, pathErr)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return b.Get(ctx, resolved)
 	}
 
 	detail, err := b.Get(ctx, id)
