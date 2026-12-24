@@ -149,7 +149,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 	assert.Equal(t, 1, result.SessionsPushed, "OCR alone republishes the session")
 	assertRows(t)
 	assertSearch(t, "invoice", `invoice \d+`, 1, "Read")
-	assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
+	assertSearch(t, "receipt", `rec.ipt 99`, 3, "View")
 	page, err := store.Search(ctx, db.SearchFilter{Query: "invoice", Limit: 5})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
@@ -199,7 +199,7 @@ func TestClickHouseImageTextPushAndSearch(t *testing.T) {
 		require.NoError(t, err)
 		assertRows(t)
 		assertSearch(t, "invoice", `invoice \d+`, -1, "")
-		assertSearch(t, "receipt", `rec.ipt 99`, 3, "")
+		assertSearch(t, "receipt", `rec.ipt 99`, 3, "View")
 	})
 
 	t.Run("session deleted", func(t *testing.T) {

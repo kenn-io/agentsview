@@ -127,7 +127,7 @@ func TestSearchContentSubstringPageParity(t *testing.T) {
 	for i, text := range []string{"needle zebra", "needle apple"} {
 		require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(images)[i].SHA256, identity, text, false))
 	}
-	all := []string{"session/message/0//needle message", "session/thinking/1//needle thinking", "session/tool_input/2/Input/needle input", "session/tool_result/3/Output/needle output", "session/tool_result/4//needle event", "session/tool_result/5/Images/needle apple", "session/tool_result/5/Images/needle zebra"}
+	all := []string{"session/message/0//needle message", "session/thinking/1//needle thinking", "session/tool_input/2/Input/needle input", "session/tool_result/3/Output/needle output", "session/tool_result/4/Event/needle event", "session/tool_result/5/Images/needle apple", "session/tool_result/5/Images/needle zebra"}
 	for _, tc := range []struct {
 		name, pattern string
 		sources       []string
@@ -183,7 +183,7 @@ func TestSearchContentSubstringPageParity(t *testing.T) {
 		tool, snippet string
 	}{
 		{3, "Output", "needle output"},
-		{4, "", "needle event"},
+		{4, "Event", "needle event"},
 		{5, "Images", "needle apple"},
 		{5, "Images", "needle zebra"},
 		{6, "Large", "large needle"},
@@ -388,8 +388,9 @@ func TestSearchContentNarrowsOldSessions(t *testing.T) {
 		}
 		require.NoError(t, d.ReplaceSessionMessages(ctx, id, []Message{msg}))
 	}
-	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
-		SELECT id,0,id || '-other','tool','completed','ordinary',8,0 FROM sessions`)
+	// Put the unrelated event at a different call index from the result under test.
+	_, err := d.getWriter().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,call_index,tool_use_id,source,status,content,content_length,event_index)
+		SELECT id,0,1,id || '-other','tool','completed','ordinary',8,0 FROM sessions`)
 	require.NoError(t, err)
 	require.NoError(t, d.BackfillImageTextOccurrences(ctx))
 	identity, err := ocr.NewIdentity("test", "model", "revision")
