@@ -2132,9 +2132,9 @@ func (s *Server) humaResumeSession(
 		responseCmd = buildCmd(powerShellArg)
 	}
 	switch session.Agent {
-	case "antigravity-cli":
+	case "antigravity-cli", "gemini":
 		responseCmd = commandWithDir(responseCmd, launchDir)
-	case "claude", "gemini", "kiro", "pi":
+	case "claude", "kiro", "pi":
 		if host != "" {
 			responseCmd = commandWithDir(responseCmd, launchDir)
 		} else {
