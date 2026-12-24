@@ -858,20 +858,73 @@ func TestCompleteUsageOnlyMessage(t *testing.T) {
 	assert.JSONEq(t, string(m.TokenUsage), string(rows[0].TokenUsage))
 }
 
-func TestCompleteMainMessageKeepsUsageAndVisibility(t *testing.T) {
+func TestCompleteMainMessageTokens(t *testing.T) {
+	for _, tc := range []struct {
+		agent  string
+		output int
+	}{
+		{"gemini", 20000},
+		{"qwen", 20300},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			d := testDB(t)
+			session := extendTestSession(tc.agent, 1)
+			session.Agent = tc.agent
+			first := asstMsg(session.ID, 0, "")
+			if tc.agent == "gemini" {
+				first = asstMsg(session.ID, 0, "[Thinking]\nthinking\n[/Thinking]")
+				first.HasThinking = true
+			} else {
+				first.HasToolUse = true
+				first.ToolCalls = []ToolCall{{ToolName: "Read", ToolUseID: "a"}}
+				first.HasContextTokens, first.ContextTokens = true, 300
+				first.HasOutputTokens, first.OutputTokens = true, 100
+				first.TokenUsage = []byte(`{"input_tokens":300,"output_tokens":100}`)
+			}
+			final := first
+			if tc.agent == "gemini" {
+				final.Content += "\n\nanswer"
+				final.ContentLength = len(final.Content)
+			}
+			final.HasContextTokens, final.ContextTokens = true, 500
+			final.HasOutputTokens, final.OutputTokens = true, tc.output
+			final.TokenUsage = fmt.Appendf(nil, `{"input_tokens":500,"output_tokens":%d}`, tc.output)
+			for _, m := range []Message{first, final} {
+				_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+					Session: session, Messages: []Message{m}, CompleteStoredRows: true,
+				}})
+				require.NoError(t, err)
+			}
+			rows, err := d.GetAllMessages(t.Context(), session.ID)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			got := rows[0]
+			assert.Equal(t, final.Content, got.Content)
+			assert.True(t, got.HasContextTokens)
+			assert.Equal(t, final.ContextTokens, got.ContextTokens)
+			assert.True(t, got.HasOutputTokens)
+			assert.Equal(t, tc.output, got.OutputTokens)
+			assert.JSONEq(t, string(final.TokenUsage), string(got.TokenUsage))
+			var billed int
+			require.NoError(t, d.getReader().QueryRow(t.Context(),
+				"SELECT usage_output_tokens FROM messages WHERE session_id = ?", session.ID).Scan(&billed))
+			assert.Equal(t, tc.output, billed)
+		})
+	}
+}
+
+func TestCompleteMainMessageKeepsVisibility(t *testing.T) {
 	d := testDB(t)
 	const id = "main-chat"
 	session := extendTestSession(id, 1)
 	session.Agent = "qwen"
 	m := asstMsg(id, 0, "")
 	m.IsSystem = true
-	m.TokenUsage = []byte(`{"input_tokens":50}`)
 	write := SessionBatchWrite{Session: session, Messages: []Message{m}, CompleteStoredRows: true}
 	ctx := t.Context()
 	_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
 	require.NoError(t, err)
 	write.Messages[0].Model = "qwen"
-	write.Messages[0].TokenUsage = []byte(`{"input_tokens":100}`)
 	write.Messages[0].IsSystem = false
 	_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
 	require.NoError(t, err)
@@ -880,7 +933,6 @@ func TestCompleteMainMessageKeepsUsageAndVisibility(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "qwen", rows[0].Model)
 	assert.True(t, rows[0].IsSystem)
-	assert.JSONEq(t, string(m.TokenUsage), string(rows[0].TokenUsage))
 }
 
 func TestCompleteSubagentReasoning(t *testing.T) {
