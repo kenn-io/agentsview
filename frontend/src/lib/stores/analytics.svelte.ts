@@ -213,6 +213,7 @@ class AnalyticsStore {
   private scopes: Partial<Record<Panel, string>> = {};
   private abortControllers: Partial<Record<Panel, AbortController>> = {};
   private fetchStartHandler: (() => void) | undefined;
+  private filterChangeHandler: (() => void) | undefined;
 
   get requestedSkillsGranularity(): Granularity {
     return this.skillsRequestGranularity;
@@ -255,6 +256,16 @@ class AnalyticsStore {
     this.fetchStartHandler = handler;
   }
 
+  /** Lets a page that shows one panel reload only that when a filter chip changes. */
+  setFilterChangeHandler(handler: (() => void) | undefined): void {
+    this.filterChangeHandler = handler;
+  }
+
+  private refetchAfterFilterChange(): void {
+    if (this.filterChangeHandler) this.filterChangeHandler();
+    else void this.fetchAll();
+  }
+
   private get effectiveAutomatedScope(): AutomatedScope {
     if (!this.includeAutomated) return "human";
     if (this.automatedScope === "human") return "all";
@@ -293,7 +304,7 @@ class AnalyticsStore {
     sessions.activeSessionId = null;
     sessions.invalidateFilterCaches();
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearAgent() {
@@ -301,7 +312,7 @@ class AnalyticsStore {
     sessions.filters.agent = "";
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearModel() {
@@ -321,7 +332,7 @@ class AnalyticsStore {
     sessions.filters.agent = this.agent;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   get modelAliases(): Record<string, string> {
@@ -342,7 +353,7 @@ class AnalyticsStore {
     sessions.filters.minUserMessages = 0;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearIncludeOneShot() {
@@ -351,7 +362,7 @@ class AnalyticsStore {
     sessions.activeSessionId = null;
     sessions.invalidateFilterCaches();
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearIncludeAutomated() {
@@ -361,7 +372,7 @@ class AnalyticsStore {
     sessions.activeSessionId = null;
     sessions.invalidateFilterCaches();
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   setAutomatedScope(scope: AutomatedScope) {
@@ -375,7 +386,7 @@ class AnalyticsStore {
     sessions.filters.recentlyActive = false;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearDate() {
@@ -396,7 +407,7 @@ class AnalyticsStore {
     sessions.filters.project = "";
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearMachine() {
@@ -404,7 +415,7 @@ class AnalyticsStore {
     sessions.setSelectedMachines([]);
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   removeMachine(machine: string) {
@@ -413,7 +424,7 @@ class AnalyticsStore {
     this.machine = sessions.filters.machine;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   removeBranch(token: string) {
@@ -422,7 +433,7 @@ class AnalyticsStore {
     sessions.filters.branch = this.branch;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearTermination() {
@@ -430,7 +441,7 @@ class AnalyticsStore {
     sessions.filters.termination = "";
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   toggleTerminationStatus(status: string) {
@@ -442,7 +453,7 @@ class AnalyticsStore {
     sessions.filters.termination = next;
     sessions.activeSessionId = null;
     void sessions.load();
-    void this.fetchAll();
+    this.refetchAfterFilterChange();
   }
 
   clearTimeFilter() {

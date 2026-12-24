@@ -17,13 +17,19 @@
     BRANCH_LIST_SEP,
   } from "../../branchFilters.js";
 
+  interface Props {
+    showModel?: boolean;
+  }
+
+  let { showModel = true }: Props = $props();
+
   const selectedAgents = $derived(
     analytics.agent
       ? analytics.agent.split(",")
       : [],
   );
   const selectedModels = $derived(
-    analytics.model
+    showModel && analytics.model
       ? analytics.model.split(",").filter((model) => model.length > 0)
       : [],
   );
@@ -112,7 +118,7 @@
   );
 </script>
 
-{#if analytics.hasActiveFilters}
+{#if filterCount > 0}
   <div class="active-filters">
     <span class="filters-label">{m.shared_active_filters_label()}</span>
 

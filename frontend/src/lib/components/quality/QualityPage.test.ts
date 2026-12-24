@@ -3,6 +3,7 @@ vi.mock("../../utils/telemetry.js", () => ({ reportErrorShown: vi.fn() }));
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { fireEvent, screen } from "@testing-library/svelte";
 import { analytics } from "../../stores/analytics.svelte.js";
 import { insights } from "../../stores/insights.svelte.js";
 import { router } from "../../stores/router.svelte.js";
@@ -193,6 +194,39 @@ describe("QualityPage", () => {
 
     expect(analytics.branch).toBe(main);
     expect(branchAtFetch.at(-1)).toBe(main);
+  });
+
+  it("names a carried machine and reloads without it, keeping the toolbar project", async () => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    vi.spyOn(sessions, "refreshFilterOptions").mockImplementation(() => {});
+    const fetchAll = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    const fetched: string[][] = [];
+    vi.mocked(analytics.fetchSignalsForQuality).mockImplementation(async () => {
+      fetched.push([analytics.machine, analytics.project]);
+    });
+    sessions.setSelectedMachines(["laptop"]);
+    analytics.model = "opus";
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      expect(screen.queryByRole("button", { name: "opus" })).toBeNull();
+      analytics.project = "shop";
+      await tick();
+      fetched.length = 0;
+
+      await fireEvent.click(screen.getByRole("button", { name: "laptop" }));
+      await tick();
+
+      expect(fetched).toEqual([["", "shop"]]);
+      expect(fetchAll).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "laptop" })).toBeNull();
+    } finally {
+      sessions.setSelectedMachines([]);
+      analytics.machine = "";
+      analytics.project = "";
+      analytics.model = "";
+    }
   });
 
   it("reloads signals when only the branch filter changes", async () => {

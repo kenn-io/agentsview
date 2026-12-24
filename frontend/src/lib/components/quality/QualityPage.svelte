@@ -23,6 +23,7 @@
   import { Card, EmptyState, overlayScrollbars, Typeahead } from "@kenn-io/kit-ui";
   import LoadError from "../shared/LoadError.svelte";
   import StatCard from "../analytics/StatCard.svelte";
+  import ActiveFilters from "../analytics/ActiveFilters.svelte";
   import ProjectTypeahead from "../layout/ProjectTypeahead.svelte";
   import FilterChip from "../shared/FilterChip.svelte";
   import RangePicker from "../shared/RangePicker.svelte";
@@ -316,67 +317,51 @@
   onMount(() => {
     seedQualityYoke();
     sessions.refreshFilterOptions();
+    analytics.setFilterChangeHandler(fetchQualitySignals);
     initialFetchPending = sessions.machineFilterPending;
     if (!initialFetchPending) fetchQualitySignals();
     unsubEvents = events.subscribeDebounced(refreshAfterEvent);
   });
 
+  // Only a header filter that changes is copied over, so removing one chip
+  // keeps the project, agent, and scope picked in this page's toolbar.
+  let appliedHeader: Record<string, unknown> = {};
+
   $effect(() => {
-    const headerProject = sessions.filters.project;
-    const hideUnknownProject = sessions.filters.hideUnknownProject;
-    const headerMachine = sessions.filters.machine;
-    const headerBranch = sessions.filters.branch;
-    const headerAgent = sessions.filters.agent;
-    const headerTermination = sessions.filters.termination;
-    const headerRecentlyActive = sessions.filters.recentlyActive;
-    const headerMinUserMessages =
-      sessions.filters.minUserMessages;
-    const headerIncludeOneShot =
-      sessions.filters.includeOneShot;
-    const headerIncludeAutomated =
-      sessions.filters.includeAutomated;
-    const headerAutomatedScope = headerIncludeAutomated
-      ? "all"
-      : "human";
+    const f = sessions.filters;
+    const header = {
+      project: f.project,
+      hideUnknownProject: f.hideUnknownProject,
+      machine: f.machine,
+      branch: f.branch,
+      agent: f.agent,
+      termination: f.termination,
+      recentlyActive: f.recentlyActive,
+      minUserMessages: f.minUserMessages > 0 ? f.minUserMessages : 0,
+      includeOneShot: f.includeOneShot,
+      includeAutomated: f.includeAutomated,
+      automatedScope: (f.includeAutomated ? "all" : "human") as AutomatedScope,
+    };
+    const pending = initialFetchPending;
+    if (sessions.machineFilterPending) return;
 
-    const changed =
-      untrack(() => analytics.project) !== headerProject ||
-      untrack(() => analytics.hideUnknownProject) !== hideUnknownProject ||
-      untrack(() => analytics.machine) !== headerMachine ||
-      untrack(() => analytics.branch) !== headerBranch ||
-      untrack(() => analytics.agent) !== headerAgent ||
-      untrack(() => analytics.termination) !== headerTermination ||
-      untrack(() => analytics.recentlyActive) !==
-        headerRecentlyActive ||
-      untrack(() => analytics.minUserMessages) !==
-        (headerMinUserMessages > 0 ? headerMinUserMessages : 0) ||
-      untrack(() => analytics.includeOneShot) !==
-        headerIncludeOneShot ||
-      untrack(() => analytics.includeAutomated) !==
-        headerIncludeAutomated ||
-      untrack(() => analytics.automatedScope) !==
-        headerAutomatedScope;
-
-    if ((changed || initialFetchPending) && !sessions.machineFilterPending) {
+    untrack(() => {
+      const edits = Object.entries(header).filter(
+        ([key, value]) =>
+          appliedHeader[key] !== value &&
+          analytics[key as keyof typeof header] !== value,
+      );
+      appliedHeader = header;
+      if (edits.length === 0 && !pending) return;
       initialFetchPending = false;
-      analytics.project = headerProject;
-      analytics.hideUnknownProject = hideUnknownProject;
-      analytics.machine = headerMachine;
-      analytics.branch = headerBranch;
-      analytics.agent = headerAgent;
-      analytics.termination = headerTermination;
-      analytics.recentlyActive = headerRecentlyActive;
-      analytics.minUserMessages =
-        headerMinUserMessages > 0 ? headerMinUserMessages : 0;
-      analytics.includeOneShot = headerIncludeOneShot;
-      analytics.includeAutomated = headerIncludeAutomated;
-      analytics.automatedScope = headerAutomatedScope;
-      untrack(() => fetchQualitySignals());
-    }
+      Object.assign(analytics, Object.fromEntries(edits));
+      fetchQualitySignals();
+    });
   });
 
   onDestroy(() => {
     analytics.cancelInFlightReads();
+    analytics.setFilterChangeHandler(undefined);
     const state = currentQualityPanelDate();
     if (state) {
       analyticsPageDates.retain(
@@ -451,6 +436,8 @@
       title={m.quality_page_refresh()}
     />
   </header>
+
+  <ActiveFilters showModel={false} />
 
   <main
     class="content"
