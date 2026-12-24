@@ -76,8 +76,7 @@ type VersionInfo struct {
 }
 
 // APIVersion is shared by HTTP version reporting and local daemon discovery.
-// Bump it when a client-visible contract cannot be decoded safely by an older
-// CLI or daemon.
+// See docs/internal/huma-api-routes.md for when to bump it.
 const (
 	APIVersion = 90
 	// SyncPendingAPIVersion reports catch-up in sync status.
