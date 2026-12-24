@@ -341,7 +341,7 @@ func decodeSessionPush(data []byte) (db.SessionPushReceipt, db.SessionBatchWrite
 		return zero, noWrite, errors.New("session contains unresolved image assets")
 	}
 	signals := signalsFromImportedSession(session)
-	signals.ToolObservations = ingest.ComputeToolObservations(session, ingest.ExtractToolCallRows(messages))
+	signals.ToolObservations = ingest.ComputeToolObservations(session, db.AllToolCallRows(messages))
 	planUsage := importedPlanUsage(m)
 	if planUsage != nil && m.PlanUsage != nil {
 		planUsage.CountedUnder = m.PlanUsage.CountedUnder
