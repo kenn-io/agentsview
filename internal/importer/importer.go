@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -190,7 +191,7 @@ func ImportClaudeAIWithOptions(
 		return nil
 	})
 
-	retErr = err
+	retErr = cmp.Or(err, ctx.Err())
 	return
 }
 

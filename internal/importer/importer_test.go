@@ -200,6 +200,14 @@ func TestImportClaudeAIContinuesPastUnreadableConversation(t *testing.T) {
 	}
 }
 
+func TestImportClaudeAICancelAfterUnreadableConversation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err := ImportClaudeAI(ctx, testDB(t), strings.NewReader(`[{"uuid":"broken","created_at":"bad","chat_messages":[{}]},{}]`),
+		&ImportCallbacks{OnProgress: func(ImportStats) { cancel() }})
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestImportClaudeAICancelBeforeUnreadableConversation(t *testing.T) {
 	first := strings.Trim(testConversationsJSON, "[]")
 	broken := strings.Replace(first, "import-test-001", "broken", 1)
