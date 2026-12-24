@@ -199,6 +199,8 @@ func TranscriptStat(agent parser.AgentType, path string, info os.FileInfo) (size
 		return transcriptInfo(parser.AntigravityCLIFileInfo(path))
 	case parser.AgentAntigravity:
 		return transcriptInfo(parser.AntigravityFileInfo(path))
+	default:
+		// Other agents use the transcript's own size and modification time.
 	}
 	return size, mtime, nil
 }

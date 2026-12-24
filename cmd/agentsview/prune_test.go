@@ -739,7 +739,7 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 		t.Run(fmt.Sprintf("duringPrompt=%t", duringPrompt), func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)
 			path := filepath.Join(t.TempDir(), "child.jsonl")
-			require.NoError(t, os.WriteFile(path, []byte("old"), 0600))
+			require.NoError(t, os.WriteFile(path, []byte("old"), 0o600))
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			dbtest.SeedSession(t, d, "parent", "test")
@@ -755,7 +755,7 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 					require.NoError(t, os.Chtimes(path, later, later))
 				})
 			} else {
-				require.NoError(t, os.WriteFile(path, []byte("old and new"), 0600))
+				require.NoError(t, os.WriteFile(path, []byte("old and new"), 0o600))
 				require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
 			}
 			require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Project: "test"}}))
@@ -777,8 +777,8 @@ func TestPrunerChecksCompanionTranscript(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "history_item.json")
 		messages := filepath.Join(dir, "ui_messages.json")
-		require.NoError(t, os.WriteFile(path, []byte("{}"), 0600))
-		require.NoError(t, os.WriteFile(messages, []byte("[]"), 0600))
+		require.NoError(t, os.WriteFile(path, []byte("{}"), 0o600))
+		require.NoError(t, os.WriteFile(messages, []byte("[]"), 0o600))
 		info, err := os.Stat(messages)
 		require.NoError(t, err)
 		require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
@@ -786,7 +786,7 @@ func TestPrunerChecksCompanionTranscript(t *testing.T) {
 			s.Agent, s.FilePath, s.FileSize, s.FileMtime = "roocode", new(path), new(int64(4)), new(info.ModTime().UnixNano())
 		})
 		if id == "changed" {
-			require.NoError(t, os.WriteFile(messages, []byte("[{}]"), 0600))
+			require.NoError(t, os.WriteFile(messages, []byte("[{}]"), 0o600))
 		}
 	}
 	p, _ := newTestPruner(t, d, "")
