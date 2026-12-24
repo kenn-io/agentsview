@@ -39,9 +39,9 @@ same schema without opening an archive or starting a server.
 
 Additions to the API keep the current `server.APIVersion`. Take the next version
 when a change can break an existing client, such as removing a field, changing
-its type, or adding a required parameter, or when a newer client would get a
-wrong result from an older server. The version check detects neither case, so
-the author and reviewer must.
+its type, or adding a required parameter, or when a newer client would get an
+error or a wrong result from an older server. The version check detects neither
+case, so the author and reviewer must.
 
 Only a new version needs a record in `cmd/agentsview/testdata/api_versions`.
 Raise `server.APIVersion`, move any feature minimum the PR introduces to that
