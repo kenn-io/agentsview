@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"go.kenn.io/agentsview/internal/db"
@@ -86,31 +87,69 @@ func checkGeminiActivity(ctx context.Context, store db.Store, result parser.Pars
 		return nil
 	}
 	// A change is safe only if the prompt identifies one activity.
-	// Failed writes can leave gaps. Bound the search even for sparse archives.
-	const maxOccurrences = 100
-	for occurrence := 0; occurrence < maxOccurrences; occurrence++ {
-		otherID := parser.GeminiAppsTakeoutID(result.Session.StartedAt, occurrence)
-		if otherID == id {
-			continue
-		}
-		other, err := store.GetSessionFull(ctx, otherID)
-		if err != nil {
-			return fmt.Errorf("loading same-second Gemini activity: %w", err)
-		}
-		if other == nil {
-			excluded, ok := store.(interface {
-				IsSessionExcluded(context.Context, string) bool
-			})
-			if !ok || !excluded.IsSessionExcluded(ctx, otherID) {
-				continue
-			}
-			// Permanent deletion removed the prompt we need to rule out a match.
-		} else if other.FirstMessage == nil || !sameGeminiText(*other.FirstMessage, incoming[0].Content) {
-			continue
-		}
+	ambiguous, err := ambiguousGeminiActivity(ctx, store, id, result.Session.StartedAt, incoming[0].Content)
+	if err != nil {
+		return fmt.Errorf("loading same-second Gemini activity: %w", err)
+	}
+	if ambiguous {
 		return refuse(RefusalDiverged, errors.New("content changed for an ambiguous Gemini activity"))
 	}
 	return nil
+}
+
+// ambiguousGeminiActivity reports whether another activity from the same
+// second has this prompt, or was permanently deleted so it cannot be ruled out.
+func ambiguousGeminiActivity(
+	ctx context.Context, store db.Store, id string, at time.Time, prompt string,
+) (bool, error) {
+	// Failed writes can leave any number of gaps, so search by time, not ID.
+	others, err := store.ListTrashedSessions(ctx)
+	if err != nil {
+		return false, err
+	}
+	day := at.UTC().Format(time.DateOnly)
+	filter := db.SessionFilter{
+		Agent: string(parser.AgentGeminiApps), DateFrom: day, DateTo: day, Limit: db.MaxSessionLimit,
+	}
+	for {
+		page, err := store.ListSessions(ctx, filter)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(append(others, page.Sessions...), func(other db.Session) bool {
+			return other.ID != id && sameGeminiActivity(other, at, prompt)
+		}) {
+			return true, nil
+		}
+		if page.NextCursor == "" {
+			return excludedGeminiActivity(ctx, store, id, at), nil
+		}
+		others, filter.Cursor = nil, page.NextCursor
+	}
+}
+
+func sameGeminiActivity(s db.Session, at time.Time, prompt string) bool {
+	if s.Agent != string(parser.AgentGeminiApps) || s.StartedAt == nil || s.FirstMessage == nil {
+		return false
+	}
+	started, err := time.Parse(time.RFC3339Nano, *s.StartedAt)
+	return err == nil && started.Equal(at) && sameGeminiText(*s.FirstMessage, prompt)
+}
+
+// excludedGeminiActivity finds permanent deletions, which keep only the ID, so
+// they can be checked only by position.
+func excludedGeminiActivity(ctx context.Context, store db.Store, id string, at time.Time) bool {
+	excluded, ok := store.(interface {
+		IsSessionExcluded(context.Context, string) bool
+	})
+	const maxOccurrences = 100
+	for occurrence := 0; ok && occurrence < maxOccurrences; occurrence++ {
+		otherID := parser.GeminiAppsTakeoutID(at, occurrence)
+		if otherID != id && excluded.IsSessionExcluded(ctx, otherID) {
+			return true
+		}
+	}
+	return false
 }
 
 // sameGeminiText ignores whitespace and the zero-width space the table

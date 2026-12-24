@@ -528,7 +528,8 @@ func TestImportGeminiAppsFailedMiddleWriteKeepsSameSecondAnswers(t *testing.T) {
 	const timestamp = "Jan 2, 2025, 3:04:05 PM EDT"
 	prompt := geminiAppsImportPromptedCell(timestamp, "same")
 	first := strings.Replace(prompt, "<br></div>", "<br><p>first answer</p></div>", 1)
-	middle := geminiAppsImportPromptedCell(timestamp, "middle")
+	const failedWrites = 99
+	middle := strings.Repeat(geminiAppsImportPromptedCell(timestamp, "middle"), failedWrites)
 	last := strings.Replace(prompt, "<br></div>", "<br><p>last answer</p></div>", 1)
 	other := geminiAppsImportPromptedCell("Jan 2, 2025, 3:04:06 PM EDT", "other")
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
@@ -540,7 +541,7 @@ func TestImportGeminiAppsFailedMiddleWriteKeepsSameSecondAnswers(t *testing.T) {
 	initial, err := ImportGeminiApps(ctx, d, root, nil)
 	require.NoError(t, err)
 	require.Equal(t, 3, initial.Imported)
-	require.Len(t, initial.Refusals, 1)
+	require.Len(t, initial.Refusals, failedWrites)
 	assert.Equal(t, RefusalTransient, initial.Refusals[0].Reason)
 
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
