@@ -1228,7 +1228,7 @@ func positAssistantFillTokenUsage(msg *ParsedMessage, usage gjson.Result) {
 		cacheReadField.Exists() ||
 		cacheWriteField.Exists()
 	msg.HasOutputTokens = outputField.Exists()
-	msg.tokenPresenceKnown = true
+	msg.TokenPresenceKnown = true
 	msg.ContextTokens = input + cacheRead + cacheWrite
 	msg.OutputTokens = output
 

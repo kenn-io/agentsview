@@ -461,7 +461,7 @@ func buildFreebuffDesktopMessage(threadID string, row freebuffDesktopMessageRow,
 }
 
 func applyFreebuffDesktopUsage(msg *ParsedMessage, metricsJSON string) {
-	msg.tokenPresenceKnown = true
+	msg.TokenPresenceKnown = true
 	var metrics freebuffDesktopMetrics
 	if json.Unmarshal([]byte(metricsJSON), &metrics) != nil || metrics.Usage == nil {
 		return

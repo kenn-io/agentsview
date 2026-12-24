@@ -273,7 +273,7 @@ func parseGeminiMessage(
 			tokResult.Get("cached").Exists(),
 		HasOutputTokens: tokResult.Get("output").Exists() ||
 			tokResult.Get("thoughts").Exists(),
-		tokenPresenceKnown: true,
+		TokenPresenceKnown: true,
 	}
 	if strings.TrimSpace(content) == "" {
 		if usage, ok := usageOnlyMessage(parsed); ok {

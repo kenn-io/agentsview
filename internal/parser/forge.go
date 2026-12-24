@@ -236,7 +236,7 @@ func buildForgeSession(
 					OutputTokens:       outTokens,
 					HasContextTokens:   hasCtx,
 					HasOutputTokens:    hasOut,
-					tokenPresenceKnown: hasCtx || hasOut,
+					TokenPresenceKnown: hasCtx || hasOut,
 				})
 				ordinal++
 				realUserCount++
@@ -271,7 +271,7 @@ func buildForgeSession(
 					OutputTokens:       outTokens,
 					HasContextTokens:   hasCtx,
 					HasOutputTokens:    hasOut,
-					tokenPresenceKnown: hasCtx || hasOut,
+					TokenPresenceKnown: hasCtx || hasOut,
 				}
 				if display == "" && len(toolCalls) == 0 {
 					var ok bool
@@ -352,7 +352,7 @@ func buildForgeSession(
 		sess.MalformedLines = 1
 	}
 	applyForgeMetrics(sess, c.metrics)
-	if !sess.aggregateTokenPresenceKnown {
+	if !sess.AggregateTokenPresenceKnown {
 		accumulateMessageTokenUsage(sess, messages)
 	}
 	return sess, messages, nil
@@ -450,7 +450,7 @@ func applyForgeMetrics(sess *ParsedSession, metricsRaw string) {
 		sess.PeakContextTokens = int(input.Int()) + int(cached.Int())
 		sess.HasPeakContextTokens = true
 	}
-	sess.aggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens
+	sess.AggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens
 }
 
 func forgeToolOutputText(output gjson.Result) string {

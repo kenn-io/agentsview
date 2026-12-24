@@ -243,7 +243,7 @@ func ParseGrokAgentHostSession(
 	totalOutput, _, _, _ := UsageEventTokenAggregate(result.UsageEvents)
 	result.Session.TotalOutputTokens = totalOutput + signalOutput
 	result.Session.HasTotalOutputTokens = result.Session.TotalOutputTokens > 0
-	result.Session.aggregateTokenPresenceKnown = result.Session.HasTotalOutputTokens
+	result.Session.AggregateTokenPresenceKnown = result.Session.HasTotalOutputTokens
 	return result, nil
 }
 

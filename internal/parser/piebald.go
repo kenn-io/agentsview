@@ -698,7 +698,7 @@ func loadPiebaldToolCall(
 }
 
 func applyPiebaldTokenUsage(msg *ParsedMessage, mr piebaldMessageRow) {
-	msg.tokenPresenceKnown = true
+	msg.TokenPresenceKnown = true
 
 	inputTokens := 0
 	outputTokens := 0

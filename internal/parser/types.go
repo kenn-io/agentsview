@@ -1845,9 +1845,9 @@ type ParsedSession struct {
 	// UserMessageCount even when they intentionally emit no transcript rows.
 	CountsAuthoritative bool
 
-	// aggregateTokenPresenceKnown marks session aggregate token
+	// AggregateTokenPresenceKnown marks session aggregate token
 	// coverage as parser-owned and authoritative.
-	aggregateTokenPresenceKnown bool
+	AggregateTokenPresenceKnown bool `json:"-"`
 
 	// projectSynthesizedByHermes marks Session.Project as synthesized by
 	// the Hermes state-DB metadata ("hermes" / "hermes-<source>") rather
@@ -2030,9 +2030,9 @@ type ParsedMessage struct {
 	// the field. Empty when unknown.
 	StopReason string
 
-	// tokenPresenceKnown marks per-message token coverage as
+	// TokenPresenceKnown marks per-message token coverage as
 	// parser-owned and authoritative.
-	tokenPresenceKnown bool
+	TokenPresenceKnown bool `json:"-"`
 }
 
 // ParsedCaptureCoverage summarizes live token capture for one session:
@@ -2188,7 +2188,7 @@ func accumulateMessageTokenUsageContext(
 	sess *ParsedSession,
 	messages []ParsedMessage,
 ) error {
-	sess.aggregateTokenPresenceKnown = true
+	sess.AggregateTokenPresenceKnown = true
 	for i, m := range messages {
 		if err := contextErrEvery(ctx, i); err != nil {
 			return err
@@ -2318,7 +2318,7 @@ func InferTokenPresence(
 // present in the provider payload. Falls back to raw token_usage
 // key inspection when parser-specific flags were not populated.
 func (m *ParsedMessage) TokenPresence() (bool, bool) {
-	if m.tokenPresenceKnown {
+	if m.TokenPresenceKnown {
 		return m.HasContextTokens, m.HasOutputTokens
 	}
 	return InferTokenPresence(
@@ -2332,7 +2332,7 @@ func (m *ParsedMessage) TokenPresence() (bool, bool) {
 // back to non-zero aggregates for providers like Kimi that only
 // expose truthful session-level totals in current Task 1 paths.
 func (s *ParsedSession) AggregateTokenPresence() (bool, bool) {
-	if s.aggregateTokenPresenceKnown {
+	if s.AggregateTokenPresenceKnown {
 		return s.HasTotalOutputTokens, s.HasPeakContextTokens
 	}
 
@@ -2423,23 +2423,6 @@ func InferRelationshipTypes(results []ParseResult) {
 			results[i].Session.RelationshipType = RelContinuation
 		}
 	}
-}
-
-// TokenPresenceKnown reports whether provider flags override legacy inference.
-// Transport adapters must preserve it alongside the exported token fields.
-func (m *ParsedMessage) TokenPresenceKnown() bool { return m.tokenPresenceKnown }
-
-// RestoreTokenPresenceKnown restores transport metadata without inferring or
-// changing the provider's exported token values and coverage flags.
-func (m *ParsedMessage) RestoreTokenPresenceKnown(known bool) { m.tokenPresenceKnown = known }
-
-// AggregateTokenPresenceKnown reports whether session aggregate coverage is
-// authoritative rather than inferred from nonzero legacy values.
-func (s *ParsedSession) AggregateTokenPresenceKnown() bool { return s.aggregateTokenPresenceKnown }
-
-// RestoreAggregateTokenPresenceKnown restores the session transport metadata.
-func (s *ParsedSession) RestoreAggregateTokenPresenceKnown(known bool) {
-	s.aggregateTokenPresenceKnown = known
 }
 
 func compactBoundary(summary string, timestamp time.Time) ParsedMessage {

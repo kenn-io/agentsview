@@ -476,7 +476,7 @@ func TestForgeTokenFallbacks(t *testing.T) {
 		m := msgs[0]
 		testkit.AssertEq(t, "HasContextTokens", m.HasContextTokens, false)
 		testkit.AssertEq(t, "HasOutputTokens", m.HasOutputTokens, false)
-		// tokenPresenceKnown is unexported; verify by checking TokenPresence()
+		// TokenPresenceKnown is unexported; verify by checking TokenPresence()
 		hasCtx, hasOut := m.TokenPresence()
 		testkit.AssertEq(t, "TokenPresence hasCtx", hasCtx, false)
 		testkit.AssertEq(t, "TokenPresence hasOut", hasOut, false)

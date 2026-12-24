@@ -707,7 +707,7 @@ func parseKimiSessionWithFallbackModel(
 		PeakContextTokens:           peakContextTokens,
 		HasTotalOutputTokens:        hasTotalOutputTokens,
 		HasPeakContextTokens:        hasPeakContextTokens,
-		aggregateTokenPresenceKnown: true,
+		AggregateTokenPresenceKnown: true,
 		File: FileInfo{
 			Path:  path,
 			Size:  info.Size(),

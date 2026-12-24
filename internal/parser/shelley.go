@@ -739,7 +739,7 @@ func applyShelleyUsage(msg *ParsedMessage, usageData, convModel string) error {
 	msg.OutputTokens = output
 	msg.HasContextTokens = context > 0
 	msg.HasOutputTokens = output > 0
-	msg.tokenPresenceKnown = true
+	msg.TokenPresenceKnown = true
 
 	model := strings.TrimSpace(u.Model)
 	if model == "" {

@@ -1814,7 +1814,7 @@ func extractMessagesFrom(
 			SourceParentUUID:   e.parentUuid,
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
 			PromptSource:       strings.Clone(gjson.Get(e.line, "promptSource").Str),
-			tokenPresenceKnown: e.entryType == "assistant",
+			TokenPresenceKnown: e.entryType == "assistant",
 
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
 		}
@@ -3304,7 +3304,7 @@ func extractMessagesContext(
 			IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
 			PromptSource:       strings.Clone(gjson.Get(e.line, "promptSource").Str),
 			claudeSDKOrigin:    claudeSDKPrompt(e.line),
-			tokenPresenceKnown: e.entryType == "assistant",
+			TokenPresenceKnown: e.entryType == "assistant",
 
 			claudeChannelOrigin: gjson.Get(e.line, "origin.kind").Str == "channel",
 		}
@@ -3354,7 +3354,7 @@ func claudeBlankUsageMessage(e dagEntry, ordinal int) (ParsedMessage, bool) {
 		SourceUUID:         e.uuid,
 		SourceParentUUID:   e.parentUuid,
 		IsSidechain:        gjson.Get(e.line, "isSidechain").Bool(),
-		tokenPresenceKnown: true,
+		TokenPresenceKnown: true,
 	}
 	extractClaudeTokenFields(&msg, e.line)
 	if msg.ContextTokens == 0 && msg.OutputTokens == 0 {

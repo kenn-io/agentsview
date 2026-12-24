@@ -126,7 +126,7 @@ func (t *codexCloudThread) applyUsage(session *ParsedSession, meta *mirror.Threa
 	session.HasTotalOutputTokens = true
 	session.PeakContextTokens = int(peakContext)
 	session.HasPeakContextTokens = true
-	session.aggregateTokenPresenceKnown = true
+	session.AggregateTokenPresenceKnown = true
 	turns := make([]mirror.Turn, len(t.turnOrder))
 	for i, id := range t.turnOrder {
 		turns[i] = t.turns[id]

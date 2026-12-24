@@ -173,7 +173,7 @@ func (b *openClawRecordBuilder) consume(ctx context.Context, line string, reject
 			ContentLength:      len(text),
 			ToolCalls:          tcs,
 			ToolResults:        trs,
-			tokenPresenceKnown: true,
+			TokenPresenceKnown: true,
 		}
 		applyOpenClawAssistantUsage(&pm, msg)
 		if text == "" && len(tcs) == 0 && len(trs) == 0 {

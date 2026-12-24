@@ -71,8 +71,8 @@ func TestSandboxWirePreservesAuthoritativeAndLegacyPresence(t *testing.T) {
 			if tc.name != "missing" {
 				message.TokenUsage = []byte(`{"input_tokens":0,"output_tokens":0}`)
 			}
-			message.RestoreTokenPresenceKnown(tc.known)
-			session.RestoreAggregateTokenPresenceKnown(tc.known)
+			message.TokenPresenceKnown = tc.known
+			session.AggregateTokenPresenceKnown = tc.known
 			var data bytes.Buffer
 			require.NoError(t, encodeParserOutcome(&data, ParsedManifest{Outcome: parser.ParseOutcome{Results: []parser.ParseResultOutcome{{Result: parser.ParseResult{Session: session, Messages: []parser.ParsedMessage{message}}}}}}))
 			wire, err := decodeParserOutcome(&data)
@@ -85,8 +85,8 @@ func TestSandboxWirePreservesAuthoritativeAndLegacyPresence(t *testing.T) {
 			wantSession := tc.want && tc.name != "legacy_zero_keys"
 			assert.Equal(t, wantSession, total)
 			assert.Equal(t, wantSession, peak)
-			assert.Equal(t, tc.known, result.Messages[0].TokenPresenceKnown())
-			assert.Equal(t, tc.known, result.Session.AggregateTokenPresenceKnown())
+			assert.Equal(t, tc.known, result.Messages[0].TokenPresenceKnown)
+			assert.Equal(t, tc.known, result.Session.AggregateTokenPresenceKnown)
 		})
 	}
 }

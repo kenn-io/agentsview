@@ -1470,7 +1470,7 @@ func deepSeekHarnessApplyUsage(
 	message.OutputTokens = usage.OutputTokens
 	message.HasContextTokens = true
 	message.HasOutputTokens = true
-	message.tokenPresenceKnown = true
+	message.TokenPresenceKnown = true
 	return message
 }
 

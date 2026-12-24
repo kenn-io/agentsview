@@ -352,7 +352,7 @@ func parseClineSessionWithTeammates(
 			sess.TotalOutputTokens = usage.OutputTokens
 			sess.HasTotalOutputTokens = true
 		}
-		sess.aggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens
+		sess.AggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens
 	}
 
 	sess.TerminationStatus = classifyClineTermination(meta.Status, parsedMessages)
@@ -913,7 +913,7 @@ func parseClineTeammates(
 		} else if peakCtx > 0 {
 			subSess.PeakContextTokens = peakCtx
 			subSess.HasPeakContextTokens = true
-			subSess.aggregateTokenPresenceKnown = true
+			subSess.AggregateTokenPresenceKnown = true
 		}
 		teammates = append(teammates, ParseResult{
 			Session:     *subSess,

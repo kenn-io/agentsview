@@ -1498,7 +1498,7 @@ func (u codebuddyCBCUsage) apply(msg *ParsedMessage) {
 		msg.ContextTokens = u.context
 		msg.HasContextTokens = true
 	}
-	msg.tokenPresenceKnown = true
+	msg.TokenPresenceKnown = true
 }
 
 func codebuddyUsageIdentity(pd gjson.Result) string {

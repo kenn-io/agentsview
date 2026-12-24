@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/yuin/goldmark/v2/ast"
-	"github.com/yuin/goldmark/v2/parser"
+	goldparser "github.com/yuin/goldmark/v2/parser"
 	"github.com/yuin/goldmark/v2/text"
 )
 
@@ -165,7 +165,7 @@ func (c *chatGPTMarkupCleaner) codeLine(s string, start int, line string) (strin
 // Widget bodies use indentation for layout. A fence starts at its own layout
 // depth, and every line in it is read relative to that depth.
 type chatGPTLayoutFence struct {
-	context parser.Context
+	context goldparser.Context
 	node    *ast.CodeBlock
 	indent  int
 }
@@ -176,7 +176,7 @@ func (f *chatGPTLayoutFence) consume(line string, indent int, canOpen bool) (str
 		if !canOpen || content == "" || content[0] != '`' && content[0] != '~' {
 			return "", false
 		}
-		pc := parser.NewContext()
+		pc := goldparser.NewContext()
 		pc.SetBlockOffset(0)
 		reader := text.NewReader([]byte(content+"\n"), nil)
 		node, _ := chatGPTFenceParser.Open(nil, reader, pc)
@@ -189,7 +189,7 @@ func (f *chatGPTLayoutFence) consume(line string, indent int, canOpen bool) (str
 
 	content := line[min(indent, f.indent):]
 	reader := text.NewReader([]byte(content+"\n"), nil)
-	if chatGPTFenceParser.Continue(f.node, reader, f.context) == parser.Close {
+	if chatGPTFenceParser.Continue(f.node, reader, f.context) == goldparser.Close {
 		*f = chatGPTLayoutFence{}
 	} else {
 		// The cleaner writes the original line, so the AST does not

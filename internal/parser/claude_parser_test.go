@@ -2480,7 +2480,7 @@ func TestParseClaudeSession_TokenUsage(t *testing.T) {
 	t.Run("explicit parser presence beats fallback inference", func(t *testing.T) {
 		msg := ParsedMessage{
 			TokenUsage:         jsontext.Value(`{"input_tokens":100,"output_tokens":50}`),
-			tokenPresenceKnown: true,
+			TokenPresenceKnown: true,
 		}
 		msgHasCtx, msgHasOut := msg.TokenPresence()
 		assert.False(t, msgHasCtx)
@@ -2489,7 +2489,7 @@ func TestParseClaudeSession_TokenUsage(t *testing.T) {
 		sess := ParsedSession{
 			TotalOutputTokens:           50,
 			PeakContextTokens:           100,
-			aggregateTokenPresenceKnown: true,
+			AggregateTokenPresenceKnown: true,
 		}
 		sessHasTotal, sessHasPeak := sess.AggregateTokenPresence()
 		assert.False(t, sessHasTotal)

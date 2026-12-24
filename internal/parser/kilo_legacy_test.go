@@ -765,7 +765,7 @@ func TestParseKiloLegacySessionAPIRecordingTracksPeakAndCost(t *testing.T) {
 		"peak = max(tokensIn + cacheReads across events)")
 	assert.True(t, sess.HasPeakContextTokens)
 	assert.True(t, sess.HasTotalOutputTokens)
-	assert.True(t, sess.aggregateTokenPresenceKnown)
+	assert.True(t, sess.AggregateTokenPresenceKnown)
 	require.Len(t, sess.UsageEvents, 1)
 	ev := sess.UsageEvents[0]
 	assert.Equal(t, 170, ev.OutputTokens)

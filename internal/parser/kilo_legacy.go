@@ -451,7 +451,7 @@ func parseKiloLegacySession(
 		sess.TotalOutputTokens = totalOutputTok
 		sess.HasTotalOutputTokens = true
 	}
-	sess.aggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens
+	sess.AggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens
 
 	if totalOutputTok > 0 || peakContextTok > 0 || hasCost {
 		event := ParsedUsageEvent{

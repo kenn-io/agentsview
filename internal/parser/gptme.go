@@ -104,7 +104,7 @@ func (p *gptmeProvider) parseSession(
 				Timestamp:          ts,
 				Model:              currentModel,
 				ContentLength:      len(content),
-				tokenPresenceKnown: true,
+				TokenPresenceKnown: true,
 			}
 			applyGptmeTokenUsage(&pm, line)
 			if ev, ok := gptmeExactCostEvent(line, sessionID, ordinal, currentModel, ts, startedAt); ok {

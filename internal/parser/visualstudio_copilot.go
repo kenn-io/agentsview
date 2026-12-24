@@ -1188,7 +1188,7 @@ func visualStudioCopilotApplyUsage(
 	msg.OutputTokens = outputTokens
 	msg.HasContextTokens = hasContext
 	msg.HasOutputTokens = hasOutput
-	msg.tokenPresenceKnown = true
+	msg.TokenPresenceKnown = true
 }
 
 func visualStudioCopilotTraceModel(span vsCopilotSpan) string {

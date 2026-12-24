@@ -503,7 +503,7 @@ func evenerResultText(part evenerContent) string {
 }
 
 func applyEvenerUsage(msg *ParsedMessage, usage *evenerUsage) {
-	msg.tokenPresenceKnown = true
+	msg.TokenPresenceKnown = true
 	if usage == nil {
 		return
 	}

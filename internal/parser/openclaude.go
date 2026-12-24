@@ -567,7 +567,7 @@ func parseOpenClaudeSession(
 			SourceUUID:         gjson.Get(line, "uuid").Str,
 			SourceParentUUID:   gjson.Get(line, "parentUuid").Str,
 			IsSidechain:        gjson.Get(line, "isSidechain").Bool(),
-			tokenPresenceKnown: role == "assistant",
+			TokenPresenceKnown: role == "assistant",
 		}
 		if role == "assistant" {
 			extractOpenClaudeTokenFields(&msg, line)
