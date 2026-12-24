@@ -1246,3 +1246,65 @@ func TestGetToolCalls_MasksRepositoryInPassword(t *testing.T) {
 	require.NotNil(t, out.ToolCalls[0].Input)
 	assert.NotContains(t, *out.ToolCalls[0].Input, "octo-org-20261207/sample-service")
 }
+
+func TestGetToolCalls_IncludesResultsAfterDeduplicatedMultiFilePatch(t *testing.T) {
+	ts, d := newTestToolset(t)
+	dbtest.SeedSession(t, d, "multifile-results", "proj")
+	dbtest.SeedMessages(t, d, toolCallMsg(
+		"multifile-results",
+		0,
+		db.ToolCall{
+			ToolUseID:           "patch-1",
+			ToolName:            "apply_patch",
+			Category:            "Edit",
+			InputJSON:           `{"file":"a.go"}`,
+			ResultContent:       "patched files",
+			ResultContentLength: len("patched files"),
+		},
+		db.ToolCall{
+			ToolUseID:           "patch-1",
+			ToolName:            "apply_patch",
+			Category:            "Edit",
+			InputJSON:           `{"file":"b.go"}`,
+			ResultContent:       "patched files",
+			ResultContentLength: len("patched files"),
+		},
+		db.ToolCall{
+			ToolUseID:           "bash-1",
+			ToolName:            "Bash",
+			Category:            "Bash",
+			InputJSON:           `{"command":"go test ./..."}`,
+			ResultContent:       "ok all tests passed",
+			ResultContentLength: len("ok all tests passed"),
+		},
+	))
+
+	// Fetch both deduplicated calls with results; the distinct call after the
+	// multi-file patch must resolve to its original stored position without
+	// returning ErrSourceChanged.
+	_, out, err := ts.toolCalls(t.Context(), nil, toolCallsIn{
+		SessionID:      "multifile-results",
+		IncludeResults: true,
+		Limit:          10,
+		MaxResultChars: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, out.ToolCalls, 2)
+	assert.Equal(t, "apply_patch", out.ToolCalls[0].ToolName)
+	assert.Equal(t, "patched fi", out.ToolCalls[0].Result)
+	assert.Equal(t, "Bash", out.ToolCalls[1].ToolName)
+	assert.Equal(t, "ok all tes", out.ToolCalls[1].Result)
+	require.NotEmpty(t, out.ToolCalls[1].ResultCursor)
+
+	// Continuation cursor for the distinct call must also point to its original
+	// stored position (index 2) rather than the deduplicated index (index 1).
+	_, cont, err := ts.toolCalls(t.Context(), nil, toolCallsIn{
+		SessionID:      "multifile-results",
+		ResultCursor:   out.ToolCalls[1].ResultCursor,
+		MaxResultChars: 100,
+	})
+	require.NoError(t, err)
+	require.Len(t, cont.ToolCalls, 1)
+	assert.Equal(t, "ts passed", cont.ToolCalls[0].Result)
+	assert.Empty(t, cont.ToolCalls[0].ResultCursor)
+}

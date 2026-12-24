@@ -616,6 +616,7 @@ var ErrRevisionBoundReadUnavailable = errors.New("revision-bound reads unavailab
 // ordinal/timestamp attached. Serialized from parser.ParsedToolCall.
 type ToolCall struct {
 	Ordinal           int    `json:"ordinal"`
+	Position          *int   `json:"position,omitempty"`
 	Timestamp         string `json:"timestamp"` // RFC3339
 	ToolUseID         string `json:"tool_use_id"`
 	ToolName          string `json:"tool_name"`
