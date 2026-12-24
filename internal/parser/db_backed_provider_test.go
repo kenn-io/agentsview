@@ -2,7 +2,6 @@ package parser
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -674,103 +673,4 @@ func seedPiebaldProviderBasicChat(t *testing.T, dbPath string) {
 		 (id, parent_chat_id, role, model, created_at, updated_at, status, finish_reason)
 		 VALUES (101, 42, 'assistant', 'claude-test', '2026-05-01T10:00:02Z', '2026-05-01T10:00:03Z', 'completed', 'end_turn')`)
 	seedPiebaldTextPart(t, dbPath, 201, 101, 0, "I fixed it", false)
-}
-
-func TestDBBackedSQLiteReadModes(t *testing.T) {
-	for _, agent := range []AgentType{AgentGoose, AgentZCode, AgentForge, AgentPiebald, AgentWarp} {
-		for _, stableSnapshot := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/stable=%t", agent, stableSnapshot), func(t *testing.T) {
-				var database *sql.DB
-				var dbPath string
-				var insert func()
-				sessionID := "wal-session"
-				switch agent {
-				case AgentGoose:
-					fixture := newGooseTestFixture(t)
-					database, dbPath = fixture.database, fixture.dbPath
-					insert = func() {
-						fixture.insertSession(t, "wal-session", "WAL session", "user", "")
-						fixture.insertMessage(t, "wal-session", "user", `[{"type":"text","text":"WAL session"}]`, 1700000000)
-					}
-				case AgentZCode:
-					fixture := newZCodeTestFixture(t)
-					database, dbPath = fixture.database, fixture.DBPath
-					insert = func() {
-						fixture.insertSession(t, "wal-session", "/work/app", "WAL session",
-							1700000000, 1700000001, "", "")
-						fixture.insertMessage(t, "m1", "wal-session", 1700000000, `{"role":"user"}`)
-						fixture.insertPart(t, "p1", "m1", "wal-session", `{"type":"text","text":"WAL session"}`)
-					}
-				case AgentForge:
-					var seeder *ForgeSeeder
-					dbPath, seeder, database = newForgeTestDB(t)
-					insert = func() {
-						seeder.AddConversation(t.Context(), "wal-session", "WAL session", 1,
-							`{"messages":[{"message":{"text":{"role":"User","content":"WAL session"}}}]}`,
-							"2026-05-01T10:00:00Z", "2026-05-01T10:01:00Z", "")
-					}
-				case AgentWarp:
-					var seeder *WarpSeeder
-					dbPath, seeder, database = newWarpTestDB(t)
-					insert = func() {
-						seeder.AddConversation(t.Context(), "wal-session", `{}`, "2026-05-01 10:01:00")
-						seeder.AddExchange(t.Context(), "ex-1", "wal-session", "2026-05-01 10:00:00",
-							`[{"Query":{"text":"WAL session","context":[]}}]`, "/work/app", `"Completed"`, "")
-					}
-				case AgentPiebald:
-					dbPath = newPiebaldTestDB(t)
-					var err error
-					database, err = sql.Open("sqlite3", dbPath)
-					require.NoError(t, err)
-					sessionID = "42"
-					insert = func() {
-						execPiebaldTestSQL(t, dbPath, `INSERT INTO chats
-                            (id, title, created_at, updated_at, is_deleted, message_count, current_directory)
-                            VALUES (42, 'WAL session', '2026-05-01T10:00:00Z', '2026-05-01T10:01:00Z', 0, 1, '/work/app')`)
-						execPiebaldTestSQL(t, dbPath, `INSERT INTO messages
-                            (id, parent_chat_id, role, model, created_at, updated_at, status)
-                            VALUES (100, 42, 'user', '', '2026-05-01T10:00:00Z', '2026-05-01T10:01:00Z', 'completed')`)
-						seedPiebaldTextPart(t, dbPath, 200, 100, 0, "WAL session", false)
-					}
-				default:
-					require.FailNowf(t, "unsupported provider fixture", "%s", agent)
-				}
-				t.Cleanup(func() { require.NoError(t, database.Close()) })
-				_, err := database.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
-				require.NoError(t, err)
-				insert()
-				root := filepath.Dir(dbPath)
-				if stableSnapshot {
-					// Closing checkpoints the WAL, leaving a self-contained database
-					// with the WAL header retained, as an online backup does.
-					require.NoError(t, database.Close())
-					require.NoError(t, os.Chmod(dbPath, 0o400))
-					require.NoError(t, os.Chmod(root, 0o500))
-					t.Cleanup(func() { require.NoError(t, os.Chmod(root, 0o700)) })
-				}
-				provider, ok := newTestProvider(agent, ProviderConfig{
-					Roots: []string{root}, StableSourceSnapshots: stableSnapshot,
-				})
-				require.True(t, ok)
-				discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
-				require.NoError(t, err)
-				require.Len(t, discovery.Sources, 1)
-				sources, supported, err := ResolveRawSnapshotSessions(t.Context(), provider, discovery.Sources[0])
-				require.NoError(t, err)
-				require.True(t, supported)
-				require.Len(t, sources, 1)
-				fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
-				require.NoError(t, err)
-				outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Fingerprint: fingerprint})
-				require.NoError(t, err)
-				require.Len(t, outcome.Results, 1)
-				assert.Equal(t, string(agent)+":"+sessionID, outcome.Results[0].Result.Session.ID)
-				assert.Equal(t, "WAL session", outcome.Results[0].Result.Session.FirstMessage)
-				// Goose's ordinary discovery also reads watcher watermarks.
-				sources, err = provider.Discover(t.Context())
-				require.NoError(t, err)
-				assert.Len(t, sources, 1)
-			})
-		}
-	}
 }

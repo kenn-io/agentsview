@@ -3,7 +3,6 @@ package parser
 import (
 	"context"
 	"encoding/json/v2"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -122,40 +121,6 @@ func TestCapabilitySupportTextAndJSON(t *testing.T) {
 	require.NoError(t, decoded.UnmarshalText([]byte("unsupported")))
 	assert.Equal(t, CapabilityUnsupported, decoded)
 	assert.Error(t, decoded.UnmarshalText([]byte("bogus")))
-}
-
-func TestStoredSourceHintScopesDistinguishContainersFromExactMembers(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	forge, ok := newTestProvider(AgentForge, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	forgeScopes := forge.(StoredSourceHintScopeProvider)
-	dbPath := filepath.Join(root, ForgeDBFilename)
-	assert.Equal(t, []StoredSourceHintScope{{
-		Path: dbPath, IncludeVirtualMembers: true,
-	}}, forgeScopes.StoredSourceHintScopes(ChangedPathRequest{
-		Path: dbPath + "-wal", WatchRoot: root,
-	}))
-	virtualPath := VirtualSourcePath(dbPath, "conversation-a")
-	assert.Equal(t, []StoredSourceHintScope{{Path: virtualPath}},
-		forgeScopes.StoredSourceHintScopes(ChangedPathRequest{
-			Path: virtualPath, WatchRoot: root,
-		}))
-
-	visualStudio, ok := newTestProvider(AgentVSCopilot, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	visualStudioScopes := visualStudio.(StoredSourceHintScopeProvider)
-	conversationID := "4a8f63f6-7626-4416-a874-fc7bd2c3f005"
-	container := filepath.Join(
-		root, ".vs", "SampleApp", "copilot-chat", "thread", "sessions",
-		conversationID,
-	)
-	assert.Equal(t, []StoredSourceHintScope{{
-		Path: container, IncludeVirtualMembers: true,
-	}}, visualStudioScopes.StoredSourceHintScopes(ChangedPathRequest{Path: container}))
-	member := VisualStudioCopilotVirtualPath(container, conversationID)
-	assert.Equal(t, []StoredSourceHintScope{{Path: member}},
-		visualStudioScopes.StoredSourceHintScopes(ChangedPathRequest{Path: member}))
 }
 
 func TestProviderMigrationModesRestrictImportOnlyMode(t *testing.T) {

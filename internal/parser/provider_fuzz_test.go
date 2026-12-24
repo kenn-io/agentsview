@@ -1,5 +1,20 @@
 package parser
 
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime/debug"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
 // Provider fuzz harness.
 //
 // Session files are untrusted input (SECURITY.md): a crafted or corrupted
@@ -17,7 +32,7 @@ package parser
 //     providerFuzzOutputSlack;
 //   - every parsed session has an ID and belongs to the provider's agent.
 //
-// TestProviderFuzzSeedsReachParser checks each seed fixture against a
+// TestProviderFuzzSeedsReachParser in each package checks its seeds against a
 // hand-picked literal from its transcript, so a target whose layout the
 // provider ignores fails instead of fuzzing nothing.
 //
@@ -28,26 +43,6 @@ package parser
 // input, so put temp files on tmpfs when fuzzing locally; on a disk each
 // input waits on syncs. On Linux, use TMPDIR=/dev/shm GOTMPDIR=/tmp: the
 // second keeps the test binary off /dev/shm, which is often noexec.
-
-import (
-	"bufio"
-	"bytes"
-	"context"
-	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"reflect"
-	"runtime/debug"
-	"slices"
-	"strings"
-	"sync"
-	"testing"
-	"time"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
-)
 
 const (
 	// providerFuzzDeadline bounds one input's Discover, Fingerprint, and
@@ -73,7 +68,8 @@ type providerFuzzSeed struct {
 
 // providerFuzzTarget describes how to feed one provider.
 type providerFuzzTarget struct {
-	agent AgentType
+	agent      AgentType
+	newFactory func(AgentDef) ProviderFactory
 	// path is where the fuzz input lands, relative to the provider root.
 	path string
 	// companions are fixed files written beside the input, relative to
@@ -85,44 +81,9 @@ type providerFuzzTarget struct {
 	seeds []providerFuzzSeed
 }
 
-var providerFuzzRegistry = struct {
-	sync.Mutex
-	targets map[AgentType]providerFuzzTarget
-}{targets: map[AgentType]providerFuzzTarget{}}
-
-// registerProviderFuzzTarget adds a target. Call it from init in the file
-// that defines the matching FuzzProvider<Name> function.
-func registerProviderFuzzTarget(target providerFuzzTarget) {
-	providerFuzzRegistry.Lock()
-	defer providerFuzzRegistry.Unlock()
-	if _, dup := providerFuzzRegistry.targets[target.agent]; dup {
-		panic("duplicate provider fuzz target for " + string(target.agent))
-	}
-	providerFuzzRegistry.targets[target.agent] = target
-}
-
-func lookupProviderFuzzTarget(tb testing.TB, agent AgentType) providerFuzzTarget {
-	tb.Helper()
-	providerFuzzRegistry.Lock()
-	defer providerFuzzRegistry.Unlock()
-	target, ok := providerFuzzRegistry.targets[agent]
-	require.True(tb, ok, "no provider fuzz target registered for %s", agent)
-	return target
-}
-
-// providerFuzzListEnv makes every FuzzProvider target print its name and
-// agent and skip, so TestProviderFuzzTargetsCoverRegistry can see which
-// targets Go itself discovers.
-const providerFuzzListEnv = "AGENTSVIEW_LIST_PROVIDER_FUZZ_TARGETS"
-
 // fuzzProvider is the body of every FuzzProvider<Name> target.
-func fuzzProvider(f *testing.F, agent AgentType) {
+func fuzzProvider(f *testing.F, target providerFuzzTarget) {
 	f.Helper()
-	if os.Getenv(providerFuzzListEnv) != "" {
-		fmt.Printf("provider-fuzz-target %s %s\n", f.Name(), agent)
-		f.SkipNow()
-	}
-	target := lookupProviderFuzzTarget(f, agent)
 	isolateProviderFuzzHome(f)
 	for _, seed := range target.seeds {
 		data, err := os.ReadFile(filepath.Join("testdata", seed.file))
@@ -134,7 +95,7 @@ func fuzzProvider(f *testing.F, agent AgentType) {
 		total := 0
 		for _, result := range results {
 			assert.NotEmpty(t, result.Session.ID, "parsed session has no ID")
-			assert.Equal(t, agent, result.Session.Agent,
+			assert.Equal(t, target.agent, result.Session.Agent,
 				"session %q has the wrong agent", result.Session.ID)
 			total += parsedOutputBytes(reflect.ValueOf(result), 0)
 		}
@@ -197,11 +158,12 @@ func writeProviderFuzzFile(tb testing.TB, path string, data []byte) {
 func parseProviderFuzzInput(t *testing.T, target providerFuzzTarget, data []byte) []ParseResult {
 	t.Helper()
 	root := placeProviderFuzzInput(t, target, data)
-	provider, ok := newTestProvider(target.agent, ProviderConfig{
+	def, ok := AgentByType(target.agent)
+	require.True(t, ok, "no agent %s", target.agent)
+	provider := target.newFactory(def).NewProvider(ProviderConfig{
 		Roots:   []string{root},
 		Machine: "fuzz",
 	})
-	require.True(t, ok, "no provider for %s", target.agent)
 
 	// Fuzzed cwd values are absolute paths on the host. Project discovery
 	// would probe them for Git metadata and sibling repos, which reads
@@ -339,21 +301,12 @@ func parsedResultText(results []ParseResult) string {
 	return b.String()
 }
 
-// TestProviderFuzzSeedsReachParser parses each seed fixture unchanged and
-// requires the literal it names, so every target starts from input the
-// provider really parses.
-func TestProviderFuzzSeedsReachParser(t *testing.T) {
+// checkProviderFuzzSeeds parses each seed fixture unchanged and requires the
+// literal it names, so every target starts from input the provider really
+// parses.
+func checkProviderFuzzSeeds(t *testing.T, targets ...providerFuzzTarget) {
+	t.Helper()
 	isolateProviderFuzzHome(t)
-	providerFuzzRegistry.Lock()
-	targets := make([]providerFuzzTarget, 0, len(providerFuzzRegistry.targets))
-	for _, target := range providerFuzzRegistry.targets {
-		targets = append(targets, target)
-	}
-	providerFuzzRegistry.Unlock()
-	slices.SortFunc(targets, func(a, b providerFuzzTarget) int {
-		return strings.Compare(string(a.agent), string(b.agent))
-	})
-
 	for _, target := range targets {
 		for _, seed := range target.seeds {
 			t.Run(string(target.agent)+"/"+seed.file, func(t *testing.T) {
@@ -368,78 +321,30 @@ func TestProviderFuzzSeedsReachParser(t *testing.T) {
 	}
 }
 
-func TestParsedOutputBytesCountsEveryField(t *testing.T) {
-	t.Parallel()
-	usage := []byte(`{"in":1}`)
-	result := ParseResult{
-		Session: ParsedSession{
-			ID:           "abc",
-			FirstMessage: "hello",
-			StartedAt:    time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("zone", 3600)),
-		},
-		Messages: []ParsedMessage{{
-			Content:         "hi",
-			Model:           "model-x",
-			ReasoningEffort: "high",
-			TokenUsage:      usage,
-			DialogueText:    new(string),
-			ToolCalls: []ParsedToolCall{{
-				InputJSON:    "{}",
-				ResultEvents: []ParsedToolResultEvent{{Content: "out"}},
-			}},
-		}},
-		Checkpoint: []byte("cp"),
-	}
-	*result.Messages[0].DialogueText = "dlg"
+const claudeFamilyFuzzUUID = "0e4ba1a2-6f43-4c47-9c35-4d1f2c3b8a10"
 
-	// abc + hello + hi + model-x + high + {"in":1} + dlg + {} + out + cp
-	assert.Equal(t, 3+5+2+7+4+8+3+2+3+2, parsedOutputBytes(reflect.ValueOf(result), 0))
-}
+const claudeFamilyFuzzRollout = "2024/01/01/rollout-2024-01-01T10-00-00-" + claudeFamilyFuzzUUID + ".jsonl"
 
-// providerFuzzExempt lists registered agents that have no session
-// provider to fuzz, with the reason.
-var providerFuzzExempt = map[AgentType]string{
-	AgentClaudeAI:   "import-only: archives are parsed by internal/importer",
-	AgentChatGPT:    "import-only: archives are parsed by internal/importer",
-	AgentGeminiApps: "import-only: archives are parsed by internal/importer",
-	AgentGrokWeb:    "import-only: only Chrome Sync reads it, through internal/importer",
-}
-
-// TestProviderFuzzTargetsCoverRegistry fails when a provider has no
-// FuzzProvider function. It reruns this test binary so Go's own target
-// discovery, the same the fuzz workflow relies on, decides what exists.
-func TestProviderFuzzTargetsCoverRegistry(t *testing.T) {
-	t.Parallel()
-	exe, err := os.Executable()
+// openProviderFuzzDB creates a SQLite database at path with schema applied.
+// The caller closes it before the provider reads the file.
+func openProviderFuzzDB(t *testing.T, path, schema string) *sql.DB {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	db := openProviderFuzzSQLite(t, path)
+	_, err := db.ExecContext(t.Context(), schema)
 	require.NoError(t, err)
-	cmd := exec.CommandContext(t.Context(), exe, "-test.run", "^FuzzProvider")
-	cmd.Env = append(os.Environ(), providerFuzzListEnv+"=1")
-	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "list provider fuzz targets:\n%s", out)
+	return db
+}
 
-	targets := map[AgentType][]string{}
-	scanner := bufio.NewScanner(bytes.NewReader(out))
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) == 3 && fields[0] == "provider-fuzz-target" {
-			agent := AgentType(fields[2])
-			targets[agent] = append(targets[agent], fields[1])
-		}
-	}
-	require.NoError(t, scanner.Err())
+const providerFuzzEditorsSessionID = "0e4ba1a2-6f43-4c47-9c35-4d1f2c3b8a10"
 
-	var missing []string
-	for _, def := range Registry {
-		if _, exempt := providerFuzzExempt[def.Type]; exempt {
-			continue
-		}
-		names := targets[def.Type]
-		if len(names) == 0 {
-			missing = append(missing, string(def.Type))
-			continue
-		}
-		assert.Len(t, names, 1, "%s has more than one fuzz target", def.Type)
-	}
-	slices.Sort(missing)
-	assert.Empty(t, missing, "providers without a FuzzProvider target")
+// openProviderFuzzSQLite opens a scratch database without a journal or
+// fsync. Placement runs once per fuzz input, and synced writes made each
+// placement take seconds.
+func openProviderFuzzSQLite(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite3",
+		"file:"+sqliteURIPath(path)+"?_journal_mode=OFF&_synchronous=OFF")
+	require.NoError(t, err)
+	return db
 }

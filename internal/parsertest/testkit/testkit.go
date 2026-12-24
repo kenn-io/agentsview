@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/testutil"
+	"go.kenn.io/kit/consolewindow"
 )
 
 // ProtoField is one field of a hand-built protobuf payload: a varint,
@@ -183,7 +184,7 @@ func SkipIfNoGit(t *testing.T) {
 
 func GitRun(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", args...)
+	cmd := consolewindow.CommandContext(t.Context(), "git", args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "git %s: %s", strings.Join(args, " "), out)

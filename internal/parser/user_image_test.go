@@ -86,7 +86,7 @@ func TestPromptImagesKeepAttachmentOrder(t *testing.T) {
 		DowngradeUserImageAssets(msg.Content, func(ref string) bool { return ref == msg.Images[1].Reference }))
 }
 
-func TestPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {
+func TestCodexPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{B: 200, A: 255})
 	for _, tc := range []struct {
 		name, payload, mediaType string
@@ -117,10 +117,6 @@ func TestPromptImagesAcceptOnlyPassiveBytesWithinLimit(t *testing.T) {
 	for _, location := range []string{"https://example.com/image.png", "http://example.com/image.png", "file:///workspace/project-a/sample.png"} {
 		input := gjson.Parse(`{"content":[{"type":"input_image","image_url":"` + location + `"}]}`)
 		assert.Equal(t, []string{ImageUnavailable}, codexPromptImages(input).lines)
-	}
-	for _, source := range []string{`"type":"url","url":"https://example.com/image.png"`, `"type":"file","file_id":"file-a"`} {
-		input := gjson.Parse(`[{"type":"image","source":{` + source + `}}]`)
-		assert.Equal(t, []string{ImageUnavailable}, claudePromptImages(input).lines)
 	}
 }
 

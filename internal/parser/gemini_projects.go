@@ -11,8 +11,7 @@ import (
 )
 
 const (
-	copilotStateDir = "session-state"
-	geminiChatsDir  = "chats"
+	geminiChatsDir = "chats"
 )
 
 func isGeminiSessionFilename(name string) bool {

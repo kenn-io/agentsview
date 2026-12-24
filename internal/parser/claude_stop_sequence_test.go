@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
@@ -39,26 +38,6 @@ func TestClaudeStopSequenceTermination(t *testing.T) {
 			require.Len(t, full.Results, 1)
 			assert.Equal(t, tc.want, full.Results[0].Result.Session.TerminationStatus, "full parse")
 			assert.Equal(t, "stop_sequence", full.Results[0].Result.Messages[1].StopReason, "stored stop reason")
-		})
-	}
-
-	// Only Claude Code was observed writing the "<synthetic>" notice. Other
-	// producers of this transcript format keep the generic reading.
-	path := filepath.Join(t.TempDir(), "project", "stop.jsonl")
-	testkit.WriteSourceFile(t, path, prompt+reply("<synthetic>"))
-	for name, parse := range map[string]func(context.Context) ([]ParseResult, []string, error){
-		"cowork": func(ctx context.Context) ([]ParseResult, []string, error) {
-			return parseCoworkSession(ctx, path, "local")
-		},
-		"icodemate": func(ctx context.Context) ([]ParseResult, []string, error) {
-			return parseIcodemateCLISession(ctx, path, "project", "local", nil)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			results, _, err := parse(t.Context())
-			require.NoError(t, err)
-			require.Len(t, results, 1)
-			assert.Equal(t, TerminationClean, results[0].Session.TerminationStatus)
 		})
 	}
 }

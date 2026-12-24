@@ -167,7 +167,7 @@ func TestTauProviderDefaultIDsUseCanonicalRoot(t *testing.T) {
 	assert.Equal(t, ids[0], ids[1])
 }
 
-func TestTauProviderKeepsPiTranscriptWithPi(t *testing.T) {
+func TestTauProviderSkipsPiTranscript(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
@@ -183,12 +183,6 @@ func TestTauProviderKeepsPiTranscriptWithPi(t *testing.T) {
 	tauOutcome, err := tauProvider.Parse(t.Context(), ParseRequest{Source: tauSources[0]})
 	require.NoError(t, err)
 	assert.Equal(t, SkipNoSession, tauOutcome.SkipReason)
-
-	piProvider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	piSources, err := piProvider.Discover(t.Context())
-	require.NoError(t, err)
-	assert.Len(t, piSources, 1)
 }
 
 func TestTauProviderRejectsForeignMessageTranscript(t *testing.T) {

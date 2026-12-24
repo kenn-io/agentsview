@@ -13,8 +13,6 @@ import (
 // Antigravity, Cursor, VS Code and Visual Studio Copilot, Windsurf, Trae,
 // Positron, Posit Assistant, Roo Code, Cline, and Kilo (legacy).
 
-const providerFuzzEditorsSessionID = "0e4ba1a2-6f43-4c47-9c35-4d1f2c3b8a10"
-
 // providerFuzzPositAssistantTree is a conversation.json message tree whose
 // active branch reads lm-messages 0 through 5 and whose abandoned branch
 // reads 6, so the fuzzed lm-messages.jsonl is walked as Posit Assistant
@@ -30,158 +28,185 @@ const providerFuzzPositAssistantTree = `{"schemaVersion":"3",` +
 	`{"id":"m5","parentId":"m3","isActive":false,"lmMessageIds":[6],"timestamp":1735689650000}` +
 	`],"files":[]}`
 
-func init() {
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentCopilot,
-		path:  "session-state/" + providerFuzzEditorsSessionID + "/events.jsonl",
-		seeds: []providerFuzzSeed{
-			{file: "copilot/basic.jsonl", want: "Fix the login bug"},
-			{file: "copilot/tool_calls.jsonl", want: "The config file contains a key-value pair."},
+var fuzzCopilot = providerFuzzTarget{
+	newFactory: NewCopilotProviderFactory,
+	agent:      AgentCopilot,
+	path:       "session-state/" + providerFuzzEditorsSessionID + "/events.jsonl",
+	seeds: []providerFuzzSeed{
+		{file: "copilot/basic.jsonl", want: "Fix the login bug"},
+		{file: "copilot/tool_calls.jsonl", want: "The config file contains a key-value pair."},
+	},
+}
+
+var fuzzGemini = providerFuzzTarget{
+	newFactory: NewGeminiProviderFactory,
+	agent:      AgentGemini,
+	path:       "tmp/app/chats/session-2024-01-01T10-00-0e4ba1a2.json",
+	seeds: []providerFuzzSeed{
+		{file: "gemini/standard_session.json", want: "Fix the login bug"},
+		{file: "gemini/tool_calls_with_results.json", want: "Read the planning doc"},
+	},
+}
+
+var fuzzAntigravity = providerFuzzTarget{
+	newFactory: NewAntigravityProviderFactory,
+	agent:      AgentAntigravity,
+	place:      placeAntigravityIDEFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "antigravity/assistant_reply.pb", want: "The retry loop now backs off exponentially."},
+		{file: "antigravity/tool_call.pb", want: "I will read the file for you"},
+	},
+}
+
+var fuzzAntigravityCLI = providerFuzzTarget{
+	newFactory: NewAntigravityCLIProviderFactory,
+	agent:      AgentAntigravityCLI,
+	place:      placeAntigravityCLIFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "antigravity-cli/user_prompt.pb", want: "Summarize the open pull requests for this repo."},
+		{file: "antigravity-cli/user_request_envelope.pb", want: "What does the sync engine do on conflict?"},
+	},
+}
+
+var fuzzCursor = providerFuzzTarget{
+	newFactory: NewCursorProviderFactory,
+	agent:      AgentCursor,
+	path:       "fuzz-project/agent-transcripts/" + providerFuzzEditorsSessionID + ".jsonl",
+	seeds: []providerFuzzSeed{
+		{file: "cursor/tool_use.jsonl", want: "Fix the failing build in main.go."},
+		{file: "cursor/legacy-timestamps.txt", want: "Inspect the repository."},
+	},
+}
+
+var fuzzCursorIDE = providerFuzzTarget{
+	newFactory: NewCursorIDEProviderFactory,
+	agent:      AgentCursorIDE,
+	place:      placeCursorIDEFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "cursor-ide/user_bubble.json", want: "Rename the config loader and update its callers."},
+		{file: "cursor-ide-object-tool-result.json", want: "TODO_STATUS_IN_PROGRESS"},
+	},
+}
+
+var fuzzVSCodeCopilot = providerFuzzTarget{
+	newFactory: NewVSCodeCopilotProviderFactory,
+	agent:      AgentVSCodeCopilot,
+	path:       "workspaceStorage/abc123/chatSessions/" + providerFuzzEditorsSessionID + ".jsonl",
+	seeds: []providerFuzzSeed{
+		{file: "vscode-copilot/basic.jsonl", want: "Cap the backoff at thirty seconds"},
+		{file: "vscode-copilot/tools.jsonl", want: "Read test.txt and run its command."},
+	},
+}
+
+var fuzzVSCopilot = providerFuzzTarget{
+	newFactory: NewVisualStudioCopilotProviderFactory,
+	agent:      AgentVSCopilot,
+	path:       "20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
+	seeds: []providerFuzzSeed{
+		{file: "visualstudio-copilot/chat_turn.jsonl", want: "Inspect the project and run tests."},
+		{file: "visualstudio-copilot/tool_span.jsonl", want: "make lint"},
+	},
+}
+
+var fuzzWindsurf = providerFuzzTarget{
+	newFactory: NewWindsurfProviderFactory,
+	agent:      AgentWindsurf,
+	companions: map[string]string{
+		"workspaceStorage/workspace-hash/workspace.json": `{"folder":"file:///home/user/code/app"}`,
+	},
+	place: placeWindsurfFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "windsurf/requests.json", want: "How do I add a new provider?"},
+		{file: "windsurf/tabs.json", want: "Why does the watcher test flake?"},
+	},
+}
+
+var fuzzTrae = providerFuzzTarget{
+	newFactory: NewTraeProviderFactory,
+	agent:      AgentTrae,
+	companions: map[string]string{
+		"workspaceStorage/hash/workspace.json": `{"folder":"file:///home/user/code/app"}`,
+	},
+	place: placeTraeFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "trae/session.json", want: "Add pagination to the users endpoint"},
+		{file: "trae/two_sessions.json", want: "Why is the cache cold after restart?"},
+	},
+}
+
+var fuzzPositron = providerFuzzTarget{
+	newFactory: NewPositronProviderFactory,
+	agent:      AgentPositron,
+	path:       "workspaceStorage/abc123/chatSessions/" + providerFuzzEditorsSessionID + ".json",
+	seeds: []providerFuzzSeed{
+		{file: "positron/session.json", want: "Help me reshape this data frame to long format"},
+		{file: "positron/terminal_tool.json", want: "Run the R unit tests"},
+	},
+}
+
+var fuzzPositAssistant = providerFuzzTarget{
+	newFactory: NewPositAssistantProviderFactory,
+	agent:      AgentPositAssistant,
+	path:       "a1b2c3d4/11111111/lm-messages.jsonl",
+	companions: map[string]string{
+		"a1b2c3d4/11111111/conversation.json": providerFuzzPositAssistantTree,
+	},
+	seeds: []providerFuzzSeed{
+		{
+			file: "posit-assistant/workspaces/a1b2c3d4/11111111/lm-messages.jsonl",
+			want: "How do I load the sales data?",
 		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentGemini,
-		path:  "tmp/app/chats/session-2024-01-01T10-00-0e4ba1a2.json",
-		seeds: []providerFuzzSeed{
-			{file: "gemini/standard_session.json", want: "Fix the login bug"},
-			{file: "gemini/tool_calls_with_results.json", want: "Read the planning doc"},
+		{
+			file: "posit-assistant/workspaces/default/33333333/lm-messages.jsonl",
+			want: "Hi! How can I help?",
 		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentAntigravity,
-		place: placeAntigravityIDEFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "antigravity/assistant_reply.pb", want: "The retry loop now backs off exponentially."},
-			{file: "antigravity/tool_call.pb", want: "I will read the file for you"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentAntigravityCLI,
-		place: placeAntigravityCLIFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "antigravity-cli/user_prompt.pb", want: "Summarize the open pull requests for this repo."},
-			{file: "antigravity-cli/user_request_envelope.pb", want: "What does the sync engine do on conflict?"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentCursor,
-		path:  "fuzz-project/agent-transcripts/" + providerFuzzEditorsSessionID + ".jsonl",
-		seeds: []providerFuzzSeed{
-			{file: "cursor/tool_use.jsonl", want: "Fix the failing build in main.go."},
-			{file: "cursor/legacy-timestamps.txt", want: "Inspect the repository."},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentCursorIDE,
-		place: placeCursorIDEFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "cursor-ide/user_bubble.json", want: "Rename the config loader and update its callers."},
-			{file: "cursor-ide-object-tool-result.json", want: "TODO_STATUS_IN_PROGRESS"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentVSCodeCopilot,
-		path:  "workspaceStorage/abc123/chatSessions/" + providerFuzzEditorsSessionID + ".jsonl",
-		seeds: []providerFuzzSeed{
-			{file: "vscode-copilot/basic.jsonl", want: "Cap the backoff at thirty seconds"},
-			{file: "vscode-copilot/tools.jsonl", want: "Read test.txt and run its command."},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentVSCopilot,
-		path:  "20260611T145205_d9b231f1_VSGitHubCopilot_traces.jsonl",
-		seeds: []providerFuzzSeed{
-			{file: "visualstudio-copilot/chat_turn.jsonl", want: "Inspect the project and run tests."},
-			{file: "visualstudio-copilot/tool_span.jsonl", want: "make lint"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentWindsurf,
-		companions: map[string]string{
-			"workspaceStorage/workspace-hash/workspace.json": `{"folder":"file:///home/user/code/app"}`,
-		},
-		place: placeWindsurfFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "windsurf/requests.json", want: "How do I add a new provider?"},
-			{file: "windsurf/tabs.json", want: "Why does the watcher test flake?"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentTrae,
-		companions: map[string]string{
-			"workspaceStorage/hash/workspace.json": `{"folder":"file:///home/user/code/app"}`,
-		},
-		place: placeTraeFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "trae/session.json", want: "Add pagination to the users endpoint"},
-			{file: "trae/two_sessions.json", want: "Why is the cache cold after restart?"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentPositron,
-		path:  "workspaceStorage/abc123/chatSessions/" + providerFuzzEditorsSessionID + ".json",
-		seeds: []providerFuzzSeed{
-			{file: "positron/session.json", want: "Help me reshape this data frame to long format"},
-			{file: "positron/terminal_tool.json", want: "Run the R unit tests"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentPositAssistant,
-		path:  "a1b2c3d4/11111111/lm-messages.jsonl",
-		companions: map[string]string{
-			"a1b2c3d4/11111111/conversation.json": providerFuzzPositAssistantTree,
-		},
-		seeds: []providerFuzzSeed{
-			{
-				file: "posit-assistant/workspaces/a1b2c3d4/11111111/lm-messages.jsonl",
-				want: "How do I load the sales data?",
-			},
-			{
-				file: "posit-assistant/workspaces/default/33333333/lm-messages.jsonl",
-				want: "Hi! How can I help?",
-			},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentRooCode,
-		path:  "tasks/" + providerFuzzEditorsSessionID + "/ui_messages.json",
-		companions: map[string]string{
-			"tasks/" + providerFuzzEditorsSessionID + "/history_item.json": `{"id":"` +
-				providerFuzzEditorsSessionID + `","number":1,"ts":1688836851000,` +
-				`"task":"Fuzz task","tokensIn":1200,"tokensOut":80,"totalCost":0.002,` +
-				`"workspace":"/home/user/code/app","mode":"code","status":"completed"}`,
-		},
-		seeds: []providerFuzzSeed{
-			{file: "roocode/ui_messages.json", want: "I'll start by reading the form component."},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentCline,
-		path:  "data/sessions/1789000000000_abcde/1789000000000_abcde.messages.json",
-		companions: map[string]string{
-			"data/sessions/1789000000000_abcde/1789000000000_abcde.json": `{"version":1,` +
-				`"session_id":"1789000000000_abcde","source":"cli",` +
-				`"started_at":"2026-09-10T10:00:00.000Z","ended_at":"2026-09-10T10:05:00.000Z",` +
-				`"status":"completed","model":"deepseek/deepseek-v4-flash",` +
-				`"cwd":"/home/user/code/app","prompt":"Fuzz prompt",` +
-				`"metadata":{"title":"Fuzz prompt"}}`,
-		},
-		seeds: []providerFuzzSeed{
-			{file: "cline/sample_session/sample_session.messages.json", want: "Reading the spectrometer optics file..."},
-			{file: "cline/command_error.messages.json", want: "error: missing DATABASE_URL"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentKiloLegacy,
-		path:  "tasks/" + providerFuzzEditorsSessionID + "/ui_messages.json",
-		companions: map[string]string{
-			"tasks/" + providerFuzzEditorsSessionID + "/task_metadata.json":            `{"files_in_context":[]}`,
-			"tasks/" + providerFuzzEditorsSessionID + "/api_conversation_history.json": `[]`,
-		},
-		seeds: []providerFuzzSeed{
-			{file: "kilo-legacy/ui_messages.json", want: "Review the new parser implementation"},
-		},
-	})
+	},
+}
+
+var fuzzRooCode = providerFuzzTarget{
+	newFactory: NewRooCodeProviderFactory,
+	agent:      AgentRooCode,
+	path:       "tasks/" + providerFuzzEditorsSessionID + "/ui_messages.json",
+	companions: map[string]string{
+		"tasks/" + providerFuzzEditorsSessionID + "/history_item.json": `{"id":"` +
+			providerFuzzEditorsSessionID + `","number":1,"ts":1688836851000,` +
+			`"task":"Fuzz task","tokensIn":1200,"tokensOut":80,"totalCost":0.002,` +
+			`"workspace":"/home/user/code/app","mode":"code","status":"completed"}`,
+	},
+	seeds: []providerFuzzSeed{
+		{file: "roocode/ui_messages.json", want: "I'll start by reading the form component."},
+	},
+}
+
+var fuzzCline = providerFuzzTarget{
+	newFactory: NewClineProviderFactory,
+	agent:      AgentCline,
+	path:       "data/sessions/1789000000000_abcde/1789000000000_abcde.messages.json",
+	companions: map[string]string{
+		"data/sessions/1789000000000_abcde/1789000000000_abcde.json": `{"version":1,` +
+			`"session_id":"1789000000000_abcde","source":"cli",` +
+			`"started_at":"2026-09-10T10:00:00.000Z","ended_at":"2026-09-10T10:05:00.000Z",` +
+			`"status":"completed","model":"deepseek/deepseek-v4-flash",` +
+			`"cwd":"/home/user/code/app","prompt":"Fuzz prompt",` +
+			`"metadata":{"title":"Fuzz prompt"}}`,
+	},
+	seeds: []providerFuzzSeed{
+		{file: "cline/sample_session/sample_session.messages.json", want: "Reading the spectrometer optics file..."},
+		{file: "cline/command_error.messages.json", want: "error: missing DATABASE_URL"},
+	},
+}
+
+var fuzzKiloLegacy = providerFuzzTarget{
+	newFactory: NewKiloLegacyProviderFactory,
+	agent:      AgentKiloLegacy,
+	path:       "tasks/" + providerFuzzEditorsSessionID + "/ui_messages.json",
+	companions: map[string]string{
+		"tasks/" + providerFuzzEditorsSessionID + "/task_metadata.json":            `{"files_in_context":[]}`,
+		"tasks/" + providerFuzzEditorsSessionID + "/api_conversation_history.json": `[]`,
+	},
+	seeds: []providerFuzzSeed{
+		{file: "kilo-legacy/ui_messages.json", want: "Review the new parser implementation"},
+	},
 }
 
 // placeAntigravityIDEFuzzInput writes an Antigravity IDE conversation
@@ -255,32 +280,32 @@ func placeTraeFuzzInput(t *testing.T, root string, data []byte) {
 		string(data), "memento/unrelated-chat-storage")
 }
 
-func FuzzProviderCopilot(f *testing.F) { fuzzProvider(f, AgentCopilot) }
+func FuzzProviderCopilot(f *testing.F) { fuzzProvider(f, fuzzCopilot) }
 
-func FuzzProviderGemini(f *testing.F) { fuzzProvider(f, AgentGemini) }
+func FuzzProviderGemini(f *testing.F) { fuzzProvider(f, fuzzGemini) }
 
-func FuzzProviderAntigravity(f *testing.F) { fuzzProvider(f, AgentAntigravity) }
+func FuzzProviderAntigravity(f *testing.F) { fuzzProvider(f, fuzzAntigravity) }
 
-func FuzzProviderAntigravityCLI(f *testing.F) { fuzzProvider(f, AgentAntigravityCLI) }
+func FuzzProviderAntigravityCLI(f *testing.F) { fuzzProvider(f, fuzzAntigravityCLI) }
 
-func FuzzProviderCursor(f *testing.F) { fuzzProvider(f, AgentCursor) }
+func FuzzProviderCursor(f *testing.F) { fuzzProvider(f, fuzzCursor) }
 
-func FuzzProviderCursorIDE(f *testing.F) { fuzzProvider(f, AgentCursorIDE) }
+func FuzzProviderCursorIDE(f *testing.F) { fuzzProvider(f, fuzzCursorIDE) }
 
-func FuzzProviderVSCodeCopilot(f *testing.F) { fuzzProvider(f, AgentVSCodeCopilot) }
+func FuzzProviderVSCodeCopilot(f *testing.F) { fuzzProvider(f, fuzzVSCodeCopilot) }
 
-func FuzzProviderVisualStudioCopilot(f *testing.F) { fuzzProvider(f, AgentVSCopilot) }
+func FuzzProviderVisualStudioCopilot(f *testing.F) { fuzzProvider(f, fuzzVSCopilot) }
 
-func FuzzProviderWindsurf(f *testing.F) { fuzzProvider(f, AgentWindsurf) }
+func FuzzProviderWindsurf(f *testing.F) { fuzzProvider(f, fuzzWindsurf) }
 
-func FuzzProviderTrae(f *testing.F) { fuzzProvider(f, AgentTrae) }
+func FuzzProviderTrae(f *testing.F) { fuzzProvider(f, fuzzTrae) }
 
-func FuzzProviderPositron(f *testing.F) { fuzzProvider(f, AgentPositron) }
+func FuzzProviderPositron(f *testing.F) { fuzzProvider(f, fuzzPositron) }
 
-func FuzzProviderPositAssistant(f *testing.F) { fuzzProvider(f, AgentPositAssistant) }
+func FuzzProviderPositAssistant(f *testing.F) { fuzzProvider(f, fuzzPositAssistant) }
 
-func FuzzProviderRooCode(f *testing.F) { fuzzProvider(f, AgentRooCode) }
+func FuzzProviderRooCode(f *testing.F) { fuzzProvider(f, fuzzRooCode) }
 
-func FuzzProviderCline(f *testing.F) { fuzzProvider(f, AgentCline) }
+func FuzzProviderCline(f *testing.F) { fuzzProvider(f, fuzzCline) }
 
-func FuzzProviderKiloLegacy(f *testing.F) { fuzzProvider(f, AgentKiloLegacy) }
+func FuzzProviderKiloLegacy(f *testing.F) { fuzzProvider(f, fuzzKiloLegacy) }

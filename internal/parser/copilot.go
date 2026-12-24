@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
-
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -1043,3 +1042,5 @@ func sessionIDFromPath(path string) string {
 	}
 	return strings.TrimSuffix(base, ".jsonl")
 }
+
+const copilotStateDir = "session-state"

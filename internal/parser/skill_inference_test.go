@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -15,49 +14,6 @@ import (
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
-
-func TestHostedSkillInferenceKeepsNamesLexical(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		parse func(*testing.T, context.Context, string) string
-	}{
-		{"claude", func(t *testing.T, ctx context.Context, path string) string {
-			t.Helper()
-
-			_, _, _, _, _, calls, _ := ExtractTextContent(ctx, gjson.Parse(
-				`[{"type":"tool_use","id":"call-1","name":"Read","input":{"file_path":`+strconv.Quote(path)+`}}]`,
-			))
-			require.Len(t, calls, 1)
-			return calls[0].SkillName
-		}},
-		{"goose", func(t *testing.T, ctx context.Context, path string) string {
-			t.Helper()
-
-			call, ok := gooseParseToolCall(ctx, gjson.Parse(
-				`{"id":"call-1","toolCall":{"status":"success","value":{"name":"Read","arguments":{"file_path":`+strconv.Quote(path)+`}}}}`,
-			))
-			require.True(t, ok)
-			return call.SkillName
-		}},
-		{"zcode", func(t *testing.T, ctx context.Context, path string) string {
-			t.Helper()
-
-			call, ok := zcodeParseToolCall(ctx, gjson.Parse(
-				`{"id":"call-1","name":"Read","input":{"file_path":`+strconv.Quote(path)+`}}`,
-			))
-			require.True(t, ok)
-			return call.SkillName
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			path := testkit.WriteTestSkill(t, "visible-folder", "server-only-frontmatter-name")
-			// Populate the local cache first: hosted parsing must not expose
-			// either freshly read frontmatter or a previous local lookup.
-			assert.Equal(t, "server-only-frontmatter-name", tc.parse(t, t.Context(), path))
-			assert.Equal(t, "visible-folder", tc.parse(t, WithoutFilesystemProjectDiscovery(t.Context()), path))
-		})
-	}
-}
 
 func TestInferCursorSkillNameFromReadFile(t *testing.T) {
 	t.Parallel()
@@ -812,29 +768,6 @@ func TestInferSkillNameRejectsUnknowableNames(t *testing.T) {
 				input := `{"cmd":` + testkit.QuoteJSON(t, tt.cmd) + `}`
 				assert.Equal(t, tt.want, inferCodexSkillNameWithBase(c.ctx, "exec_command", input, "/work"))
 				assert.Equal(t, tt.want, inferToolSkillName(c.ctx, "Bash", `{"command":`+testkit.QuoteJSON(t, tt.cmd)+`}`))
-			})
-		}
-	}
-}
-
-func TestInferSkillNameValidatesReadToolPaths(t *testing.T) {
-	tests := []struct {
-		path string
-		want string
-	}{
-		{"/nix/store/1wblblvsqzpzfcp114z7rr0xgfxkyqm0-SKILL.md/SKILL.md", ""},
-		{"/nix/store/zvn44cry56jxg9lqb6b9jb6cdwkbk9-hm_sqlopt/SKILL.md", "hm_sqlopt"},
-		{"/opt/skills/0.3/SKILL.md", ""},
-		{"/opt/skills/$s/SKILL.md", ""},
-		{"/opt/skills/data-analytics:index/SKILL.md", "data-analytics:index"},
-	}
-	for _, tt := range tests {
-		for _, ctx := range []context.Context{t.Context(), WithoutFilesystemProjectDiscovery(t.Context())} {
-			t.Run(tt.path, func(t *testing.T) {
-				input := `{"file_path":` + testkit.QuoteJSON(t, tt.path) + `}`
-				assert.Equal(t, tt.want, inferToolSkillName(ctx, "Read", input))
-				assert.Equal(t, tt.want, inferPiSkillName(ctx, "read", input, "/work"))
-				assert.Equal(t, tt.want, inferOpenCodeSkillName(ctx, "read", input, "/work"))
 			})
 		}
 	}

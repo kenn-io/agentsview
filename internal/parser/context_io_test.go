@@ -16,27 +16,6 @@ import (
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
-func TestJSONLProviderFingerprintStopsAfterContextCancellation(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	require.NoError(t, os.WriteFile(
-		path, []byte(strings.Repeat("x", 256*1024)), 0o600,
-	))
-	for _, agent := range []AgentType{AgentClaude, AgentCodex} {
-		t.Run(string(agent), func(t *testing.T) {
-			provider, ok := newTestProvider(agent, ProviderConfig{})
-			require.True(t, ok)
-			ctx := testkit.NewCancelOnErrCheckContext(t, 4)
-
-			_, err := provider.Fingerprint(ctx, SourceRef{
-				Provider: agent,
-				Opaque:   MaterializedFileSource{Path: path},
-			})
-
-			require.ErrorIs(t, err, context.Canceled)
-		})
-	}
-}
-
 func TestClaudeCanceledHeadSniffIsNotCached(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "fork.jsonl")

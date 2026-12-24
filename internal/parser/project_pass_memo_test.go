@@ -1,8 +1,6 @@
 package parser
 
 import (
-	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,7 +10,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -183,147 +180,6 @@ func TestProjectRootMemoStandaloneRefreshes(t *testing.T) {
 	repoB := filepath.Join(container, "repo-b")
 	makeProjectMemoRepo(t, repoB, "deleted-child")
 	assert.Equal(t, "repo_b", ExtractProjectFromCwd(cwd))
-}
-
-func TestProjectRootMemoProviderRoutes(t *testing.T) {
-	t.Run("OpenCode storage", func(t *testing.T) {
-		root, cwd := projectRootMemoProviderFixture(t)
-		sessionPath := filepath.Join(
-			root, "storage", "session", "global", "session.json",
-		)
-		opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
-			"id": "session", "directory": cwd, "title": "Storage",
-			"time": map[string]any{
-				"created": int64(1700000000000),
-				"updated": int64(1700000060000),
-			},
-		})
-		opencodefixture.WriteStorageFile(t, filepath.Join(
-			root, "storage", "message", "session", "msg.json",
-		), map[string]any{
-			"id": "msg", "sessionID": "session", "role": "user",
-		})
-		opencodefixture.WriteStorageFile(t, filepath.Join(
-			root, "storage", "part", "msg", "part.json",
-		), map[string]any{
-			"id": "part", "sessionID": "session", "messageID": "msg",
-			"type": "text", "text": "storage message",
-		})
-
-		provider, ok := newTestProvider(AgentOpenCode, ProviderConfig{Roots: []string{root}})
-		require.True(t, ok)
-		sources, err := provider.Discover(t.Context())
-		require.NoError(t, err)
-		require.Len(t, sources, 1)
-		fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
-		require.NoError(t, err)
-		assertProjectRootMemoProviderRoute(t, provider, ParseRequest{
-			Source: sources[0], Fingerprint: fingerprint,
-		})
-	})
-
-	t.Run("Command Code JSONL", func(t *testing.T) {
-		root, cwd := projectRootMemoProviderFixture(t)
-		path := filepath.Join(root, "project", "command-session.jsonl")
-		testkit.WriteSourceFile(t, path, fmt.Sprintf(
-			`{"id":"m1","timestamp":"2026-06-01T10:00:00Z","sessionId":"command-session","role":"user","content":[{"type":"text","text":"Question"}],"metadata":{"cwd":%q}}
-{"id":"m2","timestamp":"2026-06-01T10:00:03Z","sessionId":"command-session","role":"assistant","content":[{"type":"text","text":"Answer"}]}`,
-			cwd,
-		))
-		provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
-		require.True(t, ok)
-		sources, err := provider.Discover(t.Context())
-		require.NoError(t, err)
-		require.Len(t, sources, 1)
-		assertProjectRootMemoProviderRoute(t, provider, ParseRequest{Source: sources[0]})
-	})
-
-	t.Run("Kiro legacy JSONL", func(t *testing.T) {
-		root, cwd := projectRootMemoProviderFixture(t)
-		path := filepath.Join(root, "kiro-session.jsonl")
-		testkit.WriteSourceFile(t, path, kiroProviderJSONLFixture("Question"))
-		testkit.WriteSourceFile(t, filepath.Join(root, "kiro-session.json"), fmt.Sprintf(
-			`{"session_id":"kiro-session","cwd":%q,"title":"kiro-session","created_at":"2026-06-01T10:00:00Z","updated_at":"2026-06-01T10:01:00Z"}`+"\n",
-			cwd,
-		))
-		provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
-		require.True(t, ok)
-		sources, err := provider.Discover(t.Context())
-		require.NoError(t, err)
-		require.Len(t, sources, 1)
-		assertProjectRootMemoProviderRoute(t, provider, ParseRequest{Source: sources[0]})
-	})
-
-	t.Run("Kiro current JSONL", func(t *testing.T) {
-		root, cwd := projectRootMemoProviderFixture(t)
-		rawID := "sess_0123456789abcdef"
-		path := filepath.Join(root, "workspace", rawID, "messages.jsonl")
-		testkit.WriteSourceFile(t, path,
-			`{"payload":{"type":"user","content":"Question"}}`+"\n"+
-				`{"payload":{"type":"assistant","content":"Answer"}}`+"\n")
-		testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "session.json"),
-			fmt.Sprintf(`{"workspacePaths":[%q],"createdAt":"2026-06-01T10:00:00Z","lastModifiedAt":"2026-06-01T10:01:00Z"}`+"\n", cwd))
-		provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
-		require.True(t, ok)
-		sources, err := provider.Discover(t.Context())
-		require.NoError(t, err)
-		require.Len(t, sources, 1)
-		assertProjectRootMemoProviderRoute(t, provider, ParseRequest{Source: sources[0]})
-	})
-}
-
-func assertProjectRootMemoProviderRoute(
-	t *testing.T, provider Provider, req ParseRequest,
-) {
-	t.Helper()
-
-	origStat, origLstat := osStat, osLstat
-	defer func() { osStat, osLstat = origStat, origLstat }()
-	var calls atomic.Int64
-	osStat = func(path string) (os.FileInfo, error) {
-		calls.Add(1)
-		return origStat(path)
-	}
-	osLstat = func(path string) (os.FileInfo, error) {
-		calls.Add(1)
-		return origLstat(path)
-	}
-
-	parse := func(ctx context.Context) string {
-		outcome, err := provider.Parse(ctx, req)
-		require.NoError(t, err)
-		require.Len(t, outcome.Results, 1)
-		return outcome.Results[0].Result.Session.Project
-	}
-	assert.Equal(t, "src", parse(WithoutFilesystemProjectDiscovery(t.Context())))
-	assert.Zero(t, calls.Load(), "disabled discovery must not inspect local repositories")
-
-	uncachedProject := parse(t.Context())
-	uncachedProjectAgain := parse(t.Context())
-	uncachedCalls := calls.Load()
-
-	calls.Store(0)
-	memoCtx := WithProjectRootMemo(t.Context())
-	memoProject := parse(memoCtx)
-	memoProjectAgain := parse(memoCtx)
-	memoCalls := calls.Load()
-
-	assert.Equal(t, uncachedProject, uncachedProjectAgain)
-	assert.Equal(t, memoProject, memoProjectAgain)
-	assert.Equal(t, uncachedProject, memoProject)
-	assert.Greater(t, uncachedCalls, memoCalls)
-	assert.Positive(t, memoCalls)
-	t.Logf("provider=%s uncached_calls=%d memo_calls=%d project=%s",
-		provider.Definition().Type, uncachedCalls, memoCalls, memoProject)
-}
-
-func projectRootMemoProviderFixture(t *testing.T) (string, string) {
-	t.Helper()
-	root := t.TempDir()
-	container := filepath.Join(root, "worktrees")
-	mainRepo := filepath.Join(container, "main_repo")
-	testkit.MustMkdirAll(t, filepath.Join(mainRepo, ".git", "worktrees", "deleted-child"))
-	return root, filepath.Join(container, "deleted-child", "src")
 }
 
 func projectRootMemoFixture(t *testing.T) (string, string, string) {

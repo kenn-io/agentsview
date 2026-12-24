@@ -15,146 +15,158 @@ import (
 // that holds transcript content, so the fuzzer explores the parser instead
 // of SQLite's file format.
 
-func init() {
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentFreebuffDesktop,
-		place: placeFreebuffDesktopFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "freebuff-desktop/parts.json", want: "List the notes."},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentGoose,
-		place: placeGooseFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "goose/text_message.json", want: "Inspect the authentication flow."},
-			{file: "goose/tool_turn.json", want: "Checking the auth package."},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentForge,
-		place: placeForgeFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "forge/conversation.json", want: "Add a retry to the HTTP client."},
-			{file: "forge/user_only.json", want: "Explain the build script."},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentDevin,
-		place: placeDevinFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "devin/transcript.json", want: "Fix the login bug"},
-			{file: "devin/user_only.json", want: "Summarize the README"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentPiebald,
-		place: placePiebaldFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "piebald/tool_input.json", want: "go test ./internal/auth/..."},
-			{file: "piebald/plain_text.txt", want: "Please fix the flaky login test"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentWarp,
-		place: placeWarpFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "warp/conversation_data.json", want: "[Bash]"},
-			{file: "warp/read_only.json", want: "[Read]"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentZCode,
-		place: placeZCodeFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "zcode/text_part.json", want: "Fix the login bug."},
-			{file: "zcode/tool_use_part.json", want: "internal/auth/session.go"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentCrush,
-		place: placeCrushFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "crush/user_parts.json", want: "Review the auth flow please."},
-			{file: "crush/tool_parts.json", want: "Reading the handler now."},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentZed,
-		place: placeZedFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "zed/thread.json", want: "Generate the record scaffold"},
-			{file: "zed/user_only.json", want: "Explain the failing test"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentShelley,
-		place: placeShelleyFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "shelley/user_llm_data.json", want: "Add a Shelley parser"},
-			{file: "shelley/agent_llm_data.json", want: "Listing the directory first."},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentKiro,
-		place: placeKiroFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "kiro_sqlite/standard_payload.json", want: "Build the Kiro parser"},
-			{file: "kiro_sqlite/overlap_payload.json", want: "Current store should win"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentKiroIDE,
-		place: placeKiroIDEFuzzInput,
-		seeds: []providerFuzzSeed{
-			{file: "kiro-ide/old_format.chat", want: "Rename the config loader"},
-			{file: "kiro-ide/new_format.json", want: "Add pagination to the list endpoint"},
-		},
-	})
-	registerProviderFuzzTarget(providerFuzzTarget{
-		agent: AgentPoolside,
-		path:  "trajectories/trajectory-standalone_0e4ba1a2-6f43-4c47-9c35-4d1f2c3b8a10.ndjson",
-		seeds: []providerFuzzSeed{
-			{file: "poolside/trajectory.ndjson", want: "Read the config file"},
-			{file: "poolside/simple.ndjson", want: "Hello, can you help me?"},
-		},
-	})
+var fuzzFreebuffDesktop = providerFuzzTarget{
+	newFactory: NewFreebuffDesktopProviderFactory,
+	agent:      AgentFreebuffDesktop,
+	place:      placeFreebuffDesktopFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "freebuff-desktop/parts.json", want: "List the notes."},
+	},
 }
 
-func FuzzProviderGoose(f *testing.F) { fuzzProvider(f, AgentGoose) }
-
-func FuzzProviderForge(f *testing.F) { fuzzProvider(f, AgentForge) }
-
-func FuzzProviderDevin(f *testing.F) { fuzzProvider(f, AgentDevin) }
-
-func FuzzProviderPiebald(f *testing.F) { fuzzProvider(f, AgentPiebald) }
-
-func FuzzProviderWarp(f *testing.F) { fuzzProvider(f, AgentWarp) }
-
-func FuzzProviderZCode(f *testing.F) { fuzzProvider(f, AgentZCode) }
-
-func FuzzProviderCrush(f *testing.F) { fuzzProvider(f, AgentCrush) }
-
-func FuzzProviderZed(f *testing.F) { fuzzProvider(f, AgentZed) }
-
-func FuzzProviderShelley(f *testing.F) { fuzzProvider(f, AgentShelley) }
-
-func FuzzProviderKiro(f *testing.F) { fuzzProvider(f, AgentKiro) }
-
-func FuzzProviderKiroIDE(f *testing.F) { fuzzProvider(f, AgentKiroIDE) }
-
-func FuzzProviderPoolside(f *testing.F) { fuzzProvider(f, AgentPoolside) }
-
-// openProviderFuzzDB creates a SQLite database at path with schema applied.
-// The caller closes it before the provider reads the file.
-func openProviderFuzzDB(t *testing.T, path, schema string) *sql.DB {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	db := openProviderFuzzSQLite(t, path)
-	_, err := db.ExecContext(t.Context(), schema)
-	require.NoError(t, err)
-	return db
+var fuzzGoose = providerFuzzTarget{
+	newFactory: NewGooseProviderFactory,
+	agent:      AgentGoose,
+	place:      placeGooseFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "goose/text_message.json", want: "Inspect the authentication flow."},
+		{file: "goose/tool_turn.json", want: "Checking the auth package."},
+	},
 }
+
+var fuzzForge = providerFuzzTarget{
+	newFactory: NewForgeProviderFactory,
+	agent:      AgentForge,
+	place:      placeForgeFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "forge/conversation.json", want: "Add a retry to the HTTP client."},
+		{file: "forge/user_only.json", want: "Explain the build script."},
+	},
+}
+
+var fuzzDevin = providerFuzzTarget{
+	newFactory: NewDevinProviderFactory,
+	agent:      AgentDevin,
+	place:      placeDevinFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "devin/transcript.json", want: "Fix the login bug"},
+		{file: "devin/user_only.json", want: "Summarize the README"},
+	},
+}
+
+var fuzzPiebald = providerFuzzTarget{
+	newFactory: NewPiebaldProviderFactory,
+	agent:      AgentPiebald,
+	place:      placePiebaldFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "piebald/tool_input.json", want: "go test ./internal/auth/..."},
+		{file: "piebald/plain_text.txt", want: "Please fix the flaky login test"},
+	},
+}
+
+var fuzzWarp = providerFuzzTarget{
+	newFactory: NewWarpProviderFactory,
+	agent:      AgentWarp,
+	place:      placeWarpFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "warp/conversation_data.json", want: "[Bash]"},
+		{file: "warp/read_only.json", want: "[Read]"},
+	},
+}
+
+var fuzzZCode = providerFuzzTarget{
+	newFactory: NewZcodeProviderFactory,
+	agent:      AgentZCode,
+	place:      placeZCodeFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "zcode/text_part.json", want: "Fix the login bug."},
+		{file: "zcode/tool_use_part.json", want: "internal/auth/session.go"},
+	},
+}
+
+var fuzzCrush = providerFuzzTarget{
+	newFactory: NewCrushProviderFactory,
+	agent:      AgentCrush,
+	place:      placeCrushFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "crush/user_parts.json", want: "Review the auth flow please."},
+		{file: "crush/tool_parts.json", want: "Reading the handler now."},
+	},
+}
+
+var fuzzZed = providerFuzzTarget{
+	newFactory: NewZedProviderFactory,
+	agent:      AgentZed,
+	place:      placeZedFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "zed/thread.json", want: "Generate the record scaffold"},
+		{file: "zed/user_only.json", want: "Explain the failing test"},
+	},
+}
+
+var fuzzShelley = providerFuzzTarget{
+	newFactory: NewShelleyProviderFactory,
+	agent:      AgentShelley,
+	place:      placeShelleyFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "shelley/user_llm_data.json", want: "Add a Shelley parser"},
+		{file: "shelley/agent_llm_data.json", want: "Listing the directory first."},
+	},
+}
+
+var fuzzKiro = providerFuzzTarget{
+	newFactory: NewKiroProviderFactory,
+	agent:      AgentKiro,
+	place:      placeKiroFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "kiro_sqlite/standard_payload.json", want: "Build the Kiro parser"},
+		{file: "kiro_sqlite/overlap_payload.json", want: "Current store should win"},
+	},
+}
+
+var fuzzKiroIDE = providerFuzzTarget{
+	newFactory: NewKiroIDEProviderFactory,
+	agent:      AgentKiroIDE,
+	place:      placeKiroIDEFuzzInput,
+	seeds: []providerFuzzSeed{
+		{file: "kiro-ide/old_format.chat", want: "Rename the config loader"},
+		{file: "kiro-ide/new_format.json", want: "Add pagination to the list endpoint"},
+	},
+}
+
+var fuzzPoolside = providerFuzzTarget{
+	newFactory: NewPoolsideProviderFactory,
+	agent:      AgentPoolside,
+	path:       "trajectories/trajectory-standalone_0e4ba1a2-6f43-4c47-9c35-4d1f2c3b8a10.ndjson",
+	seeds: []providerFuzzSeed{
+		{file: "poolside/trajectory.ndjson", want: "Read the config file"},
+		{file: "poolside/simple.ndjson", want: "Hello, can you help me?"},
+	},
+}
+
+func FuzzProviderGoose(f *testing.F) { fuzzProvider(f, fuzzGoose) }
+
+func FuzzProviderForge(f *testing.F) { fuzzProvider(f, fuzzForge) }
+
+func FuzzProviderDevin(f *testing.F) { fuzzProvider(f, fuzzDevin) }
+
+func FuzzProviderPiebald(f *testing.F) { fuzzProvider(f, fuzzPiebald) }
+
+func FuzzProviderWarp(f *testing.F) { fuzzProvider(f, fuzzWarp) }
+
+func FuzzProviderZCode(f *testing.F) { fuzzProvider(f, fuzzZCode) }
+
+func FuzzProviderCrush(f *testing.F) { fuzzProvider(f, fuzzCrush) }
+
+func FuzzProviderZed(f *testing.F) { fuzzProvider(f, fuzzZed) }
+
+func FuzzProviderShelley(f *testing.F) { fuzzProvider(f, fuzzShelley) }
+
+func FuzzProviderKiro(f *testing.F) { fuzzProvider(f, fuzzKiro) }
+
+func FuzzProviderKiroIDE(f *testing.F) { fuzzProvider(f, fuzzKiroIDE) }
+
+func FuzzProviderPoolside(f *testing.F) { fuzzProvider(f, fuzzPoolside) }
 
 // placeGooseFuzzInput stores the input as messages.content_json for a user
 // row and an assistant row, since Goose reads tool requests and responses
@@ -335,7 +347,7 @@ func placeKiroIDEFuzzInput(t *testing.T, root string, data []byte) {
 		"workspace-sessions", "encoded-workspace", "0e4ba1a2-6f43-4c47-9c35-4d1f2c3b8a10.json"), data)
 }
 
-func FuzzProviderFreebuffDesktop(f *testing.F) { fuzzProvider(f, AgentFreebuffDesktop) }
+func FuzzProviderFreebuffDesktop(f *testing.F) { fuzzProvider(f, fuzzFreebuffDesktop) }
 
 func placeFreebuffDesktopFuzzInput(t *testing.T, root string, data []byte) {
 	t.Helper()

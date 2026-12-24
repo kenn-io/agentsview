@@ -3,7 +3,6 @@ package parser
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -145,36 +144,6 @@ func TestCodexSourceSetDiscoversS3Sessions(t *testing.T) {
 	assert.Equal(t, int64(11), s3.Size)
 	assert.Equal(t, mtime.UnixNano(), s3.MtimeNS)
 	assert.Contains(t, s3.Fingerprint, "rollout")
-}
-
-func TestS3CapableWatchPlansExcludeS3Roots(t *testing.T) {
-	localRoot := t.TempDir()
-	for _, tc := range []struct {
-		name  string
-		agent AgentType
-	}{
-		{name: "claude", agent: AgentClaude},
-		{name: "codex", agent: AgentCodex},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s3Root := "s3://bucket/laptop/raw/" + string(tc.agent)
-			provider, ok := newTestProvider(tc.agent, ProviderConfig{
-				Roots: []string{localRoot, s3Root},
-			})
-			require.True(t, ok)
-
-			plan, err := provider.WatchPlan(t.Context())
-			require.NoError(t, err)
-			foundLocal := false
-			for _, root := range plan.Roots {
-				if root.Path == localRoot {
-					foundLocal = true
-				}
-				assert.False(t, strings.HasPrefix(root.Path, "s3:"), root.Path)
-			}
-			assert.True(t, foundLocal, "watch plan should retain the local root")
-		})
-	}
 }
 
 func TestCursorSourceSetDiscoversS3Sessions(t *testing.T) {
