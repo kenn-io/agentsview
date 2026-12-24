@@ -1550,3 +1550,21 @@ func TestCopilotShutdownReplyWithoutModel(t *testing.T) {
 	require.Len(t, results[0].UsageEvents, 1)
 	assert.Equal(t, "other", results[0].UsageEvents[0].Model)
 }
+
+func TestParseCopilotSession_RepeatedBillDoesNotCoverLaterReceipt(t *testing.T) {
+	path := writeCopilotJSONL(t,
+		`{"type":"session.start","timestamp":"2026-09-01T12:00:00Z"}`,
+		`{"type":"user.message","data":{"content":"Hello"}}`,
+		`{"type":"session.shutdown","timestamp":"2026-09-01T12:01:00Z","data":{"totalNanoAiu":100000000,"modelMetrics":{"gpt-5.4":{"usage":{"outputTokens":7}}}}}`,
+		`{"type":"session.usage_record","timestamp":"2026-09-01T12:02:00Z","data":{"usage":{"model":"gpt-5.4","outputTokens":12,"copilotUsage":{"totalNanoAiu":200000000}}}}`,
+		`{"type":"session.shutdown","timestamp":"2026-09-01T12:03:00Z","data":{"totalNanoAiu":100000000}}`,
+	)
+	sess, _, events, err := parseCopilotTestSession(t, path, "local")
+	require.NoError(t, err)
+	require.NotNil(t, sess)
+	assert.Equal(t, 19, sess.TotalOutputTokens)
+	require.NotEmpty(t, events)
+	for _, event := range events {
+		assert.Nil(t, event.Cost, "the earlier bill would suppress estimates for the later call")
+	}
+}

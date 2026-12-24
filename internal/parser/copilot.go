@@ -516,7 +516,6 @@ func (b *copilotSessionBuilder) handleShutdown(
 	}
 
 	if hasReportedCost {
-		b.receiptAfterReportedCost = false
 		cost := copilotCost(totalNanoAiu.Int())
 		hasModels := len(events) > 0
 		if n := len(b.charges); !hasModels && n > 0 {
@@ -525,6 +524,7 @@ func (b *copilotSessionBuilder) handleShutdown(
 				return
 			}
 		}
+		b.receiptAfterReportedCost = false
 		// Replace the cumulative total even when the new value is zero.
 		b.clearReportedCost()
 		if !hasModels {
