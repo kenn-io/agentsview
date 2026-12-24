@@ -157,8 +157,9 @@ The image listens on `0.0.0.0` inside the container, does not open a browser,
 and requires bearer-token authentication. Those defaults come from environment
 variables, so flags you pass, such as `--port 9000`, keep them. On first start
 the image generates a token and stores it in `/data/config.toml`; read it with
-`docker exec <container> grep auth_token /data/config.toml`, or supply your own
-through a mounted secret file named by `AGENTSVIEW_AUTH_TOKEN_FILE`. See the
+`docker cp <container>:/data/config.toml - | tar -xO | grep auth_token`, or
+supply your own through a mounted secret file named by
+`AGENTSVIEW_AUTH_TOKEN_FILE`. See the
 [container deployment guide](https://agentsview.io/docs/configuration/#container-deployment)
 for every variable.
 
@@ -170,9 +171,10 @@ docker compose -f docker-compose.prod.yaml up -d
 
 The included compose file persists the agentsview data directory in a named
 volume and mounts Claude, Codex, Forge, and OpenCode session roots read-only.
-The container runs as root, so prefer a named volume for `/data` over a host
-bind mount; if you do bind-mount, pre-create the directory with the desired
-ownership to avoid root-owned files in your home directory.
+The container runs as UID and GID 1000, which must be able to read your session
+directories and write `/data`. If `id -u` prints another number, or an older
+image created your data volume as root, see
+[Container user](https://agentsview.io/docs/configuration/#container-user).
 
 The examples publish the UI on loopback only (`127.0.0.1`), and every request
 needs the bearer token. Publish the port beyond localhost only intentionally.

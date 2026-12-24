@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -26,6 +26,20 @@ The latest release is
   `AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE`, and `AGENTSVIEW_MEMORY_PG` now select
   the archive under any profile unless an explicit target flag (`--server`,
   `--server-token-file`, `--pg`, or `--local`) overrides them.
+- **Breaking change:** The container image now runs as UID and GID 1000. Root owns
+  existing data volumes, so the new image stops with a permission error until you
+  stop the container and run this once, with your volume name in place of
+  `agentsview-data`:
+  `docker run --rm -v agentsview-data:/data debian:stable-slim chown -R 1000:1000 /data`.
+  If your sessions belong to another UID, start the container with
+  `--user "$(id -u):$(id -g)"` and use that owner in the command. If you use SSH
+  hosts, mount the key directory at `/home/agentsview/.ssh`, owned by the same
+  user. `--user 0:0` keeps the old behavior. See
+  [Container user](/docs/configuration/#container-user).
+- The container image is now distroless: it has no package manager and no tools
+  such as `grep` or `apt-get`. Read the generated token with
+  `docker cp <container>:/data/config.toml - | tar -xO | grep auth_token`.
+  Images built from this one need to add programs with `COPY --from`.
 - Hybrid history search in the command palette and the bundled memory
   skill/agent now excludes automated sessions by default, matching the search
   API. In the command palette, Hybrid follows the sidebar's **Include automated

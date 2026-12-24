@@ -2,6 +2,11 @@ services:
   agentsview:
     image: ghcr.io/kenn-io/agentsview:latest
     restart: unless-stopped
+    # The image runs as 1000:1000. If your UID or GID differs, set yours here and
+    # mount a host directory that you own at /data. An existing volume from an
+    # image that ran as root needs one command before you upgrade. For both, see
+    # https://agentsview.io/docs/configuration/#container-user
+    # user: "1001:1001"
     ports:
       - "127.0.0.1:8080:8080"
     environment:

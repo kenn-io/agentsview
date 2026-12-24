@@ -538,8 +538,14 @@ These validation rules fail closed:
   stops startup, so one place owns the embedding recipe.
 
 Because the image's API requires a bearer token, an unauthenticated
-`GET /api/ping` returns 401. For a container health check, use a TCP check on
-the listener port or treat 401 as alive.
+`GET /api/ping` returns 401. For a health check from outside the container, use
+a TCP check on the listener port or treat 401 as alive.
+
+The image has no package manager and none of the usual command-line tools, such
+as `cat`, `grep`, or `curl`. Run `agentsview` commands with
+`docker exec <container> agentsview ...`, and copy files out with `docker cp`.
+To add a program to an image built from this one, copy it from another build
+stage with `COPY --from`.
 
 To keep the PostgreSQL password out of the URL, mount a
 [passfile](https://www.postgresql.org/docs/current/libpq-pgpass.html) and set
@@ -549,11 +555,50 @@ every connection. The PostgreSQL driver ignores a missing passfile, so a missing
 mount shows up as a PostgreSQL authentication error rather than an error naming
 the file.
 
+### Container user
+
+The image runs as UID and GID 1000, the first user account on most Linux hosts.
+That user must be able to read every mounted session directory and write `/data`.
+AgentsView stops with an error if it cannot use `/data`, or if it can read none
+of the files in a mounted session directory.
+
+**Upgrade from an image that ran as root.** The image ran as root through
+version 0.52.0, so root owns the files in an existing data volume. Stop the
+container, then change the owner once. This keeps your archive and token:
+
+```bash
+docker run --rm -v agentsview-data:/data debian:stable-slim chown -R 1000:1000 /data
+```
+
+Replace `agentsview-data` with your volume name or the absolute path of your host
+directory. Docker Compose puts the project name in front of the volume name, such
+as `agentsview_agentsview-data`; `docker volume ls` prints it.
+
+**Your UID is not 1000.** Agents often create session files that only you can
+read. If `id -u` prints another number, run the container as yourself and keep
+`/data` in a host directory that you own:
+
+```bash
+mkdir -p "$HOME/agentsview-data"
+docker run --rm -p 127.0.0.1:8080:8080 \
+  --user "$(id -u):$(id -g)" \
+  -v "$HOME/agentsview-data:/data" \
+  -v "$HOME/.claude/projects:/agents/claude:ro" \
+  -e CLAUDE_PROJECTS_DIR=/agents/claude \
+  ghcr.io/kenn-io/agentsview:latest
+```
+
+To keep an existing volume instead, change its owner with the command above and
+your own UID and GID in place of `1000:1000`. In Docker Compose, set `user:`. In
+Kubernetes, set `runAsUser` and `fsGroup`.
+
+`--user 0:0` still runs the container as root and needs no ownership change.
+
 ### SSH hosts from a container
 
 The image includes an SSH client, so a containerized AgentsView can collect
 sessions from [SSH remote hosts](/docs/remote-access/#ssh-remote-sync). The
-container runs as root and reads its SSH settings from `/root/.ssh`. Give it a
+container's user reads its SSH settings from `/home/agentsview/.ssh`. Give it a
 dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
 
 1. Create a directory, for example `container-ssh/`, holding only:
@@ -567,24 +612,24 @@ dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
    Host devbox
        HostName devbox.example.com
        User collector
-       IdentityFile /root/.ssh/id_ed25519
+       IdentityFile ~/.ssh/id_ed25519
        IdentitiesOnly yes
        StrictHostKeyChecking yes
    ```
 
-1. Make the files owned by root inside the container. OpenSSH refuses a
-   `config` owned by anyone else with `Bad owner or permissions`, even on a
-   read-only mount. With rootful Docker on Linux:
+1. Make the files owned by the container's user. OpenSSH refuses a `config`
+   owned by anyone except that user or root with `Bad owner or permissions`, even
+   on a read-only mount. With rootful Docker on Linux:
 
    ```bash
-   sudo chown -R 0:0 container-ssh
+   sudo chown -R 1000:1000 container-ssh
    sudo chmod 0700 container-ssh
    sudo chmod 0600 container-ssh/id_ed25519 container-ssh/config
    sudo chmod 0644 container-ssh/known_hosts
    ```
 
-   With rootless Docker or user namespace remapping, container root maps to a
-   different host user. Use that user's UID and GID in place of `0:0`.
+   With rootless Docker or user namespace remapping, the container's UID 1000 maps
+   to a different host user. Use that user's UID and GID in place of `1000:1000`.
 
 1. Add the host to the container's `config.toml`:
 
@@ -598,7 +643,7 @@ dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
 
    ```bash
    docker run --rm --entrypoint ssh \
-     --mount type=bind,src="$PWD/container-ssh",dst=/root/.ssh,readonly \
+     --mount type=bind,src="$PWD/container-ssh",dst=/home/agentsview/.ssh,readonly \
      ghcr.io/kenn-io/agentsview:latest -o BatchMode=yes devbox true
    ```
 
@@ -606,13 +651,25 @@ dedicated key, not your personal `~/.ssh` directory or an SSH agent socket.
 
    ```bash
    docker run --rm \
-     --mount type=bind,src="$PWD/container-ssh",dst=/root/.ssh,readonly \
+     --mount type=bind,src="$PWD/container-ssh",dst=/home/agentsview/.ssh,readonly \
      --mount type=bind,src="$PWD/agentsview-data",dst=/data \
      ghcr.io/kenn-io/agentsview:latest source sync --host devbox
    ```
 
-Add the same `/root/.ssh` mount to your long-running container and set
-`interval` on the entry to sync on a schedule.
+Add the same `.ssh` mount to your long-running container and set `interval` on
+the entry to sync on a schedule.
+
+OpenSSH looks up its user in `/etc/passwd` and exits with `No user exists for uid`
+if there is no entry. If you run the container as another UID, make that UID the
+owner of `container-ssh` and give it an entry that names the same home directory:
+
+```bash
+echo "agentsview:x:$(id -u):$(id -g)::/home/agentsview:/sbin/nologin" > container-passwd
+```
+
+Mount that file with
+`--mount type=bind,src="$PWD/container-passwd",dst=/etc/passwd,readonly`. With
+`--user 0:0`, OpenSSH reads `/root/.ssh`, as in older images.
 
 The container's key can run any command as the remote account. In
 `authorized_keys`, the options `from=`, `no-port-forwarding`,
