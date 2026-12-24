@@ -7,6 +7,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -655,6 +656,9 @@ func ApplyToolObservations(messages []Message, observations []ToolObservation) {
 func ExtractToolCallRows(messages []Message) []signals.ToolCallRow {
 	rows := make([]signals.ToolCallRow, 0)
 	for _, message := range messages {
+		if message.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			continue
+		}
 		for callIndex, call := range message.ToolCalls {
 			RestoreToolCallResultContent(&call)
 			status := ""

@@ -125,6 +125,10 @@ func PatchToolCallRowsWithContentFailures(
 			}
 			occurrence := occurrences[call.ToolUseID]
 			occurrences[call.ToolUseID] = occurrence + 1
+			// Staged keys count withdrawn calls, but signal rows omit them.
+			if message.SourceSubtype == parser.SourceSubtypeWithdrawn {
+				continue
+			}
 			if verdict, ok := failures[db.StagedToolCallKey(call.ToolUseID, occurrence)]; ok {
 				rows[index].ContentFailure = verdict.Failure
 				rows[index].ContentFailureKnown = true

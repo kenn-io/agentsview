@@ -2049,3 +2049,13 @@ func TestDirectBackendSyncVirtualPath(t *testing.T) {
 		assert.Equal(t, prompt, *detail.FirstMessage)
 	}
 }
+
+func TestToolCallsOmitWithdrawnTurns(t *testing.T) {
+	t.Parallel()
+	svc, env := newDirectTestSvc(t)
+	dbtest.SeedWithdrawnTurns(t, env.db)
+	list, err := svc.ToolCalls(t.Context(), "withdrawn-turns")
+	require.NoError(t, err)
+	assert.Empty(t, list.ToolCalls)
+	assert.Zero(t, list.Count)
+}
