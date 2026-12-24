@@ -223,6 +223,21 @@ func (db *DB) sessionOutcomeStats(ctx context.Context, f StatsFilter, tz *time.L
 	return stats, nil
 }
 
+// Keep the raw range indexable. Within a UTC second, the bare second
+// sorts before every fraction and the Z suffix sorts after every fraction.
+// Strip Z for the exact comparisons so 00Z precedes 00.25Z.
+func statsWindowSQL(col string, from, to time.Time) (string, []any) {
+	from, to = from.UTC(), to.UTC()
+	instant := "rtrim(" + col + ", 'Z')"
+	return col + " >= ? AND " + col + " <= ? AND " +
+		instant + " >= ? AND " + instant + " < ?", []any{
+		from.Format("2006-01-02T15:04:05"),
+		to.Format(time.RFC3339),
+		strings.TrimSuffix(from.Format(time.RFC3339Nano), "Z"),
+		strings.TrimSuffix(to.Format(time.RFC3339Nano), "Z"),
+	}
+}
+
 func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents bool) (string, []any) {
 	// Use the same COALESCE(NULLIF(started_at, ''), created_at)
 	// expression as the rest of the analytics code so sessions whose
@@ -241,40 +256,12 @@ func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents b
 		// Keep the same wide-window scan plan as buildWhereWithDate.
 		dateCol = "+" + dateCol
 	}
-	// Window membership compares instants, not timestamp text. started_at
-	// and created_at are UTC RFC3339Nano: a whole second ("...00Z") sorts
-	// after its fractional seconds ("...00.25Z") because '.' < 'Z', so a
-	// bound formatted as RFC3339Nano drops the first fraction of a boundary
-	// second from the later window (and counts it in the earlier one).
-	// Removing the trailing Z makes a whole second a prefix of its
-	// fractional values and orders the fractions by their digits, at any
-	// RFC3339Nano precision.
-	//
-	// The untrimmed dateCol range stays as a coarse range so short windows
-	// still seek idx_sessions_effective_start. It covers the whole boundary
-	// seconds; the trimmed range makes the exact instant cut (start
-	// inclusive, end exclusive).
-	trimmedDateCol := "rtrim(" + dateCol + ", 'Z')"
-	coarseFrom := from.UTC().Truncate(time.Second).
-		Format("2006-01-02T15:04:05")
-	coarseTo := to.UTC().Truncate(time.Second).Add(time.Second).
-		Format("2006-01-02T15:04:05")
-	exactFrom := strings.TrimSuffix(from.UTC().Format(time.RFC3339Nano), "Z")
-	exactTo := strings.TrimSuffix(to.UTC().Format(time.RFC3339Nano), "Z")
+	window, args := statsWindowSQL(dateCol, from, to)
 	preds := []string{
 		"message_count > 0",
 		RelationshipExclusionSQL(includeSubagents, false, ""),
 		"deleted_at IS NULL",
-		dateCol + " >= ?",
-		dateCol + " < ?",
-		trimmedDateCol + " >= ?",
-		trimmedDateCol + " < ?",
-	}
-	args := []any{
-		coarseFrom,
-		coarseTo,
-		exactFrom,
-		exactTo,
+		window,
 	}
 	if f.ApplyDefaultVisibility {
 		visibilityBuilder := NewQueryBuilder(SQLiteQueryDialect(), len(args))
@@ -1251,10 +1238,8 @@ func (db *DB) accumulateHourlyUTC(
 	perHour map[string]*TemporalHourlyUTCEntry,
 ) error {
 	ph, args := InPlaceholders(sessionIDs)
-	args = append(args,
-		from.UTC().Format(time.RFC3339Nano),
-		to.UTC().Format(time.RFC3339Nano),
-	)
+	window, bounds := statsWindowSQL("m.timestamp", from, to)
+	args = append(args, bounds...)
 	q := `SELECT
 			strftime('%Y-%m-%dT%H:00:00Z', m.timestamp) AS utc_hour,
 			m.session_id
@@ -1265,8 +1250,7 @@ func (db *DB) accumulateHourlyUTC(
 			AND m.source_subtype <> 'tool_result'
 			AND m.timestamp IS NOT NULL
 			AND m.timestamp != ''
-			AND m.timestamp >= ?
-			AND m.timestamp < ?`
+			AND ` + window
 	rows, err := db.getReader().QueryContext(ctx, q, args...)
 	if err != nil {
 		return fmt.Errorf("querying temporal hourly_utc: %w", err)
