@@ -112,8 +112,7 @@ The installer detects your OS and architecture, downloads the latest release
 from GitHub Releases, verifies the SHA-256 checksum, and installs the binary.
 
 On macOS and Linux, it installs to `/usr/local/bin` when that directory is
-writable, or `~/.local/bin` otherwise. Set `AGENTSVIEW_INSTALL_DIR` to install
-somewhere else. If the install directory isn't in `PATH`, the installer adds it
+writable, or `~/.local/bin` otherwise. If the install directory isn't in `PATH`, the installer adds it
 to your bash, zsh, or fish startup files. To leave those files alone, set
 `AGENTSVIEW_NO_MODIFY_PATH=1`:
 
