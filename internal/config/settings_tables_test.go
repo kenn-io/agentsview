@@ -60,6 +60,7 @@ endpoint = "https://one.example/v1"
 Endpoint = "https://two.example/v1"`, "multiple spellings"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			cfg := recallSetupConfig(t, tc.source)
 			setup := RecallExtractSetup{Enabled: true, Model: "new"}
 			if tc.name != "endpoint" {
