@@ -1804,7 +1804,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		b.cacheRd += cacheRdTok
 
 		if missing {
-			unpriced.Add(r.sessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
+			sides.AddUnpriced(unpriced, r.sessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
 		}
 		sc := sessionCosts[r.sessionID]
 		if sc.estimated == nil {

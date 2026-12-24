@@ -2085,6 +2085,15 @@ func (s *UsagePairwiseSides) MarkDifference(model, project, winnerModel, winnerP
 	}
 }
 
+// AddUnpriced records a row without a rate and requires a filtered read for its
+// model, because a later session total can drop the row from unpriced.
+func (s *UsagePairwiseSides) AddUnpriced(unpriced UnpricedUsage, session, date, model, project, agent, branch string, attributed bool) {
+	unpriced.Add(session, date, model, project, agent, branch, attributed)
+	if s != nil {
+		s.Models.MarkInexact(model)
+	}
+}
+
 // Side combines raw ranking values, including session unions for model groups.
 // A filtered read must supply values whose totals cannot be derived exactly.
 func (s *UsagePairwiseSides) Side(dimension string, values []string) (DailyUsageResult, bool) {

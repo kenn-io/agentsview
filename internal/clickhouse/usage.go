@@ -2022,7 +2022,7 @@ func (s *Store) dailyUsageForCatalog(
 		b.cacheCr += r.CacheCr
 		b.cacheRd += r.CacheRd
 		if missing {
-			unpriced.Add(r.SessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
+			sides.AddUnpriced(unpriced, r.SessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
 		}
 		sc := sessionCosts[r.SessionID]
 		if sc.estimated == nil {

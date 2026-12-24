@@ -74,9 +74,20 @@ func TestDailyUsagePairwiseReportedCost(t *testing.T) {
 	assert.Equal(t, 1, project.SessionCounts.Total)
 }
 
+// testDBPricing prices models so their ranked sides stay exact.
+func testDBPricing(t *testing.T, models ...string) *DB {
+	d := testDB(t)
+	rates := map[string]config.CustomModelRate{}
+	for _, model := range models {
+		rates[model] = config.CustomModelRate{InputMicrodollarsPerMTok: 1000000}
+	}
+	d.SetCustomPricing(rates)
+	return d
+}
+
 func TestDailyUsagePairwiseSnapshotAttribution(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := testDBPricing(t, "model-a", "model-b")
 	seedUsageSnapshotSession(t, d, "earlier", "project-a", "2026-08-10T09:00:00Z", 0, 10, "model-a")
 	seedUsageSnapshotSession(t, d, "later", "project-b", "2026-08-10T10:00:00Z", 0, 20, "model-a")
 	insertMessages(t, d, Message{SessionID: "earlier", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-10T09:05:00Z", Model: "model-b", TokenUsage: []byte(`{"input_tokens":40}`)})
@@ -121,4 +132,25 @@ func TestDailyUsagePairwiseDuplicateAndCursor(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, 30, cursor.Totals.InputTokens)
 	assert.Zero(t, cursor.SessionCounts.Total)
+}
+
+func TestPairwiseUnpricedModelWithSessionTotal(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	reported := money.MustParseDollars("3")
+	for _, id := range []string{"copilot", "recorded"} {
+		insertSession(t, d, id, "project", func(s *Session) { s.Agent = id; s.StartedAt = Ptr("2026-08-10T08:00:00Z") })
+		event := UsageEvent{Source: "shutdown", Model: "unknown-gateway", InputTokens: 30, Cost: &reported,
+			CostStatus: "exact", OccurredAt: "2026-08-10T09:00:00Z", DedupKey: id}
+		if id == "copilot" {
+			event.CostSource = CopilotReportedCostSource
+		}
+		require.NoError(t, d.ReplaceSessionUsageEvents(t.Context(), id, []UsageEvent{event}))
+	}
+	ranking, err := d.GetDailyUsage(t.Context(), UsageFilter{Timezone: "UTC", PairwiseSides: true})
+	require.NoError(t, err)
+	require.Empty(t, ranking.UnpricedModels)
+	require.NotNil(t, ranking.Pairwise)
+	_, ok := ranking.Pairwise.Side("model", []string{"unknown-gateway"})
+	assert.False(t, ok)
 }

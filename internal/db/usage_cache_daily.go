@@ -148,7 +148,7 @@ func (db *DB) assembleDailyUsageFacts(
 			return DailyUsageResult{}, fmt.Errorf("recording daily usage pricing: %w", err)
 		}
 		if missing && group.hasTokens() {
-			unpriced.Add(group.SessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
+			facts.PairwiseEvidence.AddUnpriced(unpriced, group.SessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
 		}
 	}
 

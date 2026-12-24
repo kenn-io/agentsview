@@ -1393,15 +1393,10 @@ func (b *directBackend) UsagePairwiseComparison(
 	return &out, nil
 }
 
-// usagePairwiseSideUnpriced reports whether a selected model or project has
-// unpriced usage. Ranked sides omit pricing marks.
+// usagePairwiseSideUnpriced reports whether a selected project has unpriced
+// usage. Ranked sides already mark unpriced models inexact.
 func usagePairwiseSideUnpriced(ranking db.DailyUsageResult, dimension string, values []string) bool {
-	if dimension == "model" {
-		return slices.ContainsFunc(ranking.UnpricedModels, func(model string) bool {
-			return slices.Contains(values, model)
-		})
-	}
-	return slices.ContainsFunc(ranking.Daily, func(day db.DailyUsageEntry) bool {
+	return dimension == "project" && slices.ContainsFunc(ranking.Daily, func(day db.DailyUsageEntry) bool {
 		return slices.ContainsFunc(day.ProjectBreakdowns, func(p db.ProjectBreakdown) bool {
 			return p.Unpriced && slices.ContainsFunc(values, func(v string) bool { return export.SafeProjectDisplayLabel(v) == p.Project })
 		})
