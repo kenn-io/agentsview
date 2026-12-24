@@ -1,4 +1,4 @@
-package server
+package launch
 
 import (
 	"context"
@@ -168,7 +168,7 @@ func TestResumeInRex(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := resumeInRex(t.Context(), tt.rex.run, testRexBin,
+			err := ResumeInRex(t.Context(), tt.rex.run, testRexBin,
 				"session-1", tt.cmd, tt.cwd, tt.fork)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantCalls, tt.rex.calls)
@@ -185,7 +185,7 @@ func TestResumeInRexKeepsQuotedArgumentWhole(t *testing.T) {
 		}
 		return nil, nil
 	}
-	err := resumeInRex(t.Context(), run, testRexBin, "chat-1",
+	err := ResumeInRex(t.Context(), run, testRexBin, "chat-1",
 		"cursor agent --resume chat-1 --workspace '/work/my app'", "", false)
 	require.NoError(t, err)
 	assert.Equal(t, []string{
@@ -219,7 +219,7 @@ func TestResumeInRexReportsFailure(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			err := resumeInRex(t.Context(), tt.rex.run, testRexBin,
+			err := ResumeInRex(t.Context(), tt.rex.run, testRexBin,
 				"session-1", "claude --resume session-1", "", false)
 			require.EqualError(t, err, tt.wantErr)
 			assert.NotContains(t, tt.rex.calls, "open -a Rex",

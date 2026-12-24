@@ -26,6 +26,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/consolewindow"
 )
@@ -1263,17 +1264,12 @@ func formatDateShort(ts *string) string {
 	return t.Format("20060102")
 }
 
-func sanitizeFilename(name string) string {
-	re := regexp.MustCompile(`[^\w.\-]`)
-	return re.ReplaceAllString(name, "_")
-}
-
 func insightExportStem(insight *db.Insight) string {
 	dateRange := strings.ReplaceAll(insight.DateFrom, "-", "")
 	if insight.DateTo != "" && insight.DateTo != insight.DateFrom {
 		dateRange += "-" + strings.ReplaceAll(insight.DateTo, "-", "")
 	}
-	return sanitizeFilename(fmt.Sprintf(
+	return pathutil.SanitizeFilename(fmt.Sprintf(
 		"insight-%s-%s-%s",
 		insight.Type,
 		insightProjectLabel(insight.Project),

@@ -1,4 +1,4 @@
-package server
+package launch
 
 import (
 	"context"
@@ -13,16 +13,16 @@ import (
 	"go.kenn.io/kit/consolewindow"
 )
 
-// rexOpenerID identifies Rex, a terminal that is driven through its rex
+// RexOpenerID identifies Rex, a terminal that is driven through its rex
 // CLI. Rex keeps, for each block (a pane), the command its program reported
 // for starting it again, so a session that is already open can be found by
 // its id and focused instead of being resumed a second time.
-const rexOpenerID = "rex"
+const RexOpenerID = "rex"
 
 // commandRunner runs a short-lived command and returns its standard output.
 type commandRunner func(ctx context.Context, name string, args ...string) ([]byte, error)
 
-func runCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
+func RunCommand(ctx context.Context, name string, args ...string) ([]byte, error) {
 	out, err := consolewindow.CommandContext(ctx, name, args...).Output()
 	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && len(exitErr.Stderr) > 0 {
 		return out, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exitErr.Stderr)))
@@ -38,11 +38,11 @@ type rexResumeRecords struct {
 	} `json:"records"`
 }
 
-// resumeInRex shows a session in Rex. When a block already runs the session
+// ResumeInRex shows a session in Rex. When a block already runs the session
 // it focuses that block. Otherwise it runs cmd in a new window (a tab) of the
 // first session Rex lists. A fork always gets a new window, because the fork
 // is a new session even when its parent is open.
-func resumeInRex(
+func ResumeInRex(
 	ctx context.Context, run commandRunner, rexBin string,
 	sessionID, cmd, cwd string, fork bool,
 ) error {

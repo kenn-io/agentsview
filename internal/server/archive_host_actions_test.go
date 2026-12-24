@@ -4,27 +4,17 @@ import (
 	"net/http"
 	"os/exec"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/launch"
 )
 
 func TestDetachedArchiveDirectoryAndResumeRequests(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	bin, err := exec.LookPath("go")
 	require.NoError(t, err)
-	openerCacheMu.Lock()
-	previous, previousTime := openerCache, openerCacheAt
-	openerCache = []Opener{{ID: "test-opener", Kind: "editor", Bin: bin}}
-	openerCacheAt = time.Now()
-	openerCacheMu.Unlock()
-	t.Cleanup(func() {
-		openerCacheMu.Lock()
-		openerCache, openerCacheAt = previous, previousTime
-		openerCacheMu.Unlock()
-	})
 	for _, detached := range []bool{false, true} {
 		name := "ordinary archive"
 		if detached {
@@ -32,6 +22,9 @@ func TestDetachedArchiveDirectoryAndResumeRequests(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f := newSyncRouteFixture(t)
+			f.srv.detectOpeners = func() []launch.Opener {
+				return []launch.Opener{{ID: "test-opener", Kind: "editor", Bin: bin}}
+			}
 			ctx := t.Context()
 			path := t.TempDir()
 			f.srv.cfg.Terminal.Mode = "clipboard"

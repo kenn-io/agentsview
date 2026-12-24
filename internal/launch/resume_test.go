@@ -1,4 +1,4 @@
-package server
+package launch
 
 import (
 	"encoding/base64"
@@ -55,7 +55,7 @@ func TestShellQuote(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := shellQuote(tt.in)
+			got := ShellQuote(tt.in)
 			assert.Equal(t, tt.want, got)
 		})
 	}
@@ -63,22 +63,22 @@ func TestShellQuote(t *testing.T) {
 
 func TestResumeCommandAugureCode(t *testing.T) {
 	t.Parallel()
-	assert.True(t, resumeAgentNeedsModel("augure-code"))
+	assert.True(t, ResumeAgentNeedsModel("augure-code"))
 
 	// Model selection mirrors the frontend: codex-shaped -m flag,
 	// omitted when the session has no eligible model usage.
-	cmd := resumeCommand("augure-code", resumeAgents["augure-code"], "sess-1", "")
+	cmd := resumeCommand("augure-code", ResumeAgents["augure-code"], "sess-1", "")
 	assert.Equal(t, "augure resume sess-1", cmd)
 
-	cmd = resumeCommand("augure-code", resumeAgents["augure-code"], "run-1", "ossington-5")
+	cmd = resumeCommand("augure-code", ResumeAgents["augure-code"], "run-1", "ossington-5")
 	assert.Equal(t, "augure resume run-1 -m ossington-5", cmd)
 }
 
 func TestResumeCommandOpenInterpreter(t *testing.T) {
 	t.Parallel()
-	assert.True(t, resumeAgentNeedsModel("open-interpreter"))
+	assert.True(t, ResumeAgentNeedsModel("open-interpreter"))
 
-	tmpl := resumeAgents["open-interpreter"]
+	tmpl := ResumeAgents["open-interpreter"]
 	assert.Equal(t, "interpreter resume sess-1",
 		resumeCommand("open-interpreter", tmpl, "sess-1", ""))
 	assert.Equal(t, "interpreter resume run-1 -m 'glm-5.2'",
@@ -87,14 +87,14 @@ func TestResumeCommandOpenInterpreter(t *testing.T) {
 
 func TestResumeCommandAltSession(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "gemini --resume abc", resumeCommand("gemini", resumeAgents["gemini"], "abc_alt-0a1b2c3d4e5f6a7b", ""))
-	assert.Equal(t, "gemini --resume abc_alt-notahash", resumeCommand("gemini", resumeAgents["gemini"], "abc_alt-notahash", ""))
-	assert.Equal(t, "amp --resume abc_alt-0a1b2c3d4e5f6a7b", resumeCommand("amp", resumeAgents["amp"], "abc_alt-0a1b2c3d4e5f6a7b", ""))
+	assert.Equal(t, "gemini --resume abc", resumeCommand("gemini", ResumeAgents["gemini"], "abc_alt-0a1b2c3d4e5f6a7b", ""))
+	assert.Equal(t, "gemini --resume abc_alt-notahash", resumeCommand("gemini", ResumeAgents["gemini"], "abc_alt-notahash", ""))
+	assert.Equal(t, "amp --resume abc_alt-0a1b2c3d4e5f6a7b", resumeCommand("amp", ResumeAgents["amp"], "abc_alt-0a1b2c3d4e5f6a7b", ""))
 }
 
 func TestResumeCommandCopilotSubagent(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "copilot --resume=parent", resumeCommand("copilot", resumeAgents["copilot"], "parent:subagent:worker", ""))
+	assert.Equal(t, "copilot --resume=parent", resumeCommand("copilot", ResumeAgents["copilot"], "parent:subagent:worker", ""))
 }
 
 func TestResumeCommandCodexRevertPage(t *testing.T) {
@@ -121,7 +121,7 @@ func TestResumeCommandCodexRevertPage(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, resumeCommand(tt.agent, resumeAgents[tt.agent], tt.rawID, ""))
+			assert.Equal(t, tt.want, resumeCommand(tt.agent, ResumeAgents[tt.agent], tt.rawID, ""))
 		})
 	}
 }
@@ -133,7 +133,7 @@ func TestCommandWithDir(t *testing.T) {
 		{`C:\work\it's`, `Set-Location -LiteralPath 'C:\work\it''s' -ErrorAction Stop; agy`},
 		{`\\server\share`, `Set-Location -LiteralPath '\\server\share' -ErrorAction Stop; agy`},
 	} {
-		assert.Equal(t, tc.want, commandWithDir("agy", tc.dir))
+		assert.Equal(t, tc.want, CommandWithDir("agy", tc.dir))
 	}
 }
 
@@ -158,10 +158,10 @@ func TestClaudeMessagePointResponseCommandUsesPOSIXShellOffWindows(
 	cwd := t.TempDir()
 	promptPath := filepath.Join(t.TempDir(), "prompt file.txt")
 
-	got := claudeMessagePointResponseCommand(promptPath, true, cwd, "linux")
+	got := ClaudeMessagePointResponseCommand(promptPath, true, cwd, "linux")
 
-	want := "cd " + shellQuote(cwd) + " && claude --dangerously-skip-permissions < " +
-		shellQuote(promptPath) + "; rm -f -- " + shellQuote(promptPath)
+	want := "cd " + ShellQuote(cwd) + " && claude --dangerously-skip-permissions < " +
+		ShellQuote(promptPath) + "; rm -f -- " + ShellQuote(promptPath)
 	assert.Equal(t, want, got)
 }
 
@@ -171,7 +171,7 @@ func TestClaudeMessagePointResponseCommandUsesPowerShellOnWindows(
 	promptPath := `C:\Users\Ada\AppData\Local\Temp\prompt's file.txt`
 	cwd := `C:\Users\Ada\source\agentsview`
 
-	got := claudeMessagePointResponseCommand(
+	got := ClaudeMessagePointResponseCommand(
 		promptPath, true, cwd, "windows",
 	)
 
@@ -307,7 +307,7 @@ func TestLaunchClaudeDesktop(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd := launchClaudeDesktop(t.Context(), tt.sessionID, tt.cwd)
+			cmd := ClaudeDesktop(t.Context(), tt.sessionID, tt.cwd)
 			require.NotEmpty(t, cmd.Path,
 				"expected non-empty command path")
 			// The command should be "open <url>".
@@ -770,7 +770,7 @@ func TestResolveSessionDir(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := resolveSessionDir(tt.session)
+			got := ResolveSessionDir(tt.session)
 			if tt.want == "" {
 				assert.Empty(t, got,
 					"resolveSessionDir() = %q, want empty", got)
@@ -956,7 +956,7 @@ func TestResolveSessionDirDoesNotUseCursorLastWorkingDirHint(t *testing.T) {
 			string(lastDirJSON)+`}}]}}`+"\n",
 	), 0o644))
 
-	got := resolveSessionDir(&db.Session{
+	got := ResolveSessionDir(&db.Session{
 		Agent:    "cursor",
 		Project:  "li_tools",
 		FilePath: &cursorTranscript,
@@ -1100,7 +1100,7 @@ func TestResolveSessionDirCursorProjectFallbackCanonicalizesSymlink(t *testing.T
 		t.Skipf("symlink not supported: %v", err)
 	}
 
-	got := resolveSessionDir(&db.Session{
+	got := ResolveSessionDir(&db.Session{
 		Agent:   "cursor",
 		Project: linkProject,
 	})
@@ -1170,7 +1170,7 @@ func TestResumeLaunchCwd(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := resumeLaunchCwd(
+			got := ResumeLaunchCwd(
 				tt.agent, tt.openerID, tt.goos, cwd,
 			)
 			assert.Equal(t, tt.want, got)
@@ -1240,7 +1240,7 @@ func TestDetectTerminalFindsProgramMissingFromPathOnWindows(t *testing.T) {
 	}
 	t.Setenv("PATH", t.TempDir())
 
-	bin, _, _, err := detectTerminal("x", "", config.TerminalConfig{
+	bin, _, _, err := DetectTerminal("x", "", config.TerminalConfig{
 		Mode: "custom", CustomBin: "powershell.exe",
 	})
 	require.NoError(t, err)
@@ -1251,18 +1251,18 @@ func TestResumeCommandQuotedAppliesQuote(t *testing.T) {
 	t.Parallel()
 	quote := func(v string) string { return "<" + v + ">" }
 	assert.Equal(t, "pi --session <abc>",
-		resumeCommandQuoted("pi", "pi --session %s", "abc", "", quote))
+		ResumeCommandQuoted("pi", "pi --session %s", "abc", "", quote))
 	assert.Equal(t, "claude --resume <abc> --model <m>",
-		resumeCommandQuoted("claude", "claude --resume %s", "abc", "m", quote))
+		ResumeCommandQuoted("claude", "claude --resume %s", "abc", "m", quote))
 }
 
 func TestWindowsDefaultTerminal(t *testing.T) {
 	t.Parallel()
 	auto := config.TerminalConfig{Mode: "auto"}
 	custom := config.TerminalConfig{Mode: "custom", CustomBin: "x"}
-	assert.True(t, windowsDefaultTerminal("windows", auto))
-	assert.False(t, windowsDefaultTerminal("windows", custom))
-	assert.True(t, windowsDefaultTerminal("windows",
+	assert.True(t, WindowsDefaultTerminal("windows", auto))
+	assert.False(t, WindowsDefaultTerminal("windows", custom))
+	assert.True(t, WindowsDefaultTerminal("windows",
 		config.TerminalConfig{Mode: "custom"}))
-	assert.False(t, windowsDefaultTerminal("linux", auto))
+	assert.False(t, WindowsDefaultTerminal("linux", auto))
 }

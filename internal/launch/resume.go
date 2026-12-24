@@ -1,4 +1,4 @@
-package server
+package launch
 
 import (
 	"bufio"
@@ -22,13 +22,14 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/pathenv"
 )
 
-// resumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
-type resumeRequest struct {
+// ResumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
+type ResumeRequest struct {
 	SkipPermissions bool   `json:"skip_permissions,omitempty"`
 	ForkSession     bool   `json:"fork_session,omitempty"`
 	FromOrdinal     *int   `json:"from_ordinal,omitempty"`
@@ -36,8 +37,8 @@ type resumeRequest struct {
 	OpenerID        string `json:"opener_id,omitempty"`
 }
 
-// resumeResponse is the JSON response for a resume request.
-type resumeResponse struct {
+// ResumeResponse is the JSON response for a resume request.
+type ResumeResponse struct {
 	Launched bool   `json:"launched"`
 	Terminal string `json:"terminal,omitempty"`
 	Command  string `json:"command"`
@@ -45,12 +46,12 @@ type resumeResponse struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// resumeAgents maps agent type strings to their resume command templates.
+// ResumeAgents maps agent type strings to their resume command templates.
 // The %s placeholder is replaced with the (quoted) session ID. TraeX ships the
 // traex, traecli, and trae-cli aliases; the shortest is used. The Augure Code
 // agent's command is the vendor's own `augure resume` CLI, not the agent id,
 // and Open Interpreter installs as `interpreter`.
-var resumeAgents = map[string]string{
+var ResumeAgents = map[string]string{
 	"claude":           "claude --resume %s",
 	"codex":            "codex resume %s",
 	"traex":            "traex resume %s",
@@ -68,9 +69,9 @@ var resumeAgents = map[string]string{
 
 const syntheticModel = "<synthetic>"
 
-// resumeCLISessionID returns the session id the agent's CLI knows the
+// ResumeCLISessionID returns the session id the agent's CLI knows the
 // session by, which can differ from the id the archive stores it under.
-func resumeCLISessionID(agent, rawID string) string {
+func ResumeCLISessionID(agent, rawID string) string {
 	// Claude appends the fork entry ID to the session UUID in the archive.
 	if agent == "claude" && len(rawID) > 37 && rawID[36] == '-' && uuid.Validate(rawID[:36]) == nil {
 		return rawID[:36]
@@ -90,18 +91,18 @@ func resumeCLISessionID(agent, rawID string) string {
 }
 
 func resumeCommand(agent, tmpl, rawID, model string) string {
-	return resumeCommandQuoted(agent, tmpl, rawID, model, shellQuote)
+	return ResumeCommandQuoted(agent, tmpl, rawID, model, ShellQuote)
 }
 
-// resumeCommandQuoted builds the resume command with quote applied to
+// ResumeCommandQuoted builds the resume command with quote applied to
 // every argument value, so the result matches the target shell's syntax.
-func resumeCommandQuoted(
+func ResumeCommandQuoted(
 	agent, tmpl, rawID, model string, quote func(string) string,
 ) string {
-	rawID = resumeCLISessionID(agent, rawID)
+	rawID = ResumeCLISessionID(agent, rawID)
 	codexFormat := parser.IsCodexFormatAgent(parser.AgentType(agent))
 	cmd := fmt.Sprintf(tmpl, quote(rawID))
-	if !resumeAgentNeedsModel(agent) {
+	if !ResumeAgentNeedsModel(agent) {
 		return cmd
 	}
 	if model == "" {
@@ -116,11 +117,11 @@ func resumeCommandQuoted(
 	return cmd
 }
 
-func resumeAgentNeedsModel(agent string) bool {
+func ResumeAgentNeedsModel(agent string) bool {
 	return agent == "claude" || parser.IsCodexFormatAgent(parser.AgentType(agent))
 }
 
-func primaryResumeModel(counts []db.ModelCount) string {
+func PrimaryResumeModel(counts []db.ModelCount) string {
 	best := ""
 	bestN := 0
 	for _, count := range counts {
@@ -174,8 +175,8 @@ var terminalCandidates = []struct {
 	{"x-terminal-emulator", []string{"-e"}},
 }
 
-// shellQuote applies POSIX single-quote escaping.
-func shellQuote(s string) string {
+// ShellQuote applies POSIX single-quote escaping.
+func ShellQuote(s string) string {
 	// Simple IDs: alphanumeric + hyphens need no quoting,
 	// but a leading '-' must always be quoted to prevent
 	// the value being interpreted as a CLI flag.
@@ -195,36 +196,36 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }
 
-func commandWithCwd(cmd, cwd string) string {
-	if !isDir(cwd) {
+func CommandWithCwd(cmd, cwd string) string {
+	if !IsDir(cwd) {
 		return cmd
 	}
-	return commandWithDir(cmd, cwd)
+	return CommandWithDir(cmd, cwd)
 }
 
-// commandWithDir enters dir before cmd in the shell of the machine that
+// CommandWithDir enters dir before cmd in the shell of the machine that
 // recorded it: PowerShell for a drive or UNC path, POSIX sh otherwise.
-func commandWithDir(cmd, dir string) string {
+func CommandWithDir(cmd, dir string) string {
 	if dir == "" {
 		return cmd
 	}
-	if windowsPath(dir) {
+	if WindowsPath(dir) {
 		return fmt.Sprintf("Set-Location -LiteralPath %s -ErrorAction Stop; %s", shellquote.PowerShell(dir), cmd)
 	}
-	return fmt.Sprintf("cd %s && %s", shellQuote(dir), cmd)
+	return fmt.Sprintf("cd %s && %s", ShellQuote(dir), cmd)
 }
 
-// powerShellArg quotes like shellQuote, but with PowerShell's rules where
+// PowerShellArg quotes like ShellQuote, but with PowerShell's rules where
 // quoting is needed.
-func powerShellArg(s string) string {
-	if q := shellQuote(s); q == s {
+func PowerShellArg(s string) string {
+	if q := ShellQuote(s); q == s {
 		return s
 	}
 	return shellquote.PowerShell(s)
 }
 
-// windowsPath reports whether s is a Windows drive or UNC path.
-func windowsPath(s string) bool {
+// WindowsPath reports whether s is a Windows drive or UNC path.
+func WindowsPath(s string) bool {
 	return len(s) >= 3 && ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':' && (s[2] == '\\' || s[2] == '/') || strings.HasPrefix(s, `\\`)
 }
 
@@ -232,21 +233,21 @@ func commandWithCleanup(cmd, cleanupPath string) string {
 	if cleanupPath == "" {
 		return cmd
 	}
-	return cmd + "; rm -f -- " + shellQuote(cleanupPath)
+	return cmd + "; rm -f -- " + ShellQuote(cleanupPath)
 }
 
-func claudeMessagePointLaunchCommand(
+func ClaudeMessagePointLaunchCommand(
 	promptPath string, skipPermissions bool,
 ) string {
 	cmd := "claude"
 	if skipPermissions {
 		cmd += " --dangerously-skip-permissions"
 	}
-	cmd += " < " + shellQuote(promptPath)
+	cmd += " < " + ShellQuote(promptPath)
 	return commandWithCleanup(cmd, promptPath)
 }
 
-func claudeMessagePointResponseCommand(
+func ClaudeMessagePointResponseCommand(
 	promptPath string, skipPermissions bool, cwd string, goos string,
 ) string {
 	if goos == "windows" {
@@ -254,8 +255,8 @@ func claudeMessagePointResponseCommand(
 			promptPath, skipPermissions, cwd,
 		)
 	}
-	return commandWithCwd(
-		claudeMessagePointLaunchCommand(promptPath, skipPermissions),
+	return CommandWithCwd(
+		ClaudeMessagePointLaunchCommand(promptPath, skipPermissions),
 		cwd,
 	)
 }
@@ -263,14 +264,14 @@ func claudeMessagePointResponseCommand(
 func claudeMessagePointWindowsCommand(
 	promptPath string, skipPermissions bool, cwd string,
 ) string {
-	script := claudeMessagePointWindowsScript(
+	script := ClaudeMessagePointWindowsScript(
 		promptPath, skipPermissions, cwd,
 	)
 	return "powershell.exe -NoProfile -EncodedCommand " +
 		powerShellEncodedCommand(script)
 }
 
-func claudeMessagePointWindowsScript(
+func ClaudeMessagePointWindowsScript(
 	promptPath string, skipPermissions bool, cwd string,
 ) string {
 	var b strings.Builder
@@ -313,7 +314,7 @@ func claudeMessagePointPromptPath(sessionID string, ordinal int) (string, error)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	prefix := sanitizeFilename(
+	prefix := pathutil.SanitizeFilename(
 		fmt.Sprintf("%s-ordinal-%d-", sessionID, ordinal),
 	)
 	f, err := os.CreateTemp(dir, prefix+"*.txt")
@@ -327,13 +328,13 @@ func claudeMessagePointPromptPath(sessionID string, ordinal int) (string, error)
 	return f.Name(), nil
 }
 
-// messagesBeforeFork returns the conversation that a session cut from the middle
+// MessagesBeforeFork returns the conversation that a session cut from the middle
 // of a Claude transcript shares with the sessions it branched from. Its own rows
 // start after the branch, so they do not hold it. complete is false when the
 // archive cannot show where a session joins its parent, such as for a parent
 // that was deleted.
-func (s *Server) messagesBeforeFork(
-	ctx context.Context, session *db.Session, msgs []db.Message,
+func MessagesBeforeFork(
+	ctx context.Context, store db.Store, session *db.Session, msgs []db.Message,
 ) (before []db.Message, complete bool, err error) {
 	seen := map[string]bool{}
 	for first := true; ; first = false {
@@ -346,7 +347,7 @@ func (s *Server) messagesBeforeFork(
 		var parent *db.Session
 		if source != "" && !seen[source] {
 			seen[source] = true
-			if parent, err = s.db.GetSessionFull(ctx, source); err != nil {
+			if parent, err = store.GetSessionFull(ctx, source); err != nil {
 				return nil, false, err
 			}
 			if parent != nil && parent.DeletedAt != nil {
@@ -365,7 +366,7 @@ func (s *Server) messagesBeforeFork(
 		if parent == nil || len(msgs) == 0 {
 			return before, !startsLate, nil
 		}
-		parentMsgs, err := s.db.GetAllMessages(ctx, parent.ID)
+		parentMsgs, err := store.GetAllMessages(ctx, parent.ID)
 		if err != nil {
 			return nil, false, err
 		}
@@ -485,7 +486,7 @@ func renderClaudeMessagePointMessage(msg db.Message) string {
 	return strings.Join(parts, "\n\n")
 }
 
-func writeClaudeMessagePointPrompt(
+func WriteClaudeMessagePointPrompt(
 	session *db.Session, before, msgs []db.Message, complete bool, ordinal int,
 ) (string, error) {
 	path, err := claudeMessagePointPromptPath(session.ID, ordinal)
@@ -499,18 +500,18 @@ func writeClaudeMessagePointPrompt(
 	return path, nil
 }
 
-// resumeLaunchCwd returns the cwd a terminal launcher should apply for
+// ResumeLaunchCwd returns the cwd a terminal launcher should apply for
 // a resume command. Cursor resumes still need the terminal shell to
 // start in the last working directory even when --workspace points the
 // CLI at the session's workspace root.
-func resumeLaunchCwd(agent, openerID, goos, cwd string) string {
+func ResumeLaunchCwd(agent, openerID, goos, cwd string) string {
 	return cwd
 }
 
-// detectTerminal finds a suitable terminal emulator and builds the
+// DetectTerminal finds a suitable terminal emulator and builds the
 // full argument list to launch the given command. Returns the
 // executable path, args, a user-facing display name, and any error.
-func detectTerminal(
+func DetectTerminal(
 	cmd string, cwd string, tc config.TerminalConfig,
 ) (bin string, args []string, name string, err error) {
 	// The new terminal inherits this process's PATH, so pick up agents
@@ -566,7 +567,7 @@ func detectTerminalDarwin(
 	// Check for iTerm2 first, then fall back to Terminal.app.
 	// Use osascript to tell the app to open a new window and run
 	// the command.
-	script := commandWithCwd(cmd, cwd)
+	script := CommandWithCwd(cmd, cwd)
 
 	// Try iTerm2 first.
 	if _, err := exec.LookPath("osascript"); err == nil {
@@ -716,12 +717,12 @@ func resolveCursorResumePaths(
 	return workspaceDir, workspaceDir
 }
 
-func resolveResumePaths(session *db.Session) (launchDir, workspaceDir string) {
+func ResolveResumePaths(session *db.Session) (launchDir, workspaceDir string) {
 	if session.Agent == "antigravity-cli" {
 		return session.Cwd, ""
 	}
 	if session.Agent != "cursor" {
-		return resolveSessionDir(session), ""
+		return ResolveSessionDir(session), ""
 	}
 	return resolveCursorResumePaths(
 		session, cursorLastWorkingDir(session),
@@ -772,7 +773,7 @@ func resolveCursorWorkspaceDirWithHint(
 // working_directory so resumed chats reopen in the same shell cwd
 // they last used instead of a generic workspace root.
 func resolveResumeDir(session *db.Session) string {
-	launchDir, _ := resolveResumePaths(session)
+	launchDir, _ := ResolveResumePaths(session)
 	return launchDir
 }
 
@@ -786,16 +787,16 @@ func isVirtualSessionPath(path string) bool {
 	return false
 }
 
-// resolveSessionDir returns an existing directory for launch operations.
-func resolveSessionDir(session *db.Session) string {
-	return resolveSessionPath(session, isDir)
+// ResolveSessionDir returns an existing directory for launch operations.
+func ResolveSessionDir(session *db.Session) string {
+	return ResolveSessionPath(session, IsDir)
 }
 
-// resolveSessionPath selects the first accepted candidate in metadata order:
+// ResolveSessionPath selects the first accepted candidate in metadata order:
 // embedded cwd, cached cwd, Cursor's resolved workspace, then project. Virtual
 // DB-backed file paths skip source-file reads. Cursor reconstruction still
 // returns only an existing resolved workspace.
-func resolveSessionPath(session *db.Session, accept func(string) bool) string {
+func ResolveSessionPath(session *db.Session, accept func(string) bool) string {
 	if session.FilePath != nil && !isVirtualSessionPath(*session.FilePath) {
 		if cwd := readSessionCwd(*session.FilePath); accept(cwd) {
 			return cwd
@@ -828,12 +829,12 @@ func resolveCursorWorkspaceDir(session *db.Session) string {
 }
 
 func normalizeCursorDir(path string) string {
-	if !isDir(path) {
+	if !IsDir(path) {
 		return ""
 	}
 	clean := filepath.Clean(path)
 	resolved, err := filepath.EvalSymlinks(clean)
-	if err != nil || !isDir(resolved) {
+	if err != nil || !IsDir(resolved) {
 		return clean
 	}
 	resolved = filepath.Clean(resolved)
@@ -842,14 +843,14 @@ func normalizeCursorDir(path string) string {
 		publicPath := filepath.Clean(
 			strings.TrimPrefix(resolved, "/private"),
 		)
-		if isDir(publicPath) {
+		if IsDir(publicPath) {
 			return publicPath
 		}
 	}
 	return resolved
 }
 
-func isDir(path string) bool {
+func IsDir(path string) bool {
 	if !filepath.IsAbs(path) {
 		return false
 	}
@@ -860,10 +861,10 @@ func isDir(path string) bool {
 	return info.IsDir()
 }
 
-// windowsDefaultTerminal reports whether a launch uses the built-in
+// WindowsDefaultTerminal reports whether a launch uses the built-in
 // Windows PowerShell terminal, which needs PowerShell syntax. Custom
 // terminals keep the command they were given.
-func windowsDefaultTerminal(goos string, tc config.TerminalConfig) bool {
+func WindowsDefaultTerminal(goos string, tc config.TerminalConfig) bool {
 	return goos == "windows" &&
 		(tc.Mode != "custom" || tc.CustomBin == "")
 }
@@ -956,15 +957,15 @@ func buildTerminalArgs(bin, cmd string) []string {
 	}
 }
 
-// launchResumeInOpener builds an exec.Cmd that runs a shell command
+// ResumeInOpener builds an exec.Cmd that runs a shell command
 // inside the terminal identified by the opener. Returns nil if the
 // opener kind is not "terminal" (or "action" for special openers like
 // Claude Desktop) or the terminal is not supported.
-func launchResumeInOpener(ctx context.Context,
+func ResumeInOpener(ctx context.Context,
 	o Opener, agent, cmd, cwd string,
 ) *exec.Cmd {
 	if o.ID == "claude-desktop" {
-		return nil // handled separately via launchClaudeDesktop
+		return nil // handled separately via ClaudeDesktop
 	}
 	if o.Kind != "terminal" {
 		return nil
@@ -989,9 +990,9 @@ func launchResumeInOpener(ctx context.Context,
 
 func resumeDarwinCommand(agent, cmd, cwd string) string {
 	if agent == "antigravity-cli" {
-		return commandWithDir(cmd, cwd)
+		return CommandWithDir(cmd, cwd)
 	}
-	return commandWithCwd(cmd, cwd)
+	return CommandWithCwd(cmd, cwd)
 }
 
 // launchResumeDarwin launches a resume command in a macOS terminal
@@ -1074,10 +1075,10 @@ func launchResumeDarwin(ctx context.Context,
 	}
 }
 
-// launchClaudeDesktop builds an exec.Cmd that opens a Claude Code
+// ClaudeDesktop builds an exec.Cmd that opens a Claude Code
 // session in Claude Desktop via the claude:// URL scheme. The URL
 // format is claude://resume?session={id}&cwd={path}.
-func launchClaudeDesktop(ctx context.Context, sessionID string, cwd string) *exec.Cmd {
+func ClaudeDesktop(ctx context.Context, sessionID string, cwd string) *exec.Cmd {
 	u := "claude://resume?session=" + url.QueryEscape(sessionID)
 	if cwd != "" {
 		u += "&cwd=" + url.QueryEscape(cwd)
