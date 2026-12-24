@@ -1244,7 +1244,7 @@ type contextMessage struct {
 	Ordinal   int    `json:"ordinal"`
 	Role      string `json:"role"`
 	Content   string `json:"content"`
-	IsSystem  bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
+	IsSystem  bool   `json:"is_system,omitzero"`
 }
 
 // toContextMessages converts a match's context window. With excludeSystem it
