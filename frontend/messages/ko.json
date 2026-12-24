@@ -395,6 +395,7 @@
   "shared_failed_to_load": "불러오기 실패",
   "subagent_inline_loading": "불러오는 중...",
   "subagent_inline_no_messages": "메시지 없음",
+  "subagent_inline_first_messages": "전체 메시지 {total}개 중 처음 {shown}개",
   "skill_block_label": "스킬: {name}",
   "tool_block_copy_input": "입력 복사",
   "tool_block_copied_input": "입력이 복사되었습니다",

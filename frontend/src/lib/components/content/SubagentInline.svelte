@@ -8,7 +8,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   import {
     isAbortError,
   } from "../../api/runtime.js";
-  import { formatTokenUsage } from "../../utils/format.js";
+  import { formatFullCount, formatTokenUsage } from "../../utils/format.js";
   import { sessionDisplayId } from "../../utils/sessionDisplayId.js";
   import { computeMainModel } from "../../utils/model.js";
   import { modelAliases } from "../../stores/modelAliases.svelte.js";
@@ -30,6 +30,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   interface Props {
     sessionId: string;
   }
+
+  // One page of the messages API, which is all this inline view loads.
+  const MESSAGE_LIMIT = 1000;
 
   let { sessionId }: Props = $props();
   let expanded = $state(false);
@@ -88,7 +91,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
       const [resp, meta] = await Promise.all([
         SessionsService.getApiV1SessionsByIdMessages(
               { id: sessionId },
-              { limit: 1000 },
+              { limit: MESSAGE_LIMIT },
               { signal },
             ),
         (SessionsService.getApiV1SessionsById({ id: sessionId }, { signal })).catch((e) => {
@@ -120,6 +123,17 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     tokenSourceSession
       ? m.subagent_inline_message_count({
           count: tokenSourceSession.message_count,
+        })
+      : null,
+  );
+  // Some agents' stored counts run above the rows of a complete list, so only a
+  // full page is reported as cut off.
+  let cutOffLabel = $derived(
+    messages && messages.length >= MESSAGE_LIMIT && tokenSourceSession &&
+    tokenSourceSession.message_count > messages.length
+      ? m.subagent_inline_first_messages({
+          shown: formatFullCount(messages.length),
+          total: formatFullCount(tokenSourceSession.message_count),
         })
       : null,
   );
@@ -191,6 +205,9 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     <div class="subagent-messages">
       {#if fileReferences.enabled}
         <div class="subagent-status">{m.docbank_subagent_open_session()}</div>
+      {/if}
+      {#if cutOffLabel}
+        <div class="subagent-status">{cutOffLabel}</div>
       {/if}
       {#if loading}
         <div class="subagent-status">{m.subagent_inline_loading()}</div>

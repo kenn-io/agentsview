@@ -408,6 +408,7 @@
   "shared_failed_to_load": "Failed to load",
   "subagent_inline_loading": "Loading...",
   "subagent_inline_no_messages": "No messages",
+  "subagent_inline_first_messages": "First {shown} of {total} messages",
   "skill_block_label": "Skill: {name}",
   "tool_block_copy_input": "Copy input",
   "tool_block_copied_input": "Copied input",

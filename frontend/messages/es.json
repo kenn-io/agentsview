@@ -410,6 +410,7 @@
   "shared_failed_to_load": "Error al cargar",
   "subagent_inline_loading": "Cargando...",
   "subagent_inline_no_messages": "Sin mensajes",
+  "subagent_inline_first_messages": "Primeros {shown} de {total} mensajes",
   "skill_block_label": "Skill: {name}",
   "tool_block_copy_input": "Copiar entrada",
   "tool_block_copied_input": "Entrada copiada",
