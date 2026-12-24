@@ -1076,7 +1076,11 @@ describe("AnalyticsPage refresh behavior", () => {
     analytics.querying.summary = false;
     await flushEffects();
 
+    activity.mockClear();
     button.click();
+    await flushEffects();
+    button.click();
+    expect(activity).toHaveBeenCalledTimes(1);
     analytics.selectedDate = "2026-08-04";
     finish();
     await vi.waitFor(() => expect(csv).toBeDefined());
@@ -1090,6 +1094,7 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(text).not.toContain("2026-08-01");
     expect(text.includes("2026-08-03,7,9")).toBe(succeeds);
     expect(text.includes("Activity\nNot included")).toBe(!succeeds);
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
   });
 
   it("drops the selected day when the sidebar clears its dates", async () => {

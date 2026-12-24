@@ -320,6 +320,8 @@
   const modelItems = $derived(
     modelPickerItems(knownModels, analytics.model, analytics.modelAliases),
   );
+  let exporting = $state(false);
+
   async function handleExportCSV() {
     const day = analytics.selectedDate;
     const data = {
@@ -335,6 +337,7 @@
     // The timeline keeps the full range while a day is selected, so the
     // day's Activity table needs its own read.
     if (day) {
+      exporting = true;
       data.activity = await AnalyticsService.getApiV1AnalyticsActivity({
         ...analytics.filterParams(),
         granularity: "day",
@@ -342,6 +345,7 @@
         data.activityFailed = true;
         return null;
       });
+      exporting = false;
     }
     exportAnalyticsCSV(data);
   }
@@ -721,7 +725,7 @@
       onToggle={(name) => analytics.toggleModel(name)}
       onSelectAll={() => analytics.clearModel()}
     />
-    <button class="export-btn" onclick={handleExportCSV} disabled={analytics.isQuerying}>
+    <button class="export-btn" onclick={handleExportCSV} disabled={analytics.isQuerying || exporting}>
       {m.analytics_export_csv()}
     </button>
   </div>
