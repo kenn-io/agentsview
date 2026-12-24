@@ -122,7 +122,7 @@ func checkPruneIDs(ids []string, candidates []db.Session) error {
 		var problems []string
 		for _, id := range ids {
 			if !eligible[id] {
-				problems = append(problems, fmt.Sprintf("%q: not found, or it or a descendant does not match the filters", id))
+				problems = append(problems, fmt.Sprintf("%q: not found, or it or a descendant does not match the filters or changed since the last sync", id))
 			}
 		}
 		if len(problems) > 0 {

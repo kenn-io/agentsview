@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-24
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -1141,9 +1141,11 @@ its descendants. If any ID fails, prune names it and changes nothing.
 Otherwise the summary lists every session ID it will delete. Prune keeps a
 source file that a session outside the prune still uses.
 
-Prune skips and names any session whose source file changed since the last sync,
-such as one you resumed while the daemon was stopped. The rules above then
-protect its ancestors and subagents. To prune it, run
+Prune skips and names any session whose source file, or the `-wal` file beside
+it, has a newer modification time than the last sync recorded, such as a chat
+you resumed while the daemon was stopped. It also keeps that session's ancestors
+and subagents. With `--id`, one such session found before deletion starts stops
+the whole prune with an error. To prune a skipped session, run
 `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`, then prune again. The updated
 session must still match your filters.
 
@@ -1173,11 +1175,11 @@ agentsview session prune --first-message "test" --yes
 agentsview session prune --project "old-project" --max-messages 5 --before 2025-06-01
 ```
 
-Prune deletes each matching session's source file, except the shared `state.db`
-used by apps such as Hermes and Augure Desktop, which stays in place. The
-summary reports how many sessions were deleted, how much disk space was
-reclaimed, and how many source files stayed in place. Run with `--dry-run`
-first to preview the matches.
+Prune deletes the source file of each session it removes, except the shared
+`state.db` used by apps such as Hermes and Augure Desktop, which stays in place.
+The summary reports how many sessions were deleted, how much disk space was
+reclaimed, and how many source files stayed in place. Run with `--dry-run` first
+to preview the matches.
 
 ______________________________________________________________________
 

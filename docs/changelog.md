@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -143,6 +143,11 @@ The latest release is
 
 **Bug fixes**
 
+- `agentsview session prune` no longer deletes a chat you resumed since the last
+  sync. It skips and names sessions whose source file was modified since then,
+  and keeps their parent and subagent sessions. With `--id`, one such session
+  stops the prune with an error. See
+  [`session prune`](/docs/commands/#agentsview-prune).
 - AgentsView Desktop remembers your remote server or your choice to disconnect
   when the local server restarts on another port, preventing silent switches
   back to the local archive. It also keeps your theme, high contrast, sidebar
