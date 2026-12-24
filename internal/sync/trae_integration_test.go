@@ -460,6 +460,12 @@ func TestReconcileTraeEmptyContainerTombstonesLastMember(t *testing.T) {
 	archived, err := database.GetSessionFull(t.Context(), "trae:rewrite")
 	require.NoError(t, err)
 	assertSourceMissingState(t, archived)
+
+	require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
+	active, err = database.GetSession(t.Context(), "trae:rewrite")
+	require.NoError(t, err)
+	require.NotNil(t, active)
+	assert.Equal(t, 2, active.MessageCount)
 }
 
 func TestProcessFileProviderTraeSameSizeSameMtimeRewriteReparses(t *testing.T) {

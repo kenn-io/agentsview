@@ -353,46 +353,21 @@ func zedTestThread(id string) zedThreadFixture {
 
 func TestZedEmptyDBPreservesSessions(t *testing.T) {
 	t.Parallel()
-	for _, reset := range []string{"cleared", "recreated"} {
-		for _, method := range []string{"SyncAll", "SyncPaths", "ResyncAll"} {
-			t.Run(reset+"/"+method, func(t *testing.T) {
-				t.Parallel()
-				dir := t.TempDir()
-				path := filepath.Join(dir, "threads", "threads.db")
-				createZedThreadsDB(t, path, []zedThreadFixture{zedTestThread("first"), zedTestThread("last")})
-				database := dbtest.OpenTestDB(t)
-				engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
-					AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir}},
-					Machine:   "local",
-				})
-				require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
-				deleteZedThread(t, path, "first")
-				require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
-				assertSessionMessageCount(t, database, "zed:first", 1)
-				if reset == "cleared" {
-					deleteZedThread(t, path, "last")
-				} else {
-					require.NoError(t, os.Remove(path))
-					createZedThreadsDB(t, path, nil)
-				}
-				switch method {
-				case "SyncAll":
-					require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
-				case "SyncPaths":
-					engine.SyncPaths([]string{path})
-				case "ResyncAll":
-					require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
-				}
-				for _, id := range []string{"zed:first", "zed:last"} {
-					sess, err := database.GetSessionFull(t.Context(), id)
-					require.NoError(t, err)
-					require.NotNil(t, sess)
-					assertSessionMessageCount(t, database, id, 1)
-					if method != "ResyncAll" {
-						assertSourceMissingState(t, sess)
-					}
-				}
-			})
+	testEmptyDBPreservesSessions(t, func(t *testing.T) emptyDBFixture {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "threads", "threads.db")
+		createZedThreadsDB(t, path, []zedThreadFixture{zedTestThread("first"), zedTestThread("last")})
+		database := dbtest.OpenTestDB(t)
+		engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir}},
+			Machine:   "local",
+		})
+		return emptyDBFixture{
+			engine: engine, database: database, path: path,
+			first: "zed:first", last: "zed:last", messages: 1,
+			removeFirst: func() { deleteZedThread(t, path, "first") },
+			removeLast:  func() { deleteZedThread(t, path, "last") },
+			recreate:    func() { createZedThreadsDB(t, path, nil) },
 		}
-	}
+	})
 }

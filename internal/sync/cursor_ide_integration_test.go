@@ -368,6 +368,9 @@ func TestSyncAllCursorIDEEmptiedContainerRetiresAllMembers(t *testing.T) {
 	archived, err := database.GetSessionFull(t.Context(), "cursor-ide:only-composer")
 	require.NoError(t, err)
 	assertSourceMissingState(t, archived)
+
+	require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
+	assertSessionMessageCount(t, database, "cursor-ide:only-composer", 1)
 }
 
 func TestSyncAllCursorIDERenamedComposerWithUnchangedTimestampReparses(
