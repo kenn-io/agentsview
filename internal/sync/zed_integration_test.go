@@ -374,3 +374,27 @@ func TestZedEmptyDBPreservesSessions(t *testing.T) {
 		}
 	})
 }
+
+func TestZedResyncAbortsWhenOnlyDBIsEmpty(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "threads", "threads.db")
+	createZedThreadsDB(t, path, []zedThreadFixture{zedTestThread("first"), zedTestThread("last")})
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentZed: {dir}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+	deleteZedThread(t, path, "first")
+	deleteZedThread(t, path, "last")
+
+	require.True(t, engine.ResyncAll(t.Context(), nil).Aborted)
+	assertSessionMessageCount(t, database, "zed:first", 1)
+	assertSessionMessageCount(t, database, "zed:last", 1)
+	page, err := database.Search(t.Context(), dbpkg.SearchFilter{Query: "hello"})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 2)
+	assert.ElementsMatch(t, []string{"zed:first", "zed:last"}, []string{page.Results[0].SessionID, page.Results[1].SessionID})
+}
