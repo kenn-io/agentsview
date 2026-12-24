@@ -45,11 +45,16 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		return fmt.Errorf("finding candidates: %w", err)
 	}
 
-	candidates, err = p.unchangedCandidates(ctx, &cfg.Filter, candidates)
+	saved, err := p.savedSessions(ctx, cfg.Filter)
+	if err != nil {
+		return err
+	}
+	candidates, err = p.recheckCandidates(ctx, &cfg.Filter, candidates, saved)
 	if err != nil {
 		return err
 	}
 	if len(candidates) == 0 && len(cfg.Filter.KeepIDs) > 0 {
+		fmt.Fprintln(p.Out, "No sessions to delete: every match is being kept.")
 		return nil
 	}
 	if len(candidates) == 0 {
@@ -90,11 +95,12 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 
 	// The transcript may have changed while the user read the prompt.
 	confirmed := len(candidates)
-	candidates, err = p.unchangedCandidates(ctx, &cfg.Filter, candidates)
+	candidates, err = p.recheckCandidates(ctx, &cfg.Filter, candidates, saved)
 	if err != nil {
 		return err
 	}
 	if len(candidates) == 0 {
+		fmt.Fprintln(p.Out, "No sessions to delete: every match is being kept.")
 		return nil
 	}
 	if len(candidates) < confirmed {
@@ -156,9 +162,33 @@ func (p *Pruner) deleteCandidates(ctx context.Context, candidates []db.Session, 
 	return nil
 }
 
-func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session) ([]db.Session, error) {
+func (p *Pruner) savedSessions(ctx context.Context, filter db.PruneFilter) (map[string]bool, error) {
+	saved := make(map[string]bool)
+	if len(filter.IDs) == 0 {
+		stars, err := p.DB.ListStarredSessionIDsForScope(ctx, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		pins, err := p.DB.ListPinnedSessionIDsForScope(ctx, nil, nil)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range append(stars, pins...) {
+			saved[id] = true
+		}
+	}
+	return saved, nil
+}
+
+func (p *Pruner) recheckCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session, saved map[string]bool) ([]db.Session, error) {
 	before := len(filter.KeepIDs)
+	kept := 0
 	for _, s := range candidates {
+		if saved[s.ID] {
+			filter.KeepIDs = append(filter.KeepIDs, s.ID)
+			kept++
+			continue
+		}
 		if s.FilePath == nil || s.FileMtime == nil || keepSourceFile(s, nil) {
 			continue
 		}
@@ -170,8 +200,11 @@ func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter
 		fmt.Fprintf(p.Out, "Skipping %s: changed since the last sync or could not be checked (%s).\n", s.ID, detail)
 		filter.KeepIDs = append(filter.KeepIDs, s.ID)
 	}
+	if kept > 0 {
+		fmt.Fprintf(p.Out, "Keeping %d session%s with a star or pinned messages, plus any parent sessions and subagents.\n", kept, pluralSuffix(kept))
+	}
 	if len(filter.KeepIDs) > before {
-		if before == 0 {
+		if len(filter.KeepIDs) > before+kept && !slices.ContainsFunc(filter.KeepIDs[:before], func(id string) bool { return !saved[id] }) {
 			fmt.Fprintln(p.Out, "To prune skipped sessions, restore any in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full`.")
 		}
 		// Reapply the same ancestor and subagent protections as the original selection.

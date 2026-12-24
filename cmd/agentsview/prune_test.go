@@ -516,6 +516,115 @@ func TestPruner_PruneScenarios(t *testing.T) {
 	}
 }
 
+func TestPrunerKeepsStarsAndPins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := dbtest.OpenTestDB(t)
+	for _, id := range []string{"star", "pin", "both", "other", "parent"} {
+		dbtest.SeedSession(t, d, id, "test")
+	}
+	dbtest.SeedSession(t, d, "child", "test", func(s *db.Session) { s.ParentSessionID = new("parent") })
+	for _, id := range []string{"star", "both", "child"} {
+		_, err := d.StarSession(ctx, id)
+		require.NoError(t, err)
+	}
+	for _, id := range []string{"pin", "both"} {
+		dbtest.SeedMessages(t, d, dbtest.UserMsg(id, 0, "keep this"))
+		msgs, err := d.GetMessages(ctx, id, 0, 1, true)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+		_, err = d.PinMessage(ctx, id, msgs[0].ID, new("decision"))
+		require.NoError(t, err)
+	}
+	p, out := newTestPruner(t, d, "yes\n")
+	for _, dryRun := range []bool{true, false} {
+		out.Reset()
+		require.NoError(t, p.Prune(ctx, PruneConfig{Filter: db.PruneFilter{Project: "test"}, DryRun: dryRun}))
+		assert.Contains(t, out.String(), "Keeping 4 sessions with a star or pinned messages, plus any parent sessions and subagents.")
+		assert.Contains(t, out.String(), "Found 1 session (")
+		other, err := d.GetSession(ctx, "other")
+		require.NoError(t, err)
+		assert.Equal(t, dryRun, other != nil)
+	}
+	out.Reset()
+	require.NoError(t, p.Prune(ctx, PruneConfig{Filter: db.PruneFilter{Project: "test"}, Yes: true}))
+	assert.Contains(t, out.String(), "Keeping 4 sessions with a star or pinned messages, plus any parent sessions and subagents.")
+	assert.NotContains(t, out.String(), "none match")
+	assert.NotContains(t, out.String(), "sync --full")
+	require.NoError(t, p.Prune(ctx, PruneConfig{Filter: db.PruneFilter{IDs: []string{"star", "pin", "both"}}, Yes: true}))
+	for _, id := range []string{"star", "pin", "both"} {
+		session, err := d.GetSession(ctx, id)
+		require.NoError(t, err)
+		assert.Nil(t, session)
+	}
+}
+
+func TestPrunerSaysNothingToDeleteWhenAllKept(t *testing.T) {
+	t.Parallel()
+	for _, reason := range []string{"star", "pin", "changed", "changed during prompt"} {
+		for _, dryRun := range []bool{true, false} {
+			if dryRun && reason == "changed during prompt" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/dryRun=%t", reason, dryRun), func(t *testing.T) {
+				t.Parallel()
+				d := dbtest.OpenTestDB(t)
+				path := filepath.Join(t.TempDir(), "kept.jsonl")
+				dbtest.WriteTestFile(t, path, []byte("old"))
+				info, err := os.Stat(path)
+				require.NoError(t, err)
+				dbtest.SeedSession(t, d, "kept", "test", func(s *db.Session) {
+					s.FilePath, s.FileMtime = new(path), new(info.ModTime().UnixNano())
+				})
+				p, out := newTestPruner(t, d, "")
+				change := func() {
+					later := info.ModTime().Add(time.Minute)
+					require.NoError(t, os.Chtimes(path, later, later))
+				}
+				switch reason {
+				case "star":
+					_, err = d.StarSession(t.Context(), "kept")
+					require.NoError(t, err)
+				case "pin":
+					dbtest.SeedMessages(t, d, dbtest.UserMsg("kept", 0, "keep this"))
+					msgs, err := d.GetMessages(t.Context(), "kept", 0, 1, true)
+					require.NoError(t, err)
+					require.Len(t, msgs, 1)
+					_, err = d.PinMessage(t.Context(), "kept", msgs[0].ID, nil)
+					require.NoError(t, err)
+				case "changed":
+					change()
+				case "changed during prompt":
+					p.In = pruneConfirmation(change)
+				}
+				require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Project: "test"}, DryRun: dryRun}))
+				assert.Equal(t, 1, strings.Count(out.String(), "No sessions to delete: every match is being kept.\n"), out.String())
+				session, err := d.GetSession(t.Context(), "kept")
+				require.NoError(t, err)
+				assert.NotNil(t, session)
+				assert.FileExists(t, path)
+			})
+		}
+	}
+}
+
+func TestPrunerAgentKeepsTrashedStar(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "star", "test")
+	_, err := d.StarSession(t.Context(), "star")
+	require.NoError(t, err)
+	deleted, err := d.SoftDeleteSessions(t.Context(), []string{"star"})
+	require.NoError(t, err)
+	require.Equal(t, 1, deleted)
+	p, out := newTestPruner(t, d, "")
+	require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Agent: "claude"}, Yes: true}))
+	assert.Contains(t, out.String(), "Keeping 1 session with a star")
+	session, err := d.GetSessionFull(t.Context(), "star")
+	require.NoError(t, err)
+	assert.NotNil(t, session)
+}
+
 func TestPrunerIDs(t *testing.T) {
 	for _, dryRun := range []bool{true, false} {
 		t.Run(fmt.Sprintf("dryRun=%t", dryRun), func(t *testing.T) {
@@ -741,7 +850,7 @@ func (f pruneConfirmation) Read(b []byte) (int, error) {
 
 func TestPrunerKeepsChangedTranscript(t *testing.T) {
 	t.Parallel()
-	for _, stage := range []string{"before", "prompt", "deletion"} {
+	for _, stage := range []string{"before", "prompt", "both", "deletion"} {
 		t.Run(stage, func(t *testing.T) {
 			t.Parallel()
 			d := dbtest.OpenTestDB(t)
@@ -772,7 +881,14 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 				assert.Contains(t, out.String(), "Deleted 3 sessions, removed 0 files")
 				return
 			} else {
-				if stage == "prompt" {
+				if stage == "both" {
+					stale := filepath.Join(t.TempDir(), "stale.jsonl")
+					dbtest.WriteTestFile(t, stale, []byte("old"))
+					dbtest.SeedSession(t, d, "stale", "test", func(s *db.Session) {
+						s.FilePath, s.FileMtime = new(stale), new(int64(1))
+					})
+				}
+				if stage == "prompt" || stage == "both" {
 					p.In = pruneConfirmation(change)
 				} else {
 					change()
@@ -781,6 +897,9 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 			}
 			assert.FileExists(t, path)
 			assert.Contains(t, out.String(), path)
+			if stage == "both" {
+				assert.Contains(t, out.String(), "Skipping stale:")
+			}
 			assert.Equal(t, 1, strings.Count(out.String(), "To prune skipped sessions, restore any in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full`."))
 			for _, id := range []string{"parent", "child", "other"} {
 				s, err := d.GetSessionFull(t.Context(), id)

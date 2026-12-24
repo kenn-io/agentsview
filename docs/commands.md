@@ -1128,6 +1128,9 @@ agentsview session prune [flags]
 Prune refuses an empty `--agent`, `--project`, or `--first-message`, such as one
 from an unset shell variable.
 
+Prune keeps starred sessions and sessions with pinned messages, along with their
+ancestors and subagents, unless you name them with `--id`.
+
 Filters combine with AND, and a single prune removes matching parents along with
 their descendants. Any descendant that fails a filter keeps all of its
 ancestors. A session that prune keeps also keeps its subagents, even when they
