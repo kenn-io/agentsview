@@ -1167,21 +1167,16 @@ func prepareQuotedFTS(raw string) string {
 	tokens, err := ftsTokens(raw)
 	if err != nil {
 		// Complete a phrase while the user is typing it.
-		if strings.HasSuffix(raw, `"`) && len(raw) > 1 {
-			return raw
-		}
-		tokens, _ = ftsTokens(raw + `"`)
+		raw += `"`
+		tokens, _ = ftsTokens(raw)
 	}
+	hasOperator := slices.ContainsFunc(tokens, func(token ftsToken) bool {
+		return token.kind == "AND" || token.kind == "OR" || token.kind == "NOT"
+	})
 	parts := make([]string, 0, len(tokens))
-	for i := 0; i < len(tokens); i++ {
-		token := tokens[i]
-		// Parentheses around a host after a phrase are punctuation.
-		// Keep groups introduced by an explicit operator.
-		if token.kind == "(" && i > 0 && tokens[i-1].kind == "term" &&
-			i+2 < len(tokens) && tokens[i+1].kind == "term" &&
-			!strings.HasPrefix(tokens[i+1].raw, `"`) && tokens[i+2].kind == ")" {
-			token = tokens[i+1]
-			i += 2
+	for i, token := range tokens {
+		if !hasOperator && (token.kind == "(" || token.kind == ")") {
+			continue
 		}
 		if token.kind != "term" {
 			parts = append(parts, token.kind)
@@ -1193,7 +1188,7 @@ func prepareQuotedFTS(raw string) string {
 			continue // JSON key/value separator
 		case word == "NEAR" && i+1 < len(tokens) && tokens[i+1].kind == "(":
 			return raw
-		case strings.HasPrefix(word, `"`), word == "+", strings.HasPrefix(word, "content:"), strings.HasPrefix(word, "^"):
+		case strings.HasPrefix(word, `"`), word == "+", word == "*", strings.HasPrefix(word, "content:"), strings.HasPrefix(word, "rendered:"), strings.HasPrefix(word, "^"):
 		default:
 			base, prefix := strings.CutSuffix(word, "*")
 			word = `"` + base + `"`

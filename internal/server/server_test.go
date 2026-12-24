@@ -2494,11 +2494,17 @@ func TestSearch_LeadingQuotedPhrase(t *testing.T) {
 	te.seedSession(t, "s1", "my-app", 1)
 	te.seedMessages(t, "s1", 1, func(_ int, m *db.Message) {
 		m.Role = "user"
-		m.Content = "fix the invoice rounding on localhost:5432"
+		m.Content = "fix the invoice rounding on localhost:5432; connection refused on port 5432 in main.main() at attempt 5 resolving hostnames"
 		m.ContentLength = len(m.Content)
 	})
 
 	for _, query := range []string{
+		"q=" + url.QueryEscape(`"connection refused" (port 5432)`),
+		"q=" + url.QueryEscape(`"connection refused" main.main()`),
+		"q=" + url.QueryEscape(`"connection refused" host *`),
+		"q=" + url.QueryEscape(`"connection refused" (`),
+		"q=" + url.QueryEscape(`"connection refused" "`),
+		"q=" + url.QueryEscape(`"connection refused" 5"`),
 		"q=%22invoice%20rounding%22%20localhost:5432",
 		"q=%22invoice%20rounding%22%20(localhost)",
 		"q=%22invoice",
