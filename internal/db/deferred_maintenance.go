@@ -171,6 +171,10 @@ var deferredMigrationIndexSpecs = []struct {
 		 WHERE file_path IS NOT NULL`,
 	},
 	{
+		"idx_sessions_file_activity",
+		`CREATE INDEX IF NOT EXISTS idx_sessions_file_activity ON sessions(id, project, cwd, deleted_at)`,
+	},
+	{
 		"idx_tool_calls_category_file_path",
 		`CREATE INDEX IF NOT EXISTS idx_tool_calls_category_file_path
 		 ON tool_calls(category, file_path, session_id, message_id, call_index, tool_name, tool_use_id)
@@ -436,6 +440,11 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return backfillToolCallReadFilePathsLocked(ctx, w)
+	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
+		return backfillToolCallFilesLocked(ctx, w)
 	}); err != nil {
 		return err
 	}

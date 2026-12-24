@@ -3762,6 +3762,69 @@ func schemaColumnMigrations() []schemaColumnMigration {
 	}
 }
 
+const toolCallFilesSelect = `
+SELECT tc.id, tc.category, tc.file_path, tc.session_id, tc.call_index, tc.tool_name, tc.tool_use_id, m.ordinal, m.timestamp
+FROM tool_calls tc JOIN messages m ON m.id = tc.message_id AND m.session_id = tc.session_id
+WHERE tc.file_path IS NOT NULL AND tc.file_path <> ''`
+
+const toolCallFilesSchemaSQL = `
+CREATE TABLE IF NOT EXISTS tool_call_files (
+    tool_call_id INTEGER PRIMARY KEY,
+    category TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    call_index INTEGER,
+    tool_name TEXT NOT NULL,
+    tool_use_id TEXT,
+    ordinal INTEGER NOT NULL,
+    timestamp TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tool_call_files_activity
+    ON tool_call_files(category, file_path, session_id, ordinal, call_index, tool_name, tool_use_id, timestamp);
+CREATE TRIGGER IF NOT EXISTS tool_call_files_insert AFTER INSERT ON tool_calls
+WHEN NEW.file_path IS NOT NULL AND NEW.file_path <> '' BEGIN
+    INSERT INTO tool_call_files ` + toolCallFilesSelect + ` AND tc.id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_call_files_delete AFTER DELETE ON tool_calls BEGIN
+    DELETE FROM tool_call_files WHERE tool_call_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_call_files_update AFTER UPDATE OF
+    id, category, file_path, session_id, call_index, tool_name, tool_use_id, message_id ON tool_calls BEGIN
+    DELETE FROM tool_call_files WHERE tool_call_id = OLD.id;
+    INSERT INTO tool_call_files ` + toolCallFilesSelect + ` AND tc.id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_call_files_message AFTER UPDATE OF ordinal, timestamp ON messages
+WHEN OLD.ordinal IS NOT NEW.ordinal OR OLD.timestamp IS NOT NEW.timestamp BEGIN
+    UPDATE tool_call_files SET ordinal = NEW.ordinal, timestamp = NEW.timestamp
+    WHERE tool_call_id IN (SELECT id FROM tool_calls WHERE message_id = NEW.id AND session_id = NEW.session_id);
+END;`
+
+const toolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_files_v1' AND value = 1)
+    AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_file_activity'))`
+
+func backfillToolCallFilesLocked(ctx context.Context, w *writerHandle) error {
+	var done bool
+	if err := w.QueryRow(ctx, "SELECT "+toolCallFilesReady).Scan(&done); err != nil {
+		return fmt.Errorf("checking file activity copy: %w", err)
+	}
+	if done {
+		return nil
+	}
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tool_call_files "+toolCallFilesSelect); err != nil {
+		return fmt.Errorf("copying file activity: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stats(key, value) VALUES ('tool_call_files_v1', 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`); err != nil {
+		return fmt.Errorf("marking file activity copy: %w", err)
+	}
+	return tx.Commit()
+}
+
 // A random generation distinguishes transcript histories after restoring a backup.
 const trendsGenerationSchemaSQL = `
 CREATE TRIGGER IF NOT EXISTS sessions_trends_generation_insert AFTER INSERT ON sessions BEGIN
@@ -4296,6 +4359,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if _, err := w.ExecContext(ctx, toolCallFilesSchemaSQL); err != nil {
+		return fmt.Errorf("creating file activity copy: %w", err)
+	}
 	if !deferWork {
 		progress.report("Backfilling database metadata")
 		if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
@@ -4335,6 +4401,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
 				return fmt.Errorf("creating %s: %w", spec.name, err)
 			}
+		}
+		if err := backfillToolCallFilesLocked(ctx, w); err != nil {
+			return err
 		}
 	}
 
@@ -5633,6 +5702,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
+		OR NOT `+toolCallFilesReady+`
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
