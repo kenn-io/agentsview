@@ -187,6 +187,12 @@ func setSessionExternalParentTx(ctx context.Context, tx *sql.Tx, sessionID, pare
 	if err != nil {
 		return SessionExternalParent{}, err
 	}
+	// A missing parent leaves the session unchanged, but the stored link still travels with it.
+	if moved == 0 {
+		if err := enqueueArtifactExportTx(tx, sessionID); err != nil {
+			return SessionExternalParent{}, err
+		}
+	}
 	link, err := loadSessionExternalParent(ctx, tx, sessionID)
 	if err != nil {
 		return SessionExternalParent{}, err

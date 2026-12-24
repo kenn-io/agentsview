@@ -67,29 +67,35 @@ func TestArtifactImportKeepsLauncherParentEditable(t *testing.T) {
 	}
 }
 
-func TestArtifactImportKeepsReceiverParent(t *testing.T) {
+func TestArtifactImportIncrementalParentChanges(t *testing.T) {
 	t.Parallel()
 	source, destination := testExportDB(t), testDB(t)
 	seedSession(t, source, "worker", "project")
+	seedSession(t, source, "other-worker", "project")
 	seedSession(t, source, "manager", "project")
 	seedSession(t, destination, "local-manager", "project")
 	store := newTestArtifactStore(t)
-	sync := func() {
+	sync := func(full bool) {
 		t.Helper()
-		_, err := ExportToStore(t.Context(), source, store, ExportOptions{Origin: contractOrigin, Full: true})
+		_, err := ExportToStore(t.Context(), source, store, ExportOptions{Origin: contractOrigin, Full: full})
 		require.NoError(t, err)
 		coordinator := NewStoreImportCoordinator(destination, store, importLocalOrigin)
 		recordAllImportEntries(t, coordinator, store, contractOrigin)
 		_, err = coordinator.Finalize(t.Context())
 		require.NoError(t, err)
 	}
-	sync()
+	sync(true)
 	id := contractOrigin + "~worker"
 	_, err := destination.SetSessionExternalParent(t.Context(), id, "local-manager")
 	require.NoError(t, err)
 	_, err = source.SetSessionExternalParent(t.Context(), "worker", "manager")
 	require.NoError(t, err)
-	sync()
+	_, err = source.SetSessionExternalParent(t.Context(), "other-worker", "missing-manager")
+	require.NoError(t, err)
+	sync(false)
+	link, err := destination.GetSessionExternalParent(t.Context(), contractOrigin+"~other-worker")
+	require.NoError(t, err)
+	assert.Equal(t, contractOrigin+"~missing-manager", link.ParentSessionID)
 	worker, err := destination.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)
 	require.NotNil(t, worker)
