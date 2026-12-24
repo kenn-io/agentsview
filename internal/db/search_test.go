@@ -1414,6 +1414,15 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "empty phrase", raw: `""`, want: `""`},
 		{name: "empty alternative", raw: `"" OR x`, want: `"" OR "x"`},
 		{name: "grouped prefixes", raw: `"one" OR ("two"* NOT three*)`, want: `"one" OR ( "two"* NOT "three"* )`},
+		{name: "content path", raw: `"a" content:src/main.go`, want: `"a" content: "src/main.go"`},
+		{name: "content port prefix", raw: `"a" content:localhost:5432*`, want: `"a" content: "localhost:5432"*`},
+		{name: "rendered dot", raw: `"a" rendered:a.b`, want: `"a" rendered: "a.b"`},
+		{name: "content group", raw: `"a" AND content:(b OR c)`, want: `"a" AND content: ( "b" OR "c" )`},
+		{name: "half-typed filter", raw: `"a" content:`, want: `"a" "content:"`},
+		{name: "half-typed spaced filter", raw: `"a" content :`, want: `"a" "content"`},
+		{name: "half-typed filter group", raw: `"a" content:(`, want: `"a" "content:"`},
+		{name: "uppercase filter", raw: `"a" AND CONTENT:x`, want: `"a" AND CONTENT: "x"`},
+		{name: "uppercase spaced filter", raw: `"a" AND RENDERED : x`, want: `"a" AND RENDERED: "x"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

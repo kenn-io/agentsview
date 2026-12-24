@@ -2494,7 +2494,7 @@ func TestSearch_LeadingQuotedPhrase(t *testing.T) {
 	te.seedSession(t, "s1", "my-app", 1)
 	te.seedMessages(t, "s1", 1, func(_ int, m *db.Message) {
 		m.Role = "user"
-		m.Content = "fix the invoice rounding on localhost:5432; connection refused on port 5432 in main.main() at attempt 5 resolving hostnames"
+		m.Content = "fix the invoice rounding on localhost:5432; connection refused on port 5432 in main.main() at attempt 5 resolving hostnames; edit content of src/main.go"
 		m.ContentLength = len(m.Content)
 	})
 
@@ -2509,11 +2509,35 @@ func TestSearch_LeadingQuotedPhrase(t *testing.T) {
 		"q=%22invoice%20rounding%22%20(localhost)",
 		"q=%22invoice",
 		"q=%22invoice&sort=recency",
+		"q=" + url.QueryEscape(`"connection refused" content:src/main.go`),
+		"q=" + url.QueryEscape(`"connection refused" content:localhost:5432`),
+		"q=" + url.QueryEscape(`"connection refused" rendered:main.main`),
+		"q=" + url.QueryEscape(`"connection refused" AND CONTENT:hostnames`),
+		"q=" + url.QueryEscape(`"connection refused" AND CONTENT : hostnames`),
+		"q=" + url.QueryEscape(`"connection refused" content:`),
+		"q=" + url.QueryEscape(`"connection refused" content :`),
+		"q=" + url.QueryEscape(`"connection refused" content:(`),
 	} {
 		t.Run(query, func(t *testing.T) {
 			w := te.get(t, "/api/v1/search?"+query)
 			assertStatus(t, w, http.StatusOK)
 			assert.Contains(t, w.Body.String(), `"session_id":"s1"`)
+		})
+	}
+
+	// A half-typed second phrase must not change which session names match.
+	te.seedSession(t, "s2", "my-app", 1, func(s *db.Session) {
+		s.FirstMessage = new("debug connection refused")
+	})
+	te.seedMessages(t, "s2", 1, func(_ int, m *db.Message) {
+		m.Content = "unrelated"
+		m.ContentLength = len(m.Content)
+	})
+	for _, query := range []string{`"connection refused"`, `"connection refused" "`} {
+		t.Run("name only "+query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/search?q="+url.QueryEscape(query))
+			assertStatus(t, w, http.StatusOK)
+			assert.Contains(t, w.Body.String(), `"session_id":"s2"`)
 		})
 	}
 

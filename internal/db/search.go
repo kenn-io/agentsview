@@ -1173,11 +1173,11 @@ func prepareQuotedFTS(raw string) string {
 	hasOperator := slices.ContainsFunc(tokens, func(token ftsToken) bool {
 		return token.kind == "AND" || token.kind == "OR" || token.kind == "NOT"
 	})
+	if !hasOperator {
+		tokens = slices.DeleteFunc(tokens, isFTSBracket)
+	}
 	parts := make([]string, 0, len(tokens))
 	for i, token := range tokens {
-		if !hasOperator && (token.kind == "(" || token.kind == ")") {
-			continue
-		}
 		if token.kind != "term" {
 			parts = append(parts, token.kind)
 			continue
@@ -1186,19 +1186,50 @@ func prepareQuotedFTS(raw string) string {
 		switch {
 		case word == ":":
 			continue // JSON key/value separator
-		case (word == "content" || word == "rendered") && i+1 < len(tokens) && tokens[i+1].raw == ":":
+		case isFTSColumn(word) && i+1 < len(tokens) && tokens[i+1].raw == ":" && hasFTSValue(tokens[i+2:]):
 			word += ":"
-		case strings.HasPrefix(word, `"`), strings.HasPrefix(word, "content:"), strings.HasPrefix(word, "rendered:"):
+		case strings.HasPrefix(word, `"`):
 		default:
-			if base, prefix := strings.CutSuffix(word, "*"); prefix && base != "" {
-				word = `"` + base + `"*`
-			} else {
-				word = `"` + word + `"`
-			}
+			word = quoteFTSWord(word, tokens[i+1:])
 		}
 		parts = append(parts, word)
 	}
 	return strings.Join(parts, " ")
+}
+
+func isFTSBracket(token ftsToken) bool { return token.kind == "(" || token.kind == ")" }
+
+// isFTSColumn reports whether name is a column filter, in any case.
+func isFTSColumn(name string) bool {
+	return strings.EqualFold(name, "content") || strings.EqualFold(name, "rendered")
+}
+
+// hasFTSValue reports whether rest starts with something a column filter can
+// apply to: a word, a phrase, or a group.
+func hasFTSValue(rest []ftsToken) bool {
+	return len(rest) > 0 && (rest[0].kind == "term" || rest[0].kind == "(")
+}
+
+// quoteFTSWord quotes an unquoted word, leaving a column filter's name outside
+// the quotes. A filter with no value is an ordinary word.
+func quoteFTSWord(word string, rest []ftsToken) string {
+	name, value, found := strings.Cut(word, ":")
+	switch {
+	case !found || !isFTSColumn(name):
+	case value != "":
+		return name + ": " + quoteFTSTerm(value)
+	case hasFTSValue(rest):
+		return word
+	}
+	return quoteFTSTerm(word)
+}
+
+// quoteFTSTerm quotes a term, keeping a trailing prefix marker outside.
+func quoteFTSTerm(term string) string {
+	if base, prefix := strings.CutSuffix(term, "*"); prefix && base != "" {
+		return `"` + base + `"*`
+	}
+	return `"` + term + `"`
 }
 
 // literalFTSAnalyzer quotes each whitespace-separated term, doubling embedded
@@ -1223,12 +1254,10 @@ func FTSTerms(v string) []string {
 	var terms []string
 	var cur strings.Builder
 	inQuote := false
-	hasTerm := false
 	flush := func() {
-		if hasTerm {
+		if cur.Len() > 0 {
 			terms = append(terms, cur.String())
 			cur.Reset()
-			hasTerm = false
 		}
 	}
 	for i := 0; i < len(v); i++ {
@@ -1238,17 +1267,14 @@ func FTSTerms(v string) []string {
 			if inQuote && i+1 < len(v) && v[i+1] == '"' {
 				// Doubled quote inside a quoted term is a literal quote.
 				cur.WriteByte('"')
-				hasTerm = true
 				i++
 				continue
 			}
 			inQuote = !inQuote
-			hasTerm = true
 		case !inQuote && (c == ' ' || c == '\t' || c == '\n' || c == '\r'):
 			flush()
 		default:
 			cur.WriteByte(c)
-			hasTerm = true
 		}
 	}
 	flush()
