@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/parser/qoder"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 type appliedNativeTitleStore struct {
@@ -128,7 +129,7 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 				}
 				seen[store] = true
 				if staleStores {
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 				}
 				state, exists := parser.StatSQLiteContainerState(store)
 				var annState antigravity.AntigravityAnnotationsState
@@ -159,7 +160,7 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					titles, fallbackErr, err = source.readIDs(ctx, store, prior.pendingAnnotationIDs)
 				} else {
 					delete(e.appliedNativeTitles, store)
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 					titles, state, fallbackErr, err = source.read(ctx, store)
 				}
 				if err == nil {
@@ -178,7 +179,7 @@ func (e *Engine) reconcileNativeTitlesLocked(ctx context.Context, stats *SyncSta
 					if retry, ok := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch); ok && !source.outsideWatchedRoots {
 						retry.Paths = watchAppendUniqueString(retry.Paths, store)
 					}
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 					log.Printf("%s titles %s: %v", source.agent, store, err)
 					continue
 				}
@@ -271,12 +272,12 @@ func (e *Engine) invalidateNativeTitleCache(paths []string) {
 				continue
 			}
 			if source.ignoreFramelessWAL {
-				if _, ok := parser.SQLiteContainerPathForEvent(filepath.Dir(store), path, parser.AntigravitySummariesDBName, true); !ok {
+				if _, ok := sourceset.SQLiteContainerPathForEvent(filepath.Dir(store), path, parser.AntigravitySummariesDBName, true); !ok {
 					continue
 				}
 			}
 			delete(e.appliedNativeTitles, store)
-			parser.InvalidateSQLiteTitles(store)
+			sourceset.InvalidateSQLiteTitles(store)
 		}
 	}
 }

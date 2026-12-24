@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"fmt"
@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -33,7 +34,7 @@ func TestJSONLSourceSetCompanionFingerprintReflectsCompanionChange(t *testing.T)
 	writeFile(t, companion, "v1")
 
 	set := NewJSONLSourceSet(
-		AgentClaude,
+		parser.AgentClaude,
 		[]string{root},
 		WithCompanionFiles(companionFor),
 	)
@@ -68,7 +69,7 @@ func TestJSONLSourceSetCompanionFingerprintHashChanges(t *testing.T) {
 	writeFile(t, companion, "v1")
 
 	set := NewJSONLSourceSet(
-		AgentClaude,
+		parser.AgentClaude,
 		[]string{root},
 		WithContentHashing(),
 		WithCompanionFiles(companionFor),
@@ -96,7 +97,7 @@ func TestJSONLSourceSetOptionalCompanionUnreadable(t *testing.T) {
 	transcript := filepath.Join(root, "session.jsonl")
 	usage := filepath.Join(root, "usage-v2.json")
 	writeFile(t, transcript, `{"line":1}`)
-	set := NewJSONLSourceSet(AgentFx, []string{root}, WithContentHashing(),
+	set := NewJSONLSourceSet(parser.AgentFx, []string{root}, WithContentHashing(),
 		WithCompanionFiles(func(string) []string { return []string{usage} }),
 		WithOptionalCompanion(func(path string) bool { return path == usage }),
 	)
@@ -148,7 +149,7 @@ func TestJSONLSourceSetCompanionSymlinkPolicy(t *testing.T) {
 			if tc.strict {
 				opts = append(opts, WithRejectSymlinkCompanions())
 			}
-			set := NewJSONLSourceSet(AgentClaude, []string{root}, opts...)
+			set := NewJSONLSourceSet(parser.AgentClaude, []string{root}, opts...)
 			sources, err := set.Discover(ctx)
 			require.NoError(t, err)
 			require.Len(t, sources, 1)
@@ -180,12 +181,12 @@ func TestJSONLSourceSetCompanionChangedPathMapsToTranscript(t *testing.T) {
 	writeFile(t, companion, "meta")
 
 	set := NewJSONLSourceSet(
-		AgentClaude,
+		parser.AgentClaude,
 		[]string{root},
 		WithCompanionFiles(companionFor),
 	)
 
-	changed, err := set.SourcesForChangedPath(ctx, ChangedPathRequest{
+	changed, err := set.SourcesForChangedPath(ctx, parser.ChangedPathRequest{
 		Path:      companion,
 		EventKind: "write",
 		WatchRoot: root,
@@ -208,7 +209,7 @@ func setupJSONLCompanionWatchRootSet(tb testing.TB, transcriptCount int) JSONLSo
 		writeFile(tb, transcript+".meta", "meta")
 	}
 	return NewJSONLSourceSet(
-		AgentClaude,
+		parser.AgentClaude,
 		[]string{root},
 		WithCompanionFiles(companionFor),
 	)
@@ -251,7 +252,7 @@ func TestJSONLSourceSetCompanionWatchPlanIncludesCompanionGlob(t *testing.T) {
 	writeFile(t, transcript+".meta", "meta")
 
 	set := NewJSONLSourceSet(
-		AgentClaude,
+		parser.AgentClaude,
 		[]string{root},
 		WithCompanionFiles(companionFor),
 	)
@@ -270,7 +271,7 @@ func TestJSONLSourceSetWithoutCompanionsUnaffected(t *testing.T) {
 	transcript := filepath.Join(root, "session.jsonl")
 	writeFile(t, transcript, `{"line":1}`+"\n")
 
-	set := NewJSONLSourceSet(AgentClaude, []string{root})
+	set := NewJSONLSourceSet(parser.AgentClaude, []string{root})
 	sources, err := set.Discover(ctx)
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
@@ -301,7 +302,7 @@ func TestJSONLSourceSetCompanionChangedPathSkipsForwardScan(t *testing.T) {
 		}
 		forwardCalls := 0
 		set := NewJSONLSourceSet(
-			AgentClaude,
+			parser.AgentClaude,
 			[]string{root},
 			WithCompanionFiles(func(transcriptPath string) []string {
 				forwardCalls++
@@ -314,7 +315,7 @@ func TestJSONLSourceSetCompanionChangedPathSkipsForwardScan(t *testing.T) {
 		)
 
 		companion := filepath.Join(root, "session-0000.jsonl.meta")
-		changed, err := set.SourcesForChangedPath(t.Context(), ChangedPathRequest{
+		changed, err := set.SourcesForChangedPath(t.Context(), parser.ChangedPathRequest{
 			Path:      companion,
 			EventKind: "write",
 			WatchRoot: root,
@@ -351,7 +352,7 @@ func TestJSONLSourceSetChangedPathSkipsArchiveDiscovery(t *testing.T) {
 		}
 		includeChecks := 0
 		set := NewJSONLSourceSet(
-			AgentClaude,
+			parser.AgentClaude,
 			[]string{root},
 			WithIncludePath(func(root, path string) bool {
 				includeChecks++
@@ -367,7 +368,7 @@ func TestJSONLSourceSetChangedPathSkipsArchiveDiscovery(t *testing.T) {
 		resolve := func(path string) {
 			changed, err := set.SourcesForChangedPath(
 				t.Context(),
-				ChangedPathRequest{Path: path, EventKind: "write", WatchRoot: root},
+				parser.ChangedPathRequest{Path: path, EventKind: "write", WatchRoot: root},
 			)
 			require.NoError(t, err)
 			require.Len(t, changed, 1)

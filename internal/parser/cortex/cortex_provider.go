@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var (
@@ -42,7 +43,7 @@ func (f cortexProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Pro
 
 type cortexProvider struct {
 	parser.ProviderBase
-	sources parser.JSONLSourceSet
+	sources sourceset.JSONLSourceSet
 }
 
 func (p *cortexProvider) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -124,26 +125,26 @@ func (p *cortexProvider) Parse(
 	}, nil
 }
 
-func newCortexSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentCortex, roots,
-		parser.WithExtensions(".json"),
-		parser.WithFollowSymlinkFiles(),
-		parser.WithIncludePath(isCortexSourcePath),
-		parser.WithSessionIDFromPath(cortexSessionIDFromPath),
-		parser.WithProjectHint(func(root, path string) string { return "" }),
+func newCortexSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentCortex, roots,
+		sourceset.WithExtensions(".json"),
+		sourceset.WithFollowSymlinkFiles(),
+		sourceset.WithIncludePath(isCortexSourcePath),
+		sourceset.WithSessionIDFromPath(cortexSessionIDFromPath),
+		sourceset.WithProjectHint(func(root, path string) string { return "" }),
 		// Cortex's .history.jsonl sidecar participates in source freshness, so
 		// fold it into the shared fingerprint (size, mtime, and content hash)
 		// via the framework companion hook instead of a bespoke Fingerprint.
 		// WithContentHashing preserves the legacy per-agent file_hash, which a
 		// resync would otherwise clear to NULL.
-		parser.WithCompanionFiles(func(transcriptPath string) []string {
+		sourceset.WithCompanionFiles(func(transcriptPath string) []string {
 			return []string{cortexHistoryCompanionPath(transcriptPath)}
 		}),
-		parser.WithCompanionTranscript(func(companionPath string) (string, bool) {
+		sourceset.WithCompanionTranscript(func(companionPath string) (string, bool) {
 			stem, ok := strings.CutSuffix(companionPath, ".history.jsonl")
 			return stem + ".json", ok
 		}),
-		parser.WithContentHashing(),
+		sourceset.WithContentHashing(),
 	)
 }
 
@@ -166,7 +167,7 @@ func cortexHistoryCompanionPath(path string) string {
 }
 
 func cortexProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.StreamingDiscovery = parser.CapabilitySupported
 	source.WatchRoots = parser.CapabilitySupported
 	return parser.Capabilities{

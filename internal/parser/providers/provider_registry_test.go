@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
 )
 
@@ -305,7 +306,7 @@ func TestProviderFactoryLookupRejectsMissingAgent(t *testing.T) {
 
 func TestProviderMigrationModesCoverRegistry(t *testing.T) {
 	t.Parallel()
-	err := parser.ValidateProviderMigrationModes(
+	err := sourceset.ValidateProviderMigrationModes(
 		Factories(),
 		parser.ProviderMigrationModes(),
 	)

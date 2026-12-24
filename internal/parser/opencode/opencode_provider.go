@@ -16,9 +16,10 @@ import (
 	"sync"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
-var _ parser.SourceSet = OpenCodeFormatSourceSet{}
+var _ sourceset.SourceSet = OpenCodeFormatSourceSet{}
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	return newOpenCodeFormatProviderFactory(def, parser.AgentOpenCode)
@@ -35,8 +36,8 @@ func NewMiMoCodeProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 func newOpenCodeFormatProviderFactory(def parser.AgentDef, agent parser.AgentType) parser.ProviderFactory {
 	spec := OpenCodeProviderSpecForAgent(agent)
 	index := newOpenCodeFormatSourceIndex()
-	return parser.NewSourceSetFactory(def, OpenCodeFormatProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
+	return sourceset.NewSourceSetFactory(def, OpenCodeFormatProviderCapabilities(),
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
 			return NewOpenCodeFormatSourceSet(
 				cfg.Roots, spec, cfg.SQLiteContainerListsWatermarkOnly, index,
 			)
@@ -370,7 +371,7 @@ func NewOpenCodeFormatSourceSet(
 		index = newOpenCodeFormatSourceIndex()
 	}
 	return OpenCodeFormatSourceSet{
-		roots:                       parser.CleanJSONLRoots(roots),
+		roots:                       sourceset.CleanJSONLRoots(roots),
 		spec:                        spec,
 		containerListsWatermarkOnly: containerListsWatermarkOnly,
 		projectMetadataSessions:     index.projectMetadataSessions,
@@ -1345,7 +1346,7 @@ func (s OpenCodeFormatSourceSet) changedWatermarkSources(
 	storageIDs map[string]struct{},
 	freshness parser.StoredMemberFreshnessPager,
 ) ([]parser.SourceRef, error) {
-	cursor := parser.StoredMemberFreshnessCursor{Pager: freshness}
+	cursor := sourceset.StoredMemberFreshnessCursor{Pager: freshness}
 	var sources []parser.SourceRef
 	err := s.spec.streamSQLiteWatermark(ctx, dbPath, func(meta OpenCodeSessionMeta) error {
 		if _, exists := storageIDs[meta.SessionID]; exists {
@@ -1376,8 +1377,8 @@ func (s OpenCodeFormatSourceSet) changedWatermarkSources(
 }
 
 // NewStoredMemberFreshnessCursor joins ascending virtual paths with stored freshness pages.
-func NewStoredMemberFreshnessCursor(pager parser.StoredMemberFreshnessPager) *parser.StoredMemberFreshnessCursor {
-	return &parser.StoredMemberFreshnessCursor{Pager: pager}
+func NewStoredMemberFreshnessCursor(pager parser.StoredMemberFreshnessPager) *sourceset.StoredMemberFreshnessCursor {
+	return &sourceset.StoredMemberFreshnessCursor{Pager: pager}
 }
 
 // sqliteSourceRefFromMeta builds a SourceRef for a session row already listed

@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // newShapeOnlyTestSingleFileSourceSet builds a single-file source set whose
@@ -17,10 +18,10 @@ import (
 // inert stubs required by the constructor.
 func newShapeOnlyTestSingleFileSourceSet(root, livePath string) SingleFileSourceSet {
 	return NewSingleFileSourceSet(
-		AgentReasonix,
+		parser.AgentReasonix,
 		[]string{root},
 		WithFileDiscovery(func(string) []SingleFileMatch { return nil }),
-		WithFileWatchRoots(func([]string) []WatchRoot { return nil }),
+		WithFileWatchRoots(func([]string) []parser.WatchRoot { return nil }),
 		WithFileChangedPathClassifier(
 			func(_, path string, _ bool) (SingleFileMatch, bool) {
 				if path == "" {
@@ -30,18 +31,18 @@ func newShapeOnlyTestSingleFileSourceSet(root, livePath string) SingleFileSource
 			},
 		),
 		WithFileLookup(func(_ context.Context, _, rawID string) (SingleFileMatch, bool) {
-			if rawID != "" && IsRegularFile(livePath) {
+			if rawID != "" && parser.IsRegularFile(livePath) {
 				return SingleFileMatch{Path: livePath}, true
 			}
 			return SingleFileMatch{}, false
 		}),
 		WithFileFingerprint(
-			func(context.Context, SingleFileSource) (SourceFingerprint, error) {
-				return SourceFingerprint{}, nil
+			func(context.Context, SingleFileSource) (parser.SourceFingerprint, error) {
+				return parser.SourceFingerprint{}, nil
 			},
 		),
 		WithFileParse(
-			func(context.Context, SingleFileSource, ParseRequest) ([]ParseResult, []string, error) {
+			func(context.Context, SingleFileSource, parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 				return nil, nil, nil
 			},
 		),
@@ -63,7 +64,7 @@ func TestSingleFileFindSourceRejectsStaleStoredPath(t *testing.T) {
 
 	s := newShapeOnlyTestSingleFileSourceSet(root, livePath)
 
-	src, ok, err := s.FindSource(t.Context(), FindSourceRequest{
+	src, ok, err := s.FindSource(t.Context(), parser.FindSourceRequest{
 		StoredFilePath:     stalePath,
 		FingerprintKey:     stalePath,
 		RawSessionID:       "sess",
@@ -74,7 +75,7 @@ func TestSingleFileFindSourceRejectsStaleStoredPath(t *testing.T) {
 	assert.Equal(t, livePath, src.DisplayPath,
 		"a stale stored path must re-resolve to the live file under RequireFreshSource")
 
-	src2, ok2, err := s.FindSource(t.Context(), FindSourceRequest{
+	src2, ok2, err := s.FindSource(t.Context(), parser.FindSourceRequest{
 		StoredFilePath: stalePath,
 		FingerprintKey: stalePath,
 		RawSessionID:   "sess",
@@ -88,20 +89,20 @@ func TestSingleFileFindSourceRejectsStaleStoredPath(t *testing.T) {
 func TestSingleFileWatchRootsDropsParserOnlyGlobs(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	want := WatchRoot{
+	want := parser.WatchRoot{
 		Path:        filepath.Join(root, "sessions"),
 		Recursive:   true,
 		DebounceKey: "reasonix:sessions",
 	}
 	set := NewSingleFileSourceSet(
-		AgentReasonix,
+		parser.AgentReasonix,
 		[]string{root},
 		WithFileDiscovery(func(string) []SingleFileMatch { return nil }),
-		WithFileWatchRoots(func([]string) []WatchRoot {
+		WithFileWatchRoots(func([]string) []parser.WatchRoot {
 			withParserGlobs := want
 			withParserGlobs.IncludeGlobs = []string{"*.jsonl", "*.meta"}
 			withParserGlobs.ExcludeGlobs = []string{"*.tmp"}
-			return []WatchRoot{withParserGlobs}
+			return []parser.WatchRoot{withParserGlobs}
 		}),
 		WithFileChangedPathClassifier(
 			func(string, string, bool) (SingleFileMatch, bool) {
@@ -111,17 +112,17 @@ func TestSingleFileWatchRootsDropsParserOnlyGlobs(t *testing.T) {
 		WithFileLookup(func(context.Context, string, string) (SingleFileMatch, bool) {
 			return SingleFileMatch{}, false
 		}),
-		WithFileFingerprint(func(context.Context, SingleFileSource) (SourceFingerprint, error) {
-			return SourceFingerprint{}, nil
+		WithFileFingerprint(func(context.Context, SingleFileSource) (parser.SourceFingerprint, error) {
+			return parser.SourceFingerprint{}, nil
 		}),
-		WithFileParse(func(context.Context, SingleFileSource, ParseRequest) ([]ParseResult, []string, error) {
+		WithFileParse(func(context.Context, SingleFileSource, parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 			return nil, nil, nil
 		}),
 	)
 
 	roots, err := set.WatchRoots(t.Context())
 	require.NoError(t, err)
-	assert.Equal(t, []WatchRoot{want}, roots)
+	assert.Equal(t, []parser.WatchRoot{want}, roots)
 
 	plan, err := set.WatchPlan(t.Context())
 	require.NoError(t, err)

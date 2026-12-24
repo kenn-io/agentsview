@@ -15,6 +15,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // ClaudeProjectSessionFiles finds all project directories under the
@@ -361,7 +362,7 @@ func (s ClaudeSourceSet) sourcesForToolResultPath(
 func claudeLayoutCompositeFingerprint(
 	ctx context.Context, path string, transcriptInfo os.FileInfo,
 ) (hash string, size, mtime int64, err error) {
-	transcriptHash, err := parser.HashJSONLSourceFileContext(ctx, path)
+	transcriptHash, err := sourceset.HashJSONLSourceFileContext(ctx, path)
 	if err != nil {
 		return "", 0, 0, err
 	}
@@ -385,7 +386,7 @@ func claudeLayoutCompositeFingerprint(
 				sidecar, path, relErr,
 			)
 		}
-		sidecarHash, hashErr := parser.HashJSONLSourceFileContext(ctx, sidecar)
+		sidecarHash, hashErr := sourceset.HashJSONLSourceFileContext(ctx, sidecar)
 		if hashErr != nil {
 			return "", 0, 0, hashErr
 		}

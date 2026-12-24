@@ -1,4 +1,4 @@
-package parser
+package sourceset
 
 import (
 	"cmp"
@@ -7,12 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // DiscoverScopesEach traverses requested proof paths while retaining configured
 // roots in every source identity. Unrequested siblings are not inspected.
 func (s JSONLSourceSet) DiscoverScopesEach(
-	ctx context.Context, scopes []ReconciliationScope, yield func(SourceRef) error,
+	ctx context.Context, scopes []parser.ReconciliationScope, yield func(parser.SourceRef) error,
 ) error {
 	return s.discoverEach(ctx, func(root string) []string {
 		return s.scopedDiscoveryPaths(root, scopes)
@@ -20,7 +22,7 @@ func (s JSONLSourceSet) DiscoverScopesEach(
 }
 
 func (s JSONLSourceSet) discoverEach(
-	ctx context.Context, pathsForRoot func(string) []string, yield func(SourceRef) error,
+	ctx context.Context, pathsForRoot func(string) []string, yield func(parser.SourceRef) error,
 ) error {
 	var incomplete error
 	for _, root := range s.Roots {
@@ -33,7 +35,7 @@ func (s JSONLSourceSet) discoverEach(
 		}
 		if s.Options.PrepareDiscovery != nil {
 			preparation := JSONLDiscoveryPreparation{Root: root, FullRoot: slices.ContainsFunc(paths, func(path string) bool {
-				return SamePath(root, path)
+				return parser.SamePath(root, path)
 			})}
 			if err := s.Options.PrepareDiscovery(ctx, preparation); err != nil {
 				if ctx.Err() != nil {
@@ -46,13 +48,13 @@ func (s JSONLSourceSet) discoverEach(
 		var covered []string
 		for _, path := range paths {
 			if slices.ContainsFunc(covered, func(previous string) bool {
-				return SamePath(previous, path) || PathUnderRoot(previous, path)
+				return parser.SamePath(previous, path) || parser.PathUnderRoot(previous, path)
 			}) {
 				continue
 			}
 			covered = append(covered, path)
 			err := s.discoverPathEach(ctx, root, path, yield)
-			if cause, ok := DiscoveryYieldCause(err); ok {
+			if cause, ok := parser.DiscoveryYieldCause(err); ok {
 				return cause
 			}
 			if ctx.Err() != nil {
@@ -64,17 +66,17 @@ func (s JSONLSourceSet) discoverEach(
 	return incomplete
 }
 
-func (s JSONLSourceSet) scopedDiscoveryPaths(root string, scopes []ReconciliationScope) []string {
+func (s JSONLSourceSet) scopedDiscoveryPaths(root string, scopes []parser.ReconciliationScope) []string {
 	var paths []string
 	for _, scope := range scopes {
 		if !slices.ContainsFunc(scope.TraversalRoots, func(candidate string) bool {
-			return SamePath(candidate, root)
+			return parser.SamePath(candidate, root)
 		}) {
 			continue
 		}
 		for _, proof := range scope.PhysicalProofScopes {
 			path := filepath.Clean(proof.Path)
-			if SamePath(root, path) || s.PathAllowedByRoot(root, path) {
+			if parser.SamePath(root, path) || s.PathAllowedByRoot(root, path) {
 				paths = append(paths, path)
 			}
 		}
@@ -84,7 +86,7 @@ func (s JSONLSourceSet) scopedDiscoveryPaths(root string, scopes []Reconciliatio
 }
 
 func (s JSONLSourceSet) discoverPathEach(
-	ctx context.Context, root, path string, yield func(SourceRef) error,
+	ctx context.Context, root, path string, yield func(parser.SourceRef) error,
 ) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -98,24 +100,24 @@ func (s JSONLSourceSet) discoverPathEach(
 		if !unavailable {
 			return nil
 		}
-		return IncompleteDiscoveryScope(s.provider, scope, "stat JSONL path "+path, err)
+		return parser.IncompleteDiscoveryScope(s.provider, scope, "stat JSONL path "+path, err)
 	}
 	if err != nil {
-		return IncompleteDiscoveryScope(s.provider,
-			DiscoveryScope{Root: root, Path: path, Subtree: true}, "stat JSONL path "+path, err)
+		return parser.IncompleteDiscoveryScope(s.provider,
+			parser.DiscoveryScope{Root: root, Path: path, Subtree: true}, "stat JSONL path "+path, err)
 	}
 	if info == nil {
 		return nil
 	}
 	if info.IsDir() {
-		if !SamePath(root, path) && (!s.Options.Recursive || !s.descendPathIncluded(root, path)) {
+		if !parser.SamePath(root, path) && (!s.Options.Recursive || !s.descendPathIncluded(root, path)) {
 			return nil
 		}
 		return s.DiscoverDirEach(ctx, root, path, yield)
 	}
-	if SamePath(root, path) {
-		return IncompleteDiscoveryScope(s.provider,
-			DiscoveryScope{Root: root, Path: path, Subtree: true},
+	if parser.SamePath(root, path) {
+		return parser.IncompleteDiscoveryScope(s.provider,
+			parser.DiscoveryScope{Root: root, Path: path, Subtree: true},
 			"stat JSONL root "+root, errors.New("not a directory"))
 	}
 	if !info.Mode().IsRegular() {
@@ -126,17 +128,17 @@ func (s JSONLSourceSet) discoverPathEach(
 		return nil
 	}
 	if err := yield(source); err != nil {
-		return DiscoveryYieldError{Cause: err}
+		return parser.DiscoveryYieldError{Cause: err}
 	}
 	return nil
 }
 
 func (s JSONLSourceSet) scopedPathInfo(ctx context.Context, root, path string) (os.FileInfo, error) {
-	if SamePath(root, path) {
+	if parser.SamePath(root, path) {
 		return os.Stat(path)
 	}
 	if !s.Options.FollowSymlinkDirs {
-		for parent := filepath.Dir(path); !SamePath(root, parent) && PathUnderRoot(root, parent); parent = filepath.Dir(parent) {
+		for parent := filepath.Dir(path); !parser.SamePath(root, parent) && parser.PathUnderRoot(root, parent); parent = filepath.Dir(parent) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -169,22 +171,22 @@ func (s JSONLSourceSet) scopedPathInfo(ctx context.Context, root, path string) (
 	return info, nil
 }
 
-func jsonlUnavailableAncestor(root, path string) (DiscoveryScope, bool) {
+func jsonlUnavailableAncestor(root, path string) (parser.DiscoveryScope, bool) {
 	for current := path; ; current = filepath.Dir(current) {
 		info, err := os.Lstat(current)
 		if err == nil {
 			if info.Mode()&os.ModeSymlink != 0 {
 				if _, err := os.Stat(current); err != nil {
-					return DiscoveryScope{Root: root, Path: current, Subtree: true}, true
+					return parser.DiscoveryScope{Root: root, Path: current, Subtree: true}, true
 				}
 			}
-			return DiscoveryScope{}, false
+			return parser.DiscoveryScope{}, false
 		}
 		if !os.IsNotExist(err) {
-			return DiscoveryScope{Root: root, Path: current, Subtree: true}, true
+			return parser.DiscoveryScope{Root: root, Path: current, Subtree: true}, true
 		}
-		if SamePath(current, root) || filepath.Dir(current) == current {
-			return DiscoveryScope{}, false
+		if parser.SamePath(current, root) || filepath.Dir(current) == current {
+			return parser.DiscoveryScope{}, false
 		}
 	}
 }

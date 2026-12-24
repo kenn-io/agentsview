@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // iFlow stores each chat as a JSONL transcript named session-<id>.jsonl in a
@@ -15,21 +16,21 @@ import (
 // SourceSet so it rides the generic factory; RawSessionIDForLookup strips the
 // subagent suffix from stored IDs so FindSource still matches the base file.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		iflowProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newIflowSourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newIflowSourceSet(cfg.Roots) },
 	)
 }
 
-func newIflowSourceSet(roots []string) parser.DirectoryJSONLSourceSet {
-	return parser.NewDirectoryJSONLSourceSet(parser.AgentIflow, roots,
-		parser.WithContentHashing(),
-		parser.WithSymlinkFollowing(),
-		parser.WithIncludePath(isIflowSourcePath),
-		parser.WithSessionIDFromPath(iflowSessionIDFromPath),
-		parser.WithRawSessionIDForLookup(extractIflowBaseSessionID),
-		parser.WithParseFile(iflowParseFile),
+func newIflowSourceSet(roots []string) sourceset.DirectoryJSONLSourceSet {
+	return sourceset.NewDirectoryJSONLSourceSet(parser.AgentIflow, roots,
+		sourceset.WithContentHashing(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithIncludePath(isIflowSourcePath),
+		sourceset.WithSessionIDFromPath(iflowSessionIDFromPath),
+		sourceset.WithRawSessionIDForLookup(extractIflowBaseSessionID),
+		sourceset.WithParseFile(iflowParseFile),
 	)
 }
 
@@ -65,7 +66,7 @@ func iflowResolveProject(
 ) string {
 	dirName := parser.FirstNonEmptyJSONLString(
 		source.ProjectHint,
-		parser.DirectoryJSONLProjectFromPath(path),
+		sourceset.DirectoryJSONLProjectFromPath(path),
 	)
 	project := parser.GetProjectName(dirName)
 
@@ -95,8 +96,8 @@ func iflowSessionIDFromPath(root, path string) string {
 }
 
 func iflowProviderCapabilities() parser.Capabilities {
-	return parser.WithPollMetadataScan(parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage: parser.CapabilitySupported,
 			Thinking:     parser.CapabilitySupported,

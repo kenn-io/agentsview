@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func TestSQLiteTitleMissingSchemaWarnsOnStateChange(t *testing.T) {
@@ -35,9 +36,9 @@ func TestSQLiteTitleMissingSchemaWarnsOnStateChange(t *testing.T) {
 			log.SetOutput(&logs)
 			t.Cleanup(func() { log.SetOutput(previous) })
 			now := time.Now()
-			previousNow := parser.SqliteTitleNow
-			parser.SqliteTitleNow = func() time.Time { return now }
-			t.Cleanup(func() { parser.SqliteTitleNow = previousNow })
+			previousNow := sourceset.SqliteTitleNow
+			sourceset.SqliteTitleNow = func() time.Time { return now }
+			t.Cleanup(func() { sourceset.SqliteTitleNow = previousNow })
 			titles, state, err := AntigravityStoreTitles(t.Context(), store)
 			require.NoError(t, err)
 			assert.Empty(t, titles, "an unavailable title schema yields no titles")
@@ -55,7 +56,7 @@ func TestSQLiteTitleMissingSchemaWarnsOnStateChange(t *testing.T) {
 					now = now.Add(parser.SQLiteContainerDigestVerifyInterval)
 				}
 				if refresh == "invalidated" {
-					parser.InvalidateSQLiteTitles(store)
+					sourceset.InvalidateSQLiteTitles(store)
 				}
 				titles, _, err = AntigravityStoreTitles(t.Context(), store)
 				require.NoError(t, err)

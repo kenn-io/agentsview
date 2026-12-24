@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // kimiWorkSessionDirPrefix marks session directories under a Kimi Work
@@ -29,33 +30,33 @@ const defaultKimiWorkModel = "daimon-kimi-code"
 // re-labels the parsed session identity (kimi-work: prefix, AgentKimiWork)
 // after parsing instead of forking the parser.
 func NewKimiWorkProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		// Kimi's title companions do not apply to Kimi Work sessions.
-		parser.WithPollMetadataScan(kimiProviderCapabilities()),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
+		sourceset.WithPollMetadataScan(kimiProviderCapabilities()),
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
 			return newKimiWorkSourceSet(cfg.Roots)
 		},
 	)
 }
 
-func newKimiWorkSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentKimiWork, roots,
-		parser.WithRecursive(),
-		parser.WithSymlinkFollowing(),
-		parser.WithIncludePath(isKimiWorkSourcePath),
-		parser.WithProjectHint(kimiProjectHintFromPath),
-		parser.WithSessionIDFromPath(func(root, path string) string {
+func newKimiWorkSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentKimiWork, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithIncludePath(isKimiWorkSourcePath),
+		sourceset.WithProjectHint(kimiProjectHintFromPath),
+		sourceset.WithSessionIDFromPath(func(root, path string) string {
 			if !isKimiWorkSourcePath(root, path) {
 				return ""
 			}
 			return kimiSessionIDFromPath(path)
 		}),
-		parser.WithRawSessionIDSourceFiles(kimiWorkRawSessionIDSourceFiles),
-		parser.WithParseFile(kimiWorkParseFile),
+		sourceset.WithRawSessionIDSourceFiles(kimiWorkRawSessionIDSourceFiles),
+		sourceset.WithParseFile(kimiWorkParseFile),
 		// Mirror the Kimi provider: persist a full-file content hash so a
 		// resync does not clear the stored file_hash to NULL.
-		parser.WithContentHashing(),
+		sourceset.WithContentHashing(),
 	)
 }
 

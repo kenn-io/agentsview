@@ -8,30 +8,31 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		tauProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newTauSourceSet(cfg) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newTauSourceSet(cfg) },
 	)
 }
 
-func newTauSourceSet(cfg parser.ProviderConfig) parser.DirectoryJSONLSourceSet {
-	return parser.NewDirectoryJSONLSourceSet(parser.AgentTau, cfg.Roots,
-		parser.WithIncludePath(isTauSourcePath),
-		parser.WithProjectHint(func(root, path string) string { return "" }),
-		parser.WithSessionIDFromPath(func(root, path string) string {
+func newTauSourceSet(cfg parser.ProviderConfig) sourceset.DirectoryJSONLSourceSet {
+	return sourceset.NewDirectoryJSONLSourceSet(parser.AgentTau, cfg.Roots,
+		sourceset.WithIncludePath(isTauSourcePath),
+		sourceset.WithProjectHint(func(root, path string) string { return "" }),
+		sourceset.WithSessionIDFromPath(func(root, path string) string {
 			return tauSessionIDFromPathWithRewriter(root, path, cfg.PathRewriter)
 		}),
-		parser.WithLookupIDValid(isValidTauSessionID),
-		parser.WithParseFile(func(ctx context.Context, path string, req parser.ParseRequest) (
+		sourceset.WithLookupIDValid(isValidTauSessionID),
+		sourceset.WithParseFile(func(ctx context.Context, path string, req parser.ParseRequest) (
 			[]parser.ParseResult, []string, error,
 		) {
 			return tauParseFile(ctx, path, req, cfg.PathRewriter)
 		}),
-		parser.WithForceReplace(),
+		sourceset.WithForceReplace(),
 	)
 }
 
@@ -103,7 +104,7 @@ func tauParseFile(
 
 func tauProviderCapabilities() parser.Capabilities {
 	caps := parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,
@@ -117,5 +118,5 @@ func tauProviderCapabilities() parser.Capabilities {
 		},
 	}
 	caps.Source.ForceReplaceOnParse = parser.CapabilitySupported
-	return parser.WithPollMetadataScan(caps)
+	return sourceset.WithPollMetadataScan(caps)
 }

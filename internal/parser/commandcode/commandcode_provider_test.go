@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -68,10 +69,10 @@ func TestCommandCodeProviderWatchRootsStayBounded(t *testing.T) {
 	provider := &commandCodeProvider{
 		Def:  parser.AgentDef{Type: parser.AgentCommandCode},
 		Caps: commandCodeProviderCapabilities(),
-		sources: parser.NewDirectoryJSONLSourceSet(
+		sources: sourceset.NewDirectoryJSONLSourceSet(
 			parser.AgentCommandCode,
 			[]string{root},
-			parser.WithCompanionFiles(func(path string) []string {
+			sourceset.WithCompanionFiles(func(path string) []string {
 				companionCalls++
 				return []string{commandCodeMetaCompanionPath(path)}
 			}),

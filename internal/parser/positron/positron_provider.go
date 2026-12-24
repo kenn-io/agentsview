@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parser/vscode"
 )
 
@@ -185,7 +186,7 @@ type positronSourceSet struct {
 }
 
 func newPositronSourceSet(roots []string) positronSourceSet {
-	return positronSourceSet{roots: parser.CleanJSONLRoots(roots)}
+	return positronSourceSet{roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func (s positronSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {

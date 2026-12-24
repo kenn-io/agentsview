@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"context"
 	"encoding/json/v2"
 	"testing"
 
@@ -121,51 +120,4 @@ func TestCapabilitySupportTextAndJSON(t *testing.T) {
 	require.NoError(t, decoded.UnmarshalText([]byte("unsupported")))
 	assert.Equal(t, CapabilityUnsupported, decoded)
 	assert.Error(t, decoded.UnmarshalText([]byte("bogus")))
-}
-
-func TestProviderMigrationModesRestrictImportOnlyMode(t *testing.T) {
-	t.Parallel()
-	factory := testProviderFactory{
-		def: AgentDef{
-			Type:        AgentCodex,
-			DisplayName: "Codex",
-		},
-	}
-	modes := map[AgentType]ProviderMigrationMode{
-		AgentCodex: ProviderMigrationImportOnly,
-	}
-
-	err := ValidateProviderMigrationModes([]ProviderFactory{factory}, modes)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), string(AgentCodex))
-	assert.Contains(t, err.Error(), string(ProviderMigrationImportOnly))
-}
-
-type testProviderFactory struct {
-	def  AgentDef
-	caps Capabilities
-}
-
-func (f testProviderFactory) Definition() AgentDef {
-	return CloneAgentDef(f.def)
-}
-
-func (f testProviderFactory) Capabilities() Capabilities {
-	return f.caps
-}
-
-func (f testProviderFactory) NewProvider(cfg ProviderConfig) Provider {
-	return &testProvider{
-		Def:    CloneAgentDef(f.def),
-		Caps:   f.caps,
-		Config: cfg.Clone(),
-	}
-}
-
-type testProvider struct {
-	ProviderBase
-}
-
-func (p *testProvider) Parse(context.Context, ParseRequest) (ParseOutcome, error) {
-	return ParseOutcome{}, nil
 }

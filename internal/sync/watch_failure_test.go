@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 type reconciliationRetryRootError interface {
@@ -25,18 +26,18 @@ type reconciliationRetryRootError interface {
 func newFilesystemDiscoveryEngine(t *testing.T, root string) (*Engine, *db.DB) {
 	t.Helper()
 	const agent parser.AgentType = "filesystem-discovery"
-	factory := parser.NewSourceSetFactory(
+	factory := sourceset.NewSourceSetFactory(
 		parser.AgentDef{Type: agent, FileBased: true},
 		parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources: parser.CapabilitySupported,
 			WatchSources:    parser.CapabilitySupported,
 			FindSource:      parser.CapabilitySupported,
 		}},
-		func(cfg parser.ProviderConfig) parser.SourceSet {
-			return parser.NewJSONLSourceSet(agent, cfg.Roots,
-				parser.WithRecursive(), parser.WithSymlinkFollowing(), parser.WithContentHashing(),
-				parser.WithForceReplace(),
-				parser.WithParseFile(func(ctx context.Context, path string, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
+			return sourceset.NewJSONLSourceSet(agent, cfg.Roots,
+				sourceset.WithRecursive(), sourceset.WithSymlinkFollowing(), sourceset.WithContentHashing(),
+				sourceset.WithForceReplace(),
+				sourceset.WithParseFile(func(ctx context.Context, path string, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 					if err := ctx.Err(); err != nil {
 						return nil, nil, err
 					}

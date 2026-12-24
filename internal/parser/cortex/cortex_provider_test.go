@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
@@ -21,11 +22,11 @@ func TestCortexProviderWatchRootsStayBounded(t *testing.T) {
 	provider := &cortexProvider{
 		Def:  parser.AgentDef{Type: parser.AgentCortex},
 		Caps: cortexProviderCapabilities(),
-		sources: parser.NewJSONLSourceSet(
+		sources: sourceset.NewJSONLSourceSet(
 			parser.AgentCortex,
 			[]string{root},
-			parser.WithExtensions(".json"),
-			parser.WithCompanionFiles(func(path string) []string {
+			sourceset.WithExtensions(".json"),
+			sourceset.WithCompanionFiles(func(path string) []string {
 				companionCalls++
 				return []string{cortexHistoryCompanionPath(path)}
 			}),

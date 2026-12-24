@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // CodebuffCompanionFilenames lists the sibling companion files folded into
@@ -71,29 +72,29 @@ func CodebuffCompanionMtime(
 // registry entry or factory of its own, and sync canonicalizes
 // freebuff: IDs onto the Codebuff def via AgentByPrefix.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		codebuffProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
-			inner := parser.NewSingleFileSourceSet(
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
+			inner := sourceset.NewSingleFileSourceSet(
 				def.Type,
 				cfg.Roots,
-				parser.WithStreamingFileDiscovery(codebuffDiscoverEach),
-				parser.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
+				sourceset.WithStreamingFileDiscovery(codebuffDiscoverEach),
+				sourceset.WithFileWatchRoots(func(roots []string) []parser.WatchRoot {
 					return codebuffWatchRoots(roots)
 				}),
-				parser.WithFileChangedPathClassifier(
-					func(root, path string, allowMissing bool) (parser.SingleFileMatch, bool) {
+				sourceset.WithFileChangedPathClassifier(
+					func(root, path string, allowMissing bool) (sourceset.SingleFileMatch, bool) {
 						return codebuffClassifyPath(root, path, allowMissing)
 					},
 				),
-				parser.WithFileLookup(func(_ context.Context, root, rawID string) (parser.SingleFileMatch, bool) {
+				sourceset.WithFileLookup(func(_ context.Context, root, rawID string) (sourceset.SingleFileMatch, bool) {
 					return codebuffFindFile(root, rawID)
 				}),
-				parser.WithFileFingerprint(func(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+				sourceset.WithFileFingerprint(func(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 					return codebuffFingerprintSource(ctx, src)
 				}),
-				parser.WithFileParse(func(ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
+				sourceset.WithFileParse(func(ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest) ([]parser.ParseResult, []string, error) {
 					return codebuffParseFile(ctx, src, req)
 				}),
 			)
@@ -107,7 +108,7 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 // mutable JSON transcript on every sync, so the append-only writer
 // would leave stale ordinals and missed in-place block updates.
 type codebuffSourceSet struct {
-	parser.SingleFileSourceSet
+	sourceset.SingleFileSourceSet
 }
 
 // ComputeMultiFileStatHash implements parser.MultiFileStatHasher. The
@@ -234,7 +235,7 @@ func (s codebuffSourceSet) ChangedPathRelevance(
 // <root>/<project>/chats/<timestamp>/chat-messages.json
 func codebuffClassifyPath(
 	root, path string, allowMissing bool,
-) (parser.SingleFileMatch, bool) {
+) (sourceset.SingleFileMatch, bool) {
 	root = filepath.Clean(root)
 	path = filepath.Clean(path)
 
@@ -242,13 +243,13 @@ func codebuffClassifyPath(
 	// the project/chats/timestamp structure.
 	rel, err := filepath.Rel(root, path)
 	if err != nil || strings.HasPrefix(rel, "..") {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	parts := strings.Split(rel, string(filepath.Separator))
 	// Expected: <project>/chats/<timestamp>/...
 	if len(parts) < 3 || parts[1] != "chats" {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	projectName := parts[0]
@@ -259,23 +260,23 @@ func codebuffClassifyPath(
 	// Direct SyncPaths callers bypass the watch prefilter, so non-data
 	// siblings must not map to the transcript here either.
 	if _, ok := codebuffDataFilenames[filepath.Base(path)]; !ok {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	if allowMissing {
-		return parser.SingleFileMatch{
+		return sourceset.SingleFileMatch{
 			Path:        chatPath,
 			ProjectHint: projectName,
 		}, true
 	}
 
 	if parser.IsRegularFile(chatPath) {
-		return parser.SingleFileMatch{
+		return sourceset.SingleFileMatch{
 			Path:        chatPath,
 			ProjectHint: projectName,
 		}, true
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 // codebuffFindFile finds a session by raw session ID under the root.
@@ -291,7 +292,7 @@ func codebuffClassifyPath(
 // rejects non-timestamp session names (the IsCodebuffTimestamp gate
 // below, part of the traversal defense). A session discovered under a
 // non-timestamp directory name is therefore not resolvable by rawID.
-func codebuffFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
+func codebuffFindFile(root, rawID string) (sourceset.SingleFileMatch, bool) {
 	// Try to split into project:timestamp.
 	parts := strings.SplitN(rawID, ":", 2)
 	if len(parts) == 2 {
@@ -300,7 +301,7 @@ func codebuffFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
 		// A subagent session ID resolves to the transcript that holds it.
 		if before, key, found := strings.Cut(timestamp, codebuffSubagentIDSep); found {
 			if key == "" {
-				return parser.SingleFileMatch{}, false
+				return sourceset.SingleFileMatch{}, false
 			}
 			timestamp = before
 		}
@@ -308,33 +309,33 @@ func codebuffFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
 		// safe path component so filepath.Join does not escape root.
 		if !parser.IsSafeSinglePathComponent(projectName) ||
 			!parser.IsSafeSinglePathComponent(timestamp) {
-			return parser.SingleFileMatch{}, false
+			return sourceset.SingleFileMatch{}, false
 		}
 		// Reject raw IDs whose timestamp segment is not a valid
 		// Codebuff session directory name; see IsCodebuffTimestamp.
 		if !IsCodebuffTimestamp(timestamp) {
-			return parser.SingleFileMatch{}, false
+			return sourceset.SingleFileMatch{}, false
 		}
 		chatPath := filepath.Join(root, projectName, "chats", timestamp, "chat-messages.json")
 		if !parser.IsWithinRoot(root, chatPath) {
-			return parser.SingleFileMatch{}, false
+			return sourceset.SingleFileMatch{}, false
 		}
 		if parser.IsRegularFile(chatPath) {
-			return parser.SingleFileMatch{
+			return sourceset.SingleFileMatch{
 				Path:        chatPath,
 				ProjectHint: projectName,
 			}, true
 		}
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 
 	// Legacy format: search all projects for the timestamp.
 	if !parser.IsSafeSinglePathComponent(rawID) {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	projects, err := os.ReadDir(root)
 	if err != nil {
-		return parser.SingleFileMatch{}, false
+		return sourceset.SingleFileMatch{}, false
 	}
 	for _, project := range projects {
 		if !project.IsDir() {
@@ -345,13 +346,13 @@ func codebuffFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
 			continue
 		}
 		if parser.IsRegularFile(chatPath) {
-			return parser.SingleFileMatch{
+			return sourceset.SingleFileMatch{
 				Path:        chatPath,
 				ProjectHint: project.Name(),
 			}, true
 		}
 	}
-	return parser.SingleFileMatch{}, false
+	return sourceset.SingleFileMatch{}, false
 }
 
 // codebuffFingerprintSource computes a fingerprint for the source.
@@ -363,7 +364,7 @@ func codebuffFindFile(root, rawID string) (parser.SingleFileMatch, bool) {
 // computed when this function runs (for the skip cache key), but the
 // engine's providerSourceFreshBeforeFingerprint check ensures this
 // function is only called for sources that may have changed.
-func codebuffFingerprintSource(ctx context.Context, src parser.SingleFileSource) (parser.SourceFingerprint, error) {
+func codebuffFingerprintSource(ctx context.Context, src sourceset.SingleFileSource) (parser.SourceFingerprint, error) {
 	info, err := os.Stat(src.Path)
 	if err != nil {
 		return parser.SourceFingerprint{}, fmt.Errorf("stat %s: %w", src.Path, err)
@@ -394,7 +395,7 @@ func codebuffFingerprintSource(ctx context.Context, src parser.SingleFileSource)
 	// The engine's skip cache compares MTimeNS first; unchanged sources
 	// skip without reading transcript bytes.
 	h := sha256.New()
-	if err := parser.AddSiblingMetadataFingerprintPart(
+	if err := sourceset.AddSiblingMetadataFingerprintPart(
 		ctx, h, "chat-messages", src.Path, info,
 	); err != nil {
 		return parser.SourceFingerprint{}, err
@@ -402,7 +403,7 @@ func codebuffFingerprintSource(ctx context.Context, src parser.SingleFileSource)
 	for _, name := range CodebuffCompanionFilenames {
 		companion := filepath.Join(dir, name)
 		if ci, err := os.Stat(companion); err == nil {
-			if err := parser.AddSiblingMetadataFingerprintPart(
+			if err := sourceset.AddSiblingMetadataFingerprintPart(
 				ctx, h, name, companion, ci,
 			); err != nil {
 				return parser.SourceFingerprint{}, err
@@ -418,7 +419,7 @@ func codebuffFingerprintSource(ctx context.Context, src parser.SingleFileSource)
 // linked child session per nested subagent, all sharing the transcript's
 // source identity.
 func codebuffParseFile(
-	ctx context.Context, src parser.SingleFileSource, req parser.ParseRequest,
+	ctx context.Context, src sourceset.SingleFileSource, req parser.ParseRequest,
 ) ([]parser.ParseResult, []string, error) {
 	dir := filepath.Dir(src.Path)
 
@@ -462,7 +463,7 @@ func codebuffParseFile(
 }
 
 func codebuffProviderCapabilities() parser.Capabilities {
-	caps := parser.JSONLFileProviderSourceCapabilities()
+	caps := sourceset.JSONLFileProviderSourceCapabilities()
 	// Codebuff reparses the entire mutable JSON transcript on every sync,
 	// so force full message replacement to avoid stale ordinals and
 	// missed in-place block updates.

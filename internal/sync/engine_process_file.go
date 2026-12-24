@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/kiro"
 	"go.kenn.io/agentsview/internal/parser/omnigent"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/sync/failurecache"
 )
 
@@ -1438,7 +1439,7 @@ func (e *Engine) processProviderFile(
 			outcome, err = admission.admitAll(outcome)
 		}
 	} else {
-		outcome, err = parser.ParseEach(ctx, provider, parser.ParseRequest{
+		outcome, err = sourceset.ParseEach(ctx, provider, parser.ParseRequest{
 			Source:             source,
 			Fingerprint:        fingerprint,
 			Machine:            machine,

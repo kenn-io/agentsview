@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const crushRawProjectsDir = "projects"
@@ -36,13 +37,13 @@ type crushChildRelationshipsCache struct {
 
 type crushProviderFactory struct {
 	def     parser.AgentDef
-	tracker *parser.SqliteChangeTracker
+	tracker *sourceset.SqliteChangeTracker
 }
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	return &crushProviderFactory{
 		def: parser.CloneAgentDef(def),
-		tracker: &parser.SqliteChangeTracker{
+		tracker: &sourceset.SqliteChangeTracker{
 			Agent: parser.AgentCrush, Open: openCrushDB, Schema: crushCursorSchema,
 		},
 	}
@@ -53,7 +54,7 @@ func (f *crushProviderFactory) Definition() parser.AgentDef {
 }
 
 func (f *crushProviderFactory) Capabilities() parser.Capabilities {
-	return parser.WithDBBackedRawCapture(crushProviderCapabilities())
+	return sourceset.WithDBBackedRawCapture(crushProviderCapabilities())
 }
 
 func (f *crushProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
@@ -73,12 +74,12 @@ func (f *crushProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Pro
 	}
 	cfg.Roots = expandedRoots
 	spec := crushProviderSpec(cfg.StableSourceSnapshots)
-	base := &parser.DBBackedProvider{
+	base := &sourceset.DBBackedProvider{
 		Def:     parser.CloneAgentDef(f.def),
-		Caps:    parser.WithDBBackedRawCapture(spec.Caps),
+		Caps:    sourceset.WithDBBackedRawCapture(spec.Caps),
 		Config:  cfg,
 		Spec:    spec,
-		Sources: parser.NewDBBackedSourceSet(spec, cfg.Roots),
+		Sources: sourceset.NewDBBackedSourceSet(spec, cfg.Roots),
 	}
 	base.Sources.Tracker = f.tracker
 	base.Sources.StableSnapshot = cfg.StableSourceSnapshots
@@ -113,7 +114,7 @@ func (f *crushProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Pro
 }
 
 type crushProvider struct {
-	*parser.DBBackedProvider
+	*sourceset.DBBackedProvider
 	originalRoots   []string
 	registryMapping map[string][]string
 	projectMapping  map[string]string
@@ -153,7 +154,7 @@ func crushRawProjectDir(dataDir string) (string, bool) {
 	return string(decoded), true
 }
 
-func (p *crushProvider) currentRawCaptureProvider() (*parser.DBBackedProvider, map[string]string) {
+func (p *crushProvider) currentRawCaptureProvider() (*sourceset.DBBackedProvider, map[string]string) {
 	// Periodic raw-sync audits reuse one provider. Re-read projects.json so a
 	// project registered after startup enters the next bounded audit.
 	currentRoots, _, currentProjects, _ := normalizeCrushRoots(p.originalRoots)
@@ -163,7 +164,7 @@ func (p *crushProvider) currentRawCaptureProvider() (*parser.DBBackedProvider, m
 	projects := maps.Clone(p.projectMapping)
 	maps.Copy(projects, currentProjects)
 	base := *p.DBBackedProvider
-	base.Sources = parser.NewDBBackedSourceSet(p.Spec, roots)
+	base.Sources = sourceset.NewDBBackedSourceSet(p.Spec, roots)
 	return &base, projects
 }
 
@@ -181,7 +182,7 @@ func (p *crushProvider) PlanRawCapture(
 	if err != nil {
 		return parser.RawCapturePlan{}, err
 	}
-	raw, ok := source.Opaque.(parser.DBBackedRawSource)
+	raw, ok := source.Opaque.(sourceset.DBBackedRawSource)
 	if !ok {
 		return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan("Crush project path unavailable")
 	}
@@ -239,7 +240,7 @@ func (p *crushProvider) withConfiguredRoot(source parser.SourceRef) parser.Sourc
 	if source.ConfiguredRoot != "" {
 		return source
 	}
-	src, ok := source.Opaque.(parser.DBBackedSource)
+	src, ok := source.Opaque.(sourceset.DBBackedSource)
 	if !ok {
 		return source
 	}
@@ -402,7 +403,7 @@ func (p *crushProvider) Fingerprint(
 }
 
 func crushProviderCapabilities() parser.Capabilities {
-	source := parser.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
+	source := sourceset.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
 	// Crush does not consume stored source hints; scheduling them would
 	// enumerate every session for each WAL event.
 	source.StoredSourceHints = parser.CapabilityUnsupported
@@ -428,19 +429,19 @@ func crushProviderCapabilities() parser.Capabilities {
 	}
 }
 
-func crushProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
-	return parser.DBBackedProviderSpec{
+func crushProviderSpec(stableSnapshot bool) sourceset.DBBackedProviderSpec {
+	return sourceset.DBBackedProviderSpec{
 		Agent:  parser.AgentCrush,
 		DBName: parser.CrushDBName,
 		FindDB: crushDBPath,
 		StreamMeta: func(
-			ctx context.Context, dbPath string, yield func(parser.DBBackedSessionMeta) error,
+			ctx context.Context, dbPath string, yield func(sourceset.DBBackedSessionMeta) error,
 		) error {
 			return forEachCrushSessionMeta(ctx, dbPath, stableSnapshot, yield)
 		},
 		MetaForID: func(
 			ctx context.Context, dbPath, sessionID string,
-		) (parser.DBBackedSessionMeta, bool, error) {
+		) (sourceset.DBBackedSessionMeta, bool, error) {
 			return crushSessionMeta(ctx, dbPath, sessionID, stableSnapshot)
 		},
 		Parse: func(
@@ -473,7 +474,7 @@ func crushProviderSpec(stableSnapshot bool) parser.DBBackedProviderSpec {
 //     leaves the root in place; read/decode errors also prevent a new backfill
 //     from treating unresolved registry roots as a complete selection.
 func normalizeCrushRoots(roots []string) ([]string, map[string][]string, map[string]string, error) {
-	cleaned := parser.CleanJSONLRoots(roots)
+	cleaned := sourceset.CleanJSONLRoots(roots)
 	out := make([]string, 0, len(cleaned))
 	seen := make(map[string]struct{}, len(cleaned))
 	registryMapping := make(map[string][]string)
@@ -704,7 +705,7 @@ func crushWriteFingerprintField(hasher hash.Hash, value string) {
 
 func crushCursorSchema(
 	ctx context.Context, db *sql.DB,
-) (int, []parser.SqliteCursorTable, error) {
+) (int, []sourceset.SqliteCursorTable, error) {
 	version, err := crushSchemaVersion(ctx, db)
 	if err != nil {
 		return 0, nil, err
@@ -718,7 +719,7 @@ func crushCursorSchema(
 	if columns["finished_at"] {
 		messageIdentity += " || char(31) || COALESCE(finished_at, '')"
 	}
-	return version, []parser.SqliteCursorTable{
+	return version, []sourceset.SqliteCursorTable{
 		{
 			Name: "sessions", RowID: "rowid", SessionID: "id",
 			Identity: "CAST(id AS TEXT)",

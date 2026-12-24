@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Icodemate hosts two storage families under one provider and one agent ID:
@@ -54,7 +55,7 @@ func (f icodemateProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.
 	opencodeCfg := cfg
 	opencodeCfg.Roots = opencodeRoots
 	provider := &icodemateProvider{
-		opencode: &parser.SourceSetProvider{
+		opencode: &sourceset.SourceSetProvider{
 			Sources: opencode.NewOpenCodeFormatSourceSet(
 				opencodeRoots,
 				opencode.OpenCodeProviderSpecForAgent(parser.AgentIcodemate),
@@ -125,7 +126,7 @@ func splitIcodemateRoots(roots []string) (opencodeRoots, cliRoots []string) {
 
 type icodemateProvider struct {
 	parser.ProviderBase
-	opencode *parser.SourceSetProvider
+	opencode *sourceset.SourceSetProvider
 	cli      *icodemateCLISourceSet
 	// allRoots carries every configured root so reconciliation validates and
 	// walks the full configured scope, not just the OpenCode subset the inner
@@ -224,7 +225,7 @@ func (p *icodemateProvider) Fingerprint(
 	switch source.Opaque.(type) {
 	case opencode.OpenCodeFormatSource, *opencode.OpenCodeFormatSource:
 		return p.opencode.Fingerprint(ctx, source)
-	case claude.ClaudeSource, *claude.ClaudeSource, parser.MaterializedFileSource:
+	case claude.ClaudeSource, *claude.ClaudeSource, sourceset.MaterializedFileSource:
 		return p.cli.Fingerprint(ctx, source)
 	default:
 		return parser.SourceFingerprint{}, errors.New("icodemate source path unavailable")
@@ -238,7 +239,7 @@ func (p *icodemateProvider) ParseSourceSize(
 	switch source.Opaque.(type) {
 	case opencode.OpenCodeFormatSource, *opencode.OpenCodeFormatSource:
 		return 0, parser.ErrUseDefaultParseSourceSize
-	case claude.ClaudeSource, *claude.ClaudeSource, parser.MaterializedFileSource:
+	case claude.ClaudeSource, *claude.ClaudeSource, sourceset.MaterializedFileSource:
 		return p.cli.ParseSourceSize(ctx, source)
 	default:
 		return 0, errors.New("icodemate source path unavailable")
@@ -252,7 +253,7 @@ func (p *icodemateProvider) Parse(
 	switch req.Source.Opaque.(type) {
 	case opencode.OpenCodeFormatSource, *opencode.OpenCodeFormatSource:
 		return p.opencode.Parse(ctx, req)
-	case claude.ClaudeSource, *claude.ClaudeSource, parser.MaterializedFileSource:
+	case claude.ClaudeSource, *claude.ClaudeSource, sourceset.MaterializedFileSource:
 		req.Machine = parser.FirstNonEmptyJSONLString(req.Machine, p.Config.Machine)
 		return p.cli.Parse(ctx, req)
 	default:

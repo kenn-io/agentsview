@@ -12,6 +12,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // Kimi stores each session as a wire.jsonl transcript under a per-workspace
@@ -24,34 +25,34 @@ import (
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	caps := kimiProviderCapabilities()
 	caps.Content.SessionName = parser.CapabilitySupported
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		caps,
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newKimiSourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newKimiSourceSet(cfg.Roots) },
 	)
 }
 
-func newKimiSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentKimi, roots,
-		parser.WithRecursive(),
-		parser.WithSymlinkFollowing(),
-		parser.WithIncludePath(isKimiSourcePath),
-		parser.WithProjectHint(kimiProjectHintFromPath),
-		parser.WithSessionIDFromPath(func(root, path string) string {
+func newKimiSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentKimi, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithIncludePath(isKimiSourcePath),
+		sourceset.WithProjectHint(kimiProjectHintFromPath),
+		sourceset.WithSessionIDFromPath(func(root, path string) string {
 			if !isKimiSourcePath(root, path) {
 				return ""
 			}
 			return kimiSessionIDFromPath(path)
 		}),
-		parser.WithRawSessionIDSourceFiles(kimiRawSessionIDSourceFiles),
-		parser.WithParseFile(kimiParseFile),
+		sourceset.WithRawSessionIDSourceFiles(kimiRawSessionIDSourceFiles),
+		sourceset.WithParseFile(kimiParseFile),
 		// A rename or generated title rewrites state.json, not wire.jsonl.
-		parser.WithCompanionFiles(kimiTitleCompanionFiles),
-		parser.WithCompanionTranscript(kimiTitleCompanionTranscript),
+		sourceset.WithCompanionFiles(kimiTitleCompanionFiles),
+		sourceset.WithCompanionTranscript(kimiTitleCompanionTranscript),
 		// Kimi persisted a full-file content hash (file_hash) in the legacy
 		// per-agent parse. Without this the provider fingerprint hash is empty
 		// and a resync clears the stored file_hash to NULL.
-		parser.WithContentHashing(),
+		sourceset.WithContentHashing(),
 	)
 }
 
@@ -167,7 +168,7 @@ func kimiSourceRelParts(root, path string) ([]string, bool) {
 
 func kimiProviderCapabilities() parser.Capabilities {
 	return parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage: parser.CapabilitySupported,
 			Thinking:     parser.CapabilitySupported,

@@ -97,3 +97,12 @@ func IsThinkingOnlyContent(content string) bool {
 	afterClose := strings.TrimSpace(after)
 	return afterClose == ""
 }
+
+func FirstNonEmptyJSONLString(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}

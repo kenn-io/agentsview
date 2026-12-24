@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // CodeBuddy hosts two storage families under one provider and the codebuddy:
@@ -189,9 +190,9 @@ func (p *codebuddyProvider) isCBC(source parser.SourceRef) bool {
 	switch source.Opaque.(type) {
 	case claude.ClaudeSource, *claude.ClaudeSource:
 		return true
-	case parser.JSONLSource, *parser.JSONLSource:
+	case sourceset.JSONLSource, *sourceset.JSONLSource:
 		return false
-	case parser.MaterializedFileSource:
+	case sourceset.MaterializedFileSource:
 		return strings.HasSuffix(source.DisplayPath, ".jsonl") ||
 			strings.HasSuffix(source.Key, ".jsonl")
 	default:
@@ -399,22 +400,22 @@ func (s codebuddyCBCSourceSet) Parse(
 // --- CodeBuddy IDE 4.x (legacy manifest layout) ---
 
 type codeBuddySourceSet struct {
-	parser.JSONLSourceSet
+	sourceset.JSONLSourceSet
 }
 
 func newCodeBuddySourceSet(roots []string) codeBuddySourceSet {
-	return codeBuddySourceSet{parser.NewJSONLSourceSet(parser.AgentCodeBuddy, roots,
-		parser.WithRecursive(),
-		parser.WithExtensions(".json"),
-		parser.WithContentHashing(),
-		parser.WithIncludePath(isCodeBuddySourcePath),
-		parser.WithProjectHint(codeBuddyProjectHintFromPath),
-		parser.WithSessionIDFromPath(codeBuddySessionIDFromPath),
-		parser.WithLookupIDValid(isCodeBuddyLookupID),
-		parser.WithParseFile(codeBuddyParseFile),
-		parser.WithForceReplace(),
-		parser.WithCompanionFiles(codeBuddyCompanionFiles),
-		parser.WithCompanionTranscript(codeBuddyCompanionTranscript),
+	return codeBuddySourceSet{sourceset.NewJSONLSourceSet(parser.AgentCodeBuddy, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithExtensions(".json"),
+		sourceset.WithContentHashing(),
+		sourceset.WithIncludePath(isCodeBuddySourcePath),
+		sourceset.WithProjectHint(codeBuddyProjectHintFromPath),
+		sourceset.WithSessionIDFromPath(codeBuddySessionIDFromPath),
+		sourceset.WithLookupIDValid(isCodeBuddyLookupID),
+		sourceset.WithParseFile(codeBuddyParseFile),
+		sourceset.WithForceReplace(),
+		sourceset.WithCompanionFiles(codeBuddyCompanionFiles),
+		sourceset.WithCompanionTranscript(codeBuddyCompanionTranscript),
 	)}
 }
 
@@ -566,7 +567,7 @@ func codeBuddyCompanionTranscript(companionPath string) (string, bool) {
 }
 
 func codeBuddyProviderCapabilities() parser.Capabilities {
-	src := parser.JSONLFileProviderSourceCapabilities()
+	src := sourceset.JSONLFileProviderSourceCapabilities()
 	src.StreamingDiscovery = parser.CapabilitySupported
 	src.WatchRoots = parser.CapabilitySupported
 	src.ForceReplaceOnParse = parser.CapabilitySupported

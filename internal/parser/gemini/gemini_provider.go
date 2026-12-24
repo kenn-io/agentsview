@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var _ parser.Provider = (*geminiProvider)(nil)
@@ -199,7 +200,7 @@ type geminiSourceSet struct {
 }
 
 func newGeminiSourceSet(roots []string) geminiSourceSet {
-	return geminiSourceSet{roots: parser.CleanJSONLRoots(roots)}
+	return geminiSourceSet{roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func (s geminiSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -410,7 +411,7 @@ func (s geminiSourceSet) SourcesForChangedPath(
 		if ok {
 			return []parser.SourceRef{source}, nil
 		}
-		if parser.JSONLMissingPathFallbackAllowed(req) {
+		if sourceset.JSONLMissingPathFallbackAllowed(req) {
 			source, ok = s.sourceRefForPath(root, req.Path, false)
 			if ok {
 				return []parser.SourceRef{source}, nil

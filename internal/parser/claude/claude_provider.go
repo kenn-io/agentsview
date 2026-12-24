@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 var (
@@ -278,7 +279,7 @@ func (p *claudeProvider) Parse(
 			return req.StoredPathResolver(machine + ":" + path)
 		}
 	}
-	_, materialized := req.Source.Opaque.(parser.MaterializedFileSource)
+	_, materialized := req.Source.Opaque.(sourceset.MaterializedFileSource)
 	opts := ClaudeParseOptions{
 		siblingLineage:              claudeSourceIsProjectLevel(req.Source, path),
 		recordedLineage:             materialized,
@@ -561,7 +562,7 @@ func newClaudeSourceSet(roots []string) ClaudeSourceSet {
 func NewClaudeLayoutSourceSet(
 	spec ClaudeLayoutSpec, roots []string,
 ) ClaudeSourceSet {
-	return ClaudeSourceSet{spec: spec, Roots: parser.CleanJSONLRoots(roots)}
+	return ClaudeSourceSet{spec: spec, Roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func (s ClaudeSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -821,7 +822,7 @@ func (s ClaudeSourceSet) sourcesForChangedPath(
 	// instant) must still classify so the change is not silently dropped.
 	// Fall back to path-shape classification whenever the path is not
 	// known to be absent.
-	allowMissing := parser.JSONLMissingPathFallbackAllowed(req) ||
+	allowMissing := sourceset.JSONLMissingPathFallbackAllowed(req) ||
 		ClaudeChangedPathPresentButUnstatable(req.Path)
 	if req.WatchRoot != "" {
 		root := filepath.Clean(req.WatchRoot)
@@ -929,7 +930,7 @@ func (s ClaudeSourceSet) Fingerprint(
 	if s.spec.SidecarSources {
 		hash, size, mtime, err = claudeLayoutCompositeFingerprint(ctx, path, info)
 	} else {
-		hash, err = parser.HashJSONLSourceFileContext(ctx, path)
+		hash, err = sourceset.HashJSONLSourceFileContext(ctx, path)
 	}
 	if err != nil {
 		return parser.SourceFingerprint{}, err
@@ -953,7 +954,7 @@ func (s ClaudeSourceSet) PathFromSource(source parser.SourceRef) (string, bool) 
 		if src != nil && src.Path != "" {
 			return src.Path, true
 		}
-	case parser.MaterializedFileSource:
+	case sourceset.MaterializedFileSource:
 		return src.Path, src.Path != ""
 	}
 	for _, candidate := range []string{

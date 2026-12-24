@@ -36,6 +36,7 @@ import (
 	"github.com/ccoveille/go-safecast/v2"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -1791,7 +1792,7 @@ func kiloLegacyFingerprintSource(ctx context.Context, path string) (parser.Sourc
 		MTimeNS: info.ModTime().UnixNano(),
 	}
 	h := sha256.New()
-	if err := parser.AddSiblingMetadataFingerprintPart(
+	if err := sourceset.AddSiblingMetadataFingerprintPart(
 		ctx, h, "task_metadata", path, info,
 	); err != nil {
 		return parser.SourceFingerprint{}, err
@@ -1803,7 +1804,7 @@ func kiloLegacyFingerprintSource(ctx context.Context, path string) (parser.Sourc
 		"api_conversation_history.json",
 	} {
 		sibPath := filepath.Join(dir, name)
-		sibInfo, err := parser.SiblingMetadataFileInfo(sibPath)
+		sibInfo, err := sourceset.SiblingMetadataFileInfo(sibPath)
 		if err != nil {
 			return parser.SourceFingerprint{}, err
 		}
@@ -1814,7 +1815,7 @@ func kiloLegacyFingerprintSource(ctx context.Context, path string) (parser.Sourc
 		if ts := sibInfo.ModTime().UnixNano(); ts > fp.MTimeNS {
 			fp.MTimeNS = ts
 		}
-		if err := parser.AddSiblingMetadataFingerprintPart(
+		if err := sourceset.AddSiblingMetadataFingerprintPart(
 			ctx, h, name, sibPath, sibInfo,
 		); err != nil {
 			return parser.SourceFingerprint{}, err

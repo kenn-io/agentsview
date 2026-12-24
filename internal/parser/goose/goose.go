@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 type gooseSessionRow struct {
@@ -68,7 +69,7 @@ func forEachGooseSessionMeta(
 	ctx context.Context,
 	dbPath string,
 	stableSnapshot bool,
-	yield func(parser.DBBackedSessionMeta) error,
+	yield func(sourceset.DBBackedSessionMeta) error,
 ) error {
 	if !parser.IsRegularFile(dbPath) {
 		return nil
@@ -103,7 +104,7 @@ func forEachGooseSessionMeta(
 			return err
 		}
 		parser.ObserveStreamingDiscoveryBuffer(ctx, 1)
-		if err := yield(parser.DBBackedSessionMeta{
+		if err := yield(sourceset.DBBackedSessionMeta{
 			SessionID:   row.id,
 			VirtualPath: GooseSQLiteVirtualPath(dbPath, row.id),
 			FileMtime:   mtime,
@@ -116,28 +117,28 @@ func forEachGooseSessionMeta(
 
 func gooseSessionMeta(
 	ctx context.Context, dbPath, sessionID string, stableSnapshot bool,
-) (parser.DBBackedSessionMeta, bool, error) {
+) (sourceset.DBBackedSessionMeta, bool, error) {
 	if !parser.IsRegularFile(dbPath) {
-		return parser.DBBackedSessionMeta{}, false, nil
+		return sourceset.DBBackedSessionMeta{}, false, nil
 	}
 	db, err := openGooseDB(dbPath, stableSnapshot)
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
 	defer db.Close()
 	row, found, err := loadGooseSessionRow(ctx, db, sessionID)
 	if err != nil || !found {
-		return parser.DBBackedSessionMeta{}, found, err
+		return sourceset.DBBackedSessionMeta{}, found, err
 	}
 	hasUsage, err := gooseTableExists(ctx, db, "usage_ledger")
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
 	mtime, err := gooseSessionFileMtime(ctx, dbPath, db, hasUsage, row)
 	if err != nil {
-		return parser.DBBackedSessionMeta{}, false, err
+		return sourceset.DBBackedSessionMeta{}, false, err
 	}
-	return parser.DBBackedSessionMeta{
+	return sourceset.DBBackedSessionMeta{
 		SessionID:   row.id,
 		VirtualPath: GooseSQLiteVirtualPath(dbPath, row.id),
 		FileMtime:   mtime,

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
@@ -153,7 +154,7 @@ type devinSourceSet struct {
 }
 
 func newDevinSourceSet(roots []string) devinSourceSet {
-	return devinSourceSet{roots: parser.CleanJSONLRoots(roots)}
+	return devinSourceSet{roots: sourceset.CleanJSONLRoots(roots)}
 }
 
 func (s devinSourceSet) Discover(ctx context.Context) ([]parser.SourceRef, error) {
@@ -640,7 +641,7 @@ func (s devinSource) virtualPath() string {
 }
 
 func devinProviderCapabilities() parser.Capabilities {
-	source := parser.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
+	source := sourceset.DBBackedSourceCapabilities(parser.CapabilityNotApplicable)
 	source.StreamingDiscovery = parser.CapabilitySupported
 	return parser.Capabilities{
 		Source: source,

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
@@ -57,7 +58,7 @@ func TestFxV2Discovery(t *testing.T) {
 	assert.Equal(t, path, sources[0].DisplayPath)
 	testkit.WriteSourceFile(t, filepath.Join(root, "unrelated", "events.jsonl"), `{}`)
 	p := provider.(*fxSessionProvider)
-	lookupSources := p.Sources.(parser.JSONLSourceSet)
+	lookupSources := p.Sources.(sourceset.JSONLSourceSet)
 	descend := lookupSources.Options.DescendPath
 	lookupSources.Options.DescendPath = func(root, path string) bool {
 		assert.NotEqual(t, "unrelated", filepath.Base(path), "ID lookup must not enumerate unrelated sessions")

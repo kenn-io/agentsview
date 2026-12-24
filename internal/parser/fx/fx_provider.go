@@ -9,6 +9,7 @@ import (
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func fxSessionIDValid(id string) bool {
@@ -25,7 +26,7 @@ func fxSessionIDValid(id string) bool {
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	caps := parser.Capabilities{
-		Source: parser.JSONLFileProviderSourceCapabilities(),
+		Source: sourceset.JSONLFileProviderSourceCapabilities(),
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,
 			SessionName:          parser.CapabilitySupported,
@@ -39,14 +40,14 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 	}
 	caps.Source.ForceReplaceOnParse = parser.CapabilitySupported
 	caps.Sync.FingerprintHashRequiredForFreshness = true
-	return fxProviderFactory{parser.NewSourceSetFactory(def, caps, func(cfg parser.ProviderConfig) parser.SourceSet {
-		return parser.NewJSONLSourceSet(parser.AgentFx, cfg.Roots,
-			parser.WithRecursive(),
-			parser.WithDescendPath(func(root, path string) bool {
+	return fxProviderFactory{sourceset.NewSourceSetFactory(def, caps, func(cfg parser.ProviderConfig) sourceset.SourceSet {
+		return sourceset.NewJSONLSourceSet(parser.AgentFx, cfg.Roots,
+			sourceset.WithRecursive(),
+			sourceset.WithDescendPath(func(root, path string) bool {
 				return (filepath.Dir(path) == filepath.Clean(root) && (filepath.Base(path) == "v2" || fxSessionIDValid(filepath.Base(path)))) ||
 					(filepath.Dir(path) == filepath.Join(root, "v2") && fxSessionIDValid(filepath.Base(path)))
 			}),
-			parser.WithIncludePath(func(root, path string) bool {
+			sourceset.WithIncludePath(func(root, path string) bool {
 				if filepath.Dir(filepath.Dir(path)) == filepath.Join(root, "v2") {
 					return fxSessionIDValid(filepath.Base(filepath.Dir(path))) && filepath.Base(path) == "log.jsonl"
 				}
@@ -56,18 +57,18 @@ func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
 				_, err := os.Stat(filepath.Join(root, "v2", filepath.Base(filepath.Dir(path)), "log.jsonl"))
 				return os.IsNotExist(err)
 			}),
-			parser.WithLookupIDValid(fxSessionIDValid),
-			parser.WithRawSessionIDSourceFiles(fxSourceFiles),
-			parser.WithSessionIDFromPath(func(_, path string) string { return filepath.Base(filepath.Dir(path)) }),
-			parser.WithProjectHint(func(_, _ string) string { return "" }),
-			parser.WithCompanionFiles(fxCompanionFiles),
-			parser.WithOptionalCompanion(func(path string) bool {
+			sourceset.WithLookupIDValid(fxSessionIDValid),
+			sourceset.WithRawSessionIDSourceFiles(fxSourceFiles),
+			sourceset.WithSessionIDFromPath(func(_, path string) string { return filepath.Base(filepath.Dir(path)) }),
+			sourceset.WithProjectHint(func(_, _ string) string { return "" }),
+			sourceset.WithCompanionFiles(fxCompanionFiles),
+			sourceset.WithOptionalCompanion(func(path string) bool {
 				return filepath.Base(path) == "usage-v2.json" || filepath.Base(path) == "tool-results" || filepath.Base(path) == "blobs"
 			}, "tool-results", "blobs"),
-			parser.WithCompanionTranscript(fxCompanionTranscript),
-			parser.WithParseFile(fxParseFile),
-			parser.WithForceReplace(),
-			parser.WithContentHashing(),
+			sourceset.WithCompanionTranscript(fxCompanionTranscript),
+			sourceset.WithParseFile(fxParseFile),
+			sourceset.WithForceReplace(),
+			sourceset.WithContentHashing(),
 		)
 	})}
 }
@@ -87,15 +88,15 @@ type fxProviderFactory struct {
 }
 
 func (f fxProviderFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
-	return &fxSessionProvider{f.ProviderFactory.NewProvider(cfg).(*parser.SourceSetProvider)}
+	return &fxSessionProvider{f.ProviderFactory.NewProvider(cfg).(*sourceset.SourceSetProvider)}
 }
 
 type fxSessionProvider struct {
-	*parser.SourceSetProvider
+	*sourceset.SourceSetProvider
 }
 
 func (p *fxSessionProvider) ParseSourceSize(ctx context.Context, source parser.SourceRef) (int64, error) {
-	path, ok, err := p.Sources.(parser.JSONLSourceSet).PathFromSource(ctx, source)
+	path, ok, err := p.Sources.(sourceset.JSONLSourceSet).PathFromSource(ctx, source)
 	if err != nil {
 		return 0, err
 	}

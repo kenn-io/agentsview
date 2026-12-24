@@ -6,32 +6,33 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		openCodeReviewProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet {
+		func(cfg parser.ProviderConfig) sourceset.SourceSet {
 			return newOpenCodeReviewSourceSet(cfg.Roots)
 		},
 	)
 }
 
-func newOpenCodeReviewSourceSet(roots []string) parser.DirectoryJSONLSourceSet {
-	return parser.NewDirectoryJSONLSourceSet(
+func newOpenCodeReviewSourceSet(roots []string) sourceset.DirectoryJSONLSourceSet {
+	return sourceset.NewDirectoryJSONLSourceSet(
 		parser.AgentOpenCodeReview,
 		roots,
-		parser.WithSymlinkFollowing(),
-		parser.WithIncludePath(isOpenCodeReviewSourcePath),
-		parser.WithSessionIDFromPath(openCodeReviewSessionIDFromPath),
-		parser.WithParseFile(openCodeReviewParseFile),
-		parser.WithForceReplace(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithIncludePath(isOpenCodeReviewSourcePath),
+		sourceset.WithSessionIDFromPath(openCodeReviewSessionIDFromPath),
+		sourceset.WithParseFile(openCodeReviewParseFile),
+		sourceset.WithForceReplace(),
 	)
 }
 
 func isOpenCodeReviewSourcePath(root, path string) bool {
-	if !parser.IsDirectoryJSONLPath(root, path) || filepath.Ext(path) != ".jsonl" {
+	if !sourceset.IsDirectoryJSONLPath(root, path) || filepath.Ext(path) != ".jsonl" {
 		return false
 	}
 	stem := strings.TrimSuffix(filepath.Base(path), ".jsonl")
@@ -61,9 +62,9 @@ func openCodeReviewParseFile(
 }
 
 func openCodeReviewProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.ForceReplaceOnParse = parser.CapabilitySupported
-	return parser.WithPollMetadataScan(parser.Capabilities{
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
 		Source: source,
 		Content: parser.ContentCapabilities{
 			FirstMessage:         parser.CapabilitySupported,

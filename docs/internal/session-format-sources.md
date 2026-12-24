@@ -6839,7 +6839,7 @@ schemas keep their existing ordering behavior.
   `~/.t3/userdata/providers/antigravity`) as a default container root for
   `antigravity-cli`, expands per-instance roots dynamically across both T3
   Code and user-configured meta-harness containers
-  (`internal/config/meta_harnesses.go`, `internal/parser/instance_container.go`,
+  (`internal/config/meta_harnesses.go`, `internal/parser/sourceset/instance_container.go`,
   and `internal/parser/antigravity/antigravity_cli_provider.go`), and imports titles
   into `session_name` on parse and native-title reconciliation (excluding
   `implicit/` sessions) with precedence `conversation_summaries.title`, then

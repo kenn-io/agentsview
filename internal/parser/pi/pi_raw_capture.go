@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/rawpath"
 )
 
@@ -101,7 +102,7 @@ func (p *piProvider) DiscoverRawCaptureSourcesEach(
 			return reader(readCtx, dir, yieldEntry)
 		})
 		err = p.sources.DiscoverDirEach(confined, root, root, func(source parser.SourceRef) error {
-			src, ok := source.Opaque.(parser.JSONLSource)
+			src, ok := source.Opaque.(sourceset.JSONLSource)
 			if !ok {
 				return parser.InvalidRawCapturePlan("pi raw source has no physical path")
 			}
@@ -171,14 +172,14 @@ func (p *piProvider) RawCaptureSourcesForChangedPath(
 	}
 	filtered := sources[:0]
 	for _, source := range sources {
-		src, ok := source.Opaque.(parser.JSONLSource)
+		src, ok := source.Opaque.(sourceset.JSONLSource)
 		if !ok {
 			continue
 		}
 		canonicalRoot, rootErr := filepath.EvalSymlinks(src.Root)
 		resolved, pathErr := filepath.EvalSymlinks(src.Path)
 		if pathErr != nil {
-			if errors.Is(pathErr, fs.ErrNotExist) && parser.JSONLMissingPathFallbackAllowed(req) {
+			if errors.Is(pathErr, fs.ErrNotExist) && sourceset.JSONLMissingPathFallbackAllowed(req) {
 				filtered = append(filtered, source)
 			}
 			continue
@@ -213,7 +214,7 @@ func (p *piProvider) PlanRawCapture(ctx context.Context, source parser.SourceRef
 	if err := ctx.Err(); err != nil {
 		return parser.RawCapturePlan{}, err
 	}
-	src, ok := source.Opaque.(parser.JSONLSource)
+	src, ok := source.Opaque.(sourceset.JSONLSource)
 	if !ok || src.Root == "" || src.Path == "" {
 		return parser.RawCapturePlan{}, parser.InvalidRawCapturePlan("pi source is not a discovered local transcript")
 	}

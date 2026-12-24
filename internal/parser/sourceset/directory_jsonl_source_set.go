@@ -1,8 +1,10 @@
-package parser
+package sourceset
 
 import (
 	"path/filepath"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // DirectoryJSONLSourceSet constrains JSONL sources to the common
@@ -17,7 +19,7 @@ type DirectoryJSONLSourceSet struct {
 // returned helper is always recursive enough to classify watched project files,
 // but it rejects root-level and deeper nested files through IncludePath.
 func NewDirectoryJSONLSourceSet(
-	provider AgentType,
+	provider parser.AgentType,
 	roots []string,
 	opts ...JSONLOption,
 ) DirectoryJSONLSourceSet {

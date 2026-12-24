@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 // QwenPaw stores each session as a JSON file under
@@ -19,27 +20,27 @@ import (
 // StoredPathFallbackRoot; ForceReplace mirrors the wholesale-rewrite parse
 // outcome.
 func NewProviderFactory(def parser.AgentDef) parser.ProviderFactory {
-	return parser.NewSourceSetFactory(
+	return sourceset.NewSourceSetFactory(
 		def,
 		qwenPawProviderCapabilities(),
-		func(cfg parser.ProviderConfig) parser.SourceSet { return newQwenPawSourceSet(cfg.Roots) },
+		func(cfg parser.ProviderConfig) sourceset.SourceSet { return newQwenPawSourceSet(cfg.Roots) },
 	)
 }
 
-func newQwenPawSourceSet(roots []string) parser.JSONLSourceSet {
-	return parser.NewJSONLSourceSet(parser.AgentQwenPaw, roots,
-		parser.WithRecursive(),
-		parser.WithExtensions(".json"),
-		parser.WithContentHashing(),
-		parser.WithSymlinkFollowing(),
-		parser.WithDescendPath(qwenPawDescendPath),
-		parser.WithIncludePath(isQwenPawSourcePath),
-		parser.WithProjectHint(qwenPawProjectHintFromPath),
-		parser.WithSessionIDFromPath(qwenPawSessionIDFromPath),
-		parser.WithRawSessionIDSourceFiles(qwenPawRawSessionIDSourceFiles),
-		parser.WithStoredPathFallbackRoot(qwenPawStoredPathRoot),
-		parser.WithParseFile(qwenPawParseFile),
-		parser.WithForceReplace(),
+func newQwenPawSourceSet(roots []string) sourceset.JSONLSourceSet {
+	return sourceset.NewJSONLSourceSet(parser.AgentQwenPaw, roots,
+		sourceset.WithRecursive(),
+		sourceset.WithExtensions(".json"),
+		sourceset.WithContentHashing(),
+		sourceset.WithSymlinkFollowing(),
+		sourceset.WithDescendPath(qwenPawDescendPath),
+		sourceset.WithIncludePath(isQwenPawSourcePath),
+		sourceset.WithProjectHint(qwenPawProjectHintFromPath),
+		sourceset.WithSessionIDFromPath(qwenPawSessionIDFromPath),
+		sourceset.WithRawSessionIDSourceFiles(qwenPawRawSessionIDSourceFiles),
+		sourceset.WithStoredPathFallbackRoot(qwenPawStoredPathRoot),
+		sourceset.WithParseFile(qwenPawParseFile),
+		sourceset.WithForceReplace(),
 	)
 }
 
@@ -277,9 +278,9 @@ func qwenPawDescendPath(root, path string) bool {
 }
 
 func qwenPawProviderCapabilities() parser.Capabilities {
-	source := parser.JSONLFileProviderSourceCapabilities()
+	source := sourceset.JSONLFileProviderSourceCapabilities()
 	source.ForceReplaceOnParse = parser.CapabilitySupported
-	return parser.WithPollMetadataScan(parser.Capabilities{
+	return sourceset.WithPollMetadataScan(parser.Capabilities{
 		Source: source,
 		Content: parser.ContentCapabilities{
 			FirstMessage:       parser.CapabilitySupported,

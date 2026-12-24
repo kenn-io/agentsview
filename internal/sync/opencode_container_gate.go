@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/sourceset"
 )
 
 const sqliteContainerSyncStatePrefix = "sqlite-container:"
@@ -553,7 +554,7 @@ func (e *Engine) filterQuickSyncFiles(
 	})
 	var container string
 	var agent parser.AgentType
-	var cursor *parser.StoredMemberFreshnessCursor
+	var cursor *sourceset.StoredMemberFreshnessCursor
 	var pageFailed bool
 	for _, candidate := range candidates {
 		f, dbPath := candidate.file, candidate.container
