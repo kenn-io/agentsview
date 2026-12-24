@@ -22,6 +22,8 @@ import (
 	"go.kenn.io/docbank/docbank"
 )
 
+var errMissingVault = fmt.Errorf("%w: this directory has sessions.db but not the original session files, which are required; on the machine that has them, run `agentsview archive capture <capture> --root claude=<Claude projects folder> --root codex=<Codex sessions folder>`, leaving out any agent you don't use, then run `AGENTSVIEW_DATA_DIR=<new directory> agentsview archive import --seed --spec <capture>/capture.json` and attach the new directory", errSourceUnavailable)
+
 var errDirectoryBusy = errors.New("archive directory is in use; stop its AgentsView process before attaching it")
 
 // A directory source holds both the application writer lock and Docbank owner
@@ -35,6 +37,9 @@ func openDirectoryIndex(ctx context.Context, source config.ArchiveSource, cache 
 	for _, path := range []string{saved, filepath.Join(vault, "docbank.db")} {
 		info, err := os.Stat(path)
 		if errors.Is(err, os.ErrNotExist) {
+			if path != saved {
+				return nil, errMissingVault
+			}
 			return nil, fmt.Errorf("%w: %w", errSourceUnavailable, err)
 		}
 		if err != nil {

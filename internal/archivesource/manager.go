@@ -179,7 +179,9 @@ func (m *Manager) drain(progress syncer.ProgressFunc, scheduled bool) (syncer.Sy
 		}
 		stats, err := m.drainAttachment(source, progress, scheduled)
 		total.Merge(stats)
-		if err != nil {
+		if errors.Is(err, errMissingVault) {
+			result = errors.Join(result, fmt.Errorf("archive source %q: %w", source.Name, err))
+		} else if err != nil {
 			result = errors.Join(result, fmt.Errorf("archive source %q incomplete; later syncs retry it: %w", source.Name, err))
 		}
 	}

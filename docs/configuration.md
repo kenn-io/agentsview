@@ -2574,10 +2574,38 @@ directory = "/mnt/archives/restored"
 machine_name = "Previous workstation" # Optional; defaults to the captured name.
 ```
 
-That directory can be an original AgentsView archive, the output of
-`agentsview archive restore`, or a Docbank-restored vault that still has its
-`application/sessions.db`. A vault with only blobs is not enough because the
-application database records accepted sources and their machine identities. Stop
+You can't attach an ordinary data directory, such as a copied `.agentsview`
+folder, because it doesn't hold the original session files. Those files are
+required: if they're gone, `sessions.db` alone can't replace them. To make a
+directory you can attach:
+
+1. On the machine that has the original files, run
+   [`agentsview archive capture`](/docs/commands/#agentsview-archive) with a new
+   directory for the capture and a `--root` for each session folder. Leave out
+   any agent you don't use:
+
+    ```bash
+    agentsview archive capture <capture> \
+      --root claude="$HOME/.claude/projects" \
+      --root codex="$HOME/.codex/sessions"
+    ```
+
+2. Import the capture into a directory that doesn't exist yet. Without
+   `AGENTSVIEW_DATA_DIR`, the import targets your usual data directory and
+   fails:
+
+    ```bash
+    AGENTSVIEW_DATA_DIR=<new directory> agentsview archive import --seed --spec <capture>/capture.json
+    ```
+
+3. Set `directory` to the new directory.
+
+AgentsView reads only the Claude and Codex sessions whose original files were
+captured.
+
+You can also attach the output of `agentsview archive restore` or a
+Docbank-restored vault that still has its `application/sessions.db`. A vault
+with only blobs is not enough because the application database records accepted sources and their machine identities. Stop
 the source archive's AgentsView or Docbank process before attaching it. The
 directory must be writable for Docbank's catalog, locks, and maintenance, and
 AgentsView holds it exclusively during each import pass (opening it may apply
