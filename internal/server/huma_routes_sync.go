@@ -724,13 +724,8 @@ func (s *Server) runResyncRoute(
 	if err == nil {
 		err = s.requireArchiveRebuilt()
 	}
-	if refused := stats.RebuildError(); refused != nil {
-		if err == nil && stats.Failed > 0 {
-			err = requireProcessingComplete(stats)
-		}
-		if err != nil {
-			err = errors.Join(refused, err)
-		}
+	if refused := stats.RebuildError(); refused != nil && err != nil {
+		err = errors.Join(refused, err)
 	}
 	s.notifyAfterSync(stats, err)
 	return stats, err

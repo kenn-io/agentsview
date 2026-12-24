@@ -3431,23 +3431,11 @@ func TestHumaSyncSessionUnknownPath(t *testing.T) {
 
 func TestResyncRouteReportsRefusalAndFallbackFailure(t *testing.T) {
 	t.Parallel()
-	for _, attachment := range []bool{false, true} {
-		f := newSyncRouteFixture(t)
-		f.srv.localResyncRunner = func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
-			stats := syncpkg.SyncStats{RebuildRefused: "missing originals"}
-			if attachment {
-				return stats, errors.New("attachment unavailable")
-			}
-			stats.Failed = 1
-			stats.FileFailure = "session.jsonl: permission denied"
-			return stats, nil
-		}
-		_, err := f.srv.runResyncRoute(t.Context(), nil, nil)
-		require.ErrorContains(t, err, "full rebuild refused: missing originals")
-		if attachment {
-			require.ErrorContains(t, err, "attachment unavailable")
-		} else {
-			require.ErrorContains(t, err, "session.jsonl: permission denied")
-		}
+	f := newSyncRouteFixture(t)
+	f.srv.localResyncRunner = func(context.Context, func(syncpkg.Progress)) (syncpkg.SyncStats, error) {
+		return syncpkg.SyncStats{RebuildRefused: "missing originals"}, errors.New("attachment unavailable")
 	}
+	_, err := f.srv.runResyncRoute(t.Context(), nil, nil)
+	require.ErrorContains(t, err, "full rebuild refused: missing originals")
+	require.ErrorContains(t, err, "attachment unavailable")
 }

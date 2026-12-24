@@ -2546,10 +2546,8 @@ before swapping atomically. If a full resync
 aborts or is killed before swapping, the existing archive stays intact, the
 temporary database is removed, and the rebuild starts over on the next retry or
 restart. AgentsView falls back to an incremental sync and leaves the
-data-version marker stale. If you asked for the rebuild with
-`agentsview source sync --full`, the command prints the reason and exits
-non-zero. The running daemon retries the rebuild after an hour, backing off to
-daily, and a restart also retries.
+data-version marker stale. The running daemon retries the rebuild after an hour,
+backing off to daily, and a restart also retries.
 
 ## History from a saved archive
 

@@ -582,7 +582,7 @@ func TestRunLocalSyncZeroContributorRetainsAbortFallback(t *testing.T) {
 
 	didResync, err := runLocalSync(t.Context(), cfg, database, true)
 
-	require.NoError(t, err)
+	require.ErrorContains(t, err, "full rebuild refused")
 	assert.True(t, didResync)
 	preserved, getErr := database.GetSession(t.Context(), "old-file-session")
 	require.NoError(t, getErr)
