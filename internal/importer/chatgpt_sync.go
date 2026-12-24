@@ -62,8 +62,8 @@ func canCacheChatGPTDetail(listUpdatedAt, detailUpdatedAt, syncStartedAt time.Ti
 
 func chatGPTFreshness(updatedAt time.Time, session *db.Session) uint64 {
 	marker := strconv.FormatInt(updatedAt.UnixMilli(), 10)
-	// Refetch chats cached before imports included attachment names.
-	return browserFreshness(marker+":attachments", session)
+	// Refetch chats cached before tool requests were separated from replies.
+	return browserFreshness(marker+":tool-requests", session)
 }
 
 // chatGPTDetailGap spaces detail request starts by 3 s with jitter.
@@ -398,7 +398,7 @@ func chatGPTToolsChanged(archived, incoming []db.Message) bool {
 		return false
 	}
 	for i := range min(len(archived), len(incoming)) {
-		if missingCodeCall(archived[i], incoming[i]) {
+		if missingChatGPTRequest(archived[i], incoming[i]) {
 			continue
 		}
 		if !slices.EqualFunc(archived[i].ToolCalls, incoming[i].ToolCalls, func(a, b db.ToolCall) bool {

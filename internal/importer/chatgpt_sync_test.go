@@ -41,6 +41,45 @@ func chatGPTSyncDetail(updated float64, extraTurn bool, firstQuestion string) st
 	return strings.Replace(body, `"update_time":1706745710.0`, fmt.Sprintf(`"update_time":%g`, updated), 1)
 }
 
+func TestChatGPTRecoverToolRequests(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Plan lunch"},
+		chatGPTNodeSpec{"assistant", "code", `{\"query\":\"lunch\"}`},
+		chatGPTNodeSpec{"assistant", "text", "User is vegetarian."},
+		chatGPTNodeSpec{"assistant", "text", "Done."},
+	)
+	detail := strings.Replace(old, `"content":{"content_type":"code"`, `"recipient":"web","content":{"content_type":"code"`, 1)
+	detail = strings.Replace(detail, `"content":{"content_type":"text","parts":["User`, `"recipient":"bio","content":{"content_type":"text","parts":["User`, 1)
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newChatGPTReplaceFixture(t, old)
+			ctx := t.Context()
+			if mode == "import" {
+				f.write(t, detail)
+				assert.Equal(t, 1, f.importWith(t, f.d).Updated)
+			} else {
+				session, err := f.d.GetSessionFull(ctx, id)
+				require.NoError(t, err)
+				require.NoError(t, f.d.UpsertProviderStatHash(ctx, parser.AgentChatGPT, id, browserFreshness("1706745710000:attachments", session)))
+				details := 0
+				_, err = syncChatGPT(ctx, f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(detail, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+			}
+			rows, err := f.d.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Plan lunch", "", "", "Done."}, messageContents(rows))
+			require.Len(t, rows[1].ToolCalls, 1)
+			assert.Equal(t, "web", rows[1].ToolCalls[0].ToolName)
+			assert.JSONEq(t, `{"query":"lunch"}`, rows[1].ToolCalls[0].InputJSON)
+			require.Len(t, rows[2].ToolCalls, 1)
+			assert.Equal(t, "bio", rows[2].ToolCalls[0].ToolName)
+			assert.JSONEq(t, `{"text":"User is vegetarian."}`, rows[2].ToolCalls[0].InputJSON)
+		})
+	}
+}
+
 func TestChatGPTRecoverAttachments(t *testing.T) {
 	const id = "chatgpt:" + chatGPTSyncID
 	old := chatGPTChainConvID(chatGPTSyncID,

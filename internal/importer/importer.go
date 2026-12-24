@@ -788,7 +788,7 @@ func syncedFillRows(
 		if !sync {
 			row.SourceUUID, row.SourceParentUUID = "", ""
 		}
-		if missingCodeCall(archived[i], row) {
+		if missingChatGPTRequest(archived[i], row) {
 			rows = append(rows, row)
 			continue
 		}
@@ -952,7 +952,7 @@ func compareSyncedPrefix(
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {
 			return nil, false
 		}
-		fill := missingCodeCall(a, b)
+		fill := missingChatGPTRequest(a, b)
 		for j, tc := range existing[i].ToolCalls {
 			in := incoming[i].ToolCalls[j]
 			if tc.ToolName != in.ToolName || tc.Category != in.Category {
@@ -975,10 +975,10 @@ func compareSyncedPrefix(
 	return completed, true
 }
 
-// Older ChatGPT imports kept assistant code as fenced text without a call.
-func missingCodeCall(a, b db.Message) bool {
+// Older ChatGPT imports kept tool requests as assistant text without a call.
+func missingChatGPTRequest(a, b db.Message) bool {
 	return len(a.ToolCalls) == 0 && strings.HasPrefix(b.SessionID, "chatgpt:") &&
-		strings.HasPrefix(b.Content, "```") && len(b.ToolCalls) == 1 && b.ToolCalls[0].ToolName == "code_interpreter"
+		len(b.ToolCalls) == 1 && b.Content == "" && (a.Content == "" || a.Content == b.PriorContent)
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {

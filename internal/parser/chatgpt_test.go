@@ -129,7 +129,8 @@ func TestParseChatGPTExport(t *testing.T) {
 }
 
 func TestParseChatGPTConversation_AssistantCodeRecipient(t *testing.T) {
-	for _, recipient := range []string{"python", "python_user_visible", "python_other"} {
+	t.Parallel()
+	for _, recipient := range []string{"python", "python_user_visible", "python_other", "all", ""} {
 		t.Run(recipient, func(t *testing.T) {
 			data := `{"conversation_id":"run","current_node":"out","mapping":{
 				"code":{"id":"code","children":["out"],"message":{"author":{"role":"assistant"},
@@ -141,13 +142,20 @@ func TestParseChatGPTConversation_AssistantCodeRecipient(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, result.Messages, 1)
 			calls := result.Messages[0].ToolCalls
-			if recipient == "python_other" {
+			if recipient == "" || recipient == "all" {
+				assert.Contains(t, result.Messages[0].Content, "print(42)")
 				assert.Empty(t, calls)
 				return
 			}
 			require.Len(t, calls, 1)
-			assert.Equal(t, "code_interpreter", calls[0].ToolName)
-			assert.JSONEq(t, `{"command":"print(42)"}`, calls[0].InputJSON)
+			assert.Empty(t, result.Messages[0].Content)
+			if recipient == "python_other" {
+				assert.Equal(t, recipient, calls[0].ToolName)
+				assert.JSONEq(t, `{"text":"print(42)"}`, calls[0].InputJSON)
+			} else {
+				assert.Equal(t, "code_interpreter", calls[0].ToolName)
+				assert.JSONEq(t, `{"command":"print(42)"}`, calls[0].InputJSON)
+			}
 			require.Len(t, calls[0].ResultEvents, 1)
 			assert.Contains(t, calls[0].ResultEvents[0].Content, "42")
 		})

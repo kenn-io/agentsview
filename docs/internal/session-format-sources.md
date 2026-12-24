@@ -5621,6 +5621,11 @@ schemas keep their existing ordering behavior.
   `content.content_type: "code"`, followed by a tool message with
   `content.content_type: "execution_output"`. The parser also accepts
   `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
+- **Tool requests:** An assistant message addressed to a recipient other than
+  `all` sends input to that tool. Synthetic export and Chrome Sync fixtures
+  cover JSON in `code` for `web` and plain `text` for `bio`
+  (`TestChatGPTRecoverToolRequests`). Re-importing moves the former reply
+  text into the call. Chrome Sync fetches chats cached before this change.
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
   data. A reply without `model_slug` stays unattributed; the parser does not
