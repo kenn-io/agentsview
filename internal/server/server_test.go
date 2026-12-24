@@ -2279,6 +2279,41 @@ func TestGetMessages_AscDefault(t *testing.T) {
 	}
 }
 
+func TestMessageChanges(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "live", "project", 3)
+	dbtest.SeedMessages(t, te.db, dbtest.UserMsg("live", 0, "question"),
+		db.Message{SessionID: "live", Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "Read", ToolUseID: "read"}}},
+		dbtest.UserMsg("live", 2, "follow-up"))
+	const path = "/api/v1/sessions/live/messages"
+	assert.NotContains(t, te.get(t, path).Body.String(), `"digests"`)
+	initial := te.get(t, path+"?include_digests=true")
+	assertStatus(t, initial, http.StatusOK)
+	page := decode[service.MessageList](t, initial)
+	require.Len(t, page.Digests, 3)
+	body, err := json.Marshal(map[string][]string{"known": page.Digests})
+	require.NoError(t, err)
+
+	require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE tool_calls SET result_content='done', result_content_length=4 WHERE session_id='live'`)
+		return err
+	}))
+	dbtest.SeedMessages(t, te.db, dbtest.UserMsg("live", 3, "new"))
+	changed := te.post(t, path+"/changes?direction=asc", string(body))
+	assertStatus(t, changed, http.StatusOK)
+	got := decode[service.MessageList](t, changed)
+	assert.Equal(t, []int{0, 2}, got.Unchanged)
+	require.Len(t, got.Messages, 2)
+	assert.Equal(t, 1, got.Messages[0].Ordinal)
+	require.Len(t, got.Messages[0].ToolCalls, 1)
+	assert.Equal(t, "done", got.Messages[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, 3, got.Messages[1].Ordinal)
+	require.Len(t, got.Digests, 2)
+	assert.NotEqual(t, page.Digests[1], got.Digests[0])
+	stale := te.post(t, path+"/changes?expected_revision=stale", string(body))
+	assertStatus(t, stale, http.StatusConflict)
+}
+
 func TestGetMessages_OptInDialogue(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
