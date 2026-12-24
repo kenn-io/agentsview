@@ -186,7 +186,7 @@ SELECT m.session_id, s.project, s.agent, s.machine, COALESCE(s.display_name, s.s
   FROM (SELECT unnest($1::text[]) AS session_id,
                unnest($2::int[]) AS ordinal) h
   JOIN messages m ON m.session_id = h.session_id AND m.ordinal = h.ordinal
-  JOIN sessions s ON s.id = m.session_id WHERE ` + db.NotWithdrawnSQL("m") + " AND " + db.DialoguePredicate("m")
+  JOIN sessions s ON s.id = m.session_id WHERE ` + db.NotWithdrawnSQL("m")
 
 	rows, err := s.pg.QueryContext(ctx, query, sessionIDs, ordinals)
 	if err != nil {

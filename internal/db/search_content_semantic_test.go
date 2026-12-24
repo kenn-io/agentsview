@@ -575,23 +575,26 @@ func TestSelectSurvivingVectorHitsProjectConcept(t *testing.T) {
 	}
 }
 
-func TestSemanticSearchIgnoresIndexedToolOutput(t *testing.T) {
+func TestSemanticSearchLegacyToolOutputWindow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "old-index", "proj", func(s *Session) {
 		s.UserMessageCount = 2
 	})
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "old-index", []Message{
-		{SessionID: "old-index", Ordinal: 0, Role: "user", Content: "check the logs"},
-		{SessionID: "old-index", Ordinal: 1, Role: "assistant", Content: "approved", SourceSubtype: "tool_result"},
-	}))
-	d.SetVectorSearcher(&fakeVectorSearcher{hits: []VectorHit{
-		{SessionID: "old-index", Ordinal: 1, OrdinalStart: 1, OrdinalEnd: 1, Score: 0.9},
-		{SessionID: "old-index", Ordinal: 0, Score: 0.8},
-	}})
-	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "decision", Mode: "semantic", Scope: "all"})
+	// Before the upgrade, standalone command output could fill the first page of vector hits.
+	messages := []Message{userMsg("old-index", 0, "check the logs")}
+	var hits []VectorHit
+	for i := 1; i <= SemanticOverfetchMin; i++ {
+		messages = append(messages, Message{SessionID: "old-index", Ordinal: i, Role: "assistant", Content: "approved", SourceSubtype: "tool_result"})
+		hits = append(hits, VectorHit{SessionID: "old-index", Ordinal: i, OrdinalStart: i, OrdinalEnd: i, Score: 0.9})
+	}
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "old-index", messages))
+	hits = append(hits, VectorHit{SessionID: "old-index", Ordinal: 0, Score: 0.8})
+	d.SetVectorSearcher(&fakeVectorSearcher{hits: hits})
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "decision", Mode: "semantic", Scope: "all", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
-	assert.Equal(t, 0, page.Matches[0].Ordinal)
+	assert.Contains(t, page.Matches[0].Snippet, "approved")
 }
 
 func TestSemanticHitsSkipWithdrawnAnchors(t *testing.T) {
