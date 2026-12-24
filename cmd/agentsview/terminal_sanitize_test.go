@@ -8,6 +8,8 @@ import (
 )
 
 func TestSanitizeTerminal(t *testing.T) {
+	const englandFlag = "🏴\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
+
 	tests := []struct {
 		name string
 		in   string
@@ -86,9 +88,9 @@ func TestSanitizeTerminal(t *testing.T) {
 			want: "héllo 日本語 😀",
 		},
 		{
-			name: "preserves joiners in emoji and non-joiners in Persian",
-			in:   "👩\u200d💻 می\u200cروم",
-			want: "👩\u200d💻 می\u200cروم",
+			name: "preserves emoji joiners, Persian non-joiners, and England flag tags",
+			in:   "👩\u200d💻 می\u200cروم " + englandFlag,
+			want: "👩\u200d💻 می\u200cروم " + englandFlag,
 		},
 		{
 			name: "empty string",
