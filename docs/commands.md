@@ -2730,7 +2730,7 @@ search whose `--in` leaves out `messages` matches exact text only, and a
 quoted phrase inside a longer query requires its words together and in order.
 `--fts` and hybrid's keyword matches rank messages by words the same way, and
 hybrid keyword matches report their word count. An `--fts` query made only of
-quoted phrases, or one that uses `AND`, `OR`, or `NOT` after a leading quote such as
+quoted phrases, or one that uses FTS5 operators after a leading quote such as
 `'"fix" OR "missing"'`, keeps its FTS5 meaning. On SQLite, a default multi-word
 search containing Chinese, Japanese, or Korean text lists exact text first, then
 only messages containing every word and, exactly as written, every quoted phrase;

@@ -2509,9 +2509,7 @@ func TestSearch_LeadingQuotedPhrase(t *testing.T) {
 		"q=%22invoice%20rounding%22%20(localhost)",
 		"q=%22invoice",
 		"q=%22invoice&sort=recency",
-		"q=" + url.QueryEscape(`"connection refused" content:src/main.go`),
-		"q=" + url.QueryEscape(`"connection refused" content:localhost:5432`),
-		"q=" + url.QueryEscape(`"connection refused" rendered:main.main`),
+		"q=%22invoice%22%20OR%20(",
 		"q=" + url.QueryEscape(`"connection refused" AND CONTENT:hostnames`),
 		"q=" + url.QueryEscape(`"connection refused" AND CONTENT : hostnames`),
 		"q=" + url.QueryEscape(`"connection refused" content:`),
@@ -2546,7 +2544,6 @@ func TestSearch_LeadingQuotedPhrase(t *testing.T) {
 		query string
 	}{
 		{"DanglingAnd", "q=%22invoice%22%20AND"},
-		{"UnclosedGroup", "q=%22invoice%22%20OR%20("},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

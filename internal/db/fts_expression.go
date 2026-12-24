@@ -2,7 +2,6 @@ package db
 
 import (
 	"errors"
-	"slices"
 	"strings"
 )
 
@@ -22,13 +21,10 @@ type FTSExpr struct {
 // It returns nil when the query has no non-blank operand, and a
 // SearchInputError when the quotes or Boolean expression are malformed.
 func ParseFTSExpression(pattern string) (*FTSExpr, error) {
-	tokens, err := ftsTokens(PrepareFTSQuery(pattern))
+	tokens, err := ftsTokens(pattern)
 	if err != nil {
 		return nil, err
 	}
-	tokens = slices.DeleteFunc(tokens, func(token ftsToken) bool {
-		return token.kind == "term" && strings.TrimSpace(token.text) == ""
-	})
 	if len(tokens) == 0 {
 		return nil, nil
 	}
@@ -40,7 +36,8 @@ func ParseFTSExpression(pattern string) (*FTSExpr, error) {
 	return expr, nil
 }
 
-func ftsTokens(input string) ([]ftsToken, error) {
+func ftsTokens(pattern string) ([]ftsToken, error) {
+	input := PrepareFTSQuery(pattern)
 	var tokens []ftsToken
 	for i := 0; i < len(input); {
 		if strings.ContainsRune(" \t\n\r", rune(input[i])) {
@@ -91,20 +88,14 @@ func ftsTokens(input string) ([]ftsToken, error) {
 			term.WriteByte(input[i])
 			i++
 		}
-		tokens = append(tokens, ftsToken{kind: "term", text: term.String(), raw: singlePrefix(input[start:i])})
+		if strings.TrimSpace(term.String()) != "" {
+			tokens = append(tokens, ftsToken{kind: "term", text: term.String(), raw: input[start:i]})
+		}
 	}
 	return tokens, nil
 }
 
 type ftsToken struct{ kind, text, raw string }
-
-// singlePrefix collapses a phrase's trailing '*' run into the one FTS5 accepts.
-func singlePrefix(raw string) string {
-	if base := strings.TrimRight(raw, "*"); base != raw {
-		return base + "*"
-	}
-	return raw
-}
 
 type ftsParser struct {
 	tokens []ftsToken

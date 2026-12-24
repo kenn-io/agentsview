@@ -2448,12 +2448,10 @@ the scripts in your query:
     cppjieba. Japanese queries written entirely in kanji follow this same path
     because the scripts alone do not distinguish the languages; quote a kanji
     phrase such as `"検索方法"` to require its characters in order.
-- In any language, a query that starts with a quoted phrase can also use more
-    phrases, `AND`, `OR`, `NOT`, parentheses with those operators, `word*`
-    prefixes, and `content:` or `rendered:` filters. Other words and symbols,
-    including `NEAR`, `+`, and `^`, are searched as text. For example,
-    `"검색 기능"` requires the two terms together, while `검색 기능` allows text
-    between them.
+- A leading double quote switches to explicit FTS5 expressions, including
+    phrases and operators, in any language. For example, `"검색 기능"` requires
+    the two terms together, while `검색 기능` allows text between them.
+    If SQLite can't read such a query, the other words and symbols are searched as text; quoted phrases, `AND`, `OR`, and `NOT` keep their meaning.
 
 Japanese and Korean matching is character-based: it does not analyze grammatical
 word forms or expand readings, romanizations, or spelling variants. Chinese word

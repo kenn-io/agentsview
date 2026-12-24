@@ -503,7 +503,8 @@ func TestSearchContentFTSContentColumnFilter(t *testing.T) {
 			}{
 				{`"needle" AND content:needle`, 1, false},
 				{`"hiddenneedle" AND content:hiddenneedle`, 0, false},
-				{`"absent") OR (hiddenneedle`, 0, true},
+				{`"absent") OR (hiddenneedle`, 0, false},
+				{`"absent" OR`, 0, true},
 			} {
 				t.Run(tc.pattern, func(t *testing.T) {
 					page, err := d.SearchContent(t.Context(), ContentSearchFilter{
@@ -972,7 +973,7 @@ func TestSearchContentFTSBooleanSnippetCentersOnMatchedOperand(t *testing.T) {
 		{"quoted star OR", `"beta*" OR "gamma"`, "betamax opens " + filler + "gamma beta closes", "gamma beta closes"},
 		{"quoted star alone", `"beta*" OR "absent"`, "betamax opens " + filler + "beta closes", "beta closes"},
 		// Phrase joins and column filters fall back to substring centering.
-		{"leading phrase", `"foo bar" OR "baz"`, filler + "foo bar closes", "foo bar closes"},
+		{"phrase join", `"foo" + "bar" OR "baz"`, filler + "foo bar closes", "foo bar closes"},
 		{"column filter", `"needle" AND content:needle OR "absent"`, filler + "needle closes", "needle closes"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

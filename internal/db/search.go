@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -1163,73 +1164,50 @@ func PrepareFTSQuery(raw string) string {
 	return prepared.Match
 }
 
+var ftsWords = regexp.MustCompile(`"(?:[^"]|"")*"\*?|[^\s"]+`)
+
 func prepareQuotedFTS(raw string) string {
-	tokens, err := ftsTokens(raw)
+	if ftsReadable(raw) {
+		return raw
+	}
+	if strings.Count(raw, `"`)%2 == 1 { // phrase still being typed
+		if strings.HasSuffix(raw, `"`) && len(raw) > 1 {
+			raw = strings.TrimSpace(raw[:len(raw)-1])
+		} else {
+			raw += `"`
+		}
+	}
+	words := ftsWords.FindAllString(raw, -1)
+	for i, w := range words {
+		if w != "AND" && w != "OR" && w != "NOT" && !strings.HasPrefix(w, `"`) {
+			words[i] = `"` + w + `"`
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// Let SQLite check the expression against an empty index with the same columns.
+var ftsSyntaxDB = sync.OnceValue(func() *sql.DB {
+	conn, err := sql.Open(sqliteArchiveDriverName, ":memory:")
 	if err != nil {
-		// Complete a phrase while the user is typing it.
-		raw += `"`
-		tokens, _ = ftsTokens(raw)
+		return nil
 	}
-	hasOperator := slices.ContainsFunc(tokens, func(token ftsToken) bool {
-		return token.kind == "AND" || token.kind == "OR" || token.kind == "NOT"
-	})
-	if !hasOperator {
-		tokens = slices.DeleteFunc(tokens, isFTSBracket)
+	conn.SetMaxOpenConns(1)
+	if _, err := conn.Exec("CREATE VIRTUAL TABLE f USING fts5(content, rendered)"); err != nil {
+		conn.Close()
+		return nil
 	}
-	parts := make([]string, 0, len(tokens))
-	for i, token := range tokens {
-		if token.kind != "term" {
-			parts = append(parts, token.kind)
-			continue
-		}
-		word := token.raw
-		switch {
-		case word == ":":
-			continue // JSON key/value separator
-		case isFTSColumn(word) && i+1 < len(tokens) && tokens[i+1].raw == ":" && hasFTSValue(tokens[i+2:]):
-			word += ":"
-		case strings.HasPrefix(word, `"`):
-		default:
-			word = quoteFTSWord(word, tokens[i+1:])
-		}
-		parts = append(parts, word)
+	return conn
+})
+
+func ftsReadable(raw string) bool {
+	conn := ftsSyntaxDB()
+	if conn == nil {
+		return true
 	}
-	return strings.Join(parts, " ")
-}
-
-func isFTSBracket(token ftsToken) bool { return token.kind == "(" || token.kind == ")" }
-
-// isFTSColumn reports whether name is a column filter, in any case.
-func isFTSColumn(name string) bool {
-	return strings.EqualFold(name, "content") || strings.EqualFold(name, "rendered")
-}
-
-// hasFTSValue reports whether rest starts with something a column filter can
-// apply to: a word, a phrase, or a group.
-func hasFTSValue(rest []ftsToken) bool {
-	return len(rest) > 0 && (rest[0].kind == "term" || rest[0].kind == "(")
-}
-
-// quoteFTSWord quotes an unquoted word, leaving a column filter's name outside
-// the quotes. A filter with no value is an ordinary word.
-func quoteFTSWord(word string, rest []ftsToken) string {
-	name, value, found := strings.Cut(word, ":")
-	switch {
-	case !found || !isFTSColumn(name):
-	case value != "":
-		return name + ": " + quoteFTSTerm(value)
-	case hasFTSValue(rest):
-		return word
-	}
-	return quoteFTSTerm(word)
-}
-
-// quoteFTSTerm quotes a term, keeping a trailing prefix marker outside.
-func quoteFTSTerm(term string) string {
-	if base, prefix := strings.CutSuffix(term, "*"); prefix && base != "" {
-		return `"` + base + `"*`
-	}
-	return `"` + term + `"`
+	var n int
+	err := conn.QueryRow("SELECT 1 FROM f WHERE f MATCH ?", raw).Scan(&n)
+	return err == nil || err == sql.ErrNoRows
 }
 
 // literalFTSAnalyzer quotes each whitespace-separated term, doubling embedded
@@ -1254,10 +1232,12 @@ func FTSTerms(v string) []string {
 	var terms []string
 	var cur strings.Builder
 	inQuote := false
+	hasTerm := false
 	flush := func() {
-		if cur.Len() > 0 {
+		if hasTerm {
 			terms = append(terms, cur.String())
 			cur.Reset()
+			hasTerm = false
 		}
 	}
 	for i := 0; i < len(v); i++ {
@@ -1267,14 +1247,17 @@ func FTSTerms(v string) []string {
 			if inQuote && i+1 < len(v) && v[i+1] == '"' {
 				// Doubled quote inside a quoted term is a literal quote.
 				cur.WriteByte('"')
+				hasTerm = true
 				i++
 				continue
 			}
 			inQuote = !inQuote
+			hasTerm = true
 		case !inQuote && (c == ' ' || c == '\t' || c == '\n' || c == '\r'):
 			flush()
 		default:
 			cur.WriteByte(c)
+			hasTerm = true
 		}
 	}
 	flush()
