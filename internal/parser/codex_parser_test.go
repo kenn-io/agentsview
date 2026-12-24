@@ -4888,4 +4888,17 @@ func TestCodexInterruptedTurn(t *testing.T) {
 	other := strings.Replace(string(data), `"reason":"interrupted"`, `"reason":"replaced"`, 1)
 	_, msgs = runCodexParserTest(t, "replaced.jsonl", other, false)
 	assert.Len(t, msgs, 2, "a replaced turn is not a user interruption")
+
+	denials := strings.Replace(string(data), `"reason":"interrupted"`, `"reason":"interrupted","error":{"codex_error_info":"too_many_denials"}`, 1)
+	_, msgs = runCodexParserTest(t, "denials.jsonl", denials, false)
+	assert.Len(t, msgs, 2, "a safety stop is not a user interruption")
+
+	child := strings.Replace(string(data), `"cwd"`, `"source":{"subagent":{"thread_spawn":{"parent_thread_id":"parent"}}},"cwd"`, 1)
+	_, msgs = runCodexParserTest(t, "subagent.jsonl", child, false)
+	assert.Len(t, msgs, 2, "a parent can interrupt its own subagent")
+
+	lateUsage := string(data) + `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"output_tokens":3,"total_tokens":13}}}}`
+	_, msgs = runCodexParserTest(t, "late-usage.jsonl", lateUsage, false)
+	require.Len(t, msgs, 3)
+	assert.NotEmpty(t, msgs[1].TokenUsage)
 }

@@ -233,7 +233,7 @@ func (s *CodexCollectingSink) ApplyTokenUsageToLastAssistant(
 	newerResponse := false
 	for i := len(s.messages) - 1; i >= 0; i-- {
 		msg := &s.messages[i]
-		if msg.Role == RoleUser {
+		if msg.Role == RoleUser && msg.SourceSubtype != SourceSubtypeInterrupted {
 			break
 		}
 		if msg.Role != RoleAssistant || msg.IsSystem || msg.SourceSubtype == SourceSubtypeCodexPatchEvent {

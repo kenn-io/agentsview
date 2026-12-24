@@ -540,6 +540,7 @@ func (b *codexSessionBuilder) handleSessionMeta(
 		))
 	}
 	b.parentSessionID = codexSubagentParentThreadID(payload)
+	b.isSubagent = b.parentSessionID != "" || payload.Get("source.subagent").Exists() || payload.Get("thread_source").Str == "subagent"
 	if b.parentSessionID != "" {
 		b.parentSessionID = codexSubagentSessionID(b.parentSessionID)
 		b.relationshipType = RelSubagent
@@ -960,7 +961,7 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 		b.observeTaskEvent(eventType)
 		// The paired <turn_aborted> message is synthetic. Only the event
 		// tells us whether the user interrupted the turn.
-		if eventType == "turn_aborted" && payload.Get("reason").Str == "interrupted" {
+		if eventType == "turn_aborted" && !b.isSubagent && payload.Get("reason").Str == "interrupted" && !payload.Get("error").Exists() {
 			const content = "[Request interrupted by user]"
 			b.sink.AppendMessage(ParsedMessage{
 				CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
@@ -970,7 +971,7 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 				Timestamp:     b.sourceTimestamp,
 				IsSystem:      true,
 				SourceType:    "system",
-				SourceSubtype: "interrupted",
+				SourceSubtype: SourceSubtypeInterrupted,
 			})
 		}
 	case "token_count":
