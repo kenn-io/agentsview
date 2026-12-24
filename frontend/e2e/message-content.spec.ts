@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { serveTranscript, transcriptMessage } from "./helpers/mock-transcript";
+import type { DbMessage } from "../src/lib/api/generated/index.js";
 
 const LOC = {
   listScroll: ".message-list-scroll",
@@ -533,3 +534,41 @@ test("opens only the linked system message in the transcript", async ({ page }) 
   await expect(transcript.getByText("other system message", { exact: true })).toHaveCount(0);
   await expect(transcript.locator(".virtual-row.selected")).toContainText("linked system message");
 });
+
+for (const width of [320, 390]) {
+  test(`the message header stays on screen at ${width}px`, async ({ page }) => {
+    // Token counts beside a timed tool turn are more than one phone-width
+    // line can hold.
+    await page.route("**/api/v1/sessions/*/messages*", async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { messages?: DbMessage[] };
+      for (const message of body.messages ?? []) {
+        if (message.role !== "assistant") continue;
+        message.context_tokens = 182_300;
+        message.output_tokens = 12_400;
+        message.has_context_tokens = true;
+        message.has_output_tokens = true;
+      }
+      await route.fulfill({ response, json: body });
+    });
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto("/sessions/test-session-duration-showcase");
+    const header = page
+      .locator(".message-header")
+      .filter({ has: page.locator(".turn-summary") })
+      .first();
+    await expect(header.locator(".message-tokens")).toBeVisible();
+
+    const offscreen = await header.evaluate((element) => {
+      const card = element.closest(".message")!.getBoundingClientRect();
+      return [...element.querySelectorAll<HTMLElement>("span, button")]
+        .filter((item) => {
+          const box = item.getBoundingClientRect();
+          return box.width > 0 && (box.left < card.left - 0.5 || box.right > card.right + 0.5);
+        })
+        .map((item) => item.textContent?.trim() || item.className);
+    });
+    expect(offscreen).toEqual([]);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+}
