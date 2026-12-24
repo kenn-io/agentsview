@@ -19,7 +19,7 @@ func TestSessionCommits(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
-		{SessionID: "s-commit", Ordinal: 0, Role: "user", Content: "Fix\x1b parser\n" + strings.Repeat("x", 200) + "END", Timestamp: "2026-10-30T10:09:00Z"},
+		{SessionID: "s-commit", Ordinal: 0, Role: "user", Content: "Fix\x1b[0m parser\n" + strings.Repeat("x", 200) + "END", Timestamp: "2026-10-30T10:09:00Z"},
 	}))
 	_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", "https://github.com/example/repo.git", []gitlog.TrailerCommit{
 		{SHA: fullSHA, Branch: "main", Subject: "Fix parser", CommittedAt: "2026-10-30T10:09:30Z", Sessions: []string{"claude:s-commit"}},
@@ -36,7 +36,7 @@ func TestSessionCommits(t *testing.T) {
 		// JSON preserves the full prompt; human output sanitizes and truncates it.
 		for _, commit := range got.Commits {
 			require.NotNil(t, commit.Turn)
-			assert.Equal(t, "Fix\x1b parser\n"+strings.Repeat("x", 200)+"END", commit.Turn.Text)
+			assert.Equal(t, "Fix\x1b[0m parser\n"+strings.Repeat("x", 200)+"END", commit.Turn.Text)
 		}
 	})
 	t.Run("human", func(t *testing.T) {
