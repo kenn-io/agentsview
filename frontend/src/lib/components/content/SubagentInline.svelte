@@ -88,17 +88,17 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
     loading = !messages;
     error = null;
     try {
-      const [resp, meta] = await Promise.all([
-        SessionsService.getApiV1SessionsByIdMessages(
-              { id: sessionId },
-              { limit: MESSAGE_LIMIT },
-              { signal },
-            ),
-        (SessionsService.getApiV1SessionsById({ id: sessionId }, { signal })).catch((e) => {
-          if (isAbortError(e)) throw e;
-          return null;
-        }),
-      ]);
+      const resp = await SessionsService.getApiV1SessionsByIdMessages(
+        { id: sessionId },
+        { limit: MESSAGE_LIMIT },
+        { signal },
+      );
+      if (!nestedRead.isCurrent(signal)) return;
+      // A growing transcript can cross the limit while the page loads.
+      const meta = await SessionsService.getApiV1SessionsById({ id: sessionId }, { signal }).catch((e) => {
+        if (isAbortError(e)) throw e;
+        return null;
+      });
       if (!nestedRead.isCurrent(signal)) return;
       messages = resp.messages;
       sessionMeta = meta;

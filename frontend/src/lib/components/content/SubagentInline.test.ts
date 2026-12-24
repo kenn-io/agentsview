@@ -196,6 +196,24 @@ describe("SubagentInline", () => {
     },
   );
 
+  it("shows the cut-off when a child grows past the limit while loading", async () => {
+    let total = 1000;
+    childSessions.set("subagent-session-id", makeSession({ message_count: total }));
+    getSession.mockImplementation(() => sessionDetails(total));
+    getMessages.mockImplementation(async () => {
+      await tick();
+      total++;
+      const hooks = Array.from({ length: 999 }, (_, i) => ({ ...hook, id: 2000 + i, ordinal: i + 1 }));
+      return { messages: [...reply("first step", 604).messages, ...hooks], count: 1000 };
+    });
+    const { component } = await mountExpanded();
+    try {
+      expect(document.querySelector(".subagent-cut-off")?.textContent).toBe("First 1,000 of 1,001 messages");
+    } finally {
+      await unmount(component);
+    }
+  });
+
   it.each([
     { total: 1200, status: "First 1,000 of 1,200 messages" },
     { total: 1000, status: undefined },
@@ -253,7 +271,7 @@ describe("SubagentInline", () => {
   });
 
   it("aborts the nested read when collapsed", async () => {
-    getMessages.mockImplementationOnce(() => new Promise(() => {}));
+    getMessages.mockResolvedValueOnce(reply("first step", 605));
     getSession.mockImplementationOnce(() => new Promise(() => {}));
     const component = mount(SubagentInline, {
       target: document.body,
