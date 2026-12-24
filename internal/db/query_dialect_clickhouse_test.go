@@ -41,11 +41,11 @@ func TestClickHouseRecentFileActivityCategoryAndSessionCounts(t *testing.T) {
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	query := BuildRecentFileActivityQuery(NormalizeRecentFileActivityParams(RecentFileActivityParams{
 		Category: "Read", Project: "proj", Search: "src/", Limit: 1, Offset: 2,
-	}), b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.session_id", "input_tc.session_id = r.session_id")
+	}), b, "activity_paths AS paths")
 
 	assert.Contains(t, query, "tc.category = ?")
 	assert.NotContains(t, query, "tc.category IN")
-	assert.Contains(t, normalizeSQL(query), "toInt64(uniqExact(session_id)) AS session_count FROM ranked GROUP BY project, file_path")
+	assert.Contains(t, normalizeSQL(query), "toInt64(uniqExact(session_id)) AS session_count FROM ranked GROUP BY project, path_key")
 	assert.Equal(t, []any{"Read", "proj", "%src/%", 2, 2, 20}, b.Args())
 }
 

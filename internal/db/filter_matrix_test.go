@@ -12,15 +12,15 @@ import (
 )
 
 type filterMatrixDialect struct {
-	name                                      string
-	dialect                                   QueryDialect
-	trueSQL, falseSQL, activity, join, search string
+	name                                string
+	dialect                             QueryDialect
+	trueSQL, falseSQL, activity, search string
 }
 
 var filterMatrixDialects = []filterMatrixDialect{
-	{"sqlite", SQLiteQueryDialect(), "1", "0", sqliteInstant("COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)") + " >= " + sqliteInstant("?"), "m.id = tc.message_id", `tc.file_path LIKE ? ESCAPE '\'`},
-	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, s.started_at, s.created_at) >= ?::timestamptz", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", `tc.file_path ILIKE ? ESCAPE E'\\'`},
-	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')", "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.file_path ILIKE ?"},
+	{"sqlite", SQLiteQueryDialect(), "1", "0", sqliteInstant("COALESCE(NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)") + " >= " + sqliteInstant("?"), `tc.file_path LIKE ? ESCAPE '\'`},
+	{"postgres", PostgresQueryDialect(), "TRUE", "FALSE", "COALESCE(s.ended_at, s.started_at, s.created_at) >= ?::timestamptz", `tc.file_path ILIKE ? ESCAPE E'\\'`},
+	{"clickhouse", ClickHouseQueryDialect(), "true", "false", "COALESCE(s.ended_at, s.started_at, s.created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')", "tc.file_path ILIKE ?"},
 }
 
 func matrixSQL(d filterMatrixDialect, sql string, offset int) string {
@@ -210,15 +210,15 @@ func TestFilterMatrixRecentFileActivity(t *testing.T) {
 			for _, raw := range []RecentFileActivityParams{{}, {Project: "team,tools", Search: `  a%_\b  `, Limit: 5, Offset: 3, MaxCallsPerFile: 2}, {Limit: 201, Offset: -1, MaxCallsPerFile: -1}} {
 				p := NormalizeRecentFileActivityParams(raw)
 				b := NewQueryBuilder(d.dialect, 2)
-				got := normalize(BuildRecentFileActivityQuery(p, b, d.join, "tc.session_id", "input_tc.session_id = r.session_id"))
+				got := normalize(BuildRecentFileActivityQuery(p, b, "activity_paths AS paths"))
 				filters, wantArgs := "", []any{}
 				if raw.Project != "" {
 					filters += " AND (s.project = ? OR (s.project IN (?,?) AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = ? AND deleted_at IS NULL)))"
 					wantArgs = append(wantArgs, raw.Project, "team", "tools", raw.Project)
 				}
 				if raw.Search != "" {
-					assert.Contains(t, got, "FROM activity tc WHERE 1 = 1 AND "+matrixSQL(d, d.search, 2+len(wantArgs))+" ),")
-					wantArgs = append(wantArgs, `%a\%\_\\b%`)
+					assert.Contains(t, got, "WHERE tc.rn = 1 AND "+matrixSQL(d, d.search, 2+len(wantArgs))+" ORDER BY")
+					wantArgs = append(wantArgs, `%a\%\_/b%`)
 				}
 				if raw.Limit != 5 {
 					wantArgs = append(wantArgs, 51, 0, 20)

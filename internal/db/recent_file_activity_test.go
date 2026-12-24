@@ -21,7 +21,7 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			t.Parallel()
 			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
 			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-			query := BuildRecentFileActivityQuery(p, b, "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key")
+			query := BuildRecentFileActivityQuery(p, b, "")
 			assert.Contains(t, queryPlanOf(t, d, query, b.Args()...), "USING COVERING INDEX idx_tool_calls_category_file_path")
 		})
 	}
@@ -388,4 +388,21 @@ func TestRecentFileActivityRecordedDirectories(t *testing.T) {
 	require.Len(t, page.Files, 1)
 	assert.Equal(t, "/proj/two/package.json", page.Files[0].FilePath)
 	assert.Equal(t, 1, page.Files[0].CallCount)
+}
+
+func TestRecentFileActivityWindowsPath(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "proj", "older", 1, 0, "c:/work/src/app.tsx", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "newer", 1, 0, `src\App.tsx`, "2026-06-24T11:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = ? WHERE id = 'newer'", `C:\Work`)
+	require.NoError(t, err)
+
+	page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Search: `src\App.tsx`})
+	require.NoError(t, err)
+	require.Len(t, page.Files, 1)
+	assert.Equal(t, "C:/Work/src/App.tsx", page.Files[0].FilePath)
+	assert.Equal(t, 2, page.Files[0].CallCount)
+	assert.Len(t, page.Files[0].Calls, 2)
 }
