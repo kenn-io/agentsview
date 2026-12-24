@@ -1,11 +1,9 @@
 package config
 
 import (
-	"cmp"
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -551,29 +549,36 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 			}
 		}
 		extract["enabled"] = in.Enabled
-		server, oldKeyFile := map[string]any(nil), ""
+		var name, oldKeyFile string
+		var servers, server map[string]any
 		if in.Enabled {
 			extract["model"] = strings.TrimSpace(in.Model)
-			servers, err := configTable(extract, "servers")
-			if err != nil {
+			if servers, err = configTable(extract, "servers"); err != nil {
 				return err
 			}
-			name, _ := extract["server"].(string)
-			if keys := slices.Collect(maps.Keys(servers)); name == "" && len(keys) == 1 {
-				name = keys[0]
+			name, _ = extract["server"].(string)
+			if name == "" && len(servers) == 1 {
+				for name = range servers {
+				}
 			}
-			name = cmp.Or(name, recallSettingsServer)
+			if name == "" {
+				name = recallSettingsServer
+			}
 			extract["server"] = name
 			if server, err = configTable(servers, name); err != nil {
 				return err
 			}
 			previous, _ := server["endpoint"].(string)
-			endpoint := cmp.Or(strings.TrimSpace(in.Endpoint), previous)
+			endpoint := strings.TrimSpace(in.Endpoint)
+			if endpoint == "" {
+				endpoint = previous
+			}
 			server["endpoint"] = endpoint
-			if endpoint != previous {
+			moved := endpoint != previous
+			if moved {
 				delete(server, "allow_http")
 			}
-			if in.APIKey != nil || endpoint != previous {
+			if in.APIKey != nil || moved {
 				oldKeyFile, _ = server["api_key_file"].(string)
 				delete(server, "api_key_env")
 				delete(server, "api_key_file")
@@ -601,7 +606,9 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 			}
 		}
 		if err := c.writeConfigValue("recall", existing["recall"]); err != nil {
-			_ = os.Remove(keyFile)
+			if keyFile != "" {
+				_ = os.Remove(keyFile)
+			}
 			return err
 		}
 		c.Recall.Extract = candidate

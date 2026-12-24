@@ -4714,16 +4714,11 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				if interval, ok := value.(time.Duration); ok {
 					value = interval.String()
 				}
-				setConfigKey(existing, key, value)
+				existing[key] = value
 			}
 
-			// Remove legacy and mixed-case keys that could override require_auth on reload.
 			if _, ok := patch["require_auth"]; ok {
-				for key := range existing {
-					if strings.EqualFold(key, "remote_access") || key != "require_auth" && strings.EqualFold(key, "require_auth") {
-						delete(existing, key)
-					}
-				}
+				delete(existing, "remote_access")
 			}
 
 			return nil
@@ -4923,7 +4918,7 @@ func ValidateArtifactOriginID(origin string) error {
 // SaveGithubToken persists the GitHub token to the config file.
 func (c *Config) SaveGithubToken(token string) error {
 	return c.withConfigLock(func() error {
-		if err := c.editConfig(func(doc map[string]any) error { setConfigKey(doc, "github_token", token); return nil }); err != nil {
+		if err := c.writeConfigValue("github_token", token); err != nil {
 			return fmt.Errorf("writing config: %w", err)
 		}
 		c.GithubToken = token

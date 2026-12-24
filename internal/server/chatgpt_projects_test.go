@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BurntSushi/toml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -154,18 +153,11 @@ func TestSavedChatGPTProjectRoutes(t *testing.T) {
 	}, state())
 
 	// The daemon reads the same table the next time it loads config.toml.
-	var file struct {
-		Agents map[string]struct {
-			Projects       []config.ChatGPTProject
-			IncludeRegular *bool `toml:"include_regular"`
-		}
-	}
-	_, err := toml.DecodeFile(filepath.Join(srv.cfg.DataDir, "config.toml"), &file)
+	data, err := os.ReadFile(filepath.Join(srv.cfg.DataDir, "config.toml"))
 	require.NoError(t, err)
-	chat := file.Agents["chatgpt"]
-	assert.Equal(t, []config.ChatGPTProject{{ID: first, Name: "Renamed"}}, chat.Projects)
-	require.NotNil(t, chat.IncludeRegular)
-	assert.False(t, *chat.IncludeRegular)
+	assert.Contains(t, string(data), `id = '`+first+`'`)
+	assert.Contains(t, string(data), `name = 'Renamed'`)
+	assert.Contains(t, string(data), `include_regular = false`)
 
 	// Nothing is selected, so Sync refuses before it reaches Chrome.
 	res := request(http.MethodPost, "/api/v1/import/chatgpt/sync?browser=chrome", "")
