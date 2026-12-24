@@ -333,6 +333,64 @@ describe("QualityPage", () => {
     }
   });
 
+  it("shows the chips when the carried agent list repeats a name", async () => {
+    const savedFilters = sessions.filters;
+    sessions.filters = { ...savedFilters, agent: "claude,claude" };
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+
+      expect(screen.getAllByTitle("Remove Claude filter")).toHaveLength(2);
+    } finally {
+      sessions.filters = savedFilters;
+      analytics.agent = "";
+    }
+  });
+
+  it("holds a chip reload until the saved machine filter has been checked", async () => {
+    const requests: string[][] = [];
+    vi.mocked(analytics.fetchSignalsForQuality).mockImplementation(async () => {
+      requests.push([analytics.machine, analytics.termination]);
+    });
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    vi.spyOn(sessions, "loadProjects").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    const metadata =
+      Promise.withResolvers<Awaited<ReturnType<typeof MetadataService.getApiV1Machines>>>();
+    vi.spyOn(MetadataService, "getApiV1Machines").mockReturnValue(metadata.promise);
+    router.params = { machine: "Workstation", termination: "unclean" };
+    const savedFilters = sessions.filters;
+    const savedMachine = analytics.machine;
+    sessions.initFromParams(router.params);
+    analytics.termination = "unclean";
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      await fireEvent.click(screen.getByTitle("Remove Unclean from status filter"));
+      await tick();
+      expect(requests).toEqual([]);
+
+      metadata.resolve({
+        machines: ["id-a"],
+        resolved_machines: ["id-a"],
+        machine_labels: { "id-a": "Workstation" },
+        machine_aliases: {},
+      });
+      await sessions.loadMachines();
+      await tick();
+
+      expect(requests).toEqual([["id-a", ""]]);
+    } finally {
+      if (component) await unmount(component);
+      component = undefined;
+      sessions.filters = savedFilters;
+      analytics.machine = savedMachine;
+      analytics.termination = "";
+    }
+  });
+
   it("removes carried branch, status, and minimum-prompt filters from their chips", async () => {
     vi.spyOn(sessions, "load").mockResolvedValue();
     const savedFilters = sessions.filters;

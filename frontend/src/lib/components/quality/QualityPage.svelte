@@ -50,7 +50,7 @@
   ] as const;
 
   let unsubEvents: (() => void) | undefined;
-  let initialFetchPending = $state(false);
+  let fetchDeferred = $state(false);
   const evidence = new SignalEvidence();
   // A materialized page default is not date intent. Only picker input, a
   // dated URL, or a shared seed may serialize dates back into the URL.
@@ -285,6 +285,12 @@
     fetchQualitySignals();
   }
 
+  function reloadAfterChipChange() {
+    // The effect below reloads once the saved machine filter has been checked.
+    if (sessions.machineFilterPending) fetchDeferred = true;
+    else fetchQualitySignals();
+  }
+
   function handleRefresh() {
     fetchQualitySignals();
   }
@@ -317,9 +323,9 @@
   onMount(() => {
     seedQualityYoke();
     sessions.refreshFilterOptions();
-    analytics.setFilterChangeHandler(fetchQualitySignals);
-    initialFetchPending = sessions.machineFilterPending;
-    if (!initialFetchPending) fetchQualitySignals();
+    analytics.setFilterChangeHandler(reloadAfterChipChange);
+    fetchDeferred = sessions.machineFilterPending;
+    if (!fetchDeferred) fetchQualitySignals();
     unsubEvents = events.subscribeDebounced(refreshAfterEvent);
   });
 
@@ -342,7 +348,7 @@
       includeAutomated: f.includeAutomated,
       automatedScope: (f.includeAutomated ? "all" : "human") as AutomatedScope,
     };
-    const pending = initialFetchPending;
+    const deferred = fetchDeferred;
     if (sessions.machineFilterPending) return;
 
     untrack(() => {
@@ -352,8 +358,8 @@
           analytics[key as keyof typeof header] !== value,
       );
       appliedHeader = header;
-      if (edits.length === 0 && !pending) return;
-      initialFetchPending = false;
+      if (edits.length === 0 && !deferred) return;
+      fetchDeferred = false;
       Object.assign(analytics, Object.fromEntries(edits));
       fetchQualitySignals();
     });

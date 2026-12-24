@@ -223,7 +223,7 @@
       </button>
     {/each}
 
-    {#each selectedAgents as agent (agent)}
+    {#each selectedAgents as agent}
       <button
         class="filter-chip"
         onclick={() => analytics.toggleAgent(agent)}
