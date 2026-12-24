@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -171,6 +172,83 @@ func TestPrunerRemovesStandaloneTranscripts(t *testing.T) {
 				assert.Equal(t, "source data", string(content))
 				assert.Contains(t, out.String(), "Found 3 sessions (22 B on disk), will leave 1 source file in place")
 				assert.Contains(t, out.String(), "Deleted 3 sessions, removed 2 files (22 B reclaimed), left 1 source file in place")
+			}
+		})
+	}
+}
+
+func TestPrunerRemovesConversationFilesBesideTheStoredPath(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		agent, stored string
+		conversation  []string
+		kept          []string
+	}{
+		{
+			agent: "roocode", stored: "tasks/t1/history_item.json",
+			conversation: []string{"tasks/t1/ui_messages.json", "tasks/t1/api_conversation_history.json"},
+			kept:         []string{"tasks/t2/ui_messages.json"},
+		},
+		{
+			agent: "kilo-legacy", stored: "tasks/t1/task_metadata.json",
+			conversation: []string{"tasks/t1/ui_messages.json", "tasks/t1/api_conversation_history.json"},
+			kept:         []string{"tasks/t2/ui_messages.json"},
+		},
+		{
+			agent: "codebuddy", stored: "history/ws/s1/index.json",
+			conversation: []string{"history/ws/s1/messages/m1.json", "history/ws/s1/messages/m2.json"},
+			kept:         []string{"history/ws/index.json", "history/ws/s2/messages/m1.json"},
+		},
+		{
+			agent: "cline", stored: "sessions/s1/s1.json",
+			conversation: []string{"sessions/s1/s1.messages.json"},
+			// A teammate transcript is a session with its own stored path.
+			kept: []string{"sessions/s1/mate__1.messages.json"},
+		},
+		{
+			agent: "cortex", stored: "conversations/s1.json",
+			conversation: []string{"conversations/s1.history.jsonl"},
+			kept:         []string{"conversations/s2.history.jsonl"},
+		},
+		{
+			agent: "grok", stored: "cwd/s1/summary.json",
+			conversation: []string{
+				"cwd/s1/chat_history.jsonl", "cwd/s1/updates.jsonl",
+				"cwd/s1/prompt_context.json", "cwd/s1/compaction_checkpoints/c1.json",
+			},
+			kept: []string{"cwd/s2/updates.jsonl"},
+		},
+	} {
+		t.Run(tt.agent, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			local := func(name string) string { return filepath.Join(root, filepath.FromSlash(name)) }
+			for _, name := range slices.Concat([]string{tt.stored}, tt.conversation, tt.kept) {
+				require.NoError(t, os.MkdirAll(filepath.Dir(local(name)), 0o700))
+				require.NoError(t, os.WriteFile(local(name), []byte("text"), 0o600))
+			}
+			d := dbtest.OpenTestDB(t)
+			dbtest.SeedSession(t, d, "s1", "test", func(s *db.Session) {
+				s.Agent, s.FilePath = tt.agent, new(local(tt.stored))
+			})
+			cfg := PruneConfig{Filter: db.PruneFilter{IDs: []string{"s1"}}}
+			total := len(tt.conversation) + 1
+
+			cfg.DryRun = true
+			preview, out := newTestPruner(t, d, "")
+			require.NoError(t, preview.Prune(t.Context(), cfg))
+			assert.Contains(t, out.String(), fmt.Sprintf("would delete %d original transcript files", total))
+			assert.FileExists(t, local(tt.conversation[0]))
+
+			cfg.DryRun, cfg.Yes = false, true
+			pruner, out := newTestPruner(t, d, "")
+			require.NoError(t, pruner.Prune(t.Context(), cfg))
+			assert.Contains(t, out.String(), fmt.Sprintf("removed %d files", total))
+			for _, name := range append(tt.conversation, tt.stored) {
+				assert.NoFileExists(t, local(name))
+			}
+			for _, name := range tt.kept {
+				assert.FileExists(t, local(name))
 			}
 		})
 	}
