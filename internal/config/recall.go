@@ -1,9 +1,11 @@
 package config
 
 import (
+	"cmp"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -542,34 +544,36 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 		if err != nil {
 			return err
 		}
-		extract := childTable(childTable(existing, "recall"), "extract")
+		extract := existing
+		for _, key := range []string{"recall", "extract"} {
+			if extract, err = configTable(extract, key); err != nil {
+				return err
+			}
+		}
 		extract["enabled"] = in.Enabled
-		var name, oldKeyFile string
-		var servers, server map[string]any
+		server, oldKeyFile := map[string]any(nil), ""
 		if in.Enabled {
 			extract["model"] = strings.TrimSpace(in.Model)
-			servers = childTable(extract, "servers")
-			name, _ = extract["server"].(string)
-			if name == "" && len(servers) == 1 {
-				for name = range servers {
-				}
+			servers, err := configTable(extract, "servers")
+			if err != nil {
+				return err
 			}
-			if name == "" {
-				name = recallSettingsServer
+			name, _ := extract["server"].(string)
+			if keys := slices.Collect(maps.Keys(servers)); name == "" && len(keys) == 1 {
+				name = keys[0]
 			}
+			name = cmp.Or(name, recallSettingsServer)
 			extract["server"] = name
-			server = childTable(servers, name)
-			previous, _ := server["endpoint"].(string)
-			endpoint := strings.TrimSpace(in.Endpoint)
-			if endpoint == "" {
-				endpoint = previous
+			if server, err = configTable(servers, name); err != nil {
+				return err
 			}
+			previous, _ := server["endpoint"].(string)
+			endpoint := cmp.Or(strings.TrimSpace(in.Endpoint), previous)
 			server["endpoint"] = endpoint
-			moved := endpoint != previous
-			if moved {
+			if endpoint != previous {
 				delete(server, "allow_http")
 			}
-			if in.APIKey != nil || moved {
+			if in.APIKey != nil || endpoint != previous {
 				oldKeyFile, _ = server["api_key_file"].(string)
 				delete(server, "api_key_env")
 				delete(server, "api_key_file")
@@ -597,9 +601,7 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 			}
 		}
 		if err := c.writeConfigValue("recall", existing["recall"]); err != nil {
-			if keyFile != "" {
-				_ = os.Remove(keyFile)
-			}
+			_ = os.Remove(keyFile)
 			return err
 		}
 		c.Recall.Extract = candidate
@@ -666,16 +668,6 @@ func (c *Config) recallExtractCandidate(existing map[string]any) (RecallExtractC
 	candidate.shareEnv()
 	extract := candidate.Recall.Extract
 	return extract, resolveRecallExtractSecrets(&extract)
-}
-
-// childTable returns the table at parent[key], creating it when absent.
-func childTable(parent map[string]any, key string) map[string]any {
-	table, ok := parent[key].(map[string]any)
-	if !ok {
-		table = make(map[string]any)
-		parent[key] = table
-	}
-	return table
 }
 
 // mergeRecallExtractTOML layers the config file's [recall.extract] section

@@ -328,6 +328,17 @@ func TestSaveSettingsFrictionPreservesTable(t *testing.T) {
 	assert.True(t, fileCfg.Friction.Kata.AutoFile)
 }
 
+func TestLoadMinimalByteOrderMarks(t *testing.T) {
+	dir := setupTestEnv(t)
+	for _, mark := range []string{"\xff\xfe", "\xfe\xff"} {
+		writeRawConfig(t, dir, mark+"port = 9191\n")
+		cfg, err := LoadMinimal()
+		if assert.NoError(t, err) {
+			assert.Equal(t, 9191, cfg.Port)
+		}
+	}
+}
+
 func TestSaveSettingsReplacesUppercaseZoom(t *testing.T) {
 	cfg := Config{DataDir: t.TempDir()}
 	writeRawConfig(t, cfg.DataDir, "ZOOM_LEVEL = 100\n")

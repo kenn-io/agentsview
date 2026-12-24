@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/BurntSushi/toml"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -139,17 +140,17 @@ func configTable(parent map[string]any, key string) (map[string]any, error) {
 // before [agents.<id>]. Normal loads persist it once; diagnostic loads only
 // convert in memory. Runtime resolution and settings writes use the new format.
 func convertAgentTables(data string) (string, bool, error) {
-	unchanged := errors.New("no agent tables to migrate")
+	var raw map[string]any
+	if _, err := toml.Decode(data, &raw); err != nil {
+		return "", false, fmt.Errorf("parsing config: %w", err)
+	}
+	if changed, err := convertAgentTableMap(raw); err != nil || !changed {
+		return data, false, err
+	}
 	edited, err := editConfigTOML([]byte(data), func(doc map[string]any) error {
-		changed, err := convertAgentTableMap(doc)
-		if err == nil && !changed {
-			return unchanged
-		}
+		_, err := convertAgentTableMap(doc)
 		return err
 	})
-	if errors.Is(err, unchanged) {
-		return data, false, nil
-	}
 	return string(edited), err == nil, err
 }
 

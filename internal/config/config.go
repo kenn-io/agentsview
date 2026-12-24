@@ -4923,7 +4923,7 @@ func ValidateArtifactOriginID(origin string) error {
 // SaveGithubToken persists the GitHub token to the config file.
 func (c *Config) SaveGithubToken(token string) error {
 	return c.withConfigLock(func() error {
-		if err := c.writeConfigValue("github_token", token); err != nil {
+		if err := c.editConfig(func(doc map[string]any) error { setConfigKey(doc, "github_token", token); return nil }); err != nil {
 			return fmt.Errorf("writing config: %w", err)
 		}
 		c.GithubToken = token

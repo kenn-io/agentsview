@@ -3557,3 +3557,13 @@ func TestAssetsMaxMB(t *testing.T) {
 		})
 	}
 }
+
+func TestSaveGithubTokenReplacesUppercaseToken(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir()}
+	writeRawConfig(t, cfg.DataDir, "GITHUB_TOKEN = 'old'\n")
+	require.NoError(t, cfg.SaveGithubToken("new"))
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.NotContains(t, string(data), "GITHUB_TOKEN")
+	assert.Equal(t, "new", readConfigFile(t, cfg.DataDir).GithubToken)
+}
