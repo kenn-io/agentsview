@@ -500,11 +500,16 @@ func (s *Store) activityReportSessionsWhere(ctx context.Context, f db.AnalyticsF
 		where += " AND s.id = ANY(" + pb.add(only) + ")"
 	}
 
+	baseAlias := "''"
+	if s.hostedRelations {
+		baseAlias = "COALESCE((SELECT g.base_alias FROM raw_session_groups g WHERE g.group_id = s.raw_group_id), '')"
+	}
+
 	// Each Title candidate is NULLIF'd independently (not a nested
 	// COALESCE-then-NULLIF) so an empty display_name cannot mask a real
 	// session_name.
 	query := `SELECT
-		s.id,
+		s.id, ` + baseAlias + `,
 		COALESCE(NULLIF(s.display_name, ''), NULLIF(s.session_name, ''), '') AS explicit_title,
 		s.project,
 		s.agent,
@@ -544,10 +549,10 @@ func (s *Store) activityReportSessionsWhere(ctx context.Context, f db.AnalyticsF
 	var ids []string
 	for rows.Next() {
 		var m activity.SessionMeta
-		var explicitTitle string
+		var explicitTitle, alias string
 		var startedAt, endedAt sql.NullTime
 		if err := rows.Scan(
-			&m.SessionID, &explicitTitle, &m.Project, &m.Agent,
+			&m.SessionID, &alias, &explicitTitle, &m.Project, &m.Agent,
 			&m.Machine, &startedAt, &endedAt, &m.IsAutomated, &m.IsSubagent, &m.IsLaunched, &m.ParentSessionID,
 			&m.GitBranch,
 		); err != nil {
@@ -555,6 +560,9 @@ func (s *Store) activityReportSessionsWhere(ctx context.Context, f db.AnalyticsF
 				"scanning activity report session: %w", err)
 		}
 		m = m.WithExplicitTitle(explicitTitle)
+		if explicitTitle == "" && !m.IsSubagent && alias != "" {
+			m.Title = alias
+		}
 		m.StartedAt = startedAtString(startedAt)
 		m.EndedAt = startedAtString(endedAt)
 		sessions = append(sessions, m)

@@ -10,8 +10,6 @@ import (
 	"context"
 	"fmt"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	"go.kenn.io/agentsview/internal/export"
@@ -55,20 +53,13 @@ type SessionMeta struct {
 	ParentSessionID  string
 }
 
-// WithExplicitTitle uses a short ID for unnamed sessions. Unnamed subagents
+// WithExplicitTitle uses the session ID for unnamed sessions. Unnamed subagents
 // keep the project fallback until a named ancestor is found.
 func (s SessionMeta) WithExplicitTitle(explicitTitle string) SessionMeta {
 	s.ExplicitTitle = explicitTitle
 	s.Title = explicitTitle
 	if s.Title == "" && s.IsSubagent {
 		s.Title = s.Project
-	} else if s.Title == "" {
-		id := s.SessionID[strings.LastIndexAny(s.SessionID, "~:")+1:]
-		if stamp, err := time.Parse("2006-01-02T15-04-05.000Z", id); err == nil {
-			id = strconv.FormatInt(stamp.UnixMilli(), 36)
-		}
-		runes := []rune(strings.TrimSuffix(id, "@im.wechat"))
-		s.Title = string(runes[max(0, len(runes)-8):])
 	}
 	s.Title = cmp.Or(s.Title, s.SessionID)
 	s.NeedsParentTitle = s.IsSubagent && explicitTitle == "" && s.ParentSessionID != ""

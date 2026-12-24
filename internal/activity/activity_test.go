@@ -685,14 +685,16 @@ func TestAggregate_IndependentSessionKindPeaks(t *testing.T) {
 	}
 }
 
-func TestWithExplicitTitleTimestampIDs(t *testing.T) {
+func TestWithExplicitTitlePreservesSessionID(t *testing.T) {
 	t.Parallel()
-	for _, agent := range []string{"codebuff", "freebuff"} {
-		a := SessionMeta{SessionID: agent + ":webshop:2026-07-15T20-01-32.065Z"}
-		b := SessionMeta{SessionID: agent + ":webshop:2026-07-16T20-01-32.065Z"}
-		first, second := a.WithExplicitTitle("").Title, b.WithExplicitTitle("").Title
-		assert.NotEqual(t, first, second, agent)
-		assert.Len(t, first, 8)
-		assert.Len(t, second, 8)
+	for _, id := range []string{
+		"reasonix:20260617-081849.643965200-deepseek-v4-pro",
+		"reasonix:20260618-081849.643965200-deepseek-v4-pro",
+		"qwenpaw:default:foo",
+		"qwenpaw:default:console:foo",
+		"codebuff:webshop:2026-07-15T20-01-32.065Z",
+	} {
+		session := SessionMeta{SessionID: id, Project: "webshop"}
+		assert.Equal(t, id, session.WithExplicitTitle("").Title)
 	}
 }

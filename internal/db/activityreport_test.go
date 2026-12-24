@@ -1667,13 +1667,13 @@ func TestGetActivityReport_TitleNeverFallsBackToFirstMessage(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	want := map[string]string{
-		"remote~codex:019b1df2-99e1-7a65-abc1-281612345678": "12345678",
-		"remote~codex:019b1df2-a095-7975-91f5-0fdd89abcdef": "89abcdef",
-		"qwenpaw:workspace:10011223344@im.wechat":           "11223344",
-		"qwenpaw:workspace:10055667788@im.wechat":           "55667788",
+	ids := []string{
+		"remote~codex:019b1df2-99e1-7a65-abc1-281612345678",
+		"remote~codex:019b1df2-a095-7975-91f5-0fdd89abcdef",
+		"qwenpaw:workspace:10011223344@im.wechat",
+		"qwenpaw:workspace:10055667788@im.wechat",
 	}
-	for id := range want {
+	for _, id := range ids {
 		insertSession(t, d, id, "safe-project", func(s *Session) {
 			s.Agent = "codex"
 			s.FirstMessage = Ptr("distinctive private prompt sentinel")
@@ -1687,9 +1687,9 @@ func TestGetActivityReport_TitleNeverFallsBackToFirstMessage(t *testing.T) {
 	r, err := d.GetActivityReport(ctx, AnalyticsFilter{Timezone: "UTC"},
 		dayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
-	require.Len(t, r.BySession, len(want))
+	require.Len(t, r.BySession, len(ids))
 	for _, row := range r.BySession {
-		assert.Equal(t, want[row.SessionID], row.Title)
+		assert.Equal(t, row.SessionID, row.Title)
 		assert.Equal(t, "safe-project", row.Project)
 		assert.NotContains(t, row.Title, "private prompt sentinel")
 	}

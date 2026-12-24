@@ -425,6 +425,26 @@ func TestHostedReadKeepsOneIdentitySnapshot(t *testing.T) {
 	assert.Greater(t, content.Corpus, after.Corpus)
 }
 
+func TestHostedActivityUntitledSession(t *testing.T) {
+	t.Parallel()
+	f := newHostedFixture(t, "tenant-activity")
+	ctx := t.Context()
+	_, err := f.runtime.ExecContext(ctx, `INSERT INTO raw_session_groups(group_id,provider,logical_key,base_alias)
+		VALUES('fixture-group','codex','portable','codex:portable')`)
+	require.NoError(t, err)
+	_, err = f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent,raw_group_id,provenance_kind,message_count,started_at)
+		VALUES('raw-internal','orbit','device','codex','fixture-group','raw',2,'2026-01-01T12:00:00Z')`)
+	require.NoError(t, err)
+	h, err := newHostedAdapter(ctx, f.runtime, f.tenant)
+	require.NoError(t, err)
+	sessions, ids, err := h.physical.activityReportSessions(ctx, db.AnalyticsFilter{}, "2026-01-01", "2026-01-02", nil)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, []string{"raw-internal"}, ids)
+	assert.Equal(t, "raw-internal", sessions[0].SessionID)
+	assert.Equal(t, "codex:portable", sessions[0].Title)
+}
+
 func TestHostedUsageAndActivityReferences(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)
