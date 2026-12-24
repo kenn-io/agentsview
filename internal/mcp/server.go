@@ -313,13 +313,13 @@ func newServer(opts ServeOptions) *mcp.Server {
 
 		mcp.AddTool(s, &mcp.Tool{
 			Name: ToolGetSessionUsage,
-			Description: "Explain one session's token usage and cost, the same report as `agentsview session " +
-				"usage`. Call it after get_activity_report with sessions_sort cost finds an expensive " +
+			Description: "Explain one session's token usage and cost, as in `agentsview session " +
+				"usage`. Use after get_activity_report with sessions_sort cost finds an expensive " +
 				"session. Returns total output and peak context tokens, cost and its " +
-				"source, models with no known price, input, output, and cache read and write tokens and " +
-				"cost per model, and a page of per-request rows (breakdown_sort cost puts the most " +
-				"expensive requests first). Totals include subagent sessions unless own_only is set. " +
-				"A session not yet indexed is indexed first; an indexed one is read as stored.",
+				"source, unpriced models, input, output, and cache read and write tokens and " +
+				"cost per model, and paged request rows (breakdown_sort cost sorts " +
+				"by descending cost). Totals include subagent sessions unless own_only is set. " +
+				"Indexes unindexed sessions first; reads indexed ones as stored.",
 			Annotations: readOnly,
 		}, t.sessionUsage)
 
