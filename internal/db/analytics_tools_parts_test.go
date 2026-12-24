@@ -675,6 +675,6 @@ func TestToolsPatchAttempts(t *testing.T) {
 		assert.Equal(t, 5, activity.Series[0].ToolCalls)
 		velocity, err := d.analyticsVelocity(ctx, f)
 		require.NoError(t, err)
-		assert.Equal(t, 5.0, velocity.Overall.ToolCallsPerActiveMin)
+		assert.InDelta(t, 5.0, velocity.Overall.ToolCallsPerActiveMin, 1e-9)
 	}
 }

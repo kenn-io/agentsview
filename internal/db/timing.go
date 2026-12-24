@@ -317,12 +317,13 @@ func AssembleTiming(
 	patches := map[patchCall]int{}
 	for i, r := range calls {
 		preview := makeInputPreview(r.Category, r.ToolName, r.InputJSON, r.FilePath)
-		pos := len(callsByMsg[r.MessageID])
+		msgCalls := callsByMsg[r.MessageID]
+		pos := len(msgCalls)
 		if id := signals.PatchID(r.ToolName, r.ToolUseID); id != "" {
 			key := patchCall{r.MessageID, id}
-			if first, ok := patches[key]; ok {
+			if first, ok := patches[key]; ok && first < len(msgCalls) {
 				if preview != "" {
-					callsByMsg[r.MessageID][first].InputPreview += ", " + preview
+					msgCalls[first].InputPreview += ", " + preview
 				}
 				continue
 			}
@@ -342,7 +343,7 @@ func AssembleTiming(
 			v := interval.end - interval.start
 			c.DurationMs = &v
 		}
-		callsByMsg[r.MessageID] = append(callsByMsg[r.MessageID], c)
+		callsByMsg[r.MessageID] = append(msgCalls, c)
 	}
 
 	out.PromptSkills = promptSkills(turns, callsByMsg)
