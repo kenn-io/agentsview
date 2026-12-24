@@ -2548,8 +2548,7 @@ func TestGetSessionStats_Temporal_HookRowsExcluded(t *testing.T) {
 		"hourly_utc want 1 entry: %+v", stats.Temporal.HourlyUTC)
 	got := stats.Temporal.HourlyUTC[0]
 	assert.Equal(t, utcHourBoundary(now, 5), got.TS, "hourly_utc TS")
-	assert.Equal(t, 3, got.UserMessages,
-		"real prompt, queued command, and non-hook system row still count")
+	assert.Equal(t, 2, got.UserMessages, "only the real prompt and queued command count")
 	assert.Equal(t, 1, got.Sessions, "sessions want 1")
 }
 
@@ -2561,6 +2560,7 @@ func TestGetSessionStats_Temporal_InterruptionsExcluded(t *testing.T) {
 		id: "s1", userMsgs: 1, startedAt: hoursAgo(6),
 	})
 	prompt := userMsgAt("s1", 0, "Explain this function", hoursAgoAt(now, 5, 5, 0))
+	prompt.SourceSubtype = "withdrawn"
 	stop := userMsgAt("s1", 1, "[Request interrupted by user]", hoursAgoAt(now, 5, 6, 0))
 	stop.SourceSubtype = "interrupted"
 	stop.IsSystem = true
