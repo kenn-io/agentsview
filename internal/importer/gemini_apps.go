@@ -82,11 +82,11 @@ func checkGeminiActivity(ctx context.Context, store db.Store, result parser.Pars
 	if !sameGeminiText(archived[0].Content, incoming[0].Content) {
 		return refuse(RefusalDiverged, errors.New("prompt for Gemini activity changed"))
 	}
-	if len(incoming) < 2 || (len(archived) >= 2 && archived[1].Content == incoming[1].Content) {
+	answerUnchanged := len(incoming) < 2 || (len(archived) >= 2 && archived[1].Content == incoming[1].Content)
+	if archived[0].Content == incoming[0].Content && answerUnchanged {
 		return nil
 	}
-
-	// A changed answer is safe only if the prompt identifies one activity.
+	// A change is safe only if the prompt identifies one activity.
 	for occurrence := 0; ; occurrence++ {
 		otherID := parser.GeminiAppsTakeoutID(result.Session.StartedAt, occurrence)
 		if otherID == id {
@@ -107,7 +107,7 @@ func checkGeminiActivity(ctx context.Context, store db.Store, result parser.Pars
 		} else if other.FirstMessage == nil || !sameGeminiText(*other.FirstMessage, incoming[0].Content) {
 			continue
 		}
-		return refuse(RefusalDiverged, errors.New("answer changed for an ambiguous Gemini activity"))
+		return refuse(RefusalDiverged, errors.New("content changed for an ambiguous Gemini activity"))
 	}
 }
 

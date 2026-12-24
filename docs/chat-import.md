@@ -605,10 +605,11 @@ You can safely re-import the same export file:
   and its zero-based occurrence among records sharing that timestamp. Inserting
   or reordering records with other timestamps does not change existing IDs.
   Content changes update the same session, and unchanged records are skipped.
-  AgentsView keeps the archived activity and reports `diverged` in two cases:
-  the prompt differs beyond whitespace, or the answer is added or changed in any
-  way, including whitespace, and another activity at the same second could be the
-  same one. That other activity is either archived with the same prompt or
+  AgentsView keeps the archived activity and reports `diverged` if the prompt
+  differs beyond whitespace. If another activity at the same second could be
+  the same one, AgentsView also refuses whitespace-only prompt changes and
+  added or changed answers, including whitespace-only changes. That other
+  activity is either archived with the same prompt or
   permanently deleted, which leaves no prompt to compare. The `--replace` option
   doesn't apply to Gemini Apps.
 

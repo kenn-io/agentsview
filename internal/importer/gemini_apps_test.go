@@ -200,8 +200,7 @@ func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *t
 	answer := func(value string) string {
 		return strings.Replace(prompt, "<br></div>", "<br><pre><code>"+value+"</code></pre></div>", 1)
 	}
-	const indented = "if ok:\n    run()"
-	const unindented = "if ok:\nrun()"
+	const indented, unindented = "if ok:\n    run()", "if ok:\nrun()"
 	for _, tc := range []struct {
 		name, first, second string
 		want                []string
@@ -210,6 +209,7 @@ func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *t
 		{"same prompt", answer("alpha"), answer("beta"), []string{"alpha", "beta"}},
 		{"added answer", prompt, answer("beta"), []string{"same", "beta"}},
 		{"code indentation", answer(indented), answer(unindented), []string{indented, unindented}},
+		{"prompt indentation", geminiAppsImportPromptedCell(timestamp, "<pre>"+indented+"</pre>"), geminiAppsImportPromptedCell(timestamp, "<pre>"+unindented+"</pre>"), []string{indented, unindented}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
