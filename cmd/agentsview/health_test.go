@@ -416,7 +416,7 @@ func TestResolveHealthSessionIDUsesDaemonPartialLookup(t *testing.T) {
 	assert.Equal(t, "old-partial-target", got)
 }
 
-func TestResolveHealthSessionIDExactMatchStillChecksShortIDAmbiguity(
+func TestResolveHealthSessionIDExactMatchWins(
 	t *testing.T,
 ) {
 	database := dbtest.OpenTestDB(t)
@@ -428,7 +428,7 @@ func TestResolveHealthSessionIDExactMatchStillChecksShortIDAmbiguity(
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "abcdef1234567890", Project: "p", Machine: "m",
 		Agent: "codex", MessageCount: 1,
-	}), "upsert short-id collision")
+	}), "upsert longer session")
 
 	got, err := resolveHealthSessionID(
 		t.Context(),
@@ -436,10 +436,8 @@ func TestResolveHealthSessionIDExactMatchStillChecksShortIDAmbiguity(
 		"abcdef12",
 	)
 
-	require.Error(t, err)
-	assert.Empty(t, got)
-	assert.Contains(t, err.Error(), "ambiguous")
-	assert.Contains(t, err.Error(), "abcdef1234567890")
+	require.NoError(t, err)
+	assert.Equal(t, "abcdef12", got)
 }
 
 func TestResolveSessionID(t *testing.T) {
@@ -454,8 +452,7 @@ func TestResolveSessionID(t *testing.T) {
 	}
 
 	// "abcdef12" is both a full session ID and the short-ID
-	// (first 8 chars) of another session -- a real display
-	// collision in `health` list output.
+	// (first 8 chars) of another session.
 	upsert("abcdef12")
 	upsert("abcdef1234567890")
 	upsert("unique-session-id")
@@ -552,4 +549,16 @@ func TestResolveSessionIDCollisionBeyondTopFew(t *testing.T) {
 	require.Error(t, err, "expected ambiguity error")
 	assert.Contains(t, err.Error(), "ambiguous",
 		"error lacks 'ambiguous'")
+}
+
+func TestPrintHealthListRecoveredFailures(t *testing.T) {
+	var buf bytes.Buffer
+	printHealthList(&buf, []db.Session{
+		{ID: "codex:01912345-0001", Agent: "codex", Project: "demo", ToolFailureSignalCount: 2},
+		{ID: "codex:01912345-0002", Agent: "codex", Project: "demo", ToolFailureSignalCount: 2, FinalFailureStreak: 2},
+		{ID: "codex:01912345-0003", Agent: "codex", Project: "demo"},
+	})
+	for i, fails := range []int{2, 2, 0} {
+		assert.Regexp(t, fmt.Sprintf(`\s%d\s+demo\s+codex:01912345-000%d\s`, fails, i+1), buf.String())
+	}
 }

@@ -10,7 +10,9 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const firstImportWaveSize = 100
+// firstImportWaveSize is how many sources a first import scans before it
+// publishes what it has. It is a variable so a test can cross it cheaply.
+var firstImportWaveSize = 100
 
 // FirstImportPendingKey records an interrupted or ongoing initial import.
 const FirstImportPendingKey = "first_import_pending"

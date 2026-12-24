@@ -1346,6 +1346,7 @@ func deferStartupMaintenance(skipInitialSync, workerSyncDone bool) bool {
 func statsFromWorkerResult(r workerResult) sync.SyncStats {
 	if r.Stats != nil {
 		stats := *r.Stats
+		stats.FileFailure = r.FileFailure
 		stats.SetDeferredRetryBatch(r.Deferred, r.DeferredRetry)
 		stats.SetFileRetryBatch(r.FileRetry)
 		if r.Tombstoned > stats.Tombstoned {
@@ -2087,7 +2088,7 @@ func openDBWithOpener(
 		return nil, err
 	}
 	database.SetToolResultImages(cfg.ToolResultImages)
-	database.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsFromMessages)
+	database.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsAndSecrets)
 	database.SetAssetsDir(filepath.Join(cfg.DataDir, "assets"))
 	if cfg.InstallationID != "" && cfg.LocalMachineName != "" {
 		if err := database.SetSyncState(ctx, db.MachineLabelKeyPrefix+cfg.InstallationID, cfg.LocalMachineName); err != nil {

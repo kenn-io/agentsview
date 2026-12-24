@@ -10,6 +10,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestRecentFileActivityCoveringIndex(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	for _, tc := range []struct{ name, category string }{
+		{"edits", ""},
+		{"reads", "Read"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
+			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+			query := BuildRecentFileActivityQuery(p, b, "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key")
+			assert.Contains(t, queryPlanOf(t, d, query, b.Args()...), "USING COVERING INDEX idx_tool_calls_category_file_path")
+		})
+	}
+}
+
 // seedEdit inserts a session (project, deleted_at NULL), a message (ordinal,
 // timestamp), and one Edit tool_call (filePath, callIndex) using the real
 // insert paths.
@@ -143,6 +160,20 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	require.Len(t, res.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", res.Files[0].Project)
 	assert.Equal(t, "a.go", res.Files[0].FilePath)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha,beta"})
+	require.NoError(t, err)
+	assert.Len(t, res.Files, 2)
+
+	seedEdit(t, d, ",", "sComma", 1, 0, "comma.go", "2026-06-24T10:00:00Z")
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: ","})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, ",", res.Files[0].Project)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: " "})
+	require.NoError(t, err)
+	assert.Len(t, res.Files, 3)
 }
 
 func TestRecentFileActivitySearchFilter(t *testing.T) {

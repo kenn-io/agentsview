@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/sshremote"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -833,6 +834,64 @@ func TestRunRemoteSyncRequestHTTPPreparationFailurePreservesArchive(t *testing.T
 	assert.NotContains(t, response.Failures[0].Err, remoteCause.Detail)
 	assert.Equal(t, 1, prepared.closed)
 	assertSessionCount(t, f.db, 0)
+}
+
+func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
+	for _, tc := range []struct {
+		name                       string
+		cleanup, attached, noRetry bool
+	}{
+		{name: "file only"},
+		{name: "no retry callback", noRetry: true},
+		{name: "host cleanup fails", cleanup: true},
+		{name: "attached archive fails", attached: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{parser.AgentGemini: {root}}))
+			f.writeClaudeSession(t, "proj/local.jsonl", "keep this session")
+			path := filepath.Join(root, "tmp", "project", "chats", "session-cut.json")
+			dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"cut",`))
+			cfg := syncpkg.EngineConfig{
+				AgentDirs: f.srv.ingestionConfig().AgentDirs,
+				Machine:   "local",
+			}
+			if !tc.noRetry {
+				cfg.OnRebuildDeferred = func(syncpkg.WatchBatch) bool { return true }
+			}
+			engine := syncpkg.NewEngine(t.Context(), f.db, cfg)
+			prepared := &fakePreparedHTTPRebuild{}
+			if tc.cleanup {
+				prepared.closeErrors = []error{&remotesync.HostError{Host: "alpha", Operation: "cleanup", Err: errors.New("unlock failed")}}
+			}
+			if tc.attached {
+				f.srv.cfg.ArchiveSources = []config.ArchiveSource{{Name: "missing", Directory: filepath.Join(f.dir, "missing")}}
+			}
+			stubPrepareHTTPRebuild(t, func(context.Context, []remotesync.RemoteSync) (preparedHTTPRebuild, error) {
+				return prepared, nil
+			})
+
+			response := f.srv.runRemoteSyncRequest(
+				t.Context(), f.db, engine,
+				remoteSyncRequest{
+					Full: true, IncludeLocal: true,
+					Hosts: []config.RemoteHost{{Host: "alpha", Transport: config.RemoteTransportHTTP, Token: "secret"}},
+				}, nil,
+			)
+
+			require.NotNil(t, response.LocalStats)
+			require.True(t, response.LocalStats.ArchiveRebuilt)
+			require.Equal(t, !tc.noRetry, response.LocalStats.ProcessingCompleteOrRetrying())
+			assert.Contains(t, response.Error, "the archive was rebuilt with 1 failure: invalid Gemini session in "+path)
+			if tc.cleanup {
+				require.Len(t, response.Failures, 1)
+				assert.Equal(t, "alpha", response.Failures[0].Host.Host)
+			} else {
+				assert.Empty(t, response.Failures)
+			}
+			assert.Equal(t, tc.attached, strings.Contains(response.Error, "local sync failed"), response.Error)
+		})
+	}
 }
 
 func TestRunRemoteSyncRequestAbortedUnifiedRebuildReturnsTopLevelError(t *testing.T) {
@@ -1784,6 +1843,23 @@ func TestHumaSyncSessionLocalNoSyncUsesOnDemandEngine(t *testing.T) {
 	detail := decodeRecorder[service.SessionDetail](t, w)
 	assert.Equal(t, "claude", detail.Agent)
 	assertFirstMessageContains(t, detail.FirstMessage, "no sync route")
+}
+
+func TestHumaSyncSessionRemoteID(t *testing.T) {
+	t.Parallel()
+	f := newSyncRouteFixture(t)
+	const id = "devbox~codex:cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	path := "devbox:/archive/session.jsonl"
+	require.NoError(t, f.db.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "devbox", Project: "archived", FilePath: &path}))
+	ts := httptest.NewUnstartedServer(nil)
+	f.srv.SetPort(ts.Listener.Addr().(*net.TCPAddr).Port)
+	ts.Config.Handler = f.srv.Handler()
+	ts.Start()
+	t.Cleanup(ts.Close)
+
+	_, err := servicehttp.NewHTTPBackend(ts.URL, "", false, "").Sync(t.Context(), service.SyncInput{ID: id})
+	require.ErrorContains(t, err, "agentsview source sync --host devbox")
+	assert.ErrorContains(t, err, "HTTP 409")
 }
 
 // Sync by an ID the archive hasn't stored leaves a --no-sync archive
@@ -3287,4 +3363,11 @@ func TestOnDemandSyncDoneAfterIncompleteRebuild(t *testing.T) {
 	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/resync", nil)
 	require.Contains(t, w.Body.String(), "error")
 	assert.Positive(t, calls.Load())
+}
+
+func TestHumaSyncSessionUnknownPath(t *testing.T) {
+	f := newSyncRouteFixture(t)
+	w := postSessionSync(t, f.handler, filepath.Join(t.TempDir(), "unknown.jsonl"))
+	require.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "configured agent folder")
 }

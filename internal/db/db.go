@@ -843,10 +843,16 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 // (256: protect inherited project assignments from older writers.)
 // (257: record context compactions and their summaries.)
-// (258: retain Pi provider errors ahead of partial replies.)
+// (258: reparse Claude background forks in place to restore their shared opening.)
+// (259: count Kimi input and cache tokens from StatusUpdate.)
+// (260: count Cline session costs instead of adding message estimates.)
+// (261: retain shell exit codes, typed skills, and prompt attachments.)
+// (262: interpret offset-free gptme timestamps as local time.)
+// (263: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
+// (264: retain Pi provider errors ahead of partial replies.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 258
+	dataVersion                         = 264
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -863,21 +869,22 @@ const sessionGitBranchBackfillStatsKey = "session_git_branch_backfill_v1"
 const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
 
 const (
-	walJournalSizeLimitBytes = 256 * 1024 * 1024
-	walCheckpointThreshold   = 512 * 1024 * 1024
-	walCheckpointInterval    = 5 * time.Minute
-	walCheckpointAttempts    = 3
-	walCheckpointRetryDelay  = 250 * time.Millisecond
-	sqliteCacheSizeKiB       = -8 * 1024
-	bulkReadSlots            = 3
-	quickReadReserve         = 2
-	ftsSearchSlots           = 3
-	contentScanSlots         = 3
-	readAheadSlots           = 16
-	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
-	usageCacheReaderConns    = 4
-	readerConnMaxIdleTime    = 5 * time.Minute
+	walCheckpointThreshold  = 512 * 1024 * 1024
+	walCheckpointInterval   = 5 * time.Minute
+	walCheckpointAttempts   = 3
+	walCheckpointRetryDelay = 250 * time.Millisecond
+	sqliteCacheSizeKiB      = -8 * 1024
+	bulkReadSlots           = 3
+	quickReadReserve        = 2
+	ftsSearchSlots          = 3
+	contentScanSlots        = 3
+	readAheadSlots          = 16
+	readerMaxOpenConns      = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
+	usageCacheReaderConns   = 4
+	readerConnMaxIdleTime   = 5 * time.Minute
 )
+
+var walJournalSizeLimitBytes = 256 * 1024 * 1024
 
 // ErrWALCheckpointBusy reports that a truncate checkpoint could not reset
 // the WAL because another connection still had pages pinned.
@@ -1155,7 +1162,7 @@ type DB struct {
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
 	blockedResultFilter   func([]Message) []Message
-	importedSignals       func(Session, []Message) SessionSignalUpdate
+	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
@@ -5617,6 +5624,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_without_end')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
@@ -5630,6 +5638,10 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		return !wide, err
 	}
 	wide, err = indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}
@@ -6517,6 +6529,17 @@ func (db *DB) checkFTSModuleLoads(
 			" so SQLite is compiled with SQLITE_ENABLE_FTS5",
 		db.path, err,
 	)
+}
+
+// CanSuspendFTSForImport reports whether a first import can build search in bulk.
+// A pending scoped upgrade prevents RebuildFTS from recreating tool indexes.
+func (db *DB) CanSuspendFTSForImport(ctx context.Context) bool {
+	var empty bool
+	if err := db.getReader().QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM sessions)").Scan(&empty); err != nil || !empty {
+		return false
+	}
+	pending, err := db.ScopedUpgradePending(ctx)
+	return err == nil && !pending && db.HasFTS(ctx)
 }
 
 // HasFTS checks if Full Text Search is available.

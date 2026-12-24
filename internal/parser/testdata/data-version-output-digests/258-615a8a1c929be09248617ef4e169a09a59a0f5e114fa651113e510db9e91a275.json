@@ -1,7 +1,7 @@
 {
   "version": 258,
   "bump": true,
-  "digest": "d9ae3e6ba2e04aa56266b66c0c52fc6e491d74541b234efbf879894e9eb7794b",
+  "digest": "615a8a1c929be09248617ef4e169a09a59a0f5e114fa651113e510db9e91a275",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "aaaf1272530a54a06c247c648e26af756312c8d245245e9e447ff1e07bde5f93",
@@ -40,6 +40,8 @@
       "project/channel_messages.jsonl": "b9d2c762181d92d693a96864a106eed1229802c9cb1c3dc74b63653bfe4fc6bc",
       "project/channel_rewind.jsonl": "4706e5d79405464611fc79c58b0bff63b35209c3d470c051b65a33ec29daaf94",
       "project/cost_state.jsonl": "b5fbd38bbbf8e8d2941f62a8cca5ddf266198b6e8fe4ec810ffcd71e2ccc34d6",
+      "project/divergent_fork_a.jsonl": "b2489d13d4fbd0a54c2fdd29d46b76b89c5193f9893680d8ab73b2b6cb45bc2e",
+      "project/divergent_fork_b.jsonl": "0f7699b0fa98e4f9d215fc4139263c974bde4a8e6a8e3f6299205643ae49bbc1",
       "project/edcdb046-2ad0-4c69-8c2b-3b26490991ec.jsonl": "4c5488321ff077216715b959fb03cebe5e13054962a1e6f289270dbaad9f78c7",
       "project/edit_paths.jsonl": "5537ff7f640b5fc64389aef87a2e479b7e16b99a137d03d9779396cfc68d799b",
       "project/harness_messages.jsonl": "fe45fd19f50b0be69c56217051102ba416037c7d59085c84306139931d4c94fa",
@@ -272,7 +274,6 @@
       "encoded-cwd/session-123.jsonl": "36db7f940b59461d792bf4a7567da7dc02369b0a5a12f942d28bfc8b700623e4",
       "encoded-cwd/session-bash.jsonl": "4cd64377fda018b1e5e2d61c7c7de90f5bcdc434072dcc5cb890f72990cc5b8b",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",
-      "encoded-cwd/session-provider-error.jsonl": "b911be1c186181e44d17befaec7f5ccf5fe249706de5d06b217e113d4ea30337",
       "encoded-cwd/session-skill.jsonl": "94022b15530e29e16e88c5c663478d2223b91e1c59f82cf9f0c675b9c23111b7"
     },
     "piebald": {

@@ -17,10 +17,9 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-const (
-	reconciliationPageSize            = 256
-	maxReconciliationSourceStateBytes = 4096
-)
+const maxReconciliationSourceStateBytes = 4096
+
+var reconciliationPageSize = 256
 
 type reconciliationCandidate struct {
 	Provider       parser.AgentType

@@ -167,6 +167,22 @@ func TestImportClaudeAI(t *testing.T) {
 	assert.Len(t, msgs, 2)
 }
 
+func TestImportDuringScopedUpgradeKeepsToolSearch(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
+		return err
+	}))
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
+	require.NoError(t, err)
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "SELECT 1 FROM tool_input_trigram_fts, tool_result_trigram_fts, tool_event_trigram_fts LIMIT 0")
+		return err
+	}))
+}
+
 func TestImportClaudeAI_CancelRestoresSearch(t *testing.T) {
 	d := testDB(t)
 	require.True(t, d.HasFTS(t.Context()))
@@ -185,6 +201,7 @@ func TestImportClaudeAI_CancelRestoresSearch(t *testing.T) {
 	_, err = ImportClaudeAI(ctx, d, strings.NewReader("["+first+","+second+"]"), &ImportCallbacks{
 		OnProgress: func(stats ImportStats) {
 			if stats.Imported == 1 {
+				assert.True(t, d.HasFTS(t.Context()))
 				cancel()
 			}
 		},
@@ -263,6 +280,30 @@ func TestImportClaudeAIReimportRefreshesAttachmentContent(t *testing.T) {
 	)
 }
 
+func rejectSessionUpdates(t *testing.T, d *db.DB) {
+	t.Helper()
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER reject_session_updates BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, 'unexpected session update'); END`)
+		return err
+	}))
+}
+
+func TestImportClaudeAIReimportAutomated(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	export := strings.ReplaceAll(testConversationsJSON, "Hello", "You are a code reviewer. Here is a diff.")
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(export), nil)
+	require.NoError(t, err)
+	session, err := d.GetSessionFull(ctx, "claude-ai:import-test-001")
+	require.NoError(t, err)
+	require.True(t, session.IsAutomated)
+
+	rejectSessionUpdates(t, d)
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(export), nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, stats.Skipped)
+}
+
 func TestImportClaudeAI_ReimportSkipsUnchanged(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -272,6 +313,7 @@ func TestImportClaudeAI_ReimportSkipsUnchanged(t *testing.T) {
 	)
 	require.NoError(t, err)
 
+	rejectSessionUpdates(t, d)
 	// Re-importing the same file skips conversations whose
 	// message count has not changed.
 	stats, err := ImportClaudeAI(
@@ -475,7 +517,64 @@ func TestImportAdvancesLocalModifiedAt(t *testing.T) {
 		"local_modified_at must be set after import so PG push picks up session_name changes")
 }
 
-func TestImportSkipPathBumpsLocalModifiedAt(t *testing.T) {
+func TestImportClaudeAIRollsBackFailedSyncMarker(t *testing.T) {
+	t.Parallel()
+	for name, data := range map[string]string{
+		"metadata": testConversationsJSON,
+		"messages": strings.ReplaceAll(testConversationsJSON, "Hello", "Good morning"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d := testDB(t)
+			ctx := t.Context()
+			_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil, "original")
+			require.NoError(t, err)
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `CREATE TRIGGER reject_marker BEFORE UPDATE OF local_modified_at ON sessions
+					WHEN NEW.id = 'claude-ai:import-test-001' BEGIN SELECT RAISE(ABORT, 'marker failed'); END`)
+				return err
+			}))
+			stats, err := ImportClaudeAI(ctx, d, strings.NewReader(data), nil, "replacement")
+			require.NoError(t, err)
+			assert.Equal(t, 1, stats.Errors)
+			session, err := d.GetSessionFull(ctx, "claude-ai:import-test-001")
+			require.NoError(t, err)
+			assert.Equal(t, "original", session.Machine)
+		})
+	}
+}
+
+func TestImportClaudeAIRetryRenameAfterFailedBump(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := ImportClaudeAI(ctx, d, strings.NewReader(testConversationsJSON), nil)
+	require.NoError(t, err)
+	const baseline = "2000-01-01T00:00:00.000Z"
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE sessions SET local_modified_at = '2000-01-01T00:00:00.000Z';
+			CREATE TRIGGER reject_bump BEFORE UPDATE OF local_modified_at ON sessions
+			BEGIN SELECT RAISE(ABORT, 'bump failed'); END`)
+		return err
+	}))
+	renamed := strings.Replace(testConversationsJSON, "First Chat", "New title", 1)
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(renamed), nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Errors)
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DROP TRIGGER reject_bump")
+		return err
+	}))
+	stats, err = ImportClaudeAI(ctx, d, strings.NewReader(renamed), nil)
+	require.NoError(t, err)
+	require.Zero(t, stats.Errors)
+	session, err := d.GetSessionFull(ctx, "claude-ai:import-test-001")
+	require.NoError(t, err)
+	require.Equal(t, "New title", *session.SessionName)
+	assert.Greater(t, *session.LocalModifiedAt, baseline)
+}
+
+func TestImportClaudeAIRenameBumpsLocalModifiedAt(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -497,22 +596,20 @@ func TestImportSkipPathBumpsLocalModifiedAt(t *testing.T) {
 	require.NotNil(t, full1.LocalModifiedAt)
 	t1 := *full1.LocalModifiedAt
 
-	// Re-import with same messages but a different name. Message count and
-	// ended_at are unchanged, so upsertConversation takes the skip path and
-	// returns importSkipped without calling ReplaceSessionMessages.
+	// A title change counts as an update even when the messages are identical.
 	renamed := strings.ReplaceAll(testConversationsJSON, `"First Chat"`, `"Renamed Chat"`)
-	_, err = ImportClaudeAI(ctx, d, strings.NewReader(renamed), nil)
+	stats, err := ImportClaudeAI(ctx, d, strings.NewReader(renamed), nil)
 	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	assert.Zero(t, stats.Skipped)
 
 	full2, err := d.GetSessionFull(ctx, "claude-ai:import-test-001")
 	require.NoError(t, err)
 	require.NotNil(t, full2.LocalModifiedAt)
 	t2 := *full2.LocalModifiedAt
 
-	// local_modified_at must be bumped on the skip path so incremental PG
-	// push picks up the session_name change.
-	assert.Greater(t, t2, t1,
-		"local_modified_at must advance on skip-path reimport (t1=%s t2=%s)", t1, t2)
+	// Incremental PG push needs to pick up the new title.
+	assert.Greater(t, t2, t1)
 
 	// Confirm session_name was also updated.
 	s, err := d.GetSession(ctx, "claude-ai:import-test-001")
@@ -566,8 +663,10 @@ func TestImportChatGPT_UpdatesSessionNameOnReimport(t *testing.T) {
 		filepath.Join(dir, "conversations-000.json"),
 		[]byte(updated), 0o644,
 	))
-	_, err = ImportChatGPT(ctx, d, dir, assetsDir, nil)
+	stats, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
 	require.NoError(t, err)
+	assert.Equal(t, 1, stats.Updated)
+	assert.Zero(t, stats.Skipped)
 
 	// session_name must be updated even though messages are skipped.
 	s, err = d.GetSession(ctx, "chatgpt:cg-1")
@@ -672,6 +771,7 @@ func TestImportChatGPT_ReimportSkipsUnchanged(t *testing.T) {
 	_, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
 	require.NoError(t, err)
 
+	rejectSessionUpdates(t, d)
 	stats, err := ImportChatGPT(
 		ctx, d, dir, assetsDir, nil,
 	)
@@ -1873,6 +1973,12 @@ func TestImportChatGPTReimportLegacyRows(t *testing.T) {
 			dir, cleanup, err := ExtractZip(createTestZip(t, map[string]string{"conversations.json": body}))
 			require.NoError(t, err)
 			defer cleanup()
+			if legacy {
+				// The first re-import fills in the missing title.
+				stats, err = ImportChatGPT(ctx, d, dir, t.TempDir(), nil)
+				require.NoError(t, err)
+				assert.Equal(t, ImportStats{Updated: 1}, stats)
+			}
 			stats, err = ImportChatGPT(ctx, d, dir, t.TempDir(), nil)
 			require.NoError(t, err)
 			assert.Equal(t, ImportStats{Skipped: 1}, stats)
@@ -2262,6 +2368,29 @@ func messageContents(msgs []db.Message) []string {
 		out[i] = m.Content
 	}
 	return out
+}
+
+func TestImportChatGPTParentAfterSymlink(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(t.TempDir(), "sub")
+	require.NoError(t, os.Mkdir(target, 0o755))
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	require.NoError(t, os.Mkdir(filepath.Join(filepath.Dir(target), "export"), 0o755))
+	export := filepath.Join(root, "export")
+	require.NoError(t, os.Mkdir(export, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(export, "conversations-000.json"), []byte(chatGPTTextConv("clean", "Hello")), 0o644))
+
+	// Preserve the parent component so discovery and reads must agree on the export.
+	dir := link + filepath.FromSlash("/../export")
+	d := testDB(t)
+	_, err := ImportChatGPTWithOptions(t.Context(), d, dir, t.TempDir(), nil, ImportOptions{})
+	require.NoError(t, err)
+	msgs, err := d.GetAllMessages(t.Context(), "chatgpt:clean")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"Hello"}, messageContents(msgs))
 }
 
 func TestImportChatGPTReplaceFencedAnswerPin(t *testing.T) {

@@ -477,16 +477,20 @@ var piSkillExpansionRE = regexp.MustCompile(
 
 // piUserText returns the text of a user message entry. Array content
 // joins its non-empty text blocks with newlines.
-func piUserText(line string) string {
+func piUserText(line string) (string, int) {
 	content := gjson.Get(line, "message.content")
 	if content.Type == gjson.String {
-		return content.Str
+		return content.Str, 0
 	}
 	if !content.IsArray() {
-		return ""
+		return "", 0
 	}
+	var images int
 	var parts []string
 	content.ForEach(func(_, block gjson.Result) bool {
+		if block.Get("type").Str == "image" {
+			images++
+		}
 		if block.Get("type").Str == "text" {
 			if t := block.Get("text").Str; t != "" {
 				parts = append(parts, t)
@@ -494,7 +498,7 @@ func piUserText(line string) string {
 		}
 		return true
 	})
-	return strings.Join(parts, "\n")
+	return strings.Join(parts, "\n"), images
 }
 
 func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedMessage {
@@ -544,12 +548,22 @@ func piFencedBlock(lang, body string) string {
 func parsePiUserMessages(
 	line string, ordinal int, sourceUUID, sourceParentUUID string,
 ) []ParsedMessage {
-	text := piUserText(line)
+	text, images := piUserText(line)
+	withImages := func(prompt string) string {
+		if images == 0 {
+			return prompt
+		}
+		markers := strings.Repeat("\n"+imageMarker, images)
+		if prompt == "" {
+			return markers[1:]
+		}
+		return prompt + markers
+	}
 	m := piSkillExpansionRE.FindStringSubmatch(text)
 	if m == nil {
 		return []ParsedMessage{
 			newPiUserMessage(
-				line, ordinal, text, sourceUUID, sourceParentUUID,
+				line, ordinal, withImages(text), sourceUUID, sourceParentUUID,
 			),
 		}
 	}
@@ -563,7 +577,7 @@ func parsePiUserMessages(
 	if sourceUUID != "" {
 		skillUUID = sourceUUID + ":skill"
 	}
-	prompt := newPiUserMessage(line, ordinal+1, userText, sourceUUID, skillUUID)
+	prompt := newPiUserMessage(line, ordinal+1, withImages(userText), sourceUUID, skillUUID)
 	prompt.DirectSkills = []SkillInvocation{{SkillName: skillName}}
 	skillContent := "[Skill: " + skillName + "]\n" + m[3] + "\n[/Skill]"
 	return []ParsedMessage{

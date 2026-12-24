@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func messageCountWrite(id string, count int) SessionBatchWrite {
@@ -752,6 +753,35 @@ func TestCompleteLateReply(t *testing.T) {
 	require.Len(t, rows[0].ToolCalls, 1)
 	require.Len(t, rows[0].ToolCalls[0].ResultEvents, 1)
 	assert.Equal(t, "done", rows[0].ToolCalls[0].ResultEvents[0].Content)
+}
+
+func TestCompleteStoredRewoundSummary(t *testing.T) {
+	d := testDB(t)
+	const id = "qwen:rewind"
+	msgs := []Message{asstMsg(id, 0, "kept summary"), asstMsg(id, 1, "discarded summary")}
+	for i := range msgs {
+		msgs[i].IsCompactBoundary = true
+	}
+	write := func() []Message {
+		t.Helper()
+		_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+			Session: extendTestSession(id, 2), Messages: msgs, CompleteStoredRows: true,
+		}})
+		require.NoError(t, err)
+		rows, err := d.GetAllMessages(t.Context(), id)
+		require.NoError(t, err)
+		require.Len(t, rows, 2)
+		return rows
+	}
+	before := write()
+	require.True(t, before[1].IsCompactBoundary)
+	msgs[0].Model = "qwen"
+	msgs[1].SourceSubtype = parser.SourceSubtypeWithdrawn
+	msgs[1].IsSystem = true
+	msgs[1].IsCompactBoundary = false
+	after := write()
+	assert.True(t, after[0].IsCompactBoundary)
+	assert.False(t, after[1].IsCompactBoundary)
 }
 
 func TestCompleteStoredMetadata(t *testing.T) {

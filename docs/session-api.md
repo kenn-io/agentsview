@@ -427,7 +427,8 @@ sync marker.
 
 Date filters match any session whose activity window overlaps the selected date
 or range. A session that starts before midnight and stays active after midnight
-therefore appears on both dates.
+therefore appears on both dates. The CLI counts dates in your computer's local
+time zone. HTTP callers can set `timezone`, which defaults to UTC.
 
 | Flag                  | HTTP param          | Notes                                                                                                                                                                             |
 | --------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -440,6 +441,7 @@ therefore appears on both dates.
 | `--date`              | `date`              | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`         | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-to`           | `date_to`           | `YYYY-MM-DD`                                                                                                                                                                      |
+| —                     | `timezone`          | IANA time zone for the date filters; default UTC. The CLI sends your local time zone                                                                                              |
 | `--active-since`      | `active_since`      | RFC3339 timestamp                                                                                                                                                                 |
 | `--since`             | `active_since`      | Relative — `Nh` hours, `Nd` days, `Nw` weeks, `Nm` calendar months (not minutes), `Ny` years — or `YYYY-MM-DD`; resolved against now and mutually exclusive with `--active-since` |
 | `--resume`            | `active_since`      | CLI shortcut for sessions active in the last 15 minutes                                                                                                                           |
@@ -772,14 +774,19 @@ while human output prints one line: `synced: <id>`.
 agentsview session sync <path-or-id>
 ```
 
-If the argument points to an existing filesystem path, `session sync` parses it
-as a raw JSONL file. Otherwise, it treats the argument as a session ID to
-re-parse.
+To sync by path, pass an existing session transcript in a configured agent
+folder. Without `--server`, the path can be absolute or relative to your current
+directory, but it must contain a path separator: `./session.jsonl` is a path,
+while `session.jsonl` is treated as a session ID. Any argument that isn't a path
+to an existing file is also treated as a session ID.
 
-When you pass `--server <url>`, path-shaped arguments such as
-`/var/log/agent/session.jsonl` or `./session.jsonl` are sent to the remote
-daemon as paths and resolved on that daemon host. Bare values without path
-separators are treated as session IDs.
+`session sync <id>` refuses the ID of a session collected over SSH or HTTP. To
+refresh that session, run `agentsview source sync --host <host>`.
+
+When you pass `--server <url>`, use the file's absolute path on the server, such
+as `/var/log/agent/session.jsonl`. The server rejects relative paths such as
+`./session.jsonl`. Bare values without path separators are treated as session
+IDs.
 
 If a single JSONL file maps to more than one session (for example, a Claude
 transcript with forked or resumed branches), `session sync <path>` refuses with
@@ -1130,6 +1137,7 @@ filters and exempts child sessions from the one-shot exclusion.
 | `--date`              | `date`                 | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-from`         | `date_from`            | `YYYY-MM-DD`                                                                                                                                                                      |
 | `--date-to`           | `date_to`              | `YYYY-MM-DD`                                                                                                                                                                      |
+| —                     | `timezone`             | IANA time zone for the date filters; default UTC. The CLI sends your local time zone                                                                                              |
 | `--active-since`      | `active_since`         | RFC3339 timestamp                                                                                                                                                                 |
 | `--since`             | `active_since`         | Relative — `Nh` hours, `Nd` days, `Nw` weeks, `Nm` calendar months (not minutes), `Ny` years — or `YYYY-MM-DD`; resolved against now and mutually exclusive with `--active-since` |
 | `--include-children`  | `include_children`     | bool                                                                                                                                                                              |

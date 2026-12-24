@@ -231,10 +231,7 @@ describe("QualityPage date yoke integration", () => {
     window.history.replaceState(null, "", "/quality");
     router.route = "quality";
     router.params = {};
-    analytics.isPinned = false;
-    analytics.windowDays = 365;
-    analytics.from = "";
-    analytics.to = "";
+    analytics.applyRollingWindow(365);
     yokedDates.setEnabled(false);
     analyticsPageDates.clear();
     localStorage.clear();
@@ -251,10 +248,7 @@ describe("QualityPage date yoke integration", () => {
     window.history.replaceState(null, "", "/");
     router.route = "sessions";
     router.params = {};
-    analytics.isPinned = false;
-    analytics.windowDays = 365;
-    analytics.from = "";
-    analytics.to = "";
+    analytics.applyRollingWindow(365);
     yokedDates.setEnabled(false);
     analyticsPageDates.clear();
     localStorage.clear();

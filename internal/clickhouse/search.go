@@ -70,7 +70,7 @@ func imageTextResultBranches(f db.ContentSearchFilter, scopeWhere, callPredicate
 					tre.call_index AS call_index, tre.event_index AS event_index` + extra + `
 				FROM tool_result_events tre ` + imageTextEventJoin + `
 				JOIN sessions s ON s.id = tre.session_id
-				` + db.LexicalEventAnchorJoinSQL(f.Scope) + `
+				` + db.LexicalEventAnchorJoinSQL() + `
 				WHERE it.source_kind = 'event' AND it.push_version >= s.content_version
 					AND it.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `) AND ` +
 			db.LexicalAnchorScopeSQL(f, "s", "m", db.ClickHouseQueryDialect()) + eventPredicate,
@@ -167,7 +167,6 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	firstTerm := terms[0]
 	namePattern := "%" + db.EscapeLikePattern(plainTerm) + "%"
 	project := ""
-	nameProject := ""
 	args := []any{firstTerm, plainTerm, firstTerm, plainTerm, firstTerm, plainTerm}
 
 	termClauses := make([]string, len(terms))
@@ -181,36 +180,18 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	args = append(args, termArgs...)
 	msgTermPredicate := strings.Join(termClauses, "\n\t\t\t\tAND ")
 	imageTermPredicate := strings.Join(imageClauses, " AND ")
-	if f.Project != "" {
-		project = "AND s.project = ?"
-		args = append(args, f.Project)
-		nameProject = "AND s.project = ?"
+	builder := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+	if predicates := builder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		project += " AND " + strings.Join(predicates, " AND ")
 	}
-	dateBuilder := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-	var nameProjectDates strings.Builder
-	var projectDates strings.Builder
-	for _, pred := range dateBuilder.SessionDateRangePredicates(
-		f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col },
-	) {
-		projectDates.WriteString(" AND " + pred)
-		nameProjectDates.WriteString(" AND " + pred)
-	}
-	nameProject += nameProjectDates.String()
-	project += projectDates.String()
-	args = append(args, dateBuilder.Args()...)
+	args = append(args, builder.Args()...)
 	// image_candidates, then image_ranked with the message branch's filters.
 	args = append(args, termArgs...)
 	args = append(args, firstTerm)
 	args = append(args, termArgs...)
-	if f.Project != "" {
-		args = append(args, f.Project)
-	}
-	args = append(args, dateBuilder.Args()...)
+	args = append(args, builder.Args()...)
 	args = append(args, namePattern, namePattern)
-	if f.Project != "" {
-		args = append(args, f.Project)
-	}
-	args = append(args, dateBuilder.Args()...)
+	args = append(args, builder.Args()...)
 	args = append(args, namePattern, namePattern)
 	orderBy := "match_priority ASC, (match_pos < 0) ASC, abs(match_pos) ASC, session_ended_at DESC, session_id ASC"
 	if f.Sort == "recency" {
@@ -285,7 +266,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			WHERE (COALESCE(s.display_name, s.session_name) ILIKE ?
 				OR s.first_message ILIKE ?)
 				AND s.deleted_at IS NULL
-				`+nameProject+`
+				`+project+`
 		),
 		name_matches AS (
 			SELECT s.id AS session_id, s.project AS project, s.agent AS agent, s.machine AS machine,
@@ -524,7 +505,7 @@ func (s *Store) collectContentSubstringPass(
 	ctx context.Context, f db.ContentSearchFilter, words db.ContentWords, all bool, lookup, matched string,
 ) ([]db.ContentMatch, error) {
 	ranked := matched != ""
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
 
 	scopeWhere, scopeArgs := contentScope(f, lookup)
 	callSQL, callArgs := chToolCallFilter(f)
@@ -786,7 +767,7 @@ func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 func (s *Store) collectContentSource(
 	ctx context.Context, source, scopeWhere string, scopeArgs []any, literals []db.RegexText, lookup string, f db.ContentSearchFilter,
 ) ([]contentCandidate, error) {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL(f.Scope)
+	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
 	var query string
 	args := append([]any{}, scopeArgs...)
 	// Call prefixFilter in SQL text order: its arguments follow the

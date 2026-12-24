@@ -523,6 +523,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		Use:   "prune",
 		Short: "Delete sessions matching filters",
 		Long: "Prune sessions from the local archive using the selected filters.\n" +
+			"Sessions it keeps also keep their subagents, unless you name them with --id.\n" +
 			"Pruning also deletes the agents' original transcript files from disk. It keeps\n" +
 			"files still used by sessions you aren't pruning, and databases where an app\n" +
 			"stores many sessions. Use --dry-run to see how many files it would delete.",
@@ -690,7 +691,7 @@ func newHealthCommandWithFlags(includeSharedFlags bool) *cobra.Command {
 			"With a session ID, prints detailed signal " +
 			"counts for that session.\n\n" +
 			"The list includes one-shot and automated sessions. " +
-			"Use a full ID from session list when a displayed short ID is ambiguous.",
+			"Use a full ID from the list when a shortened ID is ambiguous.",
 		GroupID:      groupCore,
 		SilenceUsage: true,
 		Args:         cobra.MaximumNArgs(1),

@@ -1114,7 +1114,7 @@ rather than wildcards.
 Terms results appear with top-level exchanges first, then newest session
 activity, with stable session and ordinal tie breaks. `scope=top`, `all`, or
 `subordinate` applies before the final limit. Exact `session_id`, raw
-`git_branch`, project, agent, and UTC date filters use the same SQLite and
+`git_branch`, project, agent, and date filters use the same SQLite and
 PostgreSQL session scope as semantic and hybrid retrieval.
 
 When you run a recall request from a known running conversation, pass its full
