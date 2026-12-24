@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func requireHermesSymlink(t *testing.T, target, link string) {
@@ -40,7 +41,7 @@ func hermesRawResolvedPlanPaths(t *testing.T, roots ...string) map[string][]stri
 
 func TestHermesRawCapturePlanSkipsTranscriptShapedNonFiles(t *testing.T) {
 	t.Parallel()
-	home := canonicalRawCaptureTestPath(t, t.TempDir())
+	home := testkit.CanonicalPath(t, t.TempDir())
 	createHermesStateDB(t, home)
 	writeHermesRawTranscript(t, home, "kept.jsonl")
 	sessions := filepath.Join(home, "sessions")
@@ -56,7 +57,7 @@ func TestHermesRawCapturePlanSkipsTranscriptShapedNonFiles(t *testing.T) {
 
 func TestHermesRawCapturePlanFollowsLinksOnlyWithinHome(t *testing.T) {
 	t.Parallel()
-	base := canonicalRawCaptureTestPath(t, t.TempDir())
+	base := testkit.CanonicalPath(t, t.TempDir())
 	home := filepath.Join(base, "home")
 	require.NoError(t, os.MkdirAll(home, 0o700))
 	createHermesStateDB(t, home)
@@ -87,7 +88,7 @@ func TestHermesRawCapturePlanFollowsLinksOnlyWithinHome(t *testing.T) {
 
 func TestHermesRawCapturePlanKeepsProfilesIsolatedFromLinks(t *testing.T) {
 	t.Parallel()
-	container := filepath.Join(canonicalRawCaptureTestPath(t, t.TempDir()), ".hermes", "profiles")
+	container := filepath.Join(testkit.CanonicalPath(t, t.TempDir()), ".hermes", "profiles")
 	alpha := filepath.Join(container, "alpha")
 	beta := filepath.Join(container, "beta")
 	writeHermesRawTranscript(t, alpha, "own.jsonl")
@@ -104,7 +105,7 @@ func TestHermesRawCapturePlanKeepsProfilesIsolatedFromLinks(t *testing.T) {
 
 func TestHermesRawCapturePlanLinkedSessionsDirectory(t *testing.T) {
 	t.Run("inside the home", func(t *testing.T) {
-		home := canonicalRawCaptureTestPath(t, t.TempDir())
+		home := testkit.CanonicalPath(t, t.TempDir())
 		createHermesStateDB(t, home)
 		store := filepath.Join(home, "transcript-store")
 		require.NoError(t, os.MkdirAll(store, 0o700))
@@ -130,7 +131,7 @@ func TestHermesRawCapturePlanLinkedSessionsDirectory(t *testing.T) {
 	// adopted or routed. The provider is given the home, so the target's name
 	// cannot reach any branch here.
 	t.Run("outside the home", func(t *testing.T) {
-		base := canonicalRawCaptureTestPath(t, t.TempDir())
+		base := testkit.CanonicalPath(t, t.TempDir())
 		home := filepath.Join(base, "home")
 		require.NoError(t, os.MkdirAll(home, 0o700))
 		createHermesStateDB(t, home)

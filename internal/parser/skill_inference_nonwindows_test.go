@@ -10,11 +10,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestSkillNameFromFrontmatterRejectsSymlink(t *testing.T) {
 	t.Parallel()
-	skillPath := writeTestSkill(t, "index", "data-analytics:index")
+	skillPath := testkit.WriteTestSkill(t, "index", "data-analytics:index")
 
 	// A SKILL.md symlink pointing at the real skill must not have
 	// its frontmatter read; resolution falls back to the parent

@@ -252,9 +252,8 @@ func ParseGrokSummary(
 		result.Session.TotalOutputTokens = totalOutput
 		result.Session.HasTotalOutputTokens = true
 	}
-	result.Session.aggregateTokenPresenceKnown =
-		result.Session.HasTotalOutputTokens ||
-			result.Session.HasPeakContextTokens
+	result.Session.aggregateTokenPresenceKnown = result.Session.HasTotalOutputTokens ||
+		result.Session.HasPeakContextTokens
 	return result, nil
 }
 

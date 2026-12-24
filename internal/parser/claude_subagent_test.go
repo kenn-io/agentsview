@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // parseAndGetToolCalls is a helper function that takes test lines, runs the parser,
@@ -14,7 +15,7 @@ import (
 func parseAndGetToolCalls(t *testing.T, filename string, lines []string) []ParsedToolCall {
 	t.Helper()
 	content := strings.Join(lines, "\n")
-	path := createTestFile(t, filename, content)
+	path := testkit.CreateFile(t, filename, content)
 	results, err := parseClaudeSession(path, "proj", "local")
 	require.NoError(t, err, "ParseClaudeSession")
 	require.NotEmpty(t, results, "no results")

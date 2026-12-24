@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // countWorkspaceManifestReads swaps the workspace-manifest seam with a counter
@@ -26,10 +27,10 @@ func writeWorkspaceManifestSessions(t *testing.T, root string, ids ...string) {
 	t.Helper()
 	hashDir := filepath.Join(root, "workspaceStorage", "ws-hash")
 	chatDir := filepath.Join(hashDir, "chatSessions")
-	writeSourceFile(t, filepath.Join(hashDir, "workspace.json"),
+	testkit.WriteSourceFile(t, filepath.Join(hashDir, "workspace.json"),
 		`{"folder":"file:///Users/alice/code/myproj"}`)
 	for _, id := range ids {
-		writeSourceFile(t, filepath.Join(chatDir, id+".jsonl"),
+		testkit.WriteSourceFile(t, filepath.Join(chatDir, id+".jsonl"),
 			vscodeCopilotProviderJSONL(id, "hi"))
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func hermesTokenFixture(t *testing.T) (*sql.DB, string) {
@@ -174,9 +175,9 @@ func TestHermesMemberListingFallbacksAndDeletion(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "sessions"), 0o700))
 			transcript := "s.jsonl"
 			if kind == "duplicate snapshot" {
-				writeSourceFile(t, filepath.Join(root, "sessions", "session_s.json"), hermesProviderJSONFixture("legacy"))
+				testkit.WriteSourceFile(t, filepath.Join(root, "sessions", "session_s.json"), hermesProviderJSONFixture("legacy"))
 			}
-			writeSourceFile(t, filepath.Join(root, "sessions", transcript), hermesProviderJSONLFixture("fallback"))
+			testkit.WriteSourceFile(t, filepath.Join(root, "sessions", transcript), hermesProviderJSONLFixture("fallback"))
 			if kind == "suppressed cron" {
 				_, err = c.ExecContext(t.Context(), `UPDATE sessions SET source='cron' WHERE id='s'`)
 				require.NoError(t, err)

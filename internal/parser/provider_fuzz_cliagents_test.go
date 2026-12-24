@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
 func init() {
@@ -151,7 +152,7 @@ func init() {
 func placeOpenCodeFamilyFuzzPart(dbName string) func(*testing.T, string, []byte) {
 	return func(t *testing.T, root string, data []byte) {
 		t.Helper()
-		_, seeder, db := newTestDBAt(t, filepath.Join(root, dbName))
+		_, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, dbName))
 		seeder.AddProject("prj_fuzz", "/home/user/code/app")
 		seeder.AddSession("ses_fuzz", "prj_fuzz", "", "Fuzz session",
 			1700000000000, 1700000060000)

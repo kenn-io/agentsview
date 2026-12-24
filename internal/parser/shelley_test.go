@@ -11,6 +11,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 const shelleySchema = `
@@ -96,7 +97,7 @@ func seedShelleyMessage(
 			(message_id, conversation_id, sequence_id, generation,
 			 type, llm_data, user_data, usage_data, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		convID+"-m"+itoa(seq), convID, seq, generation, msgType,
+		convID+"-m"+testkit.Itoa(seq), convID, seq, generation, msgType,
 		nullable(llmData), nullable(userData), nullable(usageData),
 		createdAt,
 	)
@@ -108,10 +109,6 @@ func nullable(s string) any {
 		return nil
 	}
 	return s
-}
-
-func itoa(i int) string {
-	return string(rune('0' + i))
 }
 
 // seedShelleyMainConversation seeds a conversation that exercises text,

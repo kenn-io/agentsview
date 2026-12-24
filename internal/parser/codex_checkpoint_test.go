@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -79,12 +80,12 @@ func TestCodexProviderIncrementalResumesFromCheckpointSeed(t *testing.T) {
 	)
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
 		`{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model_provider_id":"openai","service_tier":"priority"}}}`,
-		testjsonl.CodexMsgJSON("user", "run the command", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "run the command", testkit.TimeEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"exec_command", callID, nil, tsEarlyS5,
+			"exec_command", callID, nil, testkit.TimeEarlyS5,
 		),
 	)
 	root := t.TempDir()
@@ -153,11 +154,11 @@ func TestCodexParseCarriesSinglePassHashState(t *testing.T) {
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a02"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "run the command", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "run the command", testkit.TimeEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"exec_command", "call_tee", nil, tsEarlyS5,
+			"exec_command", "call_tee", nil, testkit.TimeEarlyS5,
 		),
 	)
 	root := t.TempDir()
@@ -227,14 +228,14 @@ func TestCodexProviderIncrementalTargetsLatestDuplicateCallIDOccurrence(t *testi
 	)
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "run twice", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "run twice", testkit.TimeEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"exec_command", callID, nil, tsEarlyS5,
+			"exec_command", callID, nil, testkit.TimeEarlyS5,
 		),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"exec_command", callID, nil, tsLateS5,
+			"exec_command", callID, nil, testkit.TimeLateS5,
 		),
 	)
 	root := t.TempDir()
@@ -287,14 +288,14 @@ func TestCodexCheckpointRecoversAfterPendingCallBurst(t *testing.T) {
 		t.Run(strconv.Itoa(outputs), func(t *testing.T) {
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a09"
 			lines := []string{
-				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),
-				testjsonl.CodexMsgJSON("user", "run the commands", tsEarlyS1),
+				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly),
+				testjsonl.CodexMsgJSON("user", "run the commands", testkit.TimeEarlyS1),
 			}
 			for i := range 9 {
-				lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", strconv.Itoa(i), nil, tsEarlyS5))
+				lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", strconv.Itoa(i), nil, testkit.TimeEarlyS5))
 			}
 			for i := range outputs {
-				lines = append(lines, testjsonl.CodexFunctionCallOutputJSON(strconv.Itoa(i), "done", tsLate))
+				lines = append(lines, testjsonl.CodexFunctionCallOutputJSON(strconv.Itoa(i), "done", testkit.TimeLate))
 			}
 			content := testjsonl.JoinJSONL(lines...)
 			root := t.TempDir()
@@ -321,7 +322,7 @@ func TestCodexCheckpointRecoversAfterPendingCallBurst(t *testing.T) {
 			}
 			require.NotEmpty(t, result.Checkpoint)
 			if outputs == 8 {
-				appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("8", "last result", tsLateS5)))
+				appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("8", "last result", testkit.TimeLateS5)))
 				fingerprint, err := provider.Fingerprint(ctx, source)
 				require.NoError(t, err)
 				tail, status, err := provider.ParseIncremental(ctx, IncrementalRequest{
@@ -343,11 +344,11 @@ func TestCodexSeedlessAppendWithUnresolvedCallOverflow(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122a10"
 	lines := []string{
-		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),
-		testjsonl.CodexMsgJSON("user", "run the commands", tsEarlyS1),
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("user", "run the commands", testkit.TimeEarlyS1),
 	}
 	for i := range 10 {
-		lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", strconv.Itoa(i), nil, tsEarlyS5))
+		lines = append(lines, testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", strconv.Itoa(i), nil, testkit.TimeEarlyS5))
 	}
 	lines = append(lines, `{"type":"event_msg","payload":{"type":"turn_aborted"}}`)
 	prefix := testjsonl.JoinJSONL(lines...)
@@ -358,8 +359,8 @@ func TestCodexSeedlessAppendWithUnresolvedCallOverflow(t *testing.T) {
 	source := requireCodexProviderSource(t, provider, uuid)
 	ctx := WithoutFilesystemProjectDiscovery(t.Context())
 	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("user", "continue", tsLate),
-		testjsonl.CodexMsgJSON("assistant", "reading the result", tsLateS5),
+		testjsonl.CodexMsgJSON("user", "continue", testkit.TimeLate),
+		testjsonl.CodexMsgJSON("assistant", "reading the result", testkit.TimeLateS5),
 		testjsonl.CodexFunctionCallOutputJSON("9", "late result", "2024-01-01T10:01:06Z"),
 	))
 	fingerprint, err := provider.Fingerprint(ctx, source)

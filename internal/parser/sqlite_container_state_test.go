@@ -3,19 +3,13 @@ package parser
 import (
 	"encoding/binary"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
-
-// walWithFramesFixture is placeholder WAL content larger than the 32-byte
-// WAL header. Composite-mtime fingerprints ignore WAL siblings at or under
-// header size (readers create those empty), so tests that expect a WAL write
-// to count need content past the header.
-var walWithFramesFixture = strings.Repeat("w", 4096)
 
 // TestSQLiteContainerStateIgnoresSubSecondMtimeChanges pins the state's
 // timestamp contract: mtime participates at whole-second granularity only,
@@ -26,7 +20,7 @@ var walWithFramesFixture = strings.Repeat("w", 4096)
 // any timestamp.
 func TestSQLiteContainerStateIgnoresSubSecondMtimeChanges(t *testing.T) {
 	t.Parallel()
-	dbPath, _, db := newTestDB(t)
+	dbPath, _, db := opencodefixture.NewDB(t)
 	require.NoError(t, db.Close())
 
 	base := time.Unix(1700000000, 100*int64(time.Millisecond))
@@ -70,7 +64,7 @@ func TestSQLiteContainerStateRejectsNonSQLiteFiles(t *testing.T) {
 // size and change counter would be indistinguishable from the original.
 func TestSQLiteContainerStateDetectsFileReplacement(t *testing.T) {
 	t.Parallel()
-	dbPath, _, db := newTestDB(t)
+	dbPath, _, db := opencodefixture.NewDB(t)
 	require.NoError(t, db.Close())
 
 	before, ok := StatSQLiteContainerState(dbPath)
@@ -118,7 +112,7 @@ func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
 	}
 
 	t.Run("documented header is read", func(t *testing.T) {
-		dbPath, _, db := newTestDB(t)
+		dbPath, _, db := opencodefixture.NewDB(t)
 		require.NoError(t, db.Close())
 		writeWAL(t, dbPath, 0x377f0683, 3007000)
 		state, ok := StatSQLiteContainerState(dbPath)
@@ -129,7 +123,7 @@ func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
 	})
 
 	t.Run("wrong magic fails closed", func(t *testing.T) {
-		dbPath, _, db := newTestDB(t)
+		dbPath, _, db := opencodefixture.NewDB(t)
 		require.NoError(t, db.Close())
 		writeWAL(t, dbPath, 0xdeadbeef, 3007000)
 		_, ok := StatSQLiteContainerState(dbPath)
@@ -138,7 +132,7 @@ func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
 	})
 
 	t.Run("unknown version fails closed", func(t *testing.T) {
-		dbPath, _, db := newTestDB(t)
+		dbPath, _, db := opencodefixture.NewDB(t)
 		require.NoError(t, db.Close())
 		writeWAL(t, dbPath, 0x377f0682, 3008000)
 		_, ok := StatSQLiteContainerState(dbPath)
@@ -153,7 +147,7 @@ func TestSQLiteContainerStateRejectsUnknownWALFormat(t *testing.T) {
 // write invalidates it. Without the cache every parsed session re-queried
 // the full project table, which dominated re-parse CPU on large archives.
 func TestOpenCodeProjectsCacheReusesUntilContainerChanges(t *testing.T) {
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 	seeder.AddProject("prj_1", "/home/user/code/app-one")
 

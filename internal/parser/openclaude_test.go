@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestOpenClaudeDiscoverParseAndFindSource(t *testing.T) {
@@ -21,7 +22,7 @@ func TestOpenClaudeDiscoverParseAndFindSource(t *testing.T) {
 	content := strings.Join([]string{
 		buildMetadataLine(map[string]any{
 			"type":       "user",
-			"timestamp":  tsEarly,
+			"timestamp":  testkit.TimeEarly,
 			"uuid":       "u1",
 			"parentUuid": "",
 			"cwd":        "/workspace/my-project",
@@ -33,7 +34,7 @@ func TestOpenClaudeDiscoverParseAndFindSource(t *testing.T) {
 		}),
 		buildMetadataLine(map[string]any{
 			"type":       "assistant",
-			"timestamp":  tsEarlyS1,
+			"timestamp":  testkit.TimeEarlyS1,
 			"uuid":       "u2",
 			"parentUuid": "u1",
 			"message": map[string]any{
@@ -52,18 +53,18 @@ func TestOpenClaudeDiscoverParseAndFindSource(t *testing.T) {
 		}),
 		buildMetadataLine(map[string]any{
 			"type":      "ai-title",
-			"timestamp": tsEarlyS1,
+			"timestamp": testkit.TimeEarlyS1,
 			"aiTitle":   "AI title",
 		}),
 		buildMetadataLine(map[string]any{
 			"type":        "custom-title",
-			"timestamp":   tsEarlyS5,
+			"timestamp":   testkit.TimeEarlyS5,
 			"customTitle": "User title",
 		}),
 		buildMetadataLine(map[string]any{
 			"type":       "system",
 			"subtype":    "compact_boundary",
-			"timestamp":  tsEarlyS5,
+			"timestamp":  testkit.TimeEarlyS5,
 			"uuid":       "u3",
 			"parentUuid": "u2",
 			"message": map[string]any{
@@ -142,11 +143,11 @@ func TestOpenClaudeTerminationUsesSystemToolResults(t *testing.T) {
 	path := filepath.Join(projectDir, "session-tools.jsonl")
 	content := strings.Join([]string{
 		buildMetadataLine(map[string]any{
-			"type": "user", "timestamp": tsEarly, "uuid": "u1",
+			"type": "user", "timestamp": testkit.TimeEarly, "uuid": "u1",
 			"message": map[string]any{"role": "user", "content": "read file"},
 		}),
 		buildMetadataLine(map[string]any{
-			"type": "assistant", "timestamp": tsEarlyS1, "uuid": "a1",
+			"type": "assistant", "timestamp": testkit.TimeEarlyS1, "uuid": "a1",
 			"message": map[string]any{
 				"role": "assistant", "stop_reason": "tool_use",
 				"content": []map[string]any{{
@@ -155,7 +156,7 @@ func TestOpenClaudeTerminationUsesSystemToolResults(t *testing.T) {
 			},
 		}),
 		buildMetadataLine(map[string]any{
-			"type": "system", "subtype": "tool_result", "timestamp": tsEarlyS5, "uuid": "s1",
+			"type": "system", "subtype": "tool_result", "timestamp": testkit.TimeEarlyS5, "uuid": "s1",
 			"message": map[string]any{
 				"role": "system",
 				"content": []map[string]any{{
@@ -193,11 +194,11 @@ func TestOpenClaudeTerminationCompactBoundaryDoesNotResolveToolCall(t *testing.T
 	path := filepath.Join(projectDir, "session-compact.jsonl")
 	content := strings.Join([]string{
 		buildMetadataLine(map[string]any{
-			"type": "user", "timestamp": tsEarly, "uuid": "u1",
+			"type": "user", "timestamp": testkit.TimeEarly, "uuid": "u1",
 			"message": map[string]any{"role": "user", "content": "read file"},
 		}),
 		buildMetadataLine(map[string]any{
-			"type": "assistant", "timestamp": tsEarlyS1, "uuid": "a1",
+			"type": "assistant", "timestamp": testkit.TimeEarlyS1, "uuid": "a1",
 			"message": map[string]any{
 				"role": "assistant", "stop_reason": "tool_use",
 				"content": []map[string]any{{
@@ -206,7 +207,7 @@ func TestOpenClaudeTerminationCompactBoundaryDoesNotResolveToolCall(t *testing.T
 			},
 		}),
 		buildMetadataLine(map[string]any{
-			"type": "system", "subtype": "compact_boundary", "timestamp": tsEarlyS5, "uuid": "s1",
+			"type": "system", "subtype": "compact_boundary", "timestamp": testkit.TimeEarlyS5, "uuid": "s1",
 			"message": map[string]any{
 				"content": []map[string]any{{
 					"type": "text", "text": "Compacted earlier turns",
@@ -244,7 +245,7 @@ func TestOpenClaudeQueuedCommandAttachment(t *testing.T) {
 	content := strings.Join([]string{
 		buildMetadataLine(map[string]any{
 			"type":      "user",
-			"timestamp": tsEarly,
+			"timestamp": testkit.TimeEarly,
 			"uuid":      "u1",
 			"message": map[string]any{
 				"role":    "user",
@@ -253,7 +254,7 @@ func TestOpenClaudeQueuedCommandAttachment(t *testing.T) {
 		}),
 		buildMetadataLine(map[string]any{
 			"type":      "attachment",
-			"timestamp": tsEarlyS1,
+			"timestamp": testkit.TimeEarlyS1,
 			"attachment": map[string]any{
 				"type":        "queued_command",
 				"commandMode": "prompt",
@@ -303,7 +304,7 @@ func TestOpenClaudeQueuedCommandAttachment(t *testing.T) {
 		}),
 		buildMetadataLine(map[string]any{
 			"type":       "assistant",
-			"timestamp":  tsEarlyS5,
+			"timestamp":  testkit.TimeEarlyS5,
 			"uuid":       "u2",
 			"parentUuid": "u1",
 			"message": map[string]any{
@@ -353,7 +354,7 @@ func TestOpenClaudeSkipsMetaUserMessages(t *testing.T) {
 	content := strings.Join([]string{
 		buildMetadataLine(map[string]any{
 			"type":      "user",
-			"timestamp": tsEarly,
+			"timestamp": testkit.TimeEarly,
 			"isMeta":    true,
 			"uuid":      "m1",
 			"message": map[string]any{
@@ -363,7 +364,7 @@ func TestOpenClaudeSkipsMetaUserMessages(t *testing.T) {
 		}),
 		buildMetadataLine(map[string]any{
 			"type":      "user",
-			"timestamp": tsEarlyS1,
+			"timestamp": testkit.TimeEarlyS1,
 			"uuid":      "u1",
 			"message": map[string]any{
 				"role":    "user",
@@ -435,7 +436,7 @@ func TestOpenClaudeDiscoverParseSubagentRelationship(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join([]string{
 		buildMetadataLine(map[string]any{
 			"type":      "user",
-			"timestamp": tsEarly,
+			"timestamp": testkit.TimeEarly,
 			"uuid":      "u1",
 			"message": map[string]any{
 				"role":    "user",
@@ -444,7 +445,7 @@ func TestOpenClaudeDiscoverParseSubagentRelationship(t *testing.T) {
 		}),
 		buildMetadataLine(map[string]any{
 			"type":       "assistant",
-			"timestamp":  tsEarlyS1,
+			"timestamp":  testkit.TimeEarlyS1,
 			"uuid":       "u2",
 			"parentUuid": "u1",
 			"message": map[string]any{
@@ -510,12 +511,12 @@ func TestOpenClaudeDiscoverEachFollowsSymlinkedProjectDirectory(t *testing.T) {
 	regularPath := filepath.Join(
 		root, "regular-project", "session-regular.jsonl",
 	)
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(targetProject, "session-linked.jsonl"),
 		claudeProviderFixture("from symlink"),
 	)
-	writeSourceFile(t, regularPath, claudeProviderFixture("regular"))
+	testkit.WriteSourceFile(t, regularPath, claudeProviderFixture("regular"))
 	if err := os.Symlink(targetProject, linkedProject); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -550,7 +551,7 @@ func TestOpenClaudeStreamingDiscoveryPropagatesProjectSymlinkErrors(
 
 	t.Run("dangling project symlink", func(t *testing.T) {
 		root := t.TempDir()
-		writeSourceFile(
+		testkit.WriteSourceFile(
 			t, healthyPath(root), claudeProviderFixture("hello openclaude"),
 		)
 		target := filepath.Join(t.TempDir(), "linked-project")
@@ -584,7 +585,7 @@ func TestOpenClaudeStreamingDiscoveryPropagatesProjectSymlinkErrors(
 			t.Skip("root bypasses directory permissions")
 		}
 		root := t.TempDir()
-		writeSourceFile(
+		testkit.WriteSourceFile(
 			t, healthyPath(root), claudeProviderFixture("hello openclaude"),
 		)
 		targetParent := t.TempDir()

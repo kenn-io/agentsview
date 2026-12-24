@@ -12,16 +12,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestEvenerProviderLifecycle(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "projects", "example", "sessions", "session-1.transcript.jsonl")
-	writeSourceFile(t, path, "{}\n")
-	writeSourceFile(t, filepath.Join(filepath.Dir(path), "session-1.meta.json"), "{}")
-	writeSourceFile(t, filepath.Join(root, "logs", "request.transcript.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(filepath.Dir(path), "session-1.api.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, path, "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "session-1.meta.json"), "{}")
+	testkit.WriteSourceFile(t, filepath.Join(root, "logs", "request.transcript.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "session-1.api.jsonl"), "{}\n")
 	for _, roots := range [][]string{{root}, {filepath.Join(root, "projects", "example")}, {filepath.Dir(path)}, {root, filepath.Dir(path)}} {
 		provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: roots})
 		require.True(t, ok, "Evener provider must be registered")
@@ -56,7 +57,7 @@ func TestEvenerProviderMissingRootAndNewDirectories(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, sources)
 	path := filepath.Join(root, "projects", "created", "sessions", "new.transcript.jsonl")
-	writeSourceFile(t, path, "{}\n")
+	testkit.WriteSourceFile(t, path, "{}\n")
 	sources, err = provider.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
@@ -67,7 +68,7 @@ func TestEvenerProviderLookupRejectsUnsafeAndMismatchedHints(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "good.transcript.jsonl")
-	writeSourceFile(t, path, "{}\n")
+	testkit.WriteSourceFile(t, path, "{}\n")
 	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	for _, id := range []string{"../good", "a/b", "a\\b", "..", ".", "wrong"} {
@@ -76,7 +77,7 @@ func TestEvenerProviderLookupRejectsUnsafeAndMismatchedHints(t *testing.T) {
 		assert.False(t, found, "ID %q must not borrow another source", id)
 	}
 	outside := filepath.Join(t.TempDir(), "good.transcript.jsonl")
-	writeSourceFile(t, outside, "{}\n")
+	testkit.WriteSourceFile(t, outside, "{}\n")
 	require.NoError(t, os.Remove(path))
 	_, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "good", StoredFilePath: outside, RequireFreshSource: true})
 	require.NoError(t, err)
@@ -88,8 +89,8 @@ func TestEvenerProviderFingerprintTracksEachFile(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "good.transcript.jsonl")
 	meta := filepath.Join(root, "sessions", "good.meta.json")
-	writeSourceFile(t, path, "{\"one\":1}\n")
-	writeSourceFile(t, meta, `{"id":"good","name":"one"}`)
+	testkit.WriteSourceFile(t, path, "{\"one\":1}\n")
+	testkit.WriteSourceFile(t, meta, `{"id":"good","name":"one"}`)
 	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
@@ -105,7 +106,7 @@ func TestEvenerProviderFingerprintTracksEachFile(t *testing.T) {
 	require.NoError(t, err)
 	beforeChangeTime, ok := codexIndexChangeTime(meta, metaInfo)
 	require.True(t, ok)
-	writeSourceFile(t, meta, `{"id":"good","name":"two"}`)
+	testkit.WriteSourceFile(t, meta, `{"id":"good","name":"two"}`)
 	// Preserve size and mtime, but establish a distinct ctime before checking
 	// the stat digest. Rapid writes can share a filesystem timestamp tick.
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
@@ -130,7 +131,7 @@ func TestEvenerProviderFingerprintTracksEachFile(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	replacement := filepath.Join(root, "replacement")
-	writeSourceFile(t, replacement, "{\"two\":2}\n")
+	testkit.WriteSourceFile(t, replacement, "{\"two\":2}\n")
 	require.NoError(t, os.Chtimes(replacement, info.ModTime(), info.ModTime()))
 	require.NoError(t, os.Rename(replacement, path))
 	fourth, err := provider.Fingerprint(t.Context(), sources[0])
@@ -151,10 +152,10 @@ func TestEvenerProviderChangedPathStaysLocal(t *testing.T) {
 	for _, count := range []int{1, 250} {
 		root := t.TempDir()
 		for i := range count {
-			writeSourceFile(t, filepath.Join(root, "projects", fmt.Sprintf("project-%d", i), "sessions", "other.transcript.jsonl"), "{}\n")
+			testkit.WriteSourceFile(t, filepath.Join(root, "projects", fmt.Sprintf("project-%d", i), "sessions", "other.transcript.jsonl"), "{}\n")
 		}
 		owner := filepath.Join(root, "projects", "target", "sessions", "good.transcript.jsonl")
-		writeSourceFile(t, owner, "{}\n")
+		testkit.WriteSourceFile(t, owner, "{}\n")
 		provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: filepath.Join(filepath.Dir(owner), "good.meta.json"), EventKind: "remove"})
@@ -174,9 +175,9 @@ func TestEvenerProviderRawCaptureNamesOnlyTranscriptAndMetadata(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "projects", "demo", "sessions", "good.transcript.jsonl")
 	meta := filepath.Join(filepath.Dir(path), "good.meta.json")
-	writeSourceFile(t, path, "{}\n")
-	writeSourceFile(t, meta, "{}")
-	writeSourceFile(t, filepath.Join(filepath.Dir(path), "good.api.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, path, "{}\n")
+	testkit.WriteSourceFile(t, meta, "{}")
+	testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "good.api.jsonl"), "{}\n")
 	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
@@ -204,7 +205,7 @@ func TestEvenerProviderParseReplacementAndRetry(t *testing.T) {
 	path := filepath.Join(root, "sessions", "good.transcript.jsonl")
 	header := `{"kind":"header","format_version":2,"session_id":"good","created_at":"2026-09-01T10:00:00Z","working_dir":"/workspace/example"}` + "\n"
 	entry := `{"kind":"entry","seq":1,"turn":{"kind":"USER_INPUT","timestamp":"2026-09-01T10:00:01Z","message":{"role":"user","content":[{"kind":"text","text":"Hello"}]}}}` + "\n"
-	writeSourceFile(t, path, header+entry)
+	testkit.WriteSourceFile(t, path, header+entry)
 	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}, Machine: "test-machine"})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
@@ -219,13 +220,13 @@ func TestEvenerProviderParseReplacementAndRetry(t *testing.T) {
 	assert.Equal(t, "test-machine", out.Results[0].Result.Session.Machine)
 	assert.Positive(t, out.Results[0].Result.Session.File.Size)
 	assert.NotEmpty(t, out.Results[0].Result.Session.File.Hash)
-	writeSourceFile(t, path, header+entry+`{"kind":"entry"`)
+	testkit.WriteSourceFile(t, path, header+entry+`{"kind":"entry"`)
 	out, err = provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
 	require.NoError(t, err)
 	assert.Empty(t, out.Results)
 	assert.False(t, out.ResultSetComplete)
 	assert.False(t, out.ForceReplace)
-	writeSourceFile(t, path, "broken\n")
+	testkit.WriteSourceFile(t, path, "broken\n")
 	_, err = provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
 	require.Error(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -290,9 +291,9 @@ func TestEvenerProviderRejectsSymlinkCompanions(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "good.transcript.jsonl")
-	writeSourceFile(t, path, "{}\n")
+	testkit.WriteSourceFile(t, path, "{}\n")
 	outside := filepath.Join(t.TempDir(), "metadata")
-	writeSourceFile(t, outside, "{}")
+	testkit.WriteSourceFile(t, outside, "{}")
 	require.NoError(t, os.Symlink(outside, filepath.Join(filepath.Dir(path), "good.meta.json")))
 	provider, ok := newTestProvider(AgentType("evener"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -401,7 +402,7 @@ func TestEvenerProviderUnavailableParentRetainsChild(t *testing.T) {
 			hasher := provider.(MultiFileStatHasher)
 			digest := hasher.ComputeMultiFileStatHash(child)
 			if target != "" {
-				writeSourceFile(t, target, "outside changed\n")
+				testkit.WriteSourceFile(t, target, "outside changed\n")
 				after, err := provider.Fingerprint(t.Context(), source)
 				require.NoError(t, err)
 				assert.Equal(t, fingerprint, after)
@@ -459,7 +460,7 @@ func TestEvenerProviderTruncatedTranscriptDefersReplacement(t *testing.T) {
 func TestEvenerProviderRemoteChangesRequestReconciliation(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "sessions", "session.transcript.jsonl")
-	writeSourceFile(t, path, "{}\n")
+	testkit.WriteSourceFile(t, path, "{}\n")
 	for _, tc := range []struct {
 		name             string
 		remote, metadata bool
@@ -507,7 +508,7 @@ func TestEvenerProviderParentMetadataFingerprint(t *testing.T) {
 	meta := filepath.Join(dir, "parent.meta.json")
 	mtime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	for _, content := range []string{`{"id":"broken"}`, `{"id":"parent"}`, `{bad}`} {
-		writeSourceFile(t, meta, content)
+		testkit.WriteSourceFile(t, meta, content)
 		// Equal-size revisions can share a filesystem timestamp tick.
 		// Give each revision a distinct mtime before checking its stat digest.
 		require.NoError(t, os.Chtimes(meta, mtime, mtime))
@@ -528,7 +529,7 @@ func TestEvenerProviderParentMetadataFingerprint(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			if kind == "symlink" {
 				target := filepath.Join(t.TempDir(), "metadata")
-				writeSourceFile(t, target, `{"id":"parent"}`)
+				testkit.WriteSourceFile(t, target, `{"id":"parent"}`)
 				require.NoError(t, os.Symlink(target, meta))
 			} else {
 				require.NoError(t, os.Mkdir(meta, 0o700))
@@ -551,9 +552,9 @@ func TestEvenerRawDiscoveryStreamsWithProgress(t *testing.T) {
 			root := t.TempDir()
 			sessions := filepath.Join(root, "projects", "demo", "sessions")
 			for i := range count {
-				writeSourceFile(t, filepath.Join(sessions, fmt.Sprintf("session-%d.transcript.jsonl", i)), "{}\n")
+				testkit.WriteSourceFile(t, filepath.Join(sessions, fmt.Sprintf("session-%d.transcript.jsonl", i)), "{}\n")
 			}
-			writeSourceFile(t, filepath.Join(sessions, "ignored.api.jsonl"), "{}\n")
+			testkit.WriteSourceFile(t, filepath.Join(sessions, "ignored.api.jsonl"), "{}\n")
 			provider, ok := newTestProvider(AgentEvener, ProviderConfig{Roots: []string{root, sessions}})
 			require.True(t, ok)
 			steps, largestBatch, yielded := 0, 0, 0

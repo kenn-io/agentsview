@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestCoworkProviderSourceMethods(t *testing.T) {
@@ -31,13 +32,13 @@ func TestCoworkProviderSourceMethods(t *testing.T) {
 		"tasks",
 		"agent-worker.jsonl",
 	)
-	writeSourceFile(t, subagentPath, strings.Join(coworkTranscriptLines(cli), "\n")+"\n")
-	writeSourceFile(
+	testkit.WriteSourceFile(t, subagentPath, strings.Join(coworkTranscriptLines(cli), "\n")+"\n")
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(filepath.Dir(transcript), cli, "subagents", "not-agent.jsonl"),
 		strings.Join(coworkTranscriptLines(cli), "\n")+"\n",
 	)
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(root, "org", "ws", "cowork-clientdata-cache.json"),
 		"{}\n",
@@ -239,7 +240,7 @@ func TestCoworkProviderMetadataRemovalRejectsAmbiguousMainTranscripts(t *testing
 		"-sessions-other",
 		"c0000000-0000-4000-8000-000000000105.jsonl",
 	)
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		otherPath,
 		strings.Join(coworkTranscriptLines("c0000000-0000-4000-8000-000000000105"), "\n")+"\n",
@@ -275,7 +276,7 @@ func TestCoworkProviderMetadataRemovalIgnoresSymlinkEscape(t *testing.T) {
 	projectsDir := filepath.Join(sessionDir, ".claude", "projects")
 	outside := filepath.Join(root, "outside")
 	require.NoError(t, os.MkdirAll(outside, 0o755))
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(outside, "c0000000-0000-4000-8000-000000000107.jsonl"),
 		strings.Join(coworkTranscriptLines("c0000000-0000-4000-8000-000000000107"), "\n")+"\n",

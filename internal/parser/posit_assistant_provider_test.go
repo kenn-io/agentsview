@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // Fixture directory names are short stand-ins for the UUIDs and workspace
@@ -424,10 +425,10 @@ func TestPositAssistantProviderParseEdgeCases(t *testing.T) {
 			convDir := filepath.Join(
 				root, "ws1", "44444444-4444-4444-8444-444444444444",
 			)
-			writeSourceFile(t,
+			testkit.WriteSourceFile(t,
 				filepath.Join(convDir, "conversation.json"), tt.conversation)
 			if tt.lmMessages != "" {
-				writeSourceFile(t,
+				testkit.WriteSourceFile(t,
 					filepath.Join(convDir, "lm-messages.jsonl"), tt.lmMessages)
 			}
 
@@ -460,7 +461,7 @@ func TestPositAssistantProviderParseSparseTokenUsage(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	convDir := filepath.Join(root, "ws1", "88888888-8888-4888-8888-888888888888")
-	writeSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
 		"schemaVersion": "3",
 		"root": {"id": "88888888-8888-4888-8888-888888888888",
 			"timestamp": 1735689600000, "metadata": {"kind": "main"}},
@@ -471,7 +472,7 @@ func TestPositAssistantProviderParseSparseTokenUsage(t *testing.T) {
 		],
 		"files": []
 	}`)
-	writeSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n"+
 			`{"id":1,"message":{"role":"assistant","content":[{"type":"text","text":"partial"}],"providerOptions":{"providerMetadata":{"positai":{"timestamp":1735689601000,"modelId":"claude-haiku-4-5","usage":{"outputTokens":17}}}}}}`+"\n"+
 			`{"id":2,"message":{"role":"assistant","content":[{"type":"text","text":"empty"}],"providerOptions":{"providerMetadata":{"positai":{"timestamp":1735689602000,"modelId":"claude-haiku-4-5","usage":{}}}}}}`+"\n")
@@ -574,12 +575,12 @@ func TestPositAssistantProviderNormalizesInferredCacheWrites(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			convDir := filepath.Join(root, "ws1", "99999999-9999-4999-8999-999999999999")
-			writeSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
+			testkit.WriteSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
 				"schemaVersion":"3",
 				"root":{"id":"99999999-9999-4999-8999-999999999999","timestamp":1735689600000,"metadata":{"kind":"main"}},
 				"messages":[{"id":"n1","parentId":"99999999-9999-4999-8999-999999999999","isActive":true,"lmMessageIds":[0,1],"timestamp":1735689600000}]
 			}`)
-			writeSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
+			testkit.WriteSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
 				`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n"+
 					`{"id":1,"message":{"role":"assistant","content":[{"type":"text","text":"done"}],"providerOptions":{"providerMetadata":{"positai":{`+tt.positai+`}}}}}`+"\n")
 
@@ -615,8 +616,8 @@ func TestPositAssistantProviderClassifiesDeletedPaths(t *testing.T) {
 	convDir := filepath.Join(root, "ws1", "55555555-5555-4555-8555-555555555555")
 	convPath := filepath.Join(convDir, "conversation.json")
 	lmPath := filepath.Join(convDir, "lm-messages.jsonl")
-	writeSourceFile(t, convPath, `{"schemaVersion":"3","root":{},"messages":[]}`)
-	writeSourceFile(t, lmPath,
+	testkit.WriteSourceFile(t, convPath, `{"schemaVersion":"3","root":{},"messages":[]}`)
+	testkit.WriteSourceFile(t, lmPath,
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n")
 
 	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
@@ -653,8 +654,8 @@ func TestPositAssistantProviderFingerprintTracksTranscriptAppends(t *testing.T) 
 	convDir := filepath.Join(root, "ws1", "66666666-6666-4666-8666-666666666666")
 	convPath := filepath.Join(convDir, "conversation.json")
 	lmPath := filepath.Join(convDir, "lm-messages.jsonl")
-	writeSourceFile(t, convPath, `{"schemaVersion":"3","root":{},"messages":[]}`)
-	writeSourceFile(t, lmPath,
+	testkit.WriteSourceFile(t, convPath, `{"schemaVersion":"3","root":{},"messages":[]}`)
+	testkit.WriteSourceFile(t, lmPath,
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n")
 
 	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
@@ -688,9 +689,9 @@ func TestPositAssistantProviderFingerprintTracksWorkspaceManifest(t *testing.T) 
 	root := t.TempDir()
 	wsPath := filepath.Join(root, "ws1", "workspace.json")
 	convDir := filepath.Join(root, "ws1", "77777777-7777-4777-8777-777777777777")
-	writeSourceFile(t, filepath.Join(convDir, "conversation.json"),
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "conversation.json"),
 		`{"schemaVersion":"3","root":{},"messages":[]}`)
-	writeSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n")
 
 	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
@@ -705,13 +706,13 @@ func TestPositAssistantProviderFingerprintTracksWorkspaceManifest(t *testing.T) 
 	// session picks up its project and cwd instead of staying "unknown".
 	before, err := provider.Fingerprint(t.Context(), discovered[0])
 	require.NoError(t, err)
-	writeSourceFile(t, wsPath, `{"path":"/home/dev/projects/created-later"}`)
+	testkit.WriteSourceFile(t, wsPath, `{"path":"/home/dev/projects/created-later"}`)
 	created, err := provider.Fingerprint(t.Context(), discovered[0])
 	require.NoError(t, err)
 	assert.NotEqual(t, before.Hash, created.Hash,
 		"creating workspace.json must change the composite fingerprint")
 
-	writeSourceFile(t, wsPath, `{"path":"/home/dev/projects/renamed-app"}`)
+	testkit.WriteSourceFile(t, wsPath, `{"path":"/home/dev/projects/renamed-app"}`)
 	edited, err := provider.Fingerprint(t.Context(), discovered[0])
 	require.NoError(t, err)
 	assert.NotEqual(t, created.Hash, edited.Hash,
@@ -722,7 +723,7 @@ func TestPositAssistantProviderParseUsageEventsSidecar(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	convDir := filepath.Join(root, "ws1", "99999999-9999-4999-8999-999999999999")
-	writeSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
 		"schemaVersion": "3",
 		"root": {"id": "99999999-9999-4999-8999-999999999999",
 			"timestamp": 1735689600000, "metadata": {"kind": "main"}},
@@ -732,10 +733,10 @@ func TestPositAssistantProviderParseUsageEventsSidecar(t *testing.T) {
 		],
 		"files": []
 	}`)
-	writeSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n"+
 			`{"id":1,"message":{"role":"assistant","content":[{"type":"text","text":"hello"}],"providerOptions":{"providerMetadata":{"positai":{"timestamp":1735689601000,"modelId":"claude-sonnet-4-5","usage":{"inputTokens":10,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":100}}}}}}`+"\n")
-	writeSourceFile(t, filepath.Join(convDir, "usage-events.jsonl"),
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "usage-events.jsonl"),
 		`{"type":"usage","kind":"keepalive","timestamp":1735689900000,"anchorMessageId":"n1","providerId":"anthropic","modelId":"claude-sonnet-4-5","inputTokens":3,"outputTokens":2,"totalTokens":24655,"cacheReadTokens":24600,"cacheWriteTokens":50,"cacheWrite5mTokens":50}`+"\n"+
 			`{"type":"usage","kind":"classifier","timestamp":1735689910000,"anchorMessageId":"missing-node","providerId":"positai","modelId":"claude-haiku-4-5","inputTokens":400,"outputTokens":10,"totalTokens":410,"cacheReadTokens":0,"cacheWriteTokens":0}`+"\n"+
 			`{"type":"usage","kind":"keepalive","timestamp":1735689920000,"anchorMessageId":"n1","providerId":"positai","modelId":"zai-org/GLM-4.7","inputTokens":0,"outputTokens":1,"totalTokens":901,"cacheReadTokens":600,"cacheWriteTokens":300}`+"\n"+
@@ -817,7 +818,7 @@ func TestPositAssistantProviderPreservesUsageOnlySession(t *testing.T) {
 	root := t.TempDir()
 	conversationID := "88888888-8888-4888-8888-888888888888"
 	convDir := filepath.Join(root, "ws1", conversationID)
-	writeSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "conversation.json"), `{
 		"schemaVersion": "3",
 		"root": {
 			"id": "88888888-8888-4888-8888-888888888888",
@@ -826,7 +827,7 @@ func TestPositAssistantProviderPreservesUsageOnlySession(t *testing.T) {
 		},
 		"messages": []
 	}`)
-	writeSourceFile(t, filepath.Join(convDir, "usage-events.jsonl"),
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "usage-events.jsonl"),
 		`{"type":"usage","kind":"classifier","timestamp":1735689900000,"providerId":"positai","modelId":"claude-haiku-4-5","inputTokens":400,"outputTokens":10,"totalTokens":410,"cacheReadTokens":0,"cacheWriteTokens":0}`+"\n")
 
 	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
@@ -862,9 +863,9 @@ func TestPositAssistantProviderFingerprintTracksUsageEventsSidecar(t *testing.T)
 	root := t.TempDir()
 	convDir := filepath.Join(root, "ws1", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")
 	uePath := filepath.Join(convDir, "usage-events.jsonl")
-	writeSourceFile(t, filepath.Join(convDir, "conversation.json"),
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "conversation.json"),
 		`{"schemaVersion":"3","root":{},"messages":[]}`)
-	writeSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
+	testkit.WriteSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"),
 		`{"id":0,"message":{"role":"user","content":"hi"}}`+"\n")
 
 	provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
@@ -879,7 +880,7 @@ func TestPositAssistantProviderFingerprintTracksUsageEventsSidecar(t *testing.T)
 	// sessions receive keepalive appends without any transcript change.
 	before, err := provider.Fingerprint(t.Context(), discovered[0])
 	require.NoError(t, err)
-	writeSourceFile(t, uePath,
+	testkit.WriteSourceFile(t, uePath,
 		`{"type":"usage","kind":"keepalive","timestamp":1735689900000,"anchorMessageId":"n1","providerId":"anthropic","modelId":"claude-sonnet-4-5","inputTokens":3,"outputTokens":2,"totalTokens":5,"cacheReadTokens":0,"cacheWriteTokens":0}`+"\n")
 	created, err := provider.Fingerprint(t.Context(), discovered[0])
 	require.NoError(t, err)
@@ -972,7 +973,7 @@ func TestPositAssistantProviderReasoningEffort(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			convDir := filepath.Join(root, "ws1", convID)
-			writeSourceFile(t, filepath.Join(convDir, "conversation.json"),
+			testkit.WriteSourceFile(t, filepath.Join(convDir, "conversation.json"),
 				fmt.Sprintf(`{
 				"schemaVersion": "3",
 				"root": {"id": %q, "timestamp": 1735689600000,
@@ -983,7 +984,7 @@ func TestPositAssistantProviderReasoningEffort(t *testing.T) {
 				],
 				"files": []
 			}`, convID, convID))
-			writeSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"), tt.lm)
+			testkit.WriteSourceFile(t, filepath.Join(convDir, "lm-messages.jsonl"), tt.lm)
 
 			provider, ok := newTestProvider(AgentPositAssistant, ProviderConfig{
 				Roots: []string{root},

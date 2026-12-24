@@ -8,18 +8,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
-
-func writeStatDigestFile(t *testing.T, path, content string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-}
 
 func TestFileStatTupleDigestRejectsUnavailableChangeTime(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	writeStatDigestFile(t, path, "unchanged\n")
+	testkit.WriteStatDigestFile(t, path, "unchanged\n")
 
 	digest := fileStatTupleDigestWithChangeTime(
 		func(string, os.FileInfo) (int64, bool) {
@@ -36,7 +31,7 @@ func TestFileStatTupleDigestRejectsUnavailableChangeTime(t *testing.T) {
 func TestFileStatTupleDigestDetectsSameStatReplacement(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	writeStatDigestFile(t, path, "original\n")
+	testkit.WriteStatDigestFile(t, path, "original\n")
 	mtime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	require.NoError(t, os.Chtimes(path, mtime, mtime))
 	// A coarse clock can give the original and its replacement the same
@@ -48,7 +43,7 @@ func TestFileStatTupleDigestDetectsSameStatReplacement(t *testing.T) {
 	require.NotZero(t, before)
 
 	tmp := path + ".tmp"
-	writeStatDigestFile(t, tmp, "replaced\n")
+	testkit.WriteStatDigestFile(t, tmp, "replaced\n")
 	require.NoError(t, os.Rename(tmp, path))
 	require.NoError(t, os.Chtimes(path, mtime, mtime))
 
@@ -70,7 +65,7 @@ func TestClaudeProviderComputesMultiFileStatHash(t *testing.T) {
 		"claude must declare MultiFileStatHash so the engine registers the hasher")
 
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	writeStatDigestFile(t, path, "line one\n")
+	testkit.WriteStatDigestFile(t, path, "line one\n")
 
 	first := hasher.ComputeMultiFileStatHash(path)
 	info, err := os.Stat(path)
@@ -104,7 +99,7 @@ func TestCodexProviderComputesMultiFileStatHash(t *testing.T) {
 		"codex must declare MultiFileStatHash so the engine registers the hasher")
 
 	path := filepath.Join(root, "sessions", "rollout-2026-01-01.jsonl")
-	writeStatDigestFile(t, path, "{}\n")
+	testkit.WriteStatDigestFile(t, path, "{}\n")
 
 	first := hasher.ComputeMultiFileStatHash(path)
 	info, err := os.Stat(path)
@@ -122,7 +117,7 @@ func TestCodexProviderComputesMultiFileStatHash(t *testing.T) {
 	// the digest even when the transcript itself is untouched, so the warm
 	// short-circuit can never mask an index-only metadata refresh.
 	indexPath := filepath.Join(root, CodexSessionIndexFilename)
-	writeStatDigestFile(t, indexPath, `{"id":"x","name":"Renamed"}`+"\n")
+	testkit.WriteStatDigestFile(t, indexPath, `{"id":"x","name":"Renamed"}`+"\n")
 	withIndex := hasher.ComputeMultiFileStatHash(path)
 	indexInfo, err := os.Stat(indexPath)
 	require.NoError(t, err)

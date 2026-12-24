@@ -8,43 +8,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/testutil"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
-var sharedParserFixtureRoots = struct {
-	sync.Mutex
-	paths []string
-}{}
-
 func TestMain(m *testing.M) {
-	testutil.PinZone()
-	var err error
-	sharedParserFixtureTempDir, err = os.MkdirTemp("", "agentsview-parser-fixtures-*")
-	if err != nil {
-		panic(err)
-	}
-	code := m.Run()
-	_ = os.RemoveAll(sharedParserFixtureTempDir)
-	cleanupSharedParserFixtureRoots()
-	os.Exit(code)
-}
-
-var sharedParserFixtureTempDir string
-
-func registerSharedParserFixtureRoot(path string) {
-	sharedParserFixtureRoots.Lock()
-	defer sharedParserFixtureRoots.Unlock()
-	sharedParserFixtureRoots.paths = append(sharedParserFixtureRoots.paths, path)
-}
-
-func cleanupSharedParserFixtureRoots() {
-	sharedParserFixtureRoots.Lock()
-	paths := append([]string(nil), sharedParserFixtureRoots.paths...)
-	sharedParserFixtureRoots.Unlock()
-
-	for _, path := range paths {
-		_ = os.RemoveAll(path)
-	}
+	os.Exit(testkit.RunWithSharedDir(m))
 }
 
 type sharedZedProviderFixture struct {
@@ -64,13 +33,13 @@ func zedProviderReadFixture(t *testing.T) sharedZedProviderFixture {
 	t.Helper()
 
 	sharedZedProviderReadFixture.Do(func() {
-		root := filepath.Join(sharedParserFixtureTempDir, "zed-provider-fixture")
+		root := filepath.Join(testkit.SharedDir, "zed-provider-fixture")
 		err := os.MkdirAll(root, 0o700)
 		if err != nil {
 			sharedZedProviderReadFixture.err = err
 			return
 		}
-		registerSharedParserFixtureRoot(root)
+		testkit.RegisterSharedRoot(root)
 
 		dbPath := filepath.Join(root, zedThreadsDBRelPath)
 		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
@@ -108,7 +77,7 @@ func zedProviderReadFixture(t *testing.T) sharedZedProviderFixture {
 	require.NoError(t, sharedZedProviderReadFixture.err,
 		"create shared zed provider fixture")
 	fixture := sharedZedProviderReadFixture.fixture
-	root, dbPath := copySharedParserFixtureFile(t, fixture.DBPath, zedThreadsDBRelPath)
+	root, dbPath := testkit.CopyShared(t, fixture.DBPath, zedThreadsDBRelPath)
 	return sharedZedProviderFixture{
 		Root:           root,
 		DBPath:         dbPath,
@@ -132,13 +101,13 @@ func shelleyProviderReadFixture(t *testing.T) sharedShelleyProviderFixture {
 	t.Helper()
 
 	sharedShelleyProviderReadFixture.Do(func() {
-		root := filepath.Join(sharedParserFixtureTempDir, "shelley-provider-fixture")
+		root := filepath.Join(testkit.SharedDir, "shelley-provider-fixture")
 		err := os.MkdirAll(root, 0o700)
 		if err != nil {
 			sharedShelleyProviderReadFixture.err = err
 			return
 		}
-		registerSharedParserFixtureRoot(root)
+		testkit.RegisterSharedRoot(root)
 
 		dbPath := filepath.Join(root, shelleyDBName)
 		db, err := sql.Open("sqlite3", dbPath)
@@ -169,7 +138,7 @@ func shelleyProviderReadFixture(t *testing.T) sharedShelleyProviderFixture {
 	require.NoError(t, sharedShelleyProviderReadFixture.err,
 		"create shared shelley provider fixture")
 	fixture := sharedShelleyProviderReadFixture.fixture
-	root, dbPath := copySharedParserFixtureFile(t, fixture.DBPath, shelleyDBName)
+	root, dbPath := testkit.CopyShared(t, fixture.DBPath, shelleyDBName)
 	return sharedShelleyProviderFixture{
 		Root:   root,
 		DBPath: dbPath,
@@ -197,15 +166,15 @@ func openCodeSQLiteProviderReadFixture(
 	t.Helper()
 
 	sharedOpenCodeSQLiteProviderReadFixture.Do(func() {
-		root := filepath.Join(sharedParserFixtureTempDir, "opencode-sqlite-provider-fixture")
+		root := filepath.Join(testkit.SharedDir, "opencode-sqlite-provider-fixture")
 		err := os.MkdirAll(root, 0o700)
 		if err != nil {
 			sharedOpenCodeSQLiteProviderReadFixture.err = err
 			return
 		}
-		registerSharedParserFixtureRoot(root)
+		testkit.RegisterSharedRoot(root)
 
-		dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode-local.db"))
+		dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode-local.db"))
 		defer db.Close()
 		seeder.AddProject("prj_1", "/home/user/code/sqlite-app")
 
@@ -241,7 +210,7 @@ func openCodeSQLiteProviderReadFixture(
 		"create shared opencode sqlite provider fixture")
 
 	fixture := sharedOpenCodeSQLiteProviderReadFixture.fixture
-	root, dbPath := copySharedParserFixtureFile(t, fixture.DBPath, "opencode.db")
+	root, dbPath := testkit.CopyShared(t, fixture.DBPath, "opencode.db")
 	virtualPaths := make([]string, 0, len(fixture.SessionIDs))
 	for _, sessionID := range fixture.SessionIDs {
 		virtualPaths = append(virtualPaths, OpenCodeSQLiteVirtualPath(dbPath, sessionID))
@@ -256,29 +225,11 @@ func openCodeSQLiteProviderReadFixture(
 	}
 }
 
-func copySharedParserFixtureFile(
-	t *testing.T,
-	srcPath string,
-	relPath string,
-) (string, string) {
-	t.Helper()
-
-	root := t.TempDir()
-	dstPath := filepath.Join(root, relPath)
-	raw, err := os.ReadFile(srcPath)
-	require.NoError(t, err, "read shared fixture file %s", srcPath)
-	require.NoError(t, os.MkdirAll(filepath.Dir(dstPath), 0o755),
-		"mkdir shared fixture copy")
-	require.NoError(t, os.WriteFile(dstPath, raw, 0o644),
-		"copy shared fixture file %s", dstPath)
-	return root, dstPath
-}
-
 func newRemovedOpenCodeDBPath(t *testing.T) (string, string) {
 	t.Helper()
 
 	root := t.TempDir()
-	dbPath, _, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, _, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	require.NoError(t, db.Close())
 	require.NoError(t, os.Remove(dbPath), "remove sqlite db")
 	return root, dbPath

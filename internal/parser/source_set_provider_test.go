@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
 func TestSourceSetProviderPreservesSQLiteEventRelevance(t *testing.T) {
@@ -33,7 +34,7 @@ func TestSourceSetProviderPreservesSQLiteEventRelevance(t *testing.T) {
 
 func TestSourceSetProviderPreservesSQLiteDiscoveryState(t *testing.T) {
 	root := t.TempDir()
-	dbPath, seeder, database := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, seeder, database := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	seeder.AddProject("project", "/workspace/project")
 	seeder.AddSession("session", "project", "", "SQLite session", 1700000000000, 1700000010000)
@@ -66,7 +67,7 @@ func TestSourceSetProviderPreservesSQLiteDiscoveryState(t *testing.T) {
 
 	// A JSON session appearing after discovery becomes canonical. SQLite
 	// metadata from the spool must not be attached to that replacement.
-	storagePath := writeOpenCodeProviderStorageSession(t, root, "session", "session", "project", "JSON session")
+	storagePath := opencodefixture.WriteStorageSession(t, root, "session", "session", "project", "JSON session")
 	source, found, err = resolver.SourceForReconciliationWithState(t.Context(), dbPath+"#session", "", state)
 	require.NoError(t, err)
 	require.True(t, found)

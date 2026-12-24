@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -477,8 +478,8 @@ func TestTraeXProviderHistoryMutationUsage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			prefix := testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),
-				testjsonl.CodexMsgJSON("user", "Inspect", tsEarlyS1),
+				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", testkit.TimeEarly),
+				testjsonl.CodexMsgJSON("user", "Inspect", testkit.TimeEarlyS1),
 			)
 			path := writeCodexProviderSessionContent(t, root, uuid, prefix)
 			provider, ok := newTestProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
@@ -526,8 +527,8 @@ func TestTraeXProviderHistoryMutationValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			prefix := testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),
-				testjsonl.CodexMsgJSON("user", "Inspect", tsEarlyS1),
+				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", testkit.TimeEarly),
+				testjsonl.CodexMsgJSON("user", "Inspect", testkit.TimeEarlyS1),
 			)
 			path := writeCodexProviderSessionContent(t, root, uuid, prefix)
 			provider, ok := newTestProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})
@@ -544,7 +545,7 @@ func TestTraeXProviderHistoryMutationValidation(t *testing.T) {
 					info, statErr := os.Stat(path)
 					require.NoError(t, statErr)
 					offset = info.Size()
-					appendCodexProviderContent(t, path, testjsonl.CodexMsgJSON("assistant", "Reply", tsEarlyS5)+"\n")
+					appendCodexProviderContent(t, path, testjsonl.CodexMsgJSON("assistant", "Reply", testkit.TimeEarlyS5)+"\n")
 				}
 				fingerprint, fingerprintErr := provider.Fingerprint(t.Context(), sources[0])
 				require.NoError(t, fingerprintErr)
@@ -573,12 +574,12 @@ func TestTraeXProviderHistoryMutationReplay(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeCodexProviderSessionContent(t, root, parent, testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON(parent, "/workspace/project", "codex-tui", tsEarly),
+				testjsonl.CodexSessionMetaJSON(parent, "/workspace/project", "codex-tui", testkit.TimeEarly),
 				`{"type":"turn_context","payload":{"turn_id":"parent-turn"}}`,
 			))
 			path := writeCodexProviderSessionContent(t, root, child, testjsonl.JoinJSONL(
 				`{"type":"session_meta","payload":{"id":"`+child+`","cwd":"/workspace/project",`+tt.lineage+`}}`,
-				testjsonl.CodexSessionMetaJSON(parent, "/workspace/project", "codex-tui", tsEarly),
+				testjsonl.CodexSessionMetaJSON(parent, "/workspace/project", "codex-tui", testkit.TimeEarly),
 				`{"type":"turn_context","payload":{"turn_id":"parent-turn"}}`,
 				`{"type":"history_mutation","payload":{"operation":"replace","items":[]}}`,
 				`{"type":"history_mutation","payload":{"version":2,"operation":"append","items":[]}}`,
@@ -604,8 +605,8 @@ func TestCodexProviderIgnoresHistoryMutation(t *testing.T) {
 	const uuid = "019fcf70-1111-7000-8000-000000000008"
 	root := t.TempDir()
 	path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),
-		testjsonl.CodexMsgJSON("user", "Inspect", tsEarlyS1),
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("user", "Inspect", testkit.TimeEarlyS1),
 		`{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Ignore"}]}]}}`,
 		`{"type":"history_mutation","payload":{"version":2,"operation":"replace","items":[]}}`,
 	))
@@ -625,7 +626,7 @@ func TestTraeXProviderHistoryMutationIncremental(t *testing.T) {
 	t.Parallel()
 	const uuid = "019fcf70-1111-7000-8000-000000000003"
 	prefix := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),
+		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", testkit.TimeEarly),
 		`{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Inspect"}]},{"type":"function_call","name":"shell","call_id":"call-late","arguments":"{}"}]}}`,
 	)
 	tail := testjsonl.JoinJSONL(
@@ -697,7 +698,7 @@ func TestTraeXProviderHistoryMutationToolOutputs(t *testing.T) {
 			const uuid = "019fcf70-1111-7000-8000-000000000004"
 			root := t.TempDir()
 			writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", tsEarly),
+				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "codex-tui", testkit.TimeEarly),
 				`{"type":"history_mutation","payload":{"operation":"append","items":[{"type":"function_call","name":"`+tt.tool+`","call_id":"call-1","arguments":"{}"},{"type":"function_call_output","call_id":"call-1","output":`+tt.output+`}]}}`,
 			))
 			provider, ok := newTestProvider(AgentTraeX, ProviderConfig{Roots: []string{root}})

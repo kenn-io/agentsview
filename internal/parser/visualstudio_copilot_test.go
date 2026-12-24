@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestDiscoverVisualStudioCopilotSessions(t *testing.T) {
@@ -61,7 +62,7 @@ func TestDiscoverVisualStudioCopilot2026Sessions_SupportedRootLayouts(t *testing
 			"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"What changed?"}]}]`,
 		},
 	) + "\n"
-	writeSourceFile(t, sessionPath, data)
+	testkit.WriteSourceFile(t, sessionPath, data)
 
 	cases := []struct {
 		name string
@@ -185,7 +186,7 @@ func TestFindVisualStudioCopilotSourceFile_2026SupportedRootLayouts(t *testing.T
 			"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"Run the tests."}]}]`,
 		},
 	) + "\n"
-	writeSourceFile(t, sessionPath, data)
+	testkit.WriteSourceFile(t, sessionPath, data)
 
 	cases := []struct {
 		name string

@@ -9,13 +9,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func runAmpParserTest(
 	t *testing.T, content string,
 ) (*ParsedSession, []ParsedMessage, error) {
 	t.Helper()
-	path := createTestFile(t, "T-test.json", content)
+	path := testkit.CreateFile(t, "T-test.json", content)
 	return parseAmpTestSession(t, path, "local")
 }
 
@@ -77,7 +78,7 @@ func TestAmpProviderParsesBasic(t *testing.T) {
 		}
 	}`
 
-	path := createTestFile(t, threadID+".json", content)
+	path := testkit.CreateFile(t, threadID+".json", content)
 	sess, msgs, err := parseAmpTestSession(t, path, "local")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
@@ -91,16 +92,16 @@ func TestAmpProviderParsesBasic(t *testing.T) {
 	// user's prompt.
 	assert.Equal(t, "Migrate database schema", sess.SessionName)
 	assert.Equal(t, "Migrate the DB schema.", sess.FirstMessage)
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	assert.Equal(t, 1, sess.UserMessageCount)
 
 	// Start time from created (epoch ms).
 	wantStart := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	assertTimestamp(t, sess.StartedAt, wantStart)
+	testkit.AssertTimestamp(t, sess.StartedAt, wantStart)
 
 	// End time from meta.traces[last].endTime.
 	wantEnd := time.Date(2024, 1, 1, 0, 0, 5, 0, time.UTC)
-	assertTimestamp(t, sess.EndedAt, wantEnd)
+	testkit.AssertTimestamp(t, sess.EndedAt, wantEnd)
 
 	require.Len(t, msgs, 2)
 	assertMessage(t, msgs[0], RoleUser, "Migrate the DB schema.")
@@ -134,7 +135,7 @@ func TestAmpProviderParsesToolUseAndThinking(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 
-	assertMessageCount(t, sess.MessageCount, 3)
+	testkit.AssertMessageCount(t, sess.MessageCount, 3)
 	// tool_result-only user messages have no text content,
 	// so only the first user message (with text) is counted.
 	assert.Equal(t, 1, sess.UserMessageCount)
@@ -159,7 +160,7 @@ func TestAmpProviderParsesToolUseAndThinking(t *testing.T) {
 	assert.Equal(t, "tu1", msgs[2].ToolResults[0].ToolUseID)
 
 	// EndTime absent (empty traces) → zero.
-	assertZeroTimestamp(t, sess.EndedAt, "EndedAt")
+	testkit.AssertZeroTimestamp(t, sess.EndedAt, "EndedAt")
 }
 
 func TestSerializeAmpResult(t *testing.T) {
@@ -467,7 +468,7 @@ func TestAmpProviderParsesNoMetaTraces(t *testing.T) {
 	require.NotNil(t, sess)
 
 	// No traces → EndedAt is zero.
-	assertZeroTimestamp(t, sess.EndedAt, "EndedAt")
+	testkit.AssertZeroTimestamp(t, sess.EndedAt, "EndedAt")
 }
 
 func TestAmpProviderParsesLastTraceWithoutEndTime(t *testing.T) {
@@ -537,7 +538,7 @@ func TestAmpProviderParsesInvalidCreated(t *testing.T) {
 		sess, _, err := runAmpParserTest(t, content)
 		require.NoError(t, err)
 		require.NotNil(t, sess)
-		assertZeroTimestamp(t, sess.StartedAt, "StartedAt")
+		testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
 	})
 
 	t.Run("non numeric created", func(t *testing.T) {
@@ -553,7 +554,7 @@ func TestAmpProviderParsesInvalidCreated(t *testing.T) {
 		sess, _, err := runAmpParserTest(t, content)
 		require.NoError(t, err)
 		require.NotNil(t, sess)
-		assertZeroTimestamp(t, sess.StartedAt, "StartedAt")
+		testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
 	})
 
 	t.Run("non positive numeric created", func(t *testing.T) {
@@ -579,7 +580,7 @@ func TestAmpProviderParsesInvalidCreated(t *testing.T) {
 				sess, _, err := runAmpParserTest(t, content)
 				require.NoError(t, err)
 				require.NotNil(t, sess)
-				assertZeroTimestamp(t, sess.StartedAt, "StartedAt")
+				testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
 			})
 		}
 	})
@@ -608,7 +609,7 @@ func TestAmpProviderParsesErrors(t *testing.T) {
 
 	t.Run("missing id and invalid filename", func(t *testing.T) {
 		content := `{"v":1,"created":1704067200000,"messages":[]}`
-		path := createTestFile(t, "bad-name.json", content)
+		path := testkit.CreateFile(t, "bad-name.json", content)
 		_, _, err := parseAmpTestSession(t, path, "local")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "missing or invalid id")
@@ -626,7 +627,7 @@ func TestAmpProviderParsesMismatchedID(t *testing.T) {
 			]
 		}`
 
-		path := createTestFile(t, "T-fallback-uuid.json", content)
+		path := testkit.CreateFile(t, "T-fallback-uuid.json", content)
 		sess, _, err := parseAmpTestSession(t, path, "local")
 		require.NoError(t, err)
 		require.NotNil(t, sess)
@@ -645,7 +646,7 @@ func TestAmpProviderParsesMismatchedID(t *testing.T) {
 			]
 		}`
 
-		path := createTestFile(t, "bad-name.json", content)
+		path := testkit.CreateFile(t, "bad-name.json", content)
 		sess, _, err := parseAmpTestSession(t, path, "local")
 		require.NoError(t, err)
 		require.NotNil(t, sess)
@@ -665,7 +666,7 @@ func TestAmpProviderParsesMismatchedID(t *testing.T) {
 			]
 		}`
 
-		path := createTestFile(t, "T-from-file.json", content)
+		path := testkit.CreateFile(t, "T-from-file.json", content)
 		sess, _, err := parseAmpTestSession(t, path, "local")
 		require.NoError(t, err)
 		require.NotNil(t, sess)
@@ -902,9 +903,9 @@ func TestAmpProviderParsesPerInferenceTimestamps(t *testing.T) {
 			"cacheCreationInputTokens": 10}}`)
 
 	require.Len(t, msgs, 4)
-	assertTimestamp(t, msgs[1].Timestamp,
+	testkit.AssertTimestamp(t, msgs[1].Timestamp,
 		time.Date(2026, 8, 7, 19, 25, 30, 151000000, time.UTC))
-	assertTimestamp(t, msgs[3].Timestamp,
+	testkit.AssertTimestamp(t, msgs[3].Timestamp,
 		time.Date(2026, 8, 9, 4, 10, 0, 0, time.UTC))
 }
 

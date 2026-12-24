@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func fxV2Log(t *testing.T, lines ...string) string {
@@ -34,7 +35,7 @@ func fxV2WriteLog(t *testing.T, path string, lines []string) {
 		require.NoError(t, err)
 		lines[i] = string(encoded)
 	}
-	writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
+	testkit.WriteSourceFile(t, path, strings.Join(lines, "\n")+"\n")
 }
 
 func fxV2Item(turn int, kind, data string) string {
@@ -45,15 +46,15 @@ func TestFxV2Discovery(t *testing.T) {
 	t.Parallel()
 	path := fxV2Log(t, fxV2Item(1, "user", `{"text":"Hello"}`))
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-	writeSourceFile(t, filepath.Join(root, "session-a", "events.jsonl"), `{}`)
-	writeSourceFile(t, filepath.Join(root, "v2", "index.jsonl"), `{}`)
+	testkit.WriteSourceFile(t, filepath.Join(root, "session-a", "events.jsonl"), `{}`)
+	testkit.WriteSourceFile(t, filepath.Join(root, "v2", "index.jsonl"), `{}`)
 	provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
 	assert.Equal(t, path, sources[0].DisplayPath)
-	writeSourceFile(t, filepath.Join(root, "unrelated", "events.jsonl"), `{}`)
+	testkit.WriteSourceFile(t, filepath.Join(root, "unrelated", "events.jsonl"), `{}`)
 	p := provider.(*fxSessionProvider)
 	lookupSources := p.sources.(JSONLSourceSet)
 	descend := lookupSources.options.DescendPath
@@ -159,7 +160,7 @@ func TestFxV2LargeMessageBlob(t *testing.T) {
 			hash := strings.Repeat("a", 64)
 			path := fxV2Log(t, fxV2Item(1, role, fmt.Sprintf(`{"$blob":%q}`, hash)), fxV2Item(1, "assistant", `{"text":"Reply"}`))
 			body := strings.Repeat("x", maxPersistedToolResultSize+1)
-			writeSourceFile(t, filepath.Join(filepath.Dir(path), "blobs", hash), `{"text":"`+body+`"}`)
+			testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "blobs", hash), `{"text":"`+body+`"}`)
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
 			require.NoError(t, err)
 			require.Len(t, messages, 2)
@@ -191,15 +192,15 @@ func TestFxV2BlobsAndMovedFiles(t *testing.T) {
 			path := fxV2Log(t, `{"v":1,"kind":"turn_started","turn":1}`, fxV2Item(1, "tool_result", fmt.Sprintf(`{"call_id":"call","preview":"Full","stored_bytes":%d,"artifact_ref":%q}`, len(body), ref)), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash), fxV2Item(1, "assistant", `{"text":"Later"}`))
 			dir := filepath.Join(filepath.Dir(path), "blobs")
 			if mode != "missing-blob" {
-				writeSourceFile(t, filepath.Join(dir, hash), body)
+				testkit.WriteSourceFile(t, filepath.Join(dir, hash), body)
 			}
 			mapBody := fmt.Sprintf(`{"tool-results/old.txt":%q}`, hash)
 			if mode == "invalid-map" {
 				mapBody = `{"tool-results/old.txt":"../bad"}`
-				writeSourceFile(t, filepath.Join(filepath.Dir(path), "bad"), body)
+				testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "bad"), body)
 			}
 			if mode != "missing-map" {
-				writeSourceFile(t, filepath.Join(dir, mapHash), mapBody)
+				testkit.WriteSourceFile(t, filepath.Join(dir, mapHash), mapBody)
 			}
 			_, messages, err := parseFxV2Session(t.Context(), path, "")
 			require.NoError(t, err)
@@ -302,7 +303,7 @@ func TestFxV2CompanionChangesRefreshSource(t *testing.T) {
 		if body == "" {
 			require.NoError(t, os.Remove(companion))
 		} else {
-			writeSourceFile(t, companion, body)
+			testkit.WriteSourceFile(t, companion, body)
 		}
 		changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: companion, EventKind: "write", WatchRoot: root})
 		require.NoError(t, err)
@@ -337,7 +338,7 @@ func TestFxV2LegacyUsageRefresh(t *testing.T) {
 	previous, err := provider.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
 	for _, tokens := range []int{5, 9} {
-		writeSourceFile(t, usage, fmt.Sprintf(`{"snapshot":{"models":[{"model":"test","input_tokens":%d}]}}`, tokens))
+		testkit.WriteSourceFile(t, usage, fmt.Sprintf(`{"snapshot":{"models":[{"model":"test","input_tokens":%d}]}}`, tokens))
 		changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: usage, EventKind: "write", WatchRoot: root})
 		require.NoError(t, err)
 		require.Len(t, changed, 1)

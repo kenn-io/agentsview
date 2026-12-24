@@ -43,9 +43,7 @@ import (
 
 const vibeUnifiedStoreFormat = "mistral.vibe.unified-session-store/v1"
 
-var (
-	vibeUnifiedJournalSegment = regexp.MustCompile(`^journal/[0-9]{16}\.jsonl$`)
-)
+var vibeUnifiedJournalSegment = regexp.MustCompile(`^journal/[0-9]{16}\.jsonl$`)
 
 type vibeUnifiedCurrent struct {
 	Generation       string `json:"generation"`

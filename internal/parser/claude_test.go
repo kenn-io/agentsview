@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // buildMetadataLine builds a single Claude JSONL line with all
@@ -134,7 +135,7 @@ func TestClaudeWorkerOrigin(t *testing.T) {
 			content := metadata + "\n" + tc.prefix + "\n" +
 				`{"type":"user",` + tc.origin + `"timestamp":"2026-01-01T00:01:00Z","promptSource":"sdk","message":{"content":"Plan a settings change."}}` + "\n" +
 				`{"type":"user","uuid":"u2","parentUuid":"u1","turnOrigin":"sdk","message":{"content":"Revise the plan."}}` + "\n"
-			path := createTestFile(t, "worker.jsonl", content)
+			path := testkit.CreateFile(t, "worker.jsonl", content)
 			results, _, err := claudeParseWithExclusions(t.Context(), path, "project", "local")
 			require.NoError(t, err)
 			require.Len(t, results, 1)
@@ -594,7 +595,7 @@ func TestClaudeIncrementalLineageRecordTriggersFullParse(t *testing.T) {
 	initial := buildMetadataLine(map[string]any{
 		"type":      "user",
 		"uuid":      "u1",
-		"timestamp": tsEarly,
+		"timestamp": testkit.TimeEarly,
 		"forkedFrom": map[string]any{
 			"sessionId":   "parent",
 			"messageUuid": "p1",
@@ -609,7 +610,7 @@ func TestClaudeIncrementalLineageRecordTriggersFullParse(t *testing.T) {
 			"type":       "assistant",
 			"uuid":       "a1",
 			"parentUuid": "u1",
-			"timestamp":  tsLate,
+			"timestamp":  testkit.TimeLate,
 			"forkedFrom": map[string]any{
 				"sessionId":   "parent",
 				"messageUuid": "p2",
@@ -629,7 +630,7 @@ func TestClaudeIncrementalLineageRecordTriggersFullParse(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			path := createTestFile(t, "lineage-incremental.jsonl", initial)
+			path := testkit.CreateFile(t, "lineage-incremental.jsonl", initial)
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -651,12 +652,12 @@ func TestClaudeIncrementalSessionIdentityTriggersFullParse(t *testing.T) {
 	initial := buildMetadataLine(map[string]any{
 		"type":      "user",
 		"uuid":      "u1",
-		"timestamp": tsEarly,
+		"timestamp": testkit.TimeEarly,
 		"message": map[string]any{
 			"content": "hello",
 		},
 	}) + "\n"
-	path := createTestFile(t, "identity-incremental.jsonl", initial)
+	path := testkit.CreateFile(t, "identity-incremental.jsonl", initial)
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
@@ -665,7 +666,7 @@ func TestClaudeIncrementalSessionIdentityTriggersFullParse(t *testing.T) {
 		"type":         "user",
 		"uuid":         "u2",
 		"parentUuid":   "u1",
-		"timestamp":    tsLate,
+		"timestamp":    testkit.TimeLate,
 		"agentSetting": "triage",
 		"entrypoint":   "sdk-cli",
 		"message": map[string]any{
@@ -693,13 +694,13 @@ func TestClaudeIncrementalStoredIdentityAppendStaysIncremental(t *testing.T) {
 	initial := buildMetadataLine(map[string]any{
 		"type":       "user",
 		"uuid":       "u1",
-		"timestamp":  tsEarly,
+		"timestamp":  testkit.TimeEarly,
 		"entrypoint": "cli",
 		"message": map[string]any{
 			"content": "hello",
 		},
 	}) + "\n"
-	path := createTestFile(t, "identity-stored-incremental.jsonl", initial)
+	path := testkit.CreateFile(t, "identity-stored-incremental.jsonl", initial)
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
@@ -708,7 +709,7 @@ func TestClaudeIncrementalStoredIdentityAppendStaysIncremental(t *testing.T) {
 		"type":       "user",
 		"uuid":       "u2",
 		"parentUuid": "u1",
-		"timestamp":  tsLate,
+		"timestamp":  testkit.TimeLate,
 		"entrypoint": "cli",
 		"message": map[string]any{
 			"content": "routine append",
@@ -742,13 +743,13 @@ func TestClaudeIncrementalNewIdentityFieldStillEscalates(t *testing.T) {
 	initial := buildMetadataLine(map[string]any{
 		"type":       "user",
 		"uuid":       "u1",
-		"timestamp":  tsEarly,
+		"timestamp":  testkit.TimeEarly,
 		"entrypoint": "cli",
 		"message": map[string]any{
 			"content": "hello",
 		},
 	}) + "\n"
-	path := createTestFile(t, "identity-new-field.jsonl", initial)
+	path := testkit.CreateFile(t, "identity-new-field.jsonl", initial)
 
 	info, err := os.Stat(path)
 	require.NoError(t, err)
@@ -757,7 +758,7 @@ func TestClaudeIncrementalNewIdentityFieldStillEscalates(t *testing.T) {
 		"type":         "user",
 		"uuid":         "u2",
 		"parentUuid":   "u1",
-		"timestamp":    tsLate,
+		"timestamp":    testkit.TimeLate,
 		"entrypoint":   "cli",
 		"agentSetting": "triage",
 		"message": map[string]any{

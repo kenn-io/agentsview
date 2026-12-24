@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestDevinDBPath(t *testing.T) {
@@ -263,8 +264,8 @@ func TestParseDevinSession(t *testing.T) {
 	assert.Equal(t, "/Users/alice/code/my-app", sess.Cwd)
 	assert.Equal(t, "Fix the login bug", sess.FirstMessage)
 	assert.Equal(t, 1, sess.UserMessageCount)
-	assertTimestamp(t, sess.StartedAt, time.Unix(1_704_103_199, 0).UTC())
-	assertTimestamp(t, sess.EndedAt, time.Unix(1_704_103_265, 0).UTC())
+	testkit.AssertTimestamp(t, sess.StartedAt, time.Unix(1_704_103_199, 0).UTC())
+	testkit.AssertTimestamp(t, sess.EndedAt, time.Unix(1_704_103_265, 0).UTC())
 	assert.True(t, sess.HasTotalOutputTokens)
 	assert.Equal(t, 222, sess.TotalOutputTokens)
 	assert.True(t, sess.HasPeakContextTokens)
@@ -438,10 +439,10 @@ func TestParseDevinSessionTranscriptFallbacks(t *testing.T) {
 	assert.Equal(t, "fallback_app", sess.Project)
 	assert.Equal(t, "db-model", msgs[0].Model)
 	assert.Equal(t, "db-model", msgs[1].Model)
-	assertTimestamp(t, msgs[0].Timestamp, parseTimestamp(tsEarlyS1))
-	assertTimestamp(t, msgs[1].Timestamp, parseTimestamp(tsEarlyS5))
-	assertTimestamp(t, sess.StartedAt, parseTimestamp(tsEarlyS1))
-	assertTimestamp(t, sess.EndedAt, parseTimestamp(tsEarlyS5))
+	testkit.AssertTimestamp(t, msgs[0].Timestamp, parseTimestamp(testkit.TimeEarlyS1))
+	testkit.AssertTimestamp(t, msgs[1].Timestamp, parseTimestamp(testkit.TimeEarlyS5))
+	testkit.AssertTimestamp(t, sess.StartedAt, parseTimestamp(testkit.TimeEarlyS1))
+	testkit.AssertTimestamp(t, sess.EndedAt, parseTimestamp(testkit.TimeEarlyS5))
 	hasTotal, hasPeak := sess.AggregateTokenPresence()
 	assert.False(t, hasTotal)
 	assert.False(t, hasPeak)
@@ -499,8 +500,8 @@ func TestParseDevinSessionEmptyTranscriptUsesDBMetadata(t *testing.T) {
 	assert.Equal(t, "db_only_project", sess.Project)
 	assert.Equal(t, 0, sess.MessageCount)
 	assert.Equal(t, 0, sess.UserMessageCount)
-	assertTimestamp(t, sess.StartedAt, time.Unix(1_704_103_200, 0).UTC())
-	assertTimestamp(t, sess.EndedAt, time.Unix(1_704_103_209, 0).UTC())
+	testkit.AssertTimestamp(t, sess.StartedAt, time.Unix(1_704_103_200, 0).UTC())
+	testkit.AssertTimestamp(t, sess.EndedAt, time.Unix(1_704_103_209, 0).UTC())
 }
 
 func TestParseDevinSessionMissingTranscriptFallsBackToMessageNodes(t *testing.T) {

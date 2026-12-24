@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestGptmeProviderSourceMethods(t *testing.T) {
@@ -14,10 +15,10 @@ func TestGptmeProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
-	writeSourceFile(t, sourcePath, gptmeProviderFixture())
-	writeSourceFile(t, filepath.Join(root, "conversation.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "nested", sessionID, "conversation.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "other", "notes.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, sourcePath, gptmeProviderFixture())
+	testkit.WriteSourceFile(t, filepath.Join(root, "conversation.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", sessionID, "conversation.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "other", "notes.jsonl"), "{}\n")
 
 	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{root},
@@ -62,7 +63,7 @@ func TestGptmeProviderDiscoversSymlinkSessionDirectories(t *testing.T) {
 	targetRoot := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
 	targetDir := filepath.Join(targetRoot, sessionID)
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(targetDir, "conversation.jsonl"),
 		gptmeProviderFixture(),
@@ -89,7 +90,7 @@ func TestGptmeProviderClassifiesDeletedConversationPath(t *testing.T) {
 	root := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
-	writeSourceFile(t, sourcePath, gptmeProviderFixture())
+	testkit.WriteSourceFile(t, sourcePath, gptmeProviderFixture())
 
 	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{root},
@@ -118,7 +119,7 @@ func TestGptmeProviderFindSourceUsesPersistedFallbacks(t *testing.T) {
 	root := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
-	writeSourceFile(t, sourcePath, gptmeProviderFixture())
+	testkit.WriteSourceFile(t, sourcePath, gptmeProviderFixture())
 
 	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{root},
@@ -143,7 +144,7 @@ func TestGptmeProviderParse(t *testing.T) {
 	root := t.TempDir()
 	sessionID := "2026-06-13-write-hello-world"
 	sourcePath := filepath.Join(root, sessionID, "conversation.jsonl")
-	writeSourceFile(t, sourcePath, gptmeProviderFixture())
+	testkit.WriteSourceFile(t, sourcePath, gptmeProviderFixture())
 
 	provider, ok := newTestProvider(AgentGptme, ProviderConfig{
 		Roots:   []string{root},

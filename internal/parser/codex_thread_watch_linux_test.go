@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"golang.org/x/sys/unix"
 )
@@ -18,11 +19,11 @@ func TestCodexForkInventoryWithEqualDirectoryTimes(t *testing.T) {
 			factory, cfg, source := codexForkInventoryFixture(t, 0)
 			cfg.StableSourceSnapshots = mode == "stable snapshots"
 			fork := testjsonl.JoinJSONL(
-				testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", tsEarly),
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly),
-				testjsonl.CodexMsgJSON("assistant", "copied page", tsEarly),
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
-				testjsonl.CodexMsgJSON("assistant", "new answer", tsEarlyS1),
+				testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", testkit.TimeEarly),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", testkit.TimeEarly),
+				testjsonl.CodexMsgJSON("assistant", "copied page", testkit.TimeEarly),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", testkit.TimeEarlyS1),
+				testjsonl.CodexMsgJSON("assistant", "new answer", testkit.TimeEarlyS1),
 			)
 			require.NoError(t, os.WriteFile(source.Opaque.(codexSource).Path, []byte(fork), 0o600))
 			ctx := t.Context()
@@ -35,7 +36,7 @@ func TestCodexForkInventoryWithEqualDirectoryTimes(t *testing.T) {
 			require.Len(t, out.Results, 1)
 			require.Len(t, out.Results[0].Result.Messages, 2)
 			page := filepath.Join(cfg.Roots[0], "rollout-2026-09-01T12-00-00-"+revertThread+"_"+revertRollout+".jsonl")
-			require.NoError(t, os.WriteFile(page, []byte(testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly))), 0o600))
+			require.NoError(t, os.WriteFile(page, []byte(testjsonl.JoinJSONL(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", testkit.TimeEarly))), 0o600))
 			// Linux cannot set ctime from userspace. Establish the same cached
 			// metadata a same-tick create produces, while retaining real name
 			// notifications and the old filename inventory.
@@ -152,7 +153,7 @@ func TestCodexForkInventoryWithoutNotificationCapacity(t *testing.T) {
 			require.Len(t, out.Results[0].Result.Messages, 1)
 			assert.Equal(t, "new answer", out.Results[0].Result.Messages[0].Content)
 			page := filepath.Join(cfg.Roots[0], "rollout-2026-09-01T12-00-00-"+revertThread+"_"+revertRollout+".jsonl")
-			require.NoError(t, os.WriteFile(page, []byte(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly)), 0o600))
+			require.NoError(t, os.WriteFile(page, []byte(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", testkit.TimeEarly)), 0o600))
 			// Model same-tick metadata while notifications remain unavailable.
 			info, changeTime, err := statCodexThreadDirectory(cfg.Roots[0])
 			require.NoError(t, err)

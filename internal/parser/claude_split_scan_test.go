@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestClaudeSplitRunStart(t *testing.T) {
@@ -82,7 +83,7 @@ func TestClaudeSplitRunStart(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stored := strings.Join(tt.stored, "")
-			path := createTestFile(t, "split.jsonl",
+			path := testkit.CreateFile(t, "split.jsonl",
 				stored+strings.Join(tt.appended, ""))
 
 			start, verdict := ClaudeSplitRunStart(path, int64(len(stored)), "m")

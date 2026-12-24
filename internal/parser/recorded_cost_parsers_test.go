@@ -8,16 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
-
-func requireRecordedCost(t *testing.T, msg ParsedMessage, want int64) {
-	t.Helper()
-	cost, ok := msg.RecordedCost()
-	require.True(t, ok, "recorded cost missing from %s", msg.TokenUsage)
-	assert.Equal(t, money.Money{Microdollars: want}, cost)
-}
 
 func TestPiKeepsRecordedCost(t *testing.T) {
 	t.Parallel()
@@ -105,13 +98,13 @@ func TestOpenCodeKeepsStepFinishCosts(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(root, "storage", "session", "global", "ses_rc.json")
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": "ses_rc", "directory": "/home/user/code/myapp", "title": "Cost Session",
 		"time": map[string]any{"created": 1700000000000, "updated": 1700000060000},
 	})
 	// The message cost includes 0.5 of child subagent cost that Kilo rolls
 	// into the parent; only the two step-finish costs belong to this message.
-	writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "message", "ses_rc", "msg_1.json"), map[string]any{
+	opencodefixture.WriteStorageFile(t, filepath.Join(root, "storage", "message", "ses_rc", "msg_1.json"), map[string]any{
 		"id": "msg_1", "sessionID": "ses_rc", "role": "assistant", "modelID": "gpt-5.2-codex",
 		"cost": 0.53, "time": map[string]any{"created": 1700000000000},
 	})
@@ -129,7 +122,7 @@ func TestOpenCodeKeepsStepFinishCosts(t *testing.T) {
 	for i, part := range parts {
 		part["sessionID"], part["messageID"] = "ses_rc", "msg_1"
 		part["time"] = map[string]any{"created": 1700000000000 + int64(i)}
-		writeOpenCodeStorageFile(t, filepath.Join(
+		opencodefixture.WriteStorageFile(t, filepath.Join(
 			root, "storage", "part", "msg_1", part["id"].(string)+".json"), part)
 	}
 

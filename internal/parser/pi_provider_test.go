@@ -9,13 +9,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestOMOProviderKeepsPiLineageAndOMOIdentity(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-omo.jsonl")
-	writeSourceFile(t, sourcePath, strings.Join([]string{
+	testkit.WriteSourceFile(t, sourcePath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"session-omo","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/pi-project"}`,
 		`{"type":"message","id":"msg-1","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"Inspect the source."}]}}`,
 		`{"type":"message","id":"msg-2","timestamp":"2025-01-01T10:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"Looks ready."},{"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"ls"}}],"model":"claude-opus-4-5"}}`,
@@ -59,7 +60,7 @@ func TestDirectAPIProviderParsesUsageOnlySessions(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "tools", "run-1.jsonl")
-	writeSourceFile(t, sourcePath, strings.Join([]string{
+	testkit.WriteSourceFile(t, sourcePath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"run-1","timestamp":"2026-01-01T10:00:00Z","cwd":"/work/example-project"}`,
 		`{"type":"session_info","id":"aaaaaaaa","parentId":null,"timestamp":"2026-01-01T10:00:00Z","name":"example intake"}`,
 		`{"type":"message","id":"bbbbbbbb","parentId":"aaaaaaaa","timestamp":"2026-01-01T10:00:01Z","message":{"role":"assistant","provider":"example","model":"model-a","content":[],"usage":{"input":800,"output":50,"cacheRead":200,"cacheWrite":0,"totalTokens":1050},"timestamp":1767261601000}}`,
@@ -101,7 +102,7 @@ func TestOMPProviderSourceMethods(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
-	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, sourcePath, piProviderFixture("session-123"))
 
 	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
@@ -154,7 +155,7 @@ func TestOMPProviderFindsV1SessionByFilenameID(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "v1-session.jsonl")
-	writeSourceFile(t, sourcePath, strings.Join([]string{
+	testkit.WriteSourceFile(t, sourcePath, strings.Join([]string{
 		`{"type":"session","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/v1-project"}`,
 		`{"type":"message","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}`,
 		"",
@@ -186,7 +187,7 @@ func TestOMPProviderDiscoversTitleSlotSession(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-repos-x", "2026-07-02T09-48-32-328Z_omp-slot.jsonl")
-	writeSourceFile(t, sourcePath, strings.Join([]string{
+	testkit.WriteSourceFile(t, sourcePath, strings.Join([]string{
 		`{"type":"title","v":1,"title":"Fix the widget","source":"auto","updatedAt":"2026-07-02T09:50:00.000Z","pad":"   "}`,
 		`{"type":"session","version":3,"id":"omp-slot","timestamp":"2026-07-02T09:48:32.328Z","cwd":"/repos/x"}`,
 		`{"type":"message","id":"msg-1","parentId":null,"timestamp":"2026-07-02T09:48:44.939Z","message":{"role":"user","content":[{"type":"text","text":"just response ok"}]}}`,
@@ -226,7 +227,7 @@ func TestStepCodeProviderSourceMethods(t *testing.T) {
 	parentID := "0199e4c2-1111-2222-3333-444455556666"
 	parentStem := "2026-09-01T12-00-00-000Z_" + parentID
 	sourcePath := filepath.Join(root, project, parentStem+".jsonl")
-	writeSourceFile(t, sourcePath, strings.Join([]string{
+	testkit.WriteSourceFile(t, sourcePath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"` + parentID + `","timestamp":"2026-09-01T12:00:00.000Z","cwd":"/Users/alice/code/my-project"}`,
 		`{"type":"message","id":"m1","parentId":null,"timestamp":"2026-09-01T12:00:01.000Z","message":{"role":"user","content":"Inspect the StepCode source."}}`,
 		`{"type":"message","id":"m2","parentId":"m1","timestamp":"2026-09-01T12:00:02.000Z","message":{"role":"assistant","content":"Looks ready.","model":"step-5-preview","usage":{"input_tokens":10,"output_tokens":5}}}`,
@@ -237,14 +238,14 @@ func TestStepCodeProviderSourceMethods(t *testing.T) {
 	// lands beside its parent with no parentSession header.
 	subagentID := "subagent-0199e4c2-7777-8888-9999-000011112222"
 	subagentPath := filepath.Join(root, project, "2026-09-01T12-00-10-000Z_"+subagentID+".jsonl")
-	writeSourceFile(t, subagentPath, strings.Join([]string{
+	testkit.WriteSourceFile(t, subagentPath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"` + subagentID + `","timestamp":"2026-09-01T12:00:10.000Z","cwd":"/Users/alice/code/my-project"}`,
 		`{"type":"message","id":"s1","parentId":null,"timestamp":"2026-09-01T12:00:11.000Z","message":{"role":"user","content":"Summarize the diff."}}`,
 		"",
 	}, "\n"))
 
 	// Rejected: the first line's type is not "session".
-	writeSourceFile(t, filepath.Join(root, project, "notes.jsonl"), `{"type":"message"}`+"\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, project, "notes.jsonl"), `{"type":"message"}`+"\n")
 
 	provider, ok := newTestProvider(AgentStepCode, ProviderConfig{
 		Roots:   []string{root},
@@ -319,13 +320,13 @@ func TestPiProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
 	lookupOnlyPath := filepath.Join(root, "encoded-cwd", "lookup-only.jsonl")
-	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
-	writeSourceFile(t, lookupOnlyPath, `{"type":"message"}`+"\n")
-	writeSourceFile(t, filepath.Join(root, "encoded-cwd", "notes.txt"), "{}\n")
+	testkit.WriteSourceFile(t, sourcePath, piProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, lookupOnlyPath, `{"type":"message"}`+"\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "encoded-cwd", "notes.txt"), "{}\n")
 	rootPath := filepath.Join(root, "root-session.jsonl")
-	writeSourceFile(t, rootPath, piProviderFixture("root-session"))
+	testkit.WriteSourceFile(t, rootPath, piProviderFixture("root-session"))
 	deepPath := filepath.Join(root, "encoded-cwd", "nested", "deep.jsonl")
-	writeSourceFile(t, deepPath, piProviderFixture("deep"))
+	testkit.WriteSourceFile(t, deepPath, piProviderFixture("deep"))
 
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{
 		Roots:   []string{root},
@@ -388,7 +389,7 @@ func TestPiProviderDiscoveryAcceptsSessionHeaderInNonSessionIDFilename(t *testin
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "2025.01.01.jsonl")
-	writeSourceFile(t, sourcePath, piProviderFixture("header-session-id"))
+	testkit.WriteSourceFile(t, sourcePath, piProviderFixture("header-session-id"))
 
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{
 		Roots:   []string{root},
@@ -421,7 +422,7 @@ func TestPiProviderDiscoversSymlinkedCWDDirectory(t *testing.T) {
 	targetDir := t.TempDir()
 	sourcePath := filepath.Join(root, "linked-cwd", "session-123.jsonl")
 	targetPath := filepath.Join(targetDir, "session-123.jsonl")
-	writeSourceFile(t, targetPath, piProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, targetPath, piProviderFixture("session-123"))
 	if err := os.Symlink(targetDir, filepath.Join(root, "linked-cwd")); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -458,7 +459,7 @@ func TestPiProviderSkipsSubagentArtifacts(t *testing.T) {
 				filepath.Join(project, "subagent-artifacts-copy", "session.jsonl"),
 			}
 			for _, path := range wantPaths {
-				writeSourceFile(t, path, piProviderFixture(filepath.Base(path)))
+				testkit.WriteSourceFile(t, path, piProviderFixture(filepath.Base(path)))
 			}
 
 			artifactDirs := []string{
@@ -467,7 +468,7 @@ func TestPiProviderSkipsSubagentArtifacts(t *testing.T) {
 				filepath.Join(childDir, "subagent-artifacts"),
 			}
 			for _, dir := range artifactDirs {
-				writeSourceFile(t, filepath.Join(dir, "copied.jsonl"), piProviderFixture("artifact-copy"))
+				testkit.WriteSourceFile(t, filepath.Join(dir, "copied.jsonl"), piProviderFixture("artifact-copy"))
 			}
 			cacheLink := filepath.Join(artifactDirs[1], "outputs", "pnpm-store", "v11", "projects", "cache-link")
 			require.NoError(t, os.MkdirAll(filepath.Dir(cacheLink), 0o755))
@@ -527,7 +528,7 @@ func TestPiProviderKeepsExplicitArtifactNamedSessionRoot(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "subagent-artifacts")
 	path := filepath.Join(root, "session.jsonl")
-	writeSourceFile(t, path, piProviderFixture("explicit-session"))
+	testkit.WriteSourceFile(t, path, piProviderFixture("explicit-session"))
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
@@ -543,7 +544,7 @@ func TestPiProviderKeepsExplicitArtifactNamedSessionRoot(t *testing.T) {
 func TestPiProviderKeepsIncompleteSessionDiscovery(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	writeSourceFile(t, filepath.Join(root, "session.jsonl"), piProviderFixture("session"))
+	testkit.WriteSourceFile(t, filepath.Join(root, "session.jsonl"), piProviderFixture("session"))
 	if err := os.Symlink(filepath.Join(t.TempDir(), "missing-sessions"), filepath.Join(root, "linked-sessions")); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -563,7 +564,7 @@ func TestPiProviderParse(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
-	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, sourcePath, piProviderFixture("session-123"))
 
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{
 		Roots:   []string{root},
@@ -606,7 +607,7 @@ func TestPiProviderFingerprintIncludesContentHash(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-123.jsonl")
-	writeSourceFile(t, sourcePath, piProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, sourcePath, piProviderFixture("session-123"))
 
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -651,14 +652,14 @@ func TestPiProviderDiscoversAndParsesNativeParentSession(t *testing.T) {
 	proj := filepath.Join(root, "encoded-cwd")
 	parentPath := filepath.Join(proj, "2026-07-14T06-45-53-798Z_parent-uuid.jsonl")
 	childPath := filepath.Join(proj, "2026-07-14T06-48-08-907Z_child-uuid.jsonl")
-	writeSourceFile(t, parentPath, strings.Join([]string{
+	testkit.WriteSourceFile(t, parentPath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"actual-parent-header","timestamp":"2026-07-14T06:45:53.798Z","cwd":"/home/u/repos/x"}`,
 		`{"type":"message","id":"p1","timestamp":"2026-07-14T06:45:54Z","message":{"role":"user","content":"root"}}`,
 		"",
 	}, "\n"))
 	parentPathJSON, err := json.Marshal(parentPath)
 	require.NoError(t, err)
-	writeSourceFile(t, childPath, strings.Join([]string{
+	testkit.WriteSourceFile(t, childPath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"child-uuid","timestamp":"2026-07-14T06:48:08.907Z","cwd":"/home/u/repos/x","parentSession":` + string(parentPathJSON) + `}`,
 		`{"type":"message","id":"c1","timestamp":"2026-07-14T06:48:09Z","message":{"role":"user","content":"child"}}`,
 		"",
@@ -734,12 +735,12 @@ func TestOMPProviderDiscoversNestedSubagents(t *testing.T) {
 	mainPath := filepath.Join(proj, stem+".jsonl")
 	subPath := filepath.Join(proj, stem, "Scout.jsonl")
 	subSubPath := filepath.Join(proj, stem, "Scout", "DeepScout.jsonl")
-	writeSourceFile(t, mainPath, ompMainFixture("parent-uuid"))
-	writeSourceFile(t, subPath, ompSubagentFixture("child-uuid"))
-	writeSourceFile(t, subSubPath, ompSubagentFixture("grandchild-uuid"))
+	testkit.WriteSourceFile(t, mainPath, ompMainFixture("parent-uuid"))
+	testkit.WriteSourceFile(t, subPath, ompSubagentFixture("child-uuid"))
+	testkit.WriteSourceFile(t, subSubPath, ompSubagentFixture("grandchild-uuid"))
 	// Companions that sit beside a subagent transcript must not be discovered.
-	writeSourceFile(t, filepath.Join(proj, stem, "Scout.md"), "notes")
-	writeSourceFile(t, filepath.Join(proj, stem, "0.bash.log"), "log output")
+	testkit.WriteSourceFile(t, filepath.Join(proj, stem, "Scout.md"), "notes")
+	testkit.WriteSourceFile(t, filepath.Join(proj, stem, "0.bash.log"), "log output")
 
 	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
@@ -834,19 +835,19 @@ func TestOMPProviderDiscoversPathParentSubagentTree(t *testing.T) {
 			require.NoError(t, err)
 			grandchildJSON, err := json.Marshal(grandchildReference)
 			require.NoError(t, err)
-			writeSourceFile(t, mainPath, strings.Join([]string{
+			testkit.WriteSourceFile(t, mainPath, strings.Join([]string{
 				`{"type":"title","v":1,"title":"Main task","pad":"   "}`,
 				`{"type":"session","version":3,"id":"root-header-id","cwd":"/repos/example"}`,
 				`{"type":"message","id":"root-message","message":{"role":"user","content":"root prompt"}}`,
 				"",
 			}, "\n"))
-			writeSourceFile(t, childPath, strings.Join([]string{
+			testkit.WriteSourceFile(t, childPath, strings.Join([]string{
 				`{"type":"title","v":1,"title":"","pad":"   "}`,
 				`{"type":"session","version":3,"id":"worker-header-id","cwd":"/repos/example","parentSession":` + string(parentJSON) + `}`,
 				`{"type":"message","id":"worker-message","message":{"role":"user","content":"child prompt"}}`,
 				"",
 			}, "\n"))
-			writeSourceFile(t, grandchildPath, strings.Join([]string{
+			testkit.WriteSourceFile(t, grandchildPath, strings.Join([]string{
 				`{"type":"title","v":1,"title":"","pad":"   "}`,
 				`{"type":"session","version":3,"id":"nested-header-id","cwd":"/repos/example","parentSession":` + string(grandchildJSON) + `}`,
 				`{"type":"message","id":"nested-message","message":{"role":"user","content":"leaf prompt"}}`,
@@ -902,8 +903,8 @@ func TestOMPProviderFindSourceByNestedSubagentRawID(t *testing.T) {
 	stem := "2026-07-14T06-45-53-798Z_parent-uuid"
 	mainPath := filepath.Join(proj, stem+".jsonl")
 	subPath := filepath.Join(proj, stem, "Scout.jsonl")
-	writeSourceFile(t, mainPath, ompMainFixture("parent-uuid"))
-	writeSourceFile(t, subPath, ompSubagentFixture("child-uuid"))
+	testkit.WriteSourceFile(t, mainPath, ompMainFixture("parent-uuid"))
+	testkit.WriteSourceFile(t, subPath, ompSubagentFixture("child-uuid"))
 
 	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
@@ -936,8 +937,8 @@ func TestOMPProviderMapsSubagentChangedPath(t *testing.T) {
 	proj := filepath.Join(root, "-repos-x")
 	stem := "2026-07-14T06-45-53-798Z_parent-uuid"
 	subPath := filepath.Join(proj, stem, "Scout.jsonl")
-	writeSourceFile(t, filepath.Join(proj, stem+".jsonl"), ompMainFixture("parent-uuid"))
-	writeSourceFile(t, subPath, ompSubagentFixture("child-uuid"))
+	testkit.WriteSourceFile(t, filepath.Join(proj, stem+".jsonl"), ompMainFixture("parent-uuid"))
+	testkit.WriteSourceFile(t, subPath, ompSubagentFixture("child-uuid"))
 
 	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
@@ -967,8 +968,8 @@ func TestPiProviderDiscoversSubagentSessionsInSubdirectory(t *testing.T) {
 	parentStem := "2026-09-21T10-00-00-000Z_parent-uuid"
 	parentPath := filepath.Join(proj, parentStem+".jsonl")
 	childPath := filepath.Join(proj, parentStem, "run-abc", "run-0", "session.jsonl")
-	writeSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
-	writeSourceFile(t, childPath, piProviderFixture("child-uuid"))
+	testkit.WriteSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
+	testkit.WriteSourceFile(t, childPath, piProviderFixture("child-uuid"))
 
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -1010,13 +1011,13 @@ func TestPiProviderLinksForkedSubagentToParent(t *testing.T) {
 	proj := filepath.Join(root, "encoded-cwd")
 	parentStem := "2026-09-21T10-00-00-000Z_parent-uuid"
 	parentPath := filepath.Join(proj, parentStem+".jsonl")
-	writeSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
+	testkit.WriteSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
 	parentPathJSON, err := json.Marshal(parentPath)
 	require.NoError(t, err)
 	forkPath := filepath.Join(
 		proj, parentStem, "forks", "2026-09-21T10-05-00-000Z_fork-uuid.jsonl",
 	)
-	writeSourceFile(t, forkPath, strings.Join([]string{
+	testkit.WriteSourceFile(t, forkPath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"fork-uuid","timestamp":"2026-09-21T10:05:00Z","cwd":"/Users/alice/code/pi-project","parentSession":` + string(parentPathJSON) + `}`,
 		`{"type":"message","id":"f1","timestamp":"2026-09-21T10:05:01Z","message":{"role":"user","content":"continue"}}`,
 		"",
@@ -1074,9 +1075,9 @@ func TestPiProviderMarksHeaderParentedSubagentRunsAsSubagents(t *testing.T) {
 				proj, parentStem, "run-abc", "run-0", "session",
 				"run-def", "run-0", "session.jsonl",
 			)
-			writeSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
-			writeSourceFile(t, childPath, piChildFixture(t, "child-uuid", parentPath))
-			writeSourceFile(t, deepPath, piChildFixture(t, "grandchild-uuid", childPath))
+			testkit.WriteSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
+			testkit.WriteSourceFile(t, childPath, piChildFixture(t, "child-uuid", parentPath))
+			testkit.WriteSourceFile(t, deepPath, piChildFixture(t, "grandchild-uuid", childPath))
 
 			child, _, err := parsePiLikeSession(t.Context(), childPath, "proj", "local", agent, prefix)
 			require.NoError(t, err)
@@ -1099,13 +1100,13 @@ func TestPiProviderKeepsHeaderParentOutsideSubagentRunsAsFork(t *testing.T) {
 	root := t.TempDir()
 	proj := filepath.Join(root, "encoded-cwd")
 	parentPath := filepath.Join(proj, "2026-10-09T10-00-00-000Z_parent-uuid.jsonl")
-	writeSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
+	testkit.WriteSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
 	for name, path := range map[string]string{
 		"explicit session dir": filepath.Join(root, "custom", "run-abc", "run-0", "session.jsonl"),
 		"sibling fork":         filepath.Join(proj, "2026-10-09T10-05-00-000Z_fork-uuid.jsonl"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			writeSourceFile(t, path, piChildFixture(t, "fork-uuid", parentPath))
+			testkit.WriteSourceFile(t, path, piChildFixture(t, "fork-uuid", parentPath))
 
 			child, _, err := parsePiLikeSession(t.Context(), path, "proj", "local", AgentPi, "pi:")
 			require.NoError(t, err)
@@ -1130,9 +1131,9 @@ func TestPiProviderDiscoversNestedSubagentsWithoutDuplicates(t *testing.T) {
 		proj, parentStem, "run-abc", "run-0", "session",
 		"run-def", "run-0", "session.jsonl",
 	)
-	writeSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
-	writeSourceFile(t, childPath, piProviderFixture("child-uuid"))
-	writeSourceFile(t, deepPath, piProviderFixture("grandchild-uuid"))
+	testkit.WriteSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
+	testkit.WriteSourceFile(t, childPath, piProviderFixture("child-uuid"))
+	testkit.WriteSourceFile(t, deepPath, piProviderFixture("grandchild-uuid"))
 
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -1191,10 +1192,10 @@ func TestPiProviderLeavesUnmatchedSubagentShapesUnlinked(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			for rel, content := range tt.files {
-				writeSourceFile(t, filepath.Join(root, rel), content)
+				testkit.WriteSourceFile(t, filepath.Join(root, rel), content)
 			}
 			childPath := filepath.Join(root, tt.child)
-			writeSourceFile(t, childPath, piProviderFixture("child-uuid"))
+			testkit.WriteSourceFile(t, childPath, piProviderFixture("child-uuid"))
 
 			provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
@@ -1224,9 +1225,9 @@ func TestPiProviderIgnoresTranscriptlessSubagentDirectory(t *testing.T) {
 	proj := filepath.Join(root, "encoded-cwd")
 	parentStem := "2026-09-21T10-00-00-000Z_parent-uuid"
 	parentPath := filepath.Join(proj, parentStem+".jsonl")
-	writeSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
+	testkit.WriteSourceFile(t, parentPath, piProviderFixture("parent-uuid"))
 	runDir := filepath.Join(proj, parentStem, "run-abc", "run-0")
-	writeSourceFile(t, filepath.Join(runDir, "output.md"), "no transcript here")
+	testkit.WriteSourceFile(t, filepath.Join(runDir, "output.md"), "no transcript here")
 
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -1246,8 +1247,8 @@ func TestPiProviderDiscoversSubagentsUnderOverlappingRoots(t *testing.T) {
 	proj := filepath.Join(root, "encoded-cwd")
 	parentStem := "2026-09-21T10-00-00-000Z_parent-uuid"
 	childPath := filepath.Join(proj, parentStem, "run-abc", "run-0", "session.jsonl")
-	writeSourceFile(t, filepath.Join(proj, parentStem+".jsonl"), piProviderFixture("parent-uuid"))
-	writeSourceFile(t, childPath, piProviderFixture("child-uuid"))
+	testkit.WriteSourceFile(t, filepath.Join(proj, parentStem+".jsonl"), piProviderFixture("parent-uuid"))
+	testkit.WriteSourceFile(t, childPath, piProviderFixture("child-uuid"))
 
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root, proj}})
 	require.True(t, ok)

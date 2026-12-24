@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestWorkBuddyProviderSourceMethods(t *testing.T) {
@@ -24,13 +25,13 @@ func TestWorkBuddyProviderSourceMethods(t *testing.T) {
 	nonIDSubagentPath := filepath.Join(
 		projectDir, sessionID, "subagents", "2025.01.01.jsonl",
 	)
-	writeSourceFile(t, sourcePath, workBuddyProviderFixture("hello"))
-	writeSourceFile(t, subagentPath, workBuddyProviderFixture("sub task"))
-	writeSourceFile(t, nonIDSubagentPath, workBuddyProviderFixture("dated sub task"))
-	writeSourceFile(t, filepath.Join(projectDir, "2025.01.01.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(projectDir, sessionID, "tool-results", "tool_123.txt"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, sessionID+".jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(projectDir, sessionID, "subagents", "nested", "deep.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, sourcePath, workBuddyProviderFixture("hello"))
+	testkit.WriteSourceFile(t, subagentPath, workBuddyProviderFixture("sub task"))
+	testkit.WriteSourceFile(t, nonIDSubagentPath, workBuddyProviderFixture("dated sub task"))
+	testkit.WriteSourceFile(t, filepath.Join(projectDir, "2025.01.01.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(projectDir, sessionID, "tool-results", "tool_123.txt"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, sessionID+".jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(projectDir, sessionID, "subagents", "nested", "deep.jsonl"), "{}\n")
 
 	provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{
 		Roots:   []string{root},
@@ -110,7 +111,7 @@ func TestWorkBuddyProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 	sessionID := "11111111-1111-4111-8111-111111111111"
 	linkDir := filepath.Join(root, "proj")
 	sourcePath := filepath.Join(linkDir, sessionID+".jsonl")
-	writeSourceFile(t, filepath.Join(targetDir, sessionID+".jsonl"), workBuddyProviderFixture("hello"))
+	testkit.WriteSourceFile(t, filepath.Join(targetDir, sessionID+".jsonl"), workBuddyProviderFixture("hello"))
 	if err := os.Symlink(targetDir, linkDir); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -143,8 +144,8 @@ func TestWorkBuddyProviderParseMainAndSubagent(t *testing.T) {
 	subagentPath := filepath.Join(root, "proj", sessionID, "subagents", subagentID+".jsonl")
 	mainContent := workBuddyProviderFixture("hello")
 	subContent := workBuddyProviderFixture("sub task")
-	writeSourceFile(t, sourcePath, mainContent)
-	writeSourceFile(t, subagentPath, subContent)
+	testkit.WriteSourceFile(t, sourcePath, mainContent)
+	testkit.WriteSourceFile(t, subagentPath, subContent)
 
 	provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{
 		Roots:   []string{root},

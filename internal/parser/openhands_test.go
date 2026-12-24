@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestDiscoverAndFindOpenHandsSessions(t *testing.T) {
@@ -226,14 +227,14 @@ func TestParseOpenHandsToolFailures(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			dir := t.TempDir()
-			writeSourceFile(t, filepath.Join(dir, "base_state.json"), `{"id":"session"}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "base_state.json"), `{"id":"session"}`)
 			const reason = "  Check the \"path\" argument\n    Missing directory\n"
 			event, err := json.Marshal(map[string]any{
 				"kind": tc.kind, "tool_call_id": "call-1", tc.field: reason,
 				"cancelled": tc.cancelled,
 			})
 			require.NoError(t, err)
-			writeSourceFile(t, filepath.Join(dir, "events", "event-00001.json"), string(event))
+			testkit.WriteSourceFile(t, filepath.Join(dir, "events", "event-00001.json"), string(event))
 			_, msgs, err := new(openHandsProvider).parseSession(t.Context(), dir, "local")
 			require.NoError(t, err)
 			require.Len(t, msgs, 1)

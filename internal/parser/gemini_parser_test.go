@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -68,7 +69,7 @@ func findGeminiTestSourceFile(t *testing.T, root, sessionID string) string {
 
 func runGeminiParserTest(t *testing.T, content string) (*ParsedSession, []ParsedMessage) {
 	t.Helper()
-	path := createTestFile(t, "session.json", content)
+	path := testkit.CreateFile(t, "session.json", content)
 	sess, msgs, err := parseGeminiTestSession(t, path, "my_project", "local")
 	require.NoError(t, err)
 	return sess, msgs
@@ -76,12 +77,12 @@ func runGeminiParserTest(t *testing.T, content string) (*ParsedSession, []Parsed
 
 func TestParseGeminiSession_Basic(t *testing.T) {
 	t.Parallel()
-	content := loadFixture(t, "gemini/standard_session.json")
+	content := testkit.Load(t, "gemini/standard_session.json")
 	sess, msgs := runGeminiParserTest(t, content)
 
 	require.NotNil(t, sess)
-	assertMessageCount(t, len(msgs), 4)
-	assertMessageCount(t, sess.MessageCount, 4)
+	testkit.AssertMessageCount(t, len(msgs), 4)
+	testkit.AssertMessageCount(t, sess.MessageCount, 4)
 	assertSessionMeta(t, sess, "gemini:sess-uuid-1", "my_project", AgentGemini)
 	assert.Equal(t, "Fix the login bug", sess.FirstMessage)
 
@@ -101,7 +102,7 @@ func TestParseGeminiSession_JSONLStream(t *testing.T) {
 		`{"id":"a1","timestamp":"2026-04-23T16:12:50.158Z","type":"gemini","content":"I found the issue.","thoughts":[{"subject":"Planning","description":"Looking for the failure.","timestamp":"2026-04-23T16:12:46.795Z"}],"tokens":{"input":9184,"output":26,"cached":0},"model":"gemini-3.1-pro-preview","toolCalls":[{"id":"read_file_1","name":"read_file","args":{"file_path":"main.go"},"result":[{"functionResponse":{"id":"read_file_1","name":"read_file","response":{"output":"package main"}}}],"displayName":"ReadFile"}]}`,
 		`{"$set":{"lastUpdated":"2026-04-23T16:12:50.158Z"}}`,
 	}, "\n")
-	path := createTestFile(t, "session.jsonl", content)
+	path := testkit.CreateFile(t, "session.jsonl", content)
 	sess, msgs, err := parseGeminiTestSession(t, path, "my_project", "local")
 	require.NoError(t, err)
 
@@ -142,7 +143,7 @@ func TestGeminiProviderMissingSessionIDIsUnsupportedSource(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			path := createTestFile(t, "session.jsonl", test.content)
+			path := testkit.CreateFile(t, "session.jsonl", test.content)
 			provider := newGeminiTestProvider(t)
 
 			outcome, err := provider.Parse(t.Context(), ParseRequest{Source: SourceRef{
@@ -168,7 +169,7 @@ func TestParseGeminiSession_JSONLStreamLargeRecord(t *testing.T) {
 		`{"sessionId":"sess-jsonl-large","projectHash":"hash","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:12:42.783Z","kind":"main"}`,
 		`{"id":"u1","timestamp":"2026-04-23T16:12:43.085Z","type":"user","content":[{"text":"` + largeContent + `"}]}`,
 	}, "\n")
-	path := createTestFile(t, "large-session.jsonl", content)
+	path := testkit.CreateFile(t, "large-session.jsonl", content)
 	sess, msgs, err := parseGeminiTestSession(t, path, "my_project", "local")
 	require.NoError(t, err)
 
@@ -185,7 +186,7 @@ func TestParseGeminiSession_JSONLStreamTolerantOfPartialLines(t *testing.T) {
 			`{"id":"u1","timestamp":"2026-04-23T16:12:43.085Z","type":"user","content":[{"text":"first"}]}`,
 			`{"id":"a1","timestamp":"2026-04-23T16:12:50.158Z","type":"gemini","content":"reply"`,
 		}, "\n")
-		path := createTestFile(t, "session.jsonl", content)
+		path := testkit.CreateFile(t, "session.jsonl", content)
 		sess, msgs, err := parseGeminiTestSession(t, path, "my_project", "local")
 		require.NoError(t, err)
 
@@ -202,7 +203,7 @@ func TestParseGeminiSession_JSONLStreamTolerantOfPartialLines(t *testing.T) {
 			`{"id":"a1","timestamp":"2026-04-23T16:12:50.158Z","type":"gemini","content":"reply"}`,
 			"",
 		}, "\n")
-		path := createTestFile(t, "session.jsonl", content)
+		path := testkit.CreateFile(t, "session.jsonl", content)
 		sess, msgs, err := parseGeminiTestSession(t, path, "my_project", "local")
 		require.NoError(t, err)
 
@@ -215,7 +216,7 @@ func TestParseGeminiSession_JSONLStreamTolerantOfPartialLines(t *testing.T) {
 
 func TestParseGeminiSession_ToolCalls(t *testing.T) {
 	t.Run("basic tool calls", func(t *testing.T) {
-		content := loadFixture(t, "gemini/tool_calls.json")
+		content := testkit.Load(t, "gemini/tool_calls.json")
 		_, msgs := runGeminiParserTest(t, content)
 
 		assert.Len(t, msgs, 2)
@@ -234,7 +235,7 @@ func TestParseGeminiSession_ToolCalls(t *testing.T) {
 	})
 
 	t.Run("tool calls with results", func(t *testing.T) {
-		content := loadFixture(t, "gemini/tool_calls_with_results.json")
+		content := testkit.Load(t, "gemini/tool_calls_with_results.json")
 		_, msgs := runGeminiParserTest(t, content)
 
 		require.Len(t, msgs, 2)
@@ -270,9 +271,9 @@ func TestParseGeminiSession_ToolCalls(t *testing.T) {
 	})
 
 	t.Run("programmatic tool call with result", func(t *testing.T) {
-		content := testjsonl.GeminiSessionJSON("sess-tc-result", "hash", tsEarly, tsEarlyS5, []map[string]any{
-			testjsonl.GeminiUserMsg("u1", tsEarly, "list files"),
-			testjsonl.GeminiAssistantMsg("a1", tsEarlyS5, "Running command.", &testjsonl.GeminiMsgOpts{
+		content := testjsonl.GeminiSessionJSON("sess-tc-result", "hash", testkit.TimeEarly, testkit.TimeEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "list files"),
+			testjsonl.GeminiAssistantMsg("a1", testkit.TimeEarlyS5, "Running command.", &testjsonl.GeminiMsgOpts{
 				ToolCalls: []testjsonl.GeminiToolCall{
 					{
 						ID:           "run_cmd_1",
@@ -296,9 +297,9 @@ func TestParseGeminiSession_ToolCalls(t *testing.T) {
 	})
 
 	t.Run("tool call without result", func(t *testing.T) {
-		content := testjsonl.GeminiSessionJSON("sess-tc-no-result", "hash", tsEarly, tsEarlyS5, []map[string]any{
-			testjsonl.GeminiUserMsg("u1", tsEarly, "read it"),
-			testjsonl.GeminiAssistantMsg("a1", tsEarlyS5, "Reading.", &testjsonl.GeminiMsgOpts{
+		content := testjsonl.GeminiSessionJSON("sess-tc-no-result", "hash", testkit.TimeEarly, testkit.TimeEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "read it"),
+			testjsonl.GeminiAssistantMsg("a1", testkit.TimeEarlyS5, "Reading.", &testjsonl.GeminiMsgOpts{
 				ToolCalls: []testjsonl.GeminiToolCall{
 					{
 						ID:          "read_1",
@@ -317,9 +318,9 @@ func TestParseGeminiSession_ToolCalls(t *testing.T) {
 	})
 
 	t.Run("empty tool name skipped", func(t *testing.T) {
-		content := testjsonl.GeminiSessionJSON("sess-uuid-empty-tc", "hash", tsEarly, tsEarlyS5, []map[string]any{
-			testjsonl.GeminiUserMsg("u1", tsEarly, "do it"),
-			testjsonl.GeminiAssistantMsg("a1", tsEarlyS5, "Using tool.", &testjsonl.GeminiMsgOpts{
+		content := testjsonl.GeminiSessionJSON("sess-uuid-empty-tc", "hash", testkit.TimeEarly, testkit.TimeEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "do it"),
+			testjsonl.GeminiAssistantMsg("a1", testkit.TimeEarlyS5, "Using tool.", &testjsonl.GeminiMsgOpts{
 				ToolCalls: []testjsonl.GeminiToolCall{{Name: "", DisplayName: "", Args: nil}},
 			}),
 		})
@@ -332,7 +333,7 @@ func TestParseGeminiSession_ToolCalls(t *testing.T) {
 
 func TestParseGeminiSession_ThinkingWithText(t *testing.T) {
 	t.Parallel()
-	content := loadFixture(t, "gemini/thinking_only.json")
+	content := testkit.Load(t, "gemini/thinking_only.json")
 	_, msgs := runGeminiParserTest(t, content)
 
 	require.Len(t, msgs, 2)
@@ -364,7 +365,7 @@ func TestParseGeminiSession_ThinkingWithText(t *testing.T) {
 
 func TestParseGeminiSession_TokenUsage(t *testing.T) {
 	t.Run("per-message tokens from fixture", func(t *testing.T) {
-		content := loadFixture(t, "gemini/standard_session.json")
+		content := testkit.Load(t, "gemini/standard_session.json")
 		sess, msgs := runGeminiParserTest(t, content)
 
 		require.Len(t, msgs, 4)
@@ -420,10 +421,10 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 
 	t.Run("messages without tokens get zero values", func(t *testing.T) {
 		content := testjsonl.GeminiSessionJSON(
-			"sess-no-tokens", "hash", tsEarly, tsEarlyS5,
+			"sess-no-tokens", "hash", testkit.TimeEarly, testkit.TimeEarlyS5,
 			[]map[string]any{
-				testjsonl.GeminiUserMsg("u1", tsEarly, "hello"),
-				testjsonl.GeminiAssistantMsg("a1", tsEarlyS5, "hi there", nil),
+				testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "hello"),
+				testjsonl.GeminiAssistantMsg("a1", testkit.TimeEarlyS5, "hi there", nil),
 			},
 		)
 		sess, msgs := runGeminiParserTest(t, content)
@@ -444,12 +445,12 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 
 	t.Run("tokens with programmatic fixture", func(t *testing.T) {
 		content := testjsonl.GeminiSessionJSON(
-			"sess-tokens-prog", "hash", tsEarly, tsEarlyS5,
+			"sess-tokens-prog", "hash", testkit.TimeEarly, testkit.TimeEarlyS5,
 			[]map[string]any{
-				testjsonl.GeminiUserMsg("u1", tsEarly, "explain"),
+				testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "explain"),
 				{
 					"id":        "a1",
-					"timestamp": tsEarlyS5,
+					"timestamp": testkit.TimeEarlyS5,
 					"type":      "gemini",
 					"content":   "Here is the explanation.",
 					"tokens": map[string]int{
@@ -486,12 +487,12 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 
 	t.Run("zero-valued token keys preserve coverage", func(t *testing.T) {
 		content := testjsonl.GeminiSessionJSON(
-			"sess-zero-explicit", "hash", tsEarly, tsEarlyS5,
+			"sess-zero-explicit", "hash", testkit.TimeEarly, testkit.TimeEarlyS5,
 			[]map[string]any{
-				testjsonl.GeminiUserMsg("u1", tsEarly, "hello"),
+				testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "hello"),
 				{
 					"id":        "a1",
-					"timestamp": tsEarlyS5,
+					"timestamp": testkit.TimeEarlyS5,
 					"type":      "gemini",
 					"content":   "still counted",
 					"tokens": map[string]int{
@@ -528,7 +529,7 @@ func TestParseGeminiSession_TokenUsage(t *testing.T) {
 
 func TestParseGeminiSession_EdgeCases(t *testing.T) {
 	t.Run("only system messages", func(t *testing.T) {
-		content := loadFixture(t, "gemini/system_messages.json")
+		content := testkit.Load(t, "gemini/system_messages.json")
 		sess, msgs := runGeminiParserTest(t, content)
 		require.NotNil(t, sess)
 		assert.Empty(t, msgs)
@@ -536,9 +537,9 @@ func TestParseGeminiSession_EdgeCases(t *testing.T) {
 
 	t.Run("first message truncation", func(t *testing.T) {
 		content := testjsonl.GeminiSessionJSON(
-			"sess-uuid-6", "hash", tsEarly, tsEarlyS5,
+			"sess-uuid-6", "hash", testkit.TimeEarly, testkit.TimeEarlyS5,
 			[]map[string]any{
-				testjsonl.GeminiUserMsg("u1", tsEarly, generateLargeString(400)),
+				testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, testkit.GenerateLargeString(400)),
 			},
 		)
 		sess, _ := runGeminiParserTest(t, content)
@@ -547,7 +548,7 @@ func TestParseGeminiSession_EdgeCases(t *testing.T) {
 	})
 
 	t.Run("malformed JSON", func(t *testing.T) {
-		path := createTestFile(t, "session.json", "not valid json {{{")
+		path := testkit.CreateFile(t, "session.json", "not valid json {{{")
 		_, _, err := parseGeminiTestSession(t, path, "my_project", "local")
 		assert.Error(t, err)
 	})
@@ -558,17 +559,17 @@ func TestParseGeminiSession_EdgeCases(t *testing.T) {
 	})
 
 	t.Run("empty messages array", func(t *testing.T) {
-		content := testjsonl.GeminiSessionJSON("sess-uuid-4", "hash", tsEarly, tsEarlyS5, []map[string]any{})
+		content := testjsonl.GeminiSessionJSON("sess-uuid-4", "hash", testkit.TimeEarly, testkit.TimeEarlyS5, []map[string]any{})
 		sess, msgs := runGeminiParserTest(t, content)
 		assert.Equal(t, 0, sess.MessageCount)
 		assert.Empty(t, msgs)
 	})
 
 	t.Run("content as Part array", func(t *testing.T) {
-		content := testjsonl.GeminiSessionJSON("sess-uuid-5", "hash", tsEarly, tsEarlyS5, []map[string]any{
+		content := testjsonl.GeminiSessionJSON("sess-uuid-5", "hash", testkit.TimeEarly, testkit.TimeEarlyS5, []map[string]any{
 			{
 				"id":        "u1",
-				"timestamp": tsEarly,
+				"timestamp": testkit.TimeEarly,
 				"type":      "user",
 				"content": []map[string]string{
 					{"text": "part one"},
@@ -589,13 +590,13 @@ func TestParseGeminiSession_EdgeCases(t *testing.T) {
 		sess, _ := runGeminiParserTest(t, content)
 		wantStart := time.Date(2024, 6, 15, 10, 0, 0, 0, time.UTC)
 		wantEnd := time.Date(2024, 6, 15, 11, 30, 0, 0, time.UTC)
-		assertTimestamp(t, sess.StartedAt, wantStart)
-		assertTimestamp(t, sess.EndedAt, wantEnd)
+		testkit.AssertTimestamp(t, sess.StartedAt, wantStart)
+		testkit.AssertTimestamp(t, sess.EndedAt, wantEnd)
 	})
 
 	t.Run("missing sessionId", func(t *testing.T) {
 		content := `{"projectHash":"abc","startTime":"2024-01-01T00:00:00Z","lastUpdated":"2024-01-01T00:00:00Z","messages":[]}`
-		path := createTestFile(t, "session.json", content)
+		path := testkit.CreateFile(t, "session.json", content)
 		_, _, err := parseGeminiTestSession(t, path, "my_project", "local")
 		assert.ErrorIs(t, err, errGeminiMissingSessionID)
 	})
@@ -694,7 +695,7 @@ func TestParseGeminiSession_Summary(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := createTestFile(t, tt.file, tt.content)
+			path := testkit.CreateFile(t, tt.file, tt.content)
 			sess, _, err := parseGeminiTestSession(t, path, "my_project", "local")
 			require.NoError(t, err)
 			require.NotNil(t, sess)
@@ -705,7 +706,7 @@ func TestParseGeminiSession_Summary(t *testing.T) {
 }
 
 func TestParseGeminiSession_ToolErrors(t *testing.T) {
-	content := loadFixture(t, "data-version-corpus/gemini/tmp/project/chats/session-2026-06-20T12-00-errors.json")
+	content := testkit.Load(t, "data-version-corpus/gemini/tmp/project/chats/session-2026-06-20T12-00-errors.json")
 	sess, msgs := runGeminiParserTest(t, content)
 	require.NotNil(t, sess)
 	assert.Equal(t, "gemini:tool-errors", sess.ID)
@@ -742,7 +743,7 @@ func TestGeminiRewindToInfo(t *testing.T) {
 {"id":"notice","type":"info"}
 {"id":"second","type":"user","content":"discard"}
 {"$rewindTo":"notice"}`
-	_, msgs, err := parseGeminiTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+	_, msgs, err := parseGeminiTestSession(t, testkit.CreateFile(t, "session.jsonl", content), "project", "local")
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
 	assert.False(t, msgs[0].IsSystem)

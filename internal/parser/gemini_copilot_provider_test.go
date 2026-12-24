@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -26,14 +27,14 @@ func TestGeminiProviderSourceMethods(t *testing.T) {
 		geminiChatsDir,
 		"session-2026-06-19T12-00-gemini-provider.json",
 	)
-	writeSourceFile(t, sourcePath, testjsonl.GeminiSessionJSON(
+	testkit.WriteSourceFile(t, sourcePath, testjsonl.GeminiSessionJSON(
 		sessionID,
 		"my-project",
-		tsEarly,
-		tsEarlyS5,
+		testkit.TimeEarly,
+		testkit.TimeEarlyS5,
 		[]map[string]any{
-			testjsonl.GeminiUserMsg("u1", tsEarly, "hello gemini"),
-			testjsonl.GeminiAssistantMsg("a1", tsEarlyS5, "hi", nil),
+			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "hello gemini"),
+			testjsonl.GeminiAssistantMsg("a1", testkit.TimeEarlyS5, "hi", nil),
 		},
 	))
 
@@ -95,7 +96,7 @@ func TestGeminiProviderDiscoverEmptyRootSkipsProjectMap(t *testing.T) {
 		filepath.Join(root, "tmp", "unused-project", geminiChatsDir),
 		0o755,
 	))
-	writeSourceFile(t, filepath.Join(root, "projects.json"),
+	testkit.WriteSourceFile(t, filepath.Join(root, "projects.json"),
 		`{"projects":{"/projects/unused":"unused-project"}}`)
 
 	projectMapBuilds := 0
@@ -120,7 +121,7 @@ func TestGeminiProviderDiscoverEachEmptyRootSkipsProjectMap(t *testing.T) {
 		filepath.Join(root, "tmp", "unused-project", geminiChatsDir),
 		0o755,
 	))
-	writeSourceFile(t, filepath.Join(root, "trustedFolders.json"),
+	testkit.WriteSourceFile(t, filepath.Join(root, "trustedFolders.json"),
 		`{"trustedFolders":["/projects/unused"]}`)
 
 	diskMapBuilds := 0
@@ -147,13 +148,13 @@ func TestGeminiProviderDiscoverEachEmptyRootSkipsProjectMap(t *testing.T) {
 
 func TestGeminiProviderDiscoverEachBuildsOneProjectMapForSessions(t *testing.T) {
 	root := t.TempDir()
-	writeSourceFile(t, filepath.Join(root, "projects.json"),
+	testkit.WriteSourceFile(t, filepath.Join(root, "projects.json"),
 		`{"projects":{"/projects/used":"used-project"}}`)
 	for _, name := range []string{
 		"session-2026-06-19T12-00-first.json",
 		"session-2026-06-19T12-01-second.jsonl",
 	} {
-		writeSourceFile(t, filepath.Join(root, "tmp", "used-project", geminiChatsDir, name), "{}")
+		testkit.WriteSourceFile(t, filepath.Join(root, "tmp", "used-project", geminiChatsDir, name), "{}")
 	}
 
 	diskMapBuilds := 0
@@ -201,7 +202,7 @@ func TestGeminiProviderReconciliationProjectMapWorkIsArchiveBounded(t *testing.T
 					geminiChatsDir,
 					fmt.Sprintf("session-2026-06-19T12-%02d-source.json", i),
 				)
-				writeSourceFile(t, sourcePaths[i], "{}")
+				testkit.WriteSourceFile(t, sourcePaths[i], "{}")
 			}
 
 			provider, ok := newTestProvider(AgentGemini, ProviderConfig{
@@ -234,7 +235,7 @@ func TestGeminiProviderProjectMetadataChangesClassifyAndFingerprint(t *testing.T
 	root := t.TempDir()
 	sessionID := "gemini-project-metadata"
 	projectsPath := filepath.Join(root, "projects.json")
-	writeSourceFile(t, projectsPath, `{"projects":{"/Users/alice/code/one":"alias"}}`)
+	testkit.WriteSourceFile(t, projectsPath, `{"projects":{"/Users/alice/code/one":"alias"}}`)
 	sourcePath := filepath.Join(
 		root,
 		"tmp",
@@ -242,14 +243,14 @@ func TestGeminiProviderProjectMetadataChangesClassifyAndFingerprint(t *testing.T
 		geminiChatsDir,
 		"session-2026-06-19T12-00-gemini-project-metadata.json",
 	)
-	writeSourceFile(t, sourcePath, testjsonl.GeminiSessionJSON(
+	testkit.WriteSourceFile(t, sourcePath, testjsonl.GeminiSessionJSON(
 		sessionID,
 		"alias",
-		tsEarly,
-		tsEarlyS5,
+		testkit.TimeEarly,
+		testkit.TimeEarlyS5,
 		[]map[string]any{
-			testjsonl.GeminiUserMsg("u1", tsEarly, "hello gemini"),
-			testjsonl.GeminiAssistantMsg("a1", tsEarlyS5, "hi", nil),
+			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "hello gemini"),
+			testjsonl.GeminiAssistantMsg("a1", testkit.TimeEarlyS5, "hi", nil),
 		},
 	))
 
@@ -269,7 +270,7 @@ func TestGeminiProviderProjectMetadataChangesClassifyAndFingerprint(t *testing.T
 	fingerprintOne, err := provider.Fingerprint(t.Context(), found)
 	require.NoError(t, err)
 
-	writeSourceFile(t, projectsPath, `{"projects":{"/Users/alice/code/two":"alias"}}`)
+	testkit.WriteSourceFile(t, projectsPath, `{"projects":{"/Users/alice/code/two":"alias"}}`)
 	changed, err := provider.SourcesForChangedPath(
 		t.Context(),
 		ChangedPathRequest{Path: projectsPath, EventKind: "write", WatchRoot: root},
@@ -311,14 +312,14 @@ func TestGeminiProviderProjectMetadataChangesClassifyAndFingerprint(t *testing.T
 		geminiChatsDir,
 		"session-2026-06-19T12-00-gemini-hash-project.json",
 	)
-	writeSourceFile(t, hashSourcePath, testjsonl.GeminiSessionJSON(
+	testkit.WriteSourceFile(t, hashSourcePath, testjsonl.GeminiSessionJSON(
 		hashSessionID,
 		"hash-project",
-		tsEarly,
-		tsEarlyS5,
+		testkit.TimeEarly,
+		testkit.TimeEarlyS5,
 		[]map[string]any{
-			testjsonl.GeminiUserMsg("u1", tsEarly, "hello gemini"),
-			testjsonl.GeminiAssistantMsg("a1", tsEarlyS5, "hi", nil),
+			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "hello gemini"),
+			testjsonl.GeminiAssistantMsg("a1", testkit.TimeEarlyS5, "hi", nil),
 		},
 	))
 
@@ -330,7 +331,7 @@ func TestGeminiProviderProjectMetadataChangesClassifyAndFingerprint(t *testing.T
 	assert.Equal(t, "unknown", hashFoundBefore.ProjectHint)
 	fingerprintHashBefore := fingerprintSource(t, provider, hashFoundBefore)
 
-	writeSourceFile(t, filepath.Join(root, "trustedFolders.json"),
+	testkit.WriteSourceFile(t, filepath.Join(root, "trustedFolders.json"),
 		fmt.Sprintf(`{"trustedFolders":["%s"]}`, hashProjectPath))
 
 	hashFoundAfter, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
@@ -350,7 +351,7 @@ func TestGeminiProviderProjectMetadataChangesClassifyAndFingerprint(t *testing.T
 func writeUnrelatedProjectsEntry(t *testing.T, root string) {
 	t.Helper()
 
-	writeSourceFile(t, filepath.Join(root, "projects.json"),
+	testkit.WriteSourceFile(t, filepath.Join(root, "projects.json"),
 		`{"projects":{"/Users/alice/code/two":"alias","/Users/carol/code/three":"other-alias"}}`)
 }
 
@@ -360,7 +361,7 @@ func writeUnrelatedProjectsEntry(t *testing.T, root string) {
 func writeUnrelatedTrustedFolder(t *testing.T, root string) {
 	t.Helper()
 
-	writeSourceFile(t, filepath.Join(root, "trustedFolders.json"),
+	testkit.WriteSourceFile(t, filepath.Join(root, "trustedFolders.json"),
 		`{"trustedFolders":["/Users/dave/code/unrelated"]}`)
 }
 
@@ -384,7 +385,7 @@ func TestGeminiProviderFingerprintMatchesReconstructedSource(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sessionID := "gemini-reconstructed"
-	writeSourceFile(t, filepath.Join(root, "projects.json"),
+	testkit.WriteSourceFile(t, filepath.Join(root, "projects.json"),
 		`{"projects":{"/Users/alice/code/reconstructed":"alias"}}`)
 	sourcePath := filepath.Join(
 		root,
@@ -393,14 +394,14 @@ func TestGeminiProviderFingerprintMatchesReconstructedSource(t *testing.T) {
 		geminiChatsDir,
 		"session-2026-06-19T12-00-gemini-reconstructed.json",
 	)
-	writeSourceFile(t, sourcePath, testjsonl.GeminiSessionJSON(
+	testkit.WriteSourceFile(t, sourcePath, testjsonl.GeminiSessionJSON(
 		sessionID,
 		"alias",
-		tsEarly,
-		tsEarlyS5,
+		testkit.TimeEarly,
+		testkit.TimeEarlyS5,
 		[]map[string]any{
-			testjsonl.GeminiUserMsg("u1", tsEarly, "hello gemini"),
-			testjsonl.GeminiAssistantMsg("a1", tsEarlyS5, "hi", nil),
+			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "hello gemini"),
+			testjsonl.GeminiAssistantMsg("a1", testkit.TimeEarlyS5, "hi", nil),
 		},
 	))
 
@@ -443,14 +444,14 @@ func TestGeminiProviderParse(t *testing.T) {
 		geminiChatsDir,
 		"session-2026-06-19T12-00-gemini-provider.json",
 	)
-	writeSourceFile(t, sourcePath, testjsonl.GeminiSessionJSON(
+	testkit.WriteSourceFile(t, sourcePath, testjsonl.GeminiSessionJSON(
 		sessionID,
 		"my-project",
-		tsEarly,
-		tsEarlyS5,
+		testkit.TimeEarly,
+		testkit.TimeEarlyS5,
 		[]map[string]any{
-			testjsonl.GeminiUserMsg("u1", tsEarly, "hello gemini"),
-			testjsonl.GeminiAssistantMsg("a1", tsEarlyS5, "hi", nil),
+			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "hello gemini"),
+			testjsonl.GeminiAssistantMsg("a1", testkit.TimeEarlyS5, "hi", nil),
 		},
 	))
 
@@ -501,10 +502,10 @@ func TestGeminiProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testi
 			root, "tmp", dir, geminiChatsDir,
 			"session-2026-06-19T12-00-"+id+".json",
 		)
-		writeSourceFile(t, path, testjsonl.GeminiSessionJSON(
-			id, dir, tsEarly, tsEarlyS5,
+		testkit.WriteSourceFile(t, path, testjsonl.GeminiSessionJSON(
+			id, dir, testkit.TimeEarly, testkit.TimeEarlyS5,
 			[]map[string]any{
-				testjsonl.GeminiUserMsg("u1", tsEarly, "hello gemini"),
+				testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "hello gemini"),
 			},
 		))
 	}
@@ -592,9 +593,9 @@ func TestCopilotProviderSourceMethods(t *testing.T) {
 		`{"type":"assistant.message","data":{"content":"hi"},"timestamp":"2025-01-15T10:00:02Z"}`,
 		`{"type":"session.shutdown","data":{"modelMetrics":{"gpt-5":{"usage":{"inputTokens":100,"outputTokens":20,"cacheReadTokens":30,"cacheWriteTokens":10,"reasoningTokens":5}}}},"timestamp":"2025-01-15T10:00:03Z"}`,
 	}, "\n") + "\n"
-	writeSourceFile(t, barePath, content)
-	writeSourceFile(t, dirEvents, content)
-	writeSourceFile(t, workspacePath, "name: Workspace title\n")
+	testkit.WriteSourceFile(t, barePath, content)
+	testkit.WriteSourceFile(t, dirEvents, content)
+	testkit.WriteSourceFile(t, workspacePath, "name: Workspace title\n")
 
 	provider, ok := newTestProvider(AgentCopilot, ProviderConfig{
 		Roots:   []string{root},
@@ -643,7 +644,7 @@ func TestCopilotProviderSourceMethods(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, changed, 1)
 	assert.Equal(t, barePath, changed[0].DisplayPath)
-	writeSourceFile(t, dirEvents, content)
+	testkit.WriteSourceFile(t, dirEvents, content)
 
 	require.NoError(t, os.Remove(workspacePath))
 	changed, err = provider.SourcesForChangedPath(
@@ -653,7 +654,7 @@ func TestCopilotProviderSourceMethods(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, changed, 1)
 	assert.Equal(t, dirEvents, changed[0].DisplayPath)
-	writeSourceFile(t, workspacePath, "name: Workspace title\n")
+	testkit.WriteSourceFile(t, workspacePath, "name: Workspace title\n")
 
 	fingerprint, err := provider.Fingerprint(t.Context(), found)
 	require.NoError(t, err)
@@ -662,14 +663,14 @@ func TestCopilotProviderSourceMethods(t *testing.T) {
 	assert.Positive(t, fingerprint.MTimeNS)
 	assert.NotEmpty(t, fingerprint.Hash)
 
-	writeSourceFile(t, workspacePath, "name: Workspace other\n")
+	testkit.WriteSourceFile(t, workspacePath, "name: Workspace other\n")
 	// Equal-size writes can share a filesystem timestamp tick on Windows.
 	workspaceTime := time.Unix(0, fingerprint.MTimeNS).Add(time.Second)
 	require.NoError(t, os.Chtimes(workspacePath, workspaceTime, workspaceTime))
 	renamedFingerprint, err := provider.Fingerprint(t.Context(), found)
 	require.NoError(t, err)
 	assert.NotEqual(t, fingerprint.Hash, renamedFingerprint.Hash)
-	writeSourceFile(t, workspacePath, "name: Workspace title\n")
+	testkit.WriteSourceFile(t, workspacePath, "name: Workspace title\n")
 	fingerprint, err = provider.Fingerprint(t.Context(), found)
 	require.NoError(t, err)
 
@@ -700,11 +701,11 @@ func TestGeminiSubagentSources(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "tmp", "atlas", "chats", "parent01")
 	path := filepath.Join(dir, "worker01.jsonl")
-	writeSourceFile(t, path, `{"sessionId":"worker01","projectHash":"atlas","startTime":"2026-12-20T13:30:00Z"}
+	testkit.WriteSourceFile(t, path, `{"sessionId":"worker01","projectHash":"atlas","startTime":"2026-12-20T13:30:00Z"}
 {"id":"u1","timestamp":"2026-12-20T13:30:01Z","type":"user","content":"Read the file"}
 `)
 	for _, name := range []string{"notes.json", "worker02/deeper.jsonl"} {
-		writeSourceFile(t, filepath.Join(dir, name), "{}\n")
+		testkit.WriteSourceFile(t, filepath.Join(dir, name), "{}\n")
 	}
 	s := newGeminiSourceSet([]string{root})
 	refs, err := s.Discover(t.Context())
@@ -731,11 +732,11 @@ func TestGeminiSubagentSources(t *testing.T) {
 
 func TestGeminiProviderCwd(t *testing.T) {
 	root := t.TempDir()
-	writeSourceFile(t, filepath.Join(root, "projects.json"), `{"projects":{"/projects/shop":"named"}}`)
-	writeSourceFile(t, filepath.Join(root, "trustedFolders.json"), `{"trustedFolders":["/projects/docs"]}`)
+	testkit.WriteSourceFile(t, filepath.Join(root, "projects.json"), `{"projects":{"/projects/shop":"named"}}`)
+	testkit.WriteSourceFile(t, filepath.Join(root, "trustedFolders.json"), `{"trustedFolders":["/projects/docs"]}`)
 	folders := map[string]string{"named": "/projects/shop", geminiPathHash("/projects/shop"): "/projects/shop", geminiPathHash("/projects/docs"): "/projects/docs", "unmapped": ""}
 	for dir := range folders {
-		writeSourceFile(t, filepath.Join(root, "tmp", dir, geminiChatsDir, "session-2026-06-19T12-00-test.json"), `{"sessionId":"test","messages":[{"type":"user","content":"hello"}]}`)
+		testkit.WriteSourceFile(t, filepath.Join(root, "tmp", dir, geminiChatsDir, "session-2026-06-19T12-00-test.json"), `{"sessionId":"test","messages":[{"type":"user","content":"hello"}]}`)
 	}
 	provider, ok := newTestProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)

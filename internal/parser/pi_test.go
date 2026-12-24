@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // runPiParserTest creates a temp file with the given JSONL content and
@@ -21,7 +22,7 @@ import (
 // callers can verify downstream behavior without dealing with cwd extraction.
 func runPiParserTest(t *testing.T, content string) (*ParsedSession, []ParsedMessage) {
 	t.Helper()
-	path := createTestFile(t, "pi-session.jsonl", content)
+	path := testkit.CreateFile(t, "pi-session.jsonl", content)
 	sess, msgs, err := parsePiTestSession(t, path, "my_project", "local")
 	require.NoError(t, err)
 	return sess, msgs
@@ -66,9 +67,9 @@ func parsePiTestSession(
 // populated correctly from the pi fixture header (PRSR-01, PRSR-11, PRSR-10).
 func TestPiProviderParsesSessionHeader(t *testing.T) {
 	t.Parallel()
-	fixturePath := createTestFile(
+	fixturePath := testkit.CreateFile(
 		t, "pi-test-session-uuid.jsonl",
-		loadFixture(t, "pi/session.jsonl"),
+		testkit.Load(t, "pi/session.jsonl"),
 	)
 	sess, msgs, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
@@ -197,7 +198,7 @@ func TestPiProviderParsesOMPTitleSlotWinsOverSessionInfo(t *testing.T) {
 // only a title slot and no session header is still rejected.
 func TestPiProviderParsesOMPTitleSlotWithoutHeader(t *testing.T) {
 	t.Parallel()
-	path := createTestFile(t, "pi-session.jsonl",
+	path := testkit.CreateFile(t, "pi-session.jsonl",
 		`{"type":"title","v":1,"title":"orphan","updatedAt":"2026-07-03T06:30:58.508Z","pad":" "}`+"\n")
 	_, _, err := parsePiTestSession(t, path, "my_project", "local")
 	require.Error(t, err)
@@ -208,9 +209,9 @@ func TestPiProviderParsesOMPTitleSlotWithoutHeader(t *testing.T) {
 // (PRSR-02, PRSR-01).
 func TestPiProviderParsesUserMessages(t *testing.T) {
 	t.Parallel()
-	fixturePath := createTestFile(
+	fixturePath := testkit.CreateFile(
 		t, "pi-session.jsonl",
-		loadFixture(t, "pi/session.jsonl"),
+		testkit.Load(t, "pi/session.jsonl"),
 	)
 	sess, msgs, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
@@ -228,9 +229,9 @@ func TestPiProviderParsesUserMessages(t *testing.T) {
 // thinking, text, and tool call (PRSR-03, PRSR-04, PRSR-06).
 func TestPiProviderParsesAssistantMessages(t *testing.T) {
 	t.Parallel()
-	fixturePath := createTestFile(
+	fixturePath := testkit.CreateFile(
 		t, "pi-session.jsonl",
-		loadFixture(t, "pi/session.jsonl"),
+		testkit.Load(t, "pi/session.jsonl"),
 	)
 	_, msgs, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
@@ -268,9 +269,9 @@ func TestPiProviderParsesAssistantMessages(t *testing.T) {
 // correctly (PRSR-05).
 func TestPiProviderParsesToolResults(t *testing.T) {
 	t.Parallel()
-	fixturePath := createTestFile(
+	fixturePath := testkit.CreateFile(
 		t, "pi-session.jsonl",
-		loadFixture(t, "pi/session.jsonl"),
+		testkit.Load(t, "pi/session.jsonl"),
 	)
 	_, msgs, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
@@ -323,9 +324,9 @@ func TestPiProviderParsesStringContent(t *testing.T) {
 // TestPiProviderParsesThinkingBlocks verifies both explicit and redacted
 // thinking blocks (PRSR-06).
 func TestPiProviderParsesThinkingBlocks(t *testing.T) {
-	fixturePath := createTestFile(
+	fixturePath := testkit.CreateFile(
 		t, "pi-session.jsonl",
-		loadFixture(t, "pi/session.jsonl"),
+		testkit.Load(t, "pi/session.jsonl"),
 	)
 	_, msgs, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
@@ -365,9 +366,9 @@ func TestPiProviderParsesThinkingBlocks(t *testing.T) {
 // compaction entries are skipped entirely and do not inflate user counts.
 func TestPiProviderParsesUserMessageCount(t *testing.T) {
 	t.Parallel()
-	fixturePath := createTestFile(
+	fixturePath := testkit.CreateFile(
 		t, "pi-session.jsonl",
-		loadFixture(t, "pi/session.jsonl"),
+		testkit.Load(t, "pi/session.jsonl"),
 	)
 	sess, _, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
@@ -388,7 +389,7 @@ func TestPiProviderParsesUserMessageCountEmptyContent(t *testing.T) {
 {"type":"message","timestamp":"2025-01-01T10:00:02Z","message":{"role":"user","content":""},"id":"3"}
 {"type":"message","timestamp":"2025-01-01T10:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"response"}]},"id":"4"}`
 
-	fixturePath := createTestFile(t, "pi-empty-content.jsonl", fixture)
+	fixturePath := testkit.CreateFile(t, "pi-empty-content.jsonl", fixture)
 	sess, msgs, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
 
@@ -406,9 +407,9 @@ func TestPiProviderParsesUserMessageCountEmptyContent(t *testing.T) {
 // without returning an error.
 func TestPiProviderParsesSilentSkips(t *testing.T) {
 	t.Parallel()
-	fixturePath := createTestFile(
+	fixturePath := testkit.CreateFile(
 		t, "pi-session.jsonl",
-		loadFixture(t, "pi/session.jsonl"),
+		testkit.Load(t, "pi/session.jsonl"),
 	)
 	_, _, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err, "parser must succeed despite malformed/unknown lines")
@@ -424,7 +425,7 @@ func TestPiProviderParsesV1Session(t *testing.T) {
 		"",
 	}, "\n")
 
-	path := createTestFile(t, "v1-session.jsonl", v1Content)
+	path := testkit.CreateFile(t, "v1-session.jsonl", v1Content)
 	sess, _, err := parsePiTestSession(t, path, "v1_project", "local")
 	require.NoError(t, err)
 
@@ -440,7 +441,7 @@ func TestParsePiSession_V1MessageLineageStaysEmpty(t *testing.T) {
 		"",
 	}, "\n")
 
-	path := createTestFile(t, "v1-lineage.jsonl", content)
+	path := testkit.CreateFile(t, "v1-lineage.jsonl", content)
 	sess, msgs, err := parsePiTestSession(t, path, "v1_project", "local")
 	require.NoError(t, err)
 
@@ -455,9 +456,9 @@ func TestParsePiSession_V1MessageLineageStaysEmpty(t *testing.T) {
 // TestPiProviderParsesBranchedFrom verifies the exact ParentSessionID value
 // extracted from the branchedFrom field (PRSR-10).
 func TestPiProviderParsesBranchedFrom(t *testing.T) {
-	fixturePath := createTestFile(
+	fixturePath := testkit.CreateFile(
 		t, "pi-session.jsonl",
-		loadFixture(t, "pi/session.jsonl"),
+		testkit.Load(t, "pi/session.jsonl"),
 	)
 	sess, _, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
@@ -483,7 +484,7 @@ func parsePiLikeTestSession(
 ) (*ParsedSession, []ParsedMessage) {
 	t.Helper()
 
-	path := createTestFile(t, "pilike-session.jsonl", content)
+	path := testkit.CreateFile(t, "pilike-session.jsonl", content)
 	provider, ok := newTestProvider(agent, ProviderConfig{
 		Roots:   []string{filepath.Dir(filepath.Dir(path))},
 		Machine: "local",
@@ -713,9 +714,9 @@ func TestPiProviderKeepsReadableV1ParentAheadOfStructuralRecovery(t *testing.T) 
 	childPath := filepath.Join(root, "project", "structural-parent", "task", "run-0", "session.jsonl")
 	structuralParent := filepath.Join(root, "project", "structural-parent.jsonl")
 	explicitParent := filepath.Join(root, "explicit", "structural-parent.jsonl")
-	writeSourceFile(t, structuralParent, `{"type":"session","id":"structural-header"}`+"\n")
-	writeSourceFile(t, explicitParent, `{"type":"session"}`+"\n")
-	writeSourceFile(t, childPath, `{"type":"session","id":"child","parentSession":`+strconv.Quote(explicitParent)+"}\n")
+	testkit.WriteSourceFile(t, structuralParent, `{"type":"session","id":"structural-header"}`+"\n")
+	testkit.WriteSourceFile(t, explicitParent, `{"type":"session"}`+"\n")
+	testkit.WriteSourceFile(t, childPath, `{"type":"session","id":"child","parentSession":`+strconv.Quote(explicitParent)+"}\n")
 
 	provider, ok := newTestProvider(AgentPi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -821,7 +822,7 @@ func TestPiProviderOMPPathParentsUseTranscriptIdentity(t *testing.T) {
 			if tt.v1 {
 				parentHeader = `{"type":"session","version":1,"cwd":"/repos/example"}`
 			}
-			writeSourceFile(t, parentPath, strings.Join([]string{
+			testkit.WriteSourceFile(t, parentPath, strings.Join([]string{
 				"",
 				`{"type":"title","v":1,"title":"Parent title","pad":"   "}`,
 				parentHeader,
@@ -834,7 +835,7 @@ func TestPiProviderOMPPathParentsUseTranscriptIdentity(t *testing.T) {
 			}
 			parentJSON, err := json.Marshal(parentReference)
 			require.NoError(t, err)
-			writeSourceFile(t, childPath, strings.Join([]string{
+			testkit.WriteSourceFile(t, childPath, strings.Join([]string{
 				`{"type":"session","version":3,"id":"child-id","cwd":"/repos/example","parentSession":` + string(parentJSON) + `}`,
 				`{"type":"message","id":"child-message","message":{"role":"user","content":"child prompt"}}`,
 				"",
@@ -929,17 +930,17 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 			projectDir := filepath.Join(root, "project")
 			childPath := filepath.Join(projectDir, "structural-parent", "Worker.jsonl")
 			if tt.sibling != "" {
-				writeSourceFile(t, filepath.Join(filepath.Dir(childPath), tt.sibling),
+				testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(childPath), tt.sibling),
 					`{"type":"session","version":3,"id":"sibling-id","cwd":"/repos/example"}`+"\n")
 			}
-			writeSourceFile(t, filepath.Join(projectDir, "structural-parent.jsonl"),
+			testkit.WriteSourceFile(t, filepath.Join(projectDir, "structural-parent.jsonl"),
 				`{"type":"session","version":3,"id":"structural-id","cwd":"/repos/example"}`+"\n")
-			writeSourceFile(t, filepath.Join(projectDir, "alternate.jsonl"), strings.Join([]string{
+			testkit.WriteSourceFile(t, filepath.Join(projectDir, "alternate.jsonl"), strings.Join([]string{
 				`{"type":"title","v":1,"title":"Alternate","pad":"   "}`,
 				`{"type":"session","version":3,"id":"alternate-header-id","cwd":"/repos/example"}`,
 				"",
 			}, "\n"))
-			writeSourceFile(t, filepath.Join(root, "elsewhere", "structural-parent.jsonl"),
+			testkit.WriteSourceFile(t, filepath.Join(root, "elsewhere", "structural-parent.jsonl"),
 				`{"type":"session","version":3,"id":"referenced-header-id","cwd":"/repos/example"}`+"\n")
 			var lineage string
 			if tt.parentReference != "" {
@@ -952,7 +953,7 @@ func TestPiProviderOMPStructuralLineageHonorsExplicitParents(t *testing.T) {
 				require.NoError(t, err)
 				lineage += `,"branchedFrom":` + string(branchJSON)
 			}
-			writeSourceFile(t, childPath, strings.Join([]string{
+			testkit.WriteSourceFile(t, childPath, strings.Join([]string{
 				`{"type":"title","v":1,"title":"","pad":"   "}`,
 				`{"type":"session","version":3,"id":"child-id","cwd":"/repos/example"` + lineage + `}`,
 				`{"type":"message","id":"child-message","message":{"role":"user","content":"child prompt"}}`,
@@ -992,11 +993,11 @@ func TestPiProviderOMPInvalidParentTargetsKeepChildAvailable(t *testing.T) {
 			parentPath := filepath.Join(root, "project", "parent-target.jsonl")
 			childPath := filepath.Join(root, "project", "parent-target", "Worker.jsonl")
 			if !tt.missing {
-				writeSourceFile(t, parentPath, tt.content+"\n")
+				testkit.WriteSourceFile(t, parentPath, tt.content+"\n")
 			}
 			parentJSON, err := json.Marshal(parentPath)
 			require.NoError(t, err)
-			writeSourceFile(t, childPath, strings.Join([]string{
+			testkit.WriteSourceFile(t, childPath, strings.Join([]string{
 				`{"type":"session","version":3,"id":"child-id","cwd":"/repos/example","parentSession":` + string(parentJSON) + `}`,
 				`{"type":"message","id":"child-message","message":{"role":"user","content":"child remains readable"}}`,
 				"",
@@ -1042,7 +1043,7 @@ func TestPiProviderOMPPathParentDoesNotLinkToChild(t *testing.T) {
 			if tt.v1 {
 				idField = ""
 			}
-			writeSourceFile(t, childPath, strings.Join([]string{
+			testkit.WriteSourceFile(t, childPath, strings.Join([]string{
 				`{"type":"session","cwd":"/repos/example","parentSession":` + string(parentJSON) + idField + `}`,
 				`{"type":"message","message":{"role":"user","content":"child prompt"}}`,
 				"",
@@ -1203,7 +1204,7 @@ func TestPiProviderParsesIOError(t *testing.T) {
 		header := `{"type":"session","id":"pipe-sess","timestamp":"2025-01-01T10:00:00Z","cwd":"/Users/alice/code/my-project"}` + "\n"
 		msg := `{"type":"message","id":"entry-1","timestamp":"2025-01-01T10:00:01Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}` + "\n"
 
-		path := createTestFile(t, "pi-clean-read.jsonl", header+msg)
+		path := testkit.CreateFile(t, "pi-clean-read.jsonl", header+msg)
 		sess, msgs, parseErr := parsePiTestSession(t, path, "my_project", "local")
 
 		require.NoError(t, parseErr, "clean read must not produce an error")
@@ -1407,14 +1408,14 @@ func TestPiProviderParsesErrorCases(t *testing.T) {
 	})
 
 	t.Run("empty file", func(t *testing.T) {
-		path := createTestFile(t, "empty.jsonl", "")
+		path := testkit.CreateFile(t, "empty.jsonl", "")
 		_, _, err := parsePiTestSession(t, path, "proj", "local")
 		assert.Error(t, err, "empty file (no session header) must return error")
 	})
 
 	t.Run("not a pi session", func(t *testing.T) {
 		content := `{"type":"message","id":"entry-1","timestamp":"2025-01-01T10:00:00Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}` + "\n"
-		path := createTestFile(t, "not-pi.jsonl", content)
+		path := testkit.CreateFile(t, "not-pi.jsonl", content)
 		_, _, err := parsePiTestSession(t, path, "proj", "local")
 		assert.Error(t, err, "file without session header must return error")
 	})
@@ -1425,7 +1426,7 @@ func TestPiProviderParsesErrorCases(t *testing.T) {
 		header := `{"type":"session","id":"ws-sess","timestamp":"2025-06-01T10:00:00Z","cwd":"/Users/alice/code/my-project"}`
 		msg := `{"type":"message","id":"m1","timestamp":"2025-06-01T10:01:00Z","message":{"role":"user","content":"hello"}}`
 		content := "   \n\t\n" + header + "\n" + msg + "\n"
-		path := createTestFile(t, "ws-leading.jsonl", content)
+		path := testkit.CreateFile(t, "ws-leading.jsonl", content)
 		sess, msgs, err := parsePiTestSession(t, path, "proj", "local")
 		require.NoError(t, err, "whitespace-only leading lines must not cause parse failure")
 		assert.Equal(t, "pi:ws-sess", sess.ID)
@@ -1439,9 +1440,9 @@ func TestPiProviderParsesErrorCases(t *testing.T) {
 // Without this, the usage dashboard reports $0 for pi sessions.
 func TestPiProviderParsesTokenUsageFromFixture(t *testing.T) {
 	t.Parallel()
-	fixturePath := createTestFile(
+	fixturePath := testkit.CreateFile(
 		t, "pi-session.jsonl",
-		loadFixture(t, "pi/session.jsonl"),
+		testkit.Load(t, "pi/session.jsonl"),
 	)
 	sess, msgs, err := parsePiTestSession(t, fixturePath, "", "local")
 	require.NoError(t, err)
@@ -2007,7 +2008,7 @@ func TestPiInheritedMessages(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			path := createTestFile(t, "fork.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"child","timestamp":"2026-10-15T10:00:00Z","%s":"parent.jsonl"}
+			path := testkit.CreateFile(t, "fork.jsonl", fmt.Sprintf(`{"type":"session","version":3,"id":"child","timestamp":"2026-10-15T10:00:00Z","%s":"parent.jsonl"}
 {"type":"message","id":"a","timestamp":"2026-10-13T10:00:00Z","message":{"role":"assistant","content":"answer","model":"custom","usage":{"input":10,"output":5}}}
 {"type":"usage","id":"d","timestamp":"2026-10-14T10:00:03Z","model":"custom","usage":{"input":2,"output":1}}
 {"type":"message","id":"e","timestamp":"2026-10-15T10:00:05Z","message":{"role":"user","content":"continue"}}

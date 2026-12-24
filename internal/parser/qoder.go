@@ -283,8 +283,7 @@ func retagQoderToolCalls(messages []ParsedMessage, sessionID string) {
 		for j := range messages[i].ToolCalls {
 			subagentID := messages[i].ToolCalls[j].SubagentSessionID
 			if strings.HasPrefix(subagentID, "agent-") {
-				messages[i].ToolCalls[j].SubagentSessionID =
-					sessionID + ":subagent:" + subagentID
+				messages[i].ToolCalls[j].SubagentSessionID = sessionID + ":subagent:" + subagentID
 			}
 		}
 	}

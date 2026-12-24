@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 const cortexTestUUID = "11111111-2222-3333-4444-555555555555"
@@ -52,7 +53,7 @@ func parseCortexSessionForTest(
 func TestParseCortexSession_Basic(t *testing.T) {
 	t.Parallel()
 	content := minimalCortexSession(cortexTestUUID)
-	path := createTestFile(t, cortexTestUUID+".json", content)
+	path := testkit.CreateFile(t, cortexTestUUID+".json", content)
 
 	sess, msgs, err := parseCortexSessionForTest(t, path, "local")
 	require.NoError(t, err)
@@ -62,7 +63,7 @@ func TestParseCortexSession_Basic(t *testing.T) {
 		"cortex:"+cortexTestUUID, "project", AgentCortex,
 	)
 	assert.Equal(t, "Hello Cortex", sess.FirstMessage)
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	assert.Equal(t, 1, sess.UserMessageCount)
 
 	require.Len(t, msgs, 2)
@@ -73,7 +74,7 @@ func TestParseCortexSession_Basic(t *testing.T) {
 func TestParseCortexSession_EmptySessionID(t *testing.T) {
 	t.Parallel()
 	content := `{"session_id": "", "history": []}`
-	path := createTestFile(t, "empty.json", content)
+	path := testkit.CreateFile(t, "empty.json", content)
 
 	sess, msgs, err := parseCortexSessionForTest(t, path, "local")
 	require.NoError(t, err)
@@ -106,7 +107,7 @@ func TestParseCortexSession_SkipsInternalBlocks(t *testing.T) {
 	]
 }`
 
-	path := createTestFile(t, cortexTestUUID+".json", content)
+	path := testkit.CreateFile(t, cortexTestUUID+".json", content)
 	sess, msgs, err := parseCortexSessionForTest(t, path, "local")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
@@ -152,12 +153,12 @@ func TestParseCortexSession_ToolUse(t *testing.T) {
 	]
 }`
 
-	path := createTestFile(t, cortexTestUUID+".json", content)
+	path := testkit.CreateFile(t, cortexTestUUID+".json", content)
 	sess, msgs, err := parseCortexSessionForTest(t, path, "local")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 
-	assertMessageCount(t, sess.MessageCount, 3)
+	testkit.AssertMessageCount(t, sess.MessageCount, 3)
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, "Read main.go", sess.FirstMessage)
 	require.Len(t, msgs, 3)
@@ -201,7 +202,7 @@ func TestParseCortexSession_SplitHistoryJSONL(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	require.Len(t, msgs, 2)
 	assertMessage(t, msgs[0], RoleUser, "Hello from JSONL")
 	assertMessage(t, msgs[1], RoleAssistant, "Got it")
@@ -282,13 +283,13 @@ func TestParseCortexSession_FirstUserTurnSystemOnly(t *testing.T) {
 	]
 }`
 
-	path := createTestFile(t, cortexTestUUID+".json", content)
+	path := testkit.CreateFile(t, cortexTestUUID+".json", content)
 	sess, msgs, err := parseCortexSessionForTest(t, path, "local")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 
 	// First system-only turn skipped.
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Real prompt", sess.FirstMessage)
 	assertMessage(t, msgs[0], RoleUser, "Real prompt")

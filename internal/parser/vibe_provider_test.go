@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestVibeProviderSourceMethods(t *testing.T) {
@@ -15,12 +16,12 @@ func TestVibeProviderSourceMethods(t *testing.T) {
 	sessionDir := "session_20260613_123456_abc123def"
 	messagesPath := filepath.Join(root, sessionDir, "messages.jsonl")
 	metaPath := filepath.Join(root, sessionDir, "meta.json")
-	writeSourceFile(t, messagesPath, vibeProviderMessagesFixture("provider question"))
-	writeSourceFile(t, metaPath, vibeProviderMetaFixture("uuid-1234", "Provider title"))
-	writeSourceFile(t, filepath.Join(root, "scratch", "messages.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "session_missing_messages", "meta.json"), "{}\n")
+	testkit.WriteSourceFile(t, messagesPath, vibeProviderMessagesFixture("provider question"))
+	testkit.WriteSourceFile(t, metaPath, vibeProviderMetaFixture("uuid-1234", "Provider title"))
+	testkit.WriteSourceFile(t, filepath.Join(root, "scratch", "messages.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "session_missing_messages", "meta.json"), "{}\n")
 	nestedPath := filepath.Join(root, "nested", "session_20260613_123456_nested", "messages.jsonl")
-	writeSourceFile(t, nestedPath, vibeProviderMessagesFixture("nested"))
+	testkit.WriteSourceFile(t, nestedPath, vibeProviderMessagesFixture("nested"))
 
 	provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 		Roots:   []string{root},
@@ -157,7 +158,7 @@ func TestVibeProviderDiscoversSymlinkedSessionDirectory(t *testing.T) {
 	targetDir := filepath.Join(targetRoot, sessionDir)
 	sourceDir := filepath.Join(root, sessionDir)
 	sourcePath := filepath.Join(sourceDir, "messages.jsonl")
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(targetDir, "messages.jsonl"),
 		vibeProviderMessagesFixture("from symlink"),
@@ -210,7 +211,7 @@ func TestVibeProviderStreamingDiscoveryPropagatesSessionSymlinkErrors(t *testing
 		path := filepath.Join(
 			root, "session_20260613_123456_healthy", "messages.jsonl",
 		)
-		writeSourceFile(t, path, vibeProviderMessagesFixture("healthy question"))
+		testkit.WriteSourceFile(t, path, vibeProviderMessagesFixture("healthy question"))
 		return path
 	}
 
@@ -277,8 +278,8 @@ func TestVibeProviderParse(t *testing.T) {
 	sessionDir := "session_20260613_123456_abc123def"
 	messagesPath := filepath.Join(root, sessionDir, "messages.jsonl")
 	metaPath := filepath.Join(root, sessionDir, "meta.json")
-	writeSourceFile(t, messagesPath, vibeProviderMessagesFixture("parse question"))
-	writeSourceFile(t, metaPath, vibeProviderMetaFixture("uuid-1234", "Provider title"))
+	testkit.WriteSourceFile(t, messagesPath, vibeProviderMessagesFixture("parse question"))
+	testkit.WriteSourceFile(t, metaPath, vibeProviderMetaFixture("uuid-1234", "Provider title"))
 
 	provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 		Roots:   []string{root},
@@ -326,8 +327,8 @@ func TestVibeProviderParseEmitsUsageEvents(t *testing.T) {
 	sessionID := "uuid-1234"
 	messagesPath := filepath.Join(root, sessionDir, "messages.jsonl")
 	metaPath := filepath.Join(root, sessionDir, "meta.json")
-	writeSourceFile(t, messagesPath, vibeProviderMessagesFixture("provider question"))
-	writeSourceFile(t, metaPath, vibeProviderMetaWithStatsFixture(sessionID, "Provider title"))
+	testkit.WriteSourceFile(t, messagesPath, vibeProviderMessagesFixture("provider question"))
+	testkit.WriteSourceFile(t, metaPath, vibeProviderMetaWithStatsFixture(sessionID, "Provider title"))
 
 	provider, ok := newTestProvider(AgentVibe, ProviderConfig{
 		Roots:   []string{root},

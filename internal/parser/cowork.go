@@ -376,8 +376,7 @@ func applyCoworkIdentity(
 				}
 				for r := range tc.ResultEvents {
 					if tc.ResultEvents[r].SubagentSessionID != "" {
-						tc.ResultEvents[r].SubagentSessionID =
-							coworkIDPrefix + tc.ResultEvents[r].SubagentSessionID
+						tc.ResultEvents[r].SubagentSessionID = coworkIDPrefix + tc.ResultEvents[r].SubagentSessionID
 					}
 				}
 			}

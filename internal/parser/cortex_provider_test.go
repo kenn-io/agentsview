@@ -7,13 +7,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestCortexProviderWatchRootsStayBounded(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	transcript := filepath.Join(root, cortexTestUUID+".json")
-	writeSourceFile(t, transcript, "{}\n")
+	testkit.WriteSourceFile(t, transcript, "{}\n")
 	companionCalls := 0
 	provider := &cortexProvider{
 		Def:  AgentDef{Type: AgentCortex},
@@ -54,12 +55,12 @@ func TestCortexProviderSourceMethods(t *testing.T) {
 	otherID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
 	otherPath := filepath.Join(root, otherID+".json")
-	writeSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))
-	writeSourceFile(t, otherPath, minimalCortexSession(otherID))
-	writeSourceFile(t, filepath.Join(root, cortexTestUUID+".history.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, cortexTestUUID+".back.123.json"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "has spaces.json"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "nested", cortexTestUUID+".json"), "{}\n")
+	testkit.WriteSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))
+	testkit.WriteSourceFile(t, otherPath, minimalCortexSession(otherID))
+	testkit.WriteSourceFile(t, filepath.Join(root, cortexTestUUID+".history.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, cortexTestUUID+".back.123.json"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "has spaces.json"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", cortexTestUUID+".json"), "{}\n")
 
 	provider, ok := newTestProvider(AgentCortex, ProviderConfig{
 		Roots:   []string{root},
@@ -126,11 +127,11 @@ func TestCortexProviderClassifiesAndFingerprintsHistoryCompanion(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
 	historyPath := filepath.Join(root, cortexTestUUID+".history.jsonl")
-	writeSourceFile(t, sourcePath, `{
+	testkit.WriteSourceFile(t, sourcePath, `{
 		"session_id":"`+cortexTestUUID+`",
 		"working_directory":"/home/user/project"
 	}`)
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		historyPath,
 		`{"role":"user","id":"m1","content":[{"type":"text","text":"from history"}]}`+"\n",
@@ -156,7 +157,7 @@ func TestCortexProviderClassifiesAndFingerprintsHistoryCompanion(t *testing.T) {
 	assert.Equal(t, sourcePath, before.Key)
 	assert.NotEmpty(t, before.Hash)
 
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		historyPath,
 		`{"role":"user","id":"m1","content":[{"type":"text","text":"updated history"}]}`+"\n",
@@ -183,7 +184,7 @@ func TestCortexProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
 	targetRoot := t.TempDir()
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
 	targetPath := filepath.Join(targetRoot, cortexTestUUID+".json")
-	writeSourceFile(t, targetPath, minimalCortexSession(cortexTestUUID))
+	testkit.WriteSourceFile(t, targetPath, minimalCortexSession(cortexTestUUID))
 	if err := os.Symlink(targetPath, sourcePath); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -211,7 +212,7 @@ func TestCortexProviderParse(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
-	writeSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))
+	testkit.WriteSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))
 
 	provider, ok := newTestProvider(AgentCortex, ProviderConfig{
 		Roots:   []string{root},
@@ -248,7 +249,7 @@ func TestCortexProviderFingerprintIncludesContentHash(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, cortexTestUUID+".json")
-	writeSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))
+	testkit.WriteSourceFile(t, sourcePath, minimalCortexSession(cortexTestUUID))
 
 	provider, ok := newTestProvider(AgentCortex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)

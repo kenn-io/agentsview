@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // newQwenPawTestProvider builds a concrete qwenPawProvider for the given
@@ -161,17 +162,17 @@ func TestParseQwenPawSession_BasicUserAssistant(t *testing.T) {
 		"qwenpaw:default:default_1776607601691", "default", AgentQwenPaw,
 	)
 	assert.Equal(t, "你好", sess.FirstMessage)
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	assert.Equal(t, 1, sess.UserMessageCount)
 
 	wantStart := time.Date(
 		2026, 4, 19, 22, 37, 34, 4_000_000, time.Local, //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
 	)
-	assertTimestamp(t, sess.StartedAt, wantStart)
+	testkit.AssertTimestamp(t, sess.StartedAt, wantStart)
 	wantEnd := time.Date(
 		2026, 4, 19, 22, 37, 35, 123_000_000, time.Local, //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
 	)
-	assertTimestamp(t, sess.EndedAt, wantEnd)
+	testkit.AssertTimestamp(t, sess.EndedAt, wantEnd)
 
 	require.Len(t, msgs, 2)
 	assert.Equal(t, RoleUser, msgs[0].Role)
@@ -255,7 +256,7 @@ func TestParseQwenPawSession_EmptyContentArray(t *testing.T) {
 	sess, msgs, err := parseQwenPawTestSession(t, path, "default", "local")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	assertMessageCount(t, sess.MessageCount, 1)
+	testkit.AssertMessageCount(t, sess.MessageCount, 1)
 	require.Len(t, msgs, 1)
 	assert.Empty(t, msgs[0].Content)
 }
@@ -270,10 +271,10 @@ func TestParseQwenPawSession_MissingTimestamp(t *testing.T) {
 	sess, msgs, err := parseQwenPawTestSession(t, path, "default", "local")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	assertZeroTimestamp(t, sess.StartedAt, "StartedAt")
-	assertZeroTimestamp(t, sess.EndedAt, "EndedAt")
+	testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
+	testkit.AssertZeroTimestamp(t, sess.EndedAt, "EndedAt")
 	require.Len(t, msgs, 1)
-	assertZeroTimestamp(t, msgs[0].Timestamp, "msg timestamp")
+	testkit.AssertZeroTimestamp(t, msgs[0].Timestamp, "msg timestamp")
 }
 
 func TestParseQwenPawSession_NonexistentFile(t *testing.T) {
@@ -374,7 +375,7 @@ func TestParseQwenPawSession_EmptyContentArrayTopLevel(t *testing.T) {
 	sess, msgs, err := parseQwenPawTestSession(t, path, "default", "local")
 	require.NoError(t, err)
 	require.NotNil(t, sess)
-	assertMessageCount(t, sess.MessageCount, 0)
+	testkit.AssertMessageCount(t, sess.MessageCount, 0)
 	assert.Nil(t, msgs)
 }
 
@@ -394,7 +395,7 @@ func TestParseQwenPawSession_SkipsNonMessageEntries(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Equal(t, 1, sess.MalformedLines)
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	require.Len(t, msgs, 2)
 }
 

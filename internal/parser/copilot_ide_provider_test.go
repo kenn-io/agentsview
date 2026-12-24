@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestVSCodeCopilotProviderSourceMethods(t *testing.T) {
@@ -19,10 +20,10 @@ func TestVSCodeCopilotProviderSourceMethods(t *testing.T) {
 	chatDir := filepath.Join(hashDir, "chatSessions")
 	jsonPath := filepath.Join(chatDir, sessionID+".json")
 	jsonlPath := filepath.Join(chatDir, sessionID+".jsonl")
-	writeSourceFile(t, filepath.Join(hashDir, "workspace.json"),
+	testkit.WriteSourceFile(t, filepath.Join(hashDir, "workspace.json"),
 		`{"folder":"file:///Users/alice/code/copilot-app"}`)
-	writeSourceFile(t, jsonPath, `{"version":3,"sessionId":"`+sessionID+`","requests":[]}`)
-	writeSourceFile(t, jsonlPath, strings.Join([]string{
+	testkit.WriteSourceFile(t, jsonPath, `{"version":3,"sessionId":"`+sessionID+`","requests":[]}`)
+	testkit.WriteSourceFile(t, jsonlPath, strings.Join([]string{
 		`{"kind":0,"v":{"version":3,"sessionId":"` + sessionID + `","creationDate":1770650022790,"requests":[]}}`,
 		`{"kind":2,"k":["requests"],"v":[{"requestId":"req1","timestamp":1770650031889,"message":{"text":"Hello VS Code","parts":[]},"response":[{"value":"Hi from VS Code"}],"modelId":"copilot/claude-opus-4.8","result":{"metadata":{"promptTokens":42,"outputTokens":7,"resolvedModel":"claude-opus-4-8"}}}]}`,
 	}, "\n")+"\n")
@@ -108,11 +109,11 @@ func TestVSCodeCopilotProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
 		"emptyWindowChatSessions",
 		"deleted-global.json",
 	)
-	writeSourceFile(t, workspacePath,
+	testkit.WriteSourceFile(t, workspacePath,
 		`{"folder":"file:///Users/alice/code/copilot-app"}`)
-	writeSourceFile(t, jsonlPath, vscodeCopilotProviderJSONL("deleted-jsonl", "Hello deleted"))
-	writeSourceFile(t, jsonPath, vscodeCopilotProviderJSON("fallback-json", "Hello fallback"))
-	writeSourceFile(t, globalPath, vscodeCopilotProviderJSON("deleted-global", "Hello global"))
+	testkit.WriteSourceFile(t, jsonlPath, vscodeCopilotProviderJSONL("deleted-jsonl", "Hello deleted"))
+	testkit.WriteSourceFile(t, jsonPath, vscodeCopilotProviderJSON("fallback-json", "Hello fallback"))
+	testkit.WriteSourceFile(t, globalPath, vscodeCopilotProviderJSON("deleted-global", "Hello global"))
 
 	provider, ok := newTestProvider(AgentVSCodeCopilot, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -128,7 +129,7 @@ func TestVSCodeCopilotProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
 	require.Len(t, metadataChanged, 2)
 	beforeMetadata, err := provider.Fingerprint(t.Context(), metadataChanged[0])
 	require.NoError(t, err)
-	writeSourceFile(t, workspacePath,
+	testkit.WriteSourceFile(t, workspacePath,
 		`{"folder":"file:///Users/alice/code/copilot-renamed-app"}`)
 	afterMetadata, err := provider.Fingerprint(t.Context(), metadataChanged[0])
 	require.NoError(t, err)
@@ -161,7 +162,7 @@ func TestVisualStudioCopilotProviderSourceMethods(t *testing.T) {
 		root,
 		"20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl",
 	)
-	writeSourceFile(t, tracePath, strings.Join([]string{
+	testkit.WriteSourceFile(t, tracePath, strings.Join([]string{
 		vsCopilotTraceLineJSON(conversationID,
 			"execute_tool run_command_in_terminal",
 			"1781293588624985000", "1781293588769581200",
@@ -254,7 +255,7 @@ func TestVisualStudioCopilotProviderClassifiesDeletedTraceAndFansOutPhysicalTrac
 		root,
 		"20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl",
 	)
-	writeSourceFile(t, tracePath, strings.Join([]string{
+	testkit.WriteSourceFile(t, tracePath, strings.Join([]string{
 		vsCopilotTraceLineJSON(firstConversationID,
 			"execute_tool run_command_in_terminal",
 			"1781293588624985000", "1781293588769581200",
@@ -334,7 +335,7 @@ func TestVisualStudioCopilotProviderTombstonesDeletedVS2026SessionFile(
 		root, ".vs", "SampleApp", "copilot-chat", "thread", "sessions",
 		conversationID,
 	)
-	writeSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
+	testkit.WriteSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
 		conversationID,
 		"chat gpt-5.5", "1781293600000000000", "1781293610000000000",
 		map[string]string{
@@ -388,8 +389,8 @@ func TestVisualStudioCopilotProviderCanonicalizesVS2026SessionFileIDCase(
 		root,
 		"20260612T194439_257709a3_VSGitHubCopilot_traces.jsonl",
 	)
-	writeSourceFile(t, legacyPath, traceData)
-	writeSourceFile(t, sessionPath, traceData)
+	testkit.WriteSourceFile(t, legacyPath, traceData)
+	testkit.WriteSourceFile(t, sessionPath, traceData)
 	older := time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC)
 	newer := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
 	require.NoError(t, os.Chtimes(legacyPath, older, older))
@@ -426,7 +427,7 @@ func TestVisualStudioCopilotProviderTombstonesUppercaseVS2026SessionFileID(
 		root, ".vs", "SampleApp", "copilot-chat", "thread", "sessions",
 		strings.ToUpper(conversationID),
 	)
-	writeSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
+	testkit.WriteSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
 		conversationID,
 		"chat gpt-5.5", "1781293600000000000", "1781293610000000000",
 		map[string]string{
@@ -490,7 +491,7 @@ func TestVisualStudioCopilotProviderSupportsVS2026RootModes(
 			"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"Run the tests."}]}]`,
 		},
 	) + "\n"
-	writeSourceFile(t, sessionPath, traceData)
+	testkit.WriteSourceFile(t, sessionPath, traceData)
 
 	virtualPath := VisualStudioCopilotVirtualPath(sessionPath, conversationID)
 	cases := []struct {
@@ -595,7 +596,7 @@ func TestVisualStudioCopilotProviderClassifiesMixedCaseVS2026Layout(
 		root, ".VS", "SampleApp", "Copilot-Chat", "thread", "Sessions",
 		conversationID,
 	)
-	writeSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
+	testkit.WriteSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
 		conversationID,
 		"chat gpt-5.5", "1781293600000000000", "1781293610000000000",
 		map[string]string{
@@ -648,7 +649,7 @@ func TestVisualStudioCopilotProviderDiscoversMixedCaseVS2026Layout(
 		vsRoot, "SampleApp", "Copilot-Chat", "thread", "Sessions",
 		conversationID,
 	)
-	writeSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
+	testkit.WriteSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
 		conversationID,
 		"chat gpt-5.5", "1781293600000000000", "1781293610000000000",
 		map[string]string{
@@ -724,7 +725,7 @@ func TestVisualStudioCopilotProviderDiscoversSymlinkedVS2026Dirs(
 	))
 
 	conversationID := "5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20"
-	writeSourceFile(t, filepath.Join(targetSessionsRoot, conversationID),
+	testkit.WriteSourceFile(t, filepath.Join(targetSessionsRoot, conversationID),
 		vsCopilotTraceLineJSON(
 			conversationID,
 			"chat gpt-5.5", "1781293600000000000", "1781293610000000000",
@@ -796,8 +797,8 @@ func TestVisualStudioCopilotProviderCanonicalizesMixedLegacyAndVS2026Sources(
 			"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"Run the tests."}]}]`,
 		},
 	) + "\n"
-	writeSourceFile(t, legacyPath, traceData)
-	writeSourceFile(t, sessionPath, traceData)
+	testkit.WriteSourceFile(t, legacyPath, traceData)
+	testkit.WriteSourceFile(t, sessionPath, traceData)
 
 	older := time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC)
 	newer := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
@@ -830,7 +831,7 @@ func TestVisualStudioCopilotProviderDeletesVS2026SessionTombstone(
 		root, ".vs", "SampleApp", "copilot-chat", "thread", "sessions",
 		conversationID,
 	)
-	writeSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
+	testkit.WriteSourceFile(t, sessionPath, vsCopilotTraceLineJSON(
 		conversationID,
 		"chat gpt-5.5", "1781293600000000000", "1781293610000000000",
 		map[string]string{
@@ -902,8 +903,8 @@ func TestVisualStudioCopilotProviderRecanonicalizesDeletedVS2026Session(
 			"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"Run the tests."}]}]`,
 		},
 	) + "\n"
-	writeSourceFile(t, legacyPath, traceData)
-	writeSourceFile(t, sessionPath, traceData)
+	testkit.WriteSourceFile(t, legacyPath, traceData)
+	testkit.WriteSourceFile(t, sessionPath, traceData)
 
 	older := time.Date(2026, 6, 12, 0, 0, 0, 0, time.UTC)
 	newer := time.Date(2026, 6, 13, 0, 0, 0, 0, time.UTC)
@@ -992,7 +993,7 @@ func TestVisualStudioCopilotProviderRejectsOutsideVS2026SessionLayout(
 		conversationID,
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(invalidPath), 0o755))
-	writeSourceFile(t, invalidPath, vsCopilotTraceLineJSON(
+	testkit.WriteSourceFile(t, invalidPath, vsCopilotTraceLineJSON(
 		conversationID,
 		"chat gpt-5.5", "1781293600000000000", "1781293610000000000",
 		map[string]string{
@@ -1030,7 +1031,7 @@ func TestVisualStudioCopilotProviderRejectsNonGUIDVS2026SessionFileNames(
 		root, ".vs", "SampleApp", "copilot-chat", "thread", "sessions",
 		invalidName,
 	)
-	writeSourceFile(t, invalidPath, vsCopilotTraceLineJSON(
+	testkit.WriteSourceFile(t, invalidPath, vsCopilotTraceLineJSON(
 		"5bc5f6d7-9a6e-4f9c-8f3c-b7be2e7d9f20",
 		"chat gpt-5.5", "1781293600000000000", "1781293610000000000",
 		map[string]string{

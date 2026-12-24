@@ -1392,8 +1392,7 @@ func applyHermesStateMetadata(
 		sess.PeakContextTokens = ctx
 		sess.HasPeakContextTokens = true
 	}
-	sess.aggregateTokenPresenceKnown =
-		sess.HasTotalOutputTokens || sess.HasPeakContextTokens
+	sess.aggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens
 
 	if selectedPath != "" {
 		if info, err := os.Stat(selectedPath); err == nil {

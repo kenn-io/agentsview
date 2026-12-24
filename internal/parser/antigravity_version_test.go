@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // agyBaselineCreateStatements are the exact CREATE statements of the verified
@@ -45,14 +46,14 @@ func createAntigravityBaselineSchemaDB(t *testing.T, path string) {
 	require.NoError(t, err, "open")
 	defer db.Close()
 	for _, stmt := range agyBaselineCreateStatements {
-		mustExec(t, db, stmt)
+		testkit.MustExec(t, db, stmt)
 	}
-	mustExec(t, db, "PRAGMA user_version = 1")
+	testkit.MustExec(t, db, "PRAGMA user_version = 1")
 
-	mustExec(t, db,
+	testkit.MustExec(t, db,
 		"INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)",
 		0, 14, agTestUserStep(1779000000, "user prompt text goes here"))
-	mustExec(t, db,
+	testkit.MustExec(t, db,
 		"INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)",
 		1, 15, agTestPlannerStep(1779000100, "assistant reply content body", ""))
 }
@@ -71,7 +72,7 @@ func openSchemaDB(
 		_, err := build.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, "exec %q", stmt)
 	}
-	_, err = build.ExecContext(t.Context(), "PRAGMA user_version = "+itoa(userVersion))
+	_, err = build.ExecContext(t.Context(), "PRAGMA user_version = "+testkit.Itoa(userVersion))
 	require.NoError(t, err, "set user_version")
 	require.NoError(t, build.Close(), "close build")
 
@@ -238,7 +239,7 @@ func TestAntigravitySchemaFingerprintCases(t *testing.T) {
 	}
 	for i, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(dir, itoa(i)+".db")
+			path := filepath.Join(dir, testkit.Itoa(i)+".db")
 			db := openSchemaDB(t, path, tt.userVersion, tt.stmts...)
 			defer db.Close()
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func hermesRawFixtureProvider(t *testing.T, roots ...string) Provider {
@@ -43,7 +44,7 @@ func TestHermesRawCaptureCompleteHomeAndStableAnchor(t *testing.T) {
 		return d.Sources[0]
 	}
 	first := discover()
-	canonical := canonicalRawCaptureTestPath(t, root)
+	canonical := testkit.CanonicalPath(t, root)
 	assert.Equal(t, filepath.Join(canonical, "state.db"), first.Key)
 	plan, ok, err := ResolveRawCapturePlan(t.Context(), p, first)
 	require.NoError(t, err)
@@ -98,8 +99,8 @@ func TestHermesRawCaptureRootAliasesAndFirstOwner(t *testing.T) {
 			plan, ok, err := ResolveRawCapturePlan(t.Context(), p, d.Sources[0])
 			require.NoError(t, err)
 			require.True(t, ok)
-			assert.Equal(t, canonicalRawCaptureTestPath(t, filepath.Join(root, tc.owner)), plan.ConfiguredRoot)
-			assert.Equal(t, canonicalRawCaptureTestPath(t, root), plan.CaptureRoot)
+			assert.Equal(t, testkit.CanonicalPath(t, filepath.Join(root, tc.owner)), plan.ConfiguredRoot)
+			assert.Equal(t, testkit.CanonicalPath(t, root), plan.CaptureRoot)
 			configured := p.(interface{ ConfiguredRoots() []string }).ConfiguredRoots()
 			assert.Equal(t, filepath.Clean(filepath.Join(root, tc.owner)), configured[0])
 		})
@@ -123,13 +124,13 @@ func TestHermesRawCaptureProfilesAndEvents(t *testing.T) {
 		plan, ok, err := ResolveRawCapturePlan(t.Context(), p, s)
 		require.NoError(t, err)
 		require.True(t, ok)
-		assert.Equal(t, canonicalRawCaptureTestPath(t, container), plan.ConfiguredRoot)
+		assert.Equal(t, testkit.CanonicalPath(t, container), plan.ConfiguredRoot)
 	}
 	for _, event := range []string{firstFile, filepath.Join(first, "state.db-wal"), filepath.Join(first, "state.db-shm"), filepath.Join(first, "state.db-journal"), first} {
 		sources, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{Path: event, WatchRoot: container})
 		require.NoError(t, err)
 		require.Len(t, sources, 1)
-		assert.Equal(t, filepath.Join(canonicalRawCaptureTestPath(t, first), "state.db"), sources[0].Key)
+		assert.Equal(t, filepath.Join(testkit.CanonicalPath(t, first), "state.db"), sources[0].Key)
 	}
 	unrelated, err := RawCaptureSourcesForChangedPath(t.Context(), p, ChangedPathRequest{Path: filepath.Join(first, "config.yaml"), WatchRoot: container})
 	require.NoError(t, err)
@@ -154,7 +155,7 @@ func TestHermesRawCaptureFlatTranscriptRoot(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, plan.Entries, 1)
 	assert.Equal(t, "sessions/flat.jsonl", plan.Entries[0].Path)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, file), plan.Entries[0].LocalPath)
+	assert.Equal(t, testkit.CanonicalPath(t, file), plan.Entries[0].LocalPath)
 }
 
 // A bare .../sessions root is its parent home's transcript directory. When it
@@ -162,7 +163,7 @@ func TestHermesRawCaptureFlatTranscriptRoot(t *testing.T) {
 // of guessing an identity from contents that can change.
 func TestHermesRawCaptureBareSessionsRootWithOwnDatabaseIsRefused(t *testing.T) {
 	t.Parallel()
-	parent := canonicalRawCaptureTestPath(t, t.TempDir())
+	parent := testkit.CanonicalPath(t, t.TempDir())
 	home := filepath.Join(parent, "sessions")
 	writeHermesRawTranscript(t, home, "one.jsonl")
 	createHermesStateDB(t, home)
@@ -186,7 +187,7 @@ func TestHermesRawCaptureBareSessionsRootWithOwnDatabaseIsRefused(t *testing.T) 
 // An explicit .../state.db names its directory as the home whether the
 // database is present, missing or back, and never adopts a parent database.
 func TestHermesRawCaptureExplicitStateDBKeepsHomeIdentity(t *testing.T) {
-	parent := canonicalRawCaptureTestPath(t, t.TempDir())
+	parent := testkit.CanonicalPath(t, t.TempDir())
 	home := filepath.Join(parent, "sessions")
 	require.NoError(t, os.MkdirAll(home, 0o700))
 	createHermesStateDB(t, parent) // decoy
@@ -250,10 +251,10 @@ func TestHermesRawCaptureIncompleteAndInterrupted(t *testing.T) {
 		require.ErrorAs(t, err, &incomplete)
 		require.Len(t, d.Sources, 1,
 			"discovery must continue through a healthy configured root")
-		assert.Equal(t, filepath.Join(canonicalRawCaptureTestPath(t, healthyRoot), "state.db"), d.Sources[0].Key)
+		assert.Equal(t, filepath.Join(testkit.CanonicalPath(t, healthyRoot), "state.db"), d.Sources[0].Key)
 	})
 	t.Run("fatal transcript discovery after partial root", func(t *testing.T) {
-		base := canonicalRawCaptureTestPath(t, t.TempDir())
+		base := testkit.CanonicalPath(t, t.TempDir())
 		missing := filepath.Join(base, "missing")
 		broken := filepath.Join(base, "broken")
 		healthy := filepath.Join(base, "healthy")

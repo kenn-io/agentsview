@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -77,9 +78,9 @@ func codexUsageCountLineWithCumulative(t *testing.T, ts string, calls, input, ca
 func codexUsageFixture(t *testing.T, rows ...string) string {
 	t.Helper()
 	base := []string{
-		testjsonl.CodexSessionMetaJSON("usage-record", "/workspace/project", "codex_cli_rs", tsEarly),
-		testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1),
+		testjsonl.CodexSessionMetaJSON("usage-record", "/workspace/project", "codex_cli_rs", testkit.TimeEarly),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("user", "hello", testkit.TimeEarlyS1),
 	}
 	return testjsonl.JoinJSONL(append(base, rows...)...)
 }
@@ -94,92 +95,92 @@ func TestCodexTokenUsageRecordAndMirror(t *testing.T) {
 		{
 			name: "record mirror counts once",
 			rows: testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-				codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+				codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
 			),
 			want: 1,
 		},
 		{name: "count-only later turn with same counters counts after mirror expires", rows: testjsonl.JoinJSONL(
-			testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
-			codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-			codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
-			testjsonl.CodexTurnContextJSON("gpt-5.4", tsLateS5),
-			testjsonl.CodexMsgJSON("assistant", "second", tsLateS5),
-			codexUsageCountLineWithCumulative(t, tsLateS5, 2, 100, 40, 12, 5, 112),
+			testjsonl.CodexMsgJSON("assistant", "first", testkit.TimeEarlyS5),
+			codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+			codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
+			testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeLateS5),
+			testjsonl.CodexMsgJSON("assistant", "second", testkit.TimeLateS5),
+			codexUsageCountLineWithCumulative(t, testkit.TimeLateS5, 2, 100, 40, 12, 5, 112),
 		), want: 2},
 		{name: "record mirror after intervening transcript lines counts once", rows: testjsonl.JoinJSONL(
-			testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-			codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-			testjsonl.CodexFunctionCallOutputJSON("call-1", "ok", tsLate),
-			codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
+			testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+			codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+			testjsonl.CodexFunctionCallOutputJSON("call-1", "ok", testkit.TimeLate),
+			codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
 		), want: 1},
 		{
 			name: "lone record counts",
 			rows: testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
 			),
 			want: 1,
 		},
 		{
 			name: "record repeats dedupe",
 			rows: testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
 			),
 			want: 1,
 		},
 		{
 			name: "record repeats without response id dedupe",
 			rows: testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-				codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
-				codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+				codexUsageRecordLine(t, testkit.TimeLate, "", 100, 40, 12, 5, 112),
+				codexUsageRecordLine(t, testkit.TimeLate, "", 100, 40, 12, 5, 112),
 			),
 			want: 1,
 		},
 		{
 			name: "record repeats after its mirror dedupe",
 			rows: testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-				codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+				codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
 			),
 			want: 1,
 		},
 		{
 			name: "mirror repeated after a repeated record dedupes",
 			rows: testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-				codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-				codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+				codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+				codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
 			),
 			want: 1,
 		},
 		{
 			name: "count-only response with equal counters after a repeated record counts",
 			rows: testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-				codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-				testjsonl.CodexMsgJSON("assistant", "second", tsLate),
-				codexUsageCountLineWithCumulative(t, tsLate, 2, 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "first", testkit.TimeEarlyS5),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+				codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "second", testkit.TimeLate),
+				codexUsageCountLineWithCumulative(t, testkit.TimeLate, 2, 100, 40, 12, 5, 112),
 			),
 			want: 2,
 		},
 		{
 			name: "equal counters from distinct responses count twice",
 			rows: testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
-				codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-				testjsonl.CodexMsgJSON("assistant", "second", tsLate),
-				codexUsageRecordLine(t, tsLate, "response-2", 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "first", testkit.TimeEarlyS5),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "second", testkit.TimeLate),
+				codexUsageRecordLine(t, testkit.TimeLate, "response-2", 100, 40, 12, 5, 112),
 			),
 			want: 2,
 		},
@@ -201,12 +202,12 @@ func TestCodexTokenUsageRecordAndMirror(t *testing.T) {
 func TestCodexTokenCountRepeatAfterDistinctRecordKeepsRecordMirror(t *testing.T) {
 	t.Parallel()
 	content := codexUsageFixture(t,
-		testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
-		codexUsageCountLine(t, tsLate, 80, 30, 10, 4, 90),
-		testjsonl.CodexMsgJSON("assistant", "second", tsLate),
-		codexUsageRecordLine(t, tsLate, "response-2", 100, 40, 12, 5, 112),
-		codexUsageCountLine(t, tsLate, 80, 30, 10, 4, 90),
-		codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
+		testjsonl.CodexMsgJSON("assistant", "first", testkit.TimeEarlyS5),
+		codexUsageCountLine(t, testkit.TimeLate, 80, 30, 10, 4, 90),
+		testjsonl.CodexMsgJSON("assistant", "second", testkit.TimeLate),
+		codexUsageRecordLine(t, testkit.TimeLate, "response-2", 100, 40, 12, 5, 112),
+		codexUsageCountLine(t, testkit.TimeLate, 80, 30, 10, 4, 90),
+		codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
 	)
 	_, messages := runCodexParserTest(t, "usage-repeat-distinct.jsonl", content, false)
 	var usages []string
@@ -223,16 +224,16 @@ func TestCodexTokenCountRepeatAfterDistinctRecordKeepsRecordMirror(t *testing.T)
 func TestCodexPendingMirrorExpiresAtTurnAcrossCheckpoint(t *testing.T) {
 	t.Parallel()
 	prefix := codexUsageFixture(t,
-		testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
-		codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
+		testjsonl.CodexMsgJSON("assistant", "first", testkit.TimeEarlyS5),
+		codexUsageRecordLine(t, testkit.TimeLate, "", 100, 40, 12, 5, 112),
 	)
 	tail := testjsonl.JoinJSONL(
-		testjsonl.CodexTurnContextJSON("gpt-5.4", tsLateS5),
-		testjsonl.CodexMsgJSON("assistant", "second", tsLateS5),
-		codexUsageCountLineWithCumulative(t, tsLateS5, 2, 100, 40, 12, 5, 112),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeLateS5),
+		testjsonl.CodexMsgJSON("assistant", "second", testkit.TimeLateS5),
+		codexUsageCountLineWithCumulative(t, testkit.TimeLateS5, 2, 100, 40, 12, 5, 112),
 	) + "\n"
 
-	fullPath := createTestFile(t, "usage-turn-full.jsonl", prefix+tail)
+	fullPath := testkit.CreateFile(t, "usage-turn-full.jsonl", prefix+tail)
 	_, fullMessages, err := parseCodexTestSession(t, fullPath, "local", false)
 	require.NoError(t, err)
 	var fullUsage int
@@ -243,7 +244,7 @@ func TestCodexPendingMirrorExpiresAtTurnAcrossCheckpoint(t *testing.T) {
 	}
 	require.Equal(t, 2, fullUsage, "a later turn's count-only usage is not the earlier record's mirror")
 
-	incrementalPath := createTestFile(t, "usage-turn-incremental.jsonl", prefix)
+	incrementalPath := testkit.CreateFile(t, "usage-turn-incremental.jsonl", prefix)
 	provider := newCodexTestProvider(t)
 	_, prefixMessages, err := provider.parseSession(incrementalPath, "local", false)
 	require.NoError(t, err)
@@ -282,12 +283,12 @@ func assertCodexUsageCount(t *testing.T, prefix, tail string, want int) {
 		return got
 	}
 
-	fullPath := createTestFile(t, "usage-cumulative-full.jsonl", prefix+tail)
+	fullPath := testkit.CreateFile(t, "usage-cumulative-full.jsonl", prefix+tail)
 	_, fullMessages, err := parseCodexTestSession(t, fullPath, "local", false)
 	require.NoError(t, err)
 	assert.Equal(t, want, countUsage(fullMessages), "full parse")
 
-	incrementalPath := createTestFile(t, "usage-cumulative-incremental.jsonl", prefix)
+	incrementalPath := testkit.CreateFile(t, "usage-cumulative-incremental.jsonl", prefix)
 	provider := newCodexTestProvider(t)
 	_, prefixMessages, err := provider.parseSession(incrementalPath, "local", false)
 	require.NoError(t, err)
@@ -316,14 +317,14 @@ func TestCodexRecordMirrorUsesCumulativeTotal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prefix := codexUsageFixture(t,
-				testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
-				codexUsageCountLineWithCumulative(t, tsLate, 1, 100, 40, 12, 5, 112),
-				testjsonl.CodexMsgJSON("assistant", "second", tsLate),
-				codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "first", testkit.TimeEarlyS5),
+				codexUsageCountLineWithCumulative(t, testkit.TimeLate, 1, 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "second", testkit.TimeLate),
+				codexUsageRecordLine(t, testkit.TimeLate, "", 100, 40, 12, 5, 112),
 			)
 			tail := testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "third", tsLate),
-				codexUsageCountLineWithCumulative(t, tsLate, tc.calls, 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "third", testkit.TimeLate),
+				codexUsageCountLineWithCumulative(t, testkit.TimeLate, tc.calls, 100, 40, 12, 5, 112),
 			) + "\n"
 			assertCodexUsageCount(t, prefix, tail, tc.want)
 		})
@@ -347,12 +348,12 @@ func TestCodexRecordMirrorUsesRecordThreadTotal(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prefix := codexUsageFixture(t,
-				testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
-				codexUsageRecordLineWithThreadTotal(t, tsLate, "response-1", tc.threadTotal, 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "first", testkit.TimeEarlyS5),
+				codexUsageRecordLineWithThreadTotal(t, testkit.TimeLate, "response-1", tc.threadTotal, 100, 40, 12, 5, 112),
 			)
 			tail := testjsonl.JoinJSONL(
-				testjsonl.CodexMsgJSON("assistant", "second", tsLate),
-				codexUsageCountLineWithCumulative(t, tsLate, tc.calls, 100, 40, 12, 5, 112),
+				testjsonl.CodexMsgJSON("assistant", "second", testkit.TimeLate),
+				codexUsageCountLineWithCumulative(t, testkit.TimeLate, tc.calls, 100, 40, 12, 5, 112),
 			) + "\n"
 			assertCodexUsageCount(t, prefix, tail, tc.want)
 		})
@@ -362,13 +363,13 @@ func TestCodexRecordMirrorUsesRecordThreadTotal(t *testing.T) {
 func TestCodexMirrorAfterTwoRecordsCountsEachOnce(t *testing.T) {
 	t.Parallel()
 	content := codexUsageFixture(t,
-		testjsonl.CodexMsgJSON("assistant", "first", tsEarlyS5),
-		codexUsageCountLineWithCumulative(t, tsLate, 1, 100, 40, 12, 5, 112),
-		testjsonl.CodexMsgJSON("assistant", "second", tsLate),
-		codexUsageRecordLine(t, tsLate, "response-2", 100, 40, 12, 5, 112),
-		testjsonl.CodexMsgJSON("assistant", "third", tsLate),
-		codexUsageRecordLine(t, tsLate, "response-3", 100, 40, 12, 5, 112),
-		codexUsageCountLineWithCumulative(t, tsLate, 3, 100, 40, 12, 5, 112),
+		testjsonl.CodexMsgJSON("assistant", "first", testkit.TimeEarlyS5),
+		codexUsageCountLineWithCumulative(t, testkit.TimeLate, 1, 100, 40, 12, 5, 112),
+		testjsonl.CodexMsgJSON("assistant", "second", testkit.TimeLate),
+		codexUsageRecordLine(t, testkit.TimeLate, "response-2", 100, 40, 12, 5, 112),
+		testjsonl.CodexMsgJSON("assistant", "third", testkit.TimeLate),
+		codexUsageRecordLine(t, testkit.TimeLate, "response-3", 100, 40, 12, 5, 112),
+		codexUsageCountLineWithCumulative(t, testkit.TimeLate, 3, 100, 40, 12, 5, 112),
 	)
 	_, messages := runCodexParserTest(t, "usage-two-records.jsonl", content, false)
 	var got int
@@ -383,10 +384,10 @@ func TestCodexMirrorAfterTwoRecordsCountsEachOnce(t *testing.T) {
 func TestCodexIdlessRecordAfterDistinctUsageCounts(t *testing.T) {
 	t.Parallel()
 	content := codexUsageFixture(t,
-		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-		codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
-		codexUsageCountLine(t, tsLate, 110, 40, 14, 6, 124),
-		codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
+		testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+		codexUsageRecordLine(t, testkit.TimeLate, "", 100, 40, 12, 5, 112),
+		codexUsageCountLine(t, testkit.TimeLate, 110, 40, 14, 6, 124),
+		codexUsageRecordLine(t, testkit.TimeLate, "", 100, 40, 12, 5, 112),
 	)
 	_, messages := runCodexParserTest(t, "usage-idless-distinct.jsonl", content, false)
 	var got int
@@ -401,10 +402,10 @@ func TestCodexIdlessRecordAfterDistinctUsageCounts(t *testing.T) {
 func TestCodexTokenCountRepeatAfterRecordMirrorStillDedupes(t *testing.T) {
 	t.Parallel()
 	content := codexUsageFixture(t,
-		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-		codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-		codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
-		codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
+		testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+		codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+		codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
+		codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
 	)
 	_, messages := runCodexParserTest(t, "usage-repeat.jsonl", content, false)
 	require.Len(t, messages, 2)
@@ -415,9 +416,9 @@ func TestCodexTokenCountRepeatAfterRecordMirrorStillDedupes(t *testing.T) {
 func TestCodexTokenCountDifferentFromRecordStillApplies(t *testing.T) {
 	t.Parallel()
 	content := codexUsageFixture(t,
-		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-		codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
-		codexUsageCountLine(t, tsLate, 110, 40, 14, 6, 124),
+		testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+		codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
+		codexUsageCountLine(t, testkit.TimeLate, 110, 40, 14, 6, 124),
 	)
 	_, messages := runCodexParserTest(t, "usage-different.jsonl", content, false)
 	require.Len(t, messages, 3)
@@ -430,17 +431,17 @@ func TestCodexTokenCountDifferentFromRecordStillApplies(t *testing.T) {
 func TestCodexRecordMirrorIncrementalMatchesFullParse(t *testing.T) {
 	t.Parallel()
 	prefix := codexUsageFixture(t,
-		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-		codexUsageRecordLine(t, tsLate, "response-1", 100, 40, 12, 5, 112),
+		testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+		codexUsageRecordLine(t, testkit.TimeLate, "response-1", 100, 40, 12, 5, 112),
 	)
-	tail := codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112) + "\n"
+	tail := codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112) + "\n"
 
-	fullPath := createTestFile(t, "usage-full.jsonl", prefix+tail)
+	fullPath := testkit.CreateFile(t, "usage-full.jsonl", prefix+tail)
 	full, fullMessages, err := parseCodexTestSession(t, fullPath, "local", false)
 	require.NoError(t, err)
 	require.NotNil(t, full)
 
-	incrementalPath := createTestFile(t, "usage-incremental.jsonl", prefix)
+	incrementalPath := testkit.CreateFile(t, "usage-incremental.jsonl", prefix)
 	provider := newCodexTestProvider(t)
 	_, prefixMessages, err := provider.parseSession(incrementalPath, "local", false)
 	require.NoError(t, err)
@@ -462,18 +463,18 @@ func TestCodexRecordMirrorIncrementalMatchesFullParse(t *testing.T) {
 func TestCodexRecordRepeatAfterMirrorIncrementalDedupesWithoutResponseID(t *testing.T) {
 	t.Parallel()
 	prefix := codexUsageFixture(t,
-		testjsonl.CodexMsgJSON("assistant", "reply", tsEarlyS5),
-		codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112),
-		codexUsageCountLine(t, tsLate, 100, 40, 12, 5, 112),
+		testjsonl.CodexMsgJSON("assistant", "reply", testkit.TimeEarlyS5),
+		codexUsageRecordLine(t, testkit.TimeLate, "", 100, 40, 12, 5, 112),
+		codexUsageCountLine(t, testkit.TimeLate, 100, 40, 12, 5, 112),
 	)
-	tail := codexUsageRecordLine(t, tsLate, "", 100, 40, 12, 5, 112) + "\n"
+	tail := codexUsageRecordLine(t, testkit.TimeLate, "", 100, 40, 12, 5, 112) + "\n"
 
-	fullPath := createTestFile(t, "usage-idless-repeat-full.jsonl", prefix+tail)
+	fullPath := testkit.CreateFile(t, "usage-idless-repeat-full.jsonl", prefix+tail)
 	full, fullMessages, err := parseCodexTestSession(t, fullPath, "local", false)
 	require.NoError(t, err)
 	require.NotNil(t, full)
 
-	incrementalPath := createTestFile(t, "usage-idless-repeat-incremental.jsonl", prefix)
+	incrementalPath := testkit.CreateFile(t, "usage-idless-repeat-incremental.jsonl", prefix)
 	provider := newCodexTestProvider(t)
 	_, prefixMessages, err := provider.parseSession(incrementalPath, "local", false)
 	require.NoError(t, err)
@@ -911,7 +912,7 @@ func TestCodexPostCompactionIncrementalMatchesFullParse(t *testing.T) {
 	}
 
 	fullContent := testjsonl.JoinJSONL(lines...)
-	fullPath := createTestFile(t, "post-compact-full.jsonl", fullContent)
+	fullPath := testkit.CreateFile(t, "post-compact-full.jsonl", fullContent)
 	_, fullMessages, err := parseCodexTestSession(t, fullPath, "local", false)
 	require.NoError(t, err)
 	require.Len(t, fullMessages, 5)

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // jsonStringSeeds are raw JSON string literals, well formed and not, that
@@ -205,7 +206,7 @@ func TestObjectMemberRaw(t *testing.T) {
 func TestExtractAndDecodeToolResultContent(t *testing.T) {
 	t.Parallel()
 	payload := strings.Repeat("line of tool output with \"quotes\"\n", 32)
-	raw := mustJSONString(t, payload)
+	raw := testkit.MustJSONString(t, payload)
 	content := gjson.Parse(`[{"type":"tool_result","tool_use_id":"toolu_1","content":` + raw + `,"is_error":true}]`)
 
 	_, _, _, _, _, _, results := ExtractTextContent(t.Context(), content)
@@ -218,7 +219,7 @@ func TestExtractAndDecodeToolResultContent(t *testing.T) {
 
 func BenchmarkLargeToolResultExtractAndDecode(b *testing.B) {
 	payload := strings.Repeat("line of tool output with \"quotes\"\n", 30_000) // ~1 MiB
-	raw := mustJSONString(b, payload)
+	raw := testkit.MustJSONString(b, payload)
 	content := gjson.Parse(`[{"type":"tool_result","tool_use_id":"toolu_1","content":` + raw + `,"is_error":true}]`)
 
 	b.Run("extract", func(b *testing.B) {

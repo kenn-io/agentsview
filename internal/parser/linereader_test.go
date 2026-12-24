@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestLineReader(t *testing.T) {
@@ -201,7 +202,7 @@ func TestReadJSONLFromCountingCapturedLimit(t *testing.T) {
 	t.Parallel()
 	first := `{"type":"user","message":"first"}` + "\n"
 	second := `{"type":"user","message":"second"}`
-	path := createTestFile(t, "limited.jsonl", first+second)
+	path := testkit.CreateFile(t, "limited.jsonl", first+second)
 	var lines []string
 	consumed, _, err := readJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)), func(line string) {
 		lines = append(lines, line)

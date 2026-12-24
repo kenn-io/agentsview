@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestCommandCodeProviderSourceMethods(t *testing.T) {
@@ -16,9 +17,9 @@ func TestCommandCodeProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "users-alice-code-sample-project")
 	sourcePath := filepath.Join(projectDir, "sess_123.jsonl")
-	writeSourceFile(t, sourcePath, commandCodeProviderFixture())
-	writeSourceFile(t, filepath.Join(projectDir, "sess_123.checkpoints.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(projectDir, "sess_123.prompts.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, sourcePath, commandCodeProviderFixture())
+	testkit.WriteSourceFile(t, filepath.Join(projectDir, "sess_123.checkpoints.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(projectDir, "sess_123.prompts.jsonl"), "{}\n")
 
 	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{
 		Roots:   []string{root},
@@ -61,7 +62,7 @@ func TestCommandCodeProviderWatchRootsStayBounded(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	transcript := filepath.Join(root, "project", "session.jsonl")
-	writeSourceFile(t, transcript, "{}\n")
+	testkit.WriteSourceFile(t, transcript, "{}\n")
 	companionCalls := 0
 	provider := &commandCodeProvider{
 		Def:  AgentDef{Type: AgentCommandCode},
@@ -104,7 +105,7 @@ func TestCommandCodeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 	// Populate the target directory before symlinking so Windows records a
 	// directory symlink. Symlinking a not-yet-existent target yields a file
 	// symlink there, which discovery cannot descend into.
-	writeSourceFile(t, filepath.Join(realProjectDir, "sess_123.jsonl"), commandCodeProviderFixture())
+	testkit.WriteSourceFile(t, filepath.Join(realProjectDir, "sess_123.jsonl"), commandCodeProviderFixture())
 	if err := os.Symlink(realProjectDir, linkProjectDir); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -134,7 +135,7 @@ func TestCommandCodeProviderParse(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "project", "sess_123.jsonl")
 	transcript := commandCodeProviderFixture()
-	writeSourceFile(t, sourcePath, transcript)
+	testkit.WriteSourceFile(t, sourcePath, transcript)
 
 	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{
 		Roots:   []string{root},
@@ -170,8 +171,8 @@ func TestCommandCodeProviderParseUsesSharedFingerprintHash(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "project", "sess_123.jsonl")
 	transcript := commandCodeProviderFixture()
-	writeSourceFile(t, sourcePath, transcript)
-	writeSourceFile(t, commandCodeMetaCompanionPath(sourcePath), `{"title":"Renamed"}`)
+	testkit.WriteSourceFile(t, sourcePath, transcript)
+	testkit.WriteSourceFile(t, commandCodeMetaCompanionPath(sourcePath), `{"title":"Renamed"}`)
 
 	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{
 		Roots:   []string{root},
@@ -214,7 +215,7 @@ func TestCommandCodeProviderFingerprintIncludesContentHash(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "users-alice-code-sample-project", "sess_123.jsonl")
-	writeSourceFile(t, sourcePath, commandCodeProviderFixture())
+	testkit.WriteSourceFile(t, sourcePath, commandCodeProviderFixture())
 
 	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)

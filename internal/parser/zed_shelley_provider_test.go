@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestZedProviderSourceMethods(t *testing.T) {
@@ -54,7 +55,7 @@ func TestZedProviderSourceMethods(t *testing.T) {
 	assert.NotZero(t, fingerprint.MTimeNS)
 	assert.NotEmpty(t, fingerprint.Hash)
 
-	writeSourceFile(t, dbPath+"-wal", walWithFramesFixture)
+	testkit.WriteSourceFile(t, dbPath+"-wal", testkit.WALWithFrames)
 	changed, err := provider.SourcesForChangedPath(
 		t.Context(),
 		ChangedPathRequest{Path: dbPath + "-wal", EventKind: "write", WatchRoot: filepath.Dir(dbPath)},
@@ -229,7 +230,7 @@ func TestZedProviderFingerprintIncludesWALSiblings(t *testing.T) {
 	require.NoError(t, err)
 
 	walPath := dbPath + "-wal"
-	writeSourceFile(t, walPath, walWithFramesFixture)
+	testkit.WriteSourceFile(t, walPath, testkit.WALWithFrames)
 	walTime := time.Unix(0, before.MTimeNS+int64(time.Second))
 	require.NoError(t, os.Chtimes(walPath, walTime, walTime))
 	after, err := provider.Fingerprint(t.Context(), sources[0])
@@ -528,7 +529,7 @@ func TestShelleyProviderSourceMethods(t *testing.T) {
 	assert.NotZero(t, fingerprint.MTimeNS)
 	assert.NotEmpty(t, fingerprint.Hash)
 
-	writeSourceFile(t, dbPath+"-wal", walWithFramesFixture)
+	testkit.WriteSourceFile(t, dbPath+"-wal", testkit.WALWithFrames)
 	changed, err := provider.SourcesForChangedPath(
 		t.Context(),
 		ChangedPathRequest{Path: dbPath + "-wal", EventKind: "write", WatchRoot: root},
@@ -625,7 +626,7 @@ func TestShelleyProviderFingerprintIncludesWALSiblings(t *testing.T) {
 	require.NoError(t, err)
 
 	walPath := dbPath + "-wal"
-	writeSourceFile(t, walPath, walWithFramesFixture)
+	testkit.WriteSourceFile(t, walPath, testkit.WALWithFrames)
 	walTime := time.Unix(0, before.MTimeNS+int64(time.Second))
 	require.NoError(t, os.Chtimes(walPath, walTime, walTime))
 	after, err := provider.Fingerprint(t.Context(), sources[0])
@@ -888,7 +889,7 @@ func TestZedProviderIgnoresBareShmSiblingEvents(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, changed)
 
-	writeSourceFile(t, dbPath+"-wal", walWithFramesFixture)
+	testkit.WriteSourceFile(t, dbPath+"-wal", testkit.WALWithFrames)
 	changed, err = provider.SourcesForChangedPath(
 		t.Context(),
 		ChangedPathRequest{Path: dbPath + "-wal", EventKind: "write", WatchRoot: root},
@@ -919,7 +920,7 @@ func TestZedProviderFingerprintIgnoresShmSibling(t *testing.T) {
 	require.NoError(t, err)
 
 	shmPath := dbPath + "-shm"
-	writeSourceFile(t, shmPath, "shm")
+	testkit.WriteSourceFile(t, shmPath, "shm")
 	shmTime := time.Unix(0, before.MTimeNS+int64(time.Hour))
 	require.NoError(t, os.Chtimes(shmPath, shmTime, shmTime))
 	after, err := provider.Fingerprint(t.Context(), sources[0])
@@ -943,7 +944,7 @@ func TestShelleyProviderIgnoresBareShmSiblingEvents(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, changed)
 
-	writeSourceFile(t, dbPath+"-wal", walWithFramesFixture)
+	testkit.WriteSourceFile(t, dbPath+"-wal", testkit.WALWithFrames)
 	changed, err = provider.SourcesForChangedPath(
 		t.Context(),
 		ChangedPathRequest{Path: dbPath + "-wal", EventKind: "write", WatchRoot: root},
@@ -966,7 +967,7 @@ func TestShelleyProviderFingerprintIgnoresShmSibling(t *testing.T) {
 	require.NoError(t, err)
 
 	shmPath := dbPath + "-shm"
-	writeSourceFile(t, shmPath, "shm")
+	testkit.WriteSourceFile(t, shmPath, "shm")
 	shmTime := time.Unix(0, before.MTimeNS+int64(time.Hour))
 	require.NoError(t, os.Chtimes(shmPath, shmTime, shmTime))
 	after, err := provider.Fingerprint(t.Context(), sources[0])

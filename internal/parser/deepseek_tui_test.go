@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestDeepSeekTUIProviderDiscoversSessions(t *testing.T) {
@@ -91,7 +92,7 @@ func TestDeepSeekTUIProviderParsesBasicSession(t *testing.T) {
     {"role": "assistant", "content": [{"type": "text", "text": "The server failed during startup."}], "timestamp": "2026-06-01T10:00:10Z"}
   ]
 }`
-	path := createTestFile(t, "session_123.json", content)
+	path := testkit.CreateFile(t, "session_123.json", content)
 
 	sess, msgs, err := parseDeepSeekTUITestSession(t, path, "local")
 	require.NoError(t, err)
@@ -136,7 +137,7 @@ func TestDeepSeekTUIProviderParsesToolUseAndThinking(t *testing.T) {
     {"role": "assistant", "content": [{"type": "text", "text": "It is a Go file."}]}
   ]
 }`
-	path := createTestFile(t, "session_tools.json", content)
+	path := testkit.CreateFile(t, "session_tools.json", content)
 
 	sess, msgs, err := parseDeepSeekTUITestSession(t, path, "local")
 	require.NoError(t, err)
@@ -174,7 +175,7 @@ func TestDeepSeekTUIProviderParsesObjectToolResult(t *testing.T) {
     ]}
   ]
 }`
-	path := createTestFile(t, "session_obj.json", content)
+	path := testkit.CreateFile(t, "session_obj.json", content)
 
 	_, msgs, err := parseDeepSeekTUITestSession(t, path, "local")
 	require.NoError(t, err)
@@ -201,7 +202,7 @@ func TestDeepSeekTUIProviderParsesEmptyObjectToolResult(t *testing.T) {
     ]}
   ]
 }`
-	path := createTestFile(t, "session_empty_obj.json", content)
+	path := testkit.CreateFile(t, "session_empty_obj.json", content)
 
 	_, msgs, err := parseDeepSeekTUITestSession(t, path, "local")
 	require.NoError(t, err)
@@ -216,7 +217,7 @@ func TestDeepSeekTUIProviderParsesEmptyObjectToolResult(t *testing.T) {
 func TestDeepSeekTUIProviderSkipsEmptySession(t *testing.T) {
 	t.Parallel()
 
-	path := createTestFile(t, "empty_session.json", `{
+	path := testkit.CreateFile(t, "empty_session.json", `{
   "metadata": {"id": "empty_session"},
   "messages": []
 }`)

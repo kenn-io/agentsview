@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // newHermesTestProvider builds a concrete hermesProvider for the given roots so
@@ -83,7 +84,7 @@ func runHermesJSONLTest(
 	if filename == "" {
 		filename = "20260403_153620_5a3e2ff1.jsonl"
 	}
-	path := createTestFile(t, filename, content)
+	path := testkit.CreateFile(t, filename, content)
 	sess, msgs, err := parseHermesTestSession(
 		t, path, "", "local",
 	)
@@ -98,7 +99,7 @@ func runHermesJSONTest(
 	if filename == "" {
 		filename = "session_20260403_153620_5a3e2ff1.json"
 	}
-	path := createTestFile(t, filename, content)
+	path := testkit.CreateFile(t, filename, content)
 	sess, msgs, err := parseHermesTestSession(
 		t, path, "", "local",
 	)
@@ -955,7 +956,7 @@ func TestHermesCronTranscriptProjects(t *testing.T) {
 					name = tc.id + ".jsonl"
 					body = fmt.Sprintf("{\"role\":\"session_meta\",\"platform\":%q}\n{\"role\":\"user\",\"content\":\"hello\"}\n", tc.source)
 				}
-				path := createTestFile(t, name, body)
+				path := testkit.CreateFile(t, name, body)
 				sess, _, err := parseHermesTestSession(t, path, "", "local")
 				require.NoError(t, err)
 				require.NotNil(t, sess)
@@ -1347,7 +1348,7 @@ func TestParseHermesSession_JSONL_Basic(t *testing.T) {
 		"hermes-linux", AgentHermes,
 	)
 	assert.Equal(t, "Fix the tests", sess.FirstMessage)
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, "local", sess.Machine)
 
@@ -1370,7 +1371,7 @@ func TestParseHermesSession_JSONL_ToolCalls(t *testing.T) {
 	sess, msgs := runHermesJSONLTest(t, "", content)
 	require.NotNil(t, sess)
 
-	assertMessageCount(t, sess.MessageCount, 3)
+	testkit.AssertMessageCount(t, sess.MessageCount, 3)
 	assert.Equal(t, 1, sess.UserMessageCount)
 
 	// Assistant message with reasoning and tool call.
@@ -1533,7 +1534,7 @@ func TestParseHermesSession_JSONL_ExplicitProject(t *testing.T) {
 		`{"role":"user","content":"hello","timestamp":"2026-04-03T15:00:00.000000"}`,
 	}, "\n")
 
-	path := createTestFile(
+	path := testkit.CreateFile(
 		t, "20260403_153620_abc.jsonl", content,
 	)
 	sess, _, err := parseHermesTestSession(
@@ -1563,7 +1564,7 @@ func TestParseHermesSession_JSONL_EmptyUserContent(t *testing.T) {
 
 	sess, msgs := runHermesJSONLTest(t, "", content)
 	require.NotNil(t, sess)
-	assertMessageCount(t, sess.MessageCount, 1)
+	testkit.AssertMessageCount(t, sess.MessageCount, 1)
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, "real message", sess.FirstMessage)
 	require.Len(t, msgs, 1)
@@ -1580,7 +1581,7 @@ func TestParseHermesSession_JSONL_EmptyAssistant(t *testing.T) {
 	sess, msgs := runHermesJSONLTest(t, "", content)
 	require.NotNil(t, sess)
 	// Empty assistant with no tool calls is skipped.
-	assertMessageCount(t, sess.MessageCount, 1)
+	testkit.AssertMessageCount(t, sess.MessageCount, 1)
 	require.Len(t, msgs, 1)
 }
 
@@ -1595,7 +1596,7 @@ func TestParseHermesSession_JSONL_ToolResultNoID(t *testing.T) {
 	sess, msgs := runHermesJSONLTest(t, "", content)
 	require.NotNil(t, sess)
 	// Tool result without ID is skipped.
-	assertMessageCount(t, sess.MessageCount, 1)
+	testkit.AssertMessageCount(t, sess.MessageCount, 1)
 	require.Len(t, msgs, 1)
 }
 
@@ -1610,7 +1611,7 @@ func TestParseHermesSession_JSONL_InvalidJSON(t *testing.T) {
 	sess, msgs := runHermesJSONLTest(t, "", content)
 	require.NotNil(t, sess)
 	// Invalid line is skipped, valid messages are parsed.
-	assertMessageCount(t, sess.MessageCount, 1)
+	testkit.AssertMessageCount(t, sess.MessageCount, 1)
 	require.Len(t, msgs, 1)
 }
 
@@ -1631,8 +1632,8 @@ func TestParseHermesSession_JSONL_Timestamps(t *testing.T) {
 	wantEnd := time.Date(
 		2026, 4, 3, 10, 5, 0, 0, time.Local, //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
 	)
-	assertTimestamp(t, sess.StartedAt, wantStart)
-	assertTimestamp(t, sess.EndedAt, wantEnd)
+	testkit.AssertTimestamp(t, sess.StartedAt, wantStart)
+	testkit.AssertTimestamp(t, sess.EndedAt, wantEnd)
 }
 
 func TestParseHermesSession_JSONL_FirstMessageTruncation(t *testing.T) {
@@ -1680,7 +1681,7 @@ func TestParseHermesSession_JSON_Basic(t *testing.T) {
 		"hermes-darwin", AgentHermes,
 	)
 	assert.Equal(t, "Deploy the app", sess.FirstMessage)
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	assert.Equal(t, 1, sess.UserMessageCount)
 
 	require.Len(t, msgs, 2)
@@ -1709,7 +1710,7 @@ func TestParseHermesSession_JSON_ToolCalls(t *testing.T) {
 
 	sess, msgs := runHermesJSONTest(t, "", content)
 	require.NotNil(t, sess)
-	assertMessageCount(t, sess.MessageCount, 3)
+	testkit.AssertMessageCount(t, sess.MessageCount, 3)
 
 	assert.True(t, msgs[1].HasThinking)
 	assert.True(t, msgs[1].HasToolUse)
@@ -1779,8 +1780,8 @@ func TestParseHermesSession_JSON_MessageTimestampsExtendBounds(
 	wantEnd := time.Date(
 		2026, 4, 3, 15, 10, 0, 0, time.Local, //nolint:forbidigo // Exercise parsing of source timestamps recorded in local wall-clock time.
 	)
-	assertTimestamp(t, sess.StartedAt, wantStart)
-	assertTimestamp(t, sess.EndedAt, wantEnd)
+	testkit.AssertTimestamp(t, sess.StartedAt, wantStart)
+	testkit.AssertTimestamp(t, sess.EndedAt, wantEnd)
 }
 
 func TestParseHermesSession_JSON_Errors(t *testing.T) {
@@ -1792,7 +1793,7 @@ func TestParseHermesSession_JSON_Errors(t *testing.T) {
 	})
 
 	t.Run("not an object", func(t *testing.T) {
-		path := createTestFile(
+		path := testkit.CreateFile(
 			t, "session_bad.json", `"just a string"`,
 		)
 		_, _, err := parseHermesTestSession(t, path, "", "local")
@@ -1915,9 +1916,9 @@ func TestParseHermesTimestamp(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := parseHermesTimestamp(tt.input)
 			if tt.want.IsZero() {
-				assertZeroTimestamp(t, got, "timestamp")
+				testkit.AssertZeroTimestamp(t, got, "timestamp")
 			} else {
-				assertTimestamp(t, got, tt.want)
+				testkit.AssertTimestamp(t, got, tt.want)
 			}
 		})
 	}
@@ -2042,7 +2043,7 @@ func TestDiscoverHermesSessions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 			files := discoverHermesTestSessions(t, dir)
 			assertDiscoveredFiles(
 				t, files, tt.wantFiles, AgentHermes,
@@ -2104,7 +2105,7 @@ func TestFindHermesSourceFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 
 			got := findHermesTestSourceFile(t, dir, tt.sessionID)
 			want := ""
@@ -2119,7 +2120,7 @@ func TestFindHermesSourceFile(t *testing.T) {
 
 	t.Run("invalid session IDs", func(t *testing.T) {
 		dir := t.TempDir()
-		setupFileSystem(t, dir, map[string]string{
+		testkit.WriteTree(t, dir, map[string]string{
 			"20260403_aaa.jsonl": "{}",
 		})
 		for _, id := range []string{"", "../etc/passwd", "a/b", "a b"} {
@@ -2186,7 +2187,7 @@ func TestParseHermesSession_FileInfo(t *testing.T) {
 		`{"role":"user","content":"hi","timestamp":"2026-04-03T15:00:00.000000"}`,
 	}, "\n")
 
-	path := createTestFile(
+	path := testkit.CreateFile(
 		t, "20260403_test.jsonl", content,
 	)
 	info, err := os.Stat(path)

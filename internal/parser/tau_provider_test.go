@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestTauProviderDefinitionAndLifecycle(t *testing.T) {
@@ -16,11 +17,11 @@ func TestTauProviderDefinitionAndLifecycle(t *testing.T) {
 	project := filepath.Join(root, "project-a")
 	require.NoError(t, os.MkdirAll(project, 0o755))
 	valid := filepath.Join(project, "abc.def-ghi_jkl.jsonl")
-	writeSourceFile(t, valid, `{"type":"session_info"}`+"\n")
-	writeSourceFile(t, filepath.Join(project, "index.jsonl"), `{"title":"metadata"}`+"\n")
-	writeSourceFile(t, filepath.Join(project, "session_index.jsonl"), `{"type":"session_info"}`+"\n")
-	writeSourceFile(t, filepath.Join(root, "root.jsonl"), `{"type":"session_info"}`+"\n")
-	writeSourceFile(t, filepath.Join(project, "nested", "deep.jsonl"), `{"type":"session_info"}`+"\n")
+	testkit.WriteSourceFile(t, valid, `{"type":"session_info"}`+"\n")
+	testkit.WriteSourceFile(t, filepath.Join(project, "index.jsonl"), `{"title":"metadata"}`+"\n")
+	testkit.WriteSourceFile(t, filepath.Join(project, "session_index.jsonl"), `{"type":"session_info"}`+"\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "root.jsonl"), `{"type":"session_info"}`+"\n")
+	testkit.WriteSourceFile(t, filepath.Join(project, "nested", "deep.jsonl"), `{"type":"session_info"}`+"\n")
 
 	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -72,7 +73,7 @@ func TestTauProviderDefaultIDsStayProjectSpecific(t *testing.T) {
 	for _, project := range []string{"one", "two"} {
 		dir := filepath.Join(root, project)
 		require.NoError(t, os.MkdirAll(dir, 0o755))
-		writeSourceFile(t, filepath.Join(dir, "default.jsonl"), `{"type":"session_info"}`+"\n")
+		testkit.WriteSourceFile(t, filepath.Join(dir, "default.jsonl"), `{"type":"session_info"}`+"\n")
 	}
 	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -102,7 +103,7 @@ func TestTauProviderDefaultIDsStayRootSpecific(t *testing.T) {
 	for _, root := range roots {
 		project := filepath.Join(root, "shared-project")
 		require.NoError(t, os.MkdirAll(project, 0o755))
-		writeSourceFile(t, filepath.Join(project, "default.jsonl"), `{"type":"session_info"}`+"\n")
+		testkit.WriteSourceFile(t, filepath.Join(project, "default.jsonl"), `{"type":"session_info"}`+"\n")
 	}
 
 	provider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: roots})
@@ -135,7 +136,7 @@ func TestTauProviderDefaultIDsUseCanonicalRoot(t *testing.T) {
 	for _, root := range roots {
 		project := filepath.Join(root, "shared project")
 		require.NoError(t, os.MkdirAll(project, 0o755))
-		writeSourceFile(t, filepath.Join(project, "default.jsonl"), `{"type":"session_info"}`+"\n")
+		testkit.WriteSourceFile(t, filepath.Join(project, "default.jsonl"), `{"type":"session_info"}`+"\n")
 	}
 	const canonicalRoot = "/remote/.tau/sessions"
 	rewriter := func(path string) string {
@@ -172,7 +173,7 @@ func TestTauProviderKeepsPiTranscriptWithPi(t *testing.T) {
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
 	path := filepath.Join(project, "pi-session.jsonl")
-	writeSourceFile(t, path, `{"type":"session","id":"pi-session","cwd":"/tmp/project"}`+"\n")
+	testkit.WriteSourceFile(t, path, `{"type":"session","id":"pi-session","cwd":"/tmp/project"}`+"\n")
 
 	tauProvider, ok := newTestProvider(AgentTau, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -195,7 +196,7 @@ func TestTauProviderRejectsForeignMessageTranscript(t *testing.T) {
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
-	writeSourceFile(t, filepath.Join(project, "foreign.jsonl"),
+	testkit.WriteSourceFile(t, filepath.Join(project, "foreign.jsonl"),
 		`{"type":"message","id":"u1","role":"user","content":"hello"}`+"\n"+
 			`{"type":"message","id":"a1","role":"assistant","content":"hi"}`+"\n",
 	)

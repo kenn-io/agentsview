@@ -13,6 +13,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestWindsurfProviderDiscoversAndParsesWorkspaceSQLiteChat(t *testing.T) {
@@ -286,8 +287,8 @@ func TestWindsurfProviderFallbackSessionIDUsesWorkspaceIdentity(t *testing.T) {
 			"timestamp": 1710000000000
 		}]
 	}`
-	writeSourceFile(t, filepath.Join(filepath.Dir(dbA), "workspace.json"), `{"folder":"file:///work/a"}`)
-	writeSourceFile(t, filepath.Join(filepath.Dir(dbB), "workspace.json"), `{"folder":"file:///work/b"}`)
+	testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(dbA), "workspace.json"), `{"folder":"file:///work/a"}`)
+	testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(dbB), "workspace.json"), `{"folder":"file:///work/b"}`)
 	writeWindsurfStateDB(t, dbA, payload)
 	writeWindsurfStateDB(t, dbB, payload)
 	provider := newTestWindsurfProvider(root)
@@ -521,7 +522,7 @@ func windsurfProviderFixture(t *testing.T, payload string) (string, string) {
 	t.Helper()
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
-	writeSourceFile(t, filepath.Join(workspaceDir, "workspace.json"), `{"folder":"file:///work/demo-workspace"}`)
+	testkit.WriteSourceFile(t, filepath.Join(workspaceDir, "workspace.json"), `{"folder":"file:///work/demo-workspace"}`)
 	dbPath := filepath.Join(workspaceDir, "state.vscdb")
 	writeWindsurfStateDB(t, dbPath, payload)
 	return root, dbPath

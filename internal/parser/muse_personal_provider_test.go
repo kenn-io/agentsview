@@ -16,14 +16,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestMusePersonalRawSourceIdentityAndCompanions(t *testing.T) {
 	t.Parallel()
 	p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"hello"}`))
 	index := filepath.Join(filepath.Dir(path), "sessions.json")
-	writeSourceFile(t, index, `{"version":99}`)
-	writeSourceFile(t, filepath.Join(filepath.Dir(path), "secret.json"), "not a source")
+	testkit.WriteSourceFile(t, index, `{"version":99}`)
+	testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "secret.json"), "not a source")
 	sources, err := p.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
@@ -58,11 +59,11 @@ func TestMusePersonalIndexEventBoundedToOwningDirectory(t *testing.T) {
 	p, path := musePersonalTestProvider(t, "")
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	for i := range 300 {
-		writeSourceFile(t, filepath.Join(root, fmt.Sprintf("agent-%08x-2222-4333-8444-555555555555", i), "sessions", "decoy.jsonl"), "{}\n")
+		testkit.WriteSourceFile(t, filepath.Join(root, fmt.Sprintf("agent-%08x-2222-4333-8444-555555555555", i), "sessions", "decoy.jsonl"), "{}\n")
 	}
 	secondID := "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	second := filepath.Join(filepath.Dir(path), secondID+".jsonl")
-	writeSourceFile(t, second, strings.ReplaceAll(musePersonalTestHeader, musePersonalTestID, secondID))
+	testkit.WriteSourceFile(t, second, strings.ReplaceAll(musePersonalTestHeader, musePersonalTestID, secondID))
 	// An absent index still selects every transcript sharing its path.
 	var opened []string
 	ctx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, dir string, yield func(os.DirEntry) error) error {
@@ -87,7 +88,7 @@ func TestMusePersonalCompositeFingerprintAndDigest(t *testing.T) {
 	initial, err := p.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
 	index := filepath.Join(filepath.Dir(path), "sessions.json")
-	writeSourceFile(t, index, `{"version":1}`)
+	testkit.WriteSourceFile(t, index, `{"version":1}`)
 	first, err := p.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
 	assert.Equal(t, initial.Hash, first.Hash)
@@ -96,7 +97,7 @@ func TestMusePersonalCompositeFingerprintAndDigest(t *testing.T) {
 	info, err := os.Stat(index)
 	require.NoError(t, err)
 	beforeChangeTime, hasChangeTime := codexIndexChangeTime(index, info)
-	writeSourceFile(t, index, `{"version":2}`)
+	testkit.WriteSourceFile(t, index, `{"version":2}`)
 	require.NoError(t, os.Chtimes(index, info.ModTime(), info.ModTime()))
 	if hasChangeTime {
 		// Preserve size and mtime, but establish a distinct ctime before
@@ -131,11 +132,11 @@ func TestMusePersonalPartialDiscoveryPreservesHealthySourcesAndRawNonAuthority(t
 	require.NoError(t, os.MkdirAll(sessionsDir, 0o700))
 	incompleteID := "00000000-2222-4333-8444-555555555555"
 	incompletePath := filepath.Join(sessionsDir, incompleteID+".jsonl")
-	writeSourceFile(t, incompletePath, `{"type":"session_header"`)
+	testkit.WriteSourceFile(t, incompletePath, `{"type":"session_header"`)
 	healthyID := "99999999-2222-4333-8444-555555555555"
 	healthyPath := filepath.Join(sessionsDir, healthyID+".jsonl")
 	header := strings.ReplaceAll(musePersonalTestHeader, musePersonalTestID, healthyID)
-	writeSourceFile(t, healthyPath, header+musePersonalTestItem(0, `{"type":"message","role":"user","text":"healthy"}`))
+	testkit.WriteSourceFile(t, healthyPath, header+musePersonalTestItem(0, `{"type":"message","role":"user","text":"healthy"}`))
 	p, ok := newTestProvider(AgentType("muse-personal"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
@@ -172,9 +173,9 @@ func TestMusePersonalStrictClaimingAndCancellation(t *testing.T) {
 			require.Contains(t, header, `"session_id":"`+sessionID+`"`, "fixture session_id must match its filename")
 		}
 		name := sessionID + ".jsonl"
-		writeSourceFile(t, filepath.Join(dir, name), header)
+		testkit.WriteSourceFile(t, filepath.Join(dir, name), header)
 	}
-	writeSourceFile(t, filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(path))), "workspace", "agents", "agent-66666666-7777-4888-8999-000000000000", "sessions", musePersonalTestID+".jsonl"), musePersonalTestHeader)
+	testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(filepath.Dir(filepath.Dir(path))), "workspace", "agents", "agent-66666666-7777-4888-8999-000000000000", "sessions", musePersonalTestID+".jsonl"), musePersonalTestHeader)
 	sources, err := p.Discover(t.Context())
 	require.ErrorContains(t, err, "unsupported Muse Personal transcript version 2")
 	require.Len(t, sources, 1)
@@ -202,7 +203,7 @@ func TestMusePersonalRejectsSymlinkInputs(t *testing.T) {
 			}
 			outside := filepath.Join(t.TempDir(), "target")
 			if target == "index" {
-				writeSourceFile(t, outside, `{"version":1,"sessions":[{"session_id":"11111111-2222-4333-8444-555555555555","agent_id":"66666666-7777-4888-8999-000000000000","created_at":"2026-10-05T15:04:05Z","updated_at":"2026-10-05T18:00:00Z"}]}`)
+				testkit.WriteSourceFile(t, outside, `{"version":1,"sessions":[{"session_id":"11111111-2222-4333-8444-555555555555","agent_id":"66666666-7777-4888-8999-000000000000","created_at":"2026-10-05T15:04:05Z","updated_at":"2026-10-05T18:00:00Z"}]}`)
 			} else {
 				require.NoError(t, os.Rename(link, outside))
 			}
@@ -237,7 +238,7 @@ func TestMusePersonalRawDiscoveryReportsRejectedEntries(t *testing.T) {
 	t.Parallel()
 	p, path := musePersonalTestProvider(t, "")
 	for i := range 300 {
-		writeSourceFile(t, filepath.Join(filepath.Dir(path), fmt.Sprintf("ignored-%d", i)), "not a transcript")
+		testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), fmt.Sprintf("ignored-%d", i)), "not a transcript")
 	}
 	steps, batch, yielded := 0, 0, 0
 	ctx := WithRawCaptureDiscoveryProgress(t.Context(), func() error { steps++; return nil })
@@ -373,12 +374,12 @@ func TestMusePersonalIndexCacheAcrossProviders(t *testing.T) {
 			var rows []string
 			for i := range count {
 				id := fmt.Sprintf("%08x-2222-4333-8444-555555555555", i)
-				writeSourceFile(t, filepath.Join(filepath.Dir(path), id+".jsonl"), strings.ReplaceAll(musePersonalTestHeader, musePersonalTestID, id))
+				testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), id+".jsonl"), strings.ReplaceAll(musePersonalTestHeader, musePersonalTestID, id))
 				rows = append(rows, fmt.Sprintf(`{"session_id":%q,"agent_id":"66666666-7777-4888-8999-000000000000","created_at":"2026-10-05T17:04:05+02:00","updated_at":"2026-10-05T16:00:00Z"}`, id))
 			}
 			index := filepath.Join(filepath.Dir(path), "sessions.json")
 			text := `{"version":1,"sessions":[` + strings.Join(rows, ",") + `]}`
-			writeSourceFile(t, index, text)
+			testkit.WriteSourceFile(t, index, text)
 			for range 2 {
 				var scans atomic.Int64
 				ctx, closeCache, err := WithReconciliationCache(WithSharedContainerScanObserver(t.Context(), func() { scans.Add(1) }))
@@ -428,13 +429,13 @@ func TestMusePersonalIndexCacheAcrossProviders(t *testing.T) {
 				info, err := os.Stat(index)
 				require.NoError(t, err)
 				replacement := index + ".new"
-				writeSourceFile(t, replacement, strings.ReplaceAll(text, "16:00:00", "17:00:00"))
+				testkit.WriteSourceFile(t, replacement, strings.ReplaceAll(text, "16:00:00", "17:00:00"))
 				require.NoError(t, os.Chtimes(replacement, info.ModTime(), info.ModTime()))
 				require.NoError(t, os.Rename(replacement, index))
 				parseAll("2026-10-05T17:00:00Z")
 				assert.Equal(t, int64(2), scans.Load())
 				require.NoError(t, closeCache())
-				writeSourceFile(t, index, text)
+				testkit.WriteSourceFile(t, index, text)
 			}
 		})
 	}
@@ -445,7 +446,7 @@ func TestMusePersonalUnverifiedIndexLoadCannotEstablishFreshness(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			p, path := musePersonalTestProvider(t, "")
 			index := filepath.Join(filepath.Dir(path), "sessions.json")
-			writeSourceFile(t, index, `{"version":1}`)
+			testkit.WriteSourceFile(t, index, `{"version":1}`)
 			sources, err := p.Discover(t.Context())
 			require.NoError(t, err)
 			require.Len(t, sources, 1)
@@ -456,7 +457,7 @@ func TestMusePersonalUnverifiedIndexLoadCannotEstablishFreshness(t *testing.T) {
 				case "cancel":
 					cancel()
 				case "replace":
-					writeSourceFile(t, index+".new", `{"version":2}`)
+					testkit.WriteSourceFile(t, index+".new", `{"version":2}`)
 					require.NoError(t, os.Rename(index+".new", index))
 				case "remove":
 					require.NoError(t, os.Remove(index))
@@ -480,7 +481,7 @@ func TestMusePersonalDuplicateIdentityIsIncomplete(t *testing.T) {
 	p, path := musePersonalTestProvider(t, "")
 	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 	duplicate := filepath.Join(root, "agent-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "sessions", musePersonalTestID+".jsonl")
-	writeSourceFile(t, duplicate, strings.ReplaceAll(musePersonalTestHeader, "66666666-7777-4888-8999-000000000000", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"))
+	testkit.WriteSourceFile(t, duplicate, strings.ReplaceAll(musePersonalTestHeader, "66666666-7777-4888-8999-000000000000", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"))
 	sources, err := p.Discover(t.Context())
 	require.ErrorContains(t, err, "duplicate session identity")
 	require.Len(t, sources, 1)

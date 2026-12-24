@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
 func TestMiMoCodeProviderParseRelabelsOpenCodeSession(t *testing.T) {
@@ -14,7 +15,7 @@ func TestMiMoCodeProviderParseRelabelsOpenCodeSession(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session_diff", "global", "ses_mimo.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_mimo",
 		"parentID":  "ses_parent",
 		"directory": "/home/user/code/mimoapp",
@@ -24,7 +25,7 @@ func TestMiMoCodeProviderParseRelabelsOpenCodeSession(t *testing.T) {
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_mimo", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -34,7 +35,7 @@ func TestMiMoCodeProviderParseRelabelsOpenCodeSession(t *testing.T) {
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "prt_1.json",
 	), map[string]any{
 		"id":        "prt_1",
@@ -81,7 +82,7 @@ func TestMiMoCodeProviderDiscoversSessions(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session_diff", "global", "ses_mimo.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_mimo",
 		"directory": "/home/user/code/mimoapp",
 		"time": map[string]any{

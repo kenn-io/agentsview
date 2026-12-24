@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 const vibeUnifiedSessionID = "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9"
@@ -40,7 +41,7 @@ func writeVibeUnifiedPointer(t *testing.T, sessionDir, generation string) {
 	t.Helper()
 	manifest, err := os.ReadFile(filepath.Join(sessionDir, "generations", generation, "manifest.json"))
 	require.NoError(t, err)
-	writeSourceFile(t, filepath.Join(sessionDir, "CURRENT"), fmt.Sprintf(
+	testkit.WriteSourceFile(t, filepath.Join(sessionDir, "CURRENT"), fmt.Sprintf(
 		`{"generation":%q,"manifest_sha256":%q,"session_id":%q,"snapshot_sequence":1,"store_format":"mistral.vibe.unified-session-store/v1","store_format_minor":8}`+"\n",
 		generation, vibeUnifiedDigest(strings.TrimSuffix(string(manifest), "\n")), filepath.Base(sessionDir)))
 }
@@ -49,7 +50,7 @@ func writeVibeUnifiedPointer(t *testing.T, sessionDir, generation string) {
 // segment starts after snapshot sequence 1.
 func writeVibeUnifiedManifest(t *testing.T, sessionDir, generation, projectionState string) {
 	t.Helper()
-	writeSourceFile(t, filepath.Join(sessionDir, "generations", generation, "manifest.json"),
+	testkit.WriteSourceFile(t, filepath.Join(sessionDir, "generations", generation, "manifest.json"),
 		`{"manifest_version":1,"generation":"`+generation+`","session_id":"`+filepath.Base(sessionDir)+`",`+
 			`"projection_state":`+projectionState+`,"snapshot_sequence":1,`+
 			`"recovery_journal_segment":{"path":"journal/0000000000000002.jsonl","first_sequence":2}}`+"\n")
@@ -62,7 +63,7 @@ func setVibeUnifiedTranscript(t *testing.T, sessionDir string, chunks ...string)
 	names := make([]string, 0, len(chunks))
 	for _, chunk := range chunks {
 		name := vibeUnifiedDigest(chunk)
-		writeSourceFile(t, filepath.Join(sessionDir, "chunks", name+".json"), chunk+"\n")
+		testkit.WriteSourceFile(t, filepath.Join(sessionDir, "chunks", name+".json"), chunk+"\n")
 		names = append(names, `"`+name+`"`)
 	}
 	writeVibeUnifiedManifest(t, sessionDir, vibeUnifiedTestGeneration, `{"chunks":[`+strings.Join(names, ",")+`]}`)
@@ -82,21 +83,21 @@ func writeVibeUnifiedJournal(t *testing.T, sessionDir string, records ...[2]stri
 			`,"record_sha256":"`+digest+`","recovery_journal_record_version"`, 1) + "\n")
 		previous = `"` + digest + `"`
 	}
-	writeSourceFile(t, filepath.Join(sessionDir, "journal", "0000000000000002.jsonl"), journal.String())
+	testkit.WriteSourceFile(t, filepath.Join(sessionDir, "journal", "0000000000000002.jsonl"), journal.String())
 }
 
 func writeVibeUnifiedSession(t *testing.T, root, sessionID string) string {
 	t.Helper()
 	sessionDir := filepath.Join(root, "unified", sessionID)
 	gen := vibeUnifiedTestGeneration
-	writeSourceFile(t, filepath.Join(sessionDir, "meta.json"),
+	testkit.WriteSourceFile(t, filepath.Join(sessionDir, "meta.json"),
 		`{"session_id":"`+sessionID+`","parent_session_id":null,`+
 			`"start_time":"2026-09-28T13:23:23.600000+00:00",`+
 			`"end_time":"2026-09-28T13:32:53.039000+00:00",`+
 			`"git_commit":null,"git_branch":null,"title":null,`+
 			`"environment":{"working_directory":"/workspace/my-repo"}}`)
 	genDir := filepath.Join(sessionDir, "generations", gen)
-	writeSourceFile(t, filepath.Join(genDir, "projection-state.json"),
+	testkit.WriteSourceFile(t, filepath.Join(genDir, "projection-state.json"),
 		`{"projection_state_version":1,"session_id":"`+sessionID+`","snapshot":{`+
 			`"format":"harness.public-session-state/v1",`+
 			`"session":{"createdAt":1790601803600,"id":"`+sessionID+`",`+
@@ -105,7 +106,7 @@ func writeVibeUnifiedSession(t *testing.T, root, sessionID string) string {
 			`"outputTokens":200,"totalTokens":1700},`+
 			`"contextUsage":{"cachedInputTokens":400,"inputTokens":1400,`+
 			`"outputTokens":50,"totalTokens":1450}}}}`+"\n")
-	writeSourceFile(t, filepath.Join(genDir, "runtime-state.json"),
+	testkit.WriteSourceFile(t, filepath.Join(genDir, "runtime-state.json"),
 		`{"runtime_state_version":3,"identity":{"depth":0,"kind":"root","parent_session_id":null,`+
 			`"root_session_id":"`+sessionID+`","session_id":"`+sessionID+`"},`+
 			`"session_metadata":{"active_model":"mistral-medium-3.5",`+
@@ -121,7 +122,7 @@ func TestVibeUnifiedParseSourceSize(t *testing.T) {
 	sessionDir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
 	parentDir := writeVibeUnifiedSession(t, root, "parent")
 	gen := vibeUnifiedTestGeneration
-	writeSourceFile(t, filepath.Join(sessionDir, "generations", gen, "runtime-state.json"), `{"runtime_state_version":3,"identity":{"parent_session_id":"parent"},"session_metadata":{}}`)
+	testkit.WriteSourceFile(t, filepath.Join(sessionDir, "generations", gen, "runtime-state.json"), `{"runtime_state_version":3,"identity":{"parent_session_id":"parent"},"session_metadata":{}}`)
 	second := `[{"type":"message","role":"assistant","content":[{"text":"second chunk answer"}]}]`
 	setVibeUnifiedTranscript(t, sessionDir, vibeUnifiedChunkFixture(), second)
 	writeVibeUnifiedJournal(t, sessionDir, [2]string{"projection_delta", `{"delta":[],"watermark":1}`})
@@ -170,7 +171,7 @@ func TestVibeUnifiedProviderParseInlineHistory(t *testing.T) {
 			sessionDir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
 			genDir := filepath.Join(sessionDir, "generations", vibeUnifiedTestGeneration)
 			writeVibeUnifiedManifest(t, sessionDir, vibeUnifiedTestGeneration, tc.projectionManifest)
-			writeSourceFile(t, filepath.Join(genDir, "projection-state.json"), `{"snapshot":{"history":{"entries":[
+			testkit.WriteSourceFile(t, filepath.Join(genDir, "projection-state.json"), `{"snapshot":{"history":{"entries":[
 				{"type":"message","role":"user","content":[{"text":"inline question"}]},
 				{"type":"message","role":"assistant","content":[{"text":"inline answer"}]}
 			]}}}`)
@@ -698,7 +699,7 @@ func TestVibeUnifiedProviderParse(t *testing.T) {
 		path := filepath.Join(root, "unified", vibeUnifiedSessionID, "generations", "0000000000000001", "projection-state.json")
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
-		writeSourceFile(t, path, strings.Replace(string(raw), `"contextUsage"`, `"unusedContext"`, 1))
+		testkit.WriteSourceFile(t, path, strings.Replace(string(raw), `"contextUsage"`, `"unusedContext"`, 1))
 		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source, Fingerprint: fingerprint})
 		require.NoError(t, err)
 		require.Len(t, outcome.Results, 1)
@@ -723,7 +724,7 @@ func TestVibeUnifiedProviderParse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			sessionDir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
-			writeSourceFile(t, filepath.Join(sessionDir, tc.path), tc.document)
+			testkit.WriteSourceFile(t, filepath.Join(sessionDir, tc.path), tc.document)
 			if tc.republish {
 				writeVibeUnifiedPointer(t, sessionDir, vibeUnifiedTestGeneration)
 			}
@@ -740,7 +741,7 @@ func TestVibeUnifiedProviderParse(t *testing.T) {
 	t.Run("runtime state errors", func(t *testing.T) {
 		root, provider, source, fingerprint := fixture(t)
 		path := filepath.Join(root, "unified", vibeUnifiedSessionID, "generations", "0000000000000001", "runtime-state.json")
-		writeSourceFile(t, path, `{`)
+		testkit.WriteSourceFile(t, path, `{`)
 		_, err := provider.Parse(t.Context(), ParseRequest{Source: source, Fingerprint: fingerprint})
 		require.ErrorContains(t, err, "parsing Vibe unified runtime-state.json")
 		require.NoError(t, os.Remove(path))
@@ -750,7 +751,7 @@ func TestVibeUnifiedProviderParse(t *testing.T) {
 
 	t.Run("metadata overrides project fields while directory supplies session ID", func(t *testing.T) {
 		root, provider, source, fingerprint := fixture(t)
-		writeSourceFile(t, filepath.Join(root, "unified", vibeUnifiedSessionID, "meta.json"), `{"session_id":"other-id","start_time":"invalid","environment":{"working_directory":"/workspace/project-a"},"git_branch":"main"}`)
+		testkit.WriteSourceFile(t, filepath.Join(root, "unified", vibeUnifiedSessionID, "meta.json"), `{"session_id":"other-id","start_time":"invalid","environment":{"working_directory":"/workspace/project-a"},"git_branch":"main"}`)
 		outcome, err := provider.Parse(t.Context(), ParseRequest{Source: source, Fingerprint: fingerprint})
 		require.NoError(t, err)
 		require.Len(t, outcome.Results, 1)
@@ -780,7 +781,7 @@ func TestVibeUnifiedProviderParseSubagentSession(t *testing.T) {
 			sessionDir := writeVibeUnifiedSession(t, root, childID)
 			require.NoError(t, os.Remove(filepath.Join(sessionDir, "meta.json")))
 			genDir := filepath.Join(sessionDir, "generations", "0000000000000001")
-			writeSourceFile(t, filepath.Join(genDir, "runtime-state.json"),
+			testkit.WriteSourceFile(t, filepath.Join(genDir, "runtime-state.json"),
 				`{"runtime_state_version":3,"identity":{"depth":1,"kind":"subagent",`+
 					`"parent_session_id":"`+parentID+`",`+
 					`"root_session_id":"`+parentID+`","session_id":"`+childID+`"},`+
@@ -789,7 +790,7 @@ func TestVibeUnifiedProviderParseSubagentSession(t *testing.T) {
 
 			if tc.parentRuntime != "" {
 				parentDir := writeVibeUnifiedSession(t, root, parentID)
-				writeSourceFile(t, filepath.Join(parentDir, "generations", "0000000000000002", "runtime-state.json"), tc.parentRuntime)
+				testkit.WriteSourceFile(t, filepath.Join(parentDir, "generations", "0000000000000002", "runtime-state.json"), tc.parentRuntime)
 				writeVibeUnifiedManifest(t, parentDir, "0000000000000002", `{"chunks":null}`)
 			}
 
@@ -954,7 +955,7 @@ func TestVibeUnifiedProviderParseLineage(t *testing.T) {
 			root := t.TempDir()
 			sessionDir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
 			genDir := filepath.Join(sessionDir, "generations", "0000000000000001")
-			writeSourceFile(t, filepath.Join(genDir, "runtime-state.json"), `{"runtime_state_version":3,"identity":{"kind":"`+tc.kind+`","parent_session_id":"legacy-parent"}`+tc.provenance+`}`)
+			testkit.WriteSourceFile(t, filepath.Join(genDir, "runtime-state.json"), `{"runtime_state_version":3,"identity":{"kind":"`+tc.kind+`","parent_session_id":"legacy-parent"}`+tc.provenance+`}`)
 			setVibeUnifiedTranscript(t, sessionDir, `[
 				{"type":"message","id":"imported-1","role":"user","content":[{"text":"old question"}]},
 				{"type":"message","id":"imported-2","role":"assistant","content":[{"text":"old answer"}]},
@@ -1009,7 +1010,7 @@ func TestVibeUnifiedVersions(t *testing.T) {
 			dir := writeVibeUnifiedSession(t, root, vibeUnifiedSessionID)
 			parseDir := dir
 			if tc.parent {
-				writeSourceFile(t, filepath.Join(dir, "generations", "0000000000000001", "runtime-state.json"), `{"runtime_state_version":3,"identity":{"parent_session_id":"parent"}}`)
+				testkit.WriteSourceFile(t, filepath.Join(dir, "generations", "0000000000000001", "runtime-state.json"), `{"runtime_state_version":3,"identity":{"parent_session_id":"parent"}}`)
 				dir = writeVibeUnifiedSession(t, root, "parent")
 			}
 			path := filepath.Join(dir, "generations", "0000000000000001", tc.file)
@@ -1022,7 +1023,7 @@ func TestVibeUnifiedVersions(t *testing.T) {
 			for _, key := range []string{`"store_format":"mistral.vibe.unified-session-store/v1"`, `"store_format_minor":8`, `"manifest_version":1`, `"projection_state_version":1`, `"runtime_state_version":3`} {
 				content = strings.ReplaceAll(strings.ReplaceAll(content, key+",", ""), ","+key, "")
 			}
-			writeSourceFile(t, path, "{"+tc.prefix+content[1:])
+			testkit.WriteSourceFile(t, path, "{"+tc.prefix+content[1:])
 			if tc.file == "manifest.json" {
 				writeVibeUnifiedPointer(t, dir, "0000000000000001")
 			}

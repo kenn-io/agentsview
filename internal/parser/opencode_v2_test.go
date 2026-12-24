@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
 func TestOpenCodeV2BetaWorkflow(t *testing.T) {
@@ -116,7 +117,7 @@ func TestOpenCodeV2CapturedWorkflow(t *testing.T) {
 		Data    jsontext.Value `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &rows))
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	seed.AddProject("project-a", "/workspace/project-a")
 	seed.AddSession("ses_captured", "project-a", "", "Count lines", 1788899250985, 1788899253026)
 	_, err = writer.ExecContext(t.Context(), openCodeV2TestSchema)
@@ -159,7 +160,7 @@ CREATE INDEX session_message_time_created_idx ON session_message(time_created);`
 
 func TestOpenCodeV2Projection(t *testing.T) {
 	t.Parallel()
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	t.Cleanup(func() { writer.Close() })
 	seed.AddProject("project-a", "/workspace/project-a")
 	seed.AddSession("ses_v2", "project-a", "ses_parent", "", 1700000000000, 1700000060000)
@@ -238,7 +239,7 @@ func TestOpenCodeV2Projection(t *testing.T) {
 }
 
 func TestOpenCodeV2MixedDatabase(t *testing.T) {
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
 	require.NoError(t, err)
 	seed.AddProject("project-a", "/workspace/project-a")
@@ -261,7 +262,7 @@ func TestOpenCodeV2MixedDatabase(t *testing.T) {
 }
 
 func TestOpenCodeV2PatchFiles(t *testing.T) {
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	seed.AddProject("project-a", "/workspace/project-a")
 	seed.AddSession("ses_a", "project-a", "", "", 1700000000000, 1700000001000)
 	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
@@ -290,7 +291,7 @@ func TestOpenCodeV2ToolStates(t *testing.T) {
 		{"exit", "bash", `{"status":"completed","input":{"command":"false"},"structured":{"exit":1},"content":[{"type":"text","text":"Command exited with code 1."}]}`, "errored", "Command exited with code 1."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path, seed, writer := newTestDB(t)
+			path, seed, writer := opencodefixture.NewDB(t)
 			seed.AddProject("project-a", "/workspace/project-a")
 			seed.AddSession("ses_a", "project-a", "", "", 1700000000000, 1700000001000)
 			_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
@@ -331,7 +332,7 @@ func TestOpenCodeV2DispatchTiming(t *testing.T) {
 		{name: "zero-ran", status: "completed", completed: 1700000070000, wantEvents: 1, wantTerminal: "completed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path, seed, writer := newTestDB(t)
+			path, seed, writer := opencodefixture.NewDB(t)
 			seed.AddProject("project-a", "/workspace/project-a")
 			seed.AddSession("ses_timing", "project-a", "", "", 1700000000000, 1700000080000)
 			_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
@@ -390,7 +391,7 @@ func TestOpenCodeV2MessageKinds(t *testing.T) {
 		{kind: "user", data: `{"text":`, invalid: true},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
-			path, seed, writer := newTestDB(t)
+			path, seed, writer := opencodefixture.NewDB(t)
 			seed.AddProject("project-a", "/workspace/project-a")
 			seed.AddSession("ses_a", "project-a", "", "", 1700000000000, 1700000001000)
 			_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
@@ -439,7 +440,7 @@ func TestOpenCodeV2CrossPathHistory(t *testing.T) {
 	t.Parallel()
 	// Reproduced with 1.18.25: the v2 API accepts an existing CLI session
 	// and appends projections without converting its older message/part rows.
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	seed.AddProject("project-a", "/workspace/project-a")
 	seed.AddSession("ses_a", "project-a", "", "", 1000, 5000)
 	for i, text := range []string{"Earlier CLI prompt", "Legacy copy", "Later CLI prompt"} {
@@ -467,7 +468,7 @@ func TestOpenCodeV2CrossPathHistory(t *testing.T) {
 
 func TestOpenCodeV2UpgradeCoexistence(t *testing.T) {
 	t.Parallel()
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	seed.AddProject("project-a", "/workspace/project-a")
 	for _, id := range []string{"ses_a", "ses_b"} {
 		seed.AddSession(id, "project-a", "", "", 1000, 2000)
@@ -565,7 +566,7 @@ func TestOpenCodeV2CapturedAttachmentCompaction(t *testing.T) {
 		Data    jsontext.Value `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &rows))
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	seed.AddProject("project-a", "/workspace/project-a")
 	seed.AddSession("ses_a", "project-a", "", "", 1788977900000, 1788977920000)
 	_, err = writer.ExecContext(t.Context(), openCodeV2TestSchema)
@@ -601,7 +602,7 @@ func TestOpenCodeV2ToolFiles(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &source))
 	for _, status := range []string{"completed", "error"} {
 		t.Run(status, func(t *testing.T) {
-			path, seed, writer := newTestDB(t)
+			path, seed, writer := opencodefixture.NewDB(t)
 			seed.AddProject("project-a", "/workspace/project-a")
 			seed.AddSession("ses_files", "project-a", "", "Files", 1700000000000, 1700000002000)
 			_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
@@ -646,7 +647,7 @@ func TestOpenCodeV2ToolFiles(t *testing.T) {
 
 func TestOpenCodeV2LoneSurrogate(t *testing.T) {
 	t.Parallel()
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	seed.AddProject("project-a", "/workspace/project-a")
 	seed.AddSession("ses_surrogate", "project-a", "", "Lone Surrogate", 1700000000000, 1700000003000)
 	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
@@ -687,7 +688,7 @@ CREATE INDEX session_part_session_message_idx ON session_part(session_id, messag
 
 func TestOpenCodeV2SessionPartRows(t *testing.T) {
 	t.Parallel()
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	t.Cleanup(func() { writer.Close() })
 	seed.AddProject("project-a", "/workspace/project-a")
 	seed.AddSession("ses_parts", "project-a", "", "Parts", 1700000000000, 1700000001000)
@@ -745,7 +746,7 @@ func TestOpenCodeV2SessionPartRows(t *testing.T) {
 
 func TestOpenCodeV2SessionPartFreshness(t *testing.T) {
 	t.Parallel()
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	t.Cleanup(func() { writer.Close() })
 	seed.AddProject("project-a", "/workspace/project-a")
 	seed.AddSession("ses_parts", "project-a", "", "Parts", 1700000000000, 1700000001000)
@@ -849,7 +850,7 @@ func TestOpenCodeV2RecordedCost(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path, seed, writer := newTestDB(t)
+			path, seed, writer := opencodefixture.NewDB(t)
 			seed.AddProject("project-a", "/workspace/project-a")
 			seed.AddSession("ses_a", "project-a", "", "", 1700000000000, 1700000001000)
 			_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)
@@ -873,7 +874,7 @@ func TestOpenCodeV2RecordedCost(t *testing.T) {
 
 func TestOpenCodeV2CompactionUsage(t *testing.T) {
 	t.Parallel()
-	path, seed, writer := newTestDB(t)
+	path, seed, writer := opencodefixture.NewDB(t)
 	seed.AddProject("project-a", "/workspace/project-a")
 	seed.AddSession("ses_a", "project-a", "", "", 1700000000000, 1700000004000)
 	_, err := writer.ExecContext(t.Context(), openCodeV2TestSchema)

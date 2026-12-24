@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestIflowProviderSourceMethods(t *testing.T) {
@@ -16,7 +17,7 @@ func TestIflowProviderSourceMethods(t *testing.T) {
 	rawID := "5de701fc-7454-4858-a249-95cac4fd3b51"
 	sourcePath := filepath.Join(projectDir, "session-"+rawID+".jsonl")
 	copyFixtureFile(t, "testdata/iflow/session-"+rawID+".jsonl", sourcePath)
-	writeSourceFile(t, filepath.Join(projectDir, rawID+".jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(projectDir, rawID+".jsonl"), "{}\n")
 
 	provider, ok := newTestProvider(AgentIflow, ProviderConfig{
 		Roots:   []string{root},
@@ -135,5 +136,5 @@ func copyFixtureFile(t *testing.T, src, dst string) {
 
 	data, err := os.ReadFile(src)
 	require.NoError(t, err)
-	writeSourceFile(t, dst, string(data))
+	testkit.WriteSourceFile(t, dst, string(data))
 }

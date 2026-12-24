@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // TestDecodeAntigravityStepBodies pins how each gemini_coder.Step body
@@ -107,11 +108,11 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 		{
 			name: "compaction checkpoint is a system row with its summary",
 			kind: 23,
-			payload: agTestStep(23, 1779000000, nil, pbField{num: 30, wire: pbWireBytes, bytes: encodePB([]pbField{
+			payload: agTestStep(23, 1779000000, nil, testkit.ProtoField{Num: 30, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{
 				// captured_user_requests (30) holds CapturedUserRequest.text (1).
-				{num: 30, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("fix the build")}})},
-				{num: 30, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("then ship it")}})},
-				{num: 5, wire: pbWireBytes, bytes: []byte("The build was fixed.")},
+				{Num: 30, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte("fix the build")}})},
+				{Num: 30, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte("then ship it")}})},
+				{Num: 5, Wire: pbWireBytes, Bytes: []byte("The build was fixed.")},
 			})}),
 			want: ParsedMessage{
 				Role: RoleUser, IsSystem: true,
@@ -121,17 +122,17 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 		{
 			name: "slash command before the prompt text is written as /name",
 			kind: 14,
-			payload: agTestStep(14, 1779000000, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB([]pbField{
-				{num: 3, wire: pbWireBytes, bytes: agTestSlashItem("plan")},
-				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(" Summarize calc.py")}})},
-				{num: 3, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("<runtime_info>harness</runtime_info>")}})},
+			payload: agTestStep(14, 1779000000, nil, testkit.ProtoField{Num: 19, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{
+				{Num: 3, Wire: pbWireBytes, Bytes: agTestSlashItem("plan")},
+				{Num: 3, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte(" Summarize calc.py")}})},
+				{Num: 3, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte("<runtime_info>harness</runtime_info>")}})},
 			})}),
 			want: ParsedMessage{Role: RoleUser, Content: "/plan Summarize calc.py", DialogueText: new("/plan Summarize calc.py")},
 		},
 		{
 			name:    "body this decoder does not read has nothing to show",
 			kind:    8,
-			payload: agTestStep(8, 1779000000, nil, pbField{num: 41, wire: pbWireBytes, bytes: []byte("x")}),
+			payload: agTestStep(8, 1779000000, nil, testkit.ProtoField{Num: 41, Wire: pbWireBytes, Bytes: []byte("x")}),
 			wantNo:  true,
 		},
 	}
@@ -154,10 +155,10 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 
 // agTestSlashItem is a TextOrScopeItem holding slash command name.
 func agTestSlashItem(name string) []byte {
-	info := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(name)}})
-	slash := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: info}})
-	scope := encodePB([]pbField{{num: 27, wire: pbWireBytes, bytes: slash}})
-	return encodePB([]pbField{{num: 2, wire: pbWireBytes, bytes: scope}})
+	info := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte(name)}})
+	slash := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: info}})
+	scope := encodePB([]testkit.ProtoField{{Num: 27, Wire: pbWireBytes, Bytes: slash}})
+	return encodePB([]testkit.ProtoField{{Num: 2, Wire: pbWireBytes, Bytes: scope}})
 }
 
 // TestAntigravityDBRestoresClearedToolCalls pins that a planner step that
@@ -187,7 +188,7 @@ func TestAntigravityDBRestoresClearedToolCalls(t *testing.T) {
 		{4, 132, agTestToolStep(1779000027, read, "package a")},
 		{5, 15, agTestPlannerStep(1779000030, "All tests pass.", "")},
 	} {
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			step.idx, step.kind, step.payload)
 	}
 	require.NoError(t, db.Close())
@@ -233,7 +234,7 @@ func agTestInsertSteps(rows ...[]byte) func(*testing.T, *sql.DB) {
 			fields, err := agProtoParse(payload)
 			require.NoError(t, err)
 			kind, _ := agProtoFind(fields, 1)
-			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+			testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 				idx, kind.Varint, payload)
 		}
 	}
@@ -249,9 +250,9 @@ func TestAntigravityDBFillsClearedStepsFromBrainTranscript(t *testing.T) {
 	run := agTestToolCall{id: "call_run", name: "run_command", args: `{"CommandLine":"make"}`}
 	// A cleared generic step keeps its call but not its output.
 	clearedOutput := agTestStep(132, 1779000020,
-		[]pbField{{num: 4, wire: pbWireBytes, bytes: run.encode()}},
-		pbField{num: 140, wire: pbWireBytes, bytes: encodePB([]pbField{
-			{num: 2, wire: pbWireBytes, bytes: encodePB([]pbField{{num: 3, wire: pbWireBytes, bytes: []byte{0x08, 0x01}}})},
+		[]testkit.ProtoField{{Num: 4, Wire: pbWireBytes, Bytes: run.encode()}},
+		testkit.ProtoField{Num: 140, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{
+			{Num: 2, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{{Num: 3, Wire: pbWireBytes, Bytes: []byte{0x08, 0x01}}})},
 		})})
 	path := antigravityCLIBrainFixture{
 		setupDB: agTestInsertSteps(
@@ -291,8 +292,8 @@ func TestAntigravityDBFillsTypedToolOutput(t *testing.T) {
 		agTestPlannerStep(1779000010, "", "", view),
 		// A typed VIEW_FILE body (field 41 here) the decoder does not read.
 		agTestStep(8, 1779000020,
-			[]pbField{{num: 4, wire: pbWireBytes, bytes: view.encode()}},
-			pbField{num: 41, wire: pbWireBytes, bytes: []byte("package a")}),
+			[]testkit.ProtoField{{Num: 4, Wire: pbWireBytes, Bytes: view.encode()}},
+			testkit.ProtoField{Num: 41, Wire: pbWireBytes, Bytes: []byte("package a")}),
 	)
 	transcript := agTestBrainLine(t, map[string]any{"step_index": 2, "source": "MODEL", "type": "VIEW_FILE", "content": "brain: package a"})
 

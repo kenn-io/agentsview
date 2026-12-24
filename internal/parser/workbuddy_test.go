@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func parseWorkBuddyTestSession(
@@ -305,7 +306,7 @@ func TestParseWorkBuddySessionAITitleReparse(t *testing.T) {
 	root := t.TempDir()
 	sessionID := "11111111-1111-4111-8111-111111111111"
 	path := filepath.Join(root, "proj", sessionID+".jsonl")
-	writeSourceFile(t, path, workBuddyProviderFixture("hello"))
+	testkit.WriteSourceFile(t, path, workBuddyProviderFixture("hello"))
 
 	provider, ok := newTestProvider(AgentWorkBuddy, ProviderConfig{
 		Roots:   []string{root},

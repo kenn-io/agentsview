@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func parseQwenTestSession(
@@ -59,7 +60,7 @@ func TestParseQwenSession(t *testing.T) {
 {"uuid":"u2","parentUuid":"u1","sessionId":"adc026b4-c620-43e4-8cc4-295593889d18","timestamp":"2026-05-05T11:08:46.390Z","type":"system","cwd":"/Users/alice/code/sample-project","version":"0.15.6","subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_response","event.timestamp":"2026-05-05T11:08:46.382Z","response_id":"chatcmpl-41i0j1qr4opc2pwih6jjn","model":"cleanunicorn/qwen3-coder-30b-a3b-instruct","status_code":200,"duration_ms":7478,"input_token_count":18009,"output_token_count":47,"cached_content_token_count":12,"thoughts_token_count":36,"total_token_count":18056,"prompt_id":"adc026b4-c620-43e4-8cc4-295593889d18########0","auth_type":"openai"}}}
 {"uuid":"u3","parentUuid":"u2","sessionId":"adc026b4-c620-43e4-8cc4-295593889d18","timestamp":"2026-05-05T11:08:46.529Z","type":"assistant","cwd":"/Users/alice/code/sample-project","version":"0.15.6","model":"cleanunicorn/qwen3-coder-30b-a3b-instruct","message":{"role":"model","parts":[{"text":"The user wants me to calculate 0.089 * 7.85788. This is a simple multiplication.\n\n0.089 * 7.85788 = 0.69935132","thought":true},{"text":"0.089 × 7.85788 = **0.69935132**"}]},"usageMetadata":{"promptTokenCount":18009,"candidatesTokenCount":47,"thoughtsTokenCount":36,"totalTokenCount":18056,"cachedContentTokenCount":12}}`
 
-	path := createTestFile(t, "qwen-session.jsonl", content)
+	path := testkit.CreateFile(t, "qwen-session.jsonl", content)
 
 	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
 	require.NoError(t, err)
@@ -114,7 +115,7 @@ func TestParseQwenSession_CoalescesToolCallOnlyAssistants(t *testing.T) {
 {"uuid":"u3","sessionId":"sess-coalesce","timestamp":"2026-05-15T10:26:56.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Now searching.","thought":true},{"functionCall":{"id":"c2","name":"grep","args":{"q":"bug"}}}]},"usageMetadata":{"promptTokenCount":200,"candidatesTokenCount":20,"cachedContentTokenCount":50}}
 {"uuid":"u4","sessionId":"sess-coalesce","timestamp":"2026-05-15T10:26:57.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Putting it together.","thought":true},{"text":"The bug is on line 42."}]},"usageMetadata":{"promptTokenCount":300,"candidatesTokenCount":15,"cachedContentTokenCount":80}}`
 
-	path := createTestFile(t, "coalesce.jsonl", content)
+	path := testkit.CreateFile(t, "coalesce.jsonl", content)
 
 	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
 	require.NoError(t, err)
@@ -181,7 +182,7 @@ func TestParseQwenSession_TrailingToolCallOnlyAssistants(t *testing.T) {
 {"uuid":"u2","sessionId":"sess-trail","timestamp":"2026-05-15T10:00:01.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Starting test run.","thought":true},{"functionCall":{"id":"c1","name":"shell","args":{"cmd":"go test"}}}]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":5,"cachedContentTokenCount":0}}
 {"uuid":"u3","sessionId":"sess-trail","timestamp":"2026-05-15T10:00:02.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Re-running with verbose.","thought":true},{"functionCall":{"id":"c2","name":"shell","args":{"cmd":"go test -v"}}}]},"usageMetadata":{"promptTokenCount":80,"candidatesTokenCount":7,"cachedContentTokenCount":10}}`
 
-	path := createTestFile(t, "trail.jsonl", content)
+	path := testkit.CreateFile(t, "trail.jsonl", content)
 
 	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
 	require.NoError(t, err)
@@ -233,7 +234,7 @@ func TestParseQwenSession_ToolUseRoundTrip(t *testing.T) {
 			t.Parallel()
 
 			content := strings.Replace(string(fixture), `"type":"tool_result"`, `"type":"`+recordType+`"`, 1)
-			path := createTestFile(t, "tools.jsonl", content)
+			path := testkit.CreateFile(t, "tools.jsonl", content)
 			sess, msgs, err := parseQwenTestSession(t, path, "project", "local")
 			require.NoError(t, err)
 			require.NotNil(t, sess)
@@ -284,7 +285,7 @@ func TestParseQwenSession_TextWithFunctionCallCoalesces(t *testing.T) {
 {"uuid":"u3","sessionId":"sess-interleaved","timestamp":"2026-05-15T10:00:02.000Z","type":"user","cwd":"/work","message":{"role":"user","parts":[{"functionResponse":{"id":"c1","name":"read_file","response":{"output":"package main\n"}}}]}}
 {"uuid":"u4","sessionId":"sess-interleaved","timestamp":"2026-05-15T10:00:03.000Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Done."}]},"usageMetadata":{"promptTokenCount":150,"candidatesTokenCount":7,"cachedContentTokenCount":20}}`
 
-	path := createTestFile(t, "interleaved.jsonl", content)
+	path := testkit.CreateFile(t, "interleaved.jsonl", content)
 
 	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
 	require.NoError(t, err)
@@ -318,7 +319,7 @@ func TestParseQwenSession_AbortedNoAssistantResponse(t *testing.T) {
 {"uuid":"u2","sessionId":"sess-abort","timestamp":"2026-05-15T10:00:01.000Z","type":"system","cwd":"/work","subtype":"ui_telemetry","systemPayload":{}}
 {"uuid":"u3","sessionId":"sess-abort","timestamp":"2026-05-15T10:00:02.000Z","type":"system","cwd":"/work","subtype":"ui_telemetry","systemPayload":{}}`
 
-	path := createTestFile(t, "abort.jsonl", content)
+	path := testkit.CreateFile(t, "abort.jsonl", content)
 
 	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
 	require.NoError(t, err)
@@ -340,7 +341,7 @@ func TestParseQwenSession_ShortClean(t *testing.T) {
 	content := `{"uuid":"u1","sessionId":"sess-short","timestamp":"2026-05-15T10:25:42.212Z","type":"user","cwd":"/work","message":{"role":"user","parts":[{"text":"."}]}}
 {"uuid":"u2","sessionId":"sess-short","timestamp":"2026-05-15T10:25:53.402Z","type":"assistant","model":"qwen","message":{"role":"model","parts":[{"text":"Ready when you are."}]},"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":5,"cachedContentTokenCount":0}}`
 
-	path := createTestFile(t, "short.jsonl", content)
+	path := testkit.CreateFile(t, "short.jsonl", content)
 
 	sess, msgs, err := parseQwenTestSession(t, path, "", "local")
 	require.NoError(t, err)
@@ -416,7 +417,7 @@ func TestParseQwenSession_CustomTitle(t *testing.T) {
 			t.Parallel()
 			user := `{"uuid":"u1","sessionId":"sess-title","timestamp":"2026-05-15T10:25:42.212Z","type":"user","cwd":"/work","message":{"role":"user","parts":[{"text":"First question"}]}}`
 			content := strings.Join(append([]string{user}, tt.titles...), "\n")
-			path := createTestFile(t, "title.jsonl", content)
+			path := testkit.CreateFile(t, "title.jsonl", content)
 
 			sess, _, err := parseQwenTestSession(t, path, "", "local")
 			require.NoError(t, err)
@@ -430,7 +431,7 @@ func TestQwenStandaloneToolResult(t *testing.T) {
 	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
 	reply := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[{"text":"Reading it."}]}}`
 	result := `{"sessionId":"result","type":"tool_result","message":{"parts":[{"functionResponse":{"id":"call","name":"read","response":{"output":"done"}}}]}}`
-	path := createTestFile(t, "result.jsonl", strings.Join([]string{prompt, reply, result}, "\n"))
+	path := testkit.CreateFile(t, "result.jsonl", strings.Join([]string{prompt, reply, result}, "\n"))
 	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, msgs, 3)
@@ -441,7 +442,7 @@ func TestQwenStandaloneToolResult(t *testing.T) {
 func TestQwenMainChatSkipsUsageOnly(t *testing.T) {
 	prompt := `{"sessionId":"result","type":"user","message":{"role":"user","parts":[{"text":"Read the file"}]}}`
 	usage := `{"sessionId":"result","type":"assistant","message":{"role":"model","parts":[]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}`
-	path := createTestFile(t, "usage.jsonl", prompt+"\n"+usage+"\n"+prompt)
+	path := testkit.CreateFile(t, "usage.jsonl", prompt+"\n"+usage+"\n"+prompt)
 	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
@@ -461,7 +462,7 @@ func TestQwenRewind(t *testing.T) {
 		t.Run(tc.parent, func(t *testing.T) {
 			content := strings.Replace(string(data), `"parentUuid":"first"`, `"parentUuid":`+tc.parent, 1)
 			content += "\n" + `{"type":"system","subtype":"rewind","parentUuid":"second"}`
-			sess, msgs, err := parseQwenTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+			sess, msgs, err := parseQwenTestSession(t, testkit.CreateFile(t, "session.jsonl", content), "project", "local")
 			require.NoError(t, err)
 			require.Len(t, msgs, 4)
 			assert.Equal(t, tc.count, sess.UserMessageCount)
@@ -486,7 +487,7 @@ func TestQwenRewind(t *testing.T) {
 {"uuid":"prompt","type":"user","message":{"role":"user","parts":[{"inlineData":{"mimeType":"image/png","data":"AA=="}}]}}
 {"uuid":"reply","type":"assistant","message":{"role":"model","parts":[{"text":"withdrawn"}]}}
 {"type":"system","subtype":"rewind","parentUuid":"call"}`
-	sess, msgs, err := parseQwenTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+	sess, msgs, err := parseQwenTestSession(t, testkit.CreateFile(t, "session.jsonl", content), "project", "local")
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(msgs), 3)
 	assert.Equal(t, 1, sess.UserMessageCount)
@@ -506,7 +507,7 @@ func TestQwenImagePrompt(t *testing.T) {
 }
 
 func TestQwenImageWithFileReference(t *testing.T) {
-	path := createTestFile(t, "session.jsonl", `{"type":"system","subtype":"at_command","systemPayload":{"status":"success"}}
+	path := testkit.CreateFile(t, "session.jsonl", `{"type":"system","subtype":"at_command","systemPayload":{"status":"success"}}
 {"type":"user","message":{"role":"user","parts":[{"text":"review @notes.txt"},{"text":"file contents"},{"inlineData":{"mimeType":"image/png","data":"AQ=="}}]}}`)
 	_, msgs, err := parseQwenTestSession(t, path, "project", "local")
 	require.NoError(t, err)

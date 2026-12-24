@@ -41,6 +41,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // agIncidentFragment is the real gen_metadata fragment (hex
@@ -53,9 +54,9 @@ var agIncidentFragment = []byte{
 
 // fuzzAgTimestamp encodes a google.protobuf.Timestamp-shaped message.
 func fuzzAgTimestamp(sec, nanos uint64) []byte {
-	return encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: sec},
-		{num: 2, wire: pbWireVarint, varint: nanos},
+	return encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: sec},
+		{Num: 2, Wire: pbWireVarint, Varint: nanos},
 	})
 }
 
@@ -68,51 +69,51 @@ func fuzzAgWireSeeds() [][]byte {
 	nulStep := agTestUserStep(1_779_326_586, "Text with a NUL\x00inside.")
 	// f2=5529 (uncached input), f3=72 (total output), f5=38885 (cache-read).
 	// Remapped field semantics cross-validated against sidecar ground truth.
-	usageBlock := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1020},
-		{num: 2, wire: pbWireVarint, varint: 5529},
-		{num: 3, wire: pbWireVarint, varint: 72},
-		{num: 5, wire: pbWireVarint, varint: 38885},
+	usageBlock := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1020},
+		{Num: 2, Wire: pbWireVarint, Varint: 5529},
+		{Num: 3, Wire: pbWireVarint, Varint: 72},
+		{Num: 5, Wire: pbWireVarint, Varint: 38885},
 	})
-	genMeta := encodePB([]pbField{
-		{num: 17, wire: pbWireBytes, bytes: usageBlock},
-		{num: 21, wire: pbWireBytes, bytes: []byte("gemini-3.5-flash")},
+	genMeta := encodePB([]testkit.ProtoField{
+		{Num: 17, Wire: pbWireBytes, Bytes: usageBlock},
+		{Num: 21, Wire: pbWireBytes, Bytes: []byte("gemini-3.5-flash")},
 	})
-	nestedFragmentModel := encodePB([]pbField{
-		{num: 2, wire: pbWireBytes, bytes: encodePB([]pbField{
-			{num: 21, wire: pbWireBytes, bytes: agIncidentFragment},
+	nestedFragmentModel := encodePB([]testkit.ProtoField{
+		{Num: 2, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{
+			{Num: 21, Wire: pbWireBytes, Bytes: agIncidentFragment},
 		})},
 	})
 	// Decoy: f2 input above cap.
-	usageDecoyLatency := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1020},
-		{num: 2, wire: pbWireVarint, varint: 2_000_001},
-		{num: 3, wire: pbWireVarint, varint: 1},
+	usageDecoyLatency := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1020},
+		{Num: 2, Wire: pbWireVarint, Varint: 2_000_001},
+		{Num: 3, Wire: pbWireVarint, Varint: 1},
 	})
 	// Decoy: f3 output with wrong wire type.
-	usageDecoyWire := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1020},
-		{num: 2, wire: pbWireVarint, varint: 5},
-		{num: 3, wire: pbWireBytes, bytes: []byte("xx")},
+	usageDecoyWire := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1020},
+		{Num: 2, Wire: pbWireVarint, Varint: 5},
+		{Num: 3, Wire: pbWireBytes, Bytes: []byte("xx")},
 	})
 	// Decoy: f2+f3 sum above cap (each individually plausible).
-	usageDecoyFoldedCap := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1020},
-		{num: 2, wire: pbWireVarint, varint: 2_000_000},
-		{num: 3, wire: pbWireVarint, varint: 2_000_000},
+	usageDecoyFoldedCap := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1020},
+		{Num: 2, Wire: pbWireVarint, Varint: 2_000_000},
+		{Num: 3, Wire: pbWireVarint, Varint: 2_000_000},
 	})
 	onion := []byte("core")
 	for range agProtoMaxDepth + 4 {
-		onion = encodePB([]pbField{
-			{num: 1, wire: pbWireBytes, bytes: onion},
+		onion = encodePB([]testkit.ProtoField{
+			{Num: 1, Wire: pbWireBytes, Bytes: onion},
 		})
 	}
 	// A displayable step exercises timestamp validation in the decoder.
 	stepWithTS := func(sec, nanos uint64) []byte {
 		return agTestStep(15, 0,
-			[]pbField{{num: 1, wire: pbWireBytes, bytes: fuzzAgTimestamp(sec, nanos)}},
-			pbField{num: 20, wire: pbWireBytes, bytes: encodePB([]pbField{
-				{num: 1, wire: pbWireBytes, bytes: []byte("Timestamp probe")},
+			[]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: fuzzAgTimestamp(sec, nanos)}},
+			testkit.ProtoField{Num: 20, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{
+				{Num: 1, Wire: pbWireBytes, Bytes: []byte("Timestamp probe")},
 			})})
 	}
 	return [][]byte{
@@ -142,11 +143,11 @@ func fuzzAgWireSeeds() [][]byte {
 		stepWithTS(946_684_801, 999_999_999),   // first inside window
 		stepWithTS(4_102_444_799, 999_999_999), // last inside window
 		stepWithTS(4_102_444_800, 0),           // window upper bound (excluded)
-		encodePB([]pbField{
-			{num: 21, wire: pbWireBytes, bytes: []byte("   ")},
+		encodePB([]testkit.ProtoField{
+			{Num: 21, Wire: pbWireBytes, Bytes: []byte("   ")},
 		}), // whitespace-only model candidate
-		encodePB([]pbField{
-			{num: 19, wire: pbWireBytes, bytes: []byte("123-456_789")},
+		encodePB([]testkit.ProtoField{
+			{Num: 19, Wire: pbWireBytes, Bytes: []byte("123-456_789")},
 		}), // letterless model candidate
 	}
 }

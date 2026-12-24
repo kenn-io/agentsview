@@ -237,8 +237,7 @@ func (b *zencoderSessionBuilder) handleToolMessage(
 					if m := zencoderSessionIDRe.FindStringSubmatch(
 						cb.Get("text").Str,
 					); len(m) > 1 {
-						b.subagentMap[toolCallID] =
-							"zencoder:" + m[1]
+						b.subagentMap[toolCallID] = "zencoder:" + m[1]
 					}
 					if tag := cb.Get("tag").Str; tag != "" &&
 						cb.Get("type").Str == "text" {

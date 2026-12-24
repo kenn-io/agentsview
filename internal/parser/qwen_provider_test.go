@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestQwenProviderSourceMethods(t *testing.T) {
@@ -16,11 +17,11 @@ func TestQwenProviderSourceMethods(t *testing.T) {
 	projectDir := filepath.Join(root, "-Users-alice-code-sample-project")
 	sourcePath := filepath.Join(projectDir, "chats", "session-123.jsonl")
 	nonIDPath := filepath.Join(projectDir, "chats", "2025.01.01.jsonl")
-	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
-	writeSourceFile(t, nonIDPath, qwenProviderFixture("header-session-id"))
-	writeSourceFile(t, filepath.Join(projectDir, "notes", "skip.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "root-session.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(projectDir, "chats", "nested", "deep.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, nonIDPath, qwenProviderFixture("header-session-id"))
+	testkit.WriteSourceFile(t, filepath.Join(projectDir, "notes", "skip.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "root-session.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(projectDir, "chats", "nested", "deep.jsonl"), "{}\n")
 
 	provider, ok := newTestProvider(AgentQwen, ProviderConfig{
 		Roots:   []string{root},
@@ -77,7 +78,7 @@ func TestQwenProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 	targetDir := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
 	targetPath := filepath.Join(targetDir, "chats", "session-123.jsonl")
-	writeSourceFile(t, targetPath, qwenProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, targetPath, qwenProviderFixture("session-123"))
 	if err := os.Symlink(targetDir, filepath.Join(root, "-Users-alice-code-sample-project")); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -105,7 +106,7 @@ func TestQwenProviderParse(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
-	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
 
 	provider, ok := newTestProvider(AgentQwen, ProviderConfig{
 		Roots:   []string{root},
@@ -135,7 +136,7 @@ func TestQwenProviderFingerprintIncludesContentHash(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-alice-code-sample-project", "chats", "session-123.jsonl")
-	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
 
 	provider, ok := newTestProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -170,7 +171,7 @@ func TestQwenProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
 	sourcePath := filepath.Join(
 		storedRoot, "-Users-alice-code-sample-project", "chats", "session-123.jsonl",
 	)
-	writeSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
+	testkit.WriteSourceFile(t, sourcePath, qwenProviderFixture("session-123"))
 
 	// Provider is configured with an unrelated root, so the in-root lookup
 	// cannot match the stored path.
@@ -198,7 +199,7 @@ func TestQwenProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
 	assert.Equal(t, "sample_project", outcome.Results[0].Result.Session.Project)
 
 	childPath := filepath.Join(storedRoot, "atlas", "subagents", "parent01", "agent-a.jsonl")
-	writeSourceFile(t, childPath, qwenProviderFixture("parent01"))
+	testkit.WriteSourceFile(t, childPath, qwenProviderFixture("parent01"))
 	child, ok, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: childPath})
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -227,9 +228,9 @@ func TestQwenSubagentSources(t *testing.T) {
 	tool := `{"sessionId":"parent01","type":"assistant","message":{"role":"model","parts":[{"functionCall":{"name":"read","args":{}}}]}}` + "\n"
 	path := filepath.Join(dir, "agent-a.jsonl")
 	meta := filepath.Join(dir, "agent-a.meta.json")
-	writeSourceFile(t, path, usage+tool)
-	writeSourceFile(t, path+".stream", usage)
-	writeSourceFile(t, filepath.Join(dir, "other.jsonl"), usage)
+	testkit.WriteSourceFile(t, path, usage+tool)
+	testkit.WriteSourceFile(t, path+".stream", usage)
+	testkit.WriteSourceFile(t, filepath.Join(dir, "other.jsonl"), usage)
 	p, ok := newTestProvider(AgentQwen, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	refs, err := p.Discover(t.Context())
@@ -256,7 +257,7 @@ func TestQwenSubagentSources(t *testing.T) {
 		{`{"parentAgentId":"bad/id"}`, "", "qwen:parent01:subagent:agent-bad_id"},
 		{`{"parentAgentId":"b","model":"primary","persistedCliFlags":{"model":"fallback"}}`, "primary", "qwen:parent01:subagent:agent-b"},
 	} {
-		writeSourceFile(t, meta, tc.body)
+		testkit.WriteSourceFile(t, meta, tc.body)
 		changed, err := p.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: meta, WatchRoot: root})
 		require.NoError(t, err)
 		require.Equal(t, []string{path}, sourceDisplayPaths(changed))

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -105,7 +106,7 @@ func TestAntigravityProviderFingerprintAndParse(t *testing.T) {
 	assert.NotEmpty(t, before.Hash)
 
 	walPath := dbPath + "-wal"
-	writeSourceFile(t, walPath, walWithFramesFixture)
+	testkit.WriteSourceFile(t, walPath, testkit.WALWithFrames)
 	walTime := time.Unix(0, before.MTimeNS+int64(time.Second))
 	require.NoError(t, os.Chtimes(walPath, walTime, walTime))
 	after, err := provider.Fingerprint(t.Context(), source)
@@ -1150,8 +1151,8 @@ func TestAntigravityProvidersIgnoreBareShmEvents(t *testing.T) {
 			conversations := filepath.Join(root, "conversations")
 			dbPath := filepath.Join(conversations, id+".db")
 			tc.fixture(t, root, id)
-			writeSourceFile(t, dbPath+"-wal", "wal")
-			writeSourceFile(t, dbPath+"-shm", "shm")
+			testkit.WriteSourceFile(t, dbPath+"-wal", "wal")
+			testkit.WriteSourceFile(t, dbPath+"-shm", "shm")
 
 			provider, ok := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
@@ -1205,8 +1206,8 @@ func TestAntigravityProvidersFingerprintIgnoresShm(t *testing.T) {
 			walPath := dbPath + "-wal"
 			shmPath := dbPath + "-shm"
 			tc.fixture(t, root, id)
-			writeSourceFile(t, walPath, "wal")
-			writeSourceFile(t, shmPath, "shm")
+			testkit.WriteSourceFile(t, walPath, "wal")
+			testkit.WriteSourceFile(t, shmPath, "shm")
 			// Later than every fixture companion, so the database files
 			// decide the composite mtime.
 			base := time.Now().Add(time.Hour).Truncate(time.Second)
@@ -1229,7 +1230,7 @@ func TestAntigravityProvidersFingerprintIgnoresShm(t *testing.T) {
 
 			// A reader's open rewrites the index: new bytes, newer mtime.
 			shmTime := base.Add(time.Hour)
-			writeSourceFile(t, shmPath, "wal-index rebuilt by a reader")
+			testkit.WriteSourceFile(t, shmPath, "wal-index rebuilt by a reader")
 			require.NoError(t, os.Chtimes(shmPath, shmTime, shmTime))
 			after, err := provider.Fingerprint(t.Context(), source)
 			require.NoError(t, err)
@@ -1239,7 +1240,7 @@ func TestAntigravityProvidersFingerprintIgnoresShm(t *testing.T) {
 			assert.Equal(t, beforeInfo, afterInfo)
 
 			walTime := base.Add(2 * time.Hour)
-			writeSourceFile(t, walPath, walWithFramesFixture)
+			testkit.WriteSourceFile(t, walPath, testkit.WALWithFrames)
 			require.NoError(t, os.Chtimes(walPath, walTime, walTime))
 			afterWAL, err := provider.Fingerprint(t.Context(), source)
 			require.NoError(t, err)
@@ -1344,16 +1345,16 @@ func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
 			tc.fixture(t, root, id)
 			db, err := sql.Open("sqlite3", dbPath)
 			require.NoError(t, err)
-			mustExec(t, db, "PRAGMA journal_mode=WAL; PRAGMA user_version=1;")
+			testkit.MustExec(t, db, "PRAGMA journal_mode=WAL; PRAGMA user_version=1;")
 			require.NoError(t, db.Close())
 
-			blockSQLiteSharedMemory(t, dbPath)
+			testkit.BlockSQLiteSharedMemory(t, dbPath)
 			store := testjsonl.WriteAntigravitySummaries(t, root, map[string]testjsonl.AntigravitySummary{
 				id: {WorkspaceURIs: `["file:///tmp/ws-proj"]`},
 			})
 			app, err := sql.Open("sqlite3", store)
 			require.NoError(t, err)
-			mustExec(t, app, "PRAGMA journal_mode=WAL; PRAGMA user_version=1;")
+			testkit.MustExec(t, app, "PRAGMA journal_mode=WAL; PRAGMA user_version=1;")
 
 			provider, _ := newTestProvider(tc.agent, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			source, ok, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: id})
@@ -1370,7 +1371,7 @@ func TestAntigravityProvidersReadOnlyCheckpointedWAL(t *testing.T) {
 			running, err := provider.Fingerprint(t.Context(), source)
 			require.NoError(t, err)
 			require.NoError(t, app.Close())
-			blockSQLiteSharedMemory(t, store)
+			testkit.BlockSQLiteSharedMemory(t, store)
 			InvalidateAntigravitySummaries(root)
 			exited, err := provider.Fingerprint(t.Context(), source)
 			require.NoError(t, err)
@@ -1407,7 +1408,7 @@ The user changed setting Model Selection from None to Gemini 3.8 Flash (Low). No
 	]}`, encodedEnvelope, encodedEnvelope, encodedEnvelope)
 	rawUserStep := func(t *testing.T, db *sql.DB) {
 		t.Helper()
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
 	}
 	userMessages := []ParsedMessage{{Content: prompt}}
 	sidecarMessages := []ParsedMessage{
@@ -1425,7 +1426,7 @@ The user changed setting Model Selection from None to Gemini 3.8 Flash (Low). No
 		{"legacy sidecar", antigravityCLIBrainFixture{pb: true, sidecar: sidecar}, sidecarMessages},
 		{"selected SQLite without history", antigravityCLIBrainFixture{setupDB: func(t *testing.T, db *sql.DB) {
 			t.Helper()
-			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, agTestUserStep(1793357626, envelope))
+			testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, agTestUserStep(1793357626, envelope))
 		}}, userMessages},
 	}
 	for _, tc := range tests {
@@ -1491,7 +1492,7 @@ func TestAntigravityCLISQLiteLiteralEnvelopeWhitespaceHistory(t *testing.T) {
 	path := antigravityCLIBrainFixture{
 		setupDB: func(t *testing.T, db *sql.DB) {
 			t.Helper()
-			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, agTestUserStep(1793357626, raw))
+			testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, agTestUserStep(1793357626, raw))
 		},
 		history: string(history) + "\n" + `{"conversationId":"99999999-aaaa-bbbb-cccc-dddddddddddd","display":"Follow up","timestamp":1793357686000}` + "\n",
 	}.write(t, id)
@@ -1525,12 +1526,12 @@ func TestAntigravityCLIBrainTranscriptAndFailClosed(t *testing.T) {
 				createAntigravityUndecodableDB(t, dbPath, 2)
 				db, err := sql.Open("sqlite3", dbPath)
 				require.NoError(t, err)
-				mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+				testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 				genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
 				// The planner row is undecodable, so its usage event takes
 				// the brain transcript's timestamp for the same step.
-				mustExec(t, db, `UPDATE steps SET step_type = 15 WHERE idx = 1`)
-				mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
+				testkit.MustExec(t, db, `UPDATE steps SET step_type = 15 WHERE idx = 1`)
+				testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
 				require.NoError(t, db.Close())
 				tp := antigravityBrainTranscriptPath(root, id)
 				mustMkdir(t, filepath.Dir(tp))
@@ -1641,23 +1642,23 @@ func TestAntigravityCLIBrainTranscriptSourceSelection(t *testing.T) {
 		return func(t *testing.T, db *sql.DB) {
 			t.Helper()
 			for idx, kind := range kinds {
-				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, X'00')`, idx, kind)
+				testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, X'00')`, idx, kind)
 			}
 		}
 	}
 	decodedSteps := func(t *testing.T, db *sql.DB) {
 		t.Helper()
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
 			agTestUserStep(1779000000, "user prompt text goes here"))
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`,
 			agTestPlannerStep(1779000100, "assistant reply content body", ""))
 	}
 	decodedStepsAroundUndecodableTool := func(t *testing.T, db *sql.DB) {
 		t.Helper()
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
 			agTestUserStep(1779000000, "user prompt text goes here"))
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 21, X'00')`)
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 15, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 21, X'00')`)
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 15, ?)`,
 			agTestPlannerStep(1779000100, "assistant reply content body", ""))
 	}
 	replyLine := func(idx int) string {
@@ -1787,13 +1788,13 @@ func TestAntigravityGenMetadataDoesNotAttachToNonPlannerStep(t *testing.T) {
 	const id = "99999999-aaaa-bbbb-cccc-dddddddddddd"
 	path := antigravityCLIBrainFixture{setupDB: func(t *testing.T, db *sql.DB) {
 		t.Helper()
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
 			agTestUserStep(1779000000, "user prompt text goes here"))
-		mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+		testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 		genData := createAntigravityMockGenMetadataForSteps(
 			t, 2400, 180, 0, "Test Gemini 3.5", agChatModelMetadataModelDisplayNameField, 0, 1,
 		)
-		mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
+		testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
 	}}.write(t, id)
 
 	_, msgs, usageEvents, _, err := parseAntigravityCLITestSessionWithStatus(
@@ -1827,7 +1828,7 @@ func TestAntigravityBrainTranscriptGenMetadataTargetsModelEntry(t *testing.T) {
 			name: "undecodable user row hands usage to the missing output step",
 			steps: func(t *testing.T, db *sql.DB) {
 				t.Helper()
-				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+				testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
 			},
 			wantModelIdx: 1,
 			wantOccurred: "2026-05-17T06:40:20Z",
@@ -1836,8 +1837,8 @@ func TestAntigravityBrainTranscriptGenMetadataTargetsModelEntry(t *testing.T) {
 			name: "undecodable non-planner last step keeps usage as an event",
 			steps: func(t *testing.T, db *sql.DB) {
 				t.Helper()
-				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
-				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 21, X'00')`)
+				testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+				testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 21, X'00')`)
 			},
 			wantModelIdx: -1,
 			wantOccurred: "",
@@ -1846,8 +1847,8 @@ func TestAntigravityBrainTranscriptGenMetadataTargetsModelEntry(t *testing.T) {
 			name: "known non-planner last step keeps usage as an event",
 			steps: func(t *testing.T, db *sql.DB) {
 				t.Helper()
-				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
-				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 132, ?)`,
+				testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+				testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 132, ?)`,
 					agTestToolStep(1779000020, agTestToolCall{id: "call_check", name: "run_command", args: `{"CommandLine":"make check"}`}, "ran the deployment check command"))
 			},
 			wantModelIdx: -1,
@@ -1860,11 +1861,11 @@ func TestAntigravityBrainTranscriptGenMetadataTargetsModelEntry(t *testing.T) {
 				setupDB: func(t *testing.T, db *sql.DB) {
 					t.Helper()
 					tc.steps(t, db)
-					mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+					testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 					genData := createAntigravityMockGenMetadataForSteps(
 						t, 2400, 180, 0, "Test Gemini 3.5", agChatModelMetadataModelDisplayNameField, 0, 1,
 					)
-					mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
+					testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
 				},
 				transcript: transcript,
 			}.write(t, id)
@@ -1902,19 +1903,19 @@ func TestAntigravityBrainTranscriptTransfersNormalizedModelAndReasoningEffort(t 
 	path := antigravityCLIBrainFixture{
 		setupDB: func(t *testing.T, db *sql.DB) {
 			t.Helper()
-			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
-			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, X'00')`)
-			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 14, X'00')`)
-			mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (3, 15, X'00')`)
-			mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+			testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, X'00')`)
+			testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, X'00')`)
+			testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 14, X'00')`)
+			testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (3, 15, X'00')`)
+			testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 			genHigh := createAntigravityMockGenMetadataForSteps(
 				t, 2400, 180, 0, "Gemini 4 Neon (High)", agChatModelMetadataModelDisplayNameField, 1,
 			)
 			genLow := createAntigravityMockGenMetadataForSteps(
 				t, 1200, 90, 0, "Gemini 4 Neon (Low)", agChatModelMetadataModelDisplayNameField, 3,
 			)
-			mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genHigh, len(genHigh))
-			mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genLow, len(genLow))
+			testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genHigh, len(genHigh))
+			testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genLow, len(genLow))
 		},
 		transcript: transcript,
 	}.write(t, id)

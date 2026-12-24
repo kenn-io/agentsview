@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
 // TestIcodemateProviderParseRelabelsOpenCodeSession exercises the migrated
@@ -18,7 +19,7 @@ func TestIcodemateProviderParseRelabelsOpenCodeSession(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session_diff", "global", "ses_icode.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_icode",
 		"parentID":  "ses_parent",
 		"directory": "/home/user/code/icodeapp",
@@ -28,7 +29,7 @@ func TestIcodemateProviderParseRelabelsOpenCodeSession(t *testing.T) {
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_icode", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -38,7 +39,7 @@ func TestIcodemateProviderParseRelabelsOpenCodeSession(t *testing.T) {
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "prt_1.json",
 	), map[string]any{
 		"id":        "prt_1",

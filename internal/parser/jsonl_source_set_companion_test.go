@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // companionFor maps a transcript path to its sibling ".meta" companion. It is
@@ -121,13 +122,6 @@ func TestJSONLSourceSetOptionalCompanionUnreadable(t *testing.T) {
 	assert.NotEqual(t, unreadable.Hash, readable.Hash)
 }
 
-func symlinkOrSkip(t *testing.T, target, link string) {
-	t.Helper()
-	if err := os.Symlink(target, link); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
-	}
-}
-
 func TestJSONLSourceSetCompanionSymlinkPolicy(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -145,7 +139,7 @@ func TestJSONLSourceSetCompanionSymlinkPolicy(t *testing.T) {
 			companion := transcript + ".meta"
 			writeFile(t, transcript, `{"line":1}`+"\n")
 			writeFile(t, target, "v1")
-			symlinkOrSkip(t, target, companion)
+			testkit.SymlinkOrSkip(t, target, companion)
 
 			opts := []JSONLOption{
 				WithContentHashing(),

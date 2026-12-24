@@ -1,14 +1,13 @@
 package parser
 
 import (
-	"os"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
@@ -134,110 +133,6 @@ func TestNeedsProjectReparse(t *testing.T) {
 		t.Run(tt.project, func(t *testing.T) {
 			got := NeedsProjectReparse(tt.project)
 			assert.Equalf(t, tt.want, got, "NeedsProjectReparse(%q)", tt.project)
-		})
-	}
-}
-
-func TestExtractTextContent(t *testing.T) {
-	tests := []struct {
-		name          string
-		json          string
-		wantText      string
-		wantThink     bool
-		wantToolUse   bool
-		wantToolCalls []ParsedToolCall
-	}{
-		{
-			"plain string",
-			`"Hello world"`,
-			"Hello world", false, false, nil,
-		},
-		{
-			"text block array",
-			`[{"type":"text","text":"Hi"}]`,
-			"Hi", false, false, nil,
-		},
-		{
-			"thinking block",
-			`[{"type":"thinking","thinking":"Let me think..."}]`,
-			"[Thinking]\nLet me think...\n[/Thinking]", true, false, nil,
-		},
-		{
-			"tool_use block",
-			`[{"type":"tool_use","name":"Read","input":{"file_path":"test.go"}}]`,
-			"[Read: test.go]", false, true,
-			[]ParsedToolCall{{ToolName: "Read", Category: "Read"}},
-		},
-		{
-			"mixed blocks",
-			`[{"type":"text","text":"Looking at"},{"type":"tool_use","name":"Bash","input":{"command":"ls","description":"list files"}}]`,
-			"Looking at\n[Bash: list files]\n$ ls", false, true,
-			[]ParsedToolCall{{ToolName: "Bash", Category: "Bash"}},
-		},
-		{
-			"multiple tool_use blocks",
-			`[{"type":"tool_use","name":"Read","input":{"file_path":"a.go"}},{"type":"tool_use","name":"Grep","input":{"pattern":"TODO"}}]`,
-			"[Read: a.go]\n[Grep: TODO]", false, true,
-			[]ParsedToolCall{
-				{ToolName: "Read", Category: "Read"},
-				{ToolName: "Grep", Category: "Grep"},
-			},
-		},
-		{
-			"tool_use with id and input",
-			`[{"type":"tool_use","id":"toolu_123","name":"Read","input":{"file_path":"main.go"}}]`,
-			"[Read: main.go]", false, true,
-			[]ParsedToolCall{{ToolUseID: "toolu_123", ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"main.go"}`}},
-		},
-		{
-			"Skill tool extracts skill_name",
-			`[{"type":"tool_use","id":"toolu_456","name":"Skill","input":{"skill":"superpowers:brainstorming"}}]`,
-			"[Skill: superpowers:brainstorming]", false, true,
-			[]ParsedToolCall{{ToolUseID: "toolu_456", ToolName: "Skill", Category: "Tool", InputJSON: `{"skill":"superpowers:brainstorming"}`, SkillName: "superpowers:brainstorming"}},
-		},
-		{
-			"Amp skill tool extracts skill_name",
-			`[{"type":"tool_use","id":"toolu_789","name":"skill","input":{"name":"frontend-design"}}]`,
-			"[Skill: frontend-design]", false, true,
-			[]ParsedToolCall{{ToolUseID: "toolu_789", ToolName: "skill", Category: "Tool", InputJSON: `{"name":"frontend-design"}`, SkillName: "frontend-design"}},
-		},
-		{
-			"Amp skill tool supports legacy input.skill",
-			`[{"type":"tool_use","id":"toolu_790","name":"skill","input":{"skill":"legacy-skill"}}]`,
-			"[Skill: legacy-skill]", false, true,
-			[]ParsedToolCall{{ToolUseID: "toolu_790", ToolName: "skill", Category: "Tool", InputJSON: `{"skill":"legacy-skill"}`, SkillName: "legacy-skill"}},
-		},
-		{
-			"Amp skill tool falls back to input.name when input.skill is empty",
-			`[{"type":"tool_use","id":"toolu_791","name":"skill","input":{"skill":"","name":"frontend-design"}}]`,
-			"[Skill: frontend-design]", false, true,
-			[]ParsedToolCall{{ToolUseID: "toolu_791", ToolName: "skill", Category: "Tool", InputJSON: `{"skill":"","name":"frontend-design"}`, SkillName: "frontend-design"}},
-		},
-		{
-			"tool_use with empty name",
-			`[{"type":"tool_use","name":"","input":{}}]`,
-			"[Tool: ]", false, true, nil,
-		},
-		{
-			"empty array",
-			`[]`,
-			"", false, false, nil,
-		},
-		{
-			"unknown and empty blocks ignored",
-			`[{"type":"unknown","value":"x"},{"type":"text","text":""},{"type":"thinking","thinking":""}]`,
-			"", false, false, nil,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := gjson.Parse(tt.json)
-			text, _, _, hasThinking, hasToolUse, tcs, _ := ExtractTextContent(t.Context(), result)
-			assert.Equal(t, tt.wantText, text, "text")
-			assert.Equal(t, tt.wantThink, hasThinking, "hasThinking")
-			assert.Equal(t, tt.wantToolUse, hasToolUse, "hasToolUse")
-			assertToolCalls(t, tcs, tt.wantToolCalls)
 		})
 	}
 }
@@ -809,11 +704,11 @@ func TestClaudeSessionTimestampSemantics(t *testing.T) {
 		wantTS := time.Date(
 			2024, 6, 15, 12, 0, 0, 0, time.UTC,
 		)
-		assertTimestamp(t, sess.StartedAt, wantTS)
-		assertTimestamp(t, sess.EndedAt, wantTS)
+		testkit.AssertTimestamp(t, sess.StartedAt, wantTS)
+		testkit.AssertTimestamp(t, sess.EndedAt, wantTS)
 
 		require.Len(t, msgs, 1, "messages")
-		assertTimestamp(t, msgs[0].Timestamp, wantTS)
+		testkit.AssertTimestamp(t, msgs[0].Timestamp, wantTS)
 	})
 
 	t.Run("offset timestamp normalized to UTC", func(t *testing.T) {
@@ -824,10 +719,10 @@ func TestClaudeSessionTimestampSemantics(t *testing.T) {
 		wantUTC := time.Date(
 			2024, 6, 15, 12, 0, 0, 0, time.UTC,
 		)
-		assertTimestamp(t, sess.StartedAt, wantUTC)
+		testkit.AssertTimestamp(t, sess.StartedAt, wantUTC)
 
 		require.Len(t, msgs, 1, "messages")
-		assertTimestamp(t, msgs[0].Timestamp, wantUTC)
+		testkit.AssertTimestamp(t, msgs[0].Timestamp, wantUTC)
 	})
 
 	t.Run("unparseable timestamp yields zero", func(t *testing.T) {
@@ -835,36 +730,36 @@ func TestClaudeSessionTimestampSemantics(t *testing.T) {
 		sess, msgs := parseClaudeTestFile(
 			t, "ts-bad.jsonl", content, "proj",
 		)
-		assertZeroTimestamp(t, sess.StartedAt, "StartedAt")
+		testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
 		require.Len(t, msgs, 1, "messages")
-		assertZeroTimestamp(t, msgs[0].Timestamp, "msg timestamp")
+		testkit.AssertZeroTimestamp(t, msgs[0].Timestamp, "msg timestamp")
 	})
 
 	t.Run("invalid primary but valid fallback logs no warning", func(t *testing.T) {
 		content := `{"type":"user","timestamp":"garbage","snapshot":{"timestamp":"2024-06-15T12:00:00Z"},"message":{"content":"hello"}}` + "\n"
-		buf := captureLog(t)
+		buf := testkit.CaptureLog(t)
 
 		sess, msgs := parseClaudeTestFile(
 			t, "ts-mixed.jsonl", content, "proj",
 		)
 
 		wantTS := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
-		assertTimestamp(t, sess.StartedAt, wantTS)
+		testkit.AssertTimestamp(t, sess.StartedAt, wantTS)
 		require.Len(t, msgs, 1, "messages")
-		assertTimestamp(t, msgs[0].Timestamp, wantTS)
+		testkit.AssertTimestamp(t, msgs[0].Timestamp, wantTS)
 		assertLogEmpty(t, buf)
 	})
 
 	t.Run("both timestamps invalid logs warning", func(t *testing.T) {
 		content := `{"type":"user","timestamp":"garbage1","snapshot":{"timestamp":"garbage2"},"message":{"content":"hello"}}` + "\n"
-		buf := captureLog(t)
+		buf := testkit.CaptureLog(t)
 
 		sess, _ := parseClaudeTestFile(
 			t, "ts-invalid-both.jsonl", content, "proj",
 		)
 
-		assertZeroTimestamp(t, sess.StartedAt, "StartedAt")
-		assertLogContains(t, buf,
+		testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
+		testkit.AssertLogContains(t, buf,
 			"unparseable timestamp", "garbage1",
 		)
 	})
@@ -872,30 +767,21 @@ func TestClaudeSessionTimestampSemantics(t *testing.T) {
 	t.Run("very long invalid timestamp is truncated in log", func(t *testing.T) {
 		longInvalid := strings.Repeat("x", 200)
 		content := `{"type":"user","timestamp":"` + longInvalid + `","message":{"content":"hello"}}` + "\n"
-		buf := captureLog(t)
+		buf := testkit.CaptureLog(t)
 
-		path := createTestFile(t, "ts-long-invalid.jsonl", content)
+		path := testkit.CreateFile(t, "ts-long-invalid.jsonl", content)
 		_, err := parseClaudeSession(
 			path, "proj", "local",
 		)
 		require.NoError(t, err, "ParseClaudeSession")
 
-		assertLogContains(t, buf,
+		testkit.AssertLogContains(t, buf,
 			"unparseable timestamp", "x...",
 		)
 		assert.LessOrEqualf(t, buf.Len(), 1000,
 			"log output too long: %d bytes", buf.Len())
-		assertLogNotContains(t, buf, longInvalid)
+		testkit.AssertLogNotContains(t, buf, longInvalid)
 	})
-}
-
-func createTestFile(
-	t *testing.T, name, content string,
-) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), name)
-	require.NoErrorf(t, os.WriteFile(path, []byte(content), 0o644), "create %s", name)
-	return path
 }
 
 func TestIsClaudeSystemMessage(t *testing.T) {
@@ -1144,17 +1030,17 @@ func TestCodexUserMessageCount(t *testing.T) {
 	t.Parallel()
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			"umc-test", "/Users/alice/code/app", "user", tsEarly,
+			"umc-test", "/Users/alice/code/app", "user", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "Fix the tests", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "Fix the tests", testkit.TimeEarlyS1),
 		testjsonl.CodexFunctionCallJSON(
-			"shell_command", "Running tests", tsEarlyS5,
+			"shell_command", "Running tests", testkit.TimeEarlyS5,
 		),
-		testjsonl.CodexMsgJSON("assistant", "Tests pass now", tsLate),
-		testjsonl.CodexMsgJSON("user", "Great, thanks", tsLateS5),
+		testjsonl.CodexMsgJSON("assistant", "Tests pass now", testkit.TimeLate),
+		testjsonl.CodexMsgJSON("user", "Great, thanks", testkit.TimeLateS5),
 	)
 
-	path := createTestFile(t, "codex-umc.jsonl", content)
+	path := testkit.CreateFile(t, "codex-umc.jsonl", content)
 	sess, msgs, err := parseCodexTestSession(t, path, "local", false)
 	require.NoError(t, err, "ParseCodexSession")
 	require.NotNil(t, sess, "session")
@@ -1166,16 +1052,16 @@ func TestCodexUserMessageCount(t *testing.T) {
 func TestCodexSessionTimestampSemantics(t *testing.T) {
 	t.Run("invalid timestamp logs warning", func(t *testing.T) {
 		content := testjsonl.CodexMsgJSON("user", "hello", "garbage") + "\n"
-		path := createTestFile(t, "codex-ts-invalid.jsonl", content)
-		buf := captureLog(t)
+		path := testkit.CreateFile(t, "codex-ts-invalid.jsonl", content)
+		buf := testkit.CaptureLog(t)
 
 		sess, msgs, err := parseCodexTestSession(t, path, "local", false)
 		require.NoError(t, err, "ParseCodexSession")
 
-		assertZeroTimestamp(t, sess.StartedAt, "StartedAt")
+		testkit.AssertZeroTimestamp(t, sess.StartedAt, "StartedAt")
 		require.Len(t, msgs, 1, "messages")
-		assertZeroTimestamp(t, msgs[0].Timestamp, "msg timestamp")
-		assertLogContains(t, buf,
+		testkit.AssertZeroTimestamp(t, msgs[0].Timestamp, "msg timestamp")
+		testkit.AssertLogContains(t, buf,
 			"unparseable timestamp", "garbage",
 		)
 	})
@@ -1183,16 +1069,16 @@ func TestCodexSessionTimestampSemantics(t *testing.T) {
 	t.Run("very long invalid timestamp is truncated in log", func(t *testing.T) {
 		longInvalid := strings.Repeat("x", 200)
 		content := testjsonl.CodexMsgJSON("user", "hello", longInvalid) + "\n"
-		path := createTestFile(t, "codex-ts-long-invalid.jsonl", content)
-		buf := captureLog(t)
+		path := testkit.CreateFile(t, "codex-ts-long-invalid.jsonl", content)
+		buf := testkit.CaptureLog(t)
 
 		_, _, err := parseCodexTestSession(t, path, "local", false)
 		require.NoError(t, err, "ParseCodexSession")
 
-		assertLogContains(t, buf,
+		testkit.AssertLogContains(t, buf,
 			"unparseable timestamp", "...",
 		)
-		assertLogNotContains(t, buf, longInvalid)
+		testkit.AssertLogNotContains(t, buf, longInvalid)
 	})
 }
 
@@ -1203,10 +1089,10 @@ func TestParseCodexSessionOversizedLineSkipped(t *testing.T) {
 	}
 
 	meta := testjsonl.CodexSessionMetaJSON(
-		"huge", "/tmp", "user", tsEarly,
+		"huge", "/tmp", "user", testkit.TimeEarly,
 	) + "\n"
 	prefix := `{"type":"response_item","timestamp":"` +
-		tsEarlyS1 +
+		testkit.TimeEarlyS1 +
 		`","payload":{"role":"user","content":` +
 		`[{"type":"input_text","text":"`
 	suffix := `"}]}}` + "\n"
@@ -1220,7 +1106,7 @@ func TestParseCodexSessionOversizedLineSkipped(t *testing.T) {
 	// normal messages differ so the assertion isolates oversized-line
 	// skipping from the re-emitted-prompt dedup.
 	content := meta + firstLine + oversizedLine + secondLine
-	path := createTestFile(t, "oversized.jsonl", content)
+	path := testkit.CreateFile(t, "oversized.jsonl", content)
 	sess, msgs, err := parseCodexTestSession(t, path, "local", false)
 	require.NoError(t, err, "unexpected error")
 	require.NotNil(t, sess, "session")
@@ -1248,7 +1134,7 @@ func TestExtractCwdFromSession(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := createTestFile(t, "test.jsonl", tt.content)
+			path := testkit.CreateFile(t, "test.jsonl", tt.content)
 			got := ExtractCwdFromSession(path)
 			assert.Equal(t, tt.want, got, "ExtractCwdFromSession")
 		})
@@ -1264,7 +1150,7 @@ func TestParseCodexSession_WorktreeBranchFallback(t *testing.T) {
 	t.Parallel()
 	content := `{"type":"session_meta","timestamp":"2024-01-01T00:00:00Z","payload":{"id":"test-uuid","cwd":"/Users/wesm/code/agentsview-worktree-tool-call-arguments","originator":"user","git":{"branch":"worktree-tool-call-arguments"}}}` + "\n" +
 		`{"type":"response_item","timestamp":"2024-01-01T00:00:01Z","payload":{"role":"user","content":[{"type":"input_text","text":"hello"}]}}` + "\n"
-	path := createTestFile(t, "codex-worktree.jsonl", content)
+	path := testkit.CreateFile(t, "codex-worktree.jsonl", content)
 
 	sess, _, err := parseCodexTestSession(t, path, "local", false)
 	require.NoError(t, err, "ParseCodexSession")
@@ -1275,7 +1161,7 @@ func TestParseCodexSession_WorktreeBranchFallback(t *testing.T) {
 func TestExtractClaudeProjectHints(t *testing.T) {
 	t.Run("extracts cwd and gitBranch", func(t *testing.T) {
 		content := `{"type":"user","timestamp":"2024-01-01T00:00:00Z","cwd":"/Users/alice/code/my-app-worktree-fix","gitBranch":"worktree-fix","message":{"content":"hi"}}` + "\n"
-		path := createTestFile(t, "hints.jsonl", content)
+		path := testkit.CreateFile(t, "hints.jsonl", content)
 
 		cwd, branch := ExtractClaudeProjectHints(path)
 		require.Equal(t, "/Users/alice/code/my-app-worktree-fix", cwd, "cwd")
@@ -1284,7 +1170,7 @@ func TestExtractClaudeProjectHints(t *testing.T) {
 
 	t.Run("missing branch still returns cwd", func(t *testing.T) {
 		content := `{"type":"user","timestamp":"2024-01-01T00:00:00Z","cwd":"/Users/alice/code/my-app","message":{"content":"hi"}}` + "\n"
-		path := createTestFile(t, "hints-nobranch.jsonl", content)
+		path := testkit.CreateFile(t, "hints-nobranch.jsonl", content)
 
 		cwd, branch := ExtractClaudeProjectHints(path)
 		require.Equal(t, "/Users/alice/code/my-app", cwd, "cwd")
@@ -1400,20 +1286,20 @@ func TestGeminiUserMessageCount(t *testing.T) {
 	t.Parallel()
 	hash := "abc123def456"
 	content := testjsonl.GeminiSessionJSON(
-		"umc-gemini", hash, tsEarly, tsLateS5,
+		"umc-gemini", hash, testkit.TimeEarly, testkit.TimeLateS5,
 		[]map[string]any{
-			testjsonl.GeminiUserMsg("u1", tsEarly, "Fix the bug"),
+			testjsonl.GeminiUserMsg("u1", testkit.TimeEarly, "Fix the bug"),
 			testjsonl.GeminiAssistantMsg(
-				"a1", tsEarlyS5, "Looking at it.", nil,
+				"a1", testkit.TimeEarlyS5, "Looking at it.", nil,
 			),
-			testjsonl.GeminiUserMsg("u2", tsLate, "Ship it"),
+			testjsonl.GeminiUserMsg("u2", testkit.TimeLate, "Ship it"),
 			testjsonl.GeminiAssistantMsg(
-				"a2", tsLateS5, "Done.", nil,
+				"a2", testkit.TimeLateS5, "Done.", nil,
 			),
 		},
 	)
 
-	path := createTestFile(t, "gemini-umc.json", content)
+	path := testkit.CreateFile(t, "gemini-umc.json", content)
 	sess, msgs, err := parseGeminiTestSession(
 		t, path, "my_project", "local",
 	)
@@ -1446,17 +1332,17 @@ func TestClaudeUserMessageCount(t *testing.T) {
 		{
 			name: "counts real user prompts only",
 			content: testjsonl.JoinJSONL(
-				testjsonl.ClaudeUserJSON("Fix the bug", tsEarly),
+				testjsonl.ClaudeUserJSON("Fix the bug", testkit.TimeEarly),
 				testjsonl.ClaudeAssistantJSON([]map[string]any{
 					{"type": "tool_use", "id": "toolu_1", "name": "Read", "input": map[string]string{"file_path": "main.go"}},
-				}, tsEarlyS1),
+				}, testkit.TimeEarlyS1),
 				// Tool-result user message: Content="" but has tool_result blocks.
 				// This should NOT count as a user prompt.
-				`{"type":"user","timestamp":"`+tsEarlyS5+`","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"package main"}]}}`,
+				`{"type":"user","timestamp":"`+testkit.TimeEarlyS5+`","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"package main"}]}}`,
 				testjsonl.ClaudeAssistantJSON([]map[string]any{
 					{"type": "text", "text": "Here is the fix."},
-				}, tsLate),
-				testjsonl.ClaudeUserJSON("Thanks!", tsLateS5),
+				}, testkit.TimeLate),
+				testjsonl.ClaudeUserJSON("Thanks!", testkit.TimeLateS5),
 			),
 			wantUserCount: 2,
 			wantMsgCount:  5,
@@ -1466,8 +1352,8 @@ func TestClaudeUserMessageCount(t *testing.T) {
 			content: testjsonl.JoinJSONL(
 				testjsonl.ClaudeAssistantJSON([]map[string]any{
 					{"type": "tool_use", "id": "toolu_2", "name": "Bash", "input": map[string]string{"command": "ls"}},
-				}, tsEarly),
-				`{"type":"user","timestamp":"`+tsEarlyS1+`","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"file.go"}]}}`,
+				}, testkit.TimeEarly),
+				`{"type":"user","timestamp":"`+testkit.TimeEarlyS1+`","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"file.go"}]}}`,
 			),
 			wantUserCount: 0,
 			wantMsgCount:  2,
@@ -1475,10 +1361,10 @@ func TestClaudeUserMessageCount(t *testing.T) {
 		{
 			name: "single user prompt",
 			content: testjsonl.JoinJSONL(
-				testjsonl.ClaudeUserJSON("Hello", tsEarly),
+				testjsonl.ClaudeUserJSON("Hello", testkit.TimeEarly),
 				testjsonl.ClaudeAssistantJSON([]map[string]any{
 					{"type": "text", "text": "Hi!"},
-				}, tsEarlyS5),
+				}, testkit.TimeEarlyS5),
 			),
 			wantUserCount: 1,
 			wantMsgCount:  2,
@@ -1487,7 +1373,7 @@ func TestClaudeUserMessageCount(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := createTestFile(t, "test.jsonl", tt.content)
+			path := testkit.CreateFile(t, "test.jsonl", tt.content)
 			results, err := parseClaudeSession(
 				path, "test-proj", "local",
 			)
@@ -1508,7 +1394,7 @@ func TestParseClaudeToolResults(t *testing.T) {
 		`{"type":"user","timestamp":"2024-01-01T00:00:01Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_abc","content":"package main\nfunc main() {}"}]}}`,
 	}
 	content := strings.Join(lines, "\n") + "\n"
-	path := createTestFile(t, "tool-results.jsonl", content)
+	path := testkit.CreateFile(t, "tool-results.jsonl", content)
 
 	results, err := parseClaudeSession(path, "test-project", "local")
 	require.NoError(t, err, "ParseClaudeSession")

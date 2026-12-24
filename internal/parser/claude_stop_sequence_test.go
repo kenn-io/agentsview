@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // Claude Code ends a run it can't continue with a message it writes itself.
@@ -26,7 +27,7 @@ func TestClaudeStopSequenceTermination(t *testing.T) {
 		t.Run(tc.model, func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "project", "stop.jsonl")
-			writeSourceFile(t, path, prompt+reply(tc.model))
+			testkit.WriteSourceFile(t, path, prompt+reply(tc.model))
 
 			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
@@ -44,7 +45,7 @@ func TestClaudeStopSequenceTermination(t *testing.T) {
 	// Only Claude Code was observed writing the "<synthetic>" notice. Other
 	// producers of this transcript format keep the generic reading.
 	path := filepath.Join(t.TempDir(), "project", "stop.jsonl")
-	writeSourceFile(t, path, prompt+reply("<synthetic>"))
+	testkit.WriteSourceFile(t, path, prompt+reply("<synthetic>"))
 	for name, parse := range map[string]func(context.Context) ([]ParseResult, []string, error){
 		"cowork": func(ctx context.Context) ([]ParseResult, []string, error) {
 			return parseCoworkSession(ctx, path, "local")

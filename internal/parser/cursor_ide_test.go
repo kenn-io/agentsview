@@ -17,6 +17,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // cursorIDETestBubble is one synthetic cursorDiskKV bubble row.
@@ -1273,7 +1274,7 @@ func TestCursorIDEClassifyPathIgnoresEmptyWALEvents(t *testing.T) {
 	_, ok = cursorIDEClassifyPath(root, walPath, true)
 	assert.False(t, ok, "an empty reader WAL must not resolve to the container")
 
-	require.NoError(t, os.WriteFile(walPath, []byte(walWithFramesFixture), 0o644))
+	require.NoError(t, os.WriteFile(walPath, []byte(testkit.WALWithFrames), 0o644))
 	match, ok := cursorIDEClassifyPath(root, walPath, true)
 	require.True(t, ok, "a WAL with frames must resolve to the container")
 	assert.Equal(t, dbPath, match.Container)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // writeReasonixJSONL writes JSONL lines to a temp file and
@@ -423,7 +424,7 @@ func TestFindReasonixSourceFile_Archive(t *testing.T) {
 func TestReasonixEventLog(t *testing.T) {
 	path := writeReasonixJSONL(t, `{"role":"user","content":"old"}`)
 	log := reasonixEventPath(path)
-	writeSourceFile(t, log, `{"schema_version":1,"type":"replace","messages":[{"role":"user","content":"explain the bug"},{"role":"assistant","content":"here is the fix"}]}
+	testkit.WriteSourceFile(t, log, `{"schema_version":1,"type":"replace","messages":[{"role":"user","content":"explain the bug"},{"role":"assistant","content":"here is the fix"}]}
 {"schema_version":3,"type":"append","created_at":"2023-11-14T22:13:21Z","message_index":2,"messages":[{"role":"user","content":"more","createdAt":1700000000123},{"role":"assistant","content":"later"},{"role":"tool","tool_call_id":"call","content":"result"}]}`)
 	sess, msgs, _, err := parseReasonixSession(t.Context(), path, "test")
 	require.NoError(t, err)
@@ -462,7 +463,7 @@ func TestReasonixReplayBoundaries(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := writeReasonixJSONL(t, `{"role":"user","content":"old","createdAt":1700000000123}`)
-			writeSourceFile(t, reasonixEventPath(path), tc.log)
+			testkit.WriteSourceFile(t, reasonixEventPath(path), tc.log)
 			sess, msgs, _, err := parseReasonixSession(t.Context(), path, "test")
 			if tc.count == 0 {
 				require.Error(t, err)

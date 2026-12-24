@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // --- OMP -------------------------------------------------------------------
@@ -19,7 +20,7 @@ func TestOMPProviderParsesWithOMPIdentity(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "encoded-cwd", "session-omp.jsonl")
-	writeSourceFile(t, sourcePath, piProviderFixture("session-omp"))
+	testkit.WriteSourceFile(t, sourcePath, piProviderFixture("session-omp"))
 
 	provider, ok := newTestProvider(AgentOMP, ProviderConfig{
 		Roots:   []string{root},
@@ -47,12 +48,12 @@ func TestOMPProviderParsesWithOMPIdentity(t *testing.T) {
 func writeReasonixSession(t *testing.T, dir, sessionID string) string {
 	t.Helper()
 	transcript := filepath.Join(dir, sessionID+".jsonl")
-	writeSourceFile(t, transcript, strings.Join([]string{
+	testkit.WriteSourceFile(t, transcript, strings.Join([]string{
 		`{"role":"user","content":"explain the bug"}`,
 		`{"role":"assistant","content":"here is the fix","reasoning_content":"think"}`,
 	}, "\n"))
 	meta := transcript + ".meta"
-	writeSourceFile(t, meta, `{"id":"`+sessionID+
+	testkit.WriteSourceFile(t, meta, `{"id":"`+sessionID+
 		`","model":"claude","topic_title":"Bug fix","workspace_root":"/home/u/proj",`+
 		`"created_at":"2026-02-01T10:00:00Z","updated_at":"2026-02-01T10:05:00Z"}`)
 	return transcript
@@ -137,7 +138,7 @@ func TestReasonixProviderFingerprintHashChangesForSidecarOnlyChange(t *testing.T
 	before, err := provider.Fingerprint(t.Context(), discovered[0])
 	require.NoError(t, err)
 
-	writeSourceFile(t, transcript+".meta", `{"id":"session-fp-hash","model":"gpt-4.1",`+
+	testkit.WriteSourceFile(t, transcript+".meta", `{"id":"session-fp-hash","model":"gpt-4.1",`+
 		`"topic_title":"Updated","workspace_root":"/home/u/other",`+
 		`"created_at":"2026-02-01T10:00:00Z","updated_at":"2026-02-01T10:10:00Z"}`)
 
@@ -271,7 +272,7 @@ func writeAiderProviderHistory(t *testing.T, repo string) string {
 		"#### first prompt  \nanswer one\n" +
 		"# aider chat started at 2026-06-09 15:30:00\n" +
 		"#### second prompt  \nanswer two\n"
-	writeSourceFile(t, path, content)
+	testkit.WriteSourceFile(t, path, content)
 	return path
 }
 

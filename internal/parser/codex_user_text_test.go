@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -48,10 +49,10 @@ func TestCodexUserTextMixedInjectedBlocks(t *testing.T) {
 		for _, later := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/later=%t", tc.name, later), func(t *testing.T) {
 				lines := []string{testjsonl.CodexSessionMetaJSON(
-					"mixed-context", "/tmp/project", "codex_cli_rs", tsEarly,
+					"mixed-context", "/tmp/project", "codex_cli_rs", testkit.TimeEarly,
 				)}
 				if later {
-					lines = append(lines, testjsonl.CodexMsgJSON("user", "Start here", tsEarly))
+					lines = append(lines, testjsonl.CodexMsgJSON("user", "Start here", testkit.TimeEarly))
 				}
 				lines = append(lines, `{"type":"response_item","payload":{"type":"message",`+
 					`"role":"user","id":"mixed-user","content":[`+tc.blocks+`]}}`)

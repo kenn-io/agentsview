@@ -8,15 +8,16 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestClaudeChannelMessages(t *testing.T) {
-	content := loadFixture(t, "claude/channel_messages.jsonl")
+	content := testkit.Load(t, "claude/channel_messages.jsonl")
 	for _, incremental := range []bool{false, true} {
 		t.Run(strconv.FormatBool(incremental), func(t *testing.T) {
 			var messages []ParsedMessage
 			if incremental {
-				path := createTestFile(t, "channel.jsonl", content)
+				path := testkit.CreateFile(t, "channel.jsonl", content)
 				offset := strings.Index(content, `{"parentUuid":"aaaaaaaa-0000-4000-8000-000000000011"`)
 				require.Positive(t, offset)
 				var err error
@@ -68,8 +69,8 @@ func TestClaudeChannelPreviewEnvelopes(t *testing.T) {
 
 func TestClaudeChannelRewindKeepsRetryIdentity(t *testing.T) {
 	t.Parallel()
-	content := loadFixture(t, "claude/channel_rewind.jsonl")
-	path := createTestFile(t, "rewind.jsonl", content)
+	content := testkit.Load(t, "claude/channel_rewind.jsonl")
+	path := testkit.CreateFile(t, "rewind.jsonl", content)
 	results, err := parseClaudeSession(path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, results, 2)

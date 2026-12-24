@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func createCopilotUsageStore(t *testing.T, root string) *sql.DB {
@@ -307,7 +308,7 @@ func TestCopilotFingerprintRejectsUnreadableStoreState(t *testing.T) {
 		t.Run("session-store.db"+suffix, func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "session-state", "fingerprint.jsonl")
-			writeSourceFile(t, path, `{"type":"session.start","timestamp":"2026-09-08T12:00:00Z","data":{"sessionId":"fingerprint"}}`)
+			testkit.WriteSourceFile(t, path, `{"type":"session.start","timestamp":"2026-09-08T12:00:00Z","data":{"sessionId":"fingerprint"}}`)
 			provider := newCopilotTestProvider(t, root)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)

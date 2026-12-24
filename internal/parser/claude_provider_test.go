@@ -16,13 +16,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestClaudeProviderScopedDiscoveryBoundsTraversal(t *testing.T) {
 	base := filepath.Clean(t.TempDir())
 	for i := range 128 {
-		writeSourceFile(t, filepath.Join(base, fmt.Sprintf("sibling-%d", i), "other.jsonl"), claudeProviderFixture("other"))
+		testkit.WriteSourceFile(t, filepath.Join(base, fmt.Sprintf("sibling-%d", i), "other.jsonl"), claudeProviderFixture("other"))
 	}
 	for _, mode := range []string{"project", "subagents", "file", "gone", "ancestor file", "unreadable scope", "overlap", "multi-root", "unreadable nested", "symlink", "yield error", "root yield error", "file yield error"} {
 		t.Run(mode, func(t *testing.T) {
@@ -38,15 +39,15 @@ func TestClaudeProviderScopedDiscoveryBoundsTraversal(t *testing.T) {
 			subagents := filepath.Join(project, "session-main", "subagents")
 			child := filepath.Join(subagents, "agent-child.jsonl")
 			healthy := filepath.Join(root, "healthy", "session-healthy.jsonl")
-			writeSourceFile(t, main, claudeProviderFixture("main"))
-			writeSourceFile(t, child, claudeProviderFixture("child"))
-			writeSourceFile(t, filepath.Join(project, "blocked"), "file")
+			testkit.WriteSourceFile(t, main, claudeProviderFixture("main"))
+			testkit.WriteSourceFile(t, child, claudeProviderFixture("child"))
+			testkit.WriteSourceFile(t, filepath.Join(project, "blocked"), "file")
 			roots := []string{root}
 			if mode == "multi-root" {
 				roots = append(roots, filepath.Clean(t.TempDir()))
 				healthy = filepath.Join(roots[1], "healthy", "session-healthy.jsonl")
 			}
-			writeSourceFile(t, healthy, claudeProviderFixture("healthy"))
+			testkit.WriteSourceFile(t, healthy, claudeProviderFixture("healthy"))
 			bounded := mode == "project" || mode == "subagents" || mode == "file" || mode == "gone" || mode == "ancestor file" || mode == "unreadable scope"
 			requested := []string{subagents, project, filepath.Dir(healthy)}
 			want := []string{main, child, healthy}
@@ -141,14 +142,14 @@ func TestClaudeProviderSourceMethods(t *testing.T) {
 		"wf-123",
 		"agent-worker.jsonl",
 	)
-	writeSourceFile(t, sourcePath, claudeProviderFixture("main question"))
-	writeSourceFile(t, subagentPath, claudeProviderFixture("subagent question"))
-	writeSourceFile(
+	testkit.WriteSourceFile(t, sourcePath, claudeProviderFixture("main question"))
+	testkit.WriteSourceFile(t, subagentPath, claudeProviderFixture("subagent question"))
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(root, projectDir, sessionID, "subagents", "not-agent.jsonl"),
 		claudeProviderFixture("ignored"),
 	)
-	writeSourceFile(t, filepath.Join(root, projectDir, "agent-root.jsonl"), claudeProviderFixture("ignored"))
+	testkit.WriteSourceFile(t, filepath.Join(root, projectDir, "agent-root.jsonl"), claudeProviderFixture("ignored"))
 
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
@@ -237,8 +238,8 @@ func TestClaudeProviderSourceMethods(t *testing.T) {
 func TestClaudeFullParseHonorsContextBetweenLines(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	writeSourceFile(t, path, claudeProviderFixture("question"))
-	ctx := newCancelOnErrCheckContext(t, 4)
+	testkit.WriteSourceFile(t, path, claudeProviderFixture("question"))
+	ctx := testkit.NewCancelOnErrCheckContext(t, 4)
 
 	_, _, err := claudeParseFile(
 		ctx, path, "project", "machine", claudeParseOptions{},
@@ -264,12 +265,12 @@ func TestClaudeProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 		"job-1",
 		"agent-linked.jsonl",
 	)
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(targetProject, sessionID+".jsonl"),
 		claudeProviderFixture("from symlink"),
 	)
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(targetProject, sessionID, "subagents", "jobs", "job-1", "agent-linked.jsonl"),
 		claudeProviderFixture("from symlink subagent"),
@@ -330,7 +331,7 @@ func TestClaudeProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testi
 
 	t.Run("dangling project symlink", func(t *testing.T) {
 		root := t.TempDir()
-		writeSourceFile(t, healthyPath(root), claudeProviderFixture("hello claude"))
+		testkit.WriteSourceFile(t, healthyPath(root), claudeProviderFixture("hello claude"))
 		target := filepath.Join(t.TempDir(), "linked-project")
 		require.NoError(t, os.MkdirAll(target, 0o755))
 		link := filepath.Join(root, "linked")
@@ -362,7 +363,7 @@ func TestClaudeProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testi
 			t.Skip("root bypasses directory permissions")
 		}
 		root := t.TempDir()
-		writeSourceFile(t, healthyPath(root), claudeProviderFixture("hello claude"))
+		testkit.WriteSourceFile(t, healthyPath(root), claudeProviderFixture("hello claude"))
 		targetParent := t.TempDir()
 		target := filepath.Join(targetParent, "linked-project")
 		require.NoError(t, os.MkdirAll(target, 0o755))
@@ -400,7 +401,7 @@ func TestClaudeRawCaptureRootReplacementIsIncomplete(t *testing.T) {
 			base := t.TempDir()
 			root := filepath.Join(base, "sessions")
 			project := filepath.Join(root, "project")
-			writeSourceFile(t, filepath.Join(project, "session-main.jsonl"), claudeProviderFixture("hello claude"))
+			testkit.WriteSourceFile(t, filepath.Join(project, "session-main.jsonl"), claudeProviderFixture("hello claude"))
 			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			ctx := withStreamingDirectoryReader(t.Context(), func(ctx context.Context, path string, yield func(os.DirEntry) error) error {
@@ -477,7 +478,7 @@ func TestClaudeProviderStreamingDiscoveryStopsAfterYieldError(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	for _, project := range []string{"-Users-dev-code-one", "-Users-dev-code-two"} {
-		writeSourceFile(
+		testkit.WriteSourceFile(
 			t, filepath.Join(root, project, "session.jsonl"),
 			claudeProviderFixture("streamed"),
 		)
@@ -503,7 +504,7 @@ func TestClaudeProviderParse(t *testing.T) {
 	projectDir := "-Users-dev-code-demo"
 	sessionID := "session-main"
 	sourcePath := filepath.Join(root, projectDir, sessionID+".jsonl")
-	writeSourceFile(t, sourcePath, claudeProviderFixture("parse question"))
+	testkit.WriteSourceFile(t, sourcePath, claudeProviderFixture("parse question"))
 
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
@@ -560,7 +561,7 @@ func TestClaudeProviderParseAdoptsAITitle(t *testing.T) {
 				`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u1","message":{"content":"First question"}}`,
 				`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"text","text":"Answer"}]}}`,
 			}, tt.extra...)
-			writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
+			testkit.WriteSourceFile(t, path, strings.Join(lines, "\n")+"\n")
 			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
@@ -601,7 +602,7 @@ func TestClaudeProviderParseAdoptsAITitle(t *testing.T) {
 			}
 		}
 		lines = append(lines, `{"type":"ai-title","aiTitle":"Fork title"}`)
-		writeSourceFile(t, path, strings.Join(lines, "\n")+"\n")
+		testkit.WriteSourceFile(t, path, strings.Join(lines, "\n")+"\n")
 		provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
@@ -619,7 +620,7 @@ func TestClaudeProviderParseAdoptsAITitle(t *testing.T) {
 func TestClaudeProviderUploadAndTitleBoundaries(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "upload.jsonl")
-	writeSourceFile(t, path, strings.Join([]string{
+	testkit.WriteSourceFile(t, path, strings.Join([]string{
 		`{"type":"ai-title","aiTitle":"Uploaded title"}`,
 		`{"type":"user","sessionId":"upload-session","isSidechain":false,"message":{"content":"Uploaded question"}}`,
 	}, "\n")+"\n")
@@ -732,9 +733,9 @@ func TestClaudeProviderIncrementalTitleEscalation(t *testing.T) {
 		{
 			name:         "ordinary user message",
 			storedName:   &emptyName,
-			appended:     testjsonl.ClaudeUserJSON("Appended question", tsEarlyS5),
+			appended:     testjsonl.ClaudeUserJSON("Appended question", testkit.TimeEarlyS5),
 			wantStatus:   IncrementalApplied,
-			wantConsumed: int64(len(testjsonl.ClaudeUserJSON("Appended question", tsEarlyS5)) + 1),
+			wantConsumed: int64(len(testjsonl.ClaudeUserJSON("Appended question", testkit.TimeEarlyS5)) + 1),
 			wantMessages: 1,
 			wantContent:  "Appended question",
 		},
@@ -758,7 +759,7 @@ func TestClaudeProviderIncrementalTitleEscalation(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "project", "incremental.jsonl")
 			initial := claudeProviderFixture("First question")
-			writeSourceFile(t, path, initial)
+			testkit.WriteSourceFile(t, path, initial)
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -815,7 +816,7 @@ func TestClaudeProviderParseResolvesPersistedToolResultsThroughStoredPathResolve
 		`{"type":"assistant","timestamp":"2026-08-13T12:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make"}}]}}`,
 		`{"type":"user","timestamp":"2026-08-13T12:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + strconv.Quote(persistedNotice) + `,"is_error":false}]},"toolUseResult":{"persistedOutputPath":` + strconv.Quote(storedPath) + `,"persistedOutputSize":35}}`,
 	}, "\n") + "\n"
-	writeSourceFile(t, sourcePath, content)
+	testkit.WriteSourceFile(t, sourcePath, content)
 
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
@@ -859,10 +860,10 @@ func TestClaudeToolResultChangeSelectsSourcesByConsumer(t *testing.T) {
 	owner := filepath.Join(projectDir, "session-1.jsonl")
 	subagent := filepath.Join(projectDir, "session-1", "subagents", "agent-a1.jsonl")
 	for _, path := range []string{owner, subagent, filepath.Join(projectDir, "session-2.jsonl")} {
-		writeSourceFile(t, path, claudeProviderFixture(filepath.Base(path)))
+		testkit.WriteSourceFile(t, path, claudeProviderFixture(filepath.Base(path)))
 	}
 	result := filepath.Join(projectDir, "session-1", "tool-results", "out.txt")
-	writeSourceFile(t, result, "output\n")
+	testkit.WriteSourceFile(t, result, "output\n")
 	resultInfo, err := os.Stat(result)
 	require.NoError(t, err)
 
@@ -1023,16 +1024,16 @@ func TestClaudeProviderParseIncremental(t *testing.T) {
 	sourcePath := filepath.Join(root, "-Users-dev-code-demo", "inc.jsonl")
 	initial := testjsonl.JoinJSONL(
 		`{"type":"agent-setting","entrypoint":"sdk-cli"}`,
-		testjsonl.ClaudeUserJSON("hello world", tsEarly),
-		testjsonl.ClaudeAssistantJSON("hi there", tsEarlyS1),
+		testjsonl.ClaudeUserJSON("hello world", testkit.TimeEarly),
+		testjsonl.ClaudeAssistantJSON("hi there", testkit.TimeEarlyS1),
 	)
-	writeSourceFile(t, sourcePath, initial)
+	testkit.WriteSourceFile(t, sourcePath, initial)
 	info, err := os.Stat(sourcePath)
 	require.NoError(t, err)
 
 	appended := testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON("follow up", tsEarlyS5),
-		testjsonl.ClaudeAssistantJSON("got it", tsLate),
+		testjsonl.ClaudeUserJSON("follow up", testkit.TimeEarlyS5),
+		testjsonl.ClaudeAssistantJSON("got it", testkit.TimeLate),
 	)
 	f, err := os.OpenFile(sourcePath, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
@@ -1092,7 +1093,7 @@ func TestClaudeProviderFirstPromptReparseEligibleKinds(t *testing.T) {
 			path := filepath.Join(root, "project", "first.jsonl")
 			initial := `{"type":"agent-setting","entrypoint":"sdk-cli"}` + "\n"
 			prompt := `{"type":"user","uuid":"first","turnOrigin":"sdk","message":{"content":"Review the change."}}` + "\n"
-			writeSourceFile(t, path, initial+prompt)
+			testkit.WriteSourceFile(t, path, initial+prompt)
 			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "first"})
@@ -1150,7 +1151,7 @@ func TestClaudeProviderParseIncrementalTerminationStatus(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "project", "pending.jsonl")
 			content := tc.initial
-			writeSourceFile(t, path, content)
+			testkit.WriteSourceFile(t, path, content)
 			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "pending"})
@@ -1197,7 +1198,7 @@ func TestClaudeProviderParseIncrementalWebSearchResultNeedsFullParse(t *testing.
 			`"usage":{"input_tokens":10,"output_tokens":5,`+
 			`"server_tool_use":{"web_search_requests":0}}}}`,
 	)
-	writeSourceFile(t, sourcePath, initial)
+	testkit.WriteSourceFile(t, sourcePath, initial)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"user","timestamp":"2026-07-30T10:00:04Z",` +
@@ -1264,7 +1265,7 @@ func TestClaudeProviderParseIncrementalSplitResponseSearchNeedsFullParse(t *test
 			`"tool_result","tool_use_id":"toolu_s1","content":"hits"}]},`+
 			`"toolUseResult":{"query":"a","searchCount":2}}`,
 	)
-	writeSourceFile(t, sourcePath, initial)
+	testkit.WriteSourceFile(t, sourcePath, initial)
 
 	appended := testjsonl.JoinJSONL(
 		`{"type":"assistant","timestamp":"2026-07-30T10:00:05Z",`+
@@ -1319,7 +1320,7 @@ func TestClaudeProviderParseIncrementalPreservesLinkWithoutMessage(t *testing.T)
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-dev-code-demo", "inc-link-only.jsonl")
 	initial := claudeProviderFixture("hello world")
-	writeSourceFile(t, sourcePath, initial)
+	testkit.WriteSourceFile(t, sourcePath, initial)
 
 	appended := `{"type":"user","isMeta":true,"timestamp":"2024-01-01T10:00:05Z","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_link_only","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"linkonly"}}` + "\n"
 	f, err := os.OpenFile(sourcePath, os.O_APPEND|os.O_WRONLY, 0o644)
@@ -1367,7 +1368,7 @@ func TestClaudeProviderParseIncrementalTruncatedNeedsFullParse(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-dev-code-demo", "truncated.jsonl")
 	initial := claudeProviderFixture("hello world")
-	writeSourceFile(t, sourcePath, initial)
+	testkit.WriteSourceFile(t, sourcePath, initial)
 
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
@@ -1399,7 +1400,7 @@ func TestClaudeProviderParseIncrementalEmptyTruncationNeedsFullParse(t *testing.
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "-Users-dev-code-demo", "empty-truncated.jsonl")
 	initial := claudeProviderFixture("hello world")
-	writeSourceFile(t, sourcePath, initial)
+	testkit.WriteSourceFile(t, sourcePath, initial)
 
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
@@ -1466,8 +1467,8 @@ func TestClaudeSubagentMetaTitle(t *testing.T) {
 			name:    "transcript custom-title takes precedence over meta.json",
 			relPath: filepath.Join("proj", "parent-1", "subagents", "agent-a2.jsonl"),
 			jsonl: testjsonl.JoinJSONL(
-				testjsonl.ClaudeUserJSON("work", tsEarly),
-				testjsonl.ClaudeAssistantJSON("done", tsEarlyS1),
+				testjsonl.ClaudeUserJSON("work", testkit.TimeEarly),
+				testjsonl.ClaudeAssistantJSON("done", testkit.TimeEarlyS1),
 				`{"type":"custom-title","customTitle":"Renamed subagent"}`,
 			),
 			metaJSON:  `{"description":"Meta fallback"}`,
@@ -1477,8 +1478,8 @@ func TestClaudeSubagentMetaTitle(t *testing.T) {
 			name:    "transcript ai-title takes precedence over meta.json",
 			relPath: filepath.Join("proj", "parent-1", "subagents", "agent-a3.jsonl"),
 			jsonl: testjsonl.JoinJSONL(
-				testjsonl.ClaudeUserJSON("work", tsEarly),
-				testjsonl.ClaudeAssistantJSON("done", tsEarlyS1),
+				testjsonl.ClaudeUserJSON("work", testkit.TimeEarly),
+				testjsonl.ClaudeAssistantJSON("done", testkit.TimeEarlyS1),
 				`{"type":"ai-title","aiTitle":"Generated title"}`,
 			),
 			metaJSON:  `{"description":"Meta fallback"}`,
@@ -1511,10 +1512,10 @@ func TestClaudeSubagentMetaTitle(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			jsonlPath := filepath.Join(root, tc.relPath)
-			writeSourceFile(t, jsonlPath, tc.jsonl)
+			testkit.WriteSourceFile(t, jsonlPath, tc.jsonl)
 			if tc.metaJSON != "" {
 				metaPath := strings.TrimSuffix(jsonlPath, ".jsonl") + ".meta.json"
-				writeSourceFile(t, metaPath, tc.metaJSON)
+				testkit.WriteSourceFile(t, metaPath, tc.metaJSON)
 			}
 			provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 				Roots:   []string{root},
@@ -1539,8 +1540,8 @@ func TestClaudeSubagentMetaChangedPathCaptureAndStatHash(t *testing.T) {
 	subPath := filepath.Join(root, "-Users-dev-proj", "parent-1", "subagents", "agent-a1.jsonl")
 	metaPath := strings.TrimSuffix(subPath, ".jsonl") + ".meta.json"
 	topPath := filepath.Join(root, "-Users-dev-proj", "parent-1.jsonl")
-	writeSourceFile(t, topPath, claudeProviderFixture("root"))
-	writeSourceFile(t, subPath, claudeProviderFixture("subagent"))
+	testkit.WriteSourceFile(t, topPath, claudeProviderFixture("root"))
+	testkit.WriteSourceFile(t, subPath, claudeProviderFixture("subagent"))
 
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{
 		Roots:   []string{root},
@@ -1554,7 +1555,7 @@ func TestClaudeSubagentMetaChangedPathCaptureAndStatHash(t *testing.T) {
 	subDigestBefore := hasher.ComputeMultiFileStatHash(subPath)
 	require.NotZero(t, subDigestBefore)
 
-	writeSourceFile(t, metaPath, `{"description":"Review query plan"}`)
+	testkit.WriteSourceFile(t, metaPath, `{"description":"Review query plan"}`)
 
 	subDigestAfter := hasher.ComputeMultiFileStatHash(subPath)
 	assert.NotEqual(t, subDigestBefore, subDigestAfter, "writing sibling .meta.json must change subagent stat digest")
@@ -1601,9 +1602,9 @@ func TestClaudeSubagentContinuationKeepsTranscriptAITitleOverLaterMeta(t *testin
 		testjsonl.ClaudeUserJSON("second step", "2026-06-16T10:05:00Z"),
 		testjsonl.ClaudeAssistantJSON("done 2", "2026-06-16T10:05:05Z"),
 	)
-	writeSourceFile(t, firstPath, firstBody)
-	writeSourceFile(t, secondPath, secondBody)
-	writeSourceFile(t, strings.TrimSuffix(secondPath, ".jsonl")+".meta.json", `{"description":"Later continuation meta"}`)
+	testkit.WriteSourceFile(t, firstPath, firstBody)
+	testkit.WriteSourceFile(t, secondPath, secondBody)
+	testkit.WriteSourceFile(t, strings.TrimSuffix(secondPath, ".jsonl")+".meta.json", `{"description":"Later continuation meta"}`)
 
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok)
@@ -1623,8 +1624,8 @@ func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
 	subPath := filepath.Join(root, "-Users-dev-proj", "parent-1", "subagents", "agent-ai1.jsonl")
 	metaPath := strings.TrimSuffix(subPath, ".jsonl") + ".meta.json"
 	initial := claudeProviderFixture("initial prompt")
-	writeSourceFile(t, subPath, initial)
-	writeSourceFile(t, metaPath, `{"description":"Sidecar title"}`)
+	testkit.WriteSourceFile(t, subPath, initial)
+	testkit.WriteSourceFile(t, metaPath, `{"description":"Sidecar title"}`)
 
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "devbox"})
 	require.True(t, ok)
@@ -1634,7 +1635,7 @@ func TestClaudeSubagentIncrementalAITitleSupersedesMetaTitle(t *testing.T) {
 
 	// Append an ai-title record after initial ingestion.
 	appended := initial + "\n" + `{"type":"ai-title","aiTitle":"Generated AI title"}` + "\n"
-	writeSourceFile(t, subPath, appended)
+	testkit.WriteSourceFile(t, subPath, appended)
 
 	storedMeta := "Sidecar title"
 	outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
@@ -1672,7 +1673,7 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 		sameParent := filepath.Join(root, "proj", "parent-1", "subagents", "workflows", "wf", "agent-a1.jsonl")
 		otherAgent := filepath.Join(root, "proj", "parent-2", "subagents", "agent-other.jsonl")
 		for _, path := range []string{p1, p2, sameParent, otherAgent} {
-			writeSourceFile(t, path, claudeProviderFixture("msg"))
+			testkit.WriteSourceFile(t, path, claudeProviderFixture("msg"))
 		}
 
 		ctx := WithClaudeSubagentIndex(t.Context(), NewLazyClaudeSubagentIndex())
@@ -1684,7 +1685,7 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 		// A sibling created after discovery is not seen in the same pass,
 		// proving lookups reuse the discovery scan without re-walking disk.
 		lateSibling := filepath.Join(root, "proj", "parent-3", "subagents", "agent-a1.jsonl")
-		writeSourceFile(t, lateSibling, claudeProviderFixture("late"))
+		testkit.WriteSourceFile(t, lateSibling, claudeProviderFixture("late"))
 
 		got, err := ClaudeSubagentMetaPaths(ctx, p1)
 		require.NoError(t, err)
@@ -1707,8 +1708,8 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 		root := t.TempDir()
 		p1 := filepath.Join(root, "proj", "parent-1", "subagents", "agent-a1.jsonl")
 		p2 := filepath.Join(root, "proj", "parent-2", "subagents", "agent-a1.jsonl")
-		writeSourceFile(t, p1, claudeProviderFixture("first"))
-		writeSourceFile(t, p2, claudeProviderFixture("second"))
+		testkit.WriteSourceFile(t, p1, claudeProviderFixture("first"))
+		testkit.WriteSourceFile(t, p2, claudeProviderFixture("second"))
 
 		p2SubagentsDir := filepath.Dir(p2)
 		require.NoError(t, os.Chmod(p2SubagentsDir, 0o111))
@@ -1732,8 +1733,8 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 		root := t.TempDir()
 		p1 := filepath.Join(root, "proj", "parent-1", "subagents", "agent-a1.jsonl")
 		p2 := filepath.Join(root, "proj", "parent-2", "subagents", "agent-a1.jsonl")
-		writeSourceFile(t, p1, claudeProviderFixture("first"))
-		writeSourceFile(t, p2, claudeProviderFixture("second"))
+		testkit.WriteSourceFile(t, p1, claudeProviderFixture("first"))
+		testkit.WriteSourceFile(t, p2, claudeProviderFixture("second"))
 
 		ctx := WithClaudeSubagentIndex(t.Context(), NewLazyClaudeSubagentIndex())
 		got, err := ClaudeSubagentMetaPaths(ctx, p1)
@@ -1751,8 +1752,8 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 		root := t.TempDir()
 		p1 := filepath.Join(root, "proj", "parent-1", "subagents", "agent-a1.jsonl")
 		p2 := filepath.Join(root, "proj", "parent-2", "subagents", "agent-a1.jsonl")
-		writeSourceFile(t, p1, claudeProviderFixture("first"))
-		writeSourceFile(t, p2, claudeProviderFixture("second"))
+		testkit.WriteSourceFile(t, p1, claudeProviderFixture("first"))
+		testkit.WriteSourceFile(t, p2, claudeProviderFixture("second"))
 		unreadable := filepath.Join(root, "proj", "parent-1", "subagents", "aaa-unreadable")
 		require.NoError(t, os.MkdirAll(unreadable, 0o700))
 		require.NoError(t, os.Chmod(unreadable, 0o000))
@@ -1770,8 +1771,8 @@ func TestClaudeSubagentIndexResolvesContinuationSiblings(t *testing.T) {
 
 func claudeProviderFixture(firstMessage string) string {
 	return testjsonl.JoinJSONL(
-		testjsonl.ClaudeUserJSON(firstMessage, tsEarly),
-		testjsonl.ClaudeAssistantJSON("Done.", tsEarlyS1),
+		testjsonl.ClaudeUserJSON(firstMessage, testkit.TimeEarly),
+		testjsonl.ClaudeAssistantJSON("Done.", testkit.TimeEarlyS1),
 	)
 }
 
@@ -1781,30 +1782,30 @@ func TestClaudeParseSourceSizeIncludesToolResultsSidecars(t *testing.T) {
 	project := filepath.Join(root, "proj")
 	sessionPath := filepath.Join(project, "parent-1.jsonl")
 	sessionContent := claudeProviderFixture("parent")
-	writeSourceFile(t, sessionPath, sessionContent)
+	testkit.WriteSourceFile(t, sessionPath, sessionContent)
 
 	smallSidecar := filepath.Join(project, "parent-1", "tool-results", "small.txt")
 	smallPayload := strings.Repeat("x", 4096)
-	writeSourceFile(t, smallSidecar, smallPayload)
+	testkit.WriteSourceFile(t, smallSidecar, smallPayload)
 
 	oversizedSidecar := filepath.Join(project, "parent-1", "tool-results", "oversized.txt")
-	writeSourceFile(t, oversizedSidecar, "head")
+	testkit.WriteSourceFile(t, oversizedSidecar, "head")
 	require.NoError(t, os.Truncate(oversizedSidecar, maxPersistedToolResultSize+8192))
 
 	sub1 := filepath.Join(project, "parent-1", "subagents", "agent-a1.jsonl")
 	sub2 := filepath.Join(project, "parent-2", "subagents", "agent-a1.jsonl")
 	sub1Content := claudeProviderFixture("sub1")
 	sub2Content := claudeProviderFixture("sub2")
-	writeSourceFile(t, sub1, sub1Content)
-	writeSourceFile(t, sub2, sub2Content)
+	testkit.WriteSourceFile(t, sub1, sub1Content)
+	testkit.WriteSourceFile(t, sub2, sub2Content)
 
 	subOwnSidecar := filepath.Join(project, "parent-1", "subagents", "agent-a1", "tool-results", "sub.txt")
 	subOwnPayload := strings.Repeat("y", 2048)
-	writeSourceFile(t, subOwnSidecar, subOwnPayload)
+	testkit.WriteSourceFile(t, subOwnSidecar, subOwnPayload)
 
 	parent2Sidecar := filepath.Join(project, "parent-2", "tool-results", "p2.txt")
 	parent2Payload := strings.Repeat("z", 1024)
-	writeSourceFile(t, parent2Sidecar, parent2Payload)
+	testkit.WriteSourceFile(t, parent2Sidecar, parent2Payload)
 
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -1834,13 +1835,13 @@ func TestClaudeParseClonesMetadataSubstringsFromLargeLines(t *testing.T) {
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "proj", "session-clone.jsonl")
 	bigPayload := strings.Repeat("tool output line 0123456789\n", 20000)
-	inline := mustJSONString(t, bigPayload)
+	inline := testkit.MustJSONString(t, bigPayload)
 	content := strings.Join([]string{
 		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-root","promptSource":"cli","cwd":"/tmp/p","message":{"role":"user","content":"run"}}`,
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-root","effort":"high","requestId":"req-1","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","stop_reason":"tool_use","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat big.txt"}}]}}`,
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-result","parentUuid":"a-1","promptSource":"tool","message":{"role":"user","content":[{"type":"text","text":"checked"},{"type":"tool_result","tool_use_id":"toolu_1","content":` + inline + `,"is_error":false}]}}`,
 	}, "\n") + "\n"
-	writeSourceFile(t, sessionPath, content)
+	testkit.WriteSourceFile(t, sessionPath, content)
 
 	results, err := parseClaudeSession(sessionPath, "proj", "local")
 	require.NoError(t, err)
@@ -1896,12 +1897,12 @@ func TestResolveClaudePersistedToolResultsOutput(t *testing.T) {
 	empty := filepath.Join(dir, "proj", "s", "tool-results", "empty.txt")
 	missing := filepath.Join(dir, "proj", "s", "tool-results", "missing.txt")
 	const output = "line1\n\"quoted\"\t\x1b[0m \u00e9 \U0001F600 \\ end"
-	writeSourceFile(t, found, output)
-	writeSourceFile(t, copied, output)
-	writeSourceFile(t, empty, "")
+	testkit.WriteSourceFile(t, found, output)
+	testkit.WriteSourceFile(t, copied, output)
+	testkit.WriteSourceFile(t, empty, "")
 
 	stub := func(path string) string {
-		return mustJSONString(t, "<persisted-output>\nFull output saved to: "+path+"\n</persisted-output>")
+		return testkit.MustJSONString(t, "<persisted-output>\nFull output saved to: "+path+"\n</persisted-output>")
 	}
 	line := `{"z" : 1, "type":"user", "k\"q":true, "k#":null, "message" : {"role":"user", "content":[ ` +
 		`{"type":"text", "text":"a\/bA"}, ` +
@@ -1915,7 +1916,7 @@ func TestResolveClaudePersistedToolResultsOutput(t *testing.T) {
 	got, err := resolveClaudePersistedToolResultsContext(t.Context(), sessionPath, line, nil, outputs)
 	require.NoError(t, err)
 
-	key := mustJSONString(t, outputs.key)
+	key := testkit.MustJSONString(t, outputs.key)
 	want := `{"k\"q":true,"k#":null,"message":{"content":[` +
 		`{"type":"text","text":"a/bA"},` +
 		`{` + key + `:0,"content":` + stub(found) + `,"tool_use_id":"t1","type":"tool_result"},` +
@@ -1952,10 +1953,10 @@ func TestResolveClaudePersistedToolResultsKeepsLineWhenOutputIsNotUTF8(t *testin
 	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
 	textPath := filepath.Join(dir, "proj", "s", "tool-results", "text.txt")
 	binaryPath := filepath.Join(dir, "proj", "s", "tool-results", "binary.bin")
-	writeSourceFile(t, textPath, "text output")
-	writeSourceFile(t, binaryPath, "binary \xff\xfe output")
+	testkit.WriteSourceFile(t, textPath, "text output")
+	testkit.WriteSourceFile(t, binaryPath, "binary \xff\xfe output")
 	stub := func(path string) string {
-		return mustJSONString(t, "<persisted-output>\nFull output saved to: "+path+"\n</persisted-output>")
+		return testkit.MustJSONString(t, "<persisted-output>\nFull output saved to: "+path+"\n</persisted-output>")
 	}
 	line := `{"type":"user","message":{"content":[` +
 		`{"type":"tool_result","tool_use_id":"t1","content":` + stub(textPath) + `},` +
@@ -1980,18 +1981,18 @@ func TestParseClaudeSessionIgnoresAnEarlierParsesOutputKey(t *testing.T) {
 	dir := t.TempDir()
 	sessionPath := filepath.Join(dir, "proj", "s.jsonl")
 	sidecarPath := filepath.Join(dir, "proj", "s", "tool-results", "saved.txt")
-	writeSourceFile(t, sidecarPath, "saved output")
+	testkit.WriteSourceFile(t, sidecarPath, "saved output")
 	const placeholder = "<persisted-output>\npreview\n</persisted-output>"
 	resolved := `{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1",` +
-		`"toolUseResult":{"persistedOutputPath":` + mustJSONString(t, sidecarPath) + `},"message":{"role":"user","content":[` +
-		`{"type":"tool_result","tool_use_id":"toolu_saved","content":` + mustJSONString(t, placeholder) + `}]}}`
+		`"toolUseResult":{"persistedOutputPath":` + testkit.MustJSONString(t, sidecarPath) + `},"message":{"role":"user","content":[` +
+		`{"type":"tool_result","tool_use_id":"toolu_saved","content":` + testkit.MustJSONString(t, placeholder) + `}]}}`
 	earlier, err := resolveClaudePersistedToolResultsContext(
 		t.Context(), sessionPath, resolved, nil, newClaudeSavedOutputs(),
 	)
 	require.NoError(t, err)
 	rewrittenBlock := gjson.Get(earlier, "message.content.0").Raw
 	require.Contains(t, rewrittenBlock, persistedOutputIndexKeyPrefix)
-	writeSourceFile(t, sessionPath, strings.Join([]string{
+	testkit.WriteSourceFile(t, sessionPath, strings.Join([]string{
 		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","message":{"role":"user","content":"run"}}`,
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[` +
 			`{"type":"tool_use","id":"toolu_saved","name":"Bash","input":{"command":"a"}}]}}`,
@@ -2017,13 +2018,13 @@ func setupClaudeLargeToolResultFixture(tb testing.TB, repeats int) (Provider, So
 	root := tb.TempDir()
 	path := filepath.Join(root, "proj", "large.jsonl")
 	payload := strings.Repeat("line of tool output with \"quotes\"\n", repeats)
-	raw := mustJSONString(tb, payload)
+	raw := testkit.MustJSONString(tb, payload)
 	lines := []string{
 		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","message":{"role":"user","content":"run"}}`,
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat log"}}]}}`,
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + raw + `}]}}`,
 	}
-	writeSourceFile(tb, path, strings.Join(lines, "\n")+"\n")
+	testkit.WriteSourceFile(tb, path, strings.Join(lines, "\n")+"\n")
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(tb, ok)
 	sources, err := provider.Discover(tb.Context())
@@ -2067,14 +2068,14 @@ func setupClaudeSavedToolResultFixture(tb testing.TB, repeats int) (Provider, So
 	path := filepath.Join(root, "proj", "saved.jsonl")
 	sidecarPath := filepath.Join(root, "proj", "saved", "tool-results", "big.txt")
 	payload := strings.Repeat("line of tool output with \"quotes\"\n", repeats)
-	writeSourceFile(tb, sidecarPath, payload)
-	placeholder := mustJSONString(tb, "<persisted-output>\nFull output saved to: "+sidecarPath+"\n</persisted-output>")
+	testkit.WriteSourceFile(tb, sidecarPath, payload)
+	placeholder := testkit.MustJSONString(tb, "<persisted-output>\nFull output saved to: "+sidecarPath+"\n</persisted-output>")
 	lines := []string{
 		`{"type":"user","timestamp":"2026-01-01T00:00:00Z","uuid":"u-0","cwd":"/tmp/p","gitBranch":"main","message":{"role":"user","content":"run"}}`,
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a-1","parentUuid":"u-0","message":{"id":"msg-1","role":"assistant","model":"claude-sonnet-4","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"cat log"}}]}}`,
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u-1","parentUuid":"a-1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + placeholder + `}]}}`,
 	}
-	writeSourceFile(tb, path, strings.Join(lines, "\n")+"\n")
+	testkit.WriteSourceFile(tb, path, strings.Join(lines, "\n")+"\n")
 	provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}})
 	require.True(tb, ok)
 	sources, err := provider.Discover(tb.Context())

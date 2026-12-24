@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -75,7 +76,7 @@ func TestClaudeIncrementalCostStateNeedsFullParse(t *testing.T) {
 		testjsonl.ClaudeUserJSON("hello", "2026-10-01T10:00:00Z"),
 		testjsonl.ClaudeAssistantJSON("hi", "2026-10-01T10:00:01Z"),
 	)
-	path := createTestFile(t, "cost-sess.jsonl", head)
+	path := testkit.CreateFile(t, "cost-sess.jsonl", head)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 

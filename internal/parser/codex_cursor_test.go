@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -255,7 +256,7 @@ func TestCodexCursorConsumedSizeStopsBeforeValidEOF(t *testing.T) {
 
 func TestCodexCursorFullParseSeedBoundaries(t *testing.T) {
 	t.Run("empty file seeds offset zero", func(t *testing.T) {
-		path := createTestFile(t, "empty.jsonl", "")
+		path := testkit.CreateFile(t, "empty.jsonl", "")
 		provider := newCodexTestProvider(t)
 
 		sess, messages, err := provider.parseSession(path, "local", false)
@@ -274,11 +275,11 @@ func TestCodexCursorFullParseSeedBoundaries(t *testing.T) {
 	t.Run("newline terminated EOF seeds raw size", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON(
-				"seed-complete", "/workspace/project-a", "codex_cli_rs", tsEarly,
+				"seed-complete", "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 			),
-			testjsonl.CodexMsgJSON("user", "complete prompt", tsEarlyS1),
+			testjsonl.CodexMsgJSON("user", "complete prompt", testkit.TimeEarlyS1),
 		)
-		path := createTestFile(t, "complete.jsonl", content)
+		path := testkit.CreateFile(t, "complete.jsonl", content)
 		provider := newCodexTestProvider(t)
 
 		sess, messages, err := provider.parseSession(path, "local", false)
@@ -297,8 +298,8 @@ func TestCodexCursorFullParseSeedBoundaries(t *testing.T) {
 	})
 
 	t.Run("newline-less valid EOF is parsed but not seeded", func(t *testing.T) {
-		content := testjsonl.CodexMsgJSON("user", "unterminated prompt", tsEarlyS1)
-		path := createTestFile(t, "unterminated.jsonl", content)
+		content := testjsonl.CodexMsgJSON("user", "unterminated prompt", testkit.TimeEarlyS1)
+		path := testkit.CreateFile(t, "unterminated.jsonl", content)
 		provider := newCodexTestProvider(t)
 
 		sess, messages, err := provider.parseSession(path, "local", false)

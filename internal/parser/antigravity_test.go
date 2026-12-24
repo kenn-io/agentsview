@@ -5,7 +5,6 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"database/sql"
-	"encoding/binary"
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -145,33 +145,17 @@ func parseAntigravityCLITestSession(
 
 // ---- protobuf wire walker -------------------------------------
 
-// agProtoEncode is a tiny test-only encoder used to hand-craft
-// payloads for the wire walker. It supports varint, length-
-// delimited bytes, and nested messages (re-encoded recursively).
-type pbField struct {
-	num    int
-	wire   int
-	varint uint64
-	bytes  []byte
-}
-
-func encodeVarint(v uint64) []byte {
-	buf := make([]byte, binary.MaxVarintLen64)
-	n := binary.PutUvarint(buf, v)
-	return buf[:n]
-}
-
-func encodePB(fields []pbField) []byte {
+func encodePB(fields []testkit.ProtoField) []byte {
 	var out []byte
 	for _, f := range fields {
-		tag := uint64(f.num<<3) | uint64(f.wire)
-		out = append(out, encodeVarint(tag)...)
-		switch f.wire {
+		tag := uint64(f.Num<<3) | uint64(f.Wire)
+		out = append(out, testkit.EncodeVarint(tag)...)
+		switch f.Wire {
 		case pbWireVarint:
-			out = append(out, encodeVarint(f.varint)...)
+			out = append(out, testkit.EncodeVarint(f.Varint)...)
 		case pbWireBytes:
-			out = append(out, encodeVarint(uint64(len(f.bytes)))...)
-			out = append(out, f.bytes...)
+			out = append(out, testkit.EncodeVarint(uint64(len(f.Bytes)))...)
+			out = append(out, f.Bytes...)
 		}
 	}
 	return out
@@ -184,86 +168,86 @@ func encodePB(fields []pbField) []byte {
 type agTestToolCall struct{ id, name, args string }
 
 func (c agTestToolCall) encode() []byte {
-	return encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: []byte(c.id)},
-		{num: 2, wire: pbWireBytes, bytes: []byte(c.name)},
-		{num: 3, wire: pbWireBytes, bytes: []byte(c.args)},
+	return encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: []byte(c.id)},
+		{Num: 2, Wire: pbWireBytes, Bytes: []byte(c.name)},
+		{Num: 3, Wire: pbWireBytes, Bytes: []byte(c.args)},
 	})
 }
 
 // agTestStep encodes a step of kind created at unix seconds, with extra
 // metadata fields and the given body fields. Zero omits created_at.
-func agTestStep(kind int, unix uint64, metadata []pbField, body ...pbField) []byte {
+func agTestStep(kind int, unix uint64, metadata []testkit.ProtoField, body ...testkit.ProtoField) []byte {
 	if unix != 0 {
-		created := encodePB([]pbField{{num: 1, wire: pbWireVarint, varint: unix}})
-		metadata = append([]pbField{{num: 1, wire: pbWireBytes, bytes: created}}, metadata...)
+		created := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireVarint, Varint: unix}})
+		metadata = append([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: created}}, metadata...)
 	}
-	return encodePB(append([]pbField{
-		{num: 1, wire: pbWireVarint, varint: uint64(kind)},
-		{num: 4, wire: pbWireVarint, varint: 3},
-		{num: 5, wire: pbWireBytes, bytes: encodePB(metadata)},
+	return encodePB(append([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: uint64(kind)},
+		{Num: 4, Wire: pbWireVarint, Varint: 3},
+		{Num: 5, Wire: pbWireBytes, Bytes: encodePB(metadata)},
 	}, body...))
 }
 
 // agTestUserStep is a USER_INPUT step whose user_input.items holds text.
 func agTestUserStep(unix uint64, text string) []byte {
-	item := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(text)}})
-	input := encodePB([]pbField{{num: 3, wire: pbWireBytes, bytes: item}})
-	return agTestStep(14, unix, nil, pbField{num: 19, wire: pbWireBytes, bytes: input})
+	item := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte(text)}})
+	input := encodePB([]testkit.ProtoField{{Num: 3, Wire: pbWireBytes, Bytes: item}})
+	return agTestStep(14, unix, nil, testkit.ProtoField{Num: 19, Wire: pbWireBytes, Bytes: input})
 }
 
 // agTestPlannerStep is a PLANNER_RESPONSE step with a reply, thinking, and
 // tool calls; empty strings are left out.
 func agTestPlannerStep(unix uint64, response, thinking string, calls ...agTestToolCall) []byte {
-	var planner []pbField
+	var planner []testkit.ProtoField
 	if response != "" {
-		planner = append(planner, pbField{num: 1, wire: pbWireBytes, bytes: []byte(response)})
+		planner = append(planner, testkit.ProtoField{Num: 1, Wire: pbWireBytes, Bytes: []byte(response)})
 	}
 	if thinking != "" {
-		planner = append(planner, pbField{num: 3, wire: pbWireBytes, bytes: []byte(thinking)})
+		planner = append(planner, testkit.ProtoField{Num: 3, Wire: pbWireBytes, Bytes: []byte(thinking)})
 	}
 	for _, call := range calls {
-		planner = append(planner, pbField{num: 7, wire: pbWireBytes, bytes: call.encode()})
+		planner = append(planner, testkit.ProtoField{Num: 7, Wire: pbWireBytes, Bytes: call.encode()})
 	}
-	return agTestStep(15, unix, nil, pbField{num: 20, wire: pbWireBytes, bytes: encodePB(planner)})
+	return agTestStep(15, unix, nil, testkit.ProtoField{Num: 20, Wire: pbWireBytes, Bytes: encodePB(planner)})
 }
 
 // agTestToolStep is a GENERIC step that ran call and returned output.
 func agTestToolStep(unix uint64, call agTestToolCall, output string) []byte {
-	result := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(output)}})
-	generic := encodePB([]pbField{{num: 2, wire: pbWireBytes, bytes: result}})
+	result := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte(output)}})
+	generic := encodePB([]testkit.ProtoField{{Num: 2, Wire: pbWireBytes, Bytes: result}})
 	return agTestStep(132, unix,
-		[]pbField{{num: 4, wire: pbWireBytes, bytes: call.encode()}},
-		pbField{num: 140, wire: pbWireBytes, bytes: generic})
+		[]testkit.ProtoField{{Num: 4, Wire: pbWireBytes, Bytes: call.encode()}},
+		testkit.ProtoField{Num: 140, Wire: pbWireBytes, Bytes: generic})
 }
 
 // agTestErrorStep is an ERROR_MESSAGE step with a user-facing message.
 func agTestErrorStep(unix uint64, text string) []byte {
-	details := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(text)}})
-	errMsg := encodePB([]pbField{{num: 3, wire: pbWireBytes, bytes: details}})
-	return agTestStep(17, unix, nil, pbField{num: 24, wire: pbWireBytes, bytes: errMsg})
+	details := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte(text)}})
+	errMsg := encodePB([]testkit.ProtoField{{Num: 3, Wire: pbWireBytes, Bytes: details}})
+	return agTestStep(17, unix, nil, testkit.ProtoField{Num: 24, Wire: pbWireBytes, Bytes: errMsg})
 }
 
 // agTestSystemStep is a SYSTEM_MESSAGE step.
 func agTestSystemStep(unix uint64, text string) []byte {
-	msg := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(text)}})
-	return agTestStep(101, unix, nil, pbField{num: 114, wire: pbWireBytes, bytes: msg})
+	msg := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte(text)}})
+	return agTestStep(101, unix, nil, testkit.ProtoField{Num: 114, Wire: pbWireBytes, Bytes: msg})
 }
 
 func TestAgProtoParseAndExtract(t *testing.T) {
 	t.Parallel()
-	inner := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1779326586},
-		{num: 2, wire: pbWireVarint, varint: 12345},
+	inner := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1779326586},
+		{Num: 2, Wire: pbWireVarint, Varint: 12345},
 	})
-	payload := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 7},
+	payload := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 7},
 		{
-			num:   17,
-			wire:  pbWireBytes,
-			bytes: []byte("Hi, what's up next?"),
+			Num:   17,
+			Wire:  pbWireBytes,
+			Bytes: []byte("Hi, what's up next?"),
 		},
-		{num: 5, wire: pbWireBytes, bytes: inner},
+		{Num: 5, Wire: pbWireBytes, Bytes: inner},
 	})
 
 	fields, err := agProtoParse(payload)
@@ -305,9 +289,9 @@ func TestAgProtoTimestampNanosRange(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			payload := encodePB([]pbField{
-				{num: 1, wire: pbWireVarint, varint: 1_779_326_586},
-				{num: 2, wire: pbWireVarint, varint: tt.nanos},
+			payload := encodePB([]testkit.ProtoField{
+				{Num: 1, Wire: pbWireVarint, Varint: 1_779_326_586},
+				{Num: 2, Wire: pbWireVarint, Varint: tt.nanos},
 			})
 			fields, err := agProtoParse(payload)
 			require.NoError(t, err, "parse")
@@ -376,9 +360,9 @@ func TestAgProtoFieldBudget(t *testing.T) {
 	// small envelope around a dense payload must not bypass it. The
 	// exhausted child stays opaque (no Nested) and the field after
 	// it is truncated away, but the parse itself still succeeds.
-	fields, err := agProtoParse(encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: dense(agProtoMaxFields)},
-		{num: 2, wire: pbWireVarint, varint: 1},
+	fields, err := agProtoParse(encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: dense(agProtoMaxFields)},
+		{Num: 2, Wire: pbWireVarint, Varint: 1},
 	}))
 	require.NoError(t, err)
 	require.Len(t, fields, 1,
@@ -393,9 +377,9 @@ func TestAgProtoFieldBudget(t *testing.T) {
 // reject random bytes.
 func TestAgProtoLooksLikePrefix(t *testing.T) {
 	t.Parallel()
-	complete := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 42},
-		{num: 2, wire: pbWireBytes, bytes: []byte("hello there")},
+	complete := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 42},
+		{Num: 2, Wire: pbWireBytes, Bytes: []byte("hello there")},
 	})
 	require.True(t, agProtoLooksLikePrefix(complete), "complete message rejected")
 
@@ -536,10 +520,10 @@ func TestAntigravityCLIDBPreservesTypedPromptMissingFromHistory(t *testing.T) {
 	createAntigravityTestDB(t, dbPath)
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
-	item := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("typed prompt")}})
-	input := encodePB([]pbField{{num: 3, wire: pbWireBytes, bytes: item}})
-	payload := encodePB([]pbField{{num: 19, wire: pbWireBytes, bytes: input}})
-	mustExec(t, db, `UPDATE steps SET step_payload = ? WHERE idx = 0`, payload)
+	item := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte("typed prompt")}})
+	input := encodePB([]testkit.ProtoField{{Num: 3, Wire: pbWireBytes, Bytes: item}})
+	payload := encodePB([]testkit.ProtoField{{Num: 19, Wire: pbWireBytes, Bytes: input}})
+	testkit.MustExec(t, db, `UPDATE steps SET step_payload = ? WHERE idx = 0`, payload)
 	require.NoError(t, db.Close())
 	mustWrite(t, filepath.Join(root, "history.jsonl"),
 		[]byte(`{"display":"different history prompt","timestamp":1779000000000,`+
@@ -568,13 +552,13 @@ func TestAntigravityCLIDBNoToolCallNudgeIsNotAUserTurn(t *testing.T) {
 		db, err := sql.Open("sqlite3", dbPath)
 		require.NoError(t, err)
 		createAntigravityStepTables(t, db)
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			0, 14, agTestUserStep(1779000000, prompt))
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			1, 15, agTestPlannerStep(1779000100, "review verdict", ""))
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			2, 14, agTestUserStep(1779000200, nudgeText))
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			3, 15, agTestPlannerStep(1779000300, "done", ""))
 		require.NoError(t, db.Close())
 		return root, dbPath
@@ -689,19 +673,19 @@ func TestAntigravityCLIDBNoToolCallNudgeIsNotAUserTurn(t *testing.T) {
 		db, err := sql.Open("sqlite3", dbPath)
 		require.NoError(t, err)
 		createAntigravityStepTables(t, db)
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			0, 14, agTestUserStep(1779000000, prompt))
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			1, 15, agTestPlannerStep(1779000100, "first answer", ""))
 		// Typed prompt at 1779000200 (5s from history), followed by an
 		// injected runner nudge at 1779000220 (15s from the same history row).
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			2, 14, agTestUserStep(1779000200, nudge))
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			3, 15, agTestPlannerStep(1779000210, "second answer", ""))
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			4, 14, agTestUserStep(1779000220, nudge))
-		mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+		testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			5, 15, agTestPlannerStep(1779000230, "done", ""))
 		require.NoError(t, db.Close())
 
@@ -771,10 +755,10 @@ func TestAntigravityCLIHistoryKeepsTurnOrder(t *testing.T) {
 			require.NoError(t, err)
 			createAntigravityStepTables(t, db)
 			for i, prompt := range tc.prompts {
-				mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+				testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 					i*2, 14, agTestUserStep(0, prompt))
 				if i < len(tc.replyTimes) {
-					mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+					testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 						i*2+1, 15, agTestPlannerStep(tc.replyTimes[i], "assistant reply content body", ""))
 				}
 			}
@@ -846,20 +830,20 @@ func TestAntigravityCLIProjectFallbackPromptAndProximity(t *testing.T) {
 // TestParseCodexSession_WorktreeBranchFallback).
 func TestAntigravityCLIParse_GroupsGitWorktreesUnderOneProject(t *testing.T) {
 	t.Parallel()
-	skipIfNoGit(t)
+	testkit.SkipIfNoGit(t)
 
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "agentsview")
-	mustMkdirAll(t, mainRepo)
-	gitRun(t, mainRepo, "init", "-q", "-b", "main")
-	gitRun(t, mainRepo,
+	testkit.MustMkdirAll(t, mainRepo)
+	testkit.GitRun(t, mainRepo, "init", "-q", "-b", "main")
+	testkit.GitRun(t, mainRepo,
 		"-c", "user.email=test@example.com",
 		"-c", "user.name=Test User",
 		"-c", "commit.gpgsign=false",
 		"commit", "--allow-empty", "-q", "-m", "seed",
 	)
 	worktree := filepath.Join(root, "agentsview-feature")
-	gitRun(t, mainRepo, "worktree", "add", "-q", "-b", "feature", worktree)
+	testkit.GitRun(t, mainRepo, "worktree", "add", "-q", "-b", "feature", worktree)
 
 	cliRoot := t.TempDir()
 	mustMkdir(t, filepath.Join(cliRoot, "conversations"))
@@ -899,20 +883,20 @@ func TestAntigravityCLIParse_GroupsGitWorktreesUnderOneProject(t *testing.T) {
 // the session to the local repository. Lexical normalization still applies.
 func TestAntigravityCLIParse_RemoteParseSkipsLocalGitDiscovery(t *testing.T) {
 	t.Parallel()
-	skipIfNoGit(t)
+	testkit.SkipIfNoGit(t)
 
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "agentsview")
-	mustMkdirAll(t, mainRepo)
-	gitRun(t, mainRepo, "init", "-q", "-b", "main")
-	gitRun(t, mainRepo,
+	testkit.MustMkdirAll(t, mainRepo)
+	testkit.GitRun(t, mainRepo, "init", "-q", "-b", "main")
+	testkit.GitRun(t, mainRepo,
 		"-c", "user.email=test@example.com",
 		"-c", "user.name=Test User",
 		"-c", "commit.gpgsign=false",
 		"commit", "--allow-empty", "-q", "-m", "seed",
 	)
 	worktree := filepath.Join(root, "agentsview-feature")
-	gitRun(t, mainRepo, "worktree", "add", "-q", "-b", "feature", worktree)
+	testkit.GitRun(t, mainRepo, "worktree", "add", "-q", "-b", "feature", worktree)
 
 	cliRoot := t.TempDir()
 	mustMkdir(t, filepath.Join(cliRoot, "conversations"))
@@ -1036,7 +1020,7 @@ func createAntigravityOvershortPromptDB(t *testing.T, path string) {
 	require.NoError(t, err, "open")
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		0, 14, agTestUserStep(1779000000, "hi"))
 }
 
@@ -1052,7 +1036,7 @@ func TestAntigravityCLIDBFileInfoIncludesWALButNotSHM(t *testing.T) {
 	mustMkdir(t, filepath.Join(root, "conversations"))
 	dbPath := filepath.Join(root, "conversations", id+".db")
 	mustWrite(t, dbPath, []byte("db"))
-	mustWrite(t, dbPath+"-wal", []byte(walWithFramesFixture))
+	mustWrite(t, dbPath+"-wal", []byte(testkit.WALWithFrames))
 	mustWrite(t, dbPath+"-shm", []byte("shm"))
 
 	early := time.Unix(1779000000, 0)
@@ -1064,7 +1048,7 @@ func TestAntigravityCLIDBFileInfoIncludesWALButNotSHM(t *testing.T) {
 
 	info, err := AntigravityCLIFileInfo(dbPath)
 	require.NoError(t, err)
-	assert.Equal(t, int64(len("db")+len(walWithFramesFixture)), info.Size())
+	assert.Equal(t, int64(len("db")+len(testkit.WALWithFrames)), info.Size())
 	assert.Equal(t, late.UnixNano(), info.ModTime().UnixNano())
 }
 
@@ -1705,9 +1689,9 @@ func createAntigravityTestDB(t *testing.T, path string) {
 	require.NoError(t, err, "open")
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		0, 14, agTestUserStep(1779000000, "user prompt text goes here"))
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		1, 15, agTestPlannerStep(1779000100, "assistant reply content body", ""))
 }
 
@@ -1717,19 +1701,19 @@ func createAntigravityShortPromptDB(t *testing.T, path string) {
 	require.NoError(t, err, "open")
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		0, 14, agTestUserStep(1779000000, "fix lint"))
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		1, 15, agTestPlannerStep(1779000100, "assistant reply content body", ""))
 }
 
 func createAntigravityStepTables(t *testing.T, db *sql.DB) {
 	t.Helper()
-	mustExec(t, db, `CREATE TABLE trajectory_meta (
+	testkit.MustExec(t, db, `CREATE TABLE trajectory_meta (
 		trajectory_id text, cascade_id text,
 		trajectory_type integer, source integer,
 		PRIMARY KEY (trajectory_id))`)
-	mustExec(t, db, `CREATE TABLE steps (
+	testkit.MustExec(t, db, `CREATE TABLE steps (
 		idx integer, step_type integer NOT NULL DEFAULT 0,
 		status integer NOT NULL DEFAULT 0,
 		has_subtrajectory numeric NOT NULL DEFAULT false,
@@ -1738,14 +1722,6 @@ func createAntigravityStepTables(t *testing.T, db *sql.DB) {
 		render_info blob, step_payload blob,
 		step_format integer NOT NULL DEFAULT 0,
 		PRIMARY KEY (idx))`)
-}
-
-func mustExec(
-	t *testing.T, db *sql.DB, q string, args ...any,
-) {
-	t.Helper()
-	_, err := db.ExecContext(t.Context(), q, args...)
-	require.NoError(t, err, "exec %q", q)
 }
 
 // createAntigravityToolCallDB creates a .db where the user asks for a file,
@@ -1759,11 +1735,11 @@ func createAntigravityToolCallDB(t *testing.T, path string) {
 	call := agTestToolCall{
 		id: "call_view", name: "view_file", args: `{"AbsolutePath":"/w/main.go"}`,
 	}
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		0, 14, agTestUserStep(1779000000, "please check the file"))
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		1, 15, agTestPlannerStep(1779000100, "I will read the file for you", "", call))
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		2, 132, agTestToolStep(1779000101, call, "package main"))
 }
 
@@ -2320,7 +2296,7 @@ func createAntigravityUndecodableDB(t *testing.T, path string, rows int) {
 	defer db.Close()
 	createAntigravityStepTables(t, db)
 	for i := range rows {
-		mustExec(t, db,
+		testkit.MustExec(t, db,
 			`INSERT INTO steps (idx, step_type, step_payload) `+
 				`VALUES (?, ?, ?)`,
 			i, 99, []byte{0xff, 0xff, 0xff})
@@ -2379,15 +2355,15 @@ func TestAntigravityCLISidecarRescueKeepsGenMetadataUsage(t *testing.T) {
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 	// Both step payloads are malformed.
 	for i := range 2 {
-		mustExec(t, db,
+		testkit.MustExec(t, db,
 			`INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 			i, 99, []byte{0xff, 0xff, 0xff})
 	}
 	genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
 	require.NoError(t, db.Close())
 
 	// Covering sidecar rescues the undecodable rows.
@@ -2525,10 +2501,10 @@ func TestAntigravityCLIDBGenMetadataWinsOverSidecarUsage(t *testing.T) {
 	createAntigravityUndecodableDB(t, dbPath, 2)
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
 	genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
 	require.NoError(t, db.Close())
 
 	// Covering sidecar whose generatorMetadata carries DIFFERENT
@@ -2655,12 +2631,12 @@ func TestAntigravityCLISidecarModelUsesCoveringExecutorEffort(t *testing.T) {
 			createAntigravityUndecodableDB(t, dbPath, 2)
 			db, err := sql.Open("sqlite3", dbPath)
 			require.NoError(t, err)
-			mustExec(t, db, `CREATE TABLE executor_metadata (
+			testkit.MustExec(t, db, `CREATE TABLE executor_metadata (
 				idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 			executorData := createAntigravityMockExecutorMetadata(
 				tt.executorLastStepIndex, "gemini-3.7-flash-high",
 			)
-			mustExec(t, db,
+			testkit.MustExec(t, db,
 				`INSERT INTO executor_metadata (idx, data, size) VALUES (0, ?, ?)`,
 				executorData, len(executorData))
 			require.NoError(t, db.Close())
@@ -2877,7 +2853,7 @@ func TestAntigravitySessionFileMetadataIncludesWAL(t *testing.T) {
 	require.NoError(t, err)
 
 	walPath := dbPath + "-wal"
-	mustWrite(t, walPath, []byte(walWithFramesFixture))
+	mustWrite(t, walPath, []byte(testkit.WALWithFrames))
 	walTime := mainInfo.ModTime().Add(5 * time.Second)
 	require.NoError(t, os.Chtimes(walPath, walTime, walTime))
 
@@ -2961,18 +2937,18 @@ func TestAntigravityTokenUsage(t *testing.T) {
 	createAntigravityStepTables(t, db)
 
 	// Create gen_metadata table
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
 	// Create user prompt step (idx=0) and assistant reply step (idx=1)
 	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
 	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
 
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 
 	// Create gen_metadata entry for the assistant step (idx=1)
 	genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
 
 	sess, msgs, usageEvents, err := parseAntigravityTestSession(t, dbPath, "test-project", "test-machine")
 	require.NoError(t, err)
@@ -3089,28 +3065,28 @@ func TestAntigravityCLIGenerationMetadataMapsToPlannerStepAndExecutorModel(t *te
 			defer db.Close()
 
 			createAntigravityStepTables(t, db)
-			mustExec(t, db, `CREATE TABLE gen_metadata (
+			testkit.MustExec(t, db, `CREATE TABLE gen_metadata (
 				idx integer, data blob, size integer, PRIMARY KEY (idx))`)
-			mustExec(t, db, `CREATE TABLE executor_metadata (
+			testkit.MustExec(t, db, `CREATE TABLE executor_metadata (
 				idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
-			mustExec(t, db,
+			testkit.MustExec(t, db,
 				`INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`,
 				agTestUserStep(1779000000, "user question text goes here and is long"))
-			mustExec(t, db,
+			testkit.MustExec(t, db,
 				`INSERT INTO steps (idx, step_type, step_payload) VALUES (3, 15, ?)`,
 				agTestPlannerStep(1779000100, "assistant response body goes here and is long", ""))
 
 			genData := createAntigravityMockGenMetadataForSteps(
 				t, 2400, 180, 0, tt.generationModel, tt.modelField, 3,
 			)
-			mustExec(t, db,
+			testkit.MustExec(t, db,
 				`INSERT INTO gen_metadata (idx, data, size) VALUES (7, ?, ?)`,
 				genData, len(genData))
 			executorData := createAntigravityMockExecutorMetadata(
 				3, tt.executorModel,
 			)
-			mustExec(t, db,
+			testkit.MustExec(t, db,
 				`INSERT INTO executor_metadata (idx, data, size) VALUES (0, ?, ?)`,
 				executorData, len(executorData))
 
@@ -3318,20 +3294,20 @@ func TestExtractAntigravityStepIndicesDistinguishesAbsentAndMalformed(t *testing
 	}{
 		{
 			name: "absent uses legacy mapping",
-			data: encodePB([]pbField{{
-				num:   agChatModelMetadataResponseModelField,
-				wire:  pbWireBytes,
-				bytes: []byte("gemini-3.7-flash"),
+			data: encodePB([]testkit.ProtoField{{
+				Num:   agChatModelMetadataResponseModelField,
+				Wire:  pbWireBytes,
+				Bytes: []byte("gemini-3.7-flash"),
 			}}),
 			wantValid: true,
 		},
 		{
 			name: "packed indices",
-			data: encodePB([]pbField{{
-				num:  agCortexStepGeneratorMetadataStepIndicesField,
-				wire: pbWireBytes,
-				bytes: append(
-					encodeVarint(148), encodeVarint(149)...,
+			data: encodePB([]testkit.ProtoField{{
+				Num:  agCortexStepGeneratorMetadataStepIndicesField,
+				Wire: pbWireBytes,
+				Bytes: append(
+					testkit.EncodeVarint(148), testkit.EncodeVarint(149)...,
 				),
 			}}),
 			wantIndices: []int{148, 149},
@@ -3340,10 +3316,10 @@ func TestExtractAntigravityStepIndicesDistinguishesAbsentAndMalformed(t *testing
 		},
 		{
 			name: "malformed packed indices",
-			data: encodePB([]pbField{{
-				num:   agCortexStepGeneratorMetadataStepIndicesField,
-				wire:  pbWireBytes,
-				bytes: []byte{0x80},
+			data: encodePB([]testkit.ProtoField{{
+				Num:   agCortexStepGeneratorMetadataStepIndicesField,
+				Wire:  pbWireBytes,
+				Bytes: []byte{0x80},
 			}}),
 			wantPresent: true,
 		},
@@ -3377,16 +3353,16 @@ func TestAntigravityTokenUsageCachedTokens(t *testing.T) {
 	defer db.Close()
 
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
 	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
 	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 
 	// uncachedInput=2200, totalOutput=180, cacheRead=200
 	genData := createAntigravityMockGenMetadata(t, 2200, 180, 200, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
 
 	sess, msgs, usageEvents, err := parseAntigravityTestSession(t, dbPath, "test-project", "test-machine")
 	require.NoError(t, err)
@@ -3430,17 +3406,17 @@ func TestAntigravityTokenUsageCachedTokensAllInputs(t *testing.T) {
 	defer db.Close()
 
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
 	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
 	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 
 	// uncachedInput=50, totalOutput=100, cacheRead=200
 	// Nearly all input tokens served from cache (50 uncached out of 250 total context).
 	genData := createAntigravityMockGenMetadata(t, 50, 100, 200, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
 
 	sess, msgs, usageEvents, err := parseAntigravityTestSession(t, dbPath, "test-project", "test-machine")
 	require.NoError(t, err)
@@ -3479,19 +3455,19 @@ func TestAntigravityTokenUsageMixedDecode(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
 	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
 	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 	// Undecodable step with its own gen_metadata usage.
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 99, ?)`, []byte{0xff, 0xff, 0xff})
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (2, 99, ?)`, []byte{0xff, 0xff, 0xff})
 
 	genDecoded := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genDecoded, len(genDecoded))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genDecoded, len(genDecoded))
 	genUndecoded := createAntigravityMockGenMetadata(t, 3000, 220, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (2, ?, ?)`, genUndecoded, len(genUndecoded))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (2, ?, ?)`, genUndecoded, len(genUndecoded))
 
 	sess, msgs, usageEvents, err := parseAntigravityTestSession(t, dbPath, "test-project", "test-machine")
 	require.NoError(t, err)
@@ -3517,16 +3493,16 @@ func TestAntigravityCLITokenUsageMixedDecode(t *testing.T) {
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
 	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 15, ?)`, asstPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 99, ?)`, []byte{0xff, 0xff, 0xff})
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 15, ?)`, asstPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 99, ?)`, []byte{0xff, 0xff, 0xff})
 
 	genDecoded := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genDecoded, len(genDecoded))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genDecoded, len(genDecoded))
 	genUndecoded := createAntigravityMockGenMetadata(t, 3000, 220, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genUndecoded, len(genUndecoded))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genUndecoded, len(genUndecoded))
 	require.NoError(t, db.Close())
 
 	sess, msgs, usageEvents, _, err := parseAntigravityCLITestSessionWithStatus(t,
@@ -3555,10 +3531,10 @@ func TestAntigravityZeroMessageKeepsUsageEvents(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 99, ?)`, []byte{0xff, 0xff, 0xff})
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 99, ?)`, []byte{0xff, 0xff, 0xff})
 	genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
 
 	sess, msgs, usageEvents, err := parseAntigravityTestSession(t, dbPath, "test-project", "test-machine")
 	require.NoError(t, err)
@@ -3582,10 +3558,10 @@ func TestAntigravityCLIZeroMessageKeepsUsageEvents(t *testing.T) {
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 99, ?)`, []byte{0xff, 0xff, 0xff})
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 99, ?)`, []byte{0xff, 0xff, 0xff})
 	genData := createAntigravityMockGenMetadata(t, 3000, 220, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
 	require.NoError(t, db.Close())
 
 	sess, msgs, usageEvents, status, err := parseAntigravityCLITestSessionWithStatus(t,
@@ -3604,10 +3580,10 @@ func TestAntigravityCLIZeroMessageKeepsUsageEvents(t *testing.T) {
 // block is rejected by the heuristic (field 2 exceeds the plausibility cap),
 // so it decodes into no usage event even though the row is present.
 func undecodableAntigravityGenMetadata() []byte {
-	return encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1371},
-		{num: 2, wire: pbWireVarint, varint: 679261000}, // implausible input
-		{num: 3, wire: pbWireVarint, varint: 100},
+	return encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1371},
+		{Num: 2, Wire: pbWireVarint, Varint: 679261000}, // implausible input
+		{Num: 3, Wire: pbWireVarint, Varint: 100},
 	})
 }
 
@@ -3619,7 +3595,7 @@ func TestAntigravityGenMetadataWithoutUsageFlag(t *testing.T) {
 	decodableStep := func(t *testing.T, db *sql.DB) {
 		t.Helper()
 		asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here and is long", "")
-		mustExec(t, db,
+		testkit.MustExec(t, db,
 			`INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 15, ?)`,
 			asstPayload)
 	}
@@ -3644,7 +3620,7 @@ func TestAntigravityGenMetadataWithoutUsageFlag(t *testing.T) {
 				t.Helper()
 
 				createAntigravityStepTables(t, db)
-				mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+				testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 				decodableStep(t, db)
 			},
 			wantFlag: false,
@@ -3655,10 +3631,10 @@ func TestAntigravityGenMetadataWithoutUsageFlag(t *testing.T) {
 				t.Helper()
 
 				createAntigravityStepTables(t, db)
-				mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+				testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 				decodableStep(t, db)
 				genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-				mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
+				testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, genData, len(genData))
 			},
 			wantFlag: false,
 		},
@@ -3668,10 +3644,10 @@ func TestAntigravityGenMetadataWithoutUsageFlag(t *testing.T) {
 				t.Helper()
 
 				createAntigravityStepTables(t, db)
-				mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+				testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 				decodableStep(t, db)
 				blob := undecodableAntigravityGenMetadata()
-				mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, blob, len(blob))
+				testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, blob, len(blob))
 			},
 			wantFlag: true,
 		},
@@ -3719,14 +3695,14 @@ func TestAntigravityCLIGenMetadataWithoutUsageFlag(t *testing.T) {
 				db, err := sql.Open("sqlite3", dbPath)
 				require.NoError(t, err)
 				createAntigravityStepTables(t, db)
-				mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+				testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 				for i := range 2 {
-					mustExec(t, db,
+					testkit.MustExec(t, db,
 						`INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 						i, 99, []byte{0xff, 0xff, 0xff})
 				}
 				blob := undecodableAntigravityGenMetadata()
-				mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, blob, len(blob))
+				testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, blob, len(blob))
 				require.NoError(t, db.Close())
 				// Covering sidecar carries generatorMetadata usage that fills
 				// the gap left by the undecodable gen_metadata.
@@ -3750,12 +3726,12 @@ func TestAntigravityCLIGenMetadataWithoutUsageFlag(t *testing.T) {
 				db, err := sql.Open("sqlite3", dbPath)
 				require.NoError(t, err)
 				createAntigravityStepTables(t, db)
-				mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
-				mustExec(t, db,
+				testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+				testkit.MustExec(t, db,
 					`INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 99, ?)`,
 					[]byte{0xff, 0xff, 0xff})
 				blob := undecodableAntigravityGenMetadata()
-				mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, blob, len(blob))
+				testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (0, ?, ?)`, blob, len(blob))
 				require.NoError(t, db.Close())
 				// No sidecar written: nothing fills the usage gap.
 			},
@@ -3801,18 +3777,18 @@ func TestAntigravityTokenUsageDynamicField(t *testing.T) {
 	createAntigravityStepTables(t, db)
 
 	// Create gen_metadata table
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 
 	// Create user prompt step (idx=0) and assistant reply step (idx=1)
 	userPayload := agTestUserStep(1779000000, "user question text goes here and is long")
 	asstPayload := agTestPlannerStep(1779000100, "assistant response body goes here", "")
 
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (0, 14, ?)`, userPayload)
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (1, 15, ?)`, asstPayload)
 
 	// Create gen_metadata entry with a dynamic model field number: 1187 (for MODEL_PLACEHOLDER_M187)
 	genData := createAntigravityMockGenMetadataWithField(t, 1187, 5000, 400, 0, "Test Gemini 3.5 Flash")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
 
 	sess, msgs, usageEvents, err := parseAntigravityTestSession(t, dbPath, "test-project", "test-machine")
 	require.NoError(t, err)
@@ -3855,70 +3831,70 @@ func createAntigravityMockGenMetadataForSteps(
 	stepIndices ...int,
 ) []byte {
 	t.Helper()
-	usageFields := []pbField{
-		{num: agModelUsageStatsModelField, wire: pbWireVarint, varint: 1020},
+	usageFields := []testkit.ProtoField{
+		{Num: agModelUsageStatsModelField, Wire: pbWireVarint, Varint: 1020},
 		{
-			num:    agModelUsageStatsInputTokensField,
-			wire:   pbWireVarint,
-			varint: uint64(uncachedInput),
+			Num:    agModelUsageStatsInputTokensField,
+			Wire:   pbWireVarint,
+			Varint: uint64(uncachedInput),
 		},
 		{
-			num:    agModelUsageStatsOutputTokensField,
-			wire:   pbWireVarint,
-			varint: uint64(totalOutput),
+			Num:    agModelUsageStatsOutputTokensField,
+			Wire:   pbWireVarint,
+			Varint: uint64(totalOutput),
 		},
 	}
 	if cacheRead > 0 {
-		usageFields = append(usageFields, pbField{
-			num:    agModelUsageStatsCacheReadTokensField,
-			wire:   pbWireVarint,
-			varint: uint64(cacheRead),
+		usageFields = append(usageFields, testkit.ProtoField{
+			Num:    agModelUsageStatsCacheReadTokensField,
+			Wire:   pbWireVarint,
+			Varint: uint64(cacheRead),
 		})
 	}
-	chatModelFields := []pbField{{
-		num:   agChatModelMetadataUsageField,
-		wire:  pbWireBytes,
-		bytes: encodePB(usageFields),
+	chatModelFields := []testkit.ProtoField{{
+		Num:   agChatModelMetadataUsageField,
+		Wire:  pbWireBytes,
+		Bytes: encodePB(usageFields),
 	}}
 	if model != "" {
-		chatModelFields = append(chatModelFields, pbField{
-			num: modelField, wire: pbWireBytes, bytes: []byte(model),
+		chatModelFields = append(chatModelFields, testkit.ProtoField{
+			Num: modelField, Wire: pbWireBytes, Bytes: []byte(model),
 		})
 	}
 
 	var packedStepIndices []byte
 	for _, idx := range stepIndices {
 		packedStepIndices = append(
-			packedStepIndices, encodeVarint(uint64(idx))...,
+			packedStepIndices, testkit.EncodeVarint(uint64(idx))...,
 		)
 	}
 	// Put plausible model and usage decoys outside chat_model and before the
 	// real metadata. The current-schema decoder must follow the descriptor path
 	// instead of accepting the first recursively matching field numbers.
-	decoyUsage := encodePB([]pbField{
-		{num: agModelUsageStatsModelField, wire: pbWireVarint, varint: 1020},
-		{num: agModelUsageStatsInputTokensField, wire: pbWireVarint, varint: 1},
-		{num: agModelUsageStatsOutputTokensField, wire: pbWireVarint, varint: 1},
+	decoyUsage := encodePB([]testkit.ProtoField{
+		{Num: agModelUsageStatsModelField, Wire: pbWireVarint, Varint: 1020},
+		{Num: agModelUsageStatsInputTokensField, Wire: pbWireVarint, Varint: 1},
+		{Num: agModelUsageStatsOutputTokensField, Wire: pbWireVarint, Varint: 1},
 	})
-	legacyDecoyWrapper := encodePB([]pbField{{
-		num: 2, wire: pbWireBytes, bytes: decoyUsage,
+	legacyDecoyWrapper := encodePB([]testkit.ProtoField{{
+		Num: 2, Wire: pbWireBytes, Bytes: decoyUsage,
 	}})
-	return encodePB([]pbField{
+	return encodePB([]testkit.ProtoField{
 		{
-			num:   agChatModelMetadataModelDisplayNameField,
-			wire:  pbWireBytes,
-			bytes: []byte("wrong top-level model"),
+			Num:   agChatModelMetadataModelDisplayNameField,
+			Wire:  pbWireBytes,
+			Bytes: []byte("wrong top-level model"),
 		},
-		{num: 17, wire: pbWireBytes, bytes: legacyDecoyWrapper},
+		{Num: 17, Wire: pbWireBytes, Bytes: legacyDecoyWrapper},
 		{
-			num:   agCortexStepGeneratorMetadataChatModelField,
-			wire:  pbWireBytes,
-			bytes: encodePB(chatModelFields),
+			Num:   agCortexStepGeneratorMetadataChatModelField,
+			Wire:  pbWireBytes,
+			Bytes: encodePB(chatModelFields),
 		},
 		{
-			num:   agCortexStepGeneratorMetadataStepIndicesField,
-			wire:  pbWireBytes,
-			bytes: packedStepIndices,
+			Num:   agCortexStepGeneratorMetadataStepIndicesField,
+			Wire:  pbWireBytes,
+			Bytes: packedStepIndices,
 		},
 	})
 }
@@ -3931,41 +3907,41 @@ func createAntigravityMockGenMetadataData(
 ) []byte {
 	t.Helper()
 	// Older records use unknown wrappers around a ModelUsageStats payload.
-	usageFields := []pbField{
+	usageFields := []testkit.ProtoField{
 		{
-			num:    agModelUsageStatsModelField,
-			wire:   pbWireVarint,
-			varint: uint64(fieldNum),
+			Num:    agModelUsageStatsModelField,
+			Wire:   pbWireVarint,
+			Varint: uint64(fieldNum),
 		},
 		{
-			num:    agModelUsageStatsInputTokensField,
-			wire:   pbWireVarint,
-			varint: uint64(uncachedInput),
+			Num:    agModelUsageStatsInputTokensField,
+			Wire:   pbWireVarint,
+			Varint: uint64(uncachedInput),
 		},
 		{
-			num:    agModelUsageStatsOutputTokensField,
-			wire:   pbWireVarint,
-			varint: uint64(totalOutput),
+			Num:    agModelUsageStatsOutputTokensField,
+			Wire:   pbWireVarint,
+			Varint: uint64(totalOutput),
 		},
 	}
 	if cacheRead > 0 {
-		usageFields = append(usageFields, pbField{
-			num:    agModelUsageStatsCacheReadTokensField,
-			wire:   pbWireVarint,
-			varint: uint64(cacheRead),
+		usageFields = append(usageFields, testkit.ProtoField{
+			Num:    agModelUsageStatsCacheReadTokensField,
+			Wire:   pbWireVarint,
+			Varint: uint64(cacheRead),
 		})
 	}
 	usageInner := encodePB(usageFields)
-	f17Inner := encodePB([]pbField{{
-		num: 2, wire: pbWireBytes, bytes: usageInner,
+	f17Inner := encodePB([]testkit.ProtoField{{
+		Num: 2, Wire: pbWireBytes, Bytes: usageInner,
 	}})
 
-	topFields := []pbField{{
-		num: 17, wire: pbWireBytes, bytes: f17Inner,
+	topFields := []testkit.ProtoField{{
+		Num: 17, Wire: pbWireBytes, Bytes: f17Inner,
 	}}
 	if model != "" {
-		topFields = append(topFields, pbField{
-			num: modelField, wire: pbWireBytes, bytes: []byte(model),
+		topFields = append(topFields, testkit.ProtoField{
+			Num: modelField, Wire: pbWireBytes, Bytes: []byte(model),
 		})
 	}
 	return encodePB(topFields)
@@ -3974,26 +3950,26 @@ func createAntigravityMockGenMetadataData(
 func createAntigravityMockExecutorMetadata(
 	lastStepIndex int, modelName string,
 ) []byte {
-	plannerConfig := encodePB([]pbField{{
-		num:   agCascadePlannerConfigModelNameField,
-		wire:  pbWireBytes,
-		bytes: []byte(modelName),
+	plannerConfig := encodePB([]testkit.ProtoField{{
+		Num:   agCascadePlannerConfigModelNameField,
+		Wire:  pbWireBytes,
+		Bytes: []byte(modelName),
 	}})
-	cascadeConfig := encodePB([]pbField{{
-		num:   agCascadeConfigPlannerConfigField,
-		wire:  pbWireBytes,
-		bytes: plannerConfig,
+	cascadeConfig := encodePB([]testkit.ProtoField{{
+		Num:   agCascadeConfigPlannerConfigField,
+		Wire:  pbWireBytes,
+		Bytes: plannerConfig,
 	}})
-	return encodePB([]pbField{
+	return encodePB([]testkit.ProtoField{
 		{
-			num:    agExecutorMetadataLastStepIndexField,
-			wire:   pbWireVarint,
-			varint: uint64(lastStepIndex),
+			Num:    agExecutorMetadataLastStepIndexField,
+			Wire:   pbWireVarint,
+			Varint: uint64(lastStepIndex),
 		},
 		{
-			num:   agExecutorMetadataCascadeConfigField,
-			wire:  pbWireBytes,
-			bytes: cascadeConfig,
+			Num:   agExecutorMetadataCascadeConfigField,
+			Wire:  pbWireBytes,
+			Bytes: cascadeConfig,
 		},
 	})
 }
@@ -4003,54 +3979,54 @@ func createAntigravityMockExecutorMetadata(
 // token fields are missing or implausible, so the walk continues to the
 // real token block instead of stopping early with junk values.
 func TestExtractTokenUsageFalsePositiveGuards(t *testing.T) {
-	realToken := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1187},
-		{num: 2, wire: pbWireVarint, varint: 5529},  // uncached input
-		{num: 3, wire: pbWireVarint, varint: 72},    // total output
-		{num: 5, wire: pbWireVarint, varint: 38885}, // cache-read
+	realToken := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1187},
+		{Num: 2, Wire: pbWireVarint, Varint: 5529},  // uncached input
+		{Num: 3, Wire: pbWireVarint, Varint: 72},    // total output
+		{Num: 5, Wire: pbWireVarint, Varint: 38885}, // cache-read
 	})
 	tests := []struct {
 		name  string
-		decoy []pbField
+		decoy []testkit.ProtoField
 	}{
 		{
 			name: "decoy without output field",
-			decoy: []pbField{
-				{num: 1, wire: pbWireVarint, varint: 1371},
-				{num: 2, wire: pbWireVarint, varint: 1234},
+			decoy: []testkit.ProtoField{
+				{Num: 1, Wire: pbWireVarint, Varint: 1371},
+				{Num: 2, Wire: pbWireVarint, Varint: 1234},
 			},
 		},
 		{
 			name: "decoy with implausible input",
-			decoy: []pbField{
-				{num: 1, wire: pbWireVarint, varint: 1371},
-				{num: 2, wire: pbWireVarint, varint: 679261000},
-				{num: 3, wire: pbWireVarint, varint: 100},
+			decoy: []testkit.ProtoField{
+				{Num: 1, Wire: pbWireVarint, Varint: 1371},
+				{Num: 2, Wire: pbWireVarint, Varint: 679261000},
+				{Num: 3, Wire: pbWireVarint, Varint: 100},
 			},
 		},
 		{
 			name: "decoy with implausible output",
-			decoy: []pbField{
-				{num: 1, wire: pbWireVarint, varint: 1371},
-				{num: 2, wire: pbWireVarint, varint: 1234},
-				{num: 3, wire: pbWireVarint, varint: 679261000},
+			decoy: []testkit.ProtoField{
+				{Num: 1, Wire: pbWireVarint, Varint: 1371},
+				{Num: 2, Wire: pbWireVarint, Varint: 1234},
+				{Num: 3, Wire: pbWireVarint, Varint: 679261000},
 			},
 		},
 		{
 			name: "decoy with wrong-typed output",
-			decoy: []pbField{
-				{num: 1, wire: pbWireVarint, varint: 1371},
-				{num: 2, wire: pbWireVarint, varint: 1234},
-				{num: 3, wire: pbWireBytes, bytes: []byte("not a varint")},
+			decoy: []testkit.ProtoField{
+				{Num: 1, Wire: pbWireVarint, Varint: 1371},
+				{Num: 2, Wire: pbWireVarint, Varint: 1234},
+				{Num: 3, Wire: pbWireBytes, Bytes: []byte("not a varint")},
 			},
 		},
 		{
 			name: "decoy with implausible cache-read",
-			decoy: []pbField{
-				{num: 1, wire: pbWireVarint, varint: 1371},
-				{num: 2, wire: pbWireVarint, varint: 1234},
-				{num: 3, wire: pbWireVarint, varint: 100},
-				{num: 5, wire: pbWireVarint, varint: 679261000},
+			decoy: []testkit.ProtoField{
+				{Num: 1, Wire: pbWireVarint, Varint: 1371},
+				{Num: 2, Wire: pbWireVarint, Varint: 1234},
+				{Num: 3, Wire: pbWireVarint, Varint: 100},
+				{Num: 5, Wire: pbWireVarint, Varint: 679261000},
 			},
 		},
 		{
@@ -4058,10 +4034,10 @@ func TestExtractTokenUsageFalsePositiveGuards(t *testing.T) {
 			// combined footprint exceeds the plausibility threshold,
 			// rejecting blocks that individually pass per-field checks.
 			name: "decoy with input+output above cap",
-			decoy: []pbField{
-				{num: 1, wire: pbWireVarint, varint: 1371},
-				{num: 2, wire: pbWireVarint, varint: 1_999_999},
-				{num: 3, wire: pbWireVarint, varint: 1_999_999},
+			decoy: []testkit.ProtoField{
+				{Num: 1, Wire: pbWireVarint, Varint: 1371},
+				{Num: 2, Wire: pbWireVarint, Varint: 1_999_999},
+				{Num: 3, Wire: pbWireVarint, Varint: 1_999_999},
 			},
 		},
 	}
@@ -4069,9 +4045,9 @@ func TestExtractTokenUsageFalsePositiveGuards(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Decoy first in DFS order so acceptance would
 			// shadow the real block.
-			data := encodePB([]pbField{
-				{num: 1, wire: pbWireBytes, bytes: encodePB(tt.decoy)},
-				{num: 2, wire: pbWireBytes, bytes: realToken},
+			data := encodePB([]testkit.ProtoField{
+				{Num: 1, Wire: pbWireBytes, Bytes: encodePB(tt.decoy)},
+				{Num: 2, Wire: pbWireBytes, Bytes: realToken},
 			})
 			block, ok := extractTokenUsage(data)
 			require.True(t, ok, "real token block should be found")
@@ -4105,40 +4081,40 @@ func TestExtractModelNameRejectsNonPrintable(t *testing.T) {
 	}{
 		{
 			name: "real protobuf fragment in field 21",
-			data: encodePB([]pbField{
-				{num: 21, wire: pbWireBytes, bytes: protoFragment},
+			data: encodePB([]testkit.ProtoField{
+				{Num: 21, Wire: pbWireBytes, Bytes: protoFragment},
 			}),
 			want: "",
 		},
 		{
 			name: "fragment in field 21 falls back to field 19",
-			data: encodePB([]pbField{
-				{num: 21, wire: pbWireBytes, bytes: protoFragment},
-				{num: 19, wire: pbWireBytes, bytes: []byte("gemini-3-pro")},
+			data: encodePB([]testkit.ProtoField{
+				{Num: 21, Wire: pbWireBytes, Bytes: protoFragment},
+				{Num: 19, Wire: pbWireBytes, Bytes: []byte("gemini-3-pro")},
 			}),
 			want: "gemini-3-pro",
 		},
 		{
 			name: "fragment at top level falls through to nested model",
-			data: encodePB([]pbField{
-				{num: 21, wire: pbWireBytes, bytes: protoFragment},
-				{num: 2, wire: pbWireBytes, bytes: encodePB([]pbField{
-					{num: 21, wire: pbWireBytes, bytes: []byte("gemini-3-flash")},
+			data: encodePB([]testkit.ProtoField{
+				{Num: 21, Wire: pbWireBytes, Bytes: protoFragment},
+				{Num: 2, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{
+					{Num: 21, Wire: pbWireBytes, Bytes: []byte("gemini-3-flash")},
 				})},
 			}),
 			want: "gemini-3-flash",
 		},
 		{
 			name: "digits-only value is rejected",
-			data: encodePB([]pbField{
-				{num: 21, wire: pbWireBytes, bytes: []byte("12345678")},
+			data: encodePB([]testkit.ProtoField{
+				{Num: 21, Wire: pbWireBytes, Bytes: []byte("12345678")},
 			}),
 			want: "",
 		},
 		{
 			name: "plain model name still accepted",
-			data: encodePB([]pbField{
-				{num: 21, wire: pbWireBytes, bytes: []byte("Test Gemini 3.5")},
+			data: encodePB([]testkit.ProtoField{
+				{Num: 21, Wire: pbWireBytes, Bytes: []byte("Test Gemini 3.5")},
 			}),
 			want: "Test Gemini 3.5",
 		},
@@ -4157,13 +4133,13 @@ func TestExtractModelNameRejectsNonPrintable(t *testing.T) {
 // f5=0, which is omitted from the wire.
 func TestExtractTokenUsageNoCacheReadField(t *testing.T) {
 	t.Parallel()
-	block := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1187},
-		{num: 2, wire: pbWireVarint, varint: 5529}, // uncached input
-		{num: 3, wire: pbWireVarint, varint: 72},   // total output
+	block := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1187},
+		{Num: 2, Wire: pbWireVarint, Varint: 5529}, // uncached input
+		{Num: 3, Wire: pbWireVarint, Varint: 72},   // total output
 	})
-	data := encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: block},
+	data := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: block},
 	})
 	result, ok := extractTokenUsage(data)
 	require.True(t, ok, "token block without cache-read should be accepted")
@@ -4178,14 +4154,14 @@ func TestExtractTokenUsageNoCacheReadField(t *testing.T) {
 // no semantics and is tolerated but ignored.
 func TestTokenBlockFromIgnoresField4(t *testing.T) {
 	t.Parallel()
-	block := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1371},
-		{num: 2, wire: pbWireVarint, varint: 500},
-		{num: 3, wire: pbWireVarint, varint: 100},
-		{num: 4, wire: pbWireVarint, varint: 0}, // f4 is tolerated
+	block := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1371},
+		{Num: 2, Wire: pbWireVarint, Varint: 500},
+		{Num: 3, Wire: pbWireVarint, Varint: 100},
+		{Num: 4, Wire: pbWireVarint, Varint: 0}, // f4 is tolerated
 	})
-	data := encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: block},
+	data := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: block},
 	})
 	result, ok := extractTokenUsage(data)
 	assert.True(t, ok, "block with f4=0 should be accepted")
@@ -4201,37 +4177,37 @@ func TestTokenBlockFromIgnoresField4(t *testing.T) {
 func TestExtractTokenUsageLargeValueFalsePositive(t *testing.T) {
 	t.Parallel()
 	// Decoy block: field1=1371 (in range), field2=679261000 (implausibly large)
-	decoy := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1371},
-		{num: 2, wire: pbWireVarint, varint: 679261000},
+	decoy := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1371},
+		{Num: 2, Wire: pbWireVarint, Varint: 679261000},
 	})
 	// A wrapper that embeds the decoy nested under field 8, matching the real
 	// session layout where the false-positive lives at [1].[9].[8].
-	innerWrapper := encodePB([]pbField{
-		{num: 8, wire: pbWireBytes, bytes: decoy},
+	innerWrapper := encodePB([]testkit.ProtoField{
+		{Num: 8, Wire: pbWireBytes, Bytes: decoy},
 	})
-	outerWrapper := encodePB([]pbField{
-		{num: 9, wire: pbWireBytes, bytes: innerWrapper},
+	outerWrapper := encodePB([]testkit.ProtoField{
+		{Num: 9, Wire: pbWireBytes, Bytes: innerWrapper},
 	})
 
 	// Real token block with remapped field semantics:
 	// f2=5529 (uncached input), f3=72 (total output), f5=38885 (cache-read).
-	realToken := encodePB([]pbField{
-		{num: 1, wire: pbWireVarint, varint: 1187},
-		{num: 2, wire: pbWireVarint, varint: 5529},
-		{num: 3, wire: pbWireVarint, varint: 72},
-		{num: 5, wire: pbWireVarint, varint: 38885},
+	realToken := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireVarint, Varint: 1187},
+		{Num: 2, Wire: pbWireVarint, Varint: 5529},
+		{Num: 3, Wire: pbWireVarint, Varint: 72},
+		{Num: 5, Wire: pbWireVarint, Varint: 38885},
 	})
-	realWrapper := encodePB([]pbField{
-		{num: 4, wire: pbWireBytes, bytes: realToken},
+	realWrapper := encodePB([]testkit.ProtoField{
+		{Num: 4, Wire: pbWireBytes, Bytes: realToken},
 	})
 
 	// Top-level: field1 contains the real token block, field1 also has
 	// the decoy-containing wrapper. The decoy appears first in DFS order
 	// to validate that it is correctly skipped.
-	data := encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: outerWrapper}, // decoy path first
-		{num: 2, wire: pbWireBytes, bytes: realWrapper},  // real token block second
+	data := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: outerWrapper}, // decoy path first
+		{Num: 2, Wire: pbWireBytes, Bytes: realWrapper},  // real token block second
 	})
 
 	block, ok := extractTokenUsage(data)
@@ -4417,9 +4393,9 @@ func TestAntigravityIDESidecarFallbackKeepsGenMetadataUsage(t *testing.T) {
 	createAntigravityUndecodableDB(t, dbPath, 2)
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
-	mustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
+	testkit.MustExec(t, db, `CREATE TABLE gen_metadata (idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 	genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-	mustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
+	testkit.MustExec(t, db, `INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`, genData, len(genData))
 	require.NoError(t, db.Close())
 
 	// Covering sidecar with DIFFERENT generatorMetadata usage; the .db
@@ -4536,7 +4512,7 @@ func TestAntigravityIDEUnreadableStepsWithoutSidecarStillFails(t *testing.T) {
 	dbPath := filepath.Join(root, "conversations", id+".db")
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
-	mustExec(t, db, `CREATE TABLE trajectory_meta (
+	testkit.MustExec(t, db, `CREATE TABLE trajectory_meta (
 		trajectory_id text, PRIMARY KEY (trajectory_id))`)
 	require.NoError(t, db.Close())
 
@@ -4561,7 +4537,7 @@ func TestAntigravityIDEUnreadableStepsFailsClosed(t *testing.T) {
 		dbPath := filepath.Join(root, "conversations", id+".db")
 		db, err := sql.Open("sqlite3", dbPath)
 		require.NoError(t, err)
-		mustExec(t, db, `CREATE TABLE trajectory_meta (
+		testkit.MustExec(t, db, `CREATE TABLE trajectory_meta (
 			trajectory_id text, PRIMARY KEY (trajectory_id))`)
 		require.NoError(t, db.Close())
 		return dbPath
@@ -4642,10 +4618,10 @@ func TestAntigravityIDEUnreadableStepsFailsClosed(t *testing.T) {
 		// usage alone must not persist a degraded row either.
 		db, err := sql.Open("sqlite3", dbPath)
 		require.NoError(t, err)
-		mustExec(t, db, `CREATE TABLE gen_metadata (
+		testkit.MustExec(t, db, `CREATE TABLE gen_metadata (
 			idx integer, data blob, size integer, PRIMARY KEY (idx))`)
 		genData := createAntigravityMockGenMetadata(t, 2400, 180, 0, "Test Gemini 3.5")
-		mustExec(t, db,
+		testkit.MustExec(t, db,
 			`INSERT INTO gen_metadata (idx, data, size) VALUES (1, ?, ?)`,
 			genData, len(genData))
 		require.NoError(t, db.Close())
@@ -4666,11 +4642,11 @@ func TestDecodeAntigravityStepStructuredUserInput(t *testing.T) {
 	t.Parallel()
 	expansion := []byte("A longer skill expansion with enough text to be selected")
 	for _, n := range []int{2, 1, 27} {
-		expansion = encodePB([]pbField{{num: n, wire: pbWireBytes, bytes: expansion}})
+		expansion = encodePB([]testkit.ProtoField{{Num: n, Wire: pbWireBytes, Bytes: expansion}})
 	}
-	item := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("比较这两个游戏 /grill-me")}, {num: 2, wire: pbWireBytes, bytes: expansion}})
-	items := []pbField{{num: 3, wire: pbWireBytes, bytes: item}}
-	payload := encodePB([]pbField{{num: 19, wire: pbWireBytes, bytes: encodePB(items)}})
+	item := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte("比较这两个游戏 /grill-me")}, {Num: 2, Wire: pbWireBytes, Bytes: expansion}})
+	items := []testkit.ProtoField{{Num: 3, Wire: pbWireBytes, Bytes: item}}
+	payload := encodePB([]testkit.ProtoField{{Num: 19, Wire: pbWireBytes, Bytes: encodePB(items)}})
 	msg, ok := decodeAntigravityStep(0, 14, payload)
 	require.True(t, ok)
 	assert.Equal(t, "比较这两个游戏 /grill-me", msg.Content)

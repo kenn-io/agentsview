@@ -16,6 +16,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 const (
@@ -50,74 +51,74 @@ func cursorStoreHashID(parts ...string) string {
 }
 
 func cursorStoreEncodeUser(text string, ms uint64) []byte {
-	return encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: []byte(text)},
-		{num: 2, wire: pbWireBytes, bytes: []byte("3a4f6ea0-cec3-4164-9224-53337c595581")},
-		{num: 4, wire: pbWireVarint, varint: 1},
-		{num: 25, wire: pbWireVarint, varint: ms},
-		{num: 26, wire: pbWireVarint, varint: ms},
+	return encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: []byte(text)},
+		{Num: 2, Wire: pbWireBytes, Bytes: []byte("3a4f6ea0-cec3-4164-9224-53337c595581")},
+		{Num: 4, Wire: pbWireVarint, Varint: 1},
+		{Num: 25, Wire: pbWireVarint, Varint: ms},
+		{Num: 26, Wire: pbWireVarint, Varint: ms},
 	})
 }
 
 func cursorStoreEncodeReasoning(text string, ms uint64) []byte {
-	inner := encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: []byte(text)},
-		{num: 2, wire: pbWireVarint, varint: 1439},
-		{num: 3, wire: pbWireVarint, varint: ms - 1000},
-		{num: 4, wire: pbWireVarint, varint: ms},
+	inner := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: []byte(text)},
+		{Num: 2, Wire: pbWireVarint, Varint: 1439},
+		{Num: 3, Wire: pbWireVarint, Varint: ms - 1000},
+		{Num: 4, Wire: pbWireVarint, Varint: ms},
 	})
-	return encodePB([]pbField{
-		{num: 3, wire: pbWireBytes, bytes: inner},
+	return encodePB([]testkit.ProtoField{
+		{Num: 3, Wire: pbWireBytes, Bytes: inner},
 	})
 }
 
 func cursorStoreEncodeAssistant(text string, ms uint64) []byte {
-	inner := encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: []byte(text)},
-		{num: 2, wire: pbWireVarint, varint: ms},
+	inner := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: []byte(text)},
+		{Num: 2, Wire: pbWireVarint, Varint: ms},
 	})
-	return encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: inner},
+	return encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: inner},
 	})
 }
 
 func cursorStoreEncodeTurn(userID, reasoningID, assistantID string) []byte {
-	fields := []pbField{
-		{num: 1, wire: pbWireBytes, bytes: cursorStoreBlobRef(userID)},
+	fields := []testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: cursorStoreBlobRef(userID)},
 	}
 	if reasoningID != "" {
-		fields = append(fields, pbField{
-			num: 2, wire: pbWireBytes, bytes: cursorStoreBlobRef(reasoningID),
+		fields = append(fields, testkit.ProtoField{
+			Num: 2, Wire: pbWireBytes, Bytes: cursorStoreBlobRef(reasoningID),
 		})
 	}
 	if assistantID != "" {
-		fields = append(fields, pbField{
-			num: 2, wire: pbWireBytes, bytes: cursorStoreBlobRef(assistantID),
+		fields = append(fields, testkit.ProtoField{
+			Num: 2, Wire: pbWireBytes, Bytes: cursorStoreBlobRef(assistantID),
 		})
 	}
 	fields = append(fields,
-		pbField{num: 3, wire: pbWireBytes, bytes: []byte("6a670ffe-168a-4a4e-b2e3-bcf1ad472814")},
-		pbField{num: 5, wire: pbWireVarint, varint: 3},
+		testkit.ProtoField{Num: 3, Wire: pbWireBytes, Bytes: []byte("6a670ffe-168a-4a4e-b2e3-bcf1ad472814")},
+		testkit.ProtoField{Num: 5, Wire: pbWireVarint, Varint: 3},
 	)
 	return encodePB(fields)
 }
 
 func cursorStoreEncodeTurnIndex(turnBlobIDs ...string) []byte {
-	var fields []pbField
+	var fields []testkit.ProtoField
 	for _, id := range turnBlobIDs {
-		fields = append(fields, pbField{
-			num: 1, wire: pbWireBytes, bytes: cursorStoreBlobRef(id),
+		fields = append(fields, testkit.ProtoField{
+			Num: 1, Wire: pbWireBytes, Bytes: cursorStoreBlobRef(id),
 		})
 	}
 	return encodePB(fields)
 }
 
-func cursorStoreEncodeRoot(turnIndexID string, extra ...pbField) []byte {
-	fields := []pbField{
-		{num: 8, wire: pbWireBytes, bytes: cursorStoreBlobRef(turnIndexID)},
-		{num: 9, wire: pbWireBytes, bytes: []byte("file:///workspace")},
-		{num: 22, wire: pbWireBytes, bytes: []byte("cli")},
-		{num: 26, wire: pbWireVarint, varint: cursorStoreTestUserMS},
+func cursorStoreEncodeRoot(turnIndexID string, extra ...testkit.ProtoField) []byte {
+	fields := []testkit.ProtoField{
+		{Num: 8, Wire: pbWireBytes, Bytes: cursorStoreBlobRef(turnIndexID)},
+		{Num: 9, Wire: pbWireBytes, Bytes: []byte("file:///workspace")},
+		{Num: 22, Wire: pbWireBytes, Bytes: []byte("cli")},
+		{Num: 26, Wire: pbWireVarint, Varint: cursorStoreTestUserMS},
 	}
 	fields = append(fields, extra...)
 	return encodePB(fields)
@@ -349,13 +350,13 @@ func TestCursorStoreSkipsUndecodableBlobWithoutDroppingSiblings(t *testing.T) {
 	writeCursorStoreBlob(t, db, junkID, []byte{0xff, 0x00, 0x01, 0x02, 0x03})
 
 	turnID := cursorStoreHashID("turn", userID, reasoningID, assistantID)
-	turnData := encodePB([]pbField{
-		{num: 1, wire: pbWireBytes, bytes: cursorStoreBlobRef(userID)},
-		{num: 2, wire: pbWireBytes, bytes: cursorStoreBlobRef(reasoningID)},
-		{num: 2, wire: pbWireBytes, bytes: cursorStoreBlobRef(junkID)},
-		{num: 2, wire: pbWireBytes, bytes: cursorStoreBlobRef(assistantID)},
-		{num: 3, wire: pbWireBytes, bytes: []byte("6a670ffe-168a-4a4e-b2e3-bcf1ad472814")},
-		{num: 5, wire: pbWireVarint, varint: 3},
+	turnData := encodePB([]testkit.ProtoField{
+		{Num: 1, Wire: pbWireBytes, Bytes: cursorStoreBlobRef(userID)},
+		{Num: 2, Wire: pbWireBytes, Bytes: cursorStoreBlobRef(reasoningID)},
+		{Num: 2, Wire: pbWireBytes, Bytes: cursorStoreBlobRef(junkID)},
+		{Num: 2, Wire: pbWireBytes, Bytes: cursorStoreBlobRef(assistantID)},
+		{Num: 3, Wire: pbWireBytes, Bytes: []byte("6a670ffe-168a-4a4e-b2e3-bcf1ad472814")},
+		{Num: 5, Wire: pbWireVarint, Varint: 3},
 	})
 	_, err = db.ExecContext(t.Context(), `UPDATE blobs SET data = ? WHERE id = ?`, turnData, turnID)
 	require.NoError(t, err)
@@ -375,8 +376,8 @@ func TestCursorStoreResolvesInline32ByteMessage(t *testing.T) {
 	defer db.Close()
 
 	text := strings.Repeat("i", 28)
-	message := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(text)}})
-	payload := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: message}})
+	message := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte(text)}})
+	payload := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: message}})
 	require.Len(t, payload, 32)
 	loader := newCursorStoreBlobLoader(
 		t.Context(), db,
@@ -552,15 +553,15 @@ func TestCursorStoreUnsupportedRootKeepsTranscript(t *testing.T) {
 		root []byte
 	}{
 		{name: "undecodable root", root: []byte{0xff}},
-		{name: "missing turn index", root: encodePB([]pbField{
-			{num: 22, wire: pbWireBytes, bytes: []byte("cli")},
+		{name: "missing turn index", root: encodePB([]testkit.ProtoField{
+			{Num: 22, Wire: pbWireBytes, Bytes: []byte("cli")},
 		})},
-		{name: "undecodable turn index", root: encodePB([]pbField{
-			{num: 8, wire: pbWireBytes, bytes: []byte{0xff}},
+		{name: "undecodable turn index", root: encodePB([]testkit.ProtoField{
+			{Num: 8, Wire: pbWireBytes, Bytes: []byte{0xff}},
 		})},
-		{name: "no decoded turns", root: encodePB([]pbField{
-			{num: 8, wire: pbWireBytes, bytes: encodePB([]pbField{
-				{num: 1, wire: pbWireBytes, bytes: []byte{0xff}},
+		{name: "no decoded turns", root: encodePB([]testkit.ProtoField{
+			{Num: 8, Wire: pbWireBytes, Bytes: encodePB([]testkit.ProtoField{
+				{Num: 1, Wire: pbWireBytes, Bytes: []byte{0xff}},
 			})},
 		})},
 	} {
@@ -1015,9 +1016,9 @@ func TestCursorStoreIncompleteTurnTimesRetainTranscriptEndBound(t *testing.T) {
 
 func TestCursorStoreDoesNotTreatUntimedFieldThreeAsReasoning(t *testing.T) {
 	t.Parallel()
-	inner := encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte("ambiguous")}})
-	fields, err := agProtoParse(encodePB([]pbField{{
-		num: 3, wire: pbWireBytes, bytes: inner,
+	inner := encodePB([]testkit.ProtoField{{Num: 1, Wire: pbWireBytes, Bytes: []byte("ambiguous")}})
+	fields, err := agProtoParse(encodePB([]testkit.ProtoField{{
+		Num: 3, Wire: pbWireBytes, Bytes: inner,
 	}}))
 	require.NoError(t, err)
 	text, _, ok := decodeCursorStoreReasoning(fields)
@@ -1123,7 +1124,7 @@ func TestCursorStoreIndexRetainsLastCompleteScanOnRefreshError(t *testing.T) {
 		t.Skip("directory permissions are not enforced")
 	}
 
-	logs := captureLog(t)
+	logs := testkit.CaptureLog(t)
 	sources, err := fx.Provider.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
@@ -1132,7 +1133,7 @@ func TestCursorStoreIndexRetainsLastCompleteScanOnRefreshError(t *testing.T) {
 	require.Len(t, outcome.Results, 1)
 	require.Len(t, outcome.Results[0].Result.Messages, 2)
 	assert.Contains(t, outcome.Results[0].Result.Messages[1].ThinkingText, "asking who I am")
-	assertLogContains(t, logs, "warning", "Cursor store index")
+	testkit.AssertLogContains(t, logs, "warning", "Cursor store index")
 }
 
 func TestCursorStoreRemovalKeepsTranscript(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -237,7 +238,7 @@ func TestUsageCountsARepeatedFlushOnce(t *testing.T) {
 }
 
 func TestUsageResetIsNotLogged(t *testing.T) {
-	logs := captureLog(t)
+	logs := testkit.CaptureLog(t)
 	recs := []mirror.TokenUsageData{
 		ccTokens("join-a", "turn-1", ccCounts(300, 0, 30), ccCounts(300, 0, 30), 0),
 		ccTokens("join-b", "turn-2", ccCounts(50, 0, 5), ccCounts(50, 0, 5), 1),

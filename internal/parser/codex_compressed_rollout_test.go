@@ -11,6 +11,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -37,9 +38,9 @@ func zstdCompress(tb testing.TB, data []byte) []byte {
 
 func codexRolloutContent(uuid, prompt string) string {
 	return testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/home/user/code/api", "codex_cli_rs", tsEarly),
-		testjsonl.CodexMsgJSON("user", prompt, tsEarlyS1),
-		testjsonl.CodexMsgJSON("assistant", "answer to "+prompt, tsEarlyS5),
+		testjsonl.CodexSessionMetaJSON(uuid, "/home/user/code/api", "codex_cli_rs", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("user", prompt, testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "answer to "+prompt, testkit.TimeEarlyS5),
 	)
 }
 
@@ -305,8 +306,8 @@ func TestCodexExecCheckReadsCompressedRollout(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	content := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(compressedThreadA, "/home/user/code/api", "codex_exec", tsEarly),
-		testjsonl.CodexMsgJSON("user", "exec", tsEarlyS1),
+		testjsonl.CodexSessionMetaJSON(compressedThreadA, "/home/user/code/api", "codex_exec", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("user", "exec", testkit.TimeEarlyS1),
 	)
 	compressed := writeFileIn(t, codexDayDir(root),
 		compressedDayPrefix+compressedThreadA+".jsonl.zst", zstdCompress(t, []byte(content)))
@@ -341,7 +342,7 @@ func TestCodexCompressedForkChildFindsItsReplayParent(t *testing.T) {
 	for _, entry := range plan.Entries {
 		captured = append(captured, entry.LocalPath)
 	}
-	assert.ElementsMatch(t, []string{canonicalRawCaptureTestPath(t, child), canonicalRawCaptureTestPath(t, parent)}, captured)
+	assert.ElementsMatch(t, []string{testkit.CanonicalPath(t, child), testkit.CanonicalPath(t, parent)}, captured)
 }
 
 // TestCodexAllSourcePathsHideCompressedBesidePlain: the quick sync's duplicate

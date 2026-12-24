@@ -3,7 +3,6 @@ package parser
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestExtractProjectFromCwd_Git(t *testing.T) {
@@ -28,8 +28,8 @@ func TestExtractProjectFromCwd_Git(t *testing.T) {
 				repo := filepath.Join(root, "my-app")
 				subdir := filepath.Join(repo, "internal", "sync")
 
-				mustMkdirAll(t, filepath.Join(repo, ".git"))
-				mustMkdirAll(t, subdir)
+				testkit.MustMkdirAll(t, filepath.Join(repo, ".git"))
+				testkit.MustMkdirAll(t, subdir)
 				return subdir
 			},
 			want: "my_app",
@@ -44,8 +44,8 @@ func TestExtractProjectFromCwd_Git(t *testing.T) {
 					"sample-service", "feature-branch",
 				)
 				subdir := filepath.Join(branchRepo, "internal", "parser")
-				mustMkdirAll(t, filepath.Join(branchRepo, ".git"))
-				mustMkdirAll(t, subdir)
+				testkit.MustMkdirAll(t, filepath.Join(branchRepo, ".git"))
+				testkit.MustMkdirAll(t, subdir)
 				return subdir
 			},
 			want: "sample_service",
@@ -59,14 +59,14 @@ func TestExtractProjectFromCwd_Git(t *testing.T) {
 				worktree := filepath.Join(root, "agentsview-worktree-tool-calls")
 				worktreeGitDir := filepath.Join(mainRepo, ".git", "worktrees", "feature")
 
-				mustMkdirAll(t, filepath.Join(mainRepo, ".git"))
-				mustMkdirAll(t, worktreeGitDir)
-				mustMkdirAll(t, filepath.Join(worktree, "internal"))
+				testkit.MustMkdirAll(t, filepath.Join(mainRepo, ".git"))
+				testkit.MustMkdirAll(t, worktreeGitDir)
+				testkit.MustMkdirAll(t, filepath.Join(worktree, "internal"))
 
-				mustWriteFile(t, filepath.Join(worktree, ".git"),
+				testkit.MustWriteFile(t, filepath.Join(worktree, ".git"),
 					"gitdir: "+worktreeGitDir+"\n")
 				// Matches git's linked-worktree layout.
-				mustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"), "../..\n")
+				testkit.MustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"), "../..\n")
 
 				return filepath.Join(worktree, "internal")
 			},
@@ -81,11 +81,11 @@ func TestExtractProjectFromCwd_Git(t *testing.T) {
 				worktree := filepath.Join(root, "my-repo-experiment")
 				worktreeGitDir := filepath.Join(mainRepo, ".git", "worktrees", "exp")
 
-				mustMkdirAll(t, filepath.Join(mainRepo, ".git"))
-				mustMkdirAll(t, worktreeGitDir)
-				mustMkdirAll(t, worktree)
+				testkit.MustMkdirAll(t, filepath.Join(mainRepo, ".git"))
+				testkit.MustMkdirAll(t, worktreeGitDir)
+				testkit.MustMkdirAll(t, worktree)
 
-				mustWriteFile(t, filepath.Join(worktree, ".git"),
+				testkit.MustWriteFile(t, filepath.Join(worktree, ".git"),
 					"gitdir: "+worktreeGitDir+"\n")
 
 				return worktree
@@ -106,12 +106,12 @@ func TestExtractProjectFromCwd_Git(t *testing.T) {
 					mainRepo, ".git", "worktrees", "graph-retry",
 				)
 
-				mustMkdirAll(t, filepath.Join(mainRepo, ".git"))
-				mustMkdirAll(t, worktreeGitDir)
-				mustMkdirAll(t, filepath.Join(worktree, "docs", "reviews", "run"))
-				mustWriteFile(t, filepath.Join(worktree, ".git"),
+				testkit.MustMkdirAll(t, filepath.Join(mainRepo, ".git"))
+				testkit.MustMkdirAll(t, worktreeGitDir)
+				testkit.MustMkdirAll(t, filepath.Join(worktree, "docs", "reviews", "run"))
+				testkit.MustWriteFile(t, filepath.Join(worktree, ".git"),
 					"gitdir: "+worktreeGitDir+"\n")
-				mustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"), "../..\n")
+				testkit.MustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"), "../..\n")
 
 				return filepath.Join(worktree, "docs", "reviews", "run")
 			},
@@ -170,13 +170,13 @@ func TestExtractProjectFromCwd_MissingAnchoredPathRequiresAssociatedWorktree(
 				append([]string{root}, tt.containerParts...)...,
 			)
 			sibling := filepath.Join(container, "existing")
-			mustMkdirAll(t, sibling)
-			mustMkdirAll(t, worktreeGitDir)
-			mustWriteFile(t, filepath.Join(sibling, ".git"),
+			testkit.MustMkdirAll(t, sibling)
+			testkit.MustMkdirAll(t, worktreeGitDir)
+			testkit.MustWriteFile(t, filepath.Join(sibling, ".git"),
 				"gitdir: "+worktreeGitDir+"\n")
-			mustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"), "../..\n")
+			testkit.MustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"), "../..\n")
 			if tt.associatedWorktree != "" {
-				mustMkdirAll(t, filepath.Join(
+				testkit.MustMkdirAll(t, filepath.Join(
 					canonicalRepo, ".git", "worktrees", tt.associatedWorktree,
 				))
 			}
@@ -192,13 +192,13 @@ func TestExtractProjectFromCwd_MissingAnchoredPathRequiresAssociatedWorktree(
 
 func TestExtractProjectFromCwdWithBranchContext_GitWorktreeMainRoot(t *testing.T) {
 	t.Parallel()
-	skipIfNoGit(t)
+	testkit.SkipIfNoGit(t)
 
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "agentsview")
-	mustMkdirAll(t, mainRepo)
-	gitRun(t, mainRepo, "init", "-q", "-b", "main")
-	gitRun(t, mainRepo,
+	testkit.MustMkdirAll(t, mainRepo)
+	testkit.GitRun(t, mainRepo, "init", "-q", "-b", "main")
+	testkit.GitRun(t, mainRepo,
 		"-c", "user.email=test@example.com",
 		"-c", "user.name=Test User",
 		"-c", "commit.gpgsign=false",
@@ -206,9 +206,9 @@ func TestExtractProjectFromCwdWithBranchContext_GitWorktreeMainRoot(t *testing.T
 	)
 
 	worktree := filepath.Join(root, "agentsview-feature")
-	gitRun(t, mainRepo, "worktree", "add", "-q", "-b", "feature", worktree)
+	testkit.GitRun(t, mainRepo, "worktree", "add", "-q", "-b", "feature", worktree)
 	subdir := filepath.Join(worktree, "internal", "parser")
-	mustMkdirAll(t, subdir)
+	testkit.MustMkdirAll(t, subdir)
 
 	got := ExtractProjectFromCwdWithBranchContext(
 		t.Context(), subdir, "feature",
@@ -219,7 +219,7 @@ func TestExtractProjectFromCwdWithBranchContext_GitWorktreeMainRoot(t *testing.T
 
 func TestExtractProjectFromCwd_BareBackedGitWorktree(t *testing.T) {
 	t.Parallel()
-	skipIfNoGit(t)
+	testkit.SkipIfNoGit(t)
 
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
@@ -227,22 +227,22 @@ func TestExtractProjectFromCwd_BareBackedGitWorktree(t *testing.T) {
 	worktree := filepath.Join(root, "checkouts", "generated-leaf")
 	subdir := filepath.Join(worktree, "internal", "parser")
 
-	mustMkdirAll(t, source)
-	mustMkdirAll(t, filepath.Dir(bareRepo))
-	mustMkdirAll(t, filepath.Dir(worktree))
-	gitRun(t, source, "init", "-q", "-b", "main")
-	gitRun(t, source,
+	testkit.MustMkdirAll(t, source)
+	testkit.MustMkdirAll(t, filepath.Dir(bareRepo))
+	testkit.MustMkdirAll(t, filepath.Dir(worktree))
+	testkit.GitRun(t, source, "init", "-q", "-b", "main")
+	testkit.GitRun(t, source,
 		"-c", "user.email=test@example.com",
 		"-c", "user.name=Test User",
 		"-c", "commit.gpgsign=false",
 		"commit", "--allow-empty", "-q", "-m", "seed",
 	)
-	gitRun(t, root, "clone", "--bare", "-q", source, bareRepo)
-	gitRun(t, root,
+	testkit.GitRun(t, root, "clone", "--bare", "-q", source, bareRepo)
+	testkit.GitRun(t, root,
 		"--git-dir", bareRepo,
 		"worktree", "add", "-q", "-b", "feature", worktree, "main",
 	)
-	mustMkdirAll(t, subdir)
+	testkit.MustMkdirAll(t, subdir)
 
 	assert.Equal(t, "sample_repo", ExtractProjectFromCwd(subdir))
 }
@@ -256,11 +256,11 @@ func TestRepoRootFromGitFileDoesNotTreatNonBareCommonDirAsBare(
 	gitDir := filepath.Join(commonDir, "worktrees", "generated-leaf")
 	gitFile := filepath.Join(checkout, ".git")
 
-	mustMkdirAll(t, checkout)
-	mustMkdirAll(t, gitDir)
-	mustWriteFile(t, gitFile, "gitdir: "+gitDir+"\n")
-	mustWriteFile(t, filepath.Join(gitDir, "commondir"), "../..\n")
-	mustWriteFile(t, filepath.Join(commonDir, "config"),
+	testkit.MustMkdirAll(t, checkout)
+	testkit.MustMkdirAll(t, gitDir)
+	testkit.MustWriteFile(t, gitFile, "gitdir: "+gitDir+"\n")
+	testkit.MustWriteFile(t, filepath.Join(gitDir, "commondir"), "../..\n")
+	testkit.MustWriteFile(t, filepath.Join(commonDir, "config"),
 		"[core]\n\tbare = false\n")
 
 	assert.Equal(t, checkout, repoRootFromGitFile(checkout, gitFile))
@@ -273,17 +273,17 @@ func TestExtractProjectFromCwdPlainRepoDoesNotInvokeGit(t *testing.T) {
 
 	root := t.TempDir()
 	binDir := filepath.Join(root, "bin")
-	mustMkdirAll(t, binDir)
+	testkit.MustMkdirAll(t, binDir)
 	marker := filepath.Join(root, "git-invoked")
 	fakeGit := filepath.Join(binDir, "git")
-	mustWriteFile(t, fakeGit, "#!/bin/sh\n: > "+shellQuote(marker)+"\nexit 1\n")
+	testkit.MustWriteFile(t, fakeGit, "#!/bin/sh\n: > "+shellQuote(marker)+"\nexit 1\n")
 	require.NoError(t, os.Chmod(fakeGit, 0o755), "chmod fake git")
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	repo := filepath.Join(root, "plain-repo")
 	subdir := filepath.Join(repo, "internal", "parser")
-	mustMkdirAll(t, filepath.Join(repo, ".git"))
-	mustMkdirAll(t, subdir)
+	testkit.MustMkdirAll(t, filepath.Join(repo, ".git"))
+	testkit.MustMkdirAll(t, subdir)
 
 	assert.Equal(t, "plain_repo", ExtractProjectFromCwd(subdir))
 	assert.NoFileExists(t, marker, "plain .git directory should resolve without invoking git")
@@ -302,14 +302,14 @@ func TestExtractProjectFromCwdNoGitInvocationWhenLocalWalkMisses(t *testing.T) {
 
 	root := t.TempDir()
 	binDir := filepath.Join(root, "bin")
-	mustMkdirAll(t, binDir)
+	testkit.MustMkdirAll(t, binDir)
 	gitLog := filepath.Join(root, "git-log")
 	repo := filepath.Join(root, "virtual-repo")
 	cwd := filepath.Join(repo, "internal", "parser")
-	mustMkdirAll(t, cwd)
+	testkit.MustMkdirAll(t, cwd)
 
 	fakeGit := filepath.Join(binDir, "git")
-	mustWriteFile(t, fakeGit, "#!/bin/sh\n"+
+	testkit.MustWriteFile(t, fakeGit, "#!/bin/sh\n"+
 		"echo \"$*\" >> "+shellQuote(gitLog)+"\n"+
 		"case \"$*\" in\n"+
 		"  'rev-parse --git-dir') echo .git ;;\n"+
@@ -340,21 +340,21 @@ func TestExtractProjectFromCwdConservativeGitFileRootWithoutGit(
 
 	root := t.TempDir()
 	binDir := filepath.Join(root, "bin")
-	mustMkdirAll(t, binDir)
+	testkit.MustMkdirAll(t, binDir)
 	gitLog := filepath.Join(root, "git-log")
 	mainRepo := filepath.Join(root, "main-repo")
 	worktree := filepath.Join(root, "feature-worktree")
 	cwd := filepath.Join(worktree, "internal", "parser")
 	commonDir := filepath.Join(mainRepo, ".git")
 	externalGitDir := filepath.Join(root, "bare-common", "worktrees", "feature")
-	mustMkdirAll(t, commonDir)
-	mustMkdirAll(t, externalGitDir)
-	mustMkdirAll(t, cwd)
-	mustWriteFile(t, filepath.Join(worktree, ".git"),
+	testkit.MustMkdirAll(t, commonDir)
+	testkit.MustMkdirAll(t, externalGitDir)
+	testkit.MustMkdirAll(t, cwd)
+	testkit.MustWriteFile(t, filepath.Join(worktree, ".git"),
 		"gitdir: "+externalGitDir+"\n")
 
 	fakeGit := filepath.Join(binDir, "git")
-	mustWriteFile(t, fakeGit, "#!/bin/sh\n"+
+	testkit.MustWriteFile(t, fakeGit, "#!/bin/sh\n"+
 		"echo \"$*\" >> "+shellQuote(gitLog)+"\n"+
 		"case \"$*\" in\n"+
 		"  'rev-parse --git-dir') echo "+shellQuote(externalGitDir)+" ;;\n"+
@@ -378,18 +378,18 @@ func TestExtractProjectFromCwd_DeletedNestedWorktree(t *testing.T) {
 	root := t.TempDir()
 
 	mainRepo := filepath.Join(root, "my-project")
-	mustMkdirAll(t, filepath.Join(mainRepo, ".git", "worktrees", "other-branch"))
+	testkit.MustMkdirAll(t, filepath.Join(mainRepo, ".git", "worktrees", "other-branch"))
 
 	container := filepath.Join(root, "worktrees", "my-project")
 	sibling := filepath.Join(container, "other-branch")
-	mustMkdirAll(t, sibling)
+	testkit.MustMkdirAll(t, sibling)
 
 	worktreeGitDir := filepath.Join(
 		mainRepo, ".git", "worktrees", "other-branch",
 	)
-	mustWriteFile(t, filepath.Join(sibling, ".git"),
+	testkit.MustWriteFile(t, filepath.Join(sibling, ".git"),
 		"gitdir: "+worktreeGitDir+"\n")
-	mustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"),
+	testkit.MustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"),
 		"../..\n")
 
 	// The deleted worktree path — not created on disk.
@@ -397,22 +397,6 @@ func TestExtractProjectFromCwd_DeletedNestedWorktree(t *testing.T) {
 
 	assert.Equal(t, "my_project", ExtractProjectFromCwd(deleted),
 		"ExtractProjectFromCwd(%q)", deleted)
-}
-
-// newWorktreeContainer builds a worktree container holding one linked
-// worktree of my-project, the layout a deleted worktree's siblings reveal.
-func newWorktreeContainer(t *testing.T) string {
-	t.Helper()
-	root := t.TempDir()
-	mainRepo := filepath.Join(root, "my-project")
-	worktreeGitDir := filepath.Join(mainRepo, ".git", "worktrees", "other-branch")
-	mustMkdirAll(t, worktreeGitDir)
-	container := filepath.Join(root, "worktrees", "my-project")
-	sibling := filepath.Join(container, "other-branch")
-	mustMkdirAll(t, sibling)
-	mustWriteFile(t, filepath.Join(sibling, ".git"), "gitdir: "+worktreeGitDir+"\n")
-	mustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"), "../..\n")
-	return container
 }
 
 // countSiblingProbes counts the entries of dir that a deleted cwd's sibling
@@ -453,9 +437,9 @@ func TestExtractProjectFromCwd_DeletedPathUnderCrowdedDirectory(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The container already holds one linked worktree.
-			container := newWorktreeContainer(t)
+			container := testkit.NewWorktreeContainer(t)
 			for i := range tc.scratch {
-				mustMkdirAll(t, filepath.Join(container, fmt.Sprintf("scratch-%04d", i)))
+				testkit.MustMkdirAll(t, filepath.Join(container, fmt.Sprintf("scratch-%04d", i)))
 			}
 			probes := countSiblingProbes(t, container)
 
@@ -478,15 +462,15 @@ func TestExtractProjectFromCwd_DeletedNestedWorktreeNoCommondir(
 	worktreeGitDir := filepath.Join(
 		mainRepo, ".git", "worktrees", "other-branch",
 	)
-	mustMkdirAll(t, filepath.Join(mainRepo, ".git"))
-	mustMkdirAll(t, worktreeGitDir)
+	testkit.MustMkdirAll(t, filepath.Join(mainRepo, ".git"))
+	testkit.MustMkdirAll(t, worktreeGitDir)
 	// No commondir file written.
 
 	container := filepath.Join(root, "worktrees", "my-project")
 	sibling := filepath.Join(container, "other-branch")
-	mustMkdirAll(t, sibling)
+	testkit.MustMkdirAll(t, sibling)
 
-	mustWriteFile(t, filepath.Join(sibling, ".git"),
+	testkit.MustWriteFile(t, filepath.Join(sibling, ".git"),
 		"gitdir: "+worktreeGitDir+"\n")
 
 	deleted := filepath.Join(container, "tauri-packaging")
@@ -504,20 +488,20 @@ func TestExtractProjectFromCwd_DeletedNestedWorktreeDeep(
 	root := t.TempDir()
 
 	mainRepo := filepath.Join(root, "my-project")
-	mustMkdirAll(t, filepath.Join(
+	testkit.MustMkdirAll(t, filepath.Join(
 		mainRepo, ".git", "worktrees", "other-branch",
 	))
 
 	container := filepath.Join(root, "worktrees", "my-project")
 	sibling := filepath.Join(container, "other-branch")
-	mustMkdirAll(t, sibling)
+	testkit.MustMkdirAll(t, sibling)
 
 	worktreeGitDir := filepath.Join(
 		mainRepo, ".git", "worktrees", "other-branch",
 	)
-	mustWriteFile(t, filepath.Join(sibling, ".git"),
+	testkit.MustWriteFile(t, filepath.Join(sibling, ".git"),
 		"gitdir: "+worktreeGitDir+"\n")
-	mustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"),
+	testkit.MustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"),
 		"../..\n")
 
 	// Nested path inside a deleted worktree — neither
@@ -540,20 +524,20 @@ func TestExtractProjectFromCwd_SubmoduleSiblingIgnored(
 	root := t.TempDir()
 
 	parentRepo := filepath.Join(root, "parent-repo")
-	mustMkdirAll(t, filepath.Join(
+	testkit.MustMkdirAll(t, filepath.Join(
 		parentRepo, ".git", "modules", "sub-lib",
 	))
 
 	container := filepath.Join(root, "worktrees", "parent-repo")
 	submod := filepath.Join(container, "sub-lib")
-	mustMkdirAll(t, submod)
+	testkit.MustMkdirAll(t, submod)
 
 	// Submodule .git file: points to .git/modules/, not
 	// .git/worktrees/.
 	submodGitDir := filepath.Join(
 		parentRepo, ".git", "modules", "sub-lib",
 	)
-	mustWriteFile(t, filepath.Join(submod, ".git"),
+	testkit.MustWriteFile(t, filepath.Join(submod, ".git"),
 		"gitdir: "+submodGitDir+"\n")
 
 	deleted := filepath.Join(container, "deleted-branch")
@@ -571,34 +555,34 @@ func TestExtractProjectFromCwd_UnrelatedSiblingWorktree(
 	root := t.TempDir()
 
 	repoA := filepath.Join(root, "repo-a")
-	mustMkdirAll(t, filepath.Join(
+	testkit.MustMkdirAll(t, filepath.Join(
 		repoA, ".git", "worktrees", "feature-a",
 	))
 	repoB := filepath.Join(root, "repo-b")
-	mustMkdirAll(t, filepath.Join(
+	testkit.MustMkdirAll(t, filepath.Join(
 		repoB, ".git", "worktrees", "feature-b",
 	))
 
 	container := filepath.Join(root, "mixed")
 	sibA := filepath.Join(container, "feature-a")
 	sibB := filepath.Join(container, "feature-b")
-	mustMkdirAll(t, sibA)
-	mustMkdirAll(t, sibB)
+	testkit.MustMkdirAll(t, sibA)
+	testkit.MustMkdirAll(t, sibB)
 
 	gitDirA := filepath.Join(
 		repoA, ".git", "worktrees", "feature-a",
 	)
-	mustWriteFile(t, filepath.Join(sibA, ".git"),
+	testkit.MustWriteFile(t, filepath.Join(sibA, ".git"),
 		"gitdir: "+gitDirA+"\n")
-	mustWriteFile(t, filepath.Join(gitDirA, "commondir"),
+	testkit.MustWriteFile(t, filepath.Join(gitDirA, "commondir"),
 		"../..\n")
 
 	gitDirB := filepath.Join(
 		repoB, ".git", "worktrees", "feature-b",
 	)
-	mustWriteFile(t, filepath.Join(sibB, ".git"),
+	testkit.MustWriteFile(t, filepath.Join(sibB, ".git"),
 		"gitdir: "+gitDirB+"\n")
-	mustWriteFile(t, filepath.Join(gitDirB, "commondir"),
+	testkit.MustWriteFile(t, filepath.Join(gitDirB, "commondir"),
 		"../..\n")
 
 	deleted := filepath.Join(container, "deleted-thing")
@@ -617,7 +601,7 @@ func TestExtractProjectFromCwd_AncestorHasGitDir(
 	root := t.TempDir()
 
 	repo := filepath.Join(root, "my-repo")
-	mustMkdirAll(t, filepath.Join(repo, ".git"))
+	testkit.MustMkdirAll(t, filepath.Join(repo, ".git"))
 
 	// A deleted path inside the repo.
 	deleted := filepath.Join(repo, "deleted-subdir", "file")
@@ -636,21 +620,21 @@ func TestExtractProjectFromCwd_RepoSiblingWithWorktree(
 	root := t.TempDir()
 
 	normalRepo := filepath.Join(root, "container", "repo-a")
-	mustMkdirAll(t, filepath.Join(normalRepo, ".git"))
+	testkit.MustMkdirAll(t, filepath.Join(normalRepo, ".git"))
 
 	otherRepo := filepath.Join(root, "repo-b")
-	mustMkdirAll(t, filepath.Join(
+	testkit.MustMkdirAll(t, filepath.Join(
 		otherRepo, ".git", "worktrees", "feature-b",
 	))
 
 	worktree := filepath.Join(root, "container", "feature-b")
-	mustMkdirAll(t, worktree)
+	testkit.MustMkdirAll(t, worktree)
 	gitDirB := filepath.Join(
 		otherRepo, ".git", "worktrees", "feature-b",
 	)
-	mustWriteFile(t, filepath.Join(worktree, ".git"),
+	testkit.MustWriteFile(t, filepath.Join(worktree, ".git"),
 		"gitdir: "+gitDirB+"\n")
-	mustWriteFile(t, filepath.Join(gitDirB, "commondir"),
+	testkit.MustWriteFile(t, filepath.Join(gitDirB, "commondir"),
 		"../..\n")
 
 	deleted := filepath.Join(root, "container", "deleted-dir")
@@ -670,18 +654,18 @@ func TestExtractProjectFromCwd_MainRepoWithOwnWorktrees(
 	root := t.TempDir()
 
 	mainRepo := filepath.Join(root, "container", "my-project")
-	mustMkdirAll(t, filepath.Join(
+	testkit.MustMkdirAll(t, filepath.Join(
 		mainRepo, ".git", "worktrees", "feature",
 	))
 
 	worktree := filepath.Join(root, "container", "my-project-feature")
-	mustMkdirAll(t, worktree)
+	testkit.MustMkdirAll(t, worktree)
 	gitDir := filepath.Join(
 		mainRepo, ".git", "worktrees", "feature",
 	)
-	mustWriteFile(t, filepath.Join(worktree, ".git"),
+	testkit.MustWriteFile(t, filepath.Join(worktree, ".git"),
 		"gitdir: "+gitDir+"\n")
-	mustWriteFile(t, filepath.Join(gitDir, "commondir"),
+	testkit.MustWriteFile(t, filepath.Join(gitDir, "commondir"),
 		"../..\n")
 
 	deleted := filepath.Join(
@@ -703,7 +687,7 @@ func TestExtractProjectFromCwd_DeletedSiblingOfNormalRepo(
 
 	container := filepath.Join(root, "container")
 	normalRepo := filepath.Join(container, "my-project")
-	mustMkdirAll(t, filepath.Join(normalRepo, ".git"))
+	testkit.MustMkdirAll(t, filepath.Join(normalRepo, ".git"))
 
 	// Deleted path — just a former directory, not a worktree.
 	deleted := filepath.Join(container, "scratch-old")
@@ -721,7 +705,7 @@ func TestExtractProjectFromCwd_UnrelatedDeletedNextToWorktreeRepo(
 
 	container := filepath.Join(root, "container")
 	mainRepo := filepath.Join(container, "my-project")
-	mustMkdirAll(t, filepath.Join(
+	testkit.MustMkdirAll(t, filepath.Join(
 		mainRepo, ".git", "worktrees", "feature-a",
 	))
 
@@ -742,7 +726,7 @@ func TestExtractProjectFromCwd_DeletedOnlyWorktreeNextToMain(
 
 	container := filepath.Join(root, "container")
 	mainRepo := filepath.Join(container, "my-project")
-	mustMkdirAll(t, filepath.Join(
+	testkit.MustMkdirAll(t, filepath.Join(
 		mainRepo, ".git", "worktrees", "feature",
 	))
 
@@ -762,20 +746,20 @@ func TestExtractProjectFromCwdWithBranch_NestedWorktree(
 	root := t.TempDir()
 
 	mainRepo := filepath.Join(root, "agentsview")
-	mustMkdirAll(t, filepath.Join(
+	testkit.MustMkdirAll(t, filepath.Join(
 		mainRepo, ".git", "worktrees", "fix-worktrees",
 	))
 
 	container := filepath.Join(root, "worktrees", "agentsview")
 	sibling := filepath.Join(container, "fix-worktrees")
-	mustMkdirAll(t, sibling)
+	testkit.MustMkdirAll(t, sibling)
 
 	worktreeGitDir := filepath.Join(
 		mainRepo, ".git", "worktrees", "fix-worktrees",
 	)
-	mustWriteFile(t, filepath.Join(sibling, ".git"),
+	testkit.MustWriteFile(t, filepath.Join(sibling, ".git"),
 		"gitdir: "+worktreeGitDir+"\n")
-	mustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"),
+	testkit.MustWriteFile(t, filepath.Join(worktreeGitDir, "commondir"),
 		"../..\n")
 
 	// Deleted worktree where branch name = directory name.
@@ -845,8 +829,8 @@ func TestExtractProjectFromCwd_HostingLayoutInsideGitRepoPrefersRepo(
 		"sample-repo", "fixture",
 	)
 
-	mustMkdirAll(t, filepath.Join(repo, ".git"))
-	mustMkdirAll(t, cwd)
+	testkit.MustMkdirAll(t, filepath.Join(repo, ".git"))
+	testkit.MustMkdirAll(t, cwd)
 
 	assert.Equal(t, "outer_repo", ExtractProjectFromCwd(cwd))
 }
@@ -1089,39 +1073,13 @@ func TestNativeWindowsPathUsesGitRoot(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "my-repo")
 	subdir := filepath.Join(repo, "cmd", "server")
-	mustMkdirAll(t, filepath.Join(repo, ".git"))
-	mustMkdirAll(t, subdir)
+	testkit.MustMkdirAll(t, filepath.Join(repo, ".git"))
+	testkit.MustMkdirAll(t, subdir)
 
 	assert.Equal(t, "my_repo", ExtractProjectFromCwd(subdir),
 		"native Windows git path")
 }
 
-func mustMkdirAll(t *testing.T, path string) {
-	t.Helper()
-	require.NoError(t, os.MkdirAll(path, 0o755), "MkdirAll(%q)", path)
-}
-
-func mustWriteFile(t *testing.T, path, content string) {
-	t.Helper()
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644),
-		"WriteFile(%q)", path)
-}
-
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
-}
-
-func skipIfNoGit(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skipf("git not available on PATH: %v", err)
-	}
-}
-
-func gitRun(t *testing.T, dir string, args ...string) {
-	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "git", args...)
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, "git %s: %s", strings.Join(args, " "), out)
 }

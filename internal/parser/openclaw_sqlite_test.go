@@ -15,6 +15,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestOpenClawSQLiteStoreDiscoverAndParse(t *testing.T) {
@@ -116,8 +117,8 @@ func TestOpenClawSQLiteStoreLayouts(t *testing.T) {
 	})
 	legacyPath := filepath.Join(root, "main", "sessions", "same-session.jsonl")
 	legacyArchive := legacyPath + ".full.bak"
-	writeSourceFile(t, legacyPath, clawProviderFixture("same-session", "legacy"))
-	writeSourceFile(t, legacyArchive, clawProviderFixture("same-session", "archived legacy"))
+	testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("same-session", "legacy"))
+	testkit.WriteSourceFile(t, legacyArchive, clawProviderFixture("same-session", "archived legacy"))
 
 	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -295,7 +296,7 @@ func TestOpenClawSQLiteConfiguredRootWinner(t *testing.T) {
 func TestOpenClawSQLitePublicLookupContinuesPastRootError(t *testing.T) {
 	t.Parallel()
 	brokenRoot := t.TempDir()
-	writeSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not sqlite")
+	testkit.WriteSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not sqlite")
 	healthyRoot := t.TempDir()
 	healthyDB := createOpenClawSQLiteFixture(t, healthyRoot, "main", map[string][]string{
 		"later": openClawSQLiteFixtureEvents("later"),
@@ -372,7 +373,7 @@ func TestOpenClawSQLiteChangedPathExpandsAndRemapsRoots(t *testing.T) {
 	for _, suffix := range []string{"", "-wal", "-journal"} {
 		t.Run("event "+suffix, func(t *testing.T) {
 			if suffix == "-wal" {
-				writeSourceFile(t, secondDB+suffix, walWithFramesFixture)
+				testkit.WriteSourceFile(t, secondDB+suffix, testkit.WALWithFrames)
 			}
 			changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
 				Path:      secondDB + suffix,
@@ -430,7 +431,7 @@ func TestOpenClawSQLitePartialDiscoveryReturnsIncomplete(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	dbPath := openClawSQLiteDBPath(root, "main")
-	writeSourceFile(t, dbPath, "placeholder")
+	testkit.WriteSourceFile(t, dbPath, "placeholder")
 	sources := newOpenClawSourceSet([]string{root})
 	sentinel := errors.New("partial session listing")
 	var got []SourceRef
@@ -497,7 +498,7 @@ func TestOpenClawSQLiteChangedContainerEnumerationBoundaries(t *testing.T) {
 func TestOpenClawSQLiteChangedPathRootErrors(t *testing.T) {
 	t.Parallel()
 	brokenRoot := t.TempDir()
-	writeSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not sqlite")
+	testkit.WriteSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not sqlite")
 	healthyRoot := t.TempDir()
 	healthyDB := createOpenClawSQLiteFixture(t, healthyRoot, "main", map[string][]string{
 		"later": openClawSQLiteFixtureEvents("later"),
@@ -561,8 +562,8 @@ func TestOpenClawSQLitePartialDatabaseKeepsHealthySibling(t *testing.T) {
 	root := t.TempDir()
 	partialDB := openClawSQLiteDBPath(root, "aaa")
 	healthyDB := openClawSQLiteDBPath(root, "main")
-	writeSourceFile(t, partialDB, "placeholder")
-	writeSourceFile(t, healthyDB, "placeholder")
+	testkit.WriteSourceFile(t, partialDB, "placeholder")
+	testkit.WriteSourceFile(t, healthyDB, "placeholder")
 	sentinel := errors.New("partial database")
 	var got []multiSessionMatch
 	err := openClawSQLiteDiscoverEachWithEnumerator(
@@ -595,7 +596,7 @@ func TestOpenClawSQLiteDiscoveryAggregatesRootIncomplete(t *testing.T) {
 	firstRoot := t.TempDir()
 	secondRoot := t.TempDir()
 	legacyPath := filepath.Join(secondRoot, "legacy", "sessions", "legacy.jsonl")
-	writeSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy"))
+	testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy"))
 	sources := newOpenClawSourceSet([]string{firstRoot, secondRoot})
 	sentinel := errors.New("incomplete root")
 	sources.sqlite.cfg.discoverEach = func(
@@ -637,7 +638,7 @@ func TestOpenClawSQLiteDiscoveryReturnsConsumerIncomplete(t *testing.T) {
 	firstRoot := t.TempDir()
 	secondRoot := t.TempDir()
 	legacyPath := filepath.Join(firstRoot, "other", "sessions", "legacy.jsonl")
-	writeSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy"))
+	testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy"))
 	sources := newOpenClawSourceSet([]string{firstRoot, secondRoot})
 	consumerErr := DiscoveryIncompleteError{
 		Provider: AgentOpenClaw,
@@ -671,7 +672,7 @@ func TestOpenClawSQLiteDiscoveryStopsOnCancellationAfterMember(t *testing.T) {
 		"one": openClawSQLiteFixtureEvents("one"),
 		"two": openClawSQLiteFixtureEvents("two"),
 	})
-	writeSourceFile(t, filepath.Join(root, "other", "sessions", "legacy.jsonl"),
+	testkit.WriteSourceFile(t, filepath.Join(root, "other", "sessions", "legacy.jsonl"),
 		clawProviderFixture("legacy", "legacy"))
 	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -720,7 +721,7 @@ func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
 					"other": openClawSQLiteFixtureEvents("other"),
 				})
 				legacyPath := filepath.Join(root, "main", "sessions", "wanted.jsonl")
-				writeSourceFile(t, legacyPath, clawProviderFixture("wanted", "legacy wanted"))
+				testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("wanted", "legacy wanted"))
 				return []string{root}, VirtualSourcePath(dbPath, "main:other"), legacyPath
 			},
 		},
@@ -729,10 +730,10 @@ func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
 			setup: func(t *testing.T) ([]string, string, string) {
 				t.Helper()
 				brokenRoot := t.TempDir()
-				writeSourceFile(t, filepath.Join(brokenRoot, "main"), "not a directory")
+				testkit.WriteSourceFile(t, filepath.Join(brokenRoot, "main"), "not a directory")
 				goodRoot := t.TempDir()
 				legacyPath := filepath.Join(goodRoot, "main", "sessions", "wanted.jsonl")
-				writeSourceFile(t, legacyPath, clawProviderFixture("wanted", "legacy wanted"))
+				testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("wanted", "legacy wanted"))
 				hint := VirtualSourcePath(
 					filepath.Join(brokenRoot, "main", "agent", openClawSQLiteDBName),
 					"main:wanted",
@@ -750,7 +751,7 @@ func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
 					CREATE TABLE transcript_events (session_id TEXT NOT NULL);
 				`)
 				legacyPath := filepath.Join(root, "main", "sessions", "wanted.jsonl")
-				writeSourceFile(t, legacyPath, clawProviderFixture("wanted", "legacy wanted"))
+				testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("wanted", "legacy wanted"))
 				return []string{root}, VirtualSourcePath(dbPath, "main:wanted"), legacyPath
 			},
 		},
@@ -809,7 +810,7 @@ func TestOpenClawSQLiteFindSourceStoredHints(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			legacyPath := filepath.Join(root, "main", "sessions", "preferred.jsonl")
-			writeSourceFile(t, legacyPath, clawProviderFixture("preferred", "preferred legacy"))
+			testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("preferred", "preferred legacy"))
 			provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 
@@ -834,8 +835,8 @@ func TestOpenClawSQLiteStoreSupersedesLegacyJSONL(t *testing.T) {
 	})
 	legacyDuplicate := filepath.Join(root, "main", "sessions", "duplicate.jsonl")
 	legacyOnly := filepath.Join(root, "main", "sessions", "legacy-only.jsonl")
-	writeSourceFile(t, legacyDuplicate, clawProviderFixture("duplicate", "legacy"))
-	writeSourceFile(t, legacyOnly, clawProviderFixture("legacy-only", "legacy only"))
+	testkit.WriteSourceFile(t, legacyDuplicate, clawProviderFixture("duplicate", "legacy"))
+	testkit.WriteSourceFile(t, legacyOnly, clawProviderFixture("legacy-only", "legacy only"))
 
 	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -972,7 +973,7 @@ func TestOpenClawSQLiteStoreDeletionKeepsSQLiteArchiveSource(t *testing.T) {
 		"fallback": openClawSQLiteFixtureEvents("fallback"),
 	})
 	legacyPath := filepath.Join(root, "main", "sessions", "fallback.jsonl")
-	writeSourceFile(t, legacyPath, clawProviderFixture("fallback", "legacy fallback"))
+	testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("fallback", "legacy fallback"))
 	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	storedPath := VirtualSourcePath(dbPath, "main:fallback")
@@ -1029,7 +1030,7 @@ func TestOpenClawSQLiteSourceForReconciliationMissingDatabase(t *testing.T) {
 func TestOpenClawSQLiteFindMemberContinuesPastRootError(t *testing.T) {
 	t.Parallel()
 	brokenRoot := t.TempDir()
-	writeSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not a sqlite database")
+	testkit.WriteSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not a sqlite database")
 	healthyRoot := t.TempDir()
 	dbPath := createOpenClawSQLiteFixture(t, healthyRoot, "main", map[string][]string{
 		"later": openClawSQLiteFixtureEvents("later"),
@@ -1052,7 +1053,7 @@ func TestOpenClawSQLiteFindMemberContinuesPastRootError(t *testing.T) {
 func TestOpenClawSQLiteFindMemberReturnsRememberedRootError(t *testing.T) {
 	t.Parallel()
 	brokenRoot := t.TempDir()
-	writeSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not a sqlite database")
+	testkit.WriteSourceFile(t, openClawSQLiteDBPath(brokenRoot, "main"), "not a sqlite database")
 	emptyRoot := t.TempDir()
 	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{
 		Roots: []string{brokenRoot, emptyRoot},
@@ -1093,7 +1094,7 @@ func TestOpenClawSQLiteStoreDiscoveryAndLookupErrors(t *testing.T) {
 			name: "SQL error",
 			make: func(t *testing.T, path string) {
 				t.Helper()
-				writeSourceFile(t, path, "not a sqlite database")
+				testkit.WriteSourceFile(t, path, "not a sqlite database")
 			},
 		},
 		{
@@ -1148,12 +1149,12 @@ func TestOpenClawSQLiteDiscoveryContinuesPastUnreadableDatabase(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	badDB := openClawSQLiteDBPath(root, "aaa")
-	writeSourceFile(t, badDB, "not a sqlite database")
+	testkit.WriteSourceFile(t, badDB, "not a sqlite database")
 	goodDB := createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"sqlite": openClawSQLiteFixtureEvents("sqlite"),
 	})
 	legacyPath := filepath.Join(root, "other", "sessions", "legacy.jsonl")
-	writeSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy question"))
+	testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy question"))
 	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
@@ -1184,7 +1185,7 @@ func TestOpenClawSQLiteDiscoveryContinuesPastDatabaseStatError(t *testing.T) {
 		"sqlite": openClawSQLiteFixtureEvents("sqlite"),
 	})
 	legacyPath := filepath.Join(root, "other", "sessions", "legacy.jsonl")
-	writeSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy question"))
+	testkit.WriteSourceFile(t, legacyPath, clawProviderFixture("legacy", "legacy question"))
 	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 
@@ -1207,7 +1208,7 @@ func TestOpenClawSQLiteDiscoveryStopsOnYieldError(t *testing.T) {
 	createOpenClawSQLiteFixture(t, root, "main", map[string][]string{
 		"sqlite": openClawSQLiteFixtureEvents("sqlite"),
 	})
-	writeSourceFile(t, filepath.Join(root, "other", "sessions", "legacy.jsonl"),
+	testkit.WriteSourceFile(t, filepath.Join(root, "other", "sessions", "legacy.jsonl"),
 		clawProviderFixture("legacy", "legacy question"))
 	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -1254,7 +1255,7 @@ func TestOpenClawSQLiteDecoderParity(t *testing.T) {
 	}
 	jsonRoot := t.TempDir()
 	jsonPath := filepath.Join(jsonRoot, "main", "sessions", "parity.jsonl")
-	writeSourceFile(t, jsonPath, strings.Join(events, "\n")+"\n")
+	testkit.WriteSourceFile(t, jsonPath, strings.Join(events, "\n")+"\n")
 	jsonProvider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{jsonRoot}})
 	require.True(t, ok)
 	jsonSource, ok, err := jsonProvider.FindSource(t.Context(), FindSourceRequest{
@@ -1313,7 +1314,7 @@ func TestOpenClawSQLiteStoreChangedPathRouting(t *testing.T) {
 	for _, suffix := range []string{"", "-wal", "-journal"} {
 		t.Run("routes "+suffix, func(t *testing.T) {
 			if suffix == "-wal" {
-				writeSourceFile(t, dbPath+suffix, walWithFramesFixture)
+				testkit.WriteSourceFile(t, dbPath+suffix, testkit.WALWithFrames)
 			}
 			changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
 				Path:      dbPath + suffix,

@@ -962,8 +962,7 @@ func applyDevinFinalMetrics(sess *ParsedSession, metrics gjson.Result) {
 			sess.HasPeakContextTokens = true
 		}
 	}
-	sess.aggregateTokenPresenceKnown =
-		sess.HasTotalOutputTokens || sess.HasPeakContextTokens
+	sess.aggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens
 }
 
 func firstPositiveGJSONInt(root gjson.Result, keys ...string) (int, bool) {

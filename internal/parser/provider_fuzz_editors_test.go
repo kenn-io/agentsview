@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // Provider fuzz targets for editor-hosted agents: Copilot CLI, Gemini,
@@ -194,9 +195,9 @@ func placeAntigravityIDEFuzzInput(t *testing.T, root string, data []byte) {
 	db := openProviderFuzzSQLite(t, filepath.Join(dir, providerFuzzEditorsSessionID+".db"))
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		0, 14, agTestUserStep(1779000000, "Add retries to the push loop"))
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		1, 15, data)
 }
 
@@ -211,7 +212,7 @@ func placeAntigravityCLIFuzzInput(t *testing.T, root string, data []byte) {
 	db := openProviderFuzzSQLite(t, filepath.Join(dir, providerFuzzEditorsSessionID+".db"))
 	defer db.Close()
 	createAntigravityStepTables(t, db)
-	mustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
+	testkit.MustExec(t, db, `INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`,
 		0, 14, data)
 }
 

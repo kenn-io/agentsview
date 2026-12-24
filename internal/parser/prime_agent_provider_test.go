@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestPrimeAgentProviderParsesFlatSessionAndAttributedUsage(t *testing.T) {
@@ -15,7 +16,7 @@ func TestPrimeAgentProviderParsesFlatSessionAndAttributedUsage(t *testing.T) {
 	// Prime Agent v0.7.0 can allocate the transcript filename before the
 	// session header, so their UUIDs are not guaranteed to match.
 	sourcePath := filepath.Join(root, "019c1111-file.jsonl")
-	writeSourceFile(t, sourcePath, strings.Join([]string{
+	testkit.WriteSourceFile(t, sourcePath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"019c1234-session","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/prime-project","parentSession":"/config/.prime/agent/sessions/019c0000-parent.jsonl"}`,
 		`{"type":"session_info","id":"info-1","parentId":null,"timestamp":"2026-08-06T12:00:01Z","name":"Investigate scheduler"}`,
 		`{"type":"message","id":"user-1","parentId":"info-1","timestamp":"2026-08-06T12:00:02Z","message":{"role":"user","content":"Inspect the scheduler."}}`,
@@ -145,10 +146,10 @@ func TestPrimeAgentFindSourceVerifiesDirectFilenameHeader(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			directPath := filepath.Join(root, "target-session.jsonl")
-			writeSourceFile(t, directPath,
+			testkit.WriteSourceFile(t, directPath,
 				`{"type":"session","version":3,"id":"`+tt.directID+`","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`+"\n")
 			if tt.fallbackID != "" {
-				writeSourceFile(t, filepath.Join(root, "actual-transcript.jsonl"),
+				testkit.WriteSourceFile(t, filepath.Join(root, "actual-transcript.jsonl"),
 					`{"type":"session","version":3,"id":"`+tt.fallbackID+`","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`+"\n")
 			}
 
@@ -180,9 +181,9 @@ func TestPrimeAgentFindSourceRejectsMismatchedStoredHints(t *testing.T) {
 			root := t.TempDir()
 			stalePath := filepath.Join(root, "stale-transcript.jsonl")
 			matchingPath := filepath.Join(root, "matching-transcript.jsonl")
-			writeSourceFile(t, stalePath,
+			testkit.WriteSourceFile(t, stalePath,
 				`{"type":"session","version":3,"id":"other-session","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`+"\n")
-			writeSourceFile(t, matchingPath,
+			testkit.WriteSourceFile(t, matchingPath,
 				`{"type":"session","version":3,"id":"target-session","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`+"\n")
 
 			provider, ok := newTestProvider(AgentPrimeAgent, ProviderConfig{
@@ -211,12 +212,12 @@ func TestPrimeAgentParentSessionUsesSiblingHeaderID(t *testing.T) {
 	root := t.TempDir()
 	parentPath := filepath.Join(root, "parent-file-id.jsonl")
 	childPath := filepath.Join(root, "child-file-id.jsonl")
-	writeSourceFile(t, parentPath, strings.Join([]string{
+	testkit.WriteSourceFile(t, parentPath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"parent-header-id","timestamp":"2026-08-06T12:00:00Z","cwd":"/work/project"}`,
 		`{"type":"message","id":"parent-user","parentId":null,"timestamp":"2026-08-06T12:00:01Z","message":{"role":"user","content":"parent"}}`,
 		"",
 	}, "\n"))
-	writeSourceFile(t, childPath, strings.Join([]string{
+	testkit.WriteSourceFile(t, childPath, strings.Join([]string{
 		`{"type":"session","version":3,"id":"child-header-id","timestamp":"2026-08-06T12:01:00Z","cwd":"/work/project","parentSession":"/stale/source/parent-file-id.jsonl"}`,
 		`{"type":"message","id":"child-user","parentId":null,"timestamp":"2026-08-06T12:01:01Z","message":{"role":"user","content":"child"}}`,
 		"",

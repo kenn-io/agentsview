@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // createAugureDesktopStateDB builds a minimal Hermes-schema state.db under
@@ -246,7 +247,7 @@ func TestAugureDesktopTranscriptProjectRelabel(t *testing.T) {
 				`{"role":"user","content":"hello","timestamp":"2026-05-14T10:01:00Z"},`+
 				`{"role":"assistant","content":"reply","timestamp":"2026-05-14T10:02:00Z"}]}`, platform)
 		}
-		path := createTestFile(t, "session_20260910_075655_ca54ab.json", body)
+		path := testkit.CreateFile(t, "session_20260910_075655_ca54ab.json", body)
 		provider, ok := newTestProvider(AgentAugureDesktop, ProviderConfig{
 			Roots: []string{t.TempDir()}, Machine: "devbox",
 		})

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 const forgeSchema = `
@@ -172,30 +173,30 @@ func TestParseForgeDB_StandardConversation(t *testing.T) {
 	sessions, err := parseForgeAll(dbPath, "testmachine")
 	require.NoError(t, err, "ParseForgeDB")
 
-	assertEq(t, "sessions len", len(sessions), 1)
+	testkit.AssertEq(t, "sessions len", len(sessions), 1)
 	s := sessions[0]
-	assertEq(t, "ID", s.Session.ID, "forge:conv-001")
-	assertEq(t, "Agent", s.Session.Agent, AgentForge)
-	assertEq(t, "Machine", s.Session.Machine, "testmachine")
-	assertEq(t, "Project", s.Session.Project, "agentsview")
-	assertEq(t, "SessionName", s.Session.SessionName, "Add Forge Support")
-	assertEq(t, "UserMessageCount", s.Session.UserMessageCount, 1)
-	assertEq(t, "FirstMessage", s.Session.FirstMessage, "Please add Forge support.")
-	assertEq(t, "Cwd", s.Session.Cwd, "/home/mj/dev/projects/agentsview")
-	assertEq(t, "File.Path", s.Session.File.Path, dbPath+"#conv-001")
-	assertEq(t, "HasTotalOutputTokens", s.Session.HasTotalOutputTokens, true)
-	assertEq(t, "TotalOutputTokens", s.Session.TotalOutputTokens, 55)
-	assertEq(t, "HasPeakContextTokens", s.Session.HasPeakContextTokens, true)
-	assertEq(t, "PeakContextTokens", s.Session.PeakContextTokens, 445)
+	testkit.AssertEq(t, "ID", s.Session.ID, "forge:conv-001")
+	testkit.AssertEq(t, "Agent", s.Session.Agent, AgentForge)
+	testkit.AssertEq(t, "Machine", s.Session.Machine, "testmachine")
+	testkit.AssertEq(t, "Project", s.Session.Project, "agentsview")
+	testkit.AssertEq(t, "SessionName", s.Session.SessionName, "Add Forge Support")
+	testkit.AssertEq(t, "UserMessageCount", s.Session.UserMessageCount, 1)
+	testkit.AssertEq(t, "FirstMessage", s.Session.FirstMessage, "Please add Forge support.")
+	testkit.AssertEq(t, "Cwd", s.Session.Cwd, "/home/mj/dev/projects/agentsview")
+	testkit.AssertEq(t, "File.Path", s.Session.File.Path, dbPath+"#conv-001")
+	testkit.AssertEq(t, "HasTotalOutputTokens", s.Session.HasTotalOutputTokens, true)
+	testkit.AssertEq(t, "TotalOutputTokens", s.Session.TotalOutputTokens, 55)
+	testkit.AssertEq(t, "HasPeakContextTokens", s.Session.HasPeakContextTokens, true)
+	testkit.AssertEq(t, "PeakContextTokens", s.Session.PeakContextTokens, 445)
 
-	assertEq(t, "messages len", len(s.Messages), 4)
-	assertEq(t, "tool result role", s.Messages[2].Role, RoleUser)
-	assertEq(t, "assistant tool call count", len(s.Messages[1].ToolCalls), 1)
-	assertEq(t, "assistant tool name", s.Messages[1].ToolCalls[0].ToolName, "read")
-	assertEq(t, "assistant tool category", s.Messages[1].ToolCalls[0].Category, "Read")
-	assertEq(t, "tool result count", len(s.Messages[2].ToolResults), 1)
-	assertEq(t, "tool result id", s.Messages[2].ToolResults[0].ToolUseID, "call_read_1")
-	assertEq(t, "final assistant content", s.Messages[3].Content, "Added Forge support.")
+	testkit.AssertEq(t, "messages len", len(s.Messages), 4)
+	testkit.AssertEq(t, "tool result role", s.Messages[2].Role, RoleUser)
+	testkit.AssertEq(t, "assistant tool call count", len(s.Messages[1].ToolCalls), 1)
+	testkit.AssertEq(t, "assistant tool name", s.Messages[1].ToolCalls[0].ToolName, "read")
+	testkit.AssertEq(t, "assistant tool category", s.Messages[1].ToolCalls[0].Category, "Read")
+	testkit.AssertEq(t, "tool result count", len(s.Messages[2].ToolResults), 1)
+	testkit.AssertEq(t, "tool result id", s.Messages[2].ToolResults[0].ToolUseID, "call_read_1")
+	testkit.AssertEq(t, "final assistant content", s.Messages[3].Content, "Added Forge support.")
 }
 
 func TestParseForgeSession_SingleConversation(t *testing.T) {
@@ -208,14 +209,14 @@ func TestParseForgeSession_SingleConversation(t *testing.T) {
 	require.NoError(t, err, "parseForgeSession")
 	require.NotNil(t, sess, "expected non-nil session")
 
-	assertEq(t, "ID", sess.ID, "forge:conv-001")
-	assertEq(t, "Agent", sess.Agent, AgentForge)
-	assertEq(t, "msgs len", len(msgs), 4)
-	assertEq(t, "msgs[0].Role", msgs[0].Role, RoleUser)
-	assertEq(t, "msgs[0].Content", msgs[0].Content, "Please add Forge support.")
-	assertEq(t, "msgs[1].Role", msgs[1].Role, RoleAssistant)
-	assertEq(t, "msgs[1].HasThinking", msgs[1].HasThinking, true)
-	assertEq(t, "msgs[1].HasToolUse", msgs[1].HasToolUse, true)
+	testkit.AssertEq(t, "ID", sess.ID, "forge:conv-001")
+	testkit.AssertEq(t, "Agent", sess.Agent, AgentForge)
+	testkit.AssertEq(t, "msgs len", len(msgs), 4)
+	testkit.AssertEq(t, "msgs[0].Role", msgs[0].Role, RoleUser)
+	testkit.AssertEq(t, "msgs[0].Content", msgs[0].Content, "Please add Forge support.")
+	testkit.AssertEq(t, "msgs[1].Role", msgs[1].Role, RoleAssistant)
+	testkit.AssertEq(t, "msgs[1].HasThinking", msgs[1].HasThinking, true)
+	testkit.AssertEq(t, "msgs[1].HasToolUse", msgs[1].HasToolUse, true)
 }
 
 func TestListForgeSessionMeta(t *testing.T) {
@@ -227,9 +228,9 @@ func TestListForgeSessionMeta(t *testing.T) {
 	metas, err := ListForgeSessionMeta(dbPath)
 	require.NoError(t, err, "ListForgeSessionMeta")
 
-	assertEq(t, "metas len", len(metas), 1)
-	assertEq(t, "SessionID", metas[0].SessionID, "conv-001")
-	assertEq(t, "VirtualPath", metas[0].VirtualPath, dbPath+"#conv-001")
+	testkit.AssertEq(t, "metas len", len(metas), 1)
+	testkit.AssertEq(t, "SessionID", metas[0].SessionID, "conv-001")
+	testkit.AssertEq(t, "VirtualPath", metas[0].VirtualPath, dbPath+"#conv-001")
 	assert.NotZero(t, metas[0].FileMtime, "expected non-zero FileMtime")
 }
 
@@ -285,17 +286,17 @@ func TestCollectForgeToolCalls_TaskSubagentIDPrefixed(t *testing.T) {
 		}
 	}
 	require.NotNil(t, taskCall, "expected task tool call")
-	assertEq(t, "SubagentSessionID", taskCall.SubagentSessionID, "forge:child-conv-001")
+	testkit.AssertEq(t, "SubagentSessionID", taskCall.SubagentSessionID, "forge:child-conv-001")
 }
 
 func TestForgeDBPath(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	assertEq(t, "not found", forgeDBPath(dir), "")
+	testkit.AssertEq(t, "not found", forgeDBPath(dir), "")
 
 	dbPath, _, db := newForgeTestDB(t)
 	defer db.Close()
-	assertEq(t, "found", forgeDBPath(filepath.Dir(dbPath)), dbPath)
+	testkit.AssertEq(t, "found", forgeDBPath(filepath.Dir(dbPath)), dbPath)
 }
 
 // ---------------------------------------------------------------------------
@@ -352,9 +353,9 @@ func TestForgeTokenFallbacks(t *testing.T) {
 		require.NoError(t, err, "ParseForgeDB")
 		require.Len(t, sessions, 1)
 		s := sessions[0].Session
-		assertEq(t, "HasTotalOutputTokens", s.HasTotalOutputTokens, true)
-		assertEq(t, "TotalOutputTokens", s.TotalOutputTokens, 25) // 10+15
-		assertEq(t, "HasPeakContextTokens", s.HasPeakContextTokens, true)
+		testkit.AssertEq(t, "HasTotalOutputTokens", s.HasTotalOutputTokens, true)
+		testkit.AssertEq(t, "TotalOutputTokens", s.TotalOutputTokens, 25) // 10+15
+		testkit.AssertEq(t, "HasPeakContextTokens", s.HasPeakContextTokens, true)
 		// Peak is max(50+20=70, 80+30=110) = 110
 		assert.Contains(t, []int{110, 70}, s.PeakContextTokens,
 			"PeakContextTokens = %d, want 110", s.PeakContextTokens)
@@ -398,9 +399,9 @@ func TestForgeTokenFallbacks(t *testing.T) {
 		require.NoError(t, err, "ParseForgeDB")
 		require.Len(t, sessions, 1)
 		s := sessions[0].Session
-		assertEq(t, "HasTotalOutputTokens", s.HasTotalOutputTokens, true)
-		assertEq(t, "TotalOutputTokens", s.TotalOutputTokens, 42)
-		assertEq(t, "HasPeakContextTokens", s.HasPeakContextTokens, false)
+		testkit.AssertEq(t, "HasTotalOutputTokens", s.HasTotalOutputTokens, true)
+		testkit.AssertEq(t, "TotalOutputTokens", s.TotalOutputTokens, 42)
+		testkit.AssertEq(t, "HasPeakContextTokens", s.HasPeakContextTokens, false)
 	})
 
 	// Case 3: per-message usage with no cached_tokens key.
@@ -438,8 +439,8 @@ func TestForgeTokenFallbacks(t *testing.T) {
 		require.Len(t, sessions, 1)
 		msgs := sessions[0].Messages
 		require.NotEmpty(t, msgs, "want at least 1 message")
-		assertEq(t, "HasContextTokens", msgs[0].HasContextTokens, true)
-		assertEq(t, "ContextTokens", msgs[0].ContextTokens, 60) // only prompt, no cached
+		testkit.AssertEq(t, "HasContextTokens", msgs[0].HasContextTokens, true)
+		testkit.AssertEq(t, "ContextTokens", msgs[0].ContextTokens, 60) // only prompt, no cached
 	})
 
 	// Case 4: per-message usage entirely absent.
@@ -473,12 +474,12 @@ func TestForgeTokenFallbacks(t *testing.T) {
 		msgs := sessions[0].Messages
 		require.NotEmpty(t, msgs, "want at least 1 message")
 		m := msgs[0]
-		assertEq(t, "HasContextTokens", m.HasContextTokens, false)
-		assertEq(t, "HasOutputTokens", m.HasOutputTokens, false)
+		testkit.AssertEq(t, "HasContextTokens", m.HasContextTokens, false)
+		testkit.AssertEq(t, "HasOutputTokens", m.HasOutputTokens, false)
 		// tokenPresenceKnown is unexported; verify by checking TokenPresence()
 		hasCtx, hasOut := m.TokenPresence()
-		assertEq(t, "TokenPresence hasCtx", hasCtx, false)
-		assertEq(t, "TokenPresence hasOut", hasOut, false)
+		testkit.AssertEq(t, "TokenPresence hasCtx", hasCtx, false)
+		testkit.AssertEq(t, "TokenPresence hasOut", hasOut, false)
 	})
 }
 
@@ -525,8 +526,8 @@ func TestForgeDegenerate(t *testing.T) {
 		require.NoError(t, err, "ParseForgeDB")
 		require.Len(t, sessions, 1)
 		// Only the user message; empty assistant was skipped.
-		assertEq(t, "messages len", len(sessions[0].Messages), 1)
-		assertEq(t, "role", sessions[0].Messages[0].Role, RoleUser)
+		testkit.AssertEq(t, "messages len", len(sessions[0].Messages), 1)
+		testkit.AssertEq(t, "role", sessions[0].Messages[0].Role, RoleUser)
 	})
 
 	// Sub-case 2: tool message with empty call_id → skipped.
@@ -567,7 +568,7 @@ func TestForgeDegenerate(t *testing.T) {
 		require.NoError(t, err, "ParseForgeDB")
 		require.Len(t, sessions, 1)
 		// Only the user message; tool result with empty call_id was skipped.
-		assertEq(t, "messages len", len(sessions[0].Messages), 1)
+		testkit.AssertEq(t, "messages len", len(sessions[0].Messages), 1)
 	})
 
 	// Sub-case 3: user message with empty content but populated raw_content.Text.
@@ -600,8 +601,8 @@ func TestForgeDegenerate(t *testing.T) {
 		require.NoError(t, err, "ParseForgeDB")
 		require.Len(t, sessions, 1)
 		msgs := sessions[0].Messages
-		assertEq(t, "messages len", len(msgs), 1)
-		assertEq(t, "content", msgs[0].Content, "raw text fallback")
+		testkit.AssertEq(t, "messages len", len(msgs), 1)
+		testkit.AssertEq(t, "content", msgs[0].Content, "raw text fallback")
 	})
 }
 
@@ -639,8 +640,8 @@ func TestForgeCwdEdgeCases(t *testing.T) {
 		require.NoError(t, err, "ParseForgeDB")
 		require.Len(t, sessions, 1)
 		s := sessions[0].Session
-		assertEq(t, "Cwd", s.Cwd, "")
-		assertEq(t, "Project", s.Project, ExtractProjectFromCwd(""))
+		testkit.AssertEq(t, "Cwd", s.Cwd, "")
+		testkit.AssertEq(t, "Project", s.Project, ExtractProjectFromCwd(""))
 	})
 
 	// Case 2: system message present but no cwd tag → same result.
@@ -680,7 +681,7 @@ func TestForgeCwdEdgeCases(t *testing.T) {
 		sessions, err := parseForgeAll(dbPath, "m")
 		require.NoError(t, err, "ParseForgeDB")
 		require.Len(t, sessions, 1)
-		assertEq(t, "Cwd", sessions[0].Session.Cwd, "")
+		testkit.AssertEq(t, "Cwd", sessions[0].Session.Cwd, "")
 	})
 
 	// Case 3: cwd tag present but empty content → Cwd empty.
@@ -720,7 +721,7 @@ func TestForgeCwdEdgeCases(t *testing.T) {
 		sessions, err := parseForgeAll(dbPath, "m")
 		require.NoError(t, err, "ParseForgeDB")
 		require.Len(t, sessions, 1)
-		assertEq(t, "Cwd", sessions[0].Session.Cwd, "")
+		testkit.AssertEq(t, "Cwd", sessions[0].Session.Cwd, "")
 	})
 
 	// Case 4: cwd in a non-system message → still extracted.
@@ -752,8 +753,8 @@ func TestForgeCwdEdgeCases(t *testing.T) {
 		require.NoError(t, err, "ParseForgeDB")
 		require.Len(t, sessions, 1)
 		s := sessions[0].Session
-		assertEq(t, "Cwd", s.Cwd, "/home/mj/dev/projects/myapp")
-		assertEq(t, "Project", s.Project, "myapp")
+		testkit.AssertEq(t, "Cwd", s.Cwd, "/home/mj/dev/projects/myapp")
+		testkit.AssertEq(t, "Project", s.Project, "myapp")
 	})
 }
 
@@ -956,7 +957,7 @@ func TestForgeSkillToolName(t *testing.T) {
 				}
 			}
 			require.NotNil(t, skillCall, "expected skill tool call")
-			assertEq(t, "SkillName", skillCall.SkillName, tc.wantSkill)
+			testkit.AssertEq(t, "SkillName", skillCall.SkillName, tc.wantSkill)
 		})
 	}
 }
@@ -1010,7 +1011,7 @@ func TestForgeReasoningNoText(t *testing.T) {
 	// User + assistant
 	require.GreaterOrEqual(t, len(msgs), 2, "want at least 2 messages")
 	asst := msgs[1]
-	assertEq(t, "HasThinking", asst.HasThinking, false)
+	testkit.AssertEq(t, "HasThinking", asst.HasThinking, false)
 }
 
 func TestForgeCountsDamagedContext(t *testing.T) {

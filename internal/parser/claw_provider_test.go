@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestOpenClawProviderSourceMethods(t *testing.T) {
@@ -27,11 +28,11 @@ func TestOpenClawLegacyDiscoveryStopsBeforeNextEntry(t *testing.T) {
 				sessionsDir := filepath.Join(root, "main", "sessions")
 				for i := range members {
 					id := "session-" + strconv.Itoa(i)
-					writeSourceFile(t, filepath.Join(sessionsDir, id+".jsonl"), clawProviderFixture(id, "hello"))
+					testkit.WriteSourceFile(t, filepath.Join(sessionsDir, id+".jsonl"), clawProviderFixture(id, "hello"))
 				}
 				laterRoot := t.TempDir()
 				laterDir := filepath.Join(laterRoot, "main", "sessions")
-				writeSourceFile(t, filepath.Join(laterDir, "later.jsonl"), clawProviderFixture("later", "later"))
+				testkit.WriteSourceFile(t, filepath.Join(laterDir, "later.jsonl"), clawProviderFixture("later", "later"))
 				provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root, laterRoot}})
 				require.True(t, ok)
 				ctx, cancel := context.WithCancel(t.Context())
@@ -89,8 +90,8 @@ func TestOpenClawLegacyLookupUsesDiscoveryRanking(t *testing.T) {
 			first, second := t.TempDir(), t.TempDir()
 			older := filepath.Join(first, "main", "sessions", tc.firstName)
 			newer := filepath.Join(second, "main", "sessions", tc.secondName)
-			writeSourceFile(t, older, clawProviderFixture("duplicate", "old copy"))
-			writeSourceFile(t, newer, clawProviderFixture("duplicate", "current copy"))
+			testkit.WriteSourceFile(t, older, clawProviderFixture("duplicate", "old copy"))
+			testkit.WriteSourceFile(t, newer, clawProviderFixture("duplicate", "current copy"))
 			oldTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 			newTime := oldTime.Add(time.Hour)
 			require.NoError(t, os.Chtimes(older, oldTime, oldTime))
@@ -127,9 +128,9 @@ func TestOpenClawLegacyLookupValidatesStoredHintIdentity(t *testing.T) {
 	wanted := filepath.Join(root, "main", "sessions", "wanted.jsonl")
 	other := filepath.Join(root, "main", "sessions", "other.jsonl")
 	archive := wanted + ".deleted.2026-01-01T00-00-00.000Z"
-	writeSourceFile(t, wanted, clawProviderFixture("wanted", "current question"))
-	writeSourceFile(t, other, clawProviderFixture("other", "other question"))
-	writeSourceFile(t, archive, clawProviderFixture("wanted", "archived question"))
+	testkit.WriteSourceFile(t, wanted, clawProviderFixture("wanted", "current question"))
+	testkit.WriteSourceFile(t, other, clawProviderFixture("other", "other question"))
+	testkit.WriteSourceFile(t, archive, clawProviderFixture("wanted", "archived question"))
 	provider, ok := newTestProvider(AgentOpenClaw, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	for _, field := range []string{"StoredFilePath", "FingerprintKey"} {
@@ -214,7 +215,7 @@ func assertClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(
 	writeHealthySession := func(t *testing.T, root string) string {
 		t.Helper()
 		path := filepath.Join(root, "main", "sessions", "abc-123.jsonl")
-		writeSourceFile(t, path, spec.fixture("abc-123", "healthy question"))
+		testkit.WriteSourceFile(t, path, spec.fixture("abc-123", "healthy question"))
 		return path
 	}
 
@@ -332,12 +333,12 @@ func assertClawProviderSourceMethods(t *testing.T, spec clawProviderTestSpec) {
 		root, "main", "sessions",
 		"def-456.jsonl.reset.2026-03-01T00-00-00.000Z",
 	)
-	writeSourceFile(t, activePath, spec.fixture("abc-123", "active question"))
-	writeSourceFile(t, activeArchivePath, spec.fixture("abc-123", "archived active"))
-	writeSourceFile(t, oldArchivePath, spec.fixture("def-456", "old archive"))
-	writeSourceFile(t, newArchivePath, spec.fixture("def-456", "new archive"))
-	writeSourceFile(t, filepath.Join(root, "main", "sessions", "notes.jsonl.tmp"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "bad agent", "sessions", "skip.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, activePath, spec.fixture("abc-123", "active question"))
+	testkit.WriteSourceFile(t, activeArchivePath, spec.fixture("abc-123", "archived active"))
+	testkit.WriteSourceFile(t, oldArchivePath, spec.fixture("def-456", "old archive"))
+	testkit.WriteSourceFile(t, newArchivePath, spec.fixture("def-456", "new archive"))
+	testkit.WriteSourceFile(t, filepath.Join(root, "main", "sessions", "notes.jsonl.tmp"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "bad agent", "sessions", "skip.jsonl"), "{}\n")
 
 	provider, ok := newTestProvider(spec.agent, ProviderConfig{
 		Roots:   []string{root},
@@ -462,7 +463,7 @@ func assertClawProviderDiscoversSymlinkedAgentDirectory(
 	targetAgent := filepath.Join(targetRoot, "main")
 	sourceAgent := filepath.Join(root, "main")
 	sourcePath := filepath.Join(sourceAgent, "sessions", "abc-123.jsonl")
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(targetAgent, "sessions", "abc-123.jsonl"),
 		spec.fixture("abc-123", "from symlink"),
@@ -495,7 +496,7 @@ func assertClawProviderParse(t *testing.T, spec clawProviderTestSpec) {
 
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "main", "sessions", "abc-123.jsonl")
-	writeSourceFile(t, sourcePath, spec.fixture("abc-123", "provider question"))
+	testkit.WriteSourceFile(t, sourcePath, spec.fixture("abc-123", "provider question"))
 
 	provider, ok := newTestProvider(spec.agent, ProviderConfig{
 		Roots:   []string{root},

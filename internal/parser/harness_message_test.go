@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -79,7 +80,7 @@ func TestHarnessMessagesKeepUserCount(t *testing.T) {
 			var count int
 			var msgs []ParsedMessage
 			if agent == "claude" {
-				path := createTestFile(t, "test.jsonl", content)
+				path := testkit.CreateFile(t, "test.jsonl", content)
 				sess, parsed := runClaudeParserTest(t, "test.jsonl", content)
 				count, msgs = sess.UserMessageCount, parsed
 				appended, _, _, err := callParseClaudeSessionFrom(path, 0, 0, "")

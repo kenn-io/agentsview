@@ -7,10 +7,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestClaudeUsagePeerConversationIsNotExcluded(t *testing.T) {
-	fixture := loadFixture(t, "claude/usage_peer_conversation.jsonl")
+	fixture := testkit.Load(t, "claude/usage_peer_conversation.jsonl")
 	lines := strings.Split(strings.TrimSpace(fixture), "\n")
 	const peerText = "Another Claude session sent a message: Please review the retry logic."
 	const queuedText = "<cross-session-message>Please review the retry logic.</cross-session-message>"
@@ -27,7 +28,7 @@ func TestClaudeUsagePeerConversationIsNotExcluded(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "project", "usage-peer.jsonl")
-			writeSourceFile(t, path, tt.content)
+			testkit.WriteSourceFile(t, path, tt.content)
 			provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "usage-peer"})

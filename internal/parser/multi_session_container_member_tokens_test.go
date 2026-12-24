@@ -5,35 +5,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
-
-// memoryFreshnessPager serves rows in ascending path order, honoring afterPath
-// and limit, and never more than pageSize rows per call when pageSize > 0.
-func memoryFreshnessPager(
-	rows []StoredMemberFreshness, pageSize int,
-) StoredMemberFreshnessPager {
-	sorted := append([]StoredMemberFreshness(nil), rows...)
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Path < sorted[j].Path })
-	return func(
-		_ context.Context, afterPath string, limit int,
-	) ([]StoredMemberFreshness, bool, error) {
-		if pageSize > 0 && pageSize < limit {
-			limit = pageSize
-		}
-		start := sort.Search(len(sorted), func(i int) bool {
-			return sorted[i].Path > afterPath
-		})
-		end := min(start+limit, len(sorted))
-		return append([]StoredMemberFreshness(nil), sorted[start:end]...),
-			end == len(sorted), nil
-	}
-}
 
 type memberTokenFixture struct {
 	root    string
@@ -303,7 +281,7 @@ func TestMultiSessionChangedPathMemberTokens(t *testing.T) {
 	t.Run("stored freshness container", func(t *testing.T) {
 		f := newMemberTokenFixture(t)
 		set := f.sourceSet(nil, nil, true, nil)
-		writeSourceFile(t, f.dbPath+"-wal", walWithFramesFixture)
+		testkit.WriteSourceFile(t, f.dbPath+"-wal", testkit.WALWithFrames)
 		for _, path := range []string{f.dbPath, f.dbPath + "-wal"} {
 			container, ok := set.StoredMemberFreshnessContainer(path)
 			assert.True(t, ok, path)

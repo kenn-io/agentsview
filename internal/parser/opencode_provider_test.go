@@ -13,13 +13,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
 func TestOpenCodeHybridStreamingDiscoveryReportsIncompleteSQLiteFailure(
 	t *testing.T,
 ) {
 	root := t.TempDir()
-	storagePath := writeOpenCodeProviderStorageSession(
+	storagePath := opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_storage", "project", "Storage",
 	)
 	require.NoError(t, os.WriteFile(
@@ -54,7 +55,7 @@ func TestOpenCodeDiscoverContinuesAfterUnreadableDatabase(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("not sqlite"), 0o600,
 	))
-	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode-local.db"))
+	dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode-local.db"))
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	seeder.AddProject("prj_1", "/workspace/healthy")
 	seeder.AddSession(
@@ -77,14 +78,14 @@ func TestOpenCodeHybridStreamingIncompleteRootContinuesLaterRoots(t *testing.T) 
 	setup := func(t *testing.T) (Provider, string, string) {
 		t.Helper()
 		incompleteRoot := t.TempDir()
-		storagePath := writeOpenCodeProviderStorageSession(
+		storagePath := opencodefixture.WriteStorageSession(
 			t, incompleteRoot, "session", "ses_storage", "project", "Storage",
 		)
 		require.NoError(t, os.WriteFile(
 			filepath.Join(incompleteRoot, "opencode.db"), []byte("not sqlite"), 0o600,
 		))
 		healthyRoot := t.TempDir()
-		dbPath, seeder, db := newTestDBAt(
+		dbPath, seeder, db := opencodefixture.NewDBAt(
 			t, filepath.Join(healthyRoot, "opencode.db"),
 		)
 		t.Cleanup(func() { require.NoError(t, db.Close()) })
@@ -197,12 +198,12 @@ func TestOpenCodeStreamingPartialSQLiteFailureContinuesLaterRoots(t *testing.T) 
 func TestOpenCodeStreamingStorageFailureContinuesLaterRoots(t *testing.T) {
 	t.Parallel()
 	failedRoot := t.TempDir()
-	writeOpenCodeProviderStorageSession(
+	opencodefixture.WriteStorageSession(
 		t, failedRoot, "session", "ses_failed", "project", "Failed",
 	)
 	failedStorageRoot := filepath.Join(failedRoot, "storage", "session")
 	healthyRoot := t.TempDir()
-	dbPath, seeder, db := newTestDBAt(
+	dbPath, seeder, db := opencodefixture.NewDBAt(
 		t, filepath.Join(healthyRoot, "opencode.db"),
 	)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
@@ -247,7 +248,7 @@ func TestOpenCodeStreamingSQLiteOnlyFailureContinuesLaterRoots(t *testing.T) {
 	failedDB := filepath.Join(failedRoot, "opencode.db")
 	require.NoError(t, os.WriteFile(failedDB, []byte("not sqlite"), 0o600))
 	healthyRoot := t.TempDir()
-	dbPath, seeder, db := newTestDBAt(
+	dbPath, seeder, db := opencodefixture.NewDBAt(
 		t, filepath.Join(healthyRoot, "opencode.db"),
 	)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
@@ -299,7 +300,7 @@ func TestOpenCodeSQLiteOnlyStreamingDiscoveryPropagatesSQLiteFailure(t *testing.
 func TestOpenCodeHybridStreamingDiscoveryPropagatesNestedStorageFailure(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	writeOpenCodeProviderStorageSession(
+	opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_storage", "project", "Storage",
 	)
 	projectDir := filepath.Join(root, "storage", "session", "global")
@@ -345,7 +346,7 @@ func TestOpenCodeStorageStreamingDiscoveryPropagatesProjectSymlinkErrors(t *test
 
 	t.Run("dangling project symlink", func(t *testing.T) {
 		root := t.TempDir()
-		healthy := writeOpenCodeProviderStorageSession(
+		healthy := opencodefixture.WriteStorageSession(
 			t, root, "session", "ses_healthy", "project", "Healthy",
 		)
 		target := filepath.Join(t.TempDir(), "linked-project")
@@ -377,7 +378,7 @@ func TestOpenCodeStorageStreamingDiscoveryPropagatesProjectSymlinkErrors(t *test
 			t.Skip("root bypasses directory permissions")
 		}
 		root := t.TempDir()
-		healthy := writeOpenCodeProviderStorageSession(
+		healthy := opencodefixture.WriteStorageSession(
 			t, root, "session", "ses_healthy", "project", "Healthy",
 		)
 		targetParent := t.TempDir()
@@ -411,7 +412,7 @@ func TestOpenCodeStorageStreamingDiscoveryPropagatesProjectSymlinkErrors(t *test
 func TestOpenCodeStorageReconciliationRejectsSymlinkedSessionFile(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	sessionPath := writeOpenCodeProviderStorageSession(
+	sessionPath := opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_real", "project", "Real",
 	)
 	outside := filepath.Join(t.TempDir(), "outside.json")
@@ -435,11 +436,11 @@ func TestOpenCodeStorageReconciliationRejectsSymlinkedSessionFile(t *testing.T) 
 
 func TestOpenCodeProviderStorageSourceMethods(t *testing.T) {
 	root := t.TempDir()
-	sessionPath := writeOpenCodeProviderStorageSession(
+	sessionPath := opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_provider", "opencode-app", "Provider Session",
 	)
 	projectPath := filepath.Join(root, "storage", "project", "global.json")
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": "global", "worktree": "/home/user/code/opencode-app",
 	})
 
@@ -449,7 +450,7 @@ func TestOpenCodeProviderStorageSourceMethods(t *testing.T) {
 	})
 	require.True(t, ok)
 	for i := range 64 {
-		writeOpenCodeStorageFile(t, filepath.Join(
+		opencodefixture.WriteStorageFile(t, filepath.Join(
 			root, "storage", "session", "global",
 			fmt.Sprintf("ses_concrete_%02d.json", i),
 		), map[string]any{
@@ -488,7 +489,7 @@ func TestOpenCodeProviderStorageSourceMethods(t *testing.T) {
 	legacySessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_legacy.json",
 	)
-	writeOpenCodeStorageFile(t, legacySessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, legacySessionPath, map[string]any{
 		"id": "ses_legacy", "title": "Legacy project session",
 		"time": map[string]any{"created": int64(1700000000000)},
 	})
@@ -504,10 +505,10 @@ func TestOpenCodeProviderStorageSourceMethods(t *testing.T) {
 	otherSessionPath := filepath.Join(
 		root, "storage", "session", "other-project", "ses_other.json",
 	)
-	writeOpenCodeStorageFile(t, otherSessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, otherSessionPath, map[string]any{
 		"id": "ses_other", "directory": "/home/user/code/other-app",
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "project", "other-project.json",
 	), map[string]any{
 		"id": "other-project", "worktree": "/home/user/code/other-app",
@@ -651,12 +652,12 @@ func TestOpenCodeProviderProjectIndexSurvivesProviderRecreation(t *testing.T) {
 	projectPath := filepath.Join(
 		root, "storage", "project", projectID+".json",
 	)
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": projectID, "worktree": "/home/user/code/indexed",
 	})
 	for i := range 256 {
 		id := fmt.Sprintf("ses_concrete_%03d", i)
-		writeOpenCodeStorageFile(t, filepath.Join(
+		opencodefixture.WriteStorageFile(t, filepath.Join(
 			root, "storage", "session", projectID, id+".json",
 		), map[string]any{
 			"id": id, "directory": "/home/user/code/concrete",
@@ -665,7 +666,7 @@ func TestOpenCodeProviderProjectIndexSurvivesProviderRecreation(t *testing.T) {
 	legacyPath := filepath.Join(
 		root, "storage", "session", projectID, "ses_legacy.json",
 	)
-	writeOpenCodeStorageFile(t, legacyPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, legacyPath, map[string]any{
 		"id": "ses_legacy",
 	})
 
@@ -697,11 +698,11 @@ func TestOpenCodeProviderReturnsSkipNoSessionForEmptyStorageSession(t *testing.T
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", sessionID+".json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": sessionID, "title": "New session - 2026-01-01T00:00:00Z",
 		"time": map[string]any{"created": int64(1700000000000)},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "project", "global.json",
 	), map[string]any{"id": "global", "worktree": "/"})
 
@@ -729,7 +730,7 @@ func TestOpenCodeProviderProjectEventRetainsMalformedSession(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", projectID, "ses_malformed.json",
 	)
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": projectID, "worktree": "/work/malformed-app",
 	})
 	require.NoError(t, os.MkdirAll(filepath.Dir(sessionPath), 0o755))
@@ -754,7 +755,7 @@ func TestOpenCodeProviderClearsResolvedMalformedSessionsIndividually(t *testing.
 	sessionDir := filepath.Join(root, "storage", "session", projectID)
 	repairedPath := filepath.Join(sessionDir, "ses_repaired.json")
 	removedPath := filepath.Join(sessionDir, "ses_removed.json")
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": projectID, "worktree": "/work/malformed-app",
 	})
 	require.NoError(t, os.MkdirAll(sessionDir, 0o755))
@@ -776,7 +777,7 @@ func TestOpenCodeProviderClearsResolvedMalformedSessionsIndividually(t *testing.
 	assert.Equal(t, removedPath, sources[0].DisplayPath)
 	assert.Equal(t, repairedPath, sources[1].DisplayPath)
 
-	writeOpenCodeStorageFile(t, repairedPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, repairedPath, map[string]any{
 		"id": "ses_repaired", "directory": "/work/repaired-app",
 	})
 	_, err = provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{
@@ -815,18 +816,18 @@ func TestOpenCodeProviderProjectMetadataRefreshAndMalformedReturnsError(
 	sessionPath := filepath.Join(
 		root, "storage", "session", projectID, sessionID+".json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": sessionID, "title": "Refresh", "time": map[string]any{
 			"created": int64(1700000000000), "updated": int64(1700000060000),
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", sessionID, "msg_1.json",
 	), map[string]any{
 		"id": "msg_1", "sessionID": sessionID, "role": "user",
 		"time": map[string]any{"created": int64(1700000000000)},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "part_1.json",
 	), map[string]any{
 		"id": "part_1", "sessionID": sessionID, "messageID": "msg_1",
@@ -836,7 +837,7 @@ func TestOpenCodeProviderProjectMetadataRefreshAndMalformedReturnsError(
 	projectPath := filepath.Join(
 		root, "storage", "project", projectID+".json",
 	)
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": projectID, "worktree": "/home/user/code/old-app",
 	})
 
@@ -861,7 +862,7 @@ func TestOpenCodeProviderProjectMetadataRefreshAndMalformedReturnsError(
 	projectInfo, err := os.Stat(projectPath)
 	require.NoError(t, err)
 
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": projectID, "worktree": "/home/user/code/new-app",
 	})
 	afterProjectInfo, err := os.Stat(projectPath)
@@ -898,7 +899,7 @@ func TestOpenCodeProviderProjectMetadataChangeReportsSessionDirectoryError(
 	projectID := "broken-project"
 	projectPath := filepath.Join(root, "storage", "project", projectID+".json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(projectPath), 0o755))
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": projectID, "worktree": "/home/user/code/broken-app",
 	})
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "storage", "session"), 0o755))
@@ -1174,7 +1175,7 @@ func TestSQLiteWALHasFramesFailsOpenOnStatError(t *testing.T) {
 
 func TestOpenCodeProviderReadsLiveSQLiteWAL(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, writer := newTestDB(t)
+	dbPath, seeder, writer := opencodefixture.NewDB(t)
 	defer writer.Close()
 
 	var journalMode string
@@ -1238,7 +1239,7 @@ func TestOpenCodeProviderSQLiteDiscoversAllListedSessions(t *testing.T) {
 func TestOpenCodeSQLiteDiscoveryMtime(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath, seeder, database := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, seeder, database := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	seeder.AddProject("project", "/workspace/project")
 	seeder.AddSession("session", "project", "", "Session", 1700000000000, 1700000010000)
@@ -1268,7 +1269,7 @@ func TestOpenCodeSQLiteDiscoveryMtime(t *testing.T) {
 func TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/sqlite-app")
 	seeder.AddSession(
 		"ses_meta", "prj_1", "", "Meta", 1700000000000, 1700000010000,
@@ -1304,10 +1305,10 @@ func TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta(t *testing.T) {
 func TestOpenCodeProviderHybridDiscoveryFiltersSQLiteDuplicate(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	storagePath := writeOpenCodeProviderStorageSession(
+	storagePath := opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_dup", "storage-app", "Storage Session",
 	)
-	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	defer db.Close()
 	seeder.AddProject("prj_1", "/home/user/code/sqlite-app")
 	seeder.AddSession("ses_dup", "prj_1", "", "Duplicate", 1700000000000, 1700000010000)
@@ -1356,10 +1357,10 @@ func TestOpenCodeProviderHybridDiscoveryFiltersSQLiteDuplicate(t *testing.T) {
 func TestOpenCodeHybridStreamingDedupUsesStorageTraversalSnapshot(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	storagePath := writeOpenCodeProviderStorageSession(
+	storagePath := opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_storage", "storage-app", "Storage Session",
 	)
-	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	seeder.AddProject("prj_1", "/home/user/code/sqlite-app")
 	seeder.AddSession(
@@ -1414,10 +1415,10 @@ func TestOpenCodeHybridStreamingDiskMembershipFailuresPropagate(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeOpenCodeProviderStorageSession(
+			opencodefixture.WriteStorageSession(
 				t, root, "session", "ses_storage", "storage-app", "Storage Session",
 			)
-			_, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+			_, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 			t.Cleanup(func() { require.NoError(t, db.Close()) })
 			seeder.AddProject("prj_1", "/home/user/code/sqlite-app")
 			seeder.AddSession(
@@ -1442,10 +1443,10 @@ func TestOpenCodeHybridStreamingDiscoveryPropagatesSQLiteCallbackError(
 	t *testing.T,
 ) {
 	root := t.TempDir()
-	storagePath := writeOpenCodeProviderStorageSession(
+	storagePath := opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_storage", "storage-app", "Storage Session",
 	)
-	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	seeder.AddProject("prj_1", "/home/user/code/sqlite-app")
 	seeder.AddSession(
@@ -1474,7 +1475,7 @@ func TestOpenCodeHybridStreamingDiscoveryPropagatesSQLiteCallbackError(
 func TestOpenCodeProviderDiscoveryToleratesCorruptSQLiteDB(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	storagePath := writeOpenCodeProviderStorageSession(
+	storagePath := opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_valid", "storage-app", "Valid Session",
 	)
 	// A present-but-corrupt optional DB must not abort discovery of the valid
@@ -1504,7 +1505,7 @@ func TestOpenCodeFamilyProviderRelabelsForks(t *testing.T) {
 	} {
 		t.Run(string(tc.agent), func(t *testing.T) {
 			root := t.TempDir()
-			sessionPath := writeOpenCodeProviderStorageSession(
+			sessionPath := opencodefixture.WriteStorageSession(
 				t, root, tc.sessionSubdir, "ses_provider", tc.project, "Provider Session",
 			)
 			provider, ok := newTestProvider(tc.agent, ProviderConfig{
@@ -1560,17 +1561,17 @@ func TestOpenCodeFamilyProviderFallsBackToProjectMetadata(t *testing.T) {
 			root := t.TempDir()
 			const projectID = "global"
 			const sessionID = "ses-project-fallback"
-			sessionPath := writeOpenCodeProviderStorageSession(
+			sessionPath := opencodefixture.WriteStorageSession(
 				t, root, tc.sessionSubdir, sessionID, "fork-app", "Fallback",
 			)
-			writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+			opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 				"id": sessionID, "projectID": projectID, "title": "Fallback",
 				"time": map[string]any{
 					"created": int64(1700000000000),
 					"updated": int64(1700000060000),
 				},
 			})
-			writeOpenCodeStorageFile(t, filepath.Join(
+			opencodefixture.WriteStorageFile(t, filepath.Join(
 				root, "storage", "project", projectID+".json",
 			), map[string]any{
 				"id": projectID, "worktree": "/home/user/code/fork-app",
@@ -1595,63 +1596,6 @@ func TestOpenCodeFamilyProviderFallsBackToProjectMetadata(t *testing.T) {
 	}
 }
 
-func writeOpenCodeProviderStorageSession(
-	tb testing.TB,
-	root, sessionSubdir, sessionID, project, title string,
-) string {
-	tb.Helper()
-	sessionPath := filepath.Join(
-		root, "storage", sessionSubdir, "global", sessionID+".json",
-	)
-	writeOpenCodeStorageFile(tb, sessionPath, map[string]any{
-		"id":        sessionID,
-		"directory": filepath.Join("/home/user/code", project),
-		"title":     title,
-		"time": map[string]any{
-			"created": int64(1700000000000),
-			"updated": int64(1700000060000),
-		},
-	})
-	writeOpenCodeStorageFile(tb, filepath.Join(
-		root, "storage", "message", sessionID, "msg_1.json",
-	), map[string]any{
-		"id":        "msg_1",
-		"sessionID": sessionID,
-		"role":      "user",
-		"time": map[string]any{
-			"created": int64(1700000000000),
-		},
-	})
-	writeOpenCodeStorageFile(tb, filepath.Join(
-		root, "storage", "part", "msg_1", "prt_1.json",
-	), map[string]any{
-		"id":        "prt_1",
-		"sessionID": sessionID,
-		"messageID": "msg_1",
-		"type":      "text",
-		"text":      "Hello from storage",
-		"time": map[string]any{
-			"created": int64(1700000000000),
-		},
-	})
-	return sessionPath
-}
-
-func newTestDBAt(
-	t *testing.T,
-	dbPath string,
-) (string, *OpenCodeSeeder, *sql.DB) {
-	t.Helper()
-	copyOpenCodeSchemaTemplate(t, dbPath)
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err, "open test db")
-	// Close before TempDir cleanup: Windows cannot delete a database file
-	// that still has an open handle. Close is idempotent, so tests that
-	// close the writer themselves are unaffected.
-	t.Cleanup(func() { _ = db.Close() })
-	return dbPath, &OpenCodeSeeder{db: db, t: t}, db
-}
-
 // TestOpenCodeSingleSessionMtimeDoesNotScanContainer pins the query shape of
 // the single-session composite lookup. Reusing the streaming form's grouped
 // subqueries here materializes an aggregate over every message and part in the
@@ -1661,7 +1605,7 @@ func newTestDBAt(
 func TestOpenCodeSingleSessionMtimeDoesNotScanContainer(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	_, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	_, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/app")
 	seeder.AddSession(
 		"ses_a", "prj_1", "", "A", 1700000000000, 1700000010000,
@@ -1701,7 +1645,7 @@ func TestOpenCodeSingleSessionMtimeDoesNotScanContainer(t *testing.T) {
 
 func TestOpenCodeReconciliationRehydratesWatermarkMetadata(t *testing.T) {
 	root := t.TempDir()
-	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/app")
 	seeder.AddSession(
 		"ses_a", "prj_1", "", "A", 1700000000000, 1700000010000,
@@ -1735,7 +1679,7 @@ func TestOpenCodeReconciliationRehydratesWatermarkMetadata(t *testing.T) {
 
 func TestOpenCodeReconciliationSourceStateRoundTrips(t *testing.T) {
 	root := t.TempDir()
-	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/app")
 	seeder.AddSession(
 		"ses_a", "prj_1", "", "A", 1700000000000, 1700000010000,
@@ -1821,12 +1765,12 @@ func TestOpenCodeReconciliationRejectsInvalidSourceState(t *testing.T) {
 func TestOpenCodeReconciliationKeepsStorageShadowSource(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/app")
 	seeder.AddSession(
 		"ses_a", "prj_1", "", "A", 1700000000000, 1700000010000,
 	)
-	writeOpenCodeProviderStorageSession(
+	opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_a", "app", "Shadow",
 	)
 	t.Cleanup(func() { _ = db.Close() })
@@ -1853,7 +1797,7 @@ func TestOpenCodeReconciliationKeepsStorageShadowSource(t *testing.T) {
 func TestIcodemateReconciliationUsesSourceStateResolver(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "icodemate.db"))
+	dbPath, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "icodemate.db"))
 	seeder.AddSession(
 		"ses_a", "prj_1", "", "A", 1700000000000, 1700000010000,
 	)
@@ -1899,7 +1843,7 @@ func TestOpenCodeWatermarkOnlyQuerySkipsDigestScans(t *testing.T) {
 	// Both must be executable, not merely string-shaped: assert against a real
 	// container so a query that only looks right still fails here.
 	root := t.TempDir()
-	_, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
+	_, seeder, db := opencodefixture.NewDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/app")
 	seeder.AddSession(
 		"ses_a", "prj_1", "", "A", 1700000000000, 1700000010000,
@@ -1932,7 +1876,7 @@ func TestOpenCodeWatermarkOnlyQuerySkipsDigestScans(t *testing.T) {
 // materializing the container's membership.
 func TestOpenCodeChangedPathWatermarkMergeEmitsOnlyUncovered(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, _ := newTestDB(t)
+	dbPath, seeder, _ := opencodefixture.NewDB(t)
 	seeder.AddProject("proj", "/home/user/app")
 	const base = int64(1779012000000)
 	seeder.AddSession("ses-a", "proj", "", "a", base, base)
@@ -1988,7 +1932,7 @@ func TestOpenCodeChangedPathWatermarkMergeEmitsOnlyUncovered(t *testing.T) {
 // failed freshness query.
 func TestOpenCodeChangedPathWatermarkMergeFailsOpenOnPagerError(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, _ := newTestDB(t)
+	dbPath, seeder, _ := opencodefixture.NewDB(t)
 	seeder.AddProject("proj", "/home/user/app")
 	const base = int64(1779012000000)
 	seeder.AddSession("ses-a", "proj", "", "a", base, base)
@@ -2028,11 +1972,11 @@ func TestOpenCodeChangedPathWatermarkMergeMaterializesOnlyChangedBatch(
 	t *testing.T,
 ) {
 	emittedForContainerOf := func(sessions int) int {
-		dbPath, seeder, _ := newTestDB(t)
+		dbPath, seeder, _ := opencodefixture.NewDB(t)
 		seeder.AddProject("proj", "/home/user/app")
 		const base = int64(1779012000000)
 		var stored []StoredMemberFreshness
-		seeder.InTransaction(t.Context(), func(seeder *OpenCodeSeeder) {
+		seeder.InTransaction(t.Context(), func(seeder *opencodefixture.Seeder) {
 			for i := range sessions {
 				id := fmt.Sprintf("ses-%06d", i)
 				seeder.AddSession(id, "proj", "", id, base, base)
@@ -2043,7 +1987,7 @@ func TestOpenCodeChangedPathWatermarkMergeMaterializesOnlyChangedBatch(
 		})
 		// One session advances past its stored coverage.
 		changed := fmt.Sprintf("ses-%06d", sessions/2)
-		_, err := seeder.db.ExecContext(t.Context(),
+		_, err := seeder.DB.ExecContext(t.Context(),
 			"UPDATE session SET time_updated = ? WHERE id = ?",
 			base+1000, changed,
 		)

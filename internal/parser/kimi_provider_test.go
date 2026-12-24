@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestKimiProviderSourceMethods(t *testing.T) {
@@ -29,11 +30,11 @@ func TestKimiProviderSourceMethods(t *testing.T) {
 		"sub agent",
 		"wire.jsonl",
 	)
-	writeSourceFile(t, legacyPath, kimiProviderFixture("legacy question"))
-	writeSourceFile(t, newPath, kimiProviderFixture("new layout question"))
-	writeSourceFile(t, invalidPath, kimiProviderFixture("bad agent"))
-	writeSourceFile(t, filepath.Join(root, "abc123", "uuid-1", "other.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "wire.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, legacyPath, kimiProviderFixture("legacy question"))
+	testkit.WriteSourceFile(t, newPath, kimiProviderFixture("new layout question"))
+	testkit.WriteSourceFile(t, invalidPath, kimiProviderFixture("bad agent"))
+	testkit.WriteSourceFile(t, filepath.Join(root, "abc123", "uuid-1", "other.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "wire.jsonl"), "{}\n")
 
 	provider, ok := newTestProvider(AgentKimi, ProviderConfig{
 		Roots:   []string{root},
@@ -94,7 +95,7 @@ func TestKimiProviderDiscoversSymlinkedProjectDirectory(t *testing.T) {
 	targetProject := filepath.Join(targetRoot, "abc123")
 	sourceProject := filepath.Join(root, "abc123")
 	sourcePath := filepath.Join(sourceProject, "uuid-1", "wire.jsonl")
-	writeSourceFile(
+	testkit.WriteSourceFile(
 		t,
 		filepath.Join(targetProject, "uuid-1", "wire.jsonl"),
 		kimiProviderFixture("from symlink"),
@@ -126,7 +127,7 @@ func TestKimiProviderParse(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
-	writeSourceFile(t, sourcePath, kimiProviderFixture("provider question"))
+	testkit.WriteSourceFile(t, sourcePath, kimiProviderFixture("provider question"))
 
 	provider, ok := newTestProvider(AgentKimi, ProviderConfig{
 		Roots:   []string{root},
@@ -159,7 +160,7 @@ func TestKimiProviderCwdCapabilityAndParse(t *testing.T) {
 		root, "wd_kimi-code_057f5c09ee3f", "session_uuid-cwd",
 		"agents", "main", "wire.jsonl",
 	)
-	writeSourceFile(t, sourcePath, kimiConfigUpdateCwdLine(t)+"\n"+
+	testkit.WriteSourceFile(t, sourcePath, kimiConfigUpdateCwdLine(t)+"\n"+
 		`{"type":"turn.prompt","input":[{"type":"text","text":"cwd"}]}`+"\n")
 
 	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
@@ -187,7 +188,7 @@ func TestKimiProviderParseNewLayoutRoundTrip(t *testing.T) {
 		"main",
 		"wire.jsonl",
 	)
-	writeSourceFile(t, sourcePath, kimiProviderFixture("new layout provider question"))
+	testkit.WriteSourceFile(t, sourcePath, kimiProviderFixture("new layout provider question"))
 
 	provider, ok := newTestProvider(AgentKimi, ProviderConfig{
 		Roots:   []string{root},
@@ -236,7 +237,7 @@ func TestKimiProviderFingerprintIncludesContentHash(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc123", "uuid-1", "wire.jsonl")
-	writeSourceFile(t, sourcePath, kimiProviderFixture("inspect logs"))
+	testkit.WriteSourceFile(t, sourcePath, kimiProviderFixture("inspect logs"))
 
 	provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -274,12 +275,12 @@ func TestKimiProviderSessionTitle(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			sessionDir := filepath.Join(root, "abc123", "uuid-1")
-			writeSourceFile(t, filepath.Join(sessionDir, "wire.jsonl"), kimiProviderFixture("provider question"))
+			testkit.WriteSourceFile(t, filepath.Join(sessionDir, "wire.jsonl"), kimiProviderFixture("provider question"))
 			if tt.state != "" {
-				writeSourceFile(t, filepath.Join(sessionDir, "state.json"), tt.state)
+				testkit.WriteSourceFile(t, filepath.Join(sessionDir, "state.json"), tt.state)
 			}
 			if tt.metadata != "" {
-				writeSourceFile(t, filepath.Join(sessionDir, "metadata.json"), tt.metadata)
+				testkit.WriteSourceFile(t, filepath.Join(sessionDir, "metadata.json"), tt.metadata)
 			}
 			provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
@@ -299,8 +300,8 @@ func TestKimiProviderSessionTitle(t *testing.T) {
 		sessionDir := filepath.Join(root, "abc123", "uuid-1")
 		wirePath := filepath.Join(sessionDir, "wire.jsonl")
 		statePath := filepath.Join(sessionDir, "state.json")
-		writeSourceFile(t, wirePath, kimiProviderFixture("provider question"))
-		writeSourceFile(t, statePath, `{"custom_title":"Before"}`)
+		testkit.WriteSourceFile(t, wirePath, kimiProviderFixture("provider question"))
+		testkit.WriteSourceFile(t, statePath, `{"custom_title":"Before"}`)
 		provider, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
@@ -309,7 +310,7 @@ func TestKimiProviderSessionTitle(t *testing.T) {
 		before, err := provider.Fingerprint(t.Context(), sources[0])
 		require.NoError(t, err)
 
-		writeSourceFile(t, statePath, `{"custom_title":"After rename"}`)
+		testkit.WriteSourceFile(t, statePath, `{"custom_title":"After rename"}`)
 		after, err := provider.Fingerprint(t.Context(), sources[0])
 		require.NoError(t, err)
 		assert.NotEqual(t, before.Hash, after.Hash)
@@ -325,7 +326,7 @@ func TestKimiSubagentSources(t *testing.T) {
 	p, ok := newTestProvider(AgentKimi, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	path := filepath.Join(root, "atlas", "parent01", "subagents", "worker", "wire.jsonl")
-	writeSourceFile(t, path, kimiProviderFixture("question"))
+	testkit.WriteSourceFile(t, path, kimiProviderFixture("question"))
 	refs, err := p.Discover(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, []string{path}, sourceDisplayPaths(refs))

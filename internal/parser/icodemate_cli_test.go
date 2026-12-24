@@ -11,6 +11,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestIcodemateCLITitlePriority(t *testing.T) {
@@ -24,7 +26,7 @@ func TestIcodemateCLITitlePriority(t *testing.T) {
 		buildMetadataLine(map[string]any{"type": "system", "content": "<command-name>/rename</command-name><command-args>Renamed CLI title</command-args>"}),
 		buildMetadataLine(map[string]any{"type": "assistant", "uuid": "a1", "parentUuid": "u1", "message": map[string]any{"content": []map[string]any{{"type": "text", "text": "CLI answer"}}}}),
 	}, "\n") + "\n"
-	writeSourceFile(t, path, content)
+	testkit.WriteSourceFile(t, path, content)
 	results, excluded, err := parseIcodemateCLISession(t.Context(), path, "project", "devbox", nil)
 	require.NoError(t, err)
 	assert.Empty(t, excluded)
@@ -53,12 +55,12 @@ func TestIcodemateCLIDiscoverParseAndFindSource(t *testing.T) {
 	path := filepath.Join(projectDir, "session-cli.jsonl")
 	content := strings.Join([]string{
 		buildMetadataLine(map[string]any{
-			"type": "user", "timestamp": tsEarly, "uuid": "u1", "parentUuid": "",
+			"type": "user", "timestamp": testkit.TimeEarly, "uuid": "u1", "parentUuid": "",
 			"cwd": cwd, "gitBranch": "main",
 			"message": map[string]any{"role": "user", "content": "hello cli"},
 		}),
 		buildMetadataLine(map[string]any{
-			"type": "assistant", "timestamp": tsEarlyS1, "uuid": "u2", "parentUuid": "u1",
+			"type": "assistant", "timestamp": testkit.TimeEarlyS1, "uuid": "u2", "parentUuid": "u1",
 			"message": map[string]any{
 				"role": "assistant", "stop_reason": "end_turn",
 				"usage": map[string]any{
@@ -224,20 +226,20 @@ func TestIcodemateProviderMergesOpenCodeAndCLIRoots(t *testing.T) {
 	sessionPath := filepath.Join(
 		opencodeRoot, "storage", "session_diff", "global", "ses_vscode.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_vscode",
 		"parentID":  "",
 		"directory": "/home/user/code/vscodeapp",
 		"title":     "VSCode Session",
 		"time":      map[string]any{"created": 1700000000000, "updated": 1700000060000},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		opencodeRoot, "storage", "message", "ses_vscode", "msg_1.json",
 	), map[string]any{
 		"id": "msg_1", "sessionID": "ses_vscode", "role": "user",
 		"time": map[string]any{"created": 1700000000000},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		opencodeRoot, "storage", "part", "msg_1", "prt_1.json",
 	), map[string]any{
 		"id": "prt_1", "sessionID": "ses_vscode", "messageID": "msg_1",
@@ -251,11 +253,11 @@ func TestIcodemateProviderMergesOpenCodeAndCLIRoots(t *testing.T) {
 	cliPath := filepath.Join(projectDir, "session-cli.jsonl")
 	cliContent := strings.Join([]string{
 		buildMetadataLine(map[string]any{
-			"type": "user", "timestamp": tsEarly, "uuid": "cu1", "parentUuid": "",
+			"type": "user", "timestamp": testkit.TimeEarly, "uuid": "cu1", "parentUuid": "",
 			"message": map[string]any{"role": "user", "content": "hello cli"},
 		}),
 		buildMetadataLine(map[string]any{
-			"type": "assistant", "timestamp": tsEarlyS1, "uuid": "cu2", "parentUuid": "cu1",
+			"type": "assistant", "timestamp": testkit.TimeEarlyS1, "uuid": "cu2", "parentUuid": "cu1",
 			"message": map[string]any{
 				"role": "assistant", "stop_reason": "end_turn",
 				"content": []map[string]any{{"type": "text", "text": "cli reply"}},
@@ -372,7 +374,7 @@ func TestIcodemateCLIProviderParsesMaterializedSource(t *testing.T) {
 	projectDir := filepath.Join(root, "my-project")
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
 	path := filepath.Join(projectDir, "session-mat.jsonl")
-	writeSourceFile(t, path, claudeProviderFixture("hello materialized"))
+	testkit.WriteSourceFile(t, path, claudeProviderFixture("hello materialized"))
 
 	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 		Roots:   []string{root},
@@ -421,8 +423,8 @@ func TestIcodemateCLISourceMethods(t *testing.T) {
 	sourcePath := filepath.Join(root, projectDir, sessionID+".jsonl")
 	wrongRoot := t.TempDir()
 	outsidePath := filepath.Join(wrongRoot, "other-project", "outside.jsonl")
-	writeSourceFile(t, sourcePath, claudeProviderFixture("hello cli source methods"))
-	writeSourceFile(t, outsidePath, claudeProviderFixture("outside"))
+	testkit.WriteSourceFile(t, sourcePath, claudeProviderFixture("hello cli source methods"))
+	testkit.WriteSourceFile(t, outsidePath, claudeProviderFixture("outside"))
 
 	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{
 		Roots:   []string{root},
@@ -487,8 +489,8 @@ func TestIcodemateCLISourceMethods(t *testing.T) {
 func TestIcodemateCLIProviderHonorsContextDuringWork(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "cancel.jsonl")
-	writeSourceFile(t, path, claudeProviderFixture("cancel work"))
-	writeSourceFile(t, filepath.Join(
+	testkit.WriteSourceFile(t, path, claudeProviderFixture("cancel work"))
+	testkit.WriteSourceFile(t, filepath.Join(
 		root, "project", "cancel", "tool-results", "output.txt",
 	), "persisted output\n")
 
@@ -502,19 +504,19 @@ func TestIcodemateCLIProviderHonorsContextDuringWork(t *testing.T) {
 
 	t.Run("parse", func(t *testing.T) {
 		_, err := provider.Parse(
-			newCancelOnErrCheckContext(t, 2), ParseRequest{Source: source},
+			testkit.NewCancelOnErrCheckContext(t, 2), ParseRequest{Source: source},
 		)
 		require.ErrorIs(t, err, context.Canceled)
 	})
 
 	t.Run("fingerprint", func(t *testing.T) {
-		_, err := provider.Fingerprint(newCancelOnErrCheckContext(t, 2), source)
+		_, err := provider.Fingerprint(testkit.NewCancelOnErrCheckContext(t, 2), source)
 		require.ErrorIs(t, err, context.Canceled)
 	})
 
 	t.Run("sidecar traversal", func(t *testing.T) {
 		_, err := claudeLayoutSidecarFiles(
-			newCancelOnErrCheckContext(t, 2), path,
+			testkit.NewCancelOnErrCheckContext(t, 2), path,
 		)
 		require.ErrorIs(t, err, context.Canceled)
 	})
@@ -528,7 +530,7 @@ func TestIcodemateCLISidecarChangeInvalidatesAndMapsOwningSource(t *testing.T) {
 	resultPath := filepath.Join(
 		projectDir, "sidecar-session", "tool-results", "output.txt",
 	)
-	writeSourceFile(t, resultPath, "first persisted output\n")
+	testkit.WriteSourceFile(t, resultPath, "first persisted output\n")
 
 	resultPathJSON, err := json.Marshal(resultPath)
 	require.NoError(t, err)
@@ -537,7 +539,7 @@ func TestIcodemateCLISidecarChangeInvalidatesAndMapsOwningSource(t *testing.T) {
 			resultPath + "\n</persisted-output>",
 	)
 	require.NoError(t, err)
-	writeSourceFile(t, sessionPath, strings.Join([]string{
+	testkit.WriteSourceFile(t, sessionPath, strings.Join([]string{
 		`{"type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":"run it"}}`,
 		`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make logs"}}]}}`,
 		`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` + string(persistedContent) + `}]},"toolUseResult":{"persistedOutputPath":` + string(resultPathJSON) + `}}`,
@@ -553,7 +555,7 @@ func TestIcodemateCLISidecarChangeInvalidatesAndMapsOwningSource(t *testing.T) {
 	before, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
 
-	writeSourceFile(t, resultPath, "later persisted output\n")
+	testkit.WriteSourceFile(t, resultPath, "later persisted output\n")
 	after, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
 	assert.NotEqual(t, before.Hash, after.Hash,
@@ -589,8 +591,8 @@ func TestIcodemateCLICompositeFingerprintStableAcrossRoots(t *testing.T) {
 		resultPath := filepath.Join(
 			projectDir, "session", "tool-results", "output.txt",
 		)
-		writeSourceFile(t, sessionPath, transcript)
-		writeSourceFile(t, resultPath, "same persisted output\n")
+		testkit.WriteSourceFile(t, sessionPath, transcript)
+		testkit.WriteSourceFile(t, resultPath, "same persisted output\n")
 
 		provider, ok := newTestProvider(
 			AgentIcodemate, ProviderConfig{Roots: []string{root}},
@@ -622,9 +624,9 @@ func TestIcodemateCLIParentToolResultDirectoryChangeMapsSubagentSources(t *testi
 	resultPath := filepath.Join(
 		projectDir, "parent", "tool-results", "output.txt",
 	)
-	writeSourceFile(t, parentPath, claudeProviderFixture("parent"))
-	writeSourceFile(t, childPath, claudeProviderFixture("child"))
-	writeSourceFile(t, resultPath, "persisted output\n")
+	testkit.WriteSourceFile(t, parentPath, claudeProviderFixture("parent"))
+	testkit.WriteSourceFile(t, childPath, claudeProviderFixture("child"))
+	testkit.WriteSourceFile(t, resultPath, "persisted output\n")
 
 	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -644,14 +646,14 @@ func TestIcodemateParseSourceSize(t *testing.T) {
 	projectDir := filepath.Join(cliRoot, "project")
 	sessionPath := filepath.Join(projectDir, "session-cli.jsonl")
 	sessionContent := claudeProviderFixture("cli")
-	writeSourceFile(t, sessionPath, sessionContent)
+	testkit.WriteSourceFile(t, sessionPath, sessionContent)
 
 	sidecar := filepath.Join(projectDir, "session-cli", "tool-results", "out.txt")
 	sidecarPayload := strings.Repeat("a", 4096)
-	writeSourceFile(t, sidecar, sidecarPayload)
+	testkit.WriteSourceFile(t, sidecar, sidecarPayload)
 
 	oversized := filepath.Join(projectDir, "session-cli", "tool-results", "huge.txt")
-	writeSourceFile(t, oversized, "head")
+	testkit.WriteSourceFile(t, oversized, "head")
 	require.NoError(t, os.Truncate(oversized, maxPersistedToolResultSize+4096))
 
 	provider, ok := newTestProvider(AgentIcodemate, ProviderConfig{Roots: []string{cliRoot}})

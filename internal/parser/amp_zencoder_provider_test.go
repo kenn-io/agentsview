@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestAmpProviderSourceMethods(t *testing.T) {
@@ -17,10 +18,10 @@ func TestAmpProviderSourceMethods(t *testing.T) {
 	root := t.TempDir()
 	threadID := "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd"
 	sourcePath := filepath.Join(root, threadID+".json")
-	writeSourceFile(t, sourcePath, ampProviderFixture(threadID))
-	writeSourceFile(t, filepath.Join(root, "T-.json"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "notes.json"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "nested", threadID+".json"), "{}\n")
+	testkit.WriteSourceFile(t, sourcePath, ampProviderFixture(threadID))
+	testkit.WriteSourceFile(t, filepath.Join(root, "T-.json"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "notes.json"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", threadID+".json"), "{}\n")
 
 	provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 		Roots:   []string{root},
@@ -58,7 +59,7 @@ func TestAmpProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
 	threadID := "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd"
 	targetPath := filepath.Join(targetDir, threadID+".json")
 	sourcePath := filepath.Join(root, threadID+".json")
-	writeSourceFile(t, targetPath, ampProviderFixture(threadID))
+	testkit.WriteSourceFile(t, targetPath, ampProviderFixture(threadID))
 	if err := os.Symlink(targetPath, sourcePath); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -96,7 +97,7 @@ func TestAmpProviderParse(t *testing.T) {
 	threadID := "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd"
 	sourcePath := filepath.Join(root, threadID+".json")
 	content := ampProviderFixture(threadID)
-	writeSourceFile(t, sourcePath, content)
+	testkit.WriteSourceFile(t, sourcePath, content)
 
 	provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 		Roots:   []string{root},
@@ -131,9 +132,9 @@ func TestZencoderProviderSourceMethods(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc-def-123.jsonl")
-	writeSourceFile(t, sourcePath, zencoderProviderFixture("abc-def-123"))
-	writeSourceFile(t, filepath.Join(root, "notes.txt"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "nested", "abc-def-123.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, sourcePath, zencoderProviderFixture("abc-def-123"))
+	testkit.WriteSourceFile(t, filepath.Join(root, "notes.txt"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "abc-def-123.jsonl"), "{}\n")
 
 	provider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{root},
@@ -170,7 +171,7 @@ func TestZencoderProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T) {
 	targetDir := t.TempDir()
 	targetPath := filepath.Join(targetDir, "abc-def-123.jsonl")
 	sourcePath := filepath.Join(root, "abc-def-123.jsonl")
-	writeSourceFile(t, targetPath, zencoderProviderFixture("abc-def-123"))
+	testkit.WriteSourceFile(t, targetPath, zencoderProviderFixture("abc-def-123"))
 	if err := os.Symlink(targetPath, sourcePath); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -207,7 +208,7 @@ func TestZencoderProviderParse(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "abc-def-123.jsonl")
 	content := zencoderProviderFixture("abc-def-123")
-	writeSourceFile(t, sourcePath, content)
+	testkit.WriteSourceFile(t, sourcePath, content)
 
 	provider, ok := newTestProvider(AgentZencoder, ProviderConfig{
 		Roots:   []string{root},

@@ -656,66 +656,6 @@ func TestDBBackedProviderMissingDBSkipsAndPreservesSessions(t *testing.T) {
 	assert.Empty(t, outcome.Results)
 }
 
-func assertDBBackedWatchPlan(
-	t *testing.T,
-	provider Provider,
-	root string,
-	dbName string,
-) {
-	t.Helper()
-
-	plan, err := provider.WatchPlan(t.Context())
-	require.NoError(t, err)
-	require.Len(t, plan.Roots, 1)
-	assert.Equal(t, root, plan.Roots[0].Path)
-	assert.False(t, plan.Roots[0].Recursive)
-	assert.Contains(t, plan.Roots[0].IncludeGlobs, dbName)
-	assert.Contains(t, plan.Roots[0].IncludeGlobs, dbName+"-*")
-}
-
-func assertDBBackedDiscoverFindFingerprint(
-	t *testing.T,
-	provider Provider,
-	root, dbPath, rawID string,
-) {
-	t.Helper()
-
-	virtualPath := dbPath + "#" + rawID
-	discovered, err := provider.Discover(t.Context())
-	require.NoError(t, err)
-	require.Len(t, discovered, 1)
-	assert.Equal(t, virtualPath, discovered[0].DisplayPath)
-	assert.Equal(t, virtualPath, discovered[0].FingerprintKey)
-
-	changed, err := provider.SourcesForChangedPath(
-		t.Context(),
-		ChangedPathRequest{Path: dbPath + "-wal", EventKind: "write", WatchRoot: root},
-	)
-	require.NoError(t, err)
-	require.Len(t, changed, 1)
-	assert.Equal(t, virtualPath, changed[0].DisplayPath)
-
-	unrelated, err := provider.SourcesForChangedPath(
-		t.Context(),
-		ChangedPathRequest{Path: dbPath + "-backup", EventKind: "write", WatchRoot: root},
-	)
-	require.NoError(t, err)
-	assert.Empty(t, unrelated)
-
-	found, ok, err := provider.FindSource(t.Context(), FindSourceRequest{
-		StoredFilePath: virtualPath,
-	})
-	require.NoError(t, err)
-	require.True(t, ok)
-	assert.Equal(t, virtualPath, found.DisplayPath)
-
-	fingerprint, err := provider.Fingerprint(t.Context(), found)
-	require.NoError(t, err)
-	assert.Equal(t, virtualPath, fingerprint.Key)
-	assert.NotZero(t, fingerprint.MTimeNS)
-	assert.Empty(t, fingerprint.Hash)
-}
-
 func seedPiebaldProviderBasicChat(t *testing.T, dbPath string) {
 	t.Helper()
 	execPiebaldTestSQL(t, dbPath,

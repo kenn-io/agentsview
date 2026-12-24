@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestPositronProviderSourceMethods(t *testing.T) {
@@ -17,9 +18,9 @@ func TestPositronProviderSourceMethods(t *testing.T) {
 	chatDir := filepath.Join(hashDir, "chatSessions")
 	workspacePath := filepath.Join(hashDir, "workspace.json")
 	sourcePath := filepath.Join(chatDir, sessionID+".jsonl")
-	writeSourceFile(t, workspacePath,
+	testkit.WriteSourceFile(t, workspacePath,
 		`{"folder":"file:///Users/alice/code/positron-app"}`)
-	writeSourceFile(t, sourcePath,
+	testkit.WriteSourceFile(t, sourcePath,
 		vscodeCopilotProviderJSONL(sessionID, "Hello Positron"))
 
 	provider, ok := newTestProvider(AgentPositron, ProviderConfig{
@@ -87,9 +88,9 @@ func TestPositronProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
 	chatDir := filepath.Join(hashDir, "chatSessions")
 	workspacePath := filepath.Join(hashDir, "workspace.json")
 	sourcePath := filepath.Join(chatDir, "metadata.jsonl")
-	writeSourceFile(t, workspacePath,
+	testkit.WriteSourceFile(t, workspacePath,
 		`{"folder":"file:///Users/alice/code/positron-app"}`)
-	writeSourceFile(t, sourcePath,
+	testkit.WriteSourceFile(t, sourcePath,
 		vscodeCopilotProviderJSONL("metadata", "Hello metadata"))
 
 	provider, ok := newTestProvider(AgentPositron, ProviderConfig{Roots: []string{root}})
@@ -105,7 +106,7 @@ func TestPositronProviderClassifiesDeletedAndMetadataPaths(t *testing.T) {
 
 	beforeMetadata, err := provider.Fingerprint(t.Context(), metadataChanged[0])
 	require.NoError(t, err)
-	writeSourceFile(t, workspacePath,
+	testkit.WriteSourceFile(t, workspacePath,
 		`{"folder":"file:///Users/alice/code/positron-renamed-app"}`)
 	afterMetadata, err := provider.Fingerprint(t.Context(), metadataChanged[0])
 	require.NoError(t, err)

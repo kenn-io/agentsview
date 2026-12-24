@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestMusePersonalFixture(t *testing.T) {
@@ -95,7 +96,7 @@ func TestMusePersonalSourceSessionKind(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join("testdata", "muse_personal", "sources", tc.fixture+".jsonl"))
 			require.NoError(t, err)
 			p, path := musePersonalTestProvider(t, "")
-			writeSourceFile(t, path, string(body))
+			testkit.WriteSourceFile(t, path, string(body))
 			out := musePersonalTestParse(t, p)
 			require.Len(t, out.Results, 1)
 			sess := out.Results[0].Result.Session
@@ -177,7 +178,7 @@ func TestMusePersonalSubagentParentLink(t *testing.T) {
 		body, err := os.ReadFile(filepath.Join("testdata", "muse_personal", "sources", "runtime-subagent.jsonl"))
 		require.NoError(t, err)
 		p, path := musePersonalTestProvider(t, "")
-		writeSourceFile(t, path, string(body))
+		testkit.WriteSourceFile(t, path, string(body))
 		out := musePersonalTestParse(t, p)
 		require.Len(t, out.Results, 1)
 		sess := out.Results[0].Result.Session
@@ -235,7 +236,7 @@ func TestMusePersonalSessionKindWaitsForCompleteTail(t *testing.T) {
 	p, path := musePersonalTestProvider(t, run)
 	out := musePersonalTestParse(t, p)
 	assert.Empty(t, out.Results, "an unterminated first user item is not published")
-	writeSourceFile(t, path, musePersonalTestHeader+run+"\n")
+	testkit.WriteSourceFile(t, path, musePersonalTestHeader+run+"\n")
 	out = musePersonalTestParse(t, p)
 	require.Len(t, out.Results, 1)
 	assert.Equal(t, SessionKindMuseBackground, out.Results[0].Result.Session.SessionKind)
@@ -261,7 +262,7 @@ func musePersonalTestProvider(t *testing.T, body string) (Provider, string) {
 	t.Helper()
 	root := t.TempDir()
 	path := filepath.Join(root, "agent-66666666-7777-4888-8999-000000000000", "sessions", musePersonalTestID+".jsonl")
-	writeSourceFile(t, path, musePersonalTestHeader+body)
+	testkit.WriteSourceFile(t, path, musePersonalTestHeader+body)
 	p, ok := newTestProvider(AgentType("muse-personal"), ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	return p, path
@@ -342,7 +343,7 @@ func TestMusePersonalDefersUnterminatedTail(t *testing.T) {
 		assert.Empty(t, out.Results)
 		assert.False(t, out.ResultSetComplete)
 		assert.False(t, out.ForceReplace)
-		writeSourceFile(t, path, musePersonalTestHeader+musePersonalTestItem(0, `{"type":"message","role":"user","text":"replacement"}`))
+		testkit.WriteSourceFile(t, path, musePersonalTestHeader+musePersonalTestItem(0, `{"type":"message","role":"user","text":"replacement"}`))
 		out = musePersonalTestParse(t, p)
 		require.Len(t, out.Results, 1)
 		require.Len(t, out.Results[0].Result.Messages, 1)
@@ -368,7 +369,7 @@ func TestMusePersonalAdvisoryIndex(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p, path := musePersonalTestProvider(t, musePersonalTestItem(0, `{"type":"message","role":"user","text":"hello"}`))
 			if tc.index != "" {
-				writeSourceFile(t, filepath.Join(filepath.Dir(path), "sessions.json"), tc.index)
+				testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "sessions.json"), tc.index)
 			}
 			out := musePersonalTestParse(t, p)
 			require.Len(t, out.Results, 1)
@@ -384,7 +385,7 @@ func TestMusePersonalLateSignedThinkingFixture(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("testdata", "muse_personal", "seq-inversion.jsonl"))
 	require.NoError(t, err)
 	p, path := musePersonalTestProvider(t, "")
-	writeSourceFile(t, path, string(body))
+	testkit.WriteSourceFile(t, path, string(body))
 	out := musePersonalTestParse(t, p)
 	require.Len(t, out.Results, 1)
 	r := out.Results[0].Result

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -154,13 +155,13 @@ func TestClaudeIncrementalEscalatesOnlyForPRLinkChanges(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			path := filepath.Join(root, "project", "incremental.jsonl")
-			writeSourceFile(t, path, claudeProviderFixture("First question"))
+			testkit.WriteSourceFile(t, path, claudeProviderFixture("First question"))
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 			require.NoError(t, err)
 			_, err = f.WriteString(tt.appended + "\n" +
-				testjsonl.ClaudeUserJSON("Appended question", tsEarlyS5) + "\n")
+				testjsonl.ClaudeUserJSON("Appended question", testkit.TimeEarlyS5) + "\n")
 			require.NoError(t, err)
 			require.NoError(t, f.Close())
 			current, err := os.Stat(path)

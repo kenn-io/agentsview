@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -34,10 +35,10 @@ const (
 func writeKiroTestSession(t *testing.T, root string, parentLines ...string) string {
 	t.Helper()
 	sessDir := filepath.Join(root, "workspace", kiroTestParentRawID)
-	writeSourceFile(t, filepath.Join(sessDir, "session.json"),
+	testkit.WriteSourceFile(t, filepath.Join(sessDir, "session.json"),
 		`{"title":"Parent session","workspacePaths":["/home/user/code/kiro-app"]}`)
 	transcript := filepath.Join(sessDir, "messages.jsonl")
-	writeSourceFile(t, transcript, testjsonl.JoinJSONL(parentLines...))
+	testkit.WriteSourceFile(t, transcript, testjsonl.JoinJSONL(parentLines...))
 	return transcript
 }
 
@@ -50,7 +51,7 @@ func kiroTestSubExecutionPath(transcript, subID string) string {
 func writeKiroTestSubExecution(t *testing.T, transcript, subID string, lines ...string) string {
 	t.Helper()
 	path := kiroTestSubExecutionPath(transcript, subID)
-	writeSourceFile(t, path, testjsonl.JoinJSONL(lines...))
+	testkit.WriteSourceFile(t, path, testjsonl.JoinJSONL(lines...))
 	return path
 }
 
@@ -293,12 +294,12 @@ func TestKiroProviderSubagentPathsAcrossSeams(t *testing.T) {
 	// A session directly under the root, with no workspace directory, whose
 	// ID a session-shaped subagent file elsewhere could collide with.
 	rootTranscript := filepath.Join(root, rootSessionRawID, "messages.jsonl")
-	writeSourceFile(t, rootTranscript, testjsonl.JoinJSONL(
+	testkit.WriteSourceFile(t, rootTranscript, testjsonl.JoinJSONL(
 		testjsonl.KiroUserJSON("2026-06-01T11:00:00Z", "root-level prompt")))
 	rootChild := writeKiroTestSubExecution(t, rootTranscript, kiroTestChildB, childLine)
 	// Kiro keeps copies of sessions in .history and snapshots workspaces.
 	for _, workspace := range []string{".history", "snapshots"} {
-		writeSourceFile(t, filepath.Join(root, workspace, kiroTestParentRawID, "messages.jsonl"),
+		testkit.WriteSourceFile(t, filepath.Join(root, workspace, kiroTestParentRawID, "messages.jsonl"),
 			testjsonl.JoinJSONL(testjsonl.KiroUserJSON("2026-06-01T10:00:00Z", "copied prompt")))
 	}
 	history := filepath.Join(root, ".history", kiroTestParentRawID, "sub-executions", historyID+".jsonl")
@@ -309,10 +310,10 @@ func TestKiroProviderSubagentPathsAcrossSeams(t *testing.T) {
 	jsonExt := filepath.Join(sessDir, "sub-executions", jsonExtID+".json")
 	sessionShaped := kiroTestSubExecutionPath(transcript, rootSessionRawID)
 	for _, path := range []string{history, snapshot, noSessionDir, nested, badID, jsonExt, sessionShaped} {
-		writeSourceFile(t, path, testjsonl.JoinJSONL(childLine))
+		testkit.WriteSourceFile(t, path, testjsonl.JoinJSONL(childLine))
 	}
 	outside := filepath.Join(t.TempDir(), symlinkID+".jsonl")
-	writeSourceFile(t, outside, testjsonl.JoinJSONL(childLine))
+	testkit.WriteSourceFile(t, outside, testjsonl.JoinJSONL(childLine))
 	symlink := kiroTestSubExecutionPath(transcript, symlinkID)
 	symlinkErr := os.Symlink(outside, symlink)
 	removed := kiroTestSubExecutionPath(transcript, removedID)
@@ -402,7 +403,7 @@ func TestKiroProviderSubagentFingerprint(t *testing.T) {
 	sidecar := filepath.Join(filepath.Dir(transcript), "session.json")
 	childText := testjsonl.JoinJSONL(testjsonl.KiroAssistantJSON("", "child v1"))
 	childPath := kiroTestSubExecutionPath(transcript, kiroTestChildA)
-	writeSourceFile(t, childPath, childText)
+	testkit.WriteSourceFile(t, childPath, childText)
 	provider := newKiroTestProvider(t, root)
 	fingerprint := func(rawID string) SourceFingerprint {
 		t.Helper()
@@ -428,13 +429,13 @@ func TestKiroProviderSubagentFingerprint(t *testing.T) {
 	assert.NotEqual(t, base.Hash, rewritten.Hash, "a rewritten subagent transcript changes the hash")
 	assert.Equal(t, base.Size, rewritten.Size)
 
-	writeSourceFile(t, sidecar,
+	testkit.WriteSourceFile(t, sidecar,
 		`{"title":"Renamed","lastModifiedAt":"2026-06-02T00:00:00Z","workspacePaths":["/home/user/code/kiro-app"]}`)
 	assert.Equal(t, rewritten, fingerprint(kiroTestChildA),
 		"a session title or timestamp change does not refresh its subagents")
 	assert.NotEqual(t, session.Hash, fingerprint(kiroTestParentRawID).Hash)
 
-	writeSourceFile(t, sidecar, `{"workspacePaths":["/home/user/code/other-app"]}`)
+	testkit.WriteSourceFile(t, sidecar, `{"workspacePaths":["/home/user/code/other-app"]}`)
 	assert.NotEqual(t, rewritten.Hash, fingerprint(kiroTestChildA).Hash,
 		"a subagent takes its working directory from session.json, so changing it refreshes the subagent")
 }
@@ -502,7 +503,7 @@ func TestKiroProviderFindSourceResolvesSubagentID(t *testing.T) {
 			name: "another session's sub-executions is a file",
 			breakDir: func(t *testing.T, dir string) {
 				t.Helper()
-				writeSourceFile(t, dir, "not a directory")
+				testkit.WriteSourceFile(t, dir, "not a directory")
 			},
 		},
 		{
@@ -524,9 +525,9 @@ func TestKiroProviderFindSourceResolvesSubagentID(t *testing.T) {
 			transcript := writeKiroTestSession(t, root, testjsonl.KiroUserJSON("", "parent prompt"))
 			childPath := writeKiroTestSubExecution(t, transcript, kiroTestChildA, testjsonl.KiroAssistantJSON("", "child"))
 			legacy := filepath.Join(root, "legacy-session.jsonl")
-			writeSourceFile(t, legacy, kiroProviderJSONLFixture("Legacy question"))
+			testkit.WriteSourceFile(t, legacy, kiroProviderJSONLFixture("Legacy question"))
 			other := filepath.Join(root, "workspace", "sess_00000000000000ff")
-			writeSourceFile(t, filepath.Join(other, "messages.jsonl"),
+			testkit.WriteSourceFile(t, filepath.Join(other, "messages.jsonl"),
 				testjsonl.JoinJSONL(testjsonl.KiroUserJSON("", "other prompt")))
 			tt.breakDir(t, filepath.Join(other, "sub-executions"))
 			provider := newKiroTestProvider(t, root)

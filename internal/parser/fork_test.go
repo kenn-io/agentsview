@@ -8,12 +8,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func parseTestContent(t *testing.T, name, content string, expectedLen int) []ParseResult {
 	t.Helper()
-	path := createTestFile(t, name, content)
+	path := testkit.CreateFile(t, name, content)
 	results, err := parseClaudeSession(path, "proj", "local")
 	require.NoError(t, err, "ParseClaudeSession")
 	require.Len(t, results, expectedLen)
@@ -58,7 +59,7 @@ func TestForkDetection_LinearSession(t *testing.T) {
 	results := parseTestContent(t, "linear.jsonl", content, 1)
 
 	assertSessionMeta(t, &results[0].Session, "linear", "proj", AgentClaude)
-	assertMessageCount(t, len(results[0].Messages), 4)
+	testkit.AssertMessageCount(t, len(results[0].Messages), 4)
 }
 
 func TestForkDetection_SequentialForksCountOverlappingSubtrees(t *testing.T) {
@@ -138,13 +139,13 @@ func TestForkDetection_LargeGapForkPropagatesPRLinks(t *testing.T) {
 	// Main session: all entries on first branch (a,b,c,d,e,f,g,h,k,l)
 	main := results[0]
 	assertSessionMeta(t, &main.Session, "fork", "proj", AgentClaude)
-	assertMessageCount(t, len(main.Messages), 10)
+	testkit.AssertMessageCount(t, len(main.Messages), 10)
 	assert.Empty(t, main.Session.ParentSessionID, "main ParentSessionID")
 
 	// Fork session: entries on fork branch (i,j)
 	fork := results[1]
 	assert.Equal(t, "fork-i", fork.Session.ID, "fork session ID")
-	assertMessageCount(t, len(fork.Messages), 2)
+	testkit.AssertMessageCount(t, len(fork.Messages), 2)
 	assert.Equal(t, "fork", fork.Session.ParentSessionID, "fork ParentSessionID")
 	assert.Equal(t, RelFork, fork.Session.RelationshipType, "fork RelationshipType")
 	assert.Equal(t, "fork q1", fork.Session.FirstMessage, "fork FirstMessage")
@@ -174,7 +175,7 @@ func TestForkDetection_SmallGapRetry(t *testing.T) {
 	results := parseTestContent(t, "retry.jsonl", content, 1)
 
 	// Latest branch wins: a, b, e, f
-	assertMessageCount(t, len(results[0].Messages), 4)
+	testkit.AssertMessageCount(t, len(results[0].Messages), 4)
 	assertMessage(t, results[0].Messages[0], RoleUser, "hello")
 	assertMessage(t, results[0].Messages[1], RoleAssistant, "hi")
 	assertMessage(t, results[0].Messages[2], RoleUser, "retry")
@@ -265,7 +266,7 @@ func TestForkDetection_NoUUIDs(t *testing.T) {
 
 	results := parseTestContent(t, "nouuid.jsonl", content, 1)
 
-	assertMessageCount(t, len(results[0].Messages), 4)
+	testkit.AssertMessageCount(t, len(results[0].Messages), 4)
 	assertMessage(t, results[0].Messages[0], RoleUser, "hello")
 }
 
@@ -280,7 +281,7 @@ func TestForkDetection_MixedUUIDs(t *testing.T) {
 
 	results := parseTestContent(t, "mixed.jsonl", content, 1)
 
-	assertMessageCount(t, len(results[0].Messages), 3)
+	testkit.AssertMessageCount(t, len(results[0].Messages), 3)
 }
 
 func TestForkDetection_NestedFork(t *testing.T) {
@@ -323,12 +324,12 @@ func TestForkDetection_NestedFork(t *testing.T) {
 	results := parseTestContent(t, "nested-fork.jsonl", content, 3)
 
 	// Main: a,b,c,d,e,f,g,h,k,l = 10 messages
-	assertMessageCount(t, len(results[0].Messages), 10)
+	testkit.AssertMessageCount(t, len(results[0].Messages), 10)
 
 	// Nested fork from n (discovered first during depth-first walk): w,x = 2 messages
 	nested := results[1]
 	assert.Equal(t, "nested-fork-w", nested.Session.ID, "nested ID")
-	assertMessageCount(t, len(nested.Messages), 2)
+	testkit.AssertMessageCount(t, len(nested.Messages), 2)
 	assert.Equal(t, RelFork, nested.Session.RelationshipType, "nested RelationshipType")
 	// Nested fork's parent should be the fork branch it split
 	// from, not the root session.
@@ -337,7 +338,7 @@ func TestForkDetection_NestedFork(t *testing.T) {
 	// Fork from b: m,n,o,p,q,r,s,tt,u,v = 10 messages
 	fork := results[2]
 	assert.Equal(t, "nested-fork-m", fork.Session.ID, "fork ID")
-	assertMessageCount(t, len(fork.Messages), 10)
+	testkit.AssertMessageCount(t, len(fork.Messages), 10)
 	assert.Equal(t, RelFork, fork.Session.RelationshipType, "fork RelationshipType")
 	// Fork from b's parent should be the root session.
 	assert.Equal(t, "nested-fork", fork.Session.ParentSessionID, "fork ParentSessionID")
@@ -358,7 +359,7 @@ func TestForkDetection_MultipleRoots(t *testing.T) {
 	results := parseTestContent(t, "multi-root.jsonl", content, 1)
 
 	// All 4 messages must be present.
-	assertMessageCount(t, len(results[0].Messages), 4)
+	testkit.AssertMessageCount(t, len(results[0].Messages), 4)
 	assertMessage(t, results[0].Messages[0], RoleUser, "root one")
 	assertMessage(t, results[0].Messages[1], RoleAssistant, "reply one")
 	assertMessage(t, results[0].Messages[2], RoleUser, "root two")
@@ -380,7 +381,7 @@ func TestForkDetection_DisconnectedParent(t *testing.T) {
 	results := parseTestContent(t, "disconnected.jsonl", content, 1)
 
 	// All 4 messages must be present.
-	assertMessageCount(t, len(results[0].Messages), 4)
+	testkit.AssertMessageCount(t, len(results[0].Messages), 4)
 	assertMessage(t, results[0].Messages[0], RoleUser, "hello")
 	assertMessage(t, results[0].Messages[1], RoleAssistant, "hi")
 	assertMessage(t, results[0].Messages[2], RoleUser, "orphan")

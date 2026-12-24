@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -401,16 +402,16 @@ func TestCodexForkWithOnlyParentPageNeedsRetry(t *testing.T) {
 	root := t.TempDir()
 	writeRevertRollout(t, root, revertThread+"_"+revertRollout,
 		revertPageMeta(revertThread, revertThread, nil),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", testkit.TimeEarly),
 	)
 	writeRevertRollout(t, root, revertOther,
-		testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", tsEarly),
-		testjsonl.CodexMsgJSON("user", "copied head question", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly),
-		testjsonl.CodexMsgJSON("user", "copied page question", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "child question", tsEarlyS1),
+		testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("user", "copied head question", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("user", "copied page question", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("user", "child question", testkit.TimeEarlyS1),
 	)
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -424,7 +425,7 @@ func TestCodexForkWithOnlyParentPageNeedsRetry(t *testing.T) {
 
 	writeRevertRollout(t, root, revertThread,
 		revertPageMeta(revertThread, "", nil),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", tsEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", testkit.TimeEarly),
 	)
 	outcome, err = provider.Parse(t.Context(), ParseRequest{Source: source})
 	require.NoError(t, err)

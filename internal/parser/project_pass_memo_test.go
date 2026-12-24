@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestProjectRootMemoRepeatedCwdCost(t *testing.T) {
@@ -189,19 +191,19 @@ func TestProjectRootMemoProviderRoutes(t *testing.T) {
 		sessionPath := filepath.Join(
 			root, "storage", "session", "global", "session.json",
 		)
-		writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+		opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 			"id": "session", "directory": cwd, "title": "Storage",
 			"time": map[string]any{
 				"created": int64(1700000000000),
 				"updated": int64(1700000060000),
 			},
 		})
-		writeOpenCodeStorageFile(t, filepath.Join(
+		opencodefixture.WriteStorageFile(t, filepath.Join(
 			root, "storage", "message", "session", "msg.json",
 		), map[string]any{
 			"id": "msg", "sessionID": "session", "role": "user",
 		})
-		writeOpenCodeStorageFile(t, filepath.Join(
+		opencodefixture.WriteStorageFile(t, filepath.Join(
 			root, "storage", "part", "msg", "part.json",
 		), map[string]any{
 			"id": "part", "sessionID": "session", "messageID": "msg",
@@ -223,7 +225,7 @@ func TestProjectRootMemoProviderRoutes(t *testing.T) {
 	t.Run("Command Code JSONL", func(t *testing.T) {
 		root, cwd := projectRootMemoProviderFixture(t)
 		path := filepath.Join(root, "project", "command-session.jsonl")
-		writeSourceFile(t, path, fmt.Sprintf(
+		testkit.WriteSourceFile(t, path, fmt.Sprintf(
 			`{"id":"m1","timestamp":"2026-06-01T10:00:00Z","sessionId":"command-session","role":"user","content":[{"type":"text","text":"Question"}],"metadata":{"cwd":%q}}
 {"id":"m2","timestamp":"2026-06-01T10:00:03Z","sessionId":"command-session","role":"assistant","content":[{"type":"text","text":"Answer"}]}`,
 			cwd,
@@ -239,8 +241,8 @@ func TestProjectRootMemoProviderRoutes(t *testing.T) {
 	t.Run("Kiro legacy JSONL", func(t *testing.T) {
 		root, cwd := projectRootMemoProviderFixture(t)
 		path := filepath.Join(root, "kiro-session.jsonl")
-		writeSourceFile(t, path, kiroProviderJSONLFixture("Question"))
-		writeSourceFile(t, filepath.Join(root, "kiro-session.json"), fmt.Sprintf(
+		testkit.WriteSourceFile(t, path, kiroProviderJSONLFixture("Question"))
+		testkit.WriteSourceFile(t, filepath.Join(root, "kiro-session.json"), fmt.Sprintf(
 			`{"session_id":"kiro-session","cwd":%q,"title":"kiro-session","created_at":"2026-06-01T10:00:00Z","updated_at":"2026-06-01T10:01:00Z"}`+"\n",
 			cwd,
 		))
@@ -256,10 +258,10 @@ func TestProjectRootMemoProviderRoutes(t *testing.T) {
 		root, cwd := projectRootMemoProviderFixture(t)
 		rawID := "sess_0123456789abcdef"
 		path := filepath.Join(root, "workspace", rawID, "messages.jsonl")
-		writeSourceFile(t, path,
+		testkit.WriteSourceFile(t, path,
 			`{"payload":{"type":"user","content":"Question"}}`+"\n"+
 				`{"payload":{"type":"assistant","content":"Answer"}}`+"\n")
-		writeSourceFile(t, filepath.Join(filepath.Dir(path), "session.json"),
+		testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "session.json"),
 			fmt.Sprintf(`{"workspacePaths":[%q],"createdAt":"2026-06-01T10:00:00Z","lastModifiedAt":"2026-06-01T10:01:00Z"}`+"\n", cwd))
 		provider, ok := newTestProvider(AgentKiro, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
@@ -320,7 +322,7 @@ func projectRootMemoProviderFixture(t *testing.T) (string, string) {
 	root := t.TempDir()
 	container := filepath.Join(root, "worktrees")
 	mainRepo := filepath.Join(container, "main_repo")
-	mustMkdirAll(t, filepath.Join(mainRepo, ".git", "worktrees", "deleted-child"))
+	testkit.MustMkdirAll(t, filepath.Join(mainRepo, ".git", "worktrees", "deleted-child"))
 	return root, filepath.Join(container, "deleted-child", "src")
 }
 
@@ -334,5 +336,5 @@ func projectRootMemoFixture(t *testing.T) (string, string, string) {
 
 func makeProjectMemoRepo(t *testing.T, repo, child string) {
 	t.Helper()
-	mustMkdirAll(t, filepath.Join(repo, ".git", "worktrees", child))
+	testkit.MustMkdirAll(t, filepath.Join(repo, ".git", "worktrees", child))
 }

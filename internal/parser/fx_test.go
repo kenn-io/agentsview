@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
@@ -102,8 +103,8 @@ func TestFxEventVariants(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "variants")
 	filePath := filepath.Join(dir, "events.jsonl")
-	writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"created_at_ms":1000,"updated_at_ms":9000}`)
-	writeSourceFile(t, filePath, fmt.Sprintf(`{"schema_version":3,"seq":1,"timestamp_ms":2000,"event":{"steering":{"text":"Use the skill"}}}
+	testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"created_at_ms":1000,"updated_at_ms":9000}`)
+	testkit.WriteSourceFile(t, filePath, fmt.Sprintf(`{"schema_version":3,"seq":1,"timestamp_ms":2000,"event":{"steering":{"text":"Use the skill"}}}
 {"schema_version":3,"seq":2,"timestamp_ms":3000,"event":{"tool_call":{"call_id":"skill-1","tool_name":"skill","arguments_json":"{\"location\":\"/tmp/demo/skills/review\"}"}}}
 {"schema_version":3,"seq":3,"timestamp_ms":4000,"event":{"tool_result":{"call_id":"skill-1","status":"success","preview":"loaded"}}}
 {"schema_version":3,"seq":4,"timestamp_ms":5000,"event":{"context_checkpoint":{"summary":"Earlier work"}}}
@@ -112,7 +113,7 @@ func TestFxEventVariants(t *testing.T) {
 {"schema_version":3,"seq":7,"timestamp_ms":8000,"event":{"turn_completed":{}}}
 {"schema_version":3,"seq":8,"timestamp_ms":8000,"event":{"assistant":{"text":"Reply","provider_replay":{"source":{"model":"actual","provider":%s}}}}}
 `, `{"name":"custom-replay","binding":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`))
-	writeSourceFile(t, filepath.Join(dir, "usage-v2.json"), `{"snapshot":{"models":[{"model":"gateway/one","input_tokens":20,"output_tokens":4,"cache_read_tokens":8,"cache_write_tokens":3,"reasoning_tokens":2,"total_cost":0},{"model":"codex/two","input_tokens":1,"output_tokens":6,"cache_read_tokens":5}]}}`)
+	testkit.WriteSourceFile(t, filepath.Join(dir, "usage-v2.json"), `{"snapshot":{"models":[{"model":"gateway/one","input_tokens":20,"output_tokens":4,"cache_read_tokens":8,"cache_write_tokens":3,"reasoning_tokens":2,"total_cost":0},{"model":"codex/two","input_tokens":1,"output_tokens":6,"cache_read_tokens":5}]}}`)
 	session, messages, err := parseFxSession(t.Context(), filePath, "local")
 	require.NoError(t, err)
 	require.NotNil(t, session)
@@ -169,11 +170,11 @@ func TestFxUsageDate(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"created_at_ms":1000}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"created_at_ms":1000}`)
 			file := filepath.Join(dir, "events.jsonl")
-			writeSourceFile(t, file, `{"schema_version":3,"timestamp_ms":8000,"event":{"user":{"text":"Hello"}}}`)
+			testkit.WriteSourceFile(t, file, `{"schema_version":3,"timestamp_ms":8000,"event":{"user":{"text":"Hello"}}}`)
 			usage := filepath.Join(dir, "usage-v2.json")
-			writeSourceFile(t, usage, `{"snapshot":{"models":[{"model":"codex/test","input_tokens":5}]}}`)
+			testkit.WriteSourceFile(t, usage, `{"snapshot":{"models":[{"model":"codex/test","input_tokens":5}]}}`)
 			mtime := time.Unix(test.mtime, 0)
 			require.NoError(t, os.Chtimes(usage, mtime, mtime))
 			session, _, err := parseFxSession(t.Context(), file, "local")
@@ -203,12 +204,12 @@ func TestFxPersistedToolResult(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
 			artifact := filepath.Join(dir, "tool-results", test.ref)
 			switch test.name {
 			case "symlink directory":
 				target := t.TempDir()
-				writeSourceFile(t, filepath.Join(target, test.ref), test.content)
+				testkit.WriteSourceFile(t, filepath.Join(target, test.ref), test.content)
 				if err := os.Symlink(target, filepath.Dir(artifact)); err != nil {
 					t.Skipf("symlink unavailable: %v", err)
 				}
@@ -216,16 +217,16 @@ func TestFxPersistedToolResult(t *testing.T) {
 				require.NoError(t, os.MkdirAll(artifact, 0o755))
 			case "symlink":
 				target := filepath.Join(dir, "output.txt")
-				writeSourceFile(t, target, test.content)
+				testkit.WriteSourceFile(t, target, test.content)
 				require.NoError(t, os.MkdirAll(filepath.Dir(artifact), 0o755))
 				if err := os.Symlink(target, artifact); err != nil {
 					t.Skipf("symlink unavailable: %v", err)
 				}
 			default:
-				writeSourceFile(t, artifact, test.content)
+				testkit.WriteSourceFile(t, artifact, test.content)
 			}
 			file := filepath.Join(dir, "events.jsonl")
-			writeSourceFile(t, file, fmt.Sprintf(`{"schema_version":3,"event":{"tool_result":{"call_id":"read-1","status":"success","preview":"Full","artifact_ref":%q,"stored_bytes":%d}}}`, test.ref, test.storedBytes))
+			testkit.WriteSourceFile(t, file, fmt.Sprintf(`{"schema_version":3,"event":{"tool_result":{"call_id":"read-1","status":"success","preview":"Full","artifact_ref":%q,"stored_bytes":%d}}}`, test.ref, test.storedBytes))
 			_, messages, err := parseFxSession(t.Context(), file, "local")
 			require.NoError(t, err)
 			require.Len(t, messages, 1)
@@ -239,9 +240,9 @@ func TestFxPersistedToolResult(t *testing.T) {
 func TestFxToolCallsKeepAssistantModel(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "model-change")
-	writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"model":"current-model","provider":"current-provider"}`)
+	testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"model":"current-model","provider":"current-provider"}`)
 	filePath := filepath.Join(dir, "events.jsonl")
-	writeSourceFile(t, filePath, `{"schema_version":3,"event":{"assistant":{"text":"Earlier reply","provider_replay":{"source":{"model":"earlier-model","provider":"earlier-provider"}}}}}
+	testkit.WriteSourceFile(t, filePath, `{"schema_version":3,"event":{"assistant":{"text":"Earlier reply","provider_replay":{"source":{"model":"earlier-model","provider":"earlier-provider"}}}}}
 {"schema_version":3,"event":{"tool_call":{"call_id":"one","tool_name":"read_file","arguments_json":"{}"}}}
 {"schema_version":3,"event":{"tool_result":{"call_id":"one","status":"success","preview":"read"}}}
 {"schema_version":3,"event":{"tool_call":{"call_id":"two","tool_name":"shell","arguments_json":"{}"}}}
@@ -279,9 +280,9 @@ func TestFxToolResultWithoutPreview(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
 			filePath := filepath.Join(dir, "events.jsonl")
-			writeSourceFile(t, filePath, `{"schema_version":3,"event":{"tool_result":`+test.result+`}}`)
+			testkit.WriteSourceFile(t, filePath, `{"schema_version":3,"event":{"tool_result":`+test.result+`}}`)
 			_, messages, err := parseFxSession(t.Context(), filePath, "local")
 			require.NoError(t, err)
 			require.Len(t, messages, 1)
@@ -316,10 +317,10 @@ func TestFxRejectedArtifacts(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
 			filePath := filepath.Join(dir, "events.jsonl")
-			writeSourceFile(t, filePath, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
-			writeSourceFile(t, filepath.Join(dir, filepath.FromSlash(test.path)), test.content)
+			testkit.WriteSourceFile(t, filePath, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, filepath.FromSlash(test.path)), test.content)
 			var logs bytes.Buffer
 			previous := log.Writer()
 			log.SetOutput(&logs)
@@ -346,8 +347,8 @@ func TestFxSkillNames(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
-			writeSourceFile(t, filepath.Join(dir, "events.jsonl"), fmt.Sprintf(`{"schema_version":3,"event":{"tool_call":{"call_id":"skill-1","tool_name":"skill","arguments_json":%q}}}`, test.arguments))
+			testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "events.jsonl"), fmt.Sprintf(`{"schema_version":3,"event":{"tool_call":{"call_id":"skill-1","tool_name":"skill","arguments_json":%q}}}`, test.arguments))
 			_, messages, err := parseFxSession(t.Context(), filepath.Join(dir, "events.jsonl"), "local")
 			require.NoError(t, err)
 			require.Len(t, messages, 1)
@@ -369,9 +370,9 @@ func TestFxTornTail(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := t.TempDir()
-			writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
 			filePath := filepath.Join(dir, "events.jsonl")
-			writeSourceFile(t, filePath, "{\"schema_version\":3,\"event\":{\"user\":{\"text\":\"Question\"}}}\n"+test.tail)
+			testkit.WriteSourceFile(t, filePath, "{\"schema_version\":3,\"event\":{\"user\":{\"text\":\"Question\"}}}\n"+test.tail)
 			session, messages, err := parseFxSession(t.Context(), filePath, "local")
 			require.NoError(t, err)
 			require.NotNil(t, session)
@@ -412,10 +413,10 @@ func TestFxUsageStructureAndSessionIdentity(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "session-a")
-			writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
-			writeSourceFile(t, filepath.Join(dir, "events.jsonl"), `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4}`)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "events.jsonl"), `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
 			if test.usage != "" {
-				writeSourceFile(t, filepath.Join(dir, "usage-v2.json"), test.usage)
+				testkit.WriteSourceFile(t, filepath.Join(dir, "usage-v2.json"), test.usage)
 			}
 			session, messages, err := parseFxSession(t.Context(), filepath.Join(dir, "events.jsonl"), "local")
 			require.NoError(t, err)
@@ -432,9 +433,9 @@ func TestFxUsageStructureAndSessionIdentity(t *testing.T) {
 func TestFxUnknownAssistantModelAndStart(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	writeSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"model":"preference","provider":"codex"}`)
+	testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), `{"schema_version":4,"model":"preference","provider":"codex"}`)
 	file := filepath.Join(dir, "events.jsonl")
-	writeSourceFile(t, file, `{"schema_version":3,"timestamp_ms":2000,"event":{"assistant":{"text":"Old reply"}}}`)
+	testkit.WriteSourceFile(t, file, `{"schema_version":3,"timestamp_ms":2000,"event":{"assistant":{"text":"Old reply"}}}`)
 	session, messages, err := parseFxSession(t.Context(), file, "local")
 	require.NoError(t, err)
 	require.NotNil(t, session)

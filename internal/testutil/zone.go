@@ -2,12 +2,12 @@ package testutil
 
 import (
 	"os"
-	"os/exec"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/consolewindow"
 )
 
 // pinnedZoneEnv holds the UTC offset in hours that a child test process uses as
@@ -33,7 +33,7 @@ func InPinnedZone(t *testing.T, offset int) bool {
 	if deadline, ok := t.Deadline(); ok {
 		args = append(args, "-test.timeout="+time.Until(deadline).String())
 	}
-	cmd := exec.CommandContext(t.Context(), exe, args...)
+	cmd := consolewindow.CommandContext(t.Context(), exe, args...)
 	cmd.Env = append(os.Environ(), pinnedZoneEnv+"="+strconv.Itoa(offset))
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "child test process:\n%s", out)

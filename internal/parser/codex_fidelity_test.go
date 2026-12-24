@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -85,11 +86,11 @@ func TestCodexReasoningKeptAsThinking(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content := testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON("reasoning-1", "/tmp", "user", tsEarly),
-				testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
-				testjsonl.CodexMsgJSON("user", "fix it", tsEarlyS1),
-				codexReasoningLine(t, tsEarlyS5, tc.summary, tc.content, tc.encrypted),
-				testjsonl.CodexMsgJSON("assistant", "done", tsLate),
+				testjsonl.CodexSessionMetaJSON("reasoning-1", "/tmp", "user", testkit.TimeEarly),
+				testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
+				testjsonl.CodexMsgJSON("user", "fix it", testkit.TimeEarlyS1),
+				codexReasoningLine(t, testkit.TimeEarlyS5, tc.summary, tc.content, tc.encrypted),
+				testjsonl.CodexMsgJSON("assistant", "done", testkit.TimeLate),
 			)
 			sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 			require.NotNil(t, sess)
@@ -117,17 +118,17 @@ func TestCodexReasoningKeptAsThinking(t *testing.T) {
 func TestCodexReasoningUsageAttachment(t *testing.T) {
 	head := func(id string) []string {
 		return []string{
-			testjsonl.CodexSessionMetaJSON(id, "/tmp", "user", tsEarly),
-			testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
-			testjsonl.CodexMsgJSON("user", "fix it", tsEarlyS1),
+			testjsonl.CodexSessionMetaJSON(id, "/tmp", "user", testkit.TimeEarly),
+			testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
+			testjsonl.CodexMsgJSON("user", "fix it", testkit.TimeEarlyS1),
 		}
 	}
 
 	t.Run("message after reasoning takes the response usage", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(append(head("reasoning-usage-1"),
-			codexReasoningLine(t, tsEarlyS5, []string{"Looking."}, nil, true),
-			testjsonl.CodexMsgJSON("assistant", "done", tsEarlyS5),
-			codexTokenCountTotalsLine(t, tsEarlyS5, 1000, 50, 400, 1000, 50, 400),
+			codexReasoningLine(t, testkit.TimeEarlyS5, []string{"Looking."}, nil, true),
+			testjsonl.CodexMsgJSON("assistant", "done", testkit.TimeEarlyS5),
+			codexTokenCountTotalsLine(t, testkit.TimeEarlyS5, 1000, 50, 400, 1000, 50, 400),
 		)...)
 		_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 		require.Len(t, msgs, 3)
@@ -137,10 +138,10 @@ func TestCodexReasoningUsageAttachment(t *testing.T) {
 
 	t.Run("reasoning-only response keeps its usage", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(append(head("reasoning-usage-2"),
-			testjsonl.CodexMsgJSON("assistant", "first answer", tsEarlyS5),
-			codexTokenCountTotalsLine(t, tsEarlyS5, 1000, 50, 400, 1000, 50, 400),
-			codexReasoningLine(t, tsLate, []string{"Nothing more to do."}, nil, true),
-			codexTokenCountTotalsLine(t, tsLate, 1200, 30, 1000, 2200, 80, 1400),
+			testjsonl.CodexMsgJSON("assistant", "first answer", testkit.TimeEarlyS5),
+			codexTokenCountTotalsLine(t, testkit.TimeEarlyS5, 1000, 50, 400, 1000, 50, 400),
+			codexReasoningLine(t, testkit.TimeLate, []string{"Nothing more to do."}, nil, true),
+			codexTokenCountTotalsLine(t, testkit.TimeLate, 1200, 30, 1000, 2200, 80, 1400),
 		)...)
 		sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 		require.Len(t, msgs, 3)
@@ -152,12 +153,12 @@ func TestCodexReasoningUsageAttachment(t *testing.T) {
 
 	t.Run("older reasoning row does not absorb a later call", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(append(head("reasoning-usage-3"),
-			codexReasoningLine(t, tsEarlyS5, []string{"Looking."}, nil, true),
-			testjsonl.CodexMsgJSON("assistant", "done", tsEarlyS5),
-			codexTokenCountTotalsLine(t, tsEarlyS5, 1000, 50, 400, 1000, 50, 400),
+			codexReasoningLine(t, testkit.TimeEarlyS5, []string{"Looking."}, nil, true),
+			testjsonl.CodexMsgJSON("assistant", "done", testkit.TimeEarlyS5),
+			codexTokenCountTotalsLine(t, testkit.TimeEarlyS5, 1000, 50, 400, 1000, 50, 400),
 			// A later call with no row of its own becomes a hidden
 			// usage-only row instead of landing on the older reasoning row.
-			codexTokenCountTotalsLine(t, tsLate, 1100, 20, 900, 2100, 70, 1300),
+			codexTokenCountTotalsLine(t, testkit.TimeLate, 1100, 20, 900, 2100, 70, 1300),
 		)...)
 		sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 		require.Len(t, msgs, 4)
@@ -180,16 +181,16 @@ func TestCodexCompactedRecordBecomesBoundary(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content := testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON("compacted-1", "/tmp", "user", tsEarly),
-				testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
-				testjsonl.CodexMsgJSON("user", "keep going", tsEarlyS1),
-				testjsonl.CodexMsgJSON("assistant", "summary reply", tsEarlyS5),
-				codexTokenCountTotalsLine(t, tsEarlyS5, 1000, 50, 400, 1000, 50, 400),
-				codexCompactedLine(t, tsLate, tc.message),
+				testjsonl.CodexSessionMetaJSON("compacted-1", "/tmp", "user", testkit.TimeEarly),
+				testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
+				testjsonl.CodexMsgJSON("user", "keep going", testkit.TimeEarlyS1),
+				testjsonl.CodexMsgJSON("assistant", "summary reply", testkit.TimeEarlyS5),
+				codexTokenCountTotalsLine(t, testkit.TimeEarlyS5, 1000, 50, 400, 1000, 50, 400),
+				codexCompactedLine(t, testkit.TimeLate, tc.message),
 				// The compaction call has no row of its own. Its usage must
 				// not land on the boundary; it becomes a hidden usage-only row.
-				codexTokenCountTotalsLine(t, tsLate, 1100, 20, 900, 2100, 70, 1300),
-				testjsonl.CodexMsgJSON("user", "next", tsLateS5),
+				codexTokenCountTotalsLine(t, testkit.TimeLate, 1100, 20, 900, 2100, 70, 1300),
+				testjsonl.CodexMsgJSON("user", "next", testkit.TimeLateS5),
 			)
 			sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 			require.Len(t, msgs, 5, "replacement_history is not replayed")
@@ -215,16 +216,16 @@ func TestCodexCompactedRecordBecomesBoundary(t *testing.T) {
 
 func TestCodexTokenCountDedupUsesCumulativeTotal(t *testing.T) {
 	head := []string{
-		testjsonl.CodexSessionMetaJSON("dedup-total", "/tmp", "user", tsEarly),
-		testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "run both", tsEarlyS1),
+		testjsonl.CodexSessionMetaJSON("dedup-total", "/tmp", "user", testkit.TimeEarly),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("user", "run both", testkit.TimeEarlyS1),
 	}
 	t.Run("equal per-call counts with a rising total are separate calls", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(append(head,
-			testjsonl.CodexFunctionCallJSON("exec_command", "ls", tsEarlyS5),
-			codexTokenCountTotalsLine(t, tsEarlyS5, 1000, 50, 400, 1000, 50, 400),
-			testjsonl.CodexMsgJSON("assistant", "listed", tsLate),
-			codexTokenCountTotalsLine(t, tsLate, 1000, 50, 400, 2000, 100, 800),
+			testjsonl.CodexFunctionCallJSON("exec_command", "ls", testkit.TimeEarlyS5),
+			codexTokenCountTotalsLine(t, testkit.TimeEarlyS5, 1000, 50, 400, 1000, 50, 400),
+			testjsonl.CodexMsgJSON("assistant", "listed", testkit.TimeLate),
+			codexTokenCountTotalsLine(t, testkit.TimeLate, 1000, 50, 400, 2000, 100, 800),
 		)...)
 		sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)
 		require.Len(t, msgs, 3)
@@ -233,11 +234,11 @@ func TestCodexTokenCountDedupUsesCumulativeTotal(t *testing.T) {
 		assert.Equal(t, 100, sess.TotalOutputTokens)
 	})
 	t.Run("a repeated token_count counts once", func(t *testing.T) {
-		repeat := codexTokenCountTotalsLine(t, tsEarlyS5, 1000, 50, 400, 1000, 50, 400)
+		repeat := codexTokenCountTotalsLine(t, testkit.TimeEarlyS5, 1000, 50, 400, 1000, 50, 400)
 		content := testjsonl.JoinJSONL(append(head,
-			testjsonl.CodexFunctionCallJSON("exec_command", "ls", tsEarlyS5),
+			testjsonl.CodexFunctionCallJSON("exec_command", "ls", testkit.TimeEarlyS5),
 			repeat,
-			testjsonl.CodexMsgJSON("assistant", "listed", tsLate),
+			testjsonl.CodexMsgJSON("assistant", "listed", testkit.TimeLate),
 			repeat,
 		)...)
 		sess, msgs := runCodexParserTest(t, "test.jsonl", content, false)

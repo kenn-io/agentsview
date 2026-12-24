@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func setCursorTestResolver(t *testing.T, provider Provider, root string) {
@@ -276,8 +277,8 @@ func TestCursorStreamingDiscoverySkipsTranscriptVanishedBeforeStat(t *testing.T)
 		_ context.Context, dir string, yield func(os.DirEntry) error,
 	) error {
 		if samePath(dir, transcriptsDir) {
-			if err := yield(failingInfoDirEntry{
-				name: "a-vanished.jsonl", err: os.ErrNotExist,
+			if err := yield(testkit.FailingInfoDirEntry{
+				Entry: "a-vanished.jsonl", Err: os.ErrNotExist,
 			}); err != nil {
 				return err
 			}

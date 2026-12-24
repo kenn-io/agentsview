@@ -9,16 +9,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestDeepSeekTUIProviderSourceMethods(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "session_123.json")
-	writeSourceFile(t, sourcePath, deepSeekTUIProviderFixture())
-	writeSourceFile(t, filepath.Join(root, "latest.json"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "offline_queue.json"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "nested", "session_456.json"), "{}\n")
+	testkit.WriteSourceFile(t, sourcePath, deepSeekTUIProviderFixture())
+	testkit.WriteSourceFile(t, filepath.Join(root, "latest.json"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "offline_queue.json"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "nested", "session_456.json"), "{}\n")
 
 	provider, ok := newTestProvider(AgentDeepSeekTUI, ProviderConfig{
 		Roots:   []string{root},
@@ -62,7 +63,7 @@ func TestDeepSeekTUIProviderSourceMethodsFollowSymlinkedSessionFile(t *testing.T
 	targetDir := t.TempDir()
 	targetPath := filepath.Join(targetDir, "session_123.json")
 	sourcePath := filepath.Join(root, "session_123.json")
-	writeSourceFile(t, targetPath, deepSeekTUIProviderFixture())
+	testkit.WriteSourceFile(t, targetPath, deepSeekTUIProviderFixture())
 	if err := os.Symlink(targetPath, sourcePath); err != nil {
 		t.Skipf("symlink not supported: %v", err)
 	}
@@ -99,7 +100,7 @@ func TestDeepSeekTUIProviderParse(t *testing.T) {
 	root := t.TempDir()
 	sourcePath := filepath.Join(root, "session_123.json")
 	content := deepSeekTUIProviderFixture()
-	writeSourceFile(t, sourcePath, content)
+	testkit.WriteSourceFile(t, sourcePath, content)
 
 	provider, ok := newTestProvider(AgentDeepSeekTUI, ProviderConfig{
 		Roots:   []string{root},

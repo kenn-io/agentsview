@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // newVibeTestProvider builds a Vibe provider for the given roots so package
@@ -69,7 +70,7 @@ func TestDiscoverVibeSessions(t *testing.T) {
 	files := map[string]string{
 		"session_20260613_123456_abc123def/messages.jsonl": "test",
 	}
-	setupFileSystem(t, tmpDir, files)
+	testkit.WriteTree(t, tmpDir, files)
 
 	// Create invalid directory (no messages.jsonl)
 	invalidDir := filepath.Join(tmpDir, "session_invalid")
@@ -98,7 +99,7 @@ func TestDiscoverVibeSessionsMultiple(t *testing.T) {
 		"session_20260613_110000_bbb/messages.jsonl": "test",
 		"session_20260613_120000_ccc/messages.jsonl": "test",
 	}
-	setupFileSystem(t, tmpDir, files)
+	testkit.WriteTree(t, tmpDir, files)
 
 	// Create a directory without messages.jsonl
 	invalidDir := filepath.Join(tmpDir, "session_20260613_130000_ddd")
@@ -141,7 +142,7 @@ func TestFindVibeSourceFile(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sessionID := "session_20260613_123456_abc123def"
-	setupFileSystem(t, root, map[string]string{
+	testkit.WriteTree(t, root, map[string]string{
 		filepath.Join(sessionID, "messages.jsonl"): "test",
 	})
 
@@ -156,7 +157,7 @@ func TestFindVibeSourceFileWithSpecialChars(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sessionID := "session_20260613_123456_abc-123-def"
-	setupFileSystem(t, root, map[string]string{
+	testkit.WriteTree(t, root, map[string]string{
 		filepath.Join(sessionID, "messages.jsonl"): "test",
 	})
 
@@ -169,7 +170,7 @@ func TestFindVibeSourceFileByMetaSessionID(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	dirName := "session_20260613_123456_abc123def"
-	setupFileSystem(t, root, map[string]string{
+	testkit.WriteTree(t, root, map[string]string{
 		filepath.Join(dirName, "messages.jsonl"): "test",
 		filepath.Join(dirName, "meta.json"):      `{"session_id": "uuid-1234"}`,
 	})
@@ -334,7 +335,7 @@ func TestParseVibeSessionMalformedLines(t *testing.T) {
 	files := map[string]string{
 		"session_test/messages.jsonl": content,
 	}
-	setupFileSystem(t, tmpDir, files)
+	testkit.WriteTree(t, tmpDir, files)
 
 	path := filepath.Join(tmpDir, "session_test", "messages.jsonl")
 	fileInfo := FileInfo{
@@ -361,7 +362,7 @@ func TestParseVibeSessionWithoutMeta(t *testing.T) {
 	files := map[string]string{
 		"session_test/messages.jsonl": content,
 	}
-	setupFileSystem(t, tmpDir, files)
+	testkit.WriteTree(t, tmpDir, files)
 
 	path := filepath.Join(tmpDir, "session_test", "messages.jsonl")
 	fileInfo := FileInfo{
@@ -413,7 +414,7 @@ func TestParseVibeSessionEmptyStats(t *testing.T) {
 		"session_test/messages.jsonl": content,
 		"session_test/meta.json":      metaContent,
 	}
-	setupFileSystem(t, tmpDir, files)
+	testkit.WriteTree(t, tmpDir, files)
 
 	path := filepath.Join(tmpDir, "session_test", "messages.jsonl")
 	fileInfo := FileInfo{
@@ -462,7 +463,7 @@ func TestParseVibeSessionModelFromMessages(t *testing.T) {
 		"session_test/messages.jsonl": content,
 		"session_test/meta.json":      metaContent,
 	}
-	setupFileSystem(t, tmpDir, files)
+	testkit.WriteTree(t, tmpDir, files)
 
 	path := filepath.Join(tmpDir, "session_test", "messages.jsonl")
 	fileInfo := FileInfo{
@@ -520,7 +521,7 @@ func TestParseVibeSessionModelFromConfig(t *testing.T) {
 		"session_test/messages.jsonl": content,
 		"session_test/meta.json":      metaContent,
 	}
-	setupFileSystem(t, tmpDir, files)
+	testkit.WriteTree(t, tmpDir, files)
 
 	path := filepath.Join(tmpDir, "session_test", "messages.jsonl")
 	fileInfo := FileInfo{Path: path, Mtime: time.Now().UnixNano()}
@@ -567,7 +568,7 @@ func TestParseVibeSessionCachedTokens(t *testing.T) {
 		"session_test/messages.jsonl": content,
 		"session_test/meta.json":      metaContent,
 	}
-	setupFileSystem(t, tmpDir, files)
+	testkit.WriteTree(t, tmpDir, files)
 
 	path := filepath.Join(tmpDir, "session_test", "messages.jsonl")
 	fileInfo := FileInfo{Path: path, Mtime: time.Now().UnixNano()}
@@ -597,7 +598,7 @@ func TestParseVibeSessionInjectedUserExcluded(t *testing.T) {
 {"role": "user", "content": "real prompt", "message_id": "1"}
 {"role": "assistant", "content": "ok", "message_id": "2"}
 `
-	setupFileSystem(t, tmpDir, map[string]string{
+	testkit.WriteTree(t, tmpDir, map[string]string{
 		"session_test/messages.jsonl": content,
 	})
 
@@ -645,7 +646,7 @@ func TestParseVibeSessionMalformedMetaRecoversIdentity(t *testing.T) {
 		"git_branch": "feature/fallback",
 		"environment": {"working_directory": "/workspace/sample-project"}
 	}`
-	setupFileSystem(t, tmpDir, map[string]string{
+	testkit.WriteTree(t, tmpDir, map[string]string{
 		"session_dir/messages.jsonl": content,
 		"session_dir/meta.json":      metaContent,
 	})
@@ -676,7 +677,7 @@ func TestParseVibeSessionCorruptMetaReturnsError(t *testing.T) {
 	content := `{"role": "user", "content": "hello", "message_id": "1"}
 `
 	metaContent := `{"session_id": "uuid-canonical-2",`
-	setupFileSystem(t, tmpDir, map[string]string{
+	testkit.WriteTree(t, tmpDir, map[string]string{
 		"session_dir/messages.jsonl": content,
 		"session_dir/meta.json":      metaContent,
 	})

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -23,16 +24,16 @@ func codexForkInventoryFixture(tb testing.TB, files int) (ProviderFactory, Provi
 		require.NoError(tb, os.WriteFile(filepath.Join(root, name), nil, 0o600))
 	}
 	parent := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", tsEarly),
+		testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", testkit.TimeEarly),
 	)
 	require.NoError(tb, os.WriteFile(filepath.Join(root, "rollout-2026-09-01T10-00-00-"+revertThread+".jsonl"), []byte(parent), 0o600))
 	fork := testjsonl.JoinJSONL(
-		testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", tsEarly),
-		testjsonl.CodexMsgJSON("assistant", "copied answer", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
-		testjsonl.CodexMsgJSON("assistant", "new answer", tsEarlyS1),
+		testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("assistant", "copied answer", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "new answer", testkit.TimeEarlyS1),
 	)
 	path := filepath.Join(root, "rollout-2026-09-01T11-00-00-"+revertOther+".jsonl")
 	require.NoError(tb, os.WriteFile(path, []byte(fork), 0o600))
@@ -147,7 +148,7 @@ func TestCodexForkInventoryCompletionChecksOnlyUsedParents(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, out.Results, 1)
 			page := filepath.Join(cfg.Roots[0], "rollout-2026-09-01T12-00-00-"+tc.thread+"_"+revertRollout+".jsonl")
-			require.NoError(t, os.WriteFile(page, []byte(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly)), 0o600))
+			require.NoError(t, os.WriteFile(page, []byte(testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", testkit.TimeEarly)), 0o600))
 			affected, err := ValidateCodexParentInventoryBatch(ctx)
 			require.NoError(t, err)
 			if tc.retry {
@@ -187,11 +188,11 @@ func setupCodexChangedDayFixture(tb testing.TB, files int) (ProviderFactory, Pro
 		require.NoError(tb, os.WriteFile(filepath.Join(oldDay, name), nil, 0o600))
 	}
 	fork := testjsonl.JoinJSONL(
-		testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly),
-		testjsonl.CodexMsgJSON("assistant", "copied page", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
-		testjsonl.CodexMsgJSON("assistant", "new answer", tsEarlyS1),
+		testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("assistant", "copied page", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "new answer", testkit.TimeEarlyS1),
 	)
 	require.NoError(tb, os.WriteFile(source.Opaque.(codexSource).Path, []byte(fork), 0o600))
 	pagePath := filepath.Join(changedDay, "rollout-2026-09-02T10-00-00-"+revertThread+"_"+revertRollout+".jsonl")
@@ -336,13 +337,13 @@ func TestCodexForkInventoryFindsNewAndMovedPages(t *testing.T) {
 			})
 			require.NoError(t, os.MkdirAll(filepath.Join(root, "2026", "09", "01"), 0o700))
 			fork := testjsonl.JoinJSONL(
-				testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", tsEarly),
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", tsEarly),
-				testjsonl.CodexMsgJSON("assistant", "copied head", tsEarly),
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly),
-				testjsonl.CodexMsgJSON("assistant", "copied page", tsEarly),
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
-				testjsonl.CodexMsgJSON("assistant", "new answer", tsEarlyS1),
+				testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", testkit.TimeEarly),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", testkit.TimeEarly),
+				testjsonl.CodexMsgJSON("assistant", "copied head", testkit.TimeEarly),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", testkit.TimeEarly),
+				testjsonl.CodexMsgJSON("assistant", "copied page", testkit.TimeEarly),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", testkit.TimeEarlyS1),
+				testjsonl.CodexMsgJSON("assistant", "new answer", testkit.TimeEarlyS1),
 			)
 			require.NoError(t, os.WriteFile(source.Opaque.(codexSource).Path, []byte(fork), 0o600))
 			parse := func() ParseResultOutcome {
@@ -375,7 +376,7 @@ func TestCodexForkInventoryFindsNewAndMovedPages(t *testing.T) {
 			pagePath := filepath.Join(pageDir, "rollout-2026-09-01T12-00-00-"+revertThread+"_"+revertRollout+".jsonl")
 			page := testjsonl.JoinJSONL(
 				revertPageMeta(revertThread, revertThread, nil),
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", tsEarly),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "page-turn", testkit.TimeEarly),
 			)
 			require.NoError(t, os.WriteFile(pagePath, []byte(page), 0o600))
 			for path, info := range initialDirs {
@@ -388,7 +389,7 @@ func TestCodexForkInventoryFindsNewAndMovedPages(t *testing.T) {
 			// per-file turn cache must still re-read the changed rollout.
 			require.NoError(t, os.WriteFile(pagePath, []byte(testjsonl.JoinJSONL(
 				revertPageMeta(revertThread, revertThread, nil),
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "replacement-turn", tsEarly),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "replacement-turn", testkit.TimeEarly),
 			)), 0o600))
 			require.Len(t, parse().Result.Messages, 2)
 			require.NoError(t, os.WriteFile(pagePath, []byte(page), 0o600))
@@ -417,8 +418,8 @@ func TestCodexForkInventoryFindsNewAndMovedPages(t *testing.T) {
 			archiveInfo, _, err := statCodexThreadDirectory(archive)
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(filepath.Join(archive, headName), []byte(testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly),
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", tsEarly),
+				testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", testkit.TimeEarly),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", testkit.TimeEarly),
 			)), 0o600))
 			require.NoError(t, os.Chtimes(archive, archiveInfo.ModTime(), archiveInfo.ModTime()))
 			got = parse()
@@ -448,8 +449,8 @@ func TestCodexForkInventoryBatchRechecksParentFiles(t *testing.T) {
 	original, err := os.ReadFile(head)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(head, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "replacement-turn", tsEarly),
+		testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "replacement-turn", testkit.TimeEarly),
 	)), 0o600))
 	changed := parse()
 	require.Equal(t, DataVersionCurrent, changed.DataVersion)
@@ -573,9 +574,9 @@ func TestCodexHasParentRolloutInLabeledHome(t *testing.T) {
 	day := filepath.Join(sessions, "2026", "07", "08")
 	require.NoError(t, os.MkdirAll(day, 0o700))
 	childPath := filepath.Join(day, "rollout-2026-07-08T10-00-00-"+child+".jsonl")
-	require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.CodexSessionMetaJSON(child, "/work/project", "codex_exec", tsEarly)+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(childPath, []byte(testjsonl.CodexSessionMetaJSON(child, "/work/project", "codex_exec", testkit.TimeEarly)+"\n"), 0o600))
 	parentPath := filepath.Join(day, "rollout-2026-07-08T08-00-00-"+parent+".jsonl")
-	require.NoError(t, os.WriteFile(parentPath, []byte(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "codex_exec", tsEarly)+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(parentPath, []byte(testjsonl.CodexSessionMetaJSON(parent, "/work/project", "codex_exec", testkit.TimeEarly)+"\n"), 0o600))
 
 	registered, ok := testFactoryFor(AgentCodex)
 	require.True(t, ok)
@@ -597,15 +598,15 @@ func TestCodexLabeledForkResolvesAndCapturesParent(t *testing.T) {
 	parent := filepath.Join(sessions, "rollout-2026-09-01T10-00-00-"+revertThread+".jsonl")
 	child := filepath.Join(sessions, "rollout-2026-09-01T11-00-00-"+revertOther+".jsonl")
 	require.NoError(t, os.WriteFile(parent, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", tsEarly),
+		testjsonl.CodexSessionMetaJSON(revertThread, "/work/project", "user", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", testkit.TimeEarly),
 	)), 0o600))
 	require.NoError(t, os.WriteFile(child, []byte(testjsonl.JoinJSONL(
-		testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", tsEarly),
-		testjsonl.CodexMsgJSON("assistant", "copied answer", tsEarly),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", tsEarlyS1),
-		testjsonl.CodexMsgJSON("assistant", "new answer", tsEarlyS1),
+		testjsonl.CodexForkedSessionMetaJSON(revertOther, revertThread, "/work/project", "user", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "head-turn", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("assistant", "copied answer", testkit.TimeEarly),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "new answer", testkit.TimeEarlyS1),
 	)), 0o600))
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)

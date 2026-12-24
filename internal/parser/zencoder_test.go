@@ -9,13 +9,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func runZencoderParserTest(
 	t *testing.T, content string,
 ) (*ParsedSession, []ParsedMessage, error) {
 	t.Helper()
-	path := createTestFile(t, "test-uuid.jsonl", content)
+	path := testkit.CreateFile(t, "test-uuid.jsonl", content)
 	return parseZencoderTestSession(t, path, "local")
 }
 
@@ -75,14 +76,14 @@ func TestZencoderProviderParsesBasic(t *testing.T) {
 
 	assert.Equal(t, "Fix the bug.", sess.FirstMessage)
 	// System message + user + assistant + finish = 4
-	assertMessageCount(t, sess.MessageCount, 4)
+	testkit.AssertMessageCount(t, sess.MessageCount, 4)
 	assert.Equal(t, 1, sess.UserMessageCount)
 
 	wantStart := mustParseTime(t, "2024-01-01T00:00:00Z")
-	assertTimestamp(t, sess.StartedAt, wantStart)
+	testkit.AssertTimestamp(t, sess.StartedAt, wantStart)
 
 	wantEnd := mustParseTime(t, "2024-01-01T00:01:00Z")
-	assertTimestamp(t, sess.EndedAt, wantEnd)
+	testkit.AssertTimestamp(t, sess.EndedAt, wantEnd)
 
 	require.Len(t, msgs, 4)
 	// msg[0]: system message (IsSystem=true)
@@ -122,7 +123,7 @@ func TestZencoderProviderParsesToolCallAndReasoning(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	assert.Equal(t, 1, sess.UserMessageCount)
 
 	assert.False(t, msgs[0].HasThinking)
@@ -159,7 +160,7 @@ func TestZencoderProviderParsesToolResults(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 
-	assertMessageCount(t, sess.MessageCount, 3)
+	testkit.AssertMessageCount(t, sess.MessageCount, 3)
 
 	// Tool result is emitted as RoleUser message.
 	assert.Equal(t, RoleUser, msgs[2].Role)
@@ -301,7 +302,7 @@ func TestZencoderProviderParsesPermissionSkippedFinishStored(t *testing.T) {
 
 	// permission is skipped; finish is stored as system.
 	// user + assistant + finish = 3
-	assertMessageCount(t, sess.MessageCount, 3)
+	testkit.AssertMessageCount(t, sess.MessageCount, 3)
 	require.Len(t, msgs, 3)
 	assert.False(t, msgs[0].IsSystem) // user
 	assert.False(t, msgs[1].IsSystem) // assistant
@@ -803,8 +804,8 @@ func TestZencoderProviderParsesTimestampBoundsFromMessages(t *testing.T) {
 
 	wantStart := mustParseTime(t, "2024-01-01T10:00:00Z")
 	wantEnd := mustParseTime(t, "2024-01-01T10:05:01Z")
-	assertTimestamp(t, sess.StartedAt, wantStart)
-	assertTimestamp(t, sess.EndedAt, wantEnd)
+	testkit.AssertTimestamp(t, sess.StartedAt, wantStart)
+	testkit.AssertTimestamp(t, sess.EndedAt, wantEnd)
 }
 
 func TestZencoderProviderParsesTimestampBoundsStaleHeader(t *testing.T) {
@@ -825,11 +826,11 @@ func TestZencoderProviderParsesTimestampBoundsStaleHeader(t *testing.T) {
 
 	// startedAt stays at header value since it's earlier.
 	wantStart := mustParseTime(t, "2024-01-01T00:00:00Z")
-	assertTimestamp(t, sess.StartedAt, wantStart)
+	testkit.AssertTimestamp(t, sess.StartedAt, wantStart)
 
 	// endedAt should be updated to the latest message time.
 	wantEnd := mustParseTime(t, "2024-01-01T00:10:00Z")
-	assertTimestamp(t, sess.EndedAt, wantEnd)
+	testkit.AssertTimestamp(t, sess.EndedAt, wantEnd)
 }
 
 func TestZencoderProviderParsesMessageTimestamps(t *testing.T) {

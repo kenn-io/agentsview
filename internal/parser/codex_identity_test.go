@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -16,13 +17,13 @@ func TestCodexSessionIdentityIgnoresForeignMetadata(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			content := testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaWithFieldsJSON(tc.firstID, "/work/project-a", "user", tsEarly, map[string]any{"git": map[string]any{"branch": "feature-a"}}),
-				testjsonl.CodexMsgJSON("user", "own question", tsEarly),
-				testjsonl.CodexSessionMetaWithFieldsJSON(tc.laterID, "/work/project-b", "codex_exec", tsEarlyS1, map[string]any{
+				testjsonl.CodexSessionMetaWithFieldsJSON(tc.firstID, "/work/project-a", "user", testkit.TimeEarly, map[string]any{"git": map[string]any{"branch": "feature-a"}}),
+				testjsonl.CodexMsgJSON("user", "own question", testkit.TimeEarly),
+				testjsonl.CodexSessionMetaWithFieldsJSON(tc.laterID, "/work/project-b", "codex_exec", testkit.TimeEarlyS1, map[string]any{
 					"git":              map[string]any{"branch": "feature-b"},
 					"parent_thread_id": "other-parent", "thread_source": "subagent",
 				}),
-				testjsonl.CodexMsgJSON("assistant", "own answer", tsEarlyS5),
+				testjsonl.CodexMsgJSON("assistant", "own answer", testkit.TimeEarlyS5),
 			)
 			sess, msgs := runCodexParserTest(t, "restored.jsonl", content, false)
 			require.NotNil(t, sess)

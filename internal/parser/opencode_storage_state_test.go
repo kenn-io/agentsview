@@ -8,14 +8,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
 func TestStatOpenCodeStorageSessionState(t *testing.T) {
 	root := t.TempDir()
-	sessionPath := writeOpenCodeProviderStorageSession(
+	sessionPath := opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_state", "state-app", "State Session",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": "ses_state", "title": "State Session",
 		"time": map[string]any{
 			"created": int64(1700000000000),
@@ -23,7 +24,7 @@ func TestStatOpenCodeStorageSessionState(t *testing.T) {
 		},
 	})
 	projectPath := filepath.Join(root, "storage", "project", "global.json")
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": "state-app", "worktree": "/home/user/code/state-app",
 	})
 
@@ -36,7 +37,7 @@ func TestStatOpenCodeStorageSessionState(t *testing.T) {
 	assert.Equal(t, state, again, "untouched tree must produce equal states")
 
 	t.Run("project content changes state", func(t *testing.T) {
-		writeOpenCodeStorageFile(t, projectPath, map[string]any{
+		opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 			"id": "state-app", "worktree": "/home/user/code/changed-app",
 		})
 		next, ok := StatOpenCodeStorageSessionState(sessionPath)
@@ -47,7 +48,7 @@ func TestStatOpenCodeStorageSessionState(t *testing.T) {
 	})
 
 	t.Run("added part changes state", func(t *testing.T) {
-		writeOpenCodeStorageFile(t, filepath.Join(
+		opencodefixture.WriteStorageFile(t, filepath.Join(
 			root, "storage", "part", "msg_1", "prt_2.json",
 		), map[string]any{
 			"id":        "prt_2",
@@ -83,7 +84,7 @@ func TestStatOpenCodeStorageSessionState(t *testing.T) {
 		)
 		info, err := os.Stat(partPath)
 		require.NoError(t, err)
-		writeOpenCodeStorageFile(t, partPath, map[string]any{
+		opencodefixture.WriteStorageFile(t, partPath, map[string]any{
 			"id":        "prt_2",
 			"sessionID": "ses_state",
 			"messageID": "msg_1",
@@ -112,7 +113,7 @@ func TestStatOpenCodeStorageSessionStateWithoutMessages(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_lonely.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_lonely",
 		"directory": "/home/user/code/lonely-app",
 		"title":     "Lonely",
@@ -136,7 +137,7 @@ func TestStatOpenCodeStorageSessionStateSkipsUnusedProjectMetadata(
 	t *testing.T,
 ) {
 	root := t.TempDir()
-	sessionPath := writeOpenCodeProviderStorageSession(
+	sessionPath := opencodefixture.WriteStorageSession(
 		t, root, "session", "ses_directory", "directory-app", "Directory Session",
 	)
 	projectPath := filepath.Join(root, "storage", "project", "global.json")

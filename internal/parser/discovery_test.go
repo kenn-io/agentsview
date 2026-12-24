@@ -9,49 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
-
-// setupFileSystem creates a temporary directory and populates
-// it with the given relative file paths and contents.
-func setupFileSystem(t *testing.T, dir string, files map[string]string) {
-	t.Helper()
-	for path, content := range files {
-		fullPath := filepath.Join(dir, path)
-
-		require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o755),
-			"mkdir %s", filepath.Dir(fullPath))
-		require.NoError(t, os.WriteFile(fullPath, []byte(content), 0o644),
-			"write %s", fullPath)
-	}
-}
-
-// assertDiscoveredFiles verifies that the discovered files match the expected filenames and agent type.
-func assertDiscoveredFiles(t *testing.T, got []DiscoveredFile, wantFilenames []string, wantAgent AgentType) {
-	t.Helper()
-
-	want := make(map[string]bool)
-	for _, f := range wantFilenames {
-		want[f] = true
-	}
-
-	gotMap := make(map[string]bool)
-	for _, f := range got {
-		base := filepath.Base(f.Path)
-		gotMap[base] = true
-		assert.Equalf(t, wantAgent, f.Agent, "file %q: agent", base)
-	}
-
-	assert.Len(t, got, len(want), "files total")
-
-	for file := range want {
-		assert.Truef(t, gotMap[file], "missing expected file: %q", file)
-	}
-
-	// Check for unexpected files
-	for file := range gotMap {
-		assert.Truef(t, want[file], "got unexpected file: %q", file)
-	}
-}
 
 func assertSourceRefs(t *testing.T, got []SourceRef, wantFilenames []string, wantAgent AgentType) {
 	t.Helper()
@@ -135,7 +94,7 @@ func TestDiscoverClaudeProjects(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 			files := ClaudeProjectSessionFiles(dir)
 
 			assertDiscoveredFiles(t, files, tt.wantFiles, AgentClaude)
@@ -193,7 +152,7 @@ func TestDiscoverCodexSessions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 			files := discoverCodexTestSessions(t, dir)
 			assertDiscoveredFiles(t, files, tt.wantFiles, AgentCodex)
 		})
@@ -231,7 +190,7 @@ func TestAmpProviderDiscoversSessions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 			provider, ok := newTestProvider(AgentAmp, ProviderConfig{
 				Roots:   []string{dir},
 				Machine: "local",
@@ -300,7 +259,7 @@ func TestFindClaudeSourceFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 
 			got := claudeFindSourceFile(dir, tt.targetID)
 			want := ""
@@ -326,7 +285,7 @@ func TestAmpProviderFindsSourceFile(t *testing.T) {
 	t.Run("Found", func(t *testing.T) {
 		dir := t.TempDir()
 		rel := "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd.json"
-		setupFileSystem(t, dir, map[string]string{
+		testkit.WriteTree(t, dir, map[string]string{
 			rel: "{}",
 		})
 		provider, ok := newTestProvider(AgentAmp, ProviderConfig{
@@ -432,7 +391,7 @@ func TestFindCodexSourceFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 
 			got := findCodexTestSourceFile(t, dir, tt.targetID)
 			want := ""
@@ -612,7 +571,7 @@ func TestDiscoverGeminiSessions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 
 			files := discoverGeminiTestSessions(t, dir)
 
@@ -655,7 +614,7 @@ func TestDiscoverGeminiSessions(t *testing.T) {
 // call, so a per-source rebuild makes discovery scale with session count.
 func TestDiscoverGeminiBuildsProjectMapOncePerRoot(t *testing.T) {
 	dir := t.TempDir()
-	setupFileSystem(t, dir, map[string]string{
+	testkit.WriteTree(t, dir, map[string]string{
 		filepath.Join("tmp", "hash1", geminiChatsDir, "session-2026-01-01T10-00-a.json"): "{}",
 		filepath.Join("tmp", "hash1", geminiChatsDir, "session-2026-01-02T10-00-b.json"): "{}",
 		filepath.Join("tmp", "hash2", geminiChatsDir, "session-2026-01-03T10-00-c.json"): "{}",
@@ -712,7 +671,7 @@ func TestFindGeminiSourceFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 
 			got := findGeminiTestSourceFile(t, dir, tt.targetID)
 			want := ""
@@ -757,7 +716,7 @@ func TestBuildGeminiProjectMap(t *testing.T) {
 // Gemini keeps project paths long after their worktrees are deleted, so the
 // map must resolve deleted paths that share a container with one scan.
 func TestBuildGeminiProjectMapScansSharedContainerOnce(t *testing.T) {
-	container := newWorktreeContainer(t)
+	container := testkit.NewWorktreeContainer(t)
 	deleted := []string{
 		filepath.Join(container, "feature-a"),
 		filepath.Join(container, "feature-b"),
@@ -978,7 +937,7 @@ func TestDiscoverCopilotSessions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 
 			files := discoverCopilotTestSessions(t, dir)
 
@@ -1047,7 +1006,7 @@ func TestFindCopilotSourceFile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 
 			got := findCopilotTestSourceFile(t, dir, tt.targetID)
 			want := ""
@@ -1240,7 +1199,7 @@ func TestDiscoverCursorSessions(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 			set := newCursorSourceSet([]string{dir})
 			paths := set.discoverTranscriptPaths(dir)
 			require.Len(t, paths, tt.wantCount, "paths count")
@@ -1311,7 +1270,7 @@ func TestDiscoverCursorSessions_NestedLayout(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			setupFileSystem(t, dir, tt.files)
+			testkit.WriteTree(t, dir, tt.files)
 			set := newCursorSourceSet([]string{dir})
 			paths := set.discoverTranscriptPaths(dir)
 			require.Len(t, paths, tt.wantCount, "paths count")
@@ -1325,7 +1284,7 @@ func TestDiscoverCursorSessions_DedupPrefersJsonl(t *testing.T) {
 	transcripts := filepath.Join(
 		"proj-dir", "agent-transcripts",
 	)
-	setupFileSystem(t, dir, map[string]string{
+	testkit.WriteTree(t, dir, map[string]string{
 		filepath.Join(transcripts, "sess.txt"):   "user:\nhi",
 		filepath.Join(transcripts, "sess.jsonl"): `{"role":"user"}`,
 	})
@@ -1380,7 +1339,7 @@ func TestFindCursorSourceFile(t *testing.T) {
 
 	t.Run("FindsTxt", func(t *testing.T) {
 		dir := t.TempDir()
-		setupFileSystem(t, dir, map[string]string{
+		testkit.WriteTree(t, dir, map[string]string{
 			filepath.Join(cursorTranscripts, "sess1.txt"): "data",
 		})
 		got := cursorFindSourceFile(dir, "sess1")
@@ -1389,7 +1348,7 @@ func TestFindCursorSourceFile(t *testing.T) {
 
 	t.Run("FindsJsonl", func(t *testing.T) {
 		dir := t.TempDir()
-		setupFileSystem(t, dir, map[string]string{
+		testkit.WriteTree(t, dir, map[string]string{
 			filepath.Join(cursorTranscripts, "sess2.jsonl"): "{}",
 		})
 		got := cursorFindSourceFile(dir, "sess2")
@@ -1398,7 +1357,7 @@ func TestFindCursorSourceFile(t *testing.T) {
 
 	t.Run("PrefersJsonlWhenBothExist", func(t *testing.T) {
 		dir := t.TempDir()
-		setupFileSystem(t, dir, map[string]string{
+		testkit.WriteTree(t, dir, map[string]string{
 			filepath.Join(cursorTranscripts, "sess3.txt"):   "old",
 			filepath.Join(cursorTranscripts, "sess3.jsonl"): "new",
 		})
@@ -1411,7 +1370,7 @@ func TestFindCursorSourceFile(t *testing.T) {
 
 	t.Run("FindsNestedJsonl", func(t *testing.T) {
 		dir := t.TempDir()
-		setupFileSystem(t, dir, map[string]string{
+		testkit.WriteTree(t, dir, map[string]string{
 			filepath.Join(cursorTranscripts, "sess4", "sess4.jsonl"): "{}",
 		})
 		got := cursorFindSourceFile(dir, "sess4")
@@ -1422,7 +1381,7 @@ func TestFindCursorSourceFile(t *testing.T) {
 
 	t.Run("PrefersJsonlOverNestedTxt", func(t *testing.T) {
 		dir := t.TempDir()
-		setupFileSystem(t, dir, map[string]string{
+		testkit.WriteTree(t, dir, map[string]string{
 			filepath.Join(cursorTranscripts, "sess5", "sess5.txt"):   "old",
 			filepath.Join(cursorTranscripts, "sess5", "sess5.jsonl"): "new",
 		})
@@ -1555,7 +1514,7 @@ func TestClaudeSubagentTranscriptPaths(t *testing.T) {
 			"agent-other.jsonl"): "{}",
 	}
 	dir := t.TempDir()
-	setupFileSystem(t, dir, files)
+	testkit.WriteTree(t, dir, files)
 	projectDir := filepath.Join(dir, "project-a")
 
 	tests := []struct {

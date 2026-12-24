@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -158,7 +159,7 @@ func TestClaudeHookImportMixedWithQueuedCommandSortsAttachments(t *testing.T) {
 				testjsonl.ClaudeQueuedCommandJSON("queued request", "2026-01-01T00:00:01Z"),
 				testjsonl.ClaudeAssistantJSON("Starting work", "2026-01-01T00:00:02Z"),
 			)
-			path := createTestFile(t, "hook-queued-order.jsonl", content)
+			path := testkit.CreateFile(t, "hook-queued-order.jsonl", content)
 
 			t.Run("full", func(t *testing.T) {
 				t.Parallel()
@@ -195,7 +196,7 @@ func TestClaudeHookImportIncrementalHookOnlyAppend(t *testing.T) {
 		testjsonl.ClaudeUserJSON("hello", "2026-01-01T00:00:00Z"),
 		testjsonl.ClaudeAssistantJSON("hi", "2026-01-01T00:00:01Z"),
 	)
-	path := createTestFile(t, "hook-incremental.jsonl", initial)
+	path := testkit.CreateFile(t, "hook-incremental.jsonl", initial)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 
@@ -257,7 +258,7 @@ func TestClaudeHookImportForkOwnership(t *testing.T) {
 				content.WriteString(tc.meta + "\n")
 			}
 			fmt.Fprintf(&content, `{"type":"attachment","uuid":"hook","parentUuid":%q,"attachment":{"type":"hook_additional_context","content":["fork context"]}}`+"\n", tc.parent)
-			path := createTestFile(t, "hook-fork.jsonl", content.String())
+			path := testkit.CreateFile(t, "hook-fork.jsonl", content.String())
 			results, err := parseClaudeSession(path, "project", "local")
 			require.NoError(t, err)
 			require.Len(t, results, 2)

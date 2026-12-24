@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -107,11 +108,11 @@ func TestCodexProviderUnresolvedParentNeedsRetry(t *testing.T) {
 	const parentID = "11111111-1111-4111-8111-111111111111"
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexForkedSessionMetaJSON(
-			childID, parentID, "/workspace/project", "codex_cli_rs", tsEarly,
+			childID, parentID, "/workspace/project", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", "child-turn", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "child task", tsEarlyS1),
-		testjsonl.CodexMsgJSON("assistant", "child answer", tsEarlyS5),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", "child-turn", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("user", "child task", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "child answer", testkit.TimeEarlyS5),
 	)
 	writeCodexProviderSessionContent(t, root, childID, content)
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
@@ -143,20 +144,20 @@ func TestCodexProviderTurnlessParentResolvesWithoutRetry(t *testing.T) {
 			const childID = "22222222-2222-4222-8222-222222222222"
 			const parentID = "11111111-1111-4111-8111-111111111111"
 			writeCodexProviderSessionContent(t, root, parentID, testjsonl.JoinJSONL(
-				testjsonl.CodexSessionMetaJSON(parentID, "/workspace/project", "codex_cli_rs", tsEarly),
+				testjsonl.CodexSessionMetaJSON(parentID, "/workspace/project", "codex_cli_rs", testkit.TimeEarly),
 			))
 			var copiedMeta string
 			if copiedParentMeta {
-				copiedMeta = testjsonl.CodexSessionMetaJSON(parentID, "/workspace/project", "codex_cli_rs", tsEarly)
+				copiedMeta = testjsonl.CodexSessionMetaJSON(parentID, "/workspace/project", "codex_cli_rs", testkit.TimeEarly)
 			}
 			writeCodexProviderSessionContent(t, root, childID, testjsonl.JoinJSONL(
 				testjsonl.CodexForkedSessionMetaJSON(
-					childID, parentID, "/workspace/project", "codex_cli_rs", tsEarly,
+					childID, parentID, "/workspace/project", "codex_cli_rs", testkit.TimeEarly,
 				),
 				copiedMeta,
-				testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", "child-turn", tsEarlyS1),
-				testjsonl.CodexMsgJSON("user", "child task", tsEarlyS1),
-				testjsonl.CodexMsgJSON("assistant", "child answer", tsEarlyS5),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", "child-turn", testkit.TimeEarlyS1),
+				testjsonl.CodexMsgJSON("user", "child task", testkit.TimeEarlyS1),
+				testjsonl.CodexMsgJSON("assistant", "child answer", testkit.TimeEarlyS5),
 			))
 			provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
@@ -183,7 +184,7 @@ func TestCodexProviderUnresolvedParentWithoutFinalNewlineNeedsRetry(t *testing.T
 	const parentID = "11111111-1111-4111-8111-111111111111"
 	content := strings.TrimSuffix(testjsonl.JoinJSONL(
 		testjsonl.CodexForkedSessionMetaJSON(
-			childID, parentID, "/workspace/project", "codex_cli_rs", tsEarly,
+			childID, parentID, "/workspace/project", "codex_cli_rs", testkit.TimeEarly,
 		),
 	), "\n")
 	writeCodexProviderSessionContent(t, root, childID, content)
@@ -205,10 +206,10 @@ func TestCodexProviderChildOnlySubagentWithoutParentStaysCurrent(t *testing.T) {
 	const parentID = "11111111-1111-4111-8111-111111111111"
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSubagentSessionMetaJSON(
-			childID, parentID, "/workspace/project", "codex_cli_rs", tsEarly,
+			childID, parentID, "/workspace/project", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", "child-turn", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "child task", tsEarlyS1),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5.4", "child-turn", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("user", "child task", testkit.TimeEarlyS1),
 	)
 	writeCodexProviderSessionContent(t, root, childID, content)
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
@@ -371,9 +372,9 @@ func TestCodexProviderFullParseSnapshotExcludesLaterGrowth(t *testing.T) {
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229ec"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/home/user/code/api", "codex_cli_rs", tsEarly,
+			uuid, "/home/user/code/api", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
 		testjsonl.CodexMsgJSON("user", "captured request", "2024-01-01T10:00:02Z"),
 		codexEventMsgJSON("task_complete", "2024-01-01T10:00:03Z"),
 	)
@@ -451,7 +452,7 @@ func TestCodexFullParseHonorsContextBetweenLines(t *testing.T) {
 	defer snapshot.Close()
 	info, err := snapshot.Stat()
 	require.NoError(t, err)
-	ctx := newCancelOnErrCheckContext(t, 4)
+	ctx := testkit.NewCancelOnErrCheckContext(t, 4)
 
 	_, _, err = concrete.parseSessionSnapshotContext(
 		ctx, path, "local", false, snapshot, info,
@@ -470,15 +471,15 @@ func TestCodexProviderFullParseSnapshotKeepsDescriptorIdentityAfterReplacement(
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f4"
 	original := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/original", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/original", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "old snapshot", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "old snapshot", testkit.TimeEarlyS1),
 	)
 	replacement := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/replaced", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/replaced", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "new pathname", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "new pathname", testkit.TimeEarlyS1),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, original)
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
@@ -530,9 +531,9 @@ func TestCodexProviderIncrementalSnapshotExcludesLaterGrowth(t *testing.T) {
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f1"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
 		testjsonl.CodexMsgJSON("user", "persisted request", "2024-01-01T10:00:02Z"),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix)
@@ -618,12 +619,12 @@ func TestCodexProviderIncrementalSnapshotKeepsCapturedEOFConservative(t *testing
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f2"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "persisted request", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "persisted request", testkit.TimeEarlyS1),
 	)
 	unterminated := testjsonl.CodexMsgJSON(
-		"assistant", "captured without newline", tsLate,
+		"assistant", "captured without newline", testkit.TimeLate,
 	)
 	path := writeCodexProviderSessionContent(
 		t, root, uuid, prefix+unterminated,
@@ -636,7 +637,7 @@ func TestCodexProviderIncrementalSnapshotKeepsCapturedEOFConservative(t *testing
 	capturedFingerprint, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
 	later := testjsonl.CodexMsgJSON(
-		"assistant", "later answer", tsLateS5,
+		"assistant", "later answer", testkit.TimeLateS5,
 	) + "\n"
 	appendCodexProviderContent(t, path, "\n"+later)
 
@@ -678,7 +679,7 @@ func TestCodexProviderIncrementalAppendedSessionMetaNeedsFullParse(t *testing.T)
 	parentID := "019eb791-cb95-7a14-830f-9968e582f290"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSubagentSessionMetaJSON(
-			childID, parentID, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			childID, parentID, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
 	)
 	path := writeCodexProviderSessionContent(t, root, childID, prefix)
@@ -690,10 +691,10 @@ func TestCodexProviderIncrementalAppendedSessionMetaNeedsFullParse(t *testing.T)
 
 	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			parentID, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			parentID, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
 		testjsonl.CodexMsgJSON(
-			"assistant", "replayed parent answer", tsEarlyS5,
+			"assistant", "replayed parent answer", testkit.TimeEarlyS5,
 		),
 	))
 	currentFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -722,12 +723,12 @@ func TestCodexProviderIncrementalRejectsFingerprintIdentityMismatch(t *testing.T
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f3"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "persisted request", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "persisted request", testkit.TimeEarlyS1),
 	)
 	tail := testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("assistant", "new answer", tsLate),
+		testjsonl.CodexMsgJSON("assistant", "new answer", testkit.TimeLate),
 	)
 	writeCodexProviderSessionContent(t, root, uuid, prefix+tail)
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
@@ -765,7 +766,7 @@ func TestCodexProviderIncrementalFirstGenuinePrompt(t *testing.T) {
 		"</subagent_notification>"
 	tail := testjsonl.JoinJSONL(
 		testjsonl.CodexMsgJSON(
-			"user", "first genuine request", tsLate,
+			"user", "first genuine request", testkit.TimeLate,
 		),
 	)
 	prefixes := []struct {
@@ -800,12 +801,12 @@ func testCodexIncrementalFirstGenuinePrompt(
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f4"
 	lines := []string{testjsonl.CodexSessionMetaJSON(
-		uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+		uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 	)}
 	if imported {
 		lines = append(lines, `{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`)
 	}
-	lines = append(lines, testjsonl.CodexMsgJSON("user", prefixText, tsEarlyS1))
+	lines = append(lines, testjsonl.CodexMsgJSON("user", prefixText, testkit.TimeEarlyS1))
 	prefix := testjsonl.JoinJSONL(lines...)
 	content := prefix
 	if mode == "cold" {
@@ -873,9 +874,9 @@ func TestCodexProviderIncrementalCustomToolOutputUpdatesStoredCall(t *testing.T)
 	)
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "apply the patch", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "apply the patch", testkit.TimeEarlyS1),
 		call,
 	)
 	tail := testjsonl.JoinJSONL(output)
@@ -941,19 +942,19 @@ func TestCodexProviderIncrementalLateOutputAttachesCommittedUsage(t *testing.T) 
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f8"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "inspect the repository", tsEarlyS1),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("user", "inspect the repository", testkit.TimeEarlyS1),
 		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"shell", "call_late", map[string]any{"cmd": "git status"}, tsEarlyS5,
+			"shell", "call_late", map[string]any{"cmd": "git status"}, testkit.TimeEarlyS5,
 		),
 	)
 	tail := testjsonl.JoinJSONL(
 		testjsonl.CodexFunctionCallOutputJSON(
-			"call_late", "working tree clean", tsLate,
+			"call_late", "working tree clean", testkit.TimeLate,
 		),
-		testjsonl.CodexTokenCountJSON(tsLateS5, 100_000, 250, 64_000),
+		testjsonl.CodexTokenCountJSON(testkit.TimeLateS5, 100_000, 250, 64_000),
 	)
 
 	root := t.TempDir()
@@ -1008,9 +1009,9 @@ func TestCodexProviderColdIncrementalStagesRetryCursorVersions(t *testing.T) {
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229ed"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/home/user/code/api", "codex_cli_rs", tsEarly,
+			uuid, "/home/user/code/api", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
 		testjsonl.CodexMsgJSON("user", "persisted request", "2024-01-01T10:00:02Z"),
 		codexEventMsgJSON("task_complete", "2024-01-01T10:00:03Z"),
 	)
@@ -1083,9 +1084,9 @@ func TestCodexProviderParseIncrementalSuccess(t *testing.T) {
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e4"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/home/user/code/api", "codex_cli_rs", tsEarly,
+			uuid, "/home/user/code/api", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
 		testjsonl.CodexMsgJSON("user", "initial request", "2024-01-01T10:00:02Z"),
 		codexEventMsgJSON("task_complete", "2024-01-01T10:00:03Z"),
 	)
@@ -1197,9 +1198,9 @@ func TestCodexProviderTokenCountCursorParity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			prefix := testjsonl.JoinJSONL(
 				testjsonl.CodexSessionMetaJSON(
-					tc.uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+					tc.uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 				),
-				testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
+				testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
 				testjsonl.CodexMsgJSON("user", "measure usage", "2024-01-01T10:00:02Z"),
 				testjsonl.CodexMsgJSON("assistant", "prefix answer", "2024-01-01T10:00:03Z"),
 				testjsonl.CodexTokenCountJSON("2024-01-01T10:00:04Z", 100_000, 250, 64_000),
@@ -1302,11 +1303,11 @@ func TestCodexProviderParseIncrementalInboundAgentMessage(t *testing.T) {
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSubagentSessionMetaJSON(
 			uuid, "01900000-0000-7000-8000-000000000001",
-			"/tmp/project", "user", tsEarly,
+			"/tmp/project", "user", testkit.TimeEarly,
 		),
 		testjsonl.CodexAgentMessageJSON(
 			"/root", "/root/worker", "Task received from parent.",
-			"Inspect the parser.", tsEarlyS1,
+			"Inspect the parser.", testkit.TimeEarlyS1,
 		),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, initial)
@@ -1328,7 +1329,7 @@ func TestCodexProviderParseIncrementalInboundAgentMessage(t *testing.T) {
 
 	tail := testjsonl.CodexAgentMessageJSON(
 		"/root", "/root/worker", "Follow-up received from parent.",
-		"Check incremental parsing too.", tsEarlyS5,
+		"Check incremental parsing too.", testkit.TimeEarlyS5,
 	) + "\n"
 	appendCodexProviderContent(t, path, tail)
 	currentFingerprint, err := provider.Fingerprint(
@@ -1369,7 +1370,7 @@ func TestCodexProviderParseIncrementalNoLifecycleMarker(t *testing.T) {
 	require.NoError(t, err)
 
 	tail := testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("assistant", "tail answer", tsLate),
+		testjsonl.CodexMsgJSON("assistant", "tail answer", testkit.TimeLate),
 	)
 	appendCodexProviderContent(t, path, tail)
 	currentFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1397,9 +1398,9 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229eb"
 	path := writeCodexProviderSessionContent(t, root, uuid, testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/work/project", "codex_cli_rs", tsEarly),
+		testjsonl.CodexSessionMetaJSON(uuid, "/work/project", "codex_cli_rs", testkit.TimeEarly),
 		`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-1"}}`,
-		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "<command-name>/model</command-name>", testkit.TimeEarlyS1),
 		`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-1"}}`,
 	))
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
@@ -1453,7 +1454,7 @@ func TestCodexProviderParseIncrementalStagesCursorWithoutMessages(t *testing.T) 
 	assert.Equal(t, "task_started", seed.lastTaskEvent)
 	assert.True(t, seed.importedTurn)
 	require.NotEmpty(t, outcome.NextCursor)
-	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<system-reminder>context</system-reminder> repair", tsEarlyS5)))
+	appendCodexProviderContent(t, path, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "<system-reminder>context</system-reminder> repair", testkit.TimeEarlyS5)))
 	nextFingerprint, err := provider.Fingerprint(t.Context(), source)
 	require.NoError(t, err)
 	for _, cursor := range [][]byte{outcome.NextCursor, nil} {
@@ -1516,11 +1517,11 @@ func TestCodexProviderParseIncrementalUnsafePartialOffset(t *testing.T) {
 	root := t.TempDir()
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e7"
 	messageLine := testjsonl.CodexMsgJSON(
-		"user", "record completed after the first parse", tsEarlyS1,
+		"user", "record completed after the first parse", testkit.TimeEarlyS1,
 	)
 	cut := len(messageLine) / 2
 	partial := testjsonl.CodexSessionMetaJSON(
-		uuid, "/home/user/code/api", "codex_cli_rs", tsEarly,
+		uuid, "/home/user/code/api", "codex_cli_rs", testkit.TimeEarly,
 	) + "\n" + messageLine[:cut]
 	path := writeCodexProviderSessionContent(t, root, uuid, partial)
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
@@ -1582,10 +1583,10 @@ func TestCodexProviderParseIncrementalStagesCompleteRecordsOnly(t *testing.T) {
 	require.NoError(t, err)
 
 	completeRecord := testjsonl.CodexMsgJSON(
-		"assistant", "complete tail record", tsLate,
+		"assistant", "complete tail record", testkit.TimeLate,
 	) + "\n"
 	deferredRecord := testjsonl.CodexMsgJSON(
-		"user", "partial record completed later", tsLateS5,
+		"user", "partial record completed later", testkit.TimeLateS5,
 	)
 	deferredCut := len(deferredRecord) / 2
 	appendCodexProviderContent(
@@ -1667,7 +1668,7 @@ func TestCodexProviderParseIncrementalValidEOFNeedsFullParse(t *testing.T) {
 	require.NoError(t, err)
 
 	unterminatedRecord := testjsonl.CodexMsgJSON(
-		"assistant", "valid record without newline", tsLate,
+		"assistant", "valid record without newline", testkit.TimeLate,
 	)
 	appendCodexProviderContent(t, path, unterminatedRecord)
 	currentFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1713,10 +1714,10 @@ func TestCodexProviderParseIncrementalFallbackDoesNotStage(t *testing.T) {
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229e9"
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/home/user/code/api", "codex_cli_rs", tsEarly,
+			uuid, "/home/user/code/api", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "initial request", tsEarlyS1),
-		testjsonl.CodexMsgJSON("assistant", "initial answer", tsLate),
+		testjsonl.CodexMsgJSON("user", "initial request", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "initial answer", testkit.TimeLate),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, initial)
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
@@ -1728,7 +1729,7 @@ func TestCodexProviderParseIncrementalFallbackDoesNotStage(t *testing.T) {
 	require.True(t, ok)
 
 	tail := testjsonl.JoinJSONL(
-		testjsonl.CodexTokenCountJSON(tsLateS5, 100_000, 250, 64_000),
+		testjsonl.CodexTokenCountJSON(testkit.TimeLateS5, 100_000, 250, 64_000),
 	)
 	appendCodexProviderContent(t, path, tail)
 	currentFingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -1769,12 +1770,12 @@ func TestCodexProviderColdSeedErrorDoesNotStage(t *testing.T) {
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229f0"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "persisted request", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "persisted request", testkit.TimeEarlyS1),
 	)
 	tail := testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("assistant", "new answer", tsLate),
+		testjsonl.CodexMsgJSON("assistant", "new answer", testkit.TimeLate),
 	)
 	path := writeCodexProviderSessionContent(t, root, uuid, prefix+tail)
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
@@ -1935,9 +1936,9 @@ func TestCodexProviderDiscoverEachIncludesNoncanonicalRollout(t *testing.T) {
 	uuid := "019eb791-cf7d-75c1-8439-9ed74c1229ef"
 	content := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "Restore this session", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "Restore this session", testkit.TimeEarlyS1),
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
@@ -2087,9 +2088,9 @@ func TestCodexProviderFindSourceAcceptsLegacyShapedStoredPath(t *testing.T) {
 			sessionID,
 			"/home/user/code/api",
 			"codex_cli_rs",
-			tsEarly,
+			testkit.TimeEarly,
 		),
-		testjsonl.CodexMsgJSON("user", "Add tests", tsEarlyS1),
+		testjsonl.CodexMsgJSON("user", "Add tests", testkit.TimeEarlyS1),
 	)
 	require.NoError(t, os.MkdirAll(filepath.Dir(sourcePath), 0o755))
 	require.NoError(t, os.WriteFile(sourcePath, []byte(content), 0o644))
@@ -2248,8 +2249,8 @@ func writeCodexProviderSession(
 ) string {
 	t.Helper()
 	content := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/home/user/code/api", "codex_cli_rs", tsEarly),
-		testjsonl.CodexMsgJSON("user", prompt, tsEarlyS1),
+		testjsonl.CodexSessionMetaJSON(uuid, "/home/user/code/api", "codex_cli_rs", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("user", prompt, testkit.TimeEarlyS1),
 	)
 	return writeCodexProviderSessionContent(t, root, uuid, content)
 }
@@ -2260,8 +2261,8 @@ func writeCodexProviderArchivedSession(
 ) string {
 	t.Helper()
 	content := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(uuid, "/home/user/code/archive", "codex_cli_rs", tsEarly),
-		testjsonl.CodexMsgJSON("user", prompt, tsEarlyS1),
+		testjsonl.CodexSessionMetaJSON(uuid, "/home/user/code/archive", "codex_cli_rs", testkit.TimeEarly),
+		testjsonl.CodexMsgJSON("user", prompt, testkit.TimeEarlyS1),
 	)
 	path := filepath.Join(root, "rollout-2026-06-11T12-44-06-"+uuid+".jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -2315,11 +2316,11 @@ func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *te
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f9"
 	prefix := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs", tsEarly,
+			uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly,
 		),
-		testjsonl.CodexTurnContextJSON("gpt-5.4", tsEarlyS1),
-		testjsonl.CodexMsgJSON("user", "first request", tsEarlyS1),
-		testjsonl.CodexMsgJSON("assistant", "first response", tsEarlyS5),
+		testjsonl.CodexTurnContextJSON("gpt-5.4", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("user", "first request", testkit.TimeEarlyS1),
+		testjsonl.CodexMsgJSON("assistant", "first response", testkit.TimeEarlyS5),
 	)
 
 	t.Run("user without a new assistant blocks committed target", func(t *testing.T) {
@@ -2332,8 +2333,8 @@ func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *te
 		require.NoError(t, err)
 
 		tail := testjsonl.JoinJSONL(
-			testjsonl.CodexMsgJSON("user", "second request", tsLate),
-			testjsonl.CodexTokenCountJSON(tsLateS5, 100_000, 250, 64_000),
+			testjsonl.CodexMsgJSON("user", "second request", testkit.TimeLate),
+			testjsonl.CodexTokenCountJSON(testkit.TimeLateS5, 100_000, 250, 64_000),
 		)
 		appendCodexProviderContent(t, path, tail)
 		fingerprint, err := provider.Fingerprint(t.Context(), source)
@@ -2373,8 +2374,8 @@ func TestCodexProviderIncrementalUserBoundaryDoesNotBackfillCommittedUsage(t *te
 		require.NoError(t, err)
 
 		tail := testjsonl.JoinJSONL(
-			testjsonl.CodexMsgJSON("user", "second request", tsLate),
-			testjsonl.CodexMsgJSON("assistant", "second response", tsLateS5),
+			testjsonl.CodexMsgJSON("user", "second request", testkit.TimeLate),
+			testjsonl.CodexMsgJSON("assistant", "second response", testkit.TimeLateS5),
 			testjsonl.CodexTokenCountJSON("2026-08-02T09:00:06Z", 100_000, 250, 64_000),
 		)
 		appendCodexProviderContent(t, path, tail)
@@ -2468,8 +2469,8 @@ func TestCodexLabeledRunDiscoveryAndParse(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			home := filepath.Join(root, filepath.FromSlash(tc.homeDir))
-			meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly)
-			path := writeCodexProviderSessionContent(t, filepath.Join(home, "sessions"), id, testjsonl.JoinJSONL(meta, testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1)))
+			meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", testkit.TimeEarly)
+			path := writeCodexProviderSessionContent(t, filepath.Join(home, "sessions"), id, testjsonl.JoinJSONL(meta, testjsonl.CodexMsgJSON("user", "hello", testkit.TimeEarlyS1)))
 			if tc.metadata != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(home, CodexRunMetadataFilename), []byte(tc.metadata), 0o600))
 			}
@@ -2505,7 +2506,7 @@ func TestCodexDirectRunRootPreferredOverOrdinaryCopy(t *testing.T) {
 	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	root := t.TempDir()
-	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly), testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1))
+	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", testkit.TimeEarly), testjsonl.CodexMsgJSON("user", "hello", testkit.TimeEarlyS1))
 	runRoot := filepath.Join(root, "z", ".codex-run-v1-abc", "sessions")
 	run := writeCodexProviderSessionContent(t, runRoot, id, content)
 	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(runRoot), CodexRunMetadataFilename), []byte(`{"label":"team/case"}`), 0o600))
@@ -2533,7 +2534,7 @@ func TestCodexLookupAndDiscoverySelectCopies(t *testing.T) {
 	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e1"
 	root := t.TempDir()
-	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly))
+	content := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", testkit.TimeEarly))
 	older := writeCodexProviderSessionContent(t, filepath.Join(root, "team", "older", ".codex-run-v1-abc", "sessions"), id, content)
 	ordinary := writeCodexProviderSessionContent(t, root, id, content)
 	provider, ok := newTestProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
@@ -2571,8 +2572,8 @@ func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
 	root := t.TempDir()
 	home := filepath.Join(root, "team", ".codex-run-v1-test")
 	const id = "019eb791-cf7d-75c1-8439-9ed74c1229e2"
-	meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", tsEarly)
-	writeCodexProviderSessionContent(t, filepath.Join(home, "sessions"), id, testjsonl.JoinJSONL(meta, testjsonl.CodexMsgJSON("user", "hello", tsEarlyS1)))
+	meta := testjsonl.CodexSessionMetaJSON(id, "/work/project", "codex_exec", testkit.TimeEarly)
+	writeCodexProviderSessionContent(t, filepath.Join(home, "sessions"), id, testjsonl.JoinJSONL(meta, testjsonl.CodexMsgJSON("user", "hello", testkit.TimeEarlyS1)))
 	metadataPath := filepath.Join(home, CodexRunMetadataFilename)
 	require.NoError(t, os.WriteFile(metadataPath, []byte(`{"label":"team/case"}`), 0o600))
 	t.Cleanup(func() { assert.NoError(t, os.Chmod(metadataPath, 0o600)) })
@@ -2599,8 +2600,8 @@ func TestCodexRecordedLabelReadErrorRetries(t *testing.T) {
 func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c1229f9"
 	reasoningRow := `{"timestamp":"2024-01-01T10:01:00Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"thinking"}]}}`
-	count := testjsonl.CodexTokenCountJSON(tsLateS5, 100_000, 250, 64_000)
-	count2 := testjsonl.CodexTokenCountJSON(tsLateS5, 110_000, 300, 64_000)
+	count := testjsonl.CodexTokenCountJSON(testkit.TimeLateS5, 100_000, 250, 64_000)
+	count2 := testjsonl.CodexTokenCountJSON(testkit.TimeLateS5, 110_000, 300, 64_000)
 	pending, reasoning := 1, 2
 	for _, tc := range []struct {
 		name               string
@@ -2611,7 +2612,7 @@ func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 		messages           int
 	}{
 		{"reasoning newest", []string{count}, &pending, &reasoning, IncrementalApplied, &reasoning, 0},
-		{"new response", []string{testjsonl.CodexMsgJSON("assistant", "new", tsLate), count, count2}, &pending, &reasoning, IncrementalApplied, &pending, 1},
+		{"new response", []string{testjsonl.CodexMsgJSON("assistant", "new", testkit.TimeLate), count, count2}, &pending, &reasoning, IncrementalApplied, &pending, 1},
 		{"no target exact", []string{count}, nil, nil, IncrementalApplied, nil, 1},
 		// The first count consumes the pending target; the next needs a full parse.
 		{"second count", []string{count, count2}, &pending, nil, IncrementalNeedsFullParse, nil, 0},
@@ -2619,12 +2620,12 @@ func TestCodexProviderIncrementalStoredUsageTargets(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			rows := []string{
-				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", tsEarly),
-				testjsonl.CodexMsgJSON("user", "question", tsEarlyS1),
+				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", testkit.TimeEarly),
+				testjsonl.CodexMsgJSON("user", "question", testkit.TimeEarlyS1),
 			}
 			startOrdinal := 1
 			if tc.pending != nil {
-				rows = append(rows, testjsonl.CodexMsgJSON("assistant", "answer", tsEarlyS5))
+				rows = append(rows, testjsonl.CodexMsgJSON("assistant", "answer", testkit.TimeEarlyS5))
 				startOrdinal++
 			}
 			if tc.reasoning != nil {

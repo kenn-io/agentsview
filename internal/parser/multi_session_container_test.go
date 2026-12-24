@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 const fakeContainerHash = "container-hash"
@@ -78,18 +79,6 @@ func fakeContainerPath(t *testing.T) string {
 	container := filepath.Join(t.TempDir(), "threads.db")
 	require.NoError(t, os.WriteFile(container, nil, 0o600))
 	return container
-}
-
-func collectParseEach(
-	t *testing.T, provider Provider, req ParseRequest,
-) (ParseOutcome, []ParseResultOutcome, error) {
-	t.Helper()
-	var got []ParseResultOutcome
-	outcome, err := ParseEach(t.Context(), provider, req, func(r ParseResultOutcome) error {
-		got = append(got, r)
-		return nil
-	})
-	return outcome, got, err
 }
 
 func TestMultiSessionContainerParseEachMatchesParse(t *testing.T) {
@@ -283,7 +272,7 @@ func TestSQLiteContainerPathForEventIgnoresFramelessWAL(t *testing.T) {
 		{name: "missing WAL", event: "-wal"},
 		{name: "empty WAL", wal: []byte{}, event: "-wal"},
 		{name: "header-only WAL", wal: make([]byte, 32), event: "-wal"},
-		{name: "WAL with frames", wal: []byte(walWithFramesFixture), event: "-wal", wantOK: true},
+		{name: "WAL with frames", wal: []byte(testkit.WALWithFrames), event: "-wal", wantOK: true},
 		{name: "database file", event: "", wantOK: true},
 		{name: "journal", event: "-journal", wantOK: true},
 		{name: "deleted database WAL", noDB: true, event: "-wal", wantOK: true},

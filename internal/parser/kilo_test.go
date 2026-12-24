@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
 func TestKiloProviderParseRelabelsOpenCodeSession(t *testing.T) {
@@ -15,7 +16,7 @@ func TestKiloProviderParseRelabelsOpenCodeSession(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_kilo.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_kilo",
 		"parentID":  "ses_parent",
 		"directory": "/home/user/code/kiloapp",
@@ -25,7 +26,7 @@ func TestKiloProviderParseRelabelsOpenCodeSession(t *testing.T) {
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_kilo", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -35,7 +36,7 @@ func TestKiloProviderParseRelabelsOpenCodeSession(t *testing.T) {
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "prt_1.json",
 	), map[string]any{
 		"id":        "prt_1",
@@ -82,7 +83,7 @@ func TestKiloProviderDiscoversSessions(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_kilo.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_kilo",
 		"directory": "/home/user/code/kiloapp",
 		"time": map[string]any{
@@ -121,7 +122,7 @@ func TestKiloSQLiteVirtualPathRoundTrips(t *testing.T) {
 func TestKiloSQLiteProjectionWithoutSequence(t *testing.T) {
 	for _, projection := range []bool{false, true} {
 		t.Run(fmt.Sprint("projection=", projection), func(t *testing.T) {
-			path, seed, writer := newTestDB(t)
+			path, seed, writer := opencodefixture.NewDB(t)
 			t.Cleanup(func() { writer.Close() })
 			seed.AddProject("project-a", "/workspace/project-a")
 			seed.AddSession("ses_kilo", "project-a", "", "", 1700000000000, 1700000060000)

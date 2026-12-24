@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // parseClaudeWebSearchRequests parses lines as a Claude transcript and
@@ -18,7 +19,7 @@ func parseClaudeWebSearchRequests(
 	t *testing.T, filename string, lines []string,
 ) map[string]int {
 	t.Helper()
-	path := createTestFile(t, filename, strings.Join(lines, "\n"))
+	path := testkit.CreateFile(t, filename, strings.Join(lines, "\n"))
 	results, err := parseClaudeSession(path, "proj", "local")
 	require.NoError(t, err)
 	require.NotEmpty(t, results)
@@ -295,7 +296,7 @@ func TestClaudeWebSearchAnnotationPreservesOtherUsageFields(t *testing.T) {
 			`"tool_use_id":"toolu_s1","content":"hits"}]},` +
 			`"toolUseResult":{"query":"q","searchCount":2}}`,
 	}
-	path := createTestFile(t, "websearch-fields.jsonl", strings.Join(lines, "\n"))
+	path := testkit.CreateFile(t, "websearch-fields.jsonl", strings.Join(lines, "\n"))
 	results, err := parseClaudeSession(path, "proj", "local")
 	require.NoError(t, err)
 	require.NotEmpty(t, results)

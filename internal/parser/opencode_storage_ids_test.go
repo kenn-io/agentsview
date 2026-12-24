@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
 )
 
 func TestOpenCodeStorageFingerprintMatchesNames(t *testing.T) {
@@ -49,8 +50,8 @@ func TestOpenCodeStorageFingerprintMatchesNamesWithoutReadingMessages(t *testing
 	root := t.TempDir()
 	session := filepath.Join(root, "storage", "session", "global", "ses.json")
 	message := filepath.Join(root, "storage", "message", "ses", "msg.json")
-	writeOpenCodeStorageFile(t, session, map[string]any{"id": "ses"})
-	writeOpenCodeStorageFile(t, message, map[string]any{"id": "msg"})
+	opencodefixture.WriteStorageFile(t, session, map[string]any{"id": "ses"})
+	opencodefixture.WriteStorageFile(t, message, map[string]any{"id": "msg"})
 	require.NoError(t, os.Chmod(message, 0))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(message, 0o600)) })
 	hash := buildOpenCodeStorageFingerprintWithSession(&openCodeStorageFingerprintSession{ID: "ses"}, []openCodeMessageRow{{id: "msg"}}, nil)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 type rawCaptureTestProvider struct {
@@ -128,13 +129,6 @@ func TestDiscoverRawCaptureSourcesCollectsProviderStream(t *testing.T) {
 		{Provider: AgentClaude, Key: "b"},
 	}, discovery.Sources)
 	assert.Equal(t, 1, provider.streamCalls)
-}
-
-func canonicalRawCaptureTestPath(t *testing.T, path string) string {
-	t.Helper()
-	canonical, err := filepath.EvalSymlinks(path)
-	require.NoError(t, err)
-	return canonical
 }
 
 func TestResolveRawCapturePlanLeavesUnsupportedProviderUntouched(t *testing.T) {
@@ -368,8 +362,8 @@ func TestClaudeProviderPlansAndParsesNestedToolResults(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(toolResultPath), 0o755))
 	fullOutput := "full nested output\n"
 	require.NoError(t, os.WriteFile(toolResultPath, []byte(fullOutput), 0o600))
-	resultPathJSON := mustJSONString(t, toolResultPath)
-	persistedContentJSON := mustJSONString(t,
+	resultPathJSON := testkit.MustJSONString(t, toolResultPath)
+	persistedContentJSON := testkit.MustJSONString(t,
 		"<persisted-output>\n"+
 			"Output too large. Full output saved to: "+toolResultPath+
 			"\n\nPreview (first 2KB):\npreview only\n</persisted-output>")
@@ -389,15 +383,15 @@ func TestClaudeProviderPlansAndParsesNestedToolResults(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, supported)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, root), plan.ConfiguredRoot)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, root), plan.CaptureRoot)
+	assert.Equal(t, testkit.CanonicalPath(t, root), plan.ConfiguredRoot)
+	assert.Equal(t, testkit.CanonicalPath(t, root), plan.CaptureRoot)
 	assert.Equal(t, sources[0].Key, plan.SourceKey)
 	require.Len(t, plan.Entries, 2)
 	assert.Equal(t, "project/session.jsonl", plan.Entries[0].Path)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, sourcePath), plan.Entries[0].LocalPath)
+	assert.Equal(t, testkit.CanonicalPath(t, sourcePath), plan.Entries[0].LocalPath)
 	assert.True(t, plan.Entries[0].Appendable)
 	assert.Equal(t, "project/session/tool-results/batches/result.txt", plan.Entries[1].Path)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, toolResultPath), plan.Entries[1].LocalPath)
+	assert.Equal(t, testkit.CanonicalPath(t, toolResultPath), plan.Entries[1].LocalPath)
 	assert.False(t, plan.Entries[1].Appendable)
 
 	parsed, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0]})
@@ -432,15 +426,15 @@ func TestCodexProviderPlansTranscriptWithOptionalIndex(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, supported)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, root), plan.ConfiguredRoot)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, base), plan.CaptureRoot)
+	assert.Equal(t, testkit.CanonicalPath(t, root), plan.ConfiguredRoot)
+	assert.Equal(t, testkit.CanonicalPath(t, base), plan.CaptureRoot)
 	assert.Equal(t, sources[0].Key, plan.SourceKey)
 	require.Len(t, plan.Entries, 2)
 	assert.Equal(t, "session_index.jsonl", plan.Entries[0].Path)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, indexPath), plan.Entries[0].LocalPath)
+	assert.Equal(t, testkit.CanonicalPath(t, indexPath), plan.Entries[0].LocalPath)
 	assert.False(t, plan.Entries[0].Appendable)
 	assert.Equal(t, "sessions/2026/08/25/"+filepath.Base(sourcePath), plan.Entries[1].Path)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, sourcePath), plan.Entries[1].LocalPath)
+	assert.Equal(t, testkit.CanonicalPath(t, sourcePath), plan.Entries[1].LocalPath)
 	assert.True(t, plan.Entries[1].Appendable)
 
 	require.NoError(t, os.Remove(indexPath))
@@ -483,11 +477,11 @@ func TestCodexProviderPlansForkWithReplayParent(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
 	const childID = "22222222-2222-4222-8222-222222222222"
 	const parentID = "11111111-1111-4111-8111-111111111111"
-	parentPath := canonicalRawCaptureTestPath(t,
+	parentPath := testkit.CanonicalPath(t,
 		writeCodexProviderSession(t, root, parentID, "parent task"))
-	pagePath := canonicalRawCaptureTestPath(t,
+	pagePath := testkit.CanonicalPath(t,
 		writeCodexProviderSession(t, root, parentID+"_aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "page task"))
-	childPath := canonicalRawCaptureTestPath(t,
+	childPath := testkit.CanonicalPath(t,
 		writeCodexProviderSessionContent(t, root, childID,
 			`{"type":"session_meta","payload":{"id":"`+childID+`","forked_from_id":"`+parentID+`"}}`+"\n",
 		))
@@ -520,7 +514,7 @@ func TestCodexProviderPlansForkCaptureWithoutReplayParent(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "sessions")
 	const childID = "22222222-2222-4222-8222-222222222222"
 	const parentID = "11111111-1111-4111-8111-111111111111"
-	childPath := canonicalRawCaptureTestPath(t,
+	childPath := testkit.CanonicalPath(t,
 		writeCodexProviderSessionContent(t, root, childID,
 			`{"type":"session_meta","payload":{"id":"`+childID+`","forked_from_id":"`+parentID+`"}}`+"\n",
 		))
@@ -563,8 +557,8 @@ func TestCodexProviderPlansForkWithAliasedReplayParent(t *testing.T) {
 		captured = append(captured, entry.LocalPath)
 	}
 	assert.ElementsMatch(t, []string{
-		canonicalRawCaptureTestPath(t, parentPath),
-		canonicalRawCaptureTestPath(t, childPath),
+		testkit.CanonicalPath(t, parentPath),
+		testkit.CanonicalPath(t, childPath),
 	}, captured, "each physical transcript should be captured once")
 }
 
@@ -595,8 +589,8 @@ func TestClaudeProviderPlansThroughSymlinkedRoot(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, supported)
 	require.Len(t, plan.Entries, 1)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, realRoot), plan.ConfiguredRoot)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, sourcePath), plan.Entries[0].LocalPath)
+	assert.Equal(t, testkit.CanonicalPath(t, realRoot), plan.ConfiguredRoot)
+	assert.Equal(t, testkit.CanonicalPath(t, sourcePath), plan.Entries[0].LocalPath)
 }
 
 func TestCodexProviderPlansThroughSymlinkedRoot(t *testing.T) {
@@ -635,11 +629,11 @@ func TestCodexProviderPlansThroughSymlinkedRoot(t *testing.T) {
 
 	require.NoError(t, err)
 	require.True(t, supported)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, realRoot), plan.ConfiguredRoot)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, base), plan.CaptureRoot)
+	assert.Equal(t, testkit.CanonicalPath(t, realRoot), plan.ConfiguredRoot)
+	assert.Equal(t, testkit.CanonicalPath(t, base), plan.CaptureRoot)
 	require.Len(t, plan.Entries, 2)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, indexPath), plan.Entries[0].LocalPath)
-	assert.Equal(t, canonicalRawCaptureTestPath(t, realSource), plan.Entries[1].LocalPath)
+	assert.Equal(t, testkit.CanonicalPath(t, indexPath), plan.Entries[0].LocalPath)
+	assert.Equal(t, testkit.CanonicalPath(t, realSource), plan.Entries[1].LocalPath)
 }
 
 func TestTraeXProviderDoesNotOptIntoRawCapture(t *testing.T) {

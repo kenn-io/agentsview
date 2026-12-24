@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestOpenHandsProviderSourceMethods(t *testing.T) {
@@ -20,7 +21,7 @@ func TestOpenHandsProviderSourceMethods(t *testing.T) {
 		t, root, dirName, sessionID, "provider question",
 	)
 	openHandsProviderWriteInvalidSession(t, root, "missing-events")
-	writeSourceFile(t, filepath.Join(root, "notes.txt"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "notes.txt"), "{}\n")
 
 	provider, ok := newTestProvider(AgentOpenHands, ProviderConfig{
 		Roots:   []string{root},

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func writeKimiWireJSONL(
@@ -101,13 +102,13 @@ func TestParseKimiSession_Basic(t *testing.T) {
 		"myproject", AgentKimi,
 	)
 	assert.Equal(t, "Hello Kimi", sess.FirstMessage)
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	assert.Equal(t, 1, sess.UserMessageCount)
 
 	wantStart := time.Unix(1704067200, 0)
-	assertTimestamp(t, sess.StartedAt, wantStart)
+	testkit.AssertTimestamp(t, sess.StartedAt, wantStart)
 	wantEnd := time.Unix(1704067202, 0)
-	assertTimestamp(t, sess.EndedAt, wantEnd)
+	testkit.AssertTimestamp(t, sess.EndedAt, wantEnd)
 
 	require.Len(t, msgs, 2)
 	assertMessage(t, msgs[0], RoleUser, "Hello Kimi")
@@ -453,20 +454,20 @@ func TestParseKimiSession_MessageTimestamps(t *testing.T) {
 	require.Len(t, msgs, 4)
 
 	// User message gets timestamp from TurnBegin record.
-	assertTimestamp(t, msgs[0].Timestamp,
+	testkit.AssertTimestamp(t, msgs[0].Timestamp,
 		time.Unix(1704067200, 0))
 
 	// Assistant (flushed by ToolResult) gets first content
 	// timestamp (ContentPart at :01, not ToolCall at :02).
-	assertTimestamp(t, msgs[1].Timestamp,
+	testkit.AssertTimestamp(t, msgs[1].Timestamp,
 		time.Unix(1704067201, 0))
 
 	// Tool result gets timestamp from ToolResult record.
-	assertTimestamp(t, msgs[2].Timestamp,
+	testkit.AssertTimestamp(t, msgs[2].Timestamp,
 		time.Unix(1704067203, 0))
 
 	// Final assistant gets timestamp from its ContentPart.
-	assertTimestamp(t, msgs[3].Timestamp,
+	testkit.AssertTimestamp(t, msgs[3].Timestamp,
 		time.Unix(1704067204, 0))
 }
 
@@ -492,7 +493,7 @@ func TestParseKimiSession_EmptyFragmentTimestamp(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Len(t, msgs, 3)
-		assertTimestamp(t, msgs[2].Timestamp,
+		testkit.AssertTimestamp(t, msgs[2].Timestamp,
 			time.Unix(1704067211, 0))
 	})
 
@@ -516,7 +517,7 @@ func TestParseKimiSession_EmptyFragmentTimestamp(t *testing.T) {
 		)
 		require.NoError(t, err)
 		require.Len(t, msgs, 2)
-		assertTimestamp(t, msgs[1].Timestamp,
+		testkit.AssertTimestamp(t, msgs[1].Timestamp,
 			time.Unix(1704067205, 0))
 	})
 }
@@ -729,7 +730,7 @@ func TestParseKimiSession_NewLayoutSessionID(t *testing.T) {
 		"myproject", AgentKimi,
 	)
 	assert.Equal(t, "Hello Kimi Code", sess.FirstMessage)
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	require.Len(t, msgs, 2)
 	assertMessage(t, msgs[0], RoleUser, "Hello Kimi Code")
 	assertMessage(t, msgs[1], RoleAssistant, "Hi there!")
@@ -761,7 +762,7 @@ func TestParseKimiSession_NativeKimiCodeEvents(t *testing.T) {
 		"myproject", AgentKimi,
 	)
 	assert.Equal(t, "hello", sess.FirstMessage)
-	assertMessageCount(t, sess.MessageCount, 2)
+	testkit.AssertMessageCount(t, sess.MessageCount, 2)
 	assert.Equal(t, 1, sess.UserMessageCount)
 	assert.Equal(t, 37, sess.TotalOutputTokens)
 	assert.Equal(t, 16190, sess.PeakContextTokens)
@@ -770,7 +771,7 @@ func TestParseKimiSession_NativeKimiCodeEvents(t *testing.T) {
 
 	require.Len(t, msgs, 2)
 	assertMessage(t, msgs[0], RoleUser, "hello")
-	assertTimestamp(t, msgs[0].Timestamp,
+	testkit.AssertTimestamp(t, msgs[0].Timestamp,
 		time.UnixMilli(1782012666987))
 
 	assert.Equal(t, RoleAssistant, msgs[1].Role)
@@ -789,7 +790,7 @@ func TestParseKimiSession_NativeKimiCodeEvents(t *testing.T) {
 	assert.JSONEq(t, `{"input_tokens":1598,"output_tokens":37,"cache_read_input_tokens":14592,"cache_creation_input_tokens":0}`,
 		string(msgs[1].TokenUsage),
 	)
-	assertTimestamp(t, msgs[1].Timestamp,
+	testkit.AssertTimestamp(t, msgs[1].Timestamp,
 		time.UnixMilli(1782012668557))
 }
 

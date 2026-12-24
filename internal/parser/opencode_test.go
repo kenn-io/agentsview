@@ -7,13 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/opencodefixture"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // parseOpenCodeAll parses every session in an OpenCode SQLite database using
@@ -39,213 +40,6 @@ func parseOpenCodeAll(dbPath, machine string) ([]ParseResult, error) {
 	return out, nil
 }
 
-// openCodeSchema matches the real OpenCode database schema.
-// Role and part type live inside the JSON data columns.
-const openCodeSchema = `
-CREATE TABLE project (
-	id TEXT PRIMARY KEY,
-	worktree TEXT NOT NULL,
-	time_created INTEGER NOT NULL DEFAULT 0,
-	time_updated INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE session (
-	id TEXT PRIMARY KEY,
-	project_id TEXT NOT NULL,
-	parent_id TEXT,
-	title TEXT,
-	directory TEXT NOT NULL DEFAULT '',
-	time_created INTEGER NOT NULL,
-	time_updated INTEGER NOT NULL,
-	FOREIGN KEY (project_id) REFERENCES project(id)
-);
-
-CREATE TABLE message (
-	id TEXT PRIMARY KEY,
-	session_id TEXT NOT NULL,
-	time_created INTEGER NOT NULL,
-	time_updated INTEGER NOT NULL,
-	data TEXT NOT NULL,
-	FOREIGN KEY (session_id) REFERENCES session(id)
-);
-
-CREATE TABLE part (
-	id TEXT PRIMARY KEY,
-	message_id TEXT NOT NULL,
-	session_id TEXT NOT NULL,
-	time_created INTEGER NOT NULL,
-	time_updated INTEGER NOT NULL,
-	data TEXT NOT NULL,
-	FOREIGN KEY (message_id) REFERENCES message(id)
-);
-
--- SQLite does not index a foreign key automatically. Production OpenCode
--- declares these, and the per-session freshness lookups depend on them, so the
--- fixture must carry them or plan assertions prove nothing.
-CREATE INDEX message_session_time_created_id_idx
-	ON message (session_id, time_created, id);
-CREATE INDEX part_session_idx ON part (session_id);
-CREATE INDEX part_message_id_id_idx ON part (message_id, id);
-`
-
-func assertEq[T comparable](t *testing.T, name string, got, want T) {
-	t.Helper()
-	assert.Equal(t, want, got, name)
-}
-
-type openCodeSeedExecer interface {
-	Exec(query string, args ...any) (sql.Result, error)
-}
-
-type OpenCodeSeeder struct {
-	db   *sql.DB
-	exec openCodeSeedExecer
-	t    *testing.T
-}
-
-func (s *OpenCodeSeeder) executor() openCodeSeedExecer {
-	if s.exec != nil {
-		return s.exec
-	}
-	return s.db
-}
-
-func (s *OpenCodeSeeder) InTransaction(ctx context.Context, seed func(*OpenCodeSeeder)) {
-	s.t.Helper()
-	tx, err := s.db.BeginTx(ctx, nil)
-	require.NoError(s.t, err, "begin seed transaction")
-	defer func() { _ = tx.Rollback() }()
-
-	seed(&OpenCodeSeeder{db: s.db, exec: tx, t: s.t})
-	require.NoError(s.t, tx.Commit(), "commit seed transaction")
-}
-
-func (s *OpenCodeSeeder) AddProject(id, worktree string) {
-	s.t.Helper()
-	_, err := s.executor().Exec(`INSERT INTO project (id, worktree) VALUES (?, ?)`, id, worktree)
-	require.NoError(s.t, err, "add project")
-}
-
-func (s *OpenCodeSeeder) AddSession(id, projectID, parentID, title string, timeCreated, timeUpdated int64) {
-	s.t.Helper()
-
-	var pID, tStr any
-	if parentID != "" {
-		pID = parentID
-	}
-	if title != "" {
-		tStr = title
-	}
-
-	// Omit directory so the same helper works on legacy schemas that
-	// lack the column; modern fixtures default directory to ''.
-	_, err := s.executor().Exec(
-		`INSERT INTO session
-			(id, project_id, parent_id, title, time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?)`,
-		id, projectID, pID, tStr, timeCreated, timeUpdated,
-	)
-	require.NoError(s.t, err, "add session")
-}
-
-func (s *OpenCodeSeeder) AddSessionDirectory(
-	id, projectID, parentID, title, directory string,
-	timeCreated, timeUpdated int64,
-) {
-	s.t.Helper()
-
-	var pID, tStr any
-	if parentID != "" {
-		pID = parentID
-	}
-	if title != "" {
-		tStr = title
-	}
-
-	_, err := s.executor().Exec(
-		`INSERT INTO session
-			(id, project_id, parent_id, title, directory,
-			 time_created, time_updated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		id, projectID, pID, tStr, directory, timeCreated, timeUpdated,
-	)
-	require.NoError(s.t, err, "add session with directory")
-}
-
-func (s *OpenCodeSeeder) AddMessage(id, sessionID string, timeCreated, timeUpdated int64, data string) {
-	s.t.Helper()
-	_, err := s.executor().Exec(`INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)`,
-		id, sessionID, timeCreated, timeUpdated, data)
-	require.NoError(s.t, err, "add message")
-}
-
-func (s *OpenCodeSeeder) AddPart(id, messageID, sessionID string, timeCreated, timeUpdated int64, data string) {
-	s.t.Helper()
-	_, err := s.executor().Exec(`INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, messageID, sessionID, timeCreated, timeUpdated, data)
-	require.NoError(s.t, err, "add part")
-}
-
-func newTestDB(t *testing.T) (string, *OpenCodeSeeder, *sql.DB) {
-	t.Helper()
-	dbPath := filepath.Join(t.TempDir(), "opencode.db")
-	copyOpenCodeSchemaTemplate(t, dbPath)
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err, "open test db")
-	// Close before TempDir cleanup: Windows cannot delete a database file
-	// that still has an open handle. Close is idempotent, so tests that
-	// close the writer themselves are unaffected.
-	t.Cleanup(func() { _ = db.Close() })
-
-	seeder := &OpenCodeSeeder{db: db, t: t}
-	return dbPath, seeder, db
-}
-
-var (
-	openCodeSchemaTemplateOnce  sync.Once
-	openCodeSchemaTemplateBytes []byte
-	errOpenCodeSchemaTemplate   error
-)
-
-func copyOpenCodeSchemaTemplate(t *testing.T, dbPath string) {
-	t.Helper()
-
-	openCodeSchemaTemplateOnce.Do(func() {
-		openCodeSchemaTemplateBytes, errOpenCodeSchemaTemplate = buildOpenCodeSchemaTemplate(t.Context())
-	})
-	require.NoError(t, errOpenCodeSchemaTemplate)
-	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755),
-		"mkdir opencode test db dir")
-	require.NoError(t, os.WriteFile(dbPath, openCodeSchemaTemplateBytes, 0o644),
-		"copy opencode schema template")
-}
-
-func buildOpenCodeSchemaTemplate(ctx context.Context) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "agentsview-opencode-schema-*")
-	if err != nil {
-		return nil, fmt.Errorf("create opencode schema template dir: %w", err)
-	}
-	defer os.RemoveAll(dir)
-
-	dbPath := filepath.Join(dir, "opencode.db")
-	db, err := sql.Open("sqlite3", dbPath)
-	if err != nil {
-		return nil, fmt.Errorf("open opencode schema template: %w", err)
-	}
-	if _, err = db.ExecContext(ctx, openCodeSchema); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("create opencode schema template: %w", err)
-	}
-	if err = db.Close(); err != nil {
-		return nil, fmt.Errorf("close opencode schema template: %w", err)
-	}
-	raw, err := os.ReadFile(dbPath)
-	if err != nil {
-		return nil, fmt.Errorf("read opencode schema template: %w", err)
-	}
-	return raw, nil
-}
-
 // seedHybridSQLiteDB creates an OpenCode-shaped SQLite DB at
 // dbPath containing a single session row with the given ID. Used
 // by tests that exercise OpenCode-format source lookup in hybrid and
@@ -254,7 +48,7 @@ func buildOpenCodeSchemaTemplate(ctx context.Context) ([]byte, error) {
 func seedHybridSQLiteDB(t *testing.T, dbPath, sessionID string) {
 	t.Helper()
 
-	copyOpenCodeSchemaTemplate(t, dbPath)
+	opencodefixture.CopyOpenCodeSchemaTemplate(t, dbPath)
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err, "open hybrid db")
 	t.Cleanup(func() { db.Close() })
@@ -273,7 +67,7 @@ func seedHybridSQLiteDB(t *testing.T, dbPath, sessionID string) {
 	require.NoError(t, err, "seed session")
 }
 
-func seedStandardSession(t *testing.T, seeder *OpenCodeSeeder) {
+func seedStandardSession(t *testing.T, seeder *opencodefixture.Seeder) {
 	t.Helper()
 	seeder.AddProject("prj_1", "/home/user/code/myapp")
 	seeder.AddSession("ses_abc", "prj_1", "", "Test Session", 1700000000000, 1700000060000)
@@ -283,18 +77,6 @@ func seedStandardSession(t *testing.T, seeder *OpenCodeSeeder) {
 
 	seeder.AddMessage("msg_2", "ses_abc", 1700000010000, 1700000010000, `{"role":"assistant"}`)
 	seeder.AddPart("prt_2", "msg_2", "ses_abc", 1700000010000, 1700000010000, `{"type":"text","text":"Sure, I can help with Go."}`)
-}
-
-func writeOpenCodeStorageFile(
-	tb testing.TB, path string, data any,
-) {
-	tb.Helper()
-
-	require.NoError(tb, os.MkdirAll(filepath.Dir(path), 0o755),
-		"mkdir %s", filepath.Dir(path))
-	raw, err := json.Marshal(data)
-	require.NoError(tb, err, "marshal %s", path)
-	require.NoError(tb, os.WriteFile(path, raw, 0o644), "write %s", path)
 }
 
 func BenchmarkOpenCodeStorageSessionFingerprint(b *testing.B) {
@@ -358,40 +140,40 @@ func BenchmarkOpenCodeStorageSessionFingerprint(b *testing.B) {
 
 func TestParseOpenCodeDB_StandardSession(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 	seedStandardSession(t, seeder)
 
 	sessions, err := parseOpenCodeAll(dbPath, "testmachine")
 	require.NoError(t, err, "ParseOpenCodeDB")
 
-	assertEq(t, "sessions len", len(sessions), 1)
+	testkit.AssertEq(t, "sessions len", len(sessions), 1)
 
 	s := sessions[0]
-	assertEq(t, "ID", s.Session.ID, "opencode:ses_abc")
-	assertEq(t, "Agent", s.Session.Agent, AgentOpenCode)
-	assertEq(t, "Machine", s.Session.Machine, "testmachine")
-	assertEq(t, "Project", s.Session.Project, "myapp")
-	assertEq(t, "Cwd", s.Session.Cwd, "/home/user/code/myapp")
-	assertEq(t, "MessageCount", s.Session.MessageCount, 2)
-	assertEq(t, "SessionName", s.Session.SessionName, "Test Session")
-	assertEq(t, "FirstMessage", s.Session.FirstMessage, "Hello, help me with Go")
+	testkit.AssertEq(t, "ID", s.Session.ID, "opencode:ses_abc")
+	testkit.AssertEq(t, "Agent", s.Session.Agent, AgentOpenCode)
+	testkit.AssertEq(t, "Machine", s.Session.Machine, "testmachine")
+	testkit.AssertEq(t, "Project", s.Session.Project, "myapp")
+	testkit.AssertEq(t, "Cwd", s.Session.Cwd, "/home/user/code/myapp")
+	testkit.AssertEq(t, "MessageCount", s.Session.MessageCount, 2)
+	testkit.AssertEq(t, "SessionName", s.Session.SessionName, "Test Session")
+	testkit.AssertEq(t, "FirstMessage", s.Session.FirstMessage, "Hello, help me with Go")
 
 	wantPath := dbPath + "#ses_abc"
-	assertEq(t, "File.Path", s.Session.File.Path, wantPath)
+	testkit.AssertEq(t, "File.Path", s.Session.File.Path, wantPath)
 
 	wantMtime := int64(1700000060000) * 1_000_000
-	assertEq(t, "File.Mtime", s.Session.File.Mtime, wantMtime)
+	testkit.AssertEq(t, "File.Mtime", s.Session.File.Mtime, wantMtime)
 
-	assertEq(t, "Messages len", len(s.Messages), 2)
-	assertEq(t, "msg[0].Role", s.Messages[0].Role, RoleUser)
-	assertEq(t, "msg[1].Role", s.Messages[1].Role, RoleAssistant)
-	assertEq(t, "msg[1].Content", s.Messages[1].Content, "Sure, I can help with Go.")
+	testkit.AssertEq(t, "Messages len", len(s.Messages), 2)
+	testkit.AssertEq(t, "msg[0].Role", s.Messages[0].Role, RoleUser)
+	testkit.AssertEq(t, "msg[1].Role", s.Messages[1].Role, RoleAssistant)
+	testkit.AssertEq(t, "msg[1].Content", s.Messages[1].Content, "Sure, I can help with Go.")
 }
 
 func TestOpenOpenCodeDBDoesNotForceWALMode(t *testing.T) {
 	t.Parallel()
-	dbPath, _, writer := newTestDB(t)
+	dbPath, _, writer := opencodefixture.NewDB(t)
 	require.NoError(t, writer.Close())
 
 	reader, err := openOpenCodeDB(dbPath)
@@ -413,7 +195,7 @@ func TestParseOpenCodeFile_StorageSession(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_storage",
 		"directory": "/home/user/code/myapp",
 		"title":     "Storage Session",
@@ -422,7 +204,7 @@ func TestParseOpenCodeFile_StorageSession(t *testing.T) {
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -432,7 +214,7 @@ func TestParseOpenCodeFile_StorageSession(t *testing.T) {
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_2.json",
 	), map[string]any{
 		"id":        "msg_2",
@@ -451,7 +233,7 @@ func TestParseOpenCodeFile_StorageSession(t *testing.T) {
 			"created": 1700000010000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "prt_1.json",
 	), map[string]any{
 		"id":        "prt_1",
@@ -463,7 +245,7 @@ func TestParseOpenCodeFile_StorageSession(t *testing.T) {
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_2", "prt_2.json",
 	), map[string]any{
 		"id":        "prt_2",
@@ -481,7 +263,7 @@ func TestParseOpenCodeFile_StorageSession(t *testing.T) {
 			"created": 1700000010000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_2", "prt_3.json",
 	), map[string]any{
 		"id":        "prt_3",
@@ -500,32 +282,32 @@ func TestParseOpenCodeFile_StorageSession(t *testing.T) {
 	require.NoError(t, err, "parseOpenCodeStorageFile")
 	require.NotNil(t, sess, "expected non-nil session")
 
-	assertEq(t, "ID", sess.ID, "opencode:ses_storage")
-	assertEq(t, "Agent", sess.Agent, AgentOpenCode)
-	assertEq(t, "Project", sess.Project, "myapp")
-	assertEq(t, "Cwd", sess.Cwd, "/home/user/code/myapp")
-	assertEq(t, "Machine", sess.Machine, "testmachine")
-	assertEq(t, "MessageCount", sess.MessageCount, 2)
-	assertEq(t, "SessionName", sess.SessionName, "Storage Session")
-	assertEq(t, "FirstMessage", sess.FirstMessage, "Hello from storage")
-	assertEq(t, "File.Path", sess.File.Path, sessionPath)
-	assertEq(t, "File.Mtime", sess.File.Mtime > 0, true)
+	testkit.AssertEq(t, "ID", sess.ID, "opencode:ses_storage")
+	testkit.AssertEq(t, "Agent", sess.Agent, AgentOpenCode)
+	testkit.AssertEq(t, "Project", sess.Project, "myapp")
+	testkit.AssertEq(t, "Cwd", sess.Cwd, "/home/user/code/myapp")
+	testkit.AssertEq(t, "Machine", sess.Machine, "testmachine")
+	testkit.AssertEq(t, "MessageCount", sess.MessageCount, 2)
+	testkit.AssertEq(t, "SessionName", sess.SessionName, "Storage Session")
+	testkit.AssertEq(t, "FirstMessage", sess.FirstMessage, "Hello from storage")
+	testkit.AssertEq(t, "File.Path", sess.File.Path, sessionPath)
+	testkit.AssertEq(t, "File.Mtime", sess.File.Mtime > 0, true)
 
-	assertEq(t, "messages len", len(msgs), 2)
+	testkit.AssertEq(t, "messages len", len(msgs), 2)
 	fingerprint, err := openCodeStorageSessionFingerprint(t.Context(), sessionPath)
 	require.NoError(t, err)
 	assert.Equal(t, sess.File.Hash, fingerprint,
 		"fingerprinting and parsing must stamp the same raw storage identity")
-	assertEq(t, "msg[0].Role", msgs[0].Role, RoleUser)
-	assertEq(t, "msg[0].Content", msgs[0].Content, "Hello from storage")
-	assertEq(t, "msg[0].SourceUUID", msgs[0].SourceUUID, "msg_1")
-	assertEq(t, "msg[1].SourceUUID", msgs[1].SourceUUID, "msg_2")
-	assertEq(t, "msg[1].Role", msgs[1].Role, RoleAssistant)
-	assertEq(t, "msg[1].Model", msgs[1].Model, "gpt-5.2-codex")
-	assertEq(t, "msg[1].HasToolUse", msgs[1].HasToolUse, true)
-	assertEq(t, "msg[1].Content", msgs[1].Content, "Here is the file.")
-	assertEq(t, "msg[1].HasOutputTokens", msgs[1].HasOutputTokens, true)
-	assertEq(t, "msg[1].OutputTokens", msgs[1].OutputTokens, 7)
+	testkit.AssertEq(t, "msg[0].Role", msgs[0].Role, RoleUser)
+	testkit.AssertEq(t, "msg[0].Content", msgs[0].Content, "Hello from storage")
+	testkit.AssertEq(t, "msg[0].SourceUUID", msgs[0].SourceUUID, "msg_1")
+	testkit.AssertEq(t, "msg[1].SourceUUID", msgs[1].SourceUUID, "msg_2")
+	testkit.AssertEq(t, "msg[1].Role", msgs[1].Role, RoleAssistant)
+	testkit.AssertEq(t, "msg[1].Model", msgs[1].Model, "gpt-5.2-codex")
+	testkit.AssertEq(t, "msg[1].HasToolUse", msgs[1].HasToolUse, true)
+	testkit.AssertEq(t, "msg[1].Content", msgs[1].Content, "Here is the file.")
+	testkit.AssertEq(t, "msg[1].HasOutputTokens", msgs[1].HasOutputTokens, true)
+	testkit.AssertEq(t, "msg[1].OutputTokens", msgs[1].OutputTokens, 7)
 
 	assertToolCalls(t, msgs[1].ToolCalls, []ParsedToolCall{{
 		ToolName:  "read",
@@ -539,7 +321,7 @@ func TestOpenCodeStorageEmptySessionKeepsSkipAndFingerprint(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(root, "storage", "session", "global", "ses_empty.json")
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": "ses_empty",
 		"time": map[string]any{
 			"created": int64(1700000000000),
@@ -556,7 +338,7 @@ func TestOpenCodeStorageEmptySessionKeepsSkipAndFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, fingerprint)
 
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_empty", "msg_in_progress.json",
 	), map[string]any{
 		"id": "msg_in_progress", "sessionID": "ses_empty", "role": "user",
@@ -570,7 +352,7 @@ func TestOpenCodeStorageEmptySessionKeepsSkipAndFingerprint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, fingerprint)
 
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_in_progress", "part_whitespace.json",
 	), map[string]any{
 		"id": "part_whitespace", "sessionID": "ses_empty",
@@ -610,7 +392,7 @@ func TestOpenCodeStorageFingerprintSerializationIsStable(t *testing.T) {
 
 func BenchmarkOpenCodeStorageFingerprintVsParse(b *testing.B) {
 	root := b.TempDir()
-	sessionPath := writeOpenCodeProviderStorageSession(
+	sessionPath := opencodefixture.WriteStorageSession(
 		b, root, "session", "ses_allocations", "allocations-app", "Allocations",
 	)
 
@@ -642,21 +424,21 @@ func TestParseOpenCodeFile_LegacySessionUsesProjectWorktree(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", projectID, sessionID+".json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": sessionID, "title": "Legacy", "time": map[string]any{
 			"created": int64(1700000000000), "updated": int64(1700000060000),
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "project", projectID+".json",
 	), map[string]any{
 		"id": projectID, "vcs": "git", "worktree": "/home/user/code/legacy-app",
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "message", "ses_legacy", "msg_1.json"), map[string]any{
+	opencodefixture.WriteStorageFile(t, filepath.Join(root, "storage", "message", "ses_legacy", "msg_1.json"), map[string]any{
 		"id": "msg_1", "sessionID": "ses_legacy", "role": "user",
 		"time": map[string]any{"created": int64(1700000000000)},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "part", "msg_1", "part_1.json"), map[string]any{
+	opencodefixture.WriteStorageFile(t, filepath.Join(root, "storage", "part", "msg_1", "part_1.json"), map[string]any{
 		"id": "part_1", "sessionID": "ses_legacy", "messageID": "msg_1",
 		"type": "text", "text": "hello", "time": map[string]any{"created": int64(1700000000000)},
 	})
@@ -667,7 +449,7 @@ func TestParseOpenCodeFile_LegacySessionUsesProjectWorktree(t *testing.T) {
 	assert.Equal(t, "/home/user/code/legacy-app", sess.Cwd)
 	assert.Equal(t, "legacy_app", sess.Project)
 
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": "ses_legacy", "directory": "/home/user/code/session-app", "title": "Legacy",
 		"time": map[string]any{"created": int64(1700000000000), "updated": int64(1700000060000)},
 	})
@@ -695,21 +477,21 @@ func TestOpenCodeStorageFingerprintTracksRawRows(t *testing.T) {
 	partPath := filepath.Join(
 		root, "storage", "part", "msg_1", "part_1.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": sessionID, "title": "Fingerprint session",
 		"time": map[string]any{
 			"created": int64(1700000000000),
 			"updated": int64(1700000060000),
 		},
 	})
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": projectID, "worktree": "/work/fingerprint-app",
 	})
-	writeOpenCodeStorageFile(t, messagePath, map[string]any{
+	opencodefixture.WriteStorageFile(t, messagePath, map[string]any{
 		"id": "msg_1", "sessionID": sessionID, "role": "user",
 		"time": map[string]any{"created": int64(1700000000000)},
 	})
-	writeOpenCodeStorageFile(t, partPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, partPath, map[string]any{
 		"id": "part_1", "sessionID": sessionID, "messageID": "msg_1",
 		"type": "text", "text": "fingerprint content",
 		"time": map[string]any{"created": int64(1700000000000)},
@@ -771,7 +553,7 @@ func TestOpenCodeStorageFingerprintTracksRawRows(t *testing.T) {
 			t.Cleanup(func() {
 				require.NoError(t, os.WriteFile(tc.path, original, 0o644))
 			})
-			writeOpenCodeStorageFile(t, tc.path, tc.data)
+			opencodefixture.WriteStorageFile(t, tc.path, tc.data)
 			changed, err := openCodeStorageSessionFingerprint(t.Context(), sessionPath)
 			require.NoError(t, err)
 			assert.NotEqual(t, baseline, changed)
@@ -824,7 +606,7 @@ func TestResolveOpenCodeStorageWorktreeTreatsSpacedRootAsPlaceholder(t *testing.
 	sessionPath := filepath.Join(
 		root, "storage", "session", "legacy-project", "ses_legacy.json",
 	)
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "project", "legacy-project.json",
 	), map[string]any{
 		"worktree": "/work/project",
@@ -839,16 +621,16 @@ func TestParseOpenCodeFile_LegacySessionMissingProjectFallback(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	sessionPath := filepath.Join(root, "storage", "session", "legacy-project", "ses_legacy.json")
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": "ses_legacy", "title": "Legacy", "time": map[string]any{
 			"created": int64(1700000000000), "updated": int64(1700000060000),
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "message", "ses_legacy", "msg_1.json"), map[string]any{
+	opencodefixture.WriteStorageFile(t, filepath.Join(root, "storage", "message", "ses_legacy", "msg_1.json"), map[string]any{
 		"id": "msg_1", "sessionID": "ses_legacy", "role": "user",
 		"time": map[string]any{"created": int64(1700000000000)},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "part", "msg_1", "part_1.json"), map[string]any{
+	opencodefixture.WriteStorageFile(t, filepath.Join(root, "storage", "part", "msg_1", "part_1.json"), map[string]any{
 		"id": "part_1", "sessionID": "ses_legacy", "messageID": "msg_1",
 		"type": "text", "text": "hello", "time": map[string]any{"created": int64(1700000000000)},
 	})
@@ -865,21 +647,21 @@ func TestParseOpenCodeFile_LegacySessionMalformedProjectReturnsScopedError(
 ) {
 	root := t.TempDir()
 	sessionPath := filepath.Join(root, "storage", "session", "legacy-project", "ses_legacy.json")
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": "ses_legacy", "title": "Legacy", "time": map[string]any{
 			"created": int64(1700000000000), "updated": int64(1700000060000),
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "message", "ses_legacy", "msg_1.json"), map[string]any{
+	opencodefixture.WriteStorageFile(t, filepath.Join(root, "storage", "message", "ses_legacy", "msg_1.json"), map[string]any{
 		"id": "msg_1", "sessionID": "ses_legacy", "role": "user",
 		"time": map[string]any{"created": int64(1700000000000)},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(root, "storage", "part", "msg_1", "part_1.json"), map[string]any{
+	opencodefixture.WriteStorageFile(t, filepath.Join(root, "storage", "part", "msg_1", "part_1.json"), map[string]any{
 		"id": "part_1", "sessionID": "ses_legacy", "messageID": "msg_1",
 		"type": "text", "text": "hello", "time": map[string]any{"created": int64(1700000000000)},
 	})
 	require.NoError(t, os.MkdirAll(filepath.Dir(openCodeProjectPath(sessionPath)), 0o755))
-	writeOpenCodeStorageFile(t, openCodeProjectPath(sessionPath), map[string]any{
+	opencodefixture.WriteStorageFile(t, openCodeProjectPath(sessionPath), map[string]any{
 		"id": "legacy-project", "worktree": "/home/user/code/legacy-app",
 	})
 
@@ -903,18 +685,18 @@ func TestParseOpenCodeFile_LegacySessionUnreadableProjectReturnsScopedError(
 	sessionPath := filepath.Join(
 		root, "storage", "session", "legacy-project", "ses_legacy.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": "ses_legacy", "title": "Legacy", "time": map[string]any{
 			"created": int64(1700000000000), "updated": int64(1700000060000),
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_legacy", "msg_1.json",
 	), map[string]any{
 		"id": "msg_1", "sessionID": "ses_legacy", "role": "user",
 		"time": map[string]any{"created": int64(1700000000000)},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "part_1.json",
 	), map[string]any{
 		"id": "part_1", "sessionID": "ses_legacy", "messageID": "msg_1",
@@ -937,11 +719,11 @@ func TestParseOpenCodeFile_LegacySessionUnreadableProjectReturnsScopedError(
 func TestOpenCodeStorageMtimeUsesProjectOnlyForFallback(t *testing.T) {
 	t.Parallel()
 	concreteRoot := t.TempDir()
-	concretePath := writeOpenCodeProviderStorageSession(
+	concretePath := opencodefixture.WriteStorageSession(
 		t, concreteRoot, "session", "ses_directory_mtime", "directory-app", "Directory",
 	)
 	concreteProjectPath := openCodeProjectPath(concretePath)
-	writeOpenCodeStorageFile(t, concreteProjectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, concreteProjectPath, map[string]any{
 		"id": "global", "worktree": "/work/unused",
 	})
 	concreteBefore, err := OpenCodeSourceMtime(t.Context(), concretePath)
@@ -960,11 +742,11 @@ func TestOpenCodeStorageMtimeUsesProjectOnlyForFallback(t *testing.T) {
 		fallbackRoot, "storage", "session", "global", "ses_fallback_mtime.json",
 	)
 	fallbackProjectPath := openCodeProjectPath(fallbackPath)
-	writeOpenCodeStorageFile(t, fallbackPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, fallbackPath, map[string]any{
 		"id":   "ses_fallback_mtime",
 		"time": map[string]any{"created": int64(1700000000000)},
 	})
-	writeOpenCodeStorageFile(t, fallbackProjectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, fallbackProjectPath, map[string]any{
 		"id": "global", "worktree": "/work/fallback",
 	})
 	fallbackBefore, err := OpenCodeSourceMtime(t.Context(), fallbackPath)
@@ -989,12 +771,12 @@ func TestStatOpenCodeStorageSessionStateTracksProjectContentRewrite(
 	projectPath := filepath.Join(
 		root, "storage", "project", "legacy-project.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id": "ses_state", "time": map[string]any{
 			"created": int64(1700000000000), "updated": int64(1700000060000),
 		},
 	})
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": "legacy-project", "worktree": "/home/user/code/old-app",
 	})
 
@@ -1002,7 +784,7 @@ func TestStatOpenCodeStorageSessionStateTracksProjectContentRewrite(
 	require.True(t, ok)
 	info, err := os.Stat(projectPath)
 	require.NoError(t, err)
-	writeOpenCodeStorageFile(t, projectPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, projectPath, map[string]any{
 		"id": "legacy-project", "worktree": "/home/user/code/new-app",
 	})
 	afterInfo, err := os.Stat(projectPath)
@@ -1026,7 +808,7 @@ func TestParseOpenCodeFile_StorageSessionInvalidChildFails(
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_storage",
 		"directory": "/home/user/code/myapp",
 		"title":     "Storage Session",
@@ -1035,7 +817,7 @@ func TestParseOpenCodeFile_StorageSessionInvalidChildFails(
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -1051,7 +833,7 @@ func TestParseOpenCodeFile_StorageSessionInvalidChildFails(
 	require.NoError(t, os.WriteFile(filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_bad.json",
 	), []byte(`{"id":"msg_bad"`), 0o644), "write invalid message")
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "prt_1.json",
 	), map[string]any{
 		"id":        "prt_1",
@@ -1087,7 +869,7 @@ func TestParseOpenCodeFile_MissingPartDirAllowed(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_storage",
 		"directory": "/home/user/code/myapp",
 		"title":     "Storage Session",
@@ -1096,7 +878,7 @@ func TestParseOpenCodeFile_MissingPartDirAllowed(t *testing.T) {
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -1122,7 +904,7 @@ func TestParseOpenCodeFile_StorageMessageMissingIDFails(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_storage",
 		"directory": "/home/user/code/myapp",
 		"title":     "Storage Session",
@@ -1131,7 +913,7 @@ func TestParseOpenCodeFile_StorageMessageMissingIDFails(t *testing.T) {
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_1.json",
 	), map[string]any{
 		"sessionID": "ses_storage",
@@ -1158,7 +940,7 @@ func TestParseOpenCodeFile_StoragePartMissingIDFails(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_storage",
 		"directory": "/home/user/code/myapp",
 		"title":     "Storage Session",
@@ -1167,7 +949,7 @@ func TestParseOpenCodeFile_StoragePartMissingIDFails(t *testing.T) {
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -1177,7 +959,7 @@ func TestParseOpenCodeFile_StoragePartMissingIDFails(t *testing.T) {
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "part_1.json",
 	), map[string]any{
 		"messageID": "msg_1",
@@ -1206,7 +988,7 @@ func TestParseOpenCodeFile_StoragePartOrderingUsesStartTime(
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_storage",
 		"directory": "/home/user/code/myapp",
 		"title":     "Storage Session",
@@ -1215,7 +997,7 @@ func TestParseOpenCodeFile_StoragePartOrderingUsesStartTime(
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -1225,7 +1007,7 @@ func TestParseOpenCodeFile_StoragePartOrderingUsesStartTime(
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "part_1.json",
 	), map[string]any{
 		"id":        "part_1",
@@ -1237,7 +1019,7 @@ func TestParseOpenCodeFile_StoragePartOrderingUsesStartTime(
 			"start": 1700000002000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "part_2.json",
 	), map[string]any{
 		"id":        "part_2",
@@ -1253,7 +1035,7 @@ func TestParseOpenCodeFile_StoragePartOrderingUsesStartTime(
 	_, msgs, err := parseOpenCodeStorageFile(sessionPath, "testmachine")
 	require.NoError(t, err, "parseOpenCodeStorageFile")
 	require.Len(t, msgs, 1, "messages len")
-	assertEq(t, "msg[0].Content", msgs[0].Content, "first\nsecond")
+	testkit.AssertEq(t, "msg[0].Content", msgs[0].Content, "first\nsecond")
 }
 
 func TestParseOpenCodeFile_StoragePartOrderingPrefersStartOverCreated(
@@ -1263,7 +1045,7 @@ func TestParseOpenCodeFile_StoragePartOrderingPrefersStartOverCreated(
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_storage",
 		"directory": "/home/user/code/myapp",
 		"title":     "Storage Session",
@@ -1272,7 +1054,7 @@ func TestParseOpenCodeFile_StoragePartOrderingPrefersStartOverCreated(
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -1282,7 +1064,7 @@ func TestParseOpenCodeFile_StoragePartOrderingPrefersStartOverCreated(
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "part_1.json",
 	), map[string]any{
 		"id":        "part_1",
@@ -1295,7 +1077,7 @@ func TestParseOpenCodeFile_StoragePartOrderingPrefersStartOverCreated(
 			"created": 1700000001000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "part_2.json",
 	), map[string]any{
 		"id":        "part_2",
@@ -1312,7 +1094,7 @@ func TestParseOpenCodeFile_StoragePartOrderingPrefersStartOverCreated(
 	_, msgs, err := parseOpenCodeStorageFile(sessionPath, "testmachine")
 	require.NoError(t, err, "parseOpenCodeStorageFile")
 	require.Len(t, msgs, 1, "messages len")
-	assertEq(t, "msg[0].Content", msgs[0].Content, "first\nsecond")
+	testkit.AssertEq(t, "msg[0].Content", msgs[0].Content, "first\nsecond")
 }
 
 func TestParseOpenCodeFile_StorageStepFinishTokens(t *testing.T) {
@@ -1321,7 +1103,7 @@ func TestParseOpenCodeFile_StorageStepFinishTokens(t *testing.T) {
 	sessionPath := filepath.Join(
 		root, "storage", "session", "global", "ses_storage.json",
 	)
-	writeOpenCodeStorageFile(t, sessionPath, map[string]any{
+	opencodefixture.WriteStorageFile(t, sessionPath, map[string]any{
 		"id":        "ses_storage",
 		"directory": "/home/user/code/myapp",
 		"title":     "Storage Session",
@@ -1330,7 +1112,7 @@ func TestParseOpenCodeFile_StorageStepFinishTokens(t *testing.T) {
 			"updated": 1700000060000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "message", "ses_storage", "msg_1.json",
 	), map[string]any{
 		"id":        "msg_1",
@@ -1341,7 +1123,7 @@ func TestParseOpenCodeFile_StorageStepFinishTokens(t *testing.T) {
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "prt_1.json",
 	), map[string]any{
 		"id":        "prt_1",
@@ -1353,7 +1135,7 @@ func TestParseOpenCodeFile_StorageStepFinishTokens(t *testing.T) {
 			"created": 1700000000000,
 		},
 	})
-	writeOpenCodeStorageFile(t, filepath.Join(
+	opencodefixture.WriteStorageFile(t, filepath.Join(
 		root, "storage", "part", "msg_1", "prt_2.json",
 	), map[string]any{
 		"id":        "prt_2",
@@ -1378,26 +1160,26 @@ func TestParseOpenCodeFile_StorageStepFinishTokens(t *testing.T) {
 	require.NotNil(t, sess, "want one parsed session")
 	require.Len(t, msgs, 1, "messages")
 
-	assertEq(t, "msg[0].Model", msgs[0].Model, "gpt-5.2-codex")
-	assertEq(t, "msg[0].HasOutputTokens", msgs[0].HasOutputTokens, true)
-	assertEq(t, "msg[0].OutputTokens", msgs[0].OutputTokens, 7)
-	assertEq(t, "msg[0].HasContextTokens", msgs[0].HasContextTokens, true)
-	assertEq(t, "msg[0].ContextTokens", msgs[0].ContextTokens, 16)
-	assertEq(
+	testkit.AssertEq(t, "msg[0].Model", msgs[0].Model, "gpt-5.2-codex")
+	testkit.AssertEq(t, "msg[0].HasOutputTokens", msgs[0].HasOutputTokens, true)
+	testkit.AssertEq(t, "msg[0].OutputTokens", msgs[0].OutputTokens, 7)
+	testkit.AssertEq(t, "msg[0].HasContextTokens", msgs[0].HasContextTokens, true)
+	testkit.AssertEq(t, "msg[0].ContextTokens", msgs[0].ContextTokens, 16)
+	testkit.AssertEq(
 		t, "session HasTotalOutputTokens",
 		sess.HasTotalOutputTokens, true,
 	)
-	assertEq(t, "session TotalOutputTokens", sess.TotalOutputTokens, 7)
-	assertEq(
+	testkit.AssertEq(t, "session TotalOutputTokens", sess.TotalOutputTokens, 7)
+	testkit.AssertEq(
 		t, "session HasPeakContextTokens",
 		sess.HasPeakContextTokens, true,
 	)
-	assertEq(t, "session PeakContextTokens", sess.PeakContextTokens, 16)
+	testkit.AssertEq(t, "session PeakContextTokens", sess.PeakContextTokens, 16)
 }
 
 func TestParseOpenCodeDB_TitleFallback(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -1423,19 +1205,19 @@ func TestParseOpenCodeDB_TitleFallback(t *testing.T) {
 
 	sessions, err := parseOpenCodeAll(dbPath, "m")
 	require.NoError(t, err, "ParseOpenCodeDB")
-	assertEq(t, "sessions len", len(sessions), 2)
+	testkit.AssertEq(t, "sessions len", len(sessions), 2)
 
 	for _, s := range sessions {
 		switch s.Session.ID {
 		case "opencode:ses_empty":
-			assertEq(t, "empty title fallback",
+			testkit.AssertEq(t, "empty title fallback",
 				s.Session.FirstMessage,
 				"Help me debug this crash")
 		case "opencode:ses_default":
-			assertEq(t, "placeholder title fallback",
+			testkit.AssertEq(t, "placeholder title fallback",
 				s.Session.FirstMessage,
 				"Refactor the auth module")
-			assertEq(t, "placeholder is not a session name",
+			testkit.AssertEq(t, "placeholder is not a session name",
 				s.Session.SessionName, "")
 		}
 	}
@@ -1443,7 +1225,7 @@ func TestParseOpenCodeDB_TitleFallback(t *testing.T) {
 
 func TestParseOpenCodeDB_ToolParts(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -1460,15 +1242,15 @@ func TestParseOpenCodeDB_ToolParts(t *testing.T) {
 	sessions, err := parseOpenCodeAll(dbPath, "m")
 	require.NoError(t, err, "ParseOpenCodeDB")
 
-	assertEq(t, "sessions len", len(sessions), 1)
+	testkit.AssertEq(t, "sessions len", len(sessions), 1)
 
 	msgs := sessions[0].Messages
-	assertEq(t, "messages len", len(msgs), 2)
+	testkit.AssertEq(t, "messages len", len(msgs), 2)
 
 	ast := msgs[1]
-	assertEq(t, "HasThinking", ast.HasThinking, true)
-	assertEq(t, "ThinkingText", ast.ThinkingText, "Let me think about this...")
-	assertEq(t, "HasToolUse", ast.HasToolUse, true)
+	testkit.AssertEq(t, "HasThinking", ast.HasThinking, true)
+	testkit.AssertEq(t, "ThinkingText", ast.ThinkingText, "Let me think about this...")
+	testkit.AssertEq(t, "HasToolUse", ast.HasToolUse, true)
 
 	assertToolCalls(t, ast.ToolCalls, []ParsedToolCall{{
 		ToolName:  "read",
@@ -1506,7 +1288,7 @@ func TestOpenCodeStructuredToolResult(t *testing.T) {
 }
 
 func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	const (
@@ -1653,7 +1435,7 @@ func TestParseOpenCodeDB_DispatchTiming(t *testing.T) {
 // never set SkillName at all (#1040).
 func TestParseOpenCodeDB_SkillTool(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -1675,7 +1457,7 @@ func TestParseOpenCodeDB_SkillTool(t *testing.T) {
 
 	ast := msgs[1]
 	require.Len(t, ast.ToolCalls, 1, "tool calls len")
-	assertEq(t, "SkillName", ast.ToolCalls[0].SkillName, "doc-writer")
+	testkit.AssertEq(t, "SkillName", ast.ToolCalls[0].SkillName, "doc-writer")
 }
 
 // TestParseOpenCodeDB_InvalidToolCall verifies that an invalid
@@ -1683,7 +1465,7 @@ func TestParseOpenCodeDB_SkillTool(t *testing.T) {
 // Status:"errored" so the signal engine detects it as a failure.
 func TestParseOpenCodeDB_InvalidToolCall(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -1706,7 +1488,7 @@ func TestParseOpenCodeDB_InvalidToolCall(t *testing.T) {
 	ast := msgs[1]
 	require.Len(t, ast.ToolCalls, 1, "tool calls len")
 	require.Len(t, ast.ToolCalls[0].ResultEvents, 1, "result events len")
-	assertEq(t, "ResultEvents[0].Status", ast.ToolCalls[0].ResultEvents[0].Status, "errored")
+	testkit.AssertEq(t, "ResultEvents[0].Status", ast.ToolCalls[0].ResultEvents[0].Status, "errored")
 }
 
 // TestParseOpenCodeDB_BashExitFailure verifies that a bash tool whose
@@ -1762,7 +1544,7 @@ func TestParseOpenCodeDB_BashExitFailure(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dbPath, seeder, db := newTestDB(t)
+			dbPath, seeder, db := opencodefixture.NewDB(t)
 			defer db.Close()
 
 			seeder.AddProject("prj_1", "/tmp/proj")
@@ -1789,7 +1571,7 @@ func TestParseOpenCodeDB_BashExitFailure(t *testing.T) {
 				return
 			}
 			require.Len(t, ast.ToolCalls[0].ResultEvents, 1, "result events len")
-			assertEq(t, "ResultEvents[0].Status", ast.ToolCalls[0].ResultEvents[0].Status, "errored")
+			testkit.AssertEq(t, "ResultEvents[0].Status", ast.ToolCalls[0].ResultEvents[0].Status, "errored")
 			assert.Equal(t, tt.wantContent, ast.ToolCalls[0].ResultEvents[0].Content)
 		})
 	}
@@ -1801,9 +1583,9 @@ func TestParseOpenCodeDB_BashExitFailure(t *testing.T) {
 // Cursor/Codex read-file heuristic shared via inferOpenCodeSkillName.
 func TestParseOpenCodeDB_SkillNameFromReadTool(t *testing.T) {
 	t.Parallel()
-	path := writeTestSkill(t, "foo", "foo")
+	path := testkit.WriteTestSkill(t, "foo", "foo")
 
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -1815,7 +1597,7 @@ func TestParseOpenCodeDB_SkillNameFromReadTool(t *testing.T) {
 	seeder.AddMessage("msg_a", "ses_read", 1700000010000, 1700000010000, `{"role":"assistant"}`)
 	seeder.AddPart("prt_t", "msg_a", "ses_read", 1700000010000, 1700000010000,
 		`{"type":"tool","tool":"read","callID":"call_read","state":{"input":{"file_path":`+
-			quoteJSON(t, path)+`}}}`)
+			testkit.QuoteJSON(t, path)+`}}}`)
 
 	sessions, err := parseOpenCodeAll(dbPath, "m")
 	require.NoError(t, err, "ParseOpenCodeDB")
@@ -1826,7 +1608,7 @@ func TestParseOpenCodeDB_SkillNameFromReadTool(t *testing.T) {
 
 	ast := msgs[1]
 	require.Len(t, ast.ToolCalls, 1, "tool calls len")
-	assertEq(t, "SkillName", ast.ToolCalls[0].SkillName, "foo")
+	testkit.AssertEq(t, "SkillName", ast.ToolCalls[0].SkillName, "foo")
 }
 
 // TestParseOpenCodeDB_SkillNameFromReadToolRelativePath verifies
@@ -1837,10 +1619,10 @@ func TestParseOpenCodeDB_SkillNameFromReadToolRelativePath(t *testing.T) {
 	t.Parallel()
 	// Frontmatter name intentionally differs from the folder name
 	// ("renamed") to prove we read frontmatter, not the directory.
-	path := writeTestSkill(t, "renamed", "actual-skill")
+	path := testkit.WriteTestSkill(t, "renamed", "actual-skill")
 	directory := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", filepath.Join(t.TempDir(), "project-root"))
@@ -1865,7 +1647,7 @@ func TestParseOpenCodeDB_SkillNameFromReadToolRelativePath(t *testing.T) {
 
 	ast := msgs[1]
 	require.Len(t, ast.ToolCalls, 1, "tool calls len")
-	assertEq(t, "SkillName", ast.ToolCalls[0].SkillName, "actual-skill")
+	testkit.AssertEq(t, "SkillName", ast.ToolCalls[0].SkillName, "actual-skill")
 }
 
 // TestParseOpenCodeDB_SkillNameFromShellCommandRelativePath
@@ -1875,10 +1657,10 @@ func TestParseOpenCodeDB_SkillNameFromReadToolRelativePath(t *testing.T) {
 // Codex shell-command heuristic.
 func TestParseOpenCodeDB_SkillNameFromShellCommandRelativePath(t *testing.T) {
 	t.Parallel()
-	path := writeTestSkill(t, "foo", "foo")
+	path := testkit.WriteTestSkill(t, "foo", "foo")
 	worktree := filepath.Dir(filepath.Dir(filepath.Dir(path)))
 
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", worktree)
@@ -1900,12 +1682,12 @@ func TestParseOpenCodeDB_SkillNameFromShellCommandRelativePath(t *testing.T) {
 
 	ast := msgs[1]
 	require.Len(t, ast.ToolCalls, 1, "tool calls len")
-	assertEq(t, "SkillName", ast.ToolCalls[0].SkillName, "foo")
+	testkit.AssertEq(t, "SkillName", ast.ToolCalls[0].SkillName, "foo")
 }
 
 func TestParseOpenCodeDB_EmptySession(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -1914,7 +1696,7 @@ func TestParseOpenCodeDB_EmptySession(t *testing.T) {
 	sessions, err := parseOpenCodeAll(dbPath, "m")
 	require.NoError(t, err, "ParseOpenCodeDB")
 
-	assertEq(t, "sessions len", len(sessions), 0)
+	testkit.AssertEq(t, "sessions len", len(sessions), 0)
 }
 
 func TestParseOpenCodeDB_NonexistentDB(t *testing.T) {
@@ -1928,7 +1710,7 @@ func TestParseOpenCodeDB_NonexistentDB(t *testing.T) {
 
 func TestParseOpenCodeDB_ProjectFromWorktree(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	// Create a temp dir that looks like a git repo so
@@ -1943,9 +1725,9 @@ func TestParseOpenCodeDB_ProjectFromWorktree(t *testing.T) {
 
 	sessions, err := parseOpenCodeAll(dbPath, "m")
 	require.NoError(t, err, "ParseOpenCodeDB")
-	assertEq(t, "sessions len", len(sessions), 1)
+	testkit.AssertEq(t, "sessions len", len(sessions), 1)
 
-	assertEq(t, "Project", sessions[0].Session.Project, "my_project")
+	testkit.AssertEq(t, "Project", sessions[0].Session.Project, "my_project")
 }
 
 func TestResolveOpenCodeWorktree(t *testing.T) {
@@ -1998,7 +1780,7 @@ func TestResolveOpenCodeWorktree(t *testing.T) {
 
 func TestParseOpenCodeDB_PrefersSessionDirectoryOverGlobalProject(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	// OpenCode's synthetic global project uses worktree="/".
@@ -2027,7 +1809,7 @@ func TestParseOpenCodeDB_PrefersSessionDirectoryOverGlobalProject(t *testing.T) 
 
 func TestParseOpenCodeDB_ProjectFromUnavailableProjectWorktree(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	worktree := filepath.Join(t.TempDir(), "unavailable-repo")
@@ -2061,7 +1843,7 @@ func TestParseOpenCodeDB_ProjectFromUnavailableProjectWorktree(t *testing.T) {
 
 func TestParseOpenCodeDB_EmptySessionDirectoryUsesProjectWorktree(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/home/user/code/myapp")
@@ -2088,7 +1870,7 @@ func TestParseOpenCodeDB_EmptySessionDirectoryUsesProjectWorktree(t *testing.T) 
 
 func TestParseOpenCodeDB_EmptySessionDirectoryPreservesSQLiteRootWorktree(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_global", "/")
@@ -2111,7 +1893,7 @@ func TestParseOpenCodeDB_EmptySessionDirectoryPreservesSQLiteRootWorktree(t *tes
 func TestParseOpenCodeDB_RootSessionDirectoryPreservesSQLiteRootWorktree(
 	t *testing.T,
 ) {
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_global", "/")
@@ -2175,14 +1957,14 @@ CREATE TABLE part (
 );
 `
 
-func newLegacyOpenCodeTestDB(t *testing.T) (string, *OpenCodeSeeder, *sql.DB) {
+func newLegacyOpenCodeTestDB(t *testing.T) (string, *opencodefixture.Seeder, *sql.DB) {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "opencode-legacy.db")
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err, "open legacy test db")
 	_, err = db.ExecContext(t.Context(), openCodeSchemaLegacy)
 	require.NoError(t, err, "create legacy schema")
-	return dbPath, &OpenCodeSeeder{db: db, t: t}, db
+	return dbPath, &opencodefixture.Seeder{DB: db, T: t}, db
 }
 
 func TestParseOpenCodeDB_LegacySchemaWithoutDirectoryUsesProjectWorktree(t *testing.T) {
@@ -2220,7 +2002,7 @@ func TestParseOpenCodeDB_LegacySchemaWithoutDirectoryUsesProjectWorktree(t *test
 
 func TestParseOpenCodeDB_ModernSchemaDirectoryColumnDetected(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 	seedStandardSession(t, seeder)
 
@@ -2236,7 +2018,7 @@ func TestParseOpenCodeDB_ModernSchemaDirectoryColumnDetected(t *testing.T) {
 
 func TestParseOpenCodeSession_SingleSession(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 	seedStandardSession(t, seeder)
 
@@ -2244,13 +2026,13 @@ func TestParseOpenCodeSession_SingleSession(t *testing.T) {
 	require.NoError(t, err, "parseOpenCodeDBSession")
 	require.NotNil(t, sess, "expected non-nil session")
 
-	assertEq(t, "ID", sess.ID, "opencode:ses_abc")
-	assertEq(t, "messages len", len(msgs), 2)
+	testkit.AssertEq(t, "ID", sess.ID, "opencode:ses_abc")
+	testkit.AssertEq(t, "messages len", len(msgs), 2)
 }
 
 func TestParseOpenCodeDB_OrdinalContinuity(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -2278,23 +2060,23 @@ func TestParseOpenCodeDB_OrdinalContinuity(t *testing.T) {
 
 	sessions, err := parseOpenCodeAll(dbPath, "m")
 	require.NoError(t, err, "ParseOpenCodeDB")
-	assertEq(t, "sessions len", len(sessions), 1)
+	testkit.AssertEq(t, "sessions len", len(sessions), 1)
 
 	msgs := sessions[0].Messages
-	assertEq(t, "messages len", len(msgs), 3)
+	testkit.AssertEq(t, "messages len", len(msgs), 3)
 
 	for i, m := range msgs {
-		assertEq(t, "Ordinal", m.Ordinal, i)
+		testkit.AssertEq(t, "Ordinal", m.Ordinal, i)
 	}
 
-	assertEq(t, "msgs[0].Content", msgs[0].Content, "first")
-	assertEq(t, "msgs[1].Content", msgs[1].Content, "response")
-	assertEq(t, "msgs[2].Content", msgs[2].Content, "follow up")
+	testkit.AssertEq(t, "msgs[0].Content", msgs[0].Content, "first")
+	testkit.AssertEq(t, "msgs[1].Content", msgs[1].Content, "response")
+	testkit.AssertEq(t, "msgs[2].Content", msgs[2].Content, "follow up")
 }
 
 func TestParseOpenCodeDB_ParentSession(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -2318,7 +2100,7 @@ func TestParseOpenCodeDB_ParentSession(t *testing.T) {
 		}
 	}
 	require.NotNil(t, child, "child session not found")
-	assertEq(t, "ParentSessionID", child.Session.ParentSessionID, "opencode:ses_parent")
+	testkit.AssertEq(t, "ParentSessionID", child.Session.ParentSessionID, "opencode:ses_parent")
 }
 
 func TestOpenCodeTaskSessions(t *testing.T) {
@@ -2351,22 +2133,22 @@ func TestOpenCodeTaskSessions(t *testing.T) {
 
 func TestListOpenCodeSessionMeta(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 	seedStandardSession(t, seeder)
 
 	metas, err := ListOpenCodeSessionMeta(t.Context(), dbPath)
 	require.NoError(t, err, "ListOpenCodeSessionMeta")
-	assertEq(t, "metas len", len(metas), 1)
+	testkit.AssertEq(t, "metas len", len(metas), 1)
 
 	m := metas[0]
-	assertEq(t, "SessionID", m.SessionID, "ses_abc")
+	testkit.AssertEq(t, "SessionID", m.SessionID, "ses_abc")
 
 	wantPath := dbPath + "#ses_abc"
-	assertEq(t, "VirtualPath", m.VirtualPath, wantPath)
+	testkit.AssertEq(t, "VirtualPath", m.VirtualPath, wantPath)
 
 	wantMtime := int64(1700000060000) * 1_000_000
-	assertEq(t, "FileMtime", m.FileMtime, wantMtime)
+	testkit.AssertEq(t, "FileMtime", m.FileMtime, wantMtime)
 }
 
 func TestListOpenCodeSessionMeta_NonexistentDB(t *testing.T) {
@@ -2374,7 +2156,7 @@ func TestListOpenCodeSessionMeta_NonexistentDB(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "nope.db")
 	metas, err := ListOpenCodeSessionMeta(t.Context(), dbPath)
 	require.NoError(t, err, "unexpected error")
-	assertEq(t, "metas len", len(metas), 0)
+	testkit.AssertEq(t, "metas len", len(metas), 0)
 }
 
 // TestListOpenCodeSessionWatermarkMeta pins the bounded changed-path listing:
@@ -2383,7 +2165,7 @@ func TestListOpenCodeSessionMeta_NonexistentDB(t *testing.T) {
 // listing every session touches no message or part rows.
 func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/home/user/code/app")
@@ -2489,7 +2271,7 @@ func TestListOpenCodeSessionWatermarkMeta_LegacySchema(t *testing.T) {
 // reports $0 for every OpenCode session.
 func TestParseOpenCodeDB_TokenUsage(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/home/user/code/myapp")
@@ -2558,22 +2340,22 @@ func TestParseOpenCodeDB_TokenUsage(t *testing.T) {
 		var got map[string]int
 		require.NoError(t, json.Unmarshal(m.TokenUsage, &got),
 			"%s: unmarshal TokenUsage", name)
-		assertEq(t, name+" input_tokens",
+		testkit.AssertEq(t, name+" input_tokens",
 			got["input_tokens"], wantIn)
-		assertEq(t, name+" output_tokens",
+		testkit.AssertEq(t, name+" output_tokens",
 			got["output_tokens"], wantOut)
-		assertEq(t, name+" cache_read_input_tokens",
+		testkit.AssertEq(t, name+" cache_read_input_tokens",
 			got["cache_read_input_tokens"], wantCacheRead)
-		assertEq(t, name+" cache_creation_input_tokens",
+		testkit.AssertEq(t, name+" cache_creation_input_tokens",
 			got["cache_creation_input_tokens"], wantCacheCreate)
-		assertEq(t, name+" OutputTokens",
+		testkit.AssertEq(t, name+" OutputTokens",
 			m.OutputTokens, wantOut)
-		assertEq(t, name+" HasOutputTokens",
+		testkit.AssertEq(t, name+" HasOutputTokens",
 			m.HasOutputTokens, wantOut > 0)
 		wantCtx := wantIn + wantCacheRead + wantCacheCreate
-		assertEq(t, name+" ContextTokens",
+		testkit.AssertEq(t, name+" ContextTokens",
 			m.ContextTokens, wantCtx)
-		assertEq(t, name+" HasContextTokens",
+		testkit.AssertEq(t, name+" HasContextTokens",
 			m.HasContextTokens, wantCtx > 0)
 	}
 
@@ -2582,10 +2364,10 @@ func TestParseOpenCodeDB_TokenUsage(t *testing.T) {
 
 	// Session-level rollups via accumulateMessageTokenUsage.
 	assert.True(t, s.Session.HasTotalOutputTokens, "session HasTotalOutputTokens")
-	assertEq(t, "TotalOutputTokens",
+	testkit.AssertEq(t, "TotalOutputTokens",
 		s.Session.TotalOutputTokens, 137) // 35 + 102
 	assert.True(t, s.Session.HasPeakContextTokens, "session HasPeakContextTokens")
-	assertEq(t, "PeakContextTokens",
+	testkit.AssertEq(t, "PeakContextTokens",
 		s.Session.PeakContextTokens, 12470) // 1 + 500 + 11969
 }
 
@@ -2605,7 +2387,7 @@ func TestParseOpenCodeDB_UnknownTokensShape(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			dbPath, seeder, db := newTestDB(t)
+			dbPath, seeder, db := opencodefixture.NewDB(t)
 			defer db.Close()
 
 			seeder.AddProject("prj_1", "/tmp/proj")
@@ -2637,12 +2419,12 @@ func TestParseOpenCodeDB_UnknownTokensShape(t *testing.T) {
 				}
 			}
 			require.NotNil(t, asst, "missing assistant message")
-			assertEq(t, "Model", asst.Model, "gpt-5.4")
+			testkit.AssertEq(t, "Model", asst.Model, "gpt-5.4")
 			assert.Empty(t, asst.TokenUsage,
 				"TokenUsage = %q, want empty", string(asst.TokenUsage))
-			assertEq(t, "HasOutputTokens",
+			testkit.AssertEq(t, "HasOutputTokens",
 				asst.HasOutputTokens, false)
-			assertEq(t, "HasContextTokens",
+			testkit.AssertEq(t, "HasContextTokens",
 				asst.HasContextTokens, false)
 		})
 	}
@@ -2656,7 +2438,7 @@ func TestParseOpenCodeDB_UnknownTokensShape(t *testing.T) {
 // distinguish an errored request from a missing usage blob.
 func TestParseOpenCodeDB_ZeroTokens(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -2695,20 +2477,20 @@ func TestParseOpenCodeDB_ZeroTokens(t *testing.T) {
 		}
 	}
 	require.NotNil(t, asst, "missing assistant message")
-	assertEq(t, "Model", asst.Model, "gpt-5.2-chat-latest")
+	testkit.AssertEq(t, "Model", asst.Model, "gpt-5.2-chat-latest")
 	require.NotEmpty(t, asst.TokenUsage, "TokenUsage empty; want zero-valued JSON preserved")
 	var got map[string]int
 	require.NoError(t, json.Unmarshal(asst.TokenUsage, &got), "unmarshal TokenUsage")
-	assertEq(t, "input_tokens", got["input_tokens"], 0)
-	assertEq(t, "output_tokens", got["output_tokens"], 0)
-	assertEq(t, "cache_read_input_tokens",
+	testkit.AssertEq(t, "input_tokens", got["input_tokens"], 0)
+	testkit.AssertEq(t, "output_tokens", got["output_tokens"], 0)
+	testkit.AssertEq(t, "cache_read_input_tokens",
 		got["cache_read_input_tokens"], 0)
-	assertEq(t, "cache_creation_input_tokens",
+	testkit.AssertEq(t, "cache_creation_input_tokens",
 		got["cache_creation_input_tokens"], 0)
-	assertEq(t, "HasOutputTokens", asst.HasOutputTokens, true)
-	assertEq(t, "HasContextTokens", asst.HasContextTokens, true)
-	assertEq(t, "OutputTokens", asst.OutputTokens, 0)
-	assertEq(t, "ContextTokens", asst.ContextTokens, 0)
+	testkit.AssertEq(t, "HasOutputTokens", asst.HasOutputTokens, true)
+	testkit.AssertEq(t, "HasContextTokens", asst.HasContextTokens, true)
+	testkit.AssertEq(t, "OutputTokens", asst.OutputTokens, 0)
+	testkit.AssertEq(t, "ContextTokens", asst.ContextTokens, 0)
 }
 
 // TestParseOpenCodeDB_ReasoningTokens covers both tokens.output conventions.
@@ -2761,7 +2543,7 @@ func TestParseOpenCodeDB_ReasoningTokens(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			dbPath, seeder, db := newTestDB(t)
+			dbPath, seeder, db := opencodefixture.NewDB(t)
 			defer db.Close()
 
 			seeder.AddProject("prj_1", "/tmp/proj")
@@ -2815,7 +2597,7 @@ func TestParseOpenCodeDB_ReasoningTokens(t *testing.T) {
 // TokenUsage empty so they are filtered out by the usage query.
 func TestParseOpenCodeDB_NoTokenUsage(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("prj_1", "/tmp/proj")
@@ -2848,7 +2630,7 @@ func TestParseOpenCodeDB_NoTokenUsage(t *testing.T) {
 		}
 	}
 	require.NotNil(t, asst, "missing assistant message")
-	assertEq(t, "Model", asst.Model, "gpt-5.4")
+	testkit.AssertEq(t, "Model", asst.Model, "gpt-5.4")
 	assert.Empty(t, asst.TokenUsage, "TokenUsage = %q, want empty", string(asst.TokenUsage))
 }
 
@@ -2910,7 +2692,7 @@ func TestParseOpenCodeDB_CountsUndecodableMessageRows(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dbPath, seeder, db := newTestDB(t)
+			dbPath, seeder, db := opencodefixture.NewDB(t)
 			defer db.Close()
 			seedStandardSession(t, seeder)
 			seeder.AddMessage("msg_bad", "ses_abc", 1700000005000, 1700000005000, `{"role":"assistant"`)
@@ -2942,7 +2724,7 @@ func TestParseOpenCodeDB_CountsUndecodableMessageRows(t *testing.T) {
 
 func TestParseOpenCodeDBPreservesDistinctSessionDirectories(t *testing.T) {
 	t.Parallel()
-	dbPath, seeder, db := newTestDB(t)
+	dbPath, seeder, db := opencodefixture.NewDB(t)
 	defer db.Close()
 
 	seeder.AddProject("global", "/")

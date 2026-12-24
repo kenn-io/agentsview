@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestClaudeProviderPeerUserMessages(t *testing.T) {
@@ -31,7 +32,7 @@ func TestClaudeProviderPeerUserMessages(t *testing.T) {
 					`{"type":"assistant","uuid":"reply-1","parentUuid":"human-1","message":{"role":"assistant","content":"It wraps a peer message."}}` + "\n"
 				root := t.TempDir()
 				path := filepath.Join(root, "project", "peer.jsonl")
-				writeSourceFile(t, path, initial+appended)
+				testkit.WriteSourceFile(t, path, initial+appended)
 				provider, ok := newTestProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
 				require.True(t, ok)
 				source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "peer"})
@@ -91,7 +92,7 @@ func TestClaudePeerRewindKeepsRetryIdentity(t *testing.T) {
 		parent = fmt.Sprintf("reply-%d", i)
 	}
 	transcript.WriteString("{\"type\":\"user\",\"uuid\":\"retry\",\"parentUuid\":\"root\",\"message\":{\"content\":\"try again\"}}\n")
-	path := createTestFile(t, "rewind.jsonl", transcript.String())
+	path := testkit.CreateFile(t, "rewind.jsonl", transcript.String())
 	results, err := parseClaudeSession(path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, results, 1, "peer messages must not create a human-turn fork")
@@ -103,8 +104,8 @@ func TestClaudePeerRewindKeepsRetryIdentity(t *testing.T) {
 
 func TestClaudePeerRewindPreservesLegacyBranches(t *testing.T) {
 	t.Parallel()
-	content := loadFixture(t, "claude/peer_nonmeta_rewind.jsonl")
-	path := createTestFile(t, "rewind.jsonl", content)
+	content := testkit.Load(t, "claude/peer_nonmeta_rewind.jsonl")
+	path := testkit.CreateFile(t, "rewind.jsonl", content)
 	results, err := parseClaudeSession(path, "project", "local")
 	require.NoError(t, err)
 	require.Len(t, results, 2, "non-meta peer records must keep the original main branch and retry fork")

@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestFxProviderSessionIDs(t *testing.T) {
@@ -31,7 +32,7 @@ func TestFxProviderSessionIDs(t *testing.T) {
 			dir := filepath.Join(root, test.id)
 			// Overlong IDs exercise the length rule through parent_id below.
 			if len(test.id) <= 255 {
-				writeSourceFile(t, filepath.Join(dir, "events.jsonl"), `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
+				testkit.WriteSourceFile(t, filepath.Join(dir, "events.jsonl"), `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
 				provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{root}})
 				require.True(t, ok)
 				sources, err := provider.Discover(t.Context())
@@ -42,7 +43,7 @@ func TestFxProviderSessionIDs(t *testing.T) {
 				if test.valid {
 					require.Len(t, sources, 1)
 					v2 := filepath.Join(root, "v2", test.id, "log.jsonl")
-					writeSourceFile(t, v2, `{}`)
+					testkit.WriteSourceFile(t, v2, `{}`)
 					sources, err = provider.Discover(t.Context())
 					require.NoError(t, err)
 					require.Len(t, sources, 1)
@@ -56,9 +57,9 @@ func TestFxProviderSessionIDs(t *testing.T) {
 				}
 			}
 			child := filepath.Join(root, "child")
-			writeSourceFile(t, filepath.Join(child, "session.json"), `{"schema_version":4}`)
-			writeSourceFile(t, filepath.Join(child, "events.jsonl"), `{"schema_version":3,"event":{"user":{"text":"Child task"}}}`)
-			writeSourceFile(t, filepath.Join(child, "subagent", "owner.json"), fmt.Sprintf(`{"parent_id":%q}`, test.id))
+			testkit.WriteSourceFile(t, filepath.Join(child, "session.json"), `{"schema_version":4}`)
+			testkit.WriteSourceFile(t, filepath.Join(child, "events.jsonl"), `{"schema_version":3,"event":{"user":{"text":"Child task"}}}`)
+			testkit.WriteSourceFile(t, filepath.Join(child, "subagent", "owner.json"), fmt.Sprintf(`{"parent_id":%q}`, test.id))
 			session, _, err := parseFxSession(t.Context(), filepath.Join(child, "events.jsonl"), "local")
 			require.NoError(t, err)
 			require.NotNil(t, session)
@@ -75,9 +76,9 @@ func TestFxProviderDiscoveryAndParse(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session.a", "events.jsonl")
-	writeSourceFile(t, path, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
+	testkit.WriteSourceFile(t, path, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
 	for _, ignored := range []string{"events.jsonl", "session.a/other.jsonl", "session.a/subagent/events.jsonl", "session.a/tool-results/output.jsonl"} {
-		writeSourceFile(t, filepath.Join(root, filepath.FromSlash(ignored)), `{}`)
+		testkit.WriteSourceFile(t, filepath.Join(root, filepath.FromSlash(ignored)), `{}`)
 	}
 	provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
@@ -89,9 +90,9 @@ func TestFxProviderDiscoveryAndParse(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, path, located.DisplayPath)
-	writeSourceFile(t, filepath.Join(root, "session.a", "session.json"), `{"schema_version":4,"title":"Before","workspace_root":"/tmp/demo","created_at_ms":1000,"updated_at_ms":2000}`)
-	writeSourceFile(t, filepath.Join(root, "session.a", "usage-v2.json"), `{"snapshot":{"models":[{"model":"test","input_tokens":5,"output_tokens":2}]}}`)
-	writeSourceFile(t, filepath.Join(root, "session.a", "subagent", "owner.json"), `{"parent_id":"parent.a"}`)
+	testkit.WriteSourceFile(t, filepath.Join(root, "session.a", "session.json"), `{"schema_version":4,"title":"Before","workspace_root":"/tmp/demo","created_at_ms":1000,"updated_at_ms":2000}`)
+	testkit.WriteSourceFile(t, filepath.Join(root, "session.a", "usage-v2.json"), `{"snapshot":{"models":[{"model":"test","input_tokens":5,"output_tokens":2}]}}`)
+	testkit.WriteSourceFile(t, filepath.Join(root, "session.a", "subagent", "owner.json"), `{"parent_id":"parent.a"}`)
 	fingerprint, err := provider.Fingerprint(t.Context(), sources[0])
 	require.NoError(t, err)
 	outcome, err := provider.Parse(t.Context(), ParseRequest{Source: sources[0], Fingerprint: fingerprint})
@@ -106,7 +107,7 @@ func TestFxProviderDiscoveryAndParse(t *testing.T) {
 func TestFxCompanionEqualLengthRewrites(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "session.a", "events.jsonl")
-	writeSourceFile(t, file, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
+	testkit.WriteSourceFile(t, file, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
 	newer := time.Unix(2000, 0)
 	older := time.Unix(1000, 0)
 	require.NoError(t, os.Chtimes(file, newer, newer))
@@ -117,7 +118,7 @@ func TestFxCompanionEqualLengthRewrites(t *testing.T) {
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			companion := filepath.Join(filepath.Dir(file), filepath.FromSlash(test.path))
-			writeSourceFile(t, companion, test.before)
+			testkit.WriteSourceFile(t, companion, test.before)
 			require.NoError(t, os.Chtimes(companion, older, older))
 			provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
@@ -126,7 +127,7 @@ func TestFxCompanionEqualLengthRewrites(t *testing.T) {
 			require.Len(t, sources, 1)
 			before, err := provider.Fingerprint(t.Context(), sources[0])
 			require.NoError(t, err)
-			writeSourceFile(t, companion, test.after)
+			testkit.WriteSourceFile(t, companion, test.after)
 			require.NoError(t, os.Chtimes(companion, older, older))
 			changed, err := provider.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: companion, EventKind: "write", WatchRoot: root})
 			require.NoError(t, err)
@@ -154,9 +155,9 @@ func TestFxParseSourceSize(t *testing.T) {
 			root := t.TempDir()
 			dir := filepath.Join(root, "session-a")
 			metadata := `{"schema_version":4}`
-			writeSourceFile(t, filepath.Join(dir, "session.json"), metadata)
-			writeSourceFile(t, filepath.Join(dir, "events.jsonl"), test.refs)
-			writeSourceFile(t, filepath.Join(dir, "tool-results", "result.txt"), "Full tool output")
+			testkit.WriteSourceFile(t, filepath.Join(dir, "session.json"), metadata)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "events.jsonl"), test.refs)
+			testkit.WriteSourceFile(t, filepath.Join(dir, "tool-results", "result.txt"), "Full tool output")
 			provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
@@ -173,8 +174,8 @@ func TestFxParseSourceSize(t *testing.T) {
 		mapBody := fmt.Sprintf(`{"tool-results/old.txt":%q}`, hash)
 		path := fxV2Log(t, fxV2Item(1, "tool_result", `{"call_id":"call","artifact_ref":"old.txt","stored_bytes":16}`), fxV2Item(1, "tool_result", `{"call_id":"two","artifact_ref":"old.txt","stored_bytes":16}`), fmt.Sprintf(`{"v":1,"kind":"set","key":"moved_files","value":{"map":%q}}`, mapHash))
 		dir := filepath.Join(filepath.Dir(path), "blobs")
-		writeSourceFile(t, filepath.Join(dir, hash), body)
-		writeSourceFile(t, filepath.Join(dir, mapHash), mapBody)
+		testkit.WriteSourceFile(t, filepath.Join(dir, hash), body)
+		testkit.WriteSourceFile(t, filepath.Join(dir, mapHash), mapBody)
 		provider, ok := newTestProvider(AgentFx, ProviderConfig{Roots: []string{filepath.Dir(filepath.Dir(filepath.Dir(path)))}})
 		require.True(t, ok)
 		sources, err := provider.Discover(t.Context())
@@ -210,7 +211,7 @@ func TestFxV2ToolResultSourceSize(t *testing.T) {
 	hash := strings.Repeat("a", 64)
 	ref := "output-" + hash
 	path := fxV2Log(t, fxV2Item(1, "tool_result", fmt.Sprintf(`{"artifact_ref":%q}`, ref)))
-	writeSourceFile(t, filepath.Join(filepath.Dir(path), "blobs", hash), "tool output")
+	testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "blobs", hash), "tool output")
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	size, err := fxV2SourceSize(t.Context(), path, info.Size())
@@ -219,7 +220,7 @@ func TestFxV2ToolResultSourceSize(t *testing.T) {
 
 	messageHash := strings.Repeat("b", 64)
 	message := fmt.Sprintf(`{"artifact_ref":%q}`, ref)
-	writeSourceFile(t, filepath.Join(filepath.Dir(path), "blobs", messageHash), message)
+	testkit.WriteSourceFile(t, filepath.Join(filepath.Dir(path), "blobs", messageHash), message)
 	fxV2WriteLog(t, path, []string{fxV2Item(1, "tool_result", fmt.Sprintf(`{"$blob":%q}`, messageHash))})
 	info, err = os.Stat(path)
 	require.NoError(t, err)

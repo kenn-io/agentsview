@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestCommandCodeProviderDiscoversSessions(t *testing.T) {
@@ -69,7 +70,7 @@ func TestCommandCodeProviderParsesSession(t *testing.T) {
 
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "sess_123.jsonl")
-	writeSourceFile(t, path, content)
+	testkit.WriteSourceFile(t, path, content)
 	metaPath := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 	require.NoError(t, os.WriteFile(metaPath, []byte(`{"title":"Startup investigation"}`), 0o644))
 
@@ -127,9 +128,9 @@ func parseCommandCodeFixture(t *testing.T, content, meta string) (ParseResult, e
 	t.Helper()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "00000000-0000-0000-0000-000000000001.jsonl")
-	writeSourceFile(t, path, content)
+	testkit.WriteSourceFile(t, path, content)
 	if meta != "" {
-		writeSourceFile(t, strings.TrimSuffix(path, ".jsonl")+".meta.json", meta)
+		testkit.WriteSourceFile(t, strings.TrimSuffix(path, ".jsonl")+".meta.json", meta)
 	}
 	provider, ok := newTestProvider(AgentCommandCode, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -192,8 +193,8 @@ func TestCommandCodeProviderV3UIForkOfCLIFork(t *testing.T) {
 		{"00000000-0000-0000-0000-000000000003", uiFork, "00000000-0000-0000-0000-000000000002", 2, 20},
 	} {
 		path := filepath.Join(root, "project", tt.id+".jsonl")
-		writeSourceFile(t, path, tt.content)
-		writeSourceFile(t, strings.TrimSuffix(path, ".jsonl")+".meta.json", `{"parentSessionId":"`+tt.parent+`","forkedAt":"2026-10-14T21:00:02Z"}`)
+		testkit.WriteSourceFile(t, path, tt.content)
+		testkit.WriteSourceFile(t, strings.TrimSuffix(path, ".jsonl")+".meta.json", `{"parentSessionId":"`+tt.parent+`","forkedAt":"2026-10-14T21:00:02Z"}`)
 		source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: tt.id})
 		require.NoError(t, err)
 		require.True(t, found)

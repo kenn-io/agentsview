@@ -8,43 +8,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
-
-type cancelOnErrCheckContext struct {
-	context.Context
-	cancel    context.CancelFunc
-	mu        sync.Mutex
-	remaining int
-}
-
-func newCancelOnErrCheckContext(
-	t *testing.T, checks int,
-) context.Context {
-	t.Helper()
-	base, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	return &cancelOnErrCheckContext{
-		Context: base, cancel: cancel, remaining: checks,
-	}
-}
-
-func (ctx *cancelOnErrCheckContext) Err() error {
-	ctx.mu.Lock()
-	if ctx.remaining > 0 {
-		ctx.remaining--
-		if ctx.remaining == 0 {
-			ctx.cancel()
-		}
-	}
-	ctx.mu.Unlock()
-	return ctx.Context.Err()
-}
 
 func TestJSONLProviderFingerprintStopsAfterContextCancellation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
@@ -55,7 +25,7 @@ func TestJSONLProviderFingerprintStopsAfterContextCancellation(t *testing.T) {
 		t.Run(string(agent), func(t *testing.T) {
 			provider, ok := newTestProvider(agent, ProviderConfig{})
 			require.True(t, ok)
-			ctx := newCancelOnErrCheckContext(t, 4)
+			ctx := testkit.NewCancelOnErrCheckContext(t, 4)
 
 			_, err := provider.Fingerprint(ctx, SourceRef{
 				Provider: agent,
@@ -74,7 +44,7 @@ func TestClaudeCanceledHeadSniffIsNotCached(t *testing.T) {
 		`{"type":"user","uuid":"root","parentUuid":null,"sessionKind":"bg"}`+"\n",
 	), 0o600))
 
-	_, err := claudeSniffHead(newCancelOnErrCheckContext(t, 3), path)
+	_, err := claudeSniffHead(testkit.NewCancelOnErrCheckContext(t, 3), path)
 	require.ErrorIs(t, err, context.Canceled)
 
 	sniff, err := claudeSniffHead(t.Context(), path)
@@ -98,7 +68,7 @@ func TestClaudeDAGPostProcessingStopsAfterContextCancellation(t *testing.T) {
 		}
 	}
 	_, _, err := parseDAG(
-		newCancelOnErrCheckContext(t, 2), entries, "session", "project", "machine", "",
+		testkit.NewCancelOnErrCheckContext(t, 2), entries, "session", "project", "machine", "",
 		FileInfo{}, nil, time.Time{}, time.Time{}, claudeSessionMeta{}, false,
 	)
 	require.ErrorIs(t, err, context.Canceled)
@@ -115,7 +85,7 @@ func TestClaudeSubtreeUserTurnsStopsAfterContextCancellation(t *testing.T) {
 		}
 	}
 	// Four checks traverse the tree; the fifth cancels during counting.
-	turns, channel, err := subtreeBranchWeightsContext(newCancelOnErrCheckContext(t, 5), entries, children, 0)
+	turns, channel, err := subtreeBranchWeightsContext(testkit.NewCancelOnErrCheckContext(t, 5), entries, children, 0)
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, turns, "counting must stop before returning completed counts")
@@ -130,7 +100,7 @@ func TestCodexPostReadUsageAccumulationStopsAfterContextCancellation(t *testing.
 	for i := range messages {
 		messages[i] = ParsedMessage{Ordinal: i, HasOutputTokens: true, OutputTokens: 1}
 	}
-	ctx := newCancelOnErrCheckContext(t, 3)
+	ctx := testkit.NewCancelOnErrCheckContext(t, 3)
 
 	err := accumulateMessageTokenUsageContext(ctx, &ParsedSession{}, messages)
 
@@ -148,7 +118,7 @@ func TestClaudeWebSearchCollectionStopsAfterContextCancellation(t *testing.T) {
 	}
 
 	_, err := collectClaudeWebSearchCountsContext(
-		newCancelOnErrCheckContext(t, 2), entries,
+		testkit.NewCancelOnErrCheckContext(t, 2), entries,
 	)
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -168,7 +138,7 @@ func TestClaudeWebSearchAnnotationStopsAfterContextCancellation(t *testing.T) {
 	}
 
 	err := annotateClaudeWebSearchRequestsContext(
-		newCancelOnErrCheckContext(t, 2), messages,
+		testkit.NewCancelOnErrCheckContext(t, 2), messages,
 		map[string]int{"search": 1},
 	)
 
@@ -180,7 +150,7 @@ func TestUsageEventTokenAggregateStopsAfterContextCancellation(t *testing.T) {
 	events := make([]ParsedUsageEvent, 1024)
 
 	_, _, _, _, err := UsageEventTokenAggregateContext(
-		newCancelOnErrCheckContext(t, 2), events,
+		testkit.NewCancelOnErrCheckContext(t, 2), events,
 	)
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -191,7 +161,7 @@ func TestTokenCoverageStopsAfterContextCancellation(t *testing.T) {
 	messages := make([]ParsedMessage, 1024)
 
 	_, _, err := (&ParsedSession{}).TokenCoverageContext(
-		newCancelOnErrCheckContext(t, 2), messages,
+		testkit.NewCancelOnErrCheckContext(t, 2), messages,
 	)
 
 	require.ErrorIs(t, err, context.Canceled)
@@ -232,7 +202,7 @@ func TestPiRawCaptureHeaderScanStopsAfterContextCancellation(t *testing.T) {
 			require.Len(t, sources, 1)
 
 			_, _, err = ResolveRawCapturePlan(
-				newCancelOnErrCheckContext(t, tc.checks), provider, sources[0],
+				testkit.NewCancelOnErrCheckContext(t, tc.checks), provider, sources[0],
 			)
 			require.ErrorIs(t, err, context.Canceled)
 		})

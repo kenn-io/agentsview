@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func writeClineDiscoverySession(t *testing.T, sessionsDir, sessionID string) string {
@@ -203,7 +204,7 @@ func TestClinePrimarySymlinksAreRejected(t *testing.T) {
 	require.NoError(t, os.WriteFile(metaPath, []byte(`{"session_id":"`+sessionID+`"}`), 0o644))
 
 	t.Run("messages symlink", func(t *testing.T) {
-		symlinkOrSkip(t, msgTarget, msgPath)
+		testkit.SymlinkOrSkip(t, msgTarget, msgPath)
 		provider, ok := newTestProvider(AgentCline, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		paths, err := clineDiscoverPaths(t, provider)
@@ -215,7 +216,7 @@ func TestClinePrimarySymlinksAreRejected(t *testing.T) {
 	})
 
 	t.Run("metadata symlink", func(t *testing.T) {
-		symlinkOrSkip(t, metaTarget, metaPath)
+		testkit.SymlinkOrSkip(t, metaTarget, metaPath)
 		provider, ok := newTestProvider(AgentCline, ProviderConfig{Roots: []string{root}})
 		require.True(t, ok)
 		paths, err := clineDiscoverPaths(t, provider)
@@ -230,7 +231,7 @@ func TestClinePrimarySymlinksAreRejected(t *testing.T) {
 	// A changed symlink path is rejected before it can be mapped to the parent
 	// metadata source, even when the target contains valid JSON.
 	require.NoError(t, os.WriteFile(metaPath, []byte(`{"session_id":"`+sessionID+`"}`), 0o644))
-	symlinkOrSkip(t, msgTarget, msgPath)
+	testkit.SymlinkOrSkip(t, msgTarget, msgPath)
 	_, ok := clineClassifyPath(root, msgPath, false)
 	assert.False(t, ok)
 	_, err := clineFingerprintSource(t.Context(), metaPath)
@@ -260,7 +261,7 @@ func TestClineSessionDirectorySymlinkEscapingRootIsRejected(t *testing.T) {
 	))
 
 	linkedSession := filepath.Join(sessionsDir, sessionID)
-	symlinkOrSkip(t, outsideSession, linkedSession)
+	testkit.SymlinkOrSkip(t, outsideSession, linkedSession)
 	metaPath := filepath.Join(linkedSession, sessionID+".json")
 
 	provider, ok := newTestProvider(AgentCline, ProviderConfig{Roots: []string{root}})

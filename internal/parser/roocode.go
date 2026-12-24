@@ -256,8 +256,7 @@ func parseRooCodeSession(
 		sess.TotalOutputTokens = historyItem.TokensOut
 		sess.HasTotalOutputTokens = true
 	}
-	sess.aggregateTokenPresenceKnown =
-		sess.HasTotalOutputTokens || sess.HasPeakContextTokens
+	sess.aggregateTokenPresenceKnown = sess.HasTotalOutputTokens || sess.HasPeakContextTokens
 
 	// Classify termination status from history_item status and
 	// message content. Maps RooCode's raw status to the standard

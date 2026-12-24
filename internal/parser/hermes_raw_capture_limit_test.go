@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // writeHermesRawTranscripts adds count synthetic transcripts starting at first.
@@ -28,7 +29,7 @@ func hermesRawPlanForHome(t *testing.T, home string) (RawCapturePlan, error) {
 
 func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
 	t.Parallel()
-	home := canonicalRawCaptureTestPath(t, t.TempDir())
+	home := testkit.CanonicalPath(t, t.TempDir())
 	createHermesStateDB(t, home)
 	writeHermesRawTranscripts(t, home, 0, RawCaptureMaxEntries-1)
 
@@ -49,7 +50,7 @@ func TestHermesRawCapturePlanStopsAtPerHomeEntryLimit(t *testing.T) {
 }
 
 func TestHermesRawProfilesIsolateOverLimitAndSymlinkedProfiles(t *testing.T) {
-	container := filepath.Join(canonicalRawCaptureTestPath(t, t.TempDir()), ".hermes", "profiles")
+	container := filepath.Join(testkit.CanonicalPath(t, t.TempDir()), ".hermes", "profiles")
 	alpha := filepath.Join(container, "alpha")
 	beta := filepath.Join(container, "beta")
 	require.NoError(t, os.MkdirAll(alpha, 0o700))

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 // kimiWorkFixture builds a wire.jsonl transcript in the kimi-code kernel
@@ -51,9 +52,9 @@ func TestKimiWorkProviderDiscoveryFiltersAuxSessions(t *testing.T) {
 		root, "wd_legacy_1234567890ab", "conv-a2a93747284e099415320d57",
 		"wire.jsonl",
 	)
-	writeSourceFile(t, mainPath, kimiWorkFixture("main question"))
-	writeSourceFile(t, subPath, kimiWorkFixture("subagent question"))
-	writeSourceFile(t, legacyPath, kimiWorkFixture("legacy layout question"))
+	testkit.WriteSourceFile(t, mainPath, kimiWorkFixture("main question"))
+	testkit.WriteSourceFile(t, subPath, kimiWorkFixture("subagent question"))
+	testkit.WriteSourceFile(t, legacyPath, kimiWorkFixture("legacy layout question"))
 
 	// Auxiliary internal daimon sessions must never be discovered, in
 	// either layout.
@@ -62,22 +63,22 @@ func TestKimiWorkProviderDiscoveryFiltersAuxSessions(t *testing.T) {
 		"sklsum-019e98fd-eaad-7943-aab5-8ffa54a0ef2f",
 		"dvlt-019f6bae-4e80-7248-9f8b-4ca8c0e481db",
 	} {
-		writeSourceFile(t, filepath.Join(
+		testkit.WriteSourceFile(t, filepath.Join(
 			root, wd, aux, "agents", "main", "wire.jsonl",
 		), kimiWorkFixture("aux"))
-		writeSourceFile(t, filepath.Join(
+		testkit.WriteSourceFile(t, filepath.Join(
 			root, wd, aux, "wire.jsonl",
 		), kimiWorkFixture("aux"))
 	}
 	// Non-matching shapes are ignored as for the Kimi provider.
-	writeSourceFile(t, filepath.Join(
+	testkit.WriteSourceFile(t, filepath.Join(
 		root, wd, "conv-3fac68340656963a67a35ba9", "other.jsonl",
 	), "{}\n")
-	writeSourceFile(t, filepath.Join(
+	testkit.WriteSourceFile(t, filepath.Join(
 		root, wd, "conv-3fac68340656963a67a35ba9",
 		"agents", "sub agent", "wire.jsonl",
 	), kimiWorkFixture("bad agent"))
-	writeSourceFile(t, filepath.Join(root, "wire.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "wire.jsonl"), "{}\n")
 
 	provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{
 		Roots:   []string{root},
@@ -117,8 +118,8 @@ func TestKimiWorkProviderFindSourceRoundTrip(t *testing.T) {
 		root, "wd_legacy_1234567890ab", "conv-a2a93747284e099415320d57",
 		"wire.jsonl",
 	)
-	writeSourceFile(t, mainPath, kimiWorkFixture("round trip"))
-	writeSourceFile(t, legacyPath, kimiWorkFixture("legacy round trip"))
+	testkit.WriteSourceFile(t, mainPath, kimiWorkFixture("round trip"))
+	testkit.WriteSourceFile(t, legacyPath, kimiWorkFixture("legacy round trip"))
 
 	provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
@@ -159,7 +160,7 @@ func TestKimiWorkProviderFindSourceRoundTrip(t *testing.T) {
 
 	// Aux session IDs must not resolve even though their files exist.
 	auxDir := "ctitle-019f85a8-bd77-7f02-ad95-ce249ffdc5c5"
-	writeSourceFile(t, filepath.Join(
+	testkit.WriteSourceFile(t, filepath.Join(
 		root, wd, auxDir, "agents", "main", "wire.jsonl",
 	), kimiWorkFixture("aux"))
 	for _, rawID := range []string{
@@ -184,7 +185,7 @@ func TestKimiWorkProviderParse(t *testing.T) {
 	sourcePath := filepath.Join(
 		root, wd, sessionDir, "agents", "main", "wire.jsonl",
 	)
-	writeSourceFile(t, sourcePath, kimiWorkFixture("provider question"))
+	testkit.WriteSourceFile(t, sourcePath, kimiWorkFixture("provider question"))
 
 	provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{
 		Roots:   []string{root},
@@ -236,7 +237,7 @@ func TestKimiWorkProviderParseRetainsProviderCwd(t *testing.T) {
 	sourcePath := filepath.Join(
 		root, wd, sessionDir, "agents", "main", "wire.jsonl",
 	)
-	writeSourceFile(t, sourcePath, kimiConfigUpdateCwdLine(t)+"\n"+
+	testkit.WriteSourceFile(t, sourcePath, kimiConfigUpdateCwdLine(t)+"\n"+
 		kimiWorkSessionUsageFixture())
 
 	provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{Roots: []string{root}})
@@ -281,7 +282,7 @@ func TestKimiWorkProviderMissingModelUsesDateAmbiguousAlias(t *testing.T) {
 				"conv-3fac68340656963a67a35ba9",
 				"agents", "main", "wire.jsonl",
 			)
-			writeSourceFile(t, sourcePath,
+			testkit.WriteSourceFile(t, sourcePath,
 				kimiWorkFixtureAt("missing model", tt.timestamp))
 
 			provider, ok := newTestProvider(AgentKimiWork, ProviderConfig{
@@ -328,7 +329,7 @@ func TestKimiWorkProviderDiscoversSymlinkedWorkspaceDirectory(t *testing.T) {
 		sourceWorkspace, "conv-3fac68340656963a67a35ba9",
 		"agents", "main", "wire.jsonl",
 	)
-	writeSourceFile(t, filepath.Join(
+	testkit.WriteSourceFile(t, filepath.Join(
 		targetWorkspace, "conv-3fac68340656963a67a35ba9",
 		"agents", "main", "wire.jsonl",
 	), kimiWorkFixture("from symlink"))
