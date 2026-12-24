@@ -7,12 +7,14 @@ import (
 	"database/sql/driver"
 	_ "embed"
 	"encoding/hex"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -839,9 +841,17 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (253: distinguish local Claude commands from unanswered prompts.)
 // (254: count visible replies using existing archive rows.)
 // (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
+// (256: protect inherited project assignments from older writers.)
+// (257: record context compactions and their summaries.)
+// (258: reparse Claude background forks in place to restore their shared opening.)
+// (259: count Kimi input and cache tokens from StatusUpdate.)
+// (260: count Cline session costs instead of adding message estimates.)
+// (261: retain shell exit codes, typed skills, and prompt attachments.)
+// (262: interpret offset-free gptme timestamps as local time.)
+// (263: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 255
+	dataVersion                         = 263
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -858,21 +868,22 @@ const sessionGitBranchBackfillStatsKey = "session_git_branch_backfill_v1"
 const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
 
 const (
-	walJournalSizeLimitBytes = 256 * 1024 * 1024
-	walCheckpointThreshold   = 512 * 1024 * 1024
-	walCheckpointInterval    = 5 * time.Minute
-	walCheckpointAttempts    = 3
-	walCheckpointRetryDelay  = 250 * time.Millisecond
-	sqliteCacheSizeKiB       = -8 * 1024
-	bulkReadSlots            = 3
-	quickReadReserve         = 2
-	ftsSearchSlots           = 3
-	contentScanSlots         = 3
-	readAheadSlots           = 16
-	readerMaxOpenConns       = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
-	usageCacheReaderConns    = 4
-	readerConnMaxIdleTime    = 5 * time.Minute
+	walCheckpointThreshold  = 512 * 1024 * 1024
+	walCheckpointInterval   = 5 * time.Minute
+	walCheckpointAttempts   = 3
+	walCheckpointRetryDelay = 250 * time.Millisecond
+	sqliteCacheSizeKiB      = -8 * 1024
+	bulkReadSlots           = 3
+	quickReadReserve        = 2
+	ftsSearchSlots          = 3
+	contentScanSlots        = 3
+	readAheadSlots          = 16
+	readerMaxOpenConns      = bulkReadSlots + ftsSearchSlots + contentScanSlots + quickReadReserve + readAheadSlots
+	usageCacheReaderConns   = 4
+	readerConnMaxIdleTime   = 5 * time.Minute
 )
+
+var walJournalSizeLimitBytes = 256 * 1024 * 1024
 
 // ErrWALCheckpointBusy reports that a truncate checkpoint could not reset
 // the WAL because another connection still had pages pinned.
@@ -1150,7 +1161,7 @@ type DB struct {
 	scopedUpgradeReadable bool
 	toolResultImages      config.ToolResultImages
 	blockedResultFilter   func([]Message) []Message
-	importedSignals       func(Session, []Message) SessionSignalUpdate
+	importedSignals       func(Session, []Message) (SessionSignalUpdate, []SecretFinding)
 	assetsDir             string
 	// archiveContent indexes archiveContentRanks; see SetArchiveContent.
 	archiveContent atomic.Int32
@@ -1598,6 +1609,10 @@ func (db *DB) SetCursorSecret(secret []byte) {
 	db.cursorSecret = append([]byte(nil), secret...)
 }
 
+// sqliteSynchronous is how writable connections flush to disk. NORMAL keeps an
+// archive intact through a power loss; test binaries turn flushing off.
+var sqliteSynchronous = "NORMAL"
+
 // makeDSN builds a SQLite connection string with shared pragmas.
 //
 // Both branches emit a file: URI. mattn/go-sqlite3 forwards the `_`-prefixed
@@ -1625,7 +1640,7 @@ func makeDSN(path string, readOnly bool) string {
 		// Imports repeatedly execute the same SQL, including project attribution.
 		params.Set("_stmt_cache_size", "64")
 		params.Set("_journal_mode", "WAL")
-		params.Set("_synchronous", "NORMAL")
+		params.Set("_synchronous", sqliteSynchronous)
 	}
 	escaped := (&url.URL{Path: path}).EscapedPath()
 	return "file:" + escaped + "?" + params.Encode()
@@ -2528,7 +2543,7 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 	if _, err := tx.ExecContext(ctx, exportIdentitySchemaSQL); err != nil {
 		return fmt.Errorf("initializing export identity schema: %w", err)
 	}
-	if err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		exportIdentityColumnMigrations,
 		func(query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
@@ -2741,7 +2756,7 @@ func readOnlyRequiredSchema(ctx context.Context) (map[string][]string, error) {
 			return
 		}
 		defer conn.Close()
-		if _, err := conn.ExecContext(ctx, schemaSQL); err != nil {
+		if err := execSchemaBatches(ctx, conn.ExecContext); err != nil {
 			errReadOnlyRequiredSchema = fmt.Errorf(
 				"loading schema probe: %w", err,
 			)
@@ -2768,6 +2783,21 @@ func readOnlyRequiredSchema(ctx context.Context) (map[string][]string, error) {
 		out[table] = append([]string(nil), columns...)
 	}
 	return out, nil
+}
+
+func columnNames(queryRow func(string, ...any) rowScanner, table string) ([]string, error) {
+	var encoded []byte
+	err := queryRow(`SELECT json_group_array(c.name ORDER BY c.cid)
+ FROM sqlite_master AS t CROSS JOIN pragma_table_info(t.name) AS c
+ WHERE t.type = 'table' AND t.name = ?`, table).Scan(&encoded)
+	if err != nil {
+		return nil, fmt.Errorf("checking table %s: %w", table, err)
+	}
+	var names []string
+	if err := json.Unmarshal(encoded, &names); err != nil {
+		return nil, fmt.Errorf("reading columns of %s: %w", table, err)
+	}
+	return names, nil
 }
 
 func tableColumns(ctx context.Context, conn *sql.DB, tables []string) (map[string][]string, error) {
@@ -3155,6 +3185,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 		{
 			"cursor_usage_events", "agent",
 			"ALTER TABLE cursor_usage_events ADD COLUMN agent TEXT NOT NULL DEFAULT 'cursor'",
+		},
+		{
+			"session_project_assignments", "inherited",
+			"ALTER TABLE session_project_assignments ADD COLUMN inherited INTEGER NOT NULL DEFAULT 0",
 		},
 		{
 			"session_project_assignments", "original_project",
@@ -3834,7 +3868,7 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 			"creating provider_freshness side-table: %w", err)
 	}
 
-	if err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		schemaColumnMigrations(),
 		func(query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
@@ -3874,48 +3908,41 @@ func applySchemaColumnMigrations(ctx context.Context, w *writerHandle, progress 
 	return nil
 }
 
-func applyColumnMigrations(
+type migrationColumns map[string][]string
+
+func (columns migrationColumns) applyColumnMigrations(
 	migrations []schemaColumnMigration,
 	queryRow func(string, ...any) rowScanner,
 	exec func(string, ...any) (sql.Result, error),
 	progress OpenProgressFunc,
-) error {
+) (map[string]bool, error) {
+	var added map[string]bool
 	for _, m := range migrations {
-		var tableCount int
-		err := queryRow(
-			`SELECT count(*) FROM sqlite_master
-			 WHERE type = 'table' AND name = ?`, m.table,
-		).Scan(&tableCount)
-		if err != nil {
-			return fmt.Errorf("checking table %s: %w", m.table, err)
+		names, checked := columns[m.table]
+		if !checked {
+			var err error
+			names, err = columnNames(queryRow, m.table)
+			if err != nil {
+				return nil, err
+			}
+			columns[m.table] = names
 		}
-		if tableCount == 0 {
-			continue
-		}
-
-		var count int
-		err = queryRow(fmt.Sprintf(
-			"SELECT count(*) FROM pragma_table_info('%s')"+
-				" WHERE name = '%s'",
-			m.table, m.column,
-		)).Scan(&count)
-		if err != nil {
-			return fmt.Errorf(
-				"probing %s.%s: %w",
-				m.table, m.column, err,
-			)
-		}
-		if count == 0 {
+		if len(names) > 0 && !slices.Contains(names, m.column) {
 			progress.report(fmt.Sprintf("Adding column %s.%s", m.table, m.column))
 			if _, err := exec(m.ddl); err != nil {
-				return fmt.Errorf(
+				return nil, fmt.Errorf(
 					"adding %s.%s: %w",
 					m.table, m.column, err,
 				)
 			}
+			columns[m.table] = append(names, m.column)
+			if added == nil {
+				added = make(map[string]bool)
+			}
+			added[m.table+"."+m.column] = true
 			if m.table == "session_project_identity_snapshots" && m.column == "path_exact" {
 				if err := republishPathEvidenceMigration(queryRow, exec); err != nil {
-					return err
+					return nil, err
 				}
 			}
 			log.Printf(
@@ -3924,7 +3951,7 @@ func applyColumnMigrations(
 			)
 		}
 	}
-	return nil
+	return added, nil
 }
 
 // pathEvidenceRepublishSQL republishes session paths and all tool summaries.
@@ -3985,7 +4012,7 @@ func repairLegacySchemaBeforeInit(ctx context.Context, w *writerHandle, progress
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		legacySchemaColumnMigrations(),
 		func(query string, args ...any) rowScanner {
 			return tx.QueryRowContext(ctx, query, args...)
@@ -4337,6 +4364,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			session_id       TEXT PRIMARY KEY,
 			project          TEXT NOT NULL,
 			original_project TEXT NOT NULL,
+			inherited        INTEGER NOT NULL DEFAULT 0,
 			created_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
 			updated_at       TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 		);
@@ -4832,6 +4860,17 @@ func installSyncMarkerSchemaLocked(ctx context.Context, w *writerHandle) error {
 	return nil
 }
 
+func execSchemaBatches(ctx context.Context, exec func(context.Context, string, ...any) (sql.Result, error)) error {
+	// The driver copies the remaining SQL after each statement. Split only
+	// at explicit boundaries so semicolons inside triggers stay intact.
+	for batch := range strings.SplitSeq(schemaSQL, "\n-- schema batch\n") {
+		if _, err := exec(ctx, batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // execSchemaScriptLocked applies schema.sql inside one write transaction.
 // The script drops and recreates the deletion-journal and identity-journal
 // triggers to propagate trigger-body updates on upgrade; without a
@@ -4866,7 +4905,7 @@ func execSchemaScriptLocked(ctx context.Context, w *writerHandle) error {
 			return fmt.Errorf("removing legacy image text schema: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+	if err := execSchemaBatches(ctx, tx.ExecContext); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -5584,6 +5623,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_without_end')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
+		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
@@ -5597,6 +5637,10 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		return !wide, err
 	}
 	wide, err = indexHasColumns(ctx, w, "idx_sessions_search_recency", searchRecencyIndexColumns)
+	if err != nil || !wide {
+		return !wide, err
+	}
+	wide, err = indexHasColumns(ctx, w, "idx_tool_calls_session_category", toolCategoryIndexColumns)
 	if err != nil || !wide {
 		return !wide, err
 	}
@@ -6486,6 +6530,17 @@ func (db *DB) checkFTSModuleLoads(
 	)
 }
 
+// CanSuspendFTSForImport reports whether a first import can build search in bulk.
+// A pending scoped upgrade prevents RebuildFTS from recreating tool indexes.
+func (db *DB) CanSuspendFTSForImport(ctx context.Context) bool {
+	var empty bool
+	if err := db.getReader().QueryRowContext(ctx, "SELECT NOT EXISTS(SELECT 1 FROM sessions)").Scan(&empty); err != nil || !empty {
+		return false
+	}
+	pending, err := db.ScopedUpgradePending(ctx)
+	return err == nil && !pending && db.HasFTS(ctx)
+}
+
 // HasFTS checks if Full Text Search is available.
 func (db *DB) HasFTS(ctx context.Context) bool {
 	if db.messageFTSRepairPending.Load() {
@@ -6577,7 +6632,7 @@ func (db *DB) init(ctx context.Context, progress OpenProgressFunc, deferMessageF
 	}
 
 	// This additive search column requires no schema-repair rebuild.
-	if err := applyColumnMigrations(
+	if _, err := make(migrationColumns).applyColumnMigrations(
 		[]schemaColumnMigration{{"messages", "dialogue_text", "ALTER TABLE messages ADD COLUMN dialogue_text TEXT"}},
 		func(query string, args ...any) rowScanner { return w.QueryRowContext(ctx, query, args...) },
 		func(query string, args ...any) (sql.Result, error) { return w.ExecContext(ctx, query, args...) },

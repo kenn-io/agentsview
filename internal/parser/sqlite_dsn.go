@@ -50,6 +50,19 @@ type sqliteReadOptions struct {
 	busyTimeoutMS int
 }
 
+// liveStoreBusyTimeoutMS is how long a read of the Copilot or Antigravity store
+// waits for a lock the running application holds. It is a variable so tests of
+// a locked store do not wait it out.
+var liveStoreBusyTimeoutMS = 3000
+
+// SetLiveStoreBusyTimeoutForTest overrides liveStoreBusyTimeoutMS and returns a
+// function that restores it. Tests that call it must not run in parallel.
+func SetLiveStoreBusyTimeoutForTest(ms int) (restore func()) {
+	prev := liveStoreBusyTimeoutMS
+	liveStoreBusyTimeoutMS = ms
+	return func() { liveStoreBusyTimeoutMS = prev }
+}
+
 // openSQLiteReadOnly shares source-database URI and read policies. Opening is
 // lazy, as with sql.Open; callers retain ownership of queries and Close.
 func openSQLiteReadOnly(path string, options sqliteReadOptions) (*sql.DB, error) {

@@ -218,6 +218,79 @@ func TestPrunerEmptyFilterReturnsError(t *testing.T) {
 		"error should mention filter requirement")
 }
 
+func TestPrunerRejectsInvalidBeforeWithoutDeleting(t *testing.T) {
+	t.Parallel()
+	seed := func(t *testing.T) (*db.DB, string, string) {
+		t.Helper()
+		d := dbtest.OpenTestDB(t)
+		root := t.TempDir()
+		oldPath := filepath.Join(root, "old.jsonl")
+		recentPath := filepath.Join(root, "recent.jsonl")
+		require.NoError(t, os.WriteFile(oldPath, []byte("old transcript"), 0o600))
+		require.NoError(t, os.WriteFile(recentPath, []byte("recent transcript"), 0o600))
+		dbtest.SeedSession(t, d, "old", "proj", func(s *db.Session) {
+			s.Agent = "claude"
+			s.FilePath = new(oldPath)
+			s.EndedAt = new("2025-01-05T12:00:00Z")
+		})
+		dbtest.SeedSession(t, d, "recent", "proj", func(s *db.Session) {
+			s.Agent = "claude"
+			s.FilePath = new(recentPath)
+			s.EndedAt = new("2026-12-20T12:00:00Z")
+		})
+		return d, oldPath, recentPath
+	}
+
+	d, oldPath, recentPath := seed(t)
+
+	for _, before := range []string{"30d", "6/1/2025", "nonsense", "2026-02-29"} {
+		for _, dryRun := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/dryRun=%t", before, dryRun), func(t *testing.T) {
+				t.Parallel()
+				pruner, out := newTestPruner(t, d, "")
+				err := pruner.Prune(t.Context(), PruneConfig{
+					Filter: db.PruneFilter{Before: before},
+					DryRun: dryRun,
+					Yes:    true,
+				})
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), before)
+				assert.Contains(t, err.Error(), "YYYY-MM-DD")
+				assert.Empty(t, out.String())
+
+				for _, row := range []struct{ id, path string }{
+					{"old", oldPath},
+					{"recent", recentPath},
+				} {
+					session, getErr := d.GetSession(t.Context(), row.id)
+					require.NoError(t, getErr)
+					assert.NotNil(t, session, "session %s must remain after invalid --before %q", row.id, before)
+					assert.FileExists(t, row.path, "transcript %s must remain after invalid --before %q", row.path, before)
+				}
+			})
+		}
+	}
+
+	t.Run("valid_date", func(t *testing.T) {
+		t.Parallel()
+		d, oldPath, recentPath := seed(t)
+		pruner, _ := newTestPruner(t, d, "")
+		require.NoError(t, pruner.Prune(t.Context(), PruneConfig{
+			Filter: db.PruneFilter{Before: "2025-06-01"},
+			Yes:    true,
+		}))
+		oldSession, err := d.GetSession(t.Context(), "old")
+		require.NoError(t, err)
+		assert.Nil(t, oldSession)
+		assert.NoFileExists(t, oldPath)
+
+		recentSession, err := d.GetSession(t.Context(), "recent")
+		require.NoError(t, err)
+		assert.NotNil(t, recentSession)
+		assert.FileExists(t, recentPath)
+	})
+}
+
 func TestPrunerPrunesChainsInOnePass(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)

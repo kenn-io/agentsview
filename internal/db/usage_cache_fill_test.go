@@ -232,7 +232,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 		t.Run(tc.name, func(t *testing.T) {
 			budget := 30 * time.Second
 			if blocked && tc.wantError == nil {
-				budget = 100 * time.Millisecond
+				budget = 25 * time.Millisecond
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), budget)
 			defer cancel()

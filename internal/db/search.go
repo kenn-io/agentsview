@@ -395,6 +395,15 @@ type SearchFilter struct {
 	Limit    int
 }
 
+// SearchSessionPredicates scopes message, image, and session name matches.
+func (b *QueryBuilder) SearchSessionPredicates(f SearchFilter, prefix string) []string {
+	var preds []string
+	if pred := b.ProjectPredicate(prefix+"project", f.Project, true); pred != "" {
+		preds = append(preds, pred)
+	}
+	return append(preds, b.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return prefix + col })...)
+}
+
 // Slot identifies an exact search selection.
 func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 
@@ -452,7 +461,7 @@ func (db *DB) Search(
 		return db.search(ctx, f, cjk)
 	}
 	key := fmt.Sprintf("%s|%t", f.Slot(), cjk)
-	if !cjk && containsCJK(f.Query) {
+	if !cjk && lexical.ContainsUnspaced(f.Query) {
 		key += "|literal"
 	}
 	version := db.searchVersion(ctx, cjk)
@@ -479,14 +488,9 @@ func searchRecencyCandidates(
 		return nil, nil, nil
 	}
 	sessionWhere := []string{"s.deleted_at IS NULL"}
-	var sessionArgs []any
-	if f.Project != "" {
-		sessionWhere = append(sessionWhere, "s.project = ?")
-		sessionArgs = append(sessionArgs, f.Project)
-	}
-	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	sessionWhere = append(sessionWhere, dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col })...)
-	sessionArgs = append(sessionArgs, dateBuilder.Args()...)
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	sessionWhere = append(sessionWhere, b.SearchSessionPredicates(f, "s.")...)
+	sessionArgs := b.Args()
 	querySQL := fmt.Sprintf(`SELECT s.id, s.message_count FROM sessions s WHERE %s ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, s.id ASC LIMIT %d`, strings.Join(sessionWhere, " AND "), size)
 	rows, err := tx.QueryContext(ctx, querySQL, sessionArgs...)
 	if err != nil {
@@ -651,7 +655,7 @@ func (db *DB) searchAttempt(
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
 	orderBy := "rank ASC, (match_pos = 0) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
 	matchPosSQL := "CASE WHEN agentsview_terms_contains(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query) THEN max(instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query)), 1) ELSE 0 END"
-	if len(ftsQuery.literals) == 1 && uncasedCJKTerm(ftsQuery.plain) {
+	if len(ftsQuery.literals) == 1 && uncasedUnspacedTerm(ftsQuery.plain) {
 		// Every candidate already contains this term.
 		matchPosSQL = "max(instr(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query), 1)"
 	}
@@ -677,26 +681,15 @@ func (db *DB) searchAttempt(
 		SystemPrefixSQL("m2.content", "m2.role"),
 	}
 
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	innerWhere = append(innerWhere, b.SearchSessionPredicates(f, "s2.")...)
+	ftsArgs = append(ftsArgs, b.Args()...)
+	nameBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	nameProjectClause := ""
-	var nameProjectArgs []any
-	if f.Project != "" {
-		innerWhere = append(innerWhere, "s2.project = ?")
-		ftsArgs = append(ftsArgs, f.Project)
-		nameProjectClause = "AND s.project = ?"
-		nameProjectArgs = []any{f.Project}
+	if predicates := nameBuilder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		nameProjectClause = " AND " + strings.Join(predicates, " AND ")
 	}
-
-	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	datePreds := dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s2." + col })
-	innerWhere = append(innerWhere, datePreds...)
-	ftsArgs = append(ftsArgs, dateBuilder.Args()...)
-	nameDateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	var nameProjectClauseSb394 strings.Builder
-	for _, pred := range nameDateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col }) {
-		nameProjectClauseSb394.WriteString(" AND " + pred)
-	}
-	nameProjectClause += nameProjectClauseSb394.String()
-	nameProjectArgs = append(nameProjectArgs, nameDateBuilder.Args()...)
+	nameProjectArgs := nameBuilder.Args()
 
 	innerWhereSQL := strings.Join(innerWhere, " AND ")
 	// Strip FTS quoting before substring operations. PrepareFTSQuery wraps

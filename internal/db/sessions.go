@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/timeutil"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -78,7 +79,7 @@ const sessionBaseCols = `id, project, machine, agent,
 	deleted_at, termination_status, transcript_revision, created_at,
 	EXISTS (
 		SELECT 1 FROM session_project_assignments spa
-		WHERE spa.session_id = sessions.id
+		WHERE spa.session_id = sessions.id AND spa.inherited = 0
 	) AS project_assigned,
 	pr_links, ` + sessionLabelsSelectSQL + `,
 	spawn_linked`
@@ -169,10 +170,14 @@ const sessionFullColsAfterRelationship = `,
 	file_hash, local_modified_at, transcript_revision, created_at,
 	EXISTS (
 		SELECT 1 FROM session_project_assignments spa
-		WHERE spa.session_id = sessions.id
+		WHERE spa.session_id = sessions.id AND spa.inherited = 0
 	) AS project_assigned,
 	pr_links, ` + sessionLabelsSelectSQL + `,
 	parser_relationship_type, relationship_inferred, spawn_linked`
+
+// sessionMirrorCols also marks sessions that follow a parent's project as
+// assigned, because mirrors use the mark to exclude them from folder rules.
+var sessionMirrorCols = strings.Replace(sessionFullCols, " AND spa.inherited = 0", "", 1)
 
 const (
 	// DefaultSessionLimit is the default number of sessions returned.
@@ -247,7 +252,10 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 10 stops session commands and ticket lookups from counting as short
 // task starts.
 // Version 11 counts each multi-file patch once in health and tool observations.
-const CurrentQualitySignalVersion = 11
+// Version 12 counts a failed agent in a mixed Codex wait reply.
+// Version 13 counts OpenCode multi-file patches once and recognizes shell reads.
+// Version 14 updates context windows, tool failures, compactions, and recoveries.
+const CurrentQualitySignalVersion = 14
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -343,8 +351,9 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Session struct {
-	activityAt      string
-	RecordedProject bool `json:"-"`
+	BumpLocalModifiedAt bool `json:"-"`
+	activityAt          string
+	RecordedProject     bool `json:"-"`
 	// WebURL is a client-derived browser link, never persisted.
 	WebURL  string `json:"web_url,omitempty"`
 	ID      string `json:"id"`
@@ -740,13 +749,6 @@ func sidebarStarredRootJoin(enabled bool) string {
 	return "JOIN eligible_roots e ON e.id = t.root_id"
 }
 
-// buildCanonicalRootWhere returns a WHERE fragment that identifies canonical root
-// sessions for sidebar pagination. Child rows remain nested under their parent
-// unless IncludeOrphans explicitly promotes missing-parent child rows to roots.
-func buildCanonicalRootWhere(includeOrphans bool) string {
-	return BuildCanonicalRootWhere(SQLiteQueryDialect(), "sessions", includeOrphans)
-}
-
 // SessionPage is a page of session results.
 type SessionPage struct {
 	ExclusionCounts *SessionExclusionCounts `json:"exclusion_counts,omitempty"`
@@ -904,10 +906,10 @@ func (db *DB) ListSessions(
 
 // HasVisibleSession reports whether the default sidebar has a session to show.
 func (db *DB) HasVisibleSession(ctx context.Context) (bool, error) {
-	where, args := buildSessionBaseFilter(SessionFilter{ExcludeAutomated: true})
+	where, args := BuildSidebarRootSQL(SessionFilter{ExcludeAutomated: true, IncludeOrphans: true}, SQLiteQueryDialect())
 	var exists bool
 	err := db.getReader().QueryRowContext(ctx,
-		"SELECT EXISTS(SELECT 1 FROM sessions WHERE "+where+" AND "+buildCanonicalRootWhere(true)+")", args...).Scan(&exists)
+		"SELECT EXISTS(SELECT 1 FROM sessions WHERE "+where+")", args...).Scan(&exists)
 	return exists, err
 }
 
@@ -928,11 +930,10 @@ func (db *DB) GetSidebarSessionIndex(
 	f.Cursor = ""
 	rootFilter := f
 	rootFilter.IncludeChildren = false
-	rootWhere, rootArgs := buildSessionBaseFilter(rootFilter)
-	canonicalRootWhere := buildCanonicalRootWhere(f.IncludeOrphans)
+	rootWhere, rootArgs := BuildSidebarRootSQL(rootFilter, SQLiteQueryDialect())
 	var total int
 	countQuery := "SELECT COUNT(*) FROM sessions WHERE " +
-		rootWhere + " AND " + canonicalRootWhere
+		rootWhere
 	if err := db.getReader().QueryRowContext(
 		ctx, countQuery, rootArgs...,
 	).Scan(&total); err != nil {
@@ -949,7 +950,7 @@ func (db *DB) GetSidebarSessionIndex(
 			project,
 			EXISTS (
 				SELECT 1 FROM session_project_assignments spa
-				WHERE spa.session_id = sessions.id
+				WHERE spa.session_id = sessions.id AND spa.inherited = 0
 			) AS project_assigned,
 			machine,
 			agent,
@@ -1018,10 +1019,9 @@ func (db *DB) GetSidebarSessionIndex(
 }
 
 type sidebarPredicates struct {
-	rootWhere          string
-	rootArgs           []any
-	canonicalRootWhere string
-	treeMemberWhere    string
+	rootWhere       string
+	rootArgs        []any
+	treeMemberWhere string
 }
 
 func buildSidebarPredicates(f SessionFilter) sidebarPredicates {
@@ -1029,14 +1029,12 @@ func buildSidebarPredicates(f SessionFilter) sidebarPredicates {
 	rootFilter.Cursor = ""
 	rootFilter.Starred = false
 	rootFilter.IncludeChildren = false
-	rootWhere, rootArgs := buildSessionBaseFilter(rootFilter)
-	canonicalRootWhere := buildCanonicalRootWhere(f.IncludeOrphans)
+	rootWhere, rootArgs := BuildSidebarRootSQL(rootFilter, SQLiteQueryDialect())
 	treeMemberWhere := SessionTreeMemberPredicate(f, SQLiteQueryDialect(), "s")
 	return sidebarPredicates{
-		rootWhere:          rootWhere,
-		rootArgs:           rootArgs,
-		canonicalRootWhere: canonicalRootWhere,
-		treeMemberWhere:    treeMemberWhere,
+		rootWhere:       rootWhere,
+		rootArgs:        rootArgs,
+		treeMemberWhere: treeMemberWhere,
 	}
 }
 
@@ -1064,7 +1062,6 @@ func sidebarRootPageQuery(f SessionFilter, cur SessionCursor, predicates sidebar
 			SELECT id
 			FROM sessions
 			WHERE ` + predicates.rootWhere + `
-			  AND ` + predicates.canonicalRootWhere + `
 		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates
@@ -1135,7 +1132,7 @@ func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, wind
 		root_candidates(id) AS (
 			SELECT sessions.id
 			FROM up CROSS JOIN sessions ON sessions.id = up.node_id
-			WHERE %s AND %s
+			WHERE %s
 		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates
@@ -1153,7 +1150,7 @@ func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, wind
 		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
 		FROM boundary LEFT JOIN root_activity ON (boundary.activity IS NULL OR root_activity.activity > boundary.activity)%s
 		ORDER BY root_activity.activity DESC, root_activity.id DESC`, bound, activity, sidebarRecentWhere(f), recentBound, activity, window, window,
-		predicates.treeMemberWhere, predicates.rootWhere, predicates.canonicalRootWhere,
+		predicates.treeMemberWhere, predicates.rootWhere,
 		predicates.treeMemberWhere, sidebarActivityExprSQLiteS, rootBound)
 }
 
@@ -1207,7 +1204,6 @@ func sidebarStarredRootCountQuery(predicates sidebarPredicates) string {
 			SELECT id
 			FROM sessions
 			WHERE ` + predicates.rootWhere + `
-			  AND ` + predicates.canonicalRootWhere + `
 		),
 		tree(root_id, id) AS (
 			SELECT id, id FROM root_candidates
@@ -1250,7 +1246,7 @@ func sidebarTreePageQuery(predicates sidebarPredicates, cteParts []string) strin
 			s.project,
 			EXISTS (
 				SELECT 1 FROM session_project_assignments spa
-				WHERE spa.session_id = s.id
+				WHERE spa.session_id = s.id AND spa.inherited = 0
 			) AS project_assigned,
 			s.machine,
 			s.agent,
@@ -1296,7 +1292,7 @@ func (db *DB) getSidebarSessionIndexPage(
 	group, groupCtx := errgroup.WithContext(ctx)
 	if total <= 0 {
 		group.Go(func() error {
-			countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere + " AND " + predicates.canonicalRootWhere
+			countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere
 			if f.Starred {
 				countQuery = sidebarStarredRootCountQuery(predicates)
 			}
@@ -1443,8 +1439,8 @@ func (db *DB) GetSessionFull(
 	}
 	// Expose the visible name (user rename, else agent session name)
 	// like the replica GetSessionFull and the sqlite base reads.
-	// The coalesce happens post-scan because sessionFullCols is shared
-	// with ListSessionsModifiedBetween, whose push consumers must see
+	// The coalesce happens post-scan because sessionMirrorCols derives from
+	// sessionFullCols, and push consumers must see
 	// display_name and session_name unmerged.
 	if s.DisplayName == nil {
 		s.DisplayName = s.SessionName
@@ -1699,10 +1695,7 @@ func purgeExcludedSessionsTx(ctx context.Context, tx *sql.Tx, permanentDelete bo
 	if err != nil {
 		return 0, fmt.Errorf("purging excluded sessions: %w", err)
 	}
-	if _, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, append(ids, children...)); err != nil {
+	if _, err := applySessionExternalParentsFor(ctx, tx, append(ids, children...)); err != nil {
 		return 0, err
 	}
 	return res.RowsAffected()
@@ -2194,15 +2187,10 @@ func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, revive
 		return sessionUpsertResult{}, err
 	}
 
-	result, err := upsertSessionExec(
-		ctx,
-		tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		},
-		s,
-		reviveSourceMissing,
-	)
+	result, err := upsertSessionExec(ctx, tx, s, reviveSourceMissing)
+	if err == nil && s.BumpLocalModifiedAt {
+		_, err = tx.ExecContext(ctx, bumpLocalModifiedAtSQL, s.ID)
+	}
 	if err != nil {
 		return result, err
 	}
@@ -2228,10 +2216,14 @@ type sessionUpsertResult struct {
 	currentProject           string
 }
 
+type sessionWriter interface {
+	sqlContextExecer
+	sessionExportQuerier
+}
+
 func upsertSessionExec(
 	ctx context.Context,
-	exec func(context.Context, string, ...any) (sql.Result, error),
-	queryRow func(context.Context, string, ...any) rowScanner,
+	tx sessionWriter,
 	s Session,
 	reviveSourceMissing bool,
 ) (sessionUpsertResult, error) {
@@ -2242,7 +2234,7 @@ func upsertSessionExec(
 	// Check exclusion/trash state under the write lock to avoid a race with
 	// concurrent DeleteSession/EmptyTrash/RestoreSession.
 	var excluded int
-	err := queryRow(ctx,
+	err := tx.QueryRowContext(ctx,
 		sessionExcludedQuery, s.ID,
 	).Scan(&excluded)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -2260,7 +2252,7 @@ func upsertSessionExec(
 	var previousSpawnLinked bool
 	var previousDataVersion int
 	var deletedAt, sourceMissingAt sql.NullString
-	err = queryRow(ctx,
+	err = tx.QueryRowContext(ctx,
 		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version "+
 			"FROM sessions WHERE id = ?", s.ID,
 	).Scan(
@@ -2299,7 +2291,7 @@ func upsertSessionExec(
 	// retain the exact-row check above without another database query.
 	if len(s.ID) > 37 && s.ID[len(s.ID)-37] == '_' {
 		var trashed bool
-		if err := queryRow(ctx, sessionTrashedQuery, s.ID).Scan(&trashed); err != nil {
+		if err := tx.QueryRowContext(ctx, sessionTrashedQuery, s.ID).Scan(&trashed); err != nil {
 			return sessionUpsertResult{}, fmt.Errorf("checking trash for %s: %w", s.ID, err)
 		}
 		if trashed {
@@ -2319,7 +2311,7 @@ func upsertSessionExec(
 	if reviveSourceMissing {
 		query = upsertSessionSQL
 	}
-	_, err = exec(ctx,
+	_, err = tx.ExecContext(ctx,
 		query,
 		upsertSessionArgs(s)...,
 	)
@@ -2328,13 +2320,24 @@ func upsertSessionExec(
 			fmt.Errorf("upserting session %s: %w", s.ID, err)
 	}
 	parentChanged := !nullableStringEqual(previousParent, s.ParentSessionID)
+	var linked int
 	if result.inserted || parentChanged || previousRelationship != s.RelationshipType {
-		if _, err := applySessionExternalParentsFor(ctx, exec, queryRow, []string{s.ID}); err != nil {
+		if linked, err = applySessionExternalParentsFor(ctx, tx, []string{s.ID}); err != nil {
 			return sessionUpsertResult{}, err
 		}
 	}
-	if _, err := saveLaunchedRuns(ctx, exec, queryRow, s.ID, s.LaunchedRuns); err != nil {
+	if s.RelationshipType == "subagent" || s.spawnLinked {
+		if err := sweepSessionProjectTx(ctx, tx, s.ID); err != nil {
+			return result, err
+		}
+	}
+	if _, err := saveLaunchedRuns(ctx, tx, s.ID, s.LaunchedRuns); err != nil {
 		return sessionUpsertResult{}, err
+	}
+	if linked > 0 || s.RelationshipType == "subagent" || s.spawnLinked {
+		if err := tx.QueryRowContext(ctx, "SELECT project FROM sessions WHERE id = ?", s.ID).Scan(&result.currentProject); err != nil {
+			return result, err
+		}
 	}
 	return result, nil
 }
@@ -2671,13 +2674,9 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 	// session after a mirror's cutoff would otherwise never re-push it
 	// (see updateSessionSignalsTx and ReplaceSessionUsageEvents for the
 	// same pattern).
-	res, err := tx.ExecContext(ctx, linkSubagentSessionsQuery)
+	linked, err := linkSubagentsTx(ctx, tx, linkSubagentSessionsQuery)
 	if err != nil {
 		return 0, fmt.Errorf("linking subagent sessions: %w", err)
-	}
-	updated, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("counting linked subagent sessions: %w", err)
 	}
 	launched, err := applySessionExternalParents(ctx, tx)
 	if err != nil {
@@ -2686,7 +2685,7 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing subagent linking: %w", err)
 	}
-	return repaired + int(updated) + launched, nil
+	return repaired + len(linked) + launched, nil
 }
 
 // selfParentRepairStateKey marks the archive as having cleared the
@@ -2859,6 +2858,24 @@ func (db *DB) LinkSubagentSessionsForSessions(ctx context.Context, ids []string)
 	return updated, nil
 }
 
+// Spawn evidence can establish the parent only after both transcripts arrive.
+func linkSubagentsTx(ctx context.Context, tx sessionWriter, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query+" RETURNING id", args...)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := scanStrings(rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if err := sweepSessionProjectTx(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
 func linkSubagentSessionsForSessionsTx(ctx context.Context, tx *sql.Tx, ids []string) (int, error) {
 	updated := 0
 	seeds := append([]string{}, ids...)
@@ -2868,33 +2885,18 @@ func linkSubagentSessionsForSessionsTx(ctx context.Context, tx *sql.Tx, ids []st
 	err := QueryChunkedSize(ids, maxSQLVars/2, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		allArgs := append(append([]any{}, args...), args...)
-		rows, err := tx.QueryContext(ctx,
-			linkSubagentSessionsForSessionsQuery(ph)+" RETURNING id", allArgs...,
-		)
+		linked, err := linkSubagentsTx(ctx, tx, linkSubagentSessionsForSessionsQuery(ph), allArgs...)
 		if err != nil {
-			return fmt.Errorf(
-				"linking subagent sessions for %d changed sessions: %w",
-				len(chunk), err,
-			)
+			return fmt.Errorf("linking subagent sessions for %d changed sessions: %w", len(chunk), err)
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return fmt.Errorf("reading scoped subagent link: %w", err)
-			}
-			seeds = append(seeds, id)
-			updated++
-		}
-		return rows.Err()
+		seeds = append(seeds, linked...)
+		updated += len(linked)
+		return nil
 	})
 	if err != nil {
 		return 0, err
 	}
-	launched, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, seeds)
+	launched, err := applySessionExternalParentsFor(ctx, tx, seeds)
 	if err != nil {
 		return 0, err
 	}
@@ -3070,23 +3072,14 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 		chunk := ids
 		ph, args := InPlaceholders(chunk)
 		allArgs := append(append([]any{}, args...), args...)
-		res, err := tx.ExecContext(ctx,
-			linkSubagentSessionsForSessionsQuery(ph), allArgs...,
-		)
+		linked, err := linkSubagentsTx(ctx, tx, linkSubagentSessionsForSessionsQuery(ph), allArgs...)
 		if err != nil {
-			return 0, fmt.Errorf(
-				"linking queued subagent parents for %d sessions: %w",
-				len(chunk), err,
-			)
+			return 0, fmt.Errorf("linking queued subagent parents for %d sessions: %w", len(chunk), err)
 		}
-		linked, err := res.RowsAffected()
-		if err != nil {
-			return 0, fmt.Errorf("counting queued subagent links: %w", err)
-		}
-		updated += int(linked)
+		updated += len(linked)
 		cleanupSeeds := `(SELECT session_id
 			FROM subagent_parent_cleanup_queue WHERE session_id IN ` + ph + `)`
-		res, err = tx.ExecContext(ctx,
+		res, err := tx.ExecContext(ctx,
 			clearDanglingSubagentParentQuery(cleanupSeeds), args...,
 		)
 		if err != nil {
@@ -3325,17 +3318,16 @@ func (db *DB) GetSessionFilePath(ctx context.Context, id string) string {
 	return fp.String
 }
 
+const bumpLocalModifiedAtSQL = `UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+	WHERE id = ? AND deleted_at IS NULL`
+
 // BumpLocalModifiedAt stamps the current time as local_modified_at so
 // incremental PG push picks up metadata changes (e.g. session_name updates
 // on the importer skip path) that don't go through the file-based sync path.
 func (db *DB) BumpLocalModifiedAt(ctx context.Context, id string) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	_, err := db.getWriter().Exec(ctx,
-		`UPDATE sessions SET local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		 WHERE id = ? AND deleted_at IS NULL`,
-		id,
-	)
+	_, err := db.getWriter().Exec(ctx, bumpLocalModifiedAtSQL, id)
 	return err
 }
 
@@ -5334,8 +5326,9 @@ type StoredSourcePathHintScope struct {
 
 // WatchReconcileSourcePageSize bounds each watcher reconciliation ownership
 // page. The engine releases every page before requesting the next one, so its
-// live Go memory does not scale with the number of archived sessions.
-const WatchReconcileSourcePageSize = 128
+// live Go memory does not scale with the number of archived sessions. It is a
+// variable so tests can span several pages with a few sessions.
+var WatchReconcileSourcePageSize = 128
 
 // watchReconcileOwnershipScopeBatchSize bounds the SQL expression and bind
 // parameter count independently of the number of configured provider roots.
@@ -6529,10 +6522,7 @@ func deleteSessionsTx(ctx context.Context, tx *sql.Tx, where string, args ...any
 		}
 		n += pages
 	}
-	if _, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, append(ids, children...)); err != nil {
+	if _, err := applySessionExternalParentsFor(ctx, tx, append(ids, children...)); err != nil {
 		return 0, err
 	}
 	return n, nil
@@ -7057,10 +7047,14 @@ func escapeLike(s string) string {
 	return EscapeLikePattern(s)
 }
 
-// FindPruneCandidates returns matching sessions that have no kept descendants.
+// FindPruneCandidates excludes ancestors of kept sessions and, unless
+// selected by ID, their subagents.
 func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session, error) {
 	if !f.HasFilters() {
 		return nil, errors.New("at least one filter is required")
+	}
+	if f.Before != "" && !timeutil.IsValidDate(f.Before) {
+		return nil, fmt.Errorf("invalid --before %q: use a valid calendar date as YYYY-MM-DD", f.Before)
 	}
 
 	where := "deleted_at IS NULL"
@@ -7112,6 +7106,11 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			JOIN protected AS p ON s.id = p.id
 			WHERE s.parent_session_id IS NOT NULL
 			UNION
+			SELECT s.id FROM protected AS p
+			CROSS JOIN sessions AS s ON s.parent_session_id = p.id
+			WHERE s.relationship_type = 'subagent' AND ?
+			  AND EXISTS (SELECT 1 FROM sessions WHERE id = p.id)
+			UNION
 			SELECT a.id FROM sessions AS p
 			JOIN protected ON p.id = protected.id
 			JOIN sessions AS a ON a.id = substr(p.id, 1, length(p.id) - 37)
@@ -7119,6 +7118,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			  AND a.deleted_at IS NOT NULL
 			  AND a.trash_includes_codex_pages = 1
 		) `
+	args = append(args, len(f.IDs) == 0)
 	query := prefix + "SELECT " + sessionPruneCols +
 		" FROM sessions WHERE id IN (SELECT id FROM matched) AND id NOT IN (SELECT id FROM protected)" + `
 		ORDER BY COALESCE(
@@ -7224,12 +7224,16 @@ func (db *DB) PruneSharedPaths(ctx context.Context, candidates []Session) (map[s
 
 // subagentTree follows only delegation edges. UNION stops malformed cycles.
 func subagentTree(roots string) string {
+	return filteredSubagentTree(roots, "")
+}
+
+func filteredSubagentTree(roots, childFilter string) string {
 	return `id IN (
 		WITH RECURSIVE tree(id) AS (
 			SELECT id FROM sessions WHERE ` + roots + `
 			UNION
 			SELECT s.id FROM sessions s JOIN tree ON s.parent_session_id = tree.id
-			WHERE s.relationship_type = 'subagent'
+			WHERE s.relationship_type = 'subagent' ` + childFilter + `
 		)
 		SELECT id FROM tree
 	)`
@@ -7407,7 +7411,7 @@ func (db *DB) RenameSession(ctx context.Context, id string, displayName *string)
 }
 
 // TrashedWithParentSQL marks subagents trashed along with their parent. Trash
-// lists them last, so its row limit never hides the session that restores them.
+// lists them after the session that restores them.
 const TrashedWithParentSQL = `EXISTS (SELECT 1 FROM sessions parent
 	WHERE parent.id = sessions.parent_session_id AND parent.deleted_at = sessions.deleted_at
 	  AND sessions.relationship_type = 'subagent')`
@@ -7418,7 +7422,7 @@ func (db *DB) ListTrashedSessions(
 ) ([]Session, error) {
 	query := "SELECT " + sessionBaseCols +
 		" FROM sessions WHERE deleted_at IS NOT NULL" +
-		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL + " LIMIT 500"
+		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL
 	rows, err := db.getReader().QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)
@@ -7525,7 +7529,7 @@ func (db *DB) ListSessionsModifiedBetween(
 	ctx context.Context, since, until string,
 	projects, excludeProjects []string,
 ) ([]Session, error) {
-	query := "SELECT " + sessionFullCols + " FROM sessions"
+	query := "SELECT " + sessionMirrorCols + " FROM sessions"
 	var (
 		args  []any
 		where []string
@@ -7762,7 +7766,7 @@ func (db *DB) ListSessionsForMirrorWindow(
 	ctx context.Context, since string,
 	projects, excludeProjects []string,
 ) ([]Session, error) {
-	query := "SELECT " + sessionFullCols + " FROM sessions"
+	query := "SELECT " + sessionMirrorCols + " FROM sessions"
 	var (
 		args  []any
 		where []string
@@ -8120,7 +8124,7 @@ func (db *DB) loadSessionMirrorSnapshot(ctx context.Context, id string, afterSes
 	}
 	defer func() { _ = tx.Rollback() }()
 	session, err := scanSessionFullRow(tx.QueryRowContext(ctx,
-		"SELECT "+sessionFullCols+" FROM sessions WHERE id = ?", id), id)
+		"SELECT "+sessionMirrorCols+" FROM sessions WHERE id = ?", id), id)
 	if err != nil || session == nil {
 		return nil, err
 	}

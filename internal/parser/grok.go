@@ -453,7 +453,7 @@ func parseGrokChatHistory(ctx context.Context, path string) ([]ParsedMessage, in
 				// Only the summary row marks the compaction; the injected
 				// user-info prefix and image notes are not transcript.
 				if summary, ok := grokCompactionSummary(root.Get("content")); ok {
-					boundary := grokCompactBoundary(summary, time.Time{})
+					boundary := compactBoundary(summary, time.Time{})
 					boundary.Ordinal = ordinal
 					messages = append(messages, boundary)
 					ordinal++

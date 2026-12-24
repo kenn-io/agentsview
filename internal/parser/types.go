@@ -1588,6 +1588,14 @@ func (m *ParsedMessage) markInherited() {
 	m.HasContextTokens, m.HasOutputTokens = false, false
 }
 
+// SourceSubtypeWithdrawn keeps rewound messages in the archive for usage and pins.
+const SourceSubtypeWithdrawn = "withdrawn"
+
+func (m *ParsedMessage) withdraw() {
+	m.IsSystem, m.SourceSubtype = true, SourceSubtypeWithdrawn
+	m.IsCompactBoundary = false
+}
+
 // attachedText keeps expanded text searchable without copying prompt usage.
 func attachedText(prompt ParsedMessage, text string) ParsedMessage {
 	row := ParsedMessage{Ordinal: prompt.Ordinal + 1, Role: RoleTool, IsSidechain: prompt.IsSidechain, Timestamp: prompt.Timestamp, Content: text, ContentLength: len(text), SourceSubtype: SourceSubtypeToolResult}
@@ -2395,4 +2403,17 @@ func (s *ParsedSession) AggregateTokenPresenceKnown() bool { return s.aggregateT
 // RestoreAggregateTokenPresenceKnown restores the session transport metadata.
 func (s *ParsedSession) RestoreAggregateTokenPresenceKnown(known bool) {
 	s.aggregateTokenPresenceKnown = known
+}
+
+func compactBoundary(summary string, timestamp time.Time) ParsedMessage {
+	return ParsedMessage{
+		Role:              RoleAssistant,
+		Content:           summary,
+		ContentLength:     len(summary),
+		Timestamp:         timestamp,
+		IsSystem:          true,
+		SourceType:        "system",
+		SourceSubtype:     "compact_boundary",
+		IsCompactBoundary: true,
+	}
 }

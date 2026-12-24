@@ -166,7 +166,7 @@ func (s analyticsSQL) ToolCountsSQL(idSet string, args []any) (string, []any) {
 			JOIN (` + chAnalyticsToolCallMessagesSQL + idSet + `) m
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
-			WHERE tc.session_id IN ` + idSet + `
+			WHERE ` + db.NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + idSet + `
 			GROUP BY tc.session_id, m.model, m.timestamp`, slices.Concat(args, args)
 }
 
@@ -182,6 +182,12 @@ func chAnalyticsBucketExpr(dateExpr, granularity string) string {
 	}
 }
 
+// Filter calls even when their timestamp and model come from copied facts.
+func chExcludeWithdrawnCalls(sessionIn string) string {
+	return ` AND (tc.session_id, tc.message_ordinal) NOT IN (
+		SELECT session_id, ordinal FROM messages m WHERE ` + sessionIn + ` AND NOT (` + db.NotWithdrawnSQL("m") + `))`
+}
+
 func chAnalyticsToolMessageJoin(
 	toolAlias string, model string,
 ) string {
@@ -191,7 +197,7 @@ func chAnalyticsToolMessageJoin(
 	return `
 			JOIN messages m
 				ON m.session_id = ` + toolAlias + `.session_id
-				AND m.ordinal = ` + toolAlias + `.message_ordinal`
+				AND m.ordinal = ` + toolAlias + `.message_ordinal AND ` + db.NotWithdrawnSQL("m")
 }
 
 func (s analyticsSQL) Autonomy(ctx context.Context, _ []string, f db.AnalyticsFilter) (map[string]int, error) {
@@ -268,7 +274,7 @@ func chAnalyticsFactSets(f db.AnalyticsFilter) (known string, knownArgs []any, u
 // analytics join, limited to the selected sessions so the join hashes those
 // sessions' messages rather than every message. The join keys on session
 // id, so rows outside the selection could never match.
-const chAnalyticsToolCallMessagesSQL = `SELECT session_id, ordinal, timestamp, model
+const chAnalyticsToolCallMessagesSQL = `SELECT session_id, ordinal, timestamp, model, source_subtype
 					FROM messages WHERE session_id IN `
 
 // analyticsSessionIDsContext attaches every selected session id as an
@@ -376,10 +382,10 @@ func (s analyticsSQL) VelocityToolCounts(ctx context.Context, _ []string, f db.A
 		WHERE `+known+` AND s.fact_tool_calls > 0
 		UNION ALL
 		SELECT session_id, toInt64(COUNT(*))
-		FROM tool_calls
-		WHERE `+sessionIn+`
+		FROM tool_calls tc
+		WHERE `+sessionIn+chExcludeWithdrawnCalls(sessionIn)+`
 		GROUP BY session_id`,
-		slices.Concat(knownArgs, args)...,
+		slices.Concat(knownArgs, args, args)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying clickhouse velocity tool calls: %w", err)

@@ -800,7 +800,7 @@ func (db *DB) substringCandidates(
 		}
 	}
 	if hasToolSubstringIndex(ctx, tx) {
-		if f.Mode == "literal" {
+		if f.Mode == "literal" || f.Operation != "" {
 			query = literalEscapedQuery(query)
 		}
 		initialLimit := min(initialToolLimit, toolLimit)

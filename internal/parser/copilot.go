@@ -111,6 +111,13 @@ func (b *copilotSessionBuilder) processLine(ctx context.Context, line string) {
 		b.endedAt = ts
 	}
 	switch kind {
+	case "session.compaction_complete":
+		if data.Get("success").Bool() {
+			boundary := compactBoundary(data.Get("summaryContent").Str, ts)
+			boundary.Ordinal = b.ordinal
+			b.messages = append(b.messages, boundary)
+			b.ordinal++
+		}
 	case copilotEventSessionStart:
 		b.handleSessionStart(ctx, data)
 	case copilotEventUserMessage:
@@ -636,7 +643,7 @@ func loadCopilotStoreUsage(ctx context.Context,
 		}
 		return nil, fmt.Errorf("stat copilot session store %s: %w", storePath, err)
 	}
-	store, err := openSQLiteReadOnly(storePath, sqliteReadOptions{busyTimeoutMS: 3000})
+	store, err := openSQLiteReadOnly(storePath, sqliteReadOptions{busyTimeoutMS: liveStoreBusyTimeoutMS})
 	if err != nil {
 		return nil, fmt.Errorf("opening copilot session store %s: %w", storePath, err)
 	}

@@ -14,23 +14,11 @@ const conversationVisibleBackfillPendingKey = "conversation_visible_backfill_pen
 
 // Upgrade the derived export index from archived dialogue without reparsing
 // source files or changing opaque message identities.
-func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, deferBackfills, usageOnly bool) error {
-	var present bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('conversation_messages') WHERE name='visible_digest')`).Scan(&present); err != nil {
-		return err
-	}
-	if err := applyColumnMigrations([]schemaColumnMigration{
-		{"conversation_messages", "visible_digest", "ALTER TABLE conversation_messages ADD COLUMN visible_digest TEXT NOT NULL DEFAULT ''"},
-		{"conversation_messages", "visible_text_bytes", "ALTER TABLE conversation_messages ADD COLUMN visible_text_bytes INTEGER NOT NULL DEFAULT 0"},
-		{"conversation_messages", "visible_gap", "ALTER TABLE conversation_messages ADD COLUMN visible_gap TEXT NOT NULL DEFAULT 'visible_text_unavailable'"},
-	}, func(query string, args ...any) rowScanner { return tx.QueryRowContext(ctx, query, args...) },
-		func(query string, args ...any) (sql.Result, error) { return tx.ExecContext(ctx, query, args...) }, nil); err != nil {
-		return err
-	}
+func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, digestAdded, deferBackfills, usageOnly bool) error {
 	if _, err := tx.ExecContext(ctx, conversationVisibleRevisionSQL); err != nil {
 		return err
 	}
-	if !present {
+	if digestAdded {
 		active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
 		if err != nil {
 			return err

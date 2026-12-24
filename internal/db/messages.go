@@ -159,6 +159,24 @@ type ToolResultEvent struct {
 	SummaryParticipates *bool  `json:"-"`
 }
 
+// OutcomeToolResultEvent prefers an agent's unresolved wait failure.
+// Otherwise it returns the last event.
+func OutcomeToolResultEvent(events []ToolResultEvent) *ToolResultEvent {
+	var outcome *ToolResultEvent
+	seen := make(map[string]bool)
+	for i := len(events) - 1; i >= 0; i-- {
+		e := &events[i]
+		if !seen[e.AgentID] && e.Status == "errored" && (e.Source == "wait_output" || e.Source == "subagent_notification") && (outcome == nil || e.AgentID < outcome.AgentID) {
+			outcome = e
+		}
+		seen[e.AgentID] = true
+	}
+	if outcome == nil && len(events) > 0 {
+		return &events[len(events)-1]
+	}
+	return outcome
+}
+
 // ErrToolResultMetadataMissing requires reparsing a source before appending
 // results to a call whose archived events predate raw result metadata.
 var ErrToolResultMetadataMissing = errors.New("tool result raw metadata missing")
@@ -3174,7 +3192,7 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 				WHERE legacy_identity.session_id = m.session_id
 					AND legacy_identity.role = m.role
 					AND legacy_identity.content = m.content
-					AND legacy_identity.is_system = 0
+					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn')
 			),
 			(
 				SELECT COUNT(*)
@@ -3182,23 +3200,23 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 				WHERE legacy_rank.session_id = m.session_id
 					AND legacy_rank.role = m.role
 					AND legacy_rank.content = m.content
-					AND legacy_rank.is_system = 0
+					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn')
 					AND legacy_rank.ordinal <= m.ordinal
 			),
 			(
 				SELECT COUNT(*)
 				FROM %[1]s.messages prompt
-				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND m.is_system = 0
+				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
 					AND prompt.session_id = m.session_id
-					AND prompt.role = 'user' AND prompt.is_system = 0
+					AND prompt.role = 'user' AND (prompt.is_system = 0 OR prompt.source_subtype = 'withdrawn')
 					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
 			),
 			(
 				SELECT COUNT(*)
 				FROM %[1]s.messages prompt
-				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND m.is_system = 0
+				WHERE m.role = 'user' AND COALESCE(m.source_uuid, '') = '' AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
 					AND prompt.session_id = m.session_id
-					AND prompt.role = 'user' AND prompt.is_system = 0
+					AND prompt.role = 'user' AND (prompt.is_system = 0 OR prompt.source_subtype = 'withdrawn')
 					AND agentsview_prompt_pin_text(prompt.content) = agentsview_prompt_pin_text(m.content)
 					AND prompt.ordinal <= m.ordinal
 			),
@@ -3342,9 +3360,9 @@ func restorePinBySourceUUIDTx(
 	return nil
 }
 
-// restoreLegacyPinByRankTx re-attaches a UUID-less pin to the visible
+// restoreLegacyPinByRankTx re-attaches a UUID-less pin to the
 // row holding the pin's role, content, and occurrence rank within the
-// visible (role, content) group, provided the group kept its size.
+// (role, content) group, provided the group kept its size.
 // Rank follows the pinned occurrence across ordinal shifts; matching
 // the saved ordinal instead could attach the pin to an earlier equal
 // message that shifted into its place. A changed group size — or an
@@ -3360,7 +3378,7 @@ func restoreLegacyPinByRankTx(
 		_, err := tx.Exec(`
 			WITH prompts AS (
 				SELECT id, ordinal, timestamp, content, agentsview_prompt_pin_text(content) AS text
-				FROM messages WHERE session_id = ? AND role = 'user' AND is_system = 0
+				FROM messages WHERE session_id = ? AND role = 'user' AND (is_system = 0 OR source_subtype = 'withdrawn')
 			), matching AS (
 				SELECT id, ordinal, COUNT(*) OVER () AS size, ROW_NUMBER() OVER (ORDER BY ordinal) AS rank
 				FROM prompts WHERE text = ?
@@ -3392,7 +3410,7 @@ func restoreLegacyPinByRankTx(
 		SELECT ?, m.id, m.ordinal, ?, ?
 		FROM messages m
 		WHERE m.session_id = ?
-			AND m.is_system = 0
+			AND (m.is_system = 0 OR m.source_subtype = 'withdrawn')
 			AND m.role = ? AND m.content = ?
 			AND (
 				SELECT COUNT(*)
@@ -3400,7 +3418,7 @@ func restoreLegacyPinByRankTx(
 				WHERE legacy_identity.session_id = m.session_id
 					AND legacy_identity.role = m.role
 					AND legacy_identity.content = m.content
-					AND legacy_identity.is_system = 0
+					AND (legacy_identity.is_system = 0 OR legacy_identity.source_subtype = 'withdrawn')
 			) = ?
 			AND (
 				SELECT COUNT(*)
@@ -3408,7 +3426,7 @@ func restoreLegacyPinByRankTx(
 				WHERE legacy_rank.session_id = m.session_id
 					AND legacy_rank.role = m.role
 					AND legacy_rank.content = m.content
-					AND legacy_rank.is_system = 0
+					AND (legacy_rank.is_system = 0 OR legacy_rank.source_subtype = 'withdrawn')
 					AND legacy_rank.ordinal <= m.ordinal
 			) = ?`,
 		sessionID, sp.note, sp.createdAt, sessionID,

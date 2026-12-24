@@ -5296,15 +5296,27 @@ func TestSQLiteTimeModifier(t *testing.T) {
 	})
 }
 
-func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
-	var observedQuery string
-	previousObserver := analyticsQueryObserver
-	analyticsQueryObserver = func(query string) {
-		if strings.Contains(query, "FROM tool_calls") {
-			observedQuery = query
+func observeToolsQuery(t *testing.T) func() string {
+	t.Helper()
+	var query string
+	previous := analyticsQueryObserver
+	analyticsQueryObserver = func(q string) {
+		if strings.Contains(q, "FROM tool_calls") {
+			query = q
 		}
 	}
-	t.Cleanup(func() { analyticsQueryObserver = previousObserver })
+	t.Cleanup(func() { analyticsQueryObserver = previous })
+	return func() string {
+		t.Helper()
+		require.NotEmpty(t, query)
+		q := query
+		query = ""
+		return q
+	}
+}
+
+func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
+	observed := observeToolsQuery(t)
 	d := testDB(t)
 	ids := []string{"in", "pre", "post", "fallback"}
 	dates := []string{"2025-06-01T12:00:00Z", "2023-01-01T12:00:00Z", "2027-01-01T12:00:00Z", "2025-06-01T12:00:00Z"}
@@ -5330,8 +5342,7 @@ func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
 	t.Logf("TotalCalls == %d; sessions == %d", resp.TotalCalls, resp.ByTool[0].SessionCount)
 	from, to := f.messageWindowBoundsUTC()
 	windowPred, _ := analyticsMessageWindowPred("m.timestamp", from, to)
-	require.NotEmpty(t, observedQuery, "production tool query was not observed")
-	assert.Contains(t, observedQuery, windowPred,
+	assert.Contains(t, observed(), windowPred,
 		"production tool query must carry the message window predicate")
 	t.Log("production tool query carried the message window predicate; TotalCalls == 3; sessions == 2")
 }
@@ -5484,15 +5495,20 @@ func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "direct", "window", func(s *Session) { s.StartedAt = new("2026-03-01T23:59:00Z") })
+	m := asstMsgAt("direct", 1, "skill", "2026-03-02T00:00:01Z")
+	m.ToolCalls = []ToolCall{{SessionID: "direct", ToolName: "Skill", SkillName: "at-prompt"}}
 	insertMessages(t, d, Message{
 		SessionID: "direct", Role: "user", Content: "Review", Timestamp: "2026-03-02T00:00:01Z",
 		DirectSkills: SkillInvocations{{SkillName: "before", Timestamp: "2026-03-01T23:59:59Z"}, {SkillName: "at-prompt"}},
-	})
-	for date, name := range map[string]string{"2026-03-01": "before", "2026-03-02": "at-prompt"} {
-		got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: date, To: date, Timezone: "UTC"}, "day")
+	}, m)
+	for _, tc := range []struct {
+		date, name string
+		count      int
+	}{{"2026-03-01", "before", 1}, {"2026-03-02", "at-prompt", 2}} {
+		got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: tc.date, To: tc.date, Timezone: "UTC"}, "day")
 		require.NoError(t, err)
-		assert.Equal(t, 1, got.TotalSkillCalls)
-		assert.Equal(t, []SkillTrendEntry{{Date: date, BySkill: map[string]int{name: 1}}}, got.Trend)
+		assert.Equal(t, tc.count, got.TotalSkillCalls)
+		assert.Equal(t, []SkillTrendEntry{{Date: tc.date, BySkill: map[string]int{tc.name: tc.count}}}, got.Trend)
 	}
 }
 
