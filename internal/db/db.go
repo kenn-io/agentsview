@@ -852,10 +852,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (264: retain Pi provider errors ahead of partial replies.)
 // (265: link OpenCode task calls and include delegated sessions in usage.)
 // (266: record directly invoked Codex skills.)
-// (267: discard rewound turns in VS Code Copilot and Positron chats.)
+// (267: retain Aider, Copilot, and Gemini working directories.)
+// (268: discard rewound turns in VS Code Copilot and Positron chats.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 267
+	dataVersion                         = 268
 )
 
 const archiveOnlyVersionBase = 1 << 20

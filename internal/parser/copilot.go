@@ -66,6 +66,7 @@ type copilotSessionBuilder struct {
 	endedAt                  time.Time
 	sessionID                string
 	project                  string
+	cwd                      string
 	ordinal                  int
 	currentModel             string
 	shutdownCoveredMessages  int
@@ -163,6 +164,7 @@ func (b *copilotSessionBuilder) handleSessionStart(
 	cwd := data.Get("context.cwd").Str
 	branch := data.Get("context.branch").Str
 	if cwd != "" {
+		b.cwd = cwd
 		if p := ExtractProjectFromCwdWithBranchContext(
 			ctx, cwd, branch,
 		); p != "" {
@@ -869,6 +871,7 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 	byCall := make(map[string]int, len(b.children))
 	for id, child := range b.children {
 		child.project = b.project
+		child.cwd = b.cwd
 		result := child.result(sessionID+":subagent:"+id, machine, file, useUsageTotals)
 		result.Session.ParentSessionID = sessionID
 		result.Session.RelationshipType = RelSubagent
@@ -997,6 +1000,7 @@ func (b *copilotSessionBuilder) result(sessionID, machine string, file FileInfo,
 	sess := &ParsedSession{
 		ID:               sessionID,
 		Project:          b.project,
+		Cwd:              b.cwd,
 		Machine:          machine,
 		Agent:            AgentCopilot,
 		FirstMessage:     firstNonEmptyJSONLString(b.firstMessage, b.name),
