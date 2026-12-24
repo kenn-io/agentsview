@@ -853,9 +853,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (265: link OpenCode task calls and include delegated sessions in usage.)
 // (266: record directly invoked Codex skills.)
 // (267: retain Aider, Copilot, and Gemini working directories.)
+// (268: record interrupted Codex turns as system messages.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 267
+	dataVersion                         = 268
 )
 
 const archiveOnlyVersionBase = 1 << 20

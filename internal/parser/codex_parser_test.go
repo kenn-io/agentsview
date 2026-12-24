@@ -4855,3 +4855,37 @@ func codexRewindItems(user func(string) string, event, completed string) map[str
 		"agent":     `{"type":"response_item","payload":{"type":"agent_message","author":"/root/child","recipient":"/root","content":[{"type":"input_text","text":"done"}]}}`,
 	}
 }
+
+func TestCodexInterruptedTurn(t *testing.T) {
+	t.Parallel()
+	const path = "testdata/data-version-corpus/codex/2026/12/21/rollout-2026-12-21T12-00-00-0198c0de-0000-7000-8000-000000004714.jsonl"
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	offset := strings.Index(string(data), `{"timestamp":"2026-12-21T12:00:06Z"`)
+	require.Positive(t, offset)
+	before, prior := runCodexParserTest(t, "before.jsonl", string(data[:offset]), false)
+	require.Len(t, prior, 2)
+
+	session, msgs, err := parseCodexTestSession(t, path, "local", false)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, before.ID, session.ID)
+	assert.Equal(t, 1, session.UserMessageCount)
+	mark := msgs[2]
+	assert.Equal(t, RoleUser, mark.Role)
+	assert.True(t, mark.IsSystem)
+	assert.Equal(t, "system", mark.SourceType)
+	assert.Equal(t, "interrupted", mark.SourceSubtype)
+	assert.Equal(t, "[Request interrupted by user]", mark.Content)
+	assert.Equal(t, "2026-12-21T12:00:06Z", mark.Timestamp.UTC().Format(time.RFC3339))
+
+	added, _, _, err := parseCodexTestSessionFrom(t, path, int64(offset), len(prior), false)
+	require.NoError(t, err)
+	require.Len(t, added, 1)
+	assert.Equal(t, mark.Ordinal, added[0].Ordinal)
+	assert.Equal(t, mark.SourceSubtype, added[0].SourceSubtype)
+	assert.True(t, added[0].IsSystem)
+	other := strings.Replace(string(data), `"reason":"interrupted"`, `"reason":"replaced"`, 1)
+	_, msgs = runCodexParserTest(t, "replaced.jsonl", other, false)
+	assert.Len(t, msgs, 2, "a replaced turn is not a user interruption")
+}

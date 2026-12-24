@@ -958,6 +958,21 @@ func (b *codexSessionBuilder) handleEventMsg(ctx context.Context, payload gjson.
 	case "task_started", "task_complete", "turn_aborted":
 		b.importedTurn = eventType == "task_started" && strings.HasPrefix(payload.Get("turn_id").Str, "external-import-turn-")
 		b.observeTaskEvent(eventType)
+		// The paired <turn_aborted> message is synthetic. Only the event
+		// tells us whether the user interrupted the turn.
+		if eventType == "turn_aborted" && payload.Get("reason").Str == "interrupted" {
+			const content = "[Request interrupted by user]"
+			b.sink.AppendMessage(ParsedMessage{
+				CodexOrigin:   CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
+				Role:          RoleUser,
+				Content:       content,
+				ContentLength: len(content),
+				Timestamp:     b.sourceTimestamp,
+				IsSystem:      true,
+				SourceType:    "system",
+				SourceSubtype: "interrupted",
+			})
+		}
 	case "token_count":
 		b.handleTokenCountEvent(payload)
 	case "patch_apply_end", "item_completed":
