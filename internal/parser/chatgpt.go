@@ -341,11 +341,11 @@ func buildChatGPTMessages(
 		msg := node.Message
 		role := msg.Author.Role
 		content, prior := assembleContent(msg.Content, assets, role == "assistant", role == "user", msg.Metadata.ContentReferences)
-
 		switch role {
 		case "user":
-			blank := content == ""
-			content = msg.Metadata.withAttachments(content)
+			if !msg.Metadata.Hidden || content != "" {
+				content = msg.Metadata.withAttachments(content)
+			}
 			pm := ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          RoleUser,
@@ -354,7 +354,7 @@ func buildChatGPTMessages(
 				Timestamp:     unixFloatToTime(msg.CreateTime),
 				ContentLength: len(content),
 				SourceUUID:    msg.ID,
-				IsSystem:      msg.Metadata.Hidden && blank,
+				IsSystem:      msg.Metadata.Hidden && content == "",
 			}
 			if node.Parent != nil {
 				pm.SourceParentUUID = *node.Parent

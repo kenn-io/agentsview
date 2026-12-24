@@ -3274,3 +3274,38 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 		})
 	}
 }
+
+func TestImportChatGPTReimportMissingImageWithDocument(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	dir, assets := t.TempDir(), t.TempDir()
+	export := testjsonl.ChatGPTImageExport()
+	for name, data := range export {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644))
+	}
+	_, err := ImportChatGPT(ctx, d, dir, assets, nil)
+	require.NoError(t, err)
+	before, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	require.Contains(t, before[0].Content, "asset://")
+
+	next := strings.Replace(export["conversations-000.json"], `"status":"finished_successfully","metadata":{}`, `"status":"finished_successfully","metadata":{"attachments":[{"name":"report.pdf"}]}`, 1)
+	f := chatGPTReplaceFixture{d: d, dir: t.TempDir(), assetsDir: assets}
+	f.write(t, next)
+	stats := f.importWith(t, d)
+	require.Empty(t, stats.Refusals)
+	after, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, before[0].Content+"\n[Attachment: report.pdf]", after[0].Content)
+}
+
+func TestImportChatGPTReimportHiddenEmptyAttachment(t *testing.T) {
+	old := strings.Replace(chatGPTMarkupConv(`"Reply"`), `"Hello"`, `""`, 1)
+	f := newChatGPTReplaceFixture(t, old)
+	f.write(t, strings.Replace(old, `"status":"finished_successfully","metadata":{}`, `"status":"finished_successfully","metadata":{"is_visually_hidden_from_conversation":true,"attachments":[{"name":"report.pdf"}]}`, 1))
+	stats := f.importWith(t, f.d)
+	require.Empty(t, stats.Refusals)
+	assert.Equal(t, 1, stats.Skipped)
+}
