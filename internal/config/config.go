@@ -4717,10 +4717,10 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 				existing[key] = value
 			}
 
-			if _, ok := patch["require_auth"]; ok {
-				delete(existing, "remote_access")
+			if auth, ok := patch["require_auth"]; ok {
+				setConfigKey(existing, "require_auth", auth)
+				maps.DeleteFunc(existing, func(key string, _ any) bool { return strings.EqualFold(key, "remote_access") })
 			}
-
 			return nil
 		}); err != nil {
 			return err

@@ -81,6 +81,25 @@ func TestSaveSettingsUnsafeEditLeavesFileAlone(t *testing.T) {
 	assert.Empty(t, cfg.GithubToken)
 }
 
+func TestSaveSettingsDisablesMixedCaseAuth(t *testing.T) {
+	for _, key := range []string{"Remote_Access", "REQUIRE_AUTH"} {
+		t.Run(key, func(t *testing.T) {
+			dir := setupTestEnv(t)
+			writeRawConfig(t, dir, key+" = true\n")
+			cfg, err := LoadMinimal()
+			require.NoError(t, err)
+			require.True(t, cfg.RequireAuth)
+			require.NoError(t, cfg.SaveSettings(map[string]any{"require_auth": false}))
+			data, err := os.ReadFile(cfg.configPath())
+			require.NoError(t, err)
+			assert.NotContains(t, string(data), key)
+			reloaded, err := LoadMinimal()
+			require.NoError(t, err)
+			assert.False(t, reloaded.RequireAuth)
+		})
+	}
+}
+
 func TestSaveSettingsDisablesLegacyRemoteAccess(t *testing.T) {
 	dir := setupTestEnv(t)
 	const note = "# Local port\nport  =  9191\n"
