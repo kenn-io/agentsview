@@ -5423,6 +5423,7 @@ func TestUploadSession_ReuploadFollowsLegacyPinAcrossIDEEnvelopeSplit(t *testing
 }
 
 func TestUploadSession_CodexRollout(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	content := testjsonl.NewSessionBuilder().
 		AddCodexMeta(tsEarly, "rollout", "/work/myproj", "codex_cli_rs").
