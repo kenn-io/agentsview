@@ -322,6 +322,7 @@
   "message_content_pin_message": "Pin message",
   "message_content_unpinned": "Unpinned",
   "message_content_pinned": "Pinned",
+  "message_content_prompt_mode": "Prompt format",
   "message_content_running_duration": "running {duration}+",
   "message_content_turn_summary": [
     {

@@ -322,6 +322,7 @@
   "message_content_pin_message": "Épingler le message",
   "message_content_unpinned": "Désépinglé",
   "message_content_pinned": "Épinglé",
+  "message_content_prompt_mode": "Format du prompt",
   "message_content_running_duration": "en cours depuis {duration}+",
   "message_content_turn_summary": [
     {

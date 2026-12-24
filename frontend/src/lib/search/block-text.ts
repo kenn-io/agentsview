@@ -1,9 +1,19 @@
 /** Collect the searchable text blocks rendered by one transcript message. */
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 import { LRUCache } from "../utils/cache.js";
-import { enrichSegments, parseMessageContent } from "../utils/content-parser.js";
+import {
+  enrichSegments,
+  parseMessageContent,
+  parseTypedPrompt,
+  type PromptSegment,
+} from "../utils/content-parser.js";
 import { renderMarkdown, type MarkdownRenderOptions } from "../utils/markdown.js";
-import { delegationSubtype, isSystemMessage } from "../utils/messages.js";
+import {
+  delegationSubtype,
+  isSystemMessage,
+  isTypedPrompt,
+  splitUserImageLines,
+} from "../utils/messages.js";
 import { displayToolResult } from "../utils/toolDisplay.js";
 import { domText } from "./dom-text.js";
 import { resolveToolInputText, toolMetaTags } from "./tool-input.js";
@@ -79,7 +89,10 @@ export function collectSearchBlocks(
     return blocks;
   }
   if (isSystemMessage(message)) return blocks;
-  const segments = enrichSegments(parseMessageContent(message), message.tool_calls);
+  const typed = isTypedPrompt(message);
+  const segments: PromptSegment[] = typed
+    ? parseTypedPrompt(splitUserImageLines(message.content).text)
+    : enrichSegments(parseMessageContent(message), message.tool_calls);
   const add = (kind: SearchBlockKind, index: number | string, text: string, label?: string) => {
     if (!text) return;
     blocks.push({
@@ -91,9 +104,9 @@ export function collectSearchBlocks(
     });
   };
   segments.forEach((segment, index) => {
-    if (segment.type === "tool" || segment.type === "xml-fold") return;
+    if (segment.type === "tool" || segment.type === "xml-fold" || segment.type === "images") return;
     const text =
-      segment.type === "text" || segment.type === "skill"
+      segment.type === "skill" || (segment.type === "text" && !typed)
         ? renderedText(segment.content, options)
         : segment.content;
     add(segment.type, index, text, segment.label);
