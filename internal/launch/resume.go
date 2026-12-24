@@ -28,24 +28,6 @@ import (
 	"go.kenn.io/kit/pathenv"
 )
 
-// ResumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
-type ResumeRequest struct {
-	SkipPermissions bool   `json:"skip_permissions,omitempty"`
-	ForkSession     bool   `json:"fork_session,omitempty"`
-	FromOrdinal     *int   `json:"from_ordinal,omitempty"`
-	CommandOnly     bool   `json:"command_only,omitempty"`
-	OpenerID        string `json:"opener_id,omitempty"`
-}
-
-// ResumeResponse is the JSON response for a resume request.
-type ResumeResponse struct {
-	Launched bool   `json:"launched"`
-	Terminal string `json:"terminal,omitempty"`
-	Command  string `json:"command"`
-	Cwd      string `json:"cwd,omitempty"`
-	Error    string `json:"error,omitempty"`
-}
-
 // ResumeAgents maps agent type strings to their resume command templates.
 // The %s placeholder is replaced with the (quoted) session ID. TraeX ships the
 // traex, traecli, and trae-cli aliases; the shortest is used. The Augure Code

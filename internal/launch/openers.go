@@ -272,10 +272,6 @@ func findOpeners(candidates []openerCandidate) []Opener {
 	return result
 }
 
-type OpenRequest struct {
-	OpenerID string `json:"opener_id"`
-}
-
 func Open(ctx context.Context, o Opener, dir string) error {
 	if err := ctx.Err(); err != nil {
 		return err
