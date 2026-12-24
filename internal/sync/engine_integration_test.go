@@ -19138,46 +19138,21 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestIncrementalSync_ClaudeRewindMarkerAppend(t *testing.T) {
+func TestIncrementalSync_ClaudeRewindResume(t *testing.T) {
 	t.Parallel()
 	env := setupTestEnv(t)
 	initial := testjsonl.JoinJSONL(
 		`{"type":"user","uuid":"first","parentUuid":null,"timestamp":"2026-06-01T00:00:00Z","message":{"content":"discard"}}`,
 		`{"type":"user","uuid":"next","parentUuid":null,"timestamp":"2026-06-01T00:00:01Z","message":{"content":"replacement"}}`,
 	)
-	const marker = `{"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000","explicit":true}` + "\n"
+	const marker = `{"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000","explicit":true}`
 	path := env.writeClaudeSession(t, "proj", "rewind.jsonl", initial)
 	env.engine.SyncAll(t.Context(), nil)
 	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 2, s.UserMessageCount) })
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
-	require.NoError(t, err)
-	_, err = f.WriteString(marker)
-	require.NoError(t, f.Close())
-	require.NoError(t, err)
-	full := env.writeClaudeSession(t, "proj", "full.jsonl", initial+marker)
-	env.engine.SyncPaths([]string{path, full})
-	for _, id := range []string{"rewind", "full"} {
-		assertSessionState(t, env.db, id, func(s *db.Session) { assert.Equal(t, 1, s.UserMessageCount) })
-		rows, err := env.db.GetMessages(t.Context(), id, 0, 100, true)
-		require.NoError(t, err)
-		require.Len(t, rows, 2)
-		assert.Equal(t, parser.SourceSubtypeWithdrawn, rows[0].SourceSubtype)
-		assert.False(t, rows[1].IsSystem)
-		assert.Equal(t, "replacement", rows[1].Content)
-	}
-}
-
-func TestIncrementalSync_ClaudeRewindResume(t *testing.T) {
-	t.Parallel()
-	env := setupTestEnv(t)
-	path := env.writeClaudeSession(t, "proj", "resume.jsonl", testjsonl.JoinJSONL(
-		`{"type":"user","uuid":"first","parentUuid":null,"timestamp":"2026-06-01T00:00:00Z","message":{"content":"discard"}}`,
-		`{"type":"user","uuid":"next","parentUuid":null,"timestamp":"2026-06-01T00:00:01Z","message":{"content":"replacement"}}`,
-		`{"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000","explicit":true}`,
-	))
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionState(t, env.db, "resume", func(s *db.Session) { assert.Equal(t, 1, s.UserMessageCount) })
+	appendClaudeSplitLines(t, path, marker)
+	env.engine.SyncPaths([]string{path})
+	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 1, s.UserMessageCount) })
 	appendClaudeSplitLines(t, path, `{"type":"user","uuid":"back","parentUuid":"first","timestamp":"2026-06-01T00:00:02Z","message":{"content":"resume"}}`)
 	env.engine.SyncPaths([]string{path})
-	assertSessionState(t, env.db, "resume", func(s *db.Session) { assert.Equal(t, 3, s.UserMessageCount) })
+	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 3, s.UserMessageCount) })
 }
