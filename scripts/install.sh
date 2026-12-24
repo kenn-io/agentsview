@@ -156,7 +156,7 @@ configure_path() {
                 if [ -f "$HOME/$profile" ] && [ -r "$HOME/$profile" ]; then break; fi
             done
             set -- "$HOME/.bashrc" "$HOME/$profile" ;;
-        zsh) set -- "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" ;;
+        zsh) set -- "$HOME/.zshenv" "${ZDOTDIR:-$HOME}/.zshenv" "${ZDOTDIR:-$HOME}/.zshrc" ;;
         fish)
             quoted=$(printf '%s' "$install_dir" | sed "s/\\\\/\\\\\\\\/g; s/'/\\\\'/g")
             line="fish_add_path --append --path '$quoted'"

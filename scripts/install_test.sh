@@ -38,6 +38,7 @@ if output=$(AGENTSVIEW_SKIP_CHECKSUM=0 bash < "$scripts/install.sh" 2>&1); then 
 mkdir "$work/empty"
 for shell in bash zsh fish; do
     shell_path=$(command -v "$shell") || { echo "Required shell missing: $shell" >&2; exit 1; }
+    [[ $shell != zsh ]] || echo 'export PATH=/usr/bin:/bin' > "$HOME/.zshrc"
     SHELL="$shell_path" bash < "$scripts/install.sh"
     [[ $(PATH="$work/empty" "$shell_path" -ic 'agentsview') == installed ]]
 done
