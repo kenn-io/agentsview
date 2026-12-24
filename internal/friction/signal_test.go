@@ -13,6 +13,7 @@ func TestRulesVersionCurrent(t *testing.T) {
 		"friction-v10":        true,
 		"friction-v2":         false,
 		"friction-v3":         false,
+		"friction-v8":         false,
 		"":                    false,
 		"friction-v2:skipped": false,
 	} {
