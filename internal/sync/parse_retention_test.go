@@ -1294,7 +1294,7 @@ func TestParseRetentionKeepsDaemonScavengeForLargeNonMembers(t *testing.T) {
 	plainPath := filepath.Join(filepath.Dir(dbPath), "large.jsonl")
 	handle, err := os.Create(plainPath)
 	require.NoError(t, err)
-	require.NoError(t, handle.Truncate(64<<20))
+	require.NoError(t, handle.Truncate(64<<20)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 	plain := parser.DiscoveredFile{Path: plainPath, Agent: parser.AgentClaude}
 
@@ -1313,7 +1313,7 @@ func TestParseRetentionKeepsWholeFileSourceExclusive(t *testing.T) {
 	plainPath := filepath.Join(filepath.Dir(dbPath), "whole.jsonl")
 	handle, err := os.Create(plainPath)
 	require.NoError(t, err)
-	require.NoError(t, handle.Truncate(67108864))
+	require.NoError(t, handle.Truncate(67108864)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 	plain := parser.DiscoveredFile{Path: plainPath, Agent: parser.AgentClaude}
 
@@ -1343,7 +1343,7 @@ func TestParseRetentionIgnoresNonFamilyVirtualPath(t *testing.T) {
 	otherPath := filepath.Join(filepath.Dir(dbPath), "other.db")
 	handle, err := os.Create(otherPath)
 	require.NoError(t, err)
-	require.NoError(t, handle.Truncate(67108864))
+	require.NoError(t, handle.Truncate(67108864)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 
 	assert.Equal(t, int64(67108864), engine.parseRetentionSourceBytes(
@@ -1360,7 +1360,7 @@ func TestParseRetentionKeepsCodexSourceBytesForStagingThreshold(t *testing.T) {
 	codexPath := filepath.Join(filepath.Dir(dbPath), "rollout.jsonl")
 	handle, err := os.Create(codexPath)
 	require.NoError(t, err)
-	require.NoError(t, handle.Truncate(67108864))
+	require.NoError(t, handle.Truncate(67108864)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 
 	assert.Equal(t, int64(67108864), engine.parseRetentionSourceBytes(
@@ -1424,13 +1424,13 @@ func TestProcessProviderFileUsesResolvedSourceAfterStaleMetadataDiscard(t *testi
 	dbPath := filepath.Join(t.TempDir(), "mimocode.db")
 	handle, err := os.Create(dbPath)
 	require.NoError(t, err)
-	require.NoError(t, handle.Truncate(64<<20))
+	require.NoError(t, handle.Truncate(64<<20)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 
 	shadowPath := filepath.Join(t.TempDir(), "session.json")
 	handle, err = os.Create(shadowPath)
 	require.NoError(t, err)
-	require.NoError(t, handle.Truncate(64<<20))
+	require.NoError(t, handle.Truncate(64<<20)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 
 	virtualPath := parser.VirtualSourcePath(dbPath, "session")
@@ -1525,7 +1525,7 @@ func TestRehydrateStorageShadowRemovesSQLiteMembership(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(shadowPath), 0o755))
 	handle, err := os.Create(shadowPath)
 	require.NoError(t, err)
-	require.NoError(t, handle.Truncate(64<<20))
+	require.NoError(t, handle.Truncate(64<<20)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 
 	provider := &reconciliationSourceStateTestProvider{
@@ -1558,7 +1558,7 @@ func TestParseRetentionFallsBackToContainerSizeWithoutPass(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "mimocode.db")
 	handle, err := os.Create(dbPath)
 	require.NoError(t, err)
-	require.NoError(t, handle.Truncate(67108864))
+	require.NoError(t, handle.Truncate(67108864)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})

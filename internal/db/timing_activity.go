@@ -3,6 +3,8 @@ package db
 import (
 	"sort"
 	"time"
+
+	"go.kenn.io/agentsview/internal/signals"
 )
 
 type ActivityTotals struct {
@@ -103,9 +105,12 @@ func assembleTurnActivity(
 	var measured []activityInterval
 	byCategory := map[string][]activityInterval{}
 	counts := map[string]int{}
+	patches := signals.SeenPatches{}
 	intervals := make([]*activityInterval, len(calls))
 	for i, call := range calls {
-		counts[call.Category]++
+		if !patches.Duplicate(call.MessageID, call.ToolName, call.ToolUseID) {
+			counts[call.Category]++
+		}
 		interval, ok := measuredCallInterval(call)
 		if !ok {
 			continue

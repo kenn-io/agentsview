@@ -1595,12 +1595,13 @@ type machineListResponse struct {
 }
 
 type syncResultResponse struct {
-	TotalSessions int      `json:"total_sessions"`
-	Synced        int      `json:"synced"`
-	Skipped       int      `json:"skipped"`
-	Failed        int      `json:"failed"`
-	Aborted       bool     `json:"aborted,omitempty"`
-	Warnings      []string `json:"warnings,omitempty"`
+	RebuildRefused string   `json:"rebuild_refused,omitempty"`
+	TotalSessions  int      `json:"total_sessions"`
+	Synced         int      `json:"synced"`
+	Skipped        int      `json:"skipped"`
+	Failed         int      `json:"failed"`
+	Aborted        bool     `json:"aborted,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
 }
 
 // --- Tests ---
@@ -5727,6 +5728,7 @@ func TestResyncEndpointFallsBackToIncrementalWhenResyncAborts(t *testing.T) {
 
 	require.NoError(t, os.Remove(sessionPath), "remove session file")
 	resyncStats := te.resyncSSE(t)
+	assert.Contains(t, resyncStats.RebuildRefused, "kept the existing archive")
 	assert.False(t, resyncStats.Aborted,
 		"route should return the incremental fallback result")
 	assert.Empty(t, resyncStats.Warnings,

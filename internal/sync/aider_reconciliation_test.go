@@ -257,7 +257,7 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 	t.Cleanup(func() { time.Local = local })      //nolint:forbidigo // Restore the process time zone.
 	time.Local = time.FixedZone("UTC+9", 9*60*60) //nolint:forbidigo // Distinguish local Aider headers from legacy UTC values.
 
-	require.Equal(t, []parser.AgentType{parser.AgentAider}, db.ScopedDataVersionProviders(269, 270))
+	require.Equal(t, []parser.AgentType{parser.AgentAider}, db.ScopedDataVersionProviders(270, 271))
 	database := openTestDB(t)
 	path := writeAiderHistory(t)
 	file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
@@ -265,7 +265,7 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 	require.NoError(t, before.err)
 	require.Len(t, before.results, 2)
 	persistAiderProviderResults(t, database, before.results, func(i int, session *db.Session, version *int) {
-		*version = 269
+		*version = 270
 		session.StartedAt = strPtr([]string{"2026-06-09T14:01:00Z", "2026-06-09T15:30:00Z"}[i])
 		session.EndedAt = session.StartedAt
 	})
