@@ -6932,7 +6932,7 @@ schemas keep their existing ordering behavior.
   `tokens.total` shows output excludes it, and a v2 projection always adds it.
 - **Agentsview:** `internal/parser/opencode/icodemate.go` delegates to
   `internal/parser/opencode/opencode.go` for the VSCode OpenCode path;
-  `internal/parser/claude/claude_discovery.go` parses the Claude-format CLI projects
+  `internal/parser/icodemate/icodemate_cli.go` parses the Claude-format CLI projects
   transcripts, and `internal/parser/icodemate/icodemate_provider.go` fans the configured
   roots out to whichever layout each root owns. Product-specific divergence is
   a known limitation. Reverified 2026-08-22 with controlled compatible-format

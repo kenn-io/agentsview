@@ -900,12 +900,12 @@ func TestParseCodexSession_FunctionCalls(t *testing.T) {
 	t.Run("apply_patch arguments summarize edited files", func(t *testing.T) {
 		content := testkit.Load(t, "codex/fc_args_2.jsonl")
 		_, msgs := runCodexParserTest(t, "test.jsonl", content, false)
-		want := "[Edit: internal/parser/codex/codex.go (+1 more)]\ninternal/parser/codex/codex.go\ninternal/parser/parser_test.go"
+		want := "[Edit: internal/parser/codex.go (+1 more)]\ninternal/parser/codex.go\ninternal/parser/parser_test.go"
 		assert.Equal(t, want, msgs[1].Content)
 		assert.NotEmpty(t, msgs[1].ToolCalls[0].InputJSON)
 		assert.Contains(t, msgs[1].ToolCalls[0].InputJSON, "Begin Patch")
 		require.Len(t, msgs[1].ToolCalls, 2)
-		assert.Equal(t, "internal/parser/codex/codex.go", msgs[1].ToolCalls[0].FilePath)
+		assert.Equal(t, "internal/parser/codex.go", msgs[1].ToolCalls[0].FilePath)
 		assert.Equal(t, "internal/parser/parser_test.go", msgs[1].ToolCalls[1].FilePath)
 	})
 
