@@ -2167,7 +2167,7 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 			database.Close()
 			err := errors.New("opening read-only database: archive data needs resync")
 			dataDir := writeLockDataDir(cfg)
-			if isExternalDaemonOwnerLockHeld(dataDir) && FindWritableDaemonRuntime(ctx, dataDir, cfg.AuthToken) != nil {
+			if isExternalDaemonOwnerLockHeld(dataDir) && hasCompatibleWritableDaemon(ctx, dataDir, cfg.AuthToken) {
 				return nil, upgradeHintedError{fmt.Errorf("%w\n\nTry again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`.", err)}
 			}
 			return nil, appendReadOnlyUpgradeHint(ctx, cfg, err)
@@ -2183,6 +2183,17 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 		return nil, err
 	}
 	return database, nil
+}
+
+// A rebuild can keep the daemon too busy to answer a ping.
+func hasCompatibleWritableDaemon(ctx context.Context, dataDir, authToken string) bool {
+	records, _ := writableDaemonRecords(ctx, dataDir, authToken)
+	for _, rec := range records {
+		if daemonRuntimeCompatibilityError(daemonRuntimeFromRecord(rec)) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // appendReadOnlyUpgradeHint tells a reader refused by an archive older than

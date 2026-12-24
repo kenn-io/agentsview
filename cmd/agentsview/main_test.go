@@ -3386,33 +3386,42 @@ var staleArchiveExportCommands = [][]string{
 	{"export", "conversations", "changes"},
 }
 
+func busyExportDaemon(t *testing.T) testDaemonEndpoint {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(ts.Close)
+	return serverEndpoint(t, ts)
+}
+
 func TestConversationExportStaleArchiveAdvice(t *testing.T) {
 	const retry = "Try again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`."
 	for _, tc := range []struct {
 		name   string
-		daemon bool
+		daemon func(*testing.T) testDaemonEndpoint
 		opts   []runtimeRecordOption
 		want   string
 	}{
 		{name: "no daemon", want: "daemon restart"},
-		{name: "older daemon", daemon: true, opts: []runtimeRecordOption{withRuntimeAPIVersion(14)}, want: "daemon restart"},
-		{name: "running daemon with automatic sync disabled", daemon: true, opts: []runtimeRecordOption{withRuntimeNoSync(true)}, want: retry},
+		{name: "busy daemon", daemon: busyExportDaemon, want: retry},
+		{name: "older daemon", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeAPIVersion(14)}, want: "daemon restart"},
+		{name: "running daemon with automatic sync disabled", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeNoSync(true)}, want: retry},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir, path := staleExportArchive(t)
 			markArchiveStale(t, path)
-			if tc.daemon {
+			if tc.daemon != nil {
 				startExternalDaemonStartLockHelper(t, daemonOwnerLockPath(dataDir))
-				writeLiveRuntime(t, dataDir, false, tc.opts...)
+				writeRuntimeRecordFixture(t, dataDir, runtimeRecordForEndpoint(tc.daemon(t), tc.opts...))
 			} else if runtime.GOOS != "windows" {
 				require.NoError(t, os.Chmod(dataDir, 0o750))
 			}
-
 			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 			require.Error(t, err)
 			assert.Empty(t, stdout)
 			assert.ErrorContains(t, err, tc.want)
-			if !tc.daemon && runtime.GOOS != "windows" {
+			if tc.daemon == nil && runtime.GOOS != "windows" {
 				info, err := os.Stat(dataDir)
 				require.NoError(t, err)
 				assert.Equal(t, os.FileMode(0o750), info.Mode().Perm())
