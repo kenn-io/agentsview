@@ -62,6 +62,7 @@ func TestAnalyticsModelSummaryUsesScopedCounts(t *testing.T) {
 		pool: pool,
 		sessions: []AnalyticsSession{
 			{ID: "selected", Project: "project", Agent: "claude", StartedAt: "2026-01-05T10:00:00Z", MessageCount: 20, TotalOutputTokens: 100, HasTotalOutputTokens: true},
+			{ID: "other", Project: "other", Agent: "codex", StartedAt: "2026-01-05T10:00:00Z", MessageCount: 30},
 			{ID: "outside-hour", MessageCount: 40},
 		},
 	}
@@ -70,11 +71,13 @@ func TestAnalyticsModelSummaryUsesScopedCounts(t *testing.T) {
 	filter := db.AnalyticsFilter{Model: "selected", Hour: &hour}
 	result, err := analytics.GetAnalyticsSummary(t.Context(), filter)
 	require.NoError(t, err)
-	assert.Equal(t, 1, result.TotalSessions)
-	assert.Equal(t, 2, result.TotalMessages)
+	assert.Equal(t, 2, result.TotalSessions)
+	assert.Equal(t, 3, result.TotalMessages)
 	assert.Equal(t, 7, result.TotalOutputTokens)
-	assert.Equal(t, 2, result.MedianMessages)
+	assert.Equal(t, 1, result.MedianMessages)
 	assert.Equal(t, 1, result.TokenReportingSessions)
+	assert.Equal(t, "project", result.MostActive)
+	assert.InDelta(t, 0.667, result.Concentration, 0)
 	assert.Equal(t, []string{"selected"}, result.Models)
 	assert.Equal(t, &db.AgentSummary{Sessions: 1, Messages: 2}, result.Agents["claude"])
 	t.Run("empty summary", func(t *testing.T) {
@@ -225,6 +228,7 @@ func (r *candidateMessageRows) Next(values []driver.Value) error {
 	rows := [][]driver.Value{
 		{"selected", int64(0), "user", "", false, "", false, false, "2026-01-05T10:00:00Z", int64(0), false, int64(0), ""},
 		{"selected", int64(1), "assistant", "", false, "selected", false, false, "2026-01-05T10:00:00Z", int64(7), true, int64(0), ""},
+		{"other", int64(0), "assistant", "", false, "selected", false, false, "2026-01-05T10:00:00Z", int64(0), false, int64(0), ""},
 		{"outside-hour", int64(0), "assistant", "", false, "selected", false, false, "2026-01-05T11:00:00Z", int64(90), true, int64(0), ""},
 	}
 	if r.index == len(rows) {
