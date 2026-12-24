@@ -3911,9 +3911,10 @@ func (b *codexSessionBuilder) codexResponseItemNeedsFullParse(payload gjson.Resu
 	}
 }
 
-// ApplyPatchSection returns only the patch section naming file, including a move destination.
+// ApplyPatchSection returns all sections naming file, including moves to it.
 func ApplyPatchSection(patch, file string) string {
 	lines := strings.Split(patch, "\n")
+	var sections []string
 	start := -1
 	matches := false
 	end := len(lines)
@@ -3926,8 +3927,7 @@ func ApplyPatchSection(patch, file string) string {
 	forEachPatchHeader(lines[:end], func(i int, section bool, name string) bool {
 		if section {
 			if start >= 0 && matches {
-				end = i
-				return false
+				sections = append(sections, strings.Join(lines[start:i], "\n"))
 			}
 			start = i
 			matches = name == file
@@ -3941,7 +3941,7 @@ func ApplyPatchSection(patch, file string) string {
 		if end == len(lines) {
 			section = strings.TrimRight(section, "\n")
 		}
-		return section
+		sections = append(sections, section)
 	}
-	return ""
+	return strings.Join(sections, "\n")
 }

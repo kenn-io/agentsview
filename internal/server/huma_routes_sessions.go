@@ -1503,8 +1503,16 @@ func requireLocalReveal(ctx context.Context, reveal bool) error {
 }
 
 // exportMessages masks detected secrets in messages that leave the archive
-// through a session export, unless the caller asked to reveal them.
+// through a session export, unless the caller asked to reveal them. It also
+// drops a result summary that repeats its sole result event.
 func exportMessages(msgs []db.Message, reveal bool) []db.Message {
+	// The caller owns msgs; compare before secrets are masked.
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			tc := &msgs[i].ToolCalls[j]
+			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
+		}
+	}
 	if reveal {
 		return msgs
 	}

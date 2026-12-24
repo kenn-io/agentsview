@@ -73,6 +73,14 @@ async function flushAsync() {
   await tick();
 }
 
+function clickButton(label: string) {
+  const button = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === label,
+  );
+  expect(button).toBeDefined();
+  button!.click();
+}
+
 describe("PublishModal", () => {
   let component: ReturnType<typeof mount> | undefined;
 
@@ -116,6 +124,8 @@ describe("PublishModal", () => {
     component = mount(PublishModal, { target: document.body });
     services.resolveConfig({ configured: true });
     await flushAsync();
+    clickButton(m.publish_confirm_btn());
+    await flushAsync();
     expect(document.querySelector(".modal-error-text")?.textContent).toBe("Publish failed");
     expect(reportErrorShown).toHaveBeenCalledExactlyOnceWith("export");
   });
@@ -135,6 +145,10 @@ describe("PublishModal", () => {
     component = mount(PublishModal, { target: document.body });
     services.resolveConfig({ configured: true });
     await flushAsync();
+    if (!target) {
+      clickButton(m.publish_confirm_btn());
+      await flushAsync();
+    }
 
     expect(reportTelemetry).toHaveBeenCalledExactlyOnceWith("export_run", { format });
     const baseUrl = `https://gist.github.com/${target ? "insight" : "session"}`;
@@ -171,4 +185,29 @@ describe("PublishModal", () => {
     expect(services.postApiV1InsightsByIdPublish).not.toHaveBeenCalled();
     expect(services.postApiV1SessionsByIdPublish).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    "asks before publishing a session when the token was already set: %s",
+    async (configured) => {
+      ui.activeModal = "publish";
+      component = mount(PublishModal, { target: document.body });
+      services.resolveConfig({ configured });
+      await flushAsync();
+      if (!configured) {
+        const input = document.querySelector<HTMLInputElement>(".token-input")!;
+        input.value = "example-token";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await tick();
+        clickButton(m.publish_save_and_publish());
+        await flushAsync();
+      }
+
+      expect(document.body.textContent).toContain(m.publish_confirm_content());
+      expect(services.postApiV1SessionsByIdPublish).not.toHaveBeenCalled();
+
+      clickButton(m.publish_cancel_btn());
+      expect(ui.activeModal).toBeNull();
+      expect(services.postApiV1SessionsByIdPublish).not.toHaveBeenCalled();
+    },
+  );
 });
