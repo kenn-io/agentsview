@@ -3314,6 +3314,7 @@ func TestImportChatGPTReimportPartialImagesWithDocument(t *testing.T) {
 		{"loses the second file", uploads, uploads[:1]},
 		{"loses the first file", uploads, uploads[1:]},
 		{"swaps files", uploads[:1], uploads[1:]},
+		{"undated message", uploads, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -3323,6 +3324,9 @@ func TestImportChatGPTReimportPartialImagesWithDocument(t *testing.T) {
 				`"content":{"content_type":"text","parts":["Hello"]}`,
 				`"content":{"content_type":"multimodal_text","parts":["Hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://`+uploads[0]+`"},{"content_type":"image_asset_pointer","asset_pointer":"sediment://`+uploads[1]+`"}]}`,
 				1)
+			if tc.name == "undated message" {
+				conv = strings.Replace(conv, `"id":"m1","create_time":1706745600.0`, `"id":"m1"`, 1)
+			}
 			importWith := func(conv string, files []string) (ImportStats, string) {
 				dir := t.TempDir()
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o600))

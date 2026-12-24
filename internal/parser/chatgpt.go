@@ -341,6 +341,7 @@ func buildChatGPTMessages(
 		msg := node.Message
 		role := msg.Author.Role
 		content, prior := assembleContent(msg.Content, assets, role == "assistant", role == "user", msg.Metadata.ContentReferences)
+
 		switch role {
 		case "user":
 			if !msg.Metadata.Hidden || content != "" {

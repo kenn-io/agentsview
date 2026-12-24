@@ -427,16 +427,19 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 		clean := db.SanitizeUTF8(message.Content)
 		message.ContentLength -= len(message.Content) - len(clean)
 		message.Content = clean
-		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
+		timestamp := message.Timestamp.UTC().Format(time.RFC3339Nano)
+		db.BlankImplausibleTimestamp(&timestamp)
+		stored, ok := find(message.Ordinal, string(message.Role), timestamp)
 		// Generated images can change without changing the assistant text.
 		// Only retain uploads on the same user turn.
 		if !ok || message.Role != parser.RoleUser ||
-			message.Timestamp.IsZero() || stored.SourceUUID != "" && stored.SourceUUID != message.SourceUUID ||
+			timestamp == "" && stored.SourceUUID == "" ||
+			stored.SourceUUID != "" && stored.SourceUUID != message.SourceUUID ||
 			stored.SourceParentUUID != "" && stored.SourceParentUUID != message.SourceParentUUID ||
 			!strings.Contains(message.Content, "[image unavailable]") {
 			continue
 		}
-		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, parser.ImageUnavailable)
+		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, "[image unavailable]")
 		content := message.Content
 		if !completesChatGPTText(comparison, content) {
 			if comparison == stored.Content {
