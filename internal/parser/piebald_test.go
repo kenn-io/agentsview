@@ -179,6 +179,7 @@ func seedPiebaldSubagentToolPart(t *testing.T, dbPath string, partID, msgID int6
 }
 
 func TestPiebaldDBPath(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	assert.Empty(t, piebaldDBPath(dir), "empty dir path")
 	dbPath := filepath.Join(dir, "app.db")
@@ -201,6 +202,7 @@ func parsePiebaldOneSession(
 }
 
 func TestParsePiebaldSessionBasic(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	execPiebaldTestSQL(t, dbPath,
 		`INSERT INTO projects (id, directory, name) VALUES (1, '/repo/app', 'app')`)
@@ -249,6 +251,7 @@ func removePiebaldCurrentDirectoryColumn(t *testing.T, dbPath string) {
 }
 
 func TestParsePiebaldLegacySchema(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	removePiebaldCurrentDirectoryColumn(t, dbPath)
 	execPiebaldTestSQL(t, dbPath,
@@ -285,6 +288,7 @@ func TestParsePiebaldLegacySchema(t *testing.T) {
 }
 
 func TestParsePiebaldRequiredChatColumnStillFails(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	execPiebaldTestSQL(t, dbPath, `ALTER TABLE chats DROP COLUMN message_count`)
 
@@ -294,6 +298,7 @@ func TestParsePiebaldRequiredChatColumnStillFails(t *testing.T) {
 }
 
 func TestParsePiebaldCurrentDirectoryNullKeepsFallbacks(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	execPiebaldTestSQL(t, dbPath,
 		`INSERT INTO projects (id, directory, name) VALUES (1, '/repo/project', 'project')`)
@@ -314,6 +319,7 @@ func TestParsePiebaldCurrentDirectoryNullKeepsFallbacks(t *testing.T) {
 }
 
 func TestParsePiebaldCurrentDirectoryCaseInsensitive(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	execPiebaldTestSQL(t, dbPath,
 		`INSERT INTO projects (id, directory, name) VALUES (1, '/repo/project', 'project')`,
@@ -343,6 +349,7 @@ func TestParsePiebaldCurrentDirectoryCaseInsensitive(t *testing.T) {
 }
 
 func TestParsePiebaldSessionToolCall(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	execPiebaldTestSQL(t, dbPath,
 		`INSERT INTO chats (id, title, created_at, updated_at, is_deleted, message_count)
@@ -365,6 +372,7 @@ func TestParsePiebaldSessionToolCall(t *testing.T) {
 }
 
 func TestParsePiebaldSessionSubagentToolCall(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	execPiebaldTestSQL(t, dbPath,
 		`INSERT INTO chats (id, title, created_at, updated_at, is_deleted, message_count)
@@ -386,6 +394,7 @@ func TestParsePiebaldSessionSubagentToolCall(t *testing.T) {
 }
 
 func TestParsePiebaldSessionResultsSplitsForks(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	execPiebaldTestSQL(t, dbPath,
 		`INSERT INTO chats (id, title, created_at, updated_at, is_deleted, message_count)
@@ -426,6 +435,7 @@ func TestParsePiebaldSessionResultsSplitsForks(t *testing.T) {
 }
 
 func TestParsePiebaldSessionResultsHandlesNestedForks(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	execPiebaldTestSQL(t, dbPath,
 		`INSERT INTO chats (id, title, created_at, updated_at, is_deleted, message_count)
@@ -495,6 +505,7 @@ func TestParsePiebaldSessionResultsHandlesNestedForks(t *testing.T) {
 }
 
 func TestListPiebaldSessionMetaSkipsDeletedAndEmpty(t *testing.T) {
+	t.Parallel()
 	dbPath := newPiebaldTestDB(t)
 	execPiebaldTestSQL(t, dbPath,
 		`INSERT INTO chats (id, title, created_at, updated_at, is_deleted, message_count)

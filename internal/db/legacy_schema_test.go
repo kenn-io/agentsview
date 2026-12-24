@@ -266,6 +266,7 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 }
 
 func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	conn, err := sql.Open("sqlite3", makeDSN(path, false))
 	require.NoError(t, err)
@@ -300,6 +301,7 @@ func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
 }
 
 func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	conn, err := sql.Open("sqlite3", makeDSN(path, false))
 	require.NoError(t, err)
@@ -356,6 +358,7 @@ func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) 
 }
 
 func TestLegacySchemaAddsArtifactImportAuthorityNonDestructively(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	conn, err := sql.Open("sqlite3", makeDSN(path, false))
 	require.NoError(t, err)
@@ -394,7 +397,7 @@ func requireIndexColumns(
 	t.Helper()
 
 	rows, err := d.getReader().Query(t.Context(), `
-		SELECT name FROM pragma_index_info(?) ORDER BY seqno
+		SELECT name FROM pragma_index_info(?) WHERE name IS NOT NULL ORDER BY seqno
 	`, index)
 	require.NoError(t, err)
 	defer rows.Close()
@@ -429,6 +432,7 @@ func requireLegacyRepairIndexes(t *testing.T, d *DB) {
 }
 
 func TestToolResultMetadataMigrationPreservesArchivedEvents(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
 	conn, err := sql.Open("sqlite3", makeDSN(path, false))
 	require.NoError(t, err)

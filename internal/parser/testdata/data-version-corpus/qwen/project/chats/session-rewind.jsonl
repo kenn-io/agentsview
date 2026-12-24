@@ -1,0 +1,7 @@
+{"sessionId":"rewind","uuid":"first","type":"user","message":{"role":"user","parts":[{"text":"kept"}]}}
+{"uuid":"hook","type":"system","subtype":"hook"}
+{"uuid":"second","parentUuid":"hook","type":"user","message":{"role":"user","parts":[{"text":"withdrawn"}]}}
+{"uuid":"reply","type":"assistant","message":{"role":"model","parts":[{"functionCall":{"id":"call","name":"read_file","args":{}}}]},"usageMetadata":{"promptTokenCount":50,"candidatesTokenCount":12}}
+{"type":"system","subtype":"custom_title","systemPayload":{"customTitle":"Title"}}
+{"type":"system","subtype":"rewind","parentUuid":"first"}
+{"uuid":"third","type":"user","message":{"role":"user","parts":[{"text":"replacement"}]}}

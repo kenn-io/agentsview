@@ -49,6 +49,7 @@ func TestOpenCodeHybridStreamingDiscoveryReportsIncompleteSQLiteFailure(
 }
 
 func TestOpenCodeDiscoverContinuesAfterUnreadableDatabase(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("not sqlite"), 0o600,
@@ -138,6 +139,7 @@ func TestOpenCodeHybridStreamingIncompleteRootContinuesLaterRoots(t *testing.T) 
 }
 
 func TestOpenCodeStreamingPartialSQLiteFailureContinuesLaterRoots(t *testing.T) {
+	t.Parallel()
 	partialRoot := t.TempDir()
 	partialDB := filepath.Join(partialRoot, "opencode.db")
 	require.NoError(t, os.WriteFile(partialDB, []byte("streamed by test"), 0o600))
@@ -193,6 +195,7 @@ func TestOpenCodeStreamingPartialSQLiteFailureContinuesLaterRoots(t *testing.T) 
 }
 
 func TestOpenCodeStreamingStorageFailureContinuesLaterRoots(t *testing.T) {
+	t.Parallel()
 	failedRoot := t.TempDir()
 	writeOpenCodeProviderStorageSession(
 		t, failedRoot, "session", "ses_failed", "project", "Failed",
@@ -239,6 +242,7 @@ func TestOpenCodeStreamingStorageFailureContinuesLaterRoots(t *testing.T) {
 }
 
 func TestOpenCodeStreamingSQLiteOnlyFailureContinuesLaterRoots(t *testing.T) {
+	t.Parallel()
 	failedRoot := t.TempDir()
 	failedDB := filepath.Join(failedRoot, "opencode.db")
 	require.NoError(t, os.WriteFile(failedDB, []byte("not sqlite"), 0o600))
@@ -275,6 +279,7 @@ func TestOpenCodeStreamingSQLiteOnlyFailureContinuesLaterRoots(t *testing.T) {
 }
 
 func TestOpenCodeSQLiteOnlyStreamingDiscoveryPropagatesSQLiteFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(
 		filepath.Join(root, "opencode.db"), []byte("not sqlite"), 0o600,
@@ -292,6 +297,7 @@ func TestOpenCodeSQLiteOnlyStreamingDiscoveryPropagatesSQLiteFailure(t *testing.
 }
 
 func TestOpenCodeHybridStreamingDiscoveryPropagatesNestedStorageFailure(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	writeOpenCodeProviderStorageSession(
 		t, root, "session", "ses_storage", "project", "Storage",
@@ -403,6 +409,7 @@ func TestOpenCodeStorageStreamingDiscoveryPropagatesProjectSymlinkErrors(t *test
 // symlinked session file must not resolve, or reconciliation would ingest
 // content outside the configured source root.
 func TestOpenCodeStorageReconciliationRejectsSymlinkedSessionFile(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionPath := writeOpenCodeProviderStorageSession(
 		t, root, "session", "ses_real", "project", "Real",
@@ -638,6 +645,7 @@ func TestOpenCodeProviderStorageSourceMethods(t *testing.T) {
 }
 
 func TestOpenCodeProviderProjectIndexSurvivesProviderRecreation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectID := "project-index"
 	projectPath := filepath.Join(
@@ -683,6 +691,7 @@ func TestOpenCodeProviderProjectIndexSurvivesProviderRecreation(t *testing.T) {
 }
 
 func TestOpenCodeProviderReturnsSkipNoSessionForEmptyStorageSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	const sessionID = "ses_empty"
 	sessionPath := filepath.Join(
@@ -713,6 +722,7 @@ func TestOpenCodeProviderReturnsSkipNoSessionForEmptyStorageSession(t *testing.T
 }
 
 func TestOpenCodeProviderProjectEventRetainsMalformedSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectID := "malformed-project"
 	projectPath := filepath.Join(root, "storage", "project", projectID+".json")
@@ -737,6 +747,7 @@ func TestOpenCodeProviderProjectEventRetainsMalformedSession(t *testing.T) {
 }
 
 func TestOpenCodeProviderClearsResolvedMalformedSessionsIndividually(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectID := "malformed-project"
 	projectPath := filepath.Join(root, "storage", "project", projectID+".json")
@@ -1117,6 +1128,7 @@ func TestOpenCodeFormatWatchPathRelevance(t *testing.T) {
 }
 
 func TestOpenCodeFormatWatchPathRelevanceFailsOpen(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("directory-permission stat failures are not portable to this runner")
 	}
@@ -1139,6 +1151,7 @@ func TestOpenCodeFormatWatchPathRelevanceFailsOpen(t *testing.T) {
 }
 
 func TestSQLiteWALHasFramesFailsOpenOnStatError(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("directory-permission stat failures are not portable to Windows")
 	}
@@ -1160,6 +1173,7 @@ func TestSQLiteWALHasFramesFailsOpenOnStatError(t *testing.T) {
 }
 
 func TestOpenCodeProviderReadsLiveSQLiteWAL(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, writer := newTestDB(t)
 	defer writer.Close()
 
@@ -1222,6 +1236,7 @@ func TestOpenCodeProviderSQLiteDiscoversAllListedSessions(t *testing.T) {
 }
 
 func TestOpenCodeSQLiteDiscoveryMtime(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, seeder, database := newTestDBAt(t, filepath.Join(root, "opencode.db"))
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
@@ -1251,6 +1266,7 @@ func TestOpenCodeSQLiteDiscoveryMtime(t *testing.T) {
 // reopen fail, so a successful fingerprint proves the metadata was carried on
 // the source.
 func TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/sqlite-app")
@@ -1286,6 +1302,7 @@ func TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta(t *testing.T) {
 }
 
 func TestOpenCodeProviderHybridDiscoveryFiltersSQLiteDuplicate(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	storagePath := writeOpenCodeProviderStorageSession(
 		t, root, "session", "ses_dup", "storage-app", "Storage Session",
@@ -1337,6 +1354,7 @@ func TestOpenCodeProviderHybridDiscoveryFiltersSQLiteDuplicate(t *testing.T) {
 }
 
 func TestOpenCodeHybridStreamingDedupUsesStorageTraversalSnapshot(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	storagePath := writeOpenCodeProviderStorageSession(
 		t, root, "session", "ses_storage", "storage-app", "Storage Session",
@@ -1454,6 +1472,7 @@ func TestOpenCodeHybridStreamingDiscoveryPropagatesSQLiteCallbackError(
 }
 
 func TestOpenCodeProviderDiscoveryToleratesCorruptSQLiteDB(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	storagePath := writeOpenCodeProviderStorageSession(
 		t, root, "session", "ses_valid", "storage-app", "Valid Session",
@@ -1640,6 +1659,7 @@ func newTestDBAt(
 // lookup would scan the whole archive. Assert the plan touches the child tables
 // through their session_id indexes rather than a full scan.
 func TestOpenCodeSingleSessionMtimeDoesNotScanContainer(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	_, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/app")
@@ -1799,6 +1819,7 @@ func TestOpenCodeReconciliationRejectsInvalidSourceState(t *testing.T) {
 }
 
 func TestOpenCodeReconciliationKeepsStorageShadowSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "opencode.db"))
 	seeder.AddProject("prj_1", "/home/user/code/app")
@@ -1830,6 +1851,7 @@ func TestOpenCodeReconciliationKeepsStorageShadowSource(t *testing.T) {
 }
 
 func TestIcodemateReconciliationUsesSourceStateResolver(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath, seeder, db := newTestDBAt(t, filepath.Join(root, "icodemate.db"))
 	seeder.AddSession(
@@ -1858,6 +1880,7 @@ func TestIcodemateReconciliationUsesSourceStateResolver(t *testing.T) {
 // watcher's 1.5s poll, so pulling the eight child COUNT/SUM/MIN/MAX subqueries
 // in there would burn child-range scans per tick for a discarded value.
 func TestOpenCodeWatermarkOnlyQuerySkipsDigestScans(t *testing.T) {
+	t.Parallel()
 	watermarkOnly := "SELECT " + openCodeSessionCompositeMtimeExpr +
 		" FROM session s" + openCodeSessionCompositeMtimeJoins +
 		" WHERE s.id = ?"
@@ -1908,6 +1931,7 @@ func TestOpenCodeWatermarkOnlyQuerySkipsDigestScans(t *testing.T) {
 // also proves the merge consumes the stored side incrementally instead of
 // materializing the container's membership.
 func TestOpenCodeChangedPathWatermarkMergeEmitsOnlyUncovered(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, _ := newTestDB(t)
 	seeder.AddProject("proj", "/home/user/app")
 	const base = int64(1779012000000)
@@ -1963,6 +1987,7 @@ func TestOpenCodeChangedPathWatermarkMergeEmitsOnlyUncovered(t *testing.T) {
 // the caller's per-file gates decide, matching the pre-merge behavior of a
 // failed freshness query.
 func TestOpenCodeChangedPathWatermarkMergeFailsOpenOnPagerError(t *testing.T) {
+	t.Parallel()
 	dbPath, seeder, _ := newTestDB(t)
 	seeder.AddProject("proj", "/home/user/app")
 	const base = int64(1779012000000)
@@ -2098,6 +2123,7 @@ func stubOpenCodeSpecRoutes(spec *openCodeProviderSpec) *openCodeRouteCounters {
 }
 
 func TestSQLiteContainerListsWatermarkOnlyNilKeepsFullFidelity(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "opencode.db")
 	require.NoError(t, os.WriteFile(dbPath, []byte("fixture"), 0o600))

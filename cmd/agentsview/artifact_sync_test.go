@@ -28,6 +28,7 @@ import (
 )
 
 func TestNewSyncCommandHandsTargetToRunner(t *testing.T) {
+	t.Parallel()
 	var got SyncConfig
 	cmd := newSyncCommandWithRunner(func(_ context.Context, cfg SyncConfig) {
 		got = cfg
@@ -40,6 +41,7 @@ func TestNewSyncCommandHandsTargetToRunner(t *testing.T) {
 }
 
 func TestNewSyncCommandRejectsTargetWithAdHocHost(t *testing.T) {
+	t.Parallel()
 	called := false
 	cmd := newSyncCommandWithRunner(func(context.Context, SyncConfig) {
 		called = true
@@ -108,30 +110,31 @@ func TestRunArtifactFolderSyncPassesOnlyDistinctProtectedRoots(t *testing.T) {
 
 func TestRunArtifactFolderSyncRedactsTargetFromErrors(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "private-target")
-	cause := fmt.Errorf("opening %s: permission denied", target)
-	original := runArtifactSyncCLI
-	runArtifactSyncCLI = func(
-		context.Context,
-		*db.DB,
-		artifact.SyncOptions,
-	) (artifact.SyncResult, error) {
-		return artifact.SyncResult{}, cause
-	}
-	t.Cleanup(func() { runArtifactSyncCLI = original })
+	targetErr := &artifact.TargetNotEmptyError{Names: []string{".stfolder"}}
+	for _, tc := range []struct {
+		name  string
+		cause error
+		want  string
+	}{
+		{"permission denied", fmt.Errorf("opening %s: permission denied", target), "artifact folder sync failed"},
+		{"nonempty", targetErr, targetErr.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := runArtifactSyncCLI
+			runArtifactSyncCLI = func(context.Context, *db.DB, artifact.SyncOptions) (artifact.SyncResult, error) {
+				return artifact.SyncResult{}, errors.Join(tc.cause, nil)
+			}
+			t.Cleanup(func() { runArtifactSyncCLI = original })
 
-	_, err := runArtifactFolderSync(
-		t.Context(),
-		config.Config{DataDir: t.TempDir()},
-		nil,
-		SyncConfig{Target: target},
-	)
-	require.Error(t, err)
-	assert.Equal(t, "artifact folder sync failed", err.Error())
-	assert.NotContains(t, err.Error(), target)
-	assert.ErrorIs(t, err, cause)
+			_, err := runArtifactFolderSync(t.Context(), config.Config{DataDir: t.TempDir()}, nil, SyncConfig{Target: target})
+			require.EqualError(t, err, tc.want)
+			assert.ErrorIs(t, err, tc.cause)
+		})
+	}
 }
 
 func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
+	t.Parallel()
 	var output bytes.Buffer
 
 	printArtifactSyncSummary(&output, artifact.SyncResult{
@@ -374,6 +377,7 @@ func TestDaemonArtifactExchangeNotifiesClientsAndSchedulersAfterImport(
 }
 
 func TestRunDaemonArtifactExchangeMakesRelativeTargetAbsolute(t *testing.T) {
+	t.Parallel()
 	var got server.ArtifactExchangeRequest
 	ts := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter,
@@ -407,6 +411,7 @@ func TestRunDaemonArtifactExchangeMakesRelativeTargetAbsolute(t *testing.T) {
 }
 
 func TestRunDaemonArtifactExchangeAcceptsLocalhostEndpoint(t *testing.T) {
+	t.Parallel()
 	var gotHost string
 	ts := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter,
@@ -437,6 +442,7 @@ func TestRunDaemonArtifactExchangeAcceptsLocalhostEndpoint(t *testing.T) {
 }
 
 func TestRunDaemonArtifactExchangeConnectsToIPv6LocalhostListener(t *testing.T) {
+	t.Parallel()
 	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp6", "[::1]:0")
 	if err != nil {
 		t.Skipf("IPv6 loopback is unavailable: %v", err)
@@ -569,31 +575,30 @@ func TestRunDaemonArtifactExchangeRejectsUnsafeDaemonEndpoints(
 }
 
 func TestRunDaemonArtifactExchangeRedactsDaemonErrors(t *testing.T) {
-	privateTarget := "/private/company/archive"
-	ts := httptest.NewServer(http.HandlerFunc(func(
-		w http.ResponseWriter,
-		_ *http.Request,
-	) {
-		http.Error(
-			w,
-			"opening "+privateTarget+": permission denied",
-			http.StatusBadGateway,
-		)
-	}))
-	t.Cleanup(ts.Close)
-
-	_, err := runDaemonArtifactExchange(
-		t.Context(),
-		transport{Mode: transportHTTP, URL: ts.URL},
-		"",
-		privateTarget,
-		false,
-	)
-
-	require.Error(t, err)
-	assert.Equal(t, "daemon artifact exchange failed", err.Error())
-	assert.NotContains(t, err.Error(), privateTarget)
-	assert.NotContains(t, err.Error(), "permission denied")
+	privateTarget := filepath.Join(t.TempDir(), "private", "archive")
+	message := (&artifact.TargetNotEmptyError{Names: []string{".stfolder"}}).Error()
+	for _, tc := range []struct {
+		name       string
+		status     int
+		header     string
+		body, want string
+	}{
+		{"nonempty", http.StatusBadRequest, "target-not-empty", message, message},
+		{"invalid request", http.StatusBadRequest, "", "invalid artifact exchange request", "daemon artifact exchange failed"},
+		{"failed exchange", http.StatusBadGateway, "target-not-empty", "opening " + privateTarget + ": permission denied", "daemon artifact exchange failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.header != "" {
+					w.Header().Set("X-Agentsview-Error", tc.header)
+				}
+				http.Error(w, tc.body, tc.status)
+			}))
+			t.Cleanup(ts.Close)
+			_, err := runDaemonArtifactExchange(t.Context(), transport{Mode: transportHTTP, URL: ts.URL}, "", privateTarget, false)
+			require.EqualError(t, err, tc.want)
+		})
+	}
 }
 
 func TestDoSyncDelegatesArtifactExchangeAfterDaemonSync(t *testing.T) {

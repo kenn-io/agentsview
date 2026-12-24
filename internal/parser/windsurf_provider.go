@@ -395,17 +395,16 @@ func (s windsurfSourceSet) SourceForReconciliation(
 		return SourceRef{}, false, err
 	}
 	for _, root := range s.roots {
-		ref, ok := s.sourceRef(root, path)
+		dbPath, sessionID, ok := s.splitMemberPath(root, path)
 		if !ok {
 			continue
 		}
-		if project != "" {
-			ref.ProjectHint = project
-			source := ref.Opaque.(windsurfSource)
-			source.Project = project
-			ref.Opaque = source
+		// Discovery already read the workspace manifest. Reading it again here
+		// would parse it once for every member.
+		if project == "" {
+			project = windsurfWorkspaceProject(dbPath)
 		}
-		return ref, true, nil
+		return s.newSourceRef(root, dbPath, sessionID, project), true, nil
 	}
 	return SourceRef{}, false, nil
 }
@@ -554,11 +553,8 @@ func (s windsurfSourceSet) sourceFromRef(source SourceRef) (windsurfSource, bool
 }
 
 func (s windsurfSourceSet) sourceRef(root, virtualPath string) (SourceRef, bool) {
-	dbPath, sessionID, ok := splitWindsurfVirtualPath(virtualPath)
-	if !ok || sessionID == "" {
-		return SourceRef{}, false
-	}
-	if !s.dbBelongsToRoot(root, dbPath) {
+	dbPath, sessionID, ok := s.splitMemberPath(root, virtualPath)
+	if !ok {
 		return SourceRef{}, false
 	}
 	return s.newSourceRef(
@@ -567,6 +563,17 @@ func (s windsurfSourceSet) sourceRef(root, virtualPath string) (SourceRef, bool)
 		sessionID,
 		windsurfWorkspaceProject(dbPath),
 	), true
+}
+
+// splitMemberPath splits a virtual member path whose database is under root.
+func (s windsurfSourceSet) splitMemberPath(
+	root, virtualPath string,
+) (dbPath, sessionID string, ok bool) {
+	dbPath, sessionID, ok = splitWindsurfVirtualPath(virtualPath)
+	if !ok || sessionID == "" || !s.dbBelongsToRoot(root, dbPath) {
+		return "", "", false
+	}
+	return dbPath, sessionID, true
 }
 
 func (s windsurfSourceSet) newSourceRef(

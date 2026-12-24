@@ -50,7 +50,7 @@
     restoring = new Set(restoring).add(id);
     try {
       await sessions.restoreSession(id);
-      trashedSessions = trashedSessions.filter((s) => s.id !== id);
+      await loadTrash();
     } catch (e) {
       showFlash(failureMessage(e), { tone: "danger" });
     } finally {
@@ -63,9 +63,9 @@
   async function permanentDelete(id: string) {
     try {
       await SessionsService.deleteApiV1SessionsByIdPermanent({ id });
-      trashedSessions = trashedSessions.filter((s) => s.id !== id);
       sessions.clearRecentlyDeleted(id);
       sessions.invalidateFilterCaches();
+      await loadTrash();
     } catch (e) {
       showFlash(failureMessage(e), { tone: "danger" });
     }
@@ -135,8 +135,8 @@
               <span class="trash-agent">{session.agent}</span>
               <span class="trash-project">{session.project}</span>
               <span class="trash-msgs">{m.trash_msgs({
-                count: session.user_message_count,
-                countLabel: formatCount(session.user_message_count),
+                count: session.message_count,
+                countLabel: formatCount(session.message_count),
               })}</span>
               {#if session.deleted_at}
                 <span class="trash-deleted">{m.trash_deleted_ago({ time: formatRelativeTime(session.deleted_at) })}</span>

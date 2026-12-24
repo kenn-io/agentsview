@@ -22,6 +22,10 @@ linters:
     paths:
       - node_modules/
     rules:
+      # `<-done` waits for a goroutine to finish. Its error is dropped on purpose.
+      - linters:
+          - errcheck
+        source: '(^|[\s;])<-[\w.]+(:|;|\s*$|\s\})'
       - linters:
           - modernize
         text: "omitzero:"

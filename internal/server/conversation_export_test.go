@@ -31,6 +31,7 @@ func (w *conversationRetryLog) Write(p []byte) (int, error) {
 }
 
 func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "chat", "alpha", 1)
 	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
@@ -143,6 +144,7 @@ func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 }
 
 func TestInitializeConversationExportStopsWithServer(t *testing.T) {
+	t.Parallel()
 	baseCtx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	te := setupWithServerOpts(t, []server.Option{server.WithBaseContext(baseCtx)})

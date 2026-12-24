@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -176,10 +177,11 @@ func splitTrimmedNonEmpty(s string) []string {
 // in agent output can't spoof the terminal.
 func printMessagesHuman(w io.Writer, list *service.MessageList) error {
 	for _, m := range list.Messages {
-		ts := m.Timestamp
-		if len(ts) >= 19 {
-			ts = ts[:19]
+		if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			fmt.Fprintf(w, "--- #%d  [withdrawn] ---\n\n", m.Ordinal)
+			continue
 		}
+		ts := m.Timestamp[:min(len(m.Timestamp), 19)]
 		fmt.Fprintf(w, "--- #%d  %s  %s ---\n",
 			m.Ordinal, sanitizeTerminal(m.Role), sanitizeTerminal(ts))
 		fmt.Fprintln(w, sanitizeTerminal(m.Content))

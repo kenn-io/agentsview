@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type sessionListDocument struct {
@@ -24,6 +26,46 @@ type sessionListDocument struct {
 }
 
 const machineFilterHelp = "Exact machine IDs or aliases (comma-separated), or one unique whole display name. IDs and aliases take precedence over matching names; unknown or ambiguous values return an error"
+
+const outcomeFilterHelp = "Filter by outcome (comma-separated: completed,abandoned,errored,unknown)"
+
+func validateSessionDates(date, from, to, activeSince string) error {
+	for _, f := range []struct{ flag, value string }{
+		{"date", date}, {"date-from", from}, {"date-to", to},
+	} {
+		if f.value != "" && !timeutil.IsValidDate(f.value) {
+			return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use a valid calendar date as YYYY-MM-DD")
+		}
+	}
+	if activeSince != "" && !timeutil.IsValidTimestamp(activeSince) {
+		return cliValidationError(fmt.Errorf("invalid --active-since %q", activeSince), "use an RFC3339 timestamp such as 2026-12-01T09:00:00Z")
+	}
+	return nil
+}
+
+func validateSessionFilters(date, from, to, activeSince, outcome, grade string) error {
+	if err := validateSessionDates(date, from, to, activeSince); err != nil {
+		return err
+	}
+	for _, f := range []struct {
+		flag, value string
+		allowed     []string
+	}{
+		{"outcome", outcome, []string{"completed", "abandoned", "errored", "unknown"}},
+		{"health-grade", grade, []string{"A", "B", "C", "D", "F"}},
+	} {
+		values := db.CSVFilterValues(f.value)
+		if f.value != "" && len(values) == 0 {
+			return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use one or more of "+strings.Join(f.allowed, ", "))
+		}
+		for _, value := range values {
+			if !slices.Contains(f.allowed, value) {
+				return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, value), "use one or more of "+strings.Join(f.allowed, ", "))
+			}
+		}
+	}
+	return nil
+}
 
 func newSessionListCommand() *cobra.Command {
 	var (
@@ -67,6 +109,9 @@ func newSessionListCommand() *cobra.Command {
 				return err
 			}
 			activeSince = resolvedActiveSince
+			if err := validateSessionFilters(date, dateFrom, dateTo, activeSince, outcome, healthGrade); err != nil {
+				return err
+			}
 
 			gitBranch, err := projectBranchFilter(project, projectKey, branch)
 			if err != nil {
@@ -81,6 +126,7 @@ func newSessionListCommand() *cobra.Command {
 				GitBranch:          gitBranch,
 				Agent:              agent,
 				Date:               date,
+				Timezone:           localTimezone(),
 				DateFrom:           dateFrom,
 				DateTo:             dateTo,
 				ActiveSince:        activeSince,
@@ -93,8 +139,8 @@ func newSessionListCommand() *cobra.Command {
 				IncludeAutomated:   includeAutomated,
 				IncludeChildren:    includeChildren,
 				IncludeSource:      includeSource,
-				Outcome:            outcome,
-				HealthGrade:        healthGrade,
+				Outcome:            strings.Join(db.CSVFilterValues(outcome), ","),
+				HealthGrade:        strings.Join(db.CSVFilterValues(healthGrade), ","),
 				HasSecret:          hasSecret,
 				Labels:             labels,
 				Model:              model,
@@ -200,15 +246,15 @@ func newSessionListCommand() *cobra.Command {
 	flags.StringVar(&agent, "agent", "",
 		"Filter by agent (claude, codex, cursor, ...)")
 	flags.StringVar(&date, "date", "",
-		"Filter sessions active on YYYY-MM-DD")
+		"Filter sessions active on YYYY-MM-DD (local time)")
 	flags.StringVar(&dateFrom, "date-from", "",
-		"Filter sessions active on or after YYYY-MM-DD")
+		"Filter sessions active on or after YYYY-MM-DD (local time)")
 	flags.StringVar(&dateTo, "date-to", "",
-		"Filter sessions active on or before YYYY-MM-DD")
+		"Filter sessions active on or before YYYY-MM-DD (local time)")
 	flags.StringVar(&activeSince, "active-since", "",
 		"Filter sessions active since RFC3339 timestamp")
 	flags.StringVar(&since, "since", "",
-		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD")
+		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD (local time)")
 	flags.IntVar(&minMessages, "min-messages", 0,
 		"Minimum total message count")
 	flags.IntVar(&maxMessages, "max-messages", 0,
@@ -224,7 +270,7 @@ func newSessionListCommand() *cobra.Command {
 	flags.BoolVar(&includeSource, "include-source", false,
 		"Include source file paths in JSON output")
 	flags.StringVar(&outcome, "outcome", "",
-		"Filter by outcome (comma-separated: success,failure,...)")
+		outcomeFilterHelp)
 	flags.StringVar(&healthGrade, "health-grade", "",
 		"Filter by health grade (comma-separated: A,B,C,D,F)")
 	flags.IntVar(&minToolFailures, "min-tool-failures", 0,

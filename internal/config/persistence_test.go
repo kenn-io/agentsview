@@ -141,6 +141,58 @@ func TestCursorSecret_GeneratedAndPersisted(t *testing.T) {
 	assert.Equal(t, cfg1.CursorSecret, cfg2.CursorSecret)
 }
 
+func TestFirstStartPreservesConfigComments(t *testing.T) {
+	t.Parallel()
+	cfg := Config{DataDir: t.TempDir()}
+	const original = "# Local settings\nport  =  8080 # custom port\n\n[vector]\nenabled = false"
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(original), 0o600))
+
+	require.NoError(t, cfg.ensureCursorSecret())
+	require.NoError(t, cfg.EnsureAuthToken())
+
+	data, err := os.ReadFile(cfg.configPath())
+	require.NoError(t, err)
+	assert.Contains(t, string(data), original)
+	saved := readConfigFile(t, cfg.DataDir)
+	assert.NotEmpty(t, saved.CursorSecret)
+	assert.NotEmpty(t, saved.AuthToken)
+}
+
+func TestFirstStartFillsEmptySecretsAfterEscapes(t *testing.T) {
+	t.Parallel()
+	cfg := Config{DataDir: t.TempDir()}
+	const original = `name = "\e\x41"
+cursor_secret = ''
+auth_token = ""
+`
+	require.NoError(t, os.WriteFile(cfg.configPath(), []byte(original), 0o600))
+
+	require.NoError(t, cfg.ensureCursorSecret())
+	require.NoError(t, cfg.EnsureAuthToken())
+
+	saved := readConfigFile(t, cfg.DataDir)
+	assert.NotEmpty(t, saved.CursorSecret)
+	assert.NotEmpty(t, saved.AuthToken)
+}
+
+func TestFirstStartPreservesByteOrderMark(t *testing.T) {
+	t.Parallel()
+	for name, mark := range map[string]string{"UTF-8": "\uFEFF", "UTF-16LE": "\xff\xfe", "UTF-16BE": "\xfe\xff"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			cfg := Config{DataDir: t.TempDir()}
+			const original = "# Local settings\n[vector]\nenabled = false"
+			require.NoError(t, os.WriteFile(cfg.configPath(), []byte(mark+original), 0o600))
+			require.NoError(t, cfg.ensureCursorSecret())
+
+			data, err := os.ReadFile(cfg.configPath())
+			require.NoError(t, err)
+			assert.Equal(t, mark+"cursor_secret = \""+cfg.CursorSecret+"\"\n"+original, string(data))
+			assert.Equal(t, cfg.CursorSecret, readConfigFile(t, cfg.DataDir).CursorSecret)
+		})
+	}
+}
+
 func TestCursorSecret_RegeneratedIfMissing(t *testing.T) {
 	dir := setupTestEnv(t)
 

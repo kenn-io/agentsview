@@ -26,6 +26,7 @@ import {
   normalizeLabelFilters,
   parseWindowDaysParam,
 } from "./sessionRouteParams.js";
+import { joinCsvParts } from "./usageUrl.js";
 import {
   defaultFilters,
   filtersToParams,
@@ -228,13 +229,24 @@ class SessionsStore {
     if (!sameSessionFields(current, row)) this.replaceAt(index, row);
   }
 
+  get selectedProjects(): string[] {
+    const project = this.filters.project;
+    if (this.projects.some((p) => p.name === project)) return [project];
+    return project
+      .split(",")
+      .map((name) => name.trim())
+      .filter(Boolean);
+  }
+
   private get apiParams(): SidebarIndexParams {
     const f = this.filters;
-    // Don't exclude "unknown" when explicitly viewing it.
-    const exclude = f.hideUnknownProject && f.project !== "unknown" ? "unknown" : undefined;
+    const exclude = joinCsvParts(
+      ...f.excludeProjects,
+      f.hideUnknownProject && f.project !== "unknown" ? "unknown" : "",
+    );
     return {
       project: f.project || undefined,
-      exclude_project: exclude,
+      exclude_project: exclude || undefined,
       machine: f.machine || undefined,
       git_branch: f.branch || undefined,
       agent: f.agent || undefined,
@@ -1306,6 +1318,14 @@ class SessionsStore {
     void this.load();
   }
 
+  removeExcludedProject(project: string) {
+    const next = this.filters.excludeProjects.filter((name) => name !== project);
+    if (next.length === this.filters.excludeProjects.length) return;
+    this.filters.excludeProjects = next;
+    this.setActiveSession(null);
+    void this.load();
+  }
+
   removeLabelFilter(label: string) {
     const next = this.filters.labels.filter((l) => l !== label);
     if (next.length === this.filters.labels.length) return;
@@ -1323,10 +1343,12 @@ class SessionsStore {
     void this.load();
   }
 
-  /** Label and pull request filters narrow only the session list; the
+  /** Named exclusions, labels, and pull requests narrow only the session list; the
    *  usage and analytics pages do not apply them. */
   get hasSessionListOnlyFilters(): boolean {
-    return this.filters.labels.length > 0 || !!this.filters.pr;
+    return (
+      this.filters.excludeProjects.length > 0 || this.filters.labels.length > 0 || !!this.filters.pr
+    );
   }
 
   get hasActiveFilters(): boolean {
@@ -1362,6 +1384,7 @@ class SessionsStore {
     }
     const filters = { ...defaultFilters(), project };
     if (options.preserveLabelsAndPR) {
+      filters.excludeProjects = this.filters.excludeProjects;
       filters.labels = this.filters.labels;
       filters.pr = this.filters.pr;
     }
@@ -1421,6 +1444,21 @@ class SessionsStore {
     this.selectedIds = new Set();
   }
 
+  /** Close the open session if a delete took it, including as a subagent. */
+  private async closeIfDeleted(deleted: Set<string>) {
+    const id = this.activeSessionId;
+    if (!id) return;
+    if (!deleted.has(id)) {
+      try {
+        await SessionsService.getApiV1SessionsById({ id });
+        return;
+      } catch (err) {
+        if (!isNotFoundError(err)) return;
+      }
+    }
+    if (this.activeSessionId === id) this.setActiveSession(null);
+  }
+
   async deleteSession(id: string) {
     try {
       await SessionsService.deleteApiV1SessionsById({ id });
@@ -1428,9 +1466,7 @@ class SessionsStore {
       showFlash(m.session_delete_failed({ reason: failureMessage(err) }), { tone: "danger" });
       throw err;
     }
-    if (this.activeSessionId === id) {
-      this.setActiveSession(null);
-    }
+    void this.closeIfDeleted(new Set([id]));
     this.addRecentlyDeleted([id]);
     this.invalidateFilterCaches();
     void starred.refresh();
@@ -1445,10 +1481,7 @@ class SessionsStore {
       showFlash(m.session_delete_failed({ reason: failureMessage(err) }), { tone: "danger" });
       throw err;
     }
-    const idSet = new Set(ids);
-    if (this.activeSessionId && idSet.has(this.activeSessionId)) {
-      this.setActiveSession(null);
-    }
+    void this.closeIfDeleted(new Set(ids));
     this.addRecentlyDeleted(ids);
     this.selectedIds = new Set();
     this.selectMode = false;
@@ -1475,7 +1508,12 @@ class SessionsStore {
     const results = await Promise.allSettled(
       ids.map((id) => SessionsService.postApiV1SessionsByIdRestore({ id })),
     );
-    const failed = ids.filter((_, i) => results[i]!.status === "rejected");
+    // A 404 means the ID already left Trash, for example restored or purged
+    // with its parent, so there is nothing left to undo.
+    const failed = ids.filter((_, i) => {
+      const result = results[i]!;
+      return result.status === "rejected" && !isNotFoundError(result.reason);
+    });
     this.updateRecentlyDeletedBatch(deleted, failed);
     await this.reloadAfterRestore(failed.length < ids.length);
     if (failed.length > 0) {
@@ -1491,7 +1529,7 @@ class SessionsStore {
     await this.load({ force: true });
   }
 
-  private get metadataParams(): MetadataParams {
+  get metadataParams(): MetadataParams {
     return {
       include_one_shot: this.filters.includeOneShot || undefined,
       include_automated: this.filters.includeAutomated || undefined,

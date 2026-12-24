@@ -994,6 +994,18 @@ func (e *Engine) resyncBuildLocked(
 		}
 	}
 
+	if err := newDB.RestoreSubagentProjects(ctx); err != nil {
+		stats.Aborted = true
+		stats.Warnings = append(stats.Warnings, "restoring subagent projects: "+err.Error())
+		newDB.Close()
+		removeTempDB(tempPath)
+		restoreSkipCache()
+		e.mu.Lock()
+		e.lastSyncStats = stats
+		e.mu.Unlock()
+		return stats, fmt.Errorf("restoring subagent projects: %w", err)
+	}
+
 	// Metadata restoration deliberately copies user-owned deletion state from
 	// the original archive. Reconcile archive-only Claude members afterwards so
 	// an available legacy fork cannot overwrite the source-missing state that

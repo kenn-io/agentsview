@@ -251,6 +251,7 @@ func TestActivityTiming_StoredExecutionEvidence(t *testing.T) {
 }
 
 func TestActivityTiming_ClosedSubagentEvidence(t *testing.T) {
+	t.Parallel()
 	start := "2026-04-26T10:00:00Z"
 	end := "2026-04-26T10:00:06Z"
 	child := "child"
@@ -314,6 +315,7 @@ func TestActivityTiming_InvalidChildFallsBackToExecution(t *testing.T) {
 }
 
 func TestActivityTiming_PreservesEvidenceBeforeFirstPrompt(t *testing.T) {
+	t.Parallel()
 	start := "2026-04-26T10:00:00Z"
 	end := "2026-04-26T10:00:06Z"
 	got := AssembleTiming(

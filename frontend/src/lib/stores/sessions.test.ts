@@ -2,8 +2,8 @@ import { flushSync } from "svelte";
 import { toStore } from "svelte/store";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { createSessionsStore } from "./sessions.svelte.js";
-import { buildSessionGroups } from "./sessionGroups.js";
-import { getSessionStatus } from "./sessionStatus.svelte.js";
+import { buildSessionGroups, orderSessionGroups } from "./sessionGroups.js";
+import { getSessionStatus, recencyKey } from "./sessionStatus.svelte.js";
 import {
   parseFiltersFromParams,
   filtersToParams,
@@ -1119,6 +1119,7 @@ describe("SessionsStore", () => {
 
     it("serializes only the sidebar filter subset for the index request", async () => {
       sessions.filters.project = "proj";
+      sessions.filters.excludeProjects = ["proj", "other"];
       sessions.filters.machine = "host-a";
       sessions.filters.agent = "codex";
       sessions.filters.date = "2026-05-23";
@@ -1139,7 +1140,7 @@ describe("SessionsStore", () => {
       const params = vi.mocked(api.getSidebarSessionIndex).mock.calls[0]![0];
       expect(params).toMatchObject({
         project: "proj",
-        exclude_project: "unknown",
+        exclude_project: "proj,other,unknown",
         machine: "host-a",
         agent: "codex",
         date: "2026-05-23",
@@ -1817,6 +1818,35 @@ describe("SessionsStore", () => {
       });
     });
 
+    it.each(["single", "batch"])(
+      "closes an open subagent the server trashed in a %s delete",
+      async (kind) => {
+        sessions.selectSession("subagent");
+        api.getSession.mockRejectedValueOnce(new ApiError(404, "session not found"));
+        mockSidebarIndex([]);
+
+        if (kind === "single") await sessions.deleteSession("parent");
+        else await sessions.batchDeleteSessions(["parent"]);
+
+        await vi.waitFor(() => expect(sessions.activeSessionId).toBeNull());
+        expect(api.getSession).toHaveBeenCalledWith("subagent");
+        sessions.clearRecentlyDeleted();
+      },
+    );
+
+    it("drops undo ids that are no longer in Trash", async () => {
+      const timer = setTimeout(() => {}, 10_000);
+      sessions.recentlyDeleted = [{ key: 1, ids: ["subagent"], timer }];
+      vi.mocked((api as any).restoreSession).mockRejectedValueOnce(
+        new ApiError(404, "session not found or not in trash"),
+      );
+      mockSidebarIndex([]);
+
+      await sessions.restoreRecentlyDeleted(sessions.recentlyDeleted[0]!);
+
+      expect(sessions.recentlyDeleted).toEqual([]);
+    });
+
     it("removes only one id from a recently deleted batch", () => {
       const timer = setTimeout(() => {}, 10_000);
       sessions.recentlyDeleted = [{ key: 1, ids: ["restore-a", "restore-b"], timer }];
@@ -2038,6 +2068,7 @@ describe("SessionsStore", () => {
         dateTo: "2024-06-30",
         recentlyActive: true,
         hideUnknownProject: true,
+        excludeProjects: [],
         minMessages: 5,
         maxMessages: 100,
         minUserMessages: 3,
@@ -2080,6 +2111,7 @@ describe("SessionsStore", () => {
         dateTo: "2024-06-30",
         recentlyActive: true,
         hideUnknownProject: true,
+        excludeProjects: [],
         minMessages: 5,
         maxMessages: 100,
         minUserMessages: 3,
@@ -2503,6 +2535,24 @@ describe("SessionsStore", () => {
   });
 
   describe("hideUnknownProject filter", () => {
+    it("keeps an excluded project hidden when the link also selects it", async () => {
+      const params = { project: "alpha,beta", exclude_project: "beta" };
+      sessions.filters = parseFiltersFromParams(params);
+      await sessions.load();
+      expectSidebarIndexCalledWith(params);
+    });
+
+    it("keeps named exclusions in links and requests until removed", async () => {
+      const params = { project: "alpha,beta", exclude_project: "gamma,delta,unknown" };
+      sessions.filters = parseFiltersFromParams(params);
+      expect(filtersToParams(sessions.filters)).toEqual(params);
+      expect(sessions.hasSessionListOnlyFilters).toBe(true);
+      await sessions.load();
+      expectSidebarIndexCalledWith(params);
+      sessions.removeExcludedProject("gamma");
+      expect(filtersToParams(sessions.filters).exclude_project).toBe("delta,unknown");
+    });
+
     it("should send exclude_project=unknown when enabled", async () => {
       sessions.filters.hideUnknownProject = true;
       await sessions.load();
@@ -2557,7 +2607,7 @@ describe("SessionsStore", () => {
     it("should split hide-unknown from usage project exclusions", () => {
       expect(splitExcludeProjectParam("alpha,unknown,beta")).toEqual({
         hideUnknownProject: true,
-        usageExcludedProjects: "alpha,beta",
+        excludeProjects: ["alpha", "beta"],
       });
     });
 
@@ -4205,7 +4255,37 @@ function makeSession(overrides: Partial<Session> & { id: string }): Session {
   };
 }
 
+it("ties equal activity instants regardless of trailing zeros", () => {
+  expect(recencyKey({ ended_at: "2026-06-01T12:00:00.310Z" })).toBe(
+    recencyKey({ ended_at: "2026-06-01T12:00:00.31Z" }),
+  );
+});
+
 describe("buildSessionGroups", () => {
+  it("orders groups within a millisecond", () => {
+    const early = makeSession({ id: "early", ended_at: "2026-06-01T12:00:00.1231Z" });
+    const late = makeSession({ id: "late", ended_at: "2026-06-01T12:00:00.1234Z" });
+    const groups = buildSessionGroups([early, late]);
+    expect(orderSessionGroups(groups, "44")[0]!.primarySessionId).toBe("late");
+  });
+
+  it("orders variable-width fractions by instant within and across groups", () => {
+    const early = makeSession({
+      id: "early",
+      started_at: "2026-06-01T11:59:00.31Z",
+      ended_at: "2026-06-01T12:00:00.31Z",
+    });
+    const late = makeSession({
+      id: "late",
+      started_at: "2026-06-01T11:59:00.319Z",
+      ended_at: "2026-06-01T12:00:00.319Z",
+    });
+    const groups = buildSessionGroups([early, late]);
+    expect(orderSessionGroups(groups, "44")[0]!.primarySessionId).toBe("late");
+    const [chain] = buildSessionGroups([early, { ...late, parent_session_id: early.id }]);
+    expect(chain!.primarySessionId).toBe("late");
+  });
+
   it("sidebar index rows preserve status-tier order", () => {
     const isoAgo = (ms: number) => new Date(Date.now() - ms).toISOString();
     const rows = [

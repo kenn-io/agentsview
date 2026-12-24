@@ -60,6 +60,7 @@ func childIDs(t *testing.T, database *db.DB, parent string) []string {
 }
 
 func TestClaudeLaunchedRunLinksAfterIncrementalResult(t *testing.T) {
+	t.Parallel()
 	cfg, launcher, content := launchedRunFixture(t)
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, cfg)
@@ -73,6 +74,7 @@ func TestClaudeLaunchedRunLinksAfterIncrementalResult(t *testing.T) {
 }
 
 func TestLaunchedRunKeepsHookLink(t *testing.T) {
+	t.Parallel()
 	cfg, launcher, content := launchedRunFixture(t)
 	require.NoError(t, os.WriteFile(launcher, []byte(content+launchedRunResult(codexStartup(launchedCodexID))), 0o600))
 	other := filepath.Join(filepath.Dir(launcher), "hooked.jsonl")
@@ -88,6 +90,7 @@ func TestLaunchedRunKeepsHookLink(t *testing.T) {
 }
 
 func TestCodexLaunchesClaudeOnRemoteMachine(t *testing.T) {
+	t.Parallel()
 	const device = "remote"
 	root := t.TempDir()
 	claudeRoot, codexRoot := filepath.Join(root, "claude"), filepath.Join(root, "codex")
@@ -107,6 +110,7 @@ func TestCodexLaunchesClaudeOnRemoteMachine(t *testing.T) {
 }
 
 func TestCodexLaunchedRunLateResult(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	launcher := filepath.Join(root, "rollout-2026-10-01T10-00-00-"+launchedCodexID+".jsonl")
 	run := filepath.Join(root, "rollout-2026-10-01T10-00-01-"+launchedClaudeID+".jsonl")
@@ -129,6 +133,7 @@ func TestCodexLaunchedRunLateResult(t *testing.T) {
 }
 
 func TestLaunchedRunLinksArchivedRunAfterReparse(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	cfg, launcher, content := launchedRunFixture(t)
 	require.NoError(t, os.WriteFile(launcher, []byte(content+launchedRunResult(codexStartup(launchedCodexID))), 0o600))

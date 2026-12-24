@@ -105,6 +105,7 @@ func chatGPTProjectRequest(t *testing.T, srv *Server, method, route, body, forwa
 }
 
 func TestSavedChatGPTProjectRoutes(t *testing.T) {
+	t.Parallel()
 	const first = "g-p-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const second = "g-p-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	const path = "/api/v1/import/chatgpt/projects"
@@ -178,6 +179,7 @@ func TestSavedChatGPTProjectRoutes(t *testing.T) {
 }
 
 func TestChatGPTProjectRoutesRefuseInvalidTable(t *testing.T) {
+	t.Parallel()
 	const path = "/api/v1/import/chatgpt/projects"
 	srv := testServer(t, 5*time.Second)
 	const broken = "[agents.chatgpt]\ninclude_regular = \"no\"\n"

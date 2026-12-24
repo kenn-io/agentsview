@@ -127,6 +127,7 @@ func TestUsageResetRejectsOldPublications(t *testing.T) {
 }
 
 func TestUsageDeferredAccountFillAfterReset(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	id, err := database.GetDatabaseID(t.Context())
 	require.NoError(t, err)

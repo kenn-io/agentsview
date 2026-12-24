@@ -519,52 +519,20 @@ func assertCatalogGolden(t *testing.T, name string, got []byte) {
 	assert.Equal(t, wantReport, gotReport, "golden mismatch for %s", name)
 }
 
-func TestDefaultUsageDateRange(t *testing.T) {
-	now := time.Date(2024, 6, 15, 12, 0, 0, 0, time.UTC)
-
-	tests := []struct {
-		name  string
-		from  string
-		to    string
-		wantF string
-		wantT string
-	}{
-		{
-			name:  "no flags returns 30-day window",
-			wantF: "2024-05-16",
-			wantT: "2024-06-15",
-		},
-		{
-			name:  "explicit from fills to",
-			from:  "2024-01-01",
-			wantF: "2024-01-01",
-			wantT: "2024-06-15",
-		},
-		{
-			name:  "explicit to fills from",
-			to:    "2024-01-31",
-			wantF: "2024-01-01",
-			wantT: "2024-01-31",
-		},
-		{
-			name:  "explicit range preserved",
-			from:  "2024-01-01",
-			to:    "2024-01-31",
-			wantF: "2024-01-01",
-			wantT: "2024-01-31",
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			gotF, gotT := defaultUsageDateRange(tc.from, tc.to, now)
-			assert.Equal(t, tc.wantF, gotF)
-			assert.Equal(t, tc.wantT, gotT)
+func TestLocalDailyUsageFilterDefaultsToReportDate(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(16 * time.Hour) // 16:00 UTC is 01:00 tomorrow in Tokyo.
+		filter := localDailyUsageFilter(dailyUsageQuery{
+			Filter: db.UsageFilter{Timezone: "Asia/Tokyo"},
 		})
-	}
+		assert.Equal(t, "1999-12-04", filter.From)
+		assert.Equal(t, "2000-01-02", filter.To)
+	})
 }
 
 func TestBufferedUsageSummaryQueryPreservesStreamFields(t *testing.T) {
+	t.Parallel()
 	stream := apiclient.GetAPIV1UsageSummaryStreamQuery{
 		GroupModels:       new(true),
 		From:              &humaRuntime.Date{Time: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)},
@@ -718,6 +686,7 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 }
 
 func TestUsageDateForTimezoneFallsBackToUTC(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 7, 3, 22, 30, 0, 0, time.FixedZone("local", -5*60*60))
 	assert.Equal(t, "2026-07-03", usageDateForTimezone(now, "America/New_York"))
 	assert.Equal(t, "2026-07-04", usageDateForTimezone(now, "UTC"))
@@ -1220,6 +1189,7 @@ func TestArchiveQueryBackendOfflineSkipsDaemonForDailyUsage(t *testing.T) {
 }
 
 func TestLocalArchiveQueryDailyUsageAppliesDefaultRange(t *testing.T) {
+	t.Parallel()
 	d := newTestDB(t)
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:  "test-model",
@@ -1418,6 +1388,7 @@ func seedUsageDailyExportMetadataFixture(
 }
 
 func TestFormatDailyUsageJSON(t *testing.T) {
+	t.Parallel()
 	result := db.DailyUsageResult{
 		Daily: []db.DailyUsageEntry{
 			{
@@ -1911,7 +1882,7 @@ func TestCursorSyncRetryPreservesWindowAndCutoff(t *testing.T) {
 			starts = append(starts, request.Start)
 		}
 		var events []map[string]any
-		for _, date := range []string{"2026-10-31T10:00:00Z", "2026-11-30T10:00:00Z", "2026-11-30T22:03:00Z"} {
+		for _, date := range []string{"2026-10-31T10:00:00Z", "2026-11-01T10:00:00Z", "2026-11-30T10:00:00Z", "2026-11-30T22:03:00Z"} {
 			if date == "2026-11-30T22:03:00Z" && !laterEventExists {
 				continue
 			}
@@ -1995,7 +1966,21 @@ func TestCursorSyncDoesNotCoverIncompleteHours(t *testing.T) {
 	}
 }
 
+func TestResolveCursorUsageWindowDefaultsToLocalDate(t *testing.T) {
+	t.Parallel()
+	loc, err := time.LoadLocation("America/Los_Angeles")
+	require.NoError(t, err)
+	synctest.Test(t, func(t *testing.T) {
+		// At midnight UTC on January 1, it's still December 31 in Los Angeles.
+		start, end, err := resolveCursorUsageWindow(UsageCursorConfig{}, loc)
+		require.NoError(t, err)
+		assert.Equal(t, "1999-12-02", start.In(loc).Format(time.DateOnly))
+		assert.Equal(t, "1999-12-31", end.In(loc).Format(time.DateOnly))
+	})
+}
+
 func TestResolveCursorUsageWindowUntilOnlyUsesDefaultLookback(t *testing.T) {
+	t.Parallel()
 	loc := time.UTC
 
 	start, end, err := resolveCursorUsageWindow(UsageCursorConfig{
@@ -2003,7 +1988,7 @@ func TestResolveCursorUsageWindowUntilOnlyUsesDefaultLookback(t *testing.T) {
 	}, loc)
 
 	require.NoError(t, err)
-	assert.Equal(t, time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), start)
+	assert.Equal(t, time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC), start)
 	assert.Equal(t,
 		time.Date(2026, 5, 31, 23, 59, 59, int(999*time.Millisecond), time.UTC),
 		end,

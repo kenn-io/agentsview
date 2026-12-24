@@ -43,7 +43,7 @@ type cannedSessionFiltersInput struct {
 	Agent           string `json:"agent,omitempty"`
 	Termination     string `json:"termination,omitempty"`
 	MinUserMessages int    `json:"min_user_messages,omitempty"`
-	IncludeOneShot  bool   `json:"include_one_shot,omitempty"`
+	IncludeOneShot  *bool  `json:"include_one_shot,omitempty"`
 	AutomatedScope  string `json:"automated_scope,omitempty"`
 	ActiveSince     string `json:"active_since,omitempty"`
 }
@@ -55,7 +55,7 @@ func (f cannedSessionFiltersInput) toDomain() insight.CannedSessionFilters {
 		Agent:           f.Agent,
 		Termination:     f.Termination,
 		MinUserMessages: f.MinUserMessages,
-		IncludeOneShot:  f.IncludeOneShot,
+		IncludeOneShot:  f.IncludeOneShot == nil || *f.IncludeOneShot,
 		AutomatedScope:  f.AutomatedScope,
 		ActiveSince:     f.ActiveSince,
 	}
@@ -76,13 +76,11 @@ func normalizeCannedSessionFilters(
 	req generateInsightRequest,
 ) (insight.CannedSessionFilters, string, bool) {
 	requestTimezone := strings.TrimSpace(req.Timezone)
-	filters := insight.CannedSessionFilters{
-		Timezone:       requestTimezone,
-		AutomatedScope: req.AutomatedScope,
-	}
+	var input cannedSessionFiltersInput
 	if req.Filters != nil {
-		filters = req.Filters.toDomain()
+		input = *req.Filters
 	}
+	filters := input.toDomain()
 	filters.Timezone = strings.TrimSpace(filters.Timezone)
 	if filters.Timezone == "" {
 		filters.Timezone = requestTimezone
@@ -630,15 +628,15 @@ func cannedCoachUTCDateBounds(
 	from, to string,
 	loc *time.Location,
 ) (string, string) {
-	start, err := time.ParseInLocation("2006-01-02", from, loc)
+	start, _, err := timeutil.DateBounds(from, loc)
 	if err != nil {
 		return from, to
 	}
-	end, err := time.ParseInLocation("2006-01-02", to, loc)
+	_, end, err := timeutil.DateBounds(to, loc)
 	if err != nil {
 		return from, to
 	}
-	end = end.AddDate(0, 0, 1).Add(-time.Nanosecond)
+	end = end.Add(-time.Nanosecond)
 	return start.UTC().Format("2006-01-02"),
 		end.UTC().Format("2006-01-02")
 }

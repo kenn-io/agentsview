@@ -11,6 +11,7 @@ import (
 )
 
 func TestTauProviderDefinitionAndLifecycle(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project-a")
 	require.NoError(t, os.MkdirAll(project, 0o755))
@@ -66,6 +67,7 @@ func TestTauProviderDefinitionAndLifecycle(t *testing.T) {
 }
 
 func TestTauProviderDefaultIDsStayProjectSpecific(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	for _, project := range []string{"one", "two"} {
 		dir := filepath.Join(root, project)
@@ -91,6 +93,7 @@ func TestTauProviderDefaultIDsStayProjectSpecific(t *testing.T) {
 }
 
 func TestTauProviderDefaultIDsStayRootSpecific(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	roots := []string{
 		filepath.Join(base, "first-root"),
@@ -123,6 +126,7 @@ func TestTauProviderDefaultIDsStayRootSpecific(t *testing.T) {
 }
 
 func TestTauProviderDefaultIDsUseCanonicalRoot(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	roots := []string{
 		filepath.Join(base, "first-root"),
@@ -163,6 +167,7 @@ func TestTauProviderDefaultIDsUseCanonicalRoot(t *testing.T) {
 }
 
 func TestTauProviderKeepsPiTranscriptWithPi(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))
@@ -186,6 +191,7 @@ func TestTauProviderKeepsPiTranscriptWithPi(t *testing.T) {
 }
 
 func TestTauProviderRejectsForeignMessageTranscript(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	project := filepath.Join(root, "project")
 	require.NoError(t, os.MkdirAll(project, 0o755))

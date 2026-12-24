@@ -21,6 +21,7 @@ import (
 )
 
 func TestVersionReportsArchiveOnly(t *testing.T) {
+	t.Parallel()
 	f := newSyncRouteFixture(t)
 	before := serveJSON(t, f.handler, http.MethodGet, "/api/v1/version", nil)
 	require.Equal(t, http.StatusOK, before.Code)

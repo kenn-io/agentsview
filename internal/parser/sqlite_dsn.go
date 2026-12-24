@@ -1,9 +1,12 @@
 package parser
 
 import (
+	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -47,17 +50,62 @@ type sqliteReadOptions struct {
 	busyTimeoutMS int
 }
 
+// liveStoreBusyTimeoutMS is how long a read of the Copilot or Antigravity store
+// waits for a lock the running application holds. It is a variable so tests of
+// a locked store do not wait it out.
+var liveStoreBusyTimeoutMS = 3000
+
+// SetLiveStoreBusyTimeoutForTest overrides liveStoreBusyTimeoutMS and returns a
+// function that restores it. Tests that call it must not run in parallel.
+func SetLiveStoreBusyTimeoutForTest(ms int) (restore func()) {
+	prev := liveStoreBusyTimeoutMS
+	liveStoreBusyTimeoutMS = ms
+	return func() { liveStoreBusyTimeoutMS = prev }
+}
+
 // openSQLiteReadOnly shares source-database URI and read policies. Opening is
 // lazy, as with sql.Open; callers retain ownership of queries and Close.
 func openSQLiteReadOnly(path string, options sqliteReadOptions) (*sql.DB, error) {
 	dsn := "file:" + sqliteURIPath(path) + "?mode=ro"
-	if options.stableSnapshot {
-		dsn += "&immutable=1"
-	}
 	if options.busyTimeoutMS != 0 {
 		dsn += "&_busy_timeout=" + strconv.Itoa(options.busyTimeoutMS)
 	}
-	return sql.Open("sqlite3", dsn)
+	if options.stableSnapshot {
+		return sql.Open("sqlite3", dsn+sqliteImmutableParam)
+	}
+	return sql.OpenDB(sqliteReadConnector{path: path, dsn: dsn}), nil
+}
+
+const sqliteImmutableParam = "&immutable=1"
+
+// sqliteReadConnector opens a live source database read-only. A WAL database
+// whose application has exited has no -wal or -shm file, and SQLite must
+// create them to read it. Where the daemon cannot write beside the database,
+// such as under a service manager's read-only home, that fails. Without WAL
+// frames or a rollback journal the main file holds exactly the committed
+// data, so the connector then opens it as immutable, which needs neither file.
+type sqliteReadConnector struct{ path, dsn string }
+
+func (sqliteReadConnector) Driver() driver.Driver { return &sqlite3.SQLiteDriver{} }
+
+func (c sqliteReadConnector) Connect(context.Context) (driver.Conn, error) {
+	// Open reads the schema, so it fails when SQLite cannot open the WAL files.
+	conn, err := c.Driver().Open(c.dsn)
+	sqliteErr, _ := errors.AsType[sqlite3.Error](err)
+	needsWrite := sqliteErr.Code == sqlite3.ErrCantOpen || sqliteErr.Code == sqlite3.ErrReadonly
+	// SQLite keeps these files beside the target of a symlink, except on
+	// Windows, where they are beside the link.
+	target, linkErr := filepath.EvalSymlinks(c.path)
+	if !needsWrite || linkErr != nil {
+		return conn, err
+	}
+	for _, path := range []string{c.path, target} {
+		_, statErr := os.Stat(path + "-journal")
+		if sqliteWALHasFrames(path+"-wal") || !errors.Is(statErr, os.ErrNotExist) {
+			return conn, err
+		}
+	}
+	return c.Driver().Open(c.dsn + sqliteImmutableParam)
 }
 
 // OpenSQLiteReadOnly opens another application's live SQLite database

@@ -97,10 +97,12 @@ only when needed, and loads transcript messages only for the selected session.
 Sessions without stored messages remain available for mapping, showing a notice
 instead of a transcript. Collapse folder suggestions to give previews more room.
 
-To correct only the session you are previewing, choose a target under **Session
-project** and click **Assign session**. That creates a manual override for that
-session without changing folder rules. Choose **Use automatic** to remove the
-override and restore automatic assignment.
+Choose a target under **Session project** and click **Assign session** to move
+the session and its subagents without changing folder rules. Subagents added
+later follow the move too. A subagent you assign separately keeps its own
+project until you choose **Use automatic**. It then rejoins its parent.
+Choosing **Use automatic** on the parent restores automatic assignment for
+the parent and the subagents that follow it.
 
 To correct several projects at once, select multiple projects in the inventory
 to open **Bulk project correction**. Review the folder suggestions and target

@@ -183,7 +183,7 @@ func setSessionExternalParentTx(ctx context.Context, tx *sql.Tx, sessionID, pare
 	if _, err := storeExternalParent(ctx, tx.ExecContext, queryRow, sessionID, parentID, true); err != nil {
 		return SessionExternalParent{}, err
 	}
-	moved, err := applySessionExternalParentsFor(ctx, tx.ExecContext, queryRow, []string{sessionID})
+	moved, err := applySessionExternalParentsFor(ctx, tx, []string{sessionID})
 	if err != nil {
 		return SessionExternalParent{}, err
 	}
@@ -272,10 +272,7 @@ func (db *DB) clearSessionExternalParentLocked(ctx context.Context, sessionID st
 	}
 	removed += unrecorded
 	// Dropping the link can release another link whose chain ran through it.
-	moved, err := applySessionExternalParentsFor(ctx, tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}, []string{sessionID})
+	moved, err := applySessionExternalParentsFor(ctx, tx, []string{sessionID})
 	if err != nil {
 		return SessionExternalParent{}, err
 	}
@@ -303,6 +300,7 @@ func SpawnEdgeExistsDialectSQL(alias string, dialect QueryDialect) string {
 		return `EXISTS (
 			SELECT 1 FROM tool_calls tc
 			WHERE tc.subagent_session_id = ` + alias + `.id
+			AND NOT ` + openCodeSessionSQL(alias) + `
 			AND NOT ` + alias + `.received_by_push
 			AND tc.session_id IS DISTINCT FROM tc.subagent_session_id
 			AND NOT EXISTS (SELECT 1 FROM sessions spr WHERE spr.id = tc.session_id AND spr.received_by_push)
@@ -311,6 +309,7 @@ func SpawnEdgeExistsDialectSQL(alias string, dialect QueryDialect) string {
 	return `EXISTS (
 			SELECT 1 FROM tool_calls tc
 			WHERE tc.subagent_session_id = ` + alias + `.id
+			AND NOT ` + openCodeSessionSQL(alias) + `
 			AND NOT EXISTS (SELECT 1 FROM session_push_receipts own WHERE own.session_id = ` + alias + `.id)
 			AND tc.session_id IS NOT tc.subagent_session_id
 			AND ` + activeSubagentSpawnerSQL + `
@@ -473,7 +472,7 @@ var applyScopedSessionExternalParentsSQL = scopedSessionExternalParentsSQL(
 // number of sessions whose effective parent changed. Full linking passes use
 // it to catch removed spawn edges, which never write the worker's row.
 func applySessionExternalParents(ctx context.Context, tx *sql.Tx) (int, error) {
-	return execSessionExternalParents(ctx, tx.ExecContext, applyAllSessionExternalParentsSQL)
+	return execSessionExternalParents(ctx, tx, applyAllSessionExternalParentsSQL)
 }
 
 // applySessionExternalParentsFor recomputes the launcher links that a change
@@ -481,15 +480,14 @@ func applySessionExternalParents(ctx context.Context, tx *sql.Tx) (int, error) {
 // the number of links.
 func applySessionExternalParentsFor(
 	ctx context.Context,
-	exec func(context.Context, string, ...any) (sql.Result, error),
-	queryRow func(context.Context, string, ...any) rowScanner,
+	tx sessionWriter,
 	ids []string,
 ) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
 	var linked bool
-	if err := queryRow(ctx,
+	if err := tx.QueryRowContext(ctx,
 		"SELECT EXISTS (SELECT 1 FROM session_external_parents)",
 	).Scan(&linked); err != nil {
 		return 0, fmt.Errorf("checking session parents: %w", err)
@@ -501,24 +499,20 @@ func applySessionExternalParentsFor(
 	if err != nil {
 		return 0, fmt.Errorf("encoding session ids: %w", err)
 	}
-	return execSessionExternalParents(ctx, exec,
+	return execSessionExternalParents(ctx, tx,
 		applyScopedSessionExternalParentsSQL, string(encoded), string(encoded))
 }
 
 func execSessionExternalParents(
 	ctx context.Context,
-	exec func(context.Context, string, ...any) (sql.Result, error),
+	tx sessionWriter,
 	query string, args ...any,
 ) (int, error) {
-	res, err := exec(ctx, query, args...)
+	ids, err := linkSubagentsTx(ctx, tx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("applying session parents: %w", err)
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("counting applied session parents: %w", err)
-	}
-	return int(n), nil
+	return len(ids), nil
 }
 
 // storeExternalParent saves a launcher link after rejecting one whose parent
@@ -580,13 +574,15 @@ func storeExternalParent(
 // link the run already has, such as one its SessionStart hook recorded.
 func saveLaunchedRuns(
 	ctx context.Context,
-	exec func(context.Context, string, ...any) (sql.Result, error),
-	queryRow func(context.Context, string, ...any) rowScanner,
+	tx sessionWriter,
 	parentID string, runs []string,
 ) (int, error) {
+	queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
+		return tx.QueryRowContext(ctx, query, args...)
+	}
 	var saved []string
 	for _, run := range runs {
-		stored, err := storeExternalParent(ctx, exec, queryRow, run, parentID, false)
+		stored, err := storeExternalParent(ctx, tx.ExecContext, queryRow, run, parentID, false)
 		if errors.Is(err, ErrSessionExternalParentInvalid) {
 			continue
 		}
@@ -597,7 +593,7 @@ func saveLaunchedRuns(
 			saved = append(saved, run)
 		}
 	}
-	return applySessionExternalParentsFor(ctx, exec, queryRow, saved)
+	return applySessionExternalParentsFor(ctx, tx, saved)
 }
 
 // SaveLaunchedRuns links each run to parentID in one writer transaction,
@@ -611,16 +607,13 @@ func (db *DB) SaveLaunchedRuns(ctx context.Context, parentID string, runs []stri
 			return fmt.Errorf("beginning launched run links: %w", err)
 		}
 		defer func() { _ = tx.Rollback() }()
-		queryRow := func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		}
 		var keep []string
 		for _, run := range runs {
 			if skip == nil || !skip(run) {
 				keep = append(keep, run)
 			}
 		}
-		if moved, err = saveLaunchedRuns(ctx, tx.ExecContext, queryRow, parentID, keep); err != nil {
+		if moved, err = saveLaunchedRuns(ctx, tx, parentID, keep); err != nil {
 			return err
 		}
 		return tx.Commit()

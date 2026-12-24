@@ -114,6 +114,7 @@ func TestWatchReasonsSurviveOverflowAndNativeHandoff(t *testing.T) {
 }
 
 func TestWatchAccumulatorMergesReasonsAfterFullPromotion(t *testing.T) {
+	t.Parallel()
 	accumulator := NewWatchBatchAccumulator(nil)
 	accumulator.Add(WatchBatch{FullSync: true, LostEvents: true, Reasons: watchReasonFallbackStarted})
 	accumulator.Add(WatchBatch{FullSync: true, LostEvents: true, Reasons: watchReasonNativeRecovery})
@@ -129,6 +130,7 @@ func TestWatchAccumulatorMergesReasonsAfterFullPromotion(t *testing.T) {
 }
 
 func TestWatchReasonsSurviveNarrowedRetry(t *testing.T) {
+	t.Parallel()
 	backend := newFakeWatchBackend()
 	calls := make(chan WatchBatch, 2)
 	attempt := 0
@@ -155,6 +157,7 @@ func TestWatchReasonsSurviveNarrowedRetry(t *testing.T) {
 }
 
 func TestWatchRetryReasonsPreserveErrorIdentity(t *testing.T) {
+	t.Parallel()
 	sentinel := errors.New("scope unavailable")
 	original := &watchBatchApplyError{cause: sentinel, retry: WatchBatch{
 		ReconcileRoots: []string{"/sessions"}, Reasons: watchReasonNativeRecovery,
@@ -172,6 +175,7 @@ func TestWatchRetryReasonsPreserveErrorIdentity(t *testing.T) {
 }
 
 func TestWatchRetryReasonsPreserveDeferOnlyClassification(t *testing.T) {
+	t.Parallel()
 	for _, deferOnly := range []bool{true, false} {
 		original := &watchBatchApplyError{cause: errors.New("source deferred"), retry: WatchBatch{
 			ReconcileRoots: []string{"/sessions"},
@@ -185,6 +189,7 @@ func TestWatchRetryReasonsPreserveDeferOnlyClassification(t *testing.T) {
 }
 
 func TestWatchReasonLabelsAreStableAndBounded(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		reasons WatchSyncReasons
 		want    string

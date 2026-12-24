@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
@@ -478,6 +479,7 @@ func (te *testEnv) listenAndServe(t *testing.T) string {
 }
 
 func TestListenAndServeUsesAvailablePortOutsideFixedRange(t *testing.T) {
+	t.Parallel()
 	listeners := make([]net.Listener, 0, 100)
 	for port := 40000; port < 40100; port++ {
 		addr := fmt.Sprintf("127.0.0.1:%d", port)
@@ -523,6 +525,7 @@ func TestListenAndServeUsesAvailablePortOutsideFixedRange(t *testing.T) {
 }
 
 func TestListenAndServeAcceptsIPv6Loopback(t *testing.T) {
+	t.Parallel()
 	probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp6", "[::1]:0")
 	if err != nil {
 		t.Skipf("IPv6 loopback is unavailable: %v", err)
@@ -694,6 +697,7 @@ func TestOpenAPIEndpointDocumentsExistingAPIRoutes(t *testing.T) {
 }
 
 func TestTypedRoutesRejectDuplicateJSONMembers(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.post(t, "/api/v1/config/terminal", `{"mode":"auto","mode":"clipboard"}`)
@@ -780,6 +784,7 @@ func TestOpenAPIEndpointKeepsUsageSummaryContract(t *testing.T) {
 }
 
 func TestOpenAPIEndpointDocumentsEnumsAndRequestBodies(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/openapi.json")
@@ -846,7 +851,7 @@ func TestOpenAPIEndpointDocumentsEnumsAndRequestBodies(t *testing.T) {
 			path:   "/api/v1/search/content",
 			method: "get",
 			name:   "mode",
-			want:   []any{"substring", "regex", "fts", "terms", "semantic", "hybrid"},
+			want:   []any{"substring", "regex", "literal", "fts", "terms", "semantic", "hybrid"},
 		},
 		{
 			path:   "/api/v1/search/content",
@@ -941,6 +946,7 @@ func TestOpenAPIEndpointDocumentsEnumsAndRequestBodies(t *testing.T) {
 }
 
 func TestSearchContentSemanticGETRequiresIntentHeader(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.db.SetVectorSearcher(fakeTransientVectorSearcher{})
 
@@ -951,6 +957,7 @@ func TestSearchContentSemanticGETRequiresIntentHeader(t *testing.T) {
 }
 
 func TestSearchContentSemanticGETWithIntentHeaderReachesSearcher(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.db.SetVectorSearcher(fakeTransientVectorSearcher{})
 
@@ -967,6 +974,7 @@ func TestSearchContentSemanticGETWithIntentHeaderReachesSearcher(t *testing.T) {
 // false), so a semantic or hybrid content search must respond 501 rather
 // than 500 or a silently-empty page.
 func TestSearchContentSemanticModeUnavailable(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	for _, mode := range []string{"semantic", "hybrid"} {
@@ -1000,6 +1008,7 @@ func (fakeTransientVectorSearcher) ResolveMessageUnits(
 // feature is configured and the request can be retried), not 501 (which
 // would read as "semantic search is disabled") or a bare 500.
 func TestSearchContentSemanticQueryEncodeFailureReturns503(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.db.SetVectorSearcher(fakeTransientVectorSearcher{})
 
@@ -1045,6 +1054,7 @@ func TestOpenAPIEndpointDocumentsBatchDeleteSessionIDsAsNonNullableArray(t *test
 }
 
 func TestOpenAPIEndpointDocumentsOptionalProjectIdentity(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/openapi.json")
@@ -1596,6 +1606,7 @@ type syncResultResponse struct {
 // --- Tests ---
 
 func TestListSessions_Empty(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.get(t, "/api/v1/sessions")
 	assertStatus(t, w, http.StatusOK)
@@ -1623,6 +1634,7 @@ func TestListSessions_Empty(t *testing.T) {
 }
 
 func TestListSessions_WithData(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 5)
 	te.seedSession(t, "s2", "my-app", 3)
@@ -1639,6 +1651,7 @@ func TestListSessions_WithData(t *testing.T) {
 }
 
 func TestListSessions_IncludesSourcePathOnlyWhenRequested(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	sourcePath := filepath.Join(t.TempDir(), "session.jsonl")
 	te.seedSession(t, "s1", "my-app", 5, func(s *db.Session) {
@@ -1668,6 +1681,7 @@ func TestListSessions_IncludesSourcePathOnlyWhenRequested(t *testing.T) {
 }
 
 func TestListSessions_ProjectFilter(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 5)
 	te.seedSession(t, "s2", "other-app", 3)
@@ -1683,6 +1697,7 @@ func TestListSessions_ProjectFilter(t *testing.T) {
 }
 
 func TestListSessions_ExcludeProjectFilter(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 5)
 	te.seedSession(t, "s2", "unknown", 3)
@@ -1705,6 +1720,7 @@ func TestListSessions_ExcludeProjectFilter(t *testing.T) {
 }
 
 func TestListSessions_ExcludeOneShotDefault(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 5, func(s *db.Session) {
 		s.UserMessageCount = 1
@@ -1742,6 +1758,7 @@ func TestListSessions_ExcludeOneShotDefault(t *testing.T) {
 }
 
 func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	sessionName := "Important investigation"
@@ -1784,7 +1801,54 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 	}
 }
 
+func TestSidebarIndexAppliesSignalFilters(t *testing.T) {
+	te := setup(t)
+	rulesVersion := secrets.ActiveRulesVersions()[0]
+	for _, seed := range []struct {
+		id, outcome, grade string
+		failures, leaks    int
+	}{
+		{id: "clean", outcome: "completed", grade: "A"},
+		{id: "retry", outcome: "errored", grade: "D", failures: 3, leaks: 1},
+	} {
+		te.seedSession(t, seed.id, "my-app", 8)
+		require.NoError(t, te.db.UpdateSessionSignals(t.Context(), seed.id, db.SessionSignalUpdate{
+			ToolFailureSignalCount: seed.failures,
+			Outcome:                seed.outcome,
+			HealthGrade:            new(seed.grade),
+		}))
+		require.NoError(t, te.db.ReplaceSessionSecretFindings(
+			t.Context(), seed.id, nil, seed.leaks, rulesVersion))
+	}
+	te.seedSession(t, "retry-child", "my-app", 3, func(s *db.Session) {
+		s.ParentSessionID = new("retry")
+		s.RelationshipType = "subagent"
+	})
+
+	for _, tc := range []struct {
+		query     string
+		wantTotal int
+		want      []string
+	}{
+		{"min_tool_failures=0", 2, []string{"clean", "retry", "retry-child"}},
+		{"min_tool_failures=3", 1, []string{"retry", "retry-child"}},
+		{"outcome=errored", 1, []string{"retry", "retry-child"}},
+		{"outcome=completed,errored", 2, []string{"clean", "retry", "retry-child"}},
+		{"health_grade=D", 1, []string{"retry", "retry-child"}},
+		{"has_secret=true", 1, []string{"retry", "retry-child"}},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			w := te.get(t, "/api/v1/sessions/sidebar-index?limit=20&"+tc.query)
+			assertStatus(t, w, http.StatusOK)
+			index := decode[db.SidebarSessionIndex](t, w)
+			assert.Equal(t, tc.wantTotal, index.Total)
+			assert.ElementsMatch(t, tc.want, sidebarIndexRowIDs(index.Sessions))
+		})
+	}
+}
+
 func TestSidebarIndexPaginatesRootCompleteTrees(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	rootNewEnd := "2024-01-04T00:00:00Z"
@@ -1837,6 +1901,7 @@ func TestSidebarIndexPaginatesRootCompleteTrees(t *testing.T) {
 }
 
 func TestSidebarIndexPaginationTreatsContinuationsAsDescendants(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	rootEnd := "2024-01-01T00:00:00Z"
@@ -1876,6 +1941,7 @@ func TestSidebarIndexPaginationTreatsContinuationsAsDescendants(t *testing.T) {
 }
 
 func TestSidebarIndexPaginatesByDescendantFreshness(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	rootEnd := "2024-01-01T00:00:00Z"
@@ -1935,6 +2001,7 @@ func TestSidebarIndexValidatesParams(t *testing.T) {
 }
 
 func TestSessionDateFilterUsesRequestedTimezoneAndDefaultsToUTC(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "utc-only", "my-app", 2, func(s *db.Session) {
 		s.UserMessageCount = 2
@@ -2022,6 +2089,7 @@ func TestSearchDateRangeUsesRequestedTimezone(t *testing.T) {
 }
 
 func TestContentSearchDateFilterUsesRequestedTimezone(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "search-new-york-previous-day", "my-app", 2, func(s *db.Session) {
 		s.StartedAt = new("2024-06-16T01:00:00Z")
@@ -2047,6 +2115,7 @@ func TestContentSearchDateFilterUsesRequestedTimezone(t *testing.T) {
 }
 
 func TestGetSession_Found(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 5)
 
@@ -2060,6 +2129,7 @@ func TestGetSession_Found(t *testing.T) {
 }
 
 func TestGetSession_RoundTripsReservedIDCharacters(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "deepseek-harness:child%7E/%25?#"
 	te.seedSession(t, sessionID, "my-app", 2)
@@ -2073,6 +2143,7 @@ func TestGetSession_RoundTripsReservedIDCharacters(t *testing.T) {
 }
 
 func TestGetSession_NotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions/nonexistent")
@@ -2134,6 +2205,7 @@ func TestGetSession_HealthBreakdownIncludesMidTaskCompactions(
 }
 
 func TestGetChildSessions_Found(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "parent-1", "my-app", 10)
 	te.seedSession(t, "child-a", "my-app", 3, func(s *db.Session) {
@@ -2170,6 +2242,7 @@ func TestGetChildSessions_Found(t *testing.T) {
 }
 
 func TestGetChildSessions_Empty(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "no-kids", "my-app", 5)
 
@@ -2186,6 +2259,7 @@ func TestGetChildSessions_Empty(t *testing.T) {
 }
 
 func TestGetMessages_AscDefault(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 10)
 	te.seedMessages(t, "s1", 10)
@@ -2205,7 +2279,43 @@ func TestGetMessages_AscDefault(t *testing.T) {
 	}
 }
 
+func TestMessageChanges(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "live", "project", 3)
+	dbtest.SeedMessages(t, te.db, dbtest.UserMsg("live", 0, "question"),
+		db.Message{SessionID: "live", Ordinal: 1, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", Category: "Read", ToolUseID: "read"}}},
+		dbtest.UserMsg("live", 2, "follow-up"))
+	const path = "/api/v1/sessions/live/messages"
+	assert.NotContains(t, te.get(t, path).Body.String(), `"digests"`)
+	initial := te.get(t, path+"?include_digests=true")
+	assertStatus(t, initial, http.StatusOK)
+	page := decode[service.MessageList](t, initial)
+	require.Len(t, page.Digests, 3)
+	body, err := json.Marshal(map[string][]string{"known": page.Digests})
+	require.NoError(t, err)
+
+	require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE tool_calls SET result_content='done', result_content_length=4 WHERE session_id='live'`)
+		return err
+	}))
+	dbtest.SeedMessages(t, te.db, dbtest.UserMsg("live", 3, "new"))
+	changed := te.post(t, path+"/changes?direction=asc", string(body))
+	assertStatus(t, changed, http.StatusOK)
+	got := decode[service.MessageList](t, changed)
+	assert.Equal(t, []int{0, 2}, got.Unchanged)
+	require.Len(t, got.Messages, 2)
+	assert.Equal(t, 1, got.Messages[0].Ordinal)
+	require.Len(t, got.Messages[0].ToolCalls, 1)
+	assert.Equal(t, "done", got.Messages[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, 3, got.Messages[1].Ordinal)
+	require.Len(t, got.Digests, 2)
+	assert.NotEqual(t, page.Digests[1], got.Digests[0])
+	stale := te.post(t, path+"/changes?expected_revision=stale", string(body))
+	assertStatus(t, stale, http.StatusConflict)
+}
+
 func TestGetMessages_OptInDialogue(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "dialogue", "my-app", 3)
 	dbtest.SeedMessages(t, te.db,
@@ -2225,6 +2335,7 @@ func TestGetMessages_OptInDialogue(t *testing.T) {
 }
 
 func TestGetMessages_DescDefault(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 10)
 	te.seedMessages(t, "s1", 10)
@@ -2247,6 +2358,7 @@ func TestGetMessages_DescDefault(t *testing.T) {
 }
 
 func TestGetMessages_DescWithFrom(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 20)
 	te.seedMessages(t, "s1", 20)
@@ -2273,6 +2385,7 @@ func TestGetMessages_DescWithFrom(t *testing.T) {
 // matches any stored row's plain "assistant" value, so assistant messages
 // were dropped even though the caller asked for both roles.
 func TestGetMessages_RolesTrimsSpacesAndDropsTrailingEmpty(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 4)
 	te.seedMessages(t, "s1", 4)
@@ -2286,6 +2399,7 @@ func TestGetMessages_RolesTrimsSpacesAndDropsTrailingEmpty(t *testing.T) {
 }
 
 func TestGetMessages_Pagination(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 20)
 	te.seedMessages(t, "s1", 20)
@@ -2340,6 +2454,7 @@ func TestGetMessages_InvalidParams(t *testing.T) {
 }
 
 func TestListSessions_InvalidLimit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions?limit=bad")
@@ -2347,6 +2462,7 @@ func TestListSessions_InvalidLimit(t *testing.T) {
 }
 
 func TestListSessions_InvalidCursor(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions?cursor=invalid-cursor")
@@ -2403,6 +2519,7 @@ func TestSearch_MalformedQuotedQueryIsBadRequest(t *testing.T) {
 }
 
 func TestSearch_WithResults(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
 	te.seedSession(t, "s1", "my-app", 3)
@@ -2507,6 +2624,7 @@ func TestSearch_Limits(t *testing.T) {
 }
 
 func TestSearch_CanceledContext(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
 	te.seedSession(t, "s1", "my-app", 1)
@@ -2529,6 +2647,7 @@ func TestSearch_CanceledContext(t *testing.T) {
 }
 
 func TestSearch_ZeroResults(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
 	te.seedSession(t, "s1", "my-app", 1)
@@ -2551,6 +2670,7 @@ func TestSearch_ZeroResults(t *testing.T) {
 // duplication bugs where multiple index segments could yield multiple rows
 // for the same session_id.
 func TestSearch_Deduplication(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.requireFTS(t)
 
@@ -2588,7 +2708,41 @@ func TestSearch_Deduplication(t *testing.T) {
 	}
 }
 
+func TestSearch_Rebuilding(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "test.db")
+	d := dbtest.OpenTestDBAt(t, path)
+	dbtest.SeedSession(t, d, "s1", "project")
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{dbtest.UserMsg("s1", 0, "deploy window")}))
+	require.NoError(t, d.DropFTS(t.Context()))
+	require.NoError(t, d.Close())
+	d, err := db.OpenDaemonWithProgress(t.Context(), path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { d.Close() })
+	require.True(t, d.BlockingSearchRepairPending())
+	d.SetVectorSearcher(fakeHitsVectorSearcher{})
+	cfg := config.Config{Host: "127.0.0.1", DataDir: dir, DBPath: path}
+	srv := server.New(cfg, d, nil, server.WithReplicas(postgres.Backend{}, clickhouse.Backend{}))
+	handler := wrapTestHandler(cfg, srv.Handler())
+	for _, route := range []string{
+		"/api/v1/search?q=deploy",
+		"/api/v1/search/content?pattern=deploy&mode=fts",
+		"/api/v1/search/content?pattern=deploy&mode=hybrid",
+		"/api/v1/search/content?pattern=deploy+window",
+	} {
+		t.Run(route, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, route, nil)
+			req.Header.Set(service.SemanticSearchIntentHeader, service.SemanticSearchIntentValue)
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assertStatus(t, w, http.StatusServiceUnavailable)
+			assertErrorResponse(t, w, "AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes")
+		})
+	}
+}
+
 func TestSearch_NotAvailable(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	// Simulate missing FTS by dropping the virtual table.
 	// HasFTS() will return false because the query against messages_fts will fail.
@@ -2606,6 +2760,7 @@ func TestSearch_NotAvailable(t *testing.T) {
 }
 
 func TestGetStats(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 5)
 	te.seedMessages(t, "s1", 5)
@@ -2625,6 +2780,7 @@ func TestGetStats(t *testing.T) {
 }
 
 func TestGetStats_ExcludeOneShotDefault(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 5, func(s *db.Session) {
 		s.UserMessageCount = 1
@@ -2663,6 +2819,7 @@ func TestGetStats_ExcludeOneShotDefault(t *testing.T) {
 }
 
 func TestSessionStats_DefaultVisibilityMatchesListDefaults(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	startedAt := time.Now().UTC().Add(-2 * time.Hour).Format(time.RFC3339)
 	endedAt := time.Now().UTC().Add(-90 * time.Minute).Format(time.RFC3339)
@@ -2713,6 +2870,7 @@ func TestSessionStats_DefaultVisibilityMatchesListDefaults(t *testing.T) {
 }
 
 func TestListBranchesPreservesQualifiedTokenContract(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seed := func(id, project, branch string) {
 		te.seedSession(t, id, project, 5, func(s *db.Session) {
@@ -2736,6 +2894,7 @@ func TestListBranchesPreservesQualifiedTokenContract(t *testing.T) {
 }
 
 func TestSearchBranchNamesFiltersDeduplicatesAndPaginates(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seed := func(id, project, branch, endedAt string) {
 		te.seedSession(t, id, project, 5, func(s *db.Session) {
@@ -2770,6 +2929,7 @@ func TestSearchBranchNamesFiltersDeduplicatesAndPaginates(t *testing.T) {
 // The usage page scopes projects by opaque key and by exclusion. The search
 // must apply that scope before it deduplicates names.
 func TestSearchBranchNamesAppliesProjectKeyScope(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	seed := func(id, project, branch, endedAt string) {
 		te.seedSession(t, id, project, 5, func(s *db.Session) {
@@ -2812,6 +2972,7 @@ func TestSearchBranchNamesAppliesProjectKeyScope(t *testing.T) {
 }
 
 func TestListMachines_ExcludeOneShotDefault(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 5, func(s *db.Session) {
 		s.Machine = "laptop"
@@ -2859,6 +3020,7 @@ func TestListMachines_ExcludeOneShotDefault(t *testing.T) {
 }
 
 func TestSyncStatus(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.get(t, "/api/v1/sync/status")
 	assertStatus(t, w, http.StatusOK)
@@ -2880,6 +3042,7 @@ func TestSyncStatus(t *testing.T) {
 }
 
 func TestSyncStatusIncludesCurrentProgress(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	te.writeSessionFile(t, "status-proj", "status.jsonl",
@@ -2924,6 +3087,7 @@ func TestSyncStatusIncludesCurrentProgress(t *testing.T) {
 }
 
 func TestCORSHeaders(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// Request with matching origin should get CORS header.
@@ -2939,6 +3103,7 @@ func TestCORSHeaders(t *testing.T) {
 }
 
 func TestCORSRejectsUnknownOrigin(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// GET from a foreign origin: allowed (read-only) but no CORS header.
@@ -2953,6 +3118,7 @@ func TestCORSRejectsUnknownOrigin(t *testing.T) {
 }
 
 func TestCORSBlocksMutatingFromUnknownOrigin(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// POST from a foreign origin should be blocked (CSRF protection).
@@ -2962,6 +3128,7 @@ func TestCORSBlocksMutatingFromUnknownOrigin(t *testing.T) {
 }
 
 func TestCORSAllowsMutatingFromKnownOrigin(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// POST from the legitimate origin should succeed.
@@ -2974,6 +3141,7 @@ func TestCORSAllowsMutatingFromKnownOrigin(t *testing.T) {
 }
 
 func TestSyncEndpointLocalNoSyncDaemonUsesOnDemandEngine(t *testing.T) {
+	t.Parallel()
 	te := setupNoSyncMode(t)
 
 	w := te.post(t, "/api/v1/sync", "{}")
@@ -2983,6 +3151,7 @@ func TestSyncEndpointLocalNoSyncDaemonUsesOnDemandEngine(t *testing.T) {
 }
 
 func TestPGPushLocalNoSyncDaemonReachesConfigValidation(t *testing.T) {
+	t.Parallel()
 	te := setupNoSyncMode(t)
 
 	w := te.post(t, "/api/v1/push/pg", `{"full":false}`)
@@ -2992,6 +3161,7 @@ func TestPGPushLocalNoSyncDaemonReachesConfigValidation(t *testing.T) {
 }
 
 func TestCORSPreflightRejectsBadOrigin(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	// OPTIONS preflight from foreign origin should return 403.
@@ -3001,6 +3171,7 @@ func TestCORSPreflightRejectsBadOrigin(t *testing.T) {
 }
 
 func TestCORSBlocksMutatingWithNoOrigin(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	// POST with no Origin header should be blocked (prevents
@@ -3012,6 +3183,7 @@ func TestCORSBlocksMutatingWithNoOrigin(t *testing.T) {
 }
 
 func TestHostHeaderRejectsDNSRebinding(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	// A DNS rebinding attack uses a custom domain that resolves
@@ -3022,6 +3194,7 @@ func TestHostHeaderRejectsDNSRebinding(t *testing.T) {
 }
 
 func TestHostHeaderRejectionBodyIsDescriptive(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	// A forwarded port produces a Host the server does not trust.
@@ -3037,6 +3210,7 @@ func TestHostHeaderRejectionBodyIsDescriptive(t *testing.T) {
 }
 
 func TestHostHeaderAllowsLegitimate(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	// Requests with legitimate Host should pass.
@@ -3053,6 +3227,7 @@ func TestHostHeaderAllowsLegitimate(t *testing.T) {
 }
 
 func TestHostHeaderAllowsConfiguredPublicOriginHost(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t, withPublicURL("http://viewer.example.test:8004"))
 
 	// In the managed Caddy flow, the backend only accepts loopback
@@ -3065,6 +3240,7 @@ func TestHostHeaderAllowsConfiguredPublicOriginHost(t *testing.T) {
 }
 
 func TestHostHeaderPublicOriginsExpandTrustedHosts(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t, withPublicOrigins("http://viewer.example.test:8004"))
 
 	w := te.wrappedRequest(http.MethodGet, hostMiddlewareProbePath,
@@ -3097,6 +3273,7 @@ func TestHostHeaderHTTPSPublicOriginExpandsTrustedHosts(
 }
 
 func TestCORSAllowsConfiguredHTTPSPublicOrigin(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t, withPublicOrigins("https://viewer.example.test"))
 
 	w := te.wrappedRequest(http.MethodOptions, "/api/v1/sync",
@@ -3105,6 +3282,7 @@ func TestCORSAllowsConfiguredHTTPSPublicOrigin(t *testing.T) {
 }
 
 func TestCORSAllowsLocalhost(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	// localhost variant should also be allowed when bound to 127.0.0.1.
@@ -3376,6 +3554,7 @@ func TestHostHeaderBindAllRejectsDNSRebinding(t *testing.T) {
 }
 
 func TestCORSVaryAlwaysSet(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	// Vary: Origin should be set even for disallowed origins.
@@ -3390,6 +3569,7 @@ func TestCORSVaryAlwaysSet(t *testing.T) {
 }
 
 func TestCORSPreflight(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	w := te.wrappedRequest(http.MethodOptions, "/api/v1/sessions",
@@ -3398,6 +3578,7 @@ func TestCORSPreflight(t *testing.T) {
 }
 
 func TestCORSAllowMethods(t *testing.T) {
+	t.Parallel()
 	te := setupHostOnly(t)
 
 	w := te.wrappedRequest(http.MethodGet, hostMiddlewareProbePath,
@@ -3421,6 +3602,7 @@ func TestCORSAllowMethods(t *testing.T) {
 }
 
 func TestAuthErrorIncludesCORSHeaders(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.Host = "0.0.0.0"
 		c.RequireAuth = true
@@ -3444,6 +3626,7 @@ func TestAuthErrorIncludesCORSHeaders(t *testing.T) {
 }
 
 func TestAuthErrorNoCORSWithoutOrigin(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.Host = "0.0.0.0"
 		c.RequireAuth = true
@@ -3466,6 +3649,7 @@ func TestAuthErrorNoCORSWithoutOrigin(t *testing.T) {
 }
 
 func TestNoAuthWhenRemoteDisabled(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.Host = "0.0.0.0"
 		// require_auth is false — auth is not enforced, so
@@ -3489,6 +3673,7 @@ func TestNoAuthWhenRemoteDisabled(t *testing.T) {
 }
 
 func TestAuthRequiredButNoToken(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.Host = "0.0.0.0"
 		c.RequireAuth = true
@@ -3507,6 +3692,7 @@ func TestAuthRequiredButNoToken(t *testing.T) {
 }
 
 func TestAuthRequiredProtectsPing(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.RequireAuth = true
 		c.AuthToken = "secret-token"
@@ -3547,6 +3733,7 @@ func TestAuthRequiredMatchesWholeToken(t *testing.T) {
 
 // Serial: waits only one second for real synchronization.
 func TestPingReportsStalledSyncWithoutLosingDaemonIdentity(t *testing.T) {
+	t.Parallel()
 	dir := tempDirWithRetryCleanup(t)
 	cfg := config.Config{
 		Host: "127.0.0.1", Port: 0, DataDir: dir,
@@ -3638,6 +3825,7 @@ func TestGetGithubConfig(t *testing.T) {
 }
 
 func TestExportSession(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 3)
 	te.seedMessages(t, "s1", 3)
@@ -3657,6 +3845,7 @@ func TestExportSession(t *testing.T) {
 }
 
 func TestExportSession_NotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions/nonexistent/export")
@@ -3664,6 +3853,7 @@ func TestExportSession_NotFound(t *testing.T) {
 }
 
 func TestMarkdownSessionExport(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 3)
 	te.seedMessages(t, "s1", 3)
@@ -3682,7 +3872,32 @@ func TestMarkdownSessionExport(t *testing.T) {
 	assertBodyContains(t, w, "# Session: my-app")
 }
 
+func TestExportToolHeadersInHeredoc(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	te.seedSession(t, "s1", "my-app", 1)
+	const command = "cat > config.ini <<'EOF'\n[List]\n[Find]\n[Web]\n[Web: https://example.org]\n[Undo]\nEOF"
+	input, err := json.Marshal(map[string]string{"command": command})
+	require.NoError(t, err)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "s1", Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ " + command + "\n[Bash]\n$ npm test",
+		ToolCalls: []db.ToolCall{
+			{ToolUseID: "write", ToolName: "Bash", Category: "Bash", InputJSON: string(input)},
+			{ToolUseID: "test", ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"npm test"}`, ResultContent: "12 passed"},
+		},
+	}}))
+	w := te.get(t, "/api/v1/sessions/s1/md")
+	assertStatus(t, w, http.StatusOK)
+	out := w.Body.String()
+	calls := strings.Split(out, "<tool_call ")
+	require.Len(t, calls, 3)
+	assert.Contains(t, calls[1], "$ "+command)
+	assert.Contains(t, calls[2], "$ npm test")
+	assert.Contains(t, calls[2], "12 passed")
+}
+
 func TestMarkdownSessionExport_NotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions/nonexistent/md")
@@ -3690,6 +3905,7 @@ func TestMarkdownSessionExport_NotFound(t *testing.T) {
 }
 
 func TestMarkdownSessionExport_InvalidDepth(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 1)
 
@@ -3698,6 +3914,7 @@ func TestMarkdownSessionExport_InvalidDepth(t *testing.T) {
 }
 
 func TestMarkdownSessionExport_DepthOneIncludesChildSessions(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "parent", "my-app", 1)
 	te.seedMessages(t, "parent", 1, func(i int, m *db.Message) {
@@ -3725,6 +3942,7 @@ func TestMarkdownSessionExport_DepthOneIncludesChildSessions(t *testing.T) {
 }
 
 func TestMarkdownSessionExport_DefaultOmitsChildSessions(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "parent", "my-app", 1)
 	te.seedMessages(t, "parent", 1, func(i int, m *db.Message) {
@@ -3753,6 +3971,7 @@ func TestMarkdownSessionExport_DefaultOmitsChildSessions(t *testing.T) {
 }
 
 func TestMarkdownSessionExport_DepthAllRecurses(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "root", "my-app", 1)
 	te.seedMessages(t, "root", 1, func(i int, m *db.Message) {
@@ -3950,6 +4169,7 @@ func TestReadOnlySettingsAcceptDisplayPreferences(t *testing.T) {
 }
 
 func TestOpenAPISettingsZoomLevels(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	w := te.get(t, "/api/openapi.json")
 	require.Equal(t, http.StatusOK, w.Code)
@@ -4215,6 +4435,7 @@ func TestSettingsInsightDefaultAgent(t *testing.T) {
 }
 
 func TestSettingsRejectsOutOfEnumToolResultImages(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	putSettings := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings",
@@ -4280,6 +4501,7 @@ func TestSettingsToolResultImagesRejectionPreservesSiblingKeys(t *testing.T) {
 }
 
 func TestSettingsToolResultImagesReadOnlyBackend(t *testing.T) {
+	t.Parallel()
 	te := setupPGMode(t)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings",
 		strings.NewReader(`{"tool_result_images":"drop"}`))
@@ -4294,6 +4516,7 @@ func TestSettingsToolResultImagesReadOnlyBackend(t *testing.T) {
 }
 
 func TestSettingsDisabledProvidersRoundTrip(t *testing.T) {
+	t.Parallel()
 	geminiDir := filepath.Join(t.TempDir(), "gemini")
 	te := setup(t, func(cfg *config.Config) {
 		cfg.AgentDirs = map[parser.AgentType][]string{
@@ -4355,6 +4578,7 @@ func TestSettingsDisabledProvidersRoundTrip(t *testing.T) {
 }
 
 func TestSettingsDisabledProvidersDefaultToEmptyArray(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/settings")
@@ -4367,6 +4591,7 @@ func TestSettingsDisabledProvidersDefaultToEmptyArray(t *testing.T) {
 }
 
 func TestSettingsReportsFoundProviderDirs(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	claudeDir := filepath.Join(root, "claude")
 	require.NoError(t, os.Mkdir(claudeDir, 0o755))
@@ -4440,6 +4665,7 @@ func TestSettingsRejectInvalidDisabledProviderWithoutMutation(t *testing.T) {
 }
 
 func TestSettingsDisabledProvidersRemainLockedInPGMode(t *testing.T) {
+	t.Parallel()
 	te := setupPGMode(t)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/api/v1/settings",
 		strings.NewReader(`{"disabled_agents":["gemini"]}`))
@@ -4452,6 +4678,7 @@ func TestSettingsDisabledProvidersRemainLockedInPGMode(t *testing.T) {
 }
 
 func TestSettingsRemainLockedInPGMode(t *testing.T) {
+	t.Parallel()
 	te := setupPGMode(t)
 	te.srv.SetGithubToken("settings-test-token")
 
@@ -4474,6 +4701,7 @@ func TestSettingsRemainLockedInPGMode(t *testing.T) {
 }
 
 func TestSettingsRemainWritableInLocalNoSyncMode(t *testing.T) {
+	t.Parallel()
 	te := setupNoSyncMode(t)
 	te.srv.SetGithubToken("settings-test-token")
 
@@ -4584,6 +4812,7 @@ func TestSetGithubConfig_InvalidInput(t *testing.T) {
 }
 
 func TestPublishSession_NotFound(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.srv.SetGithubToken("fake-token")
 
@@ -4593,6 +4822,7 @@ func TestPublishSession_NotFound(t *testing.T) {
 }
 
 func TestExportSession_HTMLContent(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 3)
 	te.seedMessages(t, "s1", 3)
@@ -4906,6 +5136,7 @@ func TestUploadSession_ExcludedOrTrashedConflict(t *testing.T) {
 }
 
 func TestUploadSession_RejectsShorterReplacementWithoutConsent(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "upload-shorter"
 	query := "project=myproj&machine=remote"
@@ -4947,6 +5178,7 @@ func TestUploadSession_RejectsShorterReplacementWithoutConsent(t *testing.T) {
 }
 
 func TestUploadSession_MultiSessionConflictDoesNotPartiallyWrite(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	const filename = "upload-multi-conflict.jsonl"
@@ -4989,6 +5221,7 @@ func TestUploadSession_MultiSessionConflictDoesNotPartiallyWrite(t *testing.T) {
 }
 
 func TestUploadSession_ReuploadPreservesPins(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	initial := testjsonl.NewSessionBuilder().
@@ -5035,6 +5268,7 @@ func TestUploadSession_ReuploadPreservesPins(t *testing.T) {
 // dropped rather than guessed onto the edited row. Both stores apply
 // the same rule, keeping SQLite and PostgreSQL consistent.
 func TestUploadSession_ReuploadDropsPinOnEditedMessage(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	initial := testjsonl.NewSessionBuilder().
@@ -5070,6 +5304,7 @@ func TestUploadSession_ReuploadDropsPinOnEditedMessage(t *testing.T) {
 }
 
 func TestUploadSession_ReuploadDoesNotMoveLegacyPinToIDEEnvelope(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "upload-pinned-envelope"
 	const mixedPrompt = "<ide_opened_file>The user opened /workspace/app/README.md.</ide_opened_file> Explain this file."
@@ -5107,6 +5342,7 @@ func TestUploadSession_ReuploadDoesNotMoveLegacyPinToIDEEnvelope(t *testing.T) {
 }
 
 func TestUploadSession_ReuploadFollowsLegacyPinAcrossIDEEnvelopeSplit(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	const sessionID = "upload-pinned-after-envelope"
 	const mixedPrompt = "<ide_opened_file>The user opened /workspace/app/README.md.</ide_opened_file> Explain this file."
@@ -5157,6 +5393,7 @@ func TestUploadSession_ReuploadFollowsLegacyPinAcrossIDEEnvelopeSplit(t *testing
 }
 
 func TestUploadSession_EmptyFile(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.upload(t, "empty.jsonl", "",
@@ -5175,6 +5412,7 @@ type noFlushWriter struct {
 }
 
 func TestTriggerSync_NonStreaming(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	// Seed a session file so we expect at least one session in the sync result.
@@ -5265,6 +5503,7 @@ func (te *testEnv) resyncSSE(t *testing.T) syncResultResponse {
 }
 
 func TestTriggerSync_SSE(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	te.writeSessionFile(t, "test-proj", "sse-test.jsonl",
@@ -5412,6 +5651,7 @@ func TestWatchSession_FileDisappearAndResolve(t *testing.T) {
 }
 
 func TestTriggerSync_SSEEvents(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	for _, name := range []string{"a", "b"} {
@@ -5788,6 +6028,7 @@ func TestGetMessages_Limits(t *testing.T) {
 // 400 instead of silently coercing to asc. The CLI enforces the
 // same contract; both must agree.
 func TestGetMessages_InvalidDirection(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "my-app", 1)
 
@@ -5801,6 +6042,7 @@ func TestGetMessages_InvalidDirection(t *testing.T) {
 // SSE watch endpoint fails fast on an unknown session id so a
 // typo doesn't leave a heartbeat stream open indefinitely.
 func TestHandleWatchSession_UnknownID_Returns404(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	w := te.get(t, "/api/v1/sessions/no-such-id/watch")
@@ -5809,6 +6051,7 @@ func TestHandleWatchSession_UnknownID_Returns404(t *testing.T) {
 }
 
 func TestGetVersion(t *testing.T) {
+	t.Parallel()
 	v := server.VersionInfo{
 		Version:                    "v1.2.3",
 		Commit:                     "abc1234",
@@ -5871,6 +6114,7 @@ func TestGetVersionSessionStatsAvailability(t *testing.T) {
 }
 
 func TestGetMemoryStatus(t *testing.T) {
+	t.Parallel()
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithVersion(server.VersionInfo{Version: "v-memory"}),
 	}, func(c *config.Config) {
@@ -5891,6 +6135,7 @@ func TestGetMemoryStatus(t *testing.T) {
 }
 
 func TestFindAvailablePortZeroReturnsAssignedPort(t *testing.T) {
+	t.Parallel()
 	got, err := server.FindAvailablePort(t.Context(), "127.0.0.1", 0)
 	require.NoError(t, err)
 	if got == 0 {
@@ -5911,6 +6156,7 @@ func TestFindAvailablePortDoesNotReturnExhaustedCandidate(t *testing.T) {
 }
 
 func TestEvents_StreamsDataChangedAfterSync(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -5965,6 +6211,7 @@ func TestEvents_StreamsSessionsAndArchive(t *testing.T) {
 }
 
 func TestEvents_HoldsLiveSyncIntervalWhileConnected(t *testing.T) {
+	t.Parallel()
 	override := &sync.IntervalOverride{}
 	te := setupWithServerOpts(t,
 		[]server.Option{server.WithSyncIntervalOverride(override)},
@@ -5991,6 +6238,7 @@ func TestEvents_HoldsLiveSyncIntervalWhileConnected(t *testing.T) {
 }
 
 func TestEvents_StreamsInLocalNoSyncMode(t *testing.T) {
+	t.Parallel()
 	te := setupNoSyncMode(t)
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -6010,6 +6258,7 @@ func TestEvents_StreamsInLocalNoSyncMode(t *testing.T) {
 }
 
 func TestEvents_WatchesSessionWithoutBroadcaster(t *testing.T) {
+	t.Parallel()
 	te := setupPGMode(t)
 	require.NoError(t, te.db.UpsertSession(t.Context(), db.Session{
 		ID: "watch-a", Project: "watch-proj", Machine: "test", Agent: "claude",
@@ -6027,6 +6276,7 @@ func TestEvents_WatchesSessionWithoutBroadcaster(t *testing.T) {
 }
 
 func TestEvents_ReturnsServiceUnavailableInPGMode(t *testing.T) {
+	t.Parallel()
 	// A server with engine == nil (PG serve mode) must not stream.
 	te := setupPGMode(t)
 
@@ -6050,6 +6300,7 @@ func withAuth(token string) setupOption {
 }
 
 func TestEvents_AuthViaQueryTokenSucceeds(t *testing.T) {
+	t.Parallel()
 	te := setup(t, withAuth("secret"))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -6071,6 +6322,7 @@ func TestEvents_AuthViaQueryTokenSucceeds(t *testing.T) {
 }
 
 func TestEvents_AuthViaBearerHeaderSucceeds(t *testing.T) {
+	t.Parallel()
 	te := setup(t, withAuth("secret"))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -6093,6 +6345,7 @@ func TestEvents_AuthViaBearerHeaderSucceeds(t *testing.T) {
 }
 
 func TestEvents_AuthMissingTokenReturns401(t *testing.T) {
+	t.Parallel()
 	te := setup(t, withAuth("secret"))
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/events", nil)
@@ -6105,6 +6358,7 @@ func TestEvents_AuthMissingTokenReturns401(t *testing.T) {
 }
 
 func TestEvents_AuthInvalidTokenReturns401(t *testing.T) {
+	t.Parallel()
 	te := setup(t, withAuth("secret"))
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
@@ -6123,6 +6377,7 @@ func TestEvents_AuthInvalidTokenReturns401(t *testing.T) {
 // /api/v1/events through the same helper; this test ensures the
 // session-watch branch keeps working.
 func TestSessionWatch_AuthViaQueryTokenSucceeds(t *testing.T) {
+	t.Parallel()
 	te := setup(t, withAuth("secret"))
 
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -6148,6 +6403,7 @@ func TestSessionWatch_AuthViaQueryTokenSucceeds(t *testing.T) {
 }
 
 func TestHandleToolCalls_Basic(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "tc-1", "my-app", 2)
 	te.seedMessages(t, "tc-1", 2, func(i int, m *db.Message) {
@@ -6190,6 +6446,7 @@ func TestHandleToolCalls_Basic(t *testing.T) {
 }
 
 func TestHandleSyncSession_MissingFields(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	body := strings.NewReader(`{}`)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
@@ -6200,6 +6457,7 @@ func TestHandleSyncSession_MissingFields(t *testing.T) {
 }
 
 func TestHandleSyncSession_BothFields(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	body := strings.NewReader(
 		`{"path":"/tmp/a","id":"s-1"}`)
@@ -6211,6 +6469,7 @@ func TestHandleSyncSession_BothFields(t *testing.T) {
 }
 
 func TestHandleSyncSession_InvalidJSON(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	body := strings.NewReader(`not json`)
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
@@ -6289,6 +6548,7 @@ func TestSettingsAgentHomesPersistAndRoundTrip(t *testing.T) {
 }
 
 func TestMarkdownSessionExportPreservesOffloadedImages(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.db.SetToolResultImages(config.ToolResultImagesOffload)
 	te.db.SetAssetsDir(t.TempDir())
@@ -6749,4 +7009,27 @@ func TestSearchLongTokenSnippet(t *testing.T) {
 			assert.Equal(t, 1, hit.Ordinal)
 		})
 	}
+}
+
+func TestMarkdownSessionExport_BlockVisibility(t *testing.T) {
+	te := setup(t)
+	te.seedSession(t, "visible-demo", "demo", 3)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "visible-demo", Ordinal: 0, Role: "user", Content: "visible prompt"},
+		{SessionID: "visible-demo", Ordinal: 1, Role: "user", IsSystem: true, Content: "internal reminder"},
+		{SessionID: "visible-demo", Ordinal: 2, Role: "assistant", Content: "visible reply"},
+	}))
+	visible := te.get(t, "/api/v1/sessions/visible-demo/md?visible=true")
+	assertStatus(t, visible, http.StatusOK)
+	assert.Contains(t, visible.Body.String(), "visible prompt")
+	assert.NotContains(t, visible.Body.String(), "internal reminder")
+	full := te.get(t, "/api/v1/sessions/visible-demo/md")
+	assertStatus(t, full, http.StatusOK)
+	assert.Contains(t, full.Body.String(), "visible prompt")
+	assert.Contains(t, full.Body.String(), "internal reminder")
+	hidden := te.get(t, "/api/v1/sessions/visible-demo/md?hide=user&hide=assistant")
+	assertStatus(t, hidden, http.StatusOK)
+	assert.NotContains(t, hidden.Body.String(), "<message")
+	invalid := te.get(t, "/api/v1/sessions/visible-demo/md?hide=bogus")
+	assertStatus(t, invalid, http.StatusBadRequest)
 }

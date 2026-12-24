@@ -24,6 +24,7 @@ func seedFrustrationSession(t *testing.T, d *DB, id, project string) {
 }
 
 func TestSignalsFrustrationMemoReuse(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "test")
@@ -96,6 +97,7 @@ func TestSignalsFrustrationMemoInvalidation(t *testing.T) {
 // rules, the read, or the memo that alters a count fails here, before and
 // after the transcript changes.
 func TestSignalsFrustrationCountsFollowTranscriptChanges(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "test")
@@ -139,6 +141,7 @@ func TestSignalsFrustrationCountsFollowTranscriptChanges(t *testing.T) {
 }
 
 func TestSignalsFrustrationMemoReaderSwap(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "test")
@@ -170,6 +173,7 @@ func (ctx cancelAfterScanContext) Err() error {
 }
 
 func TestSignalsFrustrationMemoCanceled(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "session", "test")
 	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "session", Role: "user", Content: "this is broken"}}))
@@ -203,6 +207,7 @@ func TestSignalsFrustrationMemoCanceled(t *testing.T) {
 }
 
 func TestSignalsFrustrationStoredRefresh(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"first", "second"} {
@@ -237,6 +242,7 @@ func TestSignalsFrustrationStoredRefresh(t *testing.T) {
 }
 
 func TestSignalsFrustrationStoreRejectsChangedTranscript(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "session", "test")
@@ -318,6 +324,7 @@ func TestSignalsFrustrationCleanup(t *testing.T) {
 }
 
 func TestSignalsFrustrationUsagePolicyKeepsRetainedPrompts(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedFrustrationSession(t, d, "unsaved", "test")
@@ -331,6 +338,7 @@ func TestSignalsFrustrationUsagePolicyKeepsRetainedPrompts(t *testing.T) {
 }
 
 func TestSignalsFrustrationFailedStoreRetriesOnEvidence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedFrustrationSession(t, d, "session", "test")

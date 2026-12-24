@@ -26064,12 +26064,31 @@ func (g GetAPIV1SearchQuerySort) Validate() error {
 	}
 }
 
+// GetAPIV1SearchContentQueryOperation Search recorded file operations in tool input
+type GetAPIV1SearchContentQueryOperation string
+
+const (
+	Read  GetAPIV1SearchContentQueryOperation = "read"
+	Write GetAPIV1SearchContentQueryOperation = "write"
+)
+
+// Validate checks if the GetAPIV1SearchContentQueryOperation value is valid
+func (g GetAPIV1SearchContentQueryOperation) Validate() error {
+	switch g {
+	case Read, Write:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid GetAPIV1SearchContentQueryOperation value, got: %v", g))
+	}
+}
+
 // GetAPIV1SearchContentQueryMode Search mode
 type GetAPIV1SearchContentQueryMode string
 
 const (
 	Fts       GetAPIV1SearchContentQueryMode = "fts"
 	Hybrid    GetAPIV1SearchContentQueryMode = "hybrid"
+	Literal   GetAPIV1SearchContentQueryMode = "literal"
 	Regex     GetAPIV1SearchContentQueryMode = "regex"
 	Semantic  GetAPIV1SearchContentQueryMode = "semantic"
 	Substring GetAPIV1SearchContentQueryMode = "substring"
@@ -26079,7 +26098,7 @@ const (
 // Validate checks if the GetAPIV1SearchContentQueryMode value is valid
 func (g GetAPIV1SearchContentQueryMode) Validate() error {
 	switch g {
-	case Fts, Hybrid, Regex, Semantic, Substring, Terms:
+	case Fts, Hybrid, Literal, Regex, Semantic, Substring, Terms:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid GetAPIV1SearchContentQueryMode value, got: %v", g))
@@ -27283,6 +27302,9 @@ func (g GetAPIV1SearchQuery) Validate() error {
 }
 
 type GetAPIV1SearchContentQuery struct {
+	// Operation Search recorded file operations in tool input
+	Operation *GetAPIV1SearchContentQueryOperation `json:"operation,omitempty"`
+
 	// Pattern Pattern to search for; mutually exclusive with concepts
 	Pattern *string `json:"pattern,omitempty"`
 
@@ -27379,6 +27401,13 @@ type GetAPIV1SearchContentQuery struct {
 
 func (g GetAPIV1SearchContentQuery) Validate() error {
 	var errors runtime.ValidationErrors
+	if g.Operation != nil {
+		if v, ok := any(g.Operation).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Operation", err)
+			}
+		}
+	}
 	if g.Mode != nil {
 		if v, ok := any(g.Mode).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -27555,7 +27584,7 @@ type GetAPIV1SessionStatsQuery struct {
 	// Since Start of window
 	Since *string `json:"since,omitempty"`
 
-	// Until End of window
+	// Until End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now.
 	Until *string `json:"until,omitempty"`
 
 	// Agent Filter by agent
@@ -27739,6 +27768,9 @@ func (g GetAPIV1SessionsQuery) Validate() error {
 }
 
 type GetAPIV1SessionsIDMessagesQuery struct {
+	// IncludeDigests Include a digest for each message
+	IncludeDigests *bool `json:"include_digests,omitempty"`
+
 	// IncludeDialogue Include classified dialogue text keyed by message ordinal
 	IncludeDialogue *bool `json:"include_dialogue,omitempty"`
 
@@ -32821,6 +32853,7 @@ type DBContentMatch struct {
 	ContextAfter    []DBMessage         `json:"context_after,omitempty"`
 	ContextBefore   []DBMessage         `json:"context_before,omitempty"`
 	DisplayName     *string             `json:"display_name" validate:"required"`
+	FilePath        *string             `json:"file_path,omitempty"`
 	IsSidechain     *bool               `json:"is_sidechain,omitempty"`
 	IsSystem        *bool               `json:"is_system,omitempty"`
 
@@ -32832,6 +32865,7 @@ type DBContentMatch struct {
 	MatchedWords    int64    `json:"matched_words"`
 	Ordinal         int64    `json:"ordinal"`
 	OrdinalRange    []int64  `json:"ordinal_range" validate:"required"`
+	Outcome         *string  `json:"outcome,omitempty"`
 	ParentSessionID *string  `json:"parent_session_id,omitempty"`
 	Project         string   `json:"project" validate:"required"`
 	Relationship    *string  `json:"relationship,omitempty"`
@@ -33983,6 +34017,7 @@ type DBToolCall struct {
 	CallIndex           int64               `json:"call_index"`
 	Category            string              `json:"category" validate:"required"`
 	Commands            []string            `json:"commands,omitempty"`
+	FilePath            *string             `json:"file_path,omitempty"`
 	InputJSON           *string             `json:"input_json,omitempty"`
 	ResultContent       *string             `json:"result_content,omitempty"`
 	ResultContentLength *int64              `json:"result_content_length,omitempty"`
@@ -35281,6 +35316,7 @@ func (r RawsyncSourceHeadStatus) Validate() error {
 
 type RawsyncStatus struct {
 	ActiveDeviceCount int64                      `json:"active_device_count"`
+	DerivationEnabled *bool                      `json:"derivation_enabled,omitempty"`
 	Devices           []RawsyncDeviceStatus      `json:"devices" validate:"required"`
 	ParseJobs         RawsyncParseJobCounts      `json:"parse_jobs"`
 	SourceHeads       []RawsyncSourceHeadStatus  `json:"source_heads" validate:"required"`
