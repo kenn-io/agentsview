@@ -197,6 +197,14 @@ func TestQwenProviderFindSourceResolvesStoredPathOutsideRoots(t *testing.T) {
 	assert.Equal(t, "qwen:session-123", outcome.Results[0].Result.Session.ID)
 	assert.Equal(t, "sample_project", outcome.Results[0].Result.Session.Project)
 
+	childPath := filepath.Join(storedRoot, "atlas", "subagents", "parent01", "agent-a.jsonl")
+	writeSourceFile(t, childPath, qwenProviderFixture("parent01"))
+	child, ok, err := provider.FindSource(t.Context(), FindSourceRequest{StoredFilePath: childPath})
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, childPath, child.DisplayPath)
+	assert.Equal(t, "atlas", child.ProjectHint)
+
 	// A stored path that is not a valid Qwen source shape stays unresolved.
 	_, ok, err = provider.FindSource(t.Context(), FindSourceRequest{
 		StoredFilePath: filepath.Join(storedRoot, "loose.jsonl"),
