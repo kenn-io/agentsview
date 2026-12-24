@@ -7,6 +7,7 @@ export interface DbToolCall {
   call_index: number;
   category: string;
   commands?: string[];
+  file_path?: string;
   input_json?: string;
   result_content?: string;
   result_content_length?: number;

@@ -10,8 +10,8 @@ import (
 	"go.kenn.io/agentsview/internal/signals"
 )
 
-// SourceSubtypeInterrupted marks Claude's interrupted-request system rows.
-const SourceSubtypeInterrupted = "interrupted"
+// SourceSubtypeInterrupted marks interrupted-request system rows.
+const SourceSubtypeInterrupted = parser.SourceSubtypeInterrupted
 
 // RawMessage is one archived message row, as the caller read it from
 // the store. The adapter never reads the store itself.
@@ -33,6 +33,7 @@ type RawMessage struct {
 // Timestamp is the call's time when known; zero falls back to the
 // owning message's timestamp.
 type RawToolCall struct {
+	ToolUseID           string
 	MessageOrdinal      int
 	CallIndex           int
 	ToolName            string
@@ -76,7 +77,7 @@ type SessionInput struct {
 
 func (c RawToolCall) row() signals.ToolCallRow {
 	return signals.ToolCallRow{
-		ToolName:            c.ToolName,
+		ToolName: c.ToolName, ToolUseID: c.ToolUseID,
 		Category:            c.Category,
 		InputJSON:           c.InputJSON,
 		FilePath:            c.FilePath,

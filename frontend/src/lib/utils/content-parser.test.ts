@@ -5,6 +5,7 @@ import {
   isToolOnly,
   enrichSegments,
   hasVisibleSegments,
+  parseTypedPrompt,
 } from "./content-parser.js";
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 
@@ -1407,6 +1408,9 @@ describe("hasVisibleSegments", () => {
     expect(hasVisibleSegments(m, onlyThinking)).toBe(true);
     const onlyTool = visibilityFrom(new Set(["tool"]));
     expect(hasVisibleSegments(m, onlyTool)).toBe(true);
+    // In a typed prompt the same marker is the person's own text.
+    const prompt = makeMsg({ role: "user", content: "[Thinking]\nwhy this marker?\n[/Thinking]" });
+    expect(hasVisibleSegments(prompt, visibilityFrom(new Set(["user"])))).toBe(true);
   });
 
   it("message with thinking + tool hidden when neither is visible", () => {
@@ -1525,5 +1529,45 @@ describe("parseSkillInvocation", () => {
   it("returns null for content outside the envelope", () => {
     expect(parseSkillInvocation("plain text")).toBeNull();
     expect(parseSkillInvocation("[Skill: x]\nbody")).toBeNull();
+  });
+});
+
+describe("parseTypedPrompt", () => {
+  const fence = "```sh\nls\n```";
+  const picture = "![image](data:image/gif;base64,R0lGODlh)";
+  const typed = (text: string) =>
+    parseTypedPrompt(text).map((segment) => [segment.type, segment.content]);
+
+  it("keeps a leading line break, trailing spaces, and Markdown as typed", () => {
+    const content = "\n  __init__.py `x` # no  ";
+    expect(typed(content)).toEqual([["text", content]]);
+  });
+
+  it("keeps blank lines typed around a fence and drops the fence's own breaks", () => {
+    expect(typed(`a\n\n  ${fence}\n\n  b`)).toEqual([
+      ["text", "a\n\n"],
+      ["code", "ls\n"],
+      ["text", "\n  b"],
+    ]);
+  });
+
+  it("recognises a fence with CRLF line endings", () => {
+    expect(typed("a\r\n```sh\r\nls\r\n```\r\nb")).toEqual([
+      ["text", "a\r\n"],
+      ["code", "ls\r\n"],
+      ["text", "b"],
+    ]);
+  });
+
+  it("shows a picture after a closed fence and keeps one inside as code", () => {
+    expect(typed(`${fence}\n${picture}`)).toEqual([
+      ["code", "ls\n"],
+      ["images", picture],
+    ]);
+    expect(typed(`\`\`\`\n${picture}\n\`\`\``)).toEqual([["code", `${picture}\n`]]);
+    expect(typed(`\`\`\`\nls\n${picture}`)).toEqual([
+      ["text", "```\nls\n"],
+      ["images", picture],
+    ]);
   });
 });

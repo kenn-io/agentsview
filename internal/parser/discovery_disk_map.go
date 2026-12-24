@@ -64,10 +64,12 @@ func newDiscoveryDiskMapForContext(ctx context.Context) (*discoveryDiskMap, erro
 	if faults.cleanupError != nil {
 		remove := index.remove
 		index.remove = func(path string) error {
+			err := remove(path)
 			if path == index.path {
-				return faults.cleanupError
+				// Still remove the file so injected failures leave no temp files.
+				return errors.Join(faults.cleanupError, err)
 			}
-			return remove(path)
+			return err
 		}
 	}
 	return index, nil
@@ -301,15 +303,11 @@ func (m *discoveryDiskMap) forEach(
 func (m *discoveryDiskMap) addGeminiPath(
 	ctx context.Context, absolutePath, name string, replace bool,
 ) error {
-	project := ExtractProjectFromCwdWithBranchContext(ctx, absolutePath, "")
-	if project == "" {
-		project = "unknown"
-	}
-	if err := m.put(ctx, geminiPathHash(absolutePath), project, replace); err != nil {
+	if err := m.put(ctx, geminiPathHash(absolutePath), absolutePath, replace); err != nil {
 		return err
 	}
 	if name != "" {
-		return m.put(ctx, name, project, replace)
+		return m.put(ctx, name, absolutePath, replace)
 	}
 	return nil
 }

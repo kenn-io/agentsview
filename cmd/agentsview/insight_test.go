@@ -212,6 +212,7 @@ func TestInsightGetCommand_FoundAndMissing(t *testing.T) {
 }
 
 func TestInsightGenerateCommand_StreamsAndSaves(t *testing.T) {
+	t.Parallel()
 	want := testInsight(99)
 	var ts *httptest.Server
 	ts = httptest.NewServer(http.HandlerFunc(func(
@@ -623,6 +624,7 @@ func TestInsightContextCancellation(t *testing.T) {
 }
 
 func TestInsightHumanOutputSanitizesStoredFields(t *testing.T) {
+	t.Parallel()
 	value := testInsight(17)
 	value.Project = new("project\x1b[31m")
 	value.Content = "safe\r\x1b[2Jcontent"
@@ -630,8 +632,8 @@ func TestInsightHumanOutputSanitizesStoredFields(t *testing.T) {
 	require.NoError(t, printInsightHuman(&out, &value))
 	assert.NotContains(t, out.String(), "\x1b")
 	assert.NotContains(t, out.String(), "\r")
-	assert.Contains(t, out.String(), "project[31m")
-	assert.Contains(t, out.String(), "safe[2Jcontent")
+	assert.Contains(t, out.String(), "Project:  project\n")
+	assert.Contains(t, out.String(), "safecontent")
 }
 
 func TestInsightHumanOutputOmitsNilAndEmptyModelPrompt(t *testing.T) {

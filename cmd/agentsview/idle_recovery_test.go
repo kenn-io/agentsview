@@ -145,6 +145,7 @@ func TestIdleDirectReadSkipsSyncWhileDaemonOwnsArchive(t *testing.T) {
 }
 
 func TestIdleAutomaticWakeReconcilesDeletedSource(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	pauseAfterStartup(t, f.ingestion)
 	path := reloadGeminiSessionPath(f.root, "retained")
@@ -170,6 +171,7 @@ func TestIdleAutomaticWakeReconcilesDeletedSource(t *testing.T) {
 }
 
 func TestIdleManualWakeReconcilesDeletedSource(t *testing.T) {
+	t.Parallel()
 	f := newIngestionLifecycleFixture(t)
 	pauseAfterStartup(t, f.ingestion)
 	path := reloadGeminiSessionPath(f.root, "retained")
@@ -194,6 +196,7 @@ func TestIdleManualWakeReconcilesDeletedSource(t *testing.T) {
 }
 
 func TestIdleWakeReleasesSkippedStartupMaintenance(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	cfg := config.Config{Host: "127.0.0.1", SkipInitialSync: true, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
@@ -243,6 +246,7 @@ func (p idleVanishingProvider) Fingerprint(ctx context.Context, source parser.So
 }
 
 func TestIdleCatchupSkipsSourceDeletedAfterDiscovery(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	root := t.TempDir()
 	writeReloadGeminiSession(t, root, "vanished")
@@ -289,7 +293,7 @@ func TestDaemonIngestionFailedCatchupClearsPending(t *testing.T) {
 	assert.False(t, f.ingestion.Pending(), "a finished wake pass clears pending even when a source fails")
 	// The watcher can finish before the wake flush starts, leaving the failed
 	// file waiting for retry. Its callback reports the failure in either order.
-	assert.Contains(t, logs.String(), "watcher callback: changed-path sync incomplete: 1 source or archive failures")
+	assert.Contains(t, logs.String(), "watcher callback: changed-path sync incomplete: 1 source or archive failure")
 }
 
 func TestIdleManualWakeRunsOneFullPass(t *testing.T) {

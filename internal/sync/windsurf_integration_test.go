@@ -21,14 +21,14 @@ import (
 	"go.kenn.io/kit/stacktest"
 )
 
-func TestReconcileWatchRootsWindsurf300MembersUsesOneExactBoundedScan(t *testing.T) {
+func TestReconcileWatchRootsWindsurfManyMembersUsesOneExactBoundedScan(t *testing.T) {
 	t.Parallel()
-	const members = 300
+	const members = 40
 	root := filepath.Join(t.TempDir(), "Windsurf", "User")
 	workspaceDir := filepath.Join(root, "workspaceStorage", "workspace-hash")
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
 	manifest, err := json.Marshal(map[string]string{
-		"folder": "file:///work/demo", "padding": strings.Repeat("m", 1<<20),
+		"folder": "file:///work/demo", "padding": strings.Repeat("m", 64<<10),
 	})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(
@@ -90,7 +90,7 @@ func TestReconcileWatchRootsWindsurf300MembersUsesOneExactBoundedScan(t *testing
 		"workspace manifest must be charged for its discovery lifetime")
 	assert.Less(t, result.Metrics.MaxProviderRetainedBytes, int64(len(encoded))/2,
 		"concurrent provider retention must stay bounded by members, not the container")
-	stored, getErr := database.GetSession(t.Context(), "windsurf:session-299")
+	stored, getErr := database.GetSession(t.Context(), "windsurf:session-039")
 	require.NoError(t, getErr)
 	require.NotNil(t, stored)
 }

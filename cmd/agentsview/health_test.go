@@ -50,6 +50,7 @@ func TestFormatPressure(t *testing.T) {
 }
 
 func TestFormatScore(t *testing.T) {
+	t.Parallel()
 	score := 87
 	assert.Empty(t, formatScore(nil), "nil score should be empty")
 	assert.Equal(t, " (score 87)", formatScore(&score))
@@ -149,6 +150,7 @@ func TestShortID(t *testing.T) {
 }
 
 func TestPrintHealthList(t *testing.T) {
+	t.Parallel()
 	a := "A"
 	d := "D"
 	pressure := 0.62
@@ -190,6 +192,7 @@ func TestPrintHealthList(t *testing.T) {
 }
 
 func TestPrintHealthDetail(t *testing.T) {
+	t.Parallel()
 	a := "A"
 	score := 92
 	pressure := 0.45
@@ -241,11 +244,12 @@ func TestPrintHealthDetail(t *testing.T) {
 }
 
 func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
+	t.Parallel()
 	sessions := []db.Session{
 		{
-			ID:           "host~abc\x1bdef\x0012345",
+			ID:           "host~abc\x1b[0mdef\x0012345",
 			Project:      "demo\x1b[31m-proj\r\x07",
-			Agent:        "clau\x1bde\x7f",
+			Agent:        "clau\x1b[0mde\x7f",
 			MessageCount: 5,
 			EndedAt:      new("2026-04-15T20:48:24Z"),
 		},
@@ -255,7 +259,7 @@ func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
 	printHealthList(&buf, sessions)
 	out := buf.String()
 
-	for _, want := range []string{"claude", "demo[31m-proj", "abcdef12"} {
+	for _, want := range []string{"claude", "demo-proj", "abcdef12"} {
 		assert.Contains(t, out, want)
 	}
 	for _, forbidden := range []string{"\x1b", "\r", "\x07", "\x00", "\x7f"} {
@@ -266,7 +270,7 @@ func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
 func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
 	t.Run("strips control bytes from displayed fields", func(t *testing.T) {
 		sess := db.Session{
-			ID:        "sess\x1b-1234\x00",
+			ID:        "sess\x1b[0m-1234\x00",
 			Project:   "demo\x1b[31m-proj\r",
 			Agent:     "clau\x07de\x7f",
 			GitBranch: "feat/\x1b[2Jbranch\x1f1",
@@ -279,10 +283,10 @@ func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
 
 		for _, want := range []string{
 			"Session:  sess-1234\n",
-			"Project:  demo[31m-proj\n",
+			"Project:  demo-proj\n",
 			"Agent:    claude\n",
-			"Branch:   feat/[2Jbranch1\n",
-			"Cwd:      /work/]8;;demorepo\n",
+			"Branch:   feat/branch1\n",
+			"Cwd:      /work/repo\n",
 		} {
 			assert.Contains(t, out, want)
 		}
@@ -308,6 +312,7 @@ func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
 }
 
 func TestHealthListFilterIncludesAllSessions(t *testing.T) {
+	t.Parallel()
 	got := healthListFilter(7)
 
 	assert.Equal(t, 7, got.Limit)
@@ -316,6 +321,7 @@ func TestHealthListFilterIncludesAllSessions(t *testing.T) {
 }
 
 func TestResolveHealthSessionIDMatchesDisplayedShortID(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -334,6 +340,7 @@ func TestResolveHealthSessionIDMatchesDisplayedShortID(t *testing.T) {
 }
 
 func TestResolveHealthSessionIDExactMatchCanBeOutsideHealthList(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	parentID := "parent-session"
@@ -358,6 +365,7 @@ func TestResolveHealthSessionIDExactMatchCanBeOutsideHealthList(t *testing.T) {
 }
 
 func TestResolveHealthSessionIDPartialMatchCanBeOutsideHealthList(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 
 	writes := make([]db.SessionBatchWrite, 0, maxHealthLimit+1)
@@ -408,7 +416,7 @@ func TestResolveHealthSessionIDUsesDaemonPartialLookup(t *testing.T) {
 	assert.Equal(t, "old-partial-target", got)
 }
 
-func TestResolveHealthSessionIDExactMatchStillChecksShortIDAmbiguity(
+func TestResolveHealthSessionIDExactMatchWins(
 	t *testing.T,
 ) {
 	database := dbtest.OpenTestDB(t)
@@ -420,7 +428,7 @@ func TestResolveHealthSessionIDExactMatchStillChecksShortIDAmbiguity(
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID: "abcdef1234567890", Project: "p", Machine: "m",
 		Agent: "codex", MessageCount: 1,
-	}), "upsert short-id collision")
+	}), "upsert longer session")
 
 	got, err := resolveHealthSessionID(
 		t.Context(),
@@ -428,14 +436,26 @@ func TestResolveHealthSessionIDExactMatchStillChecksShortIDAmbiguity(
 		"abcdef12",
 	)
 
-	require.Error(t, err)
-	assert.Empty(t, got)
-	assert.Contains(t, err.Error(), "ambiguous")
-	assert.Contains(t, err.Error(), "abcdef1234567890")
+	require.NoError(t, err)
+	assert.Equal(t, "abcdef12", got)
 }
 
 func TestResolveSessionID(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
+	t.Run("bare parent ID with a subagent", func(t *testing.T) {
+		ctx := t.Context()
+		for _, id := range []string{"qwen:parent01", "qwen:parent01:subagent:agent-worker"} {
+			require.NoError(t, database.UpsertSession(ctx, db.Session{
+				ID: id, Project: "p", Machine: "m", Agent: "qwen", MessageCount: 1,
+			}))
+		}
+		got, err := resolveSessionID(ctx, database, "parent01")
+		require.NoError(t, err)
+		assert.Equal(t, "qwen:parent01", got)
+		got, err = resolveHealthSessionID(ctx, service.NewDirectBackend(database, nil), "parent01")
+		require.NoError(t, err)
+		assert.Equal(t, "qwen:parent01", got)
+	})
 
 	upsert := func(id string) {
 		t.Helper()
@@ -446,8 +466,7 @@ func TestResolveSessionID(t *testing.T) {
 	}
 
 	// "abcdef12" is both a full session ID and the short-ID
-	// (first 8 chars) of another session -- a real display
-	// collision in `health` list output.
+	// (first 8 chars) of another session.
 	upsert("abcdef12")
 	upsert("abcdef1234567890")
 	upsert("unique-session-id")
@@ -544,4 +563,16 @@ func TestResolveSessionIDCollisionBeyondTopFew(t *testing.T) {
 	require.Error(t, err, "expected ambiguity error")
 	assert.Contains(t, err.Error(), "ambiguous",
 		"error lacks 'ambiguous'")
+}
+
+func TestPrintHealthListRecoveredFailures(t *testing.T) {
+	var buf bytes.Buffer
+	printHealthList(&buf, []db.Session{
+		{ID: "codex:01912345-0001", Agent: "codex", Project: "demo", ToolFailureSignalCount: 2},
+		{ID: "codex:01912345-0002", Agent: "codex", Project: "demo", ToolFailureSignalCount: 2, FinalFailureStreak: 2},
+		{ID: "codex:01912345-0003", Agent: "codex", Project: "demo"},
+	})
+	for i, fails := range []int{2, 2, 0} {
+		assert.Regexp(t, fmt.Sprintf(`\s%d\s+demo\s+codex:01912345-000%d\s`, fails, i+1), buf.String())
+	}
 }

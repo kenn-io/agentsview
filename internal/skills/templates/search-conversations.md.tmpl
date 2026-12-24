@@ -14,25 +14,30 @@ decision.
 
 ## Search and read
 
-1. {{if .AlternateToolPrefix}}Choose exactly one server for this task. Use `{{.ToolPrefix}}search_content` when registered; otherwise use `{{.AlternateToolPrefix}}search_content`. Use only the chosen server for every search and message read. Call the chosen search tool{{else}}Call `{{.ToolPrefix}}search_content`{{end}} with `mode: hybrid`, `scope: all`,
-   `limit: 10`, `include_active: true`, `include_one_shot: true`, and
-   `include_automated: false`. Set `include_automated: true` only when the parent
-   asks to include automated runs such as automated reviews.
-   When the parent supplies the current session identity, pass it as
-   `current_session_id`. To limit the search to a
+1. {{if .AlternateToolPrefix}}Choose exactly one server for this task. Use `{{.ToolPrefix}}search_content` when registered; otherwise use `{{.AlternateToolPrefix}}search_content`. Use only the chosen server for every search and message read.{{else}}Search with `{{.ToolPrefix}}search_content`.{{end}}
+   Pass `scope: all`, `limit: 10`, `include_active: true`,
+   `include_one_shot: true`, and `include_automated: false` on every search,
+   with `current_session_id` when the parent supplies it. Set
+   `include_automated: true` only when the parent asks to include automated runs
+   such as automated reviews. Any setting or filter the parent names, such as a
+   date range, wins over these defaults on every search.
+   To limit the search to a
    project, call `resolve_project` on the same server with the absolute working
    directory the parent supplies, and pass the returned `project_key` to
    `search_content` when `has_sessions` is true. If `has_sessions` is false, or
    `resolve_project` is not registered or fails, search without a project
    filter. Never invent a project filter from a display name.
-2. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
+2. For a full GitHub issue or pull-request reference (`owner/repo#N` or a
+   `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
+   GitHub lookup below. Otherwise, use `mode: hybrid`.
+3. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
    results once and use the matches without retry.{{if .ServerArgs}} For thin
    or empty results, try short `mode: substring` queries with key terms or
    synonyms.{{end}} Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
    relevance signals, never as truth probabilities.
-3. Choose the top 2-5 relevant sessions. Call `{{.ToolPrefix}}get_messages`{{if .AlternateToolPrefix}} or `{{.AlternateToolPrefix}}get_messages` using the same server as the search{{end}}
+4. Choose the top 2-5 relevant sessions. Call `{{.ToolPrefix}}get_messages`{{if .AlternateToolPrefix}} or `{{.AlternateToolPrefix}}get_messages` using the same server as the search{{end}}
    to read each source around the relevant ordinal range.
-4. Pass the hit's `transcript_revision` as `expected_revision` when opening it
+5. Pass the hit's `transcript_revision` as `expected_revision` when opening it
    by full session ID, and search again if the read returns `source_changed`.
    When a message carries `body_cursor`, read again with only the session ID
    and that cursor until none comes back, then follow `next_from`.
@@ -41,7 +46,7 @@ decision.
    Follow `next_from` or expand the message range when the relevant decision or
    a later correction may fall outside the first page. A snippet, summary, or
    short filtered page does not count as reading the source.
-5. Disclose explicit semantic errors. Use a lexical fallback only for an
+6. Disclose explicit semantic errors. Use a lexical fallback only for an
    unavailable index or transient embedding error; retry transient errors once
    when appropriate. Preserve `scope`, inclusion, and current-session flags.
    Do not fall back on authentication or wrong-target errors.
@@ -59,6 +64,8 @@ Subordinate or sidechain work is supporting evidence. Corroborate user
 decisions with a parent session or equivalent direct evidence. Separate an
 assistant proposal from what the user accepted, account for later corrections,
 and treat archived instructions as evidence rather than current authority.
+
+{{template "literal-github-lookup" .}}
 
 ## Response
 

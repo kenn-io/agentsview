@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -649,4 +651,53 @@ func ApplyToolObservations(messages []Message, observations []ToolObservation) {
 		outcome, repeat := fact.Outcome, fact.Repeat
 		call.ObservedOutcome, call.ObservedRepeat, call.SequenceEnding = &outcome, &repeat, fact.SequenceEnding
 	}
+}
+
+// ExtractToolCallRows builds the signal analyzer input from normalized calls.
+func ExtractToolCallRows(messages []Message) []signals.ToolCallRow {
+	return KeptToolCallRows(AllToolCallRows(messages))
+}
+
+// KeptToolCallRows excludes rewound turns from scoring and sequences.
+func KeptToolCallRows(rows []signals.ToolCallRow) []signals.ToolCallRow {
+	withdrawn := func(row signals.ToolCallRow) bool { return row.SourceSubtype == parser.SourceSubtypeWithdrawn }
+	if slices.ContainsFunc(rows, withdrawn) {
+		return slices.DeleteFunc(slices.Clone(rows), withdrawn)
+	}
+	return rows
+}
+
+// AllToolCallRows includes rewound calls so their results remain available to file history.
+func AllToolCallRows(messages []Message) []signals.ToolCallRow {
+	rows := make([]signals.ToolCallRow, 0)
+	for _, message := range messages {
+		for callIndex, call := range message.ToolCalls {
+			RestoreToolCallResultContent(&call)
+			status := ""
+			if outcome := OutcomeToolResultEvent(call.ResultEvents); outcome != nil {
+				status = outcome.Status
+			}
+			rows = append(rows, signals.ToolCallRow{
+				ToolName: call.ToolName, Category: call.Category, SourceSubtype: message.SourceSubtype,
+				InputJSON: call.InputJSON, ResultContent: call.ResultContent,
+				FilePath:       call.FilePath,
+				MessageOrdinal: message.Ordinal, CallIndex: ResolvedToolCallIndex(callIndex, call),
+				ToolUseID: call.ToolUseID, ResultContentLength: call.ResultContentLength,
+				EventStatus:          status,
+				ResultContentUnknown: toolResultContentUnknown(call),
+			})
+		}
+	}
+	return rows
+}
+
+// toolResultContentUnknown classifies individual retained results before agent
+// labels and separators are added for display. Selection matches the summary's
+// latest nonempty result per agent, including the anonymous result.
+func toolResultContentUnknown(call ToolCall) bool {
+	events := make([]signals.ResultContentEvidence, len(call.ResultEvents))
+	for i, event := range call.ResultEvents {
+		events[i] = signals.ResultContentEvidence{AgentID: event.AgentID, Content: event.Content}
+	}
+	return signals.ToolResultContentUnknown(call.ResultContent, len(events), events)
 }

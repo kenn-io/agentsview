@@ -18,7 +18,8 @@
   import { highlightToHtml } from "../../utils/syntax-highlight.js";
   import { ChevronRightIcon } from "../../icons.js";
   import { summarizeToolCall, summarizeToolCallPath } from "../../utils/tool-summary.js";
-  import { CopyButton, overlayScrollbars, SegmentedControl, type SegmentedControlOption } from "@kenn-io/kit-ui";
+  import { CopyButton, overlayScrollbars, SegmentedControl } from "@kenn-io/kit-ui";
+  import { outputModeOptions, type OutputMode } from "./output-mode-options.js";
   import { loadAssetImages, renderMarkdown } from "../../utils/markdown.js";
   import {
     codeModePrinted,
@@ -60,7 +61,7 @@
   let contentOverrideSeq = $state(-1);
   let inputCopied = $state(false);
   let outputCopied = $state(false);
-  let outputMode: "raw" | "formatted" = $state("raw");
+  let outputMode: OutputMode = $state("raw");
   // The index uses source text. Temporarily expose that same representation
   // during find without overwriting the user's formatted-output preference,
   // and show shortened field values in full.
@@ -144,10 +145,6 @@
     return match ? { path: match[1], add: match[2], del: match[3] ?? null } : null;
   });
   let structuredSummaryTitle = $derived(toolCall ? summarizeToolCallPath(toolCall) : null);
-  const outputModeOptions = $derived<SegmentedControlOption[]>([
-    { value: "raw", label: m.tool_block_raw() },
-    { value: "formatted", label: m.tool_block_formatted() },
-  ]);
   let legacyPreview = $derived(content.split("\n")[0]?.slice(0, 100) ?? "");
 
   // Display and search share this source; copy retains the complete payload.
@@ -302,8 +299,8 @@
         {#if !outputCollapsed && sourceTextForSearch}
           <span class="search-output-hint" title={m.session_find_raw_output()}>{m.session_find_raw_output()}</span>
         {:else if !outputCollapsed}
-          <SegmentedControl class="output-mode" options={outputModeOptions} value={outputMode}
-            ariaLabel={m.tool_block_output_mode()} onchange={(next) => (outputMode = next as "raw" | "formatted")} />
+          <SegmentedControl class="output-mode" options={outputModeOptions()} value={outputMode}
+            ariaLabel={m.tool_block_output_mode()} onchange={(next) => (outputMode = next as OutputMode)} />
         {/if}
         <CopyButton class="tool-copy output-copy" revealOnHover copied={outputCopied}
           ariaLabel={m.tool_block_copy_output()} copiedAriaLabel={m.tool_block_copied_output()}

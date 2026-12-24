@@ -77,14 +77,18 @@ func (s *Store) UnstarSession(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// ListStarredSessionIDs returns shared PG-starred session IDs.
+// ListStarredSessionIDs omits sessions in Trash without removing their stars.
 func (s *Store) ListStarredSessionIDs(
 	ctx context.Context,
 ) ([]string, error) {
 	rows, err := s.pg.QueryContext(ctx, `
-		SELECT session_id
-		FROM starred_sessions
-		ORDER BY created_at DESC, session_id DESC`)
+		SELECT ss.session_id
+		FROM starred_sessions ss
+		WHERE EXISTS (
+			SELECT 1 FROM sessions s
+			WHERE s.id = ss.session_id AND s.deleted_at IS NULL
+		)
+		ORDER BY ss.created_at DESC, ss.session_id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("listing starred sessions: %w", err)
 	}
@@ -241,13 +245,12 @@ func (s *Store) ListPinnedMessages(
 			LEFT JOIN messages m
 				ON m.session_id = p.session_id
 				AND m.ordinal = p.message_id`
-		args := []any{}
-		if project != "" {
-			query += " WHERE s.project = $1"
-			args = append(args, project)
+		b := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)
+		if pred := b.ProjectPredicate("s.project", project, true); pred != "" {
+			query += " WHERE " + pred
 		}
 		query += " ORDER BY p.created_at DESC, p.id DESC LIMIT 500"
-		rows, err = s.pg.QueryContext(ctx, query, args...)
+		rows, err = s.pg.QueryContext(ctx, query, b.Args()...)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("listing pinned messages: %w", err)

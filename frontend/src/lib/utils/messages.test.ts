@@ -339,6 +339,14 @@ describe("skill invocation rows", () => {
 });
 
 describe("isPromptMessage", () => {
+  it.each([
+    "<bash-stdout>hello</bash-stdout>\nWhat about __init__.py?",
+    "<bash-stderr>interrupted",
+    "<bash-stdout>hello</bash-stderr>",
+  ])("keeps prompts without a complete shell wrapper: %s", (content) => {
+    expect(isPromptMessage(msg({ content }))).toBe(true);
+  });
+
   it("keeps typed prompts, including empty ones and shell commands", () => {
     expect(isPromptMessage(msg({ content: "fix the bug" }))).toBe(true);
     expect(isPromptMessage(msg({ content: "" }))).toBe(true);
@@ -357,6 +365,7 @@ describe("isPromptMessage", () => {
     ["injected command output", { content: "<local-command-stdout>ok</local-command-stdout>" }],
     ["a reminder-only row", { content: "<system-reminder>ctx</system-reminder>" }],
     ["shell output", { content: "<bash-stdout>hello</bash-stdout>" }],
+    ["shell error", { content: "  <bash-stderr>interrupted</bash-stderr>\n" }],
     [
       "shell output that prints a closing tag",
       { content: "<bash-stdout>a </bash-stdout> b</bash-stdout>" },

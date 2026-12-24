@@ -92,9 +92,8 @@ func sessionContentBytes(messages []db.Message) int {
 func ComputeSignalsFromMessages(
 	session db.Session, messages []db.Message,
 ) db.SessionSignalUpdate {
-	return ComputeSignalsFromToolRows(
-		session, messages, ExtractToolCallRows(messages),
-	)
+	update, _ := ComputeSignalsFromToolRows(session, messages, db.AllToolCallRows(messages))
+	return update
 }
 
 // ComputeSignalsFromMessagesWithContentFailures derives signals using staged
@@ -102,9 +101,10 @@ func ComputeSignalsFromMessages(
 func ComputeSignalsFromMessagesWithContentFailures(
 	session db.Session, messages []db.Message, failures map[string]db.StagedToolVerdict,
 ) db.SessionSignalUpdate {
-	rows := ExtractToolCallRows(messages)
+	rows := db.AllToolCallRows(messages)
 	PatchToolCallRowsWithContentFailures(rows, messages, failures)
-	return ComputeSignalsFromToolRows(session, messages, rows)
+	update, _ := ComputeSignalsFromToolRows(session, messages, rows)
+	return update
 }
 
 // PatchToolCallRowsWithContentFailures applies staged verdicts to matching
@@ -135,11 +135,13 @@ func PatchToolCallRowsWithContentFailures(
 	}
 }
 
-// ComputeSignalsFromToolRows derives the complete aggregate signal update.
+// ComputeSignalsFromToolRows returns the aggregate update and the kept rows used to seed incremental state.
 func ComputeSignalsFromToolRows(
 	session db.Session, messages []db.Message, rows []signals.ToolCallRow,
-) db.SessionSignalUpdate {
+) (db.SessionSignalUpdate, []signals.ToolCallRow) {
 	CacheContentFailures(rows)
+	allRows := rows
+	rows = db.KeptToolCallRows(rows)
 	heuristics := signals.AnalyzeHeuristics(signals.HeuristicInput{
 		Messages: ExtractHeuristicMessages(messages), ToolRows: signals.ProviderCalls(rows),
 	})
@@ -189,8 +191,8 @@ func ComputeSignalsFromToolRows(
 			RunawayToolLoopCount:        heuristics.RunawayToolLoopCount,
 		},
 	}
-	update.ToolObservations = ComputeToolObservations(session, rows)
-	return RefreshSignalRecencyAt(session, messages, update, time.Now())
+	update.ToolObservations = computeToolObservations(session, rows, allRows)
+	return RefreshSignalRecencyAt(session, messages, update, time.Now()), rows
 }
 
 // CacheContentFailures classifies each row's result content once. The
@@ -207,15 +209,29 @@ func CacheContentFailures(rows []signals.ToolCallRow) {
 
 // ComputeToolObservations derives only call outcomes and sequence endings.
 func ComputeToolObservations(session db.Session, rows []signals.ToolCallRow) []db.ToolObservation {
+	return computeToolObservations(session, db.KeptToolCallRows(rows), rows)
+}
+
+func computeToolObservations(session db.Session, rows, allRows []signals.ToolCallRow) []db.ToolObservation {
 	complete := parser.TerminationComplete(session.TerminationStatus)
 	extracted := signals.ExtractToolSequences(signals.ProviderCalls(rows), complete)
-	observations := make([]db.ToolObservation, len(extracted.Calls))
-	for i, call := range extracted.Calls {
-		observations[i] = db.ToolObservation{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, Outcome: string(call.Outcome), Repeat: string(call.Repeat)}
+	observations := make([]db.ToolObservation, 0, len(allRows))
+	for _, call := range extracted.Calls {
+		observations = append(observations, db.ToolObservation{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, Outcome: string(call.Outcome), Repeat: string(call.Repeat)})
 	}
 	for _, sequence := range extracted.Sequences {
 		ending := string(sequence.Ending)
 		observations[sequence.Start].SequenceEnding = &ending
+	}
+	if len(allRows) != len(rows) {
+		for _, row := range allRows {
+			if row.SourceSubtype == parser.SourceSubtypeWithdrawn {
+				observations = append(observations, db.ToolObservation{
+					MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex,
+					Outcome: string(signals.ClassifyToolOutcome(row)), Repeat: string(signals.ToolRepeatNone),
+				})
+			}
+		}
 	}
 	return observations
 }
@@ -262,26 +278,7 @@ func RefreshSignalRecencyAt(session db.Session, messages []db.Message, update db
 
 // ExtractToolCallRows builds the signal analyzer input from normalized calls.
 func ExtractToolCallRows(messages []db.Message) []signals.ToolCallRow {
-	rows := make([]signals.ToolCallRow, 0)
-	for _, message := range messages {
-		for callIndex, call := range message.ToolCalls {
-			db.RestoreToolCallResultContent(&call)
-			status := ""
-			if count := len(call.ResultEvents); count > 0 {
-				status = call.ResultEvents[count-1].Status
-			}
-			rows = append(rows, signals.ToolCallRow{
-				ToolName: call.ToolName, Category: call.Category, SourceSubtype: message.SourceSubtype,
-				InputJSON: call.InputJSON, ResultContent: call.ResultContent,
-				FilePath:       call.FilePath,
-				MessageOrdinal: message.Ordinal, CallIndex: db.ResolvedToolCallIndex(callIndex, call),
-				ToolUseID: call.ToolUseID, ResultContentLength: call.ResultContentLength,
-				EventStatus:          status,
-				ResultContentUnknown: ToolResultContentUnknown(call),
-			})
-		}
-	}
-	return rows
+	return db.ExtractToolCallRows(messages)
 }
 
 // ComputeFinalStreak returns the trailing consecutive tool-failure count.
@@ -327,7 +324,7 @@ func ScanSecretsFromMessages(
 	}
 	matches := make([][]secrets.Match, len(items))
 	forEachLarge(len(items), func(i int) int { return len(items[i].content) }, func(i int) {
-		matches[i] = scan(items[i].content)
+		matches[i] = secrets.ScanField(items[i].location, items[i].content, scan)
 	})
 	findings = make([]db.SecretFinding, 0)
 	for i, item := range items {
@@ -413,10 +410,10 @@ func ExtractMostCommonModel(messages []db.Message) string {
 	return best
 }
 
-// ExtractLastMessageRole returns the final visible transcript row.
+// ExtractLastMessageRole returns the last message that counts toward the outcome.
 func ExtractLastMessageRole(messages []db.Message) (role, content string) {
 	for _, message := range slices.Backward(messages) {
-		if !message.IsSystem && message.SourceSubtype != "tool_result" {
+		if !message.IsSystem && message.SourceSubtype != parser.SourceSubtypeToolResult && message.SourceSubtype != parser.SourceSubtypeLocalCommand {
 			return message.Role, message.Content
 		}
 	}

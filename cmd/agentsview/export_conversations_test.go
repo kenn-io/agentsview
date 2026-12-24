@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,45 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
+
+func TestExportConversationsMaintenanceAdvice(t *testing.T) {
+	database := seedExportSessionsArchive(t)
+	dir := filepath.Dir(database.Path())
+	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "alpha-new", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
+	}}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	markArchiveStale(t, path)
+	database = dbtest.OpenTestDBAt(t, path)
+	// Let the CLI read the archive while the daemon still reports a rebuild.
+	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.CurrentDataVersion()))
+		return err
+	}))
+	runtime := daemonRuntimeFromTestURL(t, startPlanUsageTestDaemon(t, dir, database))
+	writeDaemonRuntimeForTest(t, dir, runtime.Host, runtime.Port, "test", false)
+	require.NoError(t, database.CloseWriter())
+
+	_, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	require.ErrorContains(t, err, "initializing conversation export: archive is read-only while it rebuilds; retry after it finishes")
+
+	database.MarkDataCurrent()
+	_, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	require.ErrorContains(t, err, "initializing conversation export: archive is read-only for a maintenance pass; retry after it finishes")
+
+	require.NoError(t, database.ReopenWriter())
+	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+	require.NoError(t, err)
+	var page struct {
+		Changes []struct {
+			SessionID string `json:"session_id"`
+		} `json:"changes"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
+	require.Len(t, page.Changes, 1)
+	assert.Equal(t, "alpha-new", page.Changes[0].SessionID)
+}
 
 func TestExportConversationSchemaIsRequiredOnlyForConversations(t *testing.T) {
 	for name, setup := range map[string]string{
@@ -110,6 +150,7 @@ func TestConversationExportOpenSchemaUpgradeAdvice(t *testing.T) {
 }
 
 func TestConversationUpgradeHintPreservesOtherErrors(t *testing.T) {
+	t.Parallel()
 	cause := errors.New("conversation read failed")
 	assert.Same(t, cause, conversationUpgradeHint(newRootCommand(), cause))
 }

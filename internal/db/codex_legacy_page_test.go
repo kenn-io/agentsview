@@ -53,6 +53,7 @@ func migrateLegacySource(t *testing.T, liveSourceIDs ...string) *DB {
 }
 
 func TestLegacyCodexPageMigrationSkipsPageParserRejected(t *testing.T) {
+	t.Parallel()
 	// The fresh parse kept codex:R1 as a plain session, so the source ID is
 	// live and no canonical duplicate may appear.
 	dst := migrateLegacySource(t, "codex:"+legacyRoll1)
@@ -70,6 +71,7 @@ func TestLegacyCodexPageMigrationSkipsPageParserRejected(t *testing.T) {
 }
 
 func TestLegacyCodexPageMigrationKeepsCurationAndRawArchiveBinding(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old.db")
 	src := testDBAtPath(t, srcPath, "src")
@@ -124,6 +126,7 @@ func TestLegacyCodexPageMigrationKeepsCurationAndRawArchiveBinding(t *testing.T)
 }
 
 func TestLegacyCodexTrashedPageLinksToThreadParsedAfterCopy(t *testing.T) {
+	t.Parallel()
 	// A trashed page whose rollout file is gone is copied before the parse and
 	// never reparsed, so its thread link must not wait for the thread row.
 	dir := t.TempDir()
@@ -154,6 +157,7 @@ func TestLegacyCodexTrashedPageLinksToThreadParsedAfterCopy(t *testing.T) {
 }
 
 func TestLegacyCodexTrashedPageDropsStaleSubagentParentKeepsLauncher(t *testing.T) {
+	t.Parallel()
 	// The old parser read a reverted subagent thread's page header as a
 	// subagent of its launcher. The page continues its thread instead, but a
 	// launcher override with no parser parent behind it stays.
@@ -202,6 +206,7 @@ func TestLegacyCodexTrashedPageDropsStaleSubagentParentKeepsLauncher(t *testing.
 }
 
 func TestLegacyBareRolloutExclusionWithoutFileNameBlocksPage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().Exec(ctx,

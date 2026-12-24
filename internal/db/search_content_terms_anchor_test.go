@@ -101,6 +101,7 @@ func TestSearchContentTermsAnchorMatchesScan(t *testing.T) {
 }
 
 func TestSearchContentTermsAnchorSubordinateBatch(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "parent", "project", func(s *Session) { s.UserMessageCount = 2 })
@@ -594,6 +595,7 @@ func TestTermsSearchSnapshotExcludesLaterWrites(t *testing.T) {
 }
 
 func TestTermsAnchorSelectsFewestHits(t *testing.T) {
+	t.Parallel()
 	anchor, ok := termsAnchorTerm([]string{"common", "rare"}, map[string]termsIndexEntry{
 		"common": {hits: 10}, "rare": {hits: 2},
 	})

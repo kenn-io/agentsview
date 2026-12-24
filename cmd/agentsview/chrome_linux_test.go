@@ -55,6 +55,7 @@ func installChromeNoRenameFlagsSeccomp() error {
 // TestPublishChromeExtensionNoRenameFlags swaps the extension where flagged
 // renames fail, as on NFS. It runs in a child so the filter spares this process.
 func TestPublishChromeExtensionNoRenameFlags(t *testing.T) {
+	t.Parallel()
 	if os.Getenv(chromeSeccompChildEnv) != "1" {
 		cmd := exec.CommandContext(t.Context(), os.Args[0],
 			"-test.run=^TestPublishChromeExtensionNoRenameFlags$",

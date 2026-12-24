@@ -204,6 +204,7 @@ func TestReviewRecallEntryRejectsInvalidTransitions(t *testing.T) {
 }
 
 func TestReviewRecallEntryAdvancesRelevantRevisions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "review-session", "agentsview")
@@ -249,6 +250,7 @@ func TestReviewRecallEntryAdvancesRelevantRevisions(t *testing.T) {
 }
 
 func TestRecallReviewActionValidate(t *testing.T) {
+	t.Parallel()
 	assert.NoError(t, RecallReviewApprove.Validate())
 	assert.NoError(t, RecallReviewArchive.Validate())
 	require.ErrorIs(t, RecallReviewAction("publish").Validate(),

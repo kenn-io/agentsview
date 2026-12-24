@@ -164,6 +164,7 @@ func agTestSlashItem(name string) []byte {
 // lost its tool_calls when Antigravity cleared it gets each call back from
 // the tool step that ran it, so the output still pairs with a call.
 func TestAntigravityDBRestoresClearedToolCalls(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	id := "eeee5555-ffff-0000-1111-222222222222"
 	mustMkdir(t, filepath.Join(root, "conversations"))
@@ -243,6 +244,7 @@ func agTestInsertSteps(rows ...[]byte) func(*testing.T, *sql.DB) {
 // transcript line with the same step_index, while content the database holds
 // stays as decoded.
 func TestAntigravityDBFillsClearedStepsFromBrainTranscript(t *testing.T) {
+	t.Parallel()
 	const id = "eeee6666-ffff-0000-1111-222222222222"
 	run := agTestToolCall{id: "call_run", name: "run_command", args: `{"CommandLine":"make"}`}
 	// A cleared generic step keeps its call but not its output.
@@ -281,6 +283,7 @@ func TestAntigravityDBFillsClearedStepsFromBrainTranscript(t *testing.T) {
 }
 
 func TestAntigravityDBFillsTypedToolOutput(t *testing.T) {
+	t.Parallel()
 	const id = "eeee8888-ffff-0000-1111-222222222222"
 	view := agTestToolCall{id: "call_view", name: "view_file", args: `{"AbsolutePath":"/w/a.go"}`}
 	steps := agTestInsertSteps(
@@ -341,6 +344,7 @@ func TestMergeAntigravityDBHistoryKeepsSystemRowsAndToolResults(t *testing.T) {
 // TestAntigravityDBRestoresClearedToolCallsWithinTurn pins that a restored
 // call never joins a planner step from an earlier turn.
 func TestAntigravityDBRestoresClearedToolCallsWithinTurn(t *testing.T) {
+	t.Parallel()
 	const id = "eeee9999-ffff-0000-1111-222222222222"
 	first := agTestToolCall{id: "call_first", name: "run_command", args: `{"CommandLine":"a"}`}
 	later := agTestToolCall{id: "call_later", name: "run_command", args: `{"CommandLine":"b"}`}

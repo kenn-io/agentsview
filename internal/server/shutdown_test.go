@@ -19,6 +19,7 @@ import (
 // pending debounced signal recomputes flush before the owner closes
 // the DB. Injected engines are closed by their owner, not here.
 func TestShutdownClosesOnDemandEngine(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	srv := New(config.Config{
 		Host:         "127.0.0.1",
@@ -91,6 +92,7 @@ func TestOnDemandEngineInitializationSurvivesRequestCancellation(t *testing.T) {
 }
 
 func TestOnDemandSyncEngineDoesNotReopenAfterShutdown(t *testing.T) {
+	t.Parallel()
 	database := dbtest.OpenTestDB(t)
 	srv := New(config.Config{NoSync: true, Friction: config.FrictionConfig{Enabled: true}}, database, nil, WithBaseContext(t.Context()))
 	t.Cleanup(func() { require.NoError(t, srv.Shutdown(context.WithoutCancel(t.Context()))) })

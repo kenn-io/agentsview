@@ -2,9 +2,13 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/csv"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -35,11 +39,15 @@ func (s *Server) registerSessionRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1")
 	configureRouteGroup(group, "Sessions")
 
+	registerRoute(group, http.MethodGet, "/sessions/{id}/source-revision", "Read session source revision", s.humaSessionSourceRevision, s.humaTimeout(), func(op *huma.Operation) {
+		op.Description = "Compare all four fields, including created_at, with the local session to check its revision on the replica. Divergent archive copies, including restored backups, can have matching fields and different transcripts. A missing session returns 404; an unavailable revision returns 501."
+	})
 	s.get(group, "/sessions", "List sessions", s.humaListSessions)
 	s.get(group, "/sessions/sidebar-index", "List sidebar sessions", s.humaSidebarSessionIndex)
 	s.get(group, "/session-ids/resolve", "Resolve session IDs", s.humaResolveSessionIDs)
 	s.get(group, "/sessions/{id}", "Get session", s.humaGetSession)
 	s.get(group, "/sessions/{id}/messages", "List session messages", s.humaGetMessages)
+	s.post(group, "/sessions/{id}/messages/changes", "List changed session messages", s.humaMessageChanges)
 	s.get(group, "/sessions/{id}/commits", "List session commits", s.humaSessionCommits)
 	s.get(group, "/sessions/{id}/file-references", "Find session images in Docbank", s.humaFileReferences)
 	s.get(group, "/sessions/{id}/tool-calls", "List session tool calls", s.humaToolCalls)
@@ -64,7 +72,8 @@ func (s *Server) registerSessionRoutes() {
 	s.get(group, "/sessions/{id}/directory", "Get session directory", s.humaGetSessionDir)
 	s.get(group, "/sessions/{id}/search", "Search within a session", s.humaSearchSession)
 	s.post(group, "/sessions/{id}/open", "Open session directory", s.humaOpenSession)
-	s.post(group, "/sessions/upload", "Upload a session export", s.humaUploadSession)
+	registerRoute(group, http.MethodPost, "/sessions/upload", "Upload a session export",
+		s.humaUploadSession, s.humaTimeout(), removeMultipartFiles)
 	s.patch(group, "/sessions/{id}/rename", "Rename session", s.humaRenameSession)
 	s.post(group, "/sessions/batch-delete", "Batch delete sessions", s.humaBatchDeleteSessions)
 	s.deleteRoute(group, "/sessions/{id}", "Delete session", s.humaDeleteSession)
@@ -163,7 +172,19 @@ func parseSessionIDs(raw string) ([]string, error) {
 	return ids, nil
 }
 
-type messageListInput struct {
+type messageChangesInput struct {
+	MessageListParams
+	Body struct {
+		Known []string `json:"known"`
+	}
+}
+
+type MessageListInput struct {
+	IncludeDigests bool `query:"include_digests" doc:"Include a digest for each message"`
+	MessageListParams
+}
+
+type MessageListParams struct {
 	IncludeDialogue  bool             `query:"include_dialogue" doc:"Include classified dialogue text keyed by message ordinal"`
 	CompactBoundary  bool             `query:"compact_boundary" doc:"Only compact boundary messages"`
 	ID               string           `path:"id" required:"true" doc:"Session ID"`
@@ -273,7 +294,7 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 	if err != nil {
 		return db.SessionFilter{}, apiError(http.StatusBadRequest, err.Error())
 	}
-	return db.SessionFilter{
+	filter := db.SessionFilter{
 		Project:            in.Project,
 		ExcludeProject:     in.ExcludeProject,
 		Machine:            in.Machine,
@@ -298,7 +319,21 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 		Starred:            in.Starred,
 		Labels:             labels,
 		PR:                 pr,
-	}, nil
+	}
+	if in.Outcome != "" {
+		filter.Outcome = strings.Split(in.Outcome, ",")
+	}
+	if in.HealthGrade != "" {
+		filter.HealthGrade = strings.Split(in.HealthGrade, ",")
+	}
+	if in.MinToolFailures.IsSet {
+		filter.MinToolFailures = &in.MinToolFailures.Value
+	}
+	if in.HasSecret {
+		filter.HasSecret = true
+		filter.SecretsRulesVersions = secrets.ActiveRulesVersions()
+	}
+	return filter, nil
 }
 
 func (s *Server) humaListSessions(
@@ -413,9 +448,33 @@ func (s *Server) humaGetChildSessions(
 	return &jsonOutput[[]db.Session]{Body: children}, nil
 }
 
+func (s *Server) humaMessageChanges(ctx context.Context, in *messageChangesInput) (*jsonOutput[*service.MessageList], error) {
+	out, err := s.humaGetMessages(ctx, &MessageListInput{MessageListParams: in.MessageListParams, IncludeDigests: true})
+	if err != nil {
+		return nil, err
+	}
+	known := make(map[string]bool, len(in.Body.Known))
+	for _, digest := range in.Body.Known {
+		known[digest] = true
+	}
+	list := out.Body
+	messages, digests := list.Messages[:0], list.Digests[:0]
+	for i, m := range list.Messages {
+		digest := list.Digests[i]
+		if known[digest] {
+			list.Unchanged = append(list.Unchanged, m.Ordinal)
+			continue
+		}
+		messages = append(messages, m)
+		digests = append(digests, digest)
+	}
+	list.Messages, list.Digests = messages, digests
+	return out, nil
+}
+
 func (s *Server) humaGetMessages(
 	ctx context.Context,
-	in *messageListInput,
+	in *MessageListInput,
 ) (*jsonOutput[*service.MessageList], error) {
 	if s.ingestionFreshness != nil {
 		s.ingestionFreshness.RefreshSessionDuringStartupCatchup(ctx, in.ID)
@@ -456,6 +515,17 @@ func (s *Server) humaGetMessages(
 			return nil, apiError(http.StatusBadRequest, err.Error())
 		}
 		return nil, serverError(err)
+	}
+	if in.IncludeDigests {
+		list.Digests = make([]string, 0, len(list.Messages))
+		for i := range list.Messages {
+			data, err := json.Marshal(&list.Messages[i], json.Deterministic(true))
+			if err != nil {
+				return nil, serverError(err)
+			}
+			sum := sha256.Sum256(data)
+			list.Digests = append(list.Digests, base64.RawStdEncoding.EncodeToString(sum[:8]))
+		}
 	}
 	if in.IncludeDialogue {
 		list.DialogueText = make(map[int]string)
@@ -1290,7 +1360,15 @@ func (s *Server) humaBatchDeleteSessions(ctx context.Context,
 func (s *Server) humaRestoreSession(ctx context.Context,
 	in *idPathInput,
 ) (*noContentOutput, error) {
-	n, err := s.db.RestoreSession(ctx, in.ID)
+	var n int64
+	var err error
+	ids := []string{in.ID}
+	if local, ok := s.db.(*db.DB); ok {
+		ids, err = local.RestoreSessionIDs(ctx, in.ID)
+		n = int64(len(ids))
+	} else {
+		n, err = s.db.RestoreSession(ctx, in.ID)
+	}
 	if err != nil {
 		if handled := handleHumaReadOnly(err); handled != nil {
 			return nil, handled
@@ -1306,7 +1384,9 @@ func (s *Server) humaRestoreSession(ctx context.Context,
 		s.engine.ForgetPollScans()
 	}
 	if s.ingestionFreshness != nil {
-		s.ingestionFreshness.QueueRestoredSession(ctx, in.ID)
+		for _, id := range ids {
+			s.ingestionFreshness.QueueRestoredSession(ctx, id)
+		}
 	}
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
@@ -1376,10 +1456,14 @@ type uploadSessionResponse struct {
 	Sessions  int    `json:"sessions"`
 }
 
+type markdownBlock string
+
 type markdownInput struct {
-	ID     string        `path:"id" required:"true" doc:"Session ID"`
-	Depth  markdownDepth `query:"depth" enum:"1,all" doc:"Child session depth"`
-	Reveal bool          `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
+	Visible bool            `query:"visible" doc:"Apply transcript row visibility even when no block types are hidden"`
+	Hide    []markdownBlock `query:"hide,explode" enum:"user,assistant,thinking,tool,code,system,hook" doc:"Block types to leave out, matching the transcript View menu"`
+	ID      string          `path:"id" required:"true" doc:"Session ID"`
+	Depth   markdownDepth   `query:"depth" enum:"1,all" doc:"Child session depth"`
+	Reveal  bool            `query:"reveal" doc:"Export unredacted secret values; localhost callers only"`
 }
 
 type exportSessionInput struct {
@@ -1419,8 +1503,16 @@ func requireLocalReveal(ctx context.Context, reveal bool) error {
 }
 
 // exportMessages masks detected secrets in messages that leave the archive
-// through a session export, unless the caller asked to reveal them.
+// through a session export, unless the caller asked to reveal them. It also
+// drops a result summary that repeats its sole result event.
 func exportMessages(msgs []db.Message, reveal bool) []db.Message {
+	// The caller owns msgs; compare before secrets are masked.
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			tc := &msgs[i].ToolCalls[j]
+			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
+		}
+	}
 	if reveal {
 		return msgs
 	}
@@ -1466,7 +1558,11 @@ func (s *Server) humaMarkdownSession(
 	if tree == nil || tree.Session == nil {
 		return nil, apiError(http.StatusNotFound, "session not found")
 	}
-	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth})
+	hide := map[string]bool{}
+	for _, block := range in.Hide {
+		hide[string(block)] = true
+	}
+	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth, Hide: hide, Visible: in.Visible})
 	filename := sanitizeFilename(tree.Session.Project + "-" + formatDateShort(tree.Session.StartedAt) + ".md")
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
@@ -1834,6 +1930,9 @@ func (s *Server) humaResumeSession(
 	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
 		return nil, apiError(http.StatusBadRequest, "cannot resume remote session")
 	}
+	if session.Agent == "gemini" && session.RelationshipType == "subagent" {
+		return nil, apiError(http.StatusBadRequest, "Gemini subagents cannot be resumed")
+	}
 	tmpl, ok := resumeAgents[session.Agent]
 	if !ok {
 		return nil, apiError(http.StatusBadRequest,
@@ -1981,6 +2080,10 @@ func (s *Server) humaResumeSession(
 		return nil, apiError(http.StatusNotImplemented,
 			"session launch not available in remote mode")
 	}
+	if s.transcriptGone(ctx, session, host) {
+		return nil, apiErrorWithCode(http.StatusConflict,
+			"transcript_missing", "original transcript is gone")
+	}
 	model := ""
 	if resumeAgentNeedsModel(session.Agent) {
 		counts, err := s.db.GetResumeModelCounts(ctx, session.ID)
@@ -1998,7 +2101,7 @@ func (s *Server) humaResumeSession(
 		}
 	}
 	var launchDir, workspaceDir string
-	if host != "" {
+	if host != "" || (session.Agent == "gemini" && s.db.ReadOnly()) {
 		launchDir = session.Cwd
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
@@ -2029,7 +2132,7 @@ func (s *Server) humaResumeSession(
 		responseCmd = buildCmd(powerShellArg)
 	}
 	switch session.Agent {
-	case "antigravity-cli":
+	case "antigravity-cli", "gemini":
 		responseCmd = commandWithDir(responseCmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {
@@ -2115,6 +2218,26 @@ func (s *Server) humaResumeSession(
 			Cwd:      launchDir,
 		},
 	}, nil
+}
+
+// transcriptGone reports whether Claude Code's transcript for a local session
+// has been deleted. A transcript that can't be read doesn't count, and neither
+// does a source that lives elsewhere: remote sessions and mirrored or hosted
+// archives.
+func (s *Server) transcriptGone(
+	ctx context.Context, session *db.Session, host string,
+) bool {
+	local, ok := s.db.(*db.DB)
+	if !ok || local.ReadOnly() || s.cfg.HostedRawMode() || host != "" ||
+		session.Agent != "claude" ||
+		session.FilePath == nil || *session.FilePath == "" {
+		return false
+	}
+	if s.syncEngineForLocal(ctx, local).FindSourceFile(ctx, session.ID) != "" {
+		return false
+	}
+	_, err := os.Stat(*session.FilePath)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 func antigravityResumeError(session *db.Session, host, rawID string, mirrorCopy bool) error {
@@ -2270,4 +2393,26 @@ func fileReferencesError(err error) error {
 	default:
 		return serverError(err)
 	}
+}
+
+type sessionSourceInput struct {
+	ID string `path:"id"`
+}
+
+func (s *Server) humaSessionSourceRevision(ctx context.Context, in *sessionSourceInput) (*jsonOutput[db.SessionSourceRevision], error) {
+	store, ok := s.db.(db.SessionSourceStore)
+	if !ok {
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", "this backend does not support session source revisions")
+	}
+	revision, found, err := store.SessionSourceRevision(ctx, in.ID)
+	if errors.Is(err, db.ErrSessionRevisionUnavailable) {
+		return nil, apiErrorWithCode(http.StatusNotImplemented, "revision_unavailable", "session source revision is unavailable")
+	}
+	if err != nil {
+		return nil, serverError(err)
+	}
+	if !found {
+		return nil, huma.Error404NotFound("Session not found")
+	}
+	return &jsonOutput[db.SessionSourceRevision]{Body: revision}, nil
 }

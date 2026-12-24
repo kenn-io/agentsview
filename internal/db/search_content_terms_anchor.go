@@ -41,8 +41,8 @@ func buildTermsAnchorSQL(
 	// member and turn test role first, so rows of other roles are rejected
 	// before SQLite reads the columns stored after the message body.
 	member := func(alias string) string {
-		return alias + ".role IN ('user','assistant') AND " + alias + ".is_system = 0 AND " +
-			DialoguePredicate(alias) + " AND " + frag.systemPrefix(alias+".content", alias+".role")
+		return "(" + alias + ".role IN ('user','assistant') OR (" + alias + ".role = 'tool' AND " + alias + ".source_subtype = 'tool_result')) AND " + alias + ".is_system = 0 AND " +
+			SearchableTextSQL(alias) + " AND " + frag.systemPrefix(alias+".content", alias+".role")
 	}
 	turn := func(alias string) string {
 		return alias + ".role = 'user' AND " + alias + ".is_system = 0 AND " +

@@ -9,7 +9,9 @@ import type { Session } from "../../api/types.js";
 import { SessionsService } from "../../api/generated/index.js";
 import { events } from "../../stores/events.svelte.js";
 import { starred } from "../../stores/starred.svelte.js";
+import { sync } from "../../stores/sync.svelte.js";
 import { ui } from "../../stores/ui.svelte.js";
+import AppHeader from "../layout/AppHeader.svelte";
 import { m, setLocale } from "../../i18n/index.js";
 import { navigateRegisteredSessionList } from "../../utils/arrow-target.js";
 import { ITEM_HEIGHT, OVERSCAN, STORAGE_KEY_GROUP } from "./session-list-utils.js";
@@ -365,6 +367,26 @@ describe("SessionList filter dropdown", () => {
 
     expect(clear).toHaveBeenCalledWith("manual-session");
   });
+
+  it.each([
+    [1, 5, "1-5 messages"],
+    [51, 0, "51+ messages"],
+    [0, 5, "≤5 messages"],
+  ])("shows a removable chip for the message range %i to %i", async (min, max, label) => {
+    sessions.filters.minMessages = min;
+    sessions.filters.maxMessages = max;
+    component = mount(SessionList, { target: document.body });
+    await tick();
+
+    const chip = document.querySelector<HTMLButtonElement>(".list-filters button");
+    expect(chip?.textContent?.trim()).toBe(label);
+    chip!.click();
+    await tick();
+
+    expect(sessions.filters.minMessages).toBe(0);
+    expect(sessions.filters.maxMessages).toBe(0);
+    expect(document.querySelector(".list-filters button")).toBeNull();
+  });
 });
 
 describe("SessionList visible hydration", () => {
@@ -413,6 +435,7 @@ describe("SessionList visible hydration", () => {
       unmount(component);
       component = undefined;
     }
+    vi.useRealTimers();
     document.body.innerHTML = "";
     Object.defineProperty(globalThis, "ResizeObserver", {
       configurable: true,
@@ -616,6 +639,55 @@ describe("SessionList visible hydration", () => {
     expect(document.body.textContent).not.toContain("Root");
     expect(document.body.textContent).not.toContain("Unstarred");
   });
+
+  it.each(["safety-net poll", "header Refresh"])(
+    "shows a restored star in an open read-only mirror after a %s",
+    async (trigger) => {
+      const { MetadataService, StarredService } = await import("../../api/generated/index.js");
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      vi.spyOn(MetadataService, "getApiV1Version").mockResolvedValue({
+        read_only: true,
+      } as import("../../api/generated/index.js").VersionInfo);
+      vi.spyOn(sync, "loadStatus").mockResolvedValue();
+      vi.spyOn(sync, "loadStats").mockResolvedValue();
+      vi.spyOn(sessions, "refreshFilterOptions").mockImplementation(() => {});
+      const visible = { ...makeSession({ id: "visible" }), is_teammate: false };
+      const restored = { ...makeSession({ id: "restored" }), is_teammate: false };
+      const index = vi
+        .spyOn(SessionsService, "getApiV1SessionsSidebarIndex")
+        .mockResolvedValue({ sessions: [visible], total: 1 });
+      const stars = vi
+        .spyOn(StarredService, "getApiV1Starred")
+        .mockResolvedValue({ session_ids: ["visible"] });
+      vi.spyOn(SessionsService, "getApiV1SessionsById").mockImplementation(async ({ id }) =>
+        makeSession({ id }),
+      );
+      await sync.loadVersion();
+      starred.filterOnly = true;
+      await Promise.all([starred.refresh(), sessions.load()]);
+      const header = mount(AppHeader, { target: document.body });
+      try {
+        component = mount(SessionList, { target: document.body });
+        await tick();
+        expect(document.querySelector('a[href="/sessions/visible"]')).not.toBeNull();
+        expect(document.querySelector('a[href="/sessions/restored"]')).toBeNull();
+
+        index.mockResolvedValue({ sessions: [visible, restored], total: 2 });
+        stars.mockResolvedValue({ session_ids: ["visible", "restored"] });
+        if (trigger === "header Refresh") {
+          document.querySelector<HTMLButtonElement>('button[aria-label="Refresh data"]')!.click();
+        } else {
+          await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+        }
+        await vi.waitFor(() =>
+          expect(document.querySelector('a[href="/sessions/restored"]')).not.toBeNull(),
+        );
+      } finally {
+        await unmount(header);
+        sync.serverVersion = null;
+      }
+    },
+  );
 
   it("reloads the sidebar when starred-only is toggled", async () => {
     const load = vi.spyOn(sessions, "load").mockResolvedValue(undefined);

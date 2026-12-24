@@ -64,6 +64,7 @@ func TestStarSessionReturns503WhileWriterClosed(t *testing.T) {
 }
 
 func TestScopedUpgradeFreshnessStatusAndHeader(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "alpha", 2)
 	require.NoError(t, te.db.Update(t.Context(), func(tx *sql.Tx) error {
@@ -97,6 +98,7 @@ func TestScopedUpgradeFreshnessStatusAndHeader(t *testing.T) {
 }
 
 func TestStarredHandlers(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	te.seedSession(t, "s1", "alpha", 2)
 	te.seedSession(t, "s2", "beta", 2)
@@ -131,4 +133,38 @@ func TestStarredHandlers(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	list = decode[starredHandlerResponse](t, w)
 	assert.ElementsMatch(t, []string{"s1", "s2"}, list.SessionIDs)
+}
+
+func TestStarredSessionsHideTrashUntilRestore(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	te.seedSession(t, "s1", "alpha", 2)
+	te.seedSession(t, "s2", "beta", 2)
+	te.seedSession(t, "unstarred", "beta", 2)
+	for _, id := range []string{"s1", "s2"} {
+		w := te.put(t, "/api/v1/sessions/"+id+"/star", `{}`)
+		require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	}
+
+	check := func(detailStatus int, want ...string) {
+		t.Helper()
+		w := te.get(t, "/api/v1/starred")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.ElementsMatch(t, want, decode[starredHandlerResponse](t, w).SessionIDs)
+
+		w = te.get(t, "/api/v1/sessions?starred=true")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.ElementsMatch(t, want, orderedSessionIDs(decode[sessionListResponse](t, w).Sessions))
+
+		w = te.get(t, "/api/v1/sessions/s1")
+		assert.Equal(t, detailStatus, w.Code, w.Body.String())
+	}
+
+	check(http.StatusOK, "s1", "s2")
+	w := te.del(t, "/api/v1/sessions/s1")
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	check(http.StatusNotFound, "s2")
+	w = te.post(t, "/api/v1/sessions/s1/restore", `{}`)
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+	check(http.StatusOK, "s1", "s2")
 }

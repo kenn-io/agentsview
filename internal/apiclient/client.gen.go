@@ -26064,12 +26064,31 @@ func (g GetAPIV1SearchQuerySort) Validate() error {
 	}
 }
 
+// GetAPIV1SearchContentQueryOperation Search recorded file operations in tool input
+type GetAPIV1SearchContentQueryOperation string
+
+const (
+	Read  GetAPIV1SearchContentQueryOperation = "read"
+	Write GetAPIV1SearchContentQueryOperation = "write"
+)
+
+// Validate checks if the GetAPIV1SearchContentQueryOperation value is valid
+func (g GetAPIV1SearchContentQueryOperation) Validate() error {
+	switch g {
+	case Read, Write:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid GetAPIV1SearchContentQueryOperation value, got: %v", g))
+	}
+}
+
 // GetAPIV1SearchContentQueryMode Search mode
 type GetAPIV1SearchContentQueryMode string
 
 const (
 	Fts       GetAPIV1SearchContentQueryMode = "fts"
 	Hybrid    GetAPIV1SearchContentQueryMode = "hybrid"
+	Literal   GetAPIV1SearchContentQueryMode = "literal"
 	Regex     GetAPIV1SearchContentQueryMode = "regex"
 	Semantic  GetAPIV1SearchContentQueryMode = "semantic"
 	Substring GetAPIV1SearchContentQueryMode = "substring"
@@ -26079,7 +26098,7 @@ const (
 // Validate checks if the GetAPIV1SearchContentQueryMode value is valid
 func (g GetAPIV1SearchContentQueryMode) Validate() error {
 	switch g {
-	case Fts, Hybrid, Regex, Semantic, Substring, Terms:
+	case Fts, Hybrid, Literal, Regex, Semantic, Substring, Terms:
 		return nil
 	default:
 		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid GetAPIV1SearchContentQueryMode value, got: %v", g))
@@ -26649,6 +26668,9 @@ type GetAPIV1AnalyticsSignalSessionsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
+
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
 
@@ -26762,6 +26784,9 @@ type GetAPIV1AnalyticsSignalsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
+
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
 
@@ -26855,6 +26880,9 @@ type GetAPIV1AnalyticsSkillsQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
 
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
@@ -26959,6 +26987,9 @@ type GetAPIV1AnalyticsToolsQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
 
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
@@ -27283,6 +27314,9 @@ func (g GetAPIV1SearchQuery) Validate() error {
 }
 
 type GetAPIV1SearchContentQuery struct {
+	// Operation Search recorded file operations in tool input
+	Operation *GetAPIV1SearchContentQueryOperation `json:"operation,omitempty"`
+
 	// Pattern Pattern to search for; mutually exclusive with concepts
 	Pattern *string `json:"pattern,omitempty"`
 
@@ -27379,6 +27413,13 @@ type GetAPIV1SearchContentQuery struct {
 
 func (g GetAPIV1SearchContentQuery) Validate() error {
 	var errors runtime.ValidationErrors
+	if g.Operation != nil {
+		if v, ok := any(g.Operation).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Operation", err)
+			}
+		}
+	}
 	if g.Mode != nil {
 		if v, ok := any(g.Mode).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
@@ -27555,7 +27596,7 @@ type GetAPIV1SessionStatsQuery struct {
 	// Since Start of window
 	Since *string `json:"since,omitempty"`
 
-	// Until End of window
+	// Until End of window: a YYYY-MM-DD date includes that whole UTC day; a duration such as 28d or 24h, or an RFC3339 timestamp, sets an exact end. Defaults to now.
 	Until *string `json:"until,omitempty"`
 
 	// Agent Filter by agent
@@ -27739,6 +27780,9 @@ func (g GetAPIV1SessionsQuery) Validate() error {
 }
 
 type GetAPIV1SessionsIDMessagesQuery struct {
+	// IncludeDigests Include a digest for each message
+	IncludeDigests *bool `json:"include_digests,omitempty"`
+
 	// IncludeDialogue Include classified dialogue text keyed by message ordinal
 	IncludeDialogue *bool `json:"include_dialogue,omitempty"`
 
@@ -27850,6 +27894,9 @@ type GetAPIV1TrendsTermsQuery struct {
 
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
+
+	// ExcludeProject Exclude a project
+	ExcludeProject *string `json:"exclude_project,omitempty"`
 
 	// GitBranch Filter by branch name; multiple names use the branch list separator, and legacy project-qualified values remain accepted
 	GitBranch *string `json:"git_branch,omitempty"`
@@ -32819,6 +32866,7 @@ type DBContentMatch struct {
 	ContextAfter    []DBMessage         `json:"context_after,omitempty"`
 	ContextBefore   []DBMessage         `json:"context_before,omitempty"`
 	DisplayName     *string             `json:"display_name" validate:"required"`
+	FilePath        *string             `json:"file_path,omitempty"`
 	IsSidechain     *bool               `json:"is_sidechain,omitempty"`
 	IsSystem        *bool               `json:"is_system,omitempty"`
 
@@ -32826,10 +32874,11 @@ type DBContentMatch struct {
 	Location string `json:"location" validate:"required"`
 	Machine  string `json:"machine" validate:"required"`
 
-	// MatchedWords Number of retained query words the match holds in ranked word search; unquoted stop words are dropped. Zero for other searches.
+	// MatchedWords Number of retained query words the match holds in ranked word search; unquoted stop words are dropped, except in default SQLite searches containing Chinese, Japanese, or Korean text. Zero for other searches.
 	MatchedWords    int64    `json:"matched_words"`
 	Ordinal         int64    `json:"ordinal"`
 	OrdinalRange    []int64  `json:"ordinal_range" validate:"required"`
+	Outcome         *string  `json:"outcome,omitempty"`
 	ParentSessionID *string  `json:"parent_session_id,omitempty"`
 	Project         string   `json:"project" validate:"required"`
 	Relationship    *string  `json:"relationship,omitempty"`
@@ -33979,6 +34028,7 @@ type DBToolCall struct {
 	CallIndex           int64               `json:"call_index"`
 	Category            string              `json:"category" validate:"required"`
 	Commands            []string            `json:"commands,omitempty"`
+	FilePath            *string             `json:"file_path,omitempty"`
 	InputJSON           *string             `json:"input_json,omitempty"`
 	ResultContent       *string             `json:"result_content,omitempty"`
 	ResultContentLength *int64              `json:"result_content_length,omitempty"`
@@ -35277,6 +35327,7 @@ func (r RawsyncSourceHeadStatus) Validate() error {
 
 type RawsyncStatus struct {
 	ActiveDeviceCount int64                      `json:"active_device_count"`
+	DerivationEnabled *bool                      `json:"derivation_enabled,omitempty"`
 	Devices           []RawsyncDeviceStatus      `json:"devices" validate:"required"`
 	ParseJobs         RawsyncParseJobCounts      `json:"parse_jobs"`
 	SourceHeads       []RawsyncSourceHeadStatus  `json:"source_heads" validate:"required"`
@@ -35554,6 +35605,7 @@ type RemotesyncArchiveRequest struct {
 	InstallationID          *string                 `json:"installation_id,omitempty"`
 	OriginMetadataSupported *bool                   `json:"origin_metadata_supported,omitempty"`
 	ProviderExtraFiles      map[string][]string     `json:"provider_extra_files,omitempty"`
+	UnsupportedAgents       []string                `json:"unsupported_agents,omitempty"`
 }
 
 func (r RemotesyncArchiveRequest) Validate() error {
@@ -35655,6 +35707,7 @@ type RemotesyncTargetSet struct {
 	InstallationID          *string             `json:"installation_id,omitempty"`
 	OriginMetadataSupported *bool               `json:"origin_metadata_supported,omitempty"`
 	ProviderExtraFiles      map[string][]string `json:"provider_extra_files,omitempty"`
+	UnsupportedAgents       []string            `json:"unsupported_agents,omitempty"`
 }
 
 type ResolveSessionIDsResponse struct {
@@ -36315,9 +36368,12 @@ type SettingsResponse struct {
 	AuthToken              *string                        `json:"auth_token,omitempty"`
 	BackgroundSyncInterval string                         `json:"background_sync_interval" validate:"required"`
 	ChartPalette           string                         `json:"chart_palette" validate:"required"`
-	DisabledAgents         []string                       `json:"disabled_agents" validate:"required"`
-	GithubConfigured       bool                           `json:"github_configured"`
-	Host                   string                         `json:"host" validate:"required"`
+
+	// DisableUpdateCheck Whether automatic update checks are turned off
+	DisableUpdateCheck bool     `json:"disable_update_check"`
+	DisabledAgents     []string `json:"disabled_agents" validate:"required"`
+	GithubConfigured   bool     `json:"github_configured"`
+	Host               string   `json:"host" validate:"required"`
 
 	// InsightDefaultAgent Agent CLI used when an insight generation request does not choose one
 	InsightDefaultAgent            string                    `json:"insight_default_agent" validate:"required"`
@@ -36412,13 +36468,16 @@ func (s SettingsResponse) Validate() error {
 }
 
 type SettingsUpdateRequest struct {
-	AgentHomes             map[string][]string                   `json:"agent_homes,omitempty"`
-	ArchiveContent         *SettingsUpdateRequestArchiveContent  `json:"archive_content,omitempty"`
-	AuthToken              *string                               `json:"auth_token,omitempty"`
-	BackgroundSyncInterval *string                               `json:"background_sync_interval,omitempty"`
-	ChartPalette           *string                               `json:"chart_palette,omitempty"`
-	DisabledAgents         []string                              `json:"disabled_agents,omitempty"`
-	FrictionEnabled        *SettingsUpdateRequestFrictionEnabled `json:"friction_enabled,omitempty"`
+	AgentHomes             map[string][]string                  `json:"agent_homes,omitempty"`
+	ArchiveContent         *SettingsUpdateRequestArchiveContent `json:"archive_content,omitempty"`
+	AuthToken              *string                              `json:"auth_token,omitempty"`
+	BackgroundSyncInterval *string                              `json:"background_sync_interval,omitempty"`
+	ChartPalette           *string                              `json:"chart_palette,omitempty"`
+
+	// DisableUpdateCheck Turns automatic update checks off or on
+	DisableUpdateCheck *bool                                 `json:"disable_update_check,omitempty"`
+	DisabledAgents     []string                              `json:"disabled_agents,omitempty"`
+	FrictionEnabled    *SettingsUpdateRequestFrictionEnabled `json:"friction_enabled,omitempty"`
 
 	// FrictionRunDate With friction_enabled, a digest date (YYYY-MM-DD) the caller will run next; the update is refused unless it is a complete day in the server's friction time zone
 	FrictionRunDate                *string              `json:"friction_run_date,omitempty"`
@@ -36626,6 +36685,7 @@ type SyncSyncStats struct {
 	LinksUpdated   *int64                  `json:"links_updated,omitempty"`
 	OrphanedCopied *int64                  `json:"orphaned_copied,omitempty"`
 	RebuildPhases  []SyncRebuildPhaseStats `json:"rebuild_phases,omitempty"`
+	RebuildRefused *string                 `json:"rebuild_refused,omitempty"`
 	Skipped        int64                   `json:"skipped"`
 	Synced         int64                   `json:"synced"`
 	TitlesUpdated  *int64                  `json:"titles_updated,omitempty"`

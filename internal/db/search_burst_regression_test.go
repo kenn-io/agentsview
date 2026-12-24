@@ -140,8 +140,10 @@ func TestContentScanLaneIsolation(t *testing.T) {
 }
 
 func TestSearchEmptyFTSQueryDoesNotWaitForCapacity(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
+	ftsSyntaxDB() // its connection goroutine must start outside the bubble
 	synctest.Test(t, func(t *testing.T) {
 		for range ftsSearchSlots {
 			release, err := d.acquireFTSLane(t.Context())

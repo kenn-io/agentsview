@@ -75,6 +75,7 @@ func runGeminiParserTest(t *testing.T, content string) (*ParsedSession, []Parsed
 }
 
 func TestParseGeminiSession_Basic(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "gemini/standard_session.json")
 	sess, msgs := runGeminiParserTest(t, content)
 
@@ -91,6 +92,7 @@ func TestParseGeminiSession_Basic(t *testing.T) {
 }
 
 func TestParseGeminiSession_JSONLStream(t *testing.T) {
+	t.Parallel()
 	content := strings.Join([]string{
 		`{"sessionId":"sess-jsonl-1","projectHash":"hash","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:12:42.783Z","kind":"main"}`,
 		`{"id":"u1","timestamp":"2026-04-23T16:12:43.085Z","type":"user","content":[{"text":"Fix the import path"}]}`,
@@ -160,6 +162,7 @@ func TestGeminiProviderMissingSessionIDIsUnsupportedSource(t *testing.T) {
 }
 
 func TestParseGeminiSession_JSONLStreamLargeRecord(t *testing.T) {
+	t.Parallel()
 	largeContent := strings.Repeat("x", 16*1024*1024+1)
 	content := strings.Join([]string{
 		`{"sessionId":"sess-jsonl-large","projectHash":"hash","startTime":"2026-04-23T16:12:42.783Z","lastUpdated":"2026-04-23T16:12:42.783Z","kind":"main"}`,
@@ -328,6 +331,7 @@ func TestParseGeminiSession_ToolCalls(t *testing.T) {
 }
 
 func TestParseGeminiSession_ThinkingWithText(t *testing.T) {
+	t.Parallel()
 	content := loadFixture(t, "gemini/thinking_only.json")
 	_, msgs := runGeminiParserTest(t, content)
 
@@ -698,4 +702,74 @@ func TestParseGeminiSession_Summary(t *testing.T) {
 			assert.Equal(t, "Fix the import path", sess.FirstMessage)
 		})
 	}
+}
+
+func TestParseGeminiSession_ToolErrors(t *testing.T) {
+	content := loadFixture(t, "data-version-corpus/gemini/tmp/project/chats/session-2026-06-20T12-00-errors.json")
+	sess, msgs := runGeminiParserTest(t, content)
+	require.NotNil(t, sess)
+	assert.Equal(t, "gemini:tool-errors", sess.ID)
+	require.Len(t, msgs, 2)
+	results := msgs[1].ToolResults
+	require.Len(t, results, 2)
+	for i, want := range []struct{ id, text string }{{"read", "File not found"}, {"run", "Running tests\nUser cancelled"}} {
+		assert.Equal(t, want.id, results[i].ToolUseID)
+		assert.Equal(t, "errored", results[i].Status)
+		assert.Equal(t, "functionResponse", results[i].Source)
+		assert.Equal(t, want.text, results[i].DecodedContent())
+		assert.Equal(t, len(want.text), results[i].ContentLength)
+	}
+}
+
+func TestGeminiRewind(t *testing.T) {
+	sess, msgs, err := parseGeminiTestSession(t, "testdata/data-version-corpus/gemini/tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl", "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	assert.Equal(t, "replacement", msgs[3].Content)
+	for _, msg := range msgs[1:3] {
+		assert.True(t, msg.IsSystem)
+		assert.NotEmpty(t, msg.Content)
+	}
+	assert.Equal(t, 50, msgs[2].ContextTokens)
+	assert.Equal(t, 12, msgs[2].OutputTokens)
+}
+
+func TestGeminiRewindToInfo(t *testing.T) {
+	t.Parallel()
+	content := `{"sessionId":"rewind","startTime":"2026-06-21T12:00:00Z"}
+{"id":"first","type":"user","content":"kept"}
+{"id":"notice","type":"info"}
+{"id":"second","type":"user","content":"discard"}
+{"$rewindTo":"notice"}`
+	_, msgs, err := parseGeminiTestSession(t, createTestFile(t, "session.jsonl", content), "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.False(t, msgs[0].IsSystem)
+	assert.Equal(t, SourceSubtypeWithdrawn, msgs[1].SourceSubtype)
+}
+
+func TestGeminiImagePrompt(t *testing.T) {
+	s, msgs, err := parseGeminiTestSession(t, "testdata/data-version-corpus/gemini/tmp/project/chats/session-2026-12-21T12-00-images.json", "project", "local")
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.NotEmpty(t, msgs)
+	assert.Equal(t, "[image]", msgs[0].Content)
+	assert.Equal(t, 1, s.UserMessageCount)
+	assert.Equal(t, "[image]", s.FirstMessage)
+}
+
+func TestGeminiImageWithFileReference(t *testing.T) {
+	_, msgs := runGeminiParserTest(t, `{"sessionId":"mixed","messages":[{"type":"user","displayContent":"review @notes.txt","content":[{"text":"review"},{"text":"--- Content from referenced files ---"},{"text":"file contents"},{"inlineData":{"mimeType":"image/png","data":"AQ=="}}]}]}`)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "review @notes.txt", msgs[0].Content)
+	assert.Equal(t, RoleTool, msgs[1].Role)
+	assert.Equal(t, "--- Content from referenced files ---\n\nfile contents\n\n[image]", msgs[1].Content)
+}
+
+func TestGeminiSkillName(t *testing.T) {
+	t.Parallel()
+	_, _, _, calls, _ := extractGeminiContent(gjson.Parse(`{"toolCalls":[{"name":"activate_skill","args":{"name":"review"}}]}`))
+	require.Len(t, calls, 1)
+	assert.Equal(t, "review", calls[0].SkillName)
 }

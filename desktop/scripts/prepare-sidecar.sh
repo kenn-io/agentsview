@@ -168,16 +168,18 @@ main() {
     ext=".exe"
   fi
 
-  local version commit build_date ldflags tmp_dir build_bin
+  local version commit build_date ldflags build_bin
   version="$(resolve_version)"
   patch_tauri_version "$version"
   commit="$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "unknown")"
   build_date="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
   ldflags="-X main.version=$version -X main.commit=$commit -X main.buildDate=$build_date -s -w"
 
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "${tmp_dir:-}"' EXIT
-  build_bin="$tmp_dir/agentsview$ext"
+  # Global, not local: the EXIT trap runs after main returns, when a local
+  # would already be out of scope.
+  sidecar_tmp_dir="$(mktemp -d)"
+  trap 'rm -rf "${sidecar_tmp_dir:-}"' EXIT
+  build_bin="$sidecar_tmp_dir/agentsview$ext"
   restore_pricing_snapshot
 
   local build_flags=(-tags fts5 -ldflags "$ldflags")

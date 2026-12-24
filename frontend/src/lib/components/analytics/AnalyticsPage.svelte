@@ -52,6 +52,7 @@
   import { exportAnalyticsCSV } from "../../utils/csv-export.js";
   import RefreshControl from "../shared/RefreshControl.svelte";
   import { m } from "../../i18n/index.js";
+  import { AnalyticsService } from "../../api/generated/index.js";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
 
   interface Props {
@@ -264,7 +265,7 @@
       (!outcomeTotals.includePullRequests || outcomeTotals.pullRequestLookupFailed)
       ? outcomeTotals.load(outcomeWindow)
       : undefined;
-    if (!router.isRootPath && !suppressSessionDateRefresh) {
+    if (!router.isRootPath && !suppressSessionDateRefresh && (!hasSessionDateParams(router.params) || parseSessionAnalyticsWindowDays(router.params[SESSION_ANALYTICS_WINDOW_PARAM]) !== null)) {
       const state = currentAnalyticsPanelDate();
       if (state && !analyticsDateYokeIsClear()) {
         yokedDates.updateFromPanel(state);
@@ -319,16 +320,34 @@
   const modelItems = $derived(
     modelPickerItems(knownModels, analytics.model, analytics.modelAliases),
   );
-  function handleExportCSV() {
-    exportAnalyticsCSV({
-      from: analytics.from,
-      to: analytics.to,
+  let exporting = $state(false);
+
+  async function handleExportCSV() {
+    const day = analytics.selectedDate;
+    const data = {
+      from: day ?? analytics.from,
+      to: day ?? analytics.to,
       summary: analytics.summary,
       activity: analytics.activity,
       projects: analytics.projects,
       tools: analytics.tools,
       velocity: analytics.velocity,
-    });
+      activityFailed: false,
+    };
+    // The timeline keeps the full range while a day is selected, so the
+    // day's Activity table needs its own read.
+    if (day) {
+      exporting = true;
+      data.activity = await AnalyticsService.getApiV1AnalyticsActivity({
+        ...analytics.filterParams(),
+        granularity: "day",
+      }).catch(() => {
+        data.activityFailed = true;
+        return null;
+      });
+      exporting = false;
+    }
+    exportAnalyticsCSV(data);
   }
 
   let unsubEvents: (() => void) | undefined;
@@ -391,6 +410,7 @@
       timezone: analytics.timezone,
       agent: analytics.agent || undefined,
       includeProject: analytics.project ? [analytics.project] : undefined,
+      excludeProject: analytics.excludeUnknownProject ? ["unknown"] : undefined,
       includeOneShot: analytics.includeOneShot,
       includeAutomated: analytics.includeAutomated,
     };
@@ -429,6 +449,7 @@
   $effect(() => {
     if (sessions.machineFilterPending) return;
     const headerProject = sessions.filters.project;
+    const hideUnknownProject = sessions.filters.hideUnknownProject;
     const headerMachine = sessions.filters.machine;
     const headerBranch = sessions.filters.branch;
     const headerAgent = sessions.filters.agent;
@@ -440,6 +461,7 @@
       sessions.filters.includeOneShot;
     const headerIncludeAutomated =
       sessions.filters.includeAutomated;
+    const headerDay = sessions.listDay;
 
     const curProject = untrack(() => analytics.project);
     const curMachine = untrack(() => analytics.machine);
@@ -461,10 +483,20 @@
     const curAutomatedScope = untrack(
       () => analytics.automatedScope,
     );
+    const curSelectedDate = untrack(() => analytics.selectedDate);
 
     let changed = false;
+    // A heatmap day lasts only while the session list still shows it.
+    if (curSelectedDate !== null && headerDay !== curSelectedDate) {
+      analytics.selectedDate = null;
+      changed = true;
+    }
     if (curProject !== headerProject) {
       analytics.project = headerProject;
+      changed = true;
+    }
+    if (untrack(() => analytics.hideUnknownProject) !== hideUnknownProject) {
+      analytics.hideUnknownProject = hideUnknownProject;
       changed = true;
     }
     if (curMachine !== headerMachine) {
@@ -535,7 +567,7 @@
         }
         lastAnalyticsDateUrlSignature = "root-landing";
         analyticsDateUrlInitRan = false;
-        analyticsDateUrlInitComplete = false;
+        analyticsDateUrlInitComplete = true;
         sessionDateIntentEstablished = false;
         return;
       }
@@ -625,7 +657,7 @@
       if (dateChanged) {
         sessionDateIntentEstablished = true;
         changed = applyAnalyticsPanelDate(state);
-        sessionChanged = syncSessionFiltersForDateState(state);
+        sessionChanged = windowDays !== null && syncSessionFiltersForDateState(state);
         yokedDates.updateFromPanel(state);
       }
       if (changed || initialHydration) {
@@ -699,7 +731,7 @@
       onToggle={(name) => analytics.toggleModel(name)}
       onSelectAll={() => analytics.clearModel()}
     />
-    <button class="export-btn" onclick={handleExportCSV}>
+    <button class="export-btn" onclick={handleExportCSV} disabled={analytics.isQuerying || exporting}>
       {m.analytics_export_csv()}
     </button>
   </div>
@@ -708,7 +740,6 @@
 
   <div
     class="analytics-content"
-    class:querying={analytics.isQuerying}
     aria-busy={analytics.isQuerying}
     {@attach overlayScrollbars({ axis: "y", host: analyticsPageEl })}
   >
@@ -855,7 +886,6 @@
     font-size: 11px;
     font-weight: 500;
     color: var(--text-muted);
-    cursor: pointer;
     transition: background 0.1s, color 0.1s;
     margin-left: auto;
   }
@@ -873,11 +903,6 @@
     flex-direction: column;
     gap: 16px;
     position: relative;
-    transition: opacity 0.12s;
-  }
-
-  .analytics-content.querying {
-    opacity: 0.88;
   }
 
   .analytics-unavailable {

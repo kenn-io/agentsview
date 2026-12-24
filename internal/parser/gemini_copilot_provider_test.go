@@ -16,6 +16,7 @@ import (
 )
 
 func TestGeminiProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "gemini-provider"
 	sourcePath := filepath.Join(
@@ -47,7 +48,7 @@ func TestGeminiProviderSourceMethods(t *testing.T) {
 	require.Len(t, plan.Roots, 2)
 	assert.Equal(t, filepath.Join(root, "tmp"), plan.Roots[0].Path)
 	assert.True(t, plan.Roots[0].Recursive)
-	assert.Equal(t, []string{"session-*.json", "session-*.jsonl"}, plan.Roots[0].IncludeGlobs)
+	assert.Equal(t, []string{"session-*.json", "*.jsonl"}, plan.Roots[0].IncludeGlobs)
 	assert.Equal(t, root, plan.Roots[1].Path)
 	assert.False(t, plan.Roots[1].Recursive)
 	assert.Equal(t, []string{"projects.json", "trustedFolders.json"}, plan.Roots[1].IncludeGlobs)
@@ -99,9 +100,9 @@ func TestGeminiProviderDiscoverEmptyRootSkipsProjectMap(t *testing.T) {
 
 	projectMapBuilds := 0
 	orig := buildGeminiProjectMap
-	buildGeminiProjectMap = func(string) map[string]string {
+	buildGeminiProjectMap = func(string) map[string]GeminiProject {
 		projectMapBuilds++
-		return map[string]string{}
+		return map[string]GeminiProject{}
 	}
 	t.Cleanup(func() { buildGeminiProjectMap = orig })
 
@@ -182,9 +183,9 @@ func TestGeminiProviderDiscoverEachBuildsOneProjectMapForSessions(t *testing.T) 
 func TestGeminiProviderReconciliationProjectMapWorkIsArchiveBounded(t *testing.T) {
 	var projectMapBuilds int
 	orig := buildGeminiProjectMap
-	buildGeminiProjectMap = func(string) map[string]string {
+	buildGeminiProjectMap = func(string) map[string]GeminiProject {
 		projectMapBuilds++
-		return map[string]string{}
+		return map[string]GeminiProject{}
 	}
 	t.Cleanup(func() { buildGeminiProjectMap = orig })
 
@@ -229,6 +230,7 @@ func TestGeminiProviderReconciliationProjectMapWorkIsArchiveBounded(t *testing.T
 }
 
 func TestGeminiProviderProjectMetadataChangesClassifyAndFingerprint(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "gemini-project-metadata"
 	projectsPath := filepath.Join(root, "projects.json")
@@ -379,6 +381,7 @@ func fingerprintSource(t *testing.T, provider Provider, source SourceRef) Source
 // must resolve the same on-disk project so a metadata-scoped fingerprint
 // cannot drift between the two callers.
 func TestGeminiProviderFingerprintMatchesReconstructedSource(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "gemini-reconstructed"
 	writeSourceFile(t, filepath.Join(root, "projects.json"),
@@ -430,6 +433,7 @@ func TestGeminiProviderFingerprintMatchesReconstructedSource(t *testing.T) {
 }
 
 func TestGeminiProviderParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "gemini-provider"
 	sourcePath := filepath.Join(
@@ -577,6 +581,7 @@ func TestGeminiProviderStreamingDiscoveryPropagatesProjectSymlinkErrors(t *testi
 }
 
 func TestCopilotProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	barePath := filepath.Join(root, copilotStateDir, "copilot-provider.jsonl")
 	dirEvents := filepath.Join(root, copilotStateDir, "copilot-provider", "events.jsonl")
@@ -689,4 +694,83 @@ func TestCopilotProviderSourceMethods(t *testing.T) {
 	assert.Len(t, result.Result.Messages, 2)
 	require.Len(t, result.Result.UsageEvents, 1)
 	assert.Equal(t, "gpt-5", result.Result.UsageEvents[0].Model)
+}
+
+func TestGeminiSubagentSources(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "tmp", "atlas", "chats", "parent01")
+	path := filepath.Join(dir, "worker01.jsonl")
+	writeSourceFile(t, path, `{"sessionId":"worker01","projectHash":"atlas","startTime":"2026-12-20T13:30:00Z"}
+{"id":"u1","timestamp":"2026-12-20T13:30:01Z","type":"user","content":"Read the file"}
+`)
+	for _, name := range []string{"notes.json", "worker02/deeper.jsonl"} {
+		writeSourceFile(t, filepath.Join(dir, name), "{}\n")
+	}
+	s := newGeminiSourceSet([]string{root})
+	refs, err := s.Discover(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []string{path}, sourceDisplayPaths(refs))
+	var streamed []string
+	err = s.DiscoverEach(t.Context(), func(ref SourceRef) error { streamed = append(streamed, ref.DisplayPath); return nil })
+	require.NoError(t, err)
+	assert.Equal(t, []string{path}, streamed)
+	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	out, err := provider.Parse(t.Context(), ParseRequest{Source: refs[0]})
+	require.NoError(t, err)
+	require.Len(t, out.Results, 1)
+	sess := out.Results[0].Result.Session
+	assert.Equal(t, "gemini:parent01", sess.ParentSessionID)
+	assert.Equal(t, RelSubagent, sess.RelationshipType)
+	assert.Equal(t, "atlas", sess.Project)
+	require.NoError(t, os.Remove(path))
+	changed, err := s.SourcesForChangedPath(t.Context(), ChangedPathRequest{Path: path, EventKind: "remove", WatchRoot: root})
+	require.NoError(t, err)
+	assert.Equal(t, []string{path}, sourceDisplayPaths(changed))
+}
+
+func TestGeminiProviderCwd(t *testing.T) {
+	root := t.TempDir()
+	writeSourceFile(t, filepath.Join(root, "projects.json"), `{"projects":{"/projects/shop":"named"}}`)
+	writeSourceFile(t, filepath.Join(root, "trustedFolders.json"), `{"trustedFolders":["/projects/docs"]}`)
+	folders := map[string]string{"named": "/projects/shop", geminiPathHash("/projects/shop"): "/projects/shop", geminiPathHash("/projects/docs"): "/projects/docs", "unmapped": ""}
+	for dir := range folders {
+		writeSourceFile(t, filepath.Join(root, "tmp", dir, geminiChatsDir, "session-2026-06-19T12-00-test.json"), `{"sessionId":"test","messages":[{"type":"user","content":"hello"}]}`)
+	}
+	provider, ok := NewProvider(AgentGemini, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+	p := provider.(*geminiProvider)
+	ctx := t.Context()
+	check := func(source SourceRef) string {
+		dir := filepath.Base(filepath.Dir(filepath.Dir(source.DisplayPath)))
+		require.Contains(t, folders, dir)
+		outcome, err := p.Parse(ctx, ParseRequest{Source: source})
+		require.NoError(t, err)
+		require.Len(t, outcome.Results, 1)
+		assert.Equal(t, folders[dir], outcome.Results[0].Result.Session.Cwd, dir)
+		return dir
+	}
+	sources, err := p.Discover(ctx)
+	require.NoError(t, err)
+	require.Len(t, sources, len(folders))
+	for _, src := range sources {
+		check(src)
+	}
+	count := 0
+	err = p.DiscoverEach(ctx, func(src SourceRef) error {
+		count++
+		dir := check(src)
+		state, hasState := p.ReconciliationSourceState(ctx, src)
+		assert.Equal(t, folders[dir] != "", hasState)
+		restored, ok, err := p.SourceForReconciliation(ctx, src.DisplayPath, src.ProjectHint)
+		require.NoError(t, err)
+		require.True(t, ok)
+		if hasState {
+			require.NoError(t, p.ApplyReconciliationSourceState(ctx, &restored, state))
+		}
+		check(restored)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, len(folders), count)
 }

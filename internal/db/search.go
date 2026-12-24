@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -395,6 +396,15 @@ type SearchFilter struct {
 	Limit    int
 }
 
+// SearchSessionPredicates scopes message, image, and session name matches.
+func (b *QueryBuilder) SearchSessionPredicates(f SearchFilter, prefix string) []string {
+	var preds []string
+	if pred := b.ProjectPredicate(prefix+"project", f.Project, true); pred != "" {
+		preds = append(preds, pred)
+	}
+	return append(preds, b.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return prefix + col })...)
+}
+
 // Slot identifies an exact search selection.
 func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 
@@ -452,6 +462,9 @@ func (db *DB) Search(
 		return db.search(ctx, f, cjk)
 	}
 	key := fmt.Sprintf("%s|%t", f.Slot(), cjk)
+	if !cjk && lexical.ContainsUnspaced(f.Query) {
+		key += "|literal"
+	}
 	version := db.searchVersion(ctx, cjk)
 	if version == "" {
 		return db.search(ctx, f, cjk)
@@ -476,14 +489,9 @@ func searchRecencyCandidates(
 		return nil, nil, nil
 	}
 	sessionWhere := []string{"s.deleted_at IS NULL"}
-	var sessionArgs []any
-	if f.Project != "" {
-		sessionWhere = append(sessionWhere, "s.project = ?")
-		sessionArgs = append(sessionArgs, f.Project)
-	}
-	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	sessionWhere = append(sessionWhere, dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col })...)
-	sessionArgs = append(sessionArgs, dateBuilder.Args()...)
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	sessionWhere = append(sessionWhere, b.SearchSessionPredicates(f, "s.")...)
+	sessionArgs := b.Args()
 	querySQL := fmt.Sprintf(`SELECT s.id, s.message_count FROM sessions s WHERE %s ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, s.id ASC LIMIT %d`, strings.Join(sessionWhere, " AND "), size)
 	rows, err := tx.QueryContext(ctx, querySQL, sessionArgs...)
 	if err != nil {
@@ -636,6 +644,7 @@ func (db *DB) searchAttempt(
 	if err != nil {
 		return SearchPage{}, false, false, err
 	}
+	literal := len(ftsQuery.literals) != 0
 	f.Query = ftsQuery.match
 
 	// ORDER BY for the outer query. FTS5 ranks are negative (lower = better),
@@ -647,6 +656,10 @@ func (db *DB) searchAttempt(
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
 	orderBy := "rank ASC, (match_pos = 0) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
 	matchPosSQL := "CASE WHEN agentsview_terms_contains(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query) THEN max(instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query)), 1) ELSE 0 END"
+	if len(ftsQuery.literals) == 1 && uncasedUnspacedTerm(ftsQuery.plain) {
+		// Every candidate already contains this term.
+		matchPosSQL = "max(instr(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query), 1)"
+	}
 	if f.Sort == "recency" {
 		orderBy = "julianday(session_ended_at) DESC, session_id ASC"
 		matchPosSQL = "0"
@@ -657,34 +670,27 @@ func (db *DB) searchAttempt(
 	if hasFTSColumnFilter(f.Query) {
 		matchSQL = "messages_fts MATCH ?"
 	}
+	ftsArgs := []any{f.Query}
+	wordRows := "SELECT rowid FROM messages_fts WHERE " + matchSQL
+	if literal {
+		matchSQL, ftsArgs = ftsQuery.where("CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END", "m2.id", wordRows)
+	}
 	innerWhere := []string{
 		matchSQL,
 		"s2.deleted_at IS NULL",
 		"m2.is_system = 0",
 		SystemPrefixSQL("m2.content", "m2.role"),
 	}
-	ftsArgs := []any{f.Query} // args for one copy of innerWhere
 
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	innerWhere = append(innerWhere, b.SearchSessionPredicates(f, "s2.")...)
+	ftsArgs = append(ftsArgs, b.Args()...)
+	nameBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	nameProjectClause := ""
-	var nameProjectArgs []any
-	if f.Project != "" {
-		innerWhere = append(innerWhere, "s2.project = ?")
-		ftsArgs = append(ftsArgs, f.Project)
-		nameProjectClause = "AND s.project = ?"
-		nameProjectArgs = []any{f.Project}
+	if predicates := nameBuilder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		nameProjectClause = " AND " + strings.Join(predicates, " AND ")
 	}
-
-	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	datePreds := dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s2." + col })
-	innerWhere = append(innerWhere, datePreds...)
-	ftsArgs = append(ftsArgs, dateBuilder.Args()...)
-	nameDateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	var nameProjectClauseSb394 strings.Builder
-	for _, pred := range nameDateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col }) {
-		nameProjectClauseSb394.WriteString(" AND " + pred)
-	}
-	nameProjectClause += nameProjectClauseSb394.String()
-	nameProjectArgs = append(nameProjectArgs, nameDateBuilder.Args()...)
+	nameProjectArgs := nameBuilder.Args()
 
 	innerWhereSQL := strings.Join(innerWhere, " AND ")
 	// Strip FTS quoting before substring operations. PrepareFTSQuery wraps
@@ -713,6 +719,9 @@ func (db *DB) searchAttempt(
 	f.Cursor = max(f.Cursor, 0)
 	required := f.Cursor + f.Limit + 1
 	if shortlist > 0 && f.Sort == "recency" && !cjk && !hasFTSColumnFilter(f.Query) {
+		if literal {
+			shortlist = min(shortlist, 4*required)
+		}
 		candidates, messageCounts, err := searchRecencyCandidates(ctx, tx, f, required, shortlist)
 		if err != nil {
 			return SearchPage{}, false, false, err
@@ -724,7 +733,7 @@ func (db *DB) searchAttempt(
 	// A shortlist shorter than asked for holds every eligible session.
 	exhausted := len(recentIDs) < shortlist
 	// Rare words are cheaper to read straight from the index.
-	if len(recentIDs) > 0 {
+	if !literal && len(recentIDs) > 0 {
 		_, rare, err := ftsProbeMatch(ctx, tx, "rendered", f.Query, wordRareProbeLimit)
 		if err != nil {
 			return SearchPage{}, false, false, err
@@ -767,7 +776,7 @@ func (db *DB) searchAttempt(
 	var walk *searchRankWalk
 	var tierOnly bool
 	floor := int64(math.MinInt64)
-	if f.Sort != "recency" {
+	if !literal && f.Sort != "recency" {
 		floor, err = searchTierFloor(ctx, tx, ftsQuery.table, matchSQL, f.Query, innerWhereSQL, ftsArgs, warmPostings)
 		if err != nil {
 			return SearchPage{}, false, false, err
@@ -777,7 +786,7 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false, err
 		}
 	}
-	if walk == nil && !walked && len(recentIDs) == 0 && floor == math.MinInt64 {
+	if !literal && walk == nil && !walked && len(recentIDs) == 0 && floor == math.MinInt64 {
 		warmPostings()
 	}
 	bestTier, rowTier, imageTier, nameTier := "0", "0", "0", "0"
@@ -803,6 +812,19 @@ func (db *DB) searchAttempt(
 					JOIN messages m2 ON messages_fts.rowid = m2.id
 					JOIN sessions s2 ON m2.session_id = s2.id`
 	bestRowsWhere := innerWhereSQL
+	bestRank := "rank"
+	if literal {
+		bestRowsFrom = "FROM messages m2 JOIN sessions s2 ON m2.session_id = s2.id"
+		bestRank = "-1.0"
+		if match := ftsQuery.trigramQuery(); len(recentIDs) == 0 && match != "" && db.hasSubstringIndex(ctx, tx) {
+			// The index omits rendered tool and thinking text. Check non-user
+			// messages with separate dialogue directly so those hits survive.
+			bestRowsWhere += ` AND m2.id IN (SELECT rowid FROM message_trigram_fts WHERE message_trigram_fts MATCH ?
+				UNION ALL SELECT id FROM messages WHERE dialogue_text IS NOT NULL AND role <> 'user'
+				UNION ALL ` + wordRows + `)`
+			ftsArgs = append(ftsArgs, match, f.Query)
+		}
+	}
 	switch {
 	case walked:
 		// CROSS JOIN keeps one text search outermost and drops other sessions'
@@ -813,6 +835,8 @@ func (db *DB) searchAttempt(
 					CROSS JOIN sessions s2 ON s2.id = m2.session_id`
 		bestRowsWhere += ` AND messages_fts.rowid BETWEEN
 			(SELECT min(id) FROM content_word_batch) AND (SELECT max(id) FROM content_word_batch)`
+	case literal && len(recentIDs) > 0:
+		bestRowsFrom = "FROM recent_page CROSS JOIN messages m2 ON m2.session_id = recent_page.id JOIN sessions s2 ON s2.id = m2.session_id"
 	case len(recentIDs) > 0:
 		bestRowsWhere += ` AND m2.session_id IN (SELECT id FROM recent_page)`
 	case tierOnly:
@@ -824,14 +848,14 @@ func (db *DB) searchAttempt(
 		args = append(args, floor)
 	}
 	bestPhraseOrder := "0"
-	if f.Sort != "recency" {
+	if f.Sort != "recency" && len(ftsQuery.literals) != 1 {
 		bestPhraseOrder = "(agentsview_terms_contains(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END, ?) = 0)"
 		args = append(args, plainQuery)
 	}
 	withSQL := `WITH ` + recentPageCTE + `ranked_rows AS MATERIALIZED (
-				SELECT m2.session_id, messages_fts.rowid AS best_rowid, m2.ordinal AS best_ordinal,
-					rank AS best_rank,
-					RANK() OVER (PARTITION BY m2.session_id ORDER BY ` + bestTier + ` ASC, rank ASC) AS rank_order
+				SELECT m2.session_id, m2.id AS best_rowid, m2.ordinal AS best_ordinal,
+					` + bestRank + ` AS best_rank,
+					RANK() OVER (PARTITION BY m2.session_id ORDER BY ` + bestTier + ` ASC, ` + bestRank + ` ASC) AS rank_order
 				` + bestRowsFrom + ` WHERE ` + bestRowsWhere + `
 			), best_rows AS MATERIALIZED (
 				SELECT session_id, best_rowid, best_ordinal, best_rank FROM (
@@ -863,16 +887,24 @@ func (db *DB) searchAttempt(
 		// CROSS JOIN looks up only the candidates, whatever index exists.
 		nameSource = "recent_page CROSS JOIN sessions s ON s.id = recent_page.id"
 	}
+	imageRank, imageFrom, imageWhere := "messages_fts.rank", "messages_fts JOIN image_text_cache c ON c.rowid=messages_fts.rowid", "messages_fts MATCH ?"
+	imageArgs := []any{f.Query}
+	imageSnippet := fmt.Sprintf(`SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?`, snippetTokenLength)
+	if literal {
+		imageRank, imageFrom = "-1.0", "image_text_cache c"
+		imageWhere, imageArgs = ftsQuery.where("c.text", "c.rowid", wordRows)
+		imageSnippet = "SELECT text FROM image_text_cache WHERE rowid=page.image_rowid"
+	}
 	imageSelectSQL := fmt.Sprintf(`
 			SELECT s.id,s.project,s.agent,s.machine,
 			 COALESCE(s.display_name,s.session_name,s.first_message,'') AS name,
 			 COALESCE(s.ended_at,s.started_at,'') AS session_ended_at,
-			 im.ordinal,NULL,c.rowid,NULL,messages_fts.rank,0,%s AS tier
-			 FROM messages_fts JOIN image_text_cache c ON c.rowid=messages_fts.rowid AND c.succeeded=1
+			 im.ordinal,NULL,c.rowid,NULL,%s,0,%s AS tier
+			 FROM %s
 			 %s
 			 JOIN sessions s ON s.id=o.session_id
-			 WHERE messages_fts MATCH ? AND s.deleted_at IS NULL AND %s %s %s`, imageTier, imageOccurrenceSQL, imageVisibilitySQL, nameProjectClause, imageCandidateClause)
-	imageArgs := append([]any{f.Query}, nameProjectArgs...)
+			 WHERE c.succeeded=1 AND %s AND s.deleted_at IS NULL AND %s %s %s`, imageRank, imageTier, imageFrom, imageOccurrenceSQL, imageWhere, imageVisibilitySQL, nameProjectClause, imageCandidateClause)
+	imageArgs = append(imageArgs, nameProjectArgs...)
 	imageBranchSQL := `
 			UNION ALL` + imageSelectSQL
 	if tierOnly {
@@ -957,7 +989,17 @@ func (db *DB) searchAttempt(
 		}
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET
-	args = append(args, f.Query, f.Query)    // paged image and message snippet MATCH
+	if !literal {
+		args = append(args, f.Query)
+	}
+	messageSnippet := fmt.Sprintf(`SELECT snippet(messages_fts, -1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d)
+				FROM messages_fts
+				WHERE messages_fts.rowid = page.best_rowid AND %s`, snippetTokenLength, matchSQL)
+	if literal {
+		messageSnippet = "SELECT CASE WHEN role = 'user' THEN COALESCE(dialogue_text, content) ELSE content END FROM messages WHERE id = page.best_rowid"
+	} else {
+		args = append(args, f.Query)
+	}
 
 	// Relevance ordering needs match_pos before pagination. Recency ordering
 	// does not, so it avoids scanning every matching message for the position.
@@ -989,11 +1031,7 @@ func (db *DB) searchAttempt(
 		)
 		SELECT session_id, project, agent, machine, name,
 			session_ended_at, ordinal,
-			CASE WHEN image_rowid IS NOT NULL THEN (SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?) WHEN best_rowid IS NULL THEN snippet ELSE (
-				SELECT snippet(messages_fts, -1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d)
-				FROM messages_fts
-				WHERE messages_fts.rowid = page.best_rowid AND %s
-			) END AS snippet,
+			CASE WHEN image_rowid IS NOT NULL THEN (%s) WHEN best_rowid IS NULL THEN snippet ELSE (%s) END AS snippet,
 			rank, match_pos
 		FROM page
 		ORDER BY %s`,
@@ -1004,9 +1042,8 @@ func (db *DB) searchAttempt(
 		imageBranchSQL,
 		nameBranchSQL,
 		orderBy, // ORDER BY (%s)
-		snippetTokenLength,
-		snippetTokenLength,
-		matchSQL,
+		imageSnippet,
+		messageSnippet,
 		orderBy,
 	)
 	query = strings.ReplaceAll(query, "messages_fts", ftsQuery.table)
@@ -1031,6 +1068,12 @@ func (db *DB) searchAttempt(
 		}
 		// Name matches have no highlight to center a window around.
 		if r.Ordinal != -1 {
+			if literal && !strings.Contains(r.Snippet, snippetOpen) {
+				start, end := FTSSnippetRange(ftsQuery.match, r.Snippet)
+				if end > start {
+					r.Snippet = r.Snippet[:start] + snippetOpen + r.Snippet[start:end] + snippetClose + r.Snippet[end:]
+				}
+			}
 			r.Snippet = boundSnippet(r.Snippet)
 		}
 		results = append(results, r)
@@ -1103,25 +1146,15 @@ func (db *DB) SearchSession(
 	return ordinals, rows.Err()
 }
 
-// PrepareFTSQuery turns a user's raw search input into a well-formed SQLite
-// FTS5 MATCH expression. Each whitespace-separated term is wrapped in double
-// quotes (with any embedded quote doubled, per FTS5 escaping), which makes
-// punctuation literal inside the term and combines the terms under FTS5's
-// implicit AND. Quoting is what prevents a single token containing an FTS5
-// operator character (e.g. "error-401" or "status:500") from being parsed as
-// query syntax and raising a malformed-query error (an HTTP 500).
-//
-// An empty/whitespace-only input is returned unchanged. An input the caller
-// already opened with a double quote is treated as a deliberate FTS5 expression
-// (including an explicit "exact phrase") and is passed through untouched, so
-// exact-phrase matching remains opt-in via a leading quote.
-//
-// SQLite session search, PostgreSQL search, and HTTP query preparation use this
-// helper. SQLite natural-content search prepares its word queries separately.
+// PrepareFTSQuery quotes ordinary search terms for FTS5's implicit AND.
+// A leading quote also allows phrases and explicit Boolean operators.
 func PrepareFTSQuery(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.HasPrefix(raw, `"`) {
+	if raw == "" {
 		return raw
+	}
+	if strings.HasPrefix(raw, `"`) {
+		return prepareQuotedFTS(raw)
 	}
 	prepared, err := literalFTSAnalyzer.PrepareLiteral(raw)
 	if err != nil {
@@ -1129,6 +1162,52 @@ func PrepareFTSQuery(raw string) string {
 		return raw
 	}
 	return prepared.Match
+}
+
+var ftsWords = regexp.MustCompile(`"(?:[^"]|"")*"|[^\s"]+`)
+
+func prepareQuotedFTS(raw string) string {
+	if ftsReadable(raw) {
+		return raw
+	}
+	if strings.Count(raw, `"`)%2 == 1 { // phrase still being typed
+		if strings.HasSuffix(raw, `"`) && len(raw) > 1 {
+			raw = strings.TrimSpace(raw[:len(raw)-1])
+		} else {
+			raw += `"`
+		}
+	}
+	words := ftsWords.FindAllString(raw, -1)
+	for i, w := range words {
+		if w != "AND" && w != "OR" && w != "NOT" && !strings.HasPrefix(w, `"`) {
+			words[i] = `"` + w + `"`
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// Let SQLite check the expression against an empty index with the same columns.
+var ftsSyntaxDB = sync.OnceValue(func() *sql.DB {
+	conn, err := sql.Open(sqliteArchiveDriverName, ":memory:")
+	if err != nil {
+		return nil
+	}
+	conn.SetMaxOpenConns(1)
+	if _, err := conn.Exec("CREATE VIRTUAL TABLE f USING fts5(content, rendered)"); err != nil {
+		conn.Close()
+		return nil
+	}
+	return conn
+})
+
+func ftsReadable(raw string) bool {
+	conn := ftsSyntaxDB()
+	if conn == nil {
+		return true
+	}
+	var n int
+	err := conn.QueryRowContext(context.Background(), "SELECT 1 FROM f WHERE f MATCH ?", raw).Scan(&n)
+	return err == nil || err == sql.ErrNoRows
 }
 
 // literalFTSAnalyzer quotes each whitespace-separated term, doubling embedded

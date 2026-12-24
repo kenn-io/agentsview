@@ -755,6 +755,10 @@ The index embeds **unit documents**, not individual messages:
   assistant message starts a new piece, so appending to a long session
   re-embeds only its trailing piece.
 
+The text of files attached with `@` in Gemini, Qwen, and OpenCode isn't embedded
+when AgentsView stores it separately from the typed prompt, so semantic search
+doesn't match it.
+
 Grouping messages this way helps both search quality and cost. Most assistant
 messages are short, procedural narration that makes little sense on its own;
 grouped into runs, a hit includes the surrounding narration, and the size cap
@@ -1103,15 +1107,16 @@ The MCP `search_content` tool also supports a `terms` mode for literal
 multi-term recall without an embedding query. It splits `pattern` on whitespace
 and requires every term to appear within one exchange, meaning a user message
 plus the assistant run that follows it on the same main or sidechain branch.
-Terms can appear in different messages. System messages and tool output never
-match, even when an agent records the output as a user or assistant message.
+Terms can appear in different messages. Search skips system messages and tool
+output saved under the user or assistant role. Terms and full-text searches
+still find attached files saved under the tool role.
 `%`, `_`, and backslashes are treated as ordinary characters rather than
 wildcards.
 
 Terms results appear with top-level exchanges first, then newest session
 activity, with stable session and ordinal tie breaks. `scope=top`, `all`, or
 `subordinate` applies before the final limit. Exact `session_id`, raw
-`git_branch`, project, agent, and UTC date filters use the same SQLite and
+`git_branch`, project, agent, and date filters use the same SQLite and
 PostgreSQL session scope as semantic and hybrid retrieval.
 
 When you run a recall request from a known running conversation, pass its full

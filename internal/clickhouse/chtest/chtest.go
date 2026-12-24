@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	_ "embed"
 	"encoding/hex"
 	"fmt"
 	"net/url"
@@ -32,8 +33,9 @@ const Image = "clickhouse/clickhouse-server:26.8"
 // EINVAL, as the Linux NFS client does, and allows plain renames. ClickHouse
 // exchanges tables with RENAME_EXCHANGE, so a server under this profile
 // behaves like one whose data directory is on NFS.
-const noRenameFlagsSeccomp = `{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["renameat2"],` +
-	`"action":"SCMP_ACT_ERRNO","errnoRet":22,"args":[{"index":4,"value":0,"op":"SCMP_CMP_NE"}]}]}`
+//
+//go:embed no-rename-flags.json
+var noRenameFlagsSeccomp string
 
 // testServer is one shared test server, started on first use.
 type testServer struct {

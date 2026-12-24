@@ -27,8 +27,9 @@ const (
 	// pollScanMaxChangedPaths caps changed-path work for one root. A larger
 	// change set is cheaper to reconcile than to sync path by path.
 	pollScanMaxChangedPaths = 1024
-	pollScanPageSize        = 256
 )
+
+var pollScanPageSize = 256
 
 // errPollScanIneligible means a metadata scan cannot stand in for
 // reconciliation of a root on this pass.

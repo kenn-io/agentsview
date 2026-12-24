@@ -1,18 +1,23 @@
 package server
 
 import (
+	"cmp"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"html"
 	"html/template"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/yuin/goldmark/v2/ast"
 	goldparser "github.com/yuin/goldmark/v2/parser"
@@ -21,6 +26,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/consolewindow"
 )
 
@@ -380,7 +386,8 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
 #thinking-toggle:checked ~ main .message.thinking-only {
   display: block;
 }
-#transcript-focused:checked ~ main .message.focused-hidden {
+#transcript-focused:checked ~ main .message.focused-hidden,
+#transcript-focused:checked ~ main .tool-call {
   display: none;
 }
 .tool-block {
@@ -391,6 +398,10 @@ main { max-width: 900px; margin: 0 auto; padding: 16px; }
   font-family: var(--font-mono);
   font-size: 12px; color: var(--text-secondary);
 }
+.tool-call summary { cursor: pointer; }
+.tool-call[open] > summary .tool-preview { display: none; }
+.message-content .tool-call pre { max-height: 400px; overflow: auto; white-space: pre-wrap; }
+.tool-section { margin-top: 16px; font-weight: 600; }
 #sort-toggle:checked ~ main .messages {
   flex-direction: column-reverse;
 }
@@ -657,17 +668,23 @@ func generateExportHTML(
 		}
 		extraClass := ""
 		label := exportHookLabel(m)
-		if label == "" && m.Role == "assistant" && isThinkingOnly(m.Content) {
+		if label == "" && m.Role == "assistant" && len(m.ToolCalls) == 0 &&
+			isThinkingOnly(m.Content) {
 			extraClass = " thinking-only"
 		}
 		role := m.Role
+		if m.Role == "tool" {
+			roleClass, role = "tool", "Tool output"
+		}
 		var contentHTML string
 		content := exportMessageContent(m)
 		if label != "" {
 			role = label
 			contentHTML = html.EscapeString(content)
 		} else {
-			contentHTML = formatContentForExport(content)
+			content = hideExportToolLabels(content, session.Agent, m.ToolCalls)
+			contentHTML = formatContentForExport(content) +
+				formatToolCallsForExport(m.ToolCalls)
 		}
 
 		data.Messages[i] = exportMessage{
@@ -720,7 +737,7 @@ func exportHookLabel(msg db.Message) string {
 func filterExportHTMLMessages(msgs []db.Message) []db.Message {
 	filtered := make([]db.Message, 0, len(msgs))
 	for _, m := range msgs {
-		if db.IsGoalContextPrefixed(m.Content, m.Role) {
+		if m.SourceSubtype == parser.SourceSubtypeWithdrawn || db.IsGoalContextPrefixed(m.Content, m.Role) {
 			continue
 		}
 		filtered = append(filtered, m)
@@ -802,9 +819,7 @@ func (p *exportFence) Continue(node ast.Node, reader goldtext.Reader, ctx goldpa
 	return state
 }
 
-func exportCodeBlocks(input string) (string, []string) {
-	input = strings.ReplaceAll(input, "\x00", "")
-	source := []byte(input)
+func exportFences(source []byte) []exportBlock {
 	fence := &exportFence{BlockParser: goldparser.NewFencedCodeBlockParser()}
 	md := goldparser.New(goldparser.WithDefaultParsers(false), goldparser.WithBlockParsers(
 		util.Prioritized(goldparser.NewSetextHeadingParser(), 100),
@@ -818,10 +833,16 @@ func exportCodeBlocks(input string) (string, []string) {
 		util.Prioritized(goldparser.NewParagraphParser(), 1000),
 	))
 	md.Parse(source)
+	return fence.blocks
+}
+
+func exportCodeBlocks(input string) (string, []string) {
+	input = strings.ReplaceAll(input, "\x00", "")
+	source := []byte(input)
 	var text strings.Builder
 	var blocks []string
 	last := 0
-	for _, block := range fence.blocks {
+	for _, block := range exportFences(source) {
 		text.WriteString(input[last:block.start])
 		fmt.Fprintf(&text, "\x00%d\x00", len(blocks))
 		blocks = append(blocks, "<pre><code>"+html.EscapeString(string(block.node.Value.Bytes(source)))+"</code></pre>")
@@ -842,6 +863,275 @@ func formatContentForExport(text string) string {
 		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
 	}
 	return s
+}
+
+// hideExportToolLabels drops the label a parser inlined for each call, so the
+// call's block is its only title. It deletes only whole lines that a renderer
+// produces from the call's own stored input, outside code fences and thinking;
+// any other text stays where it is.
+func hideExportToolLabels(content, agent string, calls []db.ToolCall) string {
+	content = strings.ReplaceAll(content, "\x00", "")
+	for _, label := range exportToolLabels(content, agent, calls) {
+		start := lastExportLabel(content, label)
+		if start < 0 {
+			continue
+		}
+		before, after := content[:start], content[start+len(label):]
+		if rest, ok := strings.CutPrefix(after, "\n"); ok {
+			after = rest
+		} else {
+			before = strings.TrimSuffix(before, "\n")
+		}
+		content = before + after
+	}
+	return content
+}
+
+func exportToolLabels(content, agent string, calls []db.ToolCall) []string {
+	var labels []string
+	for _, tc := range calls {
+		if tc.InputJSON == "" {
+			continue
+		}
+		label := ""
+		for _, pair := range parser.ToolUseRenderingCandidates(
+			parser.AgentType(agent), tc.Category, tc.ToolName, tc.InputJSON,
+		) {
+			full := strings.TrimRight(pair.Full, "\n")
+			if len(full) > len(label) && lastExportLabel(content, full) >= 0 {
+				label = full
+			}
+		}
+		if label != "" {
+			labels = append(labels, label)
+		}
+	}
+	// A short label must not take the first line of a longer one.
+	slices.SortStableFunc(labels, func(a, b string) int {
+		return cmp.Compare(len(b), len(a))
+	})
+	return labels
+}
+
+func exportLabelExclusions(content string) [][2]int {
+	var excluded [][2]int
+	for _, block := range exportFences([]byte(content)) {
+		excluded = append(excluded, [2]int{block.start, block.end})
+	}
+	for _, m := range thinkingMarkedRe.FindAllStringIndex(content, -1) {
+		excluded = append(excluded, [2]int{m[0], m[1]})
+	}
+	return excluded
+}
+
+// lastExportLabel returns where label last stands on its own lines, or -1.
+func lastExportLabel(content, label string) int {
+	excluded := exportLabelExclusions(content)
+	for end := len(content); ; {
+		start := strings.LastIndex(content[:end], label)
+		if start < 0 {
+			return -1
+		}
+		after := content[start+len(label):]
+		if (start == 0 || content[start-1] == '\n') &&
+			(after == "" || after[0] == '\n') &&
+			// A command line below means this is only a longer label's header.
+			!strings.HasPrefix(after, "\n$ ") &&
+			!insideCodeBlockSpan(start, excluded) {
+			return start
+		}
+		end = start + len(label) - 1
+	}
+}
+
+type exportToolBlock struct {
+	call db.ToolCall
+	view string
+	used []string
+}
+
+// A move is indexed under both paths. Show its patch section once, using
+// the row that carries the result.
+func formatToolCallsForExport(calls []db.ToolCall) string {
+	type editKey struct{ id, diff string }
+	edits := make(map[editKey]int)
+	blocks := make([]exportToolBlock, 0, len(calls))
+	for _, tc := range calls {
+		hasOutput := tc.ResultContent != "" || hasEventContent(tc)
+		if tc.InputJSON == "" && !hasOutput {
+			continue
+		}
+		view, used := exportToolView(tc)
+		if tc.Category == "Edit" && tc.ToolUseID != "" && view != "" {
+			key := editKey{tc.ToolUseID, view}
+			if i, ok := edits[key]; ok {
+				if hasOutput {
+					blocks[i] = exportToolBlock{tc, view, used}
+				}
+				continue
+			}
+			edits[key] = len(blocks)
+		}
+		blocks = append(blocks, exportToolBlock{tc, view, used})
+	}
+	var b strings.Builder
+	for _, item := range blocks {
+		writeExportToolCall(&b, item.call, item.view, item.used)
+	}
+	return b.String()
+}
+
+func hasEventContent(tc db.ToolCall) bool {
+	return slices.ContainsFunc(tc.ResultEvents, func(ev db.ToolResultEvent) bool {
+		return ev.Content != ""
+	})
+}
+
+func writeExportToolCall(b *strings.Builder, tc db.ToolCall, view string, used []string) {
+	var params map[string]jsontext.Value
+	_ = json.Unmarshal([]byte(tc.InputJSON), &params)
+	var fields map[string]any
+	_ = json.Unmarshal([]byte(tc.InputJSON), &fields)
+
+	// The summary names the call's file, else the first line of its input.
+	name := tc.ToolName
+	if desc := stringValue(fields["description"]); desc != "" &&
+		(tc.Category == "Bash" || normalizeMarkdownToolName(name) == "Bash") {
+		name += ": " + desc
+		used = append(used, "description")
+	}
+	pathKey, path := firstField(fields, "file_path", "path")
+	detail := path
+	if detail == "" {
+		detail, _, _ = strings.Cut(cmp.Or(view,
+			markdownToolBody(markdownSegment{ToolCall: &tc}), tc.InputJSON), "\n")
+	}
+	short := stringutil.TruncateRunes(detail, 100, "…")
+	if path != "" && short == path {
+		used = append(used, pathKey)
+	}
+	// The title previews the input so closed blocks differ. A preview the body
+	// repeats is hidden while the block is open.
+	title := html.EscapeString("[" + name + "]")
+	repeated := tc.InputJSON != "" &&
+		(view == "" || path == "" || (view == path && short != path))
+	switch preview := strings.TrimRightFunc(short, unicode.IsSpace); {
+	case preview == "":
+	case repeated:
+		title += `<span class="tool-preview"> ` + html.EscapeString(preview) + `</span>`
+	default:
+		title += " " + html.EscapeString(preview)
+	}
+	var body strings.Builder
+
+	// Each input shows once: its readable view, then only the fields that
+	// neither the view nor the summary shows. Without a view, all of it.
+	switch view {
+	case "":
+		writeExportToolText(&body, indentExportJSON(tc.InputJSON))
+	default:
+		if view != path || short != path {
+			writeExportToolText(&body, view)
+		}
+		for _, key := range used {
+			delete(params, key)
+		}
+		kind, _ := fields["kind"].(map[string]any)
+		if move, present := kind["move_path"]; tc.ToolName == "apply_patch" && len(params) == 1 &&
+			len(kind) == 2 && kind["type"] == "update" && present && move == nil {
+			delete(params, "kind")
+		}
+		if len(params) > 0 {
+			rest, err := json.Marshal(params, json.Deterministic(true))
+			if err == nil {
+				body.WriteString(`<div class="tool-section">Arguments</div>`)
+				writeExportToolText(&body, indentExportJSON(string(rest)))
+			}
+		}
+	}
+
+	if tc.ResultContent != "" && !hasEventContent(tc) {
+		body.WriteString(`<div class="tool-section">Output</div>`)
+		writeExportToolText(&body, exportToolOutput(tc.ToolName, tc.ResultContent))
+	}
+	for _, ev := range tc.ResultEvents {
+		// Empty timing marks only carry timestamps.
+		if ev.Content == "" && ev.Status != "errored" {
+			continue
+		}
+		heading := strings.TrimSpace("Output " + ev.Status)
+		if ev.AgentID != "" {
+			heading += " " + ev.AgentID
+		}
+		fmt.Fprintf(&body, `<div class="tool-section">%s</div>`, html.EscapeString(heading))
+		writeExportToolText(&body, exportToolOutput(tc.ToolName, ev.Content))
+	}
+	// Nothing to open, such as a read whose file text is not stored.
+	if body.Len() == 0 {
+		fmt.Fprintf(b, `<div class="tool-block tool-call">%s</div>`, title)
+		return
+	}
+	fmt.Fprintf(b, `<details class="tool-block tool-call"><summary>%s</summary>%s</details>`,
+		title, body.String())
+}
+
+// exportToolView returns a call's input as a diff, prompt, path, or command,
+// and the input fields that text shows. It returns "" for other tools.
+func exportToolView(tc db.ToolCall) (string, []string) {
+	// A patch over several files is stored as one call per file, so FilePath
+	// picks this call's section.
+	if diff, used := editDiff(
+		tc.Category, tc.InputJSON, tc.FilePath, nil, math.MaxInt,
+	); diff != "" {
+		return diff, used
+	}
+	if prompt := markdownToolPrompt(&tc); prompt != "" {
+		return prompt, []string{"prompt"}
+	}
+	var params map[string]any
+	if json.Unmarshal([]byte(tc.InputJSON), &params) != nil {
+		return "", nil
+	}
+	name := normalizeMarkdownToolName(tc.ToolName)
+	if tc.Category == "Bash" && name != "Read" {
+		name = "Bash"
+	}
+	return readOrBashInput(name, params)
+}
+
+func indentExportJSON(text string) string {
+	value := jsontext.Value(text).Clone()
+	if value.Indent() != nil {
+		return text
+	}
+	return string(value)
+}
+
+func exportToolOutput(name, content string) string {
+	if name != "exec" && name != "wait" {
+		return content
+	}
+	var blocks []struct {
+		Type string  `json:"type"`
+		Text *string `json:"text"`
+	}
+	if json.Unmarshal([]byte(content), &blocks) != nil || len(blocks) == 0 {
+		return content
+	}
+	lines := make([]string, len(blocks))
+	for i, block := range blocks {
+		if block.Text == nil || (block.Type != "input_text" && block.Type != "text") {
+			return content
+		}
+		lines[i] = *block.Text
+	}
+	return strings.Join(lines, "\n")
+}
+
+func writeExportToolText(b *strings.Builder, text string) {
+	if text != "" {
+		fmt.Fprintf(b, "<pre><code>%s</code></pre>", escapeXMLText(text))
+	}
 }
 
 func isThinkingOnly(content string) bool {
@@ -879,7 +1169,8 @@ func focusedExportOrdinals(
 			continue
 		}
 
-		if m.IsSystem || db.IsGoalContextPrefixed(m.Content, m.Role) ||
+		if m.IsSystem || m.Role == "tool" ||
+			db.IsGoalContextPrefixed(m.Content, m.Role) ||
 			isThinkingOnly(m.Content) {
 			continue
 		}
@@ -912,7 +1203,7 @@ func isExportToolOnly(m db.Message) bool {
 	if m.Role != "assistant" || !m.HasToolUse {
 		return false
 	}
-	for _, segment := range parseMarkdownSegments(m) {
+	for _, segment := range parseMarkdownSegments(m, false) {
 		switch segment.Type {
 		case markdownSegmentThinking, markdownSegmentTool:
 			continue
@@ -945,7 +1236,7 @@ func formatTimestamp(ts string) string {
 	if !ok {
 		return ts
 	}
-	return t.Format("2006-01-02 15:04:05")
+	return t.Format("2006-01-02 15:04:05 -07:00")
 }
 
 func formatDateShort(ts *string) string {

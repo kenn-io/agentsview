@@ -11,8 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -21,6 +23,7 @@ import (
 )
 
 func TestCompactStagedReplacementReclaimsFreePages(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	const payload = "0123456789abcdef0123456789abcdef"
 	const rows = 256
@@ -70,6 +73,7 @@ func TestCompactStagedReplacementReclaimsFreePages(t *testing.T) {
 }
 
 func TestCompactEstimateIncludesWALAndStagingRequirement(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	estimate, err := database.EstimateCompact(t.Context())
 	require.NoError(t, err)
@@ -81,6 +85,7 @@ func TestCompactEstimateIncludesWALAndStagingRequirement(t *testing.T) {
 }
 
 func TestCompactSpaceRequirementsIncludeInstallingCopy(t *testing.T) {
+	t.Parallel()
 	const (
 		backupBytes    = int64(4 << 30)
 		compactedBytes = int64(2 << 30)
@@ -478,6 +483,7 @@ func TestCompactRollbackHoldsReadsUntilOriginalReopens(t *testing.T) {
 }
 
 func TestCompactRestartsUsageCacheBackfill(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	started := make(chan struct{}, 4)
 	database.SetUsageCacheBackfillStarted(func() { started <- struct{}{} })
@@ -501,6 +507,7 @@ func TestCompactRestartsUsageCacheBackfill(t *testing.T) {
 }
 
 func TestCompactRefusedWhileWriterBarrierHeld(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.CloseWriter())
 	defer func() { require.NoError(t, database.ReopenWriter()) }()
@@ -514,6 +521,7 @@ func TestCompactRefusedWhileWriterBarrierHeld(t *testing.T) {
 }
 
 func TestCompactPreservesRecallFTSSearchable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "agentsview", func(s *Session) {
@@ -554,6 +562,7 @@ func TestCompactPreservesRecallFTSSearchable(t *testing.T) {
 }
 
 func TestRecoverCompactCommittedManifestPreservesLaterWrites(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d := testDBAtPath(t, path, "archive")
@@ -609,6 +618,7 @@ func TestRecoverCompactCommittedManifestPreservesLaterWrites(t *testing.T) {
 }
 
 func TestRecoverCompactPreparedManifestKeepsVerifiedArchive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d := testDBAtPath(t, path, "archive")
@@ -696,6 +706,7 @@ func TestRestoreOriginalArchiveReinstatesSidelinedOriginal(t *testing.T) {
 }
 
 func TestRecoverCompactManifestRejectsForeignDatabaseName(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	manifestPath := compactManifestPath(path)
@@ -713,6 +724,7 @@ func TestRecoverCompactManifestRejectsForeignDatabaseName(t *testing.T) {
 }
 
 func TestRecoverCompactManifestSweepsAbandonedStaging(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	staging := filepath.Join(dir, compactStagingName)
 	path := filepath.Join(dir, "test.db")
@@ -751,6 +763,7 @@ func TestRecoverCompactManifestSweepsAbandonedStaging(t *testing.T) {
 }
 
 func TestCompactStagingSweepIgnoresOtherArchives(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	staging := t.TempDir()
 	foreign := filepath.Join(staging,
@@ -768,6 +781,7 @@ func TestCompactStagingSweepIgnoresOtherArchives(t *testing.T) {
 }
 
 func TestOpenIgnoresCompactManifestForDerivedDatabase(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, compactManifestName)
 	require.NoError(t, writeCompactManifest(manifestPath, compactManifest{
@@ -786,6 +800,7 @@ func TestOpenIgnoresCompactManifestForDerivedDatabase(t *testing.T) {
 }
 
 func TestLinkStagedFileRejectsSymlink(t *testing.T) {
+	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows uses copies")
 	}
@@ -831,6 +846,7 @@ func TestCompactBusyBeforeAndAfterPreflight(t *testing.T) {
 }
 
 func TestCompactReestimatesAtWriterBarrier(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	var barrier CompactEstimate
 	var progressErr error
@@ -946,6 +962,7 @@ func TestCompactRejectsCorruptCandidate(t *testing.T) {
 }
 
 func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))
 	dir := t.TempDir()
@@ -976,35 +993,51 @@ func TestCompactRecoveryRemovesBackupLinkedToLiveArchive(t *testing.T) {
 	require.NoFileExists(t, backup)
 }
 
+type compactReadContext struct {
+	context.Context
+	advance func()
+}
+
+// ctxio.Reader checks Err before each read, including the final EOF read.
+// Advance virtual time and let the watcher report the previous read.
+func (ctx *compactReadContext) Err() error {
+	ctx.advance()
+	return ctx.Context.Err()
+}
+
 func TestCompactReportsProgress(t *testing.T) {
-	for _, checksum := range []bool{false, true} {
-		name := "phases"
-		if checksum {
-			name = "checksum"
-		}
-		t.Run(name, func(t *testing.T) {
+	t.Parallel()
+	t.Run("phases", func(t *testing.T) {
+		t.Parallel()
+		database := testDB(t)
+		var phases []string
+		_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+			phases = append(phases, p.Phase)
+		}})
+		require.NoError(t, err)
+		require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, slices.Compact(phases))
+	})
+	t.Run("checksum", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
 			database := testDB(t)
-			if checksum {
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `CREATE TABLE compact_hash_payload (payload BLOB); INSERT INTO compact_hash_payload VALUES (zeroblob(33554432))`)
-					return err
-				}))
-				restore := compactProgressInterval
-				compactProgressInterval = time.Millisecond
-				defer func() { compactProgressInterval = restore }()
-			}
-			var phases []string
-			var checked bool
-			_, err := database.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
-				phases = append(phases, p.Phase)
-				checked = checked || (p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0)
+			var reported bool
+			// SQL also checks Err concurrently. Only one goroutine can call synctest.Wait.
+			waiting := make(chan struct{}, 1)
+			// Keep SQL from calling Err during test cancellation after the bubble finishes.
+			ctx := &compactReadContext{Context: context.WithoutCancel(t.Context()), advance: func() {
+				waiting <- struct{}{}
+				time.Sleep(compactProgressInterval)
+				synctest.Wait()
+				<-waiting
+			}}
+			_, err := database.Compact(ctx, CompactOptions{StagingDir: t.TempDir(), Progress: func(p CompactProgress) {
+				if p.Phase == "verifying" && p.Bytes > 0 && p.TotalBytes > 0 {
+					reported = true
+				}
 			}})
 			require.NoError(t, err)
-			if checksum {
-				require.True(t, checked, "hashing the compacted copy reports bytes read")
-			} else {
-				require.Equal(t, []string{"pruning", "paused", "building", "verifying", "checking", "staging", "resumed"}, phases)
-			}
+			require.True(t, reported, "hashing the compacted copy reports bytes read")
 		})
-	}
+	})
 }

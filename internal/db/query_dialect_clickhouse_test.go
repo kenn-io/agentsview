@@ -9,6 +9,7 @@ import (
 )
 
 func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
+	t.Parallel()
 	filter := SessionFilter{
 		Starred: true, IncludeChildren: true, IncludeOrphans: true,
 		Project: "p", DateTo: "2026-06-30", Timezone: "UTC",
@@ -27,22 +28,29 @@ func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 		"(root_session.parent_session_id IS NULL OR root_session.parent_session_id NOT IN (SELECT id FROM sessions))")
 	assert.Contains(t, normalized,
 		"COALESCE(root_session.started_at, root_session.created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
-	assert.Equal(t, []any{"p", "2026-07-01T00:00:00Z"}, args)
+	assert.Contains(t, normalized,
+		"COALESCE(p.started_at, p.created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
+	assert.Equal(t, []any{
+		"p", "2026-07-01T00:00:00Z", // root
+		"p", "2026-07-01T00:00:00Z", // parent
+	}, args)
 }
 
 func TestClickHouseRecentFileActivityCategoryAndSessionCounts(t *testing.T) {
+	t.Parallel()
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	query := BuildRecentFileActivityQuery(NormalizeRecentFileActivityParams(RecentFileActivityParams{
 		Category: "Read", Project: "proj", Search: "src/", Limit: 1, Offset: 2,
-	}), b, "m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal", "tc.session_id", "input_tc.session_id = r.session_id")
+	}), b, "activity_paths AS paths")
 
 	assert.Contains(t, query, "tc.category = ?")
 	assert.NotContains(t, query, "tc.category IN")
-	assert.Contains(t, normalizeSQL(query), "toInt64(uniqExact(session_id)) AS session_count FROM ranked GROUP BY project, file_path")
-	assert.Equal(t, []any{"Read", "proj", "%src/%", 2, 2, 20}, b.Args())
+	assert.Contains(t, normalizeSQL(query), "toInt64(uniqExact(session_id)) AS session_count FROM ranked GROUP BY project, path_key")
+	assert.Equal(t, []any{"Read", "proj", 2, 2, 20}, b.Args())
 }
 
 func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {
+	t.Parallel()
 	got, _ := BuildSessionFilterSQL(SessionFilter{
 		DateFrom: "2026-06-01", Timezone: "UTC",
 	}, ClickHouseQueryDialect())
@@ -52,6 +60,7 @@ func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {
 }
 
 func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
+	t.Parallel()
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	assert.Equal(t, "content ILIKE ? ", b.ContainsPredicate("content", "a_b%"))
 	assert.Equal(t, "match(content, concat('(?i)', ?))", b.RegexPredicate("content", "he+llo"))
@@ -63,14 +72,15 @@ func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
 	cursor := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	pred := cursor.CursorPredicate(rs, filter, []any{"2026-06-08T12:00:00Z", int64(3)}, "sess-1")
 	assert.Contains(t, pred,
-		"COALESCE(ended_at, started_at, created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
+		"COALESCE(ended_at, last_message_at, started_at, created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
 	assert.Contains(t, pred, "message_count > toInt64(?)")
 	assert.Equal(t,
-		"ORDER BY COALESCE(ended_at, started_at, created_at) DESC, message_count ASC, id ASC",
+		"ORDER BY COALESCE(ended_at, last_message_at, started_at, created_at) DESC, message_count ASC, id ASC",
 		cursor.OrderByClause(rs, filter))
 }
 
 func TestRegexLiteralFilter(t *testing.T) {
+	t.Parallel()
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
 	assert.Empty(t, b.RegexLiteralFilter("body", nil))
 	assert.Equal(t, "AND body ILIKE ? AND body ILIKE ?", normalizeSQL(b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}})))
@@ -78,6 +88,7 @@ func TestRegexLiteralFilter(t *testing.T) {
 }
 
 func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
+	t.Parallel()
 	got, args := BuildSessionFilterSQL(
 		SessionFilter{Model: "m", Project: "p", IncludeChildren: true}, ClickHouseQueryDialect())
 	normalized := normalizeSQL(got)
@@ -92,6 +103,7 @@ func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
 }
 
 func TestClickHouseFlatModelLookupBindsLabelBeforeModel(t *testing.T) {
+	t.Parallel()
 	_, args := BuildSessionFilterSQL(
 		SessionFilter{Model: "m", Labels: []string{"skip"}, IncludeChildren: true, Flat: true},
 		ClickHouseQueryDialect())

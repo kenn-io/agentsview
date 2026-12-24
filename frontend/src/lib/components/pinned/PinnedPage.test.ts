@@ -147,3 +147,97 @@ it("shows a file link in an expanded pin as code", async () => {
     document.body.replaceChildren();
   }
 });
+
+it("badges pinned attached output as tool output", async () => {
+  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
+  pins.pins = [
+    {
+      id: 1,
+      session_id: "session-1",
+      message_id: 10,
+      ordinal: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      role: "tool",
+      content: "file body",
+    },
+  ];
+  const component = mount(PinnedPage, { target: document.body });
+  try {
+    await tick();
+    expect(document.querySelector(".role-badge")?.textContent?.trim()).toBe("T");
+  } finally {
+    await unmount(component);
+    pins.pins = [];
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  }
+});
+
+async function expandPin() {
+  document.querySelector<HTMLButtonElement>(".expand-btn")!.click();
+  await tick();
+}
+
+/** Mounts the page with one user pin and runs the assertions. */
+async function withUserPin(content: string, check: () => Promise<void> | void) {
+  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
+  pins.pins = [
+    {
+      id: 1,
+      session_id: "session-1",
+      message_id: 10,
+      ordinal: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      content,
+      role: "user",
+    },
+  ];
+  const component = mount(PinnedPage, { target: document.body });
+  try {
+    await tick();
+    await check();
+  } finally {
+    await unmount(component);
+    pins.pins = [];
+    vi.restoreAllMocks();
+    document.body.replaceChildren();
+  }
+}
+
+it("keeps the indent and typed markers in a collapsed pin", async () => {
+  await withUserPin("\n    if path:\n        [tool_use: example]\n", () => {
+    expect(document.querySelector(".pin-content-preview")?.textContent).toBe(
+      "    if path:\n        [tool_use: example]",
+    );
+  });
+});
+
+it("shows an expanded prompt pin as typed, with Formatted on request", async () => {
+  const content = "Why __init__.py?\n\n    return path\n# first\n[tool_use: example]";
+  const body = () => document.querySelector(".pin-content-full")!;
+  const shown = () => document.querySelector(".pin-prompt-text")!.textContent;
+  const pick = async (label: string) => {
+    [...document.querySelectorAll<HTMLButtonElement>(".prompt-mode button")]
+      .find((button) => button.textContent!.trim() === label)!
+      .click();
+    await tick();
+  };
+  await withUserPin(content, async () => {
+    await expandPin();
+    expect(shown()).toBe(content);
+    expect(body().querySelector("h1")).toBeNull();
+    await pick("Formatted");
+    expect(body().querySelector("h1")?.textContent).toContain("first");
+    await pick("Raw");
+    expect(shown()).toBe(content);
+  });
+});
+
+it("renders an expanded skill pin as Markdown with no switch", async () => {
+  const content = `[Skill: review]\n# Steps\n\n${"x".repeat(300)}\n[/Skill]`;
+  await withUserPin(content, async () => {
+    await expandPin();
+    expect(document.querySelector(".pin-content-full h1")?.textContent).toBe("Steps");
+    expect(document.querySelector(".prompt-mode")).toBeNull();
+  });
+});

@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // SessionBatchWrite is one full session rewrite for a bulk
@@ -54,8 +55,8 @@ type SessionBatchWrite struct {
 	ReplaceIfStale bool
 	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
-	// CompleteStoredRows lets an append write complete stored rows at stored ordinals: it sets results on stored calls that are still empty, replaces stored text with text that completes it (CompletesStoredText), and fills a missing model or source identity. Rows keep their IDs; other stored rows are untouched.
-	// Results come from ToolCall.ResultContent and ResultContentLength; result events are not written.
+	// CompleteStoredRows preserves message IDs while completing text, usage, model, and source identity.
+	// It adds missing calls and fills missing ChatGPT programs, empty results, and missing events on matching calls.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
 	RejectMessageCountDecrease bool
@@ -84,7 +85,7 @@ func (db *DB) projectSessionBatchMessages(write SessionBatchWrite) []Message {
 }
 
 // SetBlockedResultFilter sets the startup policy and imported-session signal calculation.
-func (db *DB) SetBlockedResultFilter(filter func([]Message) []Message, signals func(Session, []Message) SessionSignalUpdate) {
+func (db *DB) SetBlockedResultFilter(filter func([]Message) []Message, signals func(Session, []Message) (SessionSignalUpdate, []SecretFinding)) {
 	db.blockedResultFilter = filter
 	db.importedSignals = signals
 }
@@ -119,8 +120,13 @@ func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionB
 		write.Signals = SessionSignalUpdate{}
 		write.Findings = nil
 		write.SkipSignalUpdates = false
-	} else if !db.usageOnlyStorage() && db.importedSignals != nil {
-		write.Signals = db.importedSignals(write.Session, write.Messages)
+	}
+	if !db.usageOnlyStorage() && db.importedSignals != nil {
+		signals, findings := db.importedSignals(write.Session, write.Messages)
+		if db.ArchiveContent().OmitsToolContent() {
+			signals = SessionSignalUpdate{SecretLeakCount: signals.SecretLeakCount, SecretsRulesVersion: signals.SecretsRulesVersion}
+		}
+		write.Signals, write.Findings = signals, findings
 	}
 	return write
 }
@@ -700,7 +706,7 @@ func (db *DB) writeOneSessionBatchTx(
 				return 0, err
 			}
 			completed, err = completeStoredMessagesTx(
-				queries, write.Session.ID, msgs, maxOrd,
+				queries, &write.Session, msgs, maxOrd,
 			)
 			if err != nil {
 				return 0, err
@@ -951,11 +957,11 @@ func fillEmptyToolResultsTx(
 				   AND message_id = (
 				     SELECT id FROM messages
 				     WHERE session_id = ? AND ordinal = ?)
-				   AND COALESCE(result_content, '') = ''
+				   AND COALESCE(tool_use_id, '') = ? AND COALESCE(result_content, '') = ''
 				   AND COALESCE(result_content_length, 0) = 0`,
 				tc.ResultContent,
 				ResolveResultContentLength(tc.ResultContent, tc.ResultContentLength),
-				sessionID, ResolvedToolCallIndex(j, tc), sessionID, m.Ordinal,
+				sessionID, ResolvedToolCallIndex(j, tc), sessionID, m.Ordinal, tc.ToolUseID,
 			)
 			if err != nil {
 				return 0, fmt.Errorf(
@@ -973,63 +979,163 @@ func fillEmptyToolResultsTx(
 	return filled, nil
 }
 
-// completeStoredMessagesTx updates text and fills missing models and source identities at stored
-// ordinals up to maxOrd, preserving message IDs and unrelated fields.
+// Complete archived ordinals in place so pins and notes keep their message IDs.
 func completeStoredMessagesTx(
-	tx transactionQueries, sessionID string, msgs []Message, maxOrd int,
+	tx transactionQueries, session *Session, msgs []Message, maxOrd int,
 ) (int, error) {
+	sessionID := session.ID
+	geminiOrQwen := session.Agent == "gemini" || session.Agent == "qwen"
+	subagent := session.RelationshipType == "subagent" && (geminiOrQwen || session.Agent == "kimi")
 	completed := 0
 	for _, m := range msgs {
 		if m.Ordinal > maxOrd {
 			continue
 		}
 		var id int64
-		var stored, thinking, model, sourceUUID, sourceParentUUID string
+		var role, stored, thinking, model, sourceUUID, sourceParentUUID, subtype string
 		var dialogue *string
-		var dialogueIsContent bool
+		var dialogueIsContent, isSystem, hasToolUse bool
 		var contentLength int
+		var usage string
+		var contextTokens, outputTokens int
+		var hasContext, hasOutput bool
 		err := tx.QueryRow(
-			`SELECT id, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
-			        dialogue_text, dialogue_is_content
+			`SELECT id, role, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
+			        dialogue_text, dialogue_is_content, is_system, has_tool_use, source_subtype,
+			        token_usage, context_tokens, output_tokens, has_context_tokens, has_output_tokens
 			 FROM messages
 			 WHERE session_id = ? AND ordinal = ?`,
 			sessionID, m.Ordinal,
-		).Scan(&id, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
-			&dialogue, &dialogueIsContent)
+		).Scan(&id, &role, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
+			&dialogue, &dialogueIsContent, &isSystem, &hasToolUse, &subtype,
+			&usage, &contextTokens, &outputTokens, &hasContext, &hasOutput)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			return 0, fmt.Errorf(
-				"completing message for %s ordinal %d: %w",
-				sessionID, m.Ordinal, err,
-			)
+			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
-		replaceText := CompletesStoredText(stored, m)
+		replaceText := role == m.Role && (CompletesStoredText(stored, m) || stored == "" && m.Content != "")
+		withdraw := m.SourceSubtype == parser.SourceSubtypeWithdrawn && subtype != m.SourceSubtype && role == m.Role && (stored == m.Content || replaceText)
+		if withdraw {
+			isSystem, subtype = true, m.SourceSubtype
+		}
+		sameSource := sourceUUID != "" && sourceUUID == m.SourceUUID
+		matches := role == m.Role && (sameSource || stored == "" || stored == m.Content || replaceText)
+		if !matches {
+			m.ToolCalls, m.HasToolUse = nil, false
+		}
+		usageChanged := false
+		fillThinking := false
+		completeUsage := matches && (geminiOrQwen || subagent)
+		if completeUsage && (sourceUUID == "" || m.SourceUUID == "" || sameSource) {
+			fillThinking = subagent && m.ThinkingText != "" && (thinking == "" || IsTextExtension(thinking, m.ThinkingText))
+			grows := m.ContextTokens > contextTokens || m.OutputTokens > outputTokens
+			if len(m.TokenUsage) > 0 && usage != string(m.TokenUsage) && (usage == "" || m.ContextTokens >= contextTokens && m.OutputTokens >= outputTokens) {
+				usage = string(m.TokenUsage)
+				usageChanged = true
+			}
+			usageChanged = usageChanged || grows || m.HasContextTokens && !hasContext || m.HasOutputTokens && !hasOutput
+			contextTokens, outputTokens = max(contextTokens, m.ContextTokens), max(outputTokens, m.OutputTokens)
+			hasContext, hasOutput = hasContext || m.HasContextTokens, hasOutput || m.HasOutputTokens
+		}
+		added, err := completeStoredCallsTx(tx, id, m)
+		if err != nil {
+			return 0, fmt.Errorf("completing calls for %s ordinal %d: %w", sessionID, m.Ordinal, err)
+		}
+		toolUse := hasToolUse || m.HasToolUse || len(m.ToolCalls) > 0
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !replaceText && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+		if !withdraw && !fillThinking && !usageChanged && !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+			if added {
+				completed++
+			}
 			continue
+		}
+		if subtype != parser.SourceSubtypeWithdrawn && stored == "" && (replaceText || subagent && matches) {
+			isSystem = m.IsSystem
+		}
+		if fillThinking {
+			thinking = m.ThinkingText
 		}
 		if replaceText {
 			stored, contentLength = m.Content, m.ContentLength
 			dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
 		}
-		if _, err := tx.Exec(
-			`UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
-			        dialogue_text = ?, dialogue_is_content = ?
-			 WHERE id = ?`,
+		update := `UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
+			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?, source_subtype = ?,
+			        is_compact_boundary = CASE WHEN ? THEN 0 ELSE is_compact_boundary END`
+		args := []any{
 			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-			dialogue, dialogueIsContent, id,
-		); err != nil {
-			return 0, fmt.Errorf(
-				"completing message for %s ordinal %d: %w",
-				sessionID, m.Ordinal, err,
-			)
+			dialogue, dialogueIsContent, isSystem, toolUse, subtype, withdraw,
+		}
+		if usageChanged {
+			usageOutput, searches := storedMessageUsageCounters(usage)
+			update += `, token_usage = ?, context_tokens = ?, output_tokens = ?, has_context_tokens = ?, has_output_tokens = ?,
+			             usage_output_tokens = ?, usage_web_search_requests = ?`
+			args = append(args, usage, contextTokens, outputTokens, hasContext, hasOutput, usageOutput, searches)
+		}
+		if fillThinking {
+			update += `, thinking_text = ?, has_thinking = 1`
+			args = append(args, thinking)
+		}
+		if _, err := tx.Exec(update+" WHERE id = ?", append(args, id)...); err != nil {
+			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
 		completed++
 	}
 	return completed, nil
+}
+
+func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, error) {
+	var missing, withEvents []ToolCall
+	var filledProgram bool
+	for i, call := range m.ToolCalls {
+		call.CallIndex = ResolvedToolCallIndex(i, call)
+		var storedID string
+		err := tx.QueryRow(`SELECT COALESCE(tool_use_id, '') FROM tool_calls WHERE message_id = ? AND call_index = ?`, id, call.CallIndex).Scan(&storedID)
+		if errors.Is(err, sql.ErrNoRows) {
+			missing = append(missing, call)
+		} else if err != nil {
+			return false, err
+		}
+		if err == nil && storedID != call.ToolUseID {
+			continue
+		}
+		if err == nil && strings.HasPrefix(m.SessionID, "chatgpt:") && call.ToolName == "code_interpreter" && call.InputJSON != "" {
+			res, err := tx.Exec(`UPDATE tool_calls SET input_json = ?
+				WHERE message_id = ? AND call_index = ? AND tool_name = ? AND COALESCE(input_json, '') = ''`, call.InputJSON, id, call.CallIndex, call.ToolName)
+			if err != nil {
+				return false, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return false, err
+			}
+			filledProgram = filledProgram || n > 0
+		}
+		if len(call.ResultEvents) == 0 {
+			continue
+		}
+		var hasEvents bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tool_result_events
+			WHERE session_id = ? AND tool_call_message_ordinal = ? AND call_index = ?)`,
+			m.SessionID, m.Ordinal, call.CallIndex).Scan(&hasEvents); err != nil {
+			return false, err
+		}
+		if !hasEvents {
+			withEvents = append(withEvents, call)
+		}
+	}
+	if len(missing) == 0 && len(withEvents) == 0 {
+		return filledProgram, nil
+	}
+	m.ToolCalls = missing
+	if err := insertToolCallsTx(tx, resolveToolCalls([]Message{m}, []int64{id})); err != nil {
+		return false, err
+	}
+	m.ToolCalls = withEvents
+	return true, insertToolResultEventsTx(tx, resolveToolResultEvents([]Message{m}))
 }
 
 func messagesAfterOrdinal(msgs []Message, maxOrd int) []Message {
@@ -1061,12 +1167,7 @@ func (db *DB) upsertSessionBatchTx(ctx context.Context, tx *sql.Tx, write Sessio
 		}
 	}
 
-	upsertResult, err := upsertSessionExec(
-		ctx,
-		tx.ExecContext,
-		func(ctx context.Context, query string, args ...any) rowScanner {
-			return tx.QueryRowContext(ctx, query, args...)
-		},
+	upsertResult, err := upsertSessionExec(ctx, tx,
 		write.Session,
 		true,
 	)
@@ -1113,17 +1214,8 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			return err
 		}
 	}
-	if !upsertResult.inserted &&
-		upsertResult.previousProject != upsertResult.currentProject {
-		if err := reconcileSessionProjectIdentityAggregatesTx(
-			ctx, tx, write.Session.ID,
-			[]string{
-				upsertResult.previousProject,
-				upsertResult.currentProject,
-			},
-		); err != nil {
-			return err
-		}
+	if err := upsertResult.reconcileProjectIdentityTx(ctx, tx, write.Session, write.IdentityObservation.Project); err != nil {
+		return err
 	}
 	if err := writeCodexForkStateTx(ctx, tx, write.Session.ID, write.CodexForkState); err != nil {
 		return err

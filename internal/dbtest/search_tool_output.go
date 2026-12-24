@@ -21,7 +21,8 @@ func SeedToolOutput(t *testing.T, d *db.DB) {
 		{SessionID: id, Ordinal: 1, Role: "assistant", Content: "violet zircon", SourceSubtype: parser.SourceSubtypeToolResult},
 		{SessionID: id, Ordinal: 2, Role: "user", Content: "violet cobalt " + image, SourceSubtype: parser.SourceSubtypeToolResult},
 		{SessionID: id, Ordinal: 3, Role: "assistant", Content: "approved"},
-	}, WithMessageCounts(4, 2), func(s *db.Session) {
+		{SessionID: id, Ordinal: 4, Role: "tool", Content: "turquoise attachment", SourceSubtype: parser.SourceSubtypeToolResult},
+	}, WithMessageCounts(5, 2), func(s *db.Session) {
 		s.StartedAt = new("2026-06-01T00:00:00Z")
 		s.EndedAt = new("2026-06-01T00:01:00Z")
 	})
@@ -53,6 +54,15 @@ func AssertToolOutput(t *testing.T, store db.Store) {
 			if mode != "regex" {
 				f.Pattern = "zircon violet"
 				assert.Empty(t, search(f))
+			}
+			if mode == "fts" {
+				for _, pattern := range []string{"turquoise", "attachment turquoise", `"turquoise"`} {
+					f.Pattern = pattern
+					hits := search(f)
+					require.Len(t, hits, 1, pattern)
+					assert.Equal(t, "tool", hits[0].Role)
+					assert.Equal(t, "message", hits[0].Location)
+				}
 			}
 			if mode == "fts" || mode == "hybrid" {
 				f.Pattern = `"zircon"`
@@ -106,6 +116,11 @@ func AssertToolOutputTerms(t *testing.T, store db.Store) {
 	require.NoError(t, err)
 	require.Len(t, page.Matches, 1)
 	assert.NotContains(t, page.Matches[0].Snippet, "violet")
+	f.Pattern = "amber turquoise"
+	page, err = store.SearchContent(t.Context(), f)
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "turquoise")
 	f.Pattern = "amber zircon"
 	page, err = store.SearchContent(t.Context(), f)
 	require.NoError(t, err)

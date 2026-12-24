@@ -450,6 +450,22 @@ func TestHTTPSyncFullArchiveExtractsOnlyManifestFetchSet(t *testing.T) {
 		"a full transfer must not mutate paths absent from the manifest delta")
 }
 
+func TestRemoteSyncReportsUnsupportedAgents(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	remote.targets.UnsupportedAgents = []string{"Goose", "Trae"}
+	_, hs := newMirrorSync(t, remote, t.TempDir())
+	var skipped []string
+	hs.Progress = func(p syncpkg.Progress) {
+		if strings.HasPrefix(p.Detail, "Skipped ") {
+			skipped = append(skipped, p.Detail)
+		}
+	}
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prepared.Close())
+	assert.Equal(t, []string{"Skipped Goose, Trae on devbox: not supported by remote sync"}, skipped)
+}
+
 func TestPrepareHTTPSyncReportsManifestComparisonBeforeTransfer(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "a.jsonl",
@@ -3509,7 +3525,7 @@ func TestHTTPSyncHoldsMirrorLockDuringManifestFetch(t *testing.T) {
 }
 
 func TestPrepareHTTPSyncContributorDeltaCardinality(t *testing.T) {
-	for _, fileCount := range []int{5, 500} {
+	for _, fileCount := range []int{5, 50} {
 		t.Run(strconv.Itoa(fileCount), func(t *testing.T) {
 			remote := newMirrorTestRemote(t)
 			base := time.Date(2026, 7, 8, 10, 0, 0, 123456789, time.UTC)

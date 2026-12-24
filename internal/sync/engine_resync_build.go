@@ -115,6 +115,7 @@ func (e *Engine) resyncBuildLocked(
 			{Agent: string(parser.AgentOpenCode)},
 			{Agent: string(parser.AgentKilo)},
 			{Agent: string(parser.AgentMiMoCode)},
+			{Agent: string(parser.AgentZed)},
 			{
 				Agent: string(parser.AgentIcodemate),
 				KeepJSONLRows: !slices.Contains(
@@ -992,6 +993,18 @@ func (e *Engine) resyncBuildLocked(
 				machine, applyErr,
 			)
 		}
+	}
+
+	if err := newDB.RestoreSubagentProjects(ctx); err != nil {
+		stats.Aborted = true
+		stats.Warnings = append(stats.Warnings, "restoring subagent projects: "+err.Error())
+		newDB.Close()
+		removeTempDB(tempPath)
+		restoreSkipCache()
+		e.mu.Lock()
+		e.lastSyncStats = stats
+		e.mu.Unlock()
+		return stats, fmt.Errorf("restoring subagent projects: %w", err)
 	}
 
 	// Metadata restoration deliberately copies user-owned deletion state from

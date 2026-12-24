@@ -74,7 +74,8 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 	t.Cleanup(func() { restartEmbeddingsDaemon = oldRestart })
 	newEndpoint := newEmbeddingsStubServer(t, 3).URL + "/v1"
 	result := make(chan error, 1)
-	var output strings.Builder
+	const waitMessage = "Waiting for the current embedding build or setup to finish"
+	var output syncBuffer
 	go func() {
 		result <- runEmbeddingsSwitch(t.Context(), &output, newEndpoint, "new-model", 3, "", "", false)
 	}()
@@ -83,7 +84,9 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "message build did not start")
 	}
-	require.Eventually(t, func() bool { owner.mu.Lock(); defer owner.mu.Unlock(); return owner.paused }, 10*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		return strings.Contains(output.String(), waitMessage)
+	}, 10*time.Second, 10*time.Millisecond)
 	select {
 	case err := <-result:
 		require.FailNow(t, fmt.Sprintf("switch finished while build was active: %v", err))
@@ -96,7 +99,7 @@ func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "switch did not finish after build")
 	}
-	assert.Equal(t, 1, strings.Count(output.String(), "Waiting for the current embedding build or setup to finish"))
+	assert.Equal(t, 1, strings.Count(output.String(), waitMessage))
 }
 
 func TestSwitchDrainBlocksBuildsUntilCanceled(t *testing.T) {
@@ -257,6 +260,9 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 		return embedlocal.Installation{}, nil
 	}
 	onBattery = func() bool { return false }
+	oldDebounce := embedDebounceInterval
+	embedDebounceInterval = 10 * time.Millisecond
+	t.Cleanup(func() { embedDebounceInterval = oldDebounce })
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
@@ -405,6 +411,9 @@ func TestSharedServerStartsIndexing(t *testing.T) {
 	onBattery = func() bool { return false }
 	// An index built with another model is replaced, not reused.
 	buildTestVectorsDB(t, cfg)
+	oldDebounce := embedDebounceInterval
+	embedDebounceInterval = 10 * time.Millisecond
+	t.Cleanup(func() { embedDebounceInterval = oldDebounce })
 	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, owner.Close()) }()
@@ -594,6 +603,9 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 }
 
 func TestSharedServerSurvivesFailedStart(t *testing.T) {
+	previousTimeout := vectorsWriteLockRetryTimeout
+	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { vectorsWriteLockRetryTimeout = previousTimeout })
 	cases := []struct {
 		name string
 		// start blocks the first start, returns the owner, and returns a
@@ -943,6 +955,9 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 }
 
 func TestLiveEmbeddingsSetupStatusAndExportDuringWriteLockRetry(t *testing.T) {
+	previousTimeout := vectorsWriteLockRetryTimeout
+	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { vectorsWriteLockRetryTimeout = previousTimeout })
 	oldInspect, oldEndpoint := inspectLocalEmbeddings, localEmbeddingEndpoint
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint = oldInspect, oldEndpoint
@@ -1152,6 +1167,7 @@ func TestLiveEmbeddingsSetupFailures(t *testing.T) {
 }
 
 func TestEmbeddingsSetupStatusReportsRecallAutoSetting(t *testing.T) {
+	t.Parallel()
 	for _, enabled := range []bool{false, true} {
 		for _, pending := range []bool{false, true} {
 			cfg := config.Config{}

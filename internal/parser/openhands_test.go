@@ -13,6 +13,7 @@ import (
 )
 
 func TestDiscoverAndFindOpenHandsSessions(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	sessionID := "086c7ecf-6cb7-46b6-9fbc-b900358d1247"
 	dirName := "086c7ecf6cb746b69fbcb900358d1247"
@@ -54,6 +55,7 @@ func TestDiscoverAndFindOpenHandsSessions(t *testing.T) {
 }
 
 func TestParseOpenHandsSession(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	projectDir := filepath.Join(root, "demo-repo")
 	require.NoError(t, os.MkdirAll(projectDir, 0o755))
@@ -193,6 +195,7 @@ func TestParseOpenHandsSession(t *testing.T) {
 }
 
 func TestParseOpenHandsObservationWithoutToolCallIsMarkedToolOutput(t *testing.T) {
+	t.Parallel()
 	event := gjson.Parse(`{
 		"id":"e9",
 		"source":"environment",
@@ -210,4 +213,36 @@ func TestParseOpenHandsObservationWithoutToolCallIsMarkedToolOutput(t *testing.T
 	assert.Equal(t, "token=abc123", msg.Content)
 	assert.Equal(t, SourceSubtypeToolResult, msg.SourceSubtype,
 		"an observation with no tool call to pair with is still tool output")
+}
+
+func TestParseOpenHandsToolFailures(t *testing.T) {
+	for _, tc := range []struct {
+		kind, field, status string
+		cancelled           bool
+	}{
+		{"AgentErrorEvent", "error", "errored", false},
+		{"AgentErrorEvent", "error", "cancelled", true},
+		{"UserRejectObservation", "rejection_reason", "denied", false},
+	} {
+		t.Run(tc.status, func(t *testing.T) {
+			dir := t.TempDir()
+			writeSourceFile(t, filepath.Join(dir, "base_state.json"), `{"id":"session"}`)
+			const reason = "  Check the \"path\" argument\n    Missing directory\n"
+			event, err := json.Marshal(map[string]any{
+				"kind": tc.kind, "tool_call_id": "call-1", tc.field: reason,
+				"cancelled": tc.cancelled,
+			})
+			require.NoError(t, err)
+			writeSourceFile(t, filepath.Join(dir, "events", "event-00001.json"), string(event))
+			_, msgs, err := new(openHandsProvider).parseSession(t.Context(), dir, "local")
+			require.NoError(t, err)
+			require.Len(t, msgs, 1)
+			require.Len(t, msgs[0].ToolResults, 1)
+			result := msgs[0].ToolResults[0]
+			assert.Equal(t, "call-1", result.ToolUseID)
+			assert.Equal(t, tc.status, result.Status)
+			assert.Equal(t, reason, result.DecodedContent())
+			assert.Equal(t, len(reason), result.ContentLength)
+		})
+	}
 }

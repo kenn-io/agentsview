@@ -974,7 +974,12 @@ func TestResyncAbortsWhenReplacementCheckpointFails(t *testing.T) {
 				})
 				require.True(t, rows.Next())
 				pinned = rows
-				return nil
+				// The pinned reader never leaves, so the checkpoint need not
+				// wait the usual five seconds for it.
+				return newDB.Update(ctx, func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(ctx, "PRAGMA busy_timeout = 20")
+					return err
+				})
 			},
 		},
 	)

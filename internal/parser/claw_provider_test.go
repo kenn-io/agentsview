@@ -14,6 +14,7 @@ import (
 )
 
 func TestOpenClawProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	spec := openClawProviderTestSpec()
 	assertClawProviderSourceMethods(t, spec)
 }
@@ -160,16 +161,19 @@ func TestOpenClawLegacyLookupValidatesStoredHintIdentity(t *testing.T) {
 }
 
 func TestQClawProviderSourceMethods(t *testing.T) {
+	t.Parallel()
 	spec := qClawProviderTestSpec()
 	assertClawProviderSourceMethods(t, spec)
 }
 
 func TestOpenClawProviderDiscoversSymlinkedAgentDirectory(t *testing.T) {
+	t.Parallel()
 	spec := openClawProviderTestSpec()
 	assertClawProviderDiscoversSymlinkedAgentDirectory(t, spec)
 }
 
 func TestQClawProviderDiscoversSymlinkedAgentDirectory(t *testing.T) {
+	t.Parallel()
 	spec := qClawProviderTestSpec()
 	assertClawProviderDiscoversSymlinkedAgentDirectory(t, spec)
 }
@@ -271,11 +275,13 @@ func assertClawProviderStreamingDiscoveryPropagatesAgentSymlinkErrors(
 }
 
 func TestOpenClawProviderParse(t *testing.T) {
+	t.Parallel()
 	spec := openClawProviderTestSpec()
 	assertClawProviderParse(t, spec)
 }
 
 func TestQClawProviderParse(t *testing.T) {
+	t.Parallel()
 	spec := qClawProviderTestSpec()
 	assertClawProviderParse(t, spec)
 }

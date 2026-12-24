@@ -31,6 +31,7 @@ import (
 )
 
 func TestStartCwdMigrationLeavesExistingRowsUnknown(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := Open(ctx, path)
@@ -299,6 +300,17 @@ func testDB(tb testing.TB) *DB {
 	return d
 }
 
+func TestPreparedDBSignalsSearchRepair(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	d.queueToolIndexRepair()
+	select {
+	case <-d.SearchRepairQueued():
+	default:
+		require.FailNow(t, "queued repair did not signal the worker")
+	}
+}
+
 // routeBenchmarkLogs sends the package's global log output through the
 // benchmark's own output for its duration. go test prints a benchmark's
 // name before the timed loop and its numbers after, so a log line
@@ -334,6 +346,11 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	// Backfill tests seed a few batches of sessions, so keep batches small.
+	usageCacheBackfillBatchSize = 16
+	// Keep the limits that tests cross with real rows and bytes small as well.
+	conversationPruneRowidBatch = 40
+	walJournalSizeLimitBytes = 4 << 20
 	var err error
 	testDBFixtureTempDir, err = os.MkdirTemp("", "agentsview-db-fixtures-*")
 	if err != nil {
@@ -675,6 +692,7 @@ func requireSessionGone(tb testing.TB, d *DB, id string) {
 }
 
 func TestOpenCreatesFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "subdir", "test.db")
 	d, err := Open(t.Context(), path)
@@ -686,6 +704,7 @@ func TestOpenCreatesFile(t *testing.T) {
 }
 
 func TestOpenIsolatedStartsNoWALCheckpointLoop(t *testing.T) {
+	t.Parallel()
 	d, err := OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "capture.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
@@ -697,6 +716,7 @@ func TestOpenIsolatedStartsNoWALCheckpointLoop(t *testing.T) {
 }
 
 func TestOpenDataVersionBump_PreservesData(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -775,6 +795,7 @@ func TestOpenDataVersionBump_PreservesData(t *testing.T) {
 }
 
 func TestMigration_ResultContentColumn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -865,6 +886,7 @@ func TestMigration_ResultContentColumn(t *testing.T) {
 }
 
 func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d := testDBAtPath(t, path, "schema-only upgrade db")
@@ -951,6 +973,7 @@ func TestUpgradeExportSchemaInPlaceOnlyAddsExportIdentitySchema(t *testing.T) {
 }
 
 func TestUpgradeExportSchemaInPlaceRejectsUnrelatedSchemaGap(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	err := UpgradeExportSchemaInPlace(t.Context(), d.Path(), &SchemaUpgradeRequiredError{
 		Table:  "tool_calls",
@@ -962,6 +985,7 @@ func TestUpgradeExportSchemaInPlaceRejectsUnrelatedSchemaGap(t *testing.T) {
 }
 
 func TestUpgradeExportSchemaInPlaceRejectsUnsupportedExistingTableGap(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d := testDBAtPath(t, path, "incomplete export table db")
@@ -985,6 +1009,7 @@ func TestUpgradeExportSchemaInPlaceRejectsUnsupportedExistingTableGap(t *testing
 }
 
 func TestMigration_ToolResultEventsTable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -1029,6 +1054,7 @@ func TestMigration_ToolResultEventsTable(t *testing.T) {
 }
 
 func TestInsertMessages_PreservesToolResultEvents(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s-events", "proj")
 
@@ -1088,6 +1114,7 @@ func TestInsertMessages_PreservesToolResultEvents(t *testing.T) {
 }
 
 func TestOpenPreservesDataAtCurrentVersion(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -1120,6 +1147,7 @@ func TestOpenPreservesDataAtCurrentVersion(t *testing.T) {
 }
 
 func TestOpenRejectsNewerDataVersion(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -1156,6 +1184,7 @@ func TestOpenRejectsNewerDataVersion(t *testing.T) {
 }
 
 func TestOpenAcceptsArchiveUserVersion111(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -1293,6 +1322,7 @@ func TestOpenProbeErrorPropagates(t *testing.T) {
 }
 
 func TestSessionCRUD(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	s := Session{
@@ -1381,6 +1411,7 @@ func TestSessionParentSessionID(t *testing.T) {
 }
 
 func TestUpsertSessionRefreshesParserParentSessionID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	s := Session{
 		ID:              "kid",
@@ -1585,6 +1616,7 @@ func TestGetChildSessionsForUsage(t *testing.T) {
 }
 
 func TestListSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	for i := range 5 {
@@ -1614,6 +1646,7 @@ func TestListSessions(t *testing.T) {
 }
 
 func TestListSessionsPaginationNoDuplicates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// 5 sessions: 2 share the same ended_at to test
@@ -1658,6 +1691,7 @@ func TestListSessionsPaginationNoDuplicates(t *testing.T) {
 }
 
 func TestListSessionsPaginationEmptyTimestamps(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Mix of normal, NULL, and empty-string timestamps.
@@ -1699,6 +1733,7 @@ func TestListSessionsPaginationEmptyTimestamps(t *testing.T) {
 }
 
 func TestListSessionsProjectFilter(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	for i, proj := range []string{"proj_a", "proj_a", "proj_b"} {
@@ -1712,9 +1747,15 @@ func TestListSessionsProjectFilter(t *testing.T) {
 	requireCount(t, d, filterWith(func(f *SessionFilter) {
 		f.Project = "proj_a"
 	}), 2)
+
+	insertSession(t, d, "spaced-0", " proj_b")
+	requireSessions(t, d, filterWith(func(f *SessionFilter) {
+		f.Project = " proj_b"
+	}), []string{"spaced-0"})
 }
 
 func TestListSessionsMachineMultiSelect(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s-local", "proj", func(s *Session) {
@@ -1753,6 +1794,7 @@ func TestListSessionsMachineMultiSelect(t *testing.T) {
 }
 
 func TestMessageCRUD(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p", func(s *Session) {
@@ -1786,6 +1828,7 @@ func TestMessageCRUD(t *testing.T) {
 }
 
 func TestReplaceSessionMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -1829,6 +1872,7 @@ func TestInsertMessagesClassifiesAutomationFromUserTranscript(
 }
 
 func TestUpsertSessionPreservesTranscriptAutomation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1902,6 +1946,7 @@ func TestReplaceSessionMessagesClassifiesAutomationFromUserTranscript(
 // the ON DELETE CASCADE bug: deleting messages used to cascade-delete
 // pinned_messages rows).
 func TestReplaceSessionMessagesPreservesPins(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -1981,6 +2026,7 @@ func TestReplaceSessionMessagesPreservesPins(t *testing.T) {
 // pins whose ordinal no longer exists after a replace are silently
 // dropped (the underlying message was removed from the session).
 func TestReplaceSessionMessagesDropsPinsForRemovedOrdinals(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2020,6 +2066,7 @@ func TestReplaceSessionMessagesDropsPinsForRemovedOrdinals(t *testing.T) {
 // is inserted earlier in the stream). The pin must follow the
 // content, not the position.
 func TestReplaceSessionMessagesPinSourceUUIDFollowsRow(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2075,10 +2122,34 @@ func TestReplaceSessionMessagesPinSourceUUIDFollowsRow(t *testing.T) {
 	}
 }
 
+func TestReplaceSessionMessagesSystemPin(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s", "p")
+	card := asSystem(asstMsg("s", 0, "same"))
+	insertMessages(t, d, card, asstMsg("s", 1, "same"))
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("card"))
+	require.NoError(t, err)
+	reply := asstMsg("s", 0, "rendered")
+	reply.PriorContent = "same"
+	card.Ordinal = 1
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{reply, card}))
+	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 1, pins[0].Ordinal)
+	assert.Equal(t, new("card"), pins[0].Note)
+}
+
 // TestReplaceSessionMessagesPinFallsBackToOrdinal verifies that
 // when a pin's source_uuid is empty (legacy row from before the
 // column existed) the restore falls back to ordinal matching.
 func TestReplaceSessionMessagesPinFallsBackToOrdinal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2138,6 +2209,7 @@ func TestReplaceSessionMessagesPinFallbackAllowsSourceUUIDEnrichment(
 }
 
 func TestReplaceSessionContentDuplicateSourceUUIDRestoresOnePin(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2219,6 +2291,7 @@ func TestReplaceSessionContentSourceUUIDBecomesDuplicateRestoresOnePin(
 }
 
 func TestReplaceSessionContentIdenticalDuplicatesKeepPin(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2479,6 +2552,7 @@ func TestWriteSessionBatchPreservesLegacyPinWhenMetadataBecomesHidden(
 }
 
 func TestReplaceSessionContentMissingSourceUUIDDropsPin(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -2510,6 +2584,7 @@ func TestReplaceSessionContentMissingSourceUUIDDropsPin(t *testing.T) {
 }
 
 func TestGetSessionFilePath(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	fp := "/tmp/sessions/abc.jsonl"
@@ -2526,6 +2601,7 @@ func TestGetSessionFilePath(t *testing.T) {
 }
 
 func TestLinkSubagentSessionsOverridesContinuation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Parent session with a tool call referencing a child.
@@ -2569,6 +2645,7 @@ func TestLinkSubagentSessionsOverridesContinuation(t *testing.T) {
 }
 
 func TestIsSystemPersisted(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p", func(s *Session) {
@@ -2591,6 +2668,7 @@ func TestIsSystemPersisted(t *testing.T) {
 }
 
 func TestSearchBasic(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 
@@ -2614,6 +2692,7 @@ func TestSearchBasic(t *testing.T) {
 }
 
 func TestSearchExcludesSystemMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 
@@ -2684,6 +2763,7 @@ func TestCanceledContext(t *testing.T) {
 }
 
 func TestStats(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Empty DB returns nil EarliestSession
@@ -2719,6 +2799,7 @@ func TestStats(t *testing.T) {
 }
 
 func TestStatsEarliestFallsBackToCreatedAt(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Session with NULL started_at — earliest should fall
@@ -2763,6 +2844,7 @@ func TestStatsEarliestFallsBackToCreatedAt(t *testing.T) {
 }
 
 func TestGetProjects(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "alpha")
@@ -2960,6 +3042,7 @@ func TestFindPruneCandidates(t *testing.T) {
 }
 
 func TestFindPruneCandidatesIDsLongList(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	setupPruneData(t, d)
 	forceReaderVarLimit(t, d, 16)
@@ -2980,6 +3063,50 @@ func collectIDs(sessions []Session) []string {
 		ids[i] = s.ID
 	}
 	return ids
+}
+
+func TestFindPruneCandidatesSubagents(t *testing.T) {
+	d := testDB(t)
+	for _, s := range []Session{
+		{ID: "parent"},
+		{ID: "child", ParentSessionID: new("parent"), RelationshipType: "subagent"},
+		{ID: "nested", ParentSessionID: new("child"), RelationshipType: "subagent"},
+		{ID: "short"},
+	} {
+		require.NoError(t, d.UpsertSession(t.Context(), s))
+		insertMessages(t, d, userMsg(s.ID, 0, "prompt"))
+	}
+	insertMessages(t, d, userMsg("parent", 1, "follow-up"))
+
+	for _, tt := range []struct {
+		name   string
+		filter PruneFilter
+		want   []string
+	}{
+		{"keep nested subagents", PruneFilter{MaxMessages: new(1)}, []string{"short"}},
+		{"explicit leaf", PruneFilter{IDs: []string{"nested"}}, []string{"nested"}},
+		{"complete tree", PruneFilter{MaxMessages: new(2)}, []string{"parent", "child", "nested", "short"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := d.FindPruneCandidates(t.Context(), tt.filter)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.want, collectIDs(got))
+		})
+	}
+}
+
+func TestFindPruneCandidatesMissingParent(t *testing.T) {
+	d := testDB(t)
+	for _, id := range []string{"short", "long"} {
+		s := Session{ID: id, ParentSessionID: new("missing"), RelationshipType: "subagent"}
+		require.NoError(t, d.UpsertSession(t.Context(), s))
+		insertMessages(t, d, userMsg(id, 0, "prompt"))
+	}
+	insertMessages(t, d, userMsg("long", 1, "follow-up"))
+
+	got, err := d.FindPruneCandidates(t.Context(), PruneFilter{MaxMessages: new(1)})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"short"}, collectIDs(got))
 }
 
 func TestFindPruneCandidatesAgentTrees(t *testing.T) {
@@ -3161,6 +3288,7 @@ func TestFindPruneCandidatesMaxMessagesSentinel(t *testing.T) {
 }
 
 func TestFindPruneCandidatesIgnoresSystemMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Session with 1 real user message and 2 system user
@@ -3192,6 +3320,7 @@ func TestFindPruneCandidatesIgnoresSystemMessages(t *testing.T) {
 }
 
 func TestDeleteSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	for _, id := range []string{"s1", "s2", "s3"} {
@@ -3234,6 +3363,7 @@ func TestDeleteSessions(t *testing.T) {
 }
 
 func TestDeleteSessionNonExistentNoGhostExclusion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Deleting a non-existent ID should not create an exclusion.
@@ -3243,6 +3373,7 @@ func TestDeleteSessionNonExistentNoGhostExclusion(t *testing.T) {
 }
 
 func TestDeleteSessionsMixedBatchNoGhostExclusion(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "real", "p")
@@ -3257,6 +3388,7 @@ func TestDeleteSessionsMixedBatchNoGhostExclusion(t *testing.T) {
 }
 
 func TestSessionFileInfo(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p", func(s *Session) {
@@ -3354,6 +3486,7 @@ func TestGetSessionFull(t *testing.T) {
 }
 
 func TestCursorEncodeDecode(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	encoded := d.EncodeCursor(SessionCursor{EndedAt: tsZero, ID: "session-1"})
 	cur, err := d.DecodeCursor(encoded)
@@ -3372,6 +3505,7 @@ func TestCursorEncodeDecode(t *testing.T) {
 }
 
 func TestCursorTampering(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	// 1. Create a valid signed cursor
 	original := d.EncodeCursor(SessionCursor{EndedAt: tsZero, ID: "s1", Total: 100})
@@ -3404,6 +3538,7 @@ func TestCursorTampering(t *testing.T) {
 }
 
 func TestLegacyCursor(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	// Create a legacy cursor (base64 json only, no signature)
 	c := SessionCursor{
@@ -3426,6 +3561,7 @@ func TestLegacyCursor(t *testing.T) {
 }
 
 func TestCursorSecretConcurrency(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	const goroutines = 8
@@ -3470,6 +3606,7 @@ func TestCursorSecretConcurrency(t *testing.T) {
 }
 
 func TestSetCursorSecretDefensiveCopy(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	secret := []byte("my-secret-key-for-testing-copy!!")
@@ -3488,6 +3625,7 @@ func TestSetCursorSecretDefensiveCopy(t *testing.T) {
 }
 
 func TestDeleteSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -3503,6 +3641,7 @@ func TestDeleteSession(t *testing.T) {
 }
 
 func TestMigrationRace(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "race.db")
 
@@ -3585,6 +3724,7 @@ func TestMigrationRace(t *testing.T) {
 }
 
 func TestToolCallsInsertedWithMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p", func(s *Session) {
@@ -3636,6 +3776,7 @@ func TestToolCallsInsertedWithMessages(t *testing.T) {
 }
 
 func TestToolCallsCascadeOnSessionDelete(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -3659,6 +3800,7 @@ func TestToolCallsCascadeOnSessionDelete(t *testing.T) {
 }
 
 func TestReplaceSessionMessagesReplacesToolCalls(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -3701,6 +3843,7 @@ func TestReplaceSessionMessagesReplacesToolCalls(t *testing.T) {
 }
 
 func TestReplaceSessionMessagesReplacesToolResultEvents(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -3767,6 +3910,7 @@ func TestReplaceSessionMessagesReplacesToolResultEvents(t *testing.T) {
 }
 
 func TestToolCallsNoToolCalls(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -3781,6 +3925,7 @@ func TestToolCallsNoToolCalls(t *testing.T) {
 }
 
 func TestToolCallsMixedSessionsOverlappingOrdinals(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -3836,6 +3981,7 @@ func TestToolCallsMixedSessionsOverlappingOrdinals(t *testing.T) {
 }
 
 func TestResolveToolCallsPanicsOnLengthMismatch(t *testing.T) {
+	t.Parallel()
 	defer func() {
 		r := recover()
 		require.NotNil(t, r, "expected panic, got none")
@@ -3853,6 +3999,7 @@ func TestResolveToolCallsPanicsOnLengthMismatch(t *testing.T) {
 }
 
 func TestToolCallNewColumns(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -3888,6 +4035,7 @@ func TestToolCallNewColumns(t *testing.T) {
 }
 
 func TestToolCallSkillName(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -3917,6 +4065,7 @@ func TestToolCallSkillName(t *testing.T) {
 }
 
 func TestGetMessagesReturnsToolCalls(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -3955,6 +4104,7 @@ func TestGetMessagesReturnsToolCalls(t *testing.T) {
 // A message snapshot keeps reading the transcript it started with, tool calls
 // included, while sync rewrites the session.
 func TestMessageSnapshotIgnoresLaterWrites(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d,
@@ -3989,6 +4139,7 @@ func TestMessageSnapshotIgnoresLaterWrites(t *testing.T) {
 }
 
 func TestToolCallResultContent(t *testing.T) {
+	t.Parallel()
 	database := testDB(t)
 	sess := Session{
 		ID: "sess-rc", Project: "p", Machine: "m", Agent: "claude",
@@ -4026,6 +4177,7 @@ func TestToolCallResultContent(t *testing.T) {
 }
 
 func TestGetAllMessagesReturnsToolCallsAcrossBatches(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -4065,6 +4217,7 @@ func TestGetAllMessagesReturnsToolCallsAcrossBatches(t *testing.T) {
 }
 
 func TestToolCallSubagentSessionID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4135,6 +4288,7 @@ func TestToolCallSubagentSessionID(t *testing.T) {
 }
 
 func TestSetToolCallSubagentSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4184,6 +4338,7 @@ func TestSetToolCallSubagentSession(t *testing.T) {
 }
 
 func TestWriteSessionIncrementalBlocksLinkedResultContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4251,6 +4406,7 @@ func TestWriteSessionIncrementalBlocksLinkedResultContent(t *testing.T) {
 // the stored call's result fields without touching an existing
 // subagent linkage, and no-op for unknown tool_use ids.
 func TestWriteSessionIncrementalResultOnlyLink(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4314,6 +4470,7 @@ func TestWriteSessionIncrementalResultOnlyLink(t *testing.T) {
 }
 
 func TestWriteSessionIncrementalToolCallResultUpdate(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4395,6 +4552,7 @@ func TestWriteSessionIncrementalToolCallResultUpdate(t *testing.T) {
 }
 
 func TestWriteSessionIncrementalTargetsDuplicateCallIDOccurrence(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	for ordinal := range 2 {
@@ -4460,6 +4618,7 @@ func TestWriteSessionIncrementalTargetsDuplicateCallIDOccurrence(t *testing.T) {
 }
 
 func TestWriteSessionIncrementalLateResultAndCommittedUsageAreAtomic(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4532,6 +4691,7 @@ func TestWriteSessionIncrementalLateResultAndCommittedUsageAreAtomic(t *testing.
 }
 
 func TestWriteSessionIncrementalResultEventIndexesAreMonotonic(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4594,6 +4754,7 @@ func TestWriteSessionIncrementalResultEventIndexesAreMonotonic(t *testing.T) {
 }
 
 func TestWriteSessionIncrementalBlockedResultKeepsLength(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4657,6 +4818,7 @@ func TestWriteSessionIncrementalBlockedResultKeepsLength(t *testing.T) {
 // come up short by however many bytes sanitize removed instead of
 // reflecting the original raw output size.
 func TestWriteSessionIncrementalBlockedResultKeepsRawLengthWithControlChars(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4715,6 +4877,7 @@ func TestWriteSessionIncrementalBlockedResultKeepsRawLengthWithControlChars(t *t
 
 // Distinct blocked outputs retain provider identity even at equal byte lengths.
 func TestWriteSessionIncrementalBlockedResultsDedupByRawContentAcrossBatches(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4786,6 +4949,7 @@ func TestWriteSessionIncrementalBlockedResultsDedupByRawContentAcrossBatches(t *
 }
 
 func TestBackfillToolCallAgentStateTracksFirstAndLatest(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, Message{
@@ -4847,6 +5011,7 @@ func TestBackfillToolCallAgentStateTracksFirstAndLatest(t *testing.T) {
 }
 
 func TestReplaceSessionContentDiffClearsStaleAgentState(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	msgs := []Message{{
@@ -4887,6 +5052,7 @@ func TestReplaceSessionContentDiffClearsStaleAgentState(t *testing.T) {
 // lookup, stays NULL for legacy rows, and survives an upsert that
 // carries no verdict.
 func TestClaudeLinearParseRoundTrip(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	linear := true
@@ -4927,6 +5093,7 @@ func TestClaudeLinearParseRoundTrip(t *testing.T) {
 }
 
 func TestFTSBackfill(t *testing.T) {
+	t.Parallel()
 	dCheck := testDB(t)
 	requireFTS(t, dCheck)
 	dCheck.Close()
@@ -4972,6 +5139,7 @@ func TestFTSBackfill(t *testing.T) {
 }
 
 func TestCheckFTSModuleLoadsDoesNotReadContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
 	w := d.getWriter()
@@ -4986,6 +5154,7 @@ func TestCheckFTSModuleLoadsDoesNotReadContent(t *testing.T) {
 }
 
 func TestOpenRejectsArchiveWhoseFTSModuleIsUnavailable(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d, err := Open(t.Context(), path)
 	require.NoError(t, err, "Open with fts5 available")
@@ -5021,6 +5190,7 @@ func TestOpenRejectsArchiveWhoseFTSModuleIsUnavailable(t *testing.T) {
 }
 
 func TestOpenConfiguresWALJournalSizeLimit(t *testing.T) {
+	t.Parallel()
 	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
@@ -5032,6 +5202,7 @@ func TestOpenConfiguresWALJournalSizeLimit(t *testing.T) {
 }
 
 func TestCanceledWriterShrinksReusedWAL(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
 	d, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -5042,7 +5213,7 @@ func TestCanceledWriterShrinksReusedWAL(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(t.Context(), "CREATE TABLE wal_size_test (data BLOB)")
 	require.NoError(t, err)
-	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (zeroblob(?))", 403*1024*1024)
+	_, err = w.Exec(t.Context(), "INSERT INTO wal_size_test VALUES (zeroblob(?))", 2*walJournalSizeLimitBytes)
 	require.NoError(t, err)
 	info, err := os.Stat(path + "-wal")
 	require.NoError(t, err)
@@ -5069,6 +5240,7 @@ func cancelWriterTransaction(t *testing.T, d *DB) {
 }
 
 func TestCheckpointWALTruncate(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d, err := Open(t.Context(), path)
@@ -5094,6 +5266,7 @@ func TestCheckpointWALTruncate(t *testing.T) {
 }
 
 func TestReopen(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 	d, err := Open(t.Context(), path)
@@ -5123,6 +5296,7 @@ func TestReopen(t *testing.T) {
 }
 
 func TestReopenAfterSwap(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	origPath := filepath.Join(dir, "orig.db")
 	tempPath := filepath.Join(dir, "temp.db")
@@ -5164,6 +5338,7 @@ func TestReopenAfterSwap(t *testing.T) {
 }
 
 func TestCloseConnections(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -5186,6 +5361,7 @@ func TestCloseConnections(t *testing.T) {
 }
 
 func TestCloseRenameReopen(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	origPath := filepath.Join(dir, "orig.db")
 	tempPath := filepath.Join(dir, "temp.db")
@@ -5222,6 +5398,7 @@ func TestCloseRenameReopen(t *testing.T) {
 }
 
 func TestCloseRecoveryOnRenameFail(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	origPath := filepath.Join(dir, "orig.db")
 
@@ -5250,6 +5427,7 @@ func TestCloseRecoveryOnRenameFail(t *testing.T) {
 }
 
 func TestConcurrentReadsWhileReopen(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -5291,6 +5469,7 @@ func TestConcurrentReadsWhileReopen(t *testing.T) {
 }
 
 func TestExportedReaderAcquiredBeforeReopenStaysUsable(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -5350,6 +5529,7 @@ func TestReopenDoesNotBlockNewReadsWhileClosingRetiredPool(t *testing.T) {
 }
 
 func TestRepeatedReopenBoundsRetiredPools(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -5376,6 +5556,7 @@ func TestRepeatedReopenBoundsRetiredPools(t *testing.T) {
 }
 
 func TestCloseConnectionsBlocksConcurrentReopen(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -5438,6 +5619,7 @@ func TestCloseConnectionsBlocksConcurrentReopen(t *testing.T) {
 }
 
 func TestPauseReadsHoldsQueriesAcrossCloseAndReopen(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -5501,6 +5683,7 @@ func TestPauseReadsHoldsQueriesAcrossCloseAndReopen(t *testing.T) {
 }
 
 func TestWithArchiveSwapDoesNotDeadlockPreviewOrWriteLockedReaders(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedReclassificationSession(t, d, "wt-1", "archive.example", "/worktrees/service/app", "branch")
@@ -5583,6 +5766,7 @@ func TestWithArchiveSwapDoesNotDeadlockPreviewOrWriteLockedReaders(t *testing.T)
 }
 
 func TestCloseWriterWaitsForInFlightWriterQuery(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -5790,6 +5974,7 @@ func TestCloseDrainTimeoutIsAnError(t *testing.T) {
 }
 
 func TestCloseAfterCloseConnectionsReopen(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -5807,6 +5992,7 @@ func TestCloseAfterCloseConnectionsReopen(t *testing.T) {
 }
 
 func TestInsertSessionIfAbsentDoesNotOverwriteRealSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -5844,6 +6030,7 @@ func TestInsertSessionIfAbsentDoesNotOverwriteRealSession(t *testing.T) {
 }
 
 func TestInsertSessionIfAbsentRejectsTrashedSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -5876,6 +6063,7 @@ func TestInsertSessionIfAbsentRejectsTrashedSession(t *testing.T) {
 }
 
 func TestCopyInsightsFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Source DB with insights.
@@ -5910,6 +6098,7 @@ func TestCopyInsightsFrom(t *testing.T) {
 }
 
 func TestCopyModelPricingFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Source DB with pricing rows and a pricing metadata value.
@@ -5959,6 +6148,7 @@ func TestCopyModelPricingFrom(t *testing.T) {
 }
 
 func TestCopyModelPricingFromRollsBackParentWhenBandCopyFails(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "legacy.db")
 	src := testDBAtPath(t, srcPath, "src")
@@ -6084,6 +6274,7 @@ func TestCopySessionMetadataFrom_PreservesCursorUsageEvents(t *testing.T) {
 }
 
 func TestCopyOrphanedDataFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Source (old) DB with two sessions: s1 and s2.
@@ -6170,6 +6361,7 @@ func TestCopyOrphanedDataFrom(t *testing.T) {
 }
 
 func TestCopyOrphanedDataFrom_DuplicateSourceUUIDKeepsOnePin(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -6220,6 +6412,7 @@ func TestCopyOrphanedDataFrom_DuplicateSourceUUIDKeepsOnePin(t *testing.T) {
 // an orphan — but genuine Codex orphans (file gone) and SQLite-backed
 // agents that share a file_path across sessions must still be copied.
 func TestCopyOrphanedDataFrom_SkipsStaleCodexForkRows(t *testing.T) {
+	t.Parallel()
 	const forkID = "codex:22222222-2222-4222-8222-222222222222"
 	dir := t.TempDir()
 	forkFile := filepath.Join(dir, "rollout-2026-06-12T10-00-00-"+forkID[len("codex:"):]+".jsonl")
@@ -6281,6 +6474,7 @@ func TestCopyOrphanedDataFrom_SkipsStaleCodexForkRows(t *testing.T) {
 }
 
 func TestCopyOrphanedDataFrom_NoOrphans(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	srcPath := filepath.Join(dir, "old.db")
@@ -6300,6 +6494,7 @@ func TestCopyOrphanedDataFrom_NoOrphans(t *testing.T) {
 }
 
 func TestCopyOrphanedDataFromReconcilesTranscriptRevisions(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "old.db")
 	srcDB := testDBAtPath(t, srcPath, "src")
@@ -6631,6 +6826,7 @@ func TestCopyOrphanedDataFrom_PreservesCopiedDetails(t *testing.T) {
 }
 
 func TestCopyTrashedDataFromPreservesPins(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -6674,6 +6870,7 @@ func TestCopyTrashedDataFromPreservesPins(t *testing.T) {
 }
 
 func TestCopyOrphanedDataFrom_AtomicOnFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Create source DB with a session and messages.
@@ -6716,6 +6913,7 @@ func TestCopyOrphanedDataFrom_AtomicOnFailure(t *testing.T) {
 }
 
 func TestCopyOrphanedDataFrom_LegacyNoIsSystem(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Source DB with is_system column removed to simulate
@@ -6787,6 +6985,7 @@ func TestCopyOrphanedDataFrom_LegacyNoIsSystem(t *testing.T) {
 }
 
 func TestGetAgentsExcludesEmptyAgent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Insert sessions with various agent values.
@@ -6807,6 +7006,7 @@ func TestGetAgentsExcludesEmptyAgent(t *testing.T) {
 }
 
 func TestGetAgentsEmptyResultSerializesAsArray(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	agents, err := d.GetAgents(t.Context(), false, false)
@@ -6820,6 +7020,7 @@ func TestGetAgentsEmptyResultSerializesAsArray(t *testing.T) {
 }
 
 func TestStarSession(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "proj")
@@ -6854,6 +7055,7 @@ func TestStarSession(t *testing.T) {
 }
 
 func TestBulkStarSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "proj")
@@ -6869,6 +7071,7 @@ func TestBulkStarSessions(t *testing.T) {
 }
 
 func TestListStarredSessionIDsForScope(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "s1", "alpha")
@@ -6898,6 +7101,7 @@ func TestListStarredSessionIDsForScope(t *testing.T) {
 }
 
 func TestDeleteSyncStateByPrefix(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	require.NoError(t, d.SetSyncState(t.Context(), "legacy_last_push_at", "t1"))
@@ -6921,6 +7125,7 @@ func TestDeleteSyncStateByPrefix(t *testing.T) {
 }
 
 func TestDeleteSyncStateByPrefixEscapesLikeMetacharacters(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Keys containing literal LIKE metacharacters (% and _) must only match
@@ -6986,6 +7191,7 @@ func TestRestoreSession(t *testing.T) {
 }
 
 func TestDeleteSessionExcludes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -7102,6 +7308,7 @@ func TestVibeCanonicalDeleteExcludesFallbackAlias(t *testing.T) {
 }
 
 func TestUpsertSessionTrashedReturnsErrSessionTrashed(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -7115,6 +7322,7 @@ func TestUpsertSessionTrashedReturnsErrSessionTrashed(t *testing.T) {
 }
 
 func TestEmptyTrashExcludes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "s1", "p")
@@ -7150,6 +7358,7 @@ func TestEmptyTrashExcludes(t *testing.T) {
 }
 
 func TestCopyExcludedSessionsFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Source DB with excluded sessions.
@@ -7188,6 +7397,7 @@ func TestCopyExcludedSessionsFrom(t *testing.T) {
 // run its one-time self-parent repair, so the copy itself must clear the
 // self-parented rows it brings over.
 func TestCopyOrphanedDataFromClearsCopiedSelfParent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	srcPath := filepath.Join(dir, "src.db")
 	srcDB := testDBAtPath(t, srcPath, "src")
@@ -7226,6 +7436,7 @@ func TestCopyOrphanedDataFromClearsCopiedSelfParent(t *testing.T) {
 }
 
 func TestCopySyncStateFrom_NoSourceTable(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Source DB with no tables (legacy DB shape missing pg_sync_state).
@@ -7253,6 +7464,7 @@ func TestCopySyncStateFrom_NoSourceTable(t *testing.T) {
 }
 
 func TestCopySyncStateFrom_OnlyCopiesDurableKeys(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	srcPath := filepath.Join(dir, "src.db")
@@ -7341,6 +7553,7 @@ func TestCopySyncStateFrom_OnlyCopiesDurableKeys(t *testing.T) {
 }
 
 func TestCopySyncStateFrom_PropagatesErrors(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 
 	// Source is not a valid SQLite database, so probing state fails.
@@ -7364,6 +7577,7 @@ func TestCopySyncStateFrom_PropagatesErrors(t *testing.T) {
 }
 
 func TestCopySessionMetadataFrom(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -7514,7 +7728,56 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 	}
 }
 
+func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	src := testDBAtPath(t, path, "src")
+	dst := testDB(t)
+	for _, d := range []*DB{src, dst} {
+		insertSession(t, d, "cards", "p")
+		insertSession(t, d, "images", "p")
+		card := func(i int, text string) Message {
+			return asSystem(userMsg("cards", i, text))
+		}
+		imageCard := asSystem(userMsg("images", 1, "notification"))
+		insertMessages(t, d, userMsg("images", 0, "[image unavailable]\n\nquestion"), imageCard)
+		if d == src {
+			insertMessages(t, d, card(0, "summary"), card(1, "same"), userMsg("cards", 2, "same"), card(3, "same"))
+		} else {
+			insertMessages(t, d, userMsg("cards", 0, "context"), card(1, "summary"), card(2, "same"), card(3, "same"), userMsg("cards", 4, "same"))
+		}
+	}
+	for id, notes := range map[string]map[int]string{
+		"cards":  {0: "summary", 2: "prompt", 3: "second"},
+		"images": {1: "notification"},
+	} {
+		msgs, err := src.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		for i, note := range notes {
+			_, err = src.PinMessage(ctx, id, msgs[i].ID, &note)
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, src.Close())
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, path))
+	for id, want := range map[string]map[int]string{
+		"cards":  {1: "summary", 3: "second", 4: "prompt"},
+		"images": {1: "notification"},
+	} {
+		pins, err := dst.ListPinnedMessages(ctx, id, "")
+		require.NoError(t, err)
+		got := map[int]string{}
+		for _, pin := range pins {
+			require.NotNil(t, pin.Note)
+			got[pin.Ordinal] = *pin.Note
+		}
+		assert.Equal(t, want, got, id)
+	}
+}
+
 func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -7532,6 +7795,22 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 
 	srcPath := filepath.Join(dir, "src.db")
 	srcDB := testDBAtPath(t, srcPath, "src")
+	const rewind = "gemini:demo"
+	insertRewind := func(d *DB) {
+		insertSessionWithSourcePath(t, d, rewind, "gemini", "/demo/session.jsonl")
+		first := userMsg(rewind, 0, "same")
+		first.IsSystem, first.SourceSubtype = true, "withdrawn"
+		insertMessages(t, d, first, userMsg(rewind, 1, "same"))
+	}
+	insertRewind(srcDB)
+	msgs, err := srcDB.GetAllMessages(ctx, rewind)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	for i, note := range []string{"withdrawn", "visible"} {
+		_, err = srcDB.PinMessage(ctx, rewind, msgs[i].ID, &note)
+		require.NoError(t, err)
+	}
+
 	// Unchanged duplicate set: the fresh DB has the same two
 	// identical rows, so the pin keeps its ordinal.
 	insertSession(t, srcDB, "dup-keep", "proj")
@@ -7563,6 +7842,7 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 	dstPath := filepath.Join(dir, "dst.db")
 	dstDB := testDBAtPath(t, dstPath, "dst")
 	defer dstDB.Close()
+	insertRewind(dstDB)
 	insertSession(t, dstDB, "dup-keep", "proj")
 	insertMessages(t, dstDB, identical("dup-keep", 0, 1)...)
 	insertSession(t, dstDB, "dup-changed", "proj")
@@ -7593,6 +7873,13 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 		"shifted duplicates must keep the pin")
 	assert.Equal(t, 2, pins[0].Ordinal,
 		"pin follows the second occurrence, not the saved ordinal")
+
+	pins, err = dstDB.ListPinnedMessages(ctx, rewind, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 2)
+	for _, pin := range pins {
+		assert.Equal(t, new([]string{"withdrawn", "visible"}[pin.Ordinal]), pin.Note)
+	}
 }
 
 // TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply models a
@@ -7665,7 +7952,63 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 		"pin follows the reply to its shifted ordinal")
 }
 
+func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testing.T) {
+	t.Parallel()
+	checkLostPinInTrash(t, "aider", 240, "Intro\n#### Details\nExplanation")
+}
+
+func TestCopySessionMetadataFrom_RewindKeepsPinnedNoteInTrash(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"vscode-copilot", "positron"} {
+		t.Run(agent+"/upgrade", func(t *testing.T) {
+			t.Parallel()
+			checkLostPinInTrash(t, agent, 267, "Intro")
+		})
+		t.Run(agent+"/resync", func(t *testing.T) {
+			t.Parallel()
+			checkLostPinInTrash(t, agent, CurrentDataVersion(), "Intro")
+		})
+	}
+}
+
+func checkLostPinInTrash(t *testing.T, agent string, version int, replacement string) {
+	t.Helper()
+	ctx := t.Context()
+	id := agent + ":demo"
+	src, dst := testDB(t), testDB(t)
+	for _, d := range []*DB{src, dst} {
+		insertSessionWithSourcePath(t, d, id, agent, "/demo/chat")
+	}
+	insertMessages(t, src,
+		Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro"},
+		Message{SessionID: id, Ordinal: 1, Role: "user", Content: "Details"},
+		Message{SessionID: id, Ordinal: 2, Role: "assistant", Content: "Explanation"},
+	)
+	msgs, err := src.GetMessages(ctx, id, 0, 3, true)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	note := "Check this explanation"
+	_, err = src.PinMessage(ctx, id, msgs[2].ID, &note)
+	require.NoError(t, err)
+	_, err = src.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
+	require.NoError(t, err)
+	err = src.SetSessionDataVersion(ctx, id, version)
+	require.NoError(t, err)
+	insertMessages(t, dst, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: replacement})
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, src.Path()))
+
+	var content, savedNote string
+	require.NoError(t, dst.getReader().QueryRow(ctx, `
+		SELECT m.content, p.note FROM sessions s
+		JOIN pinned_messages p ON p.session_id = s.id
+		JOIN messages m ON m.id = p.message_id AND m.session_id = s.id
+		WHERE s.deleted_at IS NOT NULL AND s.id != ?`, id).Scan(&content, &savedNote))
+	assert.Equal(t, "Explanation", content)
+	assert.Equal(t, note, savedNote)
+}
+
 func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -7947,6 +8290,7 @@ func TestCopySessionMetadataFrom_PinsFollowSourceUUID(t *testing.T) {
 }
 
 func TestCopySessionMetadataCopiesFromSource(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -7976,6 +8320,7 @@ func TestCopySessionMetadataCopiesFromSource(t *testing.T) {
 }
 
 func TestCopySessionMetadataPreservesWorktreeProjectMappings(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -8018,6 +8363,7 @@ func TestCopySessionMetadataPreservesWorktreeProjectMappings(t *testing.T) {
 }
 
 func TestCopySessionMetadataPreservesClears(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 
@@ -8049,6 +8395,7 @@ func TestCopySessionMetadataPreservesClears(t *testing.T) {
 }
 
 func TestPinMessageIdempotent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 	insertMessages(t, d, userMsg("s1", 1, "hello"))
@@ -8080,6 +8427,7 @@ func TestPinMessageIdempotent(t *testing.T) {
 }
 
 func TestDeleteSessionIfTrashed(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "s1", "proj")
 
@@ -8111,6 +8459,7 @@ func TestDeleteSessionIfTrashed(t *testing.T) {
 }
 
 func TestSoftDeleteSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -8139,6 +8488,7 @@ func TestSoftDeleteSessions(t *testing.T) {
 }
 
 func TestSoftDeleteKeepsSourceMissingStateIndependent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	paths := map[string]string{
@@ -8174,6 +8524,7 @@ func TestSoftDeleteKeepsSourceMissingStateIndependent(t *testing.T) {
 }
 
 func TestMetadataQueriesExcludeTrashed(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -8219,6 +8570,7 @@ func TestMetadataQueriesExcludeTrashed(t *testing.T) {
 }
 
 func TestGetSessionExcludesTrashed(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -8243,6 +8595,7 @@ func TestGetSessionExcludesTrashed(t *testing.T) {
 }
 
 func TestOpenMigratesColumnsWithoutDrop(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy.db")
 
@@ -8373,6 +8726,7 @@ CREATE TABLE IF NOT EXISTS insights (
 }
 
 func TestOpenBackfillsLegacyTokenCoverageFlags(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy-token-flags.db")
 
@@ -8506,6 +8860,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 }
 
 func TestOpenRepairsLegacyCurrentSchemaTokenCoverageOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "current-token-flags.db")
 
@@ -8808,6 +9163,7 @@ func TestGetSessionForIncremental(t *testing.T) {
 }
 
 func TestFileIdentityChanged(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	path := "/tmp/sessions/forked.jsonl"
 
@@ -8885,6 +9241,7 @@ func TestGetSessionForIncrementalReturnsImmutableSourceProject(t *testing.T) {
 }
 
 func TestUpdateSessionIncremental(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Insert a session with all fields populated.
@@ -9024,6 +9381,7 @@ func TestUpdateSessionIncrementalTerminationStatus(t *testing.T) {
 // the per-session ground truth parse-diff reads to classify incremental
 // skew, so its set/reset behavior across these write paths must hold.
 func TestLastWriteIncrementalMarker(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	base := Session{
@@ -9101,6 +9459,7 @@ func TestLastWriteIncrementalMarker(t *testing.T) {
 // row, may clear it. Without this, a single routine sync flips a benign
 // incremental_skew session into a spurious DiffChanged.
 func TestBatchWriteIncrementalMarkerReplaceMode(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	base := Session{
@@ -9157,6 +9516,7 @@ func TestBatchWriteIncrementalMarkerReplaceMode(t *testing.T) {
 }
 
 func TestIncrementalWriteAtomicityRollsBackMessages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "atomic-target", "proj")
 
@@ -9186,6 +9546,7 @@ func TestIncrementalWriteAtomicityRollsBackMessages(t *testing.T) {
 }
 
 func TestSyncState_GetSetRoundtrip(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	// Initially empty.
@@ -9209,6 +9570,7 @@ func TestSyncState_GetSetRoundtrip(t *testing.T) {
 }
 
 func TestListSessionsModifiedBetween(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -9255,6 +9617,7 @@ func TestListSessionsModifiedBetween(t *testing.T) {
 }
 
 func TestMessageContentFingerprint(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sess := Session{ID: "fp-sess", Project: "p", Machine: "local", Agent: "claude"}
 	err := d.UpsertSession(t.Context(), sess)
@@ -9272,6 +9635,7 @@ func TestMessageContentFingerprint(t *testing.T) {
 }
 
 func TestSystemMessageFingerprint(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sess := Session{ID: "sys-fp", Project: "p", Machine: "local", Agent: "claude"}
 	err := d.UpsertSession(t.Context(), sess)
@@ -9329,6 +9693,7 @@ func TestSystemMessageFingerprint(t *testing.T) {
 }
 
 func TestToolCallCountAndFingerprint(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	sess := Session{ID: "tc-sess", Project: "p", Machine: "local", Agent: "claude"}
 	err := d.UpsertSession(t.Context(), sess)
@@ -9353,6 +9718,7 @@ func TestToolCallCountAndFingerprint(t *testing.T) {
 }
 
 func TestToolCallFingerprintIncludesStableFields(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"tc-old", "tc-new"} {
 		err := d.UpsertSession(t.Context(), Session{
@@ -9397,6 +9763,7 @@ func TestToolCallFingerprintIncludesStableFields(t *testing.T) {
 }
 
 func TestToolCallFingerprintHandlesEmptyToolUseID(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	err := d.UpsertSession(t.Context(), Session{
 		ID: "tc-empty-id", Project: "p", Machine: "local", Agent: "cursor",
@@ -9424,6 +9791,7 @@ func TestToolCallFingerprintHandlesEmptyToolUseID(t *testing.T) {
 }
 
 func TestToolCallFingerprintIncludesFilePath(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"fp-nofile", "fp-file"} {
 		require.NoError(t, d.UpsertSession(t.Context(), Session{
@@ -9456,6 +9824,7 @@ func TestToolCallFingerprintIncludesFilePath(t *testing.T) {
 }
 
 func TestResolveToolCallsDerivesPositionalCallIndex(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, Session{
@@ -9490,6 +9859,7 @@ func TestResolveToolCallsDerivesPositionalCallIndex(t *testing.T) {
 }
 
 func TestToolCallParseDiffFingerprintIncludesFilePath(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, id := range []string{"pd-nofile", "pd-file"} {
 		require.NoError(t, d.UpsertSession(t.Context(), Session{
@@ -9599,6 +9969,7 @@ func TestListSessionsModifiedBetween_ProjectFilter(t *testing.T) {
 // a freshly-opened DB, reopens, and verifies the migration restores
 // both without losing existing session data.
 func TestMigration_TerminationStatusColumn(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
 
@@ -9691,6 +10062,7 @@ func TestMigration_TerminationStatusColumn(t *testing.T) {
 // may write it. This replaces the old BackfillNameSource tests which tested
 // a migration helper that no longer exists.
 func TestDisplayNameNotOverwrittenByUpsert(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -9727,6 +10099,7 @@ func TestDisplayNameNotOverwrittenByUpsert(t *testing.T) {
 }
 
 func TestCopySessionMetadataPreservesUserNotAgent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "old.db")
 
@@ -9769,6 +10142,7 @@ func TestCopySessionMetadataPreservesUserNotAgent(t *testing.T) {
 // A name the user cleared in the old DB (display_name NULL) must NOT be
 // re-applied on resync; the fresh re-parsed session_name wins.
 func TestCopySessionMetadataClearedNameYieldsToAgent(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "old.db")
 
@@ -9798,6 +10172,7 @@ func TestCopySessionMetadataClearedNameYieldsToAgent(t *testing.T) {
 }
 
 func TestCopySessionMetadataPreservesArchiveIdentityMetadata(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	oldPath := filepath.Join(dir, "old.db")
@@ -9846,6 +10221,7 @@ func TestCopySessionMetadataPreservesArchiveIdentityMetadata(t *testing.T) {
 }
 
 func TestCopySessionMetadataScrubsProjectIdentityGitRemoteCredentials(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	oldPath := filepath.Join(dir, "old.db")
@@ -9882,6 +10258,7 @@ func TestCopySessionMetadataScrubsProjectIdentityGitRemoteCredentials(t *testing
 }
 
 func TestCopySessionMetadataKeepsFreshProjectIdentityObservationOnConflict(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	oldPath := filepath.Join(dir, "old.db")
@@ -9922,6 +10299,7 @@ func TestCopySessionMetadataKeepsFreshProjectIdentityObservationOnConflict(t *te
 }
 
 func TestCopySessionMetadataKeepsIdentityRevisionMonotonic(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	oldPath := filepath.Join(dir, "old.db")
@@ -9953,6 +10331,7 @@ func TestCopySessionMetadataKeepsIdentityRevisionMonotonic(t *testing.T) {
 }
 
 func TestCopySessionMetadataKeepsWorktreeMappingRevisionMonotonic(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	oldPath := filepath.Join(dir, "old.db")
@@ -9987,6 +10366,7 @@ func TestCopySessionMetadataKeepsWorktreeMappingRevisionMonotonic(t *testing.T) 
 }
 
 func TestCopySessionMetadataPreservesFirstConclusiveSessionSnapshot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	oldPath := filepath.Join(dir, "old.db")
@@ -10024,6 +10404,7 @@ func TestCopySessionMetadataPreservesFirstConclusiveSessionSnapshot(t *testing.T
 }
 
 func TestCopySessionMetadataPreservesHistoricalUnknownSessionSnapshot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	oldPath := filepath.Join(dir, "old.db")
@@ -10061,6 +10442,7 @@ func TestCopySessionMetadataPreservesHistoricalUnknownSessionSnapshot(t *testing
 }
 
 func TestCopySessionMetadataSuppressesOldRootFallbackWhenFreshRemoteExists(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	ctx := t.Context()
 	oldPath := filepath.Join(dir, "old.db")
@@ -10099,6 +10481,7 @@ func TestCopySessionMetadataSuppressesOldRootFallbackWhenFreshRemoteExists(t *te
 }
 
 func TestUpsertSessionPersistsSessionName(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -10121,6 +10504,7 @@ func TestUpsertSessionPersistsSessionName(t *testing.T) {
 }
 
 func TestUpsertWithDisplayNameInsteadOfSessionNameDropsName(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 
@@ -10163,6 +10547,7 @@ func clearToolCallFieldBackfillSentinel(t *testing.T, d *DB) {
 }
 
 func TestBackfillToolCallReadFilePaths(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
 	path := d.Path()
@@ -10259,6 +10644,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 }
 
 func TestBackfillToolCallFields(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSessionWithMessage(t, d, "sess-bf") // message id = 1
@@ -10314,6 +10700,7 @@ func TestBackfillToolCallFields(t *testing.T) {
 }
 
 func TestBackfillToolCallFieldsRunsOnce(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
 	seedSessionWithMessage(t, d, "sess-once")
@@ -10371,6 +10758,7 @@ func TestBackfillToolCallFieldsRunsOnce(t *testing.T) {
 }
 
 func TestSessionGroupColumnsMigrateWithoutLosingRuns(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
@@ -10413,6 +10801,7 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 		{"reply after reasoning", []usageRow{{"user", false, "", ""}, {"assistant", true, "", ""}, {"assistant", false, "", ""}}, new(2), nil},
 		{"newest has usage", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"assistant", true, "{}", ""}}, new(1), nil},
 		{"orphan tool result", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"user", false, "", "tool_result"}}, new(1), nil},
+		{"interrupted reply", []usageRow{{"assistant", false, "", ""}, {"system", false, "", "interrupted"}}, new(0), nil},
 		{"user boundary", []usageRow{{"assistant", false, "", ""}, {"user", false, "", ""}}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -10429,4 +10818,266 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 			assert.Equal(t, tc.reasoning, info.NewestReasoningUsageOrdinal)
 		})
 	}
+}
+
+func TestLegacyFilePromptPinUpgrade(t *testing.T) {
+	for _, tc := range []struct {
+		agent, old        string
+		rebuild, repeated bool
+	}{
+		{"gemini", "expanded text\n\nfile contents", true, false},
+		{"qwen", "review @notes\nfile contents", false, false},
+		{"qwen", "review @notes\nfile contents", false, true},
+		{"codex", "<user_shell_command><command>git status</command><result>clean</result></user_shell_command>", true, false},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			path := d.Path()
+			setAgent := func(s *Session) { s.Agent = tc.agent }
+			insertSession(t, d, "s", "project", setAgent)
+			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old, Timestamp: "2026-01-01T10:00:00Z"})
+			if tc.repeated {
+				insertMessages(t, d, Message{SessionID: "s", Ordinal: 1, Role: "user", Content: tc.old, Timestamp: "2026-01-01T10:01:00Z"})
+			}
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			require.NotEmpty(t, msgs)
+			_, err = d.PinMessage(ctx, "s", msgs[len(msgs)-1].ID, new("check this"))
+			require.NoError(t, err)
+
+			rows := []Message{
+				{SessionID: "s", Role: "user", Content: "other @notes"},
+				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: "other contents"},
+				{SessionID: "s", Ordinal: 2, Role: "user", Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"},
+				{SessionID: "s", Ordinal: 3, Role: "tool", SourceSubtype: "tool_result", Content: "file contents"},
+			}
+			if tc.repeated {
+				rows[0].Content = rows[2].Content
+				rows[0].Timestamp, rows[2].Timestamp = rows[2].Timestamp, "2026-01-01T10:01:00Z"
+			}
+			if tc.agent == "codex" {
+				rows[2].Content, rows[3].Content = "!git status", tc.old
+			}
+			if tc.rebuild {
+				require.NoError(t, d.Close())
+				d = testDB(t)
+				insertSession(t, d, "s", "project", setAgent)
+				insertMessages(t, d, rows...)
+				require.NoError(t, d.CopySessionMetadataFrom(ctx, path))
+			} else {
+				rows[1].Content = "file contents"
+				require.NoError(t, d.ReplaceSessionMessages(ctx, "s", rows))
+			}
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 2, pins[0].Ordinal)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}
+
+func TestLegacyPromptPinWithSharedPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		agent, old, prompt, output string
+	}{
+		{"gemini", "review @notes.txt\n\nfile contents", "review @/home/me/proj/notes.txt", ""},
+		{"qwen", "review @notes\nfile contents", "review @notes", ""},
+		{"codex", "<user_shell_command><command>git status</command><result>clean</result></user_shell_command>", "!git status", ""},
+		{"qwen", "review @notes\nfile contents", "review @notes", "file contents"},
+	} {
+		t.Run(tc.agent, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = tc.agent })
+			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: tc.old, Timestamp: "2026-01-01T10:00:00Z"})
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NoError(t, err)
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+				{SessionID: "s", Role: "user", Content: "review"},
+				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: tc.output},
+				{SessionID: "s", Ordinal: 2, Role: "user", Content: tc.prompt, Timestamp: "2026-01-01T10:00:00Z"},
+				{SessionID: "s", Ordinal: 3, Role: "tool", SourceSubtype: "tool_result", Content: tc.output},
+			}))
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 2, pins[0].Ordinal)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}
+
+func TestLegacyQwenPromptPinMatchesStoredAttachment(t *testing.T) {
+	for _, tc := range []struct {
+		name, timestamp, prompt, attached string
+		kept                              bool
+	}{
+		{"unrelated prompt at old timestamp", "2026-01-01T10:00:00Z", "other @todo", "todo contents", false},
+		{"no timestamp", "", "review @notes", "file contents", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = "qwen" })
+			insertMessages(t, d, Message{SessionID: "s", Role: "user", Content: "review @notes\nfile contents", Timestamp: tc.timestamp})
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NoError(t, err)
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{
+				{SessionID: "s", Role: "user", Content: tc.prompt, Timestamp: tc.timestamp},
+				{SessionID: "s", Ordinal: 1, Role: "tool", SourceSubtype: "tool_result", Content: tc.attached},
+			}))
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			if !tc.kept {
+				assert.Empty(t, pins)
+				return
+			}
+			require.Len(t, pins, 1)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}
+
+func TestTrashSubagentTree(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "root", "proj")
+	for _, edge := range []struct{ id, parent, relation string }{
+		{"child", "root", "subagent"},
+		{"leaf", "child", "subagent"},
+		{"prior", "root", "subagent"},
+		{"fork", "root", "fork"},
+	} {
+		insertSession(t, d, edge.id, "proj", func(s *Session) {
+			s.ParentSessionID = &edge.parent
+			s.RelationshipType = edge.relation
+		})
+	}
+	_, err := d.getWriter().ExecContext(ctx, "UPDATE sessions SET deleted_at = '2020-01-01T00:00:00.000Z' WHERE id = 'prior'")
+	require.NoError(t, err)
+	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
+	for _, id := range []string{"root", "child", "leaf"} {
+		assert.True(t, d.IsSessionTrashed(ctx, id), id)
+	}
+	assert.False(t, d.IsSessionTrashed(ctx, "fork"))
+
+	n, err := d.RestoreSession(ctx, "root")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), n)
+	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
+	for _, id := range []string{"root", "child", "leaf"} {
+		assert.False(t, d.IsSessionTrashed(ctx, id), id)
+	}
+
+	count, err := d.SoftDeleteSessions(ctx, []string{"child", "root"})
+	require.NoError(t, err)
+	assert.Equal(t, 3, count)
+	n, err = d.DeleteSessionIfTrashed(ctx, "root")
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), n)
+	for _, id := range []string{"root", "child", "leaf"} {
+		assert.True(t, d.IsSessionExcluded(ctx, id), id)
+	}
+	assert.True(t, d.IsSessionTrashed(ctx, "prior"))
+	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
+}
+
+func TestTrashListsAllSessionsWithParentBeforeSubagents(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 510)
+		INSERT INTO sessions (id, project, machine, agent, message_count, parent_session_id, relationship_type)
+		SELECT 'a-' || i, 'proj', 'local', 'claude', 1, 'root', 'subagent' FROM n`)
+	require.NoError(t, err)
+	insertSession(t, d, "root", "proj")
+	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
+	trashed, err := d.ListTrashedSessions(ctx)
+	require.NoError(t, err)
+	require.Len(t, trashed, 511)
+	assert.Equal(t, "root", trashed[0].ID)
+}
+
+func TestSyncSubagentAfterParentDeletion(t *testing.T) {
+	for _, state := range []string{"trashed", "purged"} {
+		t.Run(state, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			parent := "root"
+			insertSession(t, d, parent, "proj")
+			require.NoError(t, d.SoftDeleteSession(ctx, parent))
+			if state == "purged" {
+				_, err := d.DeleteSessionIfTrashed(ctx, parent)
+				require.NoError(t, err)
+			}
+
+			// A rebuild also inserts surviving subagents into an empty archive.
+			insertSession(t, d, "child", "proj", func(s *Session) {
+				s.ParentSessionID = &parent
+				s.RelationshipType = "subagent"
+			})
+			if state == "trashed" {
+				_, err := d.RestoreSession(ctx, parent)
+				require.NoError(t, err)
+			}
+			child, err := d.GetSession(ctx, "child")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+		})
+	}
+}
+
+func TestRewoundPromptPin(t *testing.T) {
+	for _, tc := range []struct{ agent, role string }{
+		{"codex", "user"}, {"codex", "assistant"}, {"gemini", "user"}, {"qwen", "user"},
+	} {
+		t.Run(tc.agent+"/"+tc.role, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = tc.agent })
+			old := Message{SessionID: "s", Role: tc.role, Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"}
+			first := old
+			first.IsSystem, first.SourceSubtype = true, "withdrawn"
+			insertMessages(t, d, old)
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NoError(t, err)
+			first.Ordinal = 1
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Role: "assistant", Content: "earlier"}, first}))
+			stored, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			require.Len(t, stored, 2)
+			assert.Equal(t, "withdrawn", stored[1].SourceSubtype)
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 1, pins[0].Ordinal)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}
+
+func TestRewoundRetryKeepsVisiblePin(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "s", "project", func(s *Session) { s.Agent = "codex" })
+	first, second := userMsg("s", 0, "continue"), userMsg("s", 1, "discard")
+	insertMessages(t, d, first, second)
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("original"))
+	require.NoError(t, err)
+	second.IsSystem, second.SourceSubtype = true, "withdrawn"
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{first, second, userMsg("s", 2, "continue")}))
+	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Zero(t, pins[0].Ordinal)
+	assert.Equal(t, new("original"), pins[0].Note)
 }

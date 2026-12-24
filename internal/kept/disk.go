@@ -32,6 +32,13 @@ func (d *Disk) Open(subdir, id string, maxFile, maxBytes int64) error {
 	return d.trim()
 }
 
+// Close waits for current disk operations and disables reads and writes until Open.
+func (d *Disk) Close() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.reports.disk = activityReportDisk{}
+}
+
 func (d *Disk) Enabled() bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()

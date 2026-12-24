@@ -1,6 +1,7 @@
 package sync
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -70,10 +71,12 @@ type SyncResult struct {
 // produced at least one session — used by ResyncAll to compare
 // against Failed on the same unit.
 type SyncStats struct {
-	TotalSessions     int `json:"total_sessions"`
-	Synced            int `json:"synced"`
-	Skipped           int `json:"skipped"`
-	Failed            int `json:"failed"`
+	TotalSessions     int    `json:"total_sessions"`
+	Synced            int    `json:"synced"`
+	Skipped           int    `json:"skipped"`
+	Failed            int    `json:"failed"`
+	RebuildRefused    string `json:"rebuild_refused,omitempty"` // Reason for falling back to an ordinary sync.
+	FileFailure       string `json:"-"`                         // First local file error, carried separately by the rebuild worker.
 	fileFailures      int
 	fileRetryPaths    []string
 	fileRetryOverflow bool
@@ -510,6 +513,57 @@ func (s *SyncStats) RecordFailed() {
 	s.Failed++
 }
 
+// RebuildError reports a refused rebuild even when its fallback succeeded.
+func (s *SyncStats) RebuildError() error {
+	if s.RebuildRefused != "" {
+		return errors.New("full rebuild refused: " + s.RebuildRefused)
+	}
+	return nil
+}
+
+// FileReadError identifies a failed sync with a known unreadable source.
+type FileReadError struct{ message string }
+
+func (e *FileReadError) Error() string { return e.message }
+
+func (s *SyncStats) sourceFailureError(message string) error {
+	message = withFileFailure(s.FileFailure, message+": "+countNoun(s.Failed, "source or archive failure", "source or archive failures"))
+	if s.FileFailure != "" && s.OnlyFileFailures() {
+		return &FileReadError{message: message}
+	}
+	return errors.New(message)
+}
+
+func withFileFailure(detail, message string) string {
+	if detail != "" {
+		return message + " (first failed file: " + detail + ")"
+	}
+	return message
+}
+
+// ProcessingError describes a pass whose processing check failed.
+func (s *SyncStats) ProcessingError() error {
+	if err := s.RebuildFileError(); err != nil {
+		return err
+	}
+	message := withFileFailure(s.FileFailure, "local sync processing incomplete")
+	if s.FileFailure != "" {
+		return &FileReadError{message: message}
+	}
+	return errors.New(message)
+}
+
+// RebuildFileError reports unreadable files in an installed rebuild, even when queued for retry.
+func (s *SyncStats) RebuildFileError() error {
+	if s.ArchiveRebuilt && s.Failed > 0 && s.FileFailure != "" {
+		if s.Failed > 1 {
+			return fmt.Errorf("the archive was rebuilt with %d failures, including %s", s.Failed, s.FileFailure)
+		}
+		return errors.New("the archive was rebuilt with 1 failure: " + s.FileFailure)
+	}
+	return nil
+}
+
 // OnlyFileFailures reports whether every failure can be retried as a file.
 func (s *SyncStats) OnlyFileFailures() bool {
 	return s.Failed > 0 && s.Failed == s.fileFailures
@@ -691,7 +745,7 @@ func (s *SyncStats) AbortCause() string {
 func (s *SyncStats) IncompleteCause() string {
 	var parts []string
 	if s.Failed > 0 {
-		parts = append(parts, countNoun(s.Failed, "session file", "session files")+" could not be read")
+		parts = append(parts, withFileFailure(s.FileFailure, countNoun(s.Failed, "session file", "session files")+" could not be read"))
 	}
 	if s.Deferred > 0 {
 		parts = append(parts, countNoun(s.Deferred, "session waits", "sessions wait")+" for a retry")

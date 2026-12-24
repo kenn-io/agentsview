@@ -40,6 +40,7 @@ func TestPGRawReparseRequiresNonemptyRunID(t *testing.T) {
 }
 
 func TestPGRawRuntimeChild(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("RAW_RUNTIME_CHILD") != "1" {
 		return
 	}
@@ -47,6 +48,7 @@ func TestPGRawRuntimeChild(t *testing.T) {
 }
 
 func TestPGRawRuntimeReadinessCancellationJoinsChild(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	entered := make(chan *exec.Cmd, 1)
 	joined := make(chan struct{})
@@ -85,6 +87,7 @@ func TestPGRawRuntimeReadinessCancellationJoinsChild(t *testing.T) {
 }
 
 func TestPGRawRuntimeClosedBeforeReadinessNeverStarts(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	r := newPGRawRuntime(t.Context(), time.Second, func(context.Context) { calls.Add(1) })
 	r.Stop()
@@ -107,6 +110,19 @@ func TestMain(m *testing.M) {
 			// pricing refresh. Serve fixed catalogs so a slow external fetch
 			// cannot hold that lock past the fixture's HTTP deadline.
 			catalog.Transport = pricingCatalogTransport{}
+		}
+		// Tests wait for these children, so poll quickly for startup.
+		atomic.StoreInt64(&startProbeTickNanos, int64(20*time.Millisecond))
+		for name, target := range map[string]*time.Duration{
+			testStartupSyncGraceVar: &deferredStartupSyncGracePeriod,
+			testServeDrainVar:       &serveDrainTimeout,
+		} {
+			if value := os.Getenv(name); value != "" {
+				var err error
+				if *target, err = time.ParseDuration(value); err != nil {
+					panic(err)
+				}
+			}
 		}
 		main()
 		return
@@ -179,6 +195,14 @@ func testRuntimeRootEnv() []string {
 		"XDG_RUNTIME_DIR=" + os.Getenv("XDG_RUNTIME_DIR"),
 	}
 }
+
+// testStartupSyncGraceVar shortens the startup sync grace period in real CLI
+// child processes, for tests that wait for a deferred sync to run.
+const testStartupSyncGraceVar = "AGENTSVIEW_TEST_STARTUP_SYNC_GRACE"
+
+// testServeDrainVar shortens the wait for open requests when a real CLI child
+// process stops serving, for tests that keep a request open on purpose.
+const testServeDrainVar = "AGENTSVIEW_TEST_SERVE_DRAIN"
 
 // Some helpers strip AGENTSVIEW_* from child environments.
 const testRuntimeRootVar = "AVTEST_RUNTIME_ROOT"
@@ -298,6 +322,7 @@ func TestHostedProjectionConfiguredContentPolicies(t *testing.T) {
 }
 
 func TestHostedRawDerivationRejectsImageOffloadBeforeOpeningDatabase(t *testing.T) {
+	t.Parallel()
 	_, err := prepareHostedPGServe(
 		t.Context(),
 		config.Config{RequireAuth: true, ToolResultImages: config.ToolResultImagesOffload},
@@ -312,6 +337,7 @@ func hostedRuntimeClaudeFixture() []byte {
 }
 
 func TestHostedRuntimeClaudeFixtureHasTwoPreparedMessages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "project", "runtime-session.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))

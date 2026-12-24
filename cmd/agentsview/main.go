@@ -56,12 +56,15 @@ var (
 )
 
 const (
-	periodicSyncInterval           = 15 * time.Minute
-	telemetryDailyCheckInterval    = time.Hour
-	unwatchedPollInterval          = 2 * time.Minute
-	watcherBatchDelay              = 500 * time.Millisecond
-	deferredStartupSyncGracePeriod = 30 * time.Second
+	periodicSyncInterval        = 15 * time.Minute
+	telemetryDailyCheckInterval = time.Hour
+	unwatchedPollInterval       = 2 * time.Minute
+	watcherBatchDelay           = 500 * time.Millisecond
 )
+
+// deferredStartupSyncGracePeriod is how long a daemon that skipped its initial
+// sync waits for a foreground request before syncing anyway.
+var deferredStartupSyncGracePeriod = 30 * time.Second
 
 const (
 	// archiveAuditInterval is the daily cadence for the full-archive audit: a
@@ -715,13 +718,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		planRestart := func(ctx context.Context, current config.Config) (*foregroundRestartError, error) {
 			args := serveBackgroundArgsWithNoSync(serveReplacementArgs(opts.RestartArgs, current), cfg.NoSync)
 			args = append(args, serveHandoffPortArgs(0, restartExplicitPort)...)
-			flags := newServeCommand().Flags()
-			if err := flags.Parse(args); err != nil {
-				return nil, fmt.Errorf("parsing replacement flags: %w", err)
-			}
-			replacement, err := config.LoadSettingsRestartConfig(current, flags)
+			flags, replacement, err := loadServeReplacement(args, current)
 			if err != nil {
-				return nil, fmt.Errorf("loading replacement config: %w", err)
+				return nil, err
 			}
 			if err := prepareBackgroundReplacement(ctx, &replacement, nil, false); err != nil {
 				return nil, err
@@ -1347,6 +1346,7 @@ func deferStartupMaintenance(skipInitialSync, workerSyncDone bool) bool {
 func statsFromWorkerResult(r workerResult) sync.SyncStats {
 	if r.Stats != nil {
 		stats := *r.Stats
+		stats.FileFailure = r.FileFailure
 		stats.SetDeferredRetryBatch(r.Deferred, r.DeferredRetry)
 		stats.SetFileRetryBatch(r.FileRetry)
 		if r.Tombstoned > stats.Tombstoned {
@@ -1597,9 +1597,9 @@ func newForegroundResyncRunner(
 					// too. Otherwise previously failed sources stay skipped
 					// and a parser upgrade cannot reach them.
 					engine.ResetFailureCache(ctx)
-					return syncAllReleasingStartupMaintenance(
-						ctx, engine, progress,
-					), nil
+					stats := syncAllReleasingStartupMaintenance(ctx, engine, progress)
+					stats.RebuildRefused = result.Error
+					return stats, nil
 				}
 				return statsFromWorkerResult(result), err
 			}
@@ -2088,7 +2088,7 @@ func openDBWithOpener(
 		return nil, err
 	}
 	database.SetToolResultImages(cfg.ToolResultImages)
-	database.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsFromMessages)
+	database.SetBlockedResultFilter(ingest.BlockedResultFilter(cfg.ResultContentBlockedCategories), ingest.ComputeSignalsAndSecrets)
 	database.SetAssetsDir(filepath.Join(cfg.DataDir, "assets"))
 	if cfg.InstallationID != "" && cfg.LocalMachineName != "" {
 		if err := database.SetSyncState(ctx, db.MachineLabelKeyPrefix+cfg.InstallationID, cfg.LocalMachineName); err != nil {
@@ -2599,7 +2599,9 @@ func printSyncSummary(stats sync.SyncStats, t time.Time) {
 		"Sync complete: %d sessions synced",
 		stats.Synced,
 	)
-	if stats.ChangesOnly {
+	if stats.RebuildRefused != "" {
+		summary = fmt.Sprintf("Full rebuild refused; ran an incremental sync instead: %d sessions synced", stats.Synced)
+	} else if stats.ChangesOnly {
 		summary = "Sync complete: applied the changes the daemon's file watchers collected"
 	}
 	if isTerminalWriter(os.Stdout) {
@@ -4155,7 +4157,7 @@ func startRemoteHostSync(
 			full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
-				ctx, cfg, database, rh, full, false,
+				ctx, cfg, database, rh, full, false, nil,
 			)
 		},
 	)

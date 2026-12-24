@@ -1,6 +1,6 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
-  import { m } from "../../i18n/index.js";
+  import { formatDayRange, m } from "../../i18n/index.js";
   import { onMount, onDestroy, untrack } from "svelte";
   import { analytics } from "../../stores/analytics.svelte.js";
   import { analyticsPageDates } from "../../stores/analyticsPageDates.js";
@@ -36,7 +36,6 @@
     buildQualityPatterns,
     buildQualitySummary,
     buildRuleBasedRecommendations,
-    formatQualityDate,
   } from "./qualityPatterns.js";
   import QualityEvidencePanel from "./QualityEvidencePanel.svelte";
   import QualityPatternCard from "./QualityPatternCard.svelte";
@@ -297,11 +296,6 @@
     router.navigate("friction");
   }
 
-  function formatDateRange(from: string, to: string): string {
-    if (from === to) return formatQualityDate(from);
-    return m.insights_page_date_range({ from: formatQualityDate(from), to: formatQualityDate(to) });
-  }
-
   function selectedSignalLabel(): string {
     const selected = evidence.selectedSignalId;
     if (!selected) return m.insights_page_signal_examples();
@@ -329,6 +323,7 @@
 
   $effect(() => {
     const headerProject = sessions.filters.project;
+    const hideUnknownProject = sessions.filters.hideUnknownProject;
     const headerMachine = sessions.filters.machine;
     const headerBranch = sessions.filters.branch;
     const headerAgent = sessions.filters.agent;
@@ -346,6 +341,7 @@
 
     const changed =
       untrack(() => analytics.project) !== headerProject ||
+      untrack(() => analytics.hideUnknownProject) !== hideUnknownProject ||
       untrack(() => analytics.machine) !== headerMachine ||
       untrack(() => analytics.branch) !== headerBranch ||
       untrack(() => analytics.agent) !== headerAgent ||
@@ -364,6 +360,7 @@
     if ((changed || initialFetchPending) && !sessions.machineFilterPending) {
       initialFetchPending = false;
       analytics.project = headerProject;
+      analytics.hideUnknownProject = hideUnknownProject;
       analytics.machine = headerMachine;
       analytics.branch = headerBranch;
       analytics.agent = headerAgent;
@@ -457,7 +454,6 @@
 
   <main
     class="content"
-    class:querying
     aria-busy={querying}
     {@attach overlayScrollbars({ axis: "y" })}
   >
@@ -534,7 +530,10 @@
           <h2 id="facts-title">{m.insights_page_quality_patterns()}</h2>
         </div>
         <p>
-          {m.insights_page_deterministic_counts({ range: formatDateRange(analytics.from, analytics.to) })}
+          <!-- Non-breaking spaces keep the range from wrapping mid-date. -->
+          {m.insights_page_deterministic_counts({
+            range: formatDayRange(analytics.from, analytics.to).replace(/ /g, "\u00a0"),
+          })}
         </p>
       </div>
 
@@ -673,11 +672,6 @@
     flex-direction: column;
     gap: var(--space-6);
     position: relative;
-    transition: opacity 0.12s;
-  }
-
-  .content.querying {
-    opacity: 0.88;
   }
 
   .query-progress {
@@ -758,7 +752,6 @@
   }
 
   .section-heading p {
-    max-width: 56ch;
     color: var(--text-muted);
     font-size: 12px;
     line-height: 1.4;

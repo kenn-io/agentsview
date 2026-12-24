@@ -53,6 +53,7 @@ func parseAmpTestSession(
 }
 
 func TestAmpProviderParsesBasic(t *testing.T) {
+	t.Parallel()
 	threadID := "T-019ca26f-aaaa-bbbb-cccc-dddddddddddd"
 	content := `{
 		"v": 1,
@@ -109,6 +110,7 @@ func TestAmpProviderParsesBasic(t *testing.T) {
 }
 
 func TestAmpProviderParsesToolUseAndThinking(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-tooluse",
@@ -359,6 +361,7 @@ func TestExtractAmpToolResults(t *testing.T) {
 }
 
 func TestAmpProviderParsesAmpToolResultSchema(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-amp-tool-result-schema",
@@ -384,6 +387,7 @@ func TestAmpProviderParsesAmpToolResultSchema(t *testing.T) {
 }
 
 func TestAmpProviderParsesAmpToolResultDict(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-amp-tool-result-dict",
@@ -407,6 +411,7 @@ func TestAmpProviderParsesAmpToolResultDict(t *testing.T) {
 }
 
 func TestAmpProviderParsesNoEnv(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-noenv",
@@ -426,6 +431,7 @@ func TestAmpProviderParsesNoEnv(t *testing.T) {
 }
 
 func TestAmpProviderParsesNoTitle(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-notitle",
@@ -445,6 +451,7 @@ func TestAmpProviderParsesNoTitle(t *testing.T) {
 }
 
 func TestAmpProviderParsesNoMetaTraces(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-notraces",
@@ -464,6 +471,7 @@ func TestAmpProviderParsesNoMetaTraces(t *testing.T) {
 }
 
 func TestAmpProviderParsesLastTraceWithoutEndTime(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-trace-end-missing",
@@ -488,6 +496,7 @@ func TestAmpProviderParsesLastTraceWithoutEndTime(t *testing.T) {
 }
 
 func TestAmpProviderParsesEmptyThread(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-empty",
@@ -503,6 +512,7 @@ func TestAmpProviderParsesEmptyThread(t *testing.T) {
 }
 
 func TestAmpProviderParsesFirstMessageTruncation(t *testing.T) {
+	t.Parallel()
 	longText := strings.Repeat("a", 400)
 	content := `{"v":1,"id":"T-trunc","created":1704067200000,"messages":[` +
 		`{"role":"user","content":[{"type":"text","text":"` + longText + `"}]}]}`
@@ -664,6 +674,7 @@ func TestAmpProviderParsesMismatchedID(t *testing.T) {
 }
 
 func TestAmpThreadID(t *testing.T) {
+	t.Parallel()
 	data := []byte(`{"id":"T-abc123","v":1}`)
 	assert.Equal(t, "T-abc123", AmpThreadID(data))
 
@@ -687,6 +698,7 @@ func ampUsageThread(t *testing.T, messages string) []ParsedMessage {
 // uncached prompt as cache creation. That portion is uncached input,
 // and no cache-creation bucket is emitted.
 func TestAmpProviderParsesOpenAIFamilyUsage(t *testing.T) {
+	t.Parallel()
 	msgs := ampUsageThread(t, `
 		{"role": "user", "content": [{"type": "text", "text": "hi"}]},
 		{"role": "assistant", "content": [{"type": "text", "text": "hello"}],
@@ -713,6 +725,7 @@ func TestAmpProviderParsesOpenAIFamilyUsage(t *testing.T) {
 // Anthropic-family buckets already carry Anthropic semantics and pass
 // through unchanged.
 func TestAmpProviderParsesAnthropicFamilyUsage(t *testing.T) {
+	t.Parallel()
 	msgs := ampUsageThread(t, `
 		{"role": "user", "content": [{"type": "text", "text": "hi"}]},
 		{"role": "assistant", "content": [{"type": "text", "text": "hello"}],
@@ -738,6 +751,7 @@ func TestAmpProviderParsesAnthropicFamilyUsage(t *testing.T) {
 // Older threads omit model entirely. Tokens are still recorded; the
 // buckets keep Amp's own labels because no provider can be determined.
 func TestAmpProviderParsesUsageWithoutModel(t *testing.T) {
+	t.Parallel()
 	msgs := ampUsageThread(t, `
 		{"role": "user", "content": [{"type": "text", "text": "hi"}]},
 		{"role": "assistant", "content": [{"type": "text", "text": "hello"}],
@@ -759,6 +773,7 @@ func TestAmpProviderParsesUsageWithoutModel(t *testing.T) {
 // A fully cached prompt reports inputTokens as 0. Presence must come
 // from the fields, not from a non-zero value.
 func TestAmpProviderParsesFullyCachedUsage(t *testing.T) {
+	t.Parallel()
 	msgs := ampUsageThread(t, `
 		{"role": "user", "content": [{"type": "text", "text": "hi"}]},
 		{"role": "assistant", "content": [{"type": "text", "text": "hello"}],
@@ -772,6 +787,7 @@ func TestAmpProviderParsesFullyCachedUsage(t *testing.T) {
 }
 
 func TestAmpProviderPreservesUsageOnlyAssistantMessage(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-usage-only-response",
@@ -812,6 +828,7 @@ func TestAmpProviderPreservesUsageOnlyAssistantMessage(t *testing.T) {
 
 // Assistant messages without a usage object are normal, not corruption.
 func TestAmpProviderParsesMessageWithoutUsage(t *testing.T) {
+	t.Parallel()
 	msgs := ampUsageThread(t, `
 		{"role": "user", "content": [{"type": "text", "text": "hi"}]},
 		{"role": "assistant", "content": [{"type": "text", "text": "hello"}]}`)
@@ -828,6 +845,7 @@ func TestAmpProviderParsesMessageWithoutUsage(t *testing.T) {
 // A thread may switch models. Each inference keeps its own, and session
 // totals take peak context with summed output.
 func TestAmpProviderParsesMixedModelsAndAggregates(t *testing.T) {
+	t.Parallel()
 	content := `{
 		"v": 1,
 		"id": "T-019ca26f-5555-6666-7777-888888888888",
@@ -870,6 +888,7 @@ func TestAmpProviderParsesMixedModelsAndAggregates(t *testing.T) {
 // Each inference carries its own timestamp. Without it a long-lived
 // thread collapses into the daily bucket of its session start.
 func TestAmpProviderParsesPerInferenceTimestamps(t *testing.T) {
+	t.Parallel()
 	msgs := ampUsageThread(t, `
 		{"role": "user", "content": [{"type": "text", "text": "hi"}]},
 		{"role": "assistant", "content": [{"type": "text", "text": "day one"}],
@@ -892,6 +911,7 @@ func TestAmpProviderParsesPerInferenceTimestamps(t *testing.T) {
 // Older threads omit the usage timestamp; those messages keep the zero
 // value and fall back to the session start downstream.
 func TestAmpProviderParsesUsageWithoutTimestamp(t *testing.T) {
+	t.Parallel()
 	msgs := ampUsageThread(t, `
 		{"role": "user", "content": [{"type": "text", "text": "hi"}]},
 		{"role": "assistant", "content": [{"type": "text", "text": "hello"}],

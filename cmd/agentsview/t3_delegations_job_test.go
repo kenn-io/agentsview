@@ -27,6 +27,7 @@ const (
 )
 
 func TestT3DelegationsJob(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -97,6 +98,7 @@ func TestOpenWriteDBT3ReplayGate(t *testing.T) {
 }
 
 func TestT3DelegationsJobUsageRollup(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	dir := t.TempDir()
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))

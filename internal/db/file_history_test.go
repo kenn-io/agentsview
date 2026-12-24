@@ -9,6 +9,7 @@ import (
 )
 
 func TestResolveRecordedPath(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ p, c, w string }{
 		{"cfg.toml", "/w", "/w/cfg.toml"},
 		{"./cfg.toml", "/w", "/w/cfg.toml"},
@@ -25,7 +26,13 @@ func TestResolveRecordedPath(t *testing.T) {
 	}
 }
 
+func TestResolveRecordedPathDriveRoot(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "c:/src/app.py", ResolveRecordedPath(`\src\app.py`, "C:/work"))
+}
+
 func TestFileHistory(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "project", "relative", 1, 0, "cfg.toml", "2024-01-01T10:00:05Z")
 	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET cwd='/w' WHERE id='relative'`)
@@ -74,6 +81,7 @@ func TestFileHistory(t *testing.T) {
 }
 
 func TestFileHistoryNetworkPaths(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "project", "forward", 1, 0, "File.txt", "2024-01-01T10:00:00Z")
 	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET cwd='//Server/Share' WHERE id='forward'`)
@@ -99,6 +107,7 @@ func TestFileHistoryNetworkPaths(t *testing.T) {
 }
 
 func TestFileHistoryCodexPatchFailure(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "project", "patch", 1, 0, "/w/cfg.toml", "2024-01-01T10:00:00Z")
 	_, err := d.getWriter().Exec(t.Context(), `INSERT INTO tool_calls(message_id, session_id, tool_name, category, file_path, call_index, observed_outcome) SELECT message_id, session_id, tool_name, category, '/w/other.toml', 1, observed_outcome FROM tool_calls WHERE session_id='patch'`)
@@ -131,6 +140,7 @@ patch failed', 0)`)
 }
 
 func TestFileHistoryLargePage(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	seedEdit(t, d, "project", "many", 1, 0, "/w/file.txt", "2024-01-01T10:00:00Z")
 	_, err := d.getWriter().Exec(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<4) INSERT INTO tool_calls(message_id, session_id, tool_name, category, file_path, call_index, input_json) SELECT message_id, session_id, tool_name, category, file_path, x, 'payload' FROM tool_calls, n WHERE session_id='many'`)
@@ -142,4 +152,19 @@ func TestFileHistoryLargePage(t *testing.T) {
 		assert.Equal(t, "payload", call.InputJSON)
 	}
 	assert.False(t, result.HasMore)
+}
+
+func TestFileHistoryIncrementalPatchFailure(t *testing.T) {
+	d := testDB(t)
+	seedEdit(t, d, "project", "patch", 1, 0, "/w/a", "2024-01-01T10:00:00Z")
+	_, err := d.getWriter().Exec(t.Context(), `UPDATE sessions SET agent='codex' WHERE id='patch'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), `UPDATE tool_calls SET tool_name='apply_patch', tool_use_id='p', observed_outcome='errored' WHERE session_id='patch'`)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), `INSERT INTO tool_calls(message_id, session_id, tool_name, tool_use_id, category, file_path, call_index) SELECT message_id, session_id, tool_name, tool_use_id, category, '/w/b', 1 FROM tool_calls WHERE session_id='patch'`)
+	require.NoError(t, err)
+	history, err := d.FileHistory(t.Context(), FileHistoryParams{Path: "/w/b", WritesOnly: true, Limit: 1})
+	require.NoError(t, err)
+	assert.Equal(t, 1, history.Total)
+	assert.Empty(t, history.Calls)
 }

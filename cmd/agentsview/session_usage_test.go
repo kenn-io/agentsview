@@ -12,6 +12,7 @@ import (
 )
 
 func TestRenderSessionUsageHuman_WithCost(t *testing.T) {
+	t.Parallel()
 	out := &sessionUsageOutput{
 		SessionID: "claude:s1", Agent: "claude-code", Project: "proj",
 		TotalOutputTokens: 28800, PeakContextTokens: 118000,
@@ -26,6 +27,7 @@ func TestRenderSessionUsageHuman_WithCost(t *testing.T) {
 }
 
 func TestRenderSessionUsageHuman_ReportedCostOmitsEstimateMarker(t *testing.T) {
+	t.Parallel()
 	var out sessionUsageOutput
 	require.NoError(t, json.Unmarshal([]byte(`{
 		"session_id":"hermes:s1",
@@ -63,6 +65,7 @@ func TestRenderSessionUsageHuman_AuthoritativeCostWithoutModelsOmitsEstimateMark
 }
 
 func TestRenderSessionUsageHuman_NoCostNoModels(t *testing.T) {
+	t.Parallel()
 	out := &sessionUsageOutput{
 		SessionID: "claude:s3", Agent: "claude-code",
 		HasTokenData: true, HasCost: false,
@@ -76,6 +79,7 @@ func TestRenderSessionUsageHuman_NoCostNoModels(t *testing.T) {
 }
 
 func TestRenderSessionUsageHuman_NoCost(t *testing.T) {
+	t.Parallel()
 	out := &sessionUsageOutput{
 		SessionID: "claude:s2", Agent: "claude-code",
 		HasTokenData: true, HasCost: false,
@@ -90,6 +94,7 @@ func TestRenderSessionUsageHuman_NoCost(t *testing.T) {
 }
 
 func TestRenderSessionUsageHuman_CopilotWithAICredits(t *testing.T) {
+	t.Parallel()
 	out := &sessionUsageOutput{
 		SessionID:         "copilot:s1",
 		Agent:             "copilot",
@@ -111,6 +116,7 @@ func TestRenderSessionUsageHuman_CopilotWithAICredits(t *testing.T) {
 }
 
 func TestRenderSessionUsageHuman_NonCopilotNoAICredits(t *testing.T) {
+	t.Parallel()
 	out := &sessionUsageOutput{
 		SessionID:         "claude:s1",
 		Agent:             "claude-code",
@@ -131,6 +137,7 @@ func TestRenderSessionUsageHuman_NonCopilotNoAICredits(t *testing.T) {
 }
 
 func TestRenderSessionUsageHuman_CopilotNoCost(t *testing.T) {
+	t.Parallel()
 	out := &sessionUsageOutput{
 		SessionID:      "copilot:s2",
 		Agent:          "copilot",
@@ -149,6 +156,7 @@ func TestRenderSessionUsageHuman_CopilotNoCost(t *testing.T) {
 }
 
 func TestSessionUsageJSONSchemaIncludesCostContract(t *testing.T) {
+	t.Parallel()
 	cost := money.MustParseDollars("0.42")
 	out := &sessionUsageOutput{
 		SessionID:         "codex:abc",
@@ -209,6 +217,7 @@ func TestSessionUsageJSONSchemaIncludesCostContract(t *testing.T) {
 // missing/zero cost_usd as the pre-fix bug case, so a session with no cost
 // at all must omit the field entirely rather than emit cost_usd: 0.
 func TestSessionUsageJSONSchemaOmitsCostUSDWhenNoCost(t *testing.T) {
+	t.Parallel()
 	out := &sessionUsageOutput{
 		SessionID: "claude:no-cost",
 		Agent:     "claude-code",
@@ -228,6 +237,7 @@ func TestSessionUsageJSONSchemaOmitsCostUSDWhenNoCost(t *testing.T) {
 // subagent rollup adds. Both are omitempty, which is what keeps the
 // no-subagent contract above byte-identical.
 func TestSessionUsageJSONSchemaIncludesSubagentContract(t *testing.T) {
+	t.Parallel()
 	out := &sessionUsageOutput{
 		SessionID:      "parent-1",
 		Agent:          "claude",
@@ -309,6 +319,7 @@ func TestRenderSessionUsageHuman_SubagentLines(t *testing.T) {
 }
 
 func TestRenderSessionUsageHuman_AgentRecordedCost(t *testing.T) {
+	t.Parallel()
 	out := &sessionUsageOutput{
 		SessionID: "pi:s1", Agent: "pi",
 		HasTokenData: true, Cost: money.MustParseDollars("0.42"), HasCost: true,
@@ -330,6 +341,7 @@ func TestRenderSessionUsageHuman_AgentRecordedCost(t *testing.T) {
 }
 
 func TestRenderSessionUsageHuman_AgentSessionTotal(t *testing.T) {
+	t.Parallel()
 	cost := money.MustParseDollars("1.25")
 	out := &sessionUsageOutput{
 		SessionID: "claude:s1", Agent: "claude",

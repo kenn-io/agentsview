@@ -40,6 +40,7 @@ func TestCodexRecordedRepositorySurvivesMissingCheckout(t *testing.T) {
 }
 
 func TestCodexSymlinkCheckoutUpgrade(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	database := openTestDB(t)
 	checkout, err := filepath.EvalSymlinks(t.TempDir())

@@ -154,7 +154,7 @@ func TestToolsPartsRejectOldQualityVersion(t *testing.T) {
 			insertMessages(t, d, msg)
 			_, err := d.getWriter().ExecContext(ctx, `UPDATE tool_calls SET observed_outcome='empty' WHERE session_id='a'`)
 			require.NoError(t, err)
-			f := AnalyticsFilter{Timezone: "UTC"}
+			f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true}
 			_, err = d.analyticsTools(ctx, f)
 			require.NoError(t, err)
 			sessions, err := d.toolSessions(ctx, f, true)
@@ -187,7 +187,7 @@ func TestToolsPartsOmitUnusedFields(t *testing.T) {
 	msg := asstMsgAt("a", 5, "call", "2025-03-10T12:00:00Z")
 	msg.ToolCalls = []ToolCall{{SessionID: "a", ToolName: "Read", Category: "Read"}}
 	insertMessages(t, d, msg)
-	f := AnalyticsFilter{Timezone: "UTC"}
+	f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true}
 	got, err := d.GetAnalyticsTools(ctx, f)
 	require.NoError(t, err)
 	require.Equal(t, 1, got.TotalCalls)
@@ -631,5 +631,52 @@ func TestToolsPartsRestoredBackupDiverges(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, BuildToolsAnalytics(rows), got)
 		})
+	}
+}
+
+func TestToolsPatchAttempts(t *testing.T) {
+	t.Setenv("CACHE_DIRECTORY", t.TempDir())
+	d := testDB(t)
+	insertSession(t, d, "a", "project", func(s *Session) {
+		s.StartedAt = new("2025-03-10T12:00:00Z")
+		s.EndedAt = new("2025-03-10T12:01:00Z")
+		s.MessageCount = 5
+		s.UserMessageCount = 1
+	})
+	prompt := userMsgAt("a", 0, "edit files", "2025-03-10T12:00:00Z")
+	prompt.Model = "gpt-4o"
+	insertMessages(t, d, prompt)
+	for i, tool := range []string{"apply_patch", "apply_patch", "apply_patch", "patch"} {
+		msg := asstMsgAt("a", i+1, "call", "2025-03-10T12:01:00Z")
+		msg.Model = "gpt-4o"
+		for j := range 6 {
+			id := "patch"
+			if i == 2 {
+				id += fmt.Sprintf("#%d", j)
+			} else if tool == "patch" {
+				id = fmt.Sprintf("req#%d", 1+j/3)
+			}
+			msg.ToolCalls = append(msg.ToolCalls, ToolCall{SessionID: "a", ToolName: tool, Category: "Edit", ToolUseID: id})
+		}
+		if i == 2 {
+			msg.ToolCalls = append(msg.ToolCalls, ToolCall{SessionID: "a", ToolName: "apply_patch", Category: "Edit", ToolUseID: "second"})
+		}
+		insertMessages(t, d, msg)
+	}
+	got, err := d.GetAnalyticsTools(t.Context(), AnalyticsFilter{Timezone: "UTC"})
+	require.NoError(t, err)
+	assert.Equal(t, 6, got.TotalCalls)
+	ctx := t.Context()
+	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "2025-03-10", Until: "2025-03-11", Timezone: "UTC", IncludeOneShot: true, IncludeAutomated: true})
+	require.NoError(t, err)
+	assert.Equal(t, 6, stats.ToolMix.ByCategory["Edit"])
+	for _, f := range []AnalyticsFilter{{Timezone: "UTC"}, {Timezone: "UTC", Model: "gpt-4o"}, {Timezone: "UTC", Hour: new(12)}} {
+		activity, err := d.GetAnalyticsActivity(ctx, f, "day")
+		require.NoError(t, err)
+		require.Len(t, activity.Series, 1)
+		assert.Equal(t, 6, activity.Series[0].ToolCalls)
+		velocity, err := d.analyticsVelocity(ctx, f)
+		require.NoError(t, err)
+		assert.InDelta(t, 6.0, velocity.Overall.ToolCallsPerActiveMin, 1e-9)
 	}
 }

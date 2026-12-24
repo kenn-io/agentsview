@@ -121,12 +121,12 @@ notifies open views after each committed batch.
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
 that key is set, startup runs its initial sync and direct exports and offline
 reports can read saved rows and warn that those rows may be stale. Before
-handing a scoped upgrade to a worker, the daemon initializes a cold conversation
-export index so reads can use it during the pass. A full, authoritative sync
-pass deletes the key, even when individual sources failed to parse. Incremental
-passes, aborted passes, and passes with provider failures or deferred sources
-leave it in place. Writable servers keep serving saved rows while affected
-sources reparse and mark archive-data API responses with
+handing a scoped upgrade to a worker, the daemon finishes any pending
+visible-text backfill on an active conversation export index. A full,
+authoritative sync pass deletes the key, even when individual sources failed to
+parse. Incremental passes, aborted passes, and passes with provider failures or
+deferred sources leave it in place. Writable servers keep serving saved rows
+while affected sources reparse and mark archive-data API responses with
 `X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
 it does not set `archive_stale` or request a full rebuild. `/sync/status`
 reports the durable marker as `upgrade_pending` and the live writer barrier
@@ -322,14 +322,13 @@ neither.
 An archive is cold until its first conversation export: sync writes no message
 projection rows, and the first `export conversations changes` builds the index
 from stored messages in one writer transaction, through the daemon when one owns
-the archive. Before a scoped upgrade, the daemon also initializes a cold index
-before handing the archive to the worker. From then on the archive is active,
-and message writes maintain the index in their own transactions. A rebuild
-copies the source's cold or active state with the archive identity before any
-other copy, and copies between archives in different states fail. Session-level
-records (policy gaps, deletion, project changes) stay transactional in both
-states. Copied orphans and trash use the same stored records; absent source
-files do not make their archived text unavailable.
+the archive. From then on the archive is active, and message writes maintain the
+index in their own transactions. A rebuild copies the source's cold or active
+state with the archive identity before any other copy, and copies between
+archives in different states fail. Session-level records (policy gaps, deletion,
+project changes) stay transactional in both states. Copied orphans and trash use
+the same stored records; absent source files do not make their archived text
+unavailable.
 
 Archive refresh seeks live conversation rows by `(session_id, ordinal)` through
 `idx_conversation_messages_ordinal`, which excludes removed rows. Keep this
@@ -1269,7 +1268,7 @@ results and can delay that first startup; it does not require a session resync.
 
 SQLite pairs activity and counts messages in one read of every timestamped
 message in selected sessions through `idx_messages_velocity` on
-`(session_id, ordinal, role, timestamp, content_length, model, is_system, source_subtype)`.
+`(session_id, ordinal, role, timestamp, content_length, model, is_system, source_subtype, source_type)`.
 The index covers that read, so it never loads message rows, which carry
 kilobytes of content, thinking, and dialogue text. On a 1.7 million message test
 archive the index takes 99 MiB, 10 MiB more than its older five-column form, and
@@ -1546,6 +1545,14 @@ through `idx_messages_analytics_metadata` on
 body pages. The next writable open builds or upgrades this index and logs that
 startup is waiting for the message scan. Existing rows are preserved; no parser
 resync is required.
+
+Tools reads `tool_calls` through `idx_tool_calls_session_category`, whose
+columns cover the query, so SQLite doesn't read stored tool output. Add any new
+`tool_calls` column the query reads to that index. Tools forces
+`idx_messages_analytics_metadata` because, on large archives, SQLite can choose
+rowid lookups that read message bodies. Check the index's columns before forcing
+it: daemons build or widen both indexes after they start serving, and read-only
+archives may lack them.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics
@@ -1953,18 +1960,31 @@ own metadata, which is why the docs below call the database a mirror.
   derive the keys in a CTE instead. Chunked lists (`db.QueryChunkedSize`) are
   for sets that arrive from outside the database, and they bound entry count,
   not bytes.
-- Do not add skipping indexes or projections for time ranges or text search on
-  session-keyed tables such as `messages` and `usage_messages`. Session IDs
-  are random, so each granule mixes sessions from unrelated dates, and every
-  part spans the whole key range. Under `final = 1` the exact-mode expansion
+- Do not add skipping indexes or projections for time ranges on session-keyed
+  tables such as `messages` and `usage_messages`, and do not expect one to
+  speed up a query that filters the table under `final = 1`. Session IDs are
+  random, so each granule mixes sessions from unrelated dates, and every part
+  spans the whole key range. Under `final = 1` the exact-mode expansion
   (`use_skip_indexes_if_final_exact_mode`) adds back most granules an index
   skipped, and projections are not read at all. On a 4.4M-message mirror a
   minmax on `messages.timestamp` skipped none of 541 granules, the former
   `usage_messages` minmax made the Activity usage read 1.2x to 3.4x slower,
   and a `text` index on `messages.content` made `ILIKE` search about 3x slower
-  with 3.5x the memory while adding 24% to storage, 3x to insert time, and 5x
-  to merge time. Before adding an index, measure the real query with
+  with 3.5x the memory. Before adding an index, measure the real query with
   `EXPLAIN indexes = 1` under `final = 1`, on more than one part.
+- Content search uses its `text` indexes in two steps (`newestMatches`): a
+  lookup under `final = 0` that reads only the index and names candidate
+  sessions, then the exact search under `final = 1` over those sessions, read
+  by primary key. Keep the lookup's expression identical to the index's, keep
+  every filter it applies looser than the exact search, and keep the scan as
+  the fallback for text the index cannot look up and for parts without it. A
+  lookup on a table without its index misses matches.
+  Do not pass `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole
+  column. PostgreSQL has its trigram indexes and SQLite has FTS5, so neither
+  needs this.
+- Read rows named by a CTE or external table with `WHERE key IN (SELECT ...)`
+  inside a subquery. Joining a session-keyed table directly loads all of it,
+  because the join's keys do not reach that read.
 
 ### ClickHouse test fixtures
 

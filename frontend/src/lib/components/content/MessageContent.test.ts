@@ -22,6 +22,7 @@ const state = vi.hoisted(() => ({
   isDesktop: false,
   remote: false,
   searching: false,
+  searchChanged: () => {},
   hostSessionActionsAvailable: true,
 }));
 vi.mock("../../stores/messages.svelte.js", () => ({ messages: { sessionId: "", mainModel: "" } }));
@@ -45,20 +46,28 @@ vi.mock("../../stores/pins.svelte.js", () => ({
 }));
 vi.mock("../../stores/sessions.svelte.js", () => ({ sessions: state }));
 vi.mock("../../stores/sync.svelte.js", () => ({ sync: state }));
-vi.mock("../../stores/inSessionSearch.svelte.js", () => ({
-  inSessionSearch: {
-    get isActive() {
-      return state.searching;
+vi.mock("../../stores/inSessionSearch.svelte.js", async () => {
+  const { createSubscriber } = await import("svelte/reactivity");
+  // Lets a test open and close find under a mounted message.
+  const subscribe = createSubscriber((update) => {
+    state.searchChanged = update;
+  });
+  return {
+    inSessionSearch: {
+      get isActive() {
+        subscribe();
+        return state.searching;
+      },
+      get debouncedQuery() {
+        return state.searching ? "SearchTarget" : "";
+      },
+      navigationRevision: 0,
+      isCurrentBlock: () => false,
+      countForBlock: () => 0,
+      currentOccurrence: () => -1,
     },
-    get debouncedQuery() {
-      return state.searching ? "SearchTarget" : "";
-    },
-    navigationRevision: 0,
-    isCurrentBlock: () => false,
-    countForBlock: () => 0,
-    currentOccurrence: () => -1,
-  },
-}));
+  };
+});
 vi.mock("../../api/runtime.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/runtime.js")>()),
   isRemoteConnection: () => state.remote,
@@ -193,26 +202,43 @@ describe("MessageContent", () => {
         "\n\n```md\n" +
         example,
     });
-    const searchText = collectSearchBlocks(source)
-      .map((block) => block.text)
-      .join("\n");
-    expect(searchText).toContain("Review both screenshots.");
-    expect(searchText).toContain(filename);
-    expect(searchText).not.toContain("a".repeat(64));
-    expect(searchText).not.toContain("[image unavailable]");
-    expect(searchText).not.toContain(inline);
-
     await render(source);
+    // In Formatted, the picture line inside the open fence is code.
+    await click(".prompt-mode button:nth-child(2)");
     const body = document.querySelector(".message-body")!;
     const images = body.querySelectorAll("img");
     expect(images).toHaveLength(2);
     expect(images[1]?.getAttribute("src")).toBe(inline);
     expect(body.querySelector("code")?.textContent).toContain("![image](");
     expect(body.querySelector("code")?.textContent).toContain(filename);
-    const placeholder = body.querySelectorAll(".text-content")[1]!;
+    const placeholder = body.querySelector(".image-unavailable")!;
     expect(placeholder.textContent).toBe("[image unavailable]");
     expect(images[0]!.compareDocumentPosition(placeholder)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(placeholder.compareDocumentPosition(images[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("labels attached output and shows its text by the tool filter", async () => {
+    const show = async () => {
+      const target = document.createElement("div");
+      components.push(
+        mount(MessageContent, {
+          target,
+          props: { message: message({ role: "tool", content: "rotate the signing key" }) },
+        }),
+      );
+      await tick();
+      return target;
+    };
+
+    uiState.hideBlock("assistant");
+    const shown = await show();
+    expect(shown.querySelector(".role-label")?.textContent).toBe("Tool output");
+    expect(shown.textContent).toContain("rotate the signing key");
+    expect(shown.querySelector(".role-icon")?.textContent).toBe("T");
+
+    uiState.showAllBlocks();
+    uiState.hideBlock("tool");
+    expect((await show()).textContent).not.toContain("rotate the signing key");
   });
 
   it("searches the text a file link is shown as", async () => {
@@ -632,6 +658,110 @@ describe("MessageContent", () => {
     expect(text(".code-content")).toContain("A-->SearchTarget");
     expect(text(".code-lang")).toBe("mermaid");
     expect(document.querySelector("mark")).toBeNull();
+  });
+});
+
+describe("MessageContent typed prompts", () => {
+  const typed =
+    "Why does __init__.py fail here?\n\ndef load(path):\n    if path:\n        return path\n\n# install deps first";
+  const shown = () => document.querySelector(".text-content")!.textContent;
+  const control = () => document.querySelector(".prompt-mode");
+
+  it.each([false, true])("shows mermaid source in Raw (code hidden: %s)", async (hidden) => {
+    if (hidden) uiState.hideBlock("code");
+    const content = "Explain this:\n\n```mermaid\ngraph TD\nA-->B\n```";
+    await render(message({ role: "user", content }));
+    if (hidden) await click(".code-fence-toggle");
+    expect(text(".code-content")).toContain("A-->B");
+    await click(".prompt-mode button:nth-child(2)");
+    expect(text(".mermaid-block pre.mermaid")).toContain("A-->B");
+  });
+
+  it("offers the switch on a prompt that is only a mermaid block", async () => {
+    await render(message({ role: "user", content: "```mermaid\ngraph TD\nA-->B\n```" }));
+    await click(".prompt-mode button:nth-child(2)");
+    expect(text(".mermaid-block pre.mermaid")).toContain("A-->B");
+  });
+
+  it("opens a prompt raw, switches to Formatted, and shows raw during find", async () => {
+    const source = message({ role: "user", content: typed });
+    await render(source, { searchOrdinal: 0 });
+    expect(shown()).toBe(typed);
+    await click(".prompt-mode button:nth-child(2)");
+    expect(text(".text-content h1")).toBe("install deps first");
+    await click(".prompt-mode button:first-child");
+    expect(shown()).toBe(typed);
+    await click(".prompt-mode button:nth-child(2)");
+    const find = async (searching: boolean) => {
+      state.searching = searching;
+      state.searchChanged();
+      await tick();
+    };
+    await find(true);
+    expect(domText(document.querySelector(".text-content")!)).toBe(
+      collectSearchBlocks(source)[0]!.text,
+    );
+    expect(control()).toBeNull();
+    await find(false);
+    expect(text(".text-content h1")).toBe("install deps first");
+  });
+
+  it("searches exactly the typed text around pictures, kept in the order attached", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => {})),
+    );
+    const first = "data:image/gif;base64,R0lGODlh";
+    const second = "data:image/png;base64,iVBORw0KGgo=";
+    const picture = `![image](asset://${"a".repeat(64)}.png)`;
+    const content = `![image](${first})\n\nwhat is __this__?\n![image](${second})\n\n  and this\n${picture}\n[image unavailable]`;
+    const source = message({ role: "user", content });
+    await render(source, { searchOrdinal: 0 });
+    const images = [...document.querySelectorAll(".message-body > .tool-images img")];
+    expect(images.slice(0, 2).map((image) => image.getAttribute("src"))).toEqual([first, second]);
+    expect(images[0]!.compareDocumentPosition(document.querySelector(".text-content")!)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    state.searching = true;
+    state.searchChanged();
+    await tick();
+    const searched = [...document.querySelectorAll(".text-content")].map((el) => domText(el));
+    expect(searched).toEqual(["what is __this__?\n", "\n  and this\n"]);
+    expect(collectSearchBlocks(source).map((block) => block.text)).toEqual(searched);
+    expect(collectSearchBlocks(source).map((block) => block.key)).toEqual(["0:text:0", "0:text:2"]);
+    expect(text(".image-unavailable")).toBe("[image unavailable]");
+    expect(document.querySelector(".message-body")!.textContent).not.toContain("asset://");
+  });
+
+  it("keeps a prompt that looks like hidden thinking, with its switch", async () => {
+    uiState.hideBlock("thinking");
+    const content = "[Thinking]\nwhy this marker?\n[/Thinking]";
+    const source = message({ role: "user", content });
+    await render(source);
+    await click(".prompt-mode button:nth-child(2)");
+    await click(".prompt-mode button:first-child");
+    expect(shown()).toBe(content);
+  });
+
+  it("offers the switch on a typed question but not on replies or shell commands", async () => {
+    await render(message({ content: typed }));
+    expect(text(".text-content h1")).toBe("install deps first");
+    expect(control()).toBeNull();
+    for (const content of [
+      "<bash-input>pwd</bash-input>",
+      "<system-reminder>\nContext\n</system-reminder>\n\n<bash-input>pwd</bash-input>",
+    ]) {
+      document.body.replaceChildren();
+      await render(message({ role: "user", content }));
+      expect(text(".text-content")).toContain("!pwd");
+      expect(control()).toBeNull();
+    }
+    document.body.replaceChildren();
+    const question =
+      "<bash-input>pwd</bash-input> or <bash-input>ls</bash-input> for __init__.py?\n# why";
+    await render(message({ role: "user", content: question }));
+    expect(shown()).toBe(question);
+    expect(control()).not.toBeNull();
   });
 });
 

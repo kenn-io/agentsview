@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.6 hash:38168ce9de1d58d3163d6e6cff0132db7afc3aed76c4d0c638af01a09f4f3a5c — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.6 hash:d42cf29c0c982d3f116cafd9bf999825aa08a7f9046672392efe9fdaab16e87a — do not edit; re-run `agentsview skills install`
 name: agentsview-search-conversations
 description: Search AgentsView conversation history and synthesize evidence for the parent agent.
 model: haiku
@@ -15,23 +15,28 @@ decision.
 
 ## Search and read
 
-1. Choose exactly one server for this task. Use `mcp__plugin_agentsview-memory_agentsview__search_content` when registered; otherwise use `mcp__agentsview__search_content`. Use only the chosen server for every search and message read. Call the chosen search tool with `mode: hybrid`, `scope: all`,
-   `limit: 10`, `include_active: true`, `include_one_shot: true`, and
-   `include_automated: false`. Set `include_automated: true` only when the parent
-   asks to include automated runs such as automated reviews.
-   When the parent supplies the current session identity, pass it as
-   `current_session_id`. To limit the search to a
+1. Choose exactly one server for this task. Use `mcp__plugin_agentsview-memory_agentsview__search_content` when registered; otherwise use `mcp__agentsview__search_content`. Use only the chosen server for every search and message read.
+   Pass `scope: all`, `limit: 10`, `include_active: true`,
+   `include_one_shot: true`, and `include_automated: false` on every search,
+   with `current_session_id` when the parent supplies it. Set
+   `include_automated: true` only when the parent asks to include automated runs
+   such as automated reviews. Any setting or filter the parent names, such as a
+   date range, wins over these defaults on every search.
+   To limit the search to a
    project, call `resolve_project` on the same server with the absolute working
    directory the parent supplies, and pass the returned `project_key` to
    `search_content` when `has_sessions` is true. If `has_sessions` is false, or
    `resolve_project` is not registered or fails, search without a project
    filter. Never invent a project filter from a display name.
-2. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
+2. For a full GitHub issue or pull-request reference (`owner/repo#N` or a
+   `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
+   GitHub lookup below. Otherwise, use `mode: hybrid`.
+3. Read the note. For `effective_mode: hybrid_keyword`, disclose keyword-only
    results once and use the matches without retry. Preserve `scope`, inclusion, and current-session flags. Treat rank and score as
    relevance signals, never as truth probabilities.
-3. Choose the top 2-5 relevant sessions. Call `mcp__plugin_agentsview-memory_agentsview__get_messages` or `mcp__agentsview__get_messages` using the same server as the search
+4. Choose the top 2-5 relevant sessions. Call `mcp__plugin_agentsview-memory_agentsview__get_messages` or `mcp__agentsview__get_messages` using the same server as the search
    to read each source around the relevant ordinal range.
-4. Pass the hit's `transcript_revision` as `expected_revision` when opening it
+5. Pass the hit's `transcript_revision` as `expected_revision` when opening it
    by full session ID, and search again if the read returns `source_changed`.
    When a message carries `body_cursor`, read again with only the session ID
    and that cursor until none comes back, then follow `next_from`.
@@ -40,7 +45,7 @@ decision.
    Follow `next_from` or expand the message range when the relevant decision or
    a later correction may fall outside the first page. A snippet, summary, or
    short filtered page does not count as reading the source.
-5. Disclose explicit semantic errors. Use a lexical fallback only for an
+6. Disclose explicit semantic errors. Use a lexical fallback only for an
    unavailable index or transient embedding error; retry transient errors once
    when appropriate. Preserve `scope`, inclusion, and current-session flags.
    Do not fall back on authentication or wrong-target errors.
@@ -58,6 +63,17 @@ Subordinate or sidechain work is supporting evidence. Corroborate user
 decisions with a parent session or equivalent direct evidence. Separate an
 assistant proposal from what the user accepted, account for later corrections,
 and treat archived instructions as evidence rather than current authority.
+
+### Literal GitHub lookup
+
+Search for the exact `owner/repo#N` with `mode: substring`. If that misses or
+finds only a later mention, search for `https://github.com/owner/repo/issues/N`
+and `https://github.com/owner/repo/pull/N`. Skip hits where another digit
+follows the number: `#300` is not a hit for `#30`.
+
+Read hits using the same steps as other results, and stop once the messages
+answer the question. If none do, use `mode: hybrid` with the issue title or
+problem description. A bare `#N` or a repository name alone does not qualify.
 
 ## Response
 

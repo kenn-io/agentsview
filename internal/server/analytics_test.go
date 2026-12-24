@@ -366,6 +366,14 @@ func TestAnalyticsSummary(t *testing.T) {
 		)
 	})
 
+	t.Run("ExcludeProject", func(t *testing.T) {
+		w := te.get(t, buildURLWithRange("summary", map[string]string{"exclude_project": "alpha"}))
+		assertStatus(t, w, http.StatusOK)
+		resp := decode[db.AnalyticsSummary](t, w)
+		assert.Equal(t, 1, resp.TotalSessions)
+		assert.Equal(t, 30, resp.TotalMessages)
+	})
+
 	t.Run("ModelFilter", func(t *testing.T) {
 		w := te.get(t, buildURLWithRange("summary", map[string]string{
 			"timezone": "UTC",
@@ -476,6 +484,7 @@ func TestAnalyticsSignalSessionsRejectsUnsupportedSignal(t *testing.T) {
 }
 
 func TestAnalyticsToolEvidenceOptionalCategory(t *testing.T) {
+	t.Parallel()
 	te := setup(t)
 	for i, call := range []db.ToolCall{{ToolName: "readFile", Category: "Read"}, {ToolName: "readFile", Category: "MCP"}, {ToolName: "Read", Category: "Read"}} {
 		id := fmt.Sprintf("tool-filter-%d", i)
@@ -1066,6 +1075,7 @@ func TestAnalyticsTopSessions_OutputTokens(t *testing.T) {
 }
 
 func TestAnalyticsModelGroups(t *testing.T) {
+	t.Parallel()
 	te := setup(t, func(c *config.Config) {
 		c.ModelAliases = map[string]string{"claude-3-5-sonnet": "group", "gpt-4o": "group"}
 	})

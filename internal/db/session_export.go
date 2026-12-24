@@ -2041,16 +2041,18 @@ func (db *DB) querySessionExportRowsFrom(
 // whose totals it counts toward. Claude snapshot peers can credit a row to a
 // session other than the one that stored it.
 type sessionUsageCredit struct {
-	owner                    string
-	row                      usageScanRow
-	inputTokens              int
-	outputTokens             int
-	cacheCreationInputTokens int
-	cacheReadInputTokens     int
-	reasoningTokens          int
-	cost                     money.Money
-	priced                   bool
-	contributes              bool
+	owner                      string
+	cacheCreation1hInputTokens int
+	requestScoped              bool
+	row                        usageScanRow
+	inputTokens                int
+	outputTokens               int
+	cacheCreationInputTokens   int
+	cacheReadInputTokens       int
+	reasoningTokens            int
+	cost                       money.Money
+	priced                     bool
+	contributes                bool
 	// reported is set when the row's own cost was used.
 	reported bool
 	// authoritative is a reported session total that replaces every
@@ -2084,23 +2086,31 @@ func forEachSessionUsageCreditWithMemo(
 	if err != nil {
 		return err
 	}
-	hasClaudeSnapshot := false
-	for i := range usageRows {
-		if usageRows[i].claudeMessageID != "" {
-			hasClaudeSnapshot = true
-			break
-		}
-	}
-	var snapshotMask []bool
-	var snapshotAttribution []string
-	var snapshotWebSearchRequests []int
-	if hasClaudeSnapshot {
+	if hasClaudeSnapshot(usageRows) {
 		peers, err := sessionExportClaudeSnapshotPeers(ctx, q, usageRows, sessionIDs)
 		if err != nil {
 			return err
 		}
 		usageRows = append(usageRows, peers...)
+	}
+	return forEachUsageCreditInRows(usageRows, sessionIDs, resolver, rateMemo, fn)
+}
 
+func hasClaudeSnapshot(rows []usageScanRow) bool {
+	for i := range rows {
+		if rows[i].claudeMessageID != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// forEachUsageCreditInRows resolves snapshots among the supplied rows only.
+func forEachUsageCreditInRows(usageRows []usageScanRow, sessionIDs []string, resolver *export.PricingResolver, rateMemo *usageRateMemo, fn func(sessionUsageCredit) error) error {
+	var snapshotMask []bool
+	var snapshotAttribution []string
+	var snapshotWebSearchRequests []int
+	if hasClaudeSnapshot(usageRows) {
 		snapshotRows := make([]activity.UsageRow, len(usageRows))
 		for i := range usageRows {
 			r := &usageRows[i]
@@ -2169,10 +2179,12 @@ func forEachSessionUsageCreditWithMemo(
 		}
 		var cost sql.NullInt64
 		credit.authoritative, cost = extractAuthoritativeSessionCost(r.costSource, r.cost, resolver)
-		requestScoped := UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal)
+		credit.requestScoped = UsageRowIsRequestScoped(r.usageSource, r.messageOrdinal)
+		credit.cacheCreation1hInputTokens = tokens.cacheCreation1h
+		var err error
 		credit.cost, credit.priced, credit.contributes, credit.reported, err = priceUsageRowTokens(
 			r.providerID, r.model, r.pricingTS,
-			tokens, webSearches, requestScoped,
+			tokens, webSearches, credit.requestScoped,
 			cost, r.costStatus, resolver, rateMemo,
 		)
 		if err != nil {

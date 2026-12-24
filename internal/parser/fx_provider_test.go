@@ -72,6 +72,7 @@ func TestFxProviderSessionIDs(t *testing.T) {
 }
 
 func TestFxProviderDiscoveryAndParse(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "session.a", "events.jsonl")
 	writeSourceFile(t, path, `{"schema_version":3,"event":{"user":{"text":"Hello"}}}`)
@@ -188,13 +189,14 @@ func TestFxParseSourceSize(t *testing.T) {
 }
 
 func TestFxV2MessageBlobSize(t *testing.T) {
+	t.Parallel()
 	hash := strings.Repeat("a", 64)
 	path := fxV2Log(t, fxV2Item(1, "user", fmt.Sprintf(`{"$blob":%q}`, hash)))
 	blob := filepath.Join(filepath.Dir(path), "blobs", hash)
 	require.NoError(t, os.MkdirAll(filepath.Dir(blob), 0o755))
 	f, err := os.Create(blob)
 	require.NoError(t, err)
-	require.NoError(t, f.Truncate(maxPersistedToolResultSize+1))
+	require.NoError(t, f.Truncate(maxPersistedToolResultSize+1)) //nolint:kennlint // benchtest: sparse file above the size limit
 	require.NoError(t, f.Close())
 	info, err := os.Stat(path)
 	require.NoError(t, err)
@@ -204,6 +206,7 @@ func TestFxV2MessageBlobSize(t *testing.T) {
 }
 
 func TestFxV2ToolResultSourceSize(t *testing.T) {
+	t.Parallel()
 	hash := strings.Repeat("a", 64)
 	ref := "output-" + hash
 	path := fxV2Log(t, fxV2Item(1, "tool_result", fmt.Sprintf(`{"artifact_ref":%q}`, ref)))

@@ -152,6 +152,85 @@ func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries
 	return copyID, nil
 }
 
+// trashLostPinsOnResyncTx keeps the original session in Trash when a rewind or parser upgrade drops a pinned message.
+func (db *DB) trashLostPinsOnResyncTx(ctx context.Context, tx *sql.Tx, sourcePath string) error {
+	// A copy absent from old_db was already made while reparsing into this database.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT n.id FROM main.sessions n
+		JOIN old_db.sessions o ON o.id = n.id
+		WHERE ((n.agent = 'aider' AND o.data_version < 246)
+			OR n.agent IN ('vscode-copilot', 'positron'))
+		AND (SELECT COUNT(*) FROM old_db.pinned_messages p JOIN old_db.messages m ON m.id = p.message_id WHERE p.session_id = n.id)
+			> (SELECT COUNT(*) FROM main.pinned_messages p WHERE p.session_id = n.id)
+		AND NOT EXISTS (SELECT 1 FROM main.sessions c
+			WHERE c.id > n.id || ':replaced:' AND c.id < n.id || ':replaced;'
+			AND c.id NOT IN (SELECT id FROM old_db.sessions))`)
+	if err != nil {
+		return fmt.Errorf("finding lost pins: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("scanning lost pins: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil || len(ids) == 0 {
+		return err
+	}
+	old, err := OpenReadOnly(ctx, sourcePath)
+	if err != nil {
+		return err
+	}
+	defer old.Close()
+	for _, id := range ids {
+		if err := db.copyStoredSessionToTrashTx(ctx, tx, old, id); err != nil {
+			return fmt.Errorf("keeping pinned session %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// copyStoredSessionToTrashTx writes the session as stored in old to Trash in tx.
+func (db *DB) copyStoredSessionToTrashTx(ctx context.Context, tx *sql.Tx, old *DB, id string) error {
+	src, err := old.GetArtifactExportSession(ctx, id)
+	if err != nil {
+		return err
+	}
+	if src == nil {
+		return fmt.Errorf("session %s not found", id)
+	}
+	oldTx, err := old.reader.Load().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = oldTx.Rollback() }()
+	stored, err := sessionMessagesTx(ctx, oldTx, id)
+	if err != nil {
+		return err
+	}
+	events, err := usageEventsWithQuerier(ctx, oldTx, id, 0)
+	if err != nil {
+		return err
+	}
+	planUsage, err := sessionPlanUsageWithQuerier(ctx, oldTx, id)
+	if err != nil {
+		return err
+	}
+	externalParent, err := loadSessionExternalParent(ctx, oldTx, id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	pins, err := savePinsFromTx(contextTransaction{ctx: ctx, tx: oldTx}, id, 0)
+	if err != nil {
+		return err
+	}
+	_, err = db.writeTrashedSessionCopyTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, *src, stored, events, planUsage, pins, externalParent, &recallEvidenceRevocationEvents{})
+	return err
+}
+
 // replacedSessionCopyID names the trashed copy after its source and the replacement time.
 func replacedSessionCopyID(id string, now time.Time) string {
 	return id + ":replaced:" + now.UTC().Format("20060102T150405.000000000Z")

@@ -37,6 +37,7 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 use tauri_plugin_updater::UpdaterExt;
 
+mod auto_update;
 mod desktop_settings;
 #[cfg(all(test, windows))]
 mod update_archive_tests;
@@ -443,16 +444,19 @@ pub fn run() {
                 Err(DataVersionPreflightError::TooNew(message)) => {
                     eprintln!("[agentsview] data version preflight rejected archive: {message}");
                     let window = main_window(app)?;
+                    let auto_update = auto_update_enabled();
                     spawn_preflight_error_render(
                         window,
                         "AgentsView needs an update",
                         too_new_archive_status_message(message.as_str()).as_str(),
-                        too_new_archive_footer_message(),
+                        too_new_archive_footer_message(auto_update),
                     );
-                    let handle = app.handle().clone();
-                    tauri::async_runtime::spawn(async move {
-                        check_for_updates(&handle, false).await;
-                    });
+                    if auto_update {
+                        let handle = app.handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            check_for_updates(&handle, false).await;
+                        });
+                    }
                 }
                 Err(DataVersionPreflightError::Failed(message)) => {
                     let window = main_window(app)?;
@@ -1083,13 +1087,24 @@ fn combined_preflight_output(stdout: &str, stderr: &str) -> Option<String> {
     None
 }
 
+// Focusing the window for a deep link can start a health check after
+// beforeunload, or cancel one already in flight. Neither should redirect
+// the departing page back to the home screen.
+const WEBVIEW_LIFECYCLE: &str = "
+    window.addEventListener('beforeunload', () => window.__AGENTSVIEW_LEAVING__ = true);
+    window.addEventListener('pageshow', () => window.__AGENTSVIEW_LEAVING__ = false);
+";
+
+const NAVIGATION_CANCELED: &str = "window.__AGENTSVIEW_LEAVING__ = false";
+
 fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     PluginBuilder::new("navigation-guard")
         // An older desktop can load a newer daemon's UI. Advertise the settings
         // commands before any of that page's scripts run, only on the local UI.
-        .js_init_script(
-            "if (location.protocol === 'http:') window.__AGENTSVIEW_DESKTOP_SETTINGS__ = true;",
-        )
+        .js_init_script(format!(
+            "{WEBVIEW_LIFECYCLE}
+             if (location.protocol === 'http:') window.__AGENTSVIEW_DESKTOP_SETTINGS__ = true;"
+        ))
         .on_navigation(|webview, url| {
             if webview.label() == CLAUDE_AUTH_WINDOW_LABEL {
                 return url.scheme() == "https";
@@ -1101,6 +1116,9 @@ fn init_navigation_guard_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlug
             if is_allowed_navigation_url(url, backend_port) {
                 return true;
             }
+            // WebView2 can fire beforeunload without a matching pageshow
+            // when we cancel navigation and keep the current page.
+            let _ = webview.eval(NAVIGATION_CANCELED);
             if is_allowed_external_open_url(url) {
                 if let Err(err) = webview
                     .app_handle()
@@ -2155,7 +2173,10 @@ fn too_new_archive_status_message(_detail: &str) -> String {
         .to_string()
 }
 
-fn too_new_archive_footer_message() -> &'static str {
+fn too_new_archive_footer_message(auto_update: bool) -> &'static str {
+    if !auto_update {
+        return "Automatic update checks are off. Use Check for Updates from the AgentsView menu or install the latest release manually.";
+    }
     "AgentsView is checking for updates now. If no update appears, use Check for Updates from the AgentsView menu or install the latest release manually."
 }
 
@@ -2255,25 +2276,7 @@ fn desktop_route_url(host: BackendHost, port: u16, route: &str) -> String {
 /// JS pings the backend and reloads on failure — covers
 /// alive-but-disconnected WebViews.
 fn recover_webview(window: &WebviewWindow, host: BackendHost, port: u16) {
-    // Probe the sidecar at its absolute URL (not relative) so we
-    // always hit the correct port even if the WebView is still on
-    // a stale origin from a previous sidecar instance. No auth
-    // header — the local sidecar doesn't require it, and sending
-    // one to a random service on the old port would leak the token.
-    //
-    // Uses AbortController+setTimeout instead of AbortSignal.timeout
-    // for compatibility with older WebKit (macOS 12 / Safari 15).
-    let probe = format!("http://{}:{port}/api/v1/version", host.web_host());
-    let target = desktop_redirect_url(host, port);
-    let health_js = format!(
-        "(function(){{\
-        var c=new AbortController();\
-        setTimeout(function(){{c.abort()}},3000);\
-        fetch('{probe}',{{signal:c.signal}})\
-        .then(function(r){{if(r.status>=500)throw r}})\
-        .catch(function(){{location.href='{target}'}})\
-        }})()"
-    );
+    let health_js = webview_health_script(host, port);
     match window.eval(health_js) {
         Ok(()) => {}
         Err(err) => {
@@ -2284,6 +2287,28 @@ fn recover_webview(window: &WebviewWindow, host: BackendHost, port: u16) {
             }
         }
     }
+}
+
+fn webview_health_script(host: BackendHost, port: u16) -> String {
+    // Probe the sidecar at its absolute URL (not relative) so we
+    // always hit the correct port even if the WebView is still on
+    // a stale origin from a previous sidecar instance. No auth
+    // header — the local sidecar doesn't require it, and sending
+    // one to a random service on the old port would leak the token.
+    //
+    // Uses AbortController+setTimeout instead of AbortSignal.timeout
+    // for compatibility with older WebKit (macOS 12 / Safari 15).
+    let probe = format!("http://{}:{port}/api/v1/version", host.web_host());
+    let target = desktop_redirect_url(host, port);
+    format!(
+        "(function(){{\
+        var c=new AbortController();\
+        setTimeout(function(){{c.abort()}},3000);\
+        fetch('{probe}',{{signal:c.signal}})\
+        .then(function(r){{if(r.status>=500)throw r}})\
+        .catch(function(){{if(!window.__AGENTSVIEW_LEAVING__)location.href='{target}'}})\
+        }})()"
+    )
 }
 
 fn redirect_when_ready(
@@ -3704,17 +3729,17 @@ impl Drop for UpdateGuard {
     }
 }
 
-fn schedule_auto_update_check(handle: AppHandle) {
-    let disabled = std::env::var("AGENTSVIEW_DESKTOP_AUTOUPDATE")
-        .map(|v| v == "0")
-        .unwrap_or(false);
-    if disabled {
-        return;
-    }
+fn auto_update_enabled() -> bool {
+    let desktop_override = std::env::var("AGENTSVIEW_DESKTOP_AUTOUPDATE").ok();
+    auto_update::enabled(desktop_override.as_deref(), sidecar_env())
+}
 
+fn schedule_auto_update_check(handle: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        check_for_updates(&handle, true).await;
+        if auto_update_enabled() {
+            check_for_updates(&handle, true).await;
+        }
     });
 }
 
@@ -4938,13 +4963,16 @@ mod tests {
         let message = too_new_archive_status_message(
             "fatal: database data version 59 is newer than this agentsview binary's data version 49",
         );
-        let footer = too_new_archive_footer_message();
+        let footer = too_new_archive_footer_message(true);
+        let opted_out = too_new_archive_footer_message(false);
 
         assert!(message.contains("updated by a newer version of AgentsView"));
         assert!(!message.contains("database data version"));
         assert!(!message.contains("bundled backend"));
         assert!(footer.contains("checking for updates now"));
         assert!(footer.contains("Check for Updates"));
+        assert!(!opted_out.contains("checking for updates now"));
+        assert!(opted_out.contains("Check for Updates"));
     }
 
     #[test]
@@ -7121,6 +7149,44 @@ agentsview running at http://127.0.0.1:18082
             !marker_existed,
             "timeout path waited for backgrounded child instead of returning promptly"
         );
+    }
+
+    #[test]
+    fn focus_recovery_does_not_replace_a_deep_link() {
+        let probe = webview_health_script(BackendHost::Ipv4, 18080);
+        let script = format!(
+            r#"
+            const assert = require('node:assert/strict');
+            const window = new EventTarget();
+            const location = {{ href: 'session' }};
+            const fetch = () => Promise.reject(new TypeError('Load failed'));
+            const setTimeout = () => {{}};
+            {WEBVIEW_LIFECYCLE}
+            async function check() {{
+                {probe};
+                await new Promise(setImmediate);
+            }}
+            (async () => {{
+                window.dispatchEvent(new Event('beforeunload'));
+                await check();
+                assert.equal(location.href, 'session');
+                {NAVIGATION_CANCELED};
+                await check();
+                assert.equal(location.href, 'http://127.0.0.1:18080?desktop=1');
+
+                location.href = 'session';
+                window.dispatchEvent(new Event('beforeunload'));
+                window.dispatchEvent(new Event('pageshow'));
+                await check();
+                assert.equal(location.href, 'http://127.0.0.1:18080?desktop=1');
+            }})();
+            "#
+        );
+        assert!(std::process::Command::new("node")
+            .args(["-e", &script])
+            .status()
+            .unwrap()
+            .success());
     }
 
     #[test]

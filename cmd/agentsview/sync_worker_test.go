@@ -89,6 +89,7 @@ func (w *vanishOnSyncProgress) Write(p []byte) (int, error) {
 }
 
 func TestSyncWorkerStartupModeSyncsAndEmitsTerminalResult(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &out))
@@ -137,43 +138,6 @@ func TestSyncWorkerStartupRecovery(t *testing.T) {
 	}
 }
 
-func TestPrepareScopedConversationExport(t *testing.T) {
-	for _, pending := range []bool{false, true} {
-		t.Run(fmt.Sprintf("pending=%v", pending), func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "sessions.db")
-			database := dbtest.OpenTestDBAt(t, path)
-			require.NoError(t, database.Close())
-			if pending {
-				promoteScopedUpgradeForTest(t, path)
-			}
-			database, err := db.Open(t.Context(), path)
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			require.NoError(t, prepareScopedConversationExport(t.Context(), database))
-			active, err := database.ConversationExportActive(t.Context())
-			require.NoError(t, err)
-			assert.Equal(t, pending, active)
-		})
-	}
-	t.Run("full rebuild", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "sessions.db")
-		database := dbtest.OpenTestDBAt(t, path)
-		require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(t.Context(), "PRAGMA user_version = 133; INSERT INTO stats(key, value) VALUES ('scoped_upgrade_pending', 133)")
-			return err
-		}))
-		require.NoError(t, database.Close())
-		database, err := db.OpenIsolated(t.Context(), path)
-		require.NoError(t, err)
-		defer database.Close()
-		require.True(t, database.NeedsResync())
-		require.NoError(t, prepareScopedConversationExport(t.Context(), database))
-		active, err := database.ConversationExportActive(t.Context())
-		require.NoError(t, err)
-		assert.False(t, active)
-	})
-}
-
 func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
 	for _, mode := range []string{"startup", "sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {
@@ -193,6 +157,7 @@ func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
 }
 
 func TestSyncWorkerAuditModeForwardsReconciliationProgress(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "audit"}, &out))
@@ -268,7 +233,23 @@ func TestSyncWorkerResyncBuildReportsMissingArchive(t *testing.T) {
 	assert.False(t, result.DiscoveryComplete)
 }
 
+func TestWorkerResultPreservesFileFailureAcrossProtocol(t *testing.T) {
+	t.Parallel()
+	const failure = "session.jsonl: permission denied"
+	result := workerResultFromStats(t.Context(), sync.SyncStats{
+		Failed:      1,
+		FileFailure: failure,
+	})
+	var wire bytes.Buffer
+	require.NoError(t, json.MarshalWrite(&wire, workerLine{Result: &result}))
+
+	decoded, err := readWorkerResult(&wire, nil)
+	require.NoError(t, err)
+	assert.Equal(t, failure, statsFromWorkerResult(decoded).FileFailure)
+}
+
 func TestWorkerResultPreservesTombstonesAcrossProtocol(t *testing.T) {
+	t.Parallel()
 	result := workerResultFromStats(t.Context(), sync.SyncStats{
 		Tombstoned: 2,
 		Aborted:    true,
@@ -285,6 +266,7 @@ func TestWorkerResultPreservesTombstonesAcrossProtocol(t *testing.T) {
 }
 
 func TestWorkerResultPreservesPlaceholdersDeletedAcrossProtocol(t *testing.T) {
+	t.Parallel()
 	stats := sync.SyncStats{Aborted: true}
 	stats.SetPlaceholdersDeleted(3)
 	result := workerResultFromStats(t.Context(), stats)
@@ -793,6 +775,7 @@ func TestStartupWorkerQueuesMissingParentAfterRestart(t *testing.T) {
 }
 
 func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
@@ -805,6 +788,7 @@ func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
 // A live sync that holds a fork for retry fails, and the result the daemon
 // logs names the fork and its missing parent.
 func TestSyncWorkerFailureNamesDeferredFork(t *testing.T) {
+	t.Parallel()
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const timestamp = "2026-09-01T10:00:00Z"
@@ -1072,6 +1056,7 @@ func TestCollectorOnlyUpgradeResyncClearsNeedsResyncAndPreservesRemoteSessions(t
 }
 
 func TestSyncWorkerStreamsSessionRefresh(t *testing.T) {
+	t.Parallel()
 	cfg := testConfigWithClaudeFixture(t)
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
@@ -1118,6 +1103,7 @@ func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 // stored under reporting_machine_id, or per-machine reports credit this host's
 // work to the computer the archive came from.
 func TestLocalSyncStoresSessionsUnderReportingMachine(t *testing.T) {
+	t.Parallel()
 	const host = "00112233445566778899aabbccddeeff"
 	cfg := testConfigWithClaudeFixture(t)
 	cfg.ReportingMachineID = host

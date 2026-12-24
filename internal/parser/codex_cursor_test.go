@@ -239,6 +239,7 @@ func TestCodexCursorSafeResumeOffset(t *testing.T) {
 }
 
 func TestCodexCursorConsumedSizeStopsBeforeValidEOF(t *testing.T) {
+	t.Parallel()
 	complete := "{}\n"
 	path := filepath.Join(t.TempDir(), "tail.jsonl")
 	require.NoError(t, os.WriteFile(path, []byte(complete+"{}"), 0o644))

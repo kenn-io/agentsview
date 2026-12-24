@@ -107,6 +107,7 @@ func TestScanEmbeddableUnitsRunCap(t *testing.T) {
 // "run" unit per contiguous span of assistant messages, joined with "\n\n"
 // and carrying the first/last member's ordinal.
 func TestScanEmbeddableUnitsUserAssistantAlternation(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "sess-1", "proj", func(s *Session) {
 		s.EndedAt = Ptr(tsHour1)
@@ -167,6 +168,7 @@ func TestScanEmbeddableUnitsUserAssistantAlternation(t *testing.T) {
 // SystemPrefixSQL) is invisible to the reducer and therefore does not split
 // the assistant run around it.
 func TestScanEmbeddableUnitsSystemPrefixedUserRowDoesNotSplitRun(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "sess-1", "proj", func(s *Session) {
 		s.EndedAt = Ptr(tsHour1)
@@ -241,6 +243,7 @@ func TestScanEmbeddableUnitsIsSystemUserRowDoesNotSplitButPlainUserRowDoes(
 // the open run and starts a new one, and that a run whose members are
 // is_sidechain is marked Subordinate even in an otherwise top-level session.
 func TestScanEmbeddableUnitsSidechainTransitionSplitsRun(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "sess-1", "proj", func(s *Session) {
 		s.EndedAt = Ptr(tsHour1)
@@ -334,6 +337,7 @@ func TestScanEmbeddableUnitsSubordinateClassification(t *testing.T) {
 // correctly account for multi-byte UTF-8 characters, and that each offset
 // locates the start of its member's own text within Content.
 func TestScanEmbeddableUnitsOffsetsMultiByteContent(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "sess-1", "proj", func(s *Session) {
 		s.EndedAt = Ptr(tsHour1)
@@ -380,6 +384,7 @@ func TestScanEmbeddableUnitsOffsetsMultiByteContent(t *testing.T) {
 // consisting of a single assistant message has Ordinal == OrdinalEnd and a
 // single zero-based offset.
 func TestScanEmbeddableUnitsSingleMessageRunDegenerates(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "sess-1", "proj", func(s *Session) {
 		s.EndedAt = Ptr(tsHour1)
@@ -411,6 +416,7 @@ func TestScanEmbeddableUnitsSingleMessageRunDegenerates(t *testing.T) {
 // both wrongly exclude a since-eligible fractional row and wrongly report an
 // earlier whole-second row as the max.
 func TestScanEmbeddableUnitsMixedFractionalPrecisionSinceAndMaxEnded(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	seed := func(id, endedAt string) {
@@ -494,6 +500,7 @@ func TestScanEmbeddableUnitsExcludesAutomatedByDefault(t *testing.T) {
 // an is_system user message, and asserts only the clean user/assistant rows
 // contribute units, with maxEnded reporting the session's ended_at.
 func TestScanEmbeddableUnitsFiltersRolesAndPrefixes(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "sess-1", "proj", func(s *Session) {
@@ -551,6 +558,7 @@ func TestScanEmbeddableUnitsFiltersRolesAndPrefixes(t *testing.T) {
 // restricts the scan to sessions whose ended_at is >= since, excluding an
 // older session entirely.
 func TestScanEmbeddableUnitsSinceFiltersOlderSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "old-sess", "proj", func(s *Session) {
@@ -585,6 +593,7 @@ func TestScanEmbeddableUnitsSinceFiltersOlderSessions(t *testing.T) {
 // messages invisible to the embedding index until then. A session that
 // genuinely ended before since must still be excluded.
 func TestScanEmbeddableUnitsSinceIncludesNullEndedAtSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "open-sess", "proj") // EndedAt left NULL
@@ -622,6 +631,7 @@ func TestScanEmbeddableUnitsSinceIncludesNullEndedAtSessions(t *testing.T) {
 // refresh watermark exists, and it must never become the reported maxEnded
 // watermark, since "" is not a valid timestamp to persist.
 func TestScanEmbeddableUnitsSinceIncludesEmptyStringEndedAtSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "legacy-sess", "proj", func(s *Session) {
@@ -661,6 +671,7 @@ func TestScanEmbeddableUnitsSinceIncludesEmptyStringEndedAtSessions(t *testing.T
 // archive with no embeddable messages returns an empty maxEnded and never
 // emits a unit.
 func TestScanEmbeddableUnitsEmptyReturnsEmptyWatermark(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	got, maxEnded := scanUnits(t, d, "", true)
@@ -672,6 +683,7 @@ func TestScanEmbeddableUnitsEmptyReturnsEmptyWatermark(t *testing.T) {
 // (session_id, ordinal) order of their first member across multiple
 // sessions, regardless of insertion order.
 func TestScanEmbeddableUnitsOrdersBySessionThenOrdinal(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "sess-b", "proj", func(s *Session) {
@@ -714,6 +726,7 @@ func TestScanEmbeddableUnitsOrdersBySessionThenOrdinal(t *testing.T) {
 // belonging to a soft-deleted (trashed) session never stream, since a
 // trashed session's content should not be indexed for semantic search.
 func TestScanEmbeddableUnitsExcludesTrashedSessions(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 
 	insertSession(t, d, "trashed-sess", "proj", func(s *Session) {
@@ -745,6 +758,7 @@ func TestScanEmbeddableUnitsExcludesTrashedSessions(t *testing.T) {
 // open at the end of one session is closed and emitted before any unit from
 // the next session, even though both sessions end in an open assistant run.
 func TestScanEmbeddableUnitsSessionChangeClosesOpenRun(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "sess-a", "proj", func(s *Session) {
 		s.EndedAt = Ptr(tsHour1)
@@ -778,6 +792,7 @@ func TestScanEmbeddableUnitsSessionChangeClosesOpenRun(t *testing.T) {
 }
 
 func TestScanEmbeddableUnitsAgents(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	for _, agent := range []string{"claude", "codex"} {
 		insertSession(t, d, agent, "project", func(s *Session) { s.Agent = agent })
@@ -802,6 +817,7 @@ func TestScanEmbeddableUnitsAgents(t *testing.T) {
 }
 
 func TestScanEmbeddableUnitsOmitsPromptImages(t *testing.T) {
+	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "image-unit", "proj")
 	insertMessages(t, d, Message{SessionID: "image-unit", Role: "user", Content: "![image](data:image/png;base64,AAEC)\n\nDescribe this"})

@@ -381,6 +381,7 @@ func TestKataStatusCommandUsesDeploymentTokenForTheOwningDaemon(t *testing.T) {
 }
 
 func TestKataStatusCommandExplicitServerRespectsCallerCancellation(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var out bytes.Buffer
@@ -492,7 +493,7 @@ func TestKataStatusCommandServerErrorsDoNotEchoURL(t *testing.T) {
 func TestKataStatusCommandHumanOutputSanitizesDaemonFields(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"state":"ready","project":"ag\u0007entsview","instance_uid":"id\u0085","api_schema_version":"0.21.\u001b0","message":"a\u000db"}`))
+		_, _ = w.Write([]byte(`{"state":"ready","project":"ag\u0007entsview","instance_uid":"id\u0085","api_schema_version":"0.21.\u001b[0m0","message":"a\u000db"}`))
 	}))
 	t.Cleanup(ts.Close)
 

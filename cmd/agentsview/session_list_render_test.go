@@ -298,7 +298,7 @@ func TestPrintSessionListHumanSanitizesUntrustedFields(t *testing.T) {
 	list := &service.SessionList{
 		Sessions: []db.Session{{
 			ID: "s1", Project: "p", Agent: "claude",
-			GitBranch:    "ma\x1bin",
+			GitBranch:    "ma\x1b[0min",
 			FirstMessage: new("hi\x1b[31m there"),
 			Cwd:          "/srv\x07/app",
 		}},
@@ -313,6 +313,7 @@ func TestPrintSessionListHumanSanitizesUntrustedFields(t *testing.T) {
 }
 
 func TestSessionModelsCell(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "a,b", sessionModelsCell([]string{"a", "b"}, false))
 	assert.Equal(t, emDash, sessionModelsCell(nil, false))
 	assert.Equal(t, "n/a", sessionModelsCell(nil, true))

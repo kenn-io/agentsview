@@ -1548,13 +1548,13 @@ func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {
 		"Build the Kiro parser",
 		"I can do that.",
 		"Read the source first",
-		"[Other: execute_bash]",
+		"[Bash: execute_bash]",
 	)
 	assertMessageContent(t, env.db, "kiro:virtual-path-session",
 		"Build the Kiro parser",
 		"I can do that.",
 		"Read the source first",
-		"[Other: execute_bash]",
+		"[Bash: execute_bash]",
 	)
 
 	// A second full sync with the Kiro DB unchanged must not rewrite the row
@@ -3171,7 +3171,7 @@ func TestReconcileWatchRootsOpenCodeHybridUnreadableSQLiteWithholdsTombstones(
 }
 
 func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
-	const rows = 300
+	const rows = 40
 	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
 	storage := createOpenCodeStorageFixture(t, env.opencodeDir)
 	shadowPath := storage.addSession(
@@ -3220,7 +3220,7 @@ func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
 	assert.True(t, idle.Complete)
 	assert.Zero(t, idle.Metrics.OpenCodeSQLiteParses,
 		"an unchanged trusted shared container must gate every row before parse")
-	assert.LessOrEqual(t, idle.Metrics.MaxSpoolPageRows, 256)
+	assert.LessOrEqual(t, idle.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
 }
 
 func TestReconcileWatchRootsScopesDiscoveryToRequestedRoot(t *testing.T) {
@@ -3252,7 +3252,7 @@ func TestReconcileWatchRootsBoundsDiscoveryPagesAcrossArchiveCardinality(t *test
 		wantProviderBuffer int
 	}{
 		{count: 3, wantMaxPage: 3, wantProviderBuffer: 3},
-		{count: 300, wantMaxPage: 256, wantProviderBuffer: 64},
+		{count: 80, wantMaxPage: sync.PageSizeForTest, wantProviderBuffer: 64},
 	} {
 		t.Run(fmt.Sprintf("sessions-%d", tc.count), func(t *testing.T) {
 			t.Parallel()
@@ -3309,7 +3309,7 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 		coldFiles int
 	}{
 		{name: "small", coldFiles: 3},
-		{name: "large", coldFiles: 300},
+		{name: "large", coldFiles: 40},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
@@ -3386,9 +3386,9 @@ func TestColdArchiveChangedPathAndReconciliationAreCardinalityBounded(t *testing
 			result := env.engine.LastReconciliationResult()
 			assert.True(t, result.Complete)
 			assert.False(t, result.Aborted)
-			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxSpoolPageRows, sync.PageSizeForTest)
 			assert.LessOrEqual(t, result.Metrics.MaxProviderBuffered, 64)
-			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, 256)
+			assert.LessOrEqual(t, result.Metrics.MaxRehydratedSources, sync.PageSizeForTest)
 			// Up to 8 senders, 16 buffered results, and one received result
 			// awaiting the collector's metric decrement can be counted at once.
 			assert.LessOrEqual(t, result.Metrics.MaxWorkerResults, 25)
@@ -3574,6 +3574,13 @@ func TestWatcherPathDeletionTombstonesPersistentArchiveSource(t *testing.T) {
 	assertSourceMissingState(t, archived)
 }
 
+func writeLinkedWorktree(t *testing.T, mainRepo, worktree, name string) {
+	t.Helper()
+	gitDir := filepath.Join(mainRepo, ".git", "worktrees", name)
+	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"), []byte("gitdir: "+gitDir+"\n"))
+	dbtest.WriteTestFile(t, filepath.Join(gitDir, "commondir"), []byte("../..\n"))
+}
+
 func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
@@ -3581,15 +3588,7 @@ func TestSyncEngineWorktreesShareProject(t *testing.T) {
 	root := t.TempDir()
 	mainRepo := filepath.Join(root, "agentsview")
 	worktree := filepath.Join(root, "agentsview-worktree-tool-call-arguments")
-	worktreeGitDir := filepath.Join(mainRepo, ".git", "worktrees", "feature")
-
-	dbtest.WriteTestFile(t, filepath.Join(worktree, ".git"),
-		[]byte("gitdir: "+worktreeGitDir+"\n"))
-	dbtest.WriteTestFile(t, filepath.Join(worktreeGitDir, "commondir"),
-		[]byte("../..\n"))
-
-	// Create a standard main repository marker.
-	require.NoError(t, os.MkdirAll(filepath.Join(mainRepo, ".git"), 0o755), "mkdir main .git")
+	writeLinkedWorktree(t, mainRepo, worktree, "feature")
 
 	mainContent := testjsonl.NewSessionBuilder().
 		AddClaudeUser(tsEarly, "Main repo", mainRepo).
@@ -3732,8 +3731,44 @@ func TestSyncEngineMappingPreservesParserProjectIdentitySnapshot(t *testing.T) {
 	assert.Equal(t, sessionCwd, snapshots[0].RootPath)
 }
 
+func TestResyncKeepsMissingFolderProjectWhenSiblingRepoDisappears(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	root := t.TempDir()
+	cwd := filepath.Join(root, "scratch-notes")
+	billing := filepath.Join(root, "billing-service")
+	require.NoError(t, os.MkdirAll(filepath.Join(billing, ".git"), 0o755))
+	writeLinkedWorktree(t, filepath.Join(root, "alpha"), filepath.Join(root, "alpha-feat"), "feat")
+
+	content := testjsonl.NewSessionBuilder().
+		AddClaudeUser(tsEarly, "take notes", cwd).
+		AddClaudeAssistant(tsEarlyS5, "ok").
+		String()
+	env.writeClaudeSessionForProject(t, cwd, "notes.jsonl", content)
+	runSyncAndAssert(t, env.engine, sync.SyncStats{TotalSessions: 1, Synced: 1})
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
+
+	require.NoError(t, os.RemoveAll(billing))
+	stats := env.engine.ResyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
+	assertSessionProject(t, env.db, "notes", "scratch_notes")
+}
+
 func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	t.Parallel()
+	for _, tc := range []struct{ name, remote string }{
+		{"with remote", "https://github.com/example/asset-library.git"},
+		{"without remote", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			testDeletedLinkedWorktreeProject(t, tc.remote)
+		})
+	}
+}
+
+func testDeletedLinkedWorktreeProject(t *testing.T, remote string) {
+	t.Helper()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	ctx := t.Context()
 
@@ -3757,13 +3792,11 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 		filepath.Join(worktreeGitDir, "commondir"),
 		[]byte("../..\n"),
 	)
-	dbtest.WriteTestFile(
-		t,
-		filepath.Join(mainRoot, ".git", "config"),
-		[]byte("[core]\n\tbare = false\n"+
-			"[remote \"origin\"]\n"+
-			"\turl = https://github.com/example/asset-library.git\n"),
-	)
+	config := "[core]\n\tbare = false\n"
+	if remote != "" {
+		config += "[remote \"origin\"]\n\turl = " + remote + "\n"
+	}
+	dbtest.WriteTestFile(t, filepath.Join(mainRoot, ".git", "config"), []byte(config))
 
 	const sessionUUID = "019faa49-a61a-7282-8376-12dd025a5f0c"
 	initial := testjsonl.NewSessionBuilder().
@@ -3787,10 +3820,8 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, initialSnapshots, 1)
 	assert.Equal(t, "asset_library", initialSnapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		initialSnapshots[0].GitRemote,
-	)
+	assert.Equal(t, remote, initialSnapshots[0].GitRemote)
+	assert.Equal(t, export.WorktreeLinked, initialSnapshots[0].WorktreeRelationship)
 
 	require.NoError(t, os.RemoveAll(worktreeRoot))
 	require.NoDirExists(t, worktreeRoot)
@@ -3814,10 +3845,13 @@ func TestDeletedLinkedWorktreeProjectSurvivesReparseAndResync(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.Equal(t, "asset_library", snapshots[0].Project)
-	assert.Equal(t,
-		"https://github.com/example/asset-library.git",
-		snapshots[0].GitRemote,
-	)
+	assert.Equal(t, remote, snapshots[0].GitRemote)
+
+	// A previous rebuild may have replaced the project with the folder name.
+	require.NoError(t, env.db.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET project = ? WHERE id = ?", "asset_library_docs_assets_upload", sessionID)
+		return err
+	}))
 
 	stats := env.engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
@@ -6502,57 +6536,37 @@ func TestSyncPathsGeminiProjectMetadataEventRefreshesProject(t *testing.T) {
 	)
 }
 
-// TestSyncAllGeminiProjectMetadataChangeReparsesProject guards that a scheduled
-// SyncAll is not fooled by the pre-fingerprint fast skip when only Gemini's
-// projects.json changed. The session transcript's own size and mtime are left
-// untouched, so the removed AgentGemini fast skip (which compared just the
-// session stat) would have kept the stale project; the composite fingerprint,
-// which folds in projects.json, must drive a reparse on the periodic full sync.
 func TestSyncAllGeminiProjectMetadataChangeReparsesProject(t *testing.T) {
 	t.Parallel()
 	env := setupTestEnv(t)
-
-	sessionID := "gem-syncall-refresh"
-	projectsPath := filepath.Join(env.geminiDir, "projects.json")
-	writeProject := func(name string) {
-		t.Helper()
-		require.NoError(t, os.WriteFile(
-			projectsPath,
-			fmt.Appendf(nil,
-				`{"projects":{"/Users/alice/code/%s":"alias"}}`,
-				name,
-			),
-			0o644,
-		), "write projects")
-	}
-	writeProject("one")
-	env.writeGeminiSession(
-		t,
-		filepath.Join("tmp", "alias", "chats", "session-001.json"),
-		testjsonl.GeminiSessionJSON(
-			sessionID, "alias", tsEarly, tsEarlyS5,
-			[]map[string]any{
-				testjsonl.GeminiUserMsg("m1", tsEarly, "Hello Gemini"),
-				testjsonl.GeminiAssistantMsg("m2", tsEarlyS5, "Hi there!", nil),
-			},
-		),
+	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory"),
+		}),
 	)
 
+	// The folder becomes known and then moves, without any edits to the chat.
+	for _, cwd := range []string{"", "/projects/shop", "/work/shop"} {
+		if cwd != "" {
+			data := fmt.Appendf(nil, `{"projects":{%q:"shop"}}`, cwd)
+			require.NoError(t, os.WriteFile(filepath.Join(env.geminiDir, "projects.json"), data, 0o600))
+		}
+		env.engine.SyncAll(t.Context(), nil)
+		assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+			assert.Equal(t, "shop", sess.Project)
+			assert.Equal(t, cwd, sess.Cwd)
+		})
+	}
+	require.NoError(t, os.Remove(filepath.Join(env.geminiDir, "projects.json")))
+	env.writeGeminiSession(t, filepath.Join("tmp", "shop", "chats", "session-001.json"),
+		testjsonl.GeminiSessionJSON("shop", "shop", tsEarly, tsEarlyS5, []map[string]any{
+			testjsonl.GeminiUserMsg("m1", tsEarly, "Check inventory again"),
+		}),
+	)
 	env.engine.SyncAll(t.Context(), nil)
-	assertSessionState(t, env.db, "gemini:"+sessionID, func(sess *db.Session) {
-		assert.Equal(t, "one", sess.Project)
-	})
-
-	// Change only the project metadata, then advance its mtime so the composite
-	// fingerprint moves forward. The session transcript is left untouched, so a
-	// fast skip keyed on the transcript stat alone would keep the stale "one".
-	writeProject("two")
-	later := time.Now().Add(48 * time.Hour)
-	require.NoError(t, os.Chtimes(projectsPath, later, later), "bump projects mtime")
-	env.engine.SyncAll(t.Context(), nil)
-
-	assertSessionState(t, env.db, "gemini:"+sessionID, func(sess *db.Session) {
-		assert.Equal(t, "two", sess.Project)
+	assertSessionState(t, env.db, "gemini:shop", func(sess *db.Session) {
+		assert.Equal(t, "/work/shop", sess.Cwd)
+		assert.Equal(t, "Check inventory again", *sess.FirstMessage)
 	})
 }
 
@@ -15391,6 +15405,7 @@ func TestIncrementalSync_CodexAppend(t *testing.T) {
 }
 
 func TestIncrementalSync_CodexPreviewAfterWrappers(t *testing.T) {
+	t.Parallel()
 	env := setupSingleAgentTestEnv(t, parser.AgentCodex)
 	initial := testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON("preview", "/tmp/proj", "codex_cli_rs", tsEarly),

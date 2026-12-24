@@ -8,13 +8,16 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
 
+	"go.kenn.io/kit/htmltext"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -87,9 +90,7 @@ func parseGeminiAppsExport(root string, host *time.Location, callback func(Parse
 			timestampKey := result.Session.StartedAt.UTC().Format(time.RFC3339Nano)
 			occurrence := occurrencesByTimestamp[timestampKey]
 			occurrencesByTimestamp[timestampKey] = occurrence + 1
-			idInput := timestampKey + "\x00" + strconv.Itoa(occurrence)
-			hash := sha256.Sum256([]byte(idInput))
-			result.Session.ID = "gemini-apps:" + hex.EncodeToString(hash[:])
+			result.Session.ID = GeminiAppsTakeoutID(result.Session.StartedAt, occurrence)
 		}
 	}
 	for _, plan := range plans {
@@ -103,6 +104,13 @@ func parseGeminiAppsExport(root string, host *time.Location, callback func(Parse
 		return summary, errors.New("input contains no admissible Prompted records")
 	}
 	return summary, nil
+}
+
+// GeminiAppsTakeoutID identifies an activity by UTC timestamp and zero-based occurrence.
+func GeminiAppsTakeoutID(at time.Time, occurrence int) string {
+	idInput := at.UTC().Format(time.RFC3339Nano) + "\x00" + strconv.Itoa(occurrence)
+	hash := sha256.Sum256([]byte(idInput))
+	return "gemini-apps:" + hex.EncodeToString(hash[:])
 }
 
 func countPlannedResults(plans []geminiAppsFilePlan) int {
@@ -236,7 +244,7 @@ func planGeminiAppsCell(cell *html.Node, host *time.Location) (bool, ParseResult
 		if i == 0 {
 			continue
 		}
-		if m := geminiAppsTimestampLineRE.FindStringSubmatch(texts[i]); len(m) >= 2 {
+		if m := geminiAppsTimestampLineRE.FindStringSubmatch(texts[i]); len(m) >= 2 && !geminiAppsHasCodeBlock(children[line[0]:line[1]]) {
 			if stampLine >= 0 {
 				return false, ParseResult{}, errors.New("prompted activity record has more than one timestamp line")
 			}
@@ -258,11 +266,17 @@ func planGeminiAppsCell(cell *html.Node, host *time.Location) (bool, ParseResult
 		return false, ParseResult{}, geminiAppsUnsupportedError{err}
 	}
 
-	prompt := geminiAppsPromptText(children[:lines[stampLine][0]])
-	if prompt == "" {
+	prompt, err := geminiAppsPromptText(children[:lines[stampLine][0]])
+	if err != nil {
+		return false, ParseResult{}, err
+	}
+	if strings.TrimSpace(prompt) == "" {
 		return false, ParseResult{}, errors.New("prompted activity record has no prompt")
 	}
-	response := normalizeGeminiAppsContentText(geminiAppsRender(children[lines[stampLine][1]:]))
+	response, err := geminiAppsContent(children[lines[stampLine][1]:])
+	if err != nil {
+		return false, ParseResult{}, err
+	}
 
 	messages := []ParsedMessage{{Ordinal: 0, Role: RoleUser, Content: prompt, Timestamp: ts, ContentLength: len(prompt)}}
 	if response != "" {
@@ -330,6 +344,22 @@ func geminiAppsRender(nodes []*html.Node) string {
 	return b.String()
 }
 
+// geminiAppsHasCodeBlock reports whether a line holds preformatted text, which
+// can quote a time but is never the line Takeout writes the timestamp on.
+func geminiAppsHasCodeBlock(nodes []*html.Node) bool {
+	return slices.ContainsFunc(nodes, func(n *html.Node) bool {
+		if n.DataAtom == atom.Pre {
+			return true
+		}
+		for descendant := range n.Descendants() {
+			if descendant.DataAtom == atom.Pre {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 const geminiAppsPromptedLabel = "prompted"
 
 // geminiAppsIsPrompted reports whether an activity line starts with the
@@ -342,97 +372,61 @@ func geminiAppsIsPrompted(line string) bool {
 // geminiAppsPromptText renders the lines before the timestamp without the
 // leading Prompted label. The label is removed before rendering so authored
 // whitespace in preformatted prompt text survives.
-func geminiAppsPromptText(nodes []*html.Node) string {
-	var b strings.Builder
-	labelled := false
-	for _, n := range nodes {
-		if !labelled {
-			if n.Type == html.CommentNode || (n.Type == html.TextNode && strings.TrimSpace(n.Data) == "") {
-				continue
-			}
-			if n.Type != html.TextNode {
-				return ""
-			}
-			text := strings.TrimLeftFunc(sanitizeGeminiAppsText(n.Data), unicode.IsSpace)
-			if len(text) < len(geminiAppsPromptedLabel) || !strings.EqualFold(text[:len(geminiAppsPromptedLabel)], geminiAppsPromptedLabel) {
-				return ""
-			}
-			labelled = true
-			b.WriteString(geminiAppsTextValue(text[len(geminiAppsPromptedLabel):], false))
+func geminiAppsPromptText(nodes []*html.Node) (string, error) {
+	for i, n := range nodes {
+		if n.Type == html.CommentNode || (n.Type == html.TextNode && strings.TrimSpace(n.Data) == "") {
 			continue
 		}
-		b.WriteString(geminiAppsVisibleTextInContext(n, false))
+		if n.Type != html.TextNode {
+			return "", nil
+		}
+		text := strings.TrimLeftFunc(sanitizeGeminiAppsText(n.Data), unicode.IsSpace)
+		if len(text) < len(geminiAppsPromptedLabel) || !strings.EqualFold(text[:len(geminiAppsPromptedLabel)], geminiAppsPromptedLabel) {
+			return "", nil
+		}
+		first := &html.Node{Type: html.TextNode, Data: text[len(geminiAppsPromptedLabel):]}
+		body := append([]*html.Node{first}, nodes[i+1:]...)
+		if strings.TrimSpace(geminiAppsRender(body)) == "" {
+			return "", nil
+		}
+		return geminiAppsContent(body)
 	}
-	prompt := normalizeGeminiAppsContentText(b.String())
-	if strings.TrimSpace(prompt) == "" {
-		return ""
-	}
-	return prompt
+	return "", nil
 }
 
-func normalizeGeminiAppsContentText(value string) string {
-	const start, end = "\ue000", "\ue001"
-	value = normalizeGeminiAppsVisibleTextWithMarkers(value)
-	value = strings.TrimLeft(value, "\n")
-	value = strings.TrimRight(value, "\n")
-	return strings.NewReplacer(start, "", end, "").Replace(value)
+func geminiAppsContent(nodes []*html.Node) (string, error) {
+	var source strings.Builder
+	for _, n := range nodes {
+		if err := html.Render(&source, geminiAppsFillBlankFirstCells(n)); err != nil {
+			return "", err
+		}
+	}
+	text, err := htmltext.Convert(sanitizeGeminiAppsText(source.String()), htmltext.Options{})
+	return strings.ReplaceAll(text, "\r\n", "\n"), err
 }
 
-func normalizeGeminiAppsVisibleTextWithMarkers(value string) string {
-	const start, end = "\ue000", "\ue001"
-	clean := func(part string) string {
-		var out []rune
-		pendingSpace := false
-		for _, r := range part {
-			if r == '\n' {
-				for len(out) > 0 && out[len(out)-1] == ' ' {
-					out = out[:len(out)-1]
-				}
-				out = append(out, '\n')
-				pendingSpace = false
+// geminiAppsFillBlankFirstCells puts a zero-width space in a table row's blank
+// first cell. The row would otherwise start with a tab, which Markdown shows as
+// a code block. Preformatted text is left alone.
+func geminiAppsFillBlankFirstCells(n *html.Node) *html.Node {
+	if n.DataAtom == atom.Pre {
+		return n
+	}
+	if n.DataAtom == atom.Tr && strings.TrimSpace(geminiAppsText(n, false)) != "" {
+		for cell := range n.ChildNodes() {
+			if cell.DataAtom != atom.Td && cell.DataAtom != atom.Th {
 				continue
 			}
-			if unicode.IsSpace(r) {
-				pendingSpace = true
-				continue
+			if strings.TrimSpace(geminiAppsText(cell, false)) == "" {
+				cell.AppendChild(&html.Node{Type: html.TextNode, Data: "\u200b"})
 			}
-			if pendingSpace && len(out) > 0 && out[len(out)-1] != '\n' {
-				out = append(out, ' ')
-			}
-			out = append(out, r)
-			pendingSpace = false
-		}
-		for len(out) > 0 && out[len(out)-1] == ' ' {
-			out = out[:len(out)-1]
-		}
-		for i := 0; i+2 < len(out); i++ {
-			if out[i] == '\n' && out[i+1] == '\n' && out[i+2] == '\n' {
-				out = append(out[:i+2], out[i+3:]...)
-				i--
-			}
-		}
-		return string(out)
-	}
-	var b strings.Builder
-	for value != "" {
-		startIndex := strings.Index(value, start)
-		if startIndex < 0 {
-			b.WriteString(clean(value))
 			break
 		}
-		b.WriteString(clean(value[:startIndex]))
-		value = value[startIndex+len(start):]
-		endIndex := strings.Index(value, end)
-		if endIndex < 0 {
-			b.WriteString(value)
-			break
-		}
-		// Keep the markers so callers trim only generated block newlines,
-		// not newlines authored at the edges of preformatted text.
-		b.WriteString(start + value[:endIndex] + end)
-		value = value[endIndex+len(end):]
 	}
-	return b.String()
+	for child := range n.ChildNodes() {
+		geminiAppsFillBlankFirstCells(child)
+	}
+	return n
 }
 
 func geminiAppsVisibleTextInContext(n *html.Node, preserved bool) string {
@@ -454,14 +448,8 @@ func geminiAppsVisibleTextInContext(n *html.Node, preserved bool) string {
 	case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "li", "tr", "th", "td", "table", "ul", "ol":
 		b.WriteByte('\n')
 	}
-	if tag == "pre" {
-		b.WriteString("\ue000")
-	}
 	for child := n.FirstChild; child != nil; child = child.NextSibling {
 		b.WriteString(geminiAppsVisibleTextInContext(child, preserved))
-	}
-	if tag == "pre" {
-		b.WriteString("\ue001")
 	}
 	switch tag {
 	case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "li", "tr", "th", "td", "table", "ul", "ol":
