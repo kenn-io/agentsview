@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -249,4 +250,36 @@ func TestAiderAppendKeepsPinnedRepeatedPrompt(t *testing.T) {
 	require.Len(t, pins, 1)
 	assert.Equal(t, 0, pins[0].Ordinal)
 	assert.Equal(t, new("keep this note"), pins[0].Note)
+}
+
+func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, []parser.AgentType{parser.AgentAider}, db.ScopedDataVersionProviders(269, 270))
+	database := openTestDB(t)
+	path := writeAiderHistory(t)
+	file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
+	before := newAiderProviderTestEngine(database, path, false).processFile(t.Context(), file)
+	require.NoError(t, before.err)
+	require.Len(t, before.results, 2)
+	persistAiderProviderResults(t, database, before.results, func(i int, session *db.Session, version *int) {
+		*version = 269
+		session.StartedAt = strPtr([]string{"2026-06-09T14:01:00Z", "2026-06-09T15:30:00Z"}[i])
+		session.EndedAt = session.StartedAt
+	})
+
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {filepath.Dir(filepath.Dir(path))}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+	for _, run := range before.results {
+		after, err := database.GetSessionFull(t.Context(), run.Session.ID)
+		require.NoError(t, err)
+		require.NotNil(t, after)
+		assert.Equal(t, run.Session.File.Path, *after.FilePath)
+		assert.Equal(t, run.Session.StartedAt.Format(time.RFC3339), *after.StartedAt)
+		assert.Equal(t, after.StartedAt, after.EndedAt)
+		assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), run.Session.ID))
+	}
 }
