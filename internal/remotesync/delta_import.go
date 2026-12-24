@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -78,7 +79,7 @@ type PreparedDeltaImport struct {
 	save                func(*db.DB, *syncpkg.Engine, remotePathMap) error
 	apply               func(context.Context, string, []string, map[string]int64) error
 
-	antigravityTitleStates map[string]parser.AntigravityTitleState
+	antigravityTitleStates map[string]antigravity.AntigravityTitleState
 }
 
 func (im Importer) PreparePending(

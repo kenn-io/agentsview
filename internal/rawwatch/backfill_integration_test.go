@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -146,7 +147,7 @@ func TestBackfillCodexOverlappingRootsKeepFirstEligibleOwner(t *testing.T) {
 						Provider: parser.AgentCodex, ConfiguredRootID: configured.ID,
 					})
 				}
-				provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: roots})
+				provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: roots})
 				require.True(t, ok)
 				transport := newBackfillCustody(t)
 				progress, err := RunBackfill(t.Context(), store, rawcapture.New(store),

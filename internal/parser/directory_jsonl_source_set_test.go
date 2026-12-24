@@ -7,26 +7,27 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestDirectoryJSONLSourceSetDiscoversProjectFiles(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	writeSourceFile(t, filepath.Join(root, "project-b", "session-b.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "project-a", "session-a.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "project-a", "nested", "skip.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "root.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "project-b", "session-b.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "project-a", "session-a.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "project-a", "nested", "skip.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "root.jsonl"), "{}\n")
 
 	sources := NewDirectoryJSONLSourceSet(AgentQwen, []string{root})
 
 	discovered, err := sources.Discover(t.Context())
 	require.NoError(t, err)
 	require.Len(t, discovered, 2)
-	assert.Equal(t, []string{"project-a", "project-b"}, sourceProjects(discovered))
+	assert.Equal(t, []string{"project-a", "project-b"}, refProjects(discovered))
 	assert.Equal(t, []string{
 		filepath.Join(root, "project-a", "session-a.jsonl"),
 		filepath.Join(root, "project-b", "session-b.jsonl"),
-	}, sourceDisplayPaths(discovered))
+	}, refPaths(discovered))
 
 	found, ok, err := sources.FindSource(t.Context(), FindSourceRequest{
 		RawSessionID: "session-b",
@@ -39,8 +40,8 @@ func TestDirectoryJSONLSourceSetDiscoversProjectFiles(t *testing.T) {
 func TestDirectoryJSONLSourceSetComposesPathFilters(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	writeSourceFile(t, filepath.Join(root, "project", "session-keep.jsonl"), "{}\n")
-	writeSourceFile(t, filepath.Join(root, "project", "ignore.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "project", "session-keep.jsonl"), "{}\n")
+	testkit.WriteSourceFile(t, filepath.Join(root, "project", "ignore.jsonl"), "{}\n")
 
 	sources := NewDirectoryJSONLSourceSet(AgentIflow, []string{root},
 		WithIncludePath(func(root, path string) bool {

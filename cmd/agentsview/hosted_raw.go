@@ -11,19 +11,20 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 const hostedLocalHistoryWarning = "warning: hosted local history is read-only and may be out of date. Use your configured server for current results, such as session commands with --server URL"
 
 func unsupportedRawSyncProviders(cfg config.Config) []string {
-	var providers []string
-	for _, factory := range cfg.LocalProviderFactories() {
+	var agents []string
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		if rawSyncProviderHasGap(cfg, factory) {
-			providers = append(providers, string(factory.Definition().Type))
+			agents = append(agents, string(factory.Definition().Type))
 		}
 	}
-	slices.Sort(providers)
-	return providers
+	slices.Sort(agents)
+	return agents
 }
 
 // rawSyncProviderHasGap reports an uncovered source only when the provider has

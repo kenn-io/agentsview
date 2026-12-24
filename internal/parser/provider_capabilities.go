@@ -5,14 +5,14 @@ func withWatchRootPlanningCapability(caps Capabilities) Capabilities {
 	return caps
 }
 
-// withPollMetadataScan declares that the provider's WatchPlan names every file
+// WithPollMetadataScan declares that the provider's WatchPlan names every file
 // whose change fallback polling acts on. See SourceCapabilities.PollMetadataScan.
-func withPollMetadataScan(caps Capabilities) Capabilities {
+func WithPollMetadataScan(caps Capabilities) Capabilities {
 	caps.Source.PollMetadataScan = CapabilitySupported
 	return caps
 }
 
-func jsonlFileProviderSourceCapabilities() SourceCapabilities {
+func JSONLFileProviderSourceCapabilities() SourceCapabilities {
 	return SourceCapabilities{
 		DiscoverSources:      CapabilitySupported,
 		WatchSources:         CapabilitySupported,

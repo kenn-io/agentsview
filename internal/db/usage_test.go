@@ -5401,7 +5401,7 @@ func TestCostUSDFromCost(t *testing.T) {
 
 // TestGetDailyUsage_CodebuffCostOnly pins the SQLite aggregator path
 // for Codebuff/Freebuff's parser-emitted cost-only usage event. The
-// Codebuff parser (internal/parser/codebuff.go) attributes the session
+// Codebuff parser (internal/parser/codebuff/codebuff.go) attributes the session
 // cost to the agent template (e.g. "base2-deepseek") rather than the
 // agent name so the per-model breakdown in the usage report stays
 // granular. The row's template-attributed Model passes the

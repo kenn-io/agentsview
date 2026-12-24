@@ -67,28 +67,28 @@ const sqliteHeaderProbeSize = 100
 // The salts and checkpoint sequence are only meaningful under this exact
 // format, so anything else fails closed to "never trusted".
 const (
-	sqliteWALMagicBE = 0x377f0683
+	SqliteWALMagicBE = 0x377f0683
 	sqliteWALMagicLE = 0x377f0682
 	sqliteWALVersion = 3007000
 )
 
-var sqliteHeaderMagic = []byte("SQLite format 3\x00")
+var SqliteHeaderMagic = []byte("SQLite format 3\x00")
 
 // A SQLite WAL begins with a 32-byte header. Only bytes beyond the header
 // can contain transaction frames; read-only clients can create an empty WAL.
-const sqliteWALHeaderSize = int64(32)
+const SqliteWALHeaderSize = int64(32)
 
-// sqliteDBJournalSuffixes is the sibling-file suffix list for
-// sqliteDBCompositeMtime: the database file itself plus its WAL. The "-shm"
+// SqliteDBJournalSuffixes is the sibling-file suffix list for
+// SqliteDBCompositeMtime: the database file itself plus its WAL. The "-shm"
 // index is left out on purpose. Every committed write lands in the main file
 // or the WAL, while readers, including this process's own scan connections,
 // rewrite the shared-memory file, so folding its mtime in would make every
 // scan report the container as changed and schedule the next scan.
-var sqliteDBJournalSuffixes = []string{"", "-wal"}
+var SqliteDBJournalSuffixes = []string{"", "-wal"}
 
-// sqliteDBCompositeMtime returns the freshest mtime across a SQLite database
+// SqliteDBCompositeMtime returns the freshest mtime across a SQLite database
 // file and the listed sibling suffixes (e.g. "-wal", "-shm").
-func sqliteDBCompositeMtime(dbPath string, suffixes []string) (int64, error) {
+func SqliteDBCompositeMtime(dbPath string, suffixes []string) (int64, error) {
 	var maxMtime int64
 	for _, suffix := range suffixes {
 		info, err := os.Stat(dbPath + suffix)
@@ -112,11 +112,11 @@ func sqliteDBCompositeMtime(dbPath string, suffixes []string) (int64, error) {
 
 // SQLiteWALInfoHasFrames excludes reader-created WALs that carry no transaction frames.
 func SQLiteWALInfoHasFrames(info os.FileInfo) bool {
-	return info.Mode().IsRegular() && info.Size() > sqliteWALHeaderSize
+	return info.Mode().IsRegular() && info.Size() > SqliteWALHeaderSize
 }
 
 // Stat errors keep events eligible so a real update still syncs.
-func sqliteWALHasFrames(path string) bool {
+func SqliteWALHasFrames(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil {
 		return !errors.Is(err, os.ErrNotExist)
@@ -142,7 +142,7 @@ func StatSQLiteContainerState(dbPath string) (SQLiteContainerState, bool) {
 		DBSize:     info.Size(),
 		DBMtimeSec: info.ModTime().Unix(),
 	}
-	state.DBInode, state.DBDevice = sourceFileIdentityForFile(file, info)
+	state.DBInode, state.DBDevice = SourceFileIdentityForFile(file, info)
 	counter, ok := readSQLiteChangeCounterFromFile(file)
 	if !ok {
 		return SQLiteContainerState{}, false
@@ -163,7 +163,7 @@ func StatSQLiteContainerState(dbPath string) (SQLiteContainerState, bool) {
 		// leave an empty WAL behind without implying any content change.
 		return state, true
 	}
-	header := make([]byte, sqliteWALHeaderSize)
+	header := make([]byte, SqliteWALHeaderSize)
 	f, err := os.Open(walPath)
 	if err != nil {
 		return SQLiteContainerState{}, false
@@ -173,7 +173,7 @@ func StatSQLiteContainerState(dbPath string) (SQLiteContainerState, bool) {
 		return SQLiteContainerState{}, false
 	}
 	magic := binary.BigEndian.Uint32(header[0:4])
-	if magic != sqliteWALMagicBE && magic != sqliteWALMagicLE {
+	if magic != SqliteWALMagicBE && magic != sqliteWALMagicLE {
 		return SQLiteContainerState{}, false
 	}
 	if binary.BigEndian.Uint32(header[4:8]) != sqliteWALVersion {
@@ -192,7 +192,7 @@ func readSQLiteChangeCounterFromFile(f *os.File) (uint32, bool) {
 	if _, err := f.ReadAt(header, 0); err != nil {
 		return 0, false
 	}
-	for i, b := range sqliteHeaderMagic {
+	for i, b := range SqliteHeaderMagic {
 		if header[i] != b {
 			return 0, false
 		}

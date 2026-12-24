@@ -160,7 +160,7 @@ func validateProviderMigrationMode(
 		if caps.StreamingDiscovery == CapabilitySupported {
 			provider := factory.NewProvider(ProviderConfig{})
 			if sourceSetProvider, ok := provider.(*SourceSetProvider); ok {
-				if _, ok := sourceSetProvider.sources.(StreamingDiscoverer); !ok {
+				if _, ok := sourceSetProvider.Sources.(StreamingDiscoverer); !ok {
 					return fmt.Errorf(
 						"%s: streaming discovery capability requires underlying source set StreamingDiscoverer",
 						def.Type,
@@ -175,7 +175,7 @@ func validateProviderMigrationMode(
 			}
 			if caps.SharedContainerSource == CapabilitySupported {
 				if sourceSetProvider, ok := provider.(*SourceSetProvider); ok {
-					if _, ok := sourceSetProvider.sources.(ReconciliationSourceResolver); !ok {
+					if _, ok := sourceSetProvider.Sources.(ReconciliationSourceResolver); !ok {
 						return fmt.Errorf(
 							"%s: shared-container streaming requires underlying source set exact reconciliation rehydration",
 							def.Type,

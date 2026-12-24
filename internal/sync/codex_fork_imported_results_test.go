@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -35,7 +36,7 @@ func TestCodexForkImportedResultOccurrences(t *testing.T) {
 					testjsonl.CodexFunctionCallOutputJSON("call_test", "second longer", "2026-09-01T10:02:00Z"),
 				)
 				require.NoError(t, os.WriteFile(cp, []byte(full), 0o600))
-				provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "fixture"})
+				provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "fixture"})
 				require.True(t, ok)
 				sources, err := provider.Discover(t.Context())
 				require.NoError(t, err)
@@ -195,7 +196,7 @@ func TestCodexForkImportedMultiAgentSummaryLength(t *testing.T) {
 				)
 				full := prefix + testjsonl.JoinJSONL(testjsonl.CodexFunctionCallOutputJSON("call_wait", `{"status":{"agent-a":{"completed":"alpha"},"agent-b":{"completed":"beta"}}}`, "2026-09-01T10:01:00Z"))
 				require.NoError(t, os.WriteFile(cp, []byte(full), 0o600))
-				provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "fixture"})
+				provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "fixture"})
 				require.True(t, ok)
 				sources, err := provider.Discover(t.Context())
 				require.NoError(t, err)

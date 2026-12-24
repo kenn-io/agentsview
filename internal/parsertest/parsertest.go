@@ -21,3 +21,16 @@ func StubAgentDefs(tb testing.TB, defs ...parser.AgentDef) {
 		parser.Registry = orig
 	})
 }
+
+// NewProvider builds the provider of one agent for the tests of its package,
+// which cannot use the providers package without an import cycle.
+func NewProvider(
+	newFactory func(parser.AgentDef) parser.ProviderFactory,
+	agent parser.AgentType, cfg parser.ProviderConfig,
+) (parser.Provider, bool) {
+	def, ok := parser.AgentByType(agent)
+	if !ok || newFactory == nil {
+		return nil, false
+	}
+	return newFactory(def).NewProvider(cfg), true
+}

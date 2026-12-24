@@ -11,37 +11,37 @@ import (
 )
 
 // newShapeOnlyTestSingleFileSourceSet builds a single-file source set whose
-// classifyPath accepts a stored path by SHAPE alone (no on-disk check, as
+// ClassifyPath accepts a stored path by SHAPE alone (no on-disk check, as
 // Reasonix and Cowork do) and whose findFile re-resolves a raw ID to the live
 // file. Only the FindSource-relevant hooks carry real behavior; the rest are
 // inert stubs required by the constructor.
-func newShapeOnlyTestSingleFileSourceSet(root, livePath string) singleFileSourceSet {
+func newShapeOnlyTestSingleFileSourceSet(root, livePath string) SingleFileSourceSet {
 	return NewSingleFileSourceSet(
 		AgentReasonix,
 		[]string{root},
-		WithFileDiscovery(func(string) []singleFileMatch { return nil }),
+		WithFileDiscovery(func(string) []SingleFileMatch { return nil }),
 		WithFileWatchRoots(func([]string) []WatchRoot { return nil }),
 		WithFileChangedPathClassifier(
-			func(_, path string, _ bool) (singleFileMatch, bool) {
+			func(_, path string, _ bool) (SingleFileMatch, bool) {
 				if path == "" {
-					return singleFileMatch{}, false
+					return SingleFileMatch{}, false
 				}
-				return singleFileMatch{Path: path}, true
+				return SingleFileMatch{Path: path}, true
 			},
 		),
-		WithFileLookup(func(_ context.Context, _, rawID string) (singleFileMatch, bool) {
+		WithFileLookup(func(_ context.Context, _, rawID string) (SingleFileMatch, bool) {
 			if rawID != "" && IsRegularFile(livePath) {
-				return singleFileMatch{Path: livePath}, true
+				return SingleFileMatch{Path: livePath}, true
 			}
-			return singleFileMatch{}, false
+			return SingleFileMatch{}, false
 		}),
 		WithFileFingerprint(
-			func(context.Context, singleFileSource) (SourceFingerprint, error) {
+			func(context.Context, SingleFileSource) (SourceFingerprint, error) {
 				return SourceFingerprint{}, nil
 			},
 		),
 		WithFileParse(
-			func(context.Context, singleFileSource, ParseRequest) ([]ParseResult, []string, error) {
+			func(context.Context, SingleFileSource, ParseRequest) ([]ParseResult, []string, error) {
 				return nil, nil, nil
 			},
 		),
@@ -49,7 +49,7 @@ func newShapeOnlyTestSingleFileSourceSet(root, livePath string) singleFileSource
 }
 
 // TestSingleFileFindSourceRejectsStaleStoredPath verifies the fresh-source guard
-// in singleFileSourceSet.FindSource: a stored path that classifies by shape but
+// in SingleFileSourceSet.FindSource: a stored path that classifies by shape but
 // no longer exists must not be returned under RequireFreshSource; the lookup
 // falls through to raw-ID re-resolution to the live file. Without
 // RequireFreshSource the stored path is honored, preserving prior behavior.
@@ -96,7 +96,7 @@ func TestSingleFileWatchRootsDropsParserOnlyGlobs(t *testing.T) {
 	set := NewSingleFileSourceSet(
 		AgentReasonix,
 		[]string{root},
-		WithFileDiscovery(func(string) []singleFileMatch { return nil }),
+		WithFileDiscovery(func(string) []SingleFileMatch { return nil }),
 		WithFileWatchRoots(func([]string) []WatchRoot {
 			withParserGlobs := want
 			withParserGlobs.IncludeGlobs = []string{"*.jsonl", "*.meta"}
@@ -104,17 +104,17 @@ func TestSingleFileWatchRootsDropsParserOnlyGlobs(t *testing.T) {
 			return []WatchRoot{withParserGlobs}
 		}),
 		WithFileChangedPathClassifier(
-			func(string, string, bool) (singleFileMatch, bool) {
-				return singleFileMatch{}, false
+			func(string, string, bool) (SingleFileMatch, bool) {
+				return SingleFileMatch{}, false
 			},
 		),
-		WithFileLookup(func(context.Context, string, string) (singleFileMatch, bool) {
-			return singleFileMatch{}, false
+		WithFileLookup(func(context.Context, string, string) (SingleFileMatch, bool) {
+			return SingleFileMatch{}, false
 		}),
-		WithFileFingerprint(func(context.Context, singleFileSource) (SourceFingerprint, error) {
+		WithFileFingerprint(func(context.Context, SingleFileSource) (SourceFingerprint, error) {
 			return SourceFingerprint{}, nil
 		}),
-		WithFileParse(func(context.Context, singleFileSource, ParseRequest) ([]ParseResult, []string, error) {
+		WithFileParse(func(context.Context, SingleFileSource, ParseRequest) ([]ParseResult, []string, error) {
 			return nil, nil, nil
 		}),
 	)

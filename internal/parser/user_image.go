@@ -17,12 +17,12 @@ type MessageImage struct {
 	Body      []byte
 }
 
-type promptImages struct {
-	lines  []string
-	images []MessageImage
+type PromptImages struct {
+	Lines  []string
+	Images []MessageImage
 }
 
-func (p *promptImages) add(payload string) {
+func (p *PromptImages) Add(payload string) {
 	// Bound the decoded size before allocating. The strict decoder validates
 	// padding and the final base64 quantum.
 	if payload != "" && base64.RawStdEncoding.DecodedLen(len(strings.TrimRight(payload, "="))) <= assets.MaxImageBytes {
@@ -30,25 +30,25 @@ func (p *promptImages) add(payload string) {
 		if mediaType, ok := decodePassiveImage(payload, &body); ok {
 			ref, err := assets.Reference(mediaType, body.Bytes())
 			if err == nil {
-				p.lines = append(p.lines, "![image]("+ref+")")
-				p.images = append(p.images, MessageImage{Reference: ref, MediaType: mediaType, Body: body.Bytes()})
+				p.Lines = append(p.Lines, "![image]("+ref+")")
+				p.Images = append(p.Images, MessageImage{Reference: ref, MediaType: mediaType, Body: body.Bytes()})
 				return
 			}
 		}
 	}
-	p.lines = append(p.lines, ImageUnavailable)
+	p.Lines = append(p.Lines, ImageUnavailable)
 }
 
-func (p *promptImages) empty() bool { return len(p.lines) == 0 }
+func (p *PromptImages) Empty() bool { return len(p.Lines) == 0 }
 
-func (p *promptImages) appendTo(msg *ParsedMessage) {
-	if p.empty() {
+func (p *PromptImages) AppendTo(msg *ParsedMessage) {
+	if p.Empty() {
 		return
 	}
-	prefix := strings.Join(p.lines, "\n")
+	prefix := strings.Join(p.Lines, "\n")
 	msg.Content = PrependUserImageLines(msg.Content, prefix)
 	msg.ContentLength = len(msg.Content)
-	msg.Images = p.images
+	msg.Images = p.Images
 }
 
 // AddUserImages adds captured images to the leading prompt image paragraph.
@@ -60,8 +60,8 @@ func AddUserImages(msg *ParsedMessage, images []MessageImage) {
 	for _, image := range images {
 		lines = append(lines, "![image]("+image.Reference+")")
 	}
-	p := promptImages{lines: lines, images: images}
-	p.appendTo(msg)
+	p := PromptImages{Lines: lines, Images: images}
+	p.AppendTo(msg)
 }
 
 // PrependUserImageLines keeps attachment lines in their own Markdown paragraph.
@@ -70,39 +70,6 @@ func PrependUserImageLines(text, lines string) string {
 		return lines + text
 	}
 	return lines + "\n\n" + text
-}
-
-func claudePromptImages(content gjson.Result) promptImages {
-	var images promptImages
-	if content.IsArray() {
-		content.ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").Str == "image" {
-				var payload string
-				if block.Get("source.type").Str == "base64" {
-					payload = block.Get("source.data").Str
-				}
-				images.add(payload)
-			}
-			return true
-		})
-	}
-	return images
-}
-
-func codexPromptImages(payload gjson.Result) promptImages {
-	var images promptImages
-	payload.Get("content").ForEach(func(_, block gjson.Result) bool {
-		if block.Get("type").Str == "input_image" {
-			data, isData := strings.CutPrefix(block.Get("image_url").Str, "data:")
-			_, encoded, isBase64 := strings.Cut(data, ";base64,")
-			if !isData || !isBase64 {
-				encoded = ""
-			}
-			images.add(encoded)
-		}
-		return true
-	})
-	return images
 }
 
 // Keep this line format in sync with splitUserImageLines in the frontend.
@@ -172,4 +139,12 @@ func StripUserImageLines(content string) (string, int) {
 	_, lines := SplitUserImageLines(content)
 	rewritten, count := rewriteUserImageLines(lines, func(string) bool { return true })
 	return rewritten + content[len(lines):], count
+}
+
+// ImageUnavailable stands in for an image the import could not store.
+const ImageUnavailable = "[image unavailable]"
+
+// Gemini CLI and Qwen Code use the same image part format.
+func GeminiImagePart(part gjson.Result) bool {
+	return strings.HasPrefix(part.Get("inlineData.mimeType").Str, "image/") || strings.HasPrefix(part.Get("fileData.mimeType").Str, "image/")
 }

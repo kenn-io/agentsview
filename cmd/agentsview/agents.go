@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func newAgentsCommand() *cobra.Command {
@@ -67,7 +68,7 @@ func listAgents(filter []string) ([]agentInfo, error) {
 	modes := parser.ProviderMigrationModes()
 	byType := make(map[parser.AgentType]agentInfo, len(parser.Registry))
 	var agents []agentInfo
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		def := factory.Definition()
 		envVar := def.EnvVar
 		if envVar == "" {

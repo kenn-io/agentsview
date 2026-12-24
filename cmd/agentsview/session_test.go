@@ -28,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/service"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -1392,7 +1393,7 @@ func TestSessionExport_AiderVirtualPathStreamsOnlySelectedRun(t *testing.T) {
 
 	repo := filepath.Join(t.TempDir(), "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
-	history := filepath.Join(repo, parser.AiderHistoryFileName())
+	history := filepath.Join(repo, aider.AiderHistoryFileName())
 	run0 := "# aider chat started at 2026-06-09 14:01:00\n" +
 		"#### first prompt  \nanswer one\n"
 	run1 := "# aider chat started at 2026-06-09 15:30:00\n" +
@@ -1402,13 +1403,13 @@ func TestSessionExport_AiderVirtualPathStreamsOnlySelectedRun(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		history, []byte("ignored preamble\n"+run0+run1+run2), 0o600,
 	))
-	rawID, ok := parser.AiderRawIDAt(history, 1)
+	rawID, ok := aider.AiderRawIDAt(history, 1)
 	require.True(t, ok, "run 1 raw ID")
 
 	seedSessionWithOpts(t, dataDir, "aider:"+rawID, "repo",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentAider)
-			vp := parser.AiderVirtualPath(history, 1)
+			vp := aider.AiderVirtualPath(history, 1)
 			s.FilePath = &vp
 		})
 
@@ -1425,19 +1426,19 @@ func TestSessionExport_AiderStaleIndexReResolvesBySessionID(t *testing.T) {
 
 	repo := filepath.Join(t.TempDir(), "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
-	history := filepath.Join(repo, parser.AiderHistoryFileName())
+	history := filepath.Join(repo, aider.AiderHistoryFileName())
 	run0 := "# aider chat started at 2026-06-09 14:01:00\n" +
 		"#### first prompt  \nanswer one\n"
 	run1 := "# aider chat started at 2026-06-09 15:30:00\n" +
 		"#### second prompt  \nanswer two\n"
 	require.NoError(t, os.WriteFile(history, []byte(run0+run1), 0o600))
-	rawID, ok := parser.AiderRawIDAt(history, 1)
+	rawID, ok := aider.AiderRawIDAt(history, 1)
 	require.True(t, ok, "run 1 raw ID")
 
 	seedSessionWithOpts(t, dataDir, "aider:"+rawID, "repo",
 		func(s *db.Session) {
 			s.Agent = string(parser.AgentAider)
-			vp := parser.AiderVirtualPath(history, 1)
+			vp := aider.AiderVirtualPath(history, 1)
 			s.FilePath = &vp
 		})
 

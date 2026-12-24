@@ -12,15 +12,15 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 )
 
-// generatedImageCallName is the tool name for an image a Codex model
+// GeneratedImageCallName is the tool name for an image a Codex model
 // generated, in local rollouts and Codex Cloud alike.
-const generatedImageCallName = "image_generation"
+const GeneratedImageCallName = "image_generation"
 
-// generatedImageResult turns a base64 image payload into a tool result
+// GeneratedImageResult turns a base64 image payload into a tool result
 // holding one input_image block, the shape the archive's image policy and
 // the session viewer read. It reports false unless the payload is strict
 // base64 of a PNG, JPEG, WebP, or GIF image.
-func generatedImageResult(payload string) (string, bool) {
+func GeneratedImageResult(payload string) (string, bool) {
 	mediaType, ok := decodePassiveImage(payload, io.Discard)
 	if !ok {
 		return "", false
@@ -57,9 +57,9 @@ func decodePassiveImage(payload string, dst io.Writer) (string, bool) {
 	return mediaType, true
 }
 
-// jsonWithoutField returns a JSON object without one top-level field, so a
+// JSONWithoutField returns a JSON object without one top-level field, so a
 // call's input can keep every field except a payload moved to its result.
-func jsonWithoutField(raw jsontext.Value, field string) (string, bool) {
+func JSONWithoutField(raw jsontext.Value, field string) (string, bool) {
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return "", false

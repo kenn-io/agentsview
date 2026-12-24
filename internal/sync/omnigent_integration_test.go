@@ -20,6 +20,8 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/omnigent"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -86,7 +88,7 @@ func (p *omnigentParseCountingProvider) WatchRoots(
 func (p *omnigentParseCountingProvider) RestoreCachedSourceState(
 	ctx context.Context, source parser.SourceRef,
 ) (bool, error) {
-	return parser.RestoreOmnigentCachedSourceState(ctx, p.Provider, source)
+	return omnigent.RestoreOmnigentCachedSourceState(ctx, p.Provider, source)
 }
 
 func (p *omnigentParseCountingProvider) PersistentArchiveSource(
@@ -139,7 +141,7 @@ func (p *omnigentParseCountingProvider) Parse(
 
 func omnigentDefaultProviderFactory(t *testing.T) parser.ProviderFactory {
 	t.Helper()
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Definition().Type == parser.AgentOmnigent {
 			return factory
 		}
@@ -1002,7 +1004,7 @@ func TestSyncOmnigentDataVersionFailurePreventsContainerCache(t *testing.T) {
 		delegate: omnigentDefaultProviderFactory(t),
 		count:    &parseCount,
 	}
-	claudeFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	claudeFactory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	engine := sync.NewEngine(t.Context(), archive, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{

@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"bytes"
 	"errors"
 	"io"
 	"strings"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parsertest/testkit"
 )
 
 func TestLineReader(t *testing.T) {
@@ -79,8 +79,8 @@ func TestLineReader(t *testing.T) {
 		},
 		{
 			"counts each oversized line spanning buffers",
-			strings.Repeat("a", initialScanBufSize*2) + "\nkept\n" +
-				strings.Repeat("b", initialScanBufSize*3) + "\n\n" +
+			strings.Repeat("a", InitialScanBufSize*2) + "\nkept\n" +
+				strings.Repeat("b", InitialScanBufSize*3) + "\n\n" +
 				strings.Repeat("c", 31) + "\nlast",
 			30,
 			[]string{"kept", "last"},
@@ -88,7 +88,7 @@ func TestLineReader(t *testing.T) {
 		},
 		{
 			"oversized across buffers without trailing newline",
-			strings.Repeat("x", initialScanBufSize*2),
+			strings.Repeat("x", InitialScanBufSize*2),
 			30,
 			nil,
 			1,
@@ -97,13 +97,13 @@ func TestLineReader(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			lr := newLineReader(
+			lr := NewLineReader(
 				strings.NewReader(tt.input), tt.maxLen,
 			)
-			defer releaseLineReader(lr)
+			defer ReleaseLineReader(lr)
 			var got []string
 			for {
-				line, ok := lr.next()
+				line, ok := lr.Next()
 				if !ok {
 					break
 				}
@@ -145,17 +145,17 @@ func TestLineReaderBytesRead(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			lr := newLineReader(
+			lr := NewLineReader(
 				strings.NewReader(tt.input), 100,
 			)
-			defer releaseLineReader(lr)
+			defer ReleaseLineReader(lr)
 			for {
-				_, ok := lr.next()
+				_, ok := lr.Next()
 				if !ok {
 					break
 				}
 			}
-			assert.Equal(t, tt.want, lr.bytesRead)
+			assert.Equal(t, tt.want, lr.BytesRead)
 		})
 	}
 }
@@ -168,11 +168,11 @@ func TestLineReaderIOError(t *testing.T) {
 		iotest.ErrReader(ioErr),
 	)
 
-	lr := newLineReader(r, 100)
-	defer releaseLineReader(lr)
+	lr := NewLineReader(r, 100)
+	defer ReleaseLineReader(lr)
 	var got []string
 	for {
-		line, ok := lr.next()
+		line, ok := lr.Next()
 		if !ok {
 			break
 		}
@@ -184,26 +184,13 @@ func TestLineReaderIOError(t *testing.T) {
 	require.ErrorIs(t, lr.Err(), ioErr)
 }
 
-func BenchmarkReadCodexJSONLReader(b *testing.B) {
-	_, err := readCodexJSONLReader(bytes.NewReader(nil), func(string) {})
-	require.NoError(b, err)
-	b.ReportAllocs()
-	b.ResetTimer()
-	for b.Loop() {
-		r := bytes.NewReader(nil)
-		_, err = readCodexJSONLReader(r, func(string) {})
-	}
-	b.StopTimer()
-	require.NoError(b, err)
-}
-
 func TestReadJSONLFromCountingCapturedLimit(t *testing.T) {
 	t.Parallel()
 	first := `{"type":"user","message":"first"}` + "\n"
 	second := `{"type":"user","message":"second"}`
-	path := createTestFile(t, "limited.jsonl", first+second)
+	path := testkit.CreateFile(t, "limited.jsonl", first+second)
 	var lines []string
-	consumed, _, err := readJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)), func(line string) {
+	consumed, _, err := ReadJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)), func(line string) {
 		lines = append(lines, line)
 	})
 	require.NoError(t, err)
@@ -211,7 +198,7 @@ func TestReadJSONLFromCountingCapturedLimit(t *testing.T) {
 	assert.Equal(t, []string{second}, lines)
 
 	lines = nil
-	consumed, _, err = readJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)-1), func(line string) {
+	consumed, _, err = ReadJSONLFromCounting(t.Context(), path, int64(len(first)), int64(len(first)+len(second)-1), func(line string) {
 		lines = append(lines, line)
 	})
 	require.NoError(t, err)

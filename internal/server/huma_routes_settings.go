@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/environ"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 
@@ -378,7 +379,7 @@ func validateScanDirs(ctx context.Context, env environ.Env, previous map[parser.
 	for agent, roots := range dirs {
 		for _, root := range roots {
 			if strings.HasPrefix(strings.ToLower(root), "s3://") {
-				if !parser.AgentSupportsS3Discovery(agent) {
+				if !providers.AgentSupportsS3Discovery(agent) {
 					return apiError(http.StatusBadRequest, string(agent)+" does not support S3 discovery")
 				}
 				continue

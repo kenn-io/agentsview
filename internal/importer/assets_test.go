@@ -8,7 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 func TestBuildAssetIndex(t *testing.T) {
@@ -59,7 +59,7 @@ func TestAssetResolverAdapterCopiesThroughParserBoundary(t *testing.T) {
 	))
 
 	assetsDir := filepath.Join(t.TempDir(), "assets")
-	var resolver parser.AssetResolver = &assetResolverAdapter{
+	var resolver webchat.AssetResolver = &assetResolverAdapter{
 		index:     BuildAssetIndex(exportDir),
 		assetsDir: assetsDir,
 	}
@@ -103,7 +103,7 @@ func TestAssetResolverAdapterCopiesDatUploads(t *testing.T) {
 	))
 
 	assetsDir := filepath.Join(t.TempDir(), "assets")
-	var resolver parser.AssetResolver = &assetResolverAdapter{
+	var resolver webchat.AssetResolver = &assetResolverAdapter{
 		index:     BuildAssetIndex(exportDir),
 		assetsDir: assetsDir,
 	}

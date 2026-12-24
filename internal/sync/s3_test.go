@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -167,7 +168,7 @@ func TestProcessS3CursorNamespacesIDsBySourceMachine(t *testing.T) {
 	providerLookups := 0
 	lookupS3Provider = func(agent parser.AgentType) (parser.S3Provider, bool) {
 		providerLookups++
-		return parser.S3ProviderFor(agent)
+		return providers.S3ProviderFor(agent)
 	}
 
 	e := &Engine{db: database, machine: "central"}

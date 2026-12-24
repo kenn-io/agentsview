@@ -8,14 +8,14 @@ import (
 	"path/filepath"
 )
 
-const streamingDirectoryBatchSize = 64
+const StreamingDirectoryBatchSize = 64
 
-// streamingDirectoryBatchSizeKey lets tests cross batch boundaries with a few files.
-type streamingDirectoryBatchSizeKey struct{}
+// StreamingDirectoryBatchSizeKey lets tests cross batch boundaries with a few files.
+type StreamingDirectoryBatchSizeKey struct{}
 
 var (
-	errStopStreamingDiscovery    = errors.New("stop streaming discovery")
-	errStreamingDirectoryChanged = errors.New("streaming directory changed during discovery")
+	ErrStopStreamingDiscovery    = errors.New("stop streaming discovery")
+	ErrStreamingDirectoryChanged = errors.New("streaming directory changed during discovery")
 )
 
 // DiscoveryIncompleteError reports a bounded traversal that stopped before it
@@ -49,12 +49,12 @@ func (err discoveryIncompleteError) incompleteDiscoveryCause() (DiscoveryIncompl
 	return err.incomplete, err.cause
 }
 
-type discoveryYieldError struct{ cause error }
+type DiscoveryYieldError struct{ Cause error }
 
-func (err discoveryYieldError) Error() string { return err.cause.Error() }
-func (err discoveryYieldError) Unwrap() error { return err.cause }
+func (err DiscoveryYieldError) Error() string { return err.Cause.Error() }
+func (err DiscoveryYieldError) Unwrap() error { return err.Cause }
 
-func incompleteDiscoveryError(
+func IncompleteDiscoveryError(
 	provider AgentType, reason string, cause error,
 ) error {
 	if _, ok := errors.AsType[DiscoveryIncompleteError](cause); ok {
@@ -69,43 +69,43 @@ func incompleteDiscoveryError(
 	}
 }
 
-func discoveryYieldCause(err error) (error, bool) {
-	yieldErr, hasYieldErr := errors.AsType[discoveryYieldError](err)
+func DiscoveryYieldCause(err error) (error, bool) {
+	yieldErr, hasYieldErr := errors.AsType[DiscoveryYieldError](err)
 	if !hasYieldErr {
 		return nil, false
 	}
-	return yieldErr.cause, true
+	return yieldErr.Cause, true
 }
 
-type discoveryTraversalLimits struct {
-	maxDirs  int
-	maxFiles int
-	expired  func() bool
+type DiscoveryTraversalLimits struct {
+	MaxDirs  int
+	MaxFiles int
+	Expired  func() bool
 }
 
 type discoveryTraversalLimitsContextKey struct{}
 
-func withDiscoveryTraversalLimits(
-	ctx context.Context, limits discoveryTraversalLimits,
+func WithDiscoveryTraversalLimits(
+	ctx context.Context, limits DiscoveryTraversalLimits,
 ) context.Context {
 	return context.WithValue(ctx, discoveryTraversalLimitsContextKey{}, limits)
 }
 
-func discoveryTraversalLimitsFor(ctx context.Context) discoveryTraversalLimits {
-	limits, _ := ctx.Value(discoveryTraversalLimitsContextKey{}).(discoveryTraversalLimits)
+func DiscoveryTraversalLimitsFor(ctx context.Context) DiscoveryTraversalLimits {
+	limits, _ := ctx.Value(discoveryTraversalLimitsContextKey{}).(DiscoveryTraversalLimits)
 	return limits
 }
 
-type streamingDirectoryReader func(
+type StreamingDirectoryReader func(
 	context.Context, string, func(os.DirEntry) error,
 ) error
 
-type streamingDirectoryReaderContextKey struct{}
+type StreamingDirectoryReaderContextKey struct{}
 
-func withStreamingDirectoryReader(
-	ctx context.Context, reader streamingDirectoryReader,
+func WithStreamingDirectoryReader(
+	ctx context.Context, reader StreamingDirectoryReader,
 ) context.Context {
-	return context.WithValue(ctx, streamingDirectoryReaderContextKey{}, reader)
+	return context.WithValue(ctx, StreamingDirectoryReaderContextKey{}, reader)
 }
 
 type (
@@ -125,7 +125,7 @@ func WithStreamingDiscoveryBufferObserver(
 	return context.WithValue(ctx, streamingDiscoveryBufferObserverKey{}, observe)
 }
 
-func observeStreamingDiscoveryBuffer(ctx context.Context, buffered int) {
+func ObserveStreamingDiscoveryBuffer(ctx context.Context, buffered int) {
 	if buffered <= 0 {
 		return
 	}
@@ -145,7 +145,7 @@ func WithStreamingRetainedBytesObserver(
 	return context.WithValue(ctx, streamingRetainedBytesObserverKey{}, observe)
 }
 
-func observeStreamingRetainedBytes(ctx context.Context, delta int64) {
+func ObserveStreamingRetainedBytes(ctx context.Context, delta int64) {
 	if delta == 0 {
 		return
 	}
@@ -154,12 +154,12 @@ func observeStreamingRetainedBytes(ctx context.Context, delta int64) {
 	}
 }
 
-// conservativeDecodedRetainedBytes charges enough space for the encoded
+// ConservativeDecodedRetainedBytes charges enough space for the encoded
 // member, transient encoded copies, decoded strings/slices/maps, and fixed Go
 // object overhead. It intentionally overestimates provider-owned live bytes;
 // reconciliation metrics must never present payload length as actual retained
 // memory when decoded builders and copies coexist with it.
-func conservativeDecodedRetainedBytes(encoded int64) int64 {
+func ConservativeDecodedRetainedBytes(encoded int64) int64 {
 	if encoded <= 0 {
 		return 0
 	}
@@ -176,7 +176,7 @@ func WithReconciliationRetainedMemberObserver(
 	return context.WithValue(ctx, reconciliationRetainedMemberObserverKey{}, observe)
 }
 
-func observeReconciliationRetainedMember(
+func ObserveReconciliationRetainedMember(
 	ctx context.Context, provider AgentType, retained int64,
 ) {
 	if observe, ok := ctx.Value(reconciliationRetainedMemberObserverKey{}).(func(AgentType, int64)); ok {
@@ -184,7 +184,7 @@ func observeReconciliationRetainedMember(
 	}
 }
 
-func streamingRegularFileCandidate(path string) (bool, error) {
+func StreamingRegularFileCandidate(path string) (bool, error) {
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
 		if _, lstatErr := os.Lstat(path); lstatErr == nil {
@@ -200,7 +200,7 @@ func streamingRegularFileCandidate(path string) (bool, error) {
 	return info.Mode().IsRegular(), nil
 }
 
-func streamingDirOrSymlinkCandidate(
+func StreamingDirOrSymlinkCandidate(
 	entry os.DirEntry, parentDir string,
 ) (bool, error) {
 	if entry.IsDir() {
@@ -216,18 +216,18 @@ func streamingDirOrSymlinkCandidate(
 	return info.IsDir(), nil
 }
 
-// streamingDirCandidateOrIncomplete resolves whether entry is a directory or
+// StreamingDirCandidateOrIncomplete resolves whether entry is a directory or
 // a followed directory symlink during streaming discovery. A followed symlink
 // whose target cannot be resolved (dangling link, unreadable parent) surfaces
 // DiscoveryIncompleteError instead of reading as absent: reconciliation
 // treats a clean streaming discovery as authoritative and would tombstone
 // every session beneath the symlink.
-func streamingDirCandidateOrIncomplete(
+func StreamingDirCandidateOrIncomplete(
 	provider AgentType, what string, entry os.DirEntry, parentDir string,
 ) (bool, error) {
-	ok, err := streamingDirOrSymlinkCandidate(entry, parentDir)
+	ok, err := StreamingDirOrSymlinkCandidate(entry, parentDir)
 	if err != nil {
-		return false, incompleteDiscoveryError(
+		return false, IncompleteDiscoveryError(
 			provider,
 			"resolve "+what+" "+filepath.Join(parentDir, entry.Name()),
 			err,
@@ -244,25 +244,25 @@ func WithSharedContainerScanObserver(
 	return context.WithValue(ctx, sharedContainerScanObserverKey{}, observe)
 }
 
-func observeSharedContainerScan(ctx context.Context) {
+func ObserveSharedContainerScan(ctx context.Context) {
 	if observe, ok := ctx.Value(sharedContainerScanObserverKey{}).(func()); ok {
 		observe()
 	}
 }
 
-// streamDirectoryEntries reads a directory in fixed-size batches. os.ReadDir
+// StreamDirectoryEntries reads a directory in fixed-size batches. os.ReadDir
 // and filepath.WalkDir retain every entry in one directory so a single flat
 // archive can defeat an otherwise streaming provider walker.
-func streamDirectoryEntries(
+func StreamDirectoryEntries(
 	ctx context.Context, dir string, yield func(os.DirEntry) error,
 ) error {
-	if reader, ok := ctx.Value(streamingDirectoryReaderContextKey{}).(streamingDirectoryReader); ok {
+	if reader, ok := ctx.Value(StreamingDirectoryReaderContextKey{}).(StreamingDirectoryReader); ok {
 		return reader(ctx, dir, yield)
 	}
-	return streamDirectoryEntriesDirect(ctx, dir, yield)
+	return StreamDirectoryEntriesDirect(ctx, dir, yield)
 }
 
-func streamDirectoryEntriesDirect(
+func StreamDirectoryEntriesDirect(
 	ctx context.Context, dir string, yield func(os.DirEntry) error,
 ) error {
 	root, err := os.OpenRoot(dir)
@@ -293,12 +293,12 @@ func streamDirectoryEntriesDirect(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		batchSize := streamingDirectoryBatchSize
-		if size, ok := ctx.Value(streamingDirectoryBatchSizeKey{}).(int); ok {
+		batchSize := StreamingDirectoryBatchSize
+		if size, ok := ctx.Value(StreamingDirectoryBatchSizeKey{}).(int); ok {
 			batchSize = size
 		}
 		entries, readErr := file.ReadDir(batchSize)
-		observeStreamingDiscoveryBuffer(ctx, len(entries))
+		ObserveStreamingDiscoveryBuffer(ctx, len(entries))
 		for _, entry := range entries {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -320,20 +320,20 @@ func streamDirectoryEntriesDirect(
 
 type rawCaptureTraversalKey struct{}
 
-func rawCaptureTraversal(ctx context.Context) bool {
+func RawCaptureTraversal(ctx context.Context) bool {
 	active, _ := ctx.Value(rawCaptureTraversalKey{}).(bool)
 	return active
 }
 
-func withRawCaptureStreamingTraversal(ctx context.Context) context.Context {
+func WithRawCaptureStreamingTraversal(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, rawCaptureTraversalKey{}, true)
-	reader := streamingDirectoryReader(streamDirectoryEntriesDirect)
+	reader := StreamingDirectoryReader(StreamDirectoryEntriesDirect)
 	if configured, ok := ctx.Value(
-		streamingDirectoryReaderContextKey{},
-	).(streamingDirectoryReader); ok {
+		StreamingDirectoryReaderContextKey{},
+	).(StreamingDirectoryReader); ok {
 		reader = configured
 	}
-	return withStreamingDirectoryReader(ctx, func(
+	return WithStreamingDirectoryReader(ctx, func(
 		readerCtx context.Context,
 		dir string,
 		yield func(os.DirEntry) error,
@@ -356,59 +356,59 @@ func withRawCaptureStreamingTraversal(ctx context.Context) context.Context {
 		}
 		currentInfo, err := os.Stat(dir)
 		if err != nil {
-			return errors.Join(errStreamingDirectoryChanged, err)
+			return errors.Join(ErrStreamingDirectoryChanged, err)
 		}
 		if !os.SameFile(openedInfo, currentInfo) {
-			return errStreamingDirectoryChanged
+			return ErrStreamingDirectoryChanged
 		}
 		return nil
 	})
 }
 
-// streamDirectoryTree walks a directory without filepath.WalkDir's
+// StreamDirectoryTree walks a directory without filepath.WalkDir's
 // whole-directory name sort. Only one fixed-size ReadDir batch per active
 // directory and the directory-depth recursion stack are retained.
-func streamDirectoryTree(
+func StreamDirectoryTree(
 	ctx context.Context,
 	root string,
 	yield func(path string, entry os.DirEntry) error,
 ) error {
-	err := streamDirectoryTreeRecursive(ctx, root, yield)
-	if cause, ok := discoveryYieldCause(err); ok {
+	err := StreamDirectoryTreeRecursive(ctx, root, yield)
+	if cause, ok := DiscoveryYieldCause(err); ok {
 		return cause
 	}
 	return err
 }
 
-func streamDirectoryTreeRecursive(
+func StreamDirectoryTreeRecursive(
 	ctx context.Context,
 	root string,
 	yield func(path string, entry os.DirEntry) error,
 ) error {
 	var incomplete error
-	err := streamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
+	err := StreamDirectoryEntries(ctx, root, func(entry os.DirEntry) error {
 		path := filepath.Join(root, entry.Name())
 		if entry.IsDir() {
-			err := streamDirectoryTreeRecursive(ctx, path, yield)
+			err := StreamDirectoryTreeRecursive(ctx, path, yield)
 			if err == nil {
 				return nil
 			}
-			if _, ok := discoveryYieldCause(err); ok || ctx.Err() != nil {
+			if _, ok := DiscoveryYieldCause(err); ok || ctx.Err() != nil {
 				return err
 			}
 			incomplete = errors.Join(incomplete, err)
 			return nil
 		}
 		if err := yield(path, entry); err != nil {
-			return discoveryYieldError{cause: err}
+			return DiscoveryYieldError{Cause: err}
 		}
 		return nil
 	})
 	if err != nil {
-		if _, ok := discoveryYieldCause(err); ok || ctx.Err() != nil {
+		if _, ok := DiscoveryYieldCause(err); ok || ctx.Err() != nil {
 			return err
 		}
-		incomplete = errors.Join(incomplete, incompleteDiscoveryError(
+		incomplete = errors.Join(incomplete, IncompleteDiscoveryError(
 			"", "read directory "+root, err,
 		))
 	}
@@ -428,19 +428,19 @@ type ScopedStreamingDiscoverer interface {
 	DiscoverScopesEach(context.Context, []ReconciliationScope, func(SourceRef) error) error
 }
 
-func collectDiscoveredSources(
+func CollectDiscoveredSources(
 	ctx context.Context,
 	discover func(context.Context, func(SourceRef) error) error,
 ) ([]SourceRef, error) {
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	err := discover(ctx, func(source SourceRef) error {
-		addJSONLSource(source, &sources, seen)
+		AddJSONLSource(source, &sources, seen)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	sortJSONLSources(sources)
+	SortJSONLSources(sources)
 	return sources, nil
 }

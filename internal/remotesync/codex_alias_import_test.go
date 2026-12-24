@@ -14,6 +14,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -76,11 +78,11 @@ func TestRemoteCodexAliasTitleSurvivesArchiveImport(t *testing.T) {
 	database, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "archive.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	localProvider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	localProvider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots: []string{primary}, MetadataDirs: map[string][]string{primary: {filepath.Dir(alias)}},
 	})
 	require.True(t, ok)
-	localMetadata := localProvider.(interface{ Metadata() parser.CodexMetadata }).Metadata()
+	localMetadata := localProvider.(interface{ Metadata() codex.CodexMetadata }).Metadata()
 	stats, err := (Importer{Host: "remote", DB: database}).ImportExtracted(t.Context(), selected, extracted)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.SessionsSynced)

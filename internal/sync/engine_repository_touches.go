@@ -15,6 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/codemode"
 )
 
 // repositoryTouchObserver resolves touched checkouts for one batch with a
@@ -216,7 +218,7 @@ func structuredTouchPath(fields map[string]any) string {
 		"SearchPathURI",
 	} {
 		if value, ok := fields[key].(string); ok && strings.TrimSpace(value) != "" {
-			if decoded := parser.FileURIPath(value); decoded != "" {
+			if decoded := antigravity.FileURIPath(value); decoded != "" {
 				return decoded
 			}
 		}
@@ -241,7 +243,7 @@ func patchedFileTouchTargets(base, patch string) []repositoryTouchLocation {
 // command strings (cmd/command) are never inspected.
 func codexCodeModeTouchTargets(sessionCwd, script string) []repositoryTouchLocation {
 	var locations []repositoryTouchLocation
-	for _, call := range parser.CodeModeCalls(script) {
+	for _, call := range codemode.CodeModeCalls(script) {
 		if call.Tool == "apply_patch" {
 			locations = append(locations, patchedFileTouchTargets(sessionCwd, call.Patch())...)
 			continue

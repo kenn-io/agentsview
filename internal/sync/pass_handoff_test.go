@@ -16,6 +16,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 type hookedProviderFactory struct {
@@ -110,8 +113,8 @@ func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{first, second}))
-	ctx := parser.WithClaudeSubagentIndex(t.Context(), parser.NewLazyClaudeSubagentIndex())
-	paths, err := parser.ClaudeSubagentMetaPaths(ctx, first)
+	ctx := claude.WithClaudeSubagentIndex(t.Context(), claude.NewLazyClaudeSubagentIndex())
+	paths, err := claude.ClaudeSubagentMetaPaths(ctx, first)
 	require.NoError(t, err)
 	require.Len(t, paths, 2)
 	third := write("parent-c", "2026-08-05T03:44:00Z", "third")
@@ -145,7 +148,7 @@ func TestHandoffRefreshesUnparsedWindsurfMember(t *testing.T) {
 	ctx, cleanup, err := parser.WithReconciliationCache(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cleanup()) })
-	provider, ok := parser.NewProvider(parser.AgentWindsurf, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentWindsurf, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	var sources []parser.SourceRef
 	err = provider.(parser.StreamingDiscoverer).DiscoverEach(ctx, func(source parser.SourceRef) error {
@@ -181,7 +184,7 @@ func TestLiveSyncYieldsToLiveRequests(t *testing.T) {
 func liveSyncDuringSyncAll(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	factory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	first, later := make(chan struct{}), make(chan struct{})
 	releaseFirst := sync.OnceFunc(func() { close(first) })
@@ -234,7 +237,7 @@ func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
 	archive := openTestDB(t)
 	root := t.TempDir()
 	otherRoot := t.TempDir()
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	factory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	first, later := make(chan struct{}), make(chan struct{})
 	releaseFirst := sync.OnceFunc(func() { close(first) })
@@ -312,7 +315,7 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 	roots := []string{preferred, older}
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: roots}, Machine: "local"})
 	t.Cleanup(engine.Close)
-	provider, ok := parser.NewProvider(parser.AgentKiro, parser.ProviderConfig{Roots: roots})
+	provider, ok := providers.New(parser.AgentKiro, parser.ProviderConfig{Roots: roots})
 	require.True(t, ok)
 	ctx, cleanup, err := parser.WithReconciliationCache(t.Context())
 	require.NoError(t, err)
@@ -346,8 +349,8 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
 	assert.Equal(t, "live reply", messages[1].Content)
-	assert.Equal(t, parser.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
-	assert.Equal(t, parser.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
+	assert.Equal(t, kiro.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
+	assert.Equal(t, kiro.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
 }
 
 func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
@@ -382,7 +385,7 @@ func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
 		started, release := make(chan string, 2), make(chan struct{})
 		releaseOnce := sync.OnceFunc(func() { close(release) })
 		t.Cleanup(releaseOnce)
-		factory, ok := parser.ProviderFactoryByType(parser.AgentKiro)
+		factory, ok := providers.FactoryByType(parser.AgentKiro)
 		require.True(t, ok)
 		wrapped := hookedProviderFactory{ProviderFactory: factory, parse: func(ctx context.Context, req parser.ParseRequest) {
 			if req.Source.DisplayPath == blockPath || req.Source.DisplayPath == blockPath2 {
@@ -418,8 +421,8 @@ func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, messages, 2)
 		assert.Equal(t, "live reply", messages[1].Content)
-		assert.Equal(t, parser.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
-		assert.Equal(t, parser.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
+		assert.Equal(t, kiro.KiroSQLiteVirtualPath(bestPath, "overlap-session"), archive.GetSessionFilePath(t.Context(), "kiro:overlap-session"))
+		assert.Equal(t, kiro.KiroSQLiteVirtualPath(oldPath, "sibling-session"), archive.GetSessionFilePath(t.Context(), "kiro:sibling-session"))
 	})
 }
 
@@ -552,7 +555,7 @@ func TestFlushDrainRetriesFailedPath(t *testing.T) {
 	for _, id := range []string{"secondary", "flushed"} {
 		writeGroupedClaudeFixture(t, root, id)
 	}
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	factory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	var failing atomic.Bool
 	failing.Store(true)

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -666,7 +667,7 @@ func TestPollProviderRootsGroupedRejectsUncomparablePiLinks(t *testing.T) {
 // A provider that declares PollMetadataScan must give the scan a plan it can
 // compare. Otherwise every pass silently falls back to reconciliation.
 func TestPollMetadataScanProvidersHaveComparablePlans(t *testing.T) {
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Capabilities().Source.PollMetadataScan != parser.CapabilitySupported {
 			continue
 		}

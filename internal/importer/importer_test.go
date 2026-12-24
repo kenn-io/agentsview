@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -1084,7 +1085,7 @@ func TestImportChatGPTReimportKeepsLegacyEmptyReplies(t *testing.T) {
 		require.NoError(t, err)
 
 		for _, input := range []string{history, strings.Replace(history, `"current_node":"answer"`, `"current_node":"next-answer"`, 1)} {
-			result, err := parser.ParseChatGPTConversation([]byte(strings.Trim(input, "[]")))
+			result, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(input, "[]")))
 			require.NoError(t, err)
 			_, err = syncChatGPTConversation(ctx, d, result)
 			require.NoError(t, err)
@@ -1144,7 +1145,7 @@ func TestImportChatGPTReimportKeepsLegacyEmptyReplies(t *testing.T) {
 	assert.Empty(t, stats.Refusals)
 	assert.Equal(t, 1, stats.Skipped)
 
-	result, err := parser.ParseChatGPTConversation([]byte(strings.Trim(extended, "[]")))
+	result, err := webchat.ParseChatGPTConversation([]byte(strings.Trim(extended, "[]")))
 	require.NoError(t, err)
 	status, err := syncChatGPTConversation(ctx, d, result)
 	require.NoError(t, err)
@@ -2820,7 +2821,7 @@ func TestChatGPTSyncDoesNotRestoreRecapOverFreshAnswer(t *testing.T) {
 					"recap":{"parent":"question","message":{"id":"r","create_time":%s,"author":{"role":"assistant"},"content":{"content_type":"reasoning_recap","content":"Thought"}}},
 					"answer":{"parent":"recap","message":{"id":"a","create_time":%s,"author":{"role":"assistant"},"content":{"content_type":"text","parts":["Answer"]}}}
 				}}`, timestamp, timestamp)
-				result, err := parser.ParseChatGPTConversation([]byte(conversation))
+				result, err := webchat.ParseChatGPTConversation([]byte(conversation))
 				require.NoError(t, err)
 				dir := t.TempDir()
 				require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations.json"), []byte("["+conversation+"]"), 0o644))
@@ -3029,7 +3030,7 @@ func TestChatGPTReimportHiddenInstructions(t *testing.T) {
 	const history = `{"id":"cg-hidden","current_node":"question","mapping":{
 "hidden":{"message":{"id":"h","author":{"role":"user"},"metadata":{"is_visually_hidden_from_conversation":true},"content":{"content_type":"user_editable_context"}}},
 "question":{"parent":"hidden","message":{"id":"q","author":{"role":"user"},"content":{"content_type":"text","parts":["Hello"]}}}}}`
-	result, err := parser.ParseChatGPTConversation([]byte(history))
+	result, err := webchat.ParseChatGPTConversation([]byte(history))
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.Session.UserMessageCount)
 	assert.Equal(t, "Hello", result.Session.FirstMessage)

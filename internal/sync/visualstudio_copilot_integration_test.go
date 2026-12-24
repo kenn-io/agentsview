@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
 	"go.kenn.io/agentsview/internal/sync"
 
 	"github.com/stretchr/testify/assert"
@@ -938,7 +939,7 @@ func TestSyncEngineVisualStudioCopilotPreservesSessionWhenSiblingDeleted(t *test
 	// sees only the first turn; the archived two-turn transcript must be
 	// preserved rather than force-replaced with the partial one.
 	require.NoError(t, os.Remove(sibling))
-	currentSize, currentMtime := parser.VisualStudioCopilotTraceFingerprint(
+	currentSize, currentMtime := visualstudio.VisualStudioCopilotTraceFingerprint(
 		primary,
 	)
 
@@ -1085,7 +1086,7 @@ func TestSyncEngineVisualStudioCopilotMergesRicherMatchedMessageWhenTraceShrinks
 	), 0o644))
 	later := time.Unix(1781293800, 0)
 	require.NoError(t, os.Chtimes(primary, later, later))
-	currentSize, currentMtime := parser.VisualStudioCopilotTraceFingerprint(
+	currentSize, currentMtime := visualstudio.VisualStudioCopilotTraceFingerprint(
 		primary,
 	)
 
@@ -1384,7 +1385,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenCompositeGrows(t *test
 				"gen_ai.operation.name": "chat",
 				"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"Archived prompt."}]}]`,
 			})+"\n"), 0o644))
-	storedSize, _ := parser.VisualStudioCopilotTraceFingerprint(primary)
+	storedSize, _ := visualstudio.VisualStudioCopilotTraceFingerprint(primary)
 
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
@@ -1408,7 +1409,7 @@ func TestSyncEngineVisualStudioCopilotMergesNewMessageWhenCompositeGrows(t *test
 				"gen_ai.operation.name": "chat",
 				"gen_ai.input.messages": `[{"role":"user","parts":[{"type":"text","content":"` + newPrompt + `"}]}]`,
 			})+"\n"), 0o644))
-	currentSize, _ := parser.VisualStudioCopilotTraceFingerprint(primary)
+	currentSize, _ := visualstudio.VisualStudioCopilotTraceFingerprint(primary)
 	require.Greater(t, currentSize, storedSize,
 		"test setup must grow the composite trace size")
 	later := time.Unix(1781293800, 0)

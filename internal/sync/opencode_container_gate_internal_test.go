@@ -19,6 +19,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 type reconciliationSourceStateTestProvider struct {
@@ -469,7 +471,7 @@ func TestDiscoveredFileWatermarkCutoffRequiresLiveCapture(t *testing.T) {
 	require.NoError(t, err, "insert message row")
 
 	root := filepath.Dir(dbPath)
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentOpenCode,
 		parser.ProviderConfig{Roots: []string{root}, Machine: "local"},
 	)
@@ -481,7 +483,7 @@ func TestDiscoveredFileWatermarkCutoffRequiresLiveCapture(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, sources, 1)
-	carried, watermarkOnly := parser.SourceWatermarkOnlyMTimeNS(sources[0])
+	carried, watermarkOnly := opencode.SourceWatermarkOnlyMTimeNS(sources[0])
 	require.True(t, watermarkOnly)
 	require.Equal(t, sessionRow*1_000_000, carried,
 		"the carried watermark must be the session row alone")
@@ -1322,11 +1324,11 @@ func TestOpenCodeEphemeralVerificationIsLocal(t *testing.T) {
 				Machine:   "local", Ephemeral: true,
 			})
 			t.Cleanup(e.Close)
-			scans := parser.OpenCodeContainerChildScans()
+			scans := opencode.OpenCodeContainerChildScans()
 			stats := e.SyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted)
 			assert.Equal(t, 1, stats.Synced)
-			assert.Greater(t, parser.OpenCodeContainerChildScans(), scans, "ephemeral discovery must not restore durable trust")
+			assert.Greater(t, opencode.OpenCodeContainerChildScans(), scans, "ephemeral discovery must not restore durable trust")
 			after, err := archive.GetSyncState(t.Context(), sqliteContainerSyncStatePrefix+path)
 			require.NoError(t, err)
 			assert.Equal(t, raw, after, "ephemeral verification must leave durable state untouched")
@@ -1454,7 +1456,7 @@ func TestOpenCodeRestartedQuickSyncReconcilesAtOriginalDeadline(t *testing.T) {
 				t.Cleanup(func() { statSQLiteContainerState = originalStat })
 			}
 			archive := openTestDB(t)
-			factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+			factory, ok := providers.FactoryByType(parser.AgentOpenCode)
 			require.True(t, ok)
 			failing := &failingDBBackedProvider{
 				Def: parser.AgentDef{Type: parser.AgentClaude, DisplayName: "Claude", FileBased: true},
@@ -1502,9 +1504,9 @@ func TestOpenCodeRestartedQuickSyncReconcilesAtOriginalDeadline(t *testing.T) {
 						engine = newEngine()
 					}
 					now = verifiedAt.Add(time.Duration(pass+1) * time.Minute)
-					scans := parser.OpenCodeContainerChildScans()
+					scans := opencode.OpenCodeContainerChildScans()
 					require.Equal(t, 1, engine.SyncAllSince(t.Context(), now.Add(-10*time.Second), nil).Synced)
-					assert.Equal(t, int64(1), parser.OpenCodeContainerChildScans()-scans)
+					assert.Equal(t, int64(1), opencode.OpenCodeContainerChildScans()-scans)
 					record, found = readContainerVerification(t, archive, dbPath)
 					require.True(t, found)
 					assert.Zero(t, record.State)
@@ -1528,7 +1530,7 @@ func TestOpenCodeRestartedQuickSyncReconcilesAtOriginalDeadline(t *testing.T) {
 					failing.failOnCall = failing.calls.Load() + 1
 					failedEngine = engine
 				}
-				scans := parser.OpenCodeContainerChildScans()
+				scans := opencode.OpenCodeContainerChildScans()
 				stats := engine.SyncAllSince(t.Context(), previousStart.Add(-10*time.Second), nil)
 				record, found := readContainerVerification(t, archive, dbPath)
 				require.True(t, found, "discovery failure preserves verification history")
@@ -1540,11 +1542,11 @@ func TestOpenCodeRestartedQuickSyncReconcilesAtOriginalDeadline(t *testing.T) {
 					due := !recovered && (minute == 5 || (minute == 3 && recovery != "no failure"))
 					if due {
 						require.Equal(t, 1, stats.Synced, "complete verification bypasses the advanced cutoff")
-						assert.Equal(t, int64(1), parser.OpenCodeContainerChildScans()-scans)
+						assert.Equal(t, int64(1), opencode.OpenCodeContainerChildScans()-scans)
 						lastVerified, recovered = now, true
 					} else {
 						require.Zero(t, stats.Synced)
-						assert.Zero(t, parser.OpenCodeContainerChildScans()-scans, "successful verification ends pending complete checks")
+						assert.Zero(t, opencode.OpenCodeContainerChildScans()-scans, "successful verification ends pending complete checks")
 					}
 				}
 				assert.True(t, lastVerified.Equal(record.VerifiedAt), "only successful complete checks renew verification")
@@ -1604,7 +1606,7 @@ func TestOpenCodeCheckpointedChildEditReconcilesAcrossRestart(t *testing.T) {
 			}
 			now = verifiedAt.Add(time.Minute)
 			recent := newEngine()
-			scans := parser.OpenCodeContainerChildScans()
+			scans := opencode.OpenCodeContainerChildScans()
 			if tc.streamed {
 				require.NoError(t, recent.ReconcileWatchRoots(t.Context(), []string{filepath.Dir(dbPath)}, false))
 				require.Zero(t, recent.LastSyncStats().Synced)
@@ -1614,7 +1616,7 @@ func TestOpenCodeCheckpointedChildEditReconcilesAcrossRestart(t *testing.T) {
 			matches, err := archive.SearchSession(t.Context(), "opencode:ses-1", "modified")
 			require.NoError(t, err)
 			assert.Empty(t, matches, "child-only edits wait for the original verification deadline")
-			assert.Zero(t, parser.OpenCodeContainerChildScans()-scans)
+			assert.Zero(t, opencode.OpenCodeContainerChildScans()-scans)
 			if tc.exact {
 				record, found := readContainerVerification(t, archive, dbPath)
 				require.True(t, found)
@@ -1623,8 +1625,8 @@ func TestOpenCodeCheckpointedChildEditReconcilesAcrossRestart(t *testing.T) {
 			}
 			now = verifiedAt.Add(openCodeContainerDigestVerifyInterval)
 			due := newEngine()
-			scans = parser.OpenCodeContainerChildScans()
-			lookups := parser.OpenCodeSessionChildLookups()
+			scans = opencode.OpenCodeContainerChildScans()
+			lookups := opencode.OpenCodeSessionChildLookups()
 			if tc.exact {
 				require.NoError(t, due.SyncPathsContext(t.Context(), []string{dbPath + "#ses-1"}))
 				assert.Equal(t, 1, due.LastSyncStats().Synced)
@@ -1635,10 +1637,10 @@ func TestOpenCodeCheckpointedChildEditReconcilesAcrossRestart(t *testing.T) {
 				assert.Equal(t, 1, due.SyncAll(t.Context(), nil).Synced)
 			}
 			if tc.exact {
-				assert.Zero(t, parser.OpenCodeContainerChildScans()-scans)
-				assert.Equal(t, int64(1), parser.OpenCodeSessionChildLookups()-lookups)
+				assert.Zero(t, opencode.OpenCodeContainerChildScans()-scans)
+				assert.Equal(t, int64(1), opencode.OpenCodeSessionChildLookups()-lookups)
 			} else {
-				assert.Equal(t, int64(1), parser.OpenCodeContainerChildScans()-scans)
+				assert.Equal(t, int64(1), opencode.OpenCodeContainerChildScans()-scans)
 			}
 			messages, err := archive.GetAllMessages(t.Context(), "opencode:ses-1")
 			require.NoError(t, err)
@@ -1913,7 +1915,7 @@ func TestOpenCodePartialPassConsumesVerification(t *testing.T) {
 			classificationFails := mode == "classification failure" || mode == "restarted classification failure"
 			path, conn := seededCompositeContainerTestDB(t)
 			archive := openTestDB(t)
-			factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+			factory, ok := providers.FactoryByType(parser.AgentOpenCode)
 			require.True(t, ok)
 			var calls atomic.Int32
 			blockedPath := ""
@@ -2011,7 +2013,7 @@ func TestOpenCodeFailedContainerRetriesOnlyUnresolvedMembers(t *testing.T) {
     `)
 	require.NoError(t, err)
 	archive := openTestDB(t)
-	factory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+	factory, ok := providers.FactoryByType(parser.AgentOpenCode)
 	require.True(t, ok)
 	var calls atomic.Int32
 	blockedPath := ""

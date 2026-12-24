@@ -182,6 +182,16 @@ type AgentDef struct {
 	// live outside the session tree, such as Codex's
 	// session_index.jsonl. Nil for agents with no such files.
 	ShallowWatchRootsFunc func(string) []string
+
+	// GitBranch marks agents whose parser reads git branch metadata from the
+	// source format. It matches the provider's GitBranch capability, so storage
+	// code can ask without depending on every provider.
+	GitBranch bool
+
+	// MetadataDirFunc resolves the directory of files that belong to a
+	// configured root but live outside it. It runs while configuration loads.
+	// Nil for agents without such files.
+	MetadataDirFunc func(root string) (string, error)
 }
 
 type UsageCapabilities struct {
@@ -194,6 +204,7 @@ type UsageCapabilities struct {
 var Registry = []AgentDef{
 	{
 		Type:              AgentClaude,
+		GitBranch:         true,
 		DisplayName:       "Claude Code",
 		EnvVar:            "CLAUDE_PROJECTS_DIR",
 		DefaultRootEnvVar: "CLAUDE_CONFIG_DIR",
@@ -205,6 +216,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:              AgentOpenClaude,
+		GitBranch:         true,
 		DisplayName:       "OpenClaude",
 		EnvVar:            "OPENCLAUDE_PROJECTS_DIR",
 		DefaultRootEnvVar: "OPENCLAUDE_CONFIG_DIR",
@@ -215,6 +227,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:         AgentCowork,
+		GitBranch:    true,
 		DisplayName:  "Claude Cowork",
 		EnvVar:       "COWORK_DIR",
 		ConfigKey:    "cowork_dirs",
@@ -225,6 +238,8 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:              AgentCodex,
+		MetadataDirFunc:   codexMetadataDir,
+		GitBranch:         true,
 		DisplayName:       "Codex",
 		EnvVar:            "CODEX_SESSIONS_DIR",
 		DefaultRootEnvVar: "CODEX_HOME",
@@ -247,6 +262,7 @@ var Registry = []AgentDef{
 		// tools keep separate session archives. Unlike the Trae IDE entry
 		// below, nothing here is encrypted, so remote sync is not excluded.
 		Type:        AgentTraeX,
+		GitBranch:   true,
 		DisplayName: "TraeX",
 		EnvVar:      "TRAEX_SESSIONS_DIR",
 		ConfigKey:   "traex_sessions_dirs",
@@ -272,6 +288,7 @@ var Registry = []AgentDef{
 		// resuming needs `augure resume` and the rollout UUIDs are a separate
 		// namespace from Codex's.
 		Type:               AgentAugureCode,
+		GitBranch:          true,
 		DisplayName:        "Augure Code",
 		EnvVar:             "AUGURE_CODE_SESSIONS_DIR",
 		ConfigKey:          "augure_code_sessions_dirs",
@@ -292,6 +309,7 @@ var Registry = []AgentDef{
 		// needs `interpreter resume` and the two products keep separate
 		// session archives.
 		Type:              AgentInterpreter,
+		GitBranch:         true,
 		DisplayName:       "Open Interpreter",
 		EnvVar:            "OPEN_INTERPRETER_SESSIONS_DIR",
 		DefaultRootEnvVar: "INTERPRETER_HOME",
@@ -363,6 +381,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:        AgentOpenCodeReview,
+		GitBranch:   true,
 		DisplayName: "Open Code Review",
 		EnvVar:      "OPENCODEREVIEW_DIR",
 		ConfigKey:   "opencodereview_dirs",
@@ -423,13 +442,14 @@ var Registry = []AgentDef{
 		PeriodicReconcile: true,
 	},
 	{
-		Type:        AgentCursor,
-		DisplayName: "Cursor",
-		EnvVar:      "CURSOR_PROJECTS_DIR",
-		ConfigKey:   "cursor_project_dirs",
-		DefaultDirs: []string{".cursor/projects"},
-		IDPrefix:    "cursor:",
-		FileBased:   true,
+		Type:            AgentCursor,
+		MetadataDirFunc: cursorMetadataDir,
+		DisplayName:     "Cursor",
+		EnvVar:          "CURSOR_PROJECTS_DIR",
+		ConfigKey:       "cursor_project_dirs",
+		DefaultDirs:     []string{".cursor/projects"},
+		IDPrefix:        "cursor:",
+		FileBased:       true,
 	},
 	{
 		// Cursor IDE (the GUI editor) is a distinct product from Cursor Agent
@@ -438,6 +458,7 @@ var Registry = []AgentDef{
 		// (state.vscdb), fanned out into one session per composer addressed
 		// by a "<db>#<composerID>" virtual path.
 		Type:        AgentCursorIDE,
+		GitBranch:   true,
 		DisplayName: "Cursor IDE",
 		EnvVar:      "CURSOR_IDE_DIR",
 		ConfigKey:   "cursor_ide_dirs",
@@ -701,6 +722,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:        AgentCommandCode,
+		GitBranch:   true,
 		DisplayName: "Command Code",
 		EnvVar:      "COMMANDCODE_PROJECTS_DIR",
 		ConfigKey:   "commandcode_project_dirs",
@@ -852,6 +874,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:                  AgentHermes,
+		MetadataDirFunc:       hermesMetadataDir,
 		RootDBFile:            "state.db",
 		DisplayName:           "Hermes Agent",
 		EnvVar:                "HERMES_SESSIONS_DIR",
@@ -894,6 +917,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:              AgentGrok,
+		GitBranch:         true,
 		DisplayName:       "Grok",
 		EnvVar:            "GROK_DIR",
 		DefaultRootEnvVar: "GROK_HOME",
@@ -972,6 +996,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:        AgentPiebald,
+		GitBranch:   true,
 		DisplayName: "Piebald",
 		EnvVar:      "PIEBALD_DIR",
 		ConfigKey:   "piebald_dirs",
@@ -1014,6 +1039,7 @@ var Registry = []AgentDef{
 		// lm-messages.jsonl transcript. Distinct from the Positron IDE's
 		// built-in Assistant above, which uses VS Code chatSessions files.
 		Type:        AgentPositAssistant,
+		GitBranch:   true,
 		DisplayName: "Posit Assistant",
 		EnvVar:      "POSIT_ASSISTANT_DIR",
 		ConfigKey:   "posit_assistant_dirs",
@@ -1120,6 +1146,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:        AgentVibe,
+		GitBranch:   true,
 		DisplayName: "Mistral Vibe",
 		EnvVar:      "VIBE_SESSIONS_DIR",
 		ConfigKey:   "vibe_session_dirs",
@@ -1183,6 +1210,7 @@ var Registry = []AgentDef{
 	},
 	{
 		Type:           AgentIcodemate,
+		GitBranch:      true,
 		DisplayName:    "IcodeMate",
 		EnvVar:         "ICODEMATE_DIR",
 		ConfigKey:      "icodemate_dirs",
@@ -1220,6 +1248,7 @@ var Registry = []AgentDef{
 		// Cline CLI stores sessions under ~/.cline/data/sessions/<id>/
 		// with <id>.json (metadata) and <id>.messages.json (transcript).
 		Type:        AgentCline,
+		GitBranch:   true,
 		DisplayName: "Cline",
 		EnvVar:      "CLINE_DIR",
 		ConfigKey:   "cline_dirs",
@@ -1248,6 +1277,7 @@ var Registry = []AgentDef{
 		// (chat.db); the provider fans it out into one session per conversation
 		// addressed by a "<db>#<id>" virtual path.
 		Type:              AgentOmnigent,
+		GitBranch:         true,
 		DisplayName:       "Omnigent",
 		EnvVar:            "OMNIGENT_DIR",
 		ConfigKey:         "omnigent_dirs",
@@ -1274,6 +1304,7 @@ var Registry = []AgentDef{
 		// maps freebuff: IDs here), which avoids double-discovery and
 		// skip-cache contention over the shared roots.
 		Type:              AgentCodebuff,
+		GitBranch:         true,
 		DisplayName:       "Codebuff",
 		EnvVar:            "CODEBUFF_DIR",
 		ConfigKey:         "codebuff_dirs",
@@ -1293,6 +1324,7 @@ var Registry = []AgentDef{
 		// is the projects directory so auth material in state.json one level up
 		// stays outside discovery and raw capture.
 		Type:              AgentFreebuffDesktop,
+		GitBranch:         true,
 		DisplayName:       "Freebuff Desktop",
 		EnvVar:            "FREEBUFF_DESKTOP_DIR",
 		ConfigKey:         "freebuff_desktop_dirs",
@@ -1326,6 +1358,7 @@ var Registry = []AgentDef{
 		// Muse Code (Meta) keeps its data under
 		// ${XDG_DATA_HOME:-~/.local/share}/muse on every platform.
 		Type:              AgentMuse,
+		GitBranch:         true,
 		DisplayName:       "Muse Code",
 		EnvVar:            "MUSE_SESSIONS_DIR",
 		DefaultRootEnvVar: "XDG_DATA_HOME",
@@ -1581,7 +1614,7 @@ const (
 // SourceTypeInherited marks transcript rows copied from a fork's parent.
 const SourceTypeInherited = "inherited"
 
-func (m *ParsedMessage) markInherited() {
+func (m *ParsedMessage) MarkInherited() {
 	m.SourceType = SourceTypeInherited
 	m.TokenUsage = nil
 	m.ContextTokens, m.OutputTokens = 0, 0
@@ -1591,13 +1624,13 @@ func (m *ParsedMessage) markInherited() {
 // SourceSubtypeWithdrawn keeps rewound messages in the archive for usage and pins.
 const SourceSubtypeWithdrawn = "withdrawn"
 
-func (m *ParsedMessage) withdraw() {
+func (m *ParsedMessage) Withdraw() {
 	m.IsSystem, m.SourceSubtype = true, SourceSubtypeWithdrawn
 	m.IsCompactBoundary = false
 }
 
-// attachedText keeps expanded text searchable without copying prompt usage.
-func attachedText(prompt ParsedMessage, text string) ParsedMessage {
+// AttachedText keeps expanded text searchable without copying prompt usage.
+func AttachedText(prompt ParsedMessage, text string) ParsedMessage {
 	row := ParsedMessage{Ordinal: prompt.Ordinal + 1, Role: RoleTool, IsSidechain: prompt.IsSidechain, Timestamp: prompt.Timestamp, Content: text, ContentLength: len(text), SourceSubtype: SourceSubtypeToolResult}
 	if prompt.SourceUUID != "" {
 		row.SourceUUID = prompt.SourceUUID + ":attached"
@@ -1767,13 +1800,13 @@ type ParsedSession struct {
 	// ClaudeSubagentSources records the files that contributed to this full
 	// parse. Sync keeps this local provenance with the archived messages.
 	ClaudeSubagentSources []string
-	// claudeRenameSeen preserves explicit title precedence when combining
+	// ClaudeRenameSeen preserves explicit title precedence when combining
 	// transcripts, including a /rename command that cleared the title.
-	claudeRenameSeen bool
-	// claudeMetaTitleOnly reports that SessionName came from a sibling
+	ClaudeRenameSeen bool `json:"-"`
+	// ClaudeMetaTitleOnly reports that SessionName came from a sibling
 	// .meta.json sidecar rather than a transcript title record, so transcript
 	// ai-title records keep precedence across subagent continuations.
-	claudeMetaTitleOnly bool
+	ClaudeMetaTitleOnly bool `json:"-"`
 
 	// HasOpenClawStrippedNavigation reports that at least one SQLite
 	// transcript_events row decoded from metadata-only navigation_json with
@@ -1812,15 +1845,15 @@ type ParsedSession struct {
 	// UserMessageCount even when they intentionally emit no transcript rows.
 	CountsAuthoritative bool
 
-	// aggregateTokenPresenceKnown marks session aggregate token
+	// AggregateTokenPresenceKnown marks session aggregate token
 	// coverage as parser-owned and authoritative.
-	aggregateTokenPresenceKnown bool
+	AggregateTokenPresenceKnown bool `json:"-"`
 
-	// projectSynthesizedByHermes marks Session.Project as synthesized by
+	// ProjectSynthesizedByHermes marks Session.Project as synthesized by
 	// the Hermes state-DB metadata ("hermes" / "hermes-<source>") rather
 	// than a caller-supplied project hint, so fork relabels can rebrand
 	// the producer name without touching explicit hints.
-	projectSynthesizedByHermes bool
+	ProjectSynthesizedByHermes bool `json:"-"`
 }
 
 // ParsedToolCall holds a single tool invocation extracted from
@@ -1928,7 +1961,7 @@ type ParsedToolResultEvent struct {
 // no text, tool call, or tool result to show still keeps its usage as a hidden
 // usage-only row: an assistant message with no content and IsSystem set, so
 // the transcript hides it while usage and cost count its tokens. Build that row
-// with usageOnlyMessage.
+// with UsageOnlyMessage.
 type ParsedMessage struct {
 	Images []MessageImage `json:"-"`
 
@@ -1979,16 +2012,16 @@ type ParsedMessage struct {
 	// on older transcripts that predate the field and for agents that
 	// do not emit it.
 	PromptSource string
-	// claudeSDKOrigin records this line's SDK origin; merged queued prompts default to false.
-	claudeSDKOrigin   bool
+	// ClaudeSDKOrigin records this line's SDK origin; merged queued prompts default to false.
+	ClaudeSDKOrigin   bool `json:"-"`
 	SourceUUID        string
 	SourceParentUUID  string
 	IsSidechain       bool
 	IsCompactBoundary bool
 
-	// claudeChannelOrigin limits preview unwrapping to channel entries.
-	claudeChannelOrigin    bool
-	antigravityTypedPrompt bool
+	// ClaudeChannelOrigin limits preview unwrapping to channel entries.
+	ClaudeChannelOrigin    bool `json:"-"`
+	AntigravityTypedPrompt bool `json:"-"`
 
 	// StopReason is the reason the assistant stopped generating
 	// (Claude: "end_turn", "tool_use", "max_tokens", "stop_sequence";
@@ -1997,9 +2030,9 @@ type ParsedMessage struct {
 	// the field. Empty when unknown.
 	StopReason string
 
-	// tokenPresenceKnown marks per-message token coverage as
+	// TokenPresenceKnown marks per-message token coverage as
 	// parser-owned and authoritative.
-	tokenPresenceKnown bool
+	TokenPresenceKnown bool `json:"-"`
 }
 
 // ParsedCaptureCoverage summarizes live token capture for one session:
@@ -2114,13 +2147,13 @@ type ParsedUsageEvent struct {
 	DedupKey                 string
 }
 
-// usageOnlyMessage returns msg as the hidden usage-only row the
+// UsageOnlyMessage returns msg as the hidden usage-only row the
 // ParsedMessage usage contract describes. Call it for a record that has
 // nothing to show in the transcript. It reports false when msg carries no
 // positive token count, so a record without usage is still dropped. The row
 // keeps msg's identity, timestamp, model, and token fields and drops any
 // thinking text, which a hidden row cannot show.
-func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
+func UsageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
 	if len(msg.TokenUsage) == 0 ||
 		(msg.ContextTokens <= 0 && msg.OutputTokens <= 0) {
 		return ParsedMessage{}, false
@@ -2138,26 +2171,26 @@ func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
 	return msg, true
 }
 
-// accumulateMessageTokenUsage rolls up explicit per-message token
+// AccumulateMessageTokenUsage rolls up explicit per-message token
 // metadata into session totals without inferring presence from raw
 // numeric values alone.
-func accumulateMessageTokenUsage(
+func AccumulateMessageTokenUsage(
 	sess *ParsedSession,
 	messages []ParsedMessage,
 ) {
-	_ = accumulateMessageTokenUsageContext(
+	_ = AccumulateMessageTokenUsageContext(
 		context.Background(), sess, messages,
 	)
 }
 
-func accumulateMessageTokenUsageContext(
+func AccumulateMessageTokenUsageContext(
 	ctx context.Context,
 	sess *ParsedSession,
 	messages []ParsedMessage,
 ) error {
-	sess.aggregateTokenPresenceKnown = true
+	sess.AggregateTokenPresenceKnown = true
 	for i, m := range messages {
-		if err := contextErrEvery(ctx, i); err != nil {
+		if err := ContextErrEvery(ctx, i); err != nil {
 			return err
 		}
 		if m.HasOutputTokens {
@@ -2174,7 +2207,7 @@ func accumulateMessageTokenUsageContext(
 	return ctx.Err()
 }
 
-// applyUsageEventTokenTotals recomputes session token totals from the
+// ApplyUsageEventTokenTotals recomputes session token totals from the
 // usage-event set whenever events exist. Callers must only use it when
 // events are a superset of per-message token metadata — true for the
 // Antigravity gen_metadata and Junie model-usage parsers. Deriving totals
@@ -2187,7 +2220,7 @@ func accumulateMessageTokenUsageContext(
 // session totals consistent with per-message ContextTokens attribution
 // (input + cacheRead) from parsers whose events carry cache fields, such as
 // Antigravity and Junie.
-func applyUsageEventTokenTotals(
+func ApplyUsageEventTokenTotals(
 	sess *ParsedSession,
 	events []ParsedUsageEvent,
 ) {
@@ -2206,7 +2239,7 @@ func applyUsageEventTokenTotals(
 // the sum of POSITIVE per-event output tokens and the peak per-event full
 // context (input + cache-creation + cache-read) where that context is
 // positive, each with a presence flag. It is the single source of truth
-// shared by applyUsageEventTokenTotals (parser side) and the sync layer's
+// shared by ApplyUsageEventTokenTotals (parser side) and the sync layer's
 // post-sanitize aggregate reconciliation, so the two never drift: a value
 // that did not contribute to the stored aggregate (zero or negative) is
 // excluded on both sides, before and after clamping.
@@ -2285,7 +2318,7 @@ func InferTokenPresence(
 // present in the provider payload. Falls back to raw token_usage
 // key inspection when parser-specific flags were not populated.
 func (m *ParsedMessage) TokenPresence() (bool, bool) {
-	if m.tokenPresenceKnown {
+	if m.TokenPresenceKnown {
 		return m.HasContextTokens, m.HasOutputTokens
 	}
 	return InferTokenPresence(
@@ -2299,7 +2332,7 @@ func (m *ParsedMessage) TokenPresence() (bool, bool) {
 // back to non-zero aggregates for providers like Kimi that only
 // expose truthful session-level totals in current Task 1 paths.
 func (s *ParsedSession) AggregateTokenPresence() (bool, bool) {
-	if s.aggregateTokenPresenceKnown {
+	if s.AggregateTokenPresenceKnown {
 		return s.HasTotalOutputTokens, s.HasPeakContextTokens
 	}
 
@@ -2360,9 +2393,9 @@ type ParseResult struct {
 	// checkpoint so it never re-reads the source after a full parse.
 	CheckpointHashState    []byte
 	CheckpointAnchorDigest string
-	// replacesStored marks a single-file parse whose messages replace the
+	// ReplacesStored marks a single-file parse whose messages replace the
 	// stored transcript instead of appending to it (ParseOutcome.ForceReplace).
-	replacesStored bool
+	ReplacesStored bool `json:"-"`
 }
 
 // PromoteParentlessWorker classifies workers without an existing parent or relationship.
@@ -2392,24 +2425,7 @@ func InferRelationshipTypes(results []ParseResult) {
 	}
 }
 
-// TokenPresenceKnown reports whether provider flags override legacy inference.
-// Transport adapters must preserve it alongside the exported token fields.
-func (m *ParsedMessage) TokenPresenceKnown() bool { return m.tokenPresenceKnown }
-
-// RestoreTokenPresenceKnown restores transport metadata without inferring or
-// changing the provider's exported token values and coverage flags.
-func (m *ParsedMessage) RestoreTokenPresenceKnown(known bool) { m.tokenPresenceKnown = known }
-
-// AggregateTokenPresenceKnown reports whether session aggregate coverage is
-// authoritative rather than inferred from nonzero legacy values.
-func (s *ParsedSession) AggregateTokenPresenceKnown() bool { return s.aggregateTokenPresenceKnown }
-
-// RestoreAggregateTokenPresenceKnown restores the session transport metadata.
-func (s *ParsedSession) RestoreAggregateTokenPresenceKnown(known bool) {
-	s.aggregateTokenPresenceKnown = known
-}
-
-func compactBoundary(summary string, timestamp time.Time) ParsedMessage {
+func CompactBoundary(summary string, timestamp time.Time) ParsedMessage {
 	return ParsedMessage{
 		Role:              RoleAssistant,
 		Content:           summary,

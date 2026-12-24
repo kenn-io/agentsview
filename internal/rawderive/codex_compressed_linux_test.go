@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -66,7 +67,7 @@ func TestSandboxCodexCompressedRolloutsAndReplayParents(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(filepath.Join(root, name), data, 0o600))
 			}
-			provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{FullSessionID: "codex:" + childID})
 			require.NoError(t, err)

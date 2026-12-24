@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawclient"
@@ -74,7 +75,7 @@ func TestPiRawSyncCaptureUploadDeriveLifecycle(t *testing.T) {
 				`{"type":"message","id":"r1","parentId":"a1","message":{"role":"toolResult","toolCallId":"call1","content":"hello"}}` + "\n"
 			write(child, content)
 
-			provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "collector"})
+			provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}, Machine: "collector"})
 			require.True(t, ok)
 			sources, err := parser.RawCaptureSourcesForChangedPath(ctx, provider, parser.ChangedPathRequest{Path: child})
 			require.NoError(t, err)
@@ -110,7 +111,7 @@ func TestPiRawSyncCaptureUploadDeriveLifecycle(t *testing.T) {
 			require.NoError(t, os.Rename(root, offline))
 			materialized, err := (rawderive.Materializer{Store: objects, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(ctx, manifest)
 			require.NoError(t, err)
-			dispatch, err := rawderive.NewProviderParser(parser.ProviderFactories(), "worker")
+			dispatch, err := rawderive.NewProviderParser(providers.Factories(), "worker")
 			require.NoError(t, err)
 			hosted, err := dispatch.Parse(ctx, manifest, materialized)
 			require.NoError(t, err)

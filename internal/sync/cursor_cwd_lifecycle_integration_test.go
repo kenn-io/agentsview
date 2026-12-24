@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -107,7 +108,7 @@ func cursorProviderFactoryForTest(
 	if len(states) > 0 {
 		state = states[0]
 	}
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		if factory.Definition().Type == parser.AgentCursor {
 			return unavailableCursorFactory{base: factory, state: state}
 		}

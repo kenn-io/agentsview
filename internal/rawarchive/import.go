@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
 )
@@ -226,7 +227,7 @@ func (a *Archive) Import(ctx context.Context, spec ImportSpec) (Report, error) {
 				roots = append(roots, companions...)
 			}
 		}
-		provider, ok := parser.NewProvider(parser.AgentType(input.Provider), parser.ProviderConfig{Roots: roots, Machine: spec.Machine, StableSourceSnapshots: true})
+		provider, ok := providers.New(parser.AgentType(input.Provider), parser.ProviderConfig{Roots: roots, Machine: spec.Machine, StableSourceSnapshots: true})
 		if !ok {
 			return report, errors.New("provider is unavailable")
 		}

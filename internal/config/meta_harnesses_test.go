@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
 func TestDefault_OrcaAntigravityHomes(t *testing.T) {
@@ -34,7 +35,7 @@ func TestDefault_OrcaAntigravityHomes(t *testing.T) {
 	assert.Contains(t, dirs, filepath.Join(home, ".gemini", "antigravity-ide"))
 	assert.False(t, cfg.IsUserConfigured(parser.AgentAntigravity))
 
-	provider, ok := parser.NewProvider(parser.AgentAntigravity, parser.ProviderConfig{Roots: dirs})
+	provider, ok := providers.New(parser.AgentAntigravity, parser.ProviderConfig{Roots: dirs})
 	require.True(t, ok)
 	plan, err := provider.WatchPlan(t.Context())
 	require.NoError(t, err)

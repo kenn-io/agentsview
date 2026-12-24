@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -251,7 +252,7 @@ func TestIdleCatchupSkipsSourceDeletedAfterDiscovery(t *testing.T) {
 	root := t.TempDir()
 	writeReloadGeminiSession(t, root, "vanished")
 	path := reloadGeminiSessionPath(root, "vanished")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+	factory, ok := providers.FactoryByType(parser.AgentGemini)
 	require.True(t, ok)
 	cfg := config.Config{Host: "127.0.0.1", SkipInitialSync: true, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
 	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{

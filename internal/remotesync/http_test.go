@@ -32,6 +32,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/warp"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -1223,7 +1225,7 @@ func (r *mirrorTestRemote) addWindsurfFileScopedAgent(t *testing.T) string {
 		filepath.Join(workspaceDir, "workspace.json"),
 		[]byte(`{"folder":"file:///work/replay"}`), 0o600,
 	))
-	stateDB := filepath.Join(workspaceDir, parser.WindsurfStateDBName)
+	stateDB := filepath.Join(workspaceDir, windsurf.WindsurfStateDBName)
 	conn, err := sql.Open("sqlite3", stateDB)
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)`)
@@ -2044,7 +2046,7 @@ func TestHTTPExplicitFullReparsesUnchangedStreamingProvider(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	warpDir := filepath.Join(filepath.Dir(remote.dir), "warp")
 	require.NoError(t, os.MkdirAll(warpDir, 0o755))
-	warpDB, err := sql.Open("sqlite3", filepath.Join(warpDir, parser.WarpDBFilename))
+	warpDB, err := sql.Open("sqlite3", filepath.Join(warpDir, warp.WarpDBFilename))
 	require.NoError(t, err)
 	_, err = warpDB.ExecContext(t.Context(), `
 		CREATE TABLE agent_conversations (
@@ -2188,7 +2190,7 @@ func TestHTTPFullImportFailureReturnsErrorAndRetainsJournal(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	warpDir := filepath.Join(filepath.Dir(remote.dir), "warp")
 	require.NoError(t, os.MkdirAll(warpDir, 0o755))
-	brokenPath := filepath.Join(warpDir, parser.WarpDBFilename)
+	brokenPath := filepath.Join(warpDir, warp.WarpDBFilename)
 	require.NoError(t, os.WriteFile(brokenPath, []byte("not sqlite"), 0o644))
 	mtime := time.Date(2026, 8, 14, 10, 0, 0, 0, time.UTC)
 	require.NoError(t, os.Chtimes(brokenPath, mtime, mtime))

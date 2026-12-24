@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/zcode"
 )
 
 const (
@@ -62,7 +62,7 @@ func ZCode(t *testing.T, root string) *sql.DB {
 	t.Helper()
 	dir := filepath.Join(root, "db")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	source, err := sql.Open("sqlite3", filepath.Join(dir, parser.ZCodeDBName))
+	source, err := sql.Open("sqlite3", filepath.Join(dir, zcode.ZCodeDBName))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, source.Close()) })
 	_, err = source.ExecContext(t.Context(), `PRAGMA journal_mode=WAL;

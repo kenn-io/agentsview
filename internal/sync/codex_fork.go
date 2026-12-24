@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -538,7 +539,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	c.Session.FirstMessage = nil
 	for i, m := range c.Messages {
 		if m.Role == "user" && !m.IsSystem && m.SourceSubtype != parser.SourceSubtypeToolResult {
-			preview := parser.CodexPreviewText(m.Content, state.Messages[i].Imported)
+			preview := codex.CodexPreviewText(m.Content, state.Messages[i].Imported)
 			if preview == "" {
 				continue
 			}

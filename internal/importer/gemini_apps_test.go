@@ -12,7 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 const sanitizedGeminiAppsImportHTML = `<!doctype html>
@@ -537,12 +537,12 @@ func TestImportGeminiAppsDeletedOccurrenceBeyondLimitKeepsFirstAnswer(t *testing
 	require.NoError(t, err)
 	require.Equal(t, lastPosition+1, initial.Imported)
 	at := time.Date(2025, time.January, 2, 19, 4, 5, 0, time.UTC)
-	require.NoError(t, d.DeleteSession(ctx, parser.GeminiAppsTakeoutID(at, lastPosition)))
+	require.NoError(t, d.DeleteSession(ctx, webchat.GeminiAppsTakeoutID(at, lastPosition)))
 
 	require.NoError(t, os.WriteFile(path, []byte(geminiAppsImportDocument(last)), 0o644))
 	reimport, err := ImportGeminiApps(ctx, d, root, nil)
 	require.NoError(t, err)
-	firstID := parser.GeminiAppsTakeoutID(at, 0)
+	firstID := webchat.GeminiAppsTakeoutID(at, 0)
 	assert.Equal(t, []ImportRefusal{{SessionID: firstID, Reason: RefusalDiverged}}, reimport.Refusals)
 	messages, err := d.GetAllMessages(ctx, firstID)
 	require.NoError(t, err)

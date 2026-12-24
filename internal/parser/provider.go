@@ -102,7 +102,7 @@ type ProviderConfig struct {
 // Clone returns an independent config snapshot.
 func (cfg ProviderConfig) Clone() ProviderConfig {
 	cfg.Roots = cfg.RootsCopy()
-	cfg.MetadataDirs = cloneMetadataDirs(cfg.MetadataDirs)
+	cfg.MetadataDirs = CloneMetadataDirs(cfg.MetadataDirs)
 	cfg.RawCaptureProjectDirs = maps.Clone(cfg.RawCaptureProjectDirs)
 	cfg.RawCaptureHermesProfilesContainerRoots = maps.Clone(cfg.RawCaptureHermesProfilesContainerRoots)
 	cfg.SourceMachines = maps.Clone(cfg.SourceMachines)
@@ -350,7 +350,7 @@ type ProviderBase struct {
 }
 
 func (b ProviderBase) Definition() AgentDef {
-	return cloneAgentDef(b.Def)
+	return CloneAgentDef(b.Def)
 }
 
 func (b ProviderBase) Capabilities() Capabilities {
@@ -389,7 +389,7 @@ func (b ProviderBase) Fingerprint(
 	context.Context,
 	SourceRef,
 ) (SourceFingerprint, error) {
-	return SourceFingerprint{}, b.unsupported(ProviderFeatureFingerprint)
+	return SourceFingerprint{}, b.Unsupported(ProviderFeatureFingerprint)
 }
 
 func (b ProviderBase) ParseIncremental(
@@ -399,7 +399,7 @@ func (b ProviderBase) ParseIncremental(
 	return IncrementalOutcome{}, IncrementalUnsupported, nil
 }
 
-func (b ProviderBase) unsupported(feature string) error {
+func (b ProviderBase) Unsupported(feature string) error {
 	return UnsupportedProviderFeatureError{
 		Provider: b.Def.Type,
 		Feature:  feature,
@@ -419,7 +419,7 @@ func (b ProviderBase) ResolveReconciliationScopes(
 	); err != nil {
 		return ReconciliationScopePlan{}, err
 	}
-	return directoryReconciliationScopePlan(b.Config.Roots, req.Roots), nil
+	return DirectoryReconciliationScopePlan(b.Config.Roots, req.Roots), nil
 }
 
 // isRemoteReconciliationScopeRoot mirrors the sync engine's remote-root
@@ -460,12 +460,12 @@ func ValidateReconciliationScopeRoots(
 	return nil
 }
 
-// cleanReconciliationScopeRoot normalizes one local root for comparison and
+// CleanReconciliationScopeRoot normalizes one local root for comparison and
 // coverage identity. Blank roots must be discarded before this runs: cleaning
 // "" resolves to the process working directory, which can encompass configured
 // roots. This is deliberately not the spelling a scope proves itself with; see
 // reconciliationProofSpelling.
-func cleanReconciliationScopeRoot(root string) string {
+func CleanReconciliationScopeRoot(root string) string {
 	cleaned := filepath.Clean(root)
 	abs, err := filepath.Abs(cleaned)
 	if err != nil {
@@ -485,15 +485,15 @@ func reconciliationProofSpelling(root string) string {
 	return filepath.Clean(root)
 }
 
-// reconciliationScopeSamePath and reconciliationScopeWithinOrSame compare with
+// ReconciliationScopeSamePath and ReconciliationScopeWithinOrSame compare with
 // filepath.Rel semantics so equality matches the platform: case-folded per
 // element on Windows, byte-exact elsewhere.
-func reconciliationScopeSamePath(a, b string) bool {
+func ReconciliationScopeSamePath(a, b string) bool {
 	rel, err := filepath.Rel(a, b)
 	return err == nil && rel == "."
 }
 
-func reconciliationScopeWithinOrSame(path, root string) bool {
+func ReconciliationScopeWithinOrSame(path, root string) bool {
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
 		return false
@@ -502,12 +502,12 @@ func reconciliationScopeWithinOrSame(path, root string) bool {
 		!strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// descendantProofSpelling re-expresses a requested descendant in the spelling
+// DescendantProofSpelling re-expresses a requested descendant in the spelling
 // its gateway's stored sources carry. Requests arrive absolute because they
 // come from watch and polling roots, but a source discovered under a relative
 // configured root was stored relative, so an absolute descendant prefix would
 // match none of them.
-func descendantProofSpelling(gatewayClean, gatewayProof, descendant string) string {
+func DescendantProofSpelling(gatewayClean, gatewayProof, descendant string) string {
 	rel, err := filepath.Rel(gatewayClean, descendant)
 	if err != nil {
 		return descendant
@@ -528,15 +528,15 @@ func descendantProofSpelling(gatewayClean, gatewayProof, descendant string) stri
 // deleted container still resolves and its members stay reclaimable.
 type reconciliationContainerTopology func(requested string) (container string, ok bool)
 
-func directoryReconciliationScopePlan(
+func DirectoryReconciliationScopePlan(
 	configuredRoots, requestedRoots []string,
 ) ReconciliationScopePlan {
-	return containerAwareReconciliationScopePlan(
+	return ContainerAwareReconciliationScopePlan(
 		configuredRoots, requestedRoots, nil,
 	)
 }
 
-func containerAwareReconciliationScopePlan(
+func ContainerAwareReconciliationScopePlan(
 	configuredRoots, requestedRoots []string,
 	containers reconciliationContainerTopology,
 ) ReconciliationScopePlan {
@@ -561,9 +561,9 @@ func containerAwareReconciliationScopePlan(
 			required = append(required, root)
 			continue
 		}
-		clean := cleanReconciliationScopeRoot(root)
+		clean := CleanReconciliationScopeRoot(root)
 		if slices.ContainsFunc(configured, func(existing configuredScopeRoot) bool {
-			return reconciliationScopeSamePath(existing.clean, clean)
+			return ReconciliationScopeSamePath(existing.clean, clean)
 		}) {
 			continue
 		}
@@ -592,22 +592,22 @@ func containerAwareReconciliationScopePlan(
 		if strings.TrimSpace(raw) == "" || isRemoteReconciliationScopeRoot(raw) {
 			continue
 		}
-		requested := cleanReconciliationScopeRoot(raw)
+		requested := CleanReconciliationScopeRoot(raw)
 		virtual := false
 		if containers != nil {
 			if container, ok := containers(requested); ok {
-				requested = cleanReconciliationScopeRoot(container)
+				requested = CleanReconciliationScopeRoot(container)
 				virtual = true
 			}
 		}
 		exact := false
 		for _, cfg := range configured {
-			if !reconciliationScopeWithinOrSame(cfg.clean, requested) {
+			if !ReconciliationScopeWithinOrSame(cfg.clean, requested) {
 				continue
 			}
 			// The request names the configured root exactly or an ancestor
 			// covering it: the whole configured root is one atomic scope.
-			exact = exact || reconciliationScopeSamePath(cfg.clean, requested)
+			exact = exact || ReconciliationScopeSamePath(cfg.clean, requested)
 			if index, ok := fullIndex[cfg.clean]; ok {
 				appendRetry(index, raw)
 				continue
@@ -634,11 +634,11 @@ func containerAwareReconciliationScopePlan(
 		// makes a descendant scope redundant.
 		var gateway *configuredScopeRoot
 		for i, cfg := range configured {
-			if reconciliationScopeSamePath(requested, cfg.clean) ||
-				!reconciliationScopeWithinOrSame(requested, cfg.clean) {
+			if ReconciliationScopeSamePath(requested, cfg.clean) ||
+				!ReconciliationScopeWithinOrSame(requested, cfg.clean) {
 				continue
 			}
-			if gateway == nil || reconciliationScopeWithinOrSame(
+			if gateway == nil || ReconciliationScopeWithinOrSame(
 				cfg.clean, gateway.clean,
 			) {
 				gateway = &configured[i]
@@ -649,7 +649,7 @@ func containerAwareReconciliationScopePlan(
 		}
 		merged := false
 		for i := range descendants {
-			if reconciliationScopeSamePath(descendants[i].proof, requested) {
+			if ReconciliationScopeSamePath(descendants[i].proof, requested) {
 				if !slices.Contains(descendants[i].retry, raw) {
 					descendants[i].retry = append(descendants[i].retry, raw)
 				}
@@ -678,7 +678,7 @@ func containerAwareReconciliationScopePlan(
 		plan.Scopes = append(plan.Scopes, ReconciliationScope{
 			TraversalRoots: []string{gateway.display},
 			PhysicalProofScopes: []StoredSourceHintScope{{
-				Path: descendantProofSpelling(gateway.clean, gateway.proof,
+				Path: DescendantProofSpelling(gateway.clean, gateway.proof,
 					descendant.proof),
 				IncludeVirtualMembers: descendant.virtual,
 			}},
@@ -727,7 +727,7 @@ type SourceRef struct {
 	Key string
 	// DisplayPath is human-readable and may be a virtual path. For filesystem
 	// sources it is usually the path users expect to inspect. For shared stores
-	// it may be a provider virtual path such as "<db>#<sessionID>".
+	// it may be a provider virtual path such as "<db>#<SessionID>".
 	DisplayPath string
 	// FingerprintKey is the persisted lookup key for source metadata,
 	// skip-cache, and parser data-version freshness checks. Providers should set
@@ -749,7 +749,7 @@ type SourceRef struct {
 	// DiscoveryMTimeNS is an optional per-source modification time in Unix
 	// nanoseconds captured at discovery. Providers whose sources are virtual --
 	// a shared store fanned out to one source per session, where DisplayPath is
-	// "<db>#<sessionID>" and os.Stat cannot resolve a real mtime -- set it so
+	// "<db>#<SessionID>" and os.Stat cannot resolve a real mtime -- set it so
 	// ordering consumers (parse-diff's --limit sampler) can rank sources by each
 	// session's real mtime instead of a failed stat that collapses to 0. Zero
 	// means unset. It is advisory ordering metadata only: it is never persisted
@@ -802,16 +802,16 @@ func ResolveWatchRoots(
 		if err != nil {
 			return nil, err
 		}
-		return watchRootMetadata(roots), nil
+		return WatchRootMetadata(roots), nil
 	}
 	plan, err := provider.WatchPlan(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return watchRootMetadata(plan.Roots), nil
+	return WatchRootMetadata(plan.Roots), nil
 }
 
-func watchRootMetadata(roots []WatchRoot) []WatchRoot {
+func WatchRootMetadata(roots []WatchRoot) []WatchRoot {
 	out := make([]WatchRoot, 0, len(roots))
 	for _, root := range roots {
 		out = append(out, WatchRoot{
@@ -1263,7 +1263,7 @@ type fullParseError struct {
 
 func (e *fullParseError) Error() string                  { return e.sentinel.Error() + ": " + e.reason }
 func (e *fullParseError) Unwrap() error                  { return e.sentinel }
-func needsFullParse(sentinel error, reason string) error { return &fullParseError{sentinel, reason} }
+func NeedsFullParse(sentinel error, reason string) error { return &fullParseError{sentinel, reason} }
 
 // FullParseReason returns the reason attached to an incremental fallback.
 func FullParseReason(err error) string {
@@ -1275,257 +1275,40 @@ func FullParseReason(err error) string {
 
 // IncrementalFullParse attaches a reason to the provider-independent fallback.
 func IncrementalFullParse(reason string) error {
-	return needsFullParse(ErrIncrementalNeedsFullParse, reason)
+	return NeedsFullParse(ErrIncrementalNeedsFullParse, reason)
 }
 
 // ErrIncrementalPrefixNotReserved reports that resuming needs a committed
 // prefix rescan the caller has not reserved memory for.
 var ErrIncrementalPrefixNotReserved = errors.New("incremental parse: prefix rescan not reserved")
 
-// ProviderFactories returns one provider factory for every registered agent.
-func ProviderFactories() []ProviderFactory {
-	factories := make([]ProviderFactory, 0, len(Registry))
-	for _, def := range Registry {
-		factories = append(factories, providerFactoryForDef(def))
-	}
-	return factories
-}
-
-// SharesSessionIDs reports whether agent's provider declares SharedSessionIDs,
-// so its sessions may be stored under an AltSessionID.
-func SharesSessionIDs(agent AgentType) bool {
-	def, ok := AgentByType(agent)
-	return ok && providerFactoryForDef(def).Capabilities().Source.SharedSessionIDs == CapabilitySupported
-}
-
-// OwnsAppStore reports whether storedPath resolves to the provider's shared
-// state.db store, either as a bare path or as a state.db#<id> member.
-func OwnsAppStore(agent AgentType, storedPath string) bool {
-	def, ok := AgentByType(agent)
-	return ok && providerFactoryForDef(def).Capabilities().Source.AppOwnedStore == CapabilitySupported &&
-		HermesStoredPathIsAggregateArchive(ResolveSourceFilePath(storedPath))
-}
-
-func providerFactoryForDef(def AgentDef) ProviderFactory {
-	def = cloneAgentDef(def)
-	switch def.Type {
-	case AgentAntigravity:
-		return newAntigravityProviderFactory(def)
-	case AgentAntigravityCLI:
-		return newAntigravityCLIProviderFactory(def)
-	case AgentAider:
-		return newAiderProviderFactory(def)
-	case AgentAmp:
-		return newAmpProviderFactory(def)
-	case AgentJunie:
-		return newJunieProviderFactory(def)
-	case AgentClaude:
-		return newClaudeProviderFactory(def)
-	case AgentOpenClaude:
-		return newOpenClaudeProviderFactory(def)
-	case AgentClaudeAI:
-		return newImportOnlyProviderFactory(def)
-	case AgentCommandCode:
-		return newCommandCodeProviderFactory(def)
-	case AgentCrush:
-		return newCrushProviderFactory(def)
-	case AgentFreebuffDesktop:
-		return newFreebuffDesktopProviderFactory(def)
-	case AgentCodex:
-		return newCodexProviderFactory(def)
-	case AgentTraeX:
-		return newTraeXProviderFactory(def)
-	case AgentAugureCode:
-		return newAugureCodeProviderFactory(def)
-	case AgentInterpreter:
-		return newOpenInterpreterProviderFactory(def)
-	case AgentCopilot:
-		return newCopilotProviderFactory(def)
-	case AgentCowork:
-		return newCoworkProviderFactory(def)
-	case AgentCortex:
-		return newCortexProviderFactory(def)
-	case AgentCursor:
-		return newCursorProviderFactory(def)
-	case AgentCursorIDE:
-		return newCursorIDEProviderFactory(def)
-	case AgentChatGPT:
-		return newImportOnlyProviderFactory(def)
-	case AgentDeepSeekTUI:
-		return newDeepSeekTUIProviderFactory(def)
-	case AgentDeepSeekHarness:
-		return newDeepSeekHarnessProviderFactory(def)
-	case AgentCodexCloud:
-		return newCodexCloudProviderFactory(def)
-	case AgentForge:
-		return newForgeProviderFactory(def)
-	case AgentDevin:
-		return newDevinProviderFactory(def)
-	case AgentHermes:
-		return newHermesProviderFactory(def)
-	case AgentAugureDesktop:
-		return newAugureDesktopProviderFactory(def)
-	case AgentGrok:
-		return newGrokProviderFactory(def)
-	case AgentFactory:
-		return newFactoryProviderFactory(def)
-	case AgentGoose:
-		return newGooseProviderFactory(def)
-	case AgentIflow:
-		return newIflowProviderFactory(def)
-	case AgentGptme:
-		return newGptmeProviderFactory(def)
-	case AgentGemini:
-		return newGeminiProviderFactory(def)
-	case AgentGeminiApps, AgentGrokWeb:
-		return newImportOnlyProviderFactory(def)
-	case AgentKimi:
-		return newKimiProviderFactory(def)
-	case AgentKimiWork:
-		return newKimiWorkProviderFactory(def)
-	case AgentKiro:
-		return newKiroProviderFactory(def)
-	case AgentKiroIDE:
-		return newKiroIDEProviderFactory(def)
-	case AgentKilo:
-		return newKiloProviderFactory(def)
-	case AgentKiloLegacy:
-		return newKiloLegacyProviderFactory(def)
-	case AgentMiMoCode:
-		return newMiMoCodeProviderFactory(def)
-	case AgentIcodemate:
-		return newIcodemateProviderFactory(def)
-	case AgentOpenHands:
-		return newOpenHandsProviderFactory(def)
-	case AgentOpenCode:
-		return newOpenCodeProviderFactory(def)
-	case AgentOpenCodeReview:
-		return newOpenCodeReviewProviderFactory(def)
-	case AgentOMP, AgentOMO, AgentStepCode, AgentDirectAPI:
-		return newPiProviderFactory(def)
-	case AgentOpenClaw:
-		return newOpenClawProviderFactory(def)
-	case AgentPiebald:
-		return newPiebaldProviderFactory(def)
-	case AgentPoolside:
-		return newPoolsideProviderFactory(def)
-	case AgentPi:
-		return newPiProviderFactory(def)
-	case AgentFx:
-		return newFxProviderFactory(def)
-	case AgentTau:
-		return newTauProviderFactory(def)
-	case AgentMusePersonal:
-		return newMusePersonalProviderFactory(def)
-	case AgentMuse:
-		return newMuseProviderFactory(def)
-	case AgentPrimeAgent:
-		return newPiProviderFactory(def)
-	case AgentPositron:
-		return newPositronProviderFactory(def)
-	case AgentPositAssistant:
-		return newPositAssistantProviderFactory(def)
-	case AgentQClaw:
-		return newQClawProviderFactory(def)
-	case AgentQwen:
-		return newQwenProviderFactory(def)
-	case AgentQwenPaw:
-		return newQwenPawProviderFactory(def)
-	case AgentQoder:
-		return newQoderProviderFactory(def)
-	case AgentEvener:
-		return newEvenerProviderFactory(def)
-	case AgentReasonix:
-		return newReasonixProviderFactory(def)
-	case AgentOmnigent:
-		return newOmnigentProviderFactory(def)
-	case AgentShelley:
-		return newShelleyProviderFactory(def)
-	case AgentVSCopilot:
-		return newVisualStudioCopilotProviderFactory(def)
-	case AgentVSCodeCopilot:
-		return newVSCodeCopilotProviderFactory(def)
-	case AgentWindsurf:
-		return newWindsurfProviderFactory(def)
-	case AgentTrae:
-		return newTraeProviderFactory(def)
-	case AgentVibe:
-		return newVibeProviderFactory(def)
-	case AgentZCode:
-		return newZcodeProviderFactory(def)
-	case AgentWarp:
-		return newWarpProviderFactory(def)
-	case AgentWorkBuddy:
-		return newWorkBuddyProviderFactory(def)
-	case AgentCodeBuddy:
-		return newCodeBuddyProviderFactory(def)
-	case AgentZencoder:
-		return newZencoderProviderFactory(def)
-	case AgentZed:
-		return newZedProviderFactory(def)
-	case AgentRooCode:
-		return newRooCodeProviderFactory(def)
-	case AgentCline:
-		return newClineProviderFactory(def)
-	case AgentCodebuff:
-		return newCodebuffProviderFactory(def)
-	default:
-		panic("missing provider factory for " + string(def.Type))
-	}
-}
-
-// ProviderFactoryByType returns the factory for an agent type.
-func ProviderFactoryByType(t AgentType) (ProviderFactory, bool) {
-	for _, factory := range ProviderFactories() {
-		if factory.Definition().Type == t {
-			return factory, true
-		}
-	}
-	return nil, false
-}
-
 // ProviderSupportsGitBranch reports whether the provider's parser extracts
 // git branch metadata directly from its source format.
 func ProviderSupportsGitBranch(t AgentType) bool {
-	factory, ok := ProviderFactoryByType(t)
-	if !ok && t == AgentFreebuff {
-		factory, ok = ProviderFactoryByType(AgentCodebuff)
+	if t == AgentFreebuff {
+		t = AgentCodebuff
 	}
-	if !ok || factory == nil {
-		return false
-	}
-	return factory.Capabilities().Content.GitBranch == CapabilitySupported
+	def, ok := AgentByType(t)
+	return ok && def.GitBranch
 }
 
 // GitBranchSupportingAgents returns every agent type whose parser extracts
 // git branch metadata directly from its source format.
 func GitBranchSupportingAgents() []AgentType {
 	var agents []AgentType
-	for _, factory := range ProviderFactories() {
-		if factory == nil {
+	for _, def := range Registry {
+		if !def.GitBranch {
 			continue
 		}
-		if factory.Capabilities().Content.GitBranch == CapabilitySupported {
-			t := factory.Definition().Type
-			agents = append(agents, t)
-			if t == AgentCodebuff {
-				agents = append(agents, AgentFreebuff)
-			}
+		agents = append(agents, def.Type)
+		if def.Type == AgentCodebuff {
+			agents = append(agents, AgentFreebuff)
 		}
 	}
 	return agents
 }
 
-// NewProvider constructs a config-bound provider for an agent type.
-func NewProvider(t AgentType, cfg ProviderConfig) (Provider, bool) {
-	factory, ok := ProviderFactoryByType(t)
-	if !ok {
-		return nil, false
-	}
-	return factory.NewProvider(cfg), true
-}
-
-func cloneAgentDef(def AgentDef) AgentDef {
+func CloneAgentDef(def AgentDef) AgentDef {
 	def.DefaultDirs = append([]string(nil), def.DefaultDirs...)
 	def.WatchSubdirs = append([]string(nil), def.WatchSubdirs...)
 	return def

@@ -14,6 +14,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/webchat"
 )
 
 // ImportStats reports the outcome of an import operation.
@@ -153,13 +155,13 @@ func ImportClaudeAIWithOptions(
 		}
 	}()
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentClaudeAI, parser.ProviderConfig{},
 	)
 	if !ok {
 		return stats, errors.New("claude.ai provider unavailable")
 	}
-	exporter, ok := provider.(parser.ClaudeAIExportParser)
+	exporter, ok := provider.(webchat.ClaudeAIExportParser)
 	if !ok {
 		return stats, errors.New("claude.ai provider does not support exports")
 	}
@@ -411,13 +413,13 @@ func ImportChatGPTWithOptions(
 		resolver.drop = localDB.ToolResultImages() == config.ToolResultImagesDrop
 	}
 
-	provider, ok := parser.NewProvider(
+	provider, ok := providers.New(
 		parser.AgentChatGPT, parser.ProviderConfig{},
 	)
 	if !ok {
 		return stats, errors.New("chatgpt provider unavailable")
 	}
-	exporter, ok := provider.(parser.ChatGPTExportParser)
+	exporter, ok := provider.(webchat.ChatGPTExportParser)
 	if !ok {
 		return stats, errors.New("chatgpt provider does not support exports")
 	}

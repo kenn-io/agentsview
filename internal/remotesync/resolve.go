@@ -11,6 +11,16 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/parser/cline"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/cursor"
+	"go.kenn.io/agentsview/internal/parser/gemini"
+	"go.kenn.io/agentsview/internal/parser/muse"
+	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/parser/windsurf"
+	"go.kenn.io/agentsview/internal/parser/zed"
 )
 
 // ResolveTargets resolves the advertised target set for every
@@ -27,7 +37,7 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 	providerExtraFiles := make(map[parser.AgentType][]string)
 	codexIndexFiles := make(map[string][]string)
 	var forbiddenRoots, unsupportedAgents []string
-	for _, factory := range parser.ProviderFactories() {
+	for _, factory := range providers.Factories() {
 		def := factory.Definition()
 		resolvedDirs := cfg.ResolveDirs(def.Type)
 		if def.RemoteHostSyncBlocked() {
@@ -44,10 +54,10 @@ func ResolveTargets(ctx context.Context, cfg config.Config) (TargetSet, error) {
 			}
 			continue
 		}
-		var metadata parser.CodexMetadata
+		var metadata codex.CodexMetadata
 		if def.Type == parser.AgentCodex {
 			provider := factory.NewProvider(parser.ProviderConfig{Roots: resolvedDirs, MetadataDirs: cfg.ProviderMetadata[def.Type]})
-			metadata = provider.(parser.CodexMetadataProvider).Metadata()
+			metadata = provider.(codex.CodexMetadataProvider).Metadata()
 		}
 		for _, dir := range resolvedDirs {
 			// Remote imports assign the serving host to every transported root.
@@ -235,7 +245,7 @@ func resolveFileScopedTarget(ctx context.Context, agent parser.AgentType, root s
 	if err != nil || !ok {
 		return "", nil, err
 	}
-	provider, ok := parser.NewProvider(agent, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(agent, parser.ProviderConfig{Roots: []string{root}})
 	if !ok {
 		return "", nil, nil
 	}
@@ -456,9 +466,9 @@ func appendUniqueForbiddenRoot(roots []string, root string) []string {
 }
 
 func resolveAntigravityTargets(agent parser.AgentType, root string) ([]string, error) {
-	expand := parser.ExpandAntigravityRoot
+	expand := antigravity.ExpandAntigravityRoot
 	if agent == parser.AgentAntigravityCLI {
-		expand = parser.ExpandAntigravityCLIRoot
+		expand = antigravity.ExpandAntigravityCLIRoot
 	}
 	homes, err := expand(root)
 	// IDE sync keeps readable homes when a sibling cannot be inspected.
@@ -571,7 +581,7 @@ func resolveAgentHasOnDiskSource(def parser.AgentDef) bool {
 	}
 	switch parser.ProviderMigrationModes()[def.Type] {
 	case parser.ProviderMigrationProviderAuthoritative:
-		_, ok := parser.ProviderFactoryByType(def.Type)
+		_, ok := providers.FactoryByType(def.Type)
 		return ok
 	default:
 		return false
@@ -582,7 +592,7 @@ func resolveAiderTargets(ctx context.Context, root string) ([]string, error) {
 	if isAiderUnsafeRoot(root) {
 		return nil, nil
 	}
-	provider, ok := parser.NewProvider(parser.AgentAider, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentAider, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	if !ok {
@@ -599,7 +609,7 @@ func resolveAiderTargets(ctx context.Context, root string) ([]string, error) {
 	out := make([]string, 0, len(sources))
 	for _, source := range sources {
 		path := providerDiscoveredPath(source)
-		if filepath.Base(path) == parser.AiderHistoryFileName() {
+		if filepath.Base(path) == aider.AiderHistoryFileName() {
 			out = append(out, path)
 		}
 	}
@@ -632,7 +642,7 @@ func resolveRooCodeTarget(ctx context.Context, root string) (string, []string, e
 	if err != nil || !ok {
 		return "", nil, err
 	}
-	provider, ok := parser.NewProvider(parser.AgentRooCode, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentRooCode, parser.ProviderConfig{
 		Roots: []string{targetRoot},
 	})
 	if !ok {
@@ -693,7 +703,7 @@ func resolveClineTarget(ctx context.Context, root string) (string, []string, err
 	if err != nil || !sessionsExist {
 		return "", nil, err
 	}
-	provider, ok := parser.NewProvider(parser.AgentCline, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCline, parser.ProviderConfig{
 		Roots: []string{targetRoot},
 	})
 	if !ok {
@@ -739,7 +749,7 @@ func resolveClineTarget(ctx context.Context, root string) (string, []string, err
 			if entry.IsDir() {
 				continue
 			}
-			if parser.IsClineTeammateMessagesFile(sessionID, entry.Name()) {
+			if cline.IsClineTeammateMessagesFile(sessionID, entry.Name()) {
 				teammatePath := filepath.Join(dir, entry.Name())
 				regular, err := statRegularRemoteSyncFile(teammatePath)
 				if err != nil {
@@ -766,7 +776,7 @@ func resolveKiloLegacyTarget(ctx context.Context, root string) (string, []string
 	if err != nil || !ok {
 		return "", nil, err
 	}
-	provider, ok := parser.NewProvider(parser.AgentKiloLegacy, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentKiloLegacy, parser.ProviderConfig{
 		Roots: []string{targetRoot},
 	})
 	if !ok {
@@ -871,7 +881,7 @@ func resolveZedTarget(root string) (string, []string, error) {
 	if err != nil || !ok {
 		return "", nil, err
 	}
-	dbPath := filepath.Join(root, parser.ZedThreadsDBRelPath)
+	dbPath := filepath.Join(root, zed.ZedThreadsDBRelPath)
 	ok, err = curatedFileOrMissing(root, dbPath)
 	if err != nil || !ok {
 		return "", nil, err
@@ -940,7 +950,7 @@ func resolveWindsurfFiles(workspaceRoot string) []string {
 			continue
 		}
 		workspaceDir := filepath.Join(workspaceRoot, entry.Name())
-		dbPath := filepath.Join(workspaceDir, parser.WindsurfStateDBName)
+		dbPath := filepath.Join(workspaceDir, windsurf.WindsurfStateDBName)
 		if !regularRemoteSyncFile(dbPath) {
 			continue
 		}
@@ -1161,7 +1171,7 @@ func kiloLegacySessionFileShape(rel string) bool {
 // validClineSessionID reports whether sessionID is safe to discover, sync,
 // and archive without introducing path traversal or escaping separators.
 func validClineSessionID(sessionID string) bool {
-	return parser.ValidClineSessionID(sessionID)
+	return cline.ValidClineSessionID(sessionID)
 }
 
 // clineSessionFileShape reports whether rel — a slash-separated path
@@ -1173,7 +1183,7 @@ func validClineSessionID(sessionID string) bool {
 // or "." are rejected, matching discovery's marker-directory skip.
 func clineSessionFileShape(root, rel string) bool {
 	cleanRoot := filepath.Clean(root)
-	sessionsDir := parser.ClineResolveSessionsDir(root)
+	sessionsDir := cline.ClineResolveSessionsDir(root)
 	isDirectSessionsRoot := sessionsDir == cleanRoot
 
 	parts := strings.Split(rel, "/")
@@ -1192,7 +1202,7 @@ func clineSessionFileShape(root, rel string) bool {
 	if !validClineSessionID(sessionID) {
 		return false
 	}
-	return filename == sessionID+".json" || filename == sessionID+".messages.json" || parser.IsClineTeammateMessagesFile(sessionID, filename)
+	return filename == sessionID+".json" || filename == sessionID+".messages.json" || cline.IsClineTeammateMessagesFile(sessionID, filename)
 }
 
 // authorizedStaleCuratedFile reports whether a curated file request
@@ -1338,7 +1348,7 @@ func vscodeWorkspaceChatVanished(
 func sessionFileShape(agent parser.AgentType, root, rel string) bool {
 	switch agent {
 	case parser.AgentMusePersonal:
-		return parser.MusePersonalSessionFileShape(rel)
+		return muse.MusePersonalSessionFileShape(rel)
 	case parser.AgentEvener:
 		parts := strings.Split(rel, "/")
 		validLayout := len(parts) == 4 && parts[0] == "projects" && parts[2] == "sessions" ||
@@ -1358,7 +1368,7 @@ func sessionFileShape(agent parser.AgentType, root, rel string) bool {
 	case parser.AgentCline:
 		return clineSessionFileShape(root, rel)
 	case parser.AgentCursor:
-		_, ok := parser.ParseCursorTranscriptRelPath(rel)
+		_, ok := cursor.ParseCursorTranscriptRelPath(rel)
 		return ok
 	case parser.AgentVSCodeCopilot:
 		parts := strings.Split(rel, "/")
@@ -1374,7 +1384,7 @@ func sessionFileShape(agent parser.AgentType, root, rel string) bool {
 		}
 		return false
 	case parser.AgentZed:
-		return filepath.ToSlash(filepath.Clean(rel)) == parser.ZedThreadsDBRelPath
+		return filepath.ToSlash(filepath.Clean(rel)) == zed.ZedThreadsDBRelPath
 	default:
 		return rooCodeSessionFileShape(rel)
 	}
@@ -1642,13 +1652,13 @@ func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 	parts := strings.Split(filepath.ToSlash(rel), "/")
 	switch agent {
 	case parser.AgentGemini:
-		return parser.GeminiSessionEntry(parts, dir)
+		return gemini.GeminiSessionEntry(parts, dir)
 	case parser.AgentOpenCode:
 		if parts[0] == "storage" {
 			return dir || len(parts) > 1
 		}
 		return len(parts) == 1 && !dir && parser.OpenCodeDatabaseEntry(parts[0])
 	default:
-		return parser.AntigravitySessionEntry(agent, parts[0], dir || len(parts) > 1)
+		return antigravity.AntigravitySessionEntry(agent, parts[0], dir || len(parts) > 1)
 	}
 }

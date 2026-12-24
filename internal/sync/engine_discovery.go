@@ -14,6 +14,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/visualstudio"
 )
 
 func dedupeDiscoveredFiles(
@@ -77,7 +79,7 @@ func preferDiscoveredFile(
 ) bool {
 	if candidate.Agent == current.Agent && isCodexFormatAgent(candidate.Agent) {
 		if candidate.Agent == parser.AgentCodex && candidate.ProviderSource != nil && current.ProviderSource != nil {
-			if preferred, compared := parser.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
+			if preferred, compared := codex.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
 				return preferred
 			}
 		}
@@ -384,9 +386,9 @@ func (e *Engine) visualStudioCopilotMissingVS2026PollSources(
 				continue
 			}
 			seenHints[hint] = struct{}{}
-			container, conversationID, ok := parser.SplitVisualStudioCopilotVirtualPath(hint)
+			container, conversationID, ok := visualstudio.SplitVisualStudioCopilotVirtualPath(hint)
 			if !ok ||
-				!parser.IsVisualStudioCopilotVS2026SessionPath(container) {
+				!visualstudio.IsVisualStudioCopilotVS2026SessionPath(container) {
 				continue
 			}
 			if _, ok := currentSources[hint]; ok {

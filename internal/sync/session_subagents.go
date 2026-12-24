@@ -6,12 +6,13 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 )
 
 // ErrSessionRefreshNotStarted means the parent refresh could not acquire the lock.
 var ErrSessionRefreshNotStarted = errors.New("session refresh did not start")
 
-var subagentTranscriptPaths = parser.ClaudeSubagentTranscriptPaths
+var subagentTranscriptPaths = claude.ClaudeSubagentTranscriptPaths
 
 // SyncSessionWithSubagentsContext refreshes one session and the candidate
 // Claude subagent transcripts in its root tree. Child discovery still runs

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
@@ -21,10 +22,10 @@ func writeAiderRepoSession(t *testing.T, root, repo, prompt string) (path, id st
 
 	repoDir := filepath.Join(root, repo)
 	require.NoError(t, os.MkdirAll(repoDir, 0o755))
-	path = filepath.Join(repoDir, parser.AiderHistoryFileName())
+	path = filepath.Join(repoDir, aider.AiderHistoryFileName())
 	body := "# aider chat started at 2026-06-09 14:01:00\n#### " + prompt + "  \nanswer\n"
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o644))
-	rawID, ok := parser.AiderRawIDAt(path, 0)
+	rawID, ok := aider.AiderRawIDAt(path, 0)
 	require.True(t, ok)
 	return path, "aider:" + rawID
 }

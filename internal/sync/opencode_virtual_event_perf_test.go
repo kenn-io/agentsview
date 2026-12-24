@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
 	syncengine "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -87,7 +88,7 @@ func TestOpenCodeVirtualEventReconcilesRemovedMember(t *testing.T) {
 			t.Cleanup(engine.Close)
 
 			require.Equal(t, count, engine.SyncAll(t.Context(), nil).Synced)
-			path := parser.OpenCodeSQLiteVirtualPath(ocPath, "ses00000")
+			path := opencode.OpenCodeSQLiteVirtualPath(ocPath, "ses00000")
 			require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
 			assertMessageContent(t, database, "opencode:ses00000", "prompt", "answer")
 
@@ -135,7 +136,7 @@ func BenchmarkOpenCodeVirtualEventSyncPath(b *testing.B) {
 				})
 				b.Cleanup(engine.Close)
 				require.Equal(b, count, engine.SyncAll(b.Context(), nil).Synced)
-				paths := []string{parser.OpenCodeSQLiteVirtualPath(ocPath, "ses00000")}
+				paths := []string{opencode.OpenCodeSQLiteVirtualPath(ocPath, "ses00000")}
 
 				b.ReportAllocs()
 				b.ResetTimer()

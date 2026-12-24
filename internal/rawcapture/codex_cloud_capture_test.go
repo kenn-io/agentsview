@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/codexcloud/mirror"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/zstdframe"
 )
 
@@ -34,7 +35,7 @@ func TestCapturerReplacesCodexCloudMirrorAfterTornTail(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, appendFile(path, string(frame[:len(frame)/2])))
 
-	provider, ok := parser.NewProvider(parser.AgentCodexCloud, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentCodexCloud, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)

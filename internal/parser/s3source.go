@@ -33,9 +33,9 @@ type S3Object struct {
 }
 
 var (
-	listS3Objects    = listS3
+	ListS3Objects    = listS3
 	fetchS3Object    = fetchS3ObjectDefault
-	statS3Object     = statS3ObjectDefault
+	StatS3ObjectFunc = statS3ObjectDefault
 	s3EndpointRegion = regexp.MustCompile(`^s3(?:-fips)?(?:\.dualstack)?[.-]([a-z]+(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com(?:\.cn)?$`)
 )
 
@@ -278,7 +278,7 @@ func FetchS3ObjectContext(ctx context.Context, uri string) (io.ReadCloser, error
 
 // StatS3Object returns durable object metadata for an s3:// URI.
 func StatS3Object(uri string) (S3Object, error) {
-	return statS3Object(uri)
+	return StatS3ObjectFunc(uri)
 }
 
 func statS3ObjectDefault(uri string) (S3Object, error) {
@@ -301,20 +301,20 @@ func statS3ObjectDefault(uri string) (S3Object, error) {
 	}, nil
 }
 
-func s3RelativePath(root, uri string) (string, bool) {
+func S3RelativePath(root, uri string) (string, bool) {
 	prefix := strings.TrimSuffix(root, "/") + "/"
 	rel := strings.TrimPrefix(uri, prefix)
 	return rel, rel != uri
 }
 
-// s3MachineFromRoot derives the source machine from an s3:// session root laid
+// S3MachineForProvider derives the source machine from an s3:// session root laid
 // out as .../<machine>/raw/<provider>, i.e. the path segment immediately
 // preceding the "raw/<provider>" boundary. provider is the agent's path segment
 // (string(Agent)), so the rule generalizes to any agent that adopts the same
 // layout rather than being limited to Claude/Codex. Returns "" when not found,
 // so callers fall back to the agentsview host machine name. This mirrors the
 // host prefix that remote sync attaches to pulled sessions.
-func s3MachineFromRoot(root, provider string) string {
+func S3MachineForProvider(root, provider string) string {
 	// segs[0] is the bucket, so "raw" must be at index >= 2 for the
 	// preceding segment to be a machine directory rather than the bucket.
 	segs := strings.Split(strings.TrimPrefix(root, "s3://"), "/")
@@ -328,17 +328,17 @@ func s3MachineFromRoot(root, provider string) string {
 
 // S3MachineFromRoot returns the machine identity used by S3 discovery.
 func S3MachineFromRoot(root string, agent AgentType) string {
-	return s3MachineFromRoot(root, string(agent))
+	return S3MachineForProvider(root, string(agent))
 }
 
-func pathBase(p string) string {
+func PathBase(p string) string {
 	if _, after, ok := strings.CutLast(p, "/"); ok {
 		return after
 	}
 	return p
 }
 
-func foldS3ObjectMetadata(obj, extra S3Object) S3Object {
+func FoldS3ObjectMetadata(obj, extra S3Object) S3Object {
 	obj.Size += extra.Size
 	if extra.LastModified.After(obj.LastModified) {
 		obj.LastModified = extra.LastModified
@@ -421,11 +421,11 @@ type S3DiscoveredSource struct {
 	TranscriptMtimeNS int64
 }
 
-// s3SourceRefFromDiscoveredFile builds the SourceRef for an s3:// session object
+// S3SourceRefFromDiscoveredFile builds the SourceRef for an s3:// session object
 // enumerated by a source set's discovery. The s3 URI is the stable identity
 // across Key, DisplayPath, and FingerprintKey, and the durable object metadata
 // rides in the Opaque payload for the engine to thread into the DiscoveredFile.
-func s3SourceRefFromDiscoveredFile(root string, file DiscoveredFile) SourceRef {
+func S3SourceRefFromDiscoveredFile(root string, file DiscoveredFile) SourceRef {
 	return SourceRef{
 		Provider:       file.Agent,
 		ConfiguredRoot: root,
@@ -463,22 +463,22 @@ type S3SessionScanner struct {
 	Sidecars func(all []S3Object) func(uri string) []S3Object
 }
 
-// s3PrefixScan is the shared S3 discovery body for the
+// S3PrefixScan is the shared S3 discovery body for the
 // .../<machine>/raw/<provider> layout. Providers reuse it by supplying an
 // S3SessionScanner with their own Keep/Project predicates.
-func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
-	objects, err := listS3Objects(root)
+func S3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
+	objects, err := ListS3Objects(root)
 	if err != nil {
 		return nil
 	}
-	machine := s3MachineFromRoot(root, string(scan.Agent))
+	machine := S3MachineForProvider(root, string(scan.Agent))
 	var sidecars func(string) []S3Object
 	if scan.Sidecars != nil {
 		sidecars = scan.Sidecars(objects)
 	}
 	var out []DiscoveredFile
 	for _, obj := range objects {
-		rel, ok := s3RelativePath(root, obj.URI)
+		rel, ok := S3RelativePath(root, obj.URI)
 		if !ok {
 			continue
 		}
@@ -489,7 +489,7 @@ func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 		source := obj
 		if sidecars != nil {
 			for _, sidecar := range sidecars(obj.URI) {
-				source = foldS3ObjectMetadata(source, sidecar)
+				source = FoldS3ObjectMetadata(source, sidecar)
 			}
 		}
 		project := ""
@@ -511,7 +511,7 @@ func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 	return out
 }
 
-func s3URIWithLast(parts []string, last string) string {
+func S3URIWithLast(parts []string, last string) string {
 	out := make([]string, 0, len(parts)+1)
 	out = append(out, parts...)
 	out = append(out, last)

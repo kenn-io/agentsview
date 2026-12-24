@@ -17,6 +17,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/crush"
+	"go.kenn.io/agentsview/internal/parser/forge"
+	"go.kenn.io/agentsview/internal/parser/piebald"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -106,7 +110,7 @@ func TestProviderParserRunsRegisteredClaudeParserWithoutLeakingMaterializedPath(
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, materialized.Cleanup()) }()
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	parsed, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -161,7 +165,7 @@ func TestProviderParserHostedParseKeepsClaudeProjectLexicalForHostileCwd(t *test
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	parsed, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -187,8 +191,8 @@ func TestProviderParserHostedParseKeepsDBBackedProjectLexicalForHostileCwd(t *te
 		"conv-001": "2026-05-02 09:58:15",
 	}, hostileCwd)
 	dbRef := objectRefForBytes(t, dbBytes)
-	manifest := parserTestManifest(t, parser.AgentForge, parser.ForgeDBFilename, []rawsync.Entry{{
-		Path: parser.ForgeDBFilename, Type: "file", Length: int64(len(dbBytes)),
+	manifest := parserTestManifest(t, parser.AgentForge, forge.ForgeDBFilename, []rawsync.Entry{{
+		Path: forge.ForgeDBFilename, Type: "file", Length: int64(len(dbBytes)),
 		Objects: []rawsync.ObjectRef{dbRef},
 	}})
 	materialized, err := (Materializer{
@@ -197,7 +201,7 @@ func TestProviderParserHostedParseKeepsDBBackedProjectLexicalForHostileCwd(t *te
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	parsed, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -471,7 +475,7 @@ func TestProviderParserHostedParseMatchesLocalPersistedToolResults(t *testing.T)
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(transcriptPath, []byte(transcript), 0o644))
 
-	localProvider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{
+	localProvider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{
 		Roots: []string{clientRoot}, Machine: "hosted-worker",
 	})
 	require.True(t, ok)
@@ -498,7 +502,7 @@ func TestProviderParserHostedParseMatchesLocalPersistedToolResults(t *testing.T)
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -593,7 +597,7 @@ func TestProviderParserHostedParseMatchesLocalBackgroundForkLineage(t *testing.T
 	require.NoError(t, os.WriteFile(origPath, []byte(origContent), 0o644))
 	require.NoError(t, os.WriteFile(forkPath, []byte(forkContent), 0o644))
 
-	localProvider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{
+	localProvider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{
 		Roots: []string{clientRoot}, Machine: "hosted-worker",
 	})
 	require.True(t, ok)
@@ -628,7 +632,7 @@ func TestProviderParserHostedParseMatchesLocalBackgroundForkLineage(t *testing.T
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -727,7 +731,7 @@ func TestProviderParserHostedCodexAliasHomeMetadata(t *testing.T) {
 				indexMtime := mtime.Add(time.Duration(idx.minute) * time.Minute)
 				require.NoError(t, os.Chtimes(indexPath, indexMtime, indexMtime))
 			}
-			provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+			provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 				Roots: []string{root}, MetadataDirs: map[string][]string{root: dirs},
 			})
 			require.True(t, ok)
@@ -744,7 +748,7 @@ func TestProviderParserHostedCodexAliasHomeMetadata(t *testing.T) {
 			}).Materialize(t.Context(), manifest)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-			dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+			dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 			require.NoError(t, err)
 
 			hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -771,7 +775,7 @@ func TestProviderParserHostedCodexOrphanPreservesHistory(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "child answer", "2026-01-01T10:00:02Z"),
 	)
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	sources, err := provider.Discover(t.Context())
 	require.NoError(t, err)
@@ -782,7 +786,7 @@ func TestProviderParserHostedCodexOrphanPreservesHistory(t *testing.T) {
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -904,7 +908,7 @@ func testProviderParserHostedCodexForkLineage(
 		))
 	}
 
-	localProvider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	localProvider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots: roots, Machine: "hosted-worker",
 	})
 	require.True(t, ok)
@@ -929,7 +933,7 @@ func testProviderParserHostedCodexForkLineage(
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -968,7 +972,7 @@ func TestProviderParserRejectsMiskeyedCodexManifest(t *testing.T) {
 		sourceID, "/work/project", "codex_cli_rs", "2026-09-09T10:00:00Z",
 	)))
 	require.NoError(t, os.WriteFile(sourcePath, contents, 0o600))
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{
 		Roots: []string{clientRoot},
 	})
 	require.True(t, ok)
@@ -986,7 +990,7 @@ func TestProviderParserRejectsMiskeyedCodexManifest(t *testing.T) {
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	_, err = dispatch.Parse(t.Context(), manifest, materialized)
@@ -1004,9 +1008,9 @@ func TestProviderParserRejectsMiskeyedDatabaseManifest(t *testing.T) {
 		"conv-001": "2026-05-02 09:58:15",
 	})
 	require.NoError(t, os.WriteFile(
-		filepath.Join(clientRoot, parser.ForgeDBFilename), contents, 0o600,
+		filepath.Join(clientRoot, forge.ForgeDBFilename), contents, 0o600,
 	))
-	provider, ok := parser.NewProvider(parser.AgentForge, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentForge, parser.ProviderConfig{
 		Roots: []string{clientRoot},
 	})
 	require.True(t, ok)
@@ -1017,7 +1021,7 @@ func TestProviderParserRejectsMiskeyedDatabaseManifest(t *testing.T) {
 		t, parser.AgentForge, provider, discovery.Sources[0],
 	)
 	manifest = parserTestManifest(
-		t, parser.AgentForge, parser.PiebaldDBFilename, manifest.Manifest.Entries,
+		t, parser.AgentForge, piebald.PiebaldDBFilename, manifest.Manifest.Entries,
 	)
 	materialized, err := (Materializer{
 		Store:   &materializerStore{objects: objects},
@@ -1025,7 +1029,7 @@ func TestProviderParserRejectsMiskeyedDatabaseManifest(t *testing.T) {
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	_, err = dispatch.Parse(t.Context(), manifest, materialized)
@@ -1080,7 +1084,7 @@ func TestProviderParserMatchSelectsPrimarySourceWhenSiblingPlansShareEntries(t *
 		[]byte(chain("fork-3333", "later question", "later answer")), 0o644,
 	))
 
-	localProvider, ok := parser.NewProvider(parser.AgentClaude, parser.ProviderConfig{
+	localProvider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{
 		Roots: []string{clientRoot}, Machine: "hosted-worker",
 	})
 	require.True(t, ok)
@@ -1103,7 +1107,7 @@ func TestProviderParserMatchSelectsPrimarySourceWhenSiblingPlansShareEntries(t *
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -1164,7 +1168,7 @@ func TestProviderParserHandlesTombstoneWithoutInvokingProvider(t *testing.T) {
 		Kind:             rawsync.ManifestTombstone,
 	}, rawsync.DefaultManifestLimits())
 	require.NoError(t, err)
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	parsed, err := dispatch.Parse(t.Context(), manifest, nil)
@@ -1446,8 +1450,8 @@ func TestProviderParserParsesEveryForgeSessionFromMaterializedSnapshot(t *testin
 	})
 	dbRef := objectRefForBytes(t, dbBytes)
 	sourceModTime := time.Date(2026, 8, 13, 11, 0, 0, 987654321, time.UTC)
-	manifest := parserTestManifest(t, parser.AgentForge, parser.ForgeDBFilename, []rawsync.Entry{{
-		Path:      parser.ForgeDBFilename,
+	manifest := parserTestManifest(t, parser.AgentForge, forge.ForgeDBFilename, []rawsync.Entry{{
+		Path:      forge.ForgeDBFilename,
 		Type:      "file",
 		Length:    int64(len(dbBytes)),
 		ModTimeNS: sourceModTime.UnixNano(),
@@ -1461,7 +1465,7 @@ func TestProviderParserParsesEveryForgeSessionFromMaterializedSnapshot(t *testin
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, materialized.Cleanup()) }()
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	parsed, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -1477,9 +1481,9 @@ func TestProviderParserParsesEveryForgeSessionFromMaterializedSnapshot(t *testin
 	assert.Equal(t, "forge:conv-001", first.Session.ID)
 	assert.Equal(t, "forge:conv-002", second.Session.ID)
 	assert.Equal(t, parser.AgentForge, first.Session.Agent)
-	assert.Equal(t, parser.ForgeDBFilename+"#conv-001", first.Session.File.Path,
+	assert.Equal(t, forge.ForgeDBFilename+"#conv-001", first.Session.File.Path,
 		"each logical session must keep a stable per-session virtual identity")
-	assert.Equal(t, parser.ForgeDBFilename+"#conv-002", second.Session.File.Path)
+	assert.Equal(t, forge.ForgeDBFilename+"#conv-002", second.Session.File.Path)
 	assert.NotContains(t, first.Session.File.Path, materialized.Root())
 	assert.Equal(t, int(2), first.Session.MessageCount)
 	assert.Equal(t, int(2), second.Session.MessageCount)
@@ -1495,8 +1499,8 @@ func TestProviderParserHandlesEmptyForgeSnapshot(t *testing.T) {
 	t.Parallel()
 	dbBytes := forgeSnapshotFixture(t, nil)
 	dbRef := objectRefForBytes(t, dbBytes)
-	manifest := parserTestManifest(t, parser.AgentForge, parser.ForgeDBFilename, []rawsync.Entry{{
-		Path:    parser.ForgeDBFilename,
+	manifest := parserTestManifest(t, parser.AgentForge, forge.ForgeDBFilename, []rawsync.Entry{{
+		Path:    forge.ForgeDBFilename,
 		Type:    "file",
 		Length:  int64(len(dbBytes)),
 		Objects: []rawsync.ObjectRef{dbRef},
@@ -1507,7 +1511,7 @@ func TestProviderParserHandlesEmptyForgeSnapshot(t *testing.T) {
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, materialized.Cleanup()) }()
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	parsed, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -1554,10 +1558,10 @@ func TestProviderParserPreservesCrushProjectAndArchivePolicy(t *testing.T) {
 	registry := fmt.Sprintf(`{"projects":[{"path":%q,"data_dir":%q}]}`,
 		filepath.ToSlash(projectDir), filepath.ToSlash(dataDir))
 	require.NoError(t, os.WriteFile(
-		filepath.Join(registryDir, parser.CrushProjectsFileName),
+		filepath.Join(registryDir, crush.CrushProjectsFileName),
 		[]byte(registry), 0o600,
 	))
-	provider, ok := parser.NewProvider(parser.AgentCrush, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentCrush, parser.ProviderConfig{
 		Roots: []string{registryDir}, Machine: "hosted-worker",
 	})
 	require.True(t, ok)
@@ -1573,7 +1577,7 @@ func TestProviderParserPreservesCrushProjectAndArchivePolicy(t *testing.T) {
 	}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 
 	hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
@@ -1650,7 +1654,7 @@ func forgeSnapshotFixtureWithCwd(
 ) []byte {
 	t.Helper()
 
-	dbPath := filepath.Join(t.TempDir(), parser.ForgeDBFilename)
+	dbPath := filepath.Join(t.TempDir(), forge.ForgeDBFilename)
 	db, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	_, err = db.ExecContext(t.Context(), `CREATE TABLE conversations (
@@ -1740,7 +1744,7 @@ func TestProviderParserHostedEvenerMatchesLocal(t *testing.T) {
 				if directSessionsRoot {
 					root = sessions
 				}
-				provider, ok := parser.NewProvider(parser.AgentEvener, parser.ProviderConfig{Roots: []string{root}})
+				provider, ok := providers.New(parser.AgentEvener, parser.ProviderConfig{Roots: []string{root}})
 				require.True(t, ok)
 				source, found, err := provider.FindSource(t.Context(), parser.FindSourceRequest{RawSessionID: "session"})
 				require.NoError(t, err)
@@ -1759,7 +1763,7 @@ func TestProviderParserHostedEvenerMatchesLocal(t *testing.T) {
 				materialized, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-				dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+				dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 				require.NoError(t, err)
 				hosted, err := dispatch.Parse(t.Context(), manifest, materialized)
 				require.NoError(t, err)
@@ -1786,7 +1790,7 @@ func TestProviderParserHostedCodexSkillNameStaysLexical(t *testing.T) {
 		`{"type":"response_item","timestamp":"2026-09-08T10:00:01Z","payload":{"type":"function_call","name":"exec_command","call_id":"call-1","arguments":`+strconv.Quote(args)+`}}`,
 	)
 	require.NoError(t, os.WriteFile(filepath.Join(root, "rollout-2026-09-08T10-00-00-"+id+".jsonl"), []byte(content), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
+	provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}})
 	require.True(t, ok)
 	discovery, err := parser.DiscoverRawCaptureSources(t.Context(), provider)
 	require.NoError(t, err)
@@ -1800,7 +1804,7 @@ func TestProviderParserHostedCodexSkillNameStaysLexical(t *testing.T) {
 	materialized, err := (Materializer{Store: &materializerStore{objects: objects}, BaseDir: t.TempDir(), MaxTotalBytes: 1 << 20}).Materialize(t.Context(), manifest)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, materialized.Cleanup()) })
-	dispatch, err := NewProviderParser(parser.ProviderFactories(), "hosted-worker")
+	dispatch, err := NewProviderParser(providers.Factories(), "hosted-worker")
 	require.NoError(t, err)
 	out, err := dispatch.Parse(t.Context(), manifest, materialized)
 	require.NoError(t, err)

@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/aider"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,13 +21,13 @@ func TestReconcileWatchRootsAiderOverlappingRootsReuseStableRunIdentity(t *testi
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
-	historyPath := filepath.Join(repo, parser.AiderHistoryFileName())
+	historyPath := filepath.Join(repo, aider.AiderHistoryFileName())
 	require.NoError(t, os.WriteFile(
 		historyPath,
 		[]byte("# aider chat started at 2026-06-09 14:01:00\n#### prompt  \nanswer\n"),
 		0o644,
 	))
-	expectedRawID, ok := parser.AiderRawIDAt(historyPath, 0)
+	expectedRawID, ok := aider.AiderRawIDAt(historyPath, 0)
 	require.True(t, ok)
 	expectedID := "aider:" + expectedRawID
 
@@ -71,7 +72,7 @@ func TestReconcileWatchRootsAiderScansOneLargeContainerOnce(t *testing.T) {
 		history.WriteString("  \nanswer\n")
 	}
 	require.NoError(t, os.WriteFile(
-		filepath.Join(repo, parser.AiderHistoryFileName()),
+		filepath.Join(repo, aider.AiderHistoryFileName()),
 		[]byte(history.String()), 0o644,
 	))
 	database := dbtest.OpenTestDB(t)
@@ -96,15 +97,15 @@ func TestReconcileWatchRootsAiderTombstonesDeletedVirtualRun(t *testing.T) {
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
-	historyPath := filepath.Join(repo, parser.AiderHistoryFileName())
+	historyPath := filepath.Join(repo, aider.AiderHistoryFileName())
 	firstRun := "# aider chat started at 2026-06-09 14:01:00\n" +
 		"#### keep this run  \nkept answer\n"
 	secondRun := "# aider chat started at 2026-06-09 15:30:00\n" +
 		"#### delete this run  \ndeleted answer\n"
 	require.NoError(t, os.WriteFile(historyPath, []byte(firstRun+secondRun), 0o644))
-	survivingRawID, ok := parser.AiderRawIDAt(historyPath, 0)
+	survivingRawID, ok := aider.AiderRawIDAt(historyPath, 0)
 	require.True(t, ok)
-	deletedRawID, ok := parser.AiderRawIDAt(historyPath, 1)
+	deletedRawID, ok := aider.AiderRawIDAt(historyPath, 1)
 	require.True(t, ok)
 	survivingID := "aider:" + survivingRawID
 	deletedID := "aider:" + deletedRawID
@@ -136,16 +137,16 @@ func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *tes
 	root := t.TempDir()
 	repo := filepath.Join(root, "repo")
 	require.NoError(t, os.MkdirAll(repo, 0o755))
-	historyPath := filepath.Join(repo, parser.AiderHistoryFileName())
+	historyPath := filepath.Join(repo, aider.AiderHistoryFileName())
 	runs := []string{
 		"# aider chat started at 2026-06-09 14:01:00\n#### first run  \nfirst answer\n",
 		"# aider chat started at 2026-06-09 15:30:00\n#### deleted run  \ndeleted answer\n",
 		"# aider chat started at 2026-06-09 16:45:00\n#### shifted run  \nshifted answer\n",
 	}
 	require.NoError(t, os.WriteFile(historyPath, []byte(strings.Join(runs, "")), 0o644))
-	deletedRawID, ok := parser.AiderRawIDAt(historyPath, 1)
+	deletedRawID, ok := aider.AiderRawIDAt(historyPath, 1)
 	require.True(t, ok)
-	shiftedRawID, ok := parser.AiderRawIDAt(historyPath, 2)
+	shiftedRawID, ok := aider.AiderRawIDAt(historyPath, 2)
 	require.True(t, ok)
 	deletedID := "aider:" + deletedRawID
 	shiftedID := "aider:" + shiftedRawID
@@ -172,17 +173,17 @@ func TestReconcileWatchRootsAiderTombstonesDeletedRunWhenPositionIsReused(t *tes
 	require.NotNil(t, shifted)
 	assert.Nil(t, shifted.DeletedAt)
 	require.NotNil(t, shifted.FilePath)
-	assert.Equal(t, parser.AiderVirtualPath(historyPath, 1), *shifted.FilePath)
+	assert.Equal(t, aider.AiderVirtualPath(historyPath, 1), *shifted.FilePath)
 }
 
 func TestAiderReparseKeepsPinnedReplyFragmentInTrash(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
-	path := filepath.Join(root, parser.AiderHistoryFileName())
+	path := filepath.Join(root, aider.AiderHistoryFileName())
 	const start = "# aider chat started at 2026-06-09 14:01:00\n\n#### explain  \nPlan:\n"
 	require.NoError(t, os.WriteFile(path, []byte(start+"\n#### Step 1  \nWrap the call.\n"), 0o644))
-	rawID, ok := parser.AiderRawIDAt(path, 0)
+	rawID, ok := aider.AiderRawIDAt(path, 0)
 	require.True(t, ok)
 	id := "aider:" + rawID
 	database := dbtest.OpenTestDB(t)
@@ -218,10 +219,10 @@ func TestAiderAppendKeepsPinnedRepeatedPrompt(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	root := t.TempDir()
-	path := filepath.Join(root, parser.AiderHistoryFileName())
+	path := filepath.Join(root, aider.AiderHistoryFileName())
 	const start = "# aider chat started at 2026-06-09 14:01:00\n\n#### explain  \nPlan:\n"
 	require.NoError(t, os.WriteFile(path, []byte(start), 0o644))
-	rawID, ok := parser.AiderRawIDAt(path, 0)
+	rawID, ok := aider.AiderRawIDAt(path, 0)
 	require.True(t, ok)
 	id := "aider:" + rawID
 	database := dbtest.OpenTestDB(t)

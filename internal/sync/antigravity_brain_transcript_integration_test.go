@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 )
 
@@ -29,7 +30,7 @@ func TestAntigravityBrainReadFailurePreservesArchive(t *testing.T) {
 				require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 				copyAntigravityCLITestSchemaTemplate(t, dbPath)
 			}
-			provider, ok := parser.NewProvider(parser.AgentAntigravity, parser.ProviderConfig{Roots: []string{root}})
+			provider, ok := providers.New(parser.AgentAntigravity, parser.ProviderConfig{Roots: []string{root}})
 			require.True(t, ok)
 			sources, err := provider.Discover(t.Context())
 			require.NoError(t, err)

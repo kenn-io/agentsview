@@ -13,11 +13,11 @@ func TestReconciliationCacheAddIntIncrementsEachKeyIndependently(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, cleanup()) })
 
-	first, err := reconciliationCacheAddInt(ctx, "first")
+	first, err := ReconciliationCacheAddInt(ctx, "first")
 	require.NoError(t, err)
-	second, err := reconciliationCacheAddInt(ctx, "first")
+	second, err := ReconciliationCacheAddInt(ctx, "first")
 	require.NoError(t, err)
-	other, err := reconciliationCacheAddInt(ctx, "other")
+	other, err := ReconciliationCacheAddInt(ctx, "other")
 	require.NoError(t, err)
 
 	assert.Equal(t, 0, first)

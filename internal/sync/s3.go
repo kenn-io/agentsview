@@ -12,9 +12,11 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/providers"
 )
 
-var findCodexS3ParentSessionObjects = parser.FindCodexS3ParentSessionObjects
+var findCodexS3ParentSessionObjects = codex.FindCodexS3ParentSessionObjects
 
 func s3SessionIDPrefix(machine string) string {
 	if machine == "" {
@@ -81,7 +83,7 @@ func safeS3TempRelPath(
 }
 
 func hydrateS3CodexSessionIndex(sessionPath, sessionURI string) (string, error) {
-	indexURI, ok := parser.CodexS3SessionIndexURI(sessionURI)
+	indexURI, ok := codex.CodexS3SessionIndexURI(sessionURI)
 	if !ok {
 		return "", nil
 	}
@@ -147,7 +149,7 @@ func hydrateS3CodexParent(
 	tempDir, childPath, configuredRoot, childURI string,
 	p parser.S3Provider,
 ) bool {
-	parentID, resolutionNeeded := parser.CodexReplayParentID(childPath)
+	parentID, resolutionNeeded := codex.CodexReplayParentID(childPath)
 	if !resolutionNeeded {
 		return false
 	}
@@ -394,7 +396,7 @@ func (e *Engine) processS3Session(
 			return processResult{err: err, noCacheSkip: true, retentionLease: lease}
 		}
 		if indexPath != "" {
-			defer parser.EvictCodexSessionIndex(indexPath)
+			defer codex.EvictCodexSessionIndex(indexPath)
 		}
 	default:
 		configuredRoot := ""
@@ -506,7 +508,7 @@ func (e *Engine) processS3Session(
 // per-agent S3 parse method. The temp file is laid out under tempDir at the
 // prefix-anchored path the parser expects (so the filename-derived session
 // identity and any companion lookups resolve), and the provider is configured
-// with tempDir as its root so pathFromSource resolves the temp path. This is the
+// with tempDir as its root so PathFromSource resolves the temp path. This is the
 // same parse a local source of the same agent would get; the only S3-specific
 // handling (machine-ID namespacing, recording the s3:// URI as the source path,
 // and forced replacement on source change) is applied by the caller.
@@ -524,7 +526,7 @@ func (e *Engine) parseMaterializedS3Source(
 		Roots:   []string{tempDir},
 		Machine: machine,
 	}
-	provider, ok := parser.NewProvider(file.Agent, providerConfig)
+	provider, ok := providers.New(file.Agent, providerConfig)
 	if !ok {
 		return processResult{}, fmt.Errorf(
 			"no provider for s3 agent %s", file.Agent,

@@ -5,14 +5,14 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/t3"
 )
 
 // ReplayT3Delegations links each run T3 Code's delegate tool started under the
 // session that started it, as a launcher-supplied parent. A run whose parent
 // the user edited with `agentsview session parent` is left alone. It reports whether any link changed.
 func ReplayT3Delegations(ctx context.Context, path, dataDir string, database *db.DB) (bool, error) {
-	pairs, err := parser.ReadT3Delegations(ctx, path)
+	pairs, err := t3.ReadT3Delegations(ctx, path)
 	if err != nil || len(pairs) == 0 {
 		return false, err
 	}

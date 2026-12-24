@@ -21,6 +21,8 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/hermes"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
@@ -495,10 +497,10 @@ func rawSyncProvidersAndRoots(
 	ctx context.Context,
 	cfg config.Config,
 ) ([]parser.Provider, []syncpkg.WatchRoot, error) {
-	var providers []parser.Provider
+	var found []parser.Provider
 	rootIndex := make(map[string]int)
 	var roots []syncpkg.WatchRoot
-	for _, factory := range cfg.LocalProviderFactories() {
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		if factory.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
 		}
@@ -516,7 +518,7 @@ func rawSyncProvidersAndRoots(
 		if err != nil {
 			return nil, nil, fmt.Errorf("raw-sync watch roots for %s: %w", def.Type, err)
 		}
-		providers = append(providers, provider)
+		found = append(found, provider)
 		for _, planned := range watchRoots {
 			path := filepath.Clean(planned.Path)
 			info, statErr := os.Stat(path)
@@ -557,7 +559,7 @@ func rawSyncProvidersAndRoots(
 			})
 		}
 	}
-	return providers, roots, nil
+	return found, roots, nil
 }
 
 // rawSyncProviderConfig builds the provider configuration raw sync captures
@@ -605,8 +607,8 @@ func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string 
 			add(root)
 			continue
 		}
-		containerSpelled := slices.ContainsFunc(names, parser.IsHermesProfilesContainerPath)
-		collides := parser.HermesRawContainerCollides(root, names)
+		containerSpelled := slices.ContainsFunc(names, hermes.IsHermesProfilesContainerPath)
+		collides := hermes.HermesRawContainerCollides(root, names)
 		for _, spelling := range names {
 			name := filepath.Base(spelling)
 			home, err := pathutil.ResolveAbsolute(filepath.Dir(spelling))
@@ -618,13 +620,13 @@ func hermesRawSyncRoots(roots []string, spellings map[string][]string) []string 
 				// The selector keeps this directory as the home, named sessions or not.
 				add(filepath.Join(home, "state.db"))
 			case name == "sessions" && err == nil,
-				collides && parser.IsHermesProfilesContainerPath(spelling):
+				collides && hermes.IsHermesProfilesContainerPath(spelling):
 				// Bare: the parent is the home. A colliding container keeps its
 				// lexical selector, since a real bare sessions dir selects root.
-				add(parser.HermesRawSelector(spelling))
-			case name == "sessions" || parser.IsHermesProfilesContainerPath(spelling):
+				add(hermes.HermesRawSelector(spelling))
+			case name == "sessions" || hermes.IsHermesProfilesContainerPath(spelling):
 				add(root)
-			case containerSpelled || parser.IsHermesProfilesContainerPath(root) ||
+			case containerSpelled || hermes.IsHermesProfilesContainerPath(root) ||
 				filepath.Base(root) == "sessions" || filepath.Base(root) == "state.db":
 				add(filepath.Join(root, "state.db"))
 			default:

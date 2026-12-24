@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/zed"
 )
 
 func archiveEntries(t *testing.T, data []byte) map[string][]byte {
@@ -100,7 +101,7 @@ func TestIssue1492CuratesCursorAndVSCodeTargets(t *testing.T) {
 
 func TestIssue1492ZedActiveWALIsOneStableStandaloneDatabase(t *testing.T) {
 	root := t.TempDir()
-	dbPath := filepath.Join(root, parser.ZedThreadsDBRelPath)
+	dbPath := filepath.Join(root, zed.ZedThreadsDBRelPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 	writer, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
@@ -459,7 +460,7 @@ func TestSelectAllowedTargetsDirectoryOnlyRequestRequiresCurrentCuratedFiles(t *
 		{agent: parser.AgentCursor, file: filepath.Join(root, "cursor", "chat.jsonl")},
 		{agent: parser.AgentVSCodeCopilot, file: filepath.Join(root, "vscode", "chat.json")},
 		{agent: parser.AgentRooCode, file: filepath.Join(root, "roo", "session.json")},
-		{agent: parser.AgentZed, file: filepath.Join(root, parser.ZedThreadsDBRelPath)},
+		{agent: parser.AgentZed, file: filepath.Join(root, zed.ZedThreadsDBRelPath)},
 	}
 	for _, tc := range cases {
 		allowed := TargetSet{
@@ -515,7 +516,7 @@ func TestIssue1492EmptyCuratedRootsProduceEmptyArchives(t *testing.T) {
 
 func TestIssue1492VanishedZedDatabaseRemainsEvictable(t *testing.T) {
 	root := t.TempDir()
-	dbPath := filepath.Join(root, parser.ZedThreadsDBRelPath)
+	dbPath := filepath.Join(root, zed.ZedThreadsDBRelPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 	require.NoError(t, os.WriteFile(dbPath, []byte("selected"), 0o644))
 	configured := config.Config{AgentDirs: map[parser.AgentType][]string{
@@ -674,7 +675,7 @@ func TestIssue1492UnreadableCuratedFilePropagatesStatError(t *testing.T) {
 // copy) while every other agent keeps syncing.
 func TestIssue1492CorruptZedDatabaseDoesNotBlockOtherAgents(t *testing.T) {
 	root := t.TempDir()
-	dbPath := filepath.Join(root, parser.ZedThreadsDBRelPath)
+	dbPath := filepath.Join(root, zed.ZedThreadsDBRelPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 	require.NoError(t, os.WriteFile(dbPath, []byte("corrupt sqlite database"), 0o644))
 	cursorRoot := filepath.Join(root, "cursor")
@@ -705,7 +706,7 @@ func TestIssue1492CorruptZedDatabaseDoesNotBlockOtherAgents(t *testing.T) {
 
 func TestIssue1492ZedSnapshotDeltaUsesOnlineBackup(t *testing.T) {
 	root := t.TempDir()
-	dbPath := filepath.Join(root, parser.ZedThreadsDBRelPath)
+	dbPath := filepath.Join(root, zed.ZedThreadsDBRelPath)
 	require.NoError(t, os.MkdirAll(filepath.Dir(dbPath), 0o755))
 	writer, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)

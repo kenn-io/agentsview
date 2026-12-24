@@ -9,6 +9,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/parser/icodemate"
 )
 
 func (e *Engine) expandClaudeDuplicateCandidates(
@@ -45,7 +47,7 @@ func (e *Engine) expandClaudeDuplicateCandidates(
 			if agent == parser.AgentClaude && e.claudeProjectSessionFiles != nil {
 				candidates = e.claudeProjectSessionFiles(root)
 			} else {
-				candidates = parser.ProjectJSONLSessionCandidates(root, agent, ids)
+				candidates = icodemate.ProjectJSONLSessionCandidates(root, agent, ids)
 			}
 			for _, candidate := range candidates {
 				if err := ctx.Err(); err != nil {
@@ -353,7 +355,7 @@ func claudeFormatFileSourceInfo(
 		return obj.Size, obj.LastModified.UnixNano(), true
 	}
 	if usesCompositeSidecarFreshness(file.Agent, file.Path) {
-		size, mtime, err := parser.ClaudeLayoutCompositeFileInfo(file.Path)
+		size, mtime, err := claude.ClaudeLayoutCompositeFileInfo(file.Path)
 		return size, mtime, err == nil
 	}
 	info, err := os.Stat(file.Path)

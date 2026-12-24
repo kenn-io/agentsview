@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -48,7 +49,7 @@ func TestCodexForkLegacyDuplicateUsageOwnership(t *testing.T) {
 
 				// Establish the pre-provenance shape through the real parser
 				// and row preparation used by the importer before this PR.
-				provider, ok := parser.NewProvider(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
+				provider, ok := providers.New(parser.AgentCodex, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 				require.True(t, ok)
 				sources, err := provider.Discover(t.Context())
 				require.NoError(t, err)

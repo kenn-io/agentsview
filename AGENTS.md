@@ -110,6 +110,10 @@ handle their own toolchain setup.
   [usage cache backfill](docs/agents/background-work.md#usage-cache-backfill));
   bound detached work and comment why. Because `make lint` compiles only
   `fts5` files, review `pgtest`, `chtest`, and `s3test` files by hand.
+- **Parser packages**: each agent parser has its own package below
+  `internal/parser/`, with its tests, and is registered in
+  `internal/parser/providers`. Only that package may import all of them. Code
+  that needs session types or registry facts imports `internal/parser`.
 - **Provider parsers**: parse what the producer writes. Read the producer's
   source, shipped bundle, or a recorded artifact before handling a field: a
   NOT NULL column needs no NULL handling, a field the producer always sets

@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -22,7 +23,7 @@ func collectLiveActivityTargets(
 ) ([]agentsync.LiveActivityTarget, error) {
 	var targets []agentsync.LiveActivityTarget
 	var targetErrors []error
-	for _, factory := range cfg.LocalProviderFactories() {
+	for _, factory := range providers.Local(cfg.ProviderMetadata, cfg.AgentDisabled) {
 		roots := cfg.ResolveDirs(factory.Definition().Type)
 		if len(roots) == 0 {
 			continue

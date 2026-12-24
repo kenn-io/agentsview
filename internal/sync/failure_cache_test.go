@@ -18,6 +18,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -972,7 +973,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 			root := t.TempDir()
 			if tc.entry == "companion" {
 				path := writeClaudeProjectSession(t, root, filepath.Join("project-a", "parent-a", "subagents"), "agent-session")
-				factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+				factory, ok := providers.FactoryByType(parser.AgentClaude)
 				require.True(t, ok)
 				cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{vanishedSourceFactory{factory, t, path, "companion"}}}
 				engine := NewEngine(t.Context(), openTestDB(t), cfg)
@@ -993,7 +994,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.NoError(t, os.Chtimes(path, time.Unix(200, 0), time.Unix(200, 0)))
 				require.NoError(t, os.Chtimes(survivor, time.Unix(100, 0), time.Unix(100, 0)))
 			}
-			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			factory, ok := providers.FactoryByType(parser.AgentClaude)
 			require.True(t, ok)
 			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
 			database := openTestDB(t)
@@ -1162,7 +1163,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 					write(id, "{")
 				}
 			}
-			factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+			factory, ok := providers.FactoryByType(parser.AgentGemini)
 			require.True(t, ok)
 			var passes atomic.Int32
 			retry := func() error {
@@ -1210,7 +1211,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 			}
 			first := writeClaudeProjectSession(t, root, "project-a", firstID)
 			var second, unreadable, vibeDir, probe string
-			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			factory, ok := providers.FactoryByType(parser.AgentClaude)
 			require.True(t, ok)
 			cfg := &fixture.config
 			switch name {
@@ -1266,7 +1267,7 @@ func TestStartupRebuildRetry(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, old)
 				require.NoError(t, os.WriteFile(filepath.Join(vibeDir, "meta.json"), []byte(`{"session_id":"canonical","title":"Promoted"}`+"\n"), 0o644))
-				vibeFactory, ok := parser.ProviderFactoryByType(parser.AgentVibe)
+				vibeFactory, ok := providers.FactoryByType(parser.AgentVibe)
 				require.True(t, ok)
 				cfg.ProviderFactories = append(cfg.ProviderFactories, vibeFactory)
 			}
@@ -1382,7 +1383,7 @@ func TestStartupVanishedSourcePreservesUnavailableGeminiRoot(t *testing.T) {
 				path = write(root, "project", "vanished")
 				offlinePath = write(offline, "project", "offline")
 			}
-			factory, ok := parser.ProviderFactoryByType(parser.AgentGemini)
+			factory, ok := providers.FactoryByType(parser.AgentGemini)
 			require.True(t, ok)
 			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: roots}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
 			database := openTestDB(t)
@@ -1430,7 +1431,7 @@ func TestVanishedSourceReturnedBeforeMarking(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := writeClaudeProjectSession(t, root, "project", "returned")
-	factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+	factory, ok := providers.FactoryByType(parser.AgentClaude)
 	require.True(t, ok)
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}})

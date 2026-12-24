@@ -23,7 +23,7 @@ func (s JSONLSourceSet) discoverEach(
 	ctx context.Context, pathsForRoot func(string) []string, yield func(SourceRef) error,
 ) error {
 	var incomplete error
-	for _, root := range s.roots {
+	for _, root := range s.Roots {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -31,11 +31,11 @@ func (s JSONLSourceSet) discoverEach(
 		if len(paths) == 0 {
 			continue
 		}
-		if s.options.PrepareDiscovery != nil {
+		if s.Options.PrepareDiscovery != nil {
 			preparation := JSONLDiscoveryPreparation{Root: root, FullRoot: slices.ContainsFunc(paths, func(path string) bool {
-				return samePath(root, path)
+				return SamePath(root, path)
 			})}
-			if err := s.options.PrepareDiscovery(ctx, preparation); err != nil {
+			if err := s.Options.PrepareDiscovery(ctx, preparation); err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
 				}
@@ -46,13 +46,13 @@ func (s JSONLSourceSet) discoverEach(
 		var covered []string
 		for _, path := range paths {
 			if slices.ContainsFunc(covered, func(previous string) bool {
-				return samePath(previous, path) || pathUnderRoot(previous, path)
+				return SamePath(previous, path) || PathUnderRoot(previous, path)
 			}) {
 				continue
 			}
 			covered = append(covered, path)
 			err := s.discoverPathEach(ctx, root, path, yield)
-			if cause, ok := discoveryYieldCause(err); ok {
+			if cause, ok := DiscoveryYieldCause(err); ok {
 				return cause
 			}
 			if ctx.Err() != nil {
@@ -68,13 +68,13 @@ func (s JSONLSourceSet) scopedDiscoveryPaths(root string, scopes []Reconciliatio
 	var paths []string
 	for _, scope := range scopes {
 		if !slices.ContainsFunc(scope.TraversalRoots, func(candidate string) bool {
-			return samePath(candidate, root)
+			return SamePath(candidate, root)
 		}) {
 			continue
 		}
 		for _, proof := range scope.PhysicalProofScopes {
 			path := filepath.Clean(proof.Path)
-			if samePath(root, path) || s.pathAllowedByRoot(root, path) {
+			if SamePath(root, path) || s.PathAllowedByRoot(root, path) {
 				paths = append(paths, path)
 			}
 		}
@@ -89,7 +89,7 @@ func (s JSONLSourceSet) discoverPathEach(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !s.sourcePathAllowedByDescendPath(root, path) {
+	if !s.SourcePathAllowedByDescendPath(root, path) {
 		return nil
 	}
 	info, err := s.scopedPathInfo(ctx, root, path)
@@ -98,45 +98,45 @@ func (s JSONLSourceSet) discoverPathEach(
 		if !unavailable {
 			return nil
 		}
-		return incompleteDiscoveryScope(s.provider, scope, "stat JSONL path "+path, err)
+		return IncompleteDiscoveryScope(s.provider, scope, "stat JSONL path "+path, err)
 	}
 	if err != nil {
-		return incompleteDiscoveryScope(s.provider,
+		return IncompleteDiscoveryScope(s.provider,
 			DiscoveryScope{Root: root, Path: path, Subtree: true}, "stat JSONL path "+path, err)
 	}
 	if info == nil {
 		return nil
 	}
 	if info.IsDir() {
-		if !samePath(root, path) && (!s.options.Recursive || !s.descendPathIncluded(root, path)) {
+		if !SamePath(root, path) && (!s.Options.Recursive || !s.descendPathIncluded(root, path)) {
 			return nil
 		}
-		return s.discoverDirEach(ctx, root, path, yield)
+		return s.DiscoverDirEach(ctx, root, path, yield)
 	}
-	if samePath(root, path) {
-		return incompleteDiscoveryScope(s.provider,
+	if SamePath(root, path) {
+		return IncompleteDiscoveryScope(s.provider,
 			DiscoveryScope{Root: root, Path: path, Subtree: true},
 			"stat JSONL root "+root, errors.New("not a directory"))
 	}
 	if !info.Mode().IsRegular() {
 		return nil
 	}
-	source, ok := s.sourceRef(root, path, info)
+	source, ok := s.SourceRef(root, path, info)
 	if !ok {
 		return nil
 	}
 	if err := yield(source); err != nil {
-		return discoveryYieldError{cause: err}
+		return DiscoveryYieldError{Cause: err}
 	}
 	return nil
 }
 
 func (s JSONLSourceSet) scopedPathInfo(ctx context.Context, root, path string) (os.FileInfo, error) {
-	if samePath(root, path) {
+	if SamePath(root, path) {
 		return os.Stat(path)
 	}
-	if !s.options.FollowSymlinkDirs {
-		for parent := filepath.Dir(path); !samePath(root, parent) && pathUnderRoot(root, parent); parent = filepath.Dir(parent) {
+	if !s.Options.FollowSymlinkDirs {
+		for parent := filepath.Dir(path); !SamePath(root, parent) && PathUnderRoot(root, parent); parent = filepath.Dir(parent) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -156,14 +156,14 @@ func (s JSONLSourceSet) scopedPathInfo(ctx context.Context, root, path string) (
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
 		return info, err
 	}
-	if !s.options.FollowSymlinkDirs && (!s.options.FollowSymlinkFiles || !s.matchesExtension(path)) {
+	if !s.Options.FollowSymlinkDirs && (!s.Options.FollowSymlinkFiles || !s.matchesExtension(path)) {
 		return nil, nil
 	}
 	info, err = os.Stat(path)
 	if err != nil {
 		return nil, err
 	}
-	if info.IsDir() && !s.options.FollowSymlinkDirs || !info.IsDir() && !s.options.FollowSymlinkFiles {
+	if info.IsDir() && !s.Options.FollowSymlinkDirs || !info.IsDir() && !s.Options.FollowSymlinkFiles {
 		return nil, nil
 	}
 	return info, nil
@@ -183,7 +183,7 @@ func jsonlUnavailableAncestor(root, path string) (DiscoveryScope, bool) {
 		if !os.IsNotExist(err) {
 			return DiscoveryScope{Root: root, Path: current, Subtree: true}, true
 		}
-		if samePath(current, root) || filepath.Dir(current) == current {
+		if SamePath(current, root) || filepath.Dir(current) == current {
 			return DiscoveryScope{}, false
 		}
 	}

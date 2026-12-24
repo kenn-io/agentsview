@@ -28,6 +28,10 @@ import (
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/parser/kiro"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/docbank/document/ocr"
@@ -733,16 +737,16 @@ func TestSyncEngineOpenCodeFamilySQLiteDropsUnchangedContainerSessions(
 				t, database, sessionIDs...,
 			)
 
-			scans := parser.OpenCodeContainerChildScans()
-			lookups := parser.OpenCodeSessionChildLookups()
+			scans := opencode.OpenCodeContainerChildScans()
+			lookups := opencode.OpenCodeSessionChildLookups()
 			stats = engine.SyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted, "second sync aborted: %+v", stats)
 			assert.Equal(t, 0, stats.Synced,
 				"unchanged %s SQLite container sessions must be dropped", tt.name)
 
 			assert.Equal(t, 2, stats.Skipped)
-			assert.Zero(t, parser.OpenCodeContainerChildScans()-scans)
-			assert.Zero(t, parser.OpenCodeSessionChildLookups()-lookups)
+			assert.Zero(t, opencode.OpenCodeContainerChildScans()-scans)
+			assert.Zero(t, opencode.OpenCodeSessionChildLookups()-lookups)
 			after := openCodeLocalModifiedSnapshot(
 				t, database, sessionIDs...,
 			)
@@ -883,11 +887,11 @@ func TestSyncEngineOpenCodeSQLiteCutoffPassMustNotTrustContainer(
 	)
 
 	future := time.Now().Add(24 * time.Hour)
-	scans := parser.OpenCodeContainerChildScans()
+	scans := opencode.OpenCodeContainerChildScans()
 	stats := env.engine.SyncAllSince(t.Context(), future, nil)
 	require.False(t, stats.Aborted, "cutoff sync aborted: %+v", stats)
 	assert.Equal(t, 0, stats.Synced, "future cutoff filters every source")
-	assert.Equal(t, int64(1), parser.OpenCodeContainerChildScans()-scans)
+	assert.Equal(t, int64(1), opencode.OpenCodeContainerChildScans()-scans)
 
 	stats = env.engine.SyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "full sync aborted: %+v", stats)
@@ -1179,7 +1183,7 @@ func TestSyncAllCrushSkipsUnchangedSessionBeforeParse(t *testing.T) {
 	`)
 	require.NoError(t, err)
 
-	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentCrush)
+	innerFactory, ok := providers.FactoryByType(parser.AgentCrush)
 	require.True(t, ok, "Crush provider factory registered")
 	inner := innerFactory.NewProvider(parser.ProviderConfig{
 		Roots:   []string{root},
@@ -1243,7 +1247,7 @@ func TestSyncAllOpenCodeStorageColdStartSkipsUnchangedParse(t *testing.T) {
 	require.False(t, first.Aborted, "first sync aborted: %+v", first)
 	require.Equal(t, 1, first.Synced, "first sync writes the session")
 
-	innerFactory, ok := parser.ProviderFactoryByType(parser.AgentOpenCode)
+	innerFactory, ok := providers.FactoryByType(parser.AgentOpenCode)
 	require.True(t, ok, "OpenCode provider factory registered")
 	inner := innerFactory.NewProvider(parser.ProviderConfig{
 		Roots:   []string{env.opencodeDir},
@@ -1581,7 +1585,7 @@ func TestSyncEngineKiroSQLiteUpdatePaths(t *testing.T) {
 
 	ks.updateSession(t, "virtual-path-session", overlapPayload, 1779015630000)
 	env.engine.SyncPaths([]string{
-		parser.KiroSQLiteVirtualPath(ks.path, "virtual-path-session"),
+		kiro.KiroSQLiteVirtualPath(ks.path, "virtual-path-session"),
 	})
 
 	assertSessionMessageCount(t, env.db, "kiro:virtual-path-session", 2)
@@ -2710,7 +2714,7 @@ func TestOpenClawSQLiteFullSyncRetainsSQLiteArchiveOnLookupError(
 	assertMessageContent(t, database, "openclaw:main:jsonl-error", "hello", "old response")
 
 	require.NoError(t, os.WriteFile(dbPath, []byte("not sqlite"), 0o600))
-	provider, ok := parser.NewProvider(parser.AgentOpenClaw, parser.ProviderConfig{
+	provider, ok := providers.New(parser.AgentOpenClaw, parser.ProviderConfig{
 		Roots: []string{root},
 	})
 	require.True(t, ok)
@@ -3209,13 +3213,13 @@ func TestReconcileWatchRootsOpenCodeHybridCardinalityAndIdleGate(t *testing.T) {
 	assert.Equal(t, shadowPath, env.db.GetSessionFilePath(t.Context(), "opencode:hybrid-0000"))
 	assertMessageContent(t, env.db, "opencode:hybrid-0000", "canonical storage content")
 
-	scans := parser.OpenCodeContainerChildScans()
-	lookups := parser.OpenCodeSessionChildLookups()
+	scans := opencode.OpenCodeContainerChildScans()
+	lookups := opencode.OpenCodeSessionChildLookups()
 	require.NoError(t, env.engine.ReconcileWatchRoots(
 		t.Context(), []string{env.opencodeDir}, false,
 	))
-	assert.Zero(t, parser.OpenCodeContainerChildScans()-scans)
-	assert.Zero(t, parser.OpenCodeSessionChildLookups()-lookups)
+	assert.Zero(t, opencode.OpenCodeContainerChildScans()-scans)
+	assert.Zero(t, opencode.OpenCodeSessionChildLookups()-lookups)
 	idle := env.engine.LastReconciliationResult()
 	assert.True(t, idle.Complete)
 	assert.Zero(t, idle.Metrics.OpenCodeSQLiteParses,
@@ -7008,7 +7012,7 @@ func TestCodexExplicitBlankIndexTitleClearsStoredTitle(t *testing.T) {
 			uuid, title,
 		), 0o644))
 		require.NoError(t, os.Chtimes(indexPath, mtime, mtime))
-		parser.EvictCodexSessionIndex(indexPath)
+		codex.EvictCodexSessionIndex(indexPath)
 	}
 
 	writeIndex("Stored title", transcriptTime.Add(time.Hour))
@@ -9041,7 +9045,7 @@ func TestSyncPathsOpenCodeStorageChildUpdateAdvancesSessionMtime(
 		time.Unix(0, sessionMtime),
 	)
 	require.NoError(t, err, "restore session mtime")
-	ocProvider, ok := parser.NewProvider(parser.AgentOpenCode, parser.ProviderConfig{
+	ocProvider, ok := providers.New(parser.AgentOpenCode, parser.ProviderConfig{
 		Roots:   []string{env.opencodeDir},
 		Machine: "local",
 	})
@@ -9316,7 +9320,7 @@ func TestOpenCodeHybridRootSyncsSQLiteSessions(t *testing.T) {
 		"canonical storage reply",
 	)
 
-	virtualPath := parser.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
+	virtualPath := opencode.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
 	assert.Equal(t, virtualPath, env.engine.FindSourceFile(t.Context(), "opencode:"+sessionID))
 	assert.Equal(t, timeUpdated*1_000_000, env.engine.SourceMtime(t.Context(), "opencode:"+sessionID))
 	duplicateStoragePath := filepath.Join(
@@ -9456,7 +9460,7 @@ func TestOpenCodeHybridUnshadowedSQLiteSessionParsesAfterStorageRemoval(t *testi
 	assertMessageContent(
 		t, env.db, "opencode:"+sessionID, "sqlite only question",
 	)
-	virtualPath := parser.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
+	virtualPath := opencode.OpenCodeSQLiteVirtualPath(sqlite.path, sessionID)
 	assert.Equal(t, virtualPath,
 		env.engine.FindSourceFile(t.Context(), "opencode:"+sessionID),
 		"the session must now resolve to the SQLite source")

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -40,7 +41,7 @@ func TestHostedResumeUsesCapturedProviderIdentity(t *testing.T) {
 				testjsonl.CodexMsgJSON("user", "Check this example", "2026-08-01T18:07:04Z"),
 			)
 			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-			provider, ok := parser.NewProvider(tc.agent, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
+			provider, ok := providers.New(tc.agent, parser.ProviderConfig{Roots: []string{root}, Machine: "capture-device"})
 			require.True(t, ok)
 			ctx := parser.WithoutFilesystemProjectDiscovery(t.Context())
 			sources, err := provider.Discover(ctx)

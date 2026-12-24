@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/claude"
 )
 
 // incrementalUpdate holds the delta produced by an
@@ -253,7 +254,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 			// fallbacks (a DAG fork can drop or re-branch stored
 			// rows), so this branch serves providers that only need
 			// an append-preserving full parse.
-			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, parser.ErrDAGDetected
+			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, claude.ErrDAGDetected
 		case parser.IncrementalNoNewData:
 			return nil, nil, nil, nil, time.Time{}, 0, nil, nil, nil
 		default:
@@ -370,7 +371,7 @@ func (e *Engine) reserveClaudeSidecars(
 	ctx context.Context, lease *parseRetentionLease,
 	path string, start, end, retentionBytes int64, sizes *map[string]int64,
 ) (*parseRetentionLease, int64, error) {
-	total, captured, err := parser.ClaudePersistedToolResultSizes(ctx, path, start, end)
+	total, captured, err := claude.ClaudePersistedToolResultSizes(ctx, path, start, end)
 	if err != nil {
 		lease.Release()
 		return nil, retentionBytes, err
@@ -401,7 +402,7 @@ func (e *Engine) reserveClaudeSplitScan(
 	lease *parseRetentionLease, offset int64,
 ) (*parseRetentionLease, error) {
 	extra := e.retentionBudget().tryAcquire(
-		min(parser.ClaudeSplitScanWindow, offset),
+		min(claude.ClaudeSplitScanWindow, offset),
 	)
 	if extra == nil {
 		lease.Release()
@@ -868,11 +869,11 @@ func (e *Engine) tryIncrementalJSONL(
 			if leaseErr != nil {
 				return processResult{forceReplace: true, fullParseReason: "split reply"}, false
 			}
-			runStart, verdict := parser.ClaudeSplitRunStart(
+			runStart, verdict := claude.ClaudeSplitRunStart(
 				file.Path, inc.FileSize, first.ClaudeMessageID,
 			)
 			var update *incrementalUpdate
-			if verdict == parser.ClaudeSplitFound {
+			if verdict == claude.ClaudeSplitFound {
 				var err error
 				update, err = e.tryClaudeSplitSuffixUpdate(
 					ctx, file, inc, first.ClaudeMessageID, runStart,
@@ -902,7 +903,7 @@ func (e *Engine) tryIncrementalJSONL(
 					incremental:    update,
 					retentionLease: lease,
 				}, true
-			case verdict != parser.ClaudeSplitNone:
+			case verdict != claude.ClaudeSplitNone:
 				lease.Release()
 				return processResult{forceReplace: true, fullParseReason: "split reply"}, false
 			}
@@ -1021,7 +1022,7 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 		// whole-transcript path". Anything else is a real read or
 		// database failure and propagates.
 		if parser.IsIncrementalFullParseFallback(err) ||
-			errors.Is(err, parser.ErrDAGDetected) {
+			errors.Is(err, claude.ErrDAGDetected) {
 			return nil, nil
 		}
 		return nil, err

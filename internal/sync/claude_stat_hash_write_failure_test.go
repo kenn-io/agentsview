@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -225,7 +226,7 @@ func TestRestartedDigestGateIgnoresStaleTrashedClaudeMembers(t *testing.T) {
 				))
 			}
 
-			innerFactory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			innerFactory, ok := providers.FactoryByType(parser.AgentClaude)
 			require.True(t, ok)
 			inner := innerFactory.NewProvider(parser.ProviderConfig{
 				Roots: []string{root}, Machine: "local",

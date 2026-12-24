@@ -1552,18 +1552,6 @@ func (c Config) ResolveDirs(agent parser.AgentType) []string {
 	return c.ConfiguredDirs(agent)
 }
 
-// LocalProviderFactories returns the provider set used for local filesystem
-// ingestion. Remote import and export deliberately use the full registry.
-func (c Config) LocalProviderFactories() []parser.ProviderFactory {
-	factories := parser.ProviderFactories()
-	for i, factory := range factories {
-		factories[i] = parser.ConfigureProviderFactory(factory, c.ProviderMetadata[factory.Definition().Type])
-	}
-	return slices.DeleteFunc(factories, func(factory parser.ProviderFactory) bool {
-		return c.AgentDisabled(factory.Definition().Type)
-	})
-}
-
 func NormalizeDisabledAgents(
 	values []string,
 ) ([]parser.AgentType, error) {
@@ -3584,9 +3572,7 @@ func (c *Config) resolveSessionSources() error {
 				fmt.Sprintf("entry %d (%s): %s keeps its sessions in the AgentsView data directory and takes no session_sources entry", entry, agent, agent))
 			continue
 		}
-		factory, hasFactory := parser.ProviderFactoryByType(agent)
-		if !hasFactory ||
-			factory.Capabilities().Source.DiscoverSources != parser.CapabilitySupported {
+		if parser.ProviderMigrationModes()[agent] == parser.ProviderMigrationImportOnly {
 			problems = append(problems,
 				fmt.Sprintf("entry %d (%s): session_sources requires a discoverable filesystem provider; %s is import-only", entry, agent, agent))
 			continue
