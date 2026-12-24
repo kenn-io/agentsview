@@ -532,3 +532,108 @@ func TestSessionBoundsDAGMainWidenedNotFork(t *testing.T) {
 	// Fork session EndedAt should NOT be widened.
 	assert.Equal(t, "2024-01-01T10:01:01Z", formatTime(results[1].Session.EndedAt), "fork EndedAt")
 }
+
+const claudeRewindMarker = `{"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000","explicit":true}`
+
+func TestClaudeRewind(t *testing.T) {
+	t.Parallel()
+	const opening = `{"type":"user","uuid":"start","parentUuid":null,"message":{"content":"start"}}
+{"type":"attachment","uuid":"file","parentUuid":"start","attachment":{"type":"file"}}
+{"type":"system","subtype":"turn_duration","uuid":"time","parentUuid":"file"}
+`
+	const old = `{"type":"user","uuid":"old","parentUuid":"time","message":{"content":"discard"}}
+{"type":"assistant","uuid":"reply","parentUuid":"old","message":{"content":"old reply","usage":{"input_tokens":10,"output_tokens":7}}}
+`
+	const replacement = `{"type":"user","uuid":"new","parentUuid":"time","message":{"content":"replacement"}}
+`
+	for _, tc := range []struct {
+		name, content, title string
+		count, withdrawn     int
+	}{
+		{"ordinary", opening + old + replacement + claudeRewindMarker, "start", 2, 2},
+		{"first", opening + old + `{"type":"user","uuid":"new","parentUuid":null,"message":{"content":"replacement"}}
+` + claudeRewindMarker, "replacement", 1, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result := parseTestContent(t, "rewind.jsonl", tc.content+"\n", 1)[0]
+			assert.Equal(t, tc.title, result.Session.FirstMessage)
+			assert.Equal(t, tc.count, result.Session.UserMessageCount)
+			var withdrawn, tokens int
+			for _, m := range result.Messages {
+				tokens += m.OutputTokens
+				if m.SourceSubtype == SourceSubtypeWithdrawn {
+					assert.True(t, m.IsSystem)
+					withdrawn++
+				} else {
+					assert.NotContains(t, []string{"discard", "old reply"}, m.Content)
+				}
+			}
+			assert.Equal(t, tc.withdrawn, withdrawn)
+			assert.Equal(t, 7, tokens)
+		})
+	}
+}
+
+func TestClaudeRewindBranches(t *testing.T) {
+	t.Parallel()
+	const base = `{"type":"user","uuid":"root","message":{"content":"start"}}
+{"type":"user","uuid":"old","parentUuid":"root","message":{"content":"old"}}
+`
+	const replacement = `{"type":"user","uuid":"new","parentUuid":"root","message":{"content":"replacement"}}
+`
+	const compact = `{"type":"system","uuid":"boundary","parentUuid":null,"logicalParentUuid":"old","subtype":"compact_boundary"}
+{"type":"user","uuid":"summary","parentUuid":"boundary","isCompactSummary":true,"message":{"content":"summary"}}
+`
+	const marker = claudeRewindMarker + "\n"
+	for _, tc := range []struct {
+		name, tail string
+		hidden     []string
+	}{
+		{"compact after", replacement + marker + `{"type":"system","uuid":"boundary","parentUuid":null,"logicalParentUuid":"new","subtype":"compact_boundary"}
+{"type":"user","uuid":"summary","parentUuid":"boundary","isCompactSummary":true,"message":{"content":"summary"}}`, []string{"old"}},
+		{"compact before", compact + replacement + marker, []string{"old", "summary"}},
+		{"attachments", `{"type":"attachment","uuid":"queued","parentUuid":"old","attachment":{"type":"queued_command","prompt":"queued"}}
+{"type":"attachment","uuid":"hook","parentUuid":"queued","attachment":{"type":"hook_success","stdout":"hook"}}
+` + replacement + marker, []string{"old", "queued", "Output:\nhook"}},
+		{"long branch", `{"type":"user","uuid":"b","parentUuid":"old","message":{"content":"b"}}
+{"type":"user","uuid":"c","parentUuid":"b","message":{"content":"c"}}
+{"type":"user","uuid":"d","parentUuid":"c","message":{"content":"d"}}
+` + replacement + marker, []string{"old", "b", "c", "d"}},
+		{"resumed", replacement + marker + `{"type":"user","uuid":"back","parentUuid":"old","message":{"content":"back"}}`, nil},
+		{"notification", `{"type":"user","uuid":"new","parentUuid":"root","message":{"content":"<task-notification>done</task-notification>"}}
+` + marker, []string{"old"}},
+		{"missing link", `{"type":"assistant","uuid":"orphan","parentUuid":"missing","message":{"content":"kept"}}
+` + replacement + marker, []string{"old"}},
+		{"ordinary last prompt", `{"type":"last-prompt","leafUuid":"old"}`, nil},
+		{"parallel tools", `{"type":"user","uuid":"tool1","parentUuid":"old","message":{"content":[{"type":"tool_result","tool_use_id":"one","content":"one"}]}}
+{"type":"user","uuid":"tool2","parentUuid":"old","message":{"content":[{"type":"tool_result","tool_use_id":"two","content":"two"}]}}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			result := parseTestContent(t, "branches.jsonl", base+tc.tail+"\n", 1)[0]
+			var hidden, visible []string
+			for _, m := range result.Messages {
+				if m.SourceSubtype == SourceSubtypeWithdrawn {
+					hidden = append(hidden, m.Content)
+					assert.False(t, m.IsCompactBoundary)
+				} else {
+					visible = append(visible, m.Content)
+				}
+			}
+			assert.ElementsMatch(t, tc.hidden, hidden)
+			assert.Contains(t, visible, "start")
+			if tc.hidden == nil {
+				assert.Contains(t, visible, "old")
+			}
+			switch tc.name {
+			case "resumed":
+				assert.ElementsMatch(t, []string{"start", "old", "replacement", "back"}, visible)
+			case "missing link":
+				assert.Contains(t, visible, "kept")
+			case "compact after":
+				assert.Contains(t, visible, "summary")
+			}
+		})
+	}
+}

@@ -169,6 +169,7 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Recorded rewinds (Claude Code 2.1.357):** In an interactive recording, both a rewind to the first prompt and a later-turn rewind wrote a `last-prompt` record with `explicit: true` and an all-zero `leafUuid` after the replacement prompt and its attachments. The replacement shared the discarded prompt’s parent, including a null parent for the first prompt.
 - **Typed skills:** In 11 recorded invocations, a hidden user record beginning with `Base directory for this skill:` had the command’s UUID as `parentUuid` and the same timestamp. Expansions from the Skill tool have `sourceToolUseID` instead of representing another invocation.
 - **Local commands (Claude Code 2.1.301–2.1.354):** A local slash command
   starts with `<command-name>` after a `<local-command-caveat>` record.

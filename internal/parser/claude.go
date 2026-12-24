@@ -73,7 +73,8 @@ type dagEntry struct {
 	outputs *claudeSavedOutputs
 	// hidden marks copied ancestry a marked fork keeps only as branch
 	// history, whatever the row's own type or origin.
-	hidden bool
+	hidden  bool
+	rewound bool
 }
 
 // firstOwnCwd returns the working directory of the first row that is not
@@ -99,6 +100,7 @@ func firstOwnCwd(entries []dagEntry) string {
 // collect them out of band and splice them into the message stream by
 // timestamp after DAG processing completes.
 type claudeAttachment struct {
+	rewound      bool
 	images       promptImages
 	prompt       string
 	promptSource string
@@ -169,6 +171,7 @@ func claudeParseFile(
 	defer f.Close()
 
 	// First pass: collect all valid lines with metadata.
+	var rewinds claudeRewinds
 	attachmentParents := make(map[string]string)
 	var launcherSessionID string
 	var lineageRecords [][]byte
@@ -279,6 +282,7 @@ func claudeParseFile(
 			}
 		}
 
+		rewinds.observe(lineBytes, entryType)
 		if recordedLineage && entryType == "derived-from" {
 			lineageRecords = append(lineageRecords, bytes.Clone(lineBytes))
 		}
@@ -589,8 +593,12 @@ func claudeParseFile(
 		owners   map[string]int
 		parseErr error
 	)
-	// If all user/assistant entries have uuids, use DAG-aware processing.
-	if hasAnyUUID && allHaveUUID {
+	// Keep resumed branches in file order; the DAG would choose one side.
+	linear, err := rewinds.apply(ctx, entries, attachments)
+	if err != nil {
+		return nil, nil, err
+	}
+	if hasAnyUUID && allHaveUUID && !linear {
 		results, owners, parseErr = parseDAG(
 			ctx, entries, sessionID, project, machine,
 			parentSessionID, fileInfo, subagentMap,
@@ -1128,6 +1136,7 @@ func claudeParseSessionFrom(
 		// callers can update ended_at even when no new
 		// messages are found.
 		latestTS               time.Time
+		sawRewind              bool
 		sawRename              bool
 		appendedAITitle        string
 		sawSessionIdentityEdit bool
@@ -1151,6 +1160,9 @@ func claudeParseSessionFrom(
 				}
 			}
 			entryType := gjson.Get(line, "type").Str
+			if entryType == "last-prompt" && isClaudeRewind([]byte(line)) {
+				sawRewind = true
+			}
 			if claudeSessionIdentityUpdate(line, stored) {
 				sawSessionIdentityEdit = true
 			}
@@ -1278,6 +1290,9 @@ func claudeParseSessionFrom(
 		}
 	}
 
+	if sawRewind {
+		return nil, nil, time.Time{}, 0, needsFullParse(ErrClaudeIncrementalNeedsFullParse, "rewind")
+	}
 	// A rename-only append produces no entries and no queued commands, so
 	// the empty-entries early return below would silently succeed. Check
 	// first and force a full parse so the display name is persisted.
@@ -2285,6 +2300,7 @@ func extractQueuedCommand(ctx context.Context, line string) (claudeAttachment, b
 		return claudeAttachment{}, false
 	}
 	return claudeAttachment{
+		sourceUUID:   strings.Clone(gjson.Get(line, "uuid").Str),
 		prompt:       strings.Clone(prompt),
 		images:       images,
 		promptSource: strings.Clone(gjson.Get(line, "promptSource").Str),
@@ -2461,10 +2477,16 @@ func queuedBefore(
 func claudeAttachmentMessage(
 	a claudeAttachment,
 ) ParsedMessage {
+	var msg ParsedMessage
 	if a.hook != nil {
-		return claudeHookSuccessMessage(a)
+		msg = claudeHookSuccessMessage(a)
+	} else {
+		msg = queuedCommandMessage(a)
 	}
-	return queuedCommandMessage(a)
+	if a.rewound {
+		msg.withdraw()
+	}
+	return msg
 }
 
 // queuedCommandMessage builds a ParsedMessage from a collected
@@ -3226,6 +3248,13 @@ func extractMessagesContext(
 		if e.hidden {
 			continue
 		}
+		emit := func(msg ParsedMessage) {
+			if e.rewound {
+				msg.withdraw()
+			}
+			messages = append(messages, msg)
+			ordinal++
+		}
 		if !e.timestamp.IsZero() {
 			if startedAt.IsZero() {
 				startedAt = e.timestamp
@@ -3239,7 +3268,7 @@ func extractMessagesContext(
 		// be persisted as a system boundary regardless.
 		if gjson.Get(e.line, "isCompactSummary").Bool() {
 			summary := extractCompactSummary(e.line)
-			messages = append(messages, ParsedMessage{
+			emit(ParsedMessage{
 				Ordinal:           ordinal,
 				Role:              RoleAssistant,
 				Content:           summary,
@@ -3254,7 +3283,6 @@ func extractMessagesContext(
 				PromptSource:      strings.Clone(gjson.Get(e.line, "promptSource").Str),
 				IsCompactBoundary: true,
 			})
-			ordinal++
 			continue
 		}
 
@@ -3288,8 +3316,7 @@ func extractMessagesContext(
 
 		if strings.TrimSpace(text) == "" && len(trs) == 0 && images.empty() {
 			if msg, ok := claudeBlankUsageMessage(e, ordinal); ok {
-				messages = append(messages, msg)
-				ordinal++
+				emit(msg)
 			}
 			continue
 		}
@@ -3301,7 +3328,7 @@ func extractMessagesContext(
 		// these as inputs, not assistant replies.
 		if e.entryType == "user" {
 			if subtype := classifyClaudeUserMessage(e.line, text); subtype != "" {
-				messages = append(messages, ParsedMessage{
+				emit(ParsedMessage{
 					Ordinal:          ordinal,
 					Role:             RoleUser,
 					Content:          text,
@@ -3316,7 +3343,6 @@ func extractMessagesContext(
 					IsSidechain:      gjson.Get(e.line, "isSidechain").Bool(),
 					PromptSource:     strings.Clone(gjson.Get(e.line, "promptSource").Str),
 				})
-				ordinal++
 				continue
 			}
 			// The VS Code extension sometimes prepends an IDE-context
@@ -3333,8 +3359,7 @@ func extractMessagesContext(
 					// like the standalone classify branch does.
 					hidden.ToolResults = trs
 				}
-				messages = append(messages, hidden)
-				ordinal++
+				emit(hidden)
 				if remainder == "" && images.empty() {
 					continue
 				}
@@ -3382,8 +3407,7 @@ func extractMessagesContext(
 			msg.StopReason = strings.Clone(gjson.Get(e.line, "message.stop_reason").Str)
 		}
 
-		messages = append(messages, msg)
-		ordinal++
+		emit(msg)
 	}
 
 	webSearchCounts, err := collectClaudeWebSearchCountsContext(ctx, entries)
