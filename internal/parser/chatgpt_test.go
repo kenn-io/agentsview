@@ -128,6 +128,17 @@ func TestParseChatGPTExport(t *testing.T) {
 	assert.Equal(t, "Thanks!", msgs[2].Content)
 }
 
+func TestParseChatGPTConversation_HiddenAttachment(t *testing.T) {
+	t.Parallel()
+	result, err := ParseChatGPTConversation([]byte(`{"id":"hidden","current_node":"n","mapping":{"n":{"id":"n","message":{
+		"id":"m","author":{"role":"user"},"content":{"content_type":"text","parts":[""]},
+		"metadata":{"is_visually_hidden_from_conversation":true,"attachments":[{"name":"report.pdf"}]}
+	}}}}`))
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 1)
+	assert.True(t, result.Messages[0].IsSystem)
+}
+
 func TestParseChatGPTConversation_AssistantCodeRecipient(t *testing.T) {
 	for _, recipient := range []string{"python", "python_user_visible", "python_other"} {
 		t.Run(recipient, func(t *testing.T) {

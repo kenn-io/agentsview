@@ -877,6 +877,15 @@ func TestImportChatGPTRejectsShorterOrDivergentHistory(t *testing.T) {
 // placeholders; importing it again once they can restores the images in
 // place instead of refusing the session as diverged.
 func TestImportChatGPTReimportRestoresImages(t *testing.T) {
+	for _, document := range []string{"", "report.pdf"} {
+		t.Run("image/"+document, func(t *testing.T) {
+			t.Parallel()
+			checkChatGPTImageRestore(t, document)
+		})
+	}
+}
+
+func checkChatGPTImageRestore(t *testing.T, document string) {
 	d := testDB(t)
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -902,6 +911,12 @@ func TestImportChatGPTReimportRestoresImages(t *testing.T) {
 		filepath.Join(dir, "file_0000000000000000000000000000abcd.dat"),
 		[]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644,
 	))
+	suffix := ""
+	if document != "" {
+		conv = strings.Replace(conv, `"status":"finished_successfully","metadata":{}`, `"status":"finished_successfully","metadata":{"attachments":[{"name":"`+document+`"}]}`, 1)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o644))
+		suffix = "\n[Attachment: " + document + "]"
+	}
 	stats, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
 	require.NoError(t, err)
 	assert.Zero(t, stats.Errors)
@@ -913,7 +928,8 @@ func TestImportChatGPTReimportRestoresImages(t *testing.T) {
 	require.Len(t, after, 1)
 	assert.Equal(t, before[0].ID, after[0].ID)
 	assert.NotContains(t, after[0].Content, parser.ImageUnavailable)
-	assert.Regexp(t, `^Hello\s*!\[image\]\(asset://[0-9a-f]{64}\.png\)$`, after[0].Content)
+	assert.Regexp(t, `^Hello\s*!\[image\]\(asset://[0-9a-f]{64}\.png\)$`, strings.TrimSuffix(after[0].Content, suffix))
+	assert.True(t, strings.HasSuffix(after[0].Content, suffix))
 	assert.Equal(t, len(after[0].Content), after[0].ContentLength)
 
 	pins, err := d.ListPinnedMessages(ctx, "chatgpt:cg-1", "")

@@ -347,15 +347,14 @@ func buildChatGPTMessages(
 			blank := content == ""
 			content = msg.Metadata.withAttachments(content)
 			pm := ParsedMessage{
-				ChatGPTFilesOnly: blank && content != "",
-				Ordinal:          ordinal,
-				Role:             RoleUser,
-				Content:          content,
-				PriorContent:     prior,
-				Timestamp:        unixFloatToTime(msg.CreateTime),
-				ContentLength:    len(content),
-				SourceUUID:       msg.ID,
-				IsSystem:         msg.Metadata.Hidden && content == "",
+				Ordinal:       ordinal,
+				Role:          RoleUser,
+				Content:       content,
+				PriorContent:  prior,
+				Timestamp:     unixFloatToTime(msg.CreateTime),
+				ContentLength: len(content),
+				SourceUUID:    msg.ID,
+				IsSystem:      msg.Metadata.Hidden && blank,
 			}
 			if node.Parent != nil {
 				pm.SourceParentUUID = *node.Parent

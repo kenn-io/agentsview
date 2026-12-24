@@ -577,12 +577,9 @@ var chatGPTImageSlot = regexp.MustCompile(
 	chatGPTImageLink.String() + `|` + regexp.QuoteMeta(parser.ImageUnavailable),
 )
 
-// RestoresImages reports whether incoming is stored with at least one
-// parser.ImageUnavailable placeholder replaced by a stored image link and no
-// other change: the text around every image is the same, and every image
-// slot holds the same link or placeholder, or a link in place of a
-// placeholder. An import that could not store an image when it archived the
-// row may restore it later.
+// RestoresImages reports whether incoming replaces at least one missing
+// image with a stored link. It must preserve existing links and text but
+// may append text after the last image, such as attachment names.
 func RestoresImages(stored, incoming string) bool {
 	storedSlots := chatGPTImageSlot.FindAllStringIndex(stored, -1)
 	incomingSlots := chatGPTImageSlot.FindAllStringIndex(incoming, -1)
@@ -607,7 +604,7 @@ func RestoresImages(stored, incoming string) bool {
 		}
 		storedAt, incomingAt = s[1], in[1]
 	}
-	return restored && stored[storedAt:] == incoming[incomingAt:]
+	return restored && strings.HasPrefix(incoming[incomingAt:], stored[storedAt:])
 }
 
 // CompletesText reports whether incoming text completes the stored text of
@@ -622,8 +619,7 @@ func CompletesText(stored, incoming string) bool {
 // component markup or normalized punctuation inside code fences.
 func CompletesStoredText(stored string, incoming Message) bool {
 	n := parser.NormalizeUnicode(incoming.Content)
-	return stored == "" && incoming.ChatGPTFilesOnly && incoming.Content != "" ||
-		CompletesText(stored, incoming.Content) ||
+	return CompletesText(stored, incoming.Content) ||
 		stored != "" && stored != incoming.Content &&
 			(stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent) ||
 				incoming.PriorContent != "" && (stored == n || CompletesText(stored, n)))

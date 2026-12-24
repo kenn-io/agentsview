@@ -689,7 +689,6 @@ func identityMessages(
 			HasToolUse:       m.HasToolUse,
 			ContentLength:    m.ContentLength,
 			PriorContent:     m.PriorContent,
-			ChatGPTFilesOnly: m.ChatGPTFilesOnly,
 			IsSystem:         m.IsSystem,
 			Model:            m.Model,
 			ToolCalls:        convertToolCalls(sessionID, m.ToolCalls),
@@ -946,7 +945,8 @@ func compareSyncedPrefix(
 		if !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
 			return nil, false
 		}
-		replaceText := db.CompletesStoredText(a.Content, b)
+		replaceText := db.CompletesStoredText(a.Content, b) ||
+			a.Content == "" && b.Role == "user" && strings.HasPrefix(b.SessionID, "chatgpt:") && strings.HasPrefix(b.Content, "[Attachment: ")
 		if !replaceText && (sync || !db.RestoresImages(b.Content, a.Content) && !db.RestoresImages(parser.NormalizeUnicode(b.Content), a.Content)) &&
 			(a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false
