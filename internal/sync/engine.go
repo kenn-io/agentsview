@@ -9589,9 +9589,6 @@ func (e *Engine) collectAndBatchWithOptions(
 				stats.fileFailures++
 				if stats.FileFailure == "" {
 					stats.FileFailure = r.err.Error()
-					if pathErr, ok := errors.AsType[*os.PathError](r.err); ok && pathErr.Path == r.path {
-						stats.FileFailure = pathErr.Error()
-					}
 					if !strings.Contains(stats.FileFailure, r.path) {
 						stats.FileFailure = r.path + ": " + stats.FileFailure
 					}
