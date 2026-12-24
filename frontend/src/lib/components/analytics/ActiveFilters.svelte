@@ -19,18 +19,23 @@
 
   interface Props {
     // False on a page that doesn't apply the model filter and has its own
-    // project, agent, and scope pickers.
+    // project, agent, and scope pickers. Those three get a chip only while they
+    // match the Sessions filters.
     showPageFilters?: boolean;
   }
 
   let { showPageFilters = true }: Props = $props();
 
-  const project = $derived(showPageFilters ? analytics.project : "");
+  const project = $derived(
+    showPageFilters || analytics.projectMatchesSessions ? analytics.project : "",
+  );
   const automatedScope = $derived(
-    showPageFilters ? analytics.automatedScope : "human",
+    showPageFilters || analytics.scopeMatchesSessions
+      ? analytics.automatedScope
+      : "human",
   );
   const selectedAgents = $derived(
-    showPageFilters && analytics.agent
+    (showPageFilters || analytics.agentMatchesSessions) && analytics.agent
       ? analytics.agent.split(",")
       : [],
   );

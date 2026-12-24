@@ -291,6 +291,101 @@ describe("QualityPage", () => {
     }
   });
 
+  it("removes a carried project from Quality and Sessions", async () => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    const savedFilters = sessions.filters;
+    sessions.filters = { ...savedFilters, project: "api" };
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      await fireEvent.click(screen.getByTitle("Clear project filter"));
+      await tick();
+
+      expect([analytics.project, sessions.filters.project]).toEqual(["", ""]);
+      expect(document.querySelector(".active-filters")).toBeNull();
+    } finally {
+      sessions.filters = savedFilters;
+      analytics.project = "";
+    }
+  });
+
+  it("removes carried agents one at a time", async () => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    const savedFilters = sessions.filters;
+    sessions.filters = { ...savedFilters, agent: "claude,codex" };
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      await fireEvent.click(screen.getByTitle("Remove Claude filter"));
+      await tick();
+
+      expect([analytics.agent, sessions.filters.agent]).toEqual(["codex", "codex"]);
+
+      await fireEvent.click(screen.getByTitle("Remove Codex filter"));
+      await tick();
+
+      expect([analytics.agent, sessions.filters.agent]).toEqual(["", ""]);
+    } finally {
+      sessions.filters = savedFilters;
+      analytics.agent = "";
+    }
+  });
+
+  it("removes carried branch, status, and minimum-prompt filters from their chips", async () => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    const savedFilters = sessions.filters;
+    const branch = branchFilterToken("pl1:sha256:alpha", "main");
+    sessions.filters = { ...savedFilters, branch, termination: "unclean", minUserMessages: 3 };
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      for (const chip of [
+        /^Remove .*main filter$/,
+        "Remove Unclean from status filter",
+        "Clear min prompts filter",
+      ]) {
+        await fireEvent.click(screen.getByTitle(chip));
+        await tick();
+      }
+
+      expect(analytics).toMatchObject({ branch: "", termination: "", minUserMessages: 0 });
+      expect(sessions.filters).toMatchObject({ branch: "", termination: "", minUserMessages: 0 });
+      expect(document.querySelector(".active-filters")).toBeNull();
+    } finally {
+      sessions.filters = savedFilters;
+      analytics.termination = "";
+      analytics.minUserMessages = 0;
+    }
+  });
+
+  it("keeps Hide unknown on Clear all while its chip is suppressed", async () => {
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    const savedFilters = sessions.filters;
+    sessions.filters = { ...savedFilters, hideUnknownProject: true };
+
+    try {
+      component = mount(QualityPage, { target: document.body });
+      await tick();
+      analytics.project = "unknown";
+      analytics.termination = "unclean";
+      analytics.minUserMessages = 3;
+      await tick();
+      await fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+
+      expect(analytics.hideUnknownProject).toBe(true);
+      expect(sessions.filters.hideUnknownProject).toBe(true);
+    } finally {
+      sessions.filters = savedFilters;
+      analytics.project = "";
+      analytics.hideUnknownProject = false;
+      analytics.termination = "";
+      analytics.minUserMessages = 0;
+    }
+  });
+
   it("reloads signals when only the branch filter changes", async () => {
     component = mount(QualityPage, { target: document.body });
     await tick();

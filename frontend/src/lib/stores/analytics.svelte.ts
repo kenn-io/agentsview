@@ -252,12 +252,29 @@ class AnalyticsStore {
     return this.automatedScope;
   }
 
-  /** A page that hides the model, project, agent, and scope chips keeps them. */
+  // Whether the project, agent, or scope in effect is the Sessions one rather
+  // than a pick made on the page.
+  get projectMatchesSessions(): boolean {
+    return this.project === sessions.filters.project;
+  }
+
+  get agentMatchesSessions(): boolean {
+    return this.agent === sessions.filters.agent;
+  }
+
+  get scopeMatchesSessions(): boolean {
+    return this.automatedScope === (sessions.filters.includeAutomated ? "all" : "human");
+  }
+
+  /**
+   * A page with its own pickers passes false: the model stays, and the project,
+   * agent, and scope are cleared only where they match the Sessions filters.
+   */
   clearAllFilters(includePageFilters = true) {
+    const clearUnknown = includePageFilters || this.excludeUnknownProject;
     const hadActivityRange = this.selectedActivityRange !== null;
     this.forgetSelectedDay();
     this.selectedActivityRange = null;
-    this.hideUnknownProject = false;
     this.machine = "";
     this.branch = "";
     this.termination = "";
@@ -266,17 +283,24 @@ class AnalyticsStore {
     this.recentlyActive = false;
     this.selectedDow = null;
     this.selectedHour = null;
-    if (includePageFilters) {
+    if (clearUnknown) {
+      this.hideUnknownProject = false;
+      sessions.filters.hideUnknownProject = false;
+    }
+    if (includePageFilters || this.projectMatchesSessions) {
       this.project = "";
+      sessions.filters.project = "";
+    }
+    if (includePageFilters || this.agentMatchesSessions) {
       this.agent = "";
-      this.model = "";
+      sessions.filters.agent = "";
+    }
+    if (includePageFilters || this.scopeMatchesSessions) {
       this.includeAutomated = false;
       this.automatedScope = "human";
-      sessions.filters.project = "";
-      sessions.filters.agent = "";
       sessions.filters.includeAutomated = false;
     }
-    sessions.filters.hideUnknownProject = false;
+    if (includePageFilters) this.model = "";
     sessions.setSelectedMachines([]);
     sessions.filters.branch = "";
     sessions.filters.termination = "";
@@ -295,7 +319,7 @@ class AnalyticsStore {
     sessions.filters.agent = "";
     sessions.activeSessionId = null;
     void sessions.load();
-    this.refetchAfterFilterChange();
+    void this.fetchAll();
   }
 
   clearModel() {
@@ -398,7 +422,7 @@ class AnalyticsStore {
     sessions.setSelectedMachines([]);
     sessions.activeSessionId = null;
     void sessions.load();
-    this.refetchAfterFilterChange();
+    void this.fetchAll();
   }
 
   removeMachine(machine: string) {
@@ -424,7 +448,7 @@ class AnalyticsStore {
     sessions.filters.termination = "";
     sessions.activeSessionId = null;
     void sessions.load();
-    this.refetchAfterFilterChange();
+    void this.fetchAll();
   }
 
   toggleTerminationStatus(status: string) {
