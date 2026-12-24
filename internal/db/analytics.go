@@ -15,8 +15,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/mattn/go-sqlite3"
-
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -1626,20 +1624,20 @@ const (
 	analyticsMetadataHint    = " INDEXED BY idx_messages_analytics_metadata"
 )
 
-// Read-only archives and bulk imports can lack the metadata index.
+// Recent Edits and Reads need ordinal, but not the newer source_subtype column.
 func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*sql.Rows, error) {
-	rows, err := db.getReader().QueryContext(ctx, q, args...)
-	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
-	if !ok || sqliteErr.Code != sqlite3.ErrError {
-		return rows, err
+	reader := db.getReader()
+	var hasOrdinal bool
+	if err := reader.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata')
+		WHERE name = 'ordinal'
+	)`).Scan(&hasOrdinal); err != nil {
+		return nil, fmt.Errorf("checking analytics metadata index: %w", err)
 	}
-	var exists bool
-	if checkErr := db.getReader().QueryRowContext(ctx, `SELECT EXISTS (
-		SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_messages_analytics_metadata'
-	)`).Scan(&exists); checkErr == nil && !exists {
-		return db.getReader().QueryContext(ctx, strings.Replace(q, analyticsMetadataHint, "", 1), args...)
+	if !hasOrdinal {
+		q = strings.Replace(q, analyticsMetadataHint, "", 1)
 	}
-	return rows, err
+	return reader.QueryContext(ctx, q, args...)
 }
 
 func analyticsToolCountsSQL(ph string) string {
@@ -3294,7 +3292,7 @@ func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map
 			}
 			q := analyticsToolsQuery(ph, modelPred, windowPred, useMetadataIndex, groupExpr)
 			observeAnalyticsQuery(q)
-			rows, qErr := db.queryAnalyticsTools(ctx, q, chunkArgs)
+			rows, qErr := db.getReader().QueryContext(ctx, q, chunkArgs...)
 			if qErr != nil {
 				return fmt.Errorf(
 					"querying tool_calls: %w", qErr,

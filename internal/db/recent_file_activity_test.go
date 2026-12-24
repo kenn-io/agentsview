@@ -1,6 +1,7 @@
 package db
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,31 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			assert.Regexp(t, `(?s)SEARCH paths .*SEARCH m USING COVERING INDEX idx_messages_analytics_metadata`, plan)
 		})
 	}
+}
+
+func TestRecentFileActivityLegacyMetadataIndex(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	_, err := d.getWriter().Exec(ctx, `DROP INDEX idx_messages_analytics_metadata;
+		CREATE INDEX idx_messages_analytics_metadata ON messages(session_id, id, timestamp, model)`)
+	require.NoError(t, err)
+
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
+	query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a"]]`))
+	rows, err := d.queryAnalyticsTools(ctx, "EXPLAIN QUERY PLAN "+query, b.Args())
+	require.NoError(t, err)
+	defer rows.Close()
+	var details []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+		details = append(details, detail)
+	}
+	require.NoError(t, rows.Err())
+	assert.Contains(t, strings.Join(details, "\n"), "SEARCH m USING INTEGER PRIMARY KEY")
 }
 
 func TestRecentFileActivityWithoutMetadataIndex(t *testing.T) {
