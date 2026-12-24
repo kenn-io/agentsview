@@ -1169,7 +1169,7 @@ matches first, then messages ordered by how many query words they contain, with 
 stop words do not count, regular word forms count, and a quoted phrase inside
 the query requires its words together and in order. `--fts` and hybrid's
 keyword leg use the same word matching unless the query starts with a quote and
-holds only quoted phrases or FTS5 operators, which keeps FTS5 behavior. On
+holds only quoted phrases or uses `AND`, `OR`, or `NOT`, which keeps FTS5 behavior. On
 SQLite, a default multi-word search containing Chinese, Japanese, or Korean text
 returns exact text matches first, then only messages containing every word and,
 exactly as written, every quoted phrase, and `matched_words` counts every word,
@@ -1178,8 +1178,8 @@ matches only. On PostgreSQL and ClickHouse, searches containing Chinese,
 Japanese, or Korean text return exact text matches only. Other searches report `matched_words` as `0`.
 
 On PostgreSQL, an explicit `--fts` query starting with a quote honors `AND`,
-`OR`, `NOT`, and parentheses as SQLite does. `NEAR(...)` and prefix `*`
-are not supported there, and `*` matches literally.
+`OR`, `NOT`, and parentheses as SQLite does. Prefix `*` is not supported there
+and matches literally.
 
 Every match in every mode carries the conversation-unit citation described in
 [Hit shape](/docs/semantic-search/#hit-shape-ranges-and-anchors):
