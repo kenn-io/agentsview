@@ -151,7 +151,7 @@ func (p *Pruner) unchangedCandidates(ctx context.Context, filter *db.PruneFilter
 		if transcriptMatches(&s, info) {
 			continue
 		}
-		fmt.Fprintf(p.Out, "Skipping %s (%s): changed since last sync; run `source sync`.\n", s.ID, path)
+		fmt.Fprintf(p.Out, "Skipping %s: %s changed since the last sync. To update the archive, run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`.\n", s.ID, path)
 		filter.KeepIDs = append(filter.KeepIDs, s.ID)
 	}
 	if len(filter.KeepIDs) > before {
@@ -290,7 +290,7 @@ func deleteFiles(paths []*db.Session) (int, int64) {
 		path := *s.FilePath
 		info, err := os.Stat(path)
 		if err != nil || !info.Mode().IsRegular() || !transcriptMatches(s, info) {
-			log.Printf("skipping %s: source changed or unavailable during deletion", path)
+			log.Printf("warning: did not delete %s: it changed or became unavailable during pruning", path)
 			continue
 		}
 

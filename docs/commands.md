@@ -1141,6 +1141,12 @@ its descendants. If any ID fails, prune names it and changes nothing.
 Otherwise the summary lists every session ID it will delete. Prune keeps a
 source file that a session outside the prune still uses.
 
+Prune skips and names any session whose source file changed since the last sync,
+such as one you resumed while the daemon was stopped. The rules above then
+protect its ancestors and subagents. To prune it, run
+`AGENTSVIEW_NO_DAEMON=1 agentsview source sync`, then prune again. The updated
+session must still match your filters.
+
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
 agent from entering the archive, add it to
 [`disabled_agents`](/docs/configuration/#disabling-session-providers).
