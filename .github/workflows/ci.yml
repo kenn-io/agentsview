@@ -310,8 +310,8 @@ jobs:
 
       - name: Install shells for installer tests
         run: |
-          sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends zsh fish
+          kit-retry 3 5 sudo apt-get update
+          kit-retry 3 5 sudo apt-get install -y --no-install-recommends zsh fish
 
       - name: Run shell script tests
         run: |
