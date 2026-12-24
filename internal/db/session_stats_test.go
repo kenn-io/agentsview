@@ -3567,20 +3567,23 @@ func TestGetSessionStatsExcludesWithdrawnCalls(t *testing.T) {
 	assert.Zero(t, stats.Outcomes.ToolRetryRate)
 }
 
-func TestGetSessionStatsToolMixAcrossBatches(t *testing.T) {
+func TestAccumulateToolMixBindsEachSessionOnce(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	start := hoursAgo(1)
-	for i := range 501 {
-		id := fmt.Sprintf("batch-%03d", i)
+	ids := []string{"a", "b", "c"}
+	facts := sessionStatsFactsByID{}
+	for _, id := range ids {
+		facts[id] = &sessionStatsFacts{id: id, tools: map[string]int{}}
 		insertSessionFixture(t, d, sessionFixture{
 			id: id, agent: "claude", userMsgs: 1, startedAt: start,
 		})
 		seedToolCallsByCategory(t, d, id, []string{"Read"})
 	}
-	forceReaderVarLimit(t, d, 999)
+	forceReaderVarLimit(t, d, len(ids))
 
-	stats, err := d.GetSessionStats(t.Context(), StatsFilter{Since: "28d"})
-	require.NoError(t, err)
-	assert.Equal(t, 501, stats.ToolMix.ByCategory["Read"])
+	require.NoError(t, accumulateToolMix(t.Context(), d.rawReader(), facts, ids))
+	for _, id := range ids {
+		assert.Equal(t, 1, facts.session(id).tools["Read"], id)
+	}
 }
