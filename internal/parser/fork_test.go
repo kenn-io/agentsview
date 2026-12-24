@@ -137,6 +137,7 @@ func TestForkDetection_LargeGapForkPropagatesPRLinks(t *testing.T) {
 
 	rewound := parseTestContent(t, "fork.jsonl", testjsonl.JoinJSONL(content, claudeRewindMarker), 2)
 	assertMessage(t, rewound[0].Messages[2], RoleUser, "q1")
+	assert.False(t, rewound[0].Messages[2].IsSystem, "original prompt stays visible")
 	assert.Equal(t, "fork q1", rewound[1].Session.FirstMessage)
 
 	// Main session: all entries on first branch (a,b,c,d,e,f,g,h,k,l)
