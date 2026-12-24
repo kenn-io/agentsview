@@ -1345,12 +1345,18 @@ func TestQwenPawReplacesGrownMessageText(t *testing.T) {
 
 func TestQwenPawUpdatesConvertedPromptPreview(t *testing.T) {
 	t.Parallel()
+	checkConvertedPromptPreview(t, "")
+	checkConvertedPromptPreview(t, "prompt")
+}
+
+func checkConvertedPromptPreview(t *testing.T, savedID string) {
+	t.Helper()
 	saved := "read\nsummarize"
 	converted := "read\nFile 'a.pdf' is available at: /a.pdf\nsummarize"
 	const timestamp = "2026-01-01T00:00:00Z"
 	prior := &ingest.PriorSession{
 		Session:  db.Session{FirstMessage: &saved},
-		Messages: []db.Message{{Role: "user", Timestamp: timestamp, Content: saved}},
+		Messages: []db.Message{{SourceUUID: savedID, Role: "user", Timestamp: timestamp, Content: saved}},
 	}
 	candidate := ingest.Candidate{
 		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentQwenPaw, SourceVersion: "qwenpaw-2"}},

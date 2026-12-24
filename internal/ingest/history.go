@@ -815,7 +815,7 @@ func joinQwenPawText(saved, fresh string) string {
 	if strings.Contains(saved, fresh) {
 		return saved
 	}
-	if strings.Contains(fresh, saved) {
+	if strings.Contains(fresh, saved) || matchesQwenPawLines(saved, fresh) {
 		return fresh
 	}
 	old, lines := strings.Split(saved, "\n"), strings.Split(fresh, "\n")
