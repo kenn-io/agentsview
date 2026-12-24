@@ -215,9 +215,9 @@ func ComputeToolObservations(session db.Session, rows []signals.ToolCallRow) []d
 func computeToolObservations(session db.Session, rows, allRows []signals.ToolCallRow) []db.ToolObservation {
 	complete := parser.TerminationComplete(session.TerminationStatus)
 	extracted := signals.ExtractToolSequences(signals.ProviderCalls(rows), complete)
-	observations := make([]db.ToolObservation, len(extracted.Calls))
-	for i, call := range extracted.Calls {
-		observations[i] = db.ToolObservation{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, Outcome: string(call.Outcome), Repeat: string(call.Repeat)}
+	observations := make([]db.ToolObservation, 0, len(allRows))
+	for _, call := range extracted.Calls {
+		observations = append(observations, db.ToolObservation{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, Outcome: string(call.Outcome), Repeat: string(call.Repeat)})
 	}
 	for _, sequence := range extracted.Sequences {
 		ending := string(sequence.Ending)
