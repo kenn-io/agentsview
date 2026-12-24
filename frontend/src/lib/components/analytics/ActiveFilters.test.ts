@@ -13,6 +13,8 @@ afterEach(() => {
   document.body.innerHTML = "";
   analytics.machine = "";
   analytics.hideUnknownProject = false;
+  analytics.project = "";
+  sessions.filters.project = "";
   analytics.minUserMessages = 0;
   sessions.filters.hideUnknownProject = false;
   analytics.selectedActivityRange = null;
@@ -86,5 +88,24 @@ it("removes the hidden unknown filter from its chip", async () => {
 
   await fireEvent.click(screen.getByRole("button", { name: "Unknown hidden" }));
 
+  expect(sessions.filters.hideUnknownProject).toBe(false);
+});
+
+it("omits the hidden unknown chip while the unknown project is selected", async () => {
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+  analytics.project = "unknown";
+  analytics.hideUnknownProject = true;
+  sessions.filters.hideUnknownProject = true;
+  component = mount(ActiveFilters, { target: document.body });
+
+  expect(screen.queryByRole("button", { name: "Unknown hidden" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+
+  analytics.minUserMessages = 5;
+  await tick();
+  await fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+
+  expect(analytics.hideUnknownProject).toBe(false);
   expect(sessions.filters.hideUnknownProject).toBe(false);
 });

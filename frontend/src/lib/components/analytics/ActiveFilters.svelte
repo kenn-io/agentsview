@@ -98,7 +98,7 @@
     (analytics.selectedDate !== null ? 1 : 0) +
     (analytics.selectedActivityRange !== null ? 1 : 0) +
     (analytics.project !== "" ? 1 : 0) +
-    (analytics.hideUnknownProject ? 1 : 0) +
+    (analytics.excludeUnknownProject ? 1 : 0) +
     selectedMachines.length +
     selectedBranches.length +
     selectedAgents.length +
@@ -164,7 +164,7 @@
       </button>
     {/if}
 
-    {#if analytics.hideUnknownProject}
+    {#if analytics.excludeUnknownProject}
       <button
         class="filter-chip"
         onclick={() => sessions.setHideUnknownProjectFilter(false)}
