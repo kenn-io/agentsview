@@ -3301,6 +3301,54 @@ func TestImportChatGPTReimportMissingImageWithDocument(t *testing.T) {
 	assert.Equal(t, before[0].Content+"\n[Attachment: report.pdf]", after[0].Content)
 }
 
+// A later export can hold only some of a turn's uploads. Each image comes
+// from whichever import had its file, and the file name is still added.
+func TestImportChatGPTReimportPartialImagesWithDocument(t *testing.T) {
+	uploads := []string{"file_0000000000000000000000000000abcd", "file_0000000000000000000000000000abce"}
+	for _, tc := range []struct {
+		name          string
+		first, second []string
+	}{
+		{"loses the second file", uploads, uploads[:1]},
+		{"loses the first file", uploads, uploads[1:]},
+		{"swaps files", uploads[:1], uploads[1:]},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			assets := t.TempDir()
+			conv := strings.Replace(testChatGPTConv,
+				`"content":{"content_type":"text","parts":["Hello"]}`,
+				`"content":{"content_type":"multimodal_text","parts":["Hello",{"content_type":"image_asset_pointer","asset_pointer":"sediment://`+uploads[0]+`"},{"content_type":"image_asset_pointer","asset_pointer":"sediment://`+uploads[1]+`"}]}`,
+				1)
+			importWith := func(conv string, files []string) (ImportStats, string) {
+				dir := t.TempDir()
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o600))
+				for _, file := range files {
+					require.NoError(t, os.WriteFile(filepath.Join(dir, file+".dat"), []byte("\x89PNG\r\n\x1a\n"+file), 0o600))
+				}
+				stats, err := ImportChatGPT(ctx, d, dir, assets, nil)
+				require.NoError(t, err)
+				messages, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+				require.NoError(t, err)
+				require.Len(t, messages, 1)
+				return stats, messages[0].Content
+			}
+			_, before := importWith(conv, tc.first)
+			require.Equal(t, len(tc.first), strings.Count(before, "asset://"))
+
+			next := strings.Replace(conv, `"status":"finished_successfully","metadata":{}`, `"status":"finished_successfully","metadata":{"attachments":[{"name":"report.pdf"}]}`, 1)
+			stats, after := importWith(next, tc.second)
+			require.Empty(t, stats.Refusals)
+			assert.Equal(t, 1, stats.Updated)
+			assert.Regexp(t, `^Hello\s*(!\[image\]\(asset://[0-9a-f]{64}\.png\)\s*){2}\[Attachment: report\.pdf\]$`, after)
+			for _, link := range chatGPTImageLink.FindAllString(before, -1) {
+				assert.Contains(t, after, link)
+			}
+		})
+	}
+}
+
 func TestImportChatGPTReimportHiddenEmptyAttachment(t *testing.T) {
 	old := strings.Replace(chatGPTMarkupConv(`"Reply"`), `"Hello"`, `""`, 1)
 	f := newChatGPTReplaceFixture(t, old)

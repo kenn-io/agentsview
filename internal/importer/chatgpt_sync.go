@@ -436,20 +436,40 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 			!strings.Contains(message.Content, "[image unavailable]") {
 			continue
 		}
-		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, "[image unavailable]")
+		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, parser.ImageUnavailable)
 		content := message.Content
-		if comparison != content && !db.IsTextExtension(comparison, content) {
+		if !completesChatGPTText(comparison, content) {
 			if comparison == stored.Content {
 				continue
 			}
 			content = parser.NormalizeUnicode(content)
-			if comparison != content && !db.IsTextExtension(comparison, content) {
+			if !completesChatGPTText(comparison, content) {
 				continue
 			}
 		}
-		message.Content = stored.Content + content[len(comparison):]
+		message.Content = fillChatGPTImages(content, chatGPTImage.FindAllString(stored.Content, -1))
 		message.ContentLength = len(message.Content)
 	}
+}
+
+// completesChatGPTText reports whether incoming matches or extends saved, a
+// text whose images are all placeholders, ignoring which images incoming has.
+func completesChatGPTText(saved, incoming string) bool {
+	incoming = chatGPTImageLink.ReplaceAllString(incoming, parser.ImageUnavailable)
+	return saved == incoming || db.IsTextExtension(saved, incoming)
+}
+
+// fillChatGPTImages replaces each placeholder in content with the image kept
+// at the same position, if there is one.
+func fillChatGPTImages(content string, kept []string) string {
+	next := 0
+	return chatGPTImage.ReplaceAllStringFunc(content, func(image string) string {
+		next++
+		if image != parser.ImageUnavailable || next > len(kept) {
+			return image
+		}
+		return kept[next-1]
+	})
 }
 
 // keepChatGPTResultImages carries over archived images, also finding messages
@@ -481,14 +501,7 @@ func copyChatGPTImages(voiced, unvoiced []parser.ParsedMessage) {
 			len(chatGPTImage.FindAllString(message.Content, -1)) != len(kept) {
 			continue
 		}
-		next := 0
-		message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(image string) string {
-			next++
-			if image != "[image unavailable]" {
-				return image
-			}
-			return kept[next-1]
-		})
+		message.Content = fillChatGPTImages(message.Content, kept)
 		message.ContentLength = len(message.Content)
 	}
 }
