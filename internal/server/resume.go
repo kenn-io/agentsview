@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -320,12 +321,74 @@ func claudeMessagePointPromptPath(sessionID string, ordinal int) (string, error)
 	return f.Name(), nil
 }
 
+// messagesBeforeFork returns the conversation that a Claude fork shares with
+// the session it branched from. The fork's own rows start after the branch, so
+// they do not hold it. ok is false when the archive cannot place the branch in
+// the parent, such as for a parent that was deleted.
+func (s *Server) messagesBeforeFork(
+	ctx context.Context, session *db.Session, msgs []db.Message,
+) (before []db.Message, ok bool, err error) {
+	seen := map[string]bool{session.ID: true}
+	for session.RelationshipType == string(parser.RelFork) {
+		if len(msgs) == 0 || session.ParentSessionID == nil || seen[*session.ParentSessionID] {
+			return before, false, nil
+		}
+		if msgs[0].SourceUUID != "" && msgs[0].SourceParentUUID == "" {
+			// The rows start at the first entry of the transcript.
+			return before, true, nil
+		}
+		parentID := *session.ParentSessionID
+		seen[parentID] = true
+		parent, err := s.db.GetSession(ctx, parentID)
+		if err != nil {
+			return nil, false, err
+		}
+		if parent == nil {
+			return before, false, nil
+		}
+		parentMsgs, err := s.db.GetAllMessages(ctx, parentID)
+		if err != nil {
+			return nil, false, err
+		}
+		end := forkPointIndex(parentMsgs, msgs[0].SourceParentUUID)
+		if end < 0 {
+			return before, false, nil
+		}
+		before = append(slices.Clone(parentMsgs[:end]), before...)
+		session, msgs = parent, parentMsgs
+	}
+	return before, true, nil
+}
+
+// forkPointIndex returns how many of the parent's messages come before the
+// branch at the transcript entry branchUUID, or -1 when no message shows it.
+// Claude splits one reply over several entries and the archive keeps the ID of
+// the first, so the branch can also show as the entry that the parent's next
+// message follows.
+func forkPointIndex(parentMsgs []db.Message, branchUUID string) int {
+	if branchUUID == "" {
+		return -1
+	}
+	for i := range parentMsgs {
+		if parentMsgs[i].SourceUUID == branchUUID {
+			return i + 1
+		}
+	}
+	return slices.IndexFunc(parentMsgs, func(m db.Message) bool {
+		return m.SourceParentUUID == branchUUID
+	})
+}
+
 func renderClaudeMessagePointPrompt(
-	session *db.Session, msgs []db.Message, ordinal int,
+	session *db.Session, before, msgs []db.Message, complete bool, ordinal int,
 ) string {
 	var b strings.Builder
 	b.WriteString("You are continuing a Claude Code conversation forked from AgentsView.\n")
-	b.WriteString("Treat the transcript below as the full context through the selected message ordinal.\n")
+	if complete {
+		b.WriteString("Treat the transcript below as the full context through the selected message ordinal.\n")
+	} else {
+		b.WriteString("The transcript below starts partway through the conversation. The messages before it could not be found.\n")
+	}
 	b.WriteString("Continue the conversation from the next turn.\n\n")
 	b.WriteString("Session: ")
 	b.WriteString(session.ID)
@@ -337,8 +400,13 @@ func renderClaudeMessagePointPrompt(
 	}
 	fmt.Fprintf(&b, "Fork point ordinal: %d\n\n", ordinal)
 	b.WriteString("Transcript:\n")
-	for _, msg := range msgs {
-		fmt.Fprintf(&b, "\n## Message %d\n", msg.Ordinal)
+	for i, msg := range slices.Concat(before, msgs) {
+		heading := "Message"
+		if i < len(before) {
+			// These ordinals count from another session's start.
+			heading = "Message before the branch,"
+		}
+		fmt.Fprintf(&b, "\n## %s %d\n", heading, msg.Ordinal)
 		b.WriteString("Role: ")
 		b.WriteString(msg.Role)
 		b.WriteString("\n")
@@ -383,13 +451,13 @@ func renderClaudeMessagePointMessage(msg db.Message) string {
 }
 
 func writeClaudeMessagePointPrompt(
-	session *db.Session, msgs []db.Message, ordinal int,
+	session *db.Session, before, msgs []db.Message, complete bool, ordinal int,
 ) (string, error) {
 	path, err := claudeMessagePointPromptPath(session.ID, ordinal)
 	if err != nil {
 		return "", err
 	}
-	prompt := renderClaudeMessagePointPrompt(session, msgs, ordinal)
+	prompt := renderClaudeMessagePointPrompt(session, before, msgs, complete, ordinal)
 	if err := os.WriteFile(path, []byte(prompt), 0o600); err != nil {
 		return "", err
 	}

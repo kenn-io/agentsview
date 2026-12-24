@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 type failingResumeModelCountsStore struct {
@@ -95,6 +97,62 @@ func messagePointPromptGlob(t *testing.T, sessionID string, ordinal int) string 
 		"claude-message-points",
 		fmt.Sprintf("%s-ordinal-%d-*.txt", sessionID, ordinal),
 	)
+}
+
+func TestForkFromForkSessionKeepsTheSharedConversation(t *testing.T) {
+	te := setup(t)
+	// The conversation splits after the first exchange, and the second path
+	// splits again after its own first exchange. Each abandoned path has more
+	// than three prompts, so each split becomes a session.
+	b := testjsonl.NewSessionBuilder()
+	at := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	exchange := func(id, parent string) string {
+		at = at.Add(time.Minute)
+		b.AddClaudeUserWithUUID(at.Format(time.RFC3339), "ask "+id, "u-"+id, parent)
+		b.AddClaudeAssistantWithUUID(at.Add(time.Second).Format(time.RFC3339), "answer "+id, "a-"+id, "u-"+id)
+		return "a-" + id
+	}
+	shared := exchange("shared", "")
+	last := shared
+	for _, id := range []string{"main1", "main2", "main3", "main4"} {
+		last = exchange(id, last)
+	}
+	forkStart := exchange("fork1", shared)
+	last = forkStart
+	for _, id := range []string{"fork2", "fork3", "fork4", "fork5"} {
+		last = exchange(id, last)
+	}
+	exchange("nested", forkStart)
+	assertStatus(t, te.upload(t, "fork-ctx.jsonl", b.String(), "project=demo"), http.StatusOK)
+
+	prompt := func(t *testing.T, sessionID string, ordinal int) string {
+		t.Helper()
+		removeMessagePointPrompts(t, sessionID, ordinal)
+		t.Cleanup(func() { removeMessagePointPrompts(t, sessionID, ordinal) })
+		assertStatus(t, te.post(t, "/api/v1/sessions/"+sessionID+"/resume",
+			fmt.Sprintf(`{"command_only":true,"from_ordinal":%d,"fork_session":true}`, ordinal),
+		), http.StatusOK)
+		data, err := os.ReadFile(findSingleMessagePointPrompt(t, sessionID, ordinal))
+		require.NoError(t, err)
+		return string(data)
+	}
+	asks := regexp.MustCompile(`ask \w+`)
+
+	text := prompt(t, "fork-ctx-u-fork1", 3)
+	assert.Equal(t, []string{"ask shared", "ask fork1", "ask fork2"}, asks.FindAllString(text, -1))
+	assert.Contains(t, text, "answer shared")
+	assert.Contains(t, text, "full context")
+
+	text = prompt(t, "fork-ctx-u-nested", 1)
+	assert.Equal(t, []string{"ask shared", "ask fork1", "ask nested"}, asks.FindAllString(text, -1))
+
+	// Without the parent, the prompt must not claim to be complete.
+	_, err := te.db.DeleteSessions(t.Context(), []string{"fork-ctx"})
+	require.NoError(t, err)
+	text = prompt(t, "fork-ctx-u-fork1", 1)
+	assert.Equal(t, []string{"ask fork1"}, asks.FindAllString(text, -1))
+	assert.NotContains(t, text, "full context")
+	assert.Contains(t, text, "messages before it could not be found")
 }
 
 func removeMessagePointPrompts(t *testing.T, sessionID string, ordinal int) {
