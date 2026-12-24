@@ -1228,8 +1228,8 @@ sessions are hidden from all listings and analytics.
 Click **Trash** in the header navigation to view trashed sessions. From the
 trash page, you can restore individual sessions or delete them permanently.
 Click **Empty Trash** to permanently delete every trashed session at once.
-After restoring a Claude session in a watched local root, ordinary sync picks
-up changes made while it was in Trash. For polled roots, the next fallback poll
+After restoring a session that has a file of its own in a watched local root,
+ordinary sync picks up changes made while it was in Trash. For polled roots, the next fallback poll
 picks up those changes. If the source is gone, the saved copy remains.
 
 ### Batch selection
