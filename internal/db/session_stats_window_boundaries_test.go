@@ -91,7 +91,7 @@ func TestLoadSessionsInWindow_EmptyStartedAtUsesCreatedAtInstant(t *testing.T) {
 	d := testDB(t)
 	insertSessionFixture(t, d, sessionFixture{id: "fallback", userMsgs: 3})
 	_, err := d.getWriter().Exec(t.Context(),
-		`UPDATE sessions SET created_at = ? WHERE id = ?`,
+		`UPDATE sessions SET started_at = '', created_at = ? WHERE id = ?`,
 		"2026-04-01T00:00:00.25Z", "fallback")
 	require.NoError(t, err)
 
