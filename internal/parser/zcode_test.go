@@ -509,7 +509,7 @@ func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
 	assert.Len(t, result.Result.UsageEvents, 2)
 	assert.Equal(t, 275, sess.TotalOutputTokens)
 	assert.True(t, sess.HasTotalOutputTokens)
-	assert.Equal(t, 1075, sess.PeakContextTokens)
+	assert.Equal(t, 1050, sess.PeakContextTokens)
 	assert.True(t, sess.HasPeakContextTokens)
 
 	first := result.Result.UsageEvents[0]
@@ -521,7 +521,7 @@ func TestZCodeProviderSourceMethodsAndParse(t *testing.T) {
 	assert.Equal(t, "zcode:session-001", first.SessionID)
 	assert.Equal(t, "session", first.Source)
 	assert.Equal(t, "claude-sonnet-4-6", first.Model)
-	assert.Equal(t, 1000, first.InputTokens)
+	assert.Equal(t, 975, first.InputTokens)
 	assert.Equal(t, 200, first.OutputTokens)
 	assert.Equal(t, 40, first.ReasoningTokens)
 	assert.Equal(t, 50, first.CacheCreationInputTokens)
@@ -586,7 +586,7 @@ func TestZCodeUsageEventMapping(t *testing.T) {
 	assert.Equal(t, "zcode:session-usage", event.SessionID)
 	assert.Nil(t, event.MessageOrdinal)
 	assert.Equal(t, "claude-sonnet-4-6", event.Model)
-	assert.Equal(t, 1000, event.InputTokens)
+	assert.Equal(t, 975, event.InputTokens)
 	assert.Equal(t, 200, event.OutputTokens)
 	assert.Equal(t, 40, event.ReasoningTokens)
 	assert.Equal(t, 50, event.CacheCreationInputTokens)
@@ -595,6 +595,34 @@ func TestZCodeUsageEventMapping(t *testing.T) {
 	assert.Contains(t, event.DedupKey, "turn=turn-alpha")
 	assert.Contains(t, event.DedupKey, "provider=builtin:bigmodel-coding-plan")
 	assert.Contains(t, event.DedupKey, "model=claude-sonnet-4-6")
+}
+
+func TestZCodeUsageSubtractsCachedTokens(t *testing.T) {
+	t.Parallel()
+	fixture := newZCodeTestFixture(t)
+	fixture.insertSession(t, "session-cache", "/repo", "Cache Test", "2026-07-06T13:00:01Z", "2026-07-06T13:05:00Z", "", "")
+	fixture.insertUsage(t, "session-cache", "turn-1", "p", "claude-sonnet-4-6", "done", 100000, 500, 0, 0, 90000, 100500, "2026-07-06T13:00:02Z", "2026-07-06T13:00:03Z", 1000, 0)
+	fixture.insertUsage(t, "session-cache", "turn-2", "p", "claude-sonnet-4-6", "done", 100, 20, 0, 0, 250, 350, "2026-07-06T13:00:04Z", "2026-07-06T13:00:05Z", 1000, 0)
+
+	provider, ok := NewProvider(AgentZCode, ProviderConfig{Roots: []string{fixture.CLIRoot}, Machine: "devbox"})
+	require.True(t, ok)
+	sources, err := provider.Discover(t.Context())
+	require.NoError(t, err)
+	require.Len(t, sources, 1)
+	outcome, err := provider.Parse(t.Context(), ParseRequest{
+		Source:      sources[0],
+		Fingerprint: SourceFingerprint{Key: fixture.DBPath + "#session-cache"},
+		Machine:     "devbox",
+	})
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	events := outcome.Results[0].Result.UsageEvents
+	require.Len(t, events, 2)
+	assert.Equal(t, 10000, events[0].InputTokens)
+	assert.Equal(t, 90000, events[0].CacheReadInputTokens)
+	assert.Equal(t, 500, events[0].OutputTokens)
+	assert.Equal(t, 0, events[1].InputTokens)
+	assert.Equal(t, 250, events[1].CacheReadInputTokens)
 }
 
 func TestZCodeIngestsTranscriptMessages(t *testing.T) {

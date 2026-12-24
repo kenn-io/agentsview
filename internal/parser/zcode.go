@@ -846,14 +846,17 @@ func listZCodeUsageEvents(
 			continue
 		}
 		fullSessionID := "zcode:" + row.sessionID
+		inputTokens := int(row.inputTokens.Int64)
+		cacheReadTokens := int(row.cacheReadInputTokens.Int64)
 		ev := ParsedUsageEvent{
 			SessionID:                fullSessionID,
 			Source:                   "session",
 			Model:                    row.modelID.String,
-			InputTokens:              int(row.inputTokens.Int64),
+			// ZCode's input_tokens includes cached reads; store non-cached input only.
+			InputTokens:              max(inputTokens-cacheReadTokens, 0),
 			OutputTokens:             int(row.outputTokens.Int64),
 			CacheCreationInputTokens: int(row.cacheCreationInputTokens.Int64),
-			CacheReadInputTokens:     int(row.cacheReadInputTokens.Int64),
+			CacheReadInputTokens:     cacheReadTokens,
 			ReasoningTokens:          int(row.reasoningTokens.Int64),
 			OccurredAt:               timeString(zcodeUsageTime(row.completedAt.String), zcodeUsageTime(row.startedAt.String)),
 			DedupKey:                 zcodeUsageDedupKey(fullSessionID, row),
