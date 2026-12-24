@@ -354,6 +354,7 @@ func zedTestThread(id string) zedThreadFixture {
 func TestZedEmptyDBPreservesSessions(t *testing.T) {
 	t.Parallel()
 	testEmptyDBPreservesSessions(t, func(t *testing.T) emptyDBFixture {
+		t.Helper()
 		dir := t.TempDir()
 		path := filepath.Join(dir, "threads", "threads.db")
 		createZedThreadsDB(t, path, []zedThreadFixture{zedTestThread("first"), zedTestThread("last")})

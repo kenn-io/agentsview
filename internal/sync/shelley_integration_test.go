@@ -258,6 +258,7 @@ func deleteShelleyConvo(t *testing.T, path, id string) {
 func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 	t.Parallel()
 	testEmptyDBPreservesSessions(t, func(t *testing.T) emptyDBFixture {
+		t.Helper()
 		dir := t.TempDir()
 		path := createShelleyMainDB(t, dir)
 		seedShelleyConvo(t, path, "cGONE1", "gone", "/home/u/dev/app",
