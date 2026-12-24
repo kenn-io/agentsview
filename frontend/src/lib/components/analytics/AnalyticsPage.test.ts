@@ -105,9 +105,10 @@ it.each(["sessions", "quality"] as const)(
     router.isRootPath = false;
     sessions.loading = false;
     sessions.filters.excludeProjects = ["alpha"];
-    component = mount(route === "sessions" ? AnalyticsPage : QualityPage, {
-      target: document.body,
-    });
+    component =
+      route === "sessions"
+        ? mount(AnalyticsPage, { target: document.body })
+        : mount(QualityPage, { target: document.body });
     await flushEffects();
     const fetch = route === "sessions" ? dashboard : quality;
     fetch.mockClear();
