@@ -1237,7 +1237,6 @@ func (db *DB) accumulateHourlyUTC(
 		FROM messages m
 		WHERE m.session_id IN ` + ph + `
 			AND m.role = 'user'
-			AND ` + ExcludeClaudeHooksSQL("m.source_subtype") + `
 			AND m.is_system = 0
 			AND ` + CountsAsPromptSQL("m.source_subtype") + `
 			AND m.timestamp IS NOT NULL
