@@ -2985,6 +2985,8 @@ ordinary filename character rather than a directory boundary). Use absolute
 paths or `~/` paths in the config file. AgentsView expands `~/` to the home
 directory when it loads the config or saves a folder in Settings.
 
+Data version 267 reparses Aider, Copilot, and Gemini sessions to save their working directories.
+
 Keep these details in mind:
 
 - While the filter is set, AgentsView skips sessions without a recorded working
