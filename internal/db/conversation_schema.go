@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // This additive migration owns only local conversation export state. Historical
@@ -124,6 +126,11 @@ func ensureConversationSchemaOptionsLocked(ctx context.Context, w *writerHandle,
 	if err := ensureConversationToolSchema(ctx, tx, deferBackfills); err != nil {
 		return err
 	}
+	if !deferBackfills {
+		if err := repairWithdrawnConversationRowsTx(ctx, tx); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
@@ -140,6 +147,9 @@ func runDeferredConversationBackfillsLocked(ctx context.Context, w *writerHandle
 		return err
 	}
 	if err := backfillUsageSessionChangesTx(ctx, tx); err != nil {
+		return err
+	}
+	if err := repairWithdrawnConversationRowsTx(ctx, tx); err != nil {
 		return err
 	}
 	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
@@ -331,6 +341,37 @@ func refreshConversationMessagesFromArchiveTx(ctx context.Context, tx *sql.Tx, w
 		return err
 	}
 	return flush()
+}
+
+// withdrawConversationRowsTx turns the live export rows of rewound messages
+// into tombstones. A refresh reads only messages that are still part of the
+// conversation, so it leaves these rows as they are.
+func withdrawConversationRowsTx(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET deleted=1,removed=1,body=NULL
+	 WHERE removed=0 AND EXISTS(SELECT 1 FROM messages m WHERE m.session_id=conversation_messages.session_id
+	 AND m.ordinal=conversation_messages.ordinal AND m.source_subtype='`+parser.SourceSubtypeWithdrawn+`') AND `+where, args...); err != nil {
+		return fmt.Errorf("withdrawing rewound messages from the conversation export: %w", err)
+	}
+	return nil
+}
+
+const conversationWithdrawnRepairedKey = "conversation_withdrawn_repaired"
+
+// repairWithdrawnConversationRowsTx runs once per archive that has an export
+// index. Before rewinds reached the export, a rewind in these two agents left
+// its messages live. An empty index stays unmarked, because a rebuild fills it
+// with rows from an archive that may not be repaired yet.
+func repairWithdrawnConversationRowsTx(ctx context.Context, tx *sql.Tx) error {
+	result, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO archive_metadata(key,value)
+	 SELECT ?,'1' WHERE EXISTS(SELECT 1 FROM conversation_messages)`, conversationWithdrawnRepairedKey)
+	if err != nil {
+		return err
+	}
+	if added, err := result.RowsAffected(); err != nil || added == 0 {
+		return err
+	}
+	return withdrawConversationRowsTx(ctx, tx, `session_id IN (SELECT id FROM sessions WHERE agent IN (?,?))`,
+		string(parser.AgentGemini), string(parser.AgentQwen))
 }
 
 // copyConversationRowsTx copies conversation state between archives in the
