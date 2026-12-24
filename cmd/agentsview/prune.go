@@ -45,7 +45,11 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		return fmt.Errorf("finding candidates: %w", err)
 	}
 
-	candidates, err = p.recheckCandidates(ctx, &cfg.Filter, candidates)
+	saved, err := p.savedSessions(ctx, cfg.Filter)
+	if err != nil {
+		return err
+	}
+	candidates, err = p.recheckCandidates(ctx, &cfg.Filter, candidates, saved)
 	if err != nil {
 		return err
 	}
@@ -90,7 +94,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 
 	// The transcript may have changed while the user read the prompt.
 	confirmed := len(candidates)
-	candidates, err = p.recheckCandidates(ctx, &cfg.Filter, candidates)
+	candidates, err = p.recheckCandidates(ctx, &cfg.Filter, candidates, saved)
 	if err != nil {
 		return err
 	}
@@ -156,7 +160,7 @@ func (p *Pruner) deleteCandidates(ctx context.Context, candidates []db.Session, 
 	return nil
 }
 
-func (p *Pruner) recheckCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session) ([]db.Session, error) {
+func (p *Pruner) savedSessions(ctx context.Context, filter db.PruneFilter) (map[string]bool, error) {
 	saved := make(map[string]bool)
 	if len(filter.IDs) == 0 {
 		stars, err := p.DB.ListStarredSessionIDsForScope(ctx, nil, nil)
@@ -171,6 +175,10 @@ func (p *Pruner) recheckCandidates(ctx context.Context, filter *db.PruneFilter, 
 			saved[id] = true
 		}
 	}
+	return saved, nil
+}
+
+func (p *Pruner) recheckCandidates(ctx context.Context, filter *db.PruneFilter, candidates []db.Session, saved map[string]bool) ([]db.Session, error) {
 	before := len(filter.KeepIDs)
 	kept := 0
 	for _, s := range candidates {
@@ -194,7 +202,7 @@ func (p *Pruner) recheckCandidates(ctx context.Context, filter *db.PruneFilter, 
 		fmt.Fprintf(p.Out, "Keeping %d session%s with a star or pinned messages, plus any parent sessions and subagents.\n", kept, pluralSuffix(kept))
 	}
 	if len(filter.KeepIDs) > before {
-		if len(filter.KeepIDs) > before+kept {
+		if len(filter.KeepIDs) > before+kept && !slices.ContainsFunc(filter.KeepIDs[:before], func(id string) bool { return !saved[id] }) {
 			fmt.Fprintln(p.Out, "To prune skipped sessions, restore any in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full`.")
 		}
 		// Reapply the same ancestor and subagent protections as the original selection.

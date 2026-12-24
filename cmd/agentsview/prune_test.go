@@ -559,6 +559,23 @@ func TestPrunerKeepsStarsAndPins(t *testing.T) {
 	}
 }
 
+func TestPrunerAgentKeepsTrashedStar(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	dbtest.SeedSession(t, d, "star", "test", func(s *db.Session) { s.Agent = "claude" })
+	_, err := d.StarSession(t.Context(), "star")
+	require.NoError(t, err)
+	deleted, err := d.SoftDeleteSessions(t.Context(), []string{"star"})
+	require.NoError(t, err)
+	require.Equal(t, 1, deleted)
+	p, out := newTestPruner(t, d, "")
+	require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Agent: "claude"}, Yes: true}))
+	assert.Contains(t, out.String(), "Keeping 1 session with a star")
+	session, err := d.GetSessionFull(t.Context(), "star")
+	require.NoError(t, err)
+	assert.NotNil(t, session)
+}
+
 func TestPrunerIDs(t *testing.T) {
 	for _, dryRun := range []bool{true, false} {
 		t.Run(fmt.Sprintf("dryRun=%t", dryRun), func(t *testing.T) {
@@ -784,7 +801,7 @@ func (f pruneConfirmation) Read(b []byte) (int, error) {
 
 func TestPrunerKeepsChangedTranscript(t *testing.T) {
 	t.Parallel()
-	for _, stage := range []string{"before", "prompt", "deletion"} {
+	for _, stage := range []string{"before", "prompt", "both", "deletion"} {
 		t.Run(stage, func(t *testing.T) {
 			t.Parallel()
 			d := dbtest.OpenTestDB(t)
@@ -815,7 +832,14 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 				assert.Contains(t, out.String(), "Deleted 3 sessions, removed 0 files")
 				return
 			} else {
-				if stage == "prompt" {
+				if stage == "both" {
+					stale := filepath.Join(t.TempDir(), "stale.jsonl")
+					dbtest.WriteTestFile(t, stale, []byte("old"))
+					dbtest.SeedSession(t, d, "stale", "test", func(s *db.Session) {
+						s.Agent, s.FilePath, s.FileMtime = "claude", new(stale), new(int64(1))
+					})
+				}
+				if stage == "prompt" || stage == "both" {
 					p.In = pruneConfirmation(change)
 				} else {
 					change()
@@ -824,6 +848,9 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 			}
 			assert.FileExists(t, path)
 			assert.Contains(t, out.String(), path)
+			if stage == "both" {
+				assert.Contains(t, out.String(), "Skipping stale:")
+			}
 			assert.Equal(t, 1, strings.Count(out.String(), "To prune skipped sessions, restore any in the trash, then run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full`."))
 			for _, id := range []string{"parent", "child", "other"} {
 				s, err := d.GetSessionFull(t.Context(), id)
