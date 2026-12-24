@@ -21,6 +21,7 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 	t.Parallel()
 	const at = "2026-01-01T00:00:00Z"
 	const id = "0198c0de-0000-7000-8000-000000004712"
+	const otherID = "0198c0de-0000-7000-8000-000000004713"
 	piHeader := fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":%q,"cwd":"/workspace/app"}`, id, at)
 	piPrompt := func(i int) string {
 		return fmt.Sprintf(`{"type":"message","id":"m%d","timestamp":%q,"message":{"role":"user","content":[{"type":"text","text":"prompt %d"}]}}`, i, at, i)
@@ -80,6 +81,12 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 				return len(msgs)
 			}
 
+			// A rebuild that saves nothing is refused, so have another session.
+			other := strings.ReplaceAll(tc.path, id, otherID)
+			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(live, filepath.FromSlash(other))), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(live, filepath.FromSlash(other)),
+				[]byte(strings.ReplaceAll(tc.header+"\n"+tc.prompt(0)+"\n", id, otherID)), 0o600))
+
 			write(live, 8)
 			write(backup, 2)
 			engine.SyncAll(t.Context(), nil)
@@ -104,6 +111,10 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 			write(backup, 4)
 			engine.SyncAll(t.Context(), nil)
 			assert.Equal(t, 10, count(), "after the longer file was deleted")
+
+			stats := engine.ResyncAll(t.Context(), nil)
+			assert.False(t, stats.Aborted, "%v", stats.Warnings)
+			assert.Equal(t, 10, count(), "after a full resync without the longer file")
 
 			write(backup, 12)
 			engine.SyncAll(t.Context(), nil)

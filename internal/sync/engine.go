@@ -13044,10 +13044,24 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	// Claude-format agents compare their copies during discovery, and OpenClaw
 	// ranks its files, where a shorter one can be preferred on purpose. Agents
 	// whose files can share a session ID store each file on its own.
-	s.KeepLongerCopy = !isClaudeFormatAgent(pw.sess.Agent) && pw.sess.Agent != parser.AgentOpenClaw &&
-		!parser.SharesSessionIDs(pw.sess.Agent)
+	if !isClaudeFormatAgent(pw.sess.Agent) && pw.sess.Agent != parser.AgentOpenClaw &&
+		!parser.SharesSessionIDs(pw.sess.Agent) {
+		s.KeepLongerCopy()
+	}
 	if err := e.applyRemoteRewritesContext(ctx, &s, msgs); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
+	}
+	if e.archiveStore != nil {
+		// A rebuild writes to an empty database, so ask the original archive.
+		// Its copy is carried over when no file writes the session.
+		stored, err := e.archiveStore.GetSessionFull(ctx, s.ID)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if stored != nil && stored.FilePath != nil &&
+			s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
+			return preparedSessionWrite{}, sessionWritePreserved, nil
+		}
 	}
 	if e.archiveSessionPolicy != nil {
 		keep, err := e.archiveSessionPolicy(ctx, &s, pw.sess.ID)

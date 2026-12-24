@@ -40,6 +40,19 @@ var ErrSessionTrashed = errors.New("session trashed")
 // session from another copy of its file. The caller skips the shorter copy.
 var ErrLongerCopyStored = errors.New("session has a longer copy in the archive")
 
+// KeepLongerCopy makes a write of s fail with ErrLongerCopyStored when the
+// archive holds a copy that YieldsTo prefers.
+func (s *Session) KeepLongerCopy() { s.keepLongerCopy = true }
+
+// YieldsTo reports whether a write that keeps the longer copy leaves the stored
+// one in place: it has more messages and comes from a file with the same name
+// in another folder. Counts from another parser version are not comparable.
+func (s Session) YieldsTo(storedPath string, storedMessages, storedDataVersion int) bool {
+	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == dataVersion &&
+		storedMessages > s.MessageCount && storedPath != *s.FilePath &&
+		filepath.Base(storedPath) == filepath.Base(*s.FilePath)
+}
+
 // legacyDeletionCauseSourceMissing identifies rows written before source
 // availability was separated from user deletion. It is used only to migrate
 // or copy an older archive without preserving the accidental trash state.
@@ -486,10 +499,9 @@ type Session struct {
 	TranscriptRevision   *string `json:"transcript_revision,omitempty"`
 	CreatedAt            string  `json:"created_at"`
 
-	// KeepLongerCopy is transient write intent. The write is refused with
-	// ErrLongerCopyStored when the archive holds more messages of this session
-	// from a file with the same name in another folder.
-	KeepLongerCopy bool `json:"-"`
+	// keepLongerCopy is transient write intent; see KeepLongerCopy. Hosted
+	// content revisions hash the exported fields of a session.
+	keepLongerCopy bool
 	// PreserveSessionName is transient write intent. Parser write paths set it
 	// when a provider supplied no authoritative title signal, so an upsert
 	// retains an existing session_name while a new row can still use the
@@ -2297,10 +2309,7 @@ func upsertSessionExec(
 	if deletedAt.Valid {
 		return sessionUpsertResult{}, ErrSessionTrashed
 	}
-	// Counts from another parser version are not comparable.
-	if s.KeepLongerCopy && s.FilePath != nil && previousDataVersion == dataVersion &&
-		previousMessageCount > s.MessageCount && previousFilePath != *s.FilePath &&
-		filepath.Base(previousFilePath) == filepath.Base(*s.FilePath) {
+	if s.YieldsTo(previousFilePath, previousMessageCount, previousDataVersion) {
 		return sessionUpsertResult{}, ErrLongerCopyStored
 	}
 	// Only page-shaped IDs can inherit a thread's trash. Ordinary writes
