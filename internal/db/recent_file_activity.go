@@ -3,7 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"strings"
 	"unicode"
@@ -90,7 +91,7 @@ func (db *DB) RecentFileActivity(
 	if len(pairs) == 0 {
 		return RecentFileActivityResult{Files: []FileActivity{}}, nil
 	}
-	data, err := json.Marshal(pairs)
+	data, err := json.Marshal(pairs, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return RecentFileActivityResult{}, err
 	}
