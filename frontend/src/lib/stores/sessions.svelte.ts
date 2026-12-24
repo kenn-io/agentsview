@@ -1267,6 +1267,13 @@ class SessionsStore {
     void this.load();
   }
 
+  clearMessageCountFilter() {
+    this.filters.minMessages = 0;
+    this.filters.maxMessages = 0;
+    this.setActiveSession(null);
+    void this.load();
+  }
+
   setHideUnknownProjectFilter(hide: boolean) {
     this.filters.hideUnknownProject = hide;
     if (hide && this.filters.project === "unknown") {
@@ -1361,15 +1368,18 @@ class SessionsStore {
     void this.load();
   }
 
-  /** A heatmap day, named exclusions, labels, and pull requests narrow the
-   *  session list without being shared filters: the usage page applies none of
-   *  them, and analytics keeps its own day selection. */
+  /** A heatmap day, named exclusions, labels, pull requests, and message counts
+   *  narrow the session list without being shared filters: the usage page applies
+   *  none of them, and analytics applies only its own day selection. */
   get hasSessionListOnlyFilters(): boolean {
+    const f = this.filters;
     return (
       !!this.listDay ||
-      this.filters.excludeProjects.length > 0 ||
-      this.filters.labels.length > 0 ||
-      !!this.filters.pr
+      f.excludeProjects.length > 0 ||
+      f.labels.length > 0 ||
+      !!f.pr ||
+      f.minMessages > 0 ||
+      f.maxMessages > 0
     );
   }
 
@@ -1409,6 +1419,8 @@ class SessionsStore {
       filters.excludeProjects = this.filters.excludeProjects;
       filters.labels = this.filters.labels;
       filters.pr = this.filters.pr;
+      filters.minMessages = this.filters.minMessages;
+      filters.maxMessages = this.filters.maxMessages;
     }
     this.resetMachineResolution();
     this.filters = filters;

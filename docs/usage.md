@@ -243,6 +243,10 @@ Three histograms show how your sessions are distributed across three dimensions:
 1. **Session duration.** Time in minutes.
 1. **Session autonomy.** Ratio of tool calls to conversation turns.
 
+Click a session length bar to show only those sessions in the session list, which
+opens if it's hidden. Click the message count chip above the list to remove the
+filter.
+
 ![Session shape](/docs/assets/generated/screenshots/session-shape.png)
 
 ### Tool usage
