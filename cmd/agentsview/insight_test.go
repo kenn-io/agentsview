@@ -632,8 +632,8 @@ func TestInsightHumanOutputSanitizesStoredFields(t *testing.T) {
 	require.NoError(t, printInsightHuman(&out, &value))
 	assert.NotContains(t, out.String(), "\x1b")
 	assert.NotContains(t, out.String(), "\r")
-	assert.Contains(t, out.String(), "project[31m")
-	assert.Contains(t, out.String(), "safe[2Jcontent")
+	assert.Contains(t, out.String(), "Project:  project\n")
+	assert.Contains(t, out.String(), "safecontent")
 }
 
 func TestInsightHumanOutputOmitsNilAndEmptyModelPrompt(t *testing.T) {

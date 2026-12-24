@@ -14,6 +14,11 @@ func TestSanitizeTerminal(t *testing.T) {
 		want string
 	}{
 		{
+			name: "removes colors and bidi overrides",
+			in:   "\x1b[31mred\x1b[0m report.\u202etxt",
+			want: "red report.txt",
+		},
+		{
 			name: "plain text",
 			in:   "hello world",
 			want: "hello world",
@@ -40,33 +45,30 @@ func TestSanitizeTerminal(t *testing.T) {
 			want: "line1\nline2",
 		},
 		{
-			name: "strips ESC (C0)",
-			in:   "safe\x1bdangerous",
-			want: "safedangerous",
+			name: "strips trailing ESC",
+			in:   "safe\x1b",
+			want: "safe",
 		},
 		{
 			name: "strips ANSI CSI (cursor up)",
 			in:   "before\x1b[1Aoverwritten",
-			want: "before[1Aoverwritten",
+			want: "beforeoverwritten",
 		},
 		{
-			// ESC (0x1b) is dropped, so the OSC introducer is
-			// broken. The literal "]8;;…" bytes remain but are
-			// no longer interpreted as an escape sequence.
 			name: "strips OSC 8 hyperlink escape",
 			in:   "click \x1b]8;;https://evil.example\x1b\\me\x1b]8;;\x1b\\",
-			want: "click ]8;;https://evil.example\\me]8;;\\",
+			want: "click me",
 		},
 		{
 			// BEL (0x07) is a C0 control and also dropped.
 			name: "strips OSC 52 clipboard escape",
 			in:   "benign \x1b]52;c;ZXZpbA==\x07 end",
-			want: "benign ]52;c;ZXZpbA== end",
+			want: "benign  end",
 		},
 		{
 			name: "strips title-set OSC 2",
 			in:   "\x1b]2;rm -rf /\x07after",
-			want: "]2;rm -rf /after",
+			want: "after",
 		},
 		{
 			name: "strips NUL and DEL",
@@ -74,9 +76,9 @@ func TestSanitizeTerminal(t *testing.T) {
 			want: "abc",
 		},
 		{
-			name: "strips raw C1 bytes",
+			name: "replaces invalid UTF-8",
 			in:   "x\x80y\x9fz",
-			want: "xyz",
+			want: "x\ufffdy\ufffdz",
 		},
 		{
 			name: "preserves multibyte UTF-8",
