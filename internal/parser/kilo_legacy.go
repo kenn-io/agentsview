@@ -38,26 +38,6 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-// kiloLegacyDefaultDirs returns the platform-specific default
-// directories for Kilo (legacy) session storage. VSCode canonicalizes
-// the on-disk extension directory name to all lowercase, so use
-// "kilocode.kilo-code" even when the marketplace ID is mixed-case.
-//
-// Windows users with multiple VSCode variants typically have
-// Code/User, Code - Insiders/User, and VSCodium/User; kilo IDE
-// normally runs in the standard Code variant. Add the other
-// variants here if need arises.
-func kiloLegacyDefaultDirs() []string {
-	return []string{
-		// macOS
-		"Library/Application Support/Code/User/globalStorage/kilocode.kilo-code",
-		// Linux
-		".config/Code/User/globalStorage/kilocode.kilo-code",
-		// Windows
-		"AppData/Roaming/Code/User/globalStorage/kilocode.kilo-code",
-	}
-}
-
 // kiloLegacyMessage mirrors a ClineMessage in ui_messages.json.
 // The shape is identical to RooCode's rooCodeMessage — both
 // agents descend from Cline/Roo-Cline — so we share the same

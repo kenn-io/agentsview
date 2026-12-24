@@ -29,18 +29,14 @@ import (
 
 // Codex JSONL entry types.
 const (
-	codexTypeSessionMeta      = "session_meta"
-	codexTypeResponseItem     = "response_item"
-	codexTypeTurnContext      = "turn_context"
+	codexTypeSessionMeta  = "session_meta"
+	codexTypeResponseItem = "response_item"
+
 	codexTypeEventMsg         = "event_msg"
 	codexTypeHistoryMutation  = "history_mutation"
 	codexTypeTokenUsageRecord = "token_usage_record"
 	codexTypeCompacted        = "compacted"
 	codexOriginatorExec       = "codex_exec"
-)
-
-var errCodexIncrementalNeedsFullParse = errors.New(
-	"codex incremental event requires full parse",
 )
 
 var errTraeXHistoryMutationUnsupported = errors.New("invalid TraeX history_mutation")
@@ -122,127 +118,7 @@ type codexSessionBuilder struct {
 	overflowPendingCalls map[string]codexPendingToolCall
 }
 
-// codexForkGate drops replayed parent history at the top of a Codex
-// fork or subagent rollout (#643).
-//
-// Codex copies the parent's lines — its session_meta, turns, messages
-// and token_count events — into both kinds of derived rollout with
-// re-stamped envelope timestamps, so the same usage exists in multiple
-// session files and gets counted repeatedly. Envelope timestamps cannot
-// locate the boundary. The referenced parent transcript can: while the
-// gate is active, turn ids also present in that parent are replayed and
-// the first turn id absent from it belongs to the child. Turn ids are
-// opaque equality keys here; their UUID version and bytes have no
-// chronological meaning.
-type codexForkGate struct {
-	active          bool
-	parentSessionID string
-	parentResolved  bool
-	// lineagePositive marks an explicit replay-prefix signal seen in the
-	// transcript itself: forked_from_id, or a copied parent session_meta
-	// after subagent lineage metadata. Only a positive signal can mark a
-	// session for retry; child-only subagents stay current.
-	lineagePositive bool
-	// resolvedOnce latches whether the parent was ever resolved during
-	// this parse. The in-parse gate resets parentResolved when the first
-	// child turn opens it, so the retry verdict reads this sticky flag
-	// instead.
-	resolvedOnce bool
-}
-
-// retryReason reports the unresolved-parent retry condition captured
-// during the single scan: an explicit replay parent that could not
-// be read keeps the child visible but marks its data version
-// for retry. Empty when the parse is current.
-func (g *codexForkGate) retryReason() string {
-	if !g.lineagePositive || g.parentSessionID == "" {
-		return ""
-	}
-	if g.resolvedOnce {
-		return ""
-	}
-	return "could not read the Codex session it was forked from (" + g.parentSessionID + ")"
-}
-
 type codexParentTurnResolver func(string) (map[string]struct{}, bool)
-
-// armFromMeta records explicit lineage and activates replay filtering only
-// when the referenced parent transcript was resolved. Missing parents fail
-// open so an incomplete source archive cannot erase child data.
-func (g *codexForkGate) armFromMeta(payload gjson.Result, parentResolved bool) {
-	forkedFromID := strings.TrimSpace(payload.Get("forked_from_id").Str)
-	parentID := codexSubagentParentThreadID(payload)
-	if forkedFromID == "" && parentID == "" {
-		return
-	}
-	if forkedFromID != "" {
-		parentID = forkedFromID
-	}
-	g.parentSessionID = parentID
-	g.parentResolved = parentResolved
-	g.resolvedOnce = g.resolvedOnce || parentResolved
-	if forkedFromID != "" {
-		g.active = parentResolved
-		g.lineagePositive = true
-		return
-	}
-	// Parent metadata alone also appears in child-only transcripts. Wait
-	// for the copied parent's session_meta before suppressing anything.
-}
-
-// suppressesSessionMeta identifies the copied parent session_meta that
-// positively distinguishes a replay-prefix subagent from a child-only
-// transcript. Explicit forks are already active when their copied meta
-// arrives.
-func (g *codexForkGate) suppressesSessionMeta(payload gjson.Result) bool {
-	if g.active {
-		return true
-	}
-	parentID := payload.Get("id").Str
-	if parentID == "" || parentID != g.parentSessionID {
-		return false
-	}
-	g.active = g.parentResolved
-	g.lineagePositive = true
-	return true
-}
-
-func codexIsSubagent(payload gjson.Result) bool {
-	return payload.Get("source.subagent").Exists() || payload.Get("thread_source").Str == "subagent"
-}
-
-func codexSubagentParentThreadID(payload gjson.Result) string {
-	parentID := strings.TrimSpace(
-		payload.Get("source.subagent.thread_spawn.parent_thread_id").Str,
-	)
-	if parentID == "" && codexIsSubagent(payload) {
-		parentID = strings.TrimSpace(payload.Get("parent_thread_id").Str)
-	}
-	return parentID
-}
-
-// suppresses reports whether the line is replayed parent history.
-// Parent turn ids are opaque membership keys. Once the first turn id
-// absent from the parent appears, every later line belongs to the child.
-func (g *codexForkGate) suppresses(
-	lineType string,
-	payload gjson.Result,
-	parentTurnIDs map[string]struct{},
-) bool {
-	if !g.active {
-		return false
-	}
-	if lineType != codexTypeTurnContext {
-		return true
-	}
-	tid := payload.Get("turn_id").Str
-	if _, replayed := parentTurnIDs[tid]; replayed {
-		return true
-	}
-	g.active = false
-	g.parentResolved = false
-	return false
-}
 
 type codexToolCallRef struct {
 	messageIndex int
@@ -745,10 +621,6 @@ func (b *codexSessionBuilder) handleAgentMessage(
 	b.promptIndex = len(b.sink.Messages())
 }
 
-var codexControlWrappers = []string{
-	"command-message", "command-name", "command-args", "local-command-caveat", "local-command-stderr", "local-command-stdout", "task-notification", "system-reminder", "ide_opened_file", "ide_selection",
-}
-
 // CodexPreviewText derives a title from the stored transcript.
 func CodexPreviewText(content string, imported bool) string {
 	content, _ = SplitUserImageLines(content)
@@ -776,57 +648,6 @@ func codexPreviewText(content string, imported bool) string {
 		}
 		rest = trimClaudeSystemMessagePrefix(rest[end:])
 	}
-}
-
-// codexControlWrapperEnd matches nested recognized wrappers. A mismatched or
-// incomplete wrapper stays in the title with all of its content.
-func codexControlWrapperEnd(content string) (int, bool) {
-	var stack []string
-	for pos := 0; pos < len(content); {
-		start := strings.IndexByte(content[pos:], '<')
-		if start < 0 {
-			return 0, false
-		}
-		start += pos
-		if len(stack) == 0 && start != 0 {
-			return 0, false
-		}
-		end := strings.IndexByte(content[start:], '>')
-		if end < 0 {
-			return 0, false
-		}
-		end += start
-		if nested := strings.IndexByte(content[start+1:end], '<'); nested >= 0 {
-			if len(stack) == 0 {
-				return 0, false
-			}
-			pos = start + 1 + nested
-			continue
-		}
-		tag := content[start+1 : end]
-		closing := strings.HasPrefix(tag, "/")
-		name := strings.TrimPrefix(tag, "/")
-		if !slices.Contains(codexControlWrappers, name) {
-			if len(stack) == 0 {
-				return 0, false
-			}
-			pos = end + 1
-			continue
-		}
-		if closing {
-			if len(stack) == 0 || stack[len(stack)-1] != name {
-				return 0, false
-			}
-			stack = stack[:len(stack)-1]
-			if len(stack) == 0 {
-				return end + 1, true
-			}
-		} else {
-			stack = append(stack, name)
-		}
-		pos = end + 1
-	}
-	return 0, false
 }
 
 func (b *codexSessionBuilder) observeFirstMessage(content string) {
@@ -1236,40 +1057,6 @@ func codexLocalShellInput(payload gjson.Result) string {
 	}
 	cmd, _ := json.Marshal(commands[0])
 	return `{"command":` + argv.Raw + `,"cmd":` + string(cmd) + "}"
-}
-
-// codexToolMarker puts detail on the line after a tool marker header.
-func codexToolMarker(header, detail string) string {
-	if strings.TrimSpace(detail) == "" {
-		return header
-	}
-	return header + "\n" + detail
-}
-
-func codexHostedRendering(name, inputJSON string) string {
-	var detail string
-	switch name {
-	case "web_search":
-		action := gjson.Parse(inputJSON)
-		query := action.Get("query").Str
-		var queries []string
-		if query != "" {
-			queries = append(queries, query)
-		}
-		for _, item := range action.Get("queries").Array() {
-			if item.Str != query {
-				queries = append(queries, item.Str)
-			}
-		}
-		detail = strings.Join(queries, "\n")
-	case "local_shell":
-		return formatCodexBashCall("", gjson.Parse(inputJSON), "")
-	case "tool_search":
-		detail = gjson.Get(inputJSON, "query").Str
-	default:
-		return ""
-	}
-	return codexToolMarker(formatToolHeader("Tool", name), cmp.Or(detail, inputJSON))
 }
 
 func (b *codexSessionBuilder) handleFunctionCall(
@@ -1711,89 +1498,6 @@ func codexSubagentSessionID(agentID string) string {
 	return "codex:" + agentID
 }
 
-func formatCodexFunctionCall(
-	name string, payload gjson.Result,
-) string {
-	summary := sanitizeToolLabel(payload.Get("summary").Str)
-	args, rawArgs := parseCodexFunctionArgs(payload)
-
-	switch name {
-	case "exec_command", "shell_command", "shell":
-		return formatCodexBashCall(summary, args, rawArgs)
-	case "write_stdin":
-		return formatCodexWriteStdinCall(summary, args, rawArgs)
-	case "apply_patch":
-		return formatCodexApplyPatchCall(summary, args, rawArgs)
-	case "spawn_agent":
-		return formatCodexSpawnAgentCall(summary, args, rawArgs)
-	}
-
-	category := NormalizeToolCategory(name)
-	if category == "Other" {
-		header := formatToolHeader("Tool", name)
-		if summary != "" {
-			return header + "\n" + summary
-		}
-		if preview := codexArgPreview(args, rawArgs); preview != "" {
-			return header + "\n" + preview
-		}
-		return header
-	}
-
-	detail := firstNonEmpty(summary,
-		codexCategoryDetail(category, args))
-	header := formatToolHeader(category, detail)
-	if preview := codexArgPreview(args, rawArgs); preview != "" {
-		return header + "\n" + preview
-	}
-	return header
-}
-
-func parseCodexFunctionArgs(
-	payload gjson.Result,
-) (gjson.Result, string) {
-	for _, key := range []string{"arguments", "input"} {
-		arg := payload.Get(key)
-		if !arg.Exists() {
-			continue
-		}
-
-		switch arg.Type {
-		case gjson.String:
-			s := strings.TrimSpace(arg.Str)
-			if s == "" {
-				continue
-			}
-			if gjson.Valid(s) {
-				return gjson.Parse(s), ""
-			}
-			return gjson.Result{}, s
-		default:
-			if arg.IsObject() {
-				if len(arg.Map()) == 0 {
-					continue
-				}
-				return arg, ""
-			}
-			if arg.IsArray() {
-				if len(arg.Array()) == 0 {
-					continue
-				}
-				return arg, ""
-			}
-			raw := strings.TrimSpace(arg.Raw)
-			if raw == "" {
-				continue
-			}
-			if gjson.Valid(raw) {
-				return gjson.Parse(raw), ""
-			}
-			return gjson.Result{}, raw
-		}
-	}
-	return gjson.Result{}, ""
-}
-
 // extractCodexInputJSON returns the raw JSON string of the
 // function call arguments from the payload. It checks
 // "arguments" then "input", normalizing string-encoded JSON
@@ -1829,81 +1533,6 @@ func extractCodexInputJSON(payload gjson.Result) string {
 	return ""
 }
 
-func formatCodexBashCall(
-	summary string, args gjson.Result, rawArgs string,
-) string {
-	cmd := codexArgValue(args, "cmd", "command")
-	if cmd == "" && rawArgs != "" && !gjson.Valid(rawArgs) {
-		cmd = rawArgs
-	}
-	if cmd == "" && args.Type == gjson.String {
-		cmd = strings.TrimSpace(args.Str)
-	}
-
-	header := formatToolHeader("Bash", summary)
-	if cmd != "" {
-		firstLine, _, hasMore := strings.Cut(cmd, "\n")
-		if hasMore {
-			return header + "\n$ " + firstLine
-		}
-		return header + "\n$ " + cmd
-	}
-	if preview := codexArgPreview(args, rawArgs); preview != "" {
-		return header + "\n" + preview
-	}
-	return header
-}
-
-func formatCodexWriteStdinCall(
-	summary string, args gjson.Result, rawArgs string,
-) string {
-	if summary == "" {
-		if sid := codexArgValue(args, "session_id"); sid != "" {
-			summary = "stdin -> " + sid
-		} else {
-			summary = "stdin"
-		}
-	}
-
-	header := formatToolHeader("Bash", summary)
-	chars := codexArgString(args, "chars")
-	if chars != "" {
-		quoted := strings.Trim(
-			strconv.QuoteToASCII(chars), "\"",
-		)
-		return header + "\n" + truncate(quoted, 220)
-	}
-
-	if preview := codexArgPreview(args, rawArgs); preview != "" {
-		return header + "\n" + preview
-	}
-	return header
-}
-
-func formatCodexApplyPatchCall(
-	summary string, args gjson.Result, rawArgs string,
-) string {
-	files := extractPatchedFiles(codexApplyPatchText(args, rawArgs))
-	if summary == "" {
-		summary = summarizePatchedFiles(files)
-	}
-
-	header := formatToolHeader("Edit", summary)
-	if len(files) > 1 {
-		limit := min(len(files), 6)
-		body := strings.Join(files[:limit], "\n")
-		if len(files) > limit {
-			body += fmt.Sprintf("\n+%d more files", len(files)-limit)
-		}
-		return header + "\n" + body
-	}
-	if preview := codexArgPreview(args, rawArgs); preview != "" &&
-		len(files) == 0 {
-		return header + "\n" + preview
-	}
-	return header
-}
-
 // codexApplyPatchFiles returns the files an apply_patch call names, in
 // patch order. Codex carries the patch either as a JSON "patch" or "input" argument
 // or, for custom_tool_call items, as raw patch text in "input"; the paths
@@ -1911,250 +1540,6 @@ func formatCodexApplyPatchCall(
 func codexApplyPatchFiles(payload gjson.Result) []string {
 	args, rawArgs := parseCodexFunctionArgs(payload)
 	return extractPatchedFiles(codexApplyPatchText(args, rawArgs))
-}
-
-// codexApplyPatchText extracts the patch body from an apply_patch call's
-// parsed arguments, falling back to the raw argument string when it is
-// itself patch text.
-func codexApplyPatchText(args gjson.Result, rawArgs string) string {
-	patch := codexArgString(args, "patch")
-	if patch == "" {
-		patch = args.Get("input").Str
-	}
-	if patch == "" && strings.Contains(rawArgs, "*** Begin Patch") {
-		patch = rawArgs
-	}
-	return patch
-}
-
-func formatCodexSpawnAgentCall(
-	summary string, args gjson.Result, rawArgs string,
-) string {
-	if summary == "" {
-		summary = firstNonEmpty(
-			codexArgValue(args, "agent_type"),
-			codexArgValue(args, "subagent_type"),
-			"spawn_agent",
-		)
-	}
-
-	header := formatToolHeader("Task", summary)
-	prompt := firstNonEmpty(
-		codexArgValue(args, "description"),
-		codexArgValue(args, "message"),
-		codexArgValue(args, "prompt"),
-	)
-	if prompt != "" {
-		firstLine, _, _ := strings.Cut(prompt, "\n")
-		return header + "\n" + truncate(firstLine, 220)
-	}
-	if preview := codexArgPreview(args, rawArgs); preview != "" {
-		return header + "\n" + preview
-	}
-	return header
-}
-
-// ExtractPatchedFiles returns the distinct file paths named by Codex
-// apply_patch headers, in patch order.
-func ExtractPatchedFiles(patch string) []string {
-	return extractPatchedFiles(patch)
-}
-
-func extractPatchedFiles(patch string) []string {
-	if patch == "" {
-		return nil
-	}
-
-	var files []string
-	seen := make(map[string]struct{})
-	forEachPatchHeader(strings.Split(patch, "\n"), func(_ int, _ bool, file string) bool {
-		if file != "" {
-			if _, ok := seen[file]; !ok {
-				seen[file] = struct{}{}
-				files = append(files, file)
-			}
-		}
-		return true
-	})
-	return files
-}
-
-// forEachPatchHeader visits file headers and move destinations in patch order.
-// section is true for a header that starts a new file section.
-func forEachPatchHeader(lines []string, visit func(index int, section bool, file string) bool) {
-	for i, line := range lines {
-		for _, prefix := range []string{
-			"*** Add File: ",
-			"*** Update File: ",
-			"*** Delete File: ",
-			"*** Move to: ",
-		} {
-			if !strings.HasPrefix(line, prefix) {
-				continue
-			}
-			file := strings.TrimSpace(strings.TrimPrefix(line, prefix))
-			if !visit(i, prefix != "*** Move to: ", file) {
-				return
-			}
-			break
-		}
-	}
-}
-
-// PatchSection returns the sections of a patch that name path.
-func PatchSection(patch, path string) string {
-	var sections []string
-	var section []string
-	flush := func() {
-		if len(section) == 0 {
-			return
-		}
-		text := strings.Join(section, "\n")
-		if slices.Contains(extractPatchedFiles(text), path) {
-			sections = append(sections, text)
-		}
-	}
-	for line := range strings.SplitSeq(patch, "\n") {
-		if strings.HasPrefix(line, "*** Add File: ") || strings.HasPrefix(line, "*** Update File: ") || strings.HasPrefix(line, "*** Delete File: ") {
-			flush()
-			section = nil
-		}
-		section = append(section, line)
-	}
-	flush()
-	return strings.Join(sections, "\n")
-}
-
-func summarizePatchedFiles(files []string) string {
-	switch len(files) {
-	case 0:
-		return ""
-	case 1:
-		return files[0]
-	default:
-		return fmt.Sprintf(
-			"%s (+%d more)",
-			files[0], len(files)-1,
-		)
-	}
-}
-
-func codexCategoryDetail(
-	category string, args gjson.Result,
-) string {
-	switch category {
-	case "Read", "Write", "Edit":
-		return codexArgValue(args, "file_path", "path")
-	case "Grep":
-		return codexArgValue(args, "pattern")
-	case "Glob":
-		pattern := codexArgValue(args, "pattern")
-		path := codexArgValue(args, "path")
-		if pattern != "" && path != "" {
-			return fmt.Sprintf("%s in %s", pattern, path)
-		}
-		return firstNonEmpty(pattern, path)
-	case "Task", "Agent":
-		desc := codexArgValue(args, "description")
-		agent := codexArgValue(args, "subagent_type")
-		if desc != "" && agent != "" {
-			return fmt.Sprintf("%s (%s)", desc, agent)
-		}
-		return firstNonEmpty(desc, agent)
-	default:
-		return ""
-	}
-}
-
-func codexArgString(
-	args gjson.Result, path string,
-) string {
-	v := args.Get(path)
-	if !v.Exists() {
-		return ""
-	}
-	if v.Type == gjson.String {
-		return v.Str
-	}
-	raw := strings.TrimSpace(v.Raw)
-	if raw == "" || raw == "null" {
-		return ""
-	}
-	return raw
-}
-
-func codexArgValue(
-	args gjson.Result, paths ...string,
-) string {
-	for _, path := range paths {
-		v := strings.TrimSpace(codexArgString(args, path))
-		if v != "" {
-			return v
-		}
-	}
-	return ""
-}
-
-func codexArgPreview(
-	args gjson.Result, rawArgs string,
-) string {
-	if rawArgs != "" {
-		flat := strings.Join(
-			strings.Fields(rawArgs), " ",
-		)
-		return truncate(flat, 220)
-	}
-	if args.Exists() {
-		flat := strings.Join(
-			strings.Fields(args.Raw), " ",
-		)
-		if flat != "" {
-			return truncate(flat, 220)
-		}
-	}
-	return ""
-}
-
-func formatToolHeader(
-	label, detail string,
-) string {
-	label = sanitizeToolLabel(label)
-	if label == "" {
-		label = "Tool"
-	}
-	detail = sanitizeToolLabel(detail)
-	if detail != "" {
-		return fmt.Sprintf("[%s: %s]", label, detail)
-	}
-	return fmt.Sprintf("[%s]", label)
-}
-
-func sanitizeToolLabel(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return ""
-	}
-	s = strings.ReplaceAll(s, "]", ")")
-	return strings.Join(strings.Fields(s), " ")
-}
-
-func firstPath(values ...string) string {
-	for _, value := range values {
-		if strings.TrimSpace(value) != "" {
-			return value
-		}
-	}
-	return ""
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		v = strings.TrimSpace(v)
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 func parseCodexFunctionOutput(
@@ -2309,40 +1694,6 @@ func isCodexSubagentFunctionOutput(output gjson.Result) bool {
 		return false
 	}
 	return true
-}
-
-func isCodexImageOpening(text string) bool {
-	return text == "<image>" || strings.HasPrefix(text, "<image ") && strings.HasSuffix(text, ">")
-}
-
-// CodexShellPrompt returns the typed shortcut from a shell command record.
-func CodexShellPrompt(content string) (string, bool) {
-	if body, ok := wrappedText(content, "user_shell_command"); ok {
-		command, rest, closed := strings.Cut(body, "</command>")
-		command, opened := strings.CutPrefix(command, "<command>")
-		if _, result := wrappedText(rest, "result"); opened && closed && result {
-			return "!" + strings.TrimSpace(command), true
-		}
-	}
-	return "", false
-}
-
-// StripLegacyCodexImageWrappers removes adjacent marker lines left by older
-// parsers, which skipped the image block but kept both surrounding text blocks.
-func StripLegacyCodexImageWrappers(content string) string {
-	if !strings.Contains(content, "<image") {
-		return content
-	}
-	lines := strings.Split(content, "\n")
-	kept := lines[:0]
-	for i := 0; i < len(lines); i++ {
-		if isCodexImageOpening(lines[i]) && i+1 < len(lines) && lines[i+1] == "</image>" {
-			i++
-			continue
-		}
-		kept = append(kept, lines[i])
-	}
-	return strings.Join(kept, "\n")
 }
 
 func extractCodexTextBlocks(payload gjson.Result) []string {
@@ -3044,11 +2395,6 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 		b.forkGate.retryReason(), nil
 }
 
-// CodexSessionIndexFilename is the name of the Codex index file that maps
-// session UUIDs to their (renameable) thread titles. It sits next to the
-// sessions/ and archived_sessions/ directories.
-const CodexSessionIndexFilename = "session_index.jsonl"
-
 // CodexSessionIndexTitles returns the session UUID to thread-title map from
 // a Codex session_index.jsonl file, or nil when it cannot be read. The
 // underlying read is cached by path, mtime, and size.
@@ -3132,24 +2478,6 @@ func CodexEffectiveMtime(sessionPath string, fileMtime int64) int64 {
 // recognized Codex session directory.
 func CodexSessionIndexPath(sessionPath string) string {
 	return codexSessionIndexPath(sessionPath)
-}
-
-func codexSessionIndexPath(sessionPath string) string {
-	dir := filepath.Dir(sessionPath)
-	for dir != "" {
-		base := filepath.Base(dir)
-		if base == "sessions" || base == "archived_sessions" {
-			return filepath.Join(
-				filepath.Dir(dir), CodexSessionIndexFilename,
-			)
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	return ""
 }
 
 func loadCodexSessionIndex(indexPath string) (map[string]string, error) {
@@ -3754,14 +3082,6 @@ func (p *codexProvider) parseSessionFrom(ctx context.Context,
 		return nil, time.Time{}, 0, err
 	}
 	return result.messages, result.endedAt, result.consumedBytes, nil
-}
-
-// IsIncrementalFullParseFallback reports whether an incremental
-// parse error requires the caller to fall back to a full parse.
-func IsIncrementalFullParseFallback(err error) bool {
-	return errors.Is(err, errCodexIncrementalNeedsFullParse) ||
-		errors.Is(err, ErrIncrementalNeedsFullParse) ||
-		errors.Is(err, ErrClaudeIncrementalNeedsFullParse)
 }
 
 func isCodexSystemMessage(content string) bool {

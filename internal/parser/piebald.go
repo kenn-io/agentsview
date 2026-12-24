@@ -778,3 +778,60 @@ func firstNonEmptyPiebald(values ...string) string {
 	}
 	return ""
 }
+
+func newPiebaldProviderFactory(def AgentDef) ProviderFactory {
+	return dbBackedProviderFactory{
+		def:  cloneAgentDef(def),
+		spec: piebaldProviderSpec,
+	}
+}
+
+func piebaldProviderSpec(stableSnapshot bool) dbBackedProviderSpec {
+	return dbBackedProviderSpec{
+		agent:  AgentPiebald,
+		dbName: PiebaldDBFilename,
+		findDB: piebaldDBPath,
+		streamMeta: func(
+			ctx context.Context, dbPath string, yield func(dbBackedSessionMeta) error,
+		) error {
+			return ForEachPiebaldSessionMeta(ctx, dbPath, stableSnapshot, func(meta PiebaldSessionMeta) error {
+				return yield(dbBackedSessionMeta(meta))
+			})
+		},
+		metaForID: func(
+			ctx context.Context, dbPath, id string,
+		) (dbBackedSessionMeta, bool, error) {
+			meta, found, err := piebaldSessionMeta(ctx, dbPath, id, stableSnapshot)
+			return dbBackedSessionMeta(meta), found, err
+		},
+		parse: func(
+			ctx context.Context, dbPath, sessionID, machine string,
+		) ([]ParseResult, error) {
+			return parsePiebaldSessionResults(ctx, dbPath, sessionID, machine, stableSnapshot)
+		},
+		normalizeRaw: func(raw string) string {
+			chatID, _, _ := strings.Cut(raw, "-")
+			return chatID
+		},
+		caps: piebaldProviderCapabilities(),
+	}
+}
+
+func piebaldProviderCapabilities() Capabilities {
+	return Capabilities{
+		Source: dbBackedSourceCapabilities(CapabilitySupported),
+		Content: ContentCapabilities{
+			FirstMessage:         CapabilitySupported,
+			SessionName:          CapabilitySupported,
+			Cwd:                  CapabilitySupported,
+			GitBranch:            CapabilitySupported,
+			Relationships:        CapabilitySupported,
+			ToolCalls:            CapabilitySupported,
+			ToolResults:          CapabilitySupported,
+			PerMessageTokenUsage: CapabilitySupported,
+			AggregateUsageEvents: CapabilitySupported,
+			Model:                CapabilitySupported,
+			StopReason:           CapabilitySupported,
+		},
+	}
+}

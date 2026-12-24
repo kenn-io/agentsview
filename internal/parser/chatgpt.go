@@ -596,9 +596,6 @@ func assembleFallbackParts(parts []jsontext.Value) string {
 	return strings.Join(out, "\n")
 }
 
-// ImageUnavailable stands in for an image the import could not store.
-const ImageUnavailable = "[image unavailable]"
-
 // resolveImageAsset attempts to resolve and copy an image asset.
 func resolveImageAsset(
 	pointer string,
@@ -620,26 +617,6 @@ func resolveImageAsset(
 	}
 
 	return "![image](" + ref + ")"
-}
-
-var unicodeReplacer = strings.NewReplacer(
-	"\u275D", `"`, // HEAVY DOUBLE TURNED COMMA QUOTATION MARK ORNAMENT
-	"\u275E", `"`, // HEAVY DOUBLE COMMA QUOTATION MARK ORNAMENT
-	"\u275B", "'", // HEAVY SINGLE TURNED COMMA QUOTATION MARK ORNAMENT
-	"\u275C", "'", // HEAVY SINGLE COMMA QUOTATION MARK ORNAMENT
-	"\u201C", `"`, // LEFT DOUBLE QUOTATION MARK
-	"\u201D", `"`, // RIGHT DOUBLE QUOTATION MARK
-	"\u2018", "'", // LEFT SINGLE QUOTATION MARK
-	"\u2019", "'", // RIGHT SINGLE QUOTATION MARK
-	"\u2013", "-", // EN DASH
-	"\u2014", "--", // EM DASH
-	"\u2026", "...", // HORIZONTAL ELLIPSIS
-)
-
-// NormalizeUnicode replaces decorative Unicode characters with
-// their plain ASCII equivalents.
-func NormalizeUnicode(s string) string {
-	return unicodeReplacer.Replace(s)
 }
 
 func unixFloatToTime(f *float64) time.Time {

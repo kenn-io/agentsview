@@ -183,10 +183,6 @@ func loadGooseSessionRow(
 	return result, true, nil
 }
 
-type gooseRowScanner interface {
-	Scan(...any) error
-}
-
 func scanGooseSessionRow(rows *sql.Rows) (gooseSessionRow, error) {
 	row, err := scanGooseSessionRowScanner(rows)
 	if err != nil {

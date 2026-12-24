@@ -11,34 +11,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode"
 
 	"github.com/tidwall/gjson"
 )
 
-// DefaultCursorMaxTranscriptMB is the default largest Cursor transcript, in
-// MiB, that the parser reads into memory. Cursor transcripts are typically
-// under 500 KB; 10 MiB provides generous headroom.
-const DefaultCursorMaxTranscriptMB = 10
-
-// cursorMaxTranscriptBytes holds the configured transcript cap. It is
-// process-wide so every provider instance, the sync-worker child, and the S3
-// skip cache agree on which transcripts are oversized.
-var cursorMaxTranscriptBytes atomic.Int64
-
 func init() {
 	cursorMaxTranscriptBytes.Store(DefaultCursorMaxTranscriptMB << 20)
-}
-
-// SetCursorMaxTranscriptMB sets the largest Cursor transcript, in MiB, that
-// the parser reads. A value below 1 restores the default.
-func SetCursorMaxTranscriptMB(mb int) {
-	if mb < 1 {
-		mb = DefaultCursorMaxTranscriptMB
-	}
-	cursorMaxTranscriptBytes.Store(int64(mb) << 20)
 }
 
 // CursorMaxTranscriptBytes returns the current Cursor transcript cap in bytes.
@@ -323,40 +303,6 @@ func parseCursorTimestamp(tag string) (time.Time, bool) {
 		parsed.Year(), parsed.Month(), parsed.Day(), parsed.Hour(),
 		parsed.Minute(), 0, 0, time.FixedZone("Cursor", offset),
 	).UTC(), true
-}
-
-func cursorSessionBounds(messages []ParsedMessage, fallback time.Time) (time.Time, time.Time) {
-	startedAt, endedAt := fallback, fallback
-	found := false
-	for _, message := range messages {
-		if message.Timestamp.IsZero() {
-			continue
-		}
-		if !found || message.Timestamp.Before(startedAt) {
-			startedAt = message.Timestamp
-		}
-		if !found || message.Timestamp.After(endedAt) {
-			endedAt = message.Timestamp
-		}
-		found = true
-	}
-	return startedAt, endedAt
-}
-
-// extractUserQuery extracts text from <user_query> tags.
-// Falls back to joining all lines if no tags are found.
-func extractUserQuery(lines []string) string {
-	text := strings.Join(lines, "\n")
-
-	start := strings.Index(text, "<user_query>")
-	end := strings.Index(text, "</user_query>")
-	if start >= 0 && end > start {
-		return strings.TrimSpace(
-			text[start+len("<user_query>") : end],
-		)
-	}
-
-	return strings.TrimSpace(text)
 }
 
 // extractAssistantContent parses assistant message lines for
@@ -757,4 +703,13 @@ func DecodeCursorProjectDir(dirName string) string {
 		)
 	}
 	return NormalizeName(dirName)
+}
+
+// isCursorTranscriptExt returns true if the filename has a
+// recognized Cursor transcript extension (.txt or .jsonl).
+// IsCursorTranscriptExt reports whether the filename has a
+// recognized Cursor transcript extension (.txt or .jsonl).
+func IsCursorTranscriptExt(name string) bool {
+	return strings.HasSuffix(name, ".txt") ||
+		strings.HasSuffix(name, ".jsonl")
 }

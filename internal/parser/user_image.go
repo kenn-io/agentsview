@@ -72,39 +72,6 @@ func PrependUserImageLines(text, lines string) string {
 	return lines + "\n\n" + text
 }
 
-func claudePromptImages(content gjson.Result) promptImages {
-	var images promptImages
-	if content.IsArray() {
-		content.ForEach(func(_, block gjson.Result) bool {
-			if block.Get("type").Str == "image" {
-				var payload string
-				if block.Get("source.type").Str == "base64" {
-					payload = block.Get("source.data").Str
-				}
-				images.add(payload)
-			}
-			return true
-		})
-	}
-	return images
-}
-
-func codexPromptImages(payload gjson.Result) promptImages {
-	var images promptImages
-	payload.Get("content").ForEach(func(_, block gjson.Result) bool {
-		if block.Get("type").Str == "input_image" {
-			data, isData := strings.CutPrefix(block.Get("image_url").Str, "data:")
-			_, encoded, isBase64 := strings.Cut(data, ";base64,")
-			if !isData || !isBase64 {
-				encoded = ""
-			}
-			images.add(encoded)
-		}
-		return true
-	})
-	return images
-}
-
 // Keep this line format in sync with splitUserImageLines in the frontend.
 var userImageLine = regexp.MustCompile(`^!\[image\]\((asset://[a-f0-9]{64}\.(?:png|jpg|jpeg|webp|gif)|data:image/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+)\)$`)
 
@@ -172,4 +139,12 @@ func StripUserImageLines(content string) (string, int) {
 	_, lines := SplitUserImageLines(content)
 	rewritten, count := rewriteUserImageLines(lines, func(string) bool { return true })
 	return rewritten + content[len(lines):], count
+}
+
+// ImageUnavailable stands in for an image the import could not store.
+const ImageUnavailable = "[image unavailable]"
+
+// Gemini CLI and Qwen Code use the same image part format.
+func geminiImagePart(part gjson.Result) bool {
+	return strings.HasPrefix(part.Get("inlineData.mimeType").Str, "image/") || strings.HasPrefix(part.Get("fileData.mimeType").Str, "image/")
 }

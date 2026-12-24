@@ -109,12 +109,6 @@ func (s grokSourceSet) FindSource(
 	return ref, ok, err
 }
 
-// IsGrokAgentHostSourcePath reports whether path is a Grok CLI 2.x agent-host
-// session source (anchored by meta.json) rather than a legacy 1.x summary.json.
-func IsGrokAgentHostSourcePath(path string) bool {
-	return filepath.Base(path) == "meta.json"
-}
-
 func grokRawIDFromSourcePath(path string) string {
 	return filepath.Base(filepath.Dir(filepath.Clean(path)))
 }

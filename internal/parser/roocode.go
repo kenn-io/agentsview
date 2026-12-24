@@ -1420,22 +1420,3 @@ func rooCodeFingerprintSource(ctx context.Context, path string) (SourceFingerpri
 	fp.Hash = hex.EncodeToString(h.Sum(nil))
 	return fp, nil
 }
-
-// IsThinkingOnlyContent reports whether content consists only of a
-// [Thinking]...[/Thinking] block with no substantive text after the
-// closing tag. This is how RooCode formats thinking-only assistant
-// messages (Content = "[Thinking]\n<reasoning>\n[/Thinking]").
-func IsThinkingOnlyContent(content string) bool {
-	trimmed := strings.TrimSpace(content)
-	if trimmed == "" || !strings.HasPrefix(trimmed, "[Thinking]") {
-		return false
-	}
-	rest := strings.TrimSpace(trimmed[len("[Thinking]"):])
-	closingTag := "[/Thinking]"
-	_, after, ok := strings.Cut(rest, closingTag)
-	if !ok {
-		return false
-	}
-	afterClose := strings.TrimSpace(after)
-	return afterClose == ""
-}

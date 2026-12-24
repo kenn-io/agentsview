@@ -572,16 +572,6 @@ func (c *chatGPTMarkupCleaner) writeVerbatimElement(s string, start int, tag cha
 	return next
 }
 
-// codeFenceFor returns a backtick fence longer than every backtick run in
-// body, so no line of body can close it.
-func codeFenceFor(body string) string {
-	longest := 0
-	for run := range strings.FieldsFuncSeq(body, func(r rune) bool { return r != '`' }) {
-		longest = max(longest, len(run))
-	}
-	return strings.Repeat("`", max(3, longest+1))
-}
-
 func (c *chatGPTMarkupCleaner) openTag(t chatGPTTag) {
 	switch {
 	case t.name == "cite":

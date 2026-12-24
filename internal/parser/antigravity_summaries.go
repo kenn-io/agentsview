@@ -337,7 +337,3 @@ func antigravityWorkspacePath(uri string) string {
 	}
 	return path
 }
-
-func isASCIILetter(b byte) bool {
-	return b >= 'A' && b <= 'Z' || b >= 'a' && b <= 'z'
-}

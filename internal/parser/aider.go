@@ -46,11 +46,10 @@ import (
 // accepted and documented (mirrors the upstream adapter).
 
 const (
-	aiderIDPrefix     = "aider:"
-	aiderHistoryFile  = ".aider.chat.history.md"
+	aiderIDPrefix = "aider:"
+
 	aiderHeaderPrefix = "# aider chat started at "
 	aiderTimeLayout   = "2006-01-02 15:04:05"
-	aiderVPathSep     = "#"
 
 	// aiderMaxWalkDepth bounds the rootless discovery walk. aider history
 	// files sit at repository roots, rarely more than a few levels deep.
@@ -360,26 +359,6 @@ func parseAiderTurns(body string) ([]ParsedMessage, []string) {
 // ShelleyVirtualPath.
 func AiderVirtualPath(path string, idx int) string {
 	return path + aiderVPathSep + strconv.Itoa(idx)
-}
-
-// ParseAiderVirtualPath splits a virtual aider source path back into its
-// physical history-file path and run index. It validates that the base
-// name is the aider history file and the index is a non-negative
-// integer, so a real path (no "#") or any other "#"-bearing path is
-// rejected. Mirrors ParseShelleyVirtualPath.
-func ParseAiderVirtualPath(path string) (string, int, bool) {
-	physical, idxStr, ok := strings.CutLast(path, aiderVPathSep)
-	if !ok {
-		return "", 0, false
-	}
-	if filepath.Base(physical) != aiderHistoryFile || idxStr == "" {
-		return "", 0, false
-	}
-	idx, err := strconv.Atoi(idxStr)
-	if err != nil || idx < 0 {
-		return "", 0, false
-	}
-	return physical, idx, true
 }
 
 // aiderAbsPath returns the absolute form of path, falling back to the

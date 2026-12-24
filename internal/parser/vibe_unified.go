@@ -44,7 +44,6 @@ import (
 const vibeUnifiedStoreFormat = "mistral.vibe.unified-session-store/v1"
 
 var (
-	vibeUnifiedSHA256         = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	vibeUnifiedJournalSegment = regexp.MustCompile(`^journal/[0-9]{16}\.jsonl$`)
 )
 

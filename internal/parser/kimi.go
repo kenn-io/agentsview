@@ -865,35 +865,3 @@ func extractKimiToolOutput(output gjson.Result) string {
 	}
 	return ""
 }
-
-// formatKimiToolUse formats a Kimi tool call for display.
-func formatKimiToolUse(name string, input gjson.Result) string {
-	switch name {
-	case "Read":
-		path := input.Get("file_path").Str
-		if path == "" {
-			path = input.Get("path").Str
-		}
-		return fmt.Sprintf("[Read: %s]", path)
-	case "Edit":
-		return fmt.Sprintf("[Edit: %s]", input.Get("file_path").Str)
-	case "Write":
-		return fmt.Sprintf("[Write: %s]", input.Get("file_path").Str)
-	case "Bash":
-		cmd := input.Get("command").Str
-		desc := input.Get("description").Str
-		if desc != "" {
-			return fmt.Sprintf("[Bash: %s]\n$ %s", desc, cmd)
-		}
-		return "[Bash]\n$ " + cmd
-	case "Grep":
-		return fmt.Sprintf("[Grep: %s]", input.Get("pattern").Str)
-	case "Glob":
-		return fmt.Sprintf("[Glob: %s]", input.Get("pattern").Str)
-	case "Task", "Agent":
-		desc := input.Get("description").Str
-		return fmt.Sprintf("[Task: %s]", desc)
-	default:
-		return fmt.Sprintf("[Tool: %s]", name)
-	}
-}

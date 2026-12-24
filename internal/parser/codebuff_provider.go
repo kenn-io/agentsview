@@ -276,25 +276,6 @@ func codebuffClassifyPath(
 	return singleFileMatch{}, false
 }
 
-// isSafeSinglePathComponent reports whether s is a single
-// filesystem-safe directory or file name: non-empty, not "." or "..",
-// and contains no path separators.
-func isSafeSinglePathComponent(s string) bool {
-	if s == "" || s == "." || s == ".." {
-		return false
-	}
-	return !strings.ContainsAny(s, string(filepath.Separator)+string('/'))
-}
-
-// isWithinRoot reports whether the path is beneath root after
-// resolving any symlinks in the common prefix. Unlike a raw
-// strings.HasPrefix check, this catches .. segments that
-// filepath.Join collapses.
-func isWithinRoot(root, path string) bool {
-	rel, err := filepath.Rel(root, path)
-	return err == nil && !strings.HasPrefix(rel, "..")
-}
-
 // codebuffFindFile finds a session by raw session ID under the root.
 // The rawID may be either "project:timestamp" (new format) or just
 // "timestamp" (legacy compatibility). A subagent ID

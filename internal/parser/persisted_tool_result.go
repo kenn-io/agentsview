@@ -48,3 +48,12 @@ func markTruncatedPersistedToolResult(text string) string {
 	return stringutil.SafeTruncate(text, maxPersistedToolResultSize) +
 		persistedToolResultTruncatedSuffix
 }
+
+// persistedOutputUnresolvedKey marks a tool_result block, within the line
+// resolveClaudePersistedToolResultsContext rewrites, whose persistedOutputPath
+// side file genuinely failed to resolve. parseToolResult reads it to set
+// ParsedToolResult.PersistedOutputUnresolved and it never reaches ContentRaw,
+// since it sits beside "content" on the block, not inside it.
+const persistedOutputUnresolvedKey = "_persistedOutputUnresolved"
+
+const maxPersistedToolResultSize = 16 * 1024 * 1024 // 16MB

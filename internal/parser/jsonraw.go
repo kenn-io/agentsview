@@ -1,10 +1,13 @@
 package parser
 
 import (
+	"encoding/json/jsontext"
 	"strconv"
 	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	_ "github.com/mattn/go-sqlite3"
 )
 
 // gjson decodes a string value as soon as it returns one, into a byte slice
@@ -313,4 +316,8 @@ func jsonHexRune(s string, i int) (rune, bool) {
 	}
 	v, err := strconv.ParseUint(s[i:i+4], 16, 32)
 	return rune(v), err == nil
+}
+
+func skipJSONValue(dec *jsontext.Decoder) error {
+	return dec.SkipValue()
 }

@@ -541,3 +541,53 @@ func warpDBPath(dir string) string {
 	}
 	return ""
 }
+
+func newWarpProviderFactory(def AgentDef) ProviderFactory {
+	return dbBackedProviderFactory{
+		def:  cloneAgentDef(def),
+		spec: warpProviderSpec,
+	}
+}
+
+func warpProviderSpec(stableSnapshot bool) dbBackedProviderSpec {
+	return dbBackedProviderSpec{
+		agent:  AgentWarp,
+		dbName: WarpDBFilename,
+		findDB: warpDBPath,
+		streamMeta: func(
+			ctx context.Context, dbPath string, yield func(dbBackedSessionMeta) error,
+		) error {
+			return ForEachWarpSessionMeta(ctx, dbPath, stableSnapshot, func(meta WarpSessionMeta) error {
+				return yield(dbBackedSessionMeta(meta))
+			})
+		},
+		metaForID: func(
+			ctx context.Context, dbPath, id string,
+		) (dbBackedSessionMeta, bool, error) {
+			meta, found, err := warpSessionMeta(ctx, dbPath, id, stableSnapshot)
+			return dbBackedSessionMeta(meta), found, err
+		},
+		parse: func(
+			ctx context.Context, dbPath, sessionID, machine string,
+		) ([]ParseResult, error) {
+			sess, msgs, err := parseWarpSession(ctx, dbPath, sessionID, machine, stableSnapshot)
+			if err != nil || sess == nil {
+				return nil, err
+			}
+			return []ParseResult{{Session: *sess, Messages: msgs}}, nil
+		},
+		caps: warpProviderCapabilities(),
+	}
+}
+
+func warpProviderCapabilities() Capabilities {
+	return Capabilities{
+		Source: dbBackedSourceCapabilities(CapabilityNotApplicable),
+		Content: ContentCapabilities{
+			FirstMessage: CapabilitySupported,
+			Cwd:          CapabilitySupported,
+			ToolCalls:    CapabilitySupported,
+			Model:        CapabilitySupported,
+		},
+	}
+}

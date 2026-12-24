@@ -5,11 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
-	"strings"
 )
-
-// GooseDBName is the SQLite filename inside Goose's sessions directory.
-const GooseDBName = "sessions.db"
 
 func newGooseProviderFactory(def AgentDef) ProviderFactory {
 	return dbBackedProviderFactory{
@@ -100,17 +96,6 @@ func normalizeGooseRoots(roots []string) []string {
 		out = append(out, normalized)
 	}
 	return out
-}
-
-// ResolveGoosePathRoot expands GOOSE_PATH_ROOT using Goose's producer-defined
-// data layout. Unlike goose_dirs, the environment variable is never a direct
-// sessions directory, even when its basename is "data" or "sessions".
-func ResolveGoosePathRoot(root string) string {
-	root = strings.TrimSpace(root)
-	if root == "" {
-		return ""
-	}
-	return filepath.Join(root, "data", "sessions")
 }
 
 func normalizeGooseRoot(root string) string {

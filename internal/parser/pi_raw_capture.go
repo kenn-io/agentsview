@@ -25,17 +25,6 @@ var (
 	_ RawCaptureSourceProvider          = (*piProvider)(nil)
 )
 
-// IsPiRawCaptureAgent reports whether agent belongs to the Pi-family providers
-// enabled for hosted raw capture (excluding Direct API).
-func IsPiRawCaptureAgent(agent AgentType) bool {
-	switch agent {
-	case AgentPi, AgentOMP, AgentOMO, AgentStepCode, AgentPrimeAgent:
-		return true
-	default:
-		return false
-	}
-}
-
 func (p *piProvider) DiscoverRawCaptureSourcesEach(
 	ctx context.Context,
 	yield func(SourceRef) error,

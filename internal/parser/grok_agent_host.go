@@ -37,15 +37,6 @@ type grokAgentHostMeta struct {
 	WorkspacePaths []string `json:"workspacePaths"`
 }
 
-// GrokMissingUsage identifies missing billing rows and turn totals.
-// The legacy update stream can supply billing without a full turn count.
-type GrokMissingUsage struct {
-	Legacy, Unified bool
-	LegacyTurns     bool
-	UnifiedTurns    int
-	SignalOutput    int `json:",omitzero"` // 1.x fallback already included in the parsed total
-}
-
 type grokAgentHostUsageMeta struct {
 	Available    bool
 	UpdatedAt    time.Time

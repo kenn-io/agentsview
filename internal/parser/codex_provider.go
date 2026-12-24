@@ -120,23 +120,6 @@ func newOpenInterpreterProviderFactory(def AgentDef) ProviderFactory {
 	}
 }
 
-// codexFormatAgents lists the agents whose sessions are Codex rollout JSONL
-// served by the shared Codex provider: Codex itself and the forks that
-// relabel its results onto their own ID prefix.
-var codexFormatAgents = []AgentType{
-	AgentCodex, AgentTraeX, AgentAugureCode, AgentInterpreter,
-}
-
-// CodexFormatAgents returns the agents whose sessions are Codex rollout
-// JSONL, Codex first.
-func CodexFormatAgents() []AgentType { return slices.Clone(codexFormatAgents) }
-
-// IsCodexFormatAgent reports whether an agent's sessions are Codex rollout
-// JSONL served by the shared Codex provider.
-func IsCodexFormatAgent(agent AgentType) bool {
-	return slices.Contains(codexFormatAgents, agent)
-}
-
 func (f *codexProviderFactory) Definition() AgentDef {
 	return cloneAgentDef(f.def)
 }
@@ -1665,20 +1648,6 @@ func (s codexSourceSet) findCanonicalSource(ctx context.Context, uuid string) (S
 		}
 	}
 	return best, foundExisting, nil
-}
-
-func codexSourceKey(agent AgentType, uuid string) string {
-	return string(agent) + ":" + uuid
-}
-
-// CodexSourceKey is the discovery identity of a Codex-format session UUID
-// under the given agent. Every on-disk copy of a duplicated UUID shares this
-// key, so the sync engine's reconciliation index resolves same-UUID
-// replacements with one bounded lookup instead of an archive walk. The agent
-// keeps Codex and its TraeX fork in separate identity namespaces even when
-// both archives happen to hold the same UUID.
-func CodexSourceKey(agent AgentType, uuid string) string {
-	return codexSourceKey(agent, uuid)
 }
 
 const codexLabeledSourceClass = 2

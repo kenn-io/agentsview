@@ -622,46 +622,6 @@ func normalizeVSCodeToolName(toolID string) string {
 	}
 }
 
-// formatVSCodeCopilotToolCalls renders each call and records the exact text
-// on the call so storage policies that drop tool inputs can replace it.
-func formatVSCodeCopilotToolCalls(
-	calls []ParsedToolCall,
-) string {
-	var parts []string
-	for i, tc := range calls {
-		header := formatToolHeader(tc.Category, tc.ToolName)
-		body := extractVSCopilotToolBody(tc)
-		rendering := header
-		if body != "" {
-			rendering = header + "\n" + body
-		}
-		calls[i].Rendering = rendering
-		parts = append(parts, rendering)
-	}
-	return strings.Join(parts, "\n\n")
-}
-
-// extractVSCopilotToolBody returns a human-readable body
-// line for the tool block, derived from InputJSON.
-func extractVSCopilotToolBody(tc ParsedToolCall) string {
-	if tc.InputJSON == "" {
-		return ""
-	}
-	var m map[string]any
-	if err := json.Unmarshal(
-		[]byte(tc.InputJSON), &m,
-	); err != nil {
-		return ""
-	}
-	if cmd, ok := m["command"].(string); ok && cmd != "" {
-		return "$ " + cmd
-	}
-	if msg, ok := m["message"].(string); ok && msg != "" {
-		return msg
-	}
-	return ""
-}
-
 // extractVSCopilotInputJSON builds an InputJSON string from
 // the invocationMessage and toolSpecificData fields.
 func extractVSCopilotInputJSON(

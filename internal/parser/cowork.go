@@ -259,24 +259,6 @@ func walkCoworkSessions(root string, fn func(transcriptPath string)) {
 	)
 }
 
-// relUnder returns the path of child relative to dir when child is
-// strictly contained within dir, mirroring the engine's isUnder helper so
-// the parser can classify paths without importing sync internals.
-func relUnder(dir, child string) (string, bool) {
-	if dir == "" {
-		return "", false
-	}
-	rel, err := filepath.Rel(dir, child)
-	if err != nil {
-		return "", false
-	}
-	if rel == "." || rel == ".." ||
-		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	return rel, true
-}
-
 // extractCoworkAITitle scans a cowork transcript for the most recent
 // "ai-title" event, which carries the auto-generated conversation title.
 // Returns "" when no title event is present.

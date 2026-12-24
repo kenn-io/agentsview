@@ -39,57 +39,6 @@ func (m CodexMetadata) IndexFiles(root string) []string {
 	return paths
 }
 
-func codexSessionRootForIndex(path string) string {
-	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
-		if base := filepath.Base(dir); base == "sessions" || base == "archived_sessions" {
-			return dir
-		}
-		if filepath.Dir(dir) == dir {
-			return ""
-		}
-	}
-}
-
-func codexRunHome(path string) string {
-	sessions := codexSessionRootForIndex(path)
-	if filepath.Base(sessions) != "sessions" {
-		return ""
-	}
-	if _, _, ok := CodexSessionPathInfo(sessions, path); !ok {
-		return ""
-	}
-	home := filepath.Dir(sessions)
-	if !strings.HasPrefix(filepath.Base(home), ".codex-run-v1-") {
-		return ""
-	}
-	return home
-}
-
-func codexRunMetadataPath(path string) string {
-	if home := codexRunHome(path); home != "" {
-		return filepath.Join(home, CodexRunMetadataFilename)
-	}
-	return ""
-}
-
-// CodexSupplementaryInputPaths returns the path-derived sidecars that can
-// affect a transcript's parsed session. It omits paths that cannot be inferred
-// from the transcript path.
-func CodexSupplementaryInputPaths(sessionPath string) []string {
-	var paths []string
-	if indexPath := codexSessionIndexPath(sessionPath); indexPath != "" {
-		paths = append(paths, indexPath)
-	}
-	if metadataPath := codexRunMetadataPath(sessionPath); metadataPath != "" {
-		paths = append(paths, metadataPath)
-	}
-	return paths
-}
-
-// CodexRunMetadataFilename is the file roborev writes in each retained run
-// home to record the label its caller gave the run.
-const CodexRunMetadataFilename = "roborev.json"
-
 // CodexRecordedLabel returns the label roborev recorded in the run home that
 // holds the rollout at path, independent of configured roots. The home is the
 // direct parent of the rollout's sessions directory and must be a marked

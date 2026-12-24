@@ -16,22 +16,6 @@ import (
 
 var codebuddyUserQueryRegex = regexp.MustCompile(`(?s)<user_query>(.*?)</user_query>`)
 
-// codebuddyDefaultDirs returns platform-specific default directories holding
-// CodeBuddyExtension data.
-func codebuddyDefaultDirs() []string {
-	return []string{
-		// Windows
-		"AppData/Local/CodeBuddyExtension/Data",
-		// macOS
-		"Library/Application Support/CodeBuddyExtension/Data",
-		// Linux (4.x extension uses .local/share; .config kept for older configs)
-		".local/share/CodeBuddyExtension/Data",
-		".config/CodeBuddyExtension/Data",
-		// CodeBuddy CLI and IDE 5.x
-		".codebuddy/projects",
-	}
-}
-
 // parseCodeBuddySession parses a CodeBuddy session given its manifest file at
 // .../history/<ws_hash>/<session_id>/index.json.
 func parseCodeBuddySession(ctx context.Context, indexPath, projectHint, machine string) (*ParsedSession, []ParsedMessage, error) {
@@ -431,4 +415,11 @@ func parseCodeBuddyTimestamp(s string) time.Time {
 		return t
 	}
 	return time.Time{}
+}
+
+// CodeBuddyCBCProjectSessionFiles enumerates a CodeBuddy CLI / IDE 5.x
+// projects root in the same Claude-layout terms as ClaudeProjectSessionFiles,
+// labeling every discovered transcript with AgentCodeBuddy.
+func CodeBuddyCBCProjectSessionFiles(projectsDir string) []DiscoveredFile {
+	return projectJSONLSessionFiles(projectsDir, AgentCodeBuddy, nil, nil, nil)
 }

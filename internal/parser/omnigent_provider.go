@@ -251,17 +251,6 @@ func OmnigentMemberSessionID(source SourceRef) (string, bool) {
 	return omnigentIDPrefix + member, true
 }
 
-func providerSourcePath(source SourceRef) string {
-	for _, path := range []string{
-		source.DisplayPath, source.FingerprintKey, source.Key,
-	} {
-		if path != "" {
-			return path
-		}
-	}
-	return ""
-}
-
 func omnigentProviderCapabilities() Capabilities {
 	source := multiSessionContainerSourceCapabilities(
 		CapabilitySupported,

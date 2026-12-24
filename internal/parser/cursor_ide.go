@@ -58,19 +58,6 @@ func CursorIDEComposerParses() int64 { return cursorIDEComposerParses.Load() }
 // CursorIDEComposerDigests returns how many composer content digests have run.
 func CursorIDEComposerDigests() int64 { return cursorIDEComposerDigests.Load() }
 
-// cursorIDEDefaultDirs returns platform-specific default directories holding
-// state.vscdb.
-func cursorIDEDefaultDirs() []string {
-	return []string{
-		// macOS
-		"Library/Application Support/Cursor/User/globalStorage",
-		// Linux
-		".config/Cursor/User/globalStorage",
-		// Windows
-		"AppData/Roaming/Cursor/User/globalStorage",
-	}
-}
-
 func openCursorIDEDB(dbPath string) (*sql.DB, error) {
 	db, err := openSQLiteReadOnly(dbPath, sqliteReadOptions{busyTimeoutMS: 3000})
 	if err != nil {
@@ -731,15 +718,4 @@ func parseCursorIDEComposer(
 	}
 
 	return &ParseResult{Session: sess, Messages: messages}, nil
-}
-
-// cursorIDETime converts an epoch-milliseconds stamp (composerData
-// createdAt/lastUpdatedAt) to UTC. Zero stays zero. Bubble timestamps use a
-// different encoding (ISO-8601 strings) and go through parseTimestamp
-// instead.
-func cursorIDETime(epochMS int64) time.Time {
-	if epochMS == 0 {
-		return time.Time{}
-	}
-	return time.UnixMilli(epochMS).UTC()
 }

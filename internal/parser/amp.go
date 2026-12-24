@@ -431,3 +431,25 @@ func extractAmpToolResults(content gjson.Result) []ParsedToolResult {
 
 	return results
 }
+
+func isValidAmpThreadID(id string) bool {
+	if !strings.HasPrefix(id, "T-") {
+		return false
+	}
+	if len(id) == len("T-") {
+		return false
+	}
+	if !isAlphanum(rune(id[len("T-")])) {
+		return false
+	}
+	return IsValidSessionID(id)
+}
+
+// IsAmpThreadFileName reports whether name matches the Amp
+// thread file pattern (T-*.json).
+func IsAmpThreadFileName(name string) bool {
+	if !strings.HasSuffix(name, ".json") {
+		return false
+	}
+	return isValidAmpThreadID(strings.TrimSuffix(name, ".json"))
+}

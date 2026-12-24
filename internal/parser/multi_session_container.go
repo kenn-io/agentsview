@@ -1202,3 +1202,66 @@ func NewMultiSessionProviderFactory(
 		func(cfg ProviderConfig) SourceSet { return multiSessionStreamingSourceSet{build(cfg)} },
 	)
 }
+
+const storedMemberFreshnessPageSize = 512
+
+// StoredMemberFreshnessCursor advances through the caller's paged stored
+// freshness in step with an ascending virtual-path stream, retaining one page
+// at a time.
+type StoredMemberFreshnessCursor struct {
+	pager  StoredMemberFreshnessPager
+	rows   []StoredMemberFreshness
+	index  int
+	after  string
+	done   bool
+	failed bool
+}
+
+// Lookup returns the stored row for path, if the stored side has one. Paths
+// must arrive in ascending order across calls.
+func (c *StoredMemberFreshnessCursor) Lookup(
+	ctx context.Context, path string,
+) (StoredMemberFreshness, bool, error) {
+	for {
+		for c.index < len(c.rows) {
+			row := c.rows[c.index]
+			if row.Path < path {
+				c.index++
+				continue
+			}
+			if row.Path > path {
+				return StoredMemberFreshness{}, false, nil
+			}
+			return row, true, nil
+		}
+		if c.done {
+			return StoredMemberFreshness{}, false, nil
+		}
+		rows, done, err := c.pager(ctx, c.after, storedMemberFreshnessPageSize)
+		if err != nil {
+			return StoredMemberFreshness{}, false, err
+		}
+		c.rows, c.index, c.done = rows, 0, done
+		if len(rows) > 0 {
+			c.after = rows[len(rows)-1].Path
+		} else if !done {
+			// A pager reporting neither rows nor completion cannot make
+			// progress; treat the stored side as exhausted.
+			c.done = true
+		}
+	}
+}
+
+// covers reports whether the stored side vouches for path at watermarkNS.
+func (c *StoredMemberFreshnessCursor) covers(
+	ctx context.Context, path string, watermarkNS int64,
+) (bool, error) {
+	row, ok, err := c.Lookup(ctx, path)
+	if err != nil || !ok {
+		return false, err
+	}
+	if row.Suppressed {
+		return true, nil
+	}
+	return watermarkNS <= row.CoveredThroughNS, nil
+}

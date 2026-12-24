@@ -257,82 +257,6 @@ func parseCortexMessages(
 	return msgs, firstMessage
 }
 
-// formatCortexToolHeader renders a one-line label for a tool call,
-// mirroring the style used by the Claude and Codex parsers.
-func formatCortexToolHeader(tc ParsedToolCall) string {
-	if tc.InputJSON == "" {
-		return formatToolHeader(tc.Category, tc.ToolName)
-	}
-	detail := cortexToolDetail(tc.ToolName, tc.InputJSON)
-	return formatToolHeader(tc.Category, detail)
-}
-
-// cortexToolDetail extracts a concise label from a tool's input JSON.
-func cortexToolDetail(name, inputJSON string) string {
-	if !strings.HasPrefix(strings.TrimSpace(inputJSON), "{") {
-		return name
-	}
-	input := make(map[string]jsontext.Value)
-	if err := json.Unmarshal([]byte(inputJSON), &input); err != nil {
-		return name
-	}
-	getString := func(keys ...string) string {
-		for _, k := range keys {
-			v, ok := input[k]
-			if !ok {
-				continue
-			}
-			var s string
-			if err := json.Unmarshal(v, &s); err == nil {
-				if t := strings.TrimSpace(s); t != "" {
-					return t
-				}
-			}
-		}
-		return ""
-	}
-	switch name {
-	case "bash":
-		if cmd := getString("command", "cmd"); cmd != "" {
-			first, _, _ := strings.Cut(cmd, "\n")
-			return truncate("$ "+strings.TrimSpace(first), 200)
-		}
-	case "read":
-		if p := getString("file_path", "path"); p != "" {
-			return p
-		}
-	case "write":
-		if p := getString("file_path", "path"); p != "" {
-			return p
-		}
-	case "edit":
-		if p := getString("file_path", "path"); p != "" {
-			return p
-		}
-	case "grep":
-		if pat := getString("pattern"); pat != "" {
-			return pat
-		}
-	case "glob":
-		if pat := getString("pattern"); pat != "" {
-			if path := getString("path"); path != "" {
-				return pat + " in " + path
-			}
-			return pat
-		}
-	case "web_fetch":
-		if url := getString("url"); url != "" {
-			return url
-		}
-	case "snowflake_sql_execute":
-		if q := getString("query", "sql"); q != "" {
-			first, _, _ := strings.Cut(q, "\n")
-			return truncate(strings.TrimSpace(first), 200)
-		}
-	}
-	return name
-}
-
 // parseCortexTimestamps builds a map from message ID to timestamp
 // by scanning the history JSONL file. This is used for sessions that
 // store their history in a companion .history.jsonl file, which
@@ -519,17 +443,4 @@ func IsCortexSessionFile(name string) bool {
 	}
 	stem := strings.TrimSuffix(name, ".json")
 	return IsValidSessionID(stem)
-}
-
-// CortexToolUseRendering returns the header Cortex inlines into assistant
-// text for a tool call, which folds the call's main argument into the label.
-func CortexToolUseRendering(category, name, inputJSON string) string {
-	return formatCortexToolHeader(ParsedToolCall{
-		Category: category, ToolName: name, InputJSON: inputJSON,
-	})
-}
-
-// CortexRedactedToolUseRendering is the same header without the argument.
-func CortexRedactedToolUseRendering(category, name string) string {
-	return formatToolHeader(category, name)
 }

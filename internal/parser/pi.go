@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/tidwall/gjson"
-
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
@@ -423,15 +422,6 @@ func parsePiLikeSessionContext(
 // the parent with no parentSession, so the ID prefix is the only marker.
 func isStepCodeChildSessionID(id string) bool {
 	return strings.HasPrefix(id, "subagent-") || strings.HasPrefix(id, "workflow-")
-}
-
-func piPersistedPathSessionID(value string) string {
-	base := piPersistedPathBase(value)
-	return strings.TrimSuffix(base, filepath.Ext(base))
-}
-
-func piPersistedPathBase(value string) string {
-	return filepath.Base(strings.ReplaceAll(value, `\`, "/"))
 }
 
 // primeParentID resolves a Pi-family parentSession reference. Absolute fallback
@@ -912,18 +902,6 @@ func parsePiUsageEntry(
 	return usageOnlyMessage(pm)
 }
 
-func parsePiCompactionMessage(
-	line string, ordinal int, sourceUUID, sourceParentUUID string,
-) *ParsedMessage {
-	summary := gjson.Get(line, "summary").Str
-	ts := parseTimestamp(gjson.Get(line, "timestamp").Str)
-	boundary := compactBoundary(summary, ts)
-	boundary.Ordinal = ordinal
-	boundary.SourceUUID = sourceUUID
-	boundary.SourceParentUUID = sourceParentUUID
-	return &boundary
-}
-
 // formatPiToolUse constructs a synthetic block with "input" mapped from
 // Pi's "arguments" field and delegates to formatToolUse. This avoids
 // duplicating the tool-name switch logic.
@@ -1246,4 +1224,33 @@ func (read piHeaderLookup) transcriptID(path string, strict bool) string {
 		return id
 	}
 	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
+}
+
+// IsPiSessionFile reads the first non-blank line of path and returns true
+// when the JSON type field equals "session". OMP (Oh My Pi) v16.3+ prefixes
+// session files with a fixed-width rewritable {"type":"title",...} slot
+// line, so title lines before the session header are skipped, matching the
+// header scan in parsePiLikeSession. The scanner buffer grows up to 64 MiB
+// to match parser.maxLineSize. Leading blank lines are skipped to match
+// lineReader behavior.
+func IsPiSessionFile(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	s := bufio.NewScanner(f)
+	s.Buffer(make([]byte, 0, 64*1024), 64*1024*1024) // up to 64 MiB, matches parser.maxLineSize
+	for s.Scan() {
+		line := strings.TrimSpace(s.Text())
+		if line == "" {
+			continue
+		}
+		typ := gjson.Get(line, "type").Str
+		if typ == "title" {
+			continue
+		}
+		return typ == "session"
+	}
+	return false
 }

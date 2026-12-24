@@ -989,27 +989,6 @@ func vsCopilotParseContainer(
 	return results, nil
 }
 
-// splitVisualStudioCopilotVirtualPath splits a <traceFile>#<conversationID>
-// virtual source path into its physical trace file and conversation ID. It
-// builds on the provider-neutral ParseVirtualSourcePath splitter and adds the
-// Visual Studio Copilot validation: the container must name a trace file path and
-// source ID must be a valid conversation ID. It returns ok=false for a plain
-// trace-file path.
-func splitVisualStudioCopilotVirtualPath(
-	sourcePath string,
-) (tracePath, conversationID string, ok bool) {
-	tracePath, conversationID, ok = ParseVirtualSourcePath(sourcePath)
-	if !ok {
-		return "", "", false
-	}
-	if !isVisualStudioCopilotConversationPath(tracePath) ||
-		!IsValidSessionID(conversationID) {
-		return "", "", false
-	}
-	conversationID = canonicalVisualStudioCopilotConversationID(conversationID)
-	return tracePath, conversationID, true
-}
-
 func visualStudioCopilotTraceUnderRoot(
 	root, path string,
 	requireRegular bool,

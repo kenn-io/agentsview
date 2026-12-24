@@ -67,10 +67,6 @@ type fxText struct {
 	Text string `json:"text"`
 }
 
-// FXCompleteFileResultSourcePrefix, followed by the tool name, identifies a
-// local file result with an explicit outcome and complete provider payload.
-const FXCompleteFileResultSourcePrefix = "fx_complete_file_result:"
-
 type fxToolResult struct {
 	ID             string         `json:"call_id"`
 	Name           string         `json:"tool_name"`

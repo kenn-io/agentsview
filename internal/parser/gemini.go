@@ -511,50 +511,6 @@ func extractGeminiContent(
 		hasThinking, hasToolUse, parsed, results
 }
 
-func formatGeminiToolCall(tc gjson.Result) string {
-	name := tc.Get("name").Str
-	displayName := tc.Get("displayName").Str
-	args := tc.Get("args")
-
-	switch name {
-	case "read_file":
-		return fmt.Sprintf(
-			"[Read: %s]", args.Get("file_path").Str,
-		)
-	case "write_file":
-		return fmt.Sprintf(
-			"[Write: %s]", args.Get("file_path").Str,
-		)
-	case "edit_file", "replace":
-		return fmt.Sprintf(
-			"[Edit: %s]", args.Get("file_path").Str,
-		)
-	case "run_command", "execute_command", "run_shell_command":
-		cmd := args.Get("command").Str
-		return "[Bash]\n$ " + cmd
-	case "list_directory":
-		return fmt.Sprintf(
-			"[List: %s]", args.Get("dir_path").Str,
-		)
-	case "search_files", "grep", "grep_search":
-		query := args.Get("query").Str
-		if query == "" {
-			query = args.Get("pattern").Str
-		}
-		return fmt.Sprintf("[Grep: %s]", query)
-	case "glob":
-		return fmt.Sprintf(
-			"[Glob: %s]", args.Get("pattern").Str,
-		)
-	default:
-		label := displayName
-		if label == "" {
-			label = name
-		}
-		return fmt.Sprintf("[Tool: %s]", label)
-	}
-}
-
 // GeminiSessionID extracts the sessionId field from raw
 // Gemini session JSON data without fully parsing.
 func GeminiSessionID(data []byte) string {
@@ -573,9 +529,4 @@ func GeminiSessionID(data []byte) string {
 		}
 	}
 	return ""
-}
-
-// Gemini CLI and Qwen Code use the same image part format.
-func geminiImagePart(part gjson.Result) bool {
-	return strings.HasPrefix(part.Get("inlineData.mimeType").Str, "image/") || strings.HasPrefix(part.Get("fileData.mimeType").Str, "image/")
 }

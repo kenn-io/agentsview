@@ -1985,22 +1985,6 @@ func hermesWatchRoots(agent AgentType, root string) []WatchRoot {
 	}}
 }
 
-func ResolveHermesWatchRoots(root string) []string {
-	root = filepath.Clean(root)
-	if _, sessionsDir, ok := hermesArchiveRootPaths(root); ok {
-		return []string{sessionsDir}
-	}
-	return []string{root}
-}
-
-func ResolveHermesShallowWatchRoots(root string) []string {
-	root = filepath.Clean(root)
-	if stateDB, _, ok := hermesArchiveRootPaths(root); ok {
-		return []string{filepath.Dir(stateDB)}
-	}
-	return nil
-}
-
 func hermesWatchRootMatches(root, watchRoot string) bool {
 	root = filepath.Clean(root)
 	watchRoot = filepath.Clean(watchRoot)
@@ -2061,29 +2045,6 @@ func hermesArchivePathsForEvent(root, path string) (stateDB, sessionsDir string,
 		return "", "", false
 	}
 	return stateDB, sessionsDir, true
-}
-
-func hermesArchiveRootPaths(root string) (stateDB, sessionsDir string, ok bool) {
-	root = filepath.Clean(root)
-	if stateDB, sessionsDir, ok := hermesStatePaths(root); ok {
-		return stateDB, sessionsDir, true
-	}
-	switch filepath.Base(root) {
-	case "state.db":
-		return root, filepath.Join(filepath.Dir(root), "sessions"), true
-	case "sessions":
-		return filepath.Join(filepath.Dir(root), "state.db"), root, true
-	default:
-		stateDB = filepath.Join(root, "state.db")
-		sessionsDir = filepath.Join(root, "sessions")
-		if IsRegularFile(stateDB) {
-			return stateDB, sessionsDir, true
-		}
-		if info, err := os.Stat(sessionsDir); err == nil && info.IsDir() {
-			return stateDB, sessionsDir, true
-		}
-		return "", "", false
-	}
 }
 
 func hermesTranscriptRoot(root string) string {

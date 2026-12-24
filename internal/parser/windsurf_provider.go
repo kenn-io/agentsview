@@ -19,7 +19,6 @@ import (
 )
 
 const (
-	windsurfStateDBName = "state.vscdb"
 
 	// WindsurfStateDBName is the shared SQLite store used by Windsurf workspace chat.
 	WindsurfStateDBName = windsurfStateDBName
@@ -950,10 +949,6 @@ func decodeWindsurfTabs(
 	return err
 }
 
-func skipJSONValue(dec *jsontext.Decoder) error {
-	return dec.SkipValue()
-}
-
 func windsurfDBHasSession(ctx context.Context, dbPath, sessionID string) (bool, error) {
 	_, err := loadWindsurfSessionRecord(ctx, dbPath, sessionID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1214,14 +1209,6 @@ func windsurfResponseItem(content string) jsontext.Value {
 
 func windsurfVirtualPath(dbPath, sessionID string) string {
 	return dbPath + "#" + sessionID
-}
-
-func SplitWindsurfVirtualPath(path string) (string, string, bool) {
-	return splitWindsurfVirtualPath(path)
-}
-
-func splitWindsurfVirtualPath(path string) (string, string, bool) {
-	return ParseVirtualSourcePathForBase(path, windsurfStateDBName)
 }
 
 func WriteWindsurfSessionJSON(ctx context.Context, w io.Writer, dbPath, sessionID string) error {

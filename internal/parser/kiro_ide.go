@@ -13,19 +13,6 @@ import (
 	"github.com/pmezard/go-difflib/difflib"
 )
 
-// kiroIDEDefaultDirs returns the platform-specific default
-// directories for Kiro IDE session storage.
-func kiroIDEDefaultDirs() []string {
-	return []string{
-		// macOS
-		"Library/Application Support/Kiro/User/globalStorage/kiro.kiroagent",
-		// Windows
-		"AppData/Roaming/Kiro/User/globalStorage/kiro.kiroagent",
-		// Linux
-		".config/Kiro/User/globalStorage/kiro.kiroagent",
-	}
-}
-
 // kiroIDEChat is the top-level structure of a .chat file.
 type kiroIDEChat struct {
 	ExecutionID string           `json:"executionId"`

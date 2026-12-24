@@ -1169,13 +1169,3 @@ func devinStepTimestamp(step gjson.Result) time.Time {
 		step.Get("updatedAt").Str,
 	))
 }
-
-func joinNonEmpty(parts ...string) string {
-	filtered := make([]string, 0, len(parts))
-	for _, part := range parts {
-		if strings.TrimSpace(part) != "" {
-			filtered = append(filtered, part)
-		}
-	}
-	return strings.Join(filtered, "\n")
-}

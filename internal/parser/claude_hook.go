@@ -3,7 +3,6 @@ package parser
 import (
 	"encoding/json/v2"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -36,16 +35,6 @@ type claudeStopHookSummary struct {
 	PreventedContinuation *bool    `json:"preventedContinuation"`
 	StopReason            string   `json:"stopReason"`
 	ToolUseID             string   `json:"toolUseID"`
-}
-
-// IsClaudeHookSubtype reports whether the parser imports this hook subtype.
-func IsClaudeHookSubtype(subtype string) bool {
-	return slices.Contains(ClaudeHookSubtypes(), subtype)
-}
-
-// ClaudeHookSubtypes returns the hook subtypes imported by the parser.
-func ClaudeHookSubtypes() []string {
-	return []string{"hook_success", "hook_additional_context", "hook_cancelled", "stop_hook_summary"}
 }
 
 // extractClaudeHookSuccess decodes the hook output payload of one

@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"log"
@@ -19,11 +18,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/tidwall/gjson"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // xmlCmdArgsRe and the args branch of xmlCmdStripRe accept any text,
@@ -31,21 +28,11 @@ import (
 // unescaped (`/explain host.<zone>`). The match runs to the first
 // closing tag.
 var (
-	xmlTaskIDRe               = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
-	xmlToolUseRe              = regexp.MustCompile(`<tool-use-id>([^<]+)</tool-use-id>`)
-	xmlCmdNameRe              = regexp.MustCompile(`<command-name>([^<]+)</command-name>`)
-	xmlCmdMsgRe               = regexp.MustCompile(`<command-message>([^<]+)</command-message>`)
-	xmlCmdArgsRe              = regexp.MustCompile(`(?s)<command-args>(.*?)</command-args>`)
-	xmlCmdStripRe             = regexp.MustCompile(`<command-(?:name|message)>[^<]*</command-(?:name|message)>|(?s:<command-args>.*?</command-args>)`)
+	xmlTaskIDRe  = regexp.MustCompile(`<task-id>([^<]+)</task-id>`)
+	xmlToolUseRe = regexp.MustCompile(`<tool-use-id>([^<]+)</tool-use-id>`)
+
 	persistedToolResultPathRe = regexp.MustCompile(`(?m)Full output saved to:\s*(.+)$`)
 )
-
-// persistedOutputUnresolvedKey marks a tool_result block, within the line
-// resolveClaudePersistedToolResultsContext rewrites, whose persistedOutputPath
-// side file genuinely failed to resolve. parseToolResult reads it to set
-// ParsedToolResult.PersistedOutputUnresolved and it never reaches ContentRaw,
-// since it sits beside "content" on the block, not inside it.
-const persistedOutputUnresolvedKey = "_persistedOutputUnresolved"
 
 // persistedOutputIndexKeyPrefix starts the key that marks a tool_result block,
 // within the line resolveClaudePersistedToolResultsContext rewrites, whose
@@ -53,10 +40,7 @@ const persistedOutputUnresolvedKey = "_persistedOutputUnresolved"
 const persistedOutputIndexKeyPrefix = "_persistedOutputIndex_"
 
 const (
-	initialScanBufSize         = 64 * 1024        // 64KB
-	maxLineSize                = 64 * 1024 * 1024 // 64MB
-	maxPersistedToolResultSize = 16 * 1024 * 1024 // 16MB
-	forkThreshold              = 3
+	forkThreshold = 3
 )
 
 // dagEntry holds metadata for a single JSONL entry participating
@@ -1039,24 +1023,6 @@ func claudeStopReason(messages []ParsedMessage) string {
 // naming so the provider can call it without shimming a Parse* free
 // function.
 var ErrDAGDetected = errors.New("incremental parse: DAG uuid detected")
-
-// ErrClaudeIncrementalNeedsFullParse signals that appended Claude
-// lines contain content the incremental path cannot stitch into
-// already-stored rows (renames and late identity fields).
-var ErrClaudeIncrementalNeedsFullParse = errors.New("incremental parse: appended Claude lines require full parse")
-
-type ClaudeSubagentLink struct {
-	ToolUseID         string
-	SubagentSessionID string
-	ResultContentRaw  string
-	// ResultContentText takes the place of ResultContentRaw when the parser
-	// read the result as text; see ParsedToolResult.ContentText.
-	ResultContentText string
-	ResultContentLen  int
-	ResultStatus      string
-	ResultTimestamp   time.Time
-	HasResult         bool
-}
 
 // claudeStoredIdentity carries the session identity values already
 // persisted for the session being incrementally parsed. Identity is
@@ -2790,24 +2756,6 @@ func claudeCompanionParentSessionID(path, sessionID string) string {
 	return ""
 }
 
-func splitCleanPath(path string) []string {
-	clean := filepath.Clean(path)
-	var parts []string
-	for {
-		dir, file := filepath.Split(clean)
-		if file != "" {
-			parts = append(parts, file)
-		}
-		next := filepath.Clean(strings.TrimSuffix(dir, string(filepath.Separator)))
-		if next == clean || next == "." || next == string(filepath.Separator) || next == "" {
-			break
-		}
-		clean = next
-	}
-	slices.Reverse(parts)
-	return parts
-}
-
 func resolveClaudePersistedToolResultsContext(
 	ctx context.Context, sessionPath, line string,
 	pathResolver func(string) (string, bool), outputs *claudeSavedOutputs,
@@ -3131,17 +3079,6 @@ func claudeToolResultDirs(sessionPath string) []string {
 	return dirs
 }
 
-func pathWithinDir(path, dir string) bool {
-	rel, err := filepath.Rel(dir, path)
-	if err != nil {
-		return false
-	}
-	return rel != "." &&
-		rel != "" &&
-		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
-		rel != ".."
-}
-
 // subtreeBranchWeightsContext preserves historical branch selection weights.
 // Non-meta peer records can contribute weight without counting as human turns.
 // Meta channel records are counted separately to preserve stored retry ownership.
@@ -3459,38 +3396,6 @@ func extractClaudeTokenFields(msg *ParsedMessage, line string) {
 	}
 }
 
-// annotateSubagentSessionsContext sets SubagentSessionID on tool calls
-// whose ToolUseID appears in the subagentMap. Only tool calls that
-// represent subagent invocations (category "Task" or name containing
-// "subagent") are annotated.
-func annotateSubagentSessionsContext(
-	ctx context.Context,
-	messages []ParsedMessage,
-	subagentMap map[string]string,
-) error {
-	if len(subagentMap) == 0 {
-		return ctx.Err()
-	}
-	for i := range messages {
-		if err := contextErrEvery(ctx, i); err != nil {
-			return err
-		}
-		for j := range messages[i].ToolCalls {
-			tc := &messages[i].ToolCalls[j]
-			if tc.ToolUseID == "" {
-				continue
-			}
-			if sid, ok := subagentMap[tc.ToolUseID]; ok {
-				if tc.Category == "Task" ||
-					strings.Contains(tc.ToolName, "subagent") {
-					tc.SubagentSessionID = sid
-				}
-			}
-		}
-	}
-	return ctx.Err()
-}
-
 // extractTimestamp parses the timestamp from a JSONL line,
 // checking both top-level and snapshot timestamps.
 func extractTimestamp(line string) time.Time {
@@ -3525,34 +3430,6 @@ func extractTimestampBytes(line []byte) time.Time {
 		}
 	}
 	return ts
-}
-
-// earlierTime returns the earlier of two times, ignoring zero values.
-func earlierTime(a, b time.Time) time.Time {
-	if a.IsZero() {
-		return b
-	}
-	if b.IsZero() {
-		return a
-	}
-	if a.Before(b) {
-		return a
-	}
-	return b
-}
-
-// laterTime returns the later of two times, ignoring zero values.
-func laterTime(a, b time.Time) time.Time {
-	if a.IsZero() {
-		return b
-	}
-	if b.IsZero() {
-		return a
-	}
-	if a.After(b) {
-		return a
-	}
-	return b
 }
 
 // ExtractClaudeProjectHints reads project-identifying metadata
@@ -3604,10 +3481,6 @@ func ExtractCwdFromSession(path string) string {
 	return cwd
 }
 
-func truncate(s string, maxLen int) string {
-	return stringutil.TruncateRunes(strings.TrimSpace(s), maxLen, "...")
-}
-
 // claudePRLink decodes a Claude Code pr-link record:
 //
 //	{"type":"pr-link","prNumber":123,
@@ -3641,201 +3514,6 @@ func extractRenameName(content string) (string, bool) {
 	return args, true
 }
 
-// extractCommandText detects Claude Code command/skill invocation
-// messages and returns a human-readable representation like
-// "/skill-name args". Only matches messages whose trimmed content
-// starts with <command-message> or <command-name> (the standard
-// envelope format), so user messages that merely mention these
-// tags in prose are not affected.
-// Returns ("", false) if the content is not a command message.
-func extractCommandText(content string) (string, bool) {
-	trimmed := strings.TrimLeftFunc(content, func(r rune) bool {
-		return r == '\uFEFF' || unicode.IsSpace(r)
-	})
-	if !strings.HasPrefix(trimmed, "<command-message>") &&
-		!strings.HasPrefix(trimmed, "<command-name>") {
-		return "", false
-	}
-	// Verify the content is purely command XML tags with no
-	// trailing prose — strip all known tags and check the
-	// remainder is whitespace-only.
-	stripped := xmlCmdStripRe.ReplaceAllString(trimmed, "")
-	if strings.TrimSpace(stripped) != "" {
-		return "", false
-	}
-	m := xmlCmdNameRe.FindStringSubmatch(content)
-	if m == nil {
-		// Bare <command-message> without <command-name>: extract
-		// the command-message value as a fallback.
-		if cm := xmlCmdMsgRe.FindStringSubmatch(content); cm != nil {
-			return "/" + cm[1], true
-		}
-		return "", false
-	}
-	name := m[1]
-	// Ensure the name starts with "/" for display.
-	if !strings.HasPrefix(name, "/") {
-		name = "/" + name
-	}
-	args := ""
-	if am := xmlCmdArgsRe.FindStringSubmatch(content); am != nil {
-		args = strings.TrimSpace(am[1])
-	}
-	if args != "" {
-		return name + " " + args, true
-	}
-	return name, true
-}
-
-// PromptText returns the text a user typed in a stored message. Some sources,
-// such as sessions imported into Codex, keep Claude Code command envelopes in
-// the transcript. A command envelope becomes "/name args", leading system
-// reminders are dropped, and a message that is only another control wrapper,
-// such as command output, becomes empty.
-func PromptText(content string) string {
-	text, _ := SplitUserImageLines(content)
-	text, skip := preprocessClaudeUserText(text)
-	if skip {
-		return ""
-	}
-	trimmed := strings.TrimSpace(text)
-	if end, ok := codexControlWrapperEnd(trimmed); ok && end == len(trimmed) {
-		return ""
-	}
-	return text
-}
-
-func preprocessClaudeUserText(content string) (string, bool) {
-	trimmed := trimClaudeSystemMessagePrefix(content)
-	remainder, stripped := stripLeadingClaudeSystemReminderBlocks(trimmed)
-	if stripped && remainder != "" {
-		trimmed = remainder
-	}
-	if cmdText, ok := extractCommandText(trimmed); ok {
-		return cmdText, false
-	}
-	if isCommandEnvelope(trimmed) {
-		return "", true
-	}
-	if stripped && remainder == "" {
-		return content, false
-	}
-	if !stripped {
-		return content, false
-	}
-	return trimmed, false
-}
-
-// isCommandEnvelope returns true if the content is a pure
-// command XML envelope (starts with a command tag and contains
-// nothing but command tags and whitespace). Used as a fallback
-// to skip messages that look like command envelopes but couldn't
-// be normalized by extractCommandText.
-func isCommandEnvelope(content string) bool {
-	trimmed := strings.TrimLeftFunc(content, func(r rune) bool {
-		return r == '\uFEFF' || unicode.IsSpace(r)
-	})
-	if !strings.HasPrefix(trimmed, "<command-message>") &&
-		!strings.HasPrefix(trimmed, "<command-name>") {
-		return false
-	}
-	stripped := xmlCmdStripRe.ReplaceAllString(trimmed, "")
-	return strings.TrimSpace(stripped) == ""
-}
-
-// IsSkippablePreviewCommand returns true when content is a Claude
-// Code slash command (e.g. /login, /plan, /roborev-fix). Detection
-// is generic: the trimmed content must start with "/" followed by one
-// or more letters, digits, hyphens, or underscores, then either end
-// or be followed by whitespace. Hyphens and underscores are included
-// because command envelopes normalise to names like /skill-name.
-// File-path references like "/usr/local/bin gives an error" are not
-// skipped because the embedded "/" terminates the match.
-func IsSkippablePreviewCommand(content string) bool {
-	trimmed := strings.TrimSpace(content)
-	if !strings.HasPrefix(trimmed, "/") {
-		return false
-	}
-	rest := trimmed[1:]
-	i := 0
-	for i < len(rest) {
-		r, size := utf8.DecodeRuneInString(rest[i:])
-		if unicode.IsSpace(r) {
-			return i > 0
-		}
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' {
-			// Any other character (e.g. another "/") means this is not
-			// a plain slash command.
-			return false
-		}
-		i += size
-	}
-	return i > 0
-}
-
-// firstMessageAndUserCountContext returns the preview string and the
-// total number of real (non-system) user turns. The preview skips
-// Claude Code slash commands (e.g. /login, /plan, /clear) so
-// sessions that begin with a command still show a meaningful
-// preview; the user count always reflects every non-system user
-// turn, including skipped commands.
-func firstMessageAndUserCountContext(
-	ctx context.Context, messages []ParsedMessage,
-) (string, int, error) {
-	firstMsg := ""
-	userCount := 0
-	for i, m := range messages {
-		if err := contextErrEvery(ctx, i); err != nil {
-			return "", 0, err
-		}
-		if !isRealClaudeUserMessage(m) {
-			continue
-		}
-		userCount++
-		preview, _ := SplitUserImageLines(m.Content)
-		if firstMsg == "" && !IsSkippablePreviewCommand(preview) {
-			if m.claudeChannelOrigin {
-				preview = claudeChannelPreview(preview)
-			}
-			firstMsg = truncate(
-				strings.ReplaceAll(preview, "\n", " "), 300,
-			)
-		}
-	}
-	return firstMsg, userCount, ctx.Err()
-}
-
-// claudeChannelPreview parses opening tags only: channel bodies are user text,
-// so XML characters in a question must remain literal.
-func claudeChannelPreview(text string) string {
-	remaining := strings.TrimSpace(text)
-	var bodies []string
-	for remaining != "" {
-		decoder := xml.NewDecoder(strings.NewReader(remaining))
-		token, err := decoder.Token()
-		opening, ok := token.(xml.StartElement)
-		if err != nil || !ok || opening.Name.Local != "channel" || opening.Name.Space != "" {
-			return text
-		}
-		body, tail, ok := strings.Cut(remaining[decoder.InputOffset():], "</channel>")
-		if !ok {
-			return text
-		}
-		bodies = append(bodies, strings.TrimSpace(body))
-		remaining = strings.TrimSpace(tail)
-	}
-	return strings.Join(bodies, " ")
-}
-
-func wrappedText(text, tag string) (string, bool) {
-	body, ok := strings.CutPrefix(strings.TrimSpace(text), "<"+tag+">")
-	if !ok {
-		return "", false
-	}
-	body, ok = strings.CutSuffix(body, "</"+tag+">")
-	return strings.TrimSpace(body), ok
-}
-
 func isClaudeLocalCommand(content string) bool {
 	text, _ := stripLeadingClaudeSystemReminderBlocks(content)
 	if _, _, remainder, ok := splitLeadingClaudeIDEEnvelope(text); ok {
@@ -3865,10 +3543,6 @@ func classifyClaudeUserText(msg *ParsedMessage, originalContent string) {
 	}
 }
 
-func isRealClaudeUserMessage(m ParsedMessage) bool {
-	return !m.IsSystem && m.Role == RoleUser && m.Content != ""
-}
-
 // isUsageProbeSession reports whether a parsed session's only real
 // user turn(s) are the /usage command — a content-free usage probe
 // (for example CodexBar's ClaudeProbe, which runs `claude /usage` to
@@ -3892,21 +3566,6 @@ func isUsageProbeSession(messages []ParsedMessage) bool {
 		sawUsage = true
 	}
 	return sawUsage
-}
-
-// fileEndsWithNewline returns true when the byte at size-1
-// is '\n'. Used to distinguish a fully-flushed final line
-// from a truncated write. Empty files return true (no
-// dangling content).
-func fileEndsWithNewline(f *os.File, size int64) bool {
-	if size <= 0 {
-		return true
-	}
-	var b [1]byte
-	if _, err := f.ReadAt(b[:], size-1); err != nil {
-		return false
-	}
-	return b[0] == '\n'
 }
 
 // extractCompactSummary extracts text from a Claude compact
@@ -3933,62 +3592,6 @@ func classifyClaudeUserMessage(line, content string) string {
 		return "peer_message"
 	}
 	return classifyClaudeSystemMessage(content)
-}
-
-// classifyClaudeSystemMessage inspects a user-entry content string and
-// returns the matched system subtype (e.g. "continuation", "resume"),
-// or "" if the content is an ordinary user message.
-//
-// Non-caveat <local-command-*> envelopes (stdout/stderr surrounds for
-// local command output) are treated as regular noise and return "";
-// only the caveat variant is a semantic "resume" marker.
-func classifyClaudeSystemMessage(content string) string {
-	trimmed := trimClaudeSystemMessagePrefix(content)
-	switch {
-	case strings.HasPrefix(trimmed, "This session is being continued"):
-		return "continuation"
-	case strings.HasPrefix(trimmed, "<local-command-caveat>"):
-		return "resume"
-	case strings.HasPrefix(trimmed, "[Request interrupted"):
-		return "interrupted"
-	case strings.HasPrefix(trimmed, "<task-notification>"):
-		return "task_notification"
-	case strings.HasPrefix(trimmed, "<cross-session-message"):
-		// Another Claude Code session sent this message. Claude Code
-		// persists it as a queued_command whose prompt keeps the
-		// sender attributes in this wrapper.
-		return "peer_message"
-	case strings.HasPrefix(trimmed, "Stop hook feedback:"):
-		return "stop_hook"
-	case strings.HasPrefix(trimmed, "<system-reminder>"):
-		remainder, stripped := stripLeadingClaudeSystemReminderBlocks(trimmed)
-		if !stripped {
-			return ""
-		}
-		if remainder != "" {
-			return ""
-		}
-		return "system_reminder"
-	case isStandaloneClaudeTaggedMessage(trimmed, "ide_opened_file"):
-		return "ide_opened_file"
-	case isStandaloneClaudeTaggedMessage(trimmed, "ide_selection"):
-		return "ide_selection"
-	}
-	return ""
-}
-
-func isStandaloneClaudeTaggedMessage(content, tag string) bool {
-	trimmed := strings.TrimSpace(content)
-	openTag := "<" + tag + ">"
-	closeTag := "</" + tag + ">"
-	if !strings.HasPrefix(trimmed, openTag) ||
-		!strings.HasSuffix(trimmed, closeTag) {
-		return false
-	}
-
-	afterOpen := trimmed[len(openTag):]
-	return strings.Index(afterOpen, closeTag) ==
-		len(afterOpen)-len(closeTag)
 }
 
 // claudeIDEEnvelopeTags are the VS Code extension's IDE-context
@@ -4096,36 +3699,4 @@ func stripLeadingClaudeSystemReminderContent(content string) string {
 		return remainder
 	}
 	return content
-}
-
-func stripLeadingClaudeSystemReminderBlocks(content string) (string, bool) {
-	rest := trimClaudeSystemMessagePrefix(content)
-	stripped := false
-	for strings.HasPrefix(rest, "<system-reminder>") {
-		closeIdx := strings.Index(rest, "</system-reminder>")
-		if closeIdx < 0 {
-			return "", false
-		}
-		rest = trimClaudeSystemMessagePrefix(
-			rest[closeIdx+len("</system-reminder>"):],
-		)
-		stripped = true
-	}
-	return rest, stripped
-}
-
-func trimClaudeSystemMessagePrefix(content string) string {
-	return strings.TrimLeftFunc(content, func(r rune) bool {
-		return r == '\uFEFF' || unicode.IsSpace(r)
-	})
-}
-
-// isClaudeSystemMessage returns true if the content matches
-// a known system-injected user message pattern.
-func isClaudeSystemMessage(content string) bool {
-	trimmed := trimClaudeSystemMessagePrefix(content)
-	if classifyClaudeSystemMessage(trimmed) != "" {
-		return true
-	}
-	return strings.HasPrefix(trimmed, "<local-command-")
 }

@@ -940,34 +940,6 @@ func grokRawOutputBackendTools(
 	return messages
 }
 
-func grokBackendToolSummary(toolName string, payload gjson.Result) string {
-	action := payload.Get("action")
-	switch toolName {
-	case "web_search":
-		switch action.Get("type").Str {
-		case "search":
-			return "[backend web_search] search: " +
-				truncate(strings.TrimSpace(action.Get("query").Str), 300)
-		case "open", "open_page":
-			return "[backend web_search] open: " +
-				truncate(strings.TrimSpace(action.Get("url").Str), 300)
-		case "find", "find_in_page":
-			return "[backend web_search] find: " +
-				truncate(strings.TrimSpace(action.Get("pattern").Str), 300)
-		default:
-			return "[backend web_search]"
-		}
-	case "x_search":
-		return "[backend x_search] " +
-			truncate(strings.TrimSpace(payload.Get("input").Str), 300)
-	case "code_interpreter":
-		return "[backend code_interpreter] " +
-			truncate(strings.TrimSpace(payload.Get("code").Str), 300)
-	default:
-		return "[backend " + toolName + "]"
-	}
-}
-
 func grokUserContent(content gjson.Result) string {
 	var text string
 	switch {
@@ -1177,31 +1149,6 @@ func grokToolRendering(name, inputJSON string) string {
 		return rendering
 	}
 	return formatToolUseInput(name, gjson.Parse(inputJSON))
-}
-
-// grokNativeToolRendering renders the Grok Build tools whose arguments the
-// shared formats do not read directly.
-func grokNativeToolRendering(name, inputJSON string) (string, bool) {
-	input := gjson.Parse(inputJSON)
-	switch name {
-	case "read_file":
-		return formatToolHeader("Read", firstNonEmptyJSONLString(
-			input.Get("target_file").Str, resolveFilePath(input),
-		)), true
-	case "run_terminal_command":
-		return formatToolUseInput("bash", input), true
-	case "search_replace":
-		return formatToolUseInput("str_replace", input), true
-	case "grep":
-		return formatToolUseInput("Grep", input), true
-	case "list_dir":
-		return formatToolHeader("List", input.Get("target_directory").Str), true
-	case "web_fetch":
-		return formatToolUseInput("read_web_page", input), true
-	case "todo_write":
-		return formatToolUseInput("TodoWrite", input), true
-	}
-	return "", false
 }
 
 // grokSummaryMessageCount prefers the chat-transcript count over the broader

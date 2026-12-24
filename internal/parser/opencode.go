@@ -18,13 +18,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/money"
 )
-
-const openCodeStorageFingerprintPrefix = "opencode-storage:v1:"
 
 // OpenCodeSessionMeta is lightweight metadata for a session,
 // used to detect changes without parsing messages or parts.
@@ -2406,10 +2403,6 @@ func OpenCodeStorageFingerprintMissing(
 	return false
 }
 
-func HasOpenCodeStorageFingerprint(hash string) bool {
-	return strings.HasPrefix(hash, openCodeStorageFingerprintPrefix)
-}
-
 func buildOpenCodeStorageFingerprint(
 	msgs []openCodeMessageRow,
 	parts map[string][]openCodePartRow,
@@ -2656,11 +2649,4 @@ func statMtime(path string) int64 {
 		return 0
 	}
 	return info.ModTime().UnixNano()
-}
-
-func millisToTime(ms int64) time.Time {
-	if ms == 0 {
-		return time.Time{}
-	}
-	return time.UnixMilli(ms)
 }

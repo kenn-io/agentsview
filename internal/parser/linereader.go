@@ -285,3 +285,22 @@ func readJSONLFromCounting(
 	}
 	return consumed, lr.SkippedLines(), lr.Err()
 }
+
+const initialScanBufSize = 64 * 1024 // 64KB
+
+const maxLineSize = 64 * 1024 * 1024 // 64MB
+
+// fileEndsWithNewline returns true when the byte at size-1
+// is '\n'. Used to distinguish a fully-flushed final line
+// from a truncated write. Empty files return true (no
+// dangling content).
+func fileEndsWithNewline(f *os.File, size int64) bool {
+	if size <= 0 {
+		return true
+	}
+	var b [1]byte
+	if _, err := f.ReadAt(b[:], size-1); err != nil {
+		return false
+	}
+	return b[0] == '\n'
+}

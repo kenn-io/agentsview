@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -654,29 +653,6 @@ func HermesStoredPathIsAggregateArchive(path string) bool {
 		return false
 	}
 	return filepath.Base(path) == "state.db"
-}
-
-func hermesStatePaths(root string) (stateDB, sessionsDir string, ok bool) {
-	if root == "" {
-		return "", "", false
-	}
-	info, err := os.Stat(root)
-	if err == nil && !info.IsDir() &&
-		filepath.Base(root) == "state.db" {
-		dir := filepath.Dir(root)
-		return root, filepath.Join(dir, "sessions"), true
-	}
-	if st := filepath.Join(root, "state.db"); IsRegularFile(st) {
-		return st, filepath.Join(root, "sessions"), true
-	}
-	if filepath.Base(root) == "sessions" {
-		parent := filepath.Dir(root)
-		st := filepath.Join(parent, "state.db")
-		if IsRegularFile(st) {
-			return st, root, true
-		}
-	}
-	return "", "", false
 }
 
 func (p *hermesProvider) parseStateDB(ctx context.Context,
@@ -1630,24 +1606,6 @@ func lastHermesStateTimestamp(msgs []hermesStateMessage) time.Time {
 	return time.Time{}
 }
 
-func hermesUnixTime(v float64) time.Time {
-	if v <= 0 {
-		return time.Time{}
-	}
-	sec, frac := math.Modf(v)
-	return time.Unix(int64(sec), int64(frac*1_000_000_000)).UTC()
-}
-
-func timeString(primary, fallback time.Time) string {
-	if !primary.IsZero() {
-		return primary.Format(time.RFC3339Nano)
-	}
-	if !fallback.IsZero() {
-		return fallback.Format(time.RFC3339Nano)
-	}
-	return ""
-}
-
 func countHermesUsers(msgs []ParsedMessage) int {
 	count := 0
 	for _, msg := range msgs {
@@ -1773,35 +1731,6 @@ func findHermesSourceFile(sessionsDir, sessionID string) string {
 		return candidate
 	}
 	return ""
-}
-
-// parseHermesTimestamp parses timestamps in Hermes format.
-// Hermes uses ISO 8601 format: "2026-04-03T15:27:21.014566"
-// Timestamps without an explicit timezone are interpreted as local time
-// (the server's timezone), since Hermes records wall-clock time without
-// a UTC offset.
-func parseHermesTimestamp(s string) time.Time {
-	if s == "" {
-		return time.Time{}
-	}
-	// Try parsing with microseconds (Hermes default).
-	// Use ParseInLocation so naive timestamps are interpreted as local
-	// time rather than UTC — Hermes records local wall-clock time.
-	t, err := time.ParseInLocation("2006-01-02T15:04:05.999999", s, time.Local) //nolint:forbidigo // Hermes source timestamps omit the offset and represent local wall-clock time.
-	if err == nil {
-		return t
-	}
-	// Fallback to standard ISO format (has explicit timezone — Parse is fine).
-	t, err = time.Parse(time.RFC3339, s)
-	if err == nil {
-		return t
-	}
-	// Try without fractional seconds.
-	t, err = time.ParseInLocation("2006-01-02T15:04:05", s, time.Local) //nolint:forbidigo // Hermes source timestamps omit the offset and represent local wall-clock time.
-	if err == nil {
-		return t
-	}
-	return time.Time{}
 }
 
 // parseHermesSkillPrefix removes the skill injection header that
@@ -1946,18 +1875,4 @@ func hermesCronAncestors(
 		return nil, fmt.Errorf("read hermes cron ancestors: %w", err)
 	}
 	return parents, nil
-}
-
-// HermesCronJobName strips the run timestamp from a recorded job title.
-func HermesCronJobName(job, title string) string {
-	job, _, _ = strings.Cut(job, ":")
-	before, after, ok := strings.CutLast(title, " · ")
-	if !ok || strings.TrimSpace(after) == "" {
-		return ""
-	}
-	name := strings.TrimSpace(before)
-	if name == job || name == "cron "+job {
-		return ""
-	}
-	return name
 }

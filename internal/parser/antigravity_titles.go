@@ -20,10 +20,6 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
-// AntigravitySummariesDBName is the per-root store where Antigravity keeps
-// conversation titles, apart from each conversation's transcript.
-const AntigravitySummariesDBName = "conversation_summaries.db"
-
 // maxAntigravityAnnotationBytes caps how much of an annotations/<uuid>.pbtxt
 // sidecar is read when extracting a title. Real files are a few dozen bytes.
 const maxAntigravityAnnotationBytes = 64 << 10
@@ -298,15 +294,6 @@ func openAntigravityAnnotationsDir(root string) (*os.File, error) {
 		return nil, fmt.Errorf("%s is not a directory", path)
 	}
 	return dir, nil
-}
-
-// PreservesStoredSessionName reports whether a parse carries no title signal
-// for an agent whose titles live outside the transcript.
-func PreservesStoredSessionName(sess ParsedSession) bool {
-	return (sess.Agent == AgentCodex ||
-		sess.Agent == AgentAntigravity ||
-		sess.Agent == AgentAntigravityCLI ||
-		sess.Agent == AgentQoder) && !sess.SessionNamePresent
 }
 
 // antigravityAnnotationScan is the result of reading every annotation title

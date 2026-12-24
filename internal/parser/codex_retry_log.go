@@ -37,26 +37,6 @@ func (m CodexMetadata) RetryLogFiles(roots []string) []string {
 	return paths
 }
 
-// CodexRetryLogCursor anchors the highest row already consumed. If Codex
-// rotates the database or prunes the anchor, replay the short retained window.
-// The destination deduplicates replayed events by Key.
-type CodexRetryLogCursor struct {
-	ID      int64
-	Seconds int64
-	Nanos   int64
-}
-
-type CodexRetryLogEvent struct {
-	Key        string
-	ThreadID   string
-	TurnID     string
-	OccurredAt time.Time
-	Retries    int
-	MaxRetries int
-	Wait       time.Duration
-	Reason     string
-}
-
 // ReadCodexRetryLog reads one consistent, WAL-aware snapshot. Each callback
 // receives a completed page and the cursor safe to commit alongside it.
 func ReadCodexRetryLog(

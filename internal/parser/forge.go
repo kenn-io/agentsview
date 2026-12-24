@@ -515,3 +515,57 @@ func parseForgeTimestamp(raw string) time.Time {
 	}
 	return time.Time{}
 }
+
+func newForgeProviderFactory(def AgentDef) ProviderFactory {
+	return dbBackedProviderFactory{
+		def:  cloneAgentDef(def),
+		spec: forgeProviderSpec,
+	}
+}
+
+func forgeProviderSpec(stableSnapshot bool) dbBackedProviderSpec {
+	return dbBackedProviderSpec{
+		agent:  AgentForge,
+		dbName: ForgeDBFilename,
+		findDB: forgeDBPath,
+		streamMeta: func(
+			ctx context.Context, dbPath string, yield func(dbBackedSessionMeta) error,
+		) error {
+			return ForEachForgeSessionMeta(ctx, dbPath, stableSnapshot, func(meta ForgeSessionMeta) error {
+				return yield(dbBackedSessionMeta(meta))
+			})
+		},
+		metaForID: func(
+			ctx context.Context, dbPath, id string,
+		) (dbBackedSessionMeta, bool, error) {
+			meta, found, err := forgeSessionMeta(ctx, dbPath, id, stableSnapshot)
+			return dbBackedSessionMeta(meta), found, err
+		},
+		parse: func(
+			ctx context.Context, dbPath, sessionID, machine string,
+		) ([]ParseResult, error) {
+			sess, msgs, err := parseForgeSession(ctx, dbPath, sessionID, machine, stableSnapshot)
+			if err != nil || sess == nil {
+				return nil, err
+			}
+			return []ParseResult{{Session: *sess, Messages: msgs}}, nil
+		},
+		caps: forgeProviderCapabilities(),
+	}
+}
+
+func forgeProviderCapabilities() Capabilities {
+	return Capabilities{
+		Source: dbBackedSourceCapabilities(CapabilityNotApplicable),
+		Content: ContentCapabilities{
+			FirstMessage:         CapabilitySupported,
+			SessionName:          CapabilitySupported,
+			Cwd:                  CapabilitySupported,
+			Thinking:             CapabilitySupported,
+			ToolCalls:            CapabilitySupported,
+			ToolResults:          CapabilitySupported,
+			PerMessageTokenUsage: CapabilitySupported,
+			Model:                CapabilitySupported,
+		},
+	}
+}

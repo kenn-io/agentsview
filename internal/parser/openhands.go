@@ -504,67 +504,6 @@ func openHandsToolCategory(
 	return NormalizeToolCategory(toolName)
 }
 
-func formatOpenHandsAction(
-	toolName string,
-	action gjson.Result,
-	summary string,
-) string {
-	switch toolName {
-	case "terminal":
-		cmd := action.Get("command").Str
-		if summary != "" {
-			return fmt.Sprintf(
-				"[Bash: %s]\n$ %s", summary, cmd,
-			)
-		}
-		return "[Bash]\n$ " + cmd
-	case "file_editor":
-		path := action.Get("path").Str
-		switch action.Get("command").Str {
-		case "view":
-			return fmt.Sprintf("[Read: %s]", path)
-		case "create", "write":
-			return fmt.Sprintf("[Write: %s]", path)
-		case "str_replace", "insert", "append", "edit":
-			return fmt.Sprintf("[Edit: %s]", path)
-		default:
-			return fmt.Sprintf(
-				"[FileEditor: %s %s]",
-				action.Get("command").Str, path,
-			)
-		}
-	case "delegate":
-		cmd := action.Get("command").Str
-		ids := openHandsStringArray(action.Get("ids"))
-		if len(ids) > 0 {
-			return fmt.Sprintf(
-				"[Task: %s %s]",
-				cmd, strings.Join(ids, ", "),
-			)
-		}
-		if cmd != "" {
-			return fmt.Sprintf("[Task: %s]", cmd)
-		}
-		return "[Task]"
-	case "task_tracker":
-		if cmd := action.Get("command").Str; cmd != "" {
-			return fmt.Sprintf(
-				"[TaskTracker: %s]",
-				cmd,
-			)
-		}
-		return "[TaskTracker]"
-	default:
-		if summary != "" {
-			return fmt.Sprintf(
-				"[%s: %s]",
-				toolName, summary,
-			)
-		}
-		return fmt.Sprintf("[%s]", toolName)
-	}
-}
-
 func openHandsObservationContent(
 	observation gjson.Result,
 ) (string, string) {
@@ -614,20 +553,6 @@ func joinOpenHandsParts(parts ...string) string {
 		}
 	}
 	return strings.Join(out, "\n")
-}
-
-func openHandsStringArray(value gjson.Result) []string {
-	if !value.IsArray() {
-		return nil
-	}
-	var out []string
-	value.ForEach(func(_, item gjson.Result) bool {
-		if item.Type == gjson.String && item.Str != "" {
-			out = append(out, item.Str)
-		}
-		return true
-	})
-	return out
 }
 
 func readOpenHandsJSON(path string) gjson.Result {

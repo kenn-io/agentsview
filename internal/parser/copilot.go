@@ -33,8 +33,8 @@ const (
 	copilotEventSubagentStarted = "subagent.started"
 	copilotEventSkillInvoked    = "skill.invoked"
 	copilotEventSkillInvokedRef = "skill.invoked_ref"
-	copilotReportedCostSource   = "copilot-reported"
-	copilotUnownedStoreColumns  = "'', 0"
+
+	copilotUnownedStoreColumns = "'', 0"
 )
 
 var copilotUsageBasedPricingStartedAt = time.Date(
@@ -735,20 +735,6 @@ func formatCopilotToolCalls(
 			formatToolHeader(tc.Category, tc.ToolName))
 	}
 	return strings.Join(parts, "\n")
-}
-
-// normalizeCopilotModel converts the model identifier used in
-// Copilot session events to the form used in the pricing catalog.
-// Claude model IDs use dots in version numbers in Copilot events
-// (e.g. "claude-sonnet-4.6") but hyphens in the pricing catalog
-// (e.g. "claude-sonnet-4-6"). Other model families such as GPT
-// already use dots in the catalog (e.g. "gpt-5.4"), so only
-// claude-prefixed names are normalized.
-func normalizeCopilotModel(model string) string {
-	if strings.HasPrefix(model, "claude-") {
-		return strings.ReplaceAll(model, ".", "-")
-	}
-	return model
 }
 
 // readCopilotWorkspaceName reads the session name from the

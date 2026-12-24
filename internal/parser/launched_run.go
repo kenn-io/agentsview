@@ -190,22 +190,6 @@ func hasLaunchedOutputID(text string) bool {
 	return len(launchedOutputIDs("codex", text)) > 0 || len(launchedOutputIDs("claude", text)) > 0
 }
 
-// claudeAppendShowsLaunch reports whether appended messages start a run or
-// show a run ID for an earlier call, which only a full parse records.
-func claudeAppendShowsLaunch(messages []ParsedMessage) bool {
-	if len(launchedRuns(messages)) > 0 {
-		return true
-	}
-	for _, message := range messages {
-		for _, result := range message.ToolResults {
-			if hasLaunchedOutputID(result.DecodedContent()) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // launchedRuns lists the runs a transcript's shell calls started, pairing each
 // call with the results later messages carry.
 func launchedRuns(messages []ParsedMessage) []string {

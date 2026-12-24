@@ -14,33 +14,6 @@ import (
 	"go.kenn.io/agentsview/internal/ctxio"
 )
 
-// Codex compresses a rollout whose file has not changed for a week to
-// rollout-<ts>-<uuid>.jsonl.zst and removes the plain file, keeping the
-// file's modification time. The compressed file contains the original JSONL
-// bytes, not a separate transcript. Codex reads prefer the plain sibling while
-// both exist. Resuming a compressed rollout restores the JSONL at the same
-// path and removes the compressed file before returning for append.
-// Compression does not replicate sessions into other configured roots.
-//
-// Upstream lifecycle and source links are recorded in
-// docs/internal/session-format-sources.md under Codex. Keep representation
-// selection distinct from policies for independently imported copies.
-//
-// AgentsView decodes the compressed stream once through io.Reader. Compressed
-// rollouts are parsed in full; no checkpoint or cursor resumes from offsets
-// into their compressed bytes.
-const (
-	codexRolloutSuffix           = ".jsonl"
-	codexCompressedRolloutSuffix = ".jsonl.zst"
-)
-
-// hasCodexRolloutSuffix reports whether path names a rollout in either of
-// the forms Codex writes.
-func hasCodexRolloutSuffix(path string) bool {
-	return strings.HasSuffix(path, codexRolloutSuffix) ||
-		strings.HasSuffix(path, codexCompressedRolloutSuffix)
-}
-
 // isCompressedCodexRolloutPath reports whether path is the compressed form.
 func isCompressedCodexRolloutPath(path string) bool {
 	return strings.HasSuffix(path, codexCompressedRolloutSuffix)
@@ -70,13 +43,6 @@ func codexCurrentRolloutPath(path string) string {
 		return compressed
 	}
 	return path
-}
-
-// codexRolloutStem strips the plain or compressed rollout suffix from a
-// filename, so both forms of one rollout share a stem.
-func codexRolloutStem(name string) string {
-	name = strings.TrimSuffix(name, codexCompressedRolloutSuffix)
-	return strings.TrimSuffix(name, codexRolloutSuffix)
 }
 
 // codexRolloutSnapshot owns the source file and yields decoded bytes.

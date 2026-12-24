@@ -18,10 +18,6 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
-// CrushDBName is the SQLite store filename inside each project's
-// <project>/.crush data directory.
-const CrushDBName = "crush.db"
-
 // CrushProjectsFileName is the registry file inside Crush's data directory
 // that maps project paths to their per-project data directories.
 const CrushProjectsFileName = "projects.json"
