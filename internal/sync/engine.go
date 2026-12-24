@@ -2891,12 +2891,13 @@ func resyncSwapAbortReason(
 		stats.Failed == 0 &&
 		stats.cwdFilteredSessions > 0 &&
 		stats.filesOK == stats.cwdFilteredFiles+stats.parserExcludedFiles
-	// Every file on disk is an older copy of a session whose longer copy the
-	// orphan copy restores.
+	// A session left out for its longer archived copy was read, parsed, and
+	// compared. That shows a working rebuild as well as a written session does,
+	// so it does not have to account for the other files. The orphan copy
+	// restores the longer copies.
 	longerCopiesOnly := stats.Synced == 0 &&
-		stats.Failed == 0 &&
-		stats.longerCopiesKept > 0 &&
-		stats.filesOK == stats.longerCopiesKept+stats.cwdFilteredFiles+stats.parserExcludedFiles
+		stats.Failed == stats.preservedRetryFailures &&
+		stats.longerCopiesKept > 0
 	switch {
 	case stats.Aborted:
 		if stats.abortCause != "" {

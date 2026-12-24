@@ -1120,6 +1120,37 @@ func TestShouldAbortResyncSwap(t *testing.T) {
 			oldFileSessions: 2,
 			want:            true,
 		},
+		{
+			name: "two longer copies kept for one database proceeds",
+			stats: SyncStats{
+				TotalSessions: 2, filesOK: 1, longerCopiesKept: 2, nonContainerDiscovered: 1,
+			},
+			oldFileSessions: 2,
+		},
+		{
+			name: "longer copy kept beside a pushed snapshot proceeds",
+			stats: SyncStats{
+				TotalSessions: 2, filesOK: 2, longerCopiesKept: 1,
+				sessionPushReservedFiles: 1, nonContainerDiscovered: 2,
+			},
+			oldFileSessions: 2,
+		},
+		{
+			name: "longer copy kept with a preserved fallback proceeds",
+			stats: SyncStats{
+				TotalSessions: 2, filesOK: 2, filesDiscovered: 2, Failed: 1, longerCopiesKept: 1,
+				deferredPreservedFiles: 1, preservedRetryFailures: 1, nonContainerDiscovered: 2,
+			},
+			oldFileSessions: 2,
+		},
+		{
+			name: "longer copy kept with an unreadable file aborts",
+			stats: SyncStats{
+				TotalSessions: 2, filesOK: 1, Failed: 1, longerCopiesKept: 1, nonContainerDiscovered: 2,
+			},
+			oldFileSessions: 2,
+			want:            true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
