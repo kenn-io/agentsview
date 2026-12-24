@@ -134,12 +134,12 @@ func nullIfEmpty(s string) any {
 	return s
 }
 
-func newShelleyEngine(t *testing.T, dir string) (*sync.Engine, *db.DB) {
+func newShelleyEngine(t *testing.T, dirs ...string) (*sync.Engine, *db.DB) {
 	t.Helper()
 	database := dbtest.OpenTestDB(t)
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentShelley: {dir},
+			parser.AgentShelley: dirs,
 		},
 		Machine: "local",
 	})
@@ -244,6 +244,48 @@ func TestSyncPathsShelleyDeletedPhysicalDBPreservesSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Equal(t, "shelley:cMAIN1", sess.ID)
+}
+
+func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
+	t.Parallel()
+	for _, reset := range []string{"cleared", "recreated"} {
+		for _, method := range []string{"SyncAll", "SyncPaths", "ResyncAll"} {
+			t.Run(reset+"/"+method, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				path := createShelleyMainDB(t, dir)
+				// A rebuild needs at least one live session to swap archives.
+				liveDir := t.TempDir()
+				livePath := createShelleyDB(t, liveDir)
+				seedShelleyConvo(t, livePath, "cLIVE", "live", "/home/u/dev/app",
+					"claude-sonnet-4-6", "", true,
+					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+				engine, database := newShelleyEngine(t, dir, liveDir)
+				require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
+
+				if reset == "recreated" {
+					require.NoError(t, os.Remove(path))
+					createShelleyDB(t, dir)
+				} else {
+					conn, err := sql.Open("sqlite3", path)
+					require.NoError(t, err)
+					_, err = conn.ExecContext(t.Context(), "DELETE FROM messages; DELETE FROM conversations")
+					require.NoError(t, conn.Close())
+					require.NoError(t, err)
+				}
+
+				switch method {
+				case "SyncAll":
+					require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
+				case "SyncPaths":
+					engine.SyncPaths([]string{path})
+				case "ResyncAll":
+					require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
+				}
+				assertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
+			})
+		}
+	}
 }
 
 // TestSourceMtimeShelleyResolvesVirtualPath guards the live per-session

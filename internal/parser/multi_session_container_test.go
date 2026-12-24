@@ -174,7 +174,7 @@ func TestMultiSessionContainerParseEachCompleteness(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, got)
 		assert.True(t, outcome.ResultSetComplete)
-		assert.True(t, outcome.ForceReplace)
+		assert.False(t, outcome.ForceReplace)
 		assert.Equal(t, SkipNoSession, outcome.SkipReason)
 	})
 
