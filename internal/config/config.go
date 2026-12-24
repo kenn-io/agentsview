@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/worktree"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/configedit"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 )
@@ -3005,8 +3006,7 @@ func (c *Config) readConfigMap() (map[string]any, error) {
 
 func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string) error {
 	if _, present := existing[key]; present {
-		existing[key] = value
-		return c.writeConfigMap(existing)
+		return c.writeConfigValue(key, value)
 	}
 
 	data, err := readSharedFile(c.configPath())
@@ -3028,17 +3028,41 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string
 	return writeConfigFileAtomically(c.configPath(), buf.Bytes())
 }
 
-// writeConfigMap encodes a map as TOML and writes it to the
-// config file.
-func (c *Config) writeConfigMap(m map[string]any) error {
-	var buf bytes.Buffer
-	if err := toml.NewEncoder(&buf).Encode(m); err != nil {
-		return fmt.Errorf("marshaling config: %w", err)
+func (c *Config) writeConfigValue(key string, value any) error {
+	return c.editConfig(func(doc map[string]any) error {
+		doc[key] = value
+		return nil
+	})
+}
+
+// editConfig runs under the caller's config lock. Check the result with
+// the same decoder used at startup before replacing the file.
+func (c *Config) editConfig(change func(map[string]any) error) error {
+	data, err := readSharedFile(c.configPath())
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading config file: %w", err)
 	}
-	if err := writeConfigFileAtomically(c.configPath(), buf.Bytes()); err != nil {
+	edited, err := editConfigTOML(data, change)
+	if err != nil {
+		return err
+	}
+	if err := writeConfigFileAtomically(c.configPath(), edited); err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
+}
+
+func editConfigTOML(data []byte, change func(map[string]any) error) ([]byte, error) {
+	rules := configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}
+	edited, err := configedit.Edit(data, rules, change)
+	if err != nil {
+		return nil, fmt.Errorf("editing config: %w", err)
+	}
+	var check map[string]any
+	if _, err := toml.Decode(string(edited), &check); err != nil {
+		return nil, fmt.Errorf("invalid edited config: %w", err)
+	}
+	return edited, nil
 }
 
 // writeConfigFileAtomically replaces the config so a failed write leaves the
@@ -4553,13 +4577,16 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 	live.CustomBin = expanded
 
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		existing["terminal"] = tc
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.editConfig(func(doc map[string]any) error {
+			terminal, err := configTable(doc, "terminal")
+			if err != nil {
+				return err
+			}
+			terminal["mode"] = tc.Mode
+			terminal["custom_bin"] = tc.CustomBin
+			terminal["custom_args"] = tc.CustomArgs
+			return nil
+		}); err != nil {
 			return err
 		}
 		c.Terminal = live
@@ -4647,43 +4674,42 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		return err
 	}
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		if _, err := convertAgentTableMap(existing); err != nil {
-			return err
-		}
-		if err := setAgentList(existing, "homes", agentHomes); err != nil {
-			return err
-		}
-
-		if err := setAgentList(existing, "dirs", agentDirs); err != nil {
-			return err
-		}
-		if hasFriction {
-			table, err := configTable(existing, "friction")
-			if err != nil {
+		if err := c.editConfig(func(existing map[string]any) error {
+			if len(agentHomes) > 0 || len(agentDirs) > 0 {
+				if _, err := convertAgentTableMap(existing); err != nil {
+					return err
+				}
+			}
+			if err := setAgentList(existing, "homes", agentHomes); err != nil {
 				return err
 			}
-			table["enabled"] = frictionEnabled
-		}
-		for key, value := range patch {
-			if value == nil {
-				delete(existing, key)
-				continue
+
+			if err := setAgentList(existing, "dirs", agentDirs); err != nil {
+				return err
 			}
-			existing[key] = value
-		}
+			if hasFriction {
+				table, err := configTable(existing, "friction")
+				if err != nil {
+					return err
+				}
+				table["enabled"] = frictionEnabled
+			}
+			for key, value := range patch {
+				if value == nil {
+					delete(existing, key)
+					continue
+				}
+				existing[key] = value
+			}
 
-		// When require_auth is written, remove the legacy
-		// remote_access key so it cannot override on next load.
-		if _, ok := patch["require_auth"]; ok {
-			delete(existing, "remote_access")
-		}
+			// When require_auth is written, remove the legacy
+			// remote_access key so it cannot override on next load.
+			if _, ok := patch["require_auth"]; ok {
+				delete(existing, "remote_access")
+			}
 
-		if err := c.writeConfigMap(existing); err != nil {
+			return nil
+		}); err != nil {
 			return err
 		}
 
@@ -4879,13 +4905,7 @@ func ValidateArtifactOriginID(origin string) error {
 // SaveGithubToken persists the GitHub token to the config file.
 func (c *Config) SaveGithubToken(token string) error {
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		existing["github_token"] = token
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeConfigValue("github_token", token); err != nil {
 			return fmt.Errorf("writing config: %w", err)
 		}
 		c.GithubToken = token
@@ -4930,7 +4950,7 @@ func (c *Config) SaveVectorEmbeddingsServer(
 		if err != nil {
 			return err
 		}
-		return c.writeConfigMap(existing)
+		return c.writeConfigValue("vector", existing["vector"])
 	})
 }
 
@@ -5121,7 +5141,7 @@ func (c *Config) SaveVectorSetup() error {
 		if err != nil {
 			return err
 		}
-		return c.writeConfigMap(existing)
+		return c.writeConfigValue("vector", existing["vector"])
 	})
 }
 

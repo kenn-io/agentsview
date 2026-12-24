@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"log"
@@ -149,11 +148,11 @@ func convertAgentTables(data string) (string, bool, error) {
 	if err != nil || !changed {
 		return data, changed, err
 	}
-	var buf bytes.Buffer
-	if err := toml.NewEncoder(&buf).Encode(raw); err != nil {
-		return "", false, fmt.Errorf("encoding agent config: %w", err)
-	}
-	return buf.String(), true, nil
+	edited, err := editConfigTOML([]byte(data), func(doc map[string]any) error {
+		_, err := convertAgentTableMap(doc)
+		return err
+	})
+	return string(edited), true, err
 }
 
 func convertAgentTableMap(raw map[string]any) (bool, error) {

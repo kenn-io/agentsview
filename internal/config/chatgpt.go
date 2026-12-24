@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -185,38 +184,33 @@ func parseChatGPTProjects(raw any) ([]ChatGPTProject, string) {
 // refuses to edit a table with a problem, so a save never drops a hand edit.
 func (c *Config) UpdateChatGPT(update func(*ChatGPTConfig) error) error {
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return err
-		}
-		agents, ok := existing["agents"].(map[string]any)
-		if !ok {
-			if existing["agents"] != nil {
-				return errors.New("agents: expected a TOML table")
+		var current ChatGPTConfig
+		if err := c.editConfig(func(existing map[string]any) error {
+			agents, err := configTable(existing, "agents")
+			if err != nil {
+				return err
 			}
-			agents = make(map[string]any)
-		}
-		current := parseChatGPTTable(c.configPath(), agents)
-		if current.Err != nil {
-			c.ChatGPT = current
-			return current.Err
-		}
-		if err := update(&current); err != nil {
-			return err
-		}
-		if len(current.Projects) == 0 {
-			current.Projects = nil
-		}
-		projects := make([]map[string]any, len(current.Projects))
-		for i, project := range current.Projects {
-			projects[i] = map[string]any{"id": project.ID, "name": project.Name, "selected": project.Selected}
-		}
-		agents[string(parser.AgentChatGPT)] = map[string]any{
-			"include_regular": !current.SkipRegular,
-			"projects":        projects,
-		}
-		existing["agents"] = agents
-		if err := c.writeConfigMap(existing); err != nil {
+			current = parseChatGPTTable(c.configPath(), agents)
+			if current.Err != nil {
+				c.ChatGPT = current
+				return current.Err
+			}
+			if err := update(&current); err != nil {
+				return err
+			}
+			if len(current.Projects) == 0 {
+				current.Projects = nil
+			}
+			projects := make([]map[string]any, len(current.Projects))
+			for i, project := range current.Projects {
+				projects[i] = map[string]any{"id": project.ID, "name": project.Name, "selected": project.Selected}
+			}
+			agents[string(parser.AgentChatGPT)] = map[string]any{
+				"include_regular": !current.SkipRegular,
+				"projects":        projects,
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
 		c.ChatGPT = current

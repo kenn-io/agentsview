@@ -596,7 +596,7 @@ func (c *Config) SaveRecallExtract(in RecallExtractSetup) error {
 				return invalidRecallSetupError{err}
 			}
 		}
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeConfigValue("recall", existing["recall"]); err != nil {
 			if keyFile != "" {
 				_ = os.Remove(keyFile)
 			}
