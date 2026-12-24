@@ -121,7 +121,7 @@ func isolateServeTestHome(t *testing.T) (string, string) {
 // process's exit, then stays closed.
 func startRestartFixture(t *testing.T, dataDir, mode string, args ...string) (*os.Process, <-chan error) {
 	t.Helper()
-	return startRestartFixtureAt(t, dataDir, mode, append([]string{"--host=127.0.0.1", "--port=0"}, args...)...)
+	return startRestartFixtureAt(t, dataDir, mode, append([]string{"--host=127.0.0.1", "--port=0", autoRestartPortArg(t)}, args...)...)
 }
 
 // startRestartFixtureAt starts an isolated server with the caller's address
@@ -294,7 +294,7 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, output.Close()) })
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check", "--skip-initial-sync", "--require-auth=false")
+	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", autoRestartPortArg(t), "--no-browser", "--no-update-check", "--skip-initial-sync", "--require-auth=false")
 	cmd.Stdout = output
 	cmd.Stderr = output
 	configureRestartTestProcess(cmd)
@@ -475,11 +475,45 @@ func TestServeRestartRefusesInvalidConfig(t *testing.T) {
 	assert.Equal(t, rt.Record.PID, current.Record.PID)
 }
 
+// Scan below the usual ephemeral ranges so automatic listeners and outbound
+// connections won't take the port while a restarting server releases it.
+func findRestartPort(t *testing.T, available func(int) bool) int {
+	t.Helper()
+	const (
+		rangeStart = 20000
+		rangeSpan  = 12000
+	)
+	offset := rand.IntN(rangeSpan)
+	for i := range rangeSpan { //nolint:kennlint // benchtest: port search, stops at the first free one
+		port := rangeStart + (offset+i)%rangeSpan
+		if available(port) {
+			return port
+		}
+	}
+	t.Skip("no non-ephemeral loopback port available")
+	return 0
+}
+
+func restartIPv4PortFree(t *testing.T, port int) bool {
+	t.Helper()
+	probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return false
+	}
+	require.NoError(t, probe.Close())
+	return true
+}
+
+func autoRestartPortArg(t *testing.T) string {
+	t.Helper()
+	port := findRestartPort(t, func(port int) bool {
+		return restartIPv4PortFree(t, port)
+	})
+	return "--restart-port=" + strconv.Itoa(port)
+}
+
 // reserveBusyIPv6LoopbackPort holds a non-ephemeral port on IPv6 loopback
-// whose matching IPv4 loopback port is free. Picking below Linux's ephemeral
-// port range (32768-60999) and macOS/Windows's (49152-65535) keeps concurrent
-// test listeners and outbound client sockets from claiming 127.0.0.1:<port>
-// during subprocess startup or self-restart.
+// whose matching IPv4 loopback port is free.
 func reserveBusyIPv6LoopbackPort(t *testing.T) int {
 	t.Helper()
 	ipv6Probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "[::1]:0")
@@ -488,28 +522,18 @@ func reserveBusyIPv6LoopbackPort(t *testing.T) int {
 	}
 	require.NoError(t, ipv6Probe.Close())
 
-	const (
-		rangeStart = 20000
-		rangeSpan  = 12000
-	)
-	offset := rand.IntN(rangeSpan)
-	for i := range rangeSpan { //nolint:kennlint // benchtest: port search, stops at the first free one
-		port := rangeStart + (offset+i)%rangeSpan
+	return findRestartPort(t, func(port int) bool {
 		blocker, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
 		if err != nil {
-			continue
+			return false
 		}
-		probe, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		if err != nil {
+		if !restartIPv4PortFree(t, port) {
 			_ = blocker.Close()
-			continue
+			return false
 		}
-		require.NoError(t, probe.Close())
 		t.Cleanup(func() { assert.NoError(t, blocker.Close()) })
-		return port
-	}
-	t.Skip("no non-ephemeral port available on IPv4 loopback while held on IPv6 loopback")
-	return 0
+		return true
+	})
 }
 
 // A restart that moves an explicit port to a busy address must keep the
