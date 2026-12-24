@@ -653,6 +653,8 @@ func TestToolsPatchAttempts(t *testing.T) {
 			id := "patch"
 			if i == 2 {
 				id += fmt.Sprintf("#%d", j)
+			} else if tool == "patch" {
+				id = fmt.Sprintf("req#%d", 1+j/3)
 			}
 			msg.ToolCalls = append(msg.ToolCalls, ToolCall{SessionID: "a", ToolName: tool, Category: "Edit", ToolUseID: id})
 		}
@@ -663,18 +665,18 @@ func TestToolsPatchAttempts(t *testing.T) {
 	}
 	got, err := d.GetAnalyticsTools(t.Context(), AnalyticsFilter{Timezone: "UTC"})
 	require.NoError(t, err)
-	assert.Equal(t, 5, got.TotalCalls)
+	assert.Equal(t, 6, got.TotalCalls)
 	ctx := t.Context()
 	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "2025-03-10", Until: "2025-03-11", Timezone: "UTC", IncludeOneShot: true, IncludeAutomated: true})
 	require.NoError(t, err)
-	assert.Equal(t, 5, stats.ToolMix.ByCategory["Edit"])
+	assert.Equal(t, 6, stats.ToolMix.ByCategory["Edit"])
 	for _, f := range []AnalyticsFilter{{Timezone: "UTC"}, {Timezone: "UTC", Model: "gpt-4o"}, {Timezone: "UTC", Hour: new(12)}} {
 		activity, err := d.GetAnalyticsActivity(ctx, f, "day")
 		require.NoError(t, err)
 		require.Len(t, activity.Series, 1)
-		assert.Equal(t, 5, activity.Series[0].ToolCalls)
+		assert.Equal(t, 6, activity.Series[0].ToolCalls)
 		velocity, err := d.analyticsVelocity(ctx, f)
 		require.NoError(t, err)
-		assert.InDelta(t, 5.0, velocity.Overall.ToolCallsPerActiveMin, 1e-9)
+		assert.InDelta(t, 6.0, velocity.Overall.ToolCallsPerActiveMin, 1e-9)
 	}
 }

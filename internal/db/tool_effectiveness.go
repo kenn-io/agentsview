@@ -44,7 +44,8 @@ func toolRate(numerator, denominator int) *float64 {
 // ToolCallCountSQL groups patch paths within a message. Supply the table
 // alias, message key, patch ID without a numeric path suffix, and row key.
 const ToolCallCountSQL = `COUNT(DISTINCT concat(%[2]s, ':', CASE
-	WHEN %[1]s.tool_name IN ('apply_patch', 'patch') AND %[1]s.tool_use_id <> '' THEN concat('p', %[3]s)
+	WHEN %[1]s.tool_name = 'apply_patch' AND %[1]s.tool_use_id <> '' THEN concat('p', %[3]s)
+	WHEN %[1]s.tool_name = 'patch' AND %[1]s.tool_use_id <> '' THEN concat('p', %[1]s.tool_use_id)
 	ELSE concat('r', %[4]s) END))`
 
 // SQLite lacks regexp_replace. Strip trailing digits only after a hash.
