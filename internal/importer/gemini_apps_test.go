@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -224,6 +225,54 @@ func TestImportGeminiAppsReimportAfterSameSecondDeletionKeepsBothActivities(t *t
 	}
 	require.Contains(t, ids, "alpha")
 	require.Contains(t, ids, "beta")
+}
+
+// Changing the storage setting removes or restores text, which is not
+// evidence that a record is a different activity.
+func TestImportGeminiAppsReimportAfterStorageSettingChange(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second config.ArchiveContent
+		want          []string
+	}{
+		{"full to usage", config.ArchiveContentFull, config.ArchiveContentUsage, []string{""}},
+		{"usage to full", config.ArchiveContentUsage, config.ArchiveContentFull, []string{"first prompt", "first answer"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, "activity.html"), []byte(geminiAppsSinglePromptHTML()), 0o644))
+			// A handle only tightens its setting, so each import opens the
+			// archive again, as a restart would.
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			open := func(policy config.ArchiveContent) *db.DB {
+				d, err := db.Open(t.Context(), path)
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, d.Close()) })
+				d.SetArchiveContent(policy)
+				return d
+			}
+			d := open(tc.first)
+			_, err := ImportGeminiApps(t.Context(), d, root, nil)
+			require.NoError(t, err)
+
+			d = open(tc.second)
+			stats, err := ImportGeminiApps(t.Context(), d, root, nil)
+			require.NoError(t, err)
+			assert.Zero(t, stats.Errors)
+			assert.Equal(t, 1, stats.Updated)
+
+			page, err := d.ListSessions(t.Context(), db.SessionFilter{Agent: "gemini-apps"})
+			require.NoError(t, err)
+			require.Len(t, page.Sessions, 1)
+			messages, err := d.GetAllMessages(t.Context(), page.Sessions[0].ID)
+			require.NoError(t, err)
+			var contents []string
+			for _, message := range messages {
+				contents = append(contents, strings.TrimSpace(message.Content))
+			}
+			assert.Equal(t, tc.want, contents)
+		})
+	}
 }
 
 func TestImportGeminiAppsReimportAfterReorderKeepsExistingSessions(t *testing.T) {

@@ -54,11 +54,11 @@ func ImportGeminiApps(
 			archived, err := store.GetAllMessages(ctx, id)
 			if err != nil {
 				err = fmt.Errorf("loading Gemini activity: %w", err)
-			} else if len(archived) > 0 && len(result.Messages) > 0 {
-				incoming := storedFormMessages(store, claudeAIMessages(id, result.Messages))
-				// The table renderer marks blank leading cells with a zero-width space.
-				isSpace := func(r rune) bool { return unicode.IsSpace(r) || r == '\u200b' }
-				if len(incoming) > 0 && !slices.Equal(strings.FieldsFunc(archived[0].Content, isSpace), strings.FieldsFunc(incoming[0].Content, isSpace)) {
+			} else if len(archived) > 0 && archived[0].Role == "user" && len(result.Messages) > 0 {
+				// Compare unprojected text, since usage-only storage keeps no prompt.
+				incoming := claudeAIMessages(id, result.Messages)
+				db.ValidateAndSanitize(nil, incoming, nil)
+				if !sameGeminiPrompt(archived[0].Content, incoming[0].Content) {
 					err = refuse(RefusalDiverged, errors.New("Gemini activity prompt changed"))
 				}
 			}
@@ -75,4 +75,11 @@ func ImportGeminiApps(
 	stats.Errors += parseSummary.Errors
 	retErr = err
 	return
+}
+
+// sameGeminiPrompt ignores whitespace and the zero-width space the table
+// renderer puts in blank leading cells.
+func sameGeminiPrompt(a, b string) bool {
+	isSpace := func(r rune) bool { return unicode.IsSpace(r) || r == '\u200b' }
+	return slices.Equal(strings.FieldsFunc(a, isSpace), strings.FieldsFunc(b, isSpace))
 }
