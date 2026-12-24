@@ -50,7 +50,13 @@ func (s *Session) KeepLongerCopy() { s.keepLongerCopy = true }
 func (s Session) YieldsTo(storedPath string, storedMessages, storedDataVersion int) bool {
 	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == dataVersion &&
 		storedMessages > s.MessageCount && storedPath != *s.FilePath &&
-		filepath.Base(storedPath) == filepath.Base(*s.FilePath)
+		sourceFileName(storedPath) == sourceFileName(*s.FilePath)
+}
+
+// sourceFileName returns the last element of a path from any operating system.
+// Archives keep Windows paths of attached and remote sources as recorded.
+func sourceFileName(path string) string {
+	return path[strings.LastIndexAny(path, `/\`)+1:]
 }
 
 // legacyDeletionCauseSourceMissing identifies rows written before source

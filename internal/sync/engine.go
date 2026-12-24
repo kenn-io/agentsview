@@ -6175,8 +6175,12 @@ func (e *Engine) reconciliationCandidate(ctx context.Context,
 		if codexLayoutForPath(path) == parser.CodexLayoutDated {
 			preference1 = 1
 		}
-		// Match discovery: dated layout, then plain rollout, then path.
+		// Match discovery: dated layout, then plain rollout, then the larger
+		// copy, then path.
 		preference2 = boolPreference(!strings.HasSuffix(path, ".jsonl.zst"))
+		if info, err := os.Stat(statPath); err == nil {
+			preference3 = info.Size()
+		}
 	}
 	if isOpenCodeFormatAgent(agent) && !claudeFormat {
 		if statPath == path {

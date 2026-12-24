@@ -105,14 +105,18 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 				engine.ResyncAll(t.Context(), nil)
 				assert.Equal(t, 10, count(), "after a full resync")
 
+				write(live, 11)
+				require.NoError(t, engine.ReconcileWatchRoots(t.Context(), roots, false))
+				assert.Equal(t, 11, count(), "after a scan of the watched folders")
+
 				require.NoError(t, os.Remove(filepath.Join(live, filepath.FromSlash(tc.path))))
 				write(backup, 4)
 				engine.SyncAll(t.Context(), nil)
-				assert.Equal(t, 10, count(), "after the longer file was deleted")
+				assert.Equal(t, 11, count(), "after the longer file was deleted")
 
 				stats := engine.ResyncAll(t.Context(), nil)
 				assert.False(t, stats.Aborted, "%v", stats.Warnings)
-				assert.Equal(t, 10, count(), "after a full resync without the longer file")
+				assert.Equal(t, 11, count(), "after a full resync without the longer file")
 
 				write(backup, 12)
 				engine.SyncAll(t.Context(), nil)
