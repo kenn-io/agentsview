@@ -29,7 +29,7 @@ func NewProvider(
 	agent parser.AgentType, cfg parser.ProviderConfig,
 ) (parser.Provider, bool) {
 	def, ok := parser.AgentByType(agent)
-	if !ok {
+	if !ok || newFactory == nil {
 		return nil, false
 	}
 	return newFactory(def).NewProvider(cfg), true

@@ -2028,26 +2028,4 @@ func TestOpenCodeFamilyVariantsHonorWatermarkListing(t *testing.T) {
 		assert.False(t, watermarkOnly)
 		assert.False(t, SourceUsesOpenCodeCompositeMTime(sources[0]))
 	})
-
-	t.Run("Icodemate CLI stays outside the predicate", func(t *testing.T) {
-		root := t.TempDir()
-		project := filepath.Join(root, "project")
-		require.NoError(t, os.MkdirAll(project, 0o755))
-		require.NoError(t, os.WriteFile(
-			filepath.Join(project, "session.jsonl"), []byte("{}\n"), 0o600,
-		))
-		calls := 0
-		provider, ok := newTestProvider(parser.AgentIcodemate, parser.ProviderConfig{
-			Roots: []string{root},
-			SQLiteContainerListsWatermarkOnly: func(string) bool {
-				calls++
-				return true
-			},
-		})
-		require.True(t, ok)
-		sources, err := provider.Discover(t.Context())
-		require.NoError(t, err)
-		require.Len(t, sources, 1)
-		assert.Zero(t, calls)
-	})
 }

@@ -5,8 +5,11 @@ import (
 	"go.kenn.io/agentsview/internal/parsertest"
 )
 
+// factoryFor returns nil for an agent that this package does not parse.
 func factoryFor(agent parser.AgentType) func(parser.AgentDef) parser.ProviderFactory {
 	switch agent {
+	case parser.AgentCodex:
+		return NewProviderFactory
 	case parser.AgentTraeX:
 		return NewTraeXProviderFactory
 	case parser.AgentAugureCode:
@@ -16,7 +19,7 @@ func factoryFor(agent parser.AgentType) func(parser.AgentDef) parser.ProviderFac
 	case parser.AgentCodexCloud:
 		return NewCodexCloudProviderFactory
 	default:
-		return NewProviderFactory
+		return nil
 	}
 }
 
@@ -26,8 +29,9 @@ func newTestProvider(agent parser.AgentType, cfg parser.ProviderConfig) (parser.
 
 func testFactoryFor(agent parser.AgentType) (parser.ProviderFactory, bool) {
 	def, ok := parser.AgentByType(agent)
-	if !ok {
+	newFactory := factoryFor(agent)
+	if !ok || newFactory == nil {
 		return nil, false
 	}
-	return factoryFor(agent)(def), true
+	return newFactory(def), true
 }

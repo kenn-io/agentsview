@@ -5,14 +5,17 @@ import (
 	"go.kenn.io/agentsview/internal/parsertest"
 )
 
+// factoryFor returns nil for an agent that this package does not parse.
 func factoryFor(agent parser.AgentType) func(parser.AgentDef) parser.ProviderFactory {
 	switch agent {
 	case parser.AgentKilo:
 		return NewKiloProviderFactory
 	case parser.AgentMiMoCode:
 		return NewMiMoCodeProviderFactory
-	default:
+	case parser.AgentOpenCode:
 		return NewProviderFactory
+	default:
+		return nil
 	}
 }
 
