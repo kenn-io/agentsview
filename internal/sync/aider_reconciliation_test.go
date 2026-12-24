@@ -283,3 +283,39 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 		assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), run.Session.ID))
 	}
 }
+
+func TestAiderKeepsFirstZoneAcrossAppendAndRebuild(t *testing.T) {
+	original := time.Local
+	t.Cleanup(func() { time.Local = original })
+	time.Local = time.FixedZone("JST", 9*3600)
+	root := t.TempDir()
+	path, id := writeAiderRepoSession(t, root, "repo", "first")
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(engine.Close)
+	engine.SyncAll(t.Context(), nil)
+
+	time.Local = time.FixedZone("EDT", -4*3600)
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, append(body, "# aider chat started at 2026-06-10 08:30:00\n#### second  \nanswer\n"...), 0o644))
+	raw, ok := parser.AiderRawIDAt(path, 1)
+	require.True(t, ok)
+	engine.SyncAll(t.Context(), nil)
+	check := func() {
+		t.Helper()
+		for key, want := range map[string]string{id: "2026-06-09T05:01:00Z", "aider:" + raw: "2026-06-10T12:30:00Z"} {
+			run, err := database.GetSessionFull(t.Context(), key)
+			require.NoError(t, err)
+			require.NotNil(t, run)
+			assert.Equal(t, want, *run.StartedAt)
+			assert.Equal(t, run.StartedAt, run.EndedAt)
+		}
+	}
+	check()
+	require.False(t, engine.ResyncAll(t.Context(), nil).Aborted)
+	check()
+}
