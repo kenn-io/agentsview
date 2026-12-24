@@ -753,7 +753,6 @@ func (b *directBackend) Sync(
 	}
 
 	sourcePath := path
-	var pathErr error
 	if in.ID == "" {
 		var err error
 		path, sourcePath, err = b.resolveSyncPaths(ctx, path)
@@ -767,38 +766,20 @@ func (b *directBackend) Sync(
 		if err == nil {
 			_ = file.Close()
 		}
-		pathErr = b.engine.RetryPathsContext(ctx, []string{sourcePath})
-	} else {
-		_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
 	}
+	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
 
 	id := in.ID
 	if id == "" {
 		resolved, err := b.resolveSessionIDByPath(ctx, path)
 		if err != nil {
-			if pathErr != nil {
-				return nil, pathErr
-			}
 			return nil, err
 		}
-		if b.local.IsSessionTrashed(ctx, resolved) {
+		detail, err := b.Get(ctx, resolved)
+		if err == nil && detail == nil {
 			return nil, syncTrashedError(resolved)
 		}
-		// Reread this session alone: a permission change can leave its file looking
-		// unchanged, and pathErr may belong to another session in a shared file.
-		err = b.engine.SyncSingleSessionContext(ctx, resolved)
-		if errors.Is(err, sync.ErrSourceFileNotFound) ||
-			parser.ResolveSourceFilePath(b.local.GetSessionFilePath(ctx, resolved)) != sourcePath {
-			err = pathErr
-		} else if err != nil {
-			// A shared file's unparsable session can reread as a missing source;
-			// pathErr holds the cause.
-			err = errors.Join(err, pathErr)
-		}
-		if err != nil {
-			return nil, err
-		}
-		return b.Get(ctx, resolved)
+		return detail, err
 	}
 
 	detail, err := b.Get(ctx, id)

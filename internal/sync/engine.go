@@ -1793,11 +1793,6 @@ func (e *Engine) syncChangedPathsLocked(
 	summary := e.beginChangedPathPass(paths)
 	prepared := e.prepareChangedPathSync(ctx, paths)
 	summary.sources = len(prepared.files)
-	if ctx.Value(retryFailuresContextKey{}) != nil {
-		for _, file := range prepared.files {
-			e.clearSkipInMemory(file.Path)
-		}
-	}
 	defer summary.log(ctx, e, &stats)
 	if len(prepared.missingPaths) > 0 && ctx.Value(pollScanSyncContextKey{}) != nil {
 		return SyncStats{}, 0, errPollScanPathMissing
@@ -1980,14 +1975,6 @@ func (e *Engine) parsePolicyContext(ctx context.Context) context.Context {
 // file watcher threads the serve shutdown context through here.
 func (e *Engine) SyncPathsContext(ctx context.Context, paths []string) error {
 	return e.syncPathsContext(ctx, paths, false)
-}
-
-type retryFailuresContextKey struct{}
-
-// RetryPathsContext is SyncPathsContext for a person's request: it also retries
-// files that background syncs skip because they already failed unchanged.
-func (e *Engine) RetryPathsContext(ctx context.Context, paths []string) error {
-	return e.SyncPathsContext(context.WithValue(ctx, retryFailuresContextKey{}, true), paths)
 }
 
 // ReparsePathsContext fully parses only the selected sources, retaining the
@@ -9589,9 +9576,6 @@ func (e *Engine) collectAndBatchWithOptions(
 				stats.fileFailures++
 				if stats.FileFailure == "" {
 					stats.FileFailure = r.err.Error()
-					if pathErr, ok := errors.AsType[*os.PathError](r.err); ok && pathErr.Path == r.path {
-						stats.FileFailure = pathErr.Error()
-					}
 					if !strings.Contains(stats.FileFailure, r.path) {
 						stats.FileFailure = r.path + ": " + stats.FileFailure
 					}

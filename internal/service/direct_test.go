@@ -7,13 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
-	"io/fs"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -2007,111 +2005,6 @@ func TestDirectBackendSyncPathParentTraversal(t *testing.T) {
 	require.NoError(t, d.SoftDeleteSession(t.Context(), detail.ID))
 	_, err = svc.Sync(t.Context(), input)
 	require.ErrorIs(t, err, db.ErrSessionTrashed)
-}
-
-func TestDirectBackendSyncUnreadablePath(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, filename   string
-		saved, malformed bool
-	}{
-		{name: "session", filename: "example.json"},
-		{name: "messages", filename: "example.messages.json"},
-		{name: "saved messages", filename: "example.messages.json", saved: true},
-		{name: "remembered parse failure", filename: "example.json", malformed: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if !tc.malformed && (runtime.GOOS == "windows" || os.Geteuid() == 0) {
-				t.Skip("requires Unix file permissions and an unprivileged reader")
-			}
-			d := dbtest.OpenTestDB(t)
-			root := t.TempDir()
-			engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCline: {root}}, Machine: "local"})
-			t.Cleanup(engine.Close)
-			svc := service.NewDirectBackend(d, engine)
-			dir := filepath.Join(root, "data", "sessions", "example")
-			path := filepath.Join(dir, "example.json")
-			dbtest.WriteTestFile(t, path, []byte(`{"session_id":"example","cwd":"/workspace","started_at":"2026-09-12T10:00:00Z"}`))
-			dbtest.WriteTestFile(t, filepath.Join(dir, "example.messages.json"), []byte(`{"version":1,"messages":[{"id":"m1","role":"user","content":[{"type":"text","text":"start"}],"ts":1000}]}`))
-			failedPath := filepath.Join(dir, tc.filename)
-			if tc.malformed {
-				dbtest.WriteTestFile(t, path, []byte(`{"session_id":}`))
-				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Failed)
-				require.Zero(t, engine.SyncAll(t.Context(), nil).Failed, "background syncs skip a remembered failure")
-			} else {
-				if tc.saved {
-					require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-				}
-				require.NoError(t, os.Chmod(failedPath, 0))
-			}
-			_, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
-			require.ErrorContains(t, err, failedPath)
-			require.NotErrorIs(t, err, service.ErrSessionNotFound)
-			if !tc.malformed {
-				require.ErrorContains(t, err, "permission denied")
-				if failedPath == path {
-					require.ErrorIs(t, err, fs.ErrPermission)
-				}
-			}
-		})
-	}
-}
-
-func TestDirectBackendSyncPathIgnoresBrokenSibling(t *testing.T) {
-	t.Parallel()
-	d := dbtest.OpenTestDB(t)
-	root := t.TempDir()
-	path := filepath.Join(root, "state.db")
-	conn, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, conn.Close()) })
-	_, err = conn.ExecContext(t.Context(), `
-		CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT NOT NULL, model TEXT, parent_session_id TEXT, started_at REAL NOT NULL, ended_at REAL,
-			message_count INTEGER DEFAULT 0, input_tokens INTEGER DEFAULT 0, output_tokens INTEGER DEFAULT 0, cache_read_tokens INTEGER DEFAULT 0,
-			cache_write_tokens INTEGER DEFAULT 0, reasoning_tokens INTEGER DEFAULT 0, estimated_cost_usd REAL, actual_cost_usd REAL,
-			cost_status TEXT, cost_source TEXT, title TEXT, api_call_count INTEGER DEFAULT 0);
-		CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT, tool_call_id TEXT,
-			tool_calls TEXT, timestamp REAL NOT NULL, finish_reason TEXT, reasoning TEXT, reasoning_content TEXT, reasoning_details TEXT,
-			codex_reasoning_items TEXT, codex_message_items TEXT);
-		INSERT INTO sessions (id, source, started_at) VALUES ('healthy', 'cli', 1778767200), ('broken', 'cli', 1778767200);
-		INSERT INTO messages (session_id, role, content, timestamp) VALUES ('healthy', 'user', 'hello', 1778767210), ('broken', 'user', 'hello', 1778767210);`)
-	require.NoError(t, err)
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentHermes: {root}}, Machine: "local"})
-	t.Cleanup(engine.Close)
-	svc := service.NewDirectBackend(d, engine)
-	require.Equal(t, 2, engine.SyncAll(t.Context(), nil).Synced)
-	_, err = conn.ExecContext(t.Context(), `UPDATE messages SET timestamp = 'bad' WHERE session_id = 'broken'`)
-	require.NoError(t, err)
-
-	detail, err := svc.Sync(t.Context(), service.SyncInput{Path: parser.VirtualSourcePath(path, "healthy")})
-	require.NoError(t, err)
-	assert.Equal(t, "hermes:healthy", detail.ID)
-	_, err = svc.Sync(t.Context(), service.SyncInput{Path: parser.VirtualSourcePath(path, "broken")})
-	require.ErrorContains(t, err, "scan hermes message")
-}
-
-func TestDirectBackendSyncPathWaitsAsLiveSync(t *testing.T) {
-	t.Parallel()
-	d := dbtest.OpenTestDB(t)
-	root := t.TempDir()
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}}})
-	t.Cleanup(engine.Close)
-	svc := service.NewDirectBackend(d, engine)
-	path := filepath.Join(root, parser.AiderHistoryFileName())
-	dbtest.WriteTestFile(t, path, []byte("# aider chat started at 2026-06-09 14:01:00\n#### hello  \nanswer\n"))
-	done := make(chan error, 1)
-	var live bool
-	require.NoError(t, engine.RunExclusive(func() error {
-		go func() {
-			_, err := svc.Sync(t.Context(), service.SyncInput{Path: parser.AiderVirtualPath(path, 0)})
-			done <- err
-		}()
-		live = assert.Eventually(t, engine.LiveSyncWaiting, 5*time.Second, 5*time.Millisecond)
-		return nil
-	}))
-	require.NoError(t, <-done)
-	require.True(t, live)
 }
 
 func TestDirectBackendSyncPathFailures(t *testing.T) {
