@@ -12848,7 +12848,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			if !e.disableSignalRecompute && ctx.Err() != nil {
 				return outcome
 			}
-			werr = e.writeMessages(ctx, s.ID, msgs, prepared.imagePolicy)
+			werr = e.writeMessages(ctx, s.ID, msgs)
 		}
 		if werr != nil {
 			if ctx.Err() != nil {

@@ -657,15 +657,14 @@ secret scan of its projected transcript inside that transaction, preserving
 findings with their current offsets and rule version. A changed session gets the
 normal transcript revision, Recall, signal, artifact export, usage notification,
 and post-commit revocation sequence. An unchanged session gets none of those
-publications. Drop applies when a transcript is read. It never removes images
-from what a reparse or resync takes from the archive, because the source may be
-gone: history reconciliation keeps them, merged sessions are written with the
-Keep policy, and full resync leaves copied sessions as saved. Under offload a
-full resync moves copied tool-result images to assets before the replacement is
-published. Large Codex imports project events before scratch insertion; staged
-summaries and signals use that projected content. The command counts raw `tool_calls.result_content` and `tool_result_events.content`
-bytes separately from decoded image bytes. `db compact` reports file-size
-reclamation separately.
+publications. Drop applies when a transcript is read, never to content a reparse
+or resync takes from the archive, because the source may be gone. Under offload,
+full resync projects its trashed and orphaned session copies before the
+replacement is published. Large Codex imports project events before scratch
+insertion; staged summaries and signals use that projected content. The command
+counts raw `tool_calls.result_content` and `tool_result_events.content` bytes
+separately from decoded image bytes. `db compact` reports file-size reclamation
+separately.
 
 Transcript-only and usage-only writes keep parser checkpoints only in a form
 that holds no transcript bytes. A SHA-256 state buffers the input after the last

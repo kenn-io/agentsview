@@ -206,7 +206,7 @@ func TestEngineImagePolicyOverridesDatabaseForBulkAppendAndLink(t *testing.T) {
 			}},
 		}},
 	})
-	require.NoError(t, engine.writeMessages(t.Context(), bulkID, appendMessages, engine.toolResultImages))
+	require.NoError(t, engine.writeMessages(t.Context(), bulkID, appendMessages))
 
 	messages, err = database.GetAllMessages(t.Context(), bulkID)
 	require.NoError(t, err)
