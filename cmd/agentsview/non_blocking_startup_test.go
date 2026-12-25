@@ -331,9 +331,27 @@ func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 					})
 				}()
 				<-locked
-				first := ingestion.sessionRefresh("gemini:aaa")
+				first, started := ingestion.sessionRefresh("gemini:aaa")
+				require.True(t, started)
 				require.NotNil(t, first)
-				assert.Equal(t, first, ingestion.sessionRefresh("gemini:aaa"))
+				second, secondStarted := ingestion.sessionRefresh("gemini:aaa")
+				assert.Equal(t, first, second)
+				assert.False(t, secondStarted)
+				returned := make(chan struct{})
+				go func() {
+					ingestion.RefreshSessionDuringStartupCatchup(t.Context(), "gemini:aaa")
+					close(returned)
+				}()
+				select {
+				case <-returned:
+				case <-time.After(time.Second):
+					require.FailNow(t, "RefreshSessionDuringStartupCatchup waited on an already running refresh")
+				}
+				select {
+				case <-first:
+					require.FailNow(t, "first refresh finished before lock release")
+				default:
+				}
 				release()
 				require.NoError(t, <-released)
 				<-first

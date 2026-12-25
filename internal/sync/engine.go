@@ -5761,7 +5761,7 @@ func (e *Engine) streamReconciliationCandidates(
 				// Copilot, and other providers fill it while listing and read
 				// it back before they finish, so emptying it mid-listing loses
 				// conversations or renumbers them.
-				if state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0 && parser.ReconciliationCacheWrites(ctx) == writes && e.handoffLive(ctx) {
+				if canHandoffLive(ctx, state) && parser.ReconciliationCacheWrites(ctx) == writes && e.handoffLive(ctx) {
 					writes = parser.ReconciliationCacheWrites(ctx)
 				}
 				emitted = true

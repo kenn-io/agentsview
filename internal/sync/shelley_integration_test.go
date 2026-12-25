@@ -146,14 +146,6 @@ func newShelleyEngine(t *testing.T, dirs ...string) (*sync.Engine, *db.DB) {
 	return engine, database
 }
 
-func sessionIDs(sessions []db.Session) []string {
-	ids := make([]string, 0, len(sessions))
-	for _, s := range sessions {
-		ids = append(ids, s.ID)
-	}
-	return ids
-}
-
 func mainConvoMsgs() []shelleyMsg {
 	return []shelleyMsg{
 		{
@@ -591,7 +583,7 @@ func TestSyncShelleySameSecondInPlaceRewrite(t *testing.T) {
 		nil,
 	)
 	require.NoError(t, err, "ListSessionsModifiedBetween after rewrite")
-	assert.Contains(t, sessionIDs(candidates), "shelley:cMAIN1",
+	assert.Contains(t, sync.SessionIDs(candidates), "shelley:cMAIN1",
 		"local_modified_at must select the rewritten session for pushes")
 }
 

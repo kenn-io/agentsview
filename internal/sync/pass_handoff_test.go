@@ -873,10 +873,7 @@ func TestStreamReconciliationSkipsHandoffWhenCacheWritten(t *testing.T) {
 			Agent: string(parser.AgentAider), Limit: 10,
 		})
 		require.NoError(t, err)
-		ids := make([]string, 0, len(page.Sessions))
-		for _, session := range page.Sessions {
-			ids = append(ids, session.ID)
-		}
+		ids := sessionIDs(page.Sessions)
 		slices.Sort(ids)
 		return ids
 	}
