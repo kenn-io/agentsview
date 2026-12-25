@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-24
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -1128,6 +1128,9 @@ agentsview session prune [flags]
 Prune refuses an empty `--agent`, `--project`, or `--first-message`, such as one
 from an unset shell variable.
 
+Prune keeps starred sessions and sessions with pinned messages, along with their
+ancestors and subagents, unless you name them with `--id`.
+
 Filters combine with AND, and a single prune removes matching parents along with
 their descendants. Any descendant that fails a filter keeps all of its
 ancestors. A session that prune keeps also keeps its subagents, even when they
@@ -1140,6 +1143,28 @@ With `--id`, each ID must exist and match the other filters, and so must all of
 its descendants. If any ID fails, prune names it and changes nothing.
 Otherwise the summary lists every session ID it will delete. Prune keeps a
 source file that a session outside the prune still uses.
+
+If a chat has its own transcript file, prune skips and names it when that file,
+or the `-wal` file beside it, is newer than the last sync recorded, such as
+after you resume the chat with the daemon stopped. If prune can't check either
+file, it skips the chat and reports the error. Prune also keeps that
+session's ancestors and subagents. With `--id`, a changed session stops the
+whole prune with an error. To prune a skipped session, restore it first if it's
+in the trash, because sync doesn't add new turns to trashed sessions. Then run
+`AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full` and prune again. The updated
+session must still match your filters.
+
+For chats split across several files (Cline, Roo Code, Kilo legacy, CodeBuddy,
+and Grok), prune checks only the main file, so it can miss new turns saved in the
+others. Run the same sync command before pruning them.
+
+For chats stored together in one file or database, such as Aider history, prune
+leaves the file in place and doesn't check for new turns. Run the same sync
+command before pruning them.
+
+Prune deletes archive records before transcript files. If a file changes between
+those steps, prune logs a warning and leaves the file, but its session is
+already gone from the archive.
 
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
 agent from entering the archive, add it to
@@ -1167,11 +1192,11 @@ agentsview session prune --first-message "test" --yes
 agentsview session prune --project "old-project" --max-messages 5 --before 2025-06-01
 ```
 
-Prune deletes each matching session's source file, except the shared `state.db`
-used by apps such as Hermes and Augure Desktop, which stays in place. The
-summary reports how many sessions were deleted, how much disk space was
-reclaimed, and how many source files stayed in place. Run with `--dry-run`
-first to preview the matches.
+Prune removes transcript files that belong only to the deleted sessions. Shared
+files, such as Aider history and the `state.db` used by Hermes and Augure
+Desktop, stay in place. The summary reports how many sessions and files were
+deleted and how much disk space was reclaimed. Run with `--dry-run` first to
+preview the matches.
 
 ______________________________________________________________________
 

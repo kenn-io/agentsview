@@ -62,8 +62,8 @@ func canCacheChatGPTDetail(listUpdatedAt, detailUpdatedAt, syncStartedAt time.Ti
 
 func chatGPTFreshness(updatedAt time.Time, session *db.Session) uint64 {
 	marker := strconv.FormatInt(updatedAt.UnixMilli(), 10)
-	// Refetch chats cached before voice transcripts were readable.
-	return browserFreshness(marker+":voice", session)
+	// Refetch chats cached before imports included attachment names.
+	return browserFreshness(marker+":attachments", session)
 }
 
 // chatGPTDetailGap spaces detail request starts by 3 s with jitter.
@@ -317,13 +317,7 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 		return importSkipped, err
 	}
 	result = alignChatGPTLegacyReplies(store, result, archived)
-	keepChatGPTResultImages(result, archived)
-	for _, message := range result.Messages {
-		if message.Role == parser.RoleUser && !message.IsSystem && message.Content != "" {
-			result.Session.FirstMessage = message.Content
-			break
-		}
-	}
+	keepChatGPTResultImages(&result, archived)
 	msgs := identityMessages(result.Session.ID, result.Messages)
 	keepArchivedChatGPTModels(msgs, archived)
 	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, storeArchiveContent(store))
@@ -436,29 +430,36 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 			!strings.Contains(message.Content, "[image unavailable]") {
 			continue
 		}
-		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, "[image unavailable]")
-		content := message.Content
+		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, parser.ImageUnavailable)
+		if comparison == stored.Content {
+			continue
+		}
+		content := chatGPTImageLink.ReplaceAllString(message.Content, parser.ImageUnavailable)
 		if comparison != content && !db.IsTextExtension(comparison, content) {
-			if comparison == stored.Content {
-				continue
-			}
 			content = parser.NormalizeUnicode(content)
 			if comparison != content && !db.IsTextExtension(comparison, content) {
 				continue
 			}
+			message.Content = parser.NormalizeUnicode(message.Content)
 		}
-		message.Content = stored.Content + content[len(comparison):]
-		message.ContentLength = len(message.Content)
+		fillChatGPTImages(message, chatGPTImage.FindAllString(stored.Content, -1))
 	}
 }
 
 // keepChatGPTResultImages carries over archived images, also finding messages
-// that were archived before voice transcripts were read.
-func keepChatGPTResultImages(result parser.ParseResult, archived []db.Message) {
+// that were archived before voice transcripts were read, and updates the
+// session's first message to match.
+func keepChatGPTResultImages(result *parser.ParseResult, archived []db.Message) {
 	keepChatGPTImages(result.Messages, archived)
 	if result.ChatGPTUnvoiced != nil {
 		keepChatGPTImages(result.ChatGPTUnvoiced.Messages, archived)
 		copyChatGPTImages(result.Messages, result.ChatGPTUnvoiced.Messages)
+	}
+	for _, message := range result.Messages {
+		if message.Role == parser.RoleUser && !message.IsSystem && message.Content != "" {
+			result.Session.FirstMessage = message.Content
+			break
+		}
 	}
 }
 
@@ -481,16 +482,20 @@ func copyChatGPTImages(voiced, unvoiced []parser.ParsedMessage) {
 			len(chatGPTImage.FindAllString(message.Content, -1)) != len(kept) {
 			continue
 		}
-		next := 0
-		message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(image string) string {
-			next++
-			if image != "[image unavailable]" {
-				return image
-			}
-			return kept[next-1]
-		})
-		message.ContentLength = len(message.Content)
+		fillChatGPTImages(message, kept)
 	}
+}
+
+func fillChatGPTImages(message *parser.ParsedMessage, kept []string) {
+	next := 0
+	message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(image string) string {
+		next++
+		if image != parser.ImageUnavailable || next > len(kept) {
+			return image
+		}
+		return kept[next-1]
+	})
+	message.ContentLength = len(message.Content)
 }
 
 func chatGPTUpdateTime(raw jsontext.Value) (time.Time, bool) {
