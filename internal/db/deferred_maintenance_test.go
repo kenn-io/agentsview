@@ -661,20 +661,23 @@ func TestDaemonUpgradePreservesStructuredPRLinksAcrossConcurrentWrite(t *testing
 }
 
 func TestDeferredFileActivityCopyKeepsProgressWhenStopped(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it shrinks the package batch size.
+	size := toolCallFilesBatchSize
+	toolCallFilesBatchSize = 2
+	t.Cleanup(func() { toolCallFilesBatchSize = size })
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "sessions.db")
 	d, err := Open(ctx, path)
 	require.NoError(t, err)
 	seedSessionWithMessage(t, d, "archive")
 	w := d.getWriter()
-	_, err = w.Exec(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12000)
+	_, err = w.Exec(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 5)
 		INSERT INTO tool_calls(id, message_id, session_id, tool_name, category, file_path, call_index)
 		SELECT n.i, m.id, m.session_id, 'Edit', 'Edit', 'a.go', n.i FROM n, messages m`)
 	require.NoError(t, err)
 	_, err = w.Exec(ctx, `DELETE FROM tool_call_files;
 		DELETE FROM stats WHERE key = 'tool_call_files_v1';
-		CREATE TRIGGER stop_copy BEFORE INSERT ON tool_call_files WHEN NEW.tool_call_id > 11000
+		CREATE TRIGGER stop_copy BEFORE INSERT ON tool_call_files WHEN NEW.tool_call_id > 3
 		BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -701,7 +704,7 @@ func TestDeferredFileActivityCopyKeepsProgressWhenStopped(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT, 'copied twice'); END`)
 	require.NoError(t, err)
 	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
-	assert.Equal(t, 12000, count(copied))
+	assert.Equal(t, 5, count(copied))
 	assert.Equal(t, 1, count(marked))
 
 	_, err = daemon.getWriter().Exec(ctx, "ANALYZE")

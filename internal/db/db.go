@@ -3803,10 +3803,9 @@ END;`
 const toolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_files_v1' AND value = 1)
     AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_file_activity'))`
 
-const (
-	toolCallFilesCursorKey = "tool_call_files_cursor"
-	toolCallFilesBatchSize = 5000
-)
+const toolCallFilesCursorKey = "tool_call_files_cursor"
+
+var toolCallFilesBatchSize = 5000
 
 func backfillToolCallFilesLocked(ctx context.Context, w *writerHandle) error {
 	for done := false; !done; {
