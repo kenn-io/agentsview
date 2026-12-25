@@ -2352,8 +2352,7 @@ fixtures retain this field; missing identities remain source-local.
   single `copilot-reported` cost, which suppresses catalog estimates for the
   whole session, later usage included. A later subagent reply alone leaves the
   parent's `copilot-reported` cost in place. With store rows or receipts, later
-  replies never settle or drop the charge; the next charged shutdown includes
-  them.
+  replies never settle the charge; the next charged shutdown includes them.
   Verified 2026-12-22 against the generated types in the published
   [Copilot SDK 1.0.34 package](https://registry.npmjs.org/@github/copilot-sdk/-/copilot-sdk-1.0.34.tgz)
   (SHA1 `9ed6badff2f79aeea7c0a8f6c439c1a281070c73`): `ShutdownData`

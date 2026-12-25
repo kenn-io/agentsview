@@ -925,9 +925,9 @@ If Copilot repeats the same charge without per-model token usage, AgentsView
 keeps the earlier breakdown. Without a breakdown for that total, AgentsView
 shows only the reported charge until Copilot reports another charge.
 
-When a session has per-call usage from `session-store.db` or receipts, a later
-reply alone doesn't change the reported charge. The reply's cost is added when
-the next shutdown reports a new total.
+When a session has per-call usage from `session-store.db` or receipts,
+AgentsView doesn't add estimates for later replies to the reported charge. The
+next shutdown that reports a charge includes them.
 
 When the selected data contains a reported session cost and none of the cases
 above adds estimates to it, AgentsView suppresses every
