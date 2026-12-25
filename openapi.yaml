@@ -6371,6 +6371,8 @@ components:
           type: string
         session_id:
           type: string
+        title:
+          type: string
       required:
         - session_id
         - reason
