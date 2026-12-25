@@ -1507,7 +1507,6 @@ func (b *directBackend) SearchContent(
 		Limit:         req.Limit,
 		Cursor:        req.Cursor,
 	}
-	// The other modes match quote marks as typed.
 	if req.Mode == "fts" || req.Mode == "hybrid" {
 		filter.Pattern = stringutil.LeadingPhraseQuotes(req.Pattern)
 	}
