@@ -235,8 +235,8 @@ github.com/jellydator/ttlcache/v3 v3.4.1 h1:bOdXmXiycyK6E6Qjyuj5vl+/vU3SCOoDs8a8
 github.com/jellydator/ttlcache/v3 v3.4.1/go.mod h1:j7LO12PNghFg5+0v9budMAT4rDK4JY969jb9vOdOBBk=
 github.com/jolestar/go-commons-pool/v2 v2.1.2 h1:E+XGo58F23t7HtZiC/W6jzO2Ux2IccSH/yx4nD+J1CM=
 github.com/jolestar/go-commons-pool/v2 v2.1.2/go.mod h1:r4NYccrkS5UqP1YQI1COyTZ9UjPJAAGTUxzcsK1kqhY=
-github.com/kenn-io/kennembed v0.0.0-20261222231105-2252464de241 h1:VTItuMaFV1ltf5yvRZSegXbjHgeBIVvjR81iJd8aIYQ=
-github.com/kenn-io/kennembed v0.0.0-20261222231105-2252464de241/go.mod h1:JDMk3ZDkWYE+IwPMUp780F+13rjNWTYGm53KkbpfmdI=
+github.com/kenn-io/kennembed v0.4.0 h1:rNhSwN4xc0kMPXCDPYzbDFTe36tFsdKHpCxqMIBlOtI=
+github.com/kenn-io/kennembed v0.4.0/go.mod h1:JDMk3ZDkWYE+IwPMUp780F+13rjNWTYGm53KkbpfmdI=
 github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
 github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/klippa-app/go-pdfium v1.21.4 h1:CalrAbIUyPIBkGU9qJX2z7yGitDrcuJT62FQT5m5CPU=
@@ -434,10 +434,8 @@ github.com/yuin/goldmark/v2 v2.1.16 h1:MXvCVo+Cb2SVJ5cwJUzXetDjI7HECRJCkcqylEQtc
 github.com/yuin/goldmark/v2 v2.1.16/go.mod h1:G6M4/qOFtfn01/o14BU1UR2Lo5N3S9Qo7xCuz/sHjGQ=
 github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo0=
 github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=
-go.kenn.io/docbank v0.22.1-0.20261225070430-992c9417477d h1:hNJmLWhuwZSUFLneVUvtrRgOXTZ6io7EtfpnBVG/SSg=
-go.kenn.io/docbank v0.22.1-0.20261225070430-992c9417477d/go.mod h1:qH/y1NUWB7yWf/oJCXg3Ihs2xM7EnhitOaBDi7v7ncc=
-go.kenn.io/docbank v0.22.1-0.20261225084443-914f4543a21f h1:1n7HcNPt39TCYtmwVxGAKEGOSe1r8YRppb5eVLWX0Pc=
-go.kenn.io/docbank v0.22.1-0.20261225084443-914f4543a21f/go.mod h1:qH/y1NUWB7yWf/oJCXg3Ihs2xM7EnhitOaBDi7v7ncc=
+go.kenn.io/docbank v0.22.1-0.20261225092218-90b1ece48a88 h1:ZJX0cgF+Ei22N/Lnee8R8MgndOBpwo8UxR+eFTtxvwY=
+go.kenn.io/docbank v0.22.1-0.20261225092218-90b1ece48a88/go.mod h1:FW/1KhmqHjZ/G0aSKusvy+8qU8SMVg58VlAeZO+Q84c=
 go.kenn.io/kata v0.28.0 h1:NlxV0zGX3XlWHrELEKelA/PLLRzPfOYVFGXnWDKbOt0=
 go.kenn.io/kata v0.28.0/go.mod h1:Ir7u2yEj3waNBu40dbbcnxHw/BsnTLWh7m6Vfp6TPZo=
 go.kenn.io/kit v0.72.1-0.20261225055912-53cb73ac13ec h1:KbyEO8EI4NDzTPhstbbOnnEDV7UpcqsqV8tfHZeIZeM=
