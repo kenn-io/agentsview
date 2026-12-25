@@ -660,3 +660,93 @@ func TestResolveRecordedPathLiteralTilde(t *testing.T) {
 	assert.Equal(t, "/repo/~/.config/app", ResolveRecordedPath("~/.config/app", "/repo"))
 	assert.Equal(t, "c:/repo/~/.config/app", ResolveRecordedPath("~/.config/app", "C:/repo"))
 }
+
+func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	seedEdit(t, d, "proj", "rel", 1, 0, "pkg/a.go", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "abs", 1, 0, "/repo/pkg/a.go", "2026-06-24T12:00:00Z")
+	seedEdit(t, d, "proj", "second", 1, 0, "/repo/pkg/b.go", "2026-06-24T11:00:00Z")
+	seedEdit(t, d, "proj", "older", 1, 0, "/repo/pkg/c.go", "2026-06-24T09:00:00Z")
+	seedEdit(t, d, "proj", "notime", 1, 0, "/repo/pkg/d.go", "")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/repo' WHERE id = 'rel'")
+	require.NoError(t, err)
+
+	dialect := SQLiteQueryDialect()
+	dialect.fileActivityCopy = true
+	var got [][2]string
+	err = ResolveActivityPaths(ctx, RecentFileActivityParams{Limit: 1}, dialect, d.getReader().QueryContext, func(_, _, recorded, resolved, _ string) error {
+		got = append(got, [2]string{recorded, resolved})
+		return nil
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, [][2]string{
+		{"pkg/a.go", "/repo/pkg/a.go"},
+		{"/repo/pkg/a.go", "/repo/pkg/a.go"},
+		{"/repo/pkg/b.go", "/repo/pkg/b.go"},
+	}, got)
+}
+
+func TestRecentFileActivityCopyPagingParity(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	// Fractional seconds, including equivalent instants (.31 vs .310).
+	seedEdit(t, d, "proj", "s-frac-500", 1, 0, "frac-a.go", "2026-06-24T10:00:02.5Z")
+	seedEdit(t, d, "proj", "s-frac-310", 1, 0, "frac-b.go", "2026-06-24T10:00:02.310Z")
+	seedEdit(t, d, "proj", "s-frac-031", 1, 0, "frac-c.go", "2026-06-24T10:00:02.31Z")
+	seedEdit(t, d, "proj", "s-frac-000", 1, 0, "frac-d.go", "2026-06-24T10:00:02Z")
+
+	// Ties at the cutoff.
+	seedEdit(t, d, "proj", "s-tie-1", 1, 0, "tie-1.go", "2026-06-24T10:00:01Z")
+	seedEdit(t, d, "proj", "s-tie-2", 1, 0, "tie-2.go", "2026-06-24T10:00:01Z")
+	seedEdit(t, d, "proj", "s-tie-3", 1, 0, "tie-3.go", "2026-06-24T10:00:01Z")
+
+	// File whose newest spelling does not match the search, plus siblings so search spans multiple pages.
+	seedEdit(t, d, "proj", "s-rel", 1, 0, "../match.go", "2026-06-24T09:00:00Z")
+	seedEdit(t, d, "proj", "s-abs", 1, 0, "/proj/match.go", "2026-06-24T11:00:00Z")
+	seedEdit(t, d, "proj", "s-rel", 2, 0, "../older-1.go", "2026-06-24T08:00:00Z")
+	seedEdit(t, d, "proj", "s-rel", 3, 0, "../older-2.go", "2026-06-24T08:00:00Z")
+	seedEdit(t, d, "proj", "s-rel", 4, 0, "../older-3.go", "2026-06-24T07:00:00Z")
+	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/proj/sub' WHERE id = 's-rel'")
+	require.NoError(t, err)
+
+	// Files with no timestamp.
+	seedEdit(t, d, "proj", "s-null-1", 1, 0, "null-1.go", "")
+	seedEdit(t, d, "proj", "s-null-2", 1, 0, "null-2.go", "")
+	seedEdit(t, d, "proj", "s-rel", 5, 0, "../null-match.go", "")
+
+	collectPages := func(search string) []RecentFileActivityResult {
+		t.Helper()
+		var pages []RecentFileActivityResult
+		for offset := 0; offset < 100; offset += 2 {
+			page, err := d.RecentFileActivity(ctx, RecentFileActivityParams{
+				Search: search,
+				Limit:  2,
+				Offset: offset,
+			})
+			require.NoError(t, err)
+			pages = append(pages, page)
+			if !page.HasMore {
+				break
+			}
+		}
+		return pages
+	}
+
+	withCopyAll := collectPages("")
+	withCopySearch := collectPages("../")
+	require.GreaterOrEqual(t, len(withCopyAll), 4)
+	require.GreaterOrEqual(t, len(withCopySearch), 3)
+
+	_, err = d.getWriter().Exec(ctx, "DELETE FROM stats WHERE key = 'tool_call_files_v1'")
+	require.NoError(t, err)
+
+	withoutCopyAll := collectPages("")
+	withoutCopySearch := collectPages("../")
+	assert.Equal(t, withoutCopyAll, withCopyAll)
+	assert.Equal(t, withoutCopySearch, withCopySearch)
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -251,20 +252,26 @@ func matchesActivityPath(display, recorded, search string) bool {
 // Keep the category scan outside the session and path lookups.
 const fileActivityCopyFrom = `tool_call_files tc CROSS JOIN sessions s INDEXED BY idx_sessions_file_activity ON s.id = tc.session_id`
 
-// ResolveActivityPaths includes unchanged paths so the ranking join excludes
-// new path pairs that arrived after discovery.
+// ResolveActivityPaths emits all spellings of each matching file that can
+// appear on the requested page, including unchanged paths so the ranking join
+// excludes new path pairs that arrived after discovery.
 func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
 	query func(context.Context, string, ...any) (*sql.Rows, error),
 	add func(project, cwd, recorded, resolved, display string) error,
 ) error {
+	p = NormalizeRecentFileActivityParams(p)
 	b := NewQueryBuilder(dialect, 0)
 	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
+	selectClause := "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path, ''"
+	groupBy := ""
 	if dialect.fileActivityCopy {
 		from = fileActivityCopyFrom
+		selectClause = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, COALESCE(MAX(" + dialect.instant("tc.timestamp") + "), '')"
+		groupBy = "\n\t  GROUP BY 1, 2, 3"
 	}
-	rows, err := query(ctx, `SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path
+	rows, err := query(ctx, selectClause+`
 	  FROM `+from+`
-	  `+fileActivityFilters(p, b), b.Args()...)
+	  `+fileActivityFilters(p, b)+groupBy, b.Args()...)
 	if err != nil {
 		return fmt.Errorf("querying recorded paths: %w", err)
 	}
@@ -273,24 +280,39 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	var pairs []pair
 	type fileKey struct{ project, path string }
 	matched := make(map[fileKey]bool)
+	fileNewest := make(map[fileKey]string)
 	search := foldFilePath(p.Search)
 	for rows.Next() {
-		var project, cwd, recorded string
-		if err := rows.Scan(&project, &cwd, &recorded); err != nil {
+		var project, cwd, recorded, newest string
+		if err := rows.Scan(&project, &cwd, &recorded, &newest); err != nil {
 			return err
 		}
 		key, display := recordedPathKey(recorded, cwd)
+		fk := fileKey{project, key}
 		pairs = append(pairs, pair{project, cwd, recorded, key, display})
+		if newest > fileNewest[fk] {
+			fileNewest[fk] = newest
+		}
 		if matchesActivityPath(display, recorded, search) {
-			matched[fileKey{project, key}] = true
+			matched[fk] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	cutoff := ""
+	if len(matched) > p.Limit && p.Offset < len(matched)-p.Limit {
+		times := make([]string, 0, len(matched))
+		for fk := range matched {
+			times = append(times, fileNewest[fk])
+		}
+		slices.Sort(times)
+		cutoff = times[len(times)-(p.Offset+p.Limit+1)]
+	}
 	// Include every spelling of a matching file in counts and expanded calls.
 	for _, path := range pairs {
-		if matched[fileKey{path.project, path.key}] {
+		fk := fileKey{path.project, path.key}
+		if matched[fk] && fileNewest[fk] >= cutoff {
 			if err := add(path.project, path.cwd, path.recorded, path.key, path.display); err != nil {
 				return err
 			}
