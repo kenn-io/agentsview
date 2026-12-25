@@ -2800,9 +2800,7 @@ func (db *DB) fetchHybridFTSBatch(
 		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.snippet); err != nil {
 			return nil, fmt.Errorf("scan hybrid fts hit: %w", err)
 		}
-		if len(ftsQuery.literals) > 0 {
-			hit.snippet = ftsQuery.snippetTerm
-		}
+		hit.snippet = ftsQuery.snippetTerm
 		hits = append(hits, hit)
 	}
 	if err := rows.Err(); err != nil {

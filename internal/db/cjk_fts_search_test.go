@@ -410,7 +410,7 @@ func TestCJKFTSFoldsMessagesAndImageText(t *testing.T) {
 	hits, err := d.fetchHybridFTSBatch(ctx, hybridFilter, 10, 0)
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
-	assert.Equal(t, "", hits[0].snippet)
+	assert.Equal(t, "strasse", hits[0].snippet)
 	assert.Contains(t, hybridFilter.SemanticSnippet(body, hits[0].snippet), "Straße")
 
 	_, err = d.getWriter().ExecContext(ctx, `UPDATE image_text_cache SET text = '合同 其他' WHERE image_hash = 'img'`)
@@ -433,4 +433,23 @@ func TestCJKFTSFoldsMessagesAndImageText(t *testing.T) {
 	assert.Empty(t, page.Results)
 	_, err = d.getWriter().ExecContext(ctx, `INSERT INTO messages_cjk_fts(messages_cjk_fts, rank) VALUES('integrity-check', 0)`)
 	require.NoError(t, err)
+}
+
+func TestCJKFTSHybridSplitSnippet(t *testing.T) {
+	t.Parallel()
+	if !simpleFTSRuntimeConfig.available() {
+		t.Skip("simple FTS5 runtime is not installed for this test process")
+	}
+	ctx := t.Context()
+	d := testDB(t)
+	require.True(t, d.HasCJKFTS(ctx))
+
+	padding := strings.Repeat("正文", 500)
+	seedSearchSession(t, d, "split", "proj", [][2]string{{"assistant", padding + "数据库的迁移" + padding}})
+	page, err := d.SearchContent(ctx, ContentSearchFilter{
+		Pattern: "数据库迁移", Mode: "hybrid", KeywordOnly: true, Limit: 10,
+	})
+	require.NoError(t, err)
+	require.Len(t, page.Matches, 1)
+	assert.Contains(t, page.Matches[0].Snippet, "数据库")
 }
