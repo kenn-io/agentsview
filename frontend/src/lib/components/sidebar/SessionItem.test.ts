@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, describe, expect, it, vi, onTestFinished } from "vite-plus/test";
 import { flushSync, mount, unmount, tick } from "svelte";
 import { createClassComponent } from "svelte/legacy";
@@ -376,6 +377,23 @@ describe("SessionItem identity", () => {
     toggle.focus();
     toggle.click();
     expect(onToggleExpand).toHaveBeenCalledOnce();
+  });
+
+  it("leaves a rename open while a word is composing", async () => {
+    const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mountSession();
+    document
+      .querySelector<HTMLElement>(".session-name")!
+      .dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+    for (const event of [...composingKeydowns("Enter"), ...composingKeydowns("Escape")]) {
+      input.dispatchEvent(event);
+    }
+    await tick();
+    expect(document.querySelector(".rename-input")).toBe(input);
+    expect(rename).not.toHaveBeenCalled();
   });
 
   it("keeps a rejected rename for retry", async () => {

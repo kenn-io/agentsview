@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 // @ts-ignore
@@ -497,6 +498,21 @@ describe("AgentDirSettings", () => {
         expect(save).toHaveBeenLastCalledWith({ reset_scan_dirs: ["claude"] });
         expect(field("Claude Code scan folder /sessions/claude").value).toBe("/sessions/claude");
         expect(document.body.textContent).not.toContain("Use defaults");
+      },
+    },
+    {
+      name: "waits for the word before saving a typed folder or home",
+      run: async (save: ReturnType<typeof serveScanDirs>) => {
+        for (const label of [
+          "New Claude Code scan folder",
+          "Claude Code scan folder /sessions/claude",
+        ]) {
+          const input = field(label);
+          type(input, "/mnt/drive/claude");
+          for (const event of composingKeydowns("Enter")) input.dispatchEvent(event);
+        }
+        await tick();
+        expect(save).not.toHaveBeenCalled();
       },
     },
     {

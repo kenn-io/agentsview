@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import PrivacyStorageSettings from "./PrivacyStorageSettings.svelte";
@@ -153,6 +154,19 @@ describe("PrivacyStorageSettings", () => {
       "Stored local sessions outside them stay but stop updating",
     );
     expect(settingsService.putApiV1Settings).not.toHaveBeenCalled();
+  });
+
+  it("waits for the word before adding a typed folder", async () => {
+    const { getByRole } = render(PrivacyStorageSettings);
+    await fireEvent.click(getByRole("radio", { name: "Chosen folders" }));
+    const input = getByRole("textbox", { name: "Folder to add" }) as HTMLInputElement;
+    await fireEvent.input(input, { target: { value: "/work/a" } });
+
+    for (const event of composingKeydowns("Enter")) await fireEvent(input, event);
+    expect(input.value).toBe("/work/a");
+
+    await fireEvent.keyDown(input, { key: "Enter" });
+    expect((getByRole("textbox", { name: "Folder to add" }) as HTMLInputElement).value).toBe("");
   });
 
   it("shows a lowercase saved category as its one control and saves normalized names", async () => {
