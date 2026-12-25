@@ -125,8 +125,8 @@ func normalizeCannedSessionFilters(
 // insightStderrMaxBytes bounds the stderr shown in a generation error.
 const insightStderrMaxBytes = 1000
 
-// exitStatusOnlyRE matches a CLI failure that names no reason of its own.
-var exitStatusOnlyRE = regexp.MustCompile(`failed: exit status \S+$`)
+// noReasonRE matches a CLI failure that names no reason of its own.
+var noReasonRE = regexp.MustCompile(`failed(: exit status \S+| with empty result)$`)
 
 func insightGenerateClientMessage(
 	agent string, err error,
@@ -134,23 +134,18 @@ func insightGenerateClientMessage(
 	if err == nil {
 		return agent + " generation failed"
 	}
-	msg := err.Error()
-	// Strip raw output and stderr dumps from the client message. When that
-	// would leave only an exit status, the CLI's reason is in stderr, so keep
-	// its end, where the reason follows any warnings.
-	if idx := strings.Index(msg, "\nraw:"); idx > 0 {
-		msg = msg[:idx]
-	}
-	if idx := strings.Index(msg, "\nstderr:"); idx > 0 {
-		stderr := strings.TrimSpace(ansi.Strip(msg[idx+len("\nstderr:"):]))
-		msg = msg[:idx]
-		// The cut can split a character, and the JSON encoder drops the
-		// whole error event on invalid UTF-8.
-		excerpt := stringutil.SanitizeUTF8(
-			stderr[max(0, len(stderr)-insightStderrMaxBytes):])
-		if excerpt != "" && exitStatusOnlyRE.MatchString(msg) {
-			msg += "\n" + excerpt
-		}
+	// Strip stderr and raw output dumps. A raw line inside stderr is part of
+	// it, so split off stderr first.
+	msg, stderr, _ := strings.Cut(err.Error(), "\nstderr:")
+	msg, _, _ = strings.Cut(msg, "\nraw:")
+	// An invalid byte can swallow the start of a color code.
+	stderr = strings.TrimSpace(ansi.Strip(strings.ToValidUTF8(stderr, "")))
+	// Keep the end, where the reason follows any warnings. The cut can split a
+	// character, and invalid UTF-8 drops the whole error event.
+	excerpt := stringutil.SanitizeUTF8(
+		stderr[max(0, len(stderr)-insightStderrMaxBytes):])
+	if excerpt != "" && noReasonRE.MatchString(msg) {
+		msg += "\n" + excerpt
 	}
 	return msg
 }

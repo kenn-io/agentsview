@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { expectReadableError, failGenerationOnPhone } from "./helpers/insight-error";
 import { clickNavTab, expectActiveNavTab } from "./helpers/nav";
 
 const DATE = "2026-09-21";
@@ -302,6 +303,30 @@ test.describe("Friction Log", () => {
     await panel.getByRole("button", { name: "Show Markdown" }).click();
     await expect(panel.locator("pre.markdown-source")).toBeVisible();
     expect(await overhang()).toBeLessThanOrEqual(0.5);
+  });
+
+  test("shows a long summary error above its controls on a phone", async ({ page }) => {
+    await failGenerationOnPhone(page);
+    await page.route("**/api/v1/version", (route) =>
+      route.fulfill({
+        json: {
+          insight_generation_available: true,
+          friction_available: true,
+          friction_readable: true,
+          version: "dev",
+          read_only: false,
+        },
+      }),
+    );
+    await page.route("**/api/v1/insights?*", (route) => route.fulfill({ json: { insights: [] } }));
+    await page.goto("/friction");
+    await page.getByRole("button", { name: "Generate summary" }).click();
+
+    await expectReadableError(page.locator(".state.error > span"));
+    const retry = page.locator(".state.error").getByRole("button", { name: "Retry" });
+    await retry.scrollIntoViewIfNeeded();
+    const box = (await retry.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
   });
 
   test("files a recurring pattern to Kata and shows the issue", async ({ page }) => {

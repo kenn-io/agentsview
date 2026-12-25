@@ -1491,34 +1491,64 @@ func TestGenerateInsight_ErrorMessageStderr(t *testing.T) {
 	}
 }
 
-func TestGenerateInsight_ErrorMessageDropsColorCodes(t *testing.T) {
+func TestGenerateInsight_ErrorMessageFromCLI(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
-		t.Skip("fake CLI is a shell script")
+		t.Skip("fake CLIs are shell scripts")
 	}
-	bin := filepath.Join(t.TempDir(), "kiro-cli")
-	require.NoError(t, os.WriteFile(bin, []byte(`#!/bin/sh
-cat >/dev/null
-printf '\033[31merror:\033[0m not signed in\n' >&2
-exit 1
-`), 0o755))
-	stubGen := func(
-		ctx context.Context, _, prompt string, onLog insight.LogFunc,
-	) (insight.Result, error) {
-		return insight.GenerateStreamWithOptions(ctx, "kiro", prompt, onLog,
-			insight.GenerateOptions{Agents: map[string]insight.AgentConfig{
-				"kiro": {Binary: bin},
-			}})
+	tests := []struct {
+		name, agent, script, want string
+	}{
+		{
+			name:   "color codes are dropped",
+			agent:  "kiro",
+			script: `printf '\033[31merror:\033[0m not signed in\n' >&2; exit 1`,
+			want:   `kiro-cli failed: exit status 1\nerror: not signed in`,
+		},
+		{
+			name:   "a raw line in stderr keeps what follows",
+			agent:  "kiro",
+			script: `printf 'request failed\nraw: {}\nquota exceeded\n' >&2; exit 1`,
+			want:   `kiro-cli failed: exit status 1\nrequest failed\nraw: {}\nquota exceeded`,
+		},
+		{
+			name:  "an empty Claude error result shows stderr",
+			agent: "claude",
+			script: `printf '[{"type":"result","is_error":true,"result":""}]'
+printf 'not signed in\n' >&2`,
+			want: `claude CLI failed with empty result\nnot signed in`,
+		},
+		{
+			name:   "an invalid byte leaves no color codes",
+			agent:  "kiro",
+			script: `printf 'caf\351\033[31m not signed in\n' >&2; exit 1`,
+			want:   `kiro-cli failed: exit status 1\ncaf not signed in`,
+		},
 	}
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithGenerateStreamFunc(stubGen),
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			bin := filepath.Join(t.TempDir(), tt.agent)
+			require.NoError(t, os.WriteFile(bin,
+				[]byte("#!/bin/sh\ncat >/dev/null\n"+tt.script+"\n"), 0o755))
+			stubGen := func(
+				ctx context.Context, _, prompt string, onLog insight.LogFunc,
+			) (insight.Result, error) {
+				return insight.GenerateStreamWithOptions(ctx, tt.agent, prompt, onLog,
+					insight.GenerateOptions{Agents: map[string]insight.AgentConfig{
+						tt.agent: {Binary: bin},
+					}})
+			}
+			te := setupWithServerOpts(t, []server.Option{
+				server.WithGenerateStreamFunc(stubGen),
+			})
 
-	w := te.post(t, "/api/v1/insights/generate",
-		`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`)
-	assertStatus(t, w, http.StatusOK)
-	require.Contains(t, w.Body.String(),
-		`"message":"kiro-cli failed: exit status 1\nerror: not signed in"`)
+			w := te.post(t, "/api/v1/insights/generate",
+				`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`)
+			assertStatus(t, w, http.StatusOK)
+			require.Contains(t, w.Body.String(), `"message":"`+tt.want+`"`)
+		})
+	}
 }
 
 func TestGenerateInsight_ErrorMessageStripsRaw(t *testing.T) {

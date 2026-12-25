@@ -315,9 +315,11 @@
   }
 
   .state.error {
+    flex-wrap: wrap;
     color: var(--accent-red);
   }
   .state.error > span {
+    white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
 
@@ -325,7 +327,6 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    flex-shrink: 0;
   }
 
   .agent-typeahead {

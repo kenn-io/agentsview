@@ -216,13 +216,12 @@
     font-size: 12px;
     color: var(--text-muted);
   }
-  .state.error { color: var(--accent-red); }
-  .state.error > span { overflow-wrap: anywhere; }
+  .state.error { flex-wrap: wrap; color: var(--accent-red); }
+  .state.error > span { white-space: pre-wrap; overflow-wrap: anywhere; }
   .gen-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    flex-shrink: 0;
   }
   .agent-typeahead {
     --typeahead-min-width: 96px;
