@@ -98,22 +98,28 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 				assert.NotEmpty(t, stat)
 			}
 
+			var modelsQuery string
+			previous := analyticsQueryObserver
+			analyticsQueryObserver = func(q string) {
+				modelsQuery = q
+			}
+			t.Cleanup(func() { analyticsQueryObserver = previous })
+
 			filter := baseFilter()
 			summary, err := d.GetAnalyticsSummary(t.Context(), filter)
+			analyticsQueryObserver = previous
 			require.NoError(t, err)
 			assert.Equal(t, 2, summary.TotalSessions)
 			assert.Equal(t, 40, summary.TotalMessages)
 			assert.Equal(t, []string{"model-a", "model-b"}, summary.Models)
+			require.NotEmpty(t, modelsQuery)
 			toolSummary, err := d.GetAnalyticsTools(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, 40, toolSummary.TotalCalls)
 
 			// Protect the index-only access used for summary model discovery
 			// and the production tool-query builder's timestamp join.
-			filter.IncludeSubagents = true
-			where, args := sqliteAnalyticsWhereSQL(filter,
-				"COALESCE(NULLIF(started_at, ''), created_at)", "s.id", true)
-			modelsPlan := queryPlanOf(t, d, analyticsModelsQuery(where), args...)
+			modelsPlan := queryPlanOf(t, d, modelsQuery, make([]any, strings.Count(modelsQuery, "?"))...)
 			assert.Contains(t, modelsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
 			toolsPlan := queryPlanOf(t, d, analyticsToolsQuery("(?)", "", "", true, sqliteAnalyticsMinuteKey()), "a")
 			assert.Contains(t, toolsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")

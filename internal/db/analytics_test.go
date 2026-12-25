@@ -169,6 +169,7 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "summary", "project", func(s *Session) {
 				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.TerminationStatus = new("truncated")
 			})
 			if tc.name == "cold read-only" {
 				reader, err := OpenReadOnly(t.Context(), d.Path())
@@ -188,7 +189,9 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 			}))
 			require.NoError(t, conn.Close())
 
-			_, err = d.GetAnalyticsSummary(t.Context(), baseFilter())
+			filter := baseFilter()
+			filter.Termination = "unclean"
+			_, err = d.GetAnalyticsSummary(t.Context(), filter)
 			require.EqualError(t, err, tc.want)
 		})
 	}
