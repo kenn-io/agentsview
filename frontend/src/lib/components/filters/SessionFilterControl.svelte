@@ -68,9 +68,9 @@
       (a, b) => b.session_count - a.session_count,
     );
     if (!agentSearch) return agents;
-    const q = foldText(agentSearch);
+    const q = agentSearch.toLowerCase();
     return agents.filter((a) =>
-      foldText(agentLabel(a.name)).includes(q),
+      agentLabel(a.name).toLowerCase().includes(q),
     );
   });
 

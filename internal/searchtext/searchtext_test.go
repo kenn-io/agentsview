@@ -13,8 +13,8 @@ import (
 )
 
 // SQLite's search indexes hold folded text. When a kit or Unicode update
-// changes this hash, bump searchCorpusVersion, sessionNameIndexVersion, and
-// recallFTSVersion in internal/db so archives rebuild them.
+// changes this hash, bump searchCorpusVersion and sessionNameIndexVersion in
+// internal/db so archives rebuild them.
 func TestTextFoldRuleMatchesIndexVersions(t *testing.T) {
 	t.Parallel()
 	hash := sha256.New()

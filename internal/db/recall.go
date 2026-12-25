@@ -11,8 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/searchtext"
-
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -857,7 +855,7 @@ func (db *DB) listRecallFTSCandidates(
 	query := "SELECT " + recallBaseColsQualified +
 		" FROM recall_entries_fts" +
 		" JOIN recall_entries ON recall_entries.rowid = recall_entries_fts.rowid" +
-		" WHERE " + recallFTSCurrent + " AND recall_entries_fts MATCH ? AND " + where +
+		" WHERE recall_entries_fts MATCH ? AND " + where +
 		" ORDER BY bm25(recall_entries_fts), " +
 		recallStableSQLTieOrder("recall_entries") +
 		", recall_entries.updated_at DESC, recall_entries.id ASC LIMIT ?"
@@ -974,7 +972,7 @@ func (db *DB) listRecallEvidenceFTSCandidates(
 		" JOIN recall_evidence" +
 		" ON recall_evidence.id = recall_evidence_fts.rowid" +
 		" JOIN recall_entries ON recall_entries.id = recall_evidence.entry_id" +
-		" WHERE " + recallFTSCurrent + " AND recall_evidence_fts MATCH ? AND " + where +
+		" WHERE recall_evidence_fts MATCH ? AND " + where +
 		" GROUP BY recall_entries.id" +
 		" ORDER BY " + scoreExpr + " DESC, " +
 		recallStableSQLTieOrder("recall_entries") +
@@ -1623,20 +1621,15 @@ func buildRecallEntryWhere(q RecallQuery, includeText bool) (string, []any) {
 		preds = append(preds, "provenance_ok = 1")
 	}
 	if includeText && q.Text != "" {
-		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-		title := searchtext.ContainsPredicate(b, "title", q.Text)
-		body := searchtext.ContainsPredicate(b, "body", q.Text)
-		trigger := searchtext.ContainsPredicate(b, "trigger", q.Text)
-		snippet := searchtext.ContainsPredicate(b, "recall_evidence.snippet", q.Text)
-		preds = append(preds, "("+title+`
-			OR `+body+`
-			OR `+trigger+`
+		preds = append(preds, `(agentsview_terms_contains(title, ?)
+			OR agentsview_terms_contains(body, ?)
+			OR agentsview_terms_contains(trigger, ?)
 			OR EXISTS (
 				SELECT 1 FROM recall_evidence
 				WHERE recall_evidence.entry_id = recall_entries.id
-					AND `+snippet+`
+					AND agentsview_terms_contains(recall_evidence.snippet, ?)
 			))`)
-		args = append(args, b.Args()...)
+		args = append(args, q.Text, q.Text, q.Text, q.Text)
 	}
 	return strings.Join(preds, " AND "), args
 }
@@ -1647,15 +1640,18 @@ func buildRecallEntryTextWhere(terms []string) (string, []any) {
 
 func buildRecallMetadataWhere(terms []string) (string, []any) {
 	preds := make([]string, 0, len(terms))
-	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	var args []any
 	for _, term := range terms {
-		var columns []string
-		for _, col := range []string{"project", "cwd", "git_branch", "agent"} {
-			columns = append(columns, searchtext.ContainsPredicate(b, col, term))
-		}
-		preds = append(preds, "("+strings.Join(columns, " OR ")+")")
+		like := "%" + escapeLike(term) + "%"
+		preds = append(preds, `(
+			project LIKE ? ESCAPE '\'
+			OR cwd LIKE ? ESCAPE '\'
+			OR git_branch LIKE ? ESCAPE '\'
+			OR agent LIKE ? ESCAPE '\'
+		)`)
+		args = append(args, like, like, like, like)
 	}
-	return strings.Join(preds, " OR "), b.Args()
+	return strings.Join(preds, " OR "), args
 }
 
 func mergeRecallEntryCandidateSets(sets ...[]RecallEntry) []RecallEntry {

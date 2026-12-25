@@ -96,16 +96,6 @@ func RebuildMessageFTSSQL(table string) string {
 		"SELECT id, agentsview_fold_text(content), agentsview_fold_text(rendered) FROM message_search_content"
 }
 
-// RecallEntriesBackfill and RecallEvidenceBackfill fill SQLite's recall
-// indexes with folded text.
-const (
-	RecallEntriesBackfill = `INSERT INTO recall_entries_fts(rowid, title, body, trigger)
-	SELECT rowid, agentsview_fold_text(title), agentsview_fold_text(body),
-		agentsview_fold_text(trigger) FROM recall_entries`
-	RecallEvidenceBackfill = `INSERT INTO recall_evidence_fts(rowid, snippet)
-	SELECT id, agentsview_fold_text(snippet) FROM recall_evidence`
-)
-
 // SQLiteBuilder is the part of db.QueryBuilder that ContainsPredicate needs.
 type SQLiteBuilder interface {
 	Add(v any) string
@@ -237,8 +227,9 @@ func PorterMatches(ctx context.Context, tx *sql.Tx, body, operand, before, after
 		return nil, fmt.Errorf("indexing snippet body: %w", err)
 	}
 	var marked string
-	err := tx.QueryRowContext(ctx, `SELECT highlight(snippet_fts, 1, ?, ?)
-		FROM snippet_fts WHERE snippet_fts MATCH ?`,
+	// A column filter highlights only its own column, so read both.
+	err := tx.QueryRowContext(ctx, `SELECT highlight(snippet_fts, 0, ?1, ?2) || highlight(snippet_fts, 1, ?1, ?2)
+		FROM snippet_fts WHERE snippet_fts MATCH ?3`,
 		before, after, operand).Scan(&marked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

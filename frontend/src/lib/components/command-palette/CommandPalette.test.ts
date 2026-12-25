@@ -38,7 +38,12 @@ const {
     retry: vi.fn(),
     setMode: vi.fn(),
     setSort: vi.fn(),
-    range: { mode: "relative", days: 0 } as { mode: string; days?: number },
+    range: { mode: "relative", days: 0 } as {
+      mode: string;
+      days?: number;
+      from?: string;
+      to?: string;
+    },
     setRange: vi.fn(),
     resetRange: vi.fn(),
     endSession: vi.fn(),
@@ -230,6 +235,8 @@ describe("CommandPalette", () => {
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockImplementation(() => new Promise(() => {}));
     mockEmbeddingsService.postApiV1EmbeddingsBuild.mockReset();
     mockSessions.activeSessionId = null;
+    mockSessions.filters.project = "";
+    mockSessions.projects = [{ name: "proj-a", session_count: 2 }];
     mockSessions.deselectSession.mockImplementation(() => {
       mockSessions.activeSessionId = null;
     });
@@ -341,6 +348,38 @@ describe("CommandPalette", () => {
     const name = document.querySelector(".item-project")!;
     expect(name.textContent?.trim()).toBe(shown);
     expect(name.querySelector("mark")?.textContent).toBe("Müller");
+
+    unmount(component);
+  });
+
+  it.each([
+    ["ends on the day", "2026-12-23T12:00:00", "2026-12-24T12:00:00", "2026-12-24", 1],
+    ["starts on the day", "2026-12-24T12:00:00", "2026-12-25T12:00:00", "2026-12-24", 1],
+    ["spans the day", "2026-12-23T12:00:00", "2026-12-25T12:00:00", "2026-12-24", 1],
+    ["ended before the day", "2026-12-22T12:00:00", "2026-12-23T12:00:00", "2026-12-24", 0],
+  ])("lists a project match whose session %s", async (_, started, ended, day, rows) => {
+    mockSessions.sessions = [
+      { ...makeSession("s1", "cursor"), project: "Müller", started_at: started, ended_at: ended },
+    ];
+    mockSearchStore.range = { mode: "custom", from: day, to: day };
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("muller");
+
+    expect(document.querySelectorAll(".item-agent")).toHaveLength(rows);
+
+    unmount(component);
+  });
+
+  it("filters project matches by a project whose name has a comma", async () => {
+    mockSessions.projects = [{ name: "Müller, Inc", session_count: 1 }];
+    mockSessions.filters.project = "Müller, Inc";
+    mockSessions.sessions = [{ ...makeSession("s1", "cursor"), project: "Müller, Inc" }];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("muller");
+
+    expect(document.querySelectorAll(".item-agent")).toHaveLength(1);
 
     unmount(component);
   });

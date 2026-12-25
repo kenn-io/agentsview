@@ -590,7 +590,7 @@ func TestListRecallEntriesRejectsRankedCursorAfterRankingFieldMutation(
 			require.NotEmpty(t, cursor)
 
 			raw, err := sql.Open(
-				"agentsview_archive_sqlite3", filepath.Join(te.dataDir, "test.db"),
+				"sqlite3", filepath.Join(te.dataDir, "test.db"),
 			)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, raw.Close()) })
@@ -1143,7 +1143,7 @@ func TestListRecallEntriesWithoutQueryUsesUpdatedOrder(t *testing.T) {
 		SourceSessionID: "recall-session",
 		SourceEpisodeID: "z-source",
 	})
-	raw, err := sql.Open("agentsview_archive_sqlite3", filepath.Join(te.dataDir, "test.db"))
+	raw, err := sql.Open("sqlite3", filepath.Join(te.dataDir, "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { raw.Close() })
 	_, err = raw.ExecContext(t.Context(), `

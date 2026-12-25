@@ -547,16 +547,19 @@ const snippetPassage = snippetMaxBytes - 2*ContentSnippetRadius
 // the text FTS5 matches in body for one operand.
 func markSnippet(body, phrase, query string, indexed func(operand string) []string) (string, int) {
 	var terms, operands []string
-	if expr, err := ParseFTSExpression(query); err == nil && expr != nil {
+	if expr, err := parsePreparedFTS(query); err == nil && expr != nil && expr.sqliteProbeable() {
 		for _, t := range expr.positiveTerms() {
 			terms = append(terms, t.Term)
 			operands = append(operands, t.Raw)
 		}
 	} else {
-		terms = FTSTerms(PrepareFTSQuery(query))
-		for _, term := range terms {
-			operands = append(operands, `"`+strings.ReplaceAll(term, `"`, `""`)+`"`)
+		// Parts of `"a" + "b"` or `content:"a"` are not queries on their own,
+		// so mark what the whole query matches.
+		if terms = indexed(query); len(terms) == 0 {
+			terms = strings.Fields(phrase)
 		}
+		// These are marked where they occur, with nothing more to look up.
+		operands, indexed = terms, func(string) []string { return nil }
 	}
 	return searchtext.Mark(body, phrase, terms, func(i int) []string {
 		return indexed(operands[i])

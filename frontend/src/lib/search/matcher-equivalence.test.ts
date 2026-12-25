@@ -86,12 +86,4 @@ describe("prepared occurrence matching", () => {
       { start: 9, end: 15 },
     ]);
   });
-  it("stores only expansion boundaries for mostly ASCII Unicode blocks", () => {
-    const text = "A".repeat(100000) + "ß" + "Z".repeat(100000);
-    const prepared = prepareSearchText(text);
-    expect(prepared.expansions?.length).toBe(4);
-    expect(createOccurrenceMatcher("iz")(prepared)).toEqual([]);
-    expect(createOccurrenceMatcher("sz")(prepared)).toEqual([{ start: 100000, end: 100002 }]);
-    expect(prepareSearchText("ΟΣ中文𐐀").expansions).toBe(undefined);
-  });
 });

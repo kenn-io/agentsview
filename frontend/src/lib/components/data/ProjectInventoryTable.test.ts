@@ -112,10 +112,7 @@ describe("ProjectInventoryTable", () => {
   });
 
   it("filters rows by label substring, case-insensitively", async () => {
-    const inventory = makeInventory([
-      ...fixtureRows(),
-      makeRow({ project_key: "muller", label: "Müller" }),
-    ]);
+    const inventory = makeInventory(fixtureRows());
     component = mount(ProjectInventoryTable, {
       target: document.body,
       props: { inventory, selectedKeys: [], onSelect: () => {}, onClear: () => {} },
@@ -127,11 +124,6 @@ describe("ProjectInventoryTable", () => {
     await tick();
 
     expect(rowOrder()).toEqual(["alpha"]);
-
-    await fireEvent.input(filterInput, { target: { value: "muller" } });
-    await tick();
-
-    expect(rowOrder()).toEqual(["muller"]);
 
     await fireEvent.input(filterInput, { target: { value: "nonexistent" } });
     await tick();

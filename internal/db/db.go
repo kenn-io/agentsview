@@ -980,7 +980,7 @@ CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ad
 AFTER DELETE ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
 END;
 `
 
@@ -1028,21 +1028,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_cjk_fts USING fts5(
 const schemaCJKFTSTriggers = `
 CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_ai AFTER INSERT ON main.image_text_cache
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_ad AFTER DELETE ON main.image_text_cache
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_au AFTER UPDATE ON main.image_text_cache
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ai
 AFTER INSERT ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
 END;
 ` + messagesCJKADTriggerDDL + `
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_au
@@ -1050,8 +1050,8 @@ AFTER UPDATE OF role, content, dialogue_text ON main.messages
 WHEN (old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text)
  AND ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
+        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
 END;
 
 -- The persistent BEFORE triggers mark a session pending without consulting
@@ -1093,17 +1093,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS recall_entries_fts USING fts5(
 
 CREATE TRIGGER IF NOT EXISTS recall_entries_ai AFTER INSERT ON recall_entries BEGIN
     INSERT INTO recall_entries_fts(rowid, title, body, trigger)
-        VALUES (new.rowid, agentsview_fold_text(new.title), agentsview_fold_text(new.body), agentsview_fold_text(new.trigger));
+        VALUES (new.rowid, new.title, new.body, new.trigger);
 END;
 CREATE TRIGGER IF NOT EXISTS recall_entries_ad AFTER DELETE ON recall_entries BEGIN
     INSERT INTO recall_entries_fts(recall_entries_fts, rowid, title, body, trigger)
-        VALUES('delete', old.rowid, agentsview_fold_text(old.title), agentsview_fold_text(old.body), agentsview_fold_text(old.trigger));
+        VALUES('delete', old.rowid, old.title, old.body, old.trigger);
 END;
 CREATE TRIGGER IF NOT EXISTS recall_entries_au AFTER UPDATE ON recall_entries BEGIN
     INSERT INTO recall_entries_fts(recall_entries_fts, rowid, title, body, trigger)
-        VALUES('delete', old.rowid, agentsview_fold_text(old.title), agentsview_fold_text(old.body), agentsview_fold_text(old.trigger));
+        VALUES('delete', old.rowid, old.title, old.body, old.trigger);
     INSERT INTO recall_entries_fts(rowid, title, body, trigger)
-        VALUES (new.rowid, agentsview_fold_text(new.title), agentsview_fold_text(new.body), agentsview_fold_text(new.trigger));
+        VALUES (new.rowid, new.title, new.body, new.trigger);
 END;
 `
 
@@ -1117,17 +1117,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS recall_evidence_fts USING fts5(
 
 CREATE TRIGGER IF NOT EXISTS recall_evidence_ai AFTER INSERT ON recall_evidence BEGIN
     INSERT INTO recall_evidence_fts(rowid, snippet)
-        VALUES (new.id, agentsview_fold_text(new.snippet));
+        VALUES (new.id, new.snippet);
 END;
 CREATE TRIGGER IF NOT EXISTS recall_evidence_ad AFTER DELETE ON recall_evidence BEGIN
     INSERT INTO recall_evidence_fts(recall_evidence_fts, rowid, snippet)
-        VALUES('delete', old.id, agentsview_fold_text(old.snippet));
+        VALUES('delete', old.id, old.snippet);
 END;
 CREATE TRIGGER IF NOT EXISTS recall_evidence_au AFTER UPDATE ON recall_evidence BEGIN
     INSERT INTO recall_evidence_fts(recall_evidence_fts, rowid, snippet)
-        VALUES('delete', old.id, agentsview_fold_text(old.snippet));
+        VALUES('delete', old.id, old.snippet);
     INSERT INTO recall_evidence_fts(rowid, snippet)
-        VALUES (new.id, agentsview_fold_text(new.snippet));
+        VALUES (new.id, new.snippet);
 END;
 `
 

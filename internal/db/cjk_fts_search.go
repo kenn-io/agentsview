@@ -78,7 +78,7 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 
 	simpleFTSJiebaMu.Lock()
 	err = conn.QueryRowContext(
-		ctx, "SELECT jieba_query(?, 0)", searchtext.FoldFTSQuery(trimmed),
+		ctx, "SELECT jieba_query(?, 0)", trimmed,
 	).Scan(&query.match)
 	simpleFTSJiebaMu.Unlock()
 	if err != nil {

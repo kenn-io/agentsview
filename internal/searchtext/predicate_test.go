@@ -12,7 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/searchtext"
 )
 
-// The predicate matches names, branches, and Recall entries.
+// The predicate matches names and branches.
 func TestContainsPredicateFollowsTextMatchExamples(t *testing.T) {
 	t.Parallel()
 	// db registers the driver with the functions the predicate calls.

@@ -816,7 +816,7 @@ func TestDirectBackend_ListRecallEntriesWithoutQueryUsesUpdatedOrder(t *testing.
 		SourceSessionID: "recall-session",
 		SourceEpisodeID: "z-source",
 	})
-	raw, err := sql.Open("agentsview_archive_sqlite3", dbPath)
+	raw, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { raw.Close() })
 	_, err = raw.ExecContext(t.Context(), `
@@ -1171,7 +1171,7 @@ func TestDirectRecallDeltaRejectsCorpusMutationDuringPage(t *testing.T) {
 	d, err := db.Open(t.Context(), dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { d.Close() })
-	raw, err := sql.Open("agentsview_archive_sqlite3", dbPath)
+	raw, err := sql.Open("sqlite3", dbPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { raw.Close() })
 	seedServiceRecallEntrySession(t, d)

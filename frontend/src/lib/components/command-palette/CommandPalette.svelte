@@ -140,17 +140,24 @@
   let projectMatches = $derived.by(() => {
     if (!showSearchResults) return [];
     const q = foldText(inputValue);
-    const projects = project ? project.split(",") : null;
+    // As on the server, a value naming one project is not split at its commas.
+    const projects = sessions.projects.some((p) => p.name === project)
+      ? [project]
+      : project.split(",").map((name) => name.trim()).filter(Boolean);
     const { range } = searchStore;
     const dates = range.mode === "relative" && range.days === 0 ? null : resolveRange(range);
     const listed = new Set(searchStore.results.map((r) => r.session_id));
     return sessions.sessions
       .filter((s) => {
         if (listed.has(s.id) || !foldText(s.project).includes(q)) return false;
-        if (projects && !projects.includes(s.project)) return false;
+        if (projects.length && !projects.includes(s.project)) return false;
         if (!dates) return true;
-        const day = localDateStr(new Date(s.ended_at ?? s.started_at ?? s.created_at));
-        return day >= dates.from && day <= dates.to;
+        // As on the server, a session is in range if its activity overlaps it.
+        const first = s.started_at ?? s.created_at;
+        return (
+          localDateStr(new Date(first)) <= dates.to &&
+          localDateStr(new Date(s.ended_at ?? first)) >= dates.from
+        );
       })
       .slice(0, 10);
   });

@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-
-	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 // migrateRecallReviewStateConstraintLocked removes the legacy SQL enum from
@@ -147,10 +145,10 @@ func migrateRecallReviewStateConstraintLocked(
 // existing FTS5 indexes keep their contents and preserved rowid associations.
 func migrateRecallSearchIndexesTx(ctx context.Context, tx *sql.Tx) error {
 	for _, index := range []struct {
-		table, triggerPrefix, schema, backfill string
+		table, triggerPrefix, schema string
 	}{
-		{"recall_entries_fts", "recall_entries", recallEntriesFTS, searchtext.RecallEntriesBackfill},
-		{"recall_evidence_fts", "recall_evidence", recallEvidenceFTS, searchtext.RecallEvidenceBackfill},
+		{"recall_entries_fts", "recall_entries", recallEntriesFTS},
+		{"recall_evidence_fts", "recall_evidence", recallEvidenceFTS},
 	} {
 		var ddl string
 		err := tx.QueryRowContext(ctx,
@@ -178,7 +176,9 @@ func migrateRecallSearchIndexesTx(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, index.schema); err != nil {
 			return fmt.Errorf("creating %s with FTS5 (build with -tags fts5): %w", index.table, err)
 		}
-		if _, err := tx.ExecContext(ctx, index.backfill); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+			"INSERT INTO %s(%s) VALUES('rebuild')", index.table, index.table,
+		)); err != nil {
 			return fmt.Errorf("rebuilding %s: %w", index.table, err)
 		}
 	}

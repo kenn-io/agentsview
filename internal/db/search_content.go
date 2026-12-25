@@ -1934,7 +1934,11 @@ func (db *DB) searchContentFTS(
 	termHits, args := "''", []any{}
 	expr, _ := ParseFTSExpression(f.Pattern)
 	if expr != nil && expr.hasOrNot() && expr.sqliteProbeable() {
-		termHits, args = sqliteFTSTermHitsSQL(expr, db.messageFTSFold(ctx))
+		fold := db.messageFTSFold(ctx)
+		if ftsQuery.table == "messages_cjk_fts" { // holds text as stored
+			fold = func(query string) string { return query }
+		}
+		termHits, args = sqliteFTSTermHitsSQL(expr, fold)
 	} else {
 		expr = nil
 	}
