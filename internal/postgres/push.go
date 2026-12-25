@@ -37,6 +37,7 @@ const (
 	messageDialogueBackfillStateKey        = "pg_message_dialogue_backfill_v1"
 	dialogueCopyBackfillStateKey           = "pg_dialogue_copy_backfill_v1"
 	transcriptRevisionBackfillStateKey     = "pg_transcript_revision_backfill_v1"
+	sessionDeletionPublicationStateKey     = "pg_session_deletion_publication_revision"
 	sessionProvenanceBackfillStateKey      = "pg_session_provenance_backfill_v2"
 	timestampNormalizationBackfillStateKey = "pg_timestamp_normalization_backfill_v1"
 	unfilteredPublicationScope             = "all-projects"
@@ -628,6 +629,9 @@ func (s *Sync) pushWithOptions(
 		if scopeErr != nil {
 			return result, scopeErr
 		}
+	}
+	if err := s.deletePGPermanentlyDeletedSessions(ctx, state, markerID); err != nil {
+		return result, err
 	}
 	if err := s.syncMachineMetadata(ctx); err != nil {
 		return result, err
@@ -2494,17 +2498,7 @@ func purgePGExcludedPushSessions(
 func (s *Sync) reconcilePGMissingSessions(
 	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
 ) error {
-	// Empty Codex thread anchors still own remote restore/purge scope.
-	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
-	args := []any{ownerMarker}
-	if len(s.projects) > 0 {
-		args = append(args, s.projects)
-		where += fmt.Sprintf(" AND project = ANY($%d)", len(args))
-	}
-	if len(s.excludeProjects) > 0 {
-		args = append(args, s.excludeProjects)
-		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
-	}
+	where, args := s.removablePGSessionsWhere(ownerMarker)
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT id, agent, COALESCE(file_path, '') FROM sessions WHERE "+where, args...)
 	if err != nil {
@@ -2604,40 +2598,127 @@ func (s *Sync) reconcilePGMissingSessions(
 			log.Printf("postgres push: kept %d older Codex thread(s) that still hold pins, stars, or titles", len(kept))
 			missing = slices.DeleteFunc(missing, func(id string) bool { return slices.Contains(kept, id) })
 		}
-		// Recheck ownership and scope, and clear vectors only for deleted rows.
-		rows, err := tx.QueryContext(ctx,
-			"DELETE FROM sessions WHERE "+where+fmt.Sprintf(" AND id = ANY($%d) RETURNING id", len(args)+1),
-			append(slices.Clone(args), missing)...)
-		if err != nil {
+		if _, err := deletePGSessionsWhere(ctx, tx, where, args, missing); err != nil {
 			return fmt.Errorf("deleting pg sessions absent from the archive: %w", err)
-		}
-		defer rows.Close()
-		var deleted []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			deleted = append(deleted, id)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
-			return err
-		}
-		for _, id := range deleted {
-			if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
-				return err
-			}
 		}
 		return tx.Commit()
 	})
 	if err != nil {
 		return err
+	}
+	return nil
+}
+
+// removablePGSessionsWhere selects the rows this push may delete: those this
+// archive owns, within the project filter.
+func (s *Sync) removablePGSessionsWhere(ownerMarker string) (string, []any) {
+	// Empty Codex thread anchors still own remote restore/purge scope.
+	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
+	args := []any{ownerMarker}
+	if len(s.projects) > 0 {
+		args = append(args, s.projects)
+		where += fmt.Sprintf(" AND project = ANY($%d)", len(args))
+	}
+	if len(s.excludeProjects) > 0 {
+		args = append(args, s.excludeProjects)
+		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
+	}
+	return where, args
+}
+
+// deletePGSessionsWhere deletes the given sessions that match where, along
+// with their commit links and vectors, and returns the IDs it deleted.
+func deletePGSessionsWhere(
+	ctx context.Context, tx *sql.Tx, where string, args []any, ids []string,
+) ([]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		"DELETE FROM sessions WHERE "+where+fmt.Sprintf(" AND id = ANY($%d) RETURNING id", len(args)+1),
+		append(slices.Clone(args), ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var deleted []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		deleted = append(deleted, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
+		return nil, err
+	}
+	for _, id := range deleted {
+		if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
+	return deleted, nil
+}
+
+// deletePGPermanentlyDeletedSessions removes the PostgreSQL copies of sessions
+// the user deleted forever and records them as excluded. Such a session has no
+// local row for a push to list, so this reads the local deletion journal.
+func (s *Sync) deletePGPermanentlyDeletedSessions(
+	ctx context.Context, state syncStateStore, ownerMarker string,
+) error {
+	revision, err := s.local.SessionDeletionPublicationRevision(ctx)
+	if err != nil {
+		return err
+	}
+	// A rebuilt archive starts its journal over.
+	stateKey := sessionDeletionPublicationStateKey + ":" + s.databaseGeneration
+	stored, err := state.GetSyncState(ctx, stateKey)
+	if err != nil {
+		return fmt.Errorf("reading session deletion publication revision: %w", err)
+	}
+	published, err := strconv.ParseInt(stored, 10, 64)
+	if err != nil || published < 0 || published > revision {
+		published = 0
+	}
+	if published == revision {
+		return nil
+	}
+	tombstones, err := s.local.LoadSessionDeletionDelta(ctx, published, revision, nil, nil)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, tombstone := range tombstones {
+		// The journal also records rows the parser dropped, which a later
+		// sync may import again.
+		if s.local.IsSessionExcluded(ctx, tombstone.SessionID) {
+			ids = append(ids, tombstone.SessionID)
+		}
+	}
+	where, args := s.removablePGSessionsWhere(ownerMarker)
+	err = db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
+		tx, err := s.pg.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		deleted, err := deletePGSessionsWhere(ctx, tx, where, args, chunk)
+		if err != nil {
+			return err
+		}
+		if err := insertPGExcludedSessionIDs(ctx, tx, deleted); err != nil {
+			return err
+		}
+		return tx.Commit()
+	})
+	if err != nil {
+		return fmt.Errorf("deleting permanently deleted pg sessions: %w", err)
+	}
+	if err := state.SetSyncState(ctx, stateKey, strconv.FormatInt(revision, 10)); err != nil {
+		return fmt.Errorf("writing session deletion publication revision: %w", err)
 	}
 	return nil
 }
