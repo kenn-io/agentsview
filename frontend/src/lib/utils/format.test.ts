@@ -237,6 +237,11 @@ describe("highlightTerms", () => {
         { text: "final report", match: true },
       ]);
     }
+    expect(highlightTerms('"release", final report', '"""release""" «final report»')).toEqual([
+      { text: '"release"', match: true },
+      { text: ", ", match: false },
+      { text: "final report", match: true },
+    ]);
     expect(highlightTerms("fix «bug» now", "fix «bug»")).toEqual([
       { text: "fix", match: true },
       { text: " ", match: false },

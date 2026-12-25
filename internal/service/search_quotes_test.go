@@ -53,6 +53,11 @@ func TestDirectSearchReadsOtherPhraseQuotes(t *testing.T) {
 		assert.Equal(t, matches(straight), matches(query), query)
 	}
 
+	const escaped = `"""release""" OR "final report"`
+	const mixed = `"""release""" OR «final report»`
+	assert.ElementsMatch(t, sessions(escaped), sessions(mixed))
+	assert.ElementsMatch(t, matches(escaped), matches(mixed))
+
 	const either = `"release notes" OR "final report"`
 	require.ElementsMatch(t, []string{"phrase", "report"}, sessions(either))
 	require.ElementsMatch(t, []string{"phrase", "report"}, matches(either))

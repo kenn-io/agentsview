@@ -29,8 +29,8 @@ func LeadingPhraseQuotes(query string) string {
 		return lexical.StraightQuotes(guillemetPadding.ReplaceAllString(part, "«$1»"))
 	})
 	phrase, quoted := strings.CutPrefix(straight, `"`)
-	phrase, _, _ = strings.Cut(phrase, `"`)
-	if straight == trimmed || !quoted || strings.TrimSpace(phrase) == "" {
+	// A doubled quote is literal text, so only quotes and spaces mean no phrase.
+	if straight == trimmed || !quoted || strings.Trim(phrase, "\" \t\r\n") == "" {
 		return query
 	}
 	return straight

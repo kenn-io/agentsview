@@ -136,7 +136,7 @@ function leadingPhraseQuotes(query: string): string {
         )
     );
   });
-  return /^"\s*[^"\s]/.test(straight) ? straight : query;
+  return /^"[\s"]*[^"\s]/.test(straight) ? straight : query;
 }
 
 /**
