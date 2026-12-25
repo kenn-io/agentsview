@@ -125,3 +125,61 @@ func TestCJKFTSHybridSplitSnippet(t *testing.T) {
 	require.Len(t, page.Matches, 1)
 	assert.Contains(t, page.Matches[0].Snippet, "数据库")
 }
+
+func TestCJKFallbackFoldsAccentsWithTrigramIndex(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	d := dbtest.OpenTestDB(t)
+
+	for _, tc := range []struct {
+		id, content, query string
+	}{
+		{"contract", "请检查合同，随后联系 Müller", "合同 muller"},
+		{"login", "修复登录页面 Müller", "登录 muller"},
+	} {
+		dbtest.SeedSession(t, d, tc.id, "proj", func(s *db.Session) {
+			s.Agent = "claude"
+			s.UserMessageCount = 2
+		})
+		require.NoError(t, d.ReplaceSessionMessages(ctx, tc.id, []db.Message{
+			{SessionID: tc.id, Ordinal: 0, Role: "user", Content: "unrelated opening", Timestamp: "2026-05-20T12:00:00Z"},
+			{SessionID: tc.id, Ordinal: 1, Role: "assistant", Content: tc.content, Timestamp: "2026-05-20T12:01:00Z"},
+		}))
+	}
+
+	var trigramRows int
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key = 'messages_cjk_fts_fingerprint_v1'`); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, `SELECT count(*) FROM message_trigram_fts`).Scan(&trigramRows)
+	}))
+	require.Positive(t, trigramRows, "substring/trigram index must be populated")
+	require.False(t, d.HasCJKFTS(ctx), "CJK extension path must be disabled")
+
+	for _, tc := range []struct {
+		id, query string
+	}{
+		{"contract", "合同 muller"},
+		{"login", "登录 muller"},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			t.Parallel()
+			for _, sort := range []string{"relevance", "recency"} {
+				page, err := d.Search(ctx, db.SearchFilter{Query: tc.query, Sort: sort, Limit: 10})
+				require.NoError(t, err, "%s %s", tc.query, sort)
+				if assert.Len(t, page.Results, 1, "Search %q (%s)", tc.query, sort) {
+					assert.Equal(t, tc.id, page.Results[0].SessionID)
+				}
+			}
+
+			content, err := d.SearchContent(ctx, db.ContentSearchFilter{
+				Pattern: tc.query, Mode: "fts", Sources: []string{"messages"}, Limit: 10,
+			})
+			require.NoError(t, err, tc.query)
+			if assert.Len(t, content.Matches, 1, "SearchContent %q", tc.query) {
+				assert.Equal(t, tc.id, content.Matches[0].SessionID)
+			}
+		})
+	}
+}

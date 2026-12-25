@@ -132,7 +132,7 @@ func (q messageFTSQuery) literalWhere(column string) (string, []any) {
 			// These scripts have no case variants. Keep the scan inside SQLite.
 			predicates = append(predicates, "instr("+column+", "+b.Add(term)+") > 0")
 		} else {
-			predicates = append(predicates, termsContainsPredicate(b, column, term))
+			predicates = append(predicates, searchtext.ContainsPredicate(b, column, term))
 		}
 	}
 	return predicateTree(predicates, " AND "), b.Args()
@@ -147,7 +147,7 @@ func (q messageFTSQuery) where(column, id, words string) (string, []any) {
 
 func (q messageFTSQuery) trigramQuery() string {
 	for _, term := range q.literals {
-		if match, ok := termsIndexQuery(term); ok {
+		if match, ok := termsIndexQuery(term); ok && uncasedUnspacedTerm(term) {
 			return match
 		}
 	}
