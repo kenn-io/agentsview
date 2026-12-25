@@ -552,16 +552,14 @@ func TestReconcileProviderHistoryClaudeRestoresSingleOccurrence(t *testing.T) {
 			},
 		},
 		{
-			name: "image policy reapplied after restore", priorTimestamp: tsStr,
+			name: "drop keeps images restored from the archive", priorTimestamp: tsStr,
 			priorContent: withImage, priorContentLength: len(withImage),
 			options:    ingest.ContentOptions{ToolResultImages: config.ToolResultImagesDrop},
 			wantAction: ingest.HistoryMerge, wantPriorContributed: true,
 			check: func(t *testing.T, call db.ToolCall) {
 				t.Helper()
-				assert.NotContains(t, call.ResultEvents[0].Content, "input_image")
-				assert.NotContains(t, call.ResultEvents[0].Content, "aGVsbG8")
-				assert.NotContains(t, call.ResultContent, "input_image")
-				assert.NotContains(t, call.ResultContent, "aGVsbG8")
+				assert.Equal(t, withImage, call.ResultEvents[0].Content)
+				assert.Equal(t, withImage, call.ResultContent)
 			},
 		},
 	}

@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -112,13 +113,13 @@ func scanSecretsFromMessages(
 // would otherwise produce content-derived values at write time that a later
 // recompute from stored rows cannot reproduce.
 func (e *Engine) computeSignalsAndSecretsForStorage(
-	s db.Session, msgs []db.Message,
+	s db.Session, msgs []db.Message, imagePolicy config.ToolResultImages,
 ) (db.SessionSignalUpdate, []db.SecretFinding) {
 	if e.db.ArchiveContent().OmitsToolContent() {
 		s, msgs = e.db.ProjectSessionForStorage(s, msgs)
 	} else {
 		msgs, _ = e.db.ProjectToolResultImagesWithPolicy(
-			msgs, e.toolResultImages,
+			msgs, imagePolicy,
 		)
 	}
 	return computeSignalsAndSecrets(s, msgs)
@@ -128,13 +129,14 @@ func (e *Engine) computeSignalsAndSecretsForStorage(
 // content retained by the archive.
 func (e *Engine) computeFullSignalsAndSecretsForStorage(
 	s db.Session, msgs []db.Message, failures map[string]db.StagedToolVerdict,
+	imagePolicy config.ToolResultImages,
 ) (db.SessionSignalUpdate, []db.SecretFinding, error) {
 	if e.db.ArchiveContent().OmitsToolContent() {
 		s, msgs = e.db.ProjectSessionForStorage(s, msgs)
 		failures = nil
 	} else {
 		msgs, _ = e.db.ProjectToolResultImagesWithPolicy(
-			msgs, e.toolResultImages,
+			msgs, imagePolicy,
 		)
 	}
 	return computeFullSignalsAndSecrets(s, msgs, failures)

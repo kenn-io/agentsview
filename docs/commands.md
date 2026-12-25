@@ -1422,7 +1422,8 @@ images in the same asset directory, set `tool_result_images = "offload"` and
 restart the daemon. With `keep`, a later reparse or full resync can restore
 inline images from provider source files; with `drop`, ingestion replaces
 images with text descriptions, including when a full resync reads source files
-again. Sessions that a full resync copies from the archive keep their images. `db strip --images` also removes
+again. Content that a reparse or resync takes from
+the archive keeps its images. `db strip --images` also removes
 offloaded references and prompt images from selected sessions, then deletes unused
 asset files across the archive. You must pass `--images`, and the command never modifies provider
 source files. A separate serving host needs the matching `{dataDir}/assets`

@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -309,13 +310,14 @@ func (e *Engine) writeIncremental(ctx context.Context,
 // delete+reinsert of existing content).
 func (e *Engine) writeMessages(ctx context.Context,
 	sessionID string, msgs []db.Message,
+	imagePolicy config.ToolResultImages,
 ) error {
 	maxOrd := e.db.MaxOrdinal(ctx, sessionID)
 
 	// No existing messages — insert all.
 	if maxOrd < 0 {
 		if err := e.db.InsertMessagesWithToolResultImages(ctx,
-			msgs, e.toolResultImages,
+			msgs, imagePolicy,
 		); err != nil {
 			return fmt.Errorf(
 				"insert messages for %s: %w",
@@ -340,7 +342,7 @@ func (e *Engine) writeMessages(ctx context.Context,
 	}
 
 	if err := e.db.InsertMessagesWithToolResultImages(ctx,
-		msgs, e.toolResultImages,
+		msgs, imagePolicy,
 	); err != nil {
 		return fmt.Errorf(
 			"append messages for %s: %w",

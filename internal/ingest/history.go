@@ -196,7 +196,7 @@ func ReconcileProviderHistory(
 			return result, ctx.Err()
 		}
 		parsedMessages := candidate.Messages
-		merged := dropToolResultImagesIfPolicy(decision.merged, options)
+		merged := decision.merged
 		candidate.Messages = merged
 		applyVisualStudioCopilotArchiveSessionFields(
 			&candidate.Session, &prior.Session, parsedMessages, merged,
@@ -249,7 +249,6 @@ func reconcileGrokAgentHostSummaryArchive(
 	}
 
 	merged, _ := ApplyBlockedResultCategories(prior.Messages, options.BlockedResultCategories)
-	merged = dropToolResultImagesIfPolicy(merged, options)
 	candidate.Messages = merged
 	preserveCounts := options.ArchiveContent.UsageOnly() || prior.Session.MessageCount > len(merged)
 	applyGrokAgentHostMergedSessionFields(&candidate, &prior.Session, merged, true)
@@ -405,7 +404,6 @@ func reconcileGrokAgentHostTranscript(
 		merged = append(merged, m)
 	}
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
-	merged = dropToolResultImagesIfPolicy(merged, options)
 	for i := range merged {
 		merged[i].Ordinal = i
 		merged[i].SessionID = candidate.Session.ID
@@ -522,12 +520,8 @@ func reconcileClaudePersistedToolResults(
 	if len(touched) == 0 {
 		return result, ctx.Err()
 	}
-	// A restored event can reintroduce image bytes the live policy drops, the
-	// same risk VSCopilot's own merge above guards against, so reapply the
-	// policy here too before anything downstream reads the restored content.
-	candidate.Messages = dropToolResultImagesIfPolicy(candidate.Messages, options)
 	// Recompute summaries only for restored calls, resolved by position
-	// because the policy above may have cloned the messages. A blocked
+	// because blocking above may have cloned the messages. A blocked
 	// call is only re-blanked: its length was set by the first pass, which
 	// saw every event, and recomputing from the now-blank events would
 	// overwrite it with the restored event's length.
@@ -911,7 +905,7 @@ func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorS
 	for i := range merged {
 		merged[i].Ordinal = i
 	}
-	candidate.Messages = dropToolResultImagesIfPolicy(merged, options)
+	candidate.Messages = merged
 	session := &candidate.Session
 	session.StartedAt = earlierSessionTime(prior.Session.StartedAt, session.StartedAt)
 	session.EndedAt = laterSessionTime(prior.Session.EndedAt, session.EndedAt)

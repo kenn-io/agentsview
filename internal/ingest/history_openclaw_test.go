@@ -385,7 +385,7 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		assert.Equal(t, len(secretOut), got.Candidate.Messages[0].ToolCalls[0].ResultContentLength)
 	})
 
-	t.Run("image drop policy strips inline images on preserved session", func(t *testing.T) {
+	t.Run("image drop policy keeps archived images on preserved session", func(t *testing.T) {
 		t.Parallel()
 		prior := &ingest.PriorSession{
 			Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
@@ -405,10 +405,9 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 			},
 		)
 		require.NoError(t, err)
-		assert.Equal(t, ingest.HistoryMerge, got.Action)
+		assert.Equal(t, ingest.HistoryPreserve, got.Action)
 		require.Len(t, got.Candidate.Messages, 1)
-		assert.NotContains(t, got.Candidate.Messages[0].ToolCalls[0].ResultContent, "aGVsbG8")
-		assert.Contains(t, got.Candidate.Messages[0].ToolCalls[0].ResultContent, "agentsview_image")
+		assert.Equal(t, imgOut, got.Candidate.Messages[0].ToolCalls[0].ResultContent)
 	})
 
 	t.Run("blocked image output clears text before image drop so original length survives", func(t *testing.T) {

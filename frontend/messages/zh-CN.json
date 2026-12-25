@@ -2445,7 +2445,7 @@
   "settings_tool_result_images_offload": "单独存储",
   "settings_images_when_saving": "保存时",
   "settings_images_stored": "已存储的图像",
-  "settings_tool_result_images_hint": "已存储的结果保留原来的图像设置，但完整重新同步会对源文件仍存在的会话应用当前设置。丢弃也适用于粘贴到提示中的图像。改回保留无法恢复已删除的图像。",
+  "settings_tool_result_images_hint": "已存储的结果保留原来的图像设置，但完整重新同步时从源文件重新读取的会话会应用当前设置。丢弃也适用于粘贴到提示中的图像。改回保留无法恢复已删除的图像。",
   "settings_tool_images_title": "工具结果图像",
   "settings_image_cleanup_intro": "移动会将已存储的 PNG、JPEG、WebP 和 GIF 图像放入单独的文件，仍可查看。其他格式的内联图像保留在工具结果中。删除则会用占位符替换。",
   "settings_image_cleanup_project_label": "项目包含",

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -22,6 +23,7 @@ type preparedSessionWrite struct {
 	ingest.PreparedSession
 	codexForkState *db.CodexForkState
 	stagedToolKeys map[string]string
+	imagePolicy    config.ToolResultImages
 }
 
 const codexForkUnresolvedWarning = "Fork parent unavailable. Messages remain visible; unverified history may include parent replay, and its token usage is withheld until reconciliation."
