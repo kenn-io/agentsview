@@ -424,10 +424,10 @@ func longerCopySkipKey(path string, agent parser.AgentType, size int64) string {
 func (e *Engine) cacheLongerCopyKept(pw pendingWrite) {
 	file := pw.sess.File
 	info, err := os.Stat(file.Path)
-	// The parsed time also covers the metadata file next to a Qwen Code
-	// subagent's transcript, so it can be later. An earlier one means that the
-	// transcript changed after it was read.
-	if err != nil || info.ModTime().UnixNano() > file.Mtime {
+	// The parsed time and size also cover the metadata file next to a Qwen Code
+	// subagent's transcript, so they can exceed those of the transcript. Lower
+	// ones mean that the transcript changed after it was read.
+	if err != nil || info.ModTime().UnixNano() > file.Mtime || info.Size() > file.Size {
 		return
 	}
 	e.cacheSkip(longerCopySkipKey(file.Path, pw.sess.Agent, info.Size()), info.ModTime().UnixNano())

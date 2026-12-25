@@ -195,6 +195,35 @@ func TestSyncParsesUnchangedCopiesOnce(t *testing.T) {
 	assert.Len(t, msgs, 9, "a changed copy is read again")
 }
 
+// A shorter copy can grow between the read and the note that it lost, and some
+// file systems keep times too coarse to show it.
+func TestShorterCopyThatGrewAfterReadIsReadAgain(t *testing.T) {
+	t.Parallel()
+	const id = "0198c0de-0000-7000-8000-000000004719"
+	root := t.TempDir()
+	path := writePiCopy(t, root, id, 2)
+	read, err := os.Stat(path)
+	require.NoError(t, err)
+	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	lost := pendingWrite{sess: parser.ParsedSession{Agent: parser.AgentPi, File: parser.FileInfo{
+		Path: path, Size: read.Size(), Mtime: read.ModTime().UnixNano(),
+	}}}
+	file := parser.DiscoveredFile{Path: path, Agent: parser.AgentPi}
+
+	writePiCopy(t, root, id, 9)
+	require.NoError(t, os.Chtimes(path, read.ModTime(), read.ModTime()))
+	engine.cacheLongerCopyKept(lost)
+	assert.False(t, engine.longerCopyKept(file), "grown since the read")
+
+	writePiCopy(t, root, id, 2)
+	require.NoError(t, os.Chtimes(path, read.ModTime(), read.ModTime()))
+	engine.cacheLongerCopyKept(lost)
+	assert.True(t, engine.longerCopyKept(file), "unchanged since the read")
+}
+
 // Editing a prompt in VS Code Copilot removes the later ones, so a copy from
 // before the edit has more messages and is still the older one.
 func TestSyncFollowsEditedChatDespiteLongerCopy(t *testing.T) {
