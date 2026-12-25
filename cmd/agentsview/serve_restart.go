@@ -15,8 +15,20 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 )
 
+// shutdownSignals lists the signals that stop a server.
+func shutdownSignals() []os.Signal {
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// Closing the terminal sends SIGHUP to serve but not to insight agents,
+	// which run in their own process groups. Catching an ignored SIGHUP would
+	// break nohup.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	return signals
+}
+
 func runServeLoop(ctx context.Context, cfg config.Config, opts serveOptions, port int, run func(context.Context, config.Config, serveOptions, int) error) error {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
 	defer stop()
 	exe := os.Args[0]
 	var release func()

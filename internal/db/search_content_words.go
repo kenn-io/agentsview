@@ -108,10 +108,10 @@ func hasFTSPrefix(pattern string) bool {
 
 func routeContentWords(f ContentSearchFilter, allowLiteral bool) (ContentSearchFilter, contentWords, bool) {
 	words := f.Mode == "fts" && !explicitFTSExpression(f.Pattern)
-	if f.Mode != "fts" && hasSource(f, "messages") {
+	if f.Mode != "fts" {
 		var quoted bool
 		f.Pattern, quoted = unquoteContentSearch(f.Pattern)
-		words = !quoted && len(strings.Fields(f.Pattern)) > 1
+		words = !quoted && hasSource(f, "messages") && len(strings.Fields(f.Pattern)) > 1
 		if words && allowLiteral && containsCJK(f.Pattern) {
 			return f, contentWords{terms: cjkContentTerms(f.Pattern), literal: true}, true
 		}
@@ -2033,7 +2033,7 @@ func wordPreview(f ContentSearchFilter, body string, targets []string, fallback 
 // search applies to messages.
 func lexicalMessageFilter(f ContentSearchFilter) contentWordFilter {
 	sessionsWhere, sessionsArgs := contentScopeWhere(f)
-	where := LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect())
+	where := DialoguePredicate("m") + " AND " + LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect())
 	if f.ExcludeSystem {
 		where += " AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
 	}
@@ -2058,8 +2058,9 @@ func (db *DB) searchContentWords(
 			if matches, total, err = exactContentRows(ctx, tx, f, candidates, q.wordCount()); err != nil {
 				return nil, err
 			}
-			filter.where += ` AND COALESCE(m.dialogue_text, m.content) NOT LIKE ? ESCAPE '\'`
-			filter.args = append(filter.args, "%"+escapeLike(f.Pattern)+"%")
+			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+			filter.where += " AND NOT (" + substringContainsPredicate(b, "COALESCE(m.dialogue_text, m.content)", f.Pattern) + ")"
+			filter.args = append(filter.args, b.args...)
 		}
 		if len(matches) > f.Limit {
 			return matches, nil

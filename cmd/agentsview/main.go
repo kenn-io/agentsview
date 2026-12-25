@@ -1597,9 +1597,9 @@ func newForegroundResyncRunner(
 					// too. Otherwise previously failed sources stay skipped
 					// and a parser upgrade cannot reach them.
 					engine.ResetFailureCache(ctx)
-					return syncAllReleasingStartupMaintenance(
-						ctx, engine, progress,
-					), nil
+					stats := syncAllReleasingStartupMaintenance(ctx, engine, progress)
+					stats.RebuildRefused = result.Error
+					return stats, nil
 				}
 				return statsFromWorkerResult(result), err
 			}
@@ -2165,8 +2165,12 @@ func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, all
 	if database.NeedsResync() && !hosted {
 		if !allowScoped || !database.ScopedUpgradeReadable() {
 			database.Close()
-			return nil, appendReadOnlyUpgradeHint(ctx, cfg,
-				errors.New("opening read-only database: archive data needs resync"))
+			err := errors.New("opening read-only database: archive data needs resync")
+			dataDir := writeLockDataDir(cfg)
+			if isExternalDaemonOwnerLockHeld(dataDir) && hasCompatibleWritableDaemon(dataDir) {
+				return nil, upgradeHintedError{fmt.Errorf("%w\n\nTry again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`", err)}
+			}
+			return nil, appendReadOnlyUpgradeHint(ctx, cfg, err)
 		}
 	}
 	applyCustomPricing(database, cfg)
@@ -2595,11 +2599,12 @@ func resyncCoversSignals(
 }
 
 func printSyncSummary(stats sync.SyncStats, t time.Time) {
-	summary := fmt.Sprintf(
-		"Sync complete: %d sessions synced",
-		stats.Synced,
-	)
-	if stats.ChangesOnly {
+	summary := fmt.Sprintf("Sync complete: %d sessions synced", stats.Synced)
+	if stats.RebuildRefused != "" {
+		summary = fmt.Sprintf("Full rebuild refused; ran an incremental sync instead: %d sessions synced", stats.Synced)
+	} else if len(stats.S3ListingErrors) > 0 {
+		summary = fmt.Sprintf("Sync incomplete: %d sessions synced", stats.Synced)
+	} else if stats.ChangesOnly {
 		summary = "Sync complete: applied the changes the daemon's file watchers collected"
 	}
 	if isTerminalWriter(os.Stdout) {
@@ -4155,7 +4160,7 @@ func startRemoteHostSync(
 			full bool,
 		) (remotesync.SyncStats, error) {
 			return runRemoteSyncTransportWithCleanup(
-				ctx, cfg, database, rh, full, false,
+				ctx, cfg, database, rh, full, false, nil,
 			)
 		},
 	)

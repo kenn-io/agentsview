@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -263,4 +264,45 @@ func TestCursorWatchPlanSkipsS3Roots(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, plan.Roots, 1)
 	assert.Equal(t, local, plan.Roots[0].Path)
+}
+
+func TestS3ListingFailure(t *testing.T) {
+	oldList := listS3Objects
+	t.Cleanup(func() { listS3Objects = oldList })
+	failure := errors.New("access denied")
+
+	for _, agent := range []AgentType{AgentClaude, AgentCodex, AgentCursor, AgentIcodemate} {
+		t.Run(string(agent), func(t *testing.T) {
+			root := "s3://bucket/laptop/raw/" + string(agent)
+			healthy := "s3://bucket/desktop/raw/" + string(agent)
+			path := "/proj/11111111-1111-4111-8111-111111111111.jsonl"
+			if agent == AgentCodex {
+				path = "/2026/06/24/rollout-2026-06-24T00-00-00-11111111-1111-4111-8111-111111111111.jsonl"
+			}
+			listS3Objects = func(r string) ([]S3Object, error) {
+				if r != healthy {
+					return nil, failure
+				}
+				return []S3Object{{URI: healthy + path, Size: 11, LastModified: time.Unix(100, 0)}}, nil
+			}
+			provider, ok := NewProvider(agent, ProviderConfig{Roots: []string{root, healthy}})
+			require.True(t, ok)
+			ctx, listings := WithS3ListingErrors(t.Context())
+			check := func(sources []SourceRef, err error) {
+				t.Helper()
+				require.NoError(t, err)
+				require.Len(t, sources, 1)
+				assert.Equal(t, healthy+path, sources[0].DisplayPath)
+			}
+			check(provider.Discover(ctx))
+			require.Equal(t, []string{"list " + root + ": access denied"}, listings())
+			var streamed []SourceRef
+			err := provider.(StreamingDiscoverer).DiscoverEach(ctx, func(src SourceRef) error {
+				streamed = append(streamed, src)
+				return nil
+			})
+			check(streamed, err)
+			require.Len(t, listings(), 2)
+		})
+	}
 }

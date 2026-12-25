@@ -2122,6 +2122,29 @@ func TestReplaceSessionMessagesPinSourceUUIDFollowsRow(t *testing.T) {
 	}
 }
 
+func TestReplaceSessionMessagesSystemPin(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s", "p")
+	card := asSystem(asstMsg("s", 0, "same"))
+	insertMessages(t, d, card, asstMsg("s", 1, "same"))
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("card"))
+	require.NoError(t, err)
+	reply := asstMsg("s", 0, "rendered")
+	reply.PriorContent = "same"
+	card.Ordinal = 1
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{reply, card}))
+	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 1, pins[0].Ordinal)
+	assert.Equal(t, new("card"), pins[0].Note)
+}
+
 // TestReplaceSessionMessagesPinFallsBackToOrdinal verifies that
 // when a pin's source_uuid is empty (legacy row from before the
 // column existed) the restore falls back to ordinal matching.
@@ -6912,6 +6935,8 @@ func TestCopyOrphanedDataFrom_LegacyNoIsSystem(t *testing.T) {
 		DROP VIEW IF EXISTS message_trigram_source;
 		DROP TRIGGER IF EXISTS conversation_usage_key_insert;
 		DROP TRIGGER IF EXISTS conversation_usage_key_move;
+		DROP TRIGGER IF EXISTS tool_call_files_insert;
+		DROP TRIGGER IF EXISTS tool_call_files_update;
 		CREATE TABLE messages_new (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,
@@ -7702,6 +7727,54 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 			assert.Equal(t, tt.wantOrdinal, pins[0].Ordinal)
 			assert.Equal(t, &note, pins[0].Note)
 		})
+	}
+}
+
+func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	src := testDBAtPath(t, path, "src")
+	dst := testDB(t)
+	for _, d := range []*DB{src, dst} {
+		insertSession(t, d, "cards", "p")
+		insertSession(t, d, "images", "p")
+		card := func(i int, text string) Message {
+			return asSystem(userMsg("cards", i, text))
+		}
+		imageCard := asSystem(userMsg("images", 1, "notification"))
+		insertMessages(t, d, userMsg("images", 0, "[image unavailable]\n\nquestion"), imageCard)
+		if d == src {
+			insertMessages(t, d, card(0, "summary"), card(1, "same"), userMsg("cards", 2, "same"), card(3, "same"))
+		} else {
+			insertMessages(t, d, userMsg("cards", 0, "context"), card(1, "summary"), card(2, "same"), card(3, "same"), userMsg("cards", 4, "same"))
+		}
+	}
+	for id, notes := range map[string]map[int]string{
+		"cards":  {0: "summary", 2: "prompt", 3: "second"},
+		"images": {1: "notification"},
+	} {
+		msgs, err := src.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		for i, note := range notes {
+			_, err = src.PinMessage(ctx, id, msgs[i].ID, &note)
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, src.Close())
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, path))
+	for id, want := range map[string]map[int]string{
+		"cards":  {1: "summary", 3: "second", 4: "prompt"},
+		"images": {1: "notification"},
+	} {
+		pins, err := dst.ListPinnedMessages(ctx, id, "")
+		require.NoError(t, err)
+		got := map[int]string{}
+		for _, pin := range pins {
+			require.NotNil(t, pin.Note)
+			got[pin.Ordinal] = *pin.Note
+		}
+		assert.Equal(t, want, got, id)
 	}
 }
 
@@ -10482,11 +10555,18 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	path := d.Path()
 	seedSessionWithMessage(t, d, "archive")
 	seedSessionWithMessage(t, d, "unchanged")
+	seedSessionWithMessage(t, d, "literal")
+	const literal = `{"Path":"\"a.go\""}`
+	_, updateErr := d.getWriter().Exec(ctx, "UPDATE sessions SET agent='antigravity' WHERE id='archive'")
+	require.NoError(t, updateErr)
 	cases := []struct {
 		category             string
 		input, initial, want any
 	}{
 		{"Read", `{"dir_path":"src"}`, nil, "src"},
+		{"Read", `{"Path":"\"/w/a.go\"","dir_path":"d"}`, nil, "/w/a.go"},
+		{"Read", `{"Path":"\"a.go\" "}`, nil, `"a.go" `},
+		{"Read", literal, nil, `"a.go"`},
 		{"Read", `{"dir_path":"lib"}`, "", "lib"},
 		{"Read", `{"dir_path":"d","file":"f","filePath":"c","path":"p","file_path":"a"}`, nil, "a"},
 		{"Read", `{"file_path":"","path":"p","filePath":"c","file":"f","dir_path":"d"}`, nil, "p"},
@@ -10506,7 +10586,9 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	w := d.getWriter()
 	for i, tc := range cases {
 		session := "archive"
-		if tc.initial == tc.want {
+		if tc.input == literal {
+			session = "literal"
+		} else if tc.initial == tc.want {
 			session = "unchanged"
 		}
 		_, err := w.Exec(ctx, `INSERT INTO tool_calls
@@ -10521,7 +10603,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(ctx, `UPDATE sessions SET sync_marker = ?`, watermark)
 	require.NoError(t, err)
-	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
+	_, err = w.Exec(ctx, `UPDATE stats SET key = 'tool_call_read_file_path_backfill_v1' WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
 	require.NoError(t, err)
 	checkMarker := func(d *DB, key string) {
 		t.Helper()
@@ -10530,6 +10612,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 		require.Equal(t, 1, value)
 	}
 	checkMarker(d, toolCallFieldBackfillStatsKey)
+	checkMarker(d, "tool_call_read_file_path_backfill_v1")
 	reopen := func(d *DB) *DB {
 		t.Helper()
 		require.NoError(t, d.Close())
@@ -10540,11 +10623,11 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	d = reopen(d)
 	checkMarker(d, toolCallReadFilePathBackfillStatsKey)
-	for _, id := range []string{"archive", "unchanged"} {
+	for _, id := range []string{"archive", "literal", "unchanged"} {
 		var local, marker string
 		require.NoError(t, d.getReader().QueryRowContext(ctx,
 			`SELECT local_modified_at, sync_marker FROM sessions WHERE id = ?`, id).Scan(&local, &marker))
-		if id == "archive" {
+		if id != "unchanged" {
 			assert.Greater(t, local, modified)
 			assert.Greater(t, marker, watermark)
 		} else {
@@ -10554,8 +10637,8 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	selected, err := d.ListSessionsForMirrorWindow(ctx, "2099-01-01T00:00:01.000Z", nil, nil)
 	require.NoError(t, err)
-	require.Len(t, selected, 1)
-	assert.Equal(t, "archive", selected[0].ID)
+	require.Len(t, selected, 2)
+	assert.ElementsMatch(t, []string{"archive", "literal"}, []string{selected[0].ID, selected[1].ID})
 	for i, tc := range cases {
 		var got any
 		require.NoError(t, d.getReader().QueryRowContext(ctx,
@@ -10730,6 +10813,7 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 		{"reply after reasoning", []usageRow{{"user", false, "", ""}, {"assistant", true, "", ""}, {"assistant", false, "", ""}}, new(2), nil},
 		{"newest has usage", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"assistant", true, "{}", ""}}, new(1), nil},
 		{"orphan tool result", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"user", false, "", "tool_result"}}, new(1), nil},
+		{"interrupted reply", []usageRow{{"assistant", false, "", ""}, {"system", false, "", "interrupted"}}, new(0), nil},
 		{"user boundary", []usageRow{{"assistant", false, "", ""}, {"user", false, "", ""}}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

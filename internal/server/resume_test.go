@@ -100,6 +100,7 @@ func TestResumeCommandCopilotSubagent(t *testing.T) {
 func TestResumeCommandCodexRevertPage(t *testing.T) {
 	const (
 		thread = "11111111-1111-4111-8111-111111111111"
+		fork   = thread + "-22222222-2222-4222-8222-222222222222"
 		page   = thread + "_22222222-2222-4222-8222-222222222222"
 	)
 	tests := []struct {
@@ -108,6 +109,8 @@ func TestResumeCommandCodexRevertPage(t *testing.T) {
 		rawID string
 		want  string
 	}{
+		{"Claude fork resumes its root", "claude", fork, "claude --resume " + thread},
+		{"Gemini keeps fork-shaped id", "gemini", fork, "gemini --resume " + fork},
 		{"codex page resumes its thread", "codex", page, "codex resume " + thread},
 		{"traex page resumes its thread", "traex", page, "traex resume " + thread},
 		{"augure page resumes its thread", "augure-code", page, "augure resume " + thread},
@@ -1229,6 +1232,19 @@ func TestDetectTerminalWindows(t *testing.T) {
 	require.NoError(t, os.Remove(path))
 	_, _, _, err = detectTerminalWindows("x", "")
 	require.EqualError(t, err, "cmd.exe not found")
+}
+
+func TestDetectTerminalFindsProgramMissingFromPathOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PATH is only refreshed on Windows")
+	}
+	t.Setenv("PATH", t.TempDir())
+
+	bin, _, _, err := detectTerminal("x", "", config.TerminalConfig{
+		Mode: "custom", CustomBin: "powershell.exe",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "powershell.exe", strings.ToLower(filepath.Base(bin)))
 }
 
 func TestResumeCommandQuotedAppliesQuote(t *testing.T) {

@@ -85,12 +85,14 @@ func (err deepSeekHarnessUnsupportedError) Error() string {
 // generation-4 inventories plus the compatibility events introduced between
 // them; see the pinned provenance in session-format-sources.md.
 var deepSeekHarnessKnownEvents = map[string]struct{}{
+	"action-cards/decision": {},
 	"agent-preset/selected": {}, "agent/inbox/spliced": {},
 	"approval/asked": {}, "approval/decided": {}, "approval/policy": {},
 	"assistant/attempt": {}, "assistant/chunk": {}, "assistant/message": {},
 	"command/done": {}, "command/run": {},
 	"compaction/end": {}, "compaction/prune": {}, "compaction/start": {},
 	"compaction/summary": {}, "deliverables/presented": {}, "developer/message": {},
+	"environment/change":      {},
 	"feedback/message-delete": {}, "feedback/message-put": {},
 	"feedback/record": {}, "goal/change": {},
 	"hook/invoked": {}, "hook/result": {}, "image/offload": {},
@@ -112,7 +114,7 @@ var deepSeekHarnessKnownEvents = map[string]struct{}{
 	"tool/ptc-dispatch-start": {}, "tool/result": {},
 	"turn/end": {}, "turn/start": {}, "user/message": {},
 	"web/deepseek-search-llm-request": {}, "workspace/changes": {},
-	"working-directory/change": {},
+	"working-directory/change": {}, "workspace-root/change": {},
 }
 
 var deepSeekHarnessSurfaceEvents = map[string]struct{}{
@@ -471,7 +473,7 @@ func parseDeepSeekHarnessHeader(line []byte) (deepSeekHarnessHeader, error) {
 	}
 	if raw, ok := fields["origin"]; ok {
 		header.Origin, err = deepSeekHarnessString(raw)
-		if err != nil || header.Origin != "subagent" {
+		if err != nil || (header.Origin != "subagent" && header.Origin != "side" && header.Origin != "rewind") {
 			return deepSeekHarnessHeader{}, errors.New("DeepSeek Harness header has invalid origin")
 		}
 	}

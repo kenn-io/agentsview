@@ -106,13 +106,14 @@ describe("registerShortcuts", () => {
     expect(copyToClipboard).not.toHaveBeenCalled();
   });
 
-  it("does not build a resume command when the transcript is gone", async () => {
+  it.each([
+    new runtime.ApiError(409, "original transcript is gone", "transcript_missing"),
+    new runtime.ApiError(400, "Claude Code cannot resume a subagent"),
+  ])("does not build a resume command after %s", async (error) => {
     const flash = vi.spyOn(kit, "showFlash");
     sessions.sessions = [{ id: "gone", agent: "claude" } as (typeof sessions.sessions)[number]];
     sessions.activeSessionId = "gone";
-    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
-      new runtime.ApiError(409, "original transcript is gone", "transcript_missing"),
-    );
+    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(error);
     fireKey("c");
     await vi.waitFor(() => expect(flash).toHaveBeenCalledOnce());
     expect(copyToClipboard).not.toHaveBeenCalled();

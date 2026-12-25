@@ -54,8 +54,8 @@
     style: SeriesStyle;
     swatch: string;
     pct: number;
-    // Billed only as plan usage: no tokens or cost to show.
-    planOnly: boolean;
+    // Shown in place of the amount, with no share or bar.
+    placeholder?: string;
     selectable: boolean;
   }
 
@@ -119,6 +119,7 @@
           id,
           label: zoomRowText(row, zoomRows).label,
           value: isTokenMode ? sumSelectedTokens(row, usage.selectedTokenTypes) : row.cost.microdollars,
+          unpriced: row.unpriced,
         };
       });
     } else if (groupBy === "project") {
@@ -129,22 +130,33 @@
         value: isTokenMode
           ? sumSelectedTokens(p, usage.selectedTokenTypes)
           : p.cost.microdollars,
+        unpriced: p.unpriced,
       }));
     } else if (groupBy === "model") {
-      items = s!.modelTotals.map((m) => ({
-        id: m.model,
-        label: m.model,
-        value: isTokenMode
-          ? sumSelectedTokens(m, usage.selectedTokenTypes)
-          : m.cost.microdollars,
+      // Day rows carry the group names shown here; unpricedModels has raw names.
+      const unpriced = new Set(
+        s!.daily.flatMap((day) =>
+          (day.modelBreakdowns ?? []).filter((b) => b.unpriced).map((b) => b.modelName),
+        ),
+      );
+      items = s!.modelTotals.map((total) => {
         // In cost mode a tokenless row with a reported cost keeps its cost:
         // another agent can report only a dollar total under the same model
         // name. Token mode has no tokens to show for that row either way.
-        planOnly:
-          (m.planOnlySessions ?? 0) > 0 &&
-          m.inputTokens + m.outputTokens + m.cacheCreationTokens + m.cacheReadTokens === 0 &&
-          (isTokenMode || m.cost.microdollars === 0),
-      }));
+        const planOnly =
+          (total.planOnlySessions ?? 0) > 0 &&
+          total.inputTokens + total.outputTokens + total.cacheCreationTokens + total.cacheReadTokens === 0 &&
+          (isTokenMode || total.cost.microdollars === 0);
+        return {
+          id: total.model,
+          label: total.model,
+          value: isTokenMode
+            ? sumSelectedTokens(total, usage.selectedTokenTypes)
+            : total.cost.microdollars,
+          placeholder: planOnly ? m.plan_usage_title() : undefined,
+          unpriced: unpriced.has(total.model),
+        };
+      });
     } else if (groupBy === "branch") {
       items = s!.branchTotals.map((b) => ({
         id: branchFilterToken(b.project_key, b.branch),
@@ -157,6 +169,7 @@
         value: isTokenMode
           ? sumSelectedTokens(b, usage.selectedTokenTypes)
           : b.cost.microdollars,
+        unpriced: b.unpriced,
       }));
       const attributed = items.reduce((sum, item) => sum + item.value, 0);
       const total = isTokenMode
@@ -178,6 +191,7 @@
         value: isTokenMode
           ? sumSelectedTokens(a, usage.selectedTokenTypes)
           : a.cost.microdollars,
+        unpriced: a.unpriced,
       }));
     }
 
@@ -214,7 +228,6 @@
         value,
         ...styleFields(undefined),
         pct: total > 0 ? value / total : 0,
-        planOnly: false,
         selectable: false,
       },
       ...aggregates.filter((row) => row.id === UNATTRIBUTED_ID),
@@ -225,7 +238,8 @@
     id: string;
     label: string;
     value: number;
-    planOnly?: boolean;
+    placeholder?: string;
+    unpriced?: boolean;
     selectable?: boolean;
   }
 
@@ -240,6 +254,7 @@
         id: OTHER_ID,
         label: m.shared_other(),
         value: omitted.reduce((sum, item) => sum + item.value, 0),
+        unpriced: omitted.some((item) => item.unpriced),
         selectable: false,
       },
       ...unattributed,
@@ -263,7 +278,10 @@
         zoomedProject ? styleMap.get(zoomedProject.key) : styleMap.get(d.id),
       ),
       pct: total > 0 ? d.value / total : 0,
-      planOnly: d.planOnly ?? false,
+      // Zero cost with a missing price is unknown, not free.
+      placeholder:
+        d.placeholder ??
+        (!isTokenMode && d.value === 0 && d.unpriced ? m.usage_unpriced() : undefined),
       selectable: d.selectable ?? true,
     }));
   });
@@ -275,7 +293,9 @@
 
   const treemapItems = $derived.by(() => {
     const total = rows.reduce((sum, item) => sum + item.value, 0);
-    const tiles = groupBy === "branch" && !zoomedProject ? foldTreemapRows(rows) : rows;
+    // A row without an amount has no area, and its tile would announce zero.
+    const drawn = rows.filter((row) => !row.placeholder);
+    const tiles = groupBy === "branch" && !zoomedProject ? foldTreemapRows(drawn) : drawn;
     return tiles.map((r) => ({
       id: r.id,
       label: r.label,
@@ -342,11 +362,8 @@
 </script>
 
 {#snippet rowValue(row: Row)}
-  {row.planOnly
-    ? m.plan_usage_title()
-    : isTokenMode
-      ? formatCount(row.value)
-      : formatMoney(moneyFromMicrodollars(row.value))}
+  {row.placeholder ??
+    (isTokenMode ? formatCount(row.value) : formatMoney(moneyFromMicrodollars(row.value)))}
 {/snippet}
 
 {#snippet railRowBody(row: Row, i: number)}
@@ -371,12 +388,12 @@
   <div class="list-bar-track">
     <div
       class="list-bar-fill"
-      style="width: {row.planOnly ? 0 : Math.max(row.pct * 100, 1)}%;
+      style="width: {row.placeholder ? 0 : Math.max(row.pct * 100, 1)}%;
              background: {row.swatch};"
     ></div>
   </div>
   <span class="list-pct">
-    {row.planOnly ? "" : `${(row.pct * 100).toFixed(1)}%`}
+    {row.placeholder ? "" : `${(row.pct * 100).toFixed(1)}%`}
   </span>
   <span class="list-cost">{@render rowValue(row)}</span>
 {/snippet}

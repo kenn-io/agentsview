@@ -503,23 +503,8 @@ func ResolveCodexShallowWatchRoots(root string) []string {
 // expansion. The name carries no legacy entrypoint verb so the
 // provider can call it without shimming a Discover* free function.
 func ClaudeProjectSessionFiles(projectsDir string) []DiscoveredFile {
-	return projectJSONLSessionFiles(projectsDir, AgentClaude, claudeS3Scanner, nil, nil)
-}
-
-// IcodemateCLIProjectSessionFiles enumerates a terminal CLI projects root in
-// the same Claude-layout terms as ClaudeProjectSessionFiles, labeling every
-// discovered transcript with AgentIcodemate and scanning s3:// roots against
-// the icodemate provider segment (.../raw/icodemate) so machine metadata and
-// source labeling match the owning agent instead of Claude's.
-func IcodemateCLIProjectSessionFiles(projectsDir string) []DiscoveredFile {
-	return projectJSONLSessionFiles(projectsDir, AgentIcodemate, icodemateCLIS3Scanner, nil, nil)
-}
-
-// CodeBuddyCBCProjectSessionFiles enumerates a CodeBuddy CLI / IDE 5.x
-// projects root in the same Claude-layout terms as ClaudeProjectSessionFiles,
-// labeling every discovered transcript with AgentCodeBuddy.
-func CodeBuddyCBCProjectSessionFiles(projectsDir string) []DiscoveredFile {
-	return projectJSONLSessionFiles(projectsDir, AgentCodeBuddy, nil, nil, nil)
+	files, _ := projectJSONLSessionFiles(projectsDir, AgentClaude, claudeS3Scanner, nil, nil)
+	return files
 }
 
 // ProjectJSONLSessionCandidates finds only the requested Claude-layout filename
@@ -532,7 +517,8 @@ func ProjectJSONLSessionCandidates(
 	if agent == AgentIcodemate {
 		scanner = icodemateCLIS3Scanner
 	}
-	return projectJSONLSessionFiles(root, agent, scanner, ids, nil)
+	files, _ := projectJSONLSessionFiles(root, agent, scanner, ids, nil)
+	return files
 }
 
 // projectJSONLSessionFiles walks one Claude-layout projects root
@@ -551,16 +537,16 @@ func projectJSONLSessionFiles(
 	scanner func() S3SessionScanner,
 	wanted map[string]struct{},
 	subagentIdx *ClaudeSubagentIndex,
-) []DiscoveredFile {
+) ([]DiscoveredFile, error) {
 	if strings.HasPrefix(projectsDir, "s3://") {
 		if scanner == nil {
-			return nil
+			return nil, nil
 		}
 		return s3PrefixScan(projectsDir, scanner())
 	}
 	entries, err := os.ReadDir(projectsDir)
 	if err != nil {
-		return nil
+		return nil, nil //nolint:nilerr // Local discovery skips unreadable roots; only S3 listing errors propagate.
 	}
 
 	nested := wanted == nil
@@ -682,7 +668,7 @@ func projectJSONLSessionFiles(
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Path < files[j].Path
 	})
-	return files
+	return files, nil
 }
 
 // ClaudeSubagentTranscriptPaths returns candidate subagent transcripts to

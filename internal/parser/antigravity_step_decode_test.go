@@ -11,6 +11,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAntigravityCLIReadPaths(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "read.trajectory.json")
+	mustWrite(t, path, []byte(`{"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","plannerResponse":{"toolCalls":[
+        {"id":"read","name":"read_file","argumentsJson":"{\"Path\":\"\\\"/w/a.go\\\"\",\"offset\":1,\"offset\":2}"},
+        {"id":"view","name":"view_file","argumentsJson":"{\"AbsolutePathURI\":\"file:///w/a%20b.go\"}"},
+        {"id":"win_uri","name":"view_file","argumentsJson":"{\"AbsolutePathURI\":\"file:///c%3A/w/win.go\"}"},
+        {"id":"win_path","name":"read_file","argumentsJson":"{\"Path\":\"C:\\\\w\\\\back.go\"}"}
+    ]}}]}`))
+	result, err := parseAntigravityCLITrajectory(path, nil)
+	require.NoError(t, err)
+	require.Len(t, result.messages, 1)
+	msg := result.messages[0]
+	require.Len(t, msg.ToolCalls, 4)
+	assert.Equal(t, "/w/a.go", msg.ToolCalls[0].FilePath)
+	assert.Equal(t, "/w/a b.go", msg.ToolCalls[1].FilePath)
+	assert.Equal(t, `c:\w\win.go`, msg.ToolCalls[2].FilePath)
+	assert.Equal(t, `C:\w\back.go`, msg.ToolCalls[3].FilePath)
+	assert.Equal(t, "[Read: a.go]\n[Read: a%20b.go]\n[Read: win.go]\n[Read: back.go]", msg.Content)
+}
+
 // TestDecodeAntigravityStepBodies pins how each gemini_coder.Step body
 // becomes a message.
 func TestDecodeAntigravityStepBodies(t *testing.T) {
@@ -60,10 +80,10 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			kind:    15,
 			payload: agTestPlannerStep(1779000000, "", "", read),
 			want: ParsedMessage{
-				Role: RoleAssistant, Content: "[Read: read_file]", DialogueText: new(""), HasToolUse: true,
+				Role: RoleAssistant, Content: "[Read: a.go]", DialogueText: new(""), HasToolUse: true,
 				ToolCalls: []ParsedToolCall{{
 					ToolUseID: "call_read", ToolName: "read_file", Category: "Read",
-					InputJSON: `{"Path":"/w/a.go"}`, Rendering: "[Read: read_file]",
+					InputJSON: `{"Path":"/w/a.go"}`, FilePath: "/w/a.go", Rendering: "[Read: a.go]",
 				}},
 			},
 		},

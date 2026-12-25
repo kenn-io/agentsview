@@ -410,6 +410,7 @@
       timezone: analytics.timezone,
       agent: analytics.agent || undefined,
       includeProject: analytics.project ? [analytics.project] : undefined,
+      excludeProject: analytics.excludeUnknownProject ? ["unknown"] : undefined,
       includeOneShot: analytics.includeOneShot,
       includeAutomated: analytics.includeAutomated,
     };
@@ -448,6 +449,7 @@
   $effect(() => {
     if (sessions.machineFilterPending) return;
     const headerProject = sessions.filters.project;
+    const hideUnknownProject = sessions.filters.hideUnknownProject;
     const headerMachine = sessions.filters.machine;
     const headerBranch = sessions.filters.branch;
     const headerAgent = sessions.filters.agent;
@@ -491,6 +493,10 @@
     }
     if (curProject !== headerProject) {
       analytics.project = headerProject;
+      changed = true;
+    }
+    if (untrack(() => analytics.hideUnknownProject) !== hideUnknownProject) {
+      analytics.hideUnknownProject = hideUnknownProject;
       changed = true;
     }
     if (curMachine !== headerMachine) {
@@ -734,7 +740,6 @@
 
   <div
     class="analytics-content"
-    class:querying={analytics.isQuerying}
     aria-busy={analytics.isQuerying}
     {@attach overlayScrollbars({ axis: "y", host: analyticsPageEl })}
   >
@@ -898,11 +903,6 @@
     flex-direction: column;
     gap: 16px;
     position: relative;
-    transition: opacity 0.12s;
-  }
-
-  .analytics-content.querying {
-    opacity: 0.88;
   }
 
   .analytics-unavailable {

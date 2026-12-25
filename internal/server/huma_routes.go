@@ -555,7 +555,7 @@ func writerClosedResponse(appendHeader func(string, string), stale bool) *apiRes
 	appendHeader("Retry-After", writerClosedRetryAfterSeconds)
 	message := "archive is read-only for a maintenance pass; retry after it finishes"
 	if stale {
-		message = "archive is read-only while it rebuilds"
+		message = "archive is read-only while it rebuilds; retry after it finishes"
 	}
 	return &apiResponseError{
 		Status:  http.StatusServiceUnavailable,

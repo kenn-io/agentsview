@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import type {
@@ -489,6 +490,30 @@ describe("FrictionPage", () => {
         .find((b) => b.textContent?.includes("File to Kata"))!
         .click();
       expect(file).toHaveBeenCalledWith(toolError.fingerprint);
+    });
+
+    it("keeps the link box until the word is accepted", async () => {
+      vi.spyOn(friction, "checkKata").mockImplementation(async () => {
+        friction.kataReady = true;
+      });
+      const link = vi.spyOn(friction, "linkIssue").mockResolvedValue();
+      await render();
+      await tick();
+      const row = headlineRow("command not found");
+      Array.from(row.querySelectorAll("button"))
+        .find((b) => b.textContent?.includes("Link issue"))!
+        .click();
+      await tick();
+      const input = row.querySelector<HTMLInputElement>("input")!;
+      input.value = "agentsview#f001";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+
+      for (const event of [...composingKeydowns("Enter"), ...composingKeydowns("Escape")]) {
+        input.dispatchEvent(event);
+      }
+      await tick();
+      expect(row.querySelector("input")).toBe(input);
+      expect(link).not.toHaveBeenCalled();
     });
 
     it("links any pattern but files only kinds whose text may leave the machine", async () => {

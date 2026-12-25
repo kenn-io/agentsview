@@ -879,7 +879,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 // first, then the host's fixed timeout, so waiting for other pulls is never
 // charged. The pull is full while fullPulls still holds a request for host.
 func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *db.DB, engine *syncpkg.Engine, host config.RemoteHost, fullPulls *remoteFullPulls) func() (bool, error) {
-	return remoteHostSyncFunc(ctx, cfg, database, engine, host, fullPulls.run(runRemoteHostSync))
+	return remoteHostSyncFunc(ctx, cfg, database, engine, host, fullPulls.run(runBackgroundRemoteSync))
 }
 
 func notifyPartialRemote(attempt func() (bool, error), emitter syncpkg.Emitter) func() (bool, error) {

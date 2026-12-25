@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, Checkbox, IconButton, SegmentedControl, TextInput } from "@kenn-io/kit-ui";
+  import { Button, Checkbox, IconButton, SegmentedControl, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { tick } from "svelte";
   import { XIcon } from "../../icons.js";
   import { isRemoteConnection } from "../../api/runtime.js";
@@ -289,7 +289,7 @@
                 value={shown.newFolder}
                 oninput={(value) => edit({ newFolder: value })}
                 onkeydown={(e) => {
-                  if (e.key === "Enter") void addFolder();
+                  if (e.key === "Enter" && !isComposingKey(e)) void addFolder();
                 }}
               />
               <Button disabled={busy || !shown.newFolder.trim()} onclick={() => void addFolder()}>

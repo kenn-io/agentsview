@@ -18,13 +18,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedmodel"
+	"go.kenn.io/kit/tui/termtext"
 	kitvec "go.kenn.io/kit/vector"
 
 	"go.kenn.io/agentsview/internal/apiclient"
@@ -1318,17 +1318,18 @@ func directListGenerations(
 	return manager.Generations(ctx)
 }
 
-// printGenerationsTable renders gens as the `embeddings list` tabwriter
+// printGenerationsTable renders gens as the `embeddings list`
 // table, truncating each fingerprint to fingerprintDisplayLen characters.
 func printGenerationsTable(out io.Writer, gens []vector.GenerationInfo) {
-	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "STORE\tID\tSTATE\tMODEL\tDIM\tEMBEDDED\tMISSING\tFINGERPRINT")
+	rows := [][]string{{"STORE", "ID", "STATE", "MODEL", "DIM", "EMBEDDED", "MISSING", "FINGERPRINT"}}
 	for _, g := range gens {
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%d\t%d\t%d\t%s\n",
-			g.Store, g.ID, g.State, g.Model, g.Dimension, g.Embedded, g.Missing,
-			truncateFingerprint(g.Fingerprint))
+		rows = append(rows, []string{
+			g.Store, strconv.FormatInt(g.ID, 10), g.State, g.Model, strconv.Itoa(g.Dimension),
+			strconv.FormatInt(g.Embedded, 10), strconv.FormatInt(g.Missing, 10),
+			truncateFingerprint(g.Fingerprint),
+		})
 	}
-	_ = tw.Flush()
+	_ = termtext.WriteTable(out, rows)
 }
 
 func truncateFingerprint(fp string) string {

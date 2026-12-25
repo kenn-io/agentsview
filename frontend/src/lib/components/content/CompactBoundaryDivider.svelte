@@ -2,7 +2,7 @@
   import { Disclosure, overlayScrollbars } from "@kenn-io/kit-ui";
   import type { DbMessage as Message } from "../../api/generated/index.js";
   import { ui } from "../../stores/ui.svelte.js";
-  import { formatTimestamp } from "../../utils/format.js";
+  import { formatTimestamp, truncate } from "../../utils/format.js";
   import { RefreshCwIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
 
@@ -16,9 +16,7 @@
   let preview = $derived.by(() => {
     if (content.length === 0) return "";
     const firstLine = content.split("\n")[0]!;
-    return firstLine.length > 140
-      ? firstLine.slice(0, 140) + "…"
-      : firstLine;
+    return truncate(firstLine, 141);
   });
   let hasMore = $derived(content.length > 0 && content !== preview);
 </script>

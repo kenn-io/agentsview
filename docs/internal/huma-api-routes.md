@@ -37,19 +37,24 @@ raw-sync, and remote transfer operations. `bun run check:api` checks all three
 outputs for drift. The standalone `agentsview openapi --yaml` command prints the
 same schema without opening an archive or starting a server.
 
-Every change to the generated OpenAPI contract needs a record in
-`cmd/agentsview/testdata/api_versions`. Run `make test-api-version` to find the
-version and contract digest. Run it before replacing a record so it can check
-the target base's history.
-Name the record `<version>-<contract digest>-<summary digest>`
-and put a trimmed one-line summary in it. The summary digest is the SHA-256 of
-the summary without its trailing newline: `printf %s "summary" | sha256sum`.
-Keep records from the target base. When a used version's contract changes, take
-the next `server.APIVersion` and move any feature minimum introduced by the PR.
-A record added only on the current branch can be replaced at the same version.
-When two PRs record different contracts under one version, the later one deletes
-its new record, rebases onto `main` after the earlier PR merges, and reruns the
-check.
+Additions to the API keep the current `server.APIVersion`. Take the next version
+when a change can break an existing client, such as removing a field, changing
+its type, or adding a required parameter, or when a newer client would get an
+error or a wrong result from an older server. The version check detects neither
+case, so the author and reviewer must.
+
+Only a new version needs a record in `cmd/agentsview/testdata/api_versions`.
+Raise `server.APIVersion`, move any feature minimum the PR introduces to that
+version, and run `make test-api-version` to get the contract digest. Name the
+record `<version>-<contract digest>-<summary digest>` and put a trimmed one-line
+summary in it. The summary digest is the SHA-256 of the summary without its
+trailing newline: `printf %s "summary" | sha256sum`.
+
+Keep every record from the target base. If the contract changes again before the
+PR merges, replace the PR's own record at the same version. If another PR merges
+the same version first, delete your record and rebase onto `main`. If your
+change needed a new version, take the next one yourself, even if the check
+passes without it.
 
 Prek and CI run every rule in the shared `huma-check` linter at kit PR #84's
 `efb469cee12d24fd52640ea05b03ced275bf4370` revision. The linter reads the Git
@@ -63,8 +68,8 @@ caller-owned response limits.
 ## Sync errors
 
 Sync and resync SSE errors add `code: sync_running` for an active pass. Other
-errors omit `code`, including failed or deferred processing.
-The `error` text stays unchanged; older clients can ignore `code`.
+errors omit `code`, including failed or deferred processing. The `error` text
+stays unchanged; older clients can ignore `code`.
 
 ## Collection nullability
 

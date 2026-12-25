@@ -231,6 +231,7 @@ func archiveImportState(t *testing.T, dataDir string) (map[string]string, map[st
 }
 
 func TestArchiveOnlyRefusesOrdinaryImports(t *testing.T) {
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	inputs := ordinaryImportInputs(t)
 	for _, importType := range []string{"chatgpt"} {
 		t.Run(importType, func(t *testing.T) {

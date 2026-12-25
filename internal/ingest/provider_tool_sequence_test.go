@@ -89,3 +89,24 @@ func TestFailedPatchExcludedFromWriteHistory(t *testing.T) {
 		assert.Empty(t, history.Calls, call.FilePath)
 	}
 }
+
+func TestStagedVerdictAfterRewind(t *testing.T) {
+	t.Parallel()
+	calls := []db.ToolCall{{ToolUseID: "shared", ToolName: "read_file"}}
+	messages := []db.Message{
+		{SourceSubtype: parser.SourceSubtypeWithdrawn, ToolCalls: calls},
+		{Ordinal: 1, ToolCalls: calls},
+	}
+	rows := db.AllToolCallRows(messages)
+	ingest.PatchToolCallRowsWithContentFailures(rows, messages, map[string]db.StagedToolVerdict{
+		db.StagedToolCallKey("shared", 0): {Failure: true},
+		db.StagedToolCallKey("shared", 1): {Failure: false},
+	})
+	update, kept := ingest.ComputeSignalsFromToolRows(db.Session{}, messages, rows)
+	require.Len(t, kept, 1)
+	assert.False(t, kept[0].ContentFailure)
+	assert.Zero(t, update.ToolFailureSignalCount)
+	require.Len(t, update.ToolObservations, 2)
+	assert.Equal(t, "errored", update.ToolObservations[1].Outcome)
+	assert.Nil(t, update.ToolObservations[1].SequenceEnding)
+}

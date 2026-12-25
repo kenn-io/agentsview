@@ -105,7 +105,7 @@ func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resolver := pricingBandTestResolver()
-			_, _, _, _, cost, _, err := dailyUsageAmounts(dailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := dailyUsageAmounts(dailyUsageScanRow{
 				messageOrdinal: tt.messageOrdinal,
 				usageSource:    tt.usageSource,
 				model:          "banded-model",
@@ -127,7 +127,7 @@ func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 func TestDailyUsageAmountsPricingBandSavings(t *testing.T) {
 	t.Parallel()
 	resolver := pricingBandTestResolver()
-	_, _, _, _, cost, savings, err := dailyUsageAmounts(dailyUsageScanRow{
+	_, _, _, _, cost, savings, _, err := dailyUsageAmounts(dailyUsageScanRow{
 		messageOrdinal:           sql.NullInt64{Int64: 1, Valid: true},
 		usageSource:              "usage-event",
 		model:                    "banded-model",
@@ -170,7 +170,7 @@ func TestDailyUsageAmountsPricingBandApplicationCounts(t *testing.T) {
 	}
 	var total money.Money
 	for _, row := range rows {
-		_, _, _, _, cost, _, err := dailyUsageAmounts(row, resolver)
+		_, _, _, _, cost, _, _, err := dailyUsageAmounts(row, resolver)
 		require.NoError(t, err)
 		total = money.MustAdd(total, cost)
 	}
@@ -210,7 +210,7 @@ func TestDailyUsageAmountsRecordsChargedLookup(t *testing.T) {
 				ModelPattern: "model-a",
 				Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1_000_000}},
 			}})
-			_, _, _, _, cost, _, err := dailyUsageAmounts(dailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := dailyUsageAmounts(dailyUsageScanRow{
 				usageSource: "session", model: "model-a", providerID: "positai",
 				outputTokens: 1_000_000, cost: tt.reported, costSource: "provider-reported",
 			}, resolver)
@@ -5912,7 +5912,7 @@ func TestDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
 		},
 	})
 
-	_, _, _, _, cost, _, err := dailyUsageAmounts(dailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := dailyUsageAmounts(dailyUsageScanRow{
 		usageSource: "provider",
 		model:       "kimi-for-coding",
 		ts:          "2026-07-19T00:00:00Z",
@@ -6141,4 +6141,134 @@ func TestCursorUsageConversationsUsesIndex(t *testing.T) {
 	plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
 	assert.Equal(t, 2, strings.Count(plan, "SEARCH cursor_usage_events USING INDEX idx_cursor_usage_events_dedup"), plan)
 	assert.NotContains(t, plan, "SCAN cursor_usage_events", plan)
+}
+
+func TestDailyUnpricedSessionCosts(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	cost := money.MustParseDollars("1")
+	for _, id := range []string{"copilot:total", "copilot:reported", "copilot:empty"} {
+		insertSession(t, d, id, "proj", func(s *Session) { s.Agent = "copilot"; s.StartedAt = new("2026-05-20T10:00:00Z") })
+		event := UsageEvent{Source: "shutdown", Model: "custom-unknown", InputTokens: 100, OccurredAt: "2026-05-20T10:10:00Z", DedupKey: id, Cost: &cost, CostStatus: "exact"}
+		switch id {
+		case "copilot:total":
+			event.CostSource = CopilotReportedCostSource
+		case "copilot:empty":
+			event.Cost = nil
+			event.CostStatus = ""
+			event.InputTokens = 0
+		}
+		require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, []UsageEvent{event}))
+	}
+	f := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC", Breakdowns: true, BranchBreakdowns: true}
+	result, err := d.GetDailyUsage(ctx, f)
+	require.NoError(t, err)
+	assert.Empty(t, result.UnpricedModels)
+	legacy, err := d.getDailyUsageLegacy(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, legacy.UnpricedModels, result.UnpricedModels)
+	f.Model = "custom-unknown"
+	result, err = d.GetDailyUsage(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"custom-unknown"}, result.UnpricedModels)
+	legacy, err = d.getDailyUsageLegacy(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, legacy.UnpricedModels, result.UnpricedModels)
+	assert.Equal(t, legacy.Daily, result.Daily)
+	require.Len(t, result.Daily, 1)
+	require.Len(t, result.Daily[0].ModelBreakdowns, 1)
+	day := result.Daily[0]
+	assert.True(t, day.ModelBreakdowns[0].Unpriced)
+	assert.True(t, day.AgentBreakdowns[0].Unpriced)
+	assert.True(t, day.ProjectBreakdowns[0].Unpriced)
+	assert.True(t, day.BranchBreakdowns[0].Unpriced)
+	top, err := d.GetTopSessionsByCost(ctx, f, 10)
+	require.NoError(t, err)
+	require.NotEmpty(t, top)
+	for _, row := range top {
+		assert.Equal(t, row.SessionID == "copilot:total", row.Unpriced, row.SessionID)
+	}
+}
+
+func TestMixedRecordedAndUnpricedUsage(t *testing.T) {
+	for _, scope := range []string{"same session", "separate sessions"} {
+		t.Run(scope, func(t *testing.T) {
+			d := testDB(t)
+			ctx := t.Context()
+			cost := money.MustParseDollars("1")
+			recorded := UsageEvent{Source: "shutdown", Model: "custom-unknown", InputTokens: 100, OccurredAt: "2026-05-20T10:10:00Z", DedupKey: "recorded", Cost: &cost, CostStatus: "exact"}
+			missing := UsageEvent{Source: recorded.Source, Model: recorded.Model, InputTokens: 50, OccurredAt: recorded.OccurredAt, DedupKey: "missing"}
+			bySession := map[string][]UsageEvent{"copilot:first": {recorded, missing}}
+			if scope == "separate sessions" {
+				bySession = map[string][]UsageEvent{"copilot:first": {recorded}, "copilot:second": {missing}}
+			}
+			for id, events := range bySession {
+				insertSession(t, d, id, "proj", func(s *Session) {
+					s.Agent = "copilot"
+					s.StartedAt = new("2026-05-20T10:00:00Z")
+					s.EndedAt = new(recorded.OccurredAt)
+				})
+				require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, events))
+			}
+			f := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC"}
+			legacy, err := d.getDailyUsageLegacy(ctx, f)
+			require.NoError(t, err)
+			require.Equal(t, []string{missing.Model}, legacy.UnpricedModels)
+			warmJournaledUsage(t, d, f)
+			got, err := d.GetDailyUsage(ctx, f)
+			require.NoError(t, err)
+			assert.Equal(t, legacy.UnpricedModels, got.UnpricedModels)
+			for _, activeSince := range []string{"", "2026-05-20T09:00:00Z"} {
+				f.ActiveSince = activeSince
+				top, err := d.GetTopSessionsByCost(ctx, f, 10)
+				require.NoError(t, err)
+				require.Len(t, top, len(bySession))
+				for _, row := range top {
+					assert.Equal(t, scope == "same session" || row.SessionID == "copilot:second", row.Unpriced, row.SessionID)
+				}
+			}
+		})
+	}
+}
+
+func TestCopilotPartialCredits(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "demo-priced", InputPerMTok: money.MustParseDollars("35")}}))
+	insertSession(t, d, "copilot:partial", "proj", func(s *Session) { s.Agent = "copilot"; s.StartedAt = new("2026-08-10T10:00:00Z") })
+	reported := money.MustParseDollars("0.01")
+	events := []UsageEvent{
+		{Source: "turn", Model: "demo-priced", InputTokens: 1000, OccurredAt: "2026-08-10T10:00:00Z", DedupKey: "priced"},
+		{Source: "turn", Model: "demo-preview", InputTokens: 1000, OccurredAt: "2026-08-10T10:01:00Z", DedupKey: "preview"},
+		{Source: "turn", Model: "demo-reported", InputTokens: 1000, Cost: &reported, CostStatus: "exact", OccurredAt: "2026-08-10T10:02:00Z", DedupKey: "reported"},
+		{Source: "turn", Model: "demo-thinking", ReasoningTokens: 1000, OccurredAt: "2026-08-10T10:04:00Z", DedupKey: "thinking"},
+		{Source: "turn", Model: "demo-empty", OccurredAt: "2026-08-10T10:03:00Z", DedupKey: "empty"},
+	}
+	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "copilot:partial", events))
+	insertSession(t, d, "claude:unknown", "proj", func(s *Session) { s.Agent = "claude"; s.StartedAt = new("2026-08-10T10:00:00Z") })
+	insertMessages(t, d, Message{SessionID: "claude:unknown", Role: "assistant", Timestamp: "2026-08-10T10:30:00Z", Model: "other-unknown", TokenUsage: jsontext.Value(`{"input_tokens":1000}`)})
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
+	for _, tc := range []struct {
+		rate    string
+		credits float64
+		missing []string
+	}{
+		{"", 4.5, []string{"demo-preview", "demo-thinking"}},
+		{"0", 4.5, []string{"demo-thinking"}},
+		{"70", 11.5, []string{"demo-thinking"}},
+	} {
+		if tc.rate != "" {
+			require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "demo-preview", InputPerMTok: money.MustParseDollars(tc.rate)}}))
+		}
+		warmJournaledUsage(t, d, filter)
+		hourly := requireHourlyMatchesDaily(t, d, filter)
+		assert.InDelta(t, tc.credits, hourly.Totals.CopilotAICredits, 1e-9)
+		assert.Equal(t, tc.missing, hourly.Totals.CopilotUnpricedModels)
+		for _, breakdowns := range []bool{false, true} {
+			legacyFilter := filter
+			legacyFilter.Breakdowns = breakdowns
+			legacy := getDailyUsageLegacyForRollupTest(t, d, legacyFilter)
+			assert.Equal(t, tc.missing, legacy.Totals.CopilotUnpricedModels)
+		}
+	}
 }

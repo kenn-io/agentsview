@@ -49,6 +49,7 @@ type ModelPricingProvenance struct {
 }
 
 type EffectiveModelRate struct {
+	StandardRateEstimate  bool        `json:"standard_rate_estimate,omitempty,omitzero"`
 	PricedModel           string      `json:"priced_model"`
 	MatchedPattern        *string     `json:"matched_pattern"`
 	InputCostPerMTok      money.Money `json:"input_cost_per_mtok"`

@@ -18,14 +18,12 @@ import (
 	"go.kenn.io/kit/htmltext"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
-
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 type GeminiAppsParseSummary struct{ Skipped, Errors int }
 
 type GeminiAppsExportParser interface {
-	ParseGeminiAppsExport(string, func(ParseResult) error) (GeminiAppsParseSummary, error)
+	ParseGeminiAppsExport(string, *time.Location, func(ParseResult) error) (GeminiAppsParseSummary, error)
 }
 
 const geminiAppsTimestampPattern = `(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4},\s+\d{1,2}:\d{2}:\d{2}[\x{00a0}\x{202f} ]*(?:AM|PM)[\x{00a0}\x{202f} ]+(\S+)`
@@ -48,8 +46,8 @@ type geminiAppsUnsupportedError struct{ err error }
 
 func (e geminiAppsUnsupportedError) Error() string { return e.err.Error() }
 
-func (p *geminiAppsImportOnlyProvider) ParseGeminiAppsExport(root string, callback func(ParseResult) error) (GeminiAppsParseSummary, error) {
-	return parseGeminiAppsExport(root, timeutil.LocalLocation(), callback)
+func (p *geminiAppsImportOnlyProvider) ParseGeminiAppsExport(root string, host *time.Location, callback func(ParseResult) error) (GeminiAppsParseSummary, error) {
+	return parseGeminiAppsExport(root, host, callback)
 }
 
 // parseGeminiAppsExport parses every Gemini Apps HTML file under root. host
@@ -90,9 +88,7 @@ func parseGeminiAppsExport(root string, host *time.Location, callback func(Parse
 			timestampKey := result.Session.StartedAt.UTC().Format(time.RFC3339Nano)
 			occurrence := occurrencesByTimestamp[timestampKey]
 			occurrencesByTimestamp[timestampKey] = occurrence + 1
-			idInput := timestampKey + "\x00" + strconv.Itoa(occurrence)
-			hash := sha256.Sum256([]byte(idInput))
-			result.Session.ID = "gemini-apps:" + hex.EncodeToString(hash[:])
+			result.Session.ID = GeminiAppsTakeoutID(result.Session.StartedAt, occurrence)
 		}
 	}
 	for _, plan := range plans {
@@ -106,6 +102,13 @@ func parseGeminiAppsExport(root string, host *time.Location, callback func(Parse
 		return summary, errors.New("input contains no admissible Prompted records")
 	}
 	return summary, nil
+}
+
+// GeminiAppsTakeoutID identifies an activity by UTC timestamp and zero-based occurrence.
+func GeminiAppsTakeoutID(at time.Time, occurrence int) string {
+	idInput := at.UTC().Format(time.RFC3339Nano) + "\x00" + strconv.Itoa(occurrence)
+	hash := sha256.Sum256([]byte(idInput))
+	return "gemini-apps:" + hex.EncodeToString(hash[:])
 }
 
 func countPlannedResults(plans []geminiAppsFilePlan) int {
