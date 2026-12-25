@@ -27,9 +27,6 @@ func newSessionMessagesCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankLists(cmd, "role"); err != nil {
-				return err
-			}
 			filter, err := messagesFilterFromFlags(cmd)
 			if err != nil {
 				return err

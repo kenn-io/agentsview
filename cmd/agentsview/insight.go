@@ -79,11 +79,6 @@ func newInsightListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd,
-				"type", "project", "date-from", "date-to",
-			); err != nil {
-				return err
-			}
 			if err := applySavedRemote(cmd); err != nil {
 				return err
 			}

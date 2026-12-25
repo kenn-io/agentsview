@@ -491,7 +491,7 @@ func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Comm
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "host", "target"); err != nil {
+			if err := rejectBlankFilters(cmd, "host"); err != nil {
 				return err
 			}
 			if err := validateArtifactSyncConfig(cfg); err != nil {
@@ -564,7 +564,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "agent", "project", "first-message", "id"); err != nil {
+			if err := rejectBlankFilters(cmd, "agent", "project", "first-message"); err != nil {
 				return err
 			}
 			if cmd.Flags().Changed("before") && !timeutil.IsValidDate(before) {
@@ -775,12 +775,6 @@ func newUsageDailyCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankLists(cmd, "agent"); err != nil {
-				return err
-			}
-			if err := rejectBlankFilters(cmd, "since", "until"); err != nil {
-				return err
-			}
 			cfg.JSON = outputFormat(cmd) == "json"
 			cfg.OutputWriter = cmd.OutOrStdout()
 			cfg.ErrorWriter = cmd.ErrOrStderr()
@@ -814,9 +808,6 @@ func newUsageStatuslineCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankLists(cmd, "agent"); err != nil {
-				return err
-			}
 			cfg.JSON = outputFormat(cmd) == "json"
 			cfg.OutputWriter = cmd.OutOrStdout()
 			cfg.ErrorWriter = cmd.ErrOrStderr()
@@ -858,15 +849,6 @@ func newActivityReportCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankLists(cmd, "project", "agent", "machine"); err != nil {
-				return err
-			}
-			if err := rejectBlankFilters(cmd,
-				"branch", "sessions-bucket-start", "sessions-bucket-end",
-				"date", "from", "to", "preset",
-			); err != nil {
-				return err
-			}
 			cfg.JSON = outputFormat(cmd) == "json"
 			cfg.OutputWriter = cmd.OutOrStdout()
 			cfg.ErrorWriter = cmd.ErrOrStderr()

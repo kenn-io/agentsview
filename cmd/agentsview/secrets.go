@@ -127,11 +127,6 @@ func newSecretsListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd,
-				"project", "agent", "date-from", "date-to", "rule",
-			); err != nil {
-				return err
-			}
 			if err := validateSessionDates("", dateFrom, dateTo, ""); err != nil {
 				return err
 			}

@@ -18,9 +18,6 @@ func newMCPCallsCommand() *cobra.Command {
 		Use: "calls", Short: "Summarize recorded MCP calls", Args: cobra.NoArgs,
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "since", "until"); err != nil {
-				return err
-			}
 			from, to, err := resolveUsageWindow(since, until, time.Now(), time.UTC)
 			if err != nil {
 				return err

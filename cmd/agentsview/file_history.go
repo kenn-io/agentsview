@@ -37,9 +37,6 @@ func newFileCommand() *cobra.Command {
 	var p db.FileHistoryParams
 	var since string
 	cmd := &cobra.Command{Use: "history <path>", Short: "List recorded calls on one file", Long: "List recorded calls on one file. Relative paths are resolved against the current working directory; recorded paths are resolved against their session working directory.", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		if err := rejectBlankFilters(cmd, "since"); err != nil {
-			return err
-		}
 		if p.Limit < 1 || p.Offset < 0 {
 			return cliUsageError(errors.New("--limit must be positive and --offset must be nonnegative"), "")
 		}

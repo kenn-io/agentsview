@@ -17,9 +17,6 @@ func newSessionCompactionsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "compactions [<id>]", Short: "Show compaction summaries", Args: cobra.MaximumNArgs(1), SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "active-since"); err != nil {
-				return err
-			}
 			since, _ := cmd.Flags().GetString("active-since")
 			if (len(args) == 0) == (since == "") {
 				return cliUsageError(errors.New("provide exactly one session ID or --active-since"), "")
@@ -41,9 +38,6 @@ func newSessionCompactionsCommand() *cobra.Command {
 						return cliUsageError(fmt.Errorf("--%s requires --active-since", name), "")
 					}
 				}
-			}
-			if err := rejectBlankFilters(cmd, "exclude-label"); err != nil {
-				return err
 			}
 			if maxBytes < 0 {
 				return cliUsageError(errors.New("--max-bytes must be 0 or more"), "")

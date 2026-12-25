@@ -46,9 +46,6 @@ func newPGVectorsListCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "target"); err != nil {
-				return err
-			}
 			if err := runPGVectorsList(cmd.Context(), cmd.OutOrStdout(), targetName); err != nil {
 				return fmt.Errorf("pg vectors list: %w", err)
 			}
@@ -69,9 +66,6 @@ func newPGVectorsDropCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "target"); err != nil {
-				return err
-			}
 			id, err := parseGenerationID(args[0])
 			if err != nil {
 				return err

@@ -123,7 +123,6 @@ func TestPruneCommandRejectsEmptyFilters(t *testing.T) {
 		want string
 	}{
 		{"spaces agent", []string{"--agent=  "}, "invalid --agent: blank value"},
-		{"empty id", []string{"--id="}, "invalid --id: blank value"},
 		{"agent only", []string{"--agent="}, "invalid --agent: blank value"},
 		{"agent with project", []string{"--agent=", "--project", "project-a"}, "invalid --agent: blank value"},
 		{"project only", []string{"--project="}, "invalid --project: blank value"},

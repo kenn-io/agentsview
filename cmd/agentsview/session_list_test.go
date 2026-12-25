@@ -448,6 +448,29 @@ func TestSessionListOneShotContinuationWithProjectFilter(t *testing.T) {
 	assert.ElementsMatch(t, []string{"parent", "child"}, sessionListIDs(t, tree))
 }
 
+func TestSessionListCountsWithEmptyAnnotations(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	seedSessionsWithOpts(t, dataDir,
+		sessionSeed{id: "visible", project: "proj"},
+		sessionSeed{id: "one-shot", project: "proj", mut: func(s *db.Session) { s.UserMessageCount = 1 }},
+		sessionSeed{id: "child", project: "proj", mut: func(s *db.Session) { s.ParentSessionID = new("visible"); s.RelationshipType = "subagent" }},
+	)
+	for _, flag := range []string{"--label", "--pr"} {
+		value := " "
+		t.Run(fmt.Sprintf("%s/%q", flag, value), func(t *testing.T) {
+			root := newRootCommand()
+			var stdout, stderr bytes.Buffer
+			root.SetOut(&stdout)
+			root.SetErr(&stderr)
+			root.SetArgs([]string{"session", "list", "--json", flag, value})
+			require.NoError(t, root.Execute())
+			assert.Equal(t, []string{"visible"}, sessionListIDs(t, stdout.String()))
+			want := "Excluded 1 session by default: 1 one-shot. Use --include-one-shot to include them.\n"
+			assert.Equal(t, want, stderr.String())
+		})
+	}
+}
+
 func TestSessionListModelFilterAndModelsColumn(t *testing.T) {
 	dataDir := newAgentDataDir(t)
 	seedSessionArchiveRows(t, dataDir,

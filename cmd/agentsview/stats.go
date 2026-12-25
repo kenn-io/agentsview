@@ -41,14 +41,6 @@ func newStatsCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankLists(cmd, "agent"); err != nil {
-				return err
-			}
-			if err := rejectBlankFilters(cmd,
-				"since", "until", "include-project", "exclude-project",
-			); err != nil {
-				return err
-			}
 			if err := validateStatsCLIWindow(since, until, timezone); err != nil {
 				return err
 			}
