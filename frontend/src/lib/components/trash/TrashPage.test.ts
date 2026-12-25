@@ -156,6 +156,75 @@ describe("TrashPage", () => {
     expect(mocks.invalidateFilterCaches).toHaveBeenCalledTimes(1);
   });
 
+  it("compares against the list shown at the press, not one reloaded during the read", async () => {
+    const unseen = { ...trashed, id: "s2", display_name: "Design notes for the billing migration" };
+    let answer!: (res: { sessions: (typeof trashed)[] }) => void;
+    mocks.getApiV1Trash
+      .mockResolvedValueOnce({ sessions: [trashed] })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      )
+      .mockResolvedValue({ sessions: [unseen] });
+    mocks.restoreSession.mockResolvedValueOnce(undefined);
+
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".empty-all-btn")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".empty-all-btn")!.click();
+    document.querySelector<HTMLButtonElement>(".restore-btn")!.click();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Design notes for the billing migration"),
+    );
+
+    answer({ sessions: [unseen] });
+
+    await vi.waitFor(() =>
+      expect(document.querySelector<HTMLButtonElement>(".empty-all-btn")!.disabled).toBe(false),
+    );
+    expect(mocks.deleteApiV1Trash).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Design notes for the billing migration");
+
+    document.querySelector<HTMLButtonElement>(".empty-all-btn")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Trash is empty"));
+    expect(mocks.deleteApiV1Trash).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores the repeat click of a double-click", async () => {
+    mocks.getApiV1Trash.mockResolvedValue({ sessions: [trashed] });
+
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".empty-all-btn")).not.toBeNull());
+
+    document
+      .querySelector(".empty-all-btn")!
+      .dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+
+    expect(mocks.getApiV1Trash).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteApiV1Trash).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { outcome: "refreshes the list", latest: [trashed, { ...trashed, id: "s2" }] },
+    { outcome: "empties the trash", latest: [trashed] },
+  ])("clears a stale load failure when Empty Trash $outcome", async ({ latest }) => {
+    mocks.getApiV1Trash
+      .mockResolvedValueOnce({ sessions: [trashed] })
+      .mockRejectedValueOnce(new Error("archive is busy"))
+      .mockResolvedValueOnce({ sessions: latest });
+    mocks.restoreSession.mockResolvedValueOnce(undefined);
+
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".restore-btn")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".restore-btn")!.click();
+    await alert();
+    await vi.waitFor(() => expect(document.querySelector(".empty-all-btn")).not.toBeNull());
+
+    document.querySelector<HTMLButtonElement>(".empty-all-btn")!.click();
+
+    await vi.waitFor(() => expect(document.querySelector('[role="alert"]')).toBeNull());
+  });
+
   it("reports a failed refresh before emptying and deletes nothing", async () => {
     mocks.getApiV1Trash
       .mockResolvedValueOnce({ sessions: [trashed] })

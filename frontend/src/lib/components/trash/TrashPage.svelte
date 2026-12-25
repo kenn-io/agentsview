@@ -75,9 +75,10 @@
     if (emptying) return;
     emptying = true;
     try {
+      const shown = new Set(trashedSessions.map((s) => s.id));
       const res = await SessionsService.getApiV1Trash();
       const latest = res.sessions ?? [];
-      const shown = new Set(trashedSessions.map((s) => s.id));
+      loadError = null;
       if (latest.some((s) => !shown.has(s.id))) {
         trashedSessions = latest;
         return;
@@ -112,7 +113,7 @@
       {#if !loading && trashedSessions.length > 0}
         <button
           class="empty-all-btn"
-          onclick={emptyAll}
+          onclick={(event) => { if (event.detail < 2) emptyAll(); }}
           disabled={emptying}
         >
           {emptying ? m.trash_emptying() : m.trash_empty_trash()}
