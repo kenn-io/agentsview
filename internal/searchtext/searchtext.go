@@ -124,41 +124,69 @@ func ContainsPredicate(b SQLiteBuilder, col, pattern string) string {
 		" AND " + contains() + "))"
 }
 
-// Mark wraps every match of terms in body with before and after. FTS5 also
-// matches other forms of a word, and a phrase across punctuation, so a term
-// found nowhere marks the words forms returns for it.
-func Mark(body string, terms []string, forms func(string) []string, before, after string) string {
-	var spans [][2]int
-	for _, term := range terms {
-		term = strings.TrimRight(term, "*")
-		found := termSpans(body, term)
-		if len(found) == 0 {
-			for start, end := range Words(body, forms(term)) {
-				found = append(found, [2]int{start, end})
+// Mark wraps every match of terms in body with before and after. It also
+// returns the offset in the result of the mark that opens the passage best
+// matching the query: the whole phrase, or else the most distinct terms within
+// width bytes. It returns -1 when nothing matches. FTS5 matches other forms of
+// a word, and a phrase across punctuation, so a term that starts no word of
+// body marks the text indexed returns for it.
+func Mark(body, phrase string, terms []string, indexed func(term int) []string, width int, before, after string) (string, int) {
+	type hit struct{ start, end, term int }
+	var hits []hit
+	for i, term := range terms {
+		found, atWord := termSpans(body, strings.TrimRight(term, "*"))
+		if !atWord {
+			var matched [][2]int
+			for _, text := range indexed(i) {
+				spans, _ := termSpans(body, text)
+				matched = append(matched, spans...)
+			}
+			if len(matched) > 0 {
+				found = matched
 			}
 		}
-		spans = append(spans, found...)
+		for _, span := range found {
+			hits = append(hits, hit{span[0], span[1], i})
+		}
 	}
-	slices.SortFunc(spans, func(a, b [2]int) int { return cmp.Compare(a[0], b[0]) })
+	slices.SortFunc(hits, func(a, b hit) int { return cmp.Compare(a.start, b.start) })
+	anchor := -1
+	if spans, atWord := termSpans(body, phrase); atWord {
+		anchor = spans[0][0]
+	} else {
+		most := 0
+		for i, first := range hits {
+			seen := map[int]struct{}{}
+			for j := i; j < len(hits) && hits[j].end-first.start+(j-i+1)*len(before+after) <= width; j++ {
+				seen[hits[j].term] = struct{}{}
+			}
+			if i == 0 || len(seen) > most {
+				anchor, most = first.start, len(seen)
+			}
+		}
+	}
 	var out strings.Builder
-	last := 0
-	for i := 0; i < len(spans); {
-		start, end := spans[i][0], spans[i][1]
-		for i++; i < len(spans) && spans[i][0] <= end; i++ {
-			end = max(end, spans[i][1])
+	last, mark := 0, -1
+	for i := 0; i < len(hits); {
+		start, end := hits[i].start, hits[i].end
+		for i++; i < len(hits) && hits[i].start <= end; i++ {
+			end = max(end, hits[i].end)
 		}
 		out.WriteString(body[last:start])
+		if start <= anchor && anchor < end {
+			mark = out.Len()
+		}
 		out.WriteString(before + body[start:end] + after)
 		last = end
 	}
 	out.WriteString(body[last:])
-	return out.String()
+	return out.String(), mark
 }
 
 // termSpans returns the matches of term in body. FTS5 matches words, so it
-// prefers whole words, then word starts. Text written without spaces has
-// neither, so any match counts there.
-func termSpans(body, term string) [][2]int {
+// prefers whole words, then word starts, and reports whether it found either.
+// Text written without spaces has neither, so any match counts there.
+func termSpans(body, term string) ([][2]int, bool) {
 	var whole, starts, all [][2]int
 	for off := 0; off < len(body); {
 		start, end, ok := Span(body[off:], term)
@@ -179,9 +207,9 @@ func termSpans(body, term string) [][2]int {
 	}
 	switch {
 	case len(whole) > 0:
-		return whole
+		return whole, true
 	case len(starts) > 0:
-		return starts
+		return starts, true
 	}
-	return all
+	return all, false
 }

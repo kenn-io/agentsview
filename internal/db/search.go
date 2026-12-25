@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -539,34 +540,74 @@ const snippetOpen, snippetClose = "\xffmark>", "\xff/mark>"
 
 var snippetMarkup = strings.NewReplacer(snippetOpen, "<mark>", snippetClose, "</mark>")
 
+// snippetPassage is the text a snippet shows after its anchoring mark.
+const snippetPassage = snippetMaxBytes - 2*ContentSnippetRadius
+
 // markSnippet wraps every match of query's terms in body with the snippet
-// delimiters.
-func markSnippet(body, query string) string {
-	var terms []string
+// delimiters and returns the offset of the mark to center on. indexed returns
+// the text FTS5 matches in body for one operand.
+func markSnippet(body, phrase, query string, indexed func(operand string) []string) (string, int) {
+	var terms, operands []string
 	if expr, err := ParseFTSExpression(query); err == nil && expr != nil {
 		for _, t := range expr.positiveTerms() {
 			terms = append(terms, t.Term)
+			operands = append(operands, t.Raw)
 		}
 	} else {
 		terms = FTSTerms(PrepareFTSQuery(query))
-	}
-	return searchtext.Mark(body, terms, func(term string) []string {
-		words, ok := contentWordsQuery(term, searchtext.FoldFTSQuery)
-		if !ok {
-			return nil
+		for _, term := range terms {
+			operands = append(operands, `"`+strings.ReplaceAll(term, `"`, `""`)+`"`)
 		}
-		return searchtext.Targets(words.forms)
-	}, snippetOpen, snippetClose)
+	}
+	return searchtext.Mark(body, phrase, terms, func(i int) []string {
+		return indexed(operands[i])
+	}, snippetPassage, snippetOpen, snippetClose)
 }
 
-// boundSnippet preserves the first generated highlight while bounding the complete markup.
-func boundSnippet(s string) string {
+// porterMatches returns the folded text SQLite's word index matches in body for
+// operand. It indexes body alone: highlight() on messages_fts would apply the
+// folded index's token positions to the stored text.
+func porterMatches(ctx context.Context, tx *sql.Tx, body, operand string) ([]string, error) {
+	for _, stmt := range []string{
+		`CREATE VIRTUAL TABLE IF NOT EXISTS temp.snippet_fts
+			USING fts5(content, rendered, tokenize='porter unicode61')`,
+		`DELETE FROM snippet_fts`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return nil, fmt.Errorf("preparing snippet index: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO snippet_fts(content, rendered)
+		SELECT folded, folded FROM (SELECT agentsview_fold_text(?) AS folded)`, body); err != nil {
+		return nil, fmt.Errorf("indexing snippet body: %w", err)
+	}
+	var marked string
+	err := tx.QueryRowContext(ctx, `SELECT highlight(snippet_fts, 1, ?, ?)
+		FROM snippet_fts WHERE snippet_fts MATCH ?`,
+		snippetOpen, snippetClose, operand).Scan(&marked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("matching snippet body: %w", err)
+	}
+	var matches []string
+	for _, part := range strings.Split(marked, snippetOpen)[1:] {
+		if text, _, ok := strings.Cut(part, snippetClose); ok && !slices.Contains(matches, text) {
+			matches = append(matches, text)
+		}
+	}
+	return matches, nil
+}
+
+// boundSnippet preserves the highlight at offset mark while bounding the complete markup.
+func boundSnippet(s string, mark int) string {
 	rendered := snippetMarkup.Replace(s)
 	if len(s) <= snippetMaxBytes {
 		return rendered
 	}
 	start, head := 0, ""
-	if mark := strings.Index(s, snippetOpen); mark >= 0 {
+	if mark >= 0 {
 		start, _ = SnippetBounds(rendered, mark, mark, ContentSnippetRadius)
 	}
 	if start >= len("...") {
@@ -1085,14 +1126,35 @@ func (db *DB) searchAttempt(
 			return SearchPage{}, false, false,
 				fmt.Errorf("scanning result: %w", err)
 		}
-		// Name matches have no highlight to center a window around.
-		if r.Ordinal != -1 {
-			r.Snippet = boundSnippet(markSnippet(r.Snippet, ftsQuery.match))
-		}
 		results = append(results, r)
 	}
 	if err := rows.Err(); err != nil {
 		return SearchPage{}, false, false, err
+	}
+	if err := rows.Close(); err != nil {
+		return SearchPage{}, false, false, fmt.Errorf("closing search results: %w", err)
+	}
+	// Literal and CJK matches are substrings, which the stored text holds.
+	stems := !literal && ftsQuery.table == "messages_fts"
+	for i := range results {
+		r := &results[i]
+		// Name matches have no highlight to center a window around.
+		if r.Ordinal == -1 {
+			continue
+		}
+		var matchErr error
+		marked, mark := markSnippet(r.Snippet, plainQuery, ftsQuery.match, func(operand string) []string {
+			if !stems || matchErr != nil {
+				return nil
+			}
+			var matches []string
+			matches, matchErr = porterMatches(ctx, tx, r.Snippet, operand)
+			return matches
+		})
+		if matchErr != nil {
+			return SearchPage{}, false, false, matchErr
+		}
+		r.Snippet = boundSnippet(marked, mark)
 	}
 
 	if len(recentIDs) > 0 && !exhausted && len(results) <= f.Limit {

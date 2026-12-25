@@ -1991,6 +1991,49 @@ func TestSearchLongTokenSnippet(t *testing.T) {
 	}
 }
 
+// A snippet shows the passage that best matches the query and marks the words
+// the index matched there, including other forms of a typed word.
+func TestSearchSnippetPassage(t *testing.T) {
+	t.Parallel()
+	filler := strings.Repeat("unrelated padding ", 110)
+	for _, tc := range []struct{ name, query, content, contains string }{
+		{"stem of a longer query", "connected", filler + "the connection dropped", "the <mark>connection</mark> dropped"},
+		{"stem of an adverb", "generously", filler + "a generous offer", "a <mark>generous</mark> offer"},
+		{"stem beside accents", "organization", filler + "Müller can organize it", "can <mark>organize</mark> it"},
+		{"word inside a longer word", "generous", "ungenerous " + filler + "give generously", "give <mark>generous</mark>ly"},
+		{"full phrase", "dinner menu", "lunch menu " + filler + "the dinner menu", "<mark>dinner</mark> <mark>menu</mark>"},
+		{"most terms", "dinner menu", "lunch menu " + filler + "menu for dinner", "<mark>menu</mark> for <mark>dinner</mark>"},
+		{"most stemmed terms", "connected dropping", "a connection " + filler + "it dropped the connection", "<mark>dropped</mark> the <mark>connection</mark>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := testDB(t)
+			requireFTS(t, d)
+			insertSession(t, d, "passage", "project")
+			insertMessages(t, d, userMsg("passage", 0, tc.content))
+			page, err := d.Search(t.Context(), SearchFilter{Query: tc.query, Limit: 1})
+			require.NoError(t, err)
+			require.Len(t, page.Results, 1)
+			assert.Contains(t, page.Results[0].Snippet, tc.contains)
+			assert.LessOrEqual(t, len(page.Results[0].Snippet), 512)
+		})
+	}
+}
+
+func TestSearchContentBooleanSnippetFolded(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	seedSearchSession(t, d, "boolean", "project", [][2]string{{"user", strings.Repeat("unrelated padding ", 40) + "Straße."}})
+	for _, query := range []string{`"strasse"`, `"strasse" NOT absent`, `"missing" OR "strasse"`} {
+		t.Run(query, func(t *testing.T) {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "fts", Pattern: query, SessionID: "boolean", Limit: 1})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			assert.Contains(t, page.Matches[0].Snippet, "Straße")
+		})
+	}
+}
+
 func TestSearchSnippetLiteralMarkup(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -2047,7 +2090,7 @@ func TestBoundSnippet(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			input := strings.NewReplacer("<mark>", snippetOpen, "</mark>", snippetClose).Replace(tc.input)
-			got := boundSnippet(input)
+			got := boundSnippet(input, strings.Index(input, snippetOpen))
 			assert.LessOrEqual(t, len(got), 512)
 			assert.True(t, utf8.ValidString(got))
 			assert.Contains(t, got, tc.contains)

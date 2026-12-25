@@ -29,12 +29,6 @@ func TestTextFoldRuleMatchesIndexVersions(t *testing.T) {
 
 func TestMarkUsesStoredText(t *testing.T) {
 	t.Parallel()
-	forms := func(term string) []string {
-		if term == "running" {
-			return []string{"run"}
-		}
-		return nil
-	}
 	for _, tc := range []struct {
 		body  string
 		terms []string
@@ -50,6 +44,13 @@ func TestMarkUsesStoredText(t *testing.T) {
 		{"goldmark parses", []string{"gold*"}, "[gold]mark parses"},
 		{"ask Müller today", []string{"absent"}, "ask Müller today"},
 	} {
-		assert.Equal(t, tc.want, Mark(tc.body, tc.terms, forms, "[", "]"), "%+q", tc.body)
+		// The index matches "run" for "running".
+		got, _ := Mark(tc.body, "", tc.terms, func(i int) []string {
+			if tc.terms[i] == "running" {
+				return []string{"run"}
+			}
+			return nil
+		}, 100, "[", "]")
+		assert.Equal(t, tc.want, got, "%+q", tc.body)
 	}
 }
