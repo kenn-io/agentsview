@@ -1,6 +1,7 @@
 package db
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -120,6 +121,32 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 			fastKey := sqliteToolsDateKey(AnalyticsFilter{From: "2025-03-01", To: "2025-03-31", Timezone: "America/New_York"})
 			fastPlan := queryPlanOf(t, d, analyticsToolsQuery("(?)", "", "", true, fastKey), "a", "America/New_York")
 			assert.Contains(t, fastPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
+
+			// With skewed statistics (one dominant model) and a large IN-list,
+			// SQLite skip-scans idx_messages_model_session unless the unary '+'
+			// on model keeps that partial index out of the plan.
+			_, err = d.getWriter().Exec(t.Context(), `
+				UPDATE sqlite_stat1 SET stat = '100000 50' WHERE tbl = 'messages' AND idx IS NOT NULL;
+				UPDATE sqlite_stat1 SET stat = '100000' WHERE tbl = 'messages' AND idx IS NULL;
+				DELETE FROM sqlite_stat1 WHERE tbl = 'messages' AND idx IN ('idx_messages_analytics_metadata', 'idx_messages_model_session');
+				INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
+					('messages', 'idx_messages_analytics_metadata', '100000 50 1 1 1 1 1'),
+					('messages', 'idx_messages_model_session', '100000 100000 50');
+				ANALYZE sqlite_schema`)
+			require.NoError(t, err)
+			reader, err := OpenReadOnly(t.Context(), d.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+			chunk := make([]string, maxSQLVars)
+			for i := range chunk {
+				chunk[i] = fmt.Sprintf("s-%d", i)
+			}
+			ph, chunkArgs := InPlaceholders(chunk)
+			largeModelsQuery := strings.Replace(modelsQuery, "(?,?)", ph, 1)
+			require.NotEqual(t, modelsQuery, largeModelsQuery)
+			largeModelsPlan := queryPlanOf(t, reader, largeModelsQuery, chunkArgs...)
+			assert.Contains(t, largeModelsPlan, "USING COVERING INDEX idx_messages_analytics_metadata")
 		})
 	}
 }

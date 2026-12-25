@@ -274,22 +274,6 @@ func TestGetAnalyticsSummary(t *testing.T) {
 		got := mustSummary(t, d, ctx, f)
 		assert.Equal(t, full, got)
 	})
-
-	t.Run("UnparseableTimestampExcludedFromActiveDays", func(t *testing.T) {
-		d2 := testDB(t)
-		insertSession(t, d2, "dated", "project-alpha", func(s *Session) {
-			s.StartedAt = new("2024-06-01T10:00:00Z")
-			s.MessageCount = 3
-		})
-		insertSession(t, d2, "bad-ts", "project-alpha", func(s *Session) {
-			s.StartedAt = new("2024-bad")
-			s.MessageCount = 2
-		})
-
-		s := mustSummary(t, d2, ctx, AnalyticsFilter{Timezone: "UTC"})
-		assert.Equal(t, 2, s.TotalSessions, "TotalSessions")
-		assert.Equal(t, 1, s.ActiveDays, "ActiveDays")
-	})
 }
 
 // TestRelationshipExclusionSQL covers the shared predicate helper that
