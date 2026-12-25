@@ -43,11 +43,19 @@ func projectBranchFilter(project, projectKey, branch string) (string, error) {
 }
 
 // rejectBlankFilters refuses a filter set to a blank value, such as one from an
-// unset shell variable, which would otherwise widen the command. A value made of
-// only commas and spaces names nothing, so it is blank too.
+// unset shell variable, which would otherwise widen the command.
 func rejectBlankFilters(cmd *cobra.Command, names ...string) error {
 	if err := cliflag.RejectBlank(cmd, names...); err != nil {
 		return cliValidationError(err, commandHelpHint(cmd))
+	}
+	return nil
+}
+
+// rejectBlankLists is rejectBlankFilters for options the command splits on
+// commas, where a value of only commas and spaces names nothing either.
+func rejectBlankLists(cmd *cobra.Command, names ...string) error {
+	if err := rejectBlankFilters(cmd, names...); err != nil {
+		return err
 	}
 	for _, name := range names {
 		flag := cmd.Flags().Lookup(name)
@@ -765,7 +773,10 @@ func newUsageDailyCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "since", "until", "agent"); err != nil {
+			if err := rejectBlankLists(cmd, "agent"); err != nil {
+				return err
+			}
+			if err := rejectBlankFilters(cmd, "since", "until"); err != nil {
 				return err
 			}
 			cfg.JSON = outputFormat(cmd) == "json"
@@ -801,7 +812,7 @@ func newUsageStatuslineCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "agent"); err != nil {
+			if err := rejectBlankLists(cmd, "agent"); err != nil {
 				return err
 			}
 			cfg.JSON = outputFormat(cmd) == "json"
@@ -845,9 +856,12 @@ func newActivityReportCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankLists(cmd, "project", "agent", "machine"); err != nil {
+				return err
+			}
 			if err := rejectBlankFilters(cmd,
-				"project", "branch", "agent", "machine", "sessions-bucket-start",
-				"sessions-bucket-end", "date", "from", "to", "preset",
+				"branch", "sessions-bucket-start", "sessions-bucket-end",
+				"date", "from", "to", "preset",
 			); err != nil {
 				return err
 			}

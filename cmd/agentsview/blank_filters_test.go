@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/dbtest"
 )
 
 func TestCommandsRefuseBlankFilters(t *testing.T) {
@@ -26,6 +27,9 @@ func TestCommandsRefuseBlankFilters(t *testing.T) {
 		{"embeddings activate 1", "store"},
 		{"embeddings retire 1", "store"},
 		{"replica pg vectors drop 1", "target"},
+		{"replica pg vectors list", "target"},
+		{"embeddings build", "store"},
+		{"embeddings list", "store"},
 		{"report usage daily", "since until agent"},
 		{"report usage statusline", "agent"},
 		{"report activity", "project branch agent machine sessions-bucket-start sessions-bucket-end date from to preset"},
@@ -77,12 +81,49 @@ func TestCommandsRefuseListsOfOnlySeparators(t *testing.T) {
 		{"replica pg push", "projects", ","},
 		{"replica pg status", "exclude-projects", " , "},
 		{"session list", "outcome", ",,"},
+		{"session list", "project", ","},
+		{"export sessions", "exclude-project", ","},
+		{"session search x", "in", ","},
+		{"session messages x", "role", ","},
+		{"report usage daily", "agent", ","},
+		{"report usage statusline", "agent", ","},
+		{"report activity", "machine", ","},
+		{"report stats", "agent", ","},
 	} {
 		t.Run(tt.command+" --"+tt.flag, func(t *testing.T) {
 			testDataDir(t)
 			_, err := executeCommand(newRootCommand(),
 				append(strings.Fields(tt.command), "--"+tt.flag, tt.value)...)
 			require.ErrorContains(t, err, "invalid --"+tt.flag+": blank value")
+		})
+	}
+}
+
+func TestCommandsAcceptCommaAsLiteralText(t *testing.T) {
+	for _, tt := range []struct{ command, flag string }{
+		{"prune --dry-run", "first-message"},
+		{"session retries", "error"},
+		{"recall list", "query"},
+	} {
+		t.Run(tt.command+" --"+tt.flag, func(t *testing.T) {
+			dataDir := testDataDir(t)
+			// recall reads through a daemon; the other two open the archive.
+			if strings.HasPrefix(tt.command, "recall") {
+				setRecallTestEnv(t, dataDir)
+			}
+			dbtest.OpenTestDBAt(t, sessionsDBPath(dataDir))
+			out, err := executeCommand(newRootCommand(),
+				append(strings.Fields(tt.command), "--"+tt.flag, ",")...)
+			require.NoError(t, err, out)
+		})
+	}
+}
+
+func TestAgentSetupRefusesBlankAgent(t *testing.T) {
+	for _, command := range []string{"agent setup", "agent setup --mcp=false"} {
+		t.Run(command, func(t *testing.T) {
+			setDoctorMemoryTestEnvironment(t, t.TempDir())
+			requireBlankRefused(t, strings.Fields(command), "agent")
 		})
 	}
 }

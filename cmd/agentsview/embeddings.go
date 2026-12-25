@@ -365,6 +365,9 @@ func newEmbeddingsBuildCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "store"); err != nil {
+				return err
+			}
 			opts.IncludeAutomatedSet = cmd.Flags().Changed("include-automated")
 			return runEmbeddingsBuild(
 				cmd.Context(), cmd.OutOrStdout(), cmd.InOrStdin(), opts,
@@ -405,6 +408,9 @@ func newEmbeddingsListCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "store"); err != nil {
+				return err
+			}
 			return runEmbeddingsList(
 				cmd.Context(), cmd.OutOrStdout(), outputFormat(cmd) == "json", store,
 			)

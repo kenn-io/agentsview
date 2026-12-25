@@ -104,10 +104,15 @@ func newSessionListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankLists(cmd,
+				"project", "exclude-project", "machine", "agent", "outcome",
+				"health-grade",
+			); err != nil {
+				return err
+			}
 			if err := rejectBlankFilters(cmd,
-				"project", "exclude-project", "machine", "agent", "date", "date-from",
-				"date-to", "active-since", "project-key", "branch", "since", "outcome",
-				"health-grade", "model", "label", "pr",
+				"date", "date-from", "date-to", "active-since", "project-key",
+				"branch", "since", "model", "label", "pr",
 			); err != nil {
 				return err
 			}
