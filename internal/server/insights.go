@@ -136,15 +136,19 @@ func insightGenerateClientMessage(
 	msg := err.Error()
 	// Strip raw output and stderr dumps from the client message. When that
 	// would leave only an exit status, the CLI's reason is in stderr, so keep
-	// its start.
+	// its end, where the reason follows any warnings.
 	if idx := strings.Index(msg, "\nraw:"); idx > 0 {
 		msg = msg[:idx]
 	}
 	if idx := strings.Index(msg, "\nstderr:"); idx > 0 {
 		stderr := strings.TrimSpace(msg[idx+len("\nstderr:"):])
 		msg = msg[:idx]
-		if stderr != "" && exitStatusOnlyRE.MatchString(msg) {
-			msg += "\n" + stringutil.SafeTruncate(stderr, insightStderrMaxBytes)
+		// The cut can split a character, and the JSON encoder drops the
+		// whole error event on invalid UTF-8.
+		excerpt := stringutil.SanitizeUTF8(
+			stderr[max(0, len(stderr)-insightStderrMaxBytes):])
+		if excerpt != "" && exitStatusOnlyRE.MatchString(msg) {
+			msg += "\n" + excerpt
 		}
 	}
 	return msg

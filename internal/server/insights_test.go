@@ -1437,21 +1437,27 @@ func TestGenerateCannedInsight_NormalizesFocusBeforeCaching(t *testing.T) {
 
 func TestGenerateInsight_ErrorMessageStderr(t *testing.T) {
 	t.Parallel()
-	long := "Error: not signed in\n" + strings.Repeat("x", 2000) + "tail"
+	// The odd length of the last line makes the cut split an "é".
+	long := "head\n" + strings.Repeat("é", 1000) + "\nError: not signed in."
 	tests := []struct {
 		name, err     string
 		want, notWant string
 	}{
 		{
 			name: "exit status keeps the reason",
-			err:  "copilot CLI failed: exit status 1\nstderr: Error: not signed in",
-			want: `copilot CLI failed: exit status 1\nError: not signed in`,
+			err:  "copilot CLI failed: exit status 1\nstderr: Error: not signed in\nSign in with /login.",
+			want: `copilot CLI failed: exit status 1\nError: not signed in\nSign in with /login.`,
 		},
 		{
-			name:    "long stderr keeps only its start",
+			name:    "long stderr keeps only its end",
 			err:     "gemini failed: exit status 41\nstderr: " + long,
-			want:    "Error: not signed in",
-			notWant: "tail",
+			want:    `é\nError: not signed in.`,
+			notWant: "head",
+		},
+		{
+			name: "invalid UTF-8 is removed",
+			err:  "kiro-cli failed: exit status 1\nstderr: caf\xe9 not signed in",
+			want: `kiro-cli failed: exit status 1\ncaf not signed in`,
 		},
 		{
 			name:    "own reason drops stderr",

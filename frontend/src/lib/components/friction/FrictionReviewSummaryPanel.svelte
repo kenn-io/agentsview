@@ -217,10 +217,12 @@
     color: var(--text-muted);
   }
   .state.error { color: var(--accent-red); }
+  .state.error > span { overflow-wrap: anywhere; }
   .gen-row {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-shrink: 0;
   }
   .agent-typeahead {
     --typeahead-min-width: 96px;
