@@ -72,15 +72,11 @@ func NormalizeRecentFileActivityParams(p RecentFileActivityParams) RecentFileAct
 
 // RecentFileActivity groups matching calls by project and path, newest call
 // first. It excludes trashed sessions and inlines up to MaxCallsPerFile calls.
-func (db *DB) RecentFileActivity(
-	ctx context.Context, p RecentFileActivityParams,
-) (RecentFileActivityResult, error) {
+func (db *DB) RecentFileActivity(ctx context.Context, p RecentFileActivityParams) (RecentFileActivityResult, error) {
 	return db.recentFileActivity(ctx, p, nil)
 }
 
-func (db *DB) recentFileActivity(
-	ctx context.Context, p RecentFileActivityParams, afterDiscover func(),
-) (RecentFileActivityResult, error) {
+func (db *DB) recentFileActivity(ctx context.Context, p RecentFileActivityParams, afterDiscover func()) (RecentFileActivityResult, error) {
 	p = NormalizeRecentFileActivityParams(p)
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
@@ -101,11 +97,10 @@ func (db *DB) recentFileActivity(
 	}
 	b := NewQueryBuilder(dialect, 0)
 	var pairs [][5]string
-	err = ResolveActivityPaths(ctx, p, dialect, tx.QueryContext, func(project, cwd, recorded, key, display string) error {
+	if err = ResolveActivityPaths(ctx, p, dialect, tx.QueryContext, func(project, cwd, recorded, key, display string) error {
 		pairs = append(pairs, [5]string{project, cwd, recorded, key, display})
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return RecentFileActivityResult{}, err
 	}
 	if afterDiscover != nil {
@@ -267,24 +262,19 @@ func matchesActivityPath(display, recorded, search string) bool {
 const fileActivityCopyFrom = `tool_call_files tc CROSS JOIN sessions s INDEXED BY idx_sessions_file_activity ON s.id = tc.session_id`
 
 // ResolveActivityPaths emits all spellings of each matching file that can
-// appear on the requested page, including unchanged paths so the ranking join
-// excludes new path pairs that arrived after discovery.
+// appear on the requested page, so the ranking join excludes later arrivals.
 func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
 	query func(context.Context, string, ...any) (*sql.Rows, error),
 	add func(project, cwd, recorded, resolved, display string) error,
 ) error {
 	b := NewQueryBuilder(dialect, 0)
-	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
-	selectClause := "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path"
-	groupBy := ""
+	from, selectClause, groupBy := "tool_calls tc JOIN sessions s ON s.id = tc.session_id", "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path", ""
 	if dialect.fileActivityCopy {
 		from = fileActivityCopyFrom
 		selectClause = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, COALESCE(MAX(" + dialect.instant("tc.timestamp") + "), '')"
 		groupBy = "\n\t  GROUP BY 1, 2, 3"
 	}
-	rows, err := query(ctx, selectClause+`
-	  FROM `+from+`
-	  `+fileActivityFilters(p, b)+groupBy, b.Args()...)
+	rows, err := query(ctx, selectClause+" FROM "+from+" "+fileActivityFilters(p, b)+groupBy, b.Args()...)
 	if err != nil {
 		return fmt.Errorf("querying recorded paths: %w", err)
 	}
@@ -292,8 +282,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	type pair struct{ project, cwd, recorded, key, display string }
 	var pairs []pair
 	type fileKey struct{ project, path string }
-	matched := make(map[fileKey]bool)
-	fileNewest := make(map[fileKey]string)
+	matched, fileNewest := make(map[fileKey]bool), make(map[fileKey]string)
 	search := foldFilePath(p.Search)
 	for rows.Next() {
 		var project, cwd, recorded, newest string
@@ -308,9 +297,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		key, display := recordedPathKey(recorded, cwd)
 		fk := fileKey{project, key}
 		pairs = append(pairs, pair{project, cwd, recorded, key, display})
-		if newest > fileNewest[fk] {
-			fileNewest[fk] = newest
-		}
+		fileNewest[fk] = max(fileNewest[fk], newest)
 		if matchesActivityPath(display, recorded, search) {
 			matched[fk] = true
 		}
@@ -329,8 +316,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	}
 	// Include every spelling of a matching file in counts and expanded calls.
 	for _, path := range pairs {
-		fk := fileKey{path.project, path.key}
-		if matched[fk] && fileNewest[fk] >= cutoff {
+		if fk := (fileKey{path.project, path.key}); matched[fk] && fileNewest[fk] >= cutoff {
 			if err := add(path.project, path.cwd, path.recorded, path.key, path.display); err != nil {
 				return err
 			}
