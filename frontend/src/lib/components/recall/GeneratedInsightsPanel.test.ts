@@ -54,6 +54,7 @@ const state = vi.hoisted(() => {
       error: null as string | null,
       selectedId: 42 as number | null,
       selectedTaskId: null as string | null,
+      routeInsightId: null as number | null,
       selectedItem: selectedItem as typeof selectedItem | undefined,
       selectedTask: undefined as InsightTask | undefined,
       cancelInFlightReads: mocks.cancelInFlightReads,
@@ -126,6 +127,7 @@ describe("GeneratedInsightsPanel", () => {
     state.store.items = [savedInsight];
     state.store.selectedTask = undefined;
     state.store.selectedId = 42;
+    state.store.routeInsightId = null;
     state.store.selectedItem = state.store.items[0]!;
     state.sessions.agents = [];
     state.sessions.filters.includeOneShot = true;
@@ -287,6 +289,7 @@ describe("GeneratedInsightsPanel", () => {
   });
 
   it("generates from the scope retained in the insights store", async () => {
+    router.params = { tab: "generated", insight: "3" };
     component = mount(GeneratedInsightsPanel, { target: document.body });
     await tick();
 
@@ -298,6 +301,8 @@ describe("GeneratedInsightsPanel", () => {
 
     expect(state.store.setType).toHaveBeenCalledWith("llm_canned");
     expect(mocks.generate).toHaveBeenCalledOnce();
+    // A linked report still loading must not replace the run's result.
+    expect(router.params).toEqual({ tab: "generated" });
   });
 
   it("writes selected reports to the Generated insights deep link", async () => {
@@ -316,9 +321,9 @@ describe("GeneratedInsightsPanel", () => {
   });
 
   it.each([
-    ["a new report", 43],
-    ["a failed generation", null],
-  ])("does not reselect the linked report over %s", async (_, selectedId) => {
+    ["a new report", 43, { tab: "generated", insight: "43" }],
+    ["a failed generation", null, { tab: "generated" }],
+  ])("moves the link along to %s", async (_, selectedId, params) => {
     router.params = { tab: "generated", insight: "42" };
     component = mount(GeneratedInsightsPanel, { target: document.body });
     await tick();
@@ -326,6 +331,21 @@ describe("GeneratedInsightsPanel", () => {
     state.store.selectedId = selectedId;
     await tick();
 
+    expect(router.params).toEqual(params);
+    expect(mocks.select).not.toHaveBeenCalled();
+  });
+
+  it("keeps a newer report when a rebuilt panel sees the old link", async () => {
+    router.params = { tab: "generated", insight: "42" };
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+    await unmount(component);
+
+    state.store.selectedId = 43;
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    expect(router.params).toEqual({ tab: "generated", insight: "43" });
     expect(mocks.select).not.toHaveBeenCalled();
   });
 

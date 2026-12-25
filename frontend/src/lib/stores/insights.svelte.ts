@@ -75,6 +75,9 @@ class InsightsStore {
   items: DbInsight[] = $state([]);
   selectedId: number | null = $state(null);
   selectedTaskId: string | null = $state(null);
+  /** The report the URL last picked. Kept here so a rebuilt panel does not
+   *  pick it again over a newer result. */
+  routeInsightId: number | null = null;
   loading = $state(false);
   /** Why the last list load failed; null after a load succeeds. */
   error: string | null = $state(null);
