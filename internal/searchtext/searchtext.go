@@ -123,22 +123,22 @@ func ContainsPredicate(b SQLiteBuilder, col, pattern string) string {
 // matching the query: the whole phrase, or else the most distinct terms within
 // width bytes. It returns -1 when nothing matches. FTS5 matches other forms of
 // a word, and a phrase across punctuation, so a term marks the text indexed
-// returns for it, or where it occurs when indexed returns none.
+// returns for it. Terms mark where they occur only when that finds no match.
 func Mark(body, phrase string, terms []string, indexed func(term int) []string, width int, before, after string) (string, int) {
 	type hit struct{ start, end, term int }
 	var hits []hit
-	for i, term := range terms {
-		var found [][2]int
-		for _, text := range indexed(i) {
-			spans, _ := termSpans(body, text)
-			found = append(found, spans...)
+	collect := func(texts func(int) []string) {
+		for i := range terms {
+			for _, text := range texts(i) {
+				spans, _ := termSpans(body, text)
+				for _, span := range spans {
+					hits = append(hits, hit{span[0], span[1], i})
+				}
+			}
 		}
-		if len(found) == 0 {
-			found, _ = termSpans(body, strings.TrimRight(term, "*"))
-		}
-		for _, span := range found {
-			hits = append(hits, hit{span[0], span[1], i})
-		}
+	}
+	if collect(indexed); len(hits) == 0 {
+		collect(func(i int) []string { return []string{strings.TrimRight(terms[i], "*")} })
 	}
 	slices.SortFunc(hits, func(a, b hit) int { return cmp.Compare(a.start, b.start) })
 	anchor := -1

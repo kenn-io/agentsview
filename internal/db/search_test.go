@@ -2093,3 +2093,33 @@ func TestSearchMessageSnippetLookupByPrimaryKey(t *testing.T) {
 	}
 	assert.NotContains(t, joined, "message_search_content", joined)
 }
+
+func TestSearchOROperandDoesNotHighlightSubstringMiss(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "s1", "proj")
+	insertMessages(t, d, userMsg("s1", 0, "fileserver "+strings.Repeat("x ", 300)+"zebra"))
+	page, err := d.Search(t.Context(), SearchFilter{Query: `"files" OR "zebra"`, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Contains(t, page.Results[0].Snippet, "<mark>zebra</mark>")
+	assert.NotContains(t, page.Results[0].Snippet, "<mark>files</mark>")
+}
+
+func TestSearchSnippetBalancedMarkupWithEarlierMatch(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "s1", "proj")
+	body := strings.Repeat("p ", 50) + "alpha " + strings.Repeat("q", 55) + " alpha beta " + strings.Repeat("z ", 300)
+	insertMessages(t, d, userMsg("s1", 0, body))
+	page, err := d.Search(t.Context(), SearchFilter{Query: "alpha beta", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	snip := page.Results[0].Snippet
+	assert.Equal(t, strings.Count(snip, "<mark>"), strings.Count(snip, "</mark>"), snip)
+	plain := strings.NewReplacer("<mark>", "", "</mark>", "").Replace(snip)
+	assert.NotContains(t, plain, ">", snip)
+	assert.NotContains(t, plain, "<", snip)
+}

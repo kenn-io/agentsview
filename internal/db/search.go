@@ -567,24 +567,25 @@ func markSnippet(body, phrase, query string, indexed func(operand string) []stri
 	}, snippetPassage, snippetOpen, snippetClose)
 }
 
-// boundSnippet preserves the highlight at offset mark while bounding the complete markup.
+// boundSnippet preserves the highlight at offset mark while bounding the complete
+// markup. It never begins partway through a highlight or its tags.
 func boundSnippet(s string, mark int) string {
 	rendered := snippetMarkup.Replace(s)
 	if len(s) <= snippetMaxBytes {
 		return rendered
 	}
-	start, head := 0, ""
+	start, head := 0, "..."
 	if mark >= 0 {
 		start, _ = SnippetBounds(rendered, mark, mark, ContentSnippetRadius)
 	}
-	if start >= len("...") {
-		head = "..."
-	} else {
-		start = 0
+	if i := strings.LastIndex(s[:start+len(snippetOpen)-1], snippetOpen); i >= 0 && !strings.Contains(s[i:start], snippetClose) {
+		start = i
+	}
+	if start < len("...") {
+		start, head = 0, ""
 	}
 	// Rendered markup is valid UTF-8 and has the same byte lengths as the delimiters.
-	cut := len(textcut.PrefixBytes(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
-	w := s[start : start+cut]
+	w := s[start : start+len(textcut.PrefixBytes(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))]
 	if i := strings.LastIndexByte(w, 0xff); i >= 0 && !strings.HasPrefix(w[i:], snippetOpen) && !strings.HasPrefix(w[i:], snippetClose) {
 		w = w[:i]
 	}
