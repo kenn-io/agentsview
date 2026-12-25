@@ -133,7 +133,7 @@ func contentWordsQuery(pattern string, fold func(string) string) (contentWords, 
 	if containsCJK(pattern) {
 		return contentWords{}, false
 	}
-	natural, err := literalFTSAnalyzer.PrepareNatural(norm.NFC.String(stringutil.LeadingPhraseQuotes(pattern)))
+	natural, err := literalFTSAnalyzer.PrepareNatural(norm.NFC.String(stringutil.StraightPhraseQuotes(pattern)))
 	var q contentWords
 	if err != nil || len(natural.CountTerms) == 0 {
 		return contentWords{}, false

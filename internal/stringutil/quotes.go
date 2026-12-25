@@ -17,14 +17,10 @@ var quoteParts = regexp.MustCompile(
 // isSpace matches what \s does in the browser's copy of this rule.
 func isSpace(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }
 
-// LeadingPhraseQuotes rewrites a query that opens with a quoted phrase so that
-// every phrase in « », “ ” or „ “ uses straight quotes and parses like one typed
-// with them. Text already in straight quotes keeps its marks, and any other
-// query comes back as typed.
-// searchTerms in frontend/src/lib/utils/format.ts applies the same rule.
-func LeadingPhraseQuotes(query string) string {
-	trimmed := strings.TrimSpace(query)
-	straight := quoteParts.ReplaceAllStringFunc(trimmed, func(part string) string {
+// StraightPhraseQuotes rewrites every phrase in « », “ ” or „ “ to use straight
+// quotes, wherever it stands. Text already in straight quotes keeps its marks.
+func StraightPhraseQuotes(query string) string {
+	return quoteParts.ReplaceAllStringFunc(query, func(part string) string {
 		if inner, ok := strings.CutPrefix(part, "«"); ok {
 			return `"` + strings.TrimFunc(strings.TrimSuffix(inner, "»"), isSpace) + `"`
 		}
@@ -33,6 +29,15 @@ func LeadingPhraseQuotes(query string) string {
 		}
 		return lexical.StraightQuotes(part)
 	})
+}
+
+// LeadingPhraseQuotes applies StraightPhraseQuotes to a query that opens with a
+// quoted phrase, so it parses like one typed with straight quotes. Any other
+// query comes back as typed.
+// searchTerms in frontend/src/lib/utils/format.ts applies the same rule.
+func LeadingPhraseQuotes(query string) string {
+	trimmed := strings.TrimSpace(query)
+	straight := StraightPhraseQuotes(trimmed)
 	phrase, quoted := strings.CutPrefix(straight, `"`)
 	// A doubled quote is literal text, so only quotes and spaces mean no phrase.
 	if straight == trimmed || !quoted || strings.TrimLeftFunc(phrase, func(r rune) bool { return r == '"' || isSpace(r) }) == "" {

@@ -135,6 +135,8 @@ func TestSearchContentNaturalPhrasesMatchText(t *testing.T) {
 		[3]string{"separated", "alpha beta then gamma", ""},
 		[3]string{"both", "connection refused server.example", ""},
 		[3]string{"partial", "connection refused", ""},
+		[3]string{"nested", "bug release v2 notes", ""},
+		[3]string{"inner", "bug v2", ""},
 	)
 	for _, tc := range []struct {
 		pattern, mode string
@@ -147,6 +149,9 @@ func TestSearchContentNaturalPhrasesMatchText(t *testing.T) {
 		{`"connection refused" server.example`, "fts", []wordHit{{"both", "message", 3}, {"partial", "message", 2}}},
 		{`missing "rounding of invoices"`, "fts", []wordHit{{"phrase", "message", 3}}},
 		{"alpha “beta gamma”", "", []wordHit{{"curly", "message", 3}}},
+		{"bug «release “v2” notes»", "", []wordHit{{"nested", "message", 4}}},
+		{"bug «release “v2” notes»", "fts", []wordHit{{"nested", "message", 4}}},
+		{"bug «release “v2” notes»", "hybrid", []wordHit{{"nested", "message", 4}}},
 	} {
 		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: tc.pattern, Mode: tc.mode, KeywordOnly: tc.mode == "hybrid"})
 		require.NoError(t, err)
