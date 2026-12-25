@@ -190,6 +190,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	277: {}, // Restore Claude fast pricing from stored usage at open.
 	278: {parser.AgentQwenPaw},
 	279: {parser.AgentCline, parser.AgentGoose, parser.AgentForge, parser.AgentRooCode, parser.AgentZCode, parser.AgentKiloLegacy, parser.AgentQwen, parser.AgentCopilot},
+	280: {parser.AgentQwen},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
