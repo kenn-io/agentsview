@@ -1153,10 +1153,22 @@ filters and exempts child sessions from the one-shot exclusion.
 
 You cannot combine `--regex`, `--fts`, `--semantic`, and `--hybrid`. `--fts`
 is the fastest mode on large archives, though it searches message bodies only.
-Substring (the default) and regex modes also scan `tool_calls.input_json`,
-`tool_calls.result_content`, and `tool_result_events` rows. `--failed`
-(`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
-ClickHouse in substring and regex modes only; passing them with other modes or
+Substring (the default), literal, and regex modes also scan `tool_calls.input_json`,
+`tool_calls.result_content`, and `tool_result_events` rows.
+
+Some agents, including Aider, gptme, and Pi, record tool output as separate user
+or assistant messages with no tool name or status. Substring, literal, and regex
+searches return that output as `tool_result`, so `--in tool_result` finds it and
+`--in messages` does not. `--failed`, `--tool`, `--operation`, `--fts`,
+`--semantic`, `--hybrid`, and HTTP `mode=terms` skip it. A command typed with
+`!` in Pi stays searchable as a message and doesn’t count as a prompt.
+
+Attached files, and shell output that some agents save under the `tool` role,
+count as messages. Substring, literal, regex, `--fts`, and `mode=terms` searches
+find them; `--semantic` and `--hybrid` do not.
+
+`--failed` (`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
+ClickHouse in substring, literal, and regex modes only; passing them with other modes or
 incompatible `--in` sources returns HTTP 400, and remote `--server` queries
 require API version 55 or later. `--semantic` and
 `--hybrid` require an embedding index and return a single ranked page (passing
