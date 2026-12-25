@@ -294,7 +294,6 @@ class SessionsStore {
     this.total = 0;
     this.listedFilters = "";
     this.listedPages = 0;
-    this.requestedPages = 0;
   }
 
   attachSidebar(): () => void {
@@ -509,7 +508,6 @@ class SessionsStore {
     } catch (error) {
       if (this.loadVersion !== version) return;
       this.sidebarPageFailed = false;
-      // A restarted server rejects the cursors it issued before.
       if (isInvalidCursor(error)) return this.load({ force: true });
       // A rejected filter has no matching rows; showing the previous
       // filter's rows under it would mislabel them.
