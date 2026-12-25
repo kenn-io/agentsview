@@ -270,7 +270,7 @@ func TestSearchContentCJKQuotedTerms(t *testing.T) {
 		want     []wordHit
 	}{
 		{
-			patterns: []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`, `崩溃 修复 "" "login page"`},
+			patterns: []string{`崩溃 修复 "login page"`, `“login page” 修复 "崩溃"`, `崩溃 修复 "" "login page"`, `«login page» 修复 "崩溃"`},
 			records:  [][2]string{{"both", "修复崩溃时出现 login page 错误"}, {"split", "修复崩溃时出现 login on page 错误"}},
 			want:     []wordHit{{"both", "message", 4}},
 		},

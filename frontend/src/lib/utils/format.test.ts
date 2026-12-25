@@ -222,6 +222,22 @@ describe("highlightTerms", () => {
     ]);
   });
 
+  it("reads a leading phrase in other quote marks like one in double quotes", () => {
+    for (const query of ["«goldmark v2»", "“goldmark v2”", "«\u00a0goldmark v2\u202f»"]) {
+      expect(highlightTerms("the goldmark v2 api", query)).toEqual([
+        { text: "the ", match: false },
+        { text: "goldmark v2", match: true },
+        { text: " api", match: false },
+      ]);
+    }
+    expect(highlightTerms("fix «bug» now", "fix «bug»")).toEqual([
+      { text: "fix", match: true },
+      { text: " ", match: false },
+      { text: "«bug»", match: true },
+      { text: " now", match: false },
+    ]);
+  });
+
   it("uses phrase syntax only when the query starts with a quote, like the backend", () => {
     // Not leading: every word is literal, quotes included.
     expect(highlightTerms('fix "bug" here; fix bug', 'fix "bug"')).toEqual([

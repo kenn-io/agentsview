@@ -77,6 +77,21 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 			[]wordHit{{"tool", "tool_result", 0}},
 		},
 		{
+			"guillemets quote the whole substring",
+			ContentSearchFilter{Pattern: `«invoice rounding decision»`},
+			[]wordHit{{"tool", "tool_result", 0}},
+		},
+		{
+			"spaces just inside guillemets are not part of the substring",
+			ContentSearchFilter{Pattern: "«\u00a0invoice rounding decision\u202f»"},
+			[]wordHit{{"tool", "tool_result", 0}},
+		},
+		{
+			"closing curly quotes on both sides",
+			ContentSearchFilter{Pattern: `”invoice rounding decision”`},
+			[]wordHit{{"tool", "tool_result", 0}},
+		},
+		{
 			"curly quotes also delimit tool-only substrings",
 			ContentSearchFilter{Pattern: `“invoices need”`, Sources: []string{"tool_result"}},
 			[]wordHit{{"curly-tool", "tool_result", 0}},

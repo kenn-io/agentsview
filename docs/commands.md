@@ -2797,6 +2797,11 @@ searches use `--include-children`. The human-readable table includes an `AGE`
 column built from each match's timestamp so you can spot recent evidence
 without opening the session, and matches without a usable timestamp show `—`.
 
+A phrase in `« »`, `“ ”`, or `„ “` searches like one in straight quotes, so
+`'«release notes»'` finds what `'"release notes"'` finds. The command palette,
+`--fts`, and hybrid search read it that way when the query opens with it. Regex,
+literal, and terms modes match the marks as typed.
+
 Use `--failed` to search only tool results recorded as failed, and
 `--tool <name>` to search only the inputs and results of one exact tool name,
 for example `agentsview session search 'error TS2322' --failed --tool Bash`.

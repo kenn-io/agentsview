@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/sessionwatch"
 	"go.kenn.io/agentsview/internal/signals"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/t3code"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -1143,10 +1144,10 @@ func (b *directBackend) Search(
 		DateFrom: req.DateFrom,
 		DateTo:   req.DateTo,
 		Timezone: timezone,
-		// Pass the query through untouched. db.Search prepares it itself,
-		// and pre-quoting here made every Chinese query look like an
-		// explicit FTS5 expression, which skipped word segmentation.
-		Query:   query,
+		// Only rewrite a leading phrase's quote marks. db.Search prepares the
+		// query itself, and pre-quoting here made every Chinese query look
+		// like an explicit FTS5 expression, which skipped word segmentation.
+		Query:   stringutil.LeadingPhraseQuotes(query),
 		Project: project,
 		Sort:    req.Sort,
 		Cursor:  req.Cursor,
@@ -1505,6 +1506,10 @@ func (b *directBackend) SearchContent(
 		RevealSecrets: req.Reveal,
 		Limit:         req.Limit,
 		Cursor:        req.Cursor,
+	}
+	// The other modes match quote marks as typed.
+	if req.Mode == "fts" || req.Mode == "hybrid" {
+		filter.Pattern = stringutil.LeadingPhraseQuotes(req.Pattern)
 	}
 	var page db.ContentSearchPage
 	candidateTruncated := false

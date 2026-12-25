@@ -122,15 +122,29 @@ export interface HighlightSegment {
  * occurrences of the query's words (two or more characters). Used to
  * emphasize matches when a backend returns snippets without <mark> tags.
  */
+/** The browser's copy of LeadingPhraseQuotes in internal/stringutil/quotes.go. */
+function leadingPhraseQuotes(query: string): string {
+  if (query.startsWith('"')) return query;
+  const straight = query
+    .replace(/«\s*([^«»"“”„]*[^«»"“”„\s])\s*»/g, "«$1»")
+    .replace(/[“”„]/g, '"')
+    // As in kit's StraightQuotes, a pair inside a quoted phrase stays.
+    .replace(/"[^"]*"?|«([^«»"]*)»/g, (match, inner?: string) =>
+      inner === undefined ? match : `"${inner}"`,
+    );
+  return /^"\s*[^"\s]/.test(straight) ? straight : query;
+}
+
 /**
  * Split a search query into terms the way the backend does (see
  * PrepareFTSQuery and FTSTerms in internal/db/search.go): a query that starts
- * with a double quote uses FTS syntax, where quoted runs are single terms and
- * a doubled quote inside one is a literal quote; any other query is literal
- * whitespace-separated words, quotes included.
+ * with a phrase in « », “ ” or „ “ reads like one in double quotes. A query
+ * that starts with a double quote uses FTS syntax, where quoted runs are single
+ * terms and a doubled quote inside one is a literal quote; any other query is
+ * literal whitespace-separated words, quotes included.
  */
 function searchTerms(raw: string): string[] {
-  const query = raw.trim();
+  const query = leadingPhraseQuotes(raw.trim());
   if (!query.startsWith('"')) return query.split(/\s+/).filter(Boolean);
   const terms: string[] = [];
   let current = "";

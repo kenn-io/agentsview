@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/textmatch"
 	"golang.org/x/text/unicode/norm"
 )
@@ -171,7 +172,11 @@ func isWordBreak(r rune) bool { return isSeparator(r) && !unicode.IsMark(r) }
 
 // unquoteContentSearch returns the text inside a single fully quoted query.
 func unquoteContentSearch(pattern string) (string, bool) {
-	runes := []rune(strings.TrimSpace(pattern))
+	trimmed := strings.TrimSpace(pattern)
+	if strings.HasPrefix(trimmed, "«") || strings.HasPrefix(trimmed, "”") {
+		trimmed = stringutil.LeadingPhraseQuotes(trimmed)
+	}
+	runes := []rune(trimmed)
 	if len(runes) < 2 {
 		return pattern, false
 	}
