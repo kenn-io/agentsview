@@ -31,9 +31,22 @@ func TestQwenUsageAcrossMidnight(t *testing.T) {
 	engine := sync.NewEngine(ctx, d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {root}}, Machine: "local"})
 	require.NoError(t, os.WriteFile(path, []byte(first+rest), 0o644))
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
-	for day, cost := range map[string]int{"2026-12-15": 596, "2026-12-16": 298} {
-		daily, err := d.GetDailyUsage(ctx, db.UsageFilter{From: day, To: day, Timezone: "UTC"})
-		require.NoError(t, err)
-		assert.EqualValues(t, cost, daily.Totals.TotalCost.Microdollars, day)
+	assertCosts := func() {
+		for day, cost := range map[string]int{"2026-12-15": 596, "2026-12-16": 298} {
+			daily, err := d.GetDailyUsage(ctx, db.UsageFilter{From: day, To: day, Timezone: "UTC"})
+			require.NoError(t, err)
+			assert.EqualValues(t, cost, daily.Totals.TotalCost.Microdollars, day)
+		}
 	}
+	assertCosts()
+
+	// A shortened transcript keeps the archived reply, so it must keep
+	// the bill for every request in that reply.
+	require.NoError(t, os.WriteFile(path, []byte(first), 0o644))
+	require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
+	messages, err := d.GetAllMessages(ctx, "qwen:turn")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "Done.", messages[1].Content)
+	assertCosts()
 }
