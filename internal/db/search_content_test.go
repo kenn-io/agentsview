@@ -1868,6 +1868,22 @@ func TestSearchContentSubstringUnicodeCase(t *testing.T) {
 	assert.Empty(t, page.Matches)
 }
 
+func TestSearchContentToolTextASCIITermCase(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{{
+		Role: "assistant", HasToolUse: true,
+		ToolCalls: []ToolCall{{
+			ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"ls İstanbul"}`, ResultContent: "273 \u212Aelvin",
+		}},
+	}})
+	for pattern, source := range map[string]string{"istanbul": "tool_input", "kelvin": "tool_result"} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, SessionID: "demo", Sources: []string{source}})
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, 1, pattern)
+	}
+}
+
 func TestSubstringContainsPredicateSQLite(t *testing.T) {
 	d := testDB(t)
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)

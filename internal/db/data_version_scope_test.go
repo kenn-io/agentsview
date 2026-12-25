@@ -275,7 +275,7 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 func TestFoldedSearchCompatibilityVersion(t *testing.T) {
 	t.Parallel()
 	// Older binaries lack the function the folded search triggers call.
-	providers := ScopedDataVersionProviders(279, 280)
+	providers := ScopedDataVersionProviders(282, 283)
 	require.NotNil(t, providers)
 	require.Empty(t, providers)
 }
