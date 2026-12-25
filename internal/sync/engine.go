@@ -4929,6 +4929,10 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		return SyncStats{Aborted: true}, metrics, 0, eligibility, nil, err
 	}
 	ctx = e.parsePolicyContext(ctx)
+	if force {
+		// Lost events can hide a rewrite that append-trust would keep stale.
+		defer e.checkpointAudit.Store(e.checkpointAudit.Swap(true))
+	}
 	op := e.operationDiagnostics.active.Load()
 	op.beginReconciliation()
 	defer func() { op.reconciled(stats) }()
@@ -6379,9 +6383,10 @@ func (e *Engine) rehydrateReconciliationPage(
 	e.refreshReconciliationPageContainerCaptures(page)
 	files := make([]parser.DiscoveredFile, 0, len(page))
 	for _, candidate := range page {
-		// Codex-format freshness checks verify content, so re-parsing is only
-		// needed where they find a change. Other providers can rewrite a
-		// source without moving what their checks compare.
+		// A forced pass verifies Codex-format content through the checkpoint
+		// audit, so re-parsing is only needed where that finds a change. Other
+		// providers can rewrite a source without moving what their checks
+		// compare.
 		forceCandidate := force && !isCodexFormatAgent(candidate.Provider)
 		provider := providers[candidate.Provider]
 		if provider == nil {
