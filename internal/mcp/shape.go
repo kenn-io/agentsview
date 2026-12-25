@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/textcut"
 )
 
@@ -60,7 +59,7 @@ func truncate(s string, maximum int) (string, bool) {
 	if maximum <= 0 {
 		return s, false
 	}
-	prefix := stringutil.TruncateRunes(s, maximum, "")
+	prefix := wholePrefix(s, maximum)
 	return prefix, len(prefix) < len(s)
 }
 

@@ -259,6 +259,14 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 			},
 		},
 		{
+			// Saved before friction-v9, which cut at 200 runes with no marker.
+			name: "unmarked_workaround_credential", secret: "s3cretP4ss", kept: "I'll use the admin login for now",
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now",
+				Text: friction.TruncateRunes("I'll use the admin login for now "+strings.Repeat("x", 140)+" "+url, 200),
+			},
+		},
+		{
 			name: "uncut_long_workaround", kept: "for now, keep the last word",
 			sig: friction.Signal{
 				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now",

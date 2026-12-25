@@ -1179,7 +1179,7 @@ func (t *toolset) getMessageBodyContinuation(
 	if cursor.Offset >= len(runes) {
 		return nil, getMessagesOut{}, errors.New("invalid body_cursor offset")
 	}
-	end := min(cursor.Offset+maxChars, len(runes))
+	end := cursor.Offset + utf8.RuneCountInString(wholePrefix(string(runes[cursor.Offset:]), maxChars))
 	mo := messageOut{
 		Ordinal: message.Ordinal, Role: message.Role, Content: string(runes[cursor.Offset:end]),
 		Timestamp: message.Timestamp, Model: message.Model, HasToolUse: message.HasToolUse,

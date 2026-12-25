@@ -1816,7 +1816,7 @@ func TestReadClaudePersistedToolResultKeepsCharacterAtCapWhole(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, got, head+persistedToolResultTruncatedSuffix, "kept %d bytes", len(got))
+	assert.Equal(t, head+persistedToolResultTruncatedSuffix, got, "kept %d bytes", len(got))
 }
 
 func TestReadClaudePersistedToolResultTruncatesOversizedFile(

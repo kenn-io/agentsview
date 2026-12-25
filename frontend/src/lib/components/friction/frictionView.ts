@@ -106,7 +106,7 @@ export function sessionLabel(id: string, sessions: FrictionSessions | null | und
   if (info.display_name) return info.display_name;
   const preview = normalizeMessagePreview(info.first_message).replace(/\s+/g, " ").trim();
   if (preview) {
-    return truncate(preview, SESSION_LABEL_CHARS + 1);
+    return truncate(preview, SESSION_LABEL_CHARS + 1).replace(/ …$/, "…");
   }
   return info.project || id;
 }
