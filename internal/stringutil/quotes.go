@@ -10,7 +10,8 @@ import (
 
 // quoteParts matches text in straight quotes, which keeps its marks, text from a
 // curly mark to the next one, and a « » pair without the spaces French puts just
-// inside it. Curly marks inside a « » pair are part of its phrase.
+// inside it. Curly marks inside a « » pair stay as typed here, but ranked word
+// search reads them as phrase quotes.
 var quoteParts = regexp.MustCompile(
 	`"[^"]*"?|[“”„][^“”„"]*[“”„]?|«[\s\p{Z}]*([^«»"]*[^«»"\s\p{Z}])[\s\p{Z}]*»`)
 
