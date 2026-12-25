@@ -13,6 +13,7 @@ import (
 
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 const (
@@ -139,11 +140,11 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	// The search indexes hold this fold, so every writer needs it.
-	if err := conn.RegisterFunc("agentsview_fold_text", foldStored, true); err != nil {
+	if err := conn.RegisterFunc("agentsview_fold_text", textmatch.Fold, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_text_contains", func(text, folded string) bool {
-		return strings.Contains(foldStored(text), folded)
+		return strings.Contains(textmatch.Fold(text), folded)
 	}, true); err != nil {
 		return err
 	}

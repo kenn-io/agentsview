@@ -13,46 +13,6 @@ import (
 // Ordinary text matches under textmatch's rule. Tool input and output ignore
 // case only, and regex and literal searches match as typed.
 
-// asciiGap is the longest ASCII stretch kept inside one textmatch.Fold call, so
-// text that alternates scripts doesn't pay for a call per word.
-const asciiGap = 32
-
-// foldStored is textmatch.Fold with a shortcut for ASCII stretches, where
-// folding only lowercases. A cut next to an ASCII byte keeps every letter with
-// its accents.
-func foldStored(text string) string {
-	nonASCII := func(from int) int {
-		for from < len(text) && text[from] < utf8.RuneSelf {
-			from++
-		}
-		return from
-	}
-	i := nonASCII(0)
-	if i == len(text) {
-		return strings.ToLower(text)
-	}
-	var out strings.Builder
-	out.Grow(len(text))
-	done := 0
-	for i < len(text) {
-		// An accent can belong to the ASCII letter before it.
-		start := max(done, i-1)
-		end := i
-		for i < len(text) && i-end <= asciiGap {
-			for i < len(text) && text[i] >= utf8.RuneSelf {
-				i++
-			}
-			end = i
-			i = nonASCII(i)
-		}
-		out.WriteString(strings.ToLower(text[done:start]))
-		out.WriteString(textmatch.Fold(text[start:end]))
-		done = end
-	}
-	out.WriteString(strings.ToLower(text[done:]))
-	return out.String()
-}
-
 // TextSpan locates pattern in ordinary text and returns the byte range of the
 // whole letters that matched.
 func TextSpan(text, pattern string) (int, int, bool) {

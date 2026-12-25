@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
@@ -28,20 +27,6 @@ func TestTextFoldRuleMatchesIndexVersions(t *testing.T) {
 	}
 	assert.Equal(t, "5314e2a81477c629a17fd6b2fd584503e04ebdc9524032d037549b672452ad28",
 		hex.EncodeToString(hash.Sum(nil)))
-}
-
-func TestFoldStoredMatchesTextMatchFold(t *testing.T) {
-	long := strings.Repeat("Plain Words ", 8)
-	texts := []string{
-		"", long, "E\u0301COLE " + long, long + "Zoe\u0308", "A <\u0338 B",
-		"Straße — " + long + "ＡＢＣ → ОТЧЁТ, и\u0306, ǅ, İ", "bad \xff\xfe Byte",
-	}
-	for _, e := range textmatchtest.Examples() {
-		texts = append(texts, e.Text, long+e.Text+long+e.Query)
-	}
-	for _, text := range texts {
-		assert.Equal(t, textmatch.Fold(text), foldStored(text), "%q", text)
-	}
 }
 
 func TestRecallListFollowsTextMatchExamples(t *testing.T) {

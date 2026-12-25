@@ -155,7 +155,7 @@ func (q contentWords) snippetTerm() string { return strings.Join(q.terms, " OR "
 // order under textmatch's rule, with only punctuation or space between them.
 func phraseMatch(body, phrase string) bool {
 	want := strings.FieldsFunc(textmatch.Fold(phrase), isSeparator)
-	have := strings.FieldsFunc(foldStored(body), isSeparator)
+	have := strings.FieldsFunc(textmatch.Fold(body), isSeparator)
 	for i := 0; i+len(want) <= len(have); i++ {
 		if slices.Equal(have[i:i+len(want)], want) {
 			return true
