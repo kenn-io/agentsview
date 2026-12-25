@@ -3390,6 +3390,47 @@ func TestImportChatGPTArchivedRequests(t *testing.T) {
 	}
 }
 
+func TestImportChatGPTArchivedImageRequestWithoutImageFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, prompt, later string }{
+		{"same prompt", "Draw a cat", "Draw a cat"},
+		{"curly quotes", "Draw a “cat”", "Draw a “cat”"},
+		{"changed prompt", "Draw a cat", "Draw a dog"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "code", tc.prompt}, {"tool", "multimodal_text", "image"}}
+			old := strings.Replace(chatGPTChainConvID(chatGPTSyncID, nodes...), `"text":"image"`, `"parts":[{"content_type":"image_asset_pointer","asset_pointer":"file-service://file-cat"}]`, 1)
+			f := newChatGPTReplaceFixture(t, "[]")
+			f.write(t, old)
+			asset := filepath.Join(f.dir, "file-cat.png")
+			require.NoError(t, os.WriteFile(asset, []byte("\x89PNG\r\n\x1a\ncat"), 0o644))
+			require.Equal(t, 1, f.importWith(t, f.d).Imported)
+			before, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+			require.NoError(t, err)
+			require.Len(t, before, 2)
+
+			require.NoError(t, os.Remove(asset))
+			later := strings.Replace(old, `"role":"assistant"}`, `"role":"assistant"},"recipient":"dalle"`, 1)
+			f.write(t, strings.Replace(later, tc.prompt, tc.later, 1))
+			stats := f.importWith(t, f.d)
+			after, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+			require.NoError(t, err)
+			require.Len(t, after, 2)
+			if tc.prompt != tc.later {
+				require.Len(t, stats.Refusals, 1)
+				assert.Equal(t, before[1].Content, after[1].Content)
+				assert.Empty(t, after[1].ToolCalls)
+				return
+			}
+			require.Empty(t, stats.Refusals)
+			assert.Equal(t, chatGPTImageLink.FindString(before[1].Content), after[1].Content)
+			require.Len(t, after[1].ToolCalls, 1)
+			assert.Equal(t, "dalle", after[1].ToolCalls[0].ToolName)
+		})
+	}
+}
+
 func TestImportChatGPTArchivedImageRequestRestoresImage(t *testing.T) {
 	t.Parallel()
 	nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "code", "Draw a cat"}, {"tool", "multimodal_text", "image"}}

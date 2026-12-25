@@ -375,7 +375,7 @@ func buildChatGPTMessages(
 				pm.PriorContent = content
 				pm.Content, pm.ContentLength = "", 0
 				pm.HasToolUse = true
-				pm.ToolCalls = []ParsedToolCall{chatGPTRequest(msg, cmp.Or(assembleFallbackParts(msg.Content.Parts), content))}
+				pm.ToolCalls = []ParsedToolCall{chatGPTRequest(msg, content)}
 			}
 			msgs = append(msgs, pm)
 			lastAsstID = len(msgs) - 1

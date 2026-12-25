@@ -494,6 +494,7 @@ func upsertChatGPTConversation(
 	}
 	if !sync { // Sync has already restored the archived images.
 		keepChatGPTResultImages(&result, archived)
+		keepChatGPTPromptImages(result.Messages, archived)
 	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session

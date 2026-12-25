@@ -463,6 +463,24 @@ func keepChatGPTResultImages(result *parser.ParseResult, archived []db.Message) 
 	}
 }
 
+// keepChatGPTPromptImages restores archived images on tool requests whose
+// stored text still holds the prompt, so an export without the image files can
+// move the prompt into the call.
+func keepChatGPTPromptImages(incoming []parser.ParsedMessage, archived []db.Message) {
+	find := archivedChatGPTTurns(archived)
+	for i := range incoming {
+		message := &incoming[i]
+		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
+		if !ok || len(message.ToolCalls) == 0 ||
+			!db.RestoresImages(message.PriorContent, stored.Content) &&
+				!db.RestoresImages(parser.NormalizeUnicode(message.PriorContent), stored.Content) {
+			continue
+		}
+		fillChatGPTImages(message, chatGPTImage.FindAllString(stored.Content, -1))
+		message.PriorContent = stored.Content
+	}
+}
+
 var chatGPTImage = regexp.MustCompile(`\[image unavailable\]|` + chatGPTImageLink.String())
 
 // copyChatGPTImages copies images kept in the parse without voice transcripts
