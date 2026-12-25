@@ -28,10 +28,6 @@ func extractCompactBoundaryOrdinals(messages []db.Message) []int {
 	return ingest.ExtractCompactBoundaryOrdinals(messages)
 }
 
-func extractMostCommonModel(messages []db.Message) string {
-	return ingest.ExtractMostCommonModel(messages)
-}
-
 func extractLastMessageRole(messages []db.Message) (role, content string) {
 	return ingest.ExtractLastMessageRole(messages)
 }

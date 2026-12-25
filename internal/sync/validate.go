@@ -11,21 +11,11 @@ const maxPlausibleTokens = db.MaxPlausibleTokens
 
 type validationStats = db.ValidationStats
 
-func validateAndSanitize(
-	s *db.Session, msgs []db.Message, events []db.UsageEvent,
-) validationStats {
-	return db.ValidateAndSanitize(s, msgs, events)
-}
-
 func validateAndSanitizeContext(
 	ctx context.Context,
 	s *db.Session, msgs []db.Message, events []db.UsageEvent,
 ) (validationStats, error) {
 	return db.ValidateAndSanitizeContext(ctx, s, msgs, events)
-}
-
-func sanitizeSession(s *db.Session) validationStats {
-	return db.SanitizeSession(s)
 }
 
 func clampedTokens(v int) int {
