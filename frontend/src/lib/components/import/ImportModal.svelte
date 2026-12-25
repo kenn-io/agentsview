@@ -542,7 +542,7 @@
   >
     {#if shownResult}
       <!-- ── Results ── -->
-      <div class="result-view">
+      <div class="result-view" class:listed={shownResult.refusals?.length}>
         <div class="result-check">
           <FileCheckIcon size="32" strokeWidth="1.5" aria-hidden="true" />
         </div>
@@ -1205,9 +1205,40 @@
     margin: 8px 0 4px;
   }
 
+  /* With a list below, the counts share its edges. */
+  .result-view.listed {
+    padding-bottom: 0;
+  }
+
+  .listed .result-stats {
+    align-self: stretch;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: var(--space-4);
+  }
+
+  /* A long translated label widens its column instead of spilling out. */
+  .listed .stat {
+    min-width: auto;
+    padding-inline: var(--space-2);
+    text-align: center;
+  }
+
+  /* Four columns are narrow on a phone. */
+  @media (max-width: 640px) {
+    .listed .result-stats {
+      gap: var(--space-2);
+    }
+
+    .listed .stat-lbl {
+      letter-spacing: 0;
+    }
+  }
+
   .refusal-note {
     align-self: stretch;
-    margin: var(--space-2) 0 0;
+    margin: var(--space-5) 0 0;
   }
 
   .refusals {
@@ -1225,6 +1256,10 @@
     gap: var(--space-4);
     padding: var(--space-4) 0;
     border-top: 1px solid var(--border-muted);
+  }
+
+  .refusals li:last-child {
+    padding-bottom: 0;
   }
 
   .refusal-text {
