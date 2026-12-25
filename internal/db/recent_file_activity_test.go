@@ -136,7 +136,7 @@ func TestRecentFileActivityPathJoinWithStaleStats(t *testing.T) {
 		p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
 		query := BuildRecentFileActivityQuery(p, b, b.Add(`[["p","/a","main.go","/a/main.go","/a/main.go"]]`))
 		plan := queryPlanOf(t, reader, query, b.Args()...)
-		assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*cwd=\?`, plan, "copy=%t", useCopy)
+		assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*project=\? AND cwd=\? AND recorded=\?`, plan, "copy=%t", useCopy)
 	}
 }
 

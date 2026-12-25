@@ -245,7 +245,7 @@ func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
 		projectClause = "AND " + pred
 	}
 	return `WHERE ` + categoryClause + `
-    AND tc.file_path IS NOT NULL AND tc.file_path <> ''
+    AND tc.file_path <> ''
     AND s.deleted_at IS NULL
     ` + projectClause
 }
