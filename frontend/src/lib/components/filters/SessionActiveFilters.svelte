@@ -8,6 +8,7 @@
     agentColor,
     agentLabel,
   } from "../../utils/agents.js";
+  import { parseTerminationStatuses, terminationStatusLabel } from "../../utils/terminationStatus.js";
   import RemovableFilterChip from "./RemovableFilterChip.svelte";
 
   interface Props {
@@ -39,6 +40,9 @@
       token,
       label: branchTokenLabel(token, m.shared_no_branch()),
     })),
+  );
+  const selectedStatuses = $derived(
+    parseTerminationStatuses(sessions.filters.termination),
   );
 
   // Label, pull request, and message count filters narrow only the session
@@ -90,6 +94,10 @@
 
   function removeBranchTitle(label: string): string {
     return m.shared_active_filters_remove_branch({ branch: label });
+  }
+
+  function removeStatusTitle(status: string): string {
+    return m.analytics_filters_remove_status({ status: terminationStatusLabel(status) });
   }
 
   function removeAgent(agent: string) {
@@ -150,6 +158,15 @@
           style:background={agentColor(agent)}
         ></span>
         {agentLabel(agent)}
+      </RemovableFilterChip>
+    {/each}
+
+    {#each selectedStatuses as status (status)}
+      <RemovableFilterChip
+        onclick={() => sessions.toggleTerminationStatus(status)}
+        title={removeStatusTitle(status)}
+      >
+        {m.analytics_filters_status({ status: terminationStatusLabel(status) })}
       </RemovableFilterChip>
     {/each}
 

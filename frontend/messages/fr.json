@@ -394,11 +394,11 @@
   "subagent_inline_label": "Session de sous-agent",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} message",
-        "countPlural=other": "{count} messages"
+        "countPlural=one": "{countLabel} message",
+        "countPlural=other": "{countLabel} messages"
       }
     }
   ],
@@ -408,6 +408,8 @@
   "shared_failed_to_load": "Échec du chargement",
   "subagent_inline_loading": "Chargement...",
   "subagent_inline_no_messages": "Aucun message",
+  "subagent_inline_first_messages": "{shown} premiers messages sur {total}",
+  "subagent_inline_first_messages_no_total": "{shown} premiers messages",
   "skill_block_label": "Skill\u202f: {name}",
   "tool_block_copy_input": "Copier l'entrée",
   "tool_block_copied_input": "Entrée copiée",
@@ -683,9 +685,6 @@
   "analytics_summary_messages_per_session": "Messages/session",
   "analytics_summary_median_p90": "méd {median} / p90 {p90}",
   "analytics_summary_concentration": "Concentration",
-  "analytics_status_active": "Active",
-  "analytics_status_stale": "Dormante",
-  "analytics_status_unclean": "Interrompue",
   "analytics_filters_clear_date": "Effacer le filtre de date",
   "analytics_filters_remove_status": "Retirer {status} du filtre d'état",
   "analytics_filters_status": "État\u202f: {status}",

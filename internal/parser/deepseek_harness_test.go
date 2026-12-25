@@ -1858,7 +1858,10 @@ func deepSeekHarnessV4Fixture(id string) []any {
 	replacement := records[len(records)-1]
 	records = records[:len(records)-1]
 	records = append(records[:14], append([]any{developer, replacement}, records[14:]...)...)
-	for _, kind := range []string{"workspace/changes", "image/offload", "working-directory/change"} {
+	for _, kind := range []string{
+		"workspace/changes", "image/offload", "working-directory/change",
+		"environment/change", "workspace-root/change", "action-cards/decision",
+	} {
 		records = append(records, deepSeekHarnessFixtureEvent(0, kind, map[string]any{}, nil))
 	}
 	for index, record := range records[1:] {
