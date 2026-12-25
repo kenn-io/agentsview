@@ -901,7 +901,7 @@ func TestDeleteFilesNilPath(t *testing.T) {
 	assert.Equal(t, int64(0), reclaimed)
 }
 
-func prunablePaths(t *testing.T, sessions []db.Session) []string {
+func prunablePaths(t *testing.T, sessions []db.Session) []pruneFile {
 	t.Helper()
 	paths, err := pruneFilePaths(sessions, nil)
 	require.NoError(t, err)
@@ -988,7 +988,7 @@ func TestPrunerKeepsChangedTranscript(t *testing.T) {
 			if stage == "deletion" {
 				candidates, err := d.FindPruneCandidates(t.Context(), filter)
 				require.NoError(t, err)
-				files := pruneFilePaths(candidates, nil)
+				files := prunablePaths(t, candidates)
 				require.Len(t, files, 1)
 				change()
 				require.NoError(t, p.deleteCandidates(t.Context(), candidates, files, nil))
