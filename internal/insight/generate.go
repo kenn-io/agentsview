@@ -245,26 +245,11 @@ func runAgentCLI(
 	_, _ = io.Copy(io.Discard, stdout)
 	stderrText := <-stderrDone
 	err := <-done
-	if onlyWaitDelay(err) {
+	if errors.Is(err, exec.ErrWaitDelay) {
 		// The agent succeeded and left a helper holding its output.
 		err = nil
 	}
 	return stderrText, err
-}
-
-// onlyWaitDelay reports whether exec.ErrWaitDelay is all that err holds.
-// processtree.Run joins even a lone error, and errors.Is would also match one
-// joined with a cleanup failure.
-func onlyWaitDelay(err error) bool {
-	joined, ok := errors.AsType[interface {
-		error
-		Unwrap() []error
-	}](err)
-	if !ok {
-		return false
-	}
-	errs := joined.Unwrap()
-	return len(errs) == 1 && errors.Is(errs[0], exec.ErrWaitDelay)
 }
 
 // generateClaude invokes `claude -p --output-format json`.
