@@ -1899,6 +1899,7 @@
   "import_refusal_diverged": "Modifie des messages de la copie archivée",
   "import_refusal_shorter_export": "Contient moins de messages que la copie archivée",
   "import_refusal_trashed": "Dans la corbeille. Restaurez-la, puis relancez l'import.",
+  "import_refusal_unreadable": "Illisible dans ce fichier",
   "import_refusal_transient": "Import impossible. Réessayez.",
   "import_replace": "Remplacer",
   "import_replace_aria": "Remplacer {title}",

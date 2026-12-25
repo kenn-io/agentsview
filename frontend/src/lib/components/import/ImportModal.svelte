@@ -403,6 +403,7 @@
     diverged: m.import_refusal_diverged,
     shorter_export: m.import_refusal_shorter_export,
     trashed: m.import_refusal_trashed,
+    unreadable: m.import_refusal_unreadable,
     transient: m.import_refusal_transient,
   };
 

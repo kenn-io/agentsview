@@ -1789,6 +1789,7 @@
   "import_refusal_diverged": "變更了封存中已有的訊息",
   "import_refusal_shorter_export": "訊息數少於封存中的版本",
   "import_refusal_trashed": "在垃圾桶中。請先還原，再重新匯入。",
+  "import_refusal_unreadable": "無法從此檔案讀取",
   "import_refusal_transient": "無法匯入。請重試。",
   "import_replace": "取代",
   "import_replace_aria": "取代 {title}",

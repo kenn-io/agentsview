@@ -1887,6 +1887,7 @@
   "import_refusal_diverged": "Changes messages in the archived copy",
   "import_refusal_shorter_export": "Has fewer messages than the archived copy",
   "import_refusal_trashed": "In Trash. Restore it, then import again.",
+  "import_refusal_unreadable": "Couldn't be read from this file",
   "import_refusal_transient": "Couldn't be imported. Try again.",
   "import_replace": "Replace",
   "import_replace_aria": "Replace {title}",

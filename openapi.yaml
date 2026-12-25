@@ -6367,6 +6367,7 @@ components:
             - diverged
             - shorter_export
             - trashed
+            - unreadable
             - transient
           type: string
         session_id:

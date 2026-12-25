@@ -1848,6 +1848,7 @@
   "import_refusal_diverged": "アーカイブにあるメッセージと内容が異なります",
   "import_refusal_shorter_export": "アーカイブにある版よりメッセージが少なくなっています",
   "import_refusal_trashed": "ゴミ箱にあります。復元してから、もう一度インポートしてください。",
+  "import_refusal_unreadable": "このファイルから読み取れませんでした",
   "import_refusal_transient": "インポートできませんでした。もう一度お試しください。",
   "import_replace": "置き換え",
   "import_replace_aria": "{title} を置き換え",

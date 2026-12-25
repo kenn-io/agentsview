@@ -1866,6 +1866,7 @@
   "import_refusal_diverged": "Arxivdəki nüsxənin mesajlarını dəyişir",
   "import_refusal_shorter_export": "Arxivdəki nüsxədən az mesaj var",
   "import_refusal_trashed": "Zibil qutusundadır. Bərpa edin, sonra yenidən idxal edin.",
+  "import_refusal_unreadable": "Bu fayldan oxumaq mümkün olmadı",
   "import_refusal_transient": "İdxal etmək mümkün olmadı. Yenidən cəhd edin.",
   "import_replace": "Əvəz et",
   "import_replace_aria": "{title} söhbətini əvəz et",

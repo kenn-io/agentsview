@@ -1791,6 +1791,7 @@
   "import_refusal_diverged": "아카이브에 있는 메시지와 내용이 다릅니다",
   "import_refusal_shorter_export": "아카이브에 있는 버전보다 메시지가 적습니다",
   "import_refusal_trashed": "휴지통에 있습니다. 복원한 후 다시 가져오세요.",
+  "import_refusal_unreadable": "이 파일에서 읽을 수 없습니다",
   "import_refusal_transient": "가져오지 못했습니다. 다시 시도하세요.",
   "import_replace": "바꾸기",
   "import_replace_aria": "{title} 바꾸기",

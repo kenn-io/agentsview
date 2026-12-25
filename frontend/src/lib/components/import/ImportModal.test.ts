@@ -10,7 +10,7 @@ import ImportModal from "./ImportModal.svelte";
 import { m } from "../../i18n/index.js";
 import { setLocale } from "../../paraglide/runtime.js";
 import { ApiError } from "../../api/runtime.js";
-import { importChatGPT } from "../../api/client.js";
+import { importChatGPT, importClaudeAI } from "../../api/client.js";
 import { sync as syncState } from "../../stores/sync.svelte.js";
 import { browserSync } from "../../stores/browserSync.svelte.js";
 
@@ -1015,6 +1015,22 @@ it("lists refused chats by title and replaces one by sending the file again", as
   expect(importChatGPT).toHaveBeenLastCalledWith(file, expect.anything(), ["chatgpt:a"]);
   expect(screen.queryByText("Trip plan")).toBeNull();
   expect(p.onimported).toHaveBeenCalledTimes(2);
+});
+
+it("lists an unreadable chat without offering Replace", async () => {
+  vi.mocked(importClaudeAI).mockResolvedValueOnce({
+    ...stats,
+    errors: 1,
+    refusals: [{ session_id: "claude-ai:a", title: "Trip plan", reason: "unreadable" }],
+  });
+  render(ImportModal, props());
+  await fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["[]"], "conversations.json")] },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: m.import_import() }));
+  await waitFor(() => expect(screen.getByText("Trip plan")).toBeTruthy());
+  expect(screen.getByText(m.import_refusal_unreadable())).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^Replace/ })).toBeNull();
 });
 
 it("lists chats a Sync refused without offering Replace", async () => {
