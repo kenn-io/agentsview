@@ -1034,17 +1034,17 @@ func (db *DB) searchAttempt(
 			nameClause := nameProjectClause
 			filterArgs := slices.Concat(nameProjectArgs, ftsSessionsArgs)
 			if nameQuery != "" {
-				list := "SELECT rowid FROM " + sessionNameIndexTable +
-					" WHERE " + sessionNameIndexTable + " MATCH ?"
 				if cutoff != "" {
 					// SQLite tests a subquery term after LIKE, so the cutoff
 					// narrows the list to leave old openings unread.
-					list += " AND +rowid IN (" + cutoff + ")"
+					cutoff = " AND +rowid IN (" + cutoff + ")"
 				}
+				list := "SELECT rowid FROM " + sessionNameIndexTable +
+					" WHERE " + sessionNameIndexTable + " MATCH ?" + cutoff
 				listArgs := []any{nameQuery}
 				// The title index doesn't list project names.
 				if projects != "" {
-					list += " UNION ALL SELECT rowid FROM sessions WHERE project IN (SELECT value FROM json_each(?))"
+					list += " UNION ALL SELECT rowid FROM sessions WHERE project IN (SELECT value FROM json_each(?))" + cutoff
 					listArgs = append(listArgs, projects)
 				}
 				nameClause += " AND s.rowid IN (" + list + ")"

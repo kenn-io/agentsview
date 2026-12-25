@@ -244,6 +244,27 @@ func TestSearchContentStemSnippetAfterFoldedText(t *testing.T) {
 	}
 }
 
+func TestSearchContentFTSSnippetMatchesFoldedText(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	requireWordIndex(t, d)
+	body := strings.Repeat("unrelated padding ", 15) + "Straße " + strings.Repeat("trailing text ", 10)
+	dbtest.SeedSession(t, d, "strasse", "project", func(s *db.Session) { s.UserMessageCount = 2 })
+	dbtest.SeedMessages(t, d, dbtest.UserMsg("strasse", 0, body))
+
+	for _, pattern := range []string{`"strasse"`, `"strasse" OR "absent"`} {
+		t.Run(pattern, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+				Mode: "fts", Pattern: pattern, Sources: []string{"messages"}, Limit: 1,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			assert.Contains(t, page.Matches[0].Snippet, "Straße")
+		})
+	}
+}
+
 // The CJK index holds text as typed, so its queries must not be folded.
 func TestCJKFTSFindsAccentedAndFullWidthText(t *testing.T) {
 	t.Parallel()

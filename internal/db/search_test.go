@@ -880,6 +880,29 @@ func TestSearchRecencyWalkSecondShortlistMatchesArchive(t *testing.T) {
 	assert.Equal(t, reads+2, recorder.reads.Load())
 }
 
+func TestSearchRecencyWalkProjectMatchDoesNotCrowdOutMessageMatch(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := testDB(t)
+	requireFTS(t, d)
+	add := func(id, project string, day int, content string) {
+		at := fmt.Sprintf("2026-06-%02dT00:00:00Z", day)
+		insertSession(t, d, id, project, func(s *Session) {
+			s.StartedAt, s.EndedAt = &at, &at
+		})
+		insertMessages(t, d, userMsg(id, 0, content))
+	}
+	for i, id := range []string{"new1", "new2", "new3"} {
+		add(id, "other", 20-i, "unrelated")
+	}
+	add("match", "other", 17, "alpha message")
+	for i, id := range []string{"old-proj-1", "old-proj-2", "old-proj-3"} {
+		add(id, "alpha-proj", 10-i, "unrelated")
+	}
+	got, err := d.Search(t.Context(), SearchFilter{Query: "alpha", Sort: "recency", Limit: 2})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"match", "old-proj-1"}, searchResultIDs(got.Results))
+}
+
 func TestSearchRecencyWholeArchiveShortlistReadsOnce(t *testing.T) {
 	shrinkRecencyWalk(t)
 	d := recencyWalkFixture(t)
