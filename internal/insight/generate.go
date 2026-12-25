@@ -425,8 +425,9 @@ func generateCodex(
 
 // codexEvent represents a JSONL event from codex --json.
 type codexEvent struct {
-	Type  string `json:"type"`
-	Error struct {
+	Type    string `json:"type"`
+	Message string `json:"message,omitempty"` // "error" events
+	Error   struct {
 		Message string `json:"message,omitempty"`
 	} `json:"error,omitempty"`
 	Item struct {
@@ -444,6 +445,9 @@ func parseCodexStream(
 	br := bufio.NewReader(r)
 	messages := make([]string, 0)
 	indexByID := make(map[string]int)
+	// Codex also reports retries as "error" events, so one
+	// fails the stream only if the turn never completes.
+	var streamErr string
 
 	for {
 		line, err := br.ReadString('\n')
@@ -458,15 +462,15 @@ func parseCodexStream(
 			if json.Unmarshal(
 				[]byte(trimmed), &ev,
 			) == nil {
-				if ev.Type == "turn.failed" ||
-					ev.Type == "error" {
-					msg := ev.Error.Message
-					if msg == "" {
-						msg = "codex stream error"
-					}
+				switch ev.Type {
+				case "turn.failed":
 					return "", fmt.Errorf(
-						"codex: %s", msg,
+						"codex: %s", ev.Error.Message,
 					)
+				case "error":
+					streamErr = ev.Message
+				case "turn.completed":
+					streamErr = ""
 				}
 
 				isMsg := (ev.Type == "item.completed" ||
@@ -495,6 +499,9 @@ func parseCodexStream(
 		}
 	}
 
+	if streamErr != "" {
+		return "", fmt.Errorf("codex: %s", streamErr)
+	}
 	return strings.Join(messages, "\n"), nil
 }
 

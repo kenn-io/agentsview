@@ -48,6 +48,22 @@ Second`,
 			wantError: "rate limit",
 		},
 		{
+			name: "error without turn end",
+			input: `{"type":"turn.started"}
+{"type":"error","message":"usage limit reached"}
+`,
+			wantError: "usage limit reached",
+		},
+		{
+			name: "reconnect then success",
+			input: `{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 1/5"}
+{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"OK"}}
+{"type":"turn.completed"}
+`,
+			want: "OK",
+		},
+		{
 			name: "deduplicates by id",
 			input: `{"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"v1"}}
 {"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"v2"}}
