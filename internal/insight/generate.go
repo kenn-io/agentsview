@@ -19,10 +19,10 @@ import (
 	"unicode/utf16"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/pathenv"
 	"go.kenn.io/kit/processtree"
+	"go.kenn.io/kit/textcut"
 )
 
 // geminiInsightModel is the model passed to the gemini CLI
@@ -177,7 +177,7 @@ func truncateLogLine(line string, maxBytes int) string {
 	if maxBytes <= 0 || len(line) <= maxBytes {
 		return line
 	}
-	prefix := stringutil.SafeTruncate(line, maxBytes)
+	prefix := textcut.PrefixBytes(line, maxBytes)
 	omitted := len(line) - len(prefix)
 	return fmt.Sprintf(
 		"%s... [truncated %d bytes]",

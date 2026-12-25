@@ -3,6 +3,7 @@
 package postgres
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -944,4 +945,47 @@ func TestPGSearchMultiTermAND(t *testing.T) {
 	require.NoError(t, err, "Search")
 	require.Len(t, page.Results, 1, "only the session containing both terms")
 	assert.Equal(t, "andboth-001", page.Results[0].SessionID, "session")
+}
+
+func TestPGSearchSnippetKeepsWholeCharacters(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGStoreURL(t)
+	ensureStoreSchema(t, pgURL)
+
+	pg, err := Open(t.Context(), pgURL, testSchema, false)
+	require.NoError(t, err, "Open")
+	defer pg.Close()
+
+	// Both edges of the 200-character window land inside a joined emoji.
+	const coder = "\U0001f469\u200d\U0001f4bb"
+	window := strings.Repeat("y", 49) + "wholecharterm" + strings.Repeat("z", 136)
+	content := strings.Repeat("x", 100) + coder + window + coder + "tail"
+	_, err = pg.ExecContext(t.Context(), `
+		INSERT INTO sessions
+			(id, machine, project, agent, first_message, started_at,
+			 message_count, user_message_count)
+		VALUES
+			('snippet-chars-001', 'test-machine', 'test-project', 'claude',
+			 'emoji snippet', '2026-03-16T10:00:00Z'::timestamptz, 1, 1)
+		ON CONFLICT (id) DO NOTHING`)
+	require.NoError(t, err, "insert session")
+	_, err = pg.ExecContext(t.Context(), `
+		INSERT INTO messages
+			(session_id, ordinal, role, content, timestamp, content_length)
+		VALUES
+			('snippet-chars-001', 0, 'user', $1,
+			 '2026-03-16T10:00:00Z'::timestamptz, $2)
+		ON CONFLICT DO NOTHING`, content, len(content))
+	require.NoError(t, err, "insert message")
+
+	store, err := NewStore(t.Context(), pgURL, testSchema, true)
+	require.NoError(t, err, "NewStore")
+	defer store.Close()
+
+	page, err := store.Search(t.Context(), db.SearchFilter{
+		Query: "wholecharterm", Limit: 10,
+	})
+	require.NoError(t, err, "Search")
+	require.Len(t, page.Results, 1)
+	assert.Equal(t, "..."+window+"...", page.Results[0].Snippet)
 }

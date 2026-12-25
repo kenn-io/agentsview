@@ -3,7 +3,7 @@
      the localized trigger label) and maps it onto kit-ui's sectioned
      item model; all popover markup and behavior live in kit-ui. -->
 <script lang="ts">
-  import { formatCount } from "../../utils/format.js";
+  import { formatCount, truncate } from "../../utils/format.js";
   import {
     FilterDropdown,
     type FilterDropdownItem,
@@ -78,10 +78,7 @@
   function singleItemLabel(item: FilterItem): string {
     const display = item.label ?? item.name;
     const maxLen = 20;
-    if (display.length > maxLen) {
-      return `${label}: ${display.slice(0, maxLen)}...`;
-    }
-    return `${label}: ${display}`;
+    return `${label}: ${truncate(display, maxLen + 1)}`;
   }
 
   const buttonLabel = $derived.by(() => {
@@ -119,11 +116,7 @@
   const SIZER_CAP = 32;
   const sizerLabels = $derived.by(() => {
     const countLabel = formatCount(items.length);
-    const names = items.map((item) =>
-      item.name.length > 20
-        ? `${label}: ${item.name.slice(0, 20)}...`
-        : `${label}: ${item.name}`,
-    );
+    const names = items.map((item) => `${label}: ${truncate(item.name, 21)}`);
     names.sort((a, b) => b.length - a.length);
     return [
       buttonLabel,

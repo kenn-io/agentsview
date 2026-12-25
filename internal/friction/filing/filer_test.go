@@ -259,10 +259,25 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 			},
 		},
 		{
+			// Saved before friction-v9, which cut at 200 runes with no marker.
+			name: "unmarked_workaround_credential", secret: "s3cretP4ss", kept: "I'll use the admin login for now",
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now",
+				Text: friction.TruncateRunes("I'll use the admin login for now "+strings.Repeat("x", 140)+" "+url, 200),
+			},
+		},
+		{
+			name: "uncut_long_workaround", kept: "for now, keep the last word",
+			sig: friction.Signal{
+				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now",
+				Text: strings.Repeat("a", 167) + " for now, keep the last word",
+			},
+		},
+		{
 			name: "workaround_evidence_escaped_key", secret: pemBody[:20], kept: "Use CSV for now",
 			sig: friction.Signal{
 				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now", Text: strings.Repeat("a", 200),
-				Evidence: friction.TruncateRunes("Use CSV for now "+strings.Repeat("x", 120)+" "+strings.ReplaceAll(block, "\n", `\n`), 200),
+				Evidence: friction.TruncateWithMarker("Use CSV for now "+strings.Repeat("x", 120)+" "+strings.ReplaceAll(block, "\n", `\n`), 200),
 			},
 		},
 		{
@@ -271,7 +286,7 @@ func TestPreviewWithholdsWhatADetectorCutMayHaveSplit(t *testing.T) {
 			name: "workaround_credential", secret: "s3cretP4ss", kept: "I'll use the admin login for now",
 			sig: friction.Signal{
 				Kind: friction.KindWorkaround, Detector: "workaround", Label: "for now",
-				Text: friction.TruncateRunes("I'll use the admin login for now "+strings.Repeat("x", 140)+" "+url, 200),
+				Text: friction.TruncateWithMarker("I'll use the admin login for now "+strings.Repeat("x", 140)+" "+url, 200),
 			},
 		},
 		{
@@ -523,7 +538,7 @@ func TestWorkaroundSentenceBoundary(t *testing.T) {
 	sig := friction.Signal{
 		Kind: friction.KindWorkaround, Detector: "workaround", Label: "workaround",
 		SubjectID: "claude:s1", SubjectKind: friction.SubjectSession, Ordinal: new(4),
-		Text: sentence + strings.Repeat("字", 200),
+		Text: friction.TruncateWithMarker(sentence+strings.Repeat("字", 200), 200),
 	}
 	f, _ := newFiler(t, katatest.New(t), katatest.DefaultProjectName, sig)
 	req, err := f.Preview(t.Context(), sig.Fingerprint())

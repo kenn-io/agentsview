@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // DefaultContentSearchLimit and MaxContentSearchLimit bound result pages.
@@ -1559,17 +1560,14 @@ func regexCandidateRows(
 }
 
 // SnippetBounds returns the byte window [lo,hi) = [start-radius, end+radius)
-// with the padding edges snapped to rune boundaries so a slice never splits a
-// multibyte character (the matched span itself is already rune-aligned).
+// with lo snapped to a rune boundary and hi to a whole character. It never
+// cuts into the matched span.
 func SnippetBounds(text string, start, end, radius int) (int, int) {
 	lo := max(start-radius, 0)
-	hi := min(end+radius, len(text))
 	for lo < start && !utf8.RuneStart(text[lo]) {
 		lo++
 	}
-	for hi > end && hi < len(text) && !utf8.RuneStart(text[hi]) {
-		hi--
-	}
+	hi := max(lo+len(textcut.PrefixBytes(text[lo:], end+radius-lo)), end)
 	return lo, hi
 }
 

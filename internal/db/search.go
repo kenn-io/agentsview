@@ -13,8 +13,8 @@ import (
 	"sync"
 
 	"go.kenn.io/agentsview/internal/kept"
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -553,7 +553,7 @@ func boundSnippet(s string) string {
 		start = 0
 	}
 	// Rendered markup is valid UTF-8 and has the same byte lengths as the delimiters.
-	cut := len(stringutil.SafeTruncate(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
+	cut := len(textcut.PrefixBytes(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
 	w := s[start : start+cut]
 	if i := strings.LastIndexByte(w, 0xff); i >= 0 && !strings.HasPrefix(w[i:], snippetOpen) && !strings.HasPrefix(w[i:], snippetClose) {
 		w = w[:i]
