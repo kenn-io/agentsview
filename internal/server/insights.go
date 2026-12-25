@@ -125,8 +125,9 @@ func normalizeCannedSessionFilters(
 // insightStderrMaxBytes bounds the stderr shown in a generation error.
 const insightStderrMaxBytes = 1000
 
-// noReasonRE matches a CLI failure that names no reason of its own.
-var noReasonRE = regexp.MustCompile(`failed(: exit status \S+| with empty result)$`)
+// noReasonRE matches a CLI failure that names no reason of its own, including
+// the Gemini and Codex parsers' stand-in for a stream error with no message.
+var noReasonRE = regexp.MustCompile(`(failed(: exit status \S+| with empty result)|: (codex )?stream error\)?)$`)
 
 func insightGenerateClientMessage(
 	agent string, err error,

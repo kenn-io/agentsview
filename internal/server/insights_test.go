@@ -1524,6 +1524,34 @@ printf 'not signed in\n' >&2`,
 			script: `printf 'caf\351\033[31m not signed in\n' >&2; exit 1`,
 			want:   `kiro-cli failed: exit status 1\ncaf not signed in`,
 		},
+		{
+			name:  "an unexplained Gemini stream error shows stderr",
+			agent: "gemini",
+			script: `printf '{"type":"error"}\n'
+printf 'not signed in\n' >&2; exit 1`,
+			want: `gemini failed: exit status 1 (parse: stream: stream error)\nnot signed in`,
+		},
+		{
+			name:  "an unexplained Codex failed turn shows stderr",
+			agent: "codex",
+			script: `printf '{"type":"turn.failed"}\n'
+printf 'not signed in\n' >&2; exit 1`,
+			want: `codex failed: exit status 1 (parse: codex: codex stream error)\nnot signed in`,
+		},
+		{
+			name:  "an unexplained Gemini error with exit 0 shows stderr",
+			agent: "gemini",
+			script: `printf '{"type":"error"}\n'
+printf 'not signed in\n' >&2`,
+			want: `parse gemini stream: stream: stream error\nnot signed in`,
+		},
+		{
+			name:  "an unexplained Codex error with exit 0 shows stderr",
+			agent: "codex",
+			script: `printf '{"type":"error"}\n'
+printf 'not signed in\n' >&2`,
+			want: `parse codex stream: codex: codex stream error\nnot signed in`,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1536,7 +1564,7 @@ printf 'not signed in\n' >&2`,
 			) (insight.Result, error) {
 				return insight.GenerateStreamWithOptions(ctx, tt.agent, prompt, onLog,
 					insight.GenerateOptions{Agents: map[string]insight.AgentConfig{
-						tt.agent: {Binary: bin},
+						tt.agent: {Binary: bin, AllowUnsafe: true},
 					}})
 			}
 			te := setupWithServerOpts(t, []server.Option{
