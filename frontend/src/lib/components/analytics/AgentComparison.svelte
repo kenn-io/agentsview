@@ -233,6 +233,10 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .table-row .col-num {
+    white-space: nowrap;
+  }
+
   .col-cats {
     flex: 1;
     min-width: 80px;
