@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/tui/termtext"
 	"golang.org/x/term"
 
 	"go.kenn.io/agentsview/internal/apiclient"
@@ -652,8 +653,7 @@ func printFrictionPatterns(w io.Writer, page *service.FrictionPatternPage) error
 		_, err := fmt.Fprintln(w, "(no friction patterns)")
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "COUNT\tSESSIONS\tLAST SEEN\tKIND\tFINGERPRINT\tISSUE\tTITLE")
+	rows := [][]string{{"COUNT", "SESSIONS", "LAST SEEN", "KIND", "FINGERPRINT", "ISSUE", "TITLE"}}
 	for _, p := range page.Patterns {
 		issue := "-"
 		switch {
@@ -662,11 +662,13 @@ func printFrictionPatterns(w io.Writer, page *service.FrictionPatternPage) error
 		case p.Filing != nil:
 			issue = frictionFilingLabel(p.Filing.State)
 		}
-		_, _ = fmt.Fprintf(tw, "%d\t%d\t%s\t%s\t%s\t%s\t%s\n", p.OccurrenceCount, p.SessionCount,
+		rows = append(rows, []string{
+			strconv.Itoa(p.OccurrenceCount), strconv.Itoa(p.SessionCount),
 			sanitizeTerminal(p.LastSeenDate), sanitizeTerminal(p.Kind),
-			sanitizeTerminal(p.Fingerprint), sanitizeTerminal(issue), sanitizeTerminal(p.Title))
+			sanitizeTerminal(p.Fingerprint), sanitizeTerminal(issue), sanitizeTerminal(p.Title),
+		})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
 	}
 	if page.NextCursor != "" {

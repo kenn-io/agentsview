@@ -8,13 +8,13 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 // HealthConfig configures the `health` command.
@@ -219,25 +219,23 @@ func ambiguousMatchErr(partial string, matches []string) error {
 }
 
 func printHealthList(w io.Writer, sessions []db.Session) {
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw,
-		"DATE\tAGENT\tGRADE\tOUTCOME\tMSGS\tFAILS\tPROJECT\tID")
-	fmt.Fprintln(tw,
-		"----\t-----\t-----\t-------\t----\t-----\t-------\t--")
+	rows := [][]string{
+		{"DATE", "AGENT", "GRADE", "OUTCOME", "MSGS", "FAILS", "PROJECT", "ID"},
+		{"----", "-----", "-----", "-------", "----", "-----", "-------", "--"},
+	}
 	for _, s := range sessions {
-		fmt.Fprintf(tw,
-			"%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\n",
+		rows = append(rows, []string{
 			shortDate(sessionDisplayTime(s)),
 			truncate(sanitizeTerminal(s.Agent), 10),
 			gradeCell(s.HealthGrade),
 			outcomeCell(s.Outcome),
-			s.MessageCount,
-			s.ToolFailureSignalCount,
+			strconv.Itoa(s.MessageCount),
+			strconv.Itoa(s.ToolFailureSignalCount),
 			truncate(sanitizeTerminal(s.Project), 30),
 			sanitizeTerminal(s.ID),
-		)
+		})
 	}
-	_ = tw.Flush()
+	_ = termtext.WriteTable(w, rows)
 }
 
 func printHealthDetail(w io.Writer, s db.Session) {

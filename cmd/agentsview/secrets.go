@@ -178,9 +178,9 @@ func printSecretFindingsHuman(w io.Writer, res *service.SecretFindingList) error
 	fmt.Fprintf(w, "%-40s  %-16s  %-22s  %-18s  %s\n",
 		"SESSION", "PROJECT", "RULE", "LOCATION", "VALUE")
 	for _, f := range res.Findings {
-		fmt.Fprintf(w, "%-40s  %-16s  %-22s  %-18s  %s\n",
-			sanitizeTerminal(f.SessionID), sanitizeTerminal(f.Project),
-			sanitizeTerminal(f.RuleName), sanitizeTerminal(f.LocationKind),
+		fmt.Fprintf(w, "%s  %s  %s  %s  %s\n",
+			padCell(sanitizeTerminal(f.SessionID), 40), padCell(sanitizeTerminal(f.Project), 16),
+			padCell(sanitizeTerminal(f.RuleName), 22), padCell(sanitizeTerminal(f.LocationKind), 18),
 			sanitizeTerminal(f.RedactedMatch))
 	}
 	if res.NextCursor != 0 {

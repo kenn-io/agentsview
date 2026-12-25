@@ -14,12 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mattn/go-runewidth"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/shellquote"
+	"go.kenn.io/kit/tui/termtext"
 	"golang.org/x/term"
 )
 
@@ -331,10 +331,10 @@ const contentProjectMaxWidth = 32
 // must not break column alignment.
 func truncCell(s string, maximum int) string {
 	s = collapseWhitespace(s)
-	if maximum <= 0 || runewidth.StringWidth(s) <= maximum {
+	if maximum <= 0 || termtext.DisplayWidth(s) <= maximum {
 		return s
 	}
-	return runewidth.Truncate(s, maximum, "…")
+	return termtext.Truncate(s, maximum, "…")
 }
 
 // contentSnippetMinWidth keeps the snippet readable on narrow terminals;
@@ -425,41 +425,29 @@ func printContentMatchesTable(
 	}
 
 	// Size every column but the trailing snippet from the data, then give
-	// the snippet whatever terminal width remains. All sizing, padding,
-	// and truncation use terminal display cells (runewidth), not rune
-	// counts, so full-width CJK runes and emoji stay aligned.
+	// the snippet whatever terminal width remains. All sizing, padding, and
+	// truncation use terminal display cells, not rune counts, so full-width
+	// CJK runes and emoji stay aligned.
 	widths := make([]int, len(headers)-1)
 	for i := range widths {
-		widths[i] = runewidth.StringWidth(headers[i])
+		widths[i] = termtext.DisplayWidth(headers[i])
 		for _, cells := range rows {
-			if n := runewidth.StringWidth(cells[i]); n > widths[i] {
+			if n := termtext.DisplayWidth(cells[i]); n > widths[i] {
 				widths[i] = n
 			}
 		}
 	}
 	budget := contentSnippetBudget(termWidth, widths)
-	gap := strings.Repeat(" ", contentColumnGap)
-
-	printRow := func(cells []string) {
-		var b strings.Builder
-		for i, w := range widths {
-			b.WriteString(cells[i])
-			b.WriteString(strings.Repeat(" ",
-				w-runewidth.StringWidth(cells[i])))
-			b.WriteString(gap)
+	table := append([][]string{headers}, rows...)
+	// Truncate only when a snippet actually overflows the budget; an exact
+	// fit prints unmodified.
+	if budget > 0 {
+		for _, cells := range table {
+			cells[len(cells)-1] = termtext.Truncate(cells[len(cells)-1], budget, "…")
 		}
-		snippet := cells[len(cells)-1]
-		// Truncate only when the snippet actually overflows the budget;
-		// an exact fit prints unmodified.
-		if budget > 0 && runewidth.StringWidth(snippet) > budget {
-			snippet = runewidth.Truncate(snippet, budget, "…")
-		}
-		b.WriteString(snippet)
-		fmt.Fprintln(w, b.String())
 	}
-	printRow(headers)
-	for _, cells := range rows {
-		printRow(cells)
+	if err := termtext.WriteTable(w, table); err != nil {
+		return err
 	}
 	if res.NextCursor != 0 {
 		fmt.Fprintf(w, "\nMore results: --cursor %d\n", res.NextCursor)

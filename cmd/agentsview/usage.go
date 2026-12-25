@@ -11,9 +11,9 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
-	"text/tabwriter"
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
@@ -29,6 +29,7 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 // quickSyncMargin pads the mtime cutoff backward from the
@@ -797,14 +798,11 @@ func newUsageProgressPrinter(w io.Writer) (func(string), func()) {
 func printDailyTable(
 	output io.Writer, result db.DailyUsageResult, breakdown bool,
 ) error {
-	w := tabwriter.NewWriter(
-		output, 0, 4, 2, ' ', 0,
-	)
-
-	fmt.Fprintln(w,
-		"DATE\tINPUT\tOUTPUT\tCACHE_CR\tCACHE_RD\tCOST\tMODELS")
-	fmt.Fprintln(w,
-		"----\t-----\t------\t--------\t--------\t----\t------")
+	rule := []string{"----", "-----", "------", "--------", "--------", "----", "------"}
+	rows := [][]string{
+		{"DATE", "INPUT", "OUTPUT", "CACHE_CR", "CACHE_RD", "COST", "MODELS"},
+		rule,
+	}
 
 	for _, day := range result.Daily {
 		models := joinModels(day.ModelsUsed)
@@ -821,15 +819,15 @@ func printDailyTable(
 				cost = "n/a"
 			}
 		}
-		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%s\t%s\n",
+		rows = append(rows, []string{
 			day.Date,
-			day.InputTokens,
-			day.OutputTokens,
-			day.CacheCreationTokens,
-			day.CacheReadTokens,
+			strconv.Itoa(day.InputTokens),
+			strconv.Itoa(day.OutputTokens),
+			strconv.Itoa(day.CacheCreationTokens),
+			strconv.Itoa(day.CacheReadTokens),
 			cost,
 			models,
-		)
+		})
 
 		if breakdown {
 			for _, mb := range day.ModelBreakdowns {
@@ -837,28 +835,30 @@ func printDailyTable(
 				if mb.Unpriced && mb.Cost.Microdollars == 0 {
 					cost = "n/a"
 				}
-				fmt.Fprintf(w,
-					"  %s\t%d\t%d\t%d\t%d\t%s\t\n",
-					mb.ModelName,
-					mb.InputTokens,
-					mb.OutputTokens,
-					mb.CacheCreationTokens,
-					mb.CacheReadTokens,
+				rows = append(rows, []string{
+					"  " + mb.ModelName,
+					strconv.Itoa(mb.InputTokens),
+					strconv.Itoa(mb.OutputTokens),
+					strconv.Itoa(mb.CacheCreationTokens),
+					strconv.Itoa(mb.CacheReadTokens),
 					cost,
-				)
+					"",
+				})
 			}
 		}
 	}
 
-	fmt.Fprintln(w,
-		"----\t-----\t------\t--------\t--------\t----\t------")
-	fmt.Fprintf(w, "TOTAL\t%d\t%d\t%d\t%d\t%s\t%s\n",
-		result.Totals.InputTokens,
-		result.Totals.OutputTokens,
-		result.Totals.CacheCreationTokens,
-		result.Totals.CacheReadTokens,
+	rows = append(rows, rule, []string{
+		"TOTAL",
+		strconv.Itoa(result.Totals.InputTokens),
+		strconv.Itoa(result.Totals.OutputTokens),
+		strconv.Itoa(result.Totals.CacheCreationTokens),
+		strconv.Itoa(result.Totals.CacheReadTokens),
 		fmtCost(result.Totals.TotalCost), unpricedNote(result.UnpricedModels),
-	)
+	})
+	if err := termtext.WriteTable(output, rows); err != nil {
+		return err
+	}
 
 	if result.Pricing != nil {
 		var estimates []string
@@ -872,10 +872,11 @@ func printDailyTable(
 		}
 		if len(estimates) > 0 {
 			slices.Sort(estimates)
-			fmt.Fprintln(w, "Fast mode requests priced at standard rates:", strings.Join(estimates, ", "))
+			_, err := fmt.Fprintln(output, "Fast mode requests priced at standard rates:", strings.Join(estimates, ", "))
+			return err
 		}
 	}
-	return w.Flush()
+	return nil
 }
 
 // localTimezone returns the IANA name of the system's local timezone.

@@ -10,14 +10,15 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 type sessionListDocument struct {
@@ -391,28 +392,27 @@ func printSessionListHuman(
 		fmt.Fprintln(w, "(no sessions)")
 		return nil
 	}
-	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "\tID\tAGE\tAGENT\tPROJECT\tBRANCH\tMSGS\tMODELS\tNAME\tCWD")
+	rows := [][]string{{"", "ID", "AGE", "AGENT", "PROJECT", "BRANCH", "MSGS", "MODELS", "NAME", "CWD"}}
 	for _, s := range list.Sessions {
 		marker := ""
 		if isSessionRecentlyActive(s, now) {
 			marker = activeMarker
 		}
 		name := truncName(sessionDisplayName(s), sessionNameWidth)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+		rows = append(rows, []string{
 			marker,
 			sanitizeTerminal(s.ID),
 			humanizeSessionAge(s, now),
 			sanitizeTerminal(orEmDash(s.Agent)),
 			sanitizeTerminal(orEmDash(s.Project)),
 			sanitizeTerminal(orEmDash(s.GitBranch)),
-			s.MessageCount,
+			strconv.Itoa(s.MessageCount),
 			sanitizeTerminal(sessionModelsCell(s.Models, !list.ModelsAvailable)),
 			sanitizeTerminal(name),
 			sanitizeTerminal(collapseHome(s.Cwd, home)),
-		)
+		})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
 	}
 	if list.NextCursor != "" {

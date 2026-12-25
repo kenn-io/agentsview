@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 func newStatsCommand() *cobra.Command {
@@ -391,11 +392,11 @@ func printModelMix(w io.Writer, s *service.SessionStats) {
 	}
 	fmt.Fprintln(w, "Model mix (tokens)")
 	entries := sortedInt64Map(m.ByTokens)
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	var rows [][]string
 	for _, e := range entries {
-		fmt.Fprintf(tw, "  %s\t%s\n", e.key, fmtInt64(e.val))
+		rows = append(rows, []string{"  " + e.key, fmtInt64(e.val)})
 	}
-	tw.Flush()
+	_ = termtext.WriteTable(w, rows)
 	fmt.Fprintln(w)
 }
 
@@ -558,7 +559,7 @@ func printCursorAttributionMetrics(w io.Writer, c *db.CursorAttributionMetrics) 
 		c.AIAuthoredPct*100)
 	if len(c.ConversationCounts) > 0 {
 		fmt.Fprintln(w, "  Conversation counts")
-		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+		var rows [][]string
 		for _, entry := range c.ConversationCounts {
 			model := entry.Model
 			if model == "" {
@@ -568,10 +569,9 @@ func printCursorAttributionMetrics(w io.Writer, c *db.CursorAttributionMetrics) 
 			if mode == "" {
 				mode = "(empty)"
 			}
-			fmt.Fprintf(tw, "    %s / %s\t%s\n",
-				model, mode, fmtInt64(entry.Count))
+			rows = append(rows, []string{"    " + model + " / " + mode, fmtInt64(entry.Count)})
 		}
-		tw.Flush()
+		_ = termtext.WriteTable(w, rows)
 	}
 }
 

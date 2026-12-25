@@ -4,9 +4,10 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
-	"text/tabwriter"
+	"strconv"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 func newSessionCommitsCommand() *cobra.Command {
@@ -36,8 +37,7 @@ func newSessionCommitsCommand() *cobra.Command {
 			if outputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), list)
 			}
-			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-			fmt.Fprintln(tw, "SESSION\tORDINAL\tTIME\tSOURCE\tSHA\tBRANCH\tSUBJECT\tUSER TURN")
+			rows := [][]string{{"SESSION", "ORDINAL", "TIME", "SOURCE", "SHA", "BRANCH", "SUBJECT", "USER TURN"}}
 			for _, l := range list.Commits {
 				source := l.Source
 				if source == "trailer" {
@@ -54,9 +54,9 @@ func newSessionCommitsCommand() *cobra.Command {
 						turn += " (estimated)"
 					}
 				}
-				fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", sanitizeTerminal(l.SessionID), l.MessageOrdinal, sanitizeTerminal(l.CommittedAt), sanitizeTerminal(source), sanitizeTerminal(l.SHA), sanitizeTerminal(l.Branch), sanitizeTerminal(subject), turn)
+				rows = append(rows, []string{sanitizeTerminal(l.SessionID), strconv.Itoa(l.MessageOrdinal), sanitizeTerminal(l.CommittedAt), sanitizeTerminal(source), sanitizeTerminal(l.SHA), sanitizeTerminal(l.Branch), sanitizeTerminal(subject), turn})
 			}
-			return tw.Flush()
+			return termtext.WriteTable(cmd.OutOrStdout(), rows)
 		},
 	}
 }
