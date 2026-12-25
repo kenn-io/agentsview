@@ -4947,38 +4947,34 @@ describe("SessionsStore live refresh", () => {
 
   it("keeps every loaded page through a live refresh", async () => {
     vi.useFakeTimers();
-    let receive!: (event: { scope: string }) => void;
-    const spy = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
-      receive = fn as (event: { scope: string }) => void;
-      return () => {};
-    });
-    events.settleStartup();
-    const sessions = createSessionsStore();
-    const detach = sessions.attachSidebar();
     try {
+      const sessions = createSessionsStore();
+      sessions.filters.recentlyActive = true;
       await loadTwoPages(sessions);
-      mockTwoPages(makeSkinnyRow({ id: "newer", message_count: 5 }));
-      receive({ scope: "sessions" });
-      await vi.advanceTimersByTimeAsync(300);
+      // active_since moves with the clock and must not count as a filter change.
+      vi.advanceTimersByTime(60_000);
+      mockTwoPages(
+        makeSkinnyRow({ id: "newer", message_count: 5 }),
+        makeSkinnyRow({ id: "child", parent_session_id: "newer", relationship_type: "subagent" }),
+      );
 
-      expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "older"]);
+      await sessions.load();
+
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "child", "older"]);
       expect(sessions.sessions[0]!.message_count).toBe(5);
       expect(sessions.nextCursor).toBe("page-3");
     } finally {
-      detach();
-      spy.mockRestore();
       vi.useRealTimers();
     }
   });
 
-  it("shows a requested page when a live refresh overtakes it", async () => {
+  it("counts a page still loading on live refresh, but not one that failed", async () => {
     vi.useFakeTimers();
     let receive!: (event: { scope: string }) => void;
     const spy = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
       receive = fn as (event: { scope: string }) => void;
       return () => {};
     });
-    events.settleStartup();
     const sessions = createSessionsStore();
     const detach = sessions.attachSidebar();
     try {
@@ -4995,6 +4991,14 @@ describe("SessionsStore live refresh", () => {
       await more;
 
       expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "older"]);
+
+      api.getSidebarSessionIndex.mockRejectedValueOnce(new Error("offline"));
+      await sessions.loadMore();
+      api.getSidebarSessionIndex.mockClear();
+      receive({ scope: "sessions" });
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
     } finally {
       detach();
       spy.mockRestore();
@@ -5002,26 +5006,20 @@ describe("SessionsStore live refresh", () => {
     }
   });
 
-  it("does not count a page that failed to load", async () => {
+  it("starts again from page 1 after a filter change or a rejected filter", async () => {
     const sessions = createSessionsStore();
     await loadTwoPages(sessions);
-    api.getSidebarSessionIndex.mockRejectedValueOnce(new Error("offline"));
-    await sessions.loadMore();
-    api.getSidebarSessionIndex.mockClear();
+    sessions.filters.agent = "codex";
 
     await sessions.load();
 
-    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
-  });
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
 
-  it("starts from page 1 after a rejected filter is undone", async () => {
-    const sessions = createSessionsStore();
-    await loadTwoPages(sessions);
-    const agent = sessions.filters.agent;
-    sessions.filters.agent = "codex";
+    await sessions.loadMore();
+    sessions.filters.agent = "gemini";
     api.getSidebarSessionIndex.mockRejectedValueOnce(new ApiError(400, "bad filter"));
     await sessions.load();
-    sessions.filters.agent = agent;
+    sessions.filters.agent = "codex";
     api.getSidebarSessionIndex.mockClear();
 
     await sessions.load();
@@ -5033,52 +5031,19 @@ describe("SessionsStore live refresh", () => {
     const sessions = createSessionsStore();
     await loadTwoPages(sessions);
     api.getSidebarSessionIndex
-      .mockResolvedValueOnce({ sessions: [], total: 2, next_cursor: "page-2" })
+      .mockResolvedValueOnce({
+        sessions: [makeSkinnyRow({ id: "newer" })],
+        total: 2,
+        next_cursor: "page-2",
+      })
       .mockRejectedValueOnce(new ApiError(400, "invalid cursor"));
 
     await sessions.load();
 
+    // Page 1 and the rejected page 2, then both pages again.
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(4);
     expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "older"]);
     expect(sessions.sidebarLoadError).toBeNull();
-  });
-
-  it("rereads both loaded pages when page 1 gains a subagent", async () => {
-    const sessions = createSessionsStore();
-    await loadTwoPages(sessions);
-    mockTwoPages(
-      makeSkinnyRow({ id: "newer" }),
-      makeSkinnyRow({ id: "child", parent_session_id: "newer", relationship_type: "subagent" }),
-    );
-
-    await sessions.load();
-
-    expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "child", "older"]);
-  });
-
-  it("starts again from page 1 after a filter change", async () => {
-    const sessions = createSessionsStore();
-    await loadTwoPages(sessions);
-    sessions.filters.agent = "codex";
-
-    await sessions.load();
-
-    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
-  });
-
-  it("rereads both recently active pages after the clock moves", async () => {
-    vi.useFakeTimers();
-    try {
-      const sessions = createSessionsStore();
-      sessions.filters.recentlyActive = true;
-      await loadTwoPages(sessions);
-      vi.advanceTimersByTime(60_000);
-
-      await sessions.load();
-
-      expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 
   it.each(["sessions", "sync"])(
