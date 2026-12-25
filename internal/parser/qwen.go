@@ -213,7 +213,7 @@ func parseQwenSession(
 				toolCalls:   toolCalls,
 				timestamp:   ts,
 				model:       root.Get("model").Str,
-				usage:       root.Get("usageMetadata"),
+				usage:       root.Get("usageMetadata"), requestID: lastID,
 			})
 
 			// Only flush on a "closing" entry: text with no tool call.
@@ -454,6 +454,7 @@ type qwenAssistantEntry struct {
 	timestamp   time.Time
 	model       string
 	usage       gjson.Result
+	requestID   string
 }
 
 // qwenAssistantBuffer accumulates one logical assistant turn across
@@ -523,7 +524,7 @@ func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
 	cacheRead := int(cacheReadField.Int())
 
 	event := ParsedUsageEvent{
-		Source: string(AgentQwen), Model: e.model,
+		Source: string(AgentQwen), Model: e.model, DedupKey: e.requestID,
 		InputTokens: max(prompt-cacheRead, 0), CacheReadInputTokens: cacheRead, OutputTokens: output,
 	}
 	if !e.timestamp.IsZero() {

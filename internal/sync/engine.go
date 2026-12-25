@@ -13156,13 +13156,13 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
-	if candidate.Parsed.Session.Agent == parser.AgentFx && filepath.Base(candidate.Parsed.Session.File.Path) == "log.jsonl" {
+	if keepsArchivedUsage(candidate.Parsed.Session) {
 		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 		for _, event := range events {
-			if strings.HasSuffix(event.DedupKey, "|v2") || slices.ContainsFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }) {
+			if event.DedupKey == "" || strings.HasSuffix(event.DedupKey, "|v2") || slices.ContainsFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }) {
 				continue
 			}
 			prepared.UsageEvents = append(prepared.UsageEvents, event)
@@ -13189,6 +13189,15 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 		e.recordPreparedSessionAnomalies(pw, prepared)
 	}
 	return prepared, sessionWriteOK, ctx.Err()
+}
+
+// keepsArchivedUsage reports whether archived usage records survive a parse
+// that no longer contains them: Fx logs, and Qwen transcripts, which can be cut
+// short while the archive keeps their replies. Records without a key cannot be
+// matched to the parse, so the parse replaces them.
+func keepsArchivedUsage(s parser.ParsedSession) bool {
+	return s.Agent == parser.AgentQwen ||
+		(s.Agent == parser.AgentFx && filepath.Base(s.File.Path) == "log.jsonl")
 }
 
 func (e *Engine) recordPreparedSessionAnomalies(

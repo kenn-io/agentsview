@@ -4917,7 +4917,9 @@ schemas keep their existing ordering behavior.
   usage the stream reported. Each assistant record with token counts and with
   text, thought, or a tool call is therefore one request. Agentsview stores it
   as one usage record with that request's model and timestamp, even when a
-  visible reply combines several requests. The reply keeps the summed output
+  visible reply combines several requests. The record's `uuid` identifies the
+  request, so a shortened transcript keeps the usage records already archived
+  and a returning request counts once. The reply keeps the summed output
   and largest prompt for display. Data version 277 reparses available Qwen
   Code sources in place; sessions whose source is gone keep their combined
   usage.

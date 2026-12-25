@@ -556,30 +556,6 @@ func rollbackSavepoint(tx transactionQueries, savepoint string) error {
 	return nil
 }
 
-func replacesStoredMessages(write SessionBatchWrite, upsert sessionUpsertResult) bool {
-	return write.ReplaceMessages || upsert.sourceMissing ||
-		(write.ReplaceIfStale && upsert.stale)
-}
-
-// replaceBatchUsageEventsTx leaves the stored records when a shortened Qwen
-// transcript keeps its archived messages: each record bills one request, and
-// the merged messages cannot rebuild the lost ones.
-func replaceBatchUsageEventsTx(
-	tx transactionQueries, write SessionBatchWrite, upsert sessionUpsertResult,
-) error {
-	if write.Session.Agent == "qwen" && !replacesStoredMessages(write, upsert) {
-		var stored int
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM usage_events WHERE session_id = ?`,
-			write.Session.ID).Scan(&stored); err != nil {
-			return fmt.Errorf("counting usage events for %s: %w", write.Session.ID, err)
-		}
-		if len(write.UsageEvents) < stored {
-			return nil
-		}
-	}
-	return replaceSessionUsageEventsTx(tx, write.Session.ID, write.UsageEvents, false)
-}
-
 func (db *DB) writeOneSessionBatchTx(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -593,7 +569,9 @@ func (db *DB) writeOneSessionBatchTx(
 	if err != nil {
 		return 0, err
 	}
-	replaceMessages := replacesStoredMessages(write, upsertResult)
+	replaceMessages := write.ReplaceMessages ||
+		upsertResult.sourceMissing ||
+		(write.ReplaceIfStale && upsertResult.stale)
 	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
 		queries, write.Session.ID,
 	)
@@ -1230,8 +1208,8 @@ func (db *DB) writeSessionBatchMetadataTx(ctx context.Context, tx *sql.Tx, queri
 			return fmt.Errorf("recording Codex cloud account: %w", err)
 		}
 	}
-	if err := replaceBatchUsageEventsTx(
-		queries, write, upsertResult,
+	if err := replaceSessionUsageEventsTx(
+		queries, write.Session.ID, write.UsageEvents, false,
 	); err != nil {
 		return err
 	}
