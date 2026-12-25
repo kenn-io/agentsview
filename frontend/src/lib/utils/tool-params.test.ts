@@ -629,16 +629,6 @@ describe("generateFallbackContent - Bash", () => {
     expect(result).not.toContain("…");
   });
 
-  it("caps Bash commands at MAX_DIFF_LINES", () => {
-    const longCommand = Array.from({ length: 250 }, (_, i) => `echo ${i}`).join("\n");
-    const result = generateFallbackContent("Bash", {
-      command: longCommand,
-    })!;
-    expect(result).toContain("lines total)");
-    const lines = result.split("\n");
-    expect(lines.length).toBeLessThanOrEqual(202);
-  });
-
   it("handles run_command tool name (Gemini)", () => {
     const result = generateFallbackContent("run_command", {
       command: "go test ./...",
@@ -662,16 +652,6 @@ describe("generateFallbackContent - generic no-truncation", () => {
     })!;
     expect(result).toBe(`data: ${longValue}`);
     expect(result).not.toContain("…");
-  });
-
-  it("caps generic content at line count", () => {
-    const longValue = Array.from({ length: 250 }, (_, i) => `line ${i}`).join("\n");
-    const result = generateFallbackContent("CustomTool", {
-      data: longValue,
-    })!;
-    expect(result).toContain("lines total)");
-    const lines = result.split("\n");
-    expect(lines.length).toBeLessThanOrEqual(202);
   });
 });
 

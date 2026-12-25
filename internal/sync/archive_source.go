@@ -35,10 +35,7 @@ func (e *Engine) validateSourceSessionOwnership(ctx context.Context, res process
 	if err != nil {
 		return nil, err
 	}
-	baseline := e.db
-	if old, ok := e.archiveStore.(*db.DB); ok {
-		baseline = old
-	}
+	baseline := e.historyDB()
 	for _, result := range res.results {
 		if reserved[applyIDPrefixToID(e.idPrefix, result.Session.ID)] {
 			continue
@@ -130,10 +127,7 @@ func (e *Engine) SyncAttachedSource(ctx context.Context, source db.ArchiveSource
 		if !cfg.DiscardPendingWritesOnCancel {
 			return errors.New("archive source writes require scoped bulk publication")
 		}
-		baseline := e.db
-		if old, ok := e.archiveStore.(*db.DB); ok {
-			baseline = old
-		}
+		baseline := e.historyDB()
 		active, err := baseline.ArchiveSourceSessionIDs(ctx, source.Source)
 		if err != nil {
 			return err

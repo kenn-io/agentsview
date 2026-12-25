@@ -22,6 +22,7 @@ const (
 	// codexCursorCheckpointVersion is the wire version for the persisted
 	// cursor encoding. Bump when the encoding changes; decode failures fall
 	// back to a full parse.
+	// Version 13 preserves subagent identity across appends.
 	// Version 12 persists whether a typed skill was seen.
 	// Version 11 persists whether the active turn was imported.
 	// Version 10 persists pendingUsageRecordTotal so an incremental resume
@@ -40,7 +41,7 @@ const (
 	// full parsing; version 2 retained the oldest unresolved occurrence.
 	// The fork replay gate is process-only state: it is re-armed from the
 	// transcript on every parse and is not part of the persisted cursor.
-	codexCursorCheckpointVersion   = 12
+	codexCursorCheckpointVersion   = 13
 	codexCursorCheckpointMaxString = 1 << 20
 
 	// Account for the map bucket, list element, pointers, string headers, and
@@ -73,6 +74,7 @@ type codexCursorState struct {
 	firstUserDigest            [sha256.Size]byte
 	firstUserSeen              bool
 	importedTurn               bool
+	isSubagent                 bool
 	sawUserTurnAfterFirst      bool
 	mayReplayFirstUserPrompt   bool
 	lastTokenUsageDigest       [sha256.Size]byte // previous token_count full-info key
@@ -112,6 +114,7 @@ func (s *codexCursorState) flagFields() []*bool {
 		&s.pendingUsageRecordThreadTotalKnown,
 		&s.importedTurn,
 		&s.typedSkillSeen,
+		&s.isSubagent,
 	}
 }
 

@@ -124,7 +124,7 @@ const sessionPruneCols = `id, project, machine, agent,
 	group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
 	deleted_at, termination_status, transcript_revision,
-	file_path, file_size, created_at,
+	file_path, file_size, file_mtime, created_at,
 	pr_links, ` + sessionLabelsSelectSQL
 
 // sessionFullCols includes all columns for a complete session record.
@@ -255,7 +255,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 12 counts a failed agent in a mixed Codex wait reply.
 // Version 13 counts OpenCode multi-file patches once and recognizes shell reads.
 // Version 14 updates context windows, tool failures, compactions, and recoveries.
-const CurrentQualitySignalVersion = 14
+// Version 15 excludes tool calls from rewound turns.
+const CurrentQualitySignalVersion = 15
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -7056,6 +7057,7 @@ func ScanSessionRows(rows *sql.Rows, includeSource, activity bool, scan func(row
 // PruneFilter defines criteria for finding sessions to prune.
 // Filters combine with AND. At least one must be set.
 type PruneFilter struct {
+	KeepIDs      []string // protect these sessions and their dependencies
 	IDs          []string // exact session IDs
 	Agent        string   // exact match
 	Project      string   // substring match (LIKE '%x%')
@@ -7124,6 +7126,15 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 	if f.FirstMessage != "" {
 		where += ` AND first_message LIKE ? ESCAPE '\'`
 		args = append(args, escapeLike(f.FirstMessage)+"%")
+	}
+
+	if len(f.KeepIDs) > 0 {
+		keep, err := json.Marshal(f.KeepIDs)
+		if err != nil {
+			return nil, fmt.Errorf("encoding kept session IDs: %w", err)
+		}
+		where += " AND id NOT IN (SELECT value FROM json_each(?))"
+		args = append(args, string(keep))
 	}
 
 	// Kept sessions protect every ancestor, including through matching rows
@@ -7199,7 +7210,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
 			&s.DeletedAt, &s.TerminationStatus, &s.TranscriptRevision,
-			&s.FilePath, &s.FileSize, &s.CreatedAt,
+			&s.FilePath, &s.FileSize, &s.FileMtime, &s.CreatedAt,
 			prLinksColumn{&s.PRLinks}, labelsColumn{&s.Labels},
 		)
 		if err != nil {

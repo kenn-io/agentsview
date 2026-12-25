@@ -4024,7 +4024,9 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	files := make(map[string]string)
 	for _, file := range edits.Files {
 		require.NotEmpty(t, file.Calls)
-		files[file.FilePath] = file.Calls[0].SessionID
+		rel, err := filepath.Rel(root, filepath.FromSlash(file.FilePath))
+		require.NoError(t, err)
+		files[rel] = file.Calls[0].SessionID
 	}
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }
@@ -4265,6 +4267,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 }
 
 func TestCodexShellCommandUpgradeCompletesSession(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(269))
 	ctx := t.Context()
 	root := t.TempDir()
 	const shell, plain = "a0000000-0000-4000-8000-000000000269", "b0000000-0000-4000-8000-000000000269"

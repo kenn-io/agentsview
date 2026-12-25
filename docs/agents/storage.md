@@ -121,12 +121,12 @@ notifies open views after each committed batch.
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
 that key is set, startup runs its initial sync and direct exports and offline
 reports can read saved rows and warn that those rows may be stale. Before
-handing a scoped upgrade to a worker, the daemon initializes a cold conversation
-export index so reads can use it during the pass. A full, authoritative sync
-pass deletes the key, even when individual sources failed to parse. Incremental
-passes, aborted passes, and passes with provider failures or deferred sources
-leave it in place. Writable servers keep serving saved rows while affected
-sources reparse and mark archive-data API responses with
+handing a scoped upgrade to a worker, the daemon finishes any pending
+visible-text backfill on an active conversation export index. A full,
+authoritative sync pass deletes the key, even when individual sources failed to
+parse. Incremental passes, aborted passes, and passes with provider failures or
+deferred sources leave it in place. Writable servers keep serving saved rows
+while affected sources reparse and mark archive-data API responses with
 `X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
 it does not set `archive_stale` or request a full rebuild. `/sync/status`
 reports the durable marker as `upgrade_pending` and the live writer barrier
@@ -322,14 +322,13 @@ neither.
 An archive is cold until its first conversation export: sync writes no message
 projection rows, and the first `export conversations changes` builds the index
 from stored messages in one writer transaction, through the daemon when one owns
-the archive. Before a scoped upgrade, the daemon also initializes a cold index
-before handing the archive to the worker. From then on the archive is active,
-and message writes maintain the index in their own transactions. A rebuild
-copies the source's cold or active state with the archive identity before any
-other copy, and copies between archives in different states fail. Session-level
-records (policy gaps, deletion, project changes) stay transactional in both
-states. Copied orphans and trash use the same stored records; absent source
-files do not make their archived text unavailable.
+the archive. From then on the archive is active, and message writes maintain the
+index in their own transactions. A rebuild copies the source's cold or active
+state with the archive identity before any other copy, and copies between
+archives in different states fail. Session-level records (policy gaps, deletion,
+project changes) stay transactional in both states. Copied orphans and trash use
+the same stored records; absent source files do not make their archived text
+unavailable.
 
 Archive refresh seeks live conversation rows by `(session_id, ordinal)` through
 `idx_conversation_messages_ordinal`, which excludes removed rows. Keep this
@@ -1549,11 +1548,12 @@ resync is required.
 
 Tools reads `tool_calls` through `idx_tool_calls_session_category`, whose
 columns cover the query, so SQLite doesn't read stored tool output. Add any new
-`tool_calls` column the query reads to that index. Tools forces
-`idx_messages_analytics_metadata` because, on large archives, SQLite can choose
-rowid lookups that read message bodies. Check the index's columns before forcing
-it: daemons build or widen both indexes after they start serving, and read-only
-archives may lack them.
+`tool_calls` column the query reads to that index. Tools, Recent Edits, and
+Recent Reads force `idx_messages_analytics_metadata` because, on large archives,
+SQLite can choose rowid lookups that read message bodies. Check the index's
+columns before forcing it: daemons build or widen both indexes after they start
+serving, and read-only archives may lack them. Tools requires every current
+column; Recent Edits and Recent Reads require only `ordinal`.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics

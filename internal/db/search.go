@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -1145,25 +1146,15 @@ func (db *DB) SearchSession(
 	return ordinals, rows.Err()
 }
 
-// PrepareFTSQuery turns a user's raw search input into a well-formed SQLite
-// FTS5 MATCH expression. Each whitespace-separated term is wrapped in double
-// quotes (with any embedded quote doubled, per FTS5 escaping), which makes
-// punctuation literal inside the term and combines the terms under FTS5's
-// implicit AND. Quoting is what prevents a single token containing an FTS5
-// operator character (e.g. "error-401" or "status:500") from being parsed as
-// query syntax and raising a malformed-query error (an HTTP 500).
-//
-// An empty/whitespace-only input is returned unchanged. An input the caller
-// already opened with a double quote is treated as a deliberate FTS5 expression
-// (including an explicit "exact phrase") and is passed through untouched, so
-// exact-phrase matching remains opt-in via a leading quote.
-//
-// SQLite session search, PostgreSQL search, and HTTP query preparation use this
-// helper. SQLite natural-content search prepares its word queries separately.
+// PrepareFTSQuery quotes ordinary search terms for FTS5's implicit AND.
+// A leading quote also allows phrases and explicit Boolean operators.
 func PrepareFTSQuery(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.HasPrefix(raw, `"`) {
+	if raw == "" {
 		return raw
+	}
+	if strings.HasPrefix(raw, `"`) {
+		return prepareQuotedFTS(raw)
 	}
 	prepared, err := literalFTSAnalyzer.PrepareLiteral(raw)
 	if err != nil {
@@ -1171,6 +1162,52 @@ func PrepareFTSQuery(raw string) string {
 		return raw
 	}
 	return prepared.Match
+}
+
+var ftsWords = regexp.MustCompile(`"(?:[^"]|"")*"|[^\s"]+`)
+
+func prepareQuotedFTS(raw string) string {
+	if ftsReadable(raw) {
+		return raw
+	}
+	if strings.Count(raw, `"`)%2 == 1 { // phrase still being typed
+		if strings.HasSuffix(raw, `"`) && len(raw) > 1 {
+			raw = strings.TrimSpace(raw[:len(raw)-1])
+		} else {
+			raw += `"`
+		}
+	}
+	words := ftsWords.FindAllString(raw, -1)
+	for i, w := range words {
+		if w != "AND" && w != "OR" && w != "NOT" && !strings.HasPrefix(w, `"`) {
+			words[i] = `"` + w + `"`
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// Let SQLite check the expression against an empty index with the same columns.
+var ftsSyntaxDB = sync.OnceValue(func() *sql.DB {
+	conn, err := sql.Open(sqliteArchiveDriverName, ":memory:")
+	if err != nil {
+		return nil
+	}
+	conn.SetMaxOpenConns(1)
+	if _, err := conn.Exec("CREATE VIRTUAL TABLE f USING fts5(content, rendered)"); err != nil {
+		conn.Close()
+		return nil
+	}
+	return conn
+})
+
+func ftsReadable(raw string) bool {
+	conn := ftsSyntaxDB()
+	if conn == nil {
+		return true
+	}
+	var n int
+	err := conn.QueryRowContext(context.Background(), "SELECT 1 FROM f WHERE f MATCH ?", raw).Scan(&n)
+	return err == nil || err == sql.ErrNoRows
 }
 
 // literalFTSAnalyzer quotes each whitespace-separated term, doubling embedded

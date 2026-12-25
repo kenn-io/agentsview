@@ -26,6 +26,11 @@ func TestResolveRecordedPath(t *testing.T) {
 	}
 }
 
+func TestResolveRecordedPathDriveRoot(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "c:/src/app.py", ResolveRecordedPath(`\src\app.py`, "C:/work"))
+}
+
 func TestFileHistory(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

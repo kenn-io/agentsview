@@ -917,7 +917,7 @@ func (s claudeSourceSet) Fingerprint(
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return SourceFingerprint{}, fmt.Errorf("stat %s: %w", path, err)
+		return SourceFingerprint{}, err
 	}
 	if info.IsDir() {
 		return SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)

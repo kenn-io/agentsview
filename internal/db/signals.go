@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
 )
 
@@ -653,6 +655,20 @@ func ApplyToolObservations(messages []Message, observations []ToolObservation) {
 
 // ExtractToolCallRows builds the signal analyzer input from normalized calls.
 func ExtractToolCallRows(messages []Message) []signals.ToolCallRow {
+	return KeptToolCallRows(AllToolCallRows(messages))
+}
+
+// KeptToolCallRows excludes rewound turns from scoring and sequences.
+func KeptToolCallRows(rows []signals.ToolCallRow) []signals.ToolCallRow {
+	withdrawn := func(row signals.ToolCallRow) bool { return row.SourceSubtype == parser.SourceSubtypeWithdrawn }
+	if slices.ContainsFunc(rows, withdrawn) {
+		return slices.DeleteFunc(slices.Clone(rows), withdrawn)
+	}
+	return rows
+}
+
+// AllToolCallRows includes rewound calls so their results remain available to file history.
+func AllToolCallRows(messages []Message) []signals.ToolCallRow {
 	rows := make([]signals.ToolCallRow, 0)
 	for _, message := range messages {
 		for callIndex, call := range message.ToolCalls {

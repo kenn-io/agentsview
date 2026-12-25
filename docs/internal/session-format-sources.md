@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Session Format Source Inventory
@@ -169,6 +169,7 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Recorded rewinds (Claude Code 2.1.357):** In an interactive recording, both a rewind to the first prompt and a later-turn rewind wrote a `last-prompt` record with `explicit: true` and an all-zero `leafUuid` after the replacement prompt and its attachments. The replacement shared the discarded prompt’s parent, including a null parent for the first prompt.
 - **Typed skills:** In 11 recorded invocations, a hidden user record beginning with `Base directory for this skill:` had the command’s UUID as `parentUuid` and the same timestamp. Expansions from the Skill tool have `sourceToolUseID` instead of representing another invocation.
 - **Local commands (Claude Code 2.1.301–2.1.354):** A local slash command
   starts with `<command-name>` after a `<local-command-caveat>` record.
@@ -2478,6 +2479,11 @@ fixtures retain this field; missing identities remain source-local.
   `createCancelledResult` writes the same field and keeps `output` alongside
   it when the tool produced output before cancellation.
   `toCancelled` in [state-manager.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/state-manager.ts) also writes `response.error`.
+- **Skills (checked 2026-12-23 at `v0.74.1`):** An `activate_skill` tool call
+  names the skill in `args.name`; see
+  [activate-skill.ts](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/core/src/tools/activate-skill.ts#L29-L34).
+  Agentsview records it as the call's skill name. Data version 271 reparses
+  Gemini sources (`TestGeminiSkillName`).
 - **Agentsview:** `internal/parser/gemini.go` and
   `internal/parser/gemini_provider.go`; both JSON and JSONL generations remain
   supported. Reverified the pinned recording source on 2026-09-11: token
@@ -4833,6 +4839,12 @@ schemas keep their existing ordering behavior.
   message falls back to that title only when the session has no user message.
   Managed sessions keep their title in a resource-store `session_metadata`
   record, which Agentsview does not read.
+- **Skills (checked 2026-12-23):** A `skill` tool call names the skill in
+  `args.skill`; see
+  [skill.ts](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/core/src/tools/skill.ts#L36-L41).
+  Agentsview records it as the call's skill name. A call with `args.query`
+  instead only reads skill descriptions, so it has no skill name and isn't
+  counted. Data version 271 reparses Qwen sources (`TestQwenSkillName`).
 - **Agentsview:** `internal/parser/qwen.go` and
   `internal/parser/qwen_provider.go`.
 - **Notifications, cron, and `@` mentions (checked 2026-12-22):** Qwen Code
@@ -4984,6 +4996,11 @@ schemas keep their existing ordering behavior.
     retains `assistant/chunk` and `tool/code-dispatch*`, allows assistant
     provenance, and uses `start`/`end` for surface replacements.
 
+    In `dsh-v0.4.0-alpha.1`, the [session header](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/core/session/src/types.ts#L114-L145)
+    allows three origins. AgentsView links `side` and `rewind` sessions to
+    `parentSession` as forks. Only `subagent` marks a delegated session.
+    A rewind replaces its source and names the archived session as its parent.
+
     The original format evidence remains pinned at
     `47f943859bef60e4160492346772ded9b24f765a` for the
     [JSONL layout, header, and scanner](https://github.com/deepseek-ai/deepseek-harness/blob/47f943859bef60e4160492346772ded9b24f765a/packages/session/session-persistence-jsonl/src/format.ts),
@@ -5038,6 +5055,17 @@ schemas keep their existing ordering behavior.
     declares the event required and keeps the header version, so readers that
     do not know it refuse the session. Reverified 2026-12-01 against
     `dsh-v0.2.3-alpha.3`, commit `841f76d3c51966375ebed9b25512ebce4ac02079`.
+
+    Release `dsh-v0.4.0-alpha.1` keeps generation 4. On 2026-12-24, we verified
+    its [persistence catalog](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-catalog.md)
+    includes three more log-only events:
+    [`environment/change`](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-changes/2026-12-10-environment-change-event.md),
+    [`workspace-root/change`](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-changes/2026-11-13-workspace-root-change.md),
+    and
+    [`action-cards/decision`](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-changes/2026-11-17-action-card-decision-event.md).
+    Readers must recognize all three. AgentsView skips them when rebuilding the
+    transcript. Harness records any visible card notice as a separate
+    `user/message`.
 
     Physical framing was reverified 2026-11-02 at commit
     `ce7073d51254c26cd63b22a60835b8f948deb447`. The

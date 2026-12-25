@@ -688,6 +688,9 @@ destination = "user@devbox.example.com" # optional; defaults to host
 interval = "15m" # optional; zero or omitted means manual sync only
 ```
 
+Both transports skip some agents. See
+[Unsupported agents](/docs/remote-access/#unsupported-agents).
+
 An archive-owning PostgreSQL push watcher collects positive-interval hosts at
 startup and on their intervals. Each scheduled remote pull (in both the daemon
 and the push watcher) is bounded by a 1-hour timeout once it starts, excluding
@@ -2451,6 +2454,7 @@ the scripts in your query:
 - A leading double quote switches to explicit FTS5 expressions, including
     phrases and operators, in any language. For example, `"검색 기능"` requires
     the two terms together, while `검색 기능` allows text between them.
+    If SQLite can't read such a query, the other words are searched as text; quoted phrases, `AND`, `OR`, and `NOT` keep their meaning.
 
 Japanese and Korean matching is character-based: it does not analyze grammatical
 word forms or expand readings, romanizations, or spelling variants. Chinese word
@@ -2576,15 +2580,24 @@ directory = "/mnt/archives/restored"
 machine_name = "Previous workstation" # Optional; defaults to the captured name.
 ```
 
-That directory can be an original AgentsView archive, the output of
-`agentsview archive restore`, or a Docbank-restored vault that still has its
-`application/sessions.db`. A vault with only blobs is not enough because the
-application database records accepted sources and their machine identities. Stop
-the source archive's AgentsView or Docbank process before attaching it. The
-directory must be writable for Docbank's catalog, locks, and maintenance, and
-AgentsView holds it exclusively during each import pass (opening it may apply
-Docbank catalog upgrades). AgentsView opens the source `sessions.db` read-only
-and writes parsed results to the receiving installation.
+You can't attach an ordinary data directory, such as a copied `.agentsview`
+folder, because it doesn't hold the original session files. Those files are
+required: if they're gone, `sessions.db` alone can't replace them. On the
+machine that has them, run `archive capture`, then `archive import --seed` with
+`AGENTSVIEW_DATA_DIR` set to a new directory, as
+[`agentsview archive`](/docs/commands/#agentsview-archive) shows, and set
+`directory` to that new directory. AgentsView reads only the Claude and Codex
+sessions whose original files were captured.
+
+You can also attach the output of `agentsview archive restore` or a
+Docbank-restored vault that still has its `application/sessions.db`. A vault
+with only blobs is not enough because the application database records accepted
+sources and their machine identities. Stop the source archive's AgentsView or
+Docbank process before attaching it. The directory must be writable for
+Docbank's catalog, locks, and maintenance, and AgentsView holds it exclusively
+during each import pass (opening it may apply Docbank catalog upgrades).
+AgentsView opens the source `sessions.db` read-only and writes parsed results to
+the receiving installation.
 
 After editing `config.toml`, restart any running daemon and run
 `agentsview source sync`. The first sync reads the supported sources and reports

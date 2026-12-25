@@ -184,11 +184,8 @@ func appendExcludeSessionIDsPG(
 func (s *Store) searchContentSubstringPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
-	var words db.ContentWords
-	var ranked bool
-	if !s.cockroach {
-		f, words, ranked = db.RouteContentWords(f)
-	}
+	f, words, ranked := db.RouteContentWords(f)
+	ranked = ranked && !s.cockroach
 	if ranked && s.readTx == nil {
 		tx, err := s.beginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
@@ -405,10 +402,16 @@ func pgToolInputBranch(
 		WHERE %s AND %s`, from, where, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
 }
 
-// pgToolResultContentBranch matches result_content when the call has no result
-// events sharing the same non-empty tool_use_id. The dedup is skipped for empty
-// IDs (mirrors SQLite) so one empty-ID event cannot suppress the result_content
-// of other empty-ID calls in the session.
+// A tool_use_id can identify more than one call in a session.
+const pgToolCallWithoutEvents = `NOT EXISTS (
+			SELECT 1 FROM tool_result_events tre
+			WHERE tre.session_id = tc.session_id
+			  AND tre.tool_call_message_ordinal = tc.message_ordinal
+			  AND tre.call_index = tc.call_index
+			  AND tre.content <> ''
+		  )`
+
+// pgToolResultContentBranch matches result_content when no event holds output.
 func pgToolResultContentBranch(
 	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
 ) string {
@@ -429,12 +432,7 @@ func pgToolResultContentBranch(
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
 		WHERE tc.result_content ILIKE '%%'||%s||'%%' ESCAPE E'\\'
-		  AND NOT EXISTS (
-			SELECT 1 FROM tool_result_events tre
-			WHERE tre.session_id = tc.session_id
-			  AND tre.tool_use_id = tc.tool_use_id
-			  AND tc.tool_use_id <> ''
-		  )`,
+		  AND `+pgToolCallWithoutEvents,
 		ilikeParam) + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 }
 
@@ -442,7 +440,7 @@ func pgToolResultContentBranch(
 func pgToolResultEventsBranch(
 	f db.ContentSearchFilter, escapedPat string, pb *paramBuilder,
 ) string {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
+	eventAnchorJoin := db.MirrorToolEventJoinSQL()
 	ilikePat := "%" + escapedPat + "%"
 	ilikeParam := pb.add(ilikePat)
 
@@ -450,7 +448,7 @@ func pgToolResultEventsBranch(
 		SELECT tre.session_id, s.project, s.agent,
 			s.transcript_revision,
 			'tool_result' AS location,
-			'assistant' AS role, '' AS tool_name,
+			'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 			tre.tool_call_message_ordinal AS ordinal,
 			tre.timestamp AS ts,
 			tre.content AS snippet, 3 AS src, tre.id AS row_id,
@@ -789,12 +787,7 @@ func pgToolResultContentCandidateBranch(
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
 		WHERE %s
-		  AND NOT EXISTS (
-			SELECT 1 FROM tool_result_events tre
-			WHERE tre.session_id = tc.session_id
-			  AND tre.tool_use_id = tc.tool_use_id
-			  AND tc.tool_use_id <> ''
-		  )`,
+		  AND `+pgToolCallWithoutEvents,
 		prefilter)
 }
 
@@ -802,11 +795,11 @@ func pgToolResultContentCandidateBranch(
 func pgToolResultEventsCandidateBranch(
 	f db.ContentSearchFilter, lit []db.RegexText, pb *paramBuilder,
 ) string {
-	eventAnchorJoin := db.LexicalEventAnchorJoinSQL()
+	eventAnchorJoin := db.MirrorToolEventJoinSQL()
 	prefilter := pgPrefilterClause("tre.content", lit, pb)
 	prefilter += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 
-	return "\n\t\tSELECT tre.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_result' AS location, 'assistant' AS role, '' AS tool_name,\n\t\t\ttre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,\n\t\t\ttre.content AS body, 3 AS src, tre.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM tool_result_events tre\n\t\tJOIN sessions s ON s.id = tre.session_id\n\t\tJOIN scoped sc ON sc.id = tre.session_id\n" + eventAnchorJoin + "\n\t\tWHERE " + prefilter
+	return "\n\t\tSELECT tre.session_id, s.project, s.agent,\n\t\t\ts.transcript_revision,\n\t\t\t'tool_result' AS location, 'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,\n\t\t\ttre.tool_call_message_ordinal AS ordinal, tre.timestamp AS ts,\n\t\t\ttre.content AS body, 3 AS src, tre.id AS row_id, FALSE AS legacy_thinking,\n\t\t\tCOALESCE(s.ended_at, s.started_at, s.created_at) AS sort_ts\n\t\tFROM tool_result_events tre\n\t\tJOIN sessions s ON s.id = tre.session_id\n\t\tJOIN scoped sc ON sc.id = tre.session_id\n" + eventAnchorJoin + "\n\t\tWHERE " + prefilter
 }
 
 // pgImageTextBranches search extracted image text as more tool_result content,
@@ -830,17 +823,12 @@ func pgImageTextBranches(f db.ContentSearchFilter, predicate, body, extra string
 		JOIN messages m ON m.session_id = tc.session_id
 			AND m.ordinal = tc.message_ordinal
 		WHERE it.source_kind = 'tool_call' AND %[3]s
-		  AND NOT EXISTS (
-			SELECT 1 FROM tool_result_events tre
-			WHERE tre.session_id = tc.session_id
-			  AND tre.tool_use_id = tc.tool_use_id
-			  AND tc.tool_use_id <> ''
-		  )`, body, extra, predicate) + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		  AND `+pgToolCallWithoutEvents, body, extra, predicate) + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	event := fmt.Sprintf(`
 		SELECT DISTINCT tre.session_id, s.project, s.agent,
 			s.transcript_revision,
 			'tool_result' AS location,
-			'assistant' AS role, '' AS tool_name,
+			'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 			tre.tool_call_message_ordinal AS ordinal,
 			tre.timestamp AS ts,
 			it.text AS %[1]s, 6 AS src, tre.id AS row_id%[2]s,
@@ -853,7 +841,7 @@ func pgImageTextBranches(f db.ContentSearchFilter, predicate, body, extra string
 		JOIN sessions s ON s.id = tre.session_id
 		JOIN scoped sc ON sc.id = tre.session_id
 		%[4]s
-		WHERE it.source_kind = 'event' AND %[3]s`, body, extra, predicate, db.LexicalEventAnchorJoinSQL()) +
+		WHERE it.source_kind = 'event' AND %[3]s`, body, extra, predicate, db.MirrorToolEventJoinSQL()) +
 		" AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	return []string{call, event}
 }

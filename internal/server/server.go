@@ -76,8 +76,7 @@ type VersionInfo struct {
 }
 
 // APIVersion is shared by HTTP version reporting and local daemon discovery.
-// Bump it when a client-visible contract cannot be decoded safely by an older
-// CLI or daemon.
+// See docs/internal/huma-api-routes.md for when to bump it.
 const (
 	APIVersion = 91
 	// SyncPendingAPIVersion reports catch-up in sync status.
@@ -1119,7 +1118,16 @@ func archiveSessionRead(r *http.Request) bool {
 		return r.URL.Path == "/api/v1/commits/sessions" ||
 			strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") && strings.HasSuffix(r.URL.Path, "/messages/changes")
 	}
-	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/recent-edits" || r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/session-stats" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/v1/recent-edits", "/api/v1/session-ids/resolve", "/api/v1/session-stats", "/api/v1/sessions", "/api/v1/search",
+		"/api/v1/usage/summary", "/api/v1/usage/summary/stream", "/api/v1/usage/pairwise-comparison", "/api/v1/activity/report":
+		return true
+	}
+	return strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || strings.HasPrefix(r.URL.Path, "/api/v1/search/") ||
+		strings.HasPrefix(r.URL.Path, "/api/v1/activity/report/") && strings.HasSuffix(r.URL.Path, "/sessions")
 }
 
 // CollectionOff reports whether a writable local archive has no collector.

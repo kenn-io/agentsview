@@ -27,8 +27,8 @@ export function formatMessageForCopy(message: Message): string {
       const body =
         input.raw ??
         (Array.isArray(params.edits) ? toolCopyText(tc.tool_name, tc.category, params) : null) ??
-        (tc.category ? generateFallbackContent(tc.category, params, Infinity) : null) ??
-        generateFallbackContent(tc.tool_name, params, Infinity) ??
+        (tc.category ? generateFallbackContent(tc.category, params) : null) ??
+        generateFallbackContent(tc.tool_name, params) ??
         (taskPrompt && !message.content?.includes(taskPrompt) ? taskPrompt : null);
       if (body) parts.push(body);
 

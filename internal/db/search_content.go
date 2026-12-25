@@ -547,6 +547,20 @@ func toolCallFilterSQL(f ContentSearchFilter) (string, []any) {
 	return sql, args
 }
 
+// A tool_use_id can be empty or reused. Match an event (tre) to its call
+// (tc) by the call's position in the session.
+const toolResultPositionSQL = `tre.session_id = tc.session_id
+	AND tre.tool_call_message_ordinal = mm.ordinal AND tre.call_index = tc.call_index`
+
+// Only a content-bearing event replaces its call's stored result. A
+// timing-only event leaves the result as the sole searchable payload.
+const noToolResultEventsSQL = `NOT EXISTS (SELECT 1 FROM tool_result_events tre
+	WHERE ` + toolResultPositionSQL + ` AND tre.content <> '')`
+
+// Keep events whose owning call is missing.
+const toolEventCallJoin = ` LEFT JOIN tool_calls tc ON tc.message_id = m.id
+	AND tc.session_id = tre.session_id AND tc.call_index = tre.call_index`
+
 // toolEventFilterSQL narrows tool_result_events rows aliased tre. An event
 // names its tool only through its call, found by position: tool_use_id can be
 // empty or reused within a session.
@@ -566,7 +580,7 @@ func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
 }
 
 // searchContentSubstring builds a UNION ALL across the selected sources
-// with a case-insensitive LIKE, scoped to qualifying sessions, ordered by
+// with a case-insensitive substring predicate, scoped to qualifying sessions, ordered by
 // recency then ordinal, fetching Limit+1 rows for cursor detection. A query
 // of several words that can search messages also lists messages holding its
 // words after those exact matches; a fully quoted query drops its quotes and
@@ -626,14 +640,16 @@ const substringOrder = "julianday(sort_ts) DESC, session_id ASC, ordinal ASC, sr
 func substringUnion(
 	f ContentSearchFilter, scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (string, []any) {
-	eventAnchorJoin := LexicalEventAnchorJoinSQL()
+	eventAnchorJoin := LexicalEventAnchorJoinSQL() + toolEventCallJoin
 
-	like := "%" + escapeLike(f.Pattern) + "%"
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	contains := func(column string) string {
+		return substringContainsPredicate(b, column, f.Pattern)
+	}
 	callSQL, callArgs := toolCallFilterSQL(f)
 	eventSQL, eventArgs := toolEventFilterSQL(f)
 
 	var branches []string
-	var args []any
 
 	// Non-image branches emit empty snippets. substringBatchRows fetches full
 	// bodies for page rows so Go redaction sees whole secrets. Image text stays
@@ -645,6 +661,7 @@ func substringUnion(
 			SystemPrefixSQL("m.content", "m.role")
 	}
 	if hasSource(f, "messages") && !candidates.message.empty {
+		b.args = append(b.args, scopeArgs...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -655,14 +672,13 @@ func substringUnion(
 				0 AS src, m.id AS row_id
 			FROM messages m
 			JOIN sessions s ON s.id = m.session_id
-			WHERE m.%s AND %s LIKE ? ESCAPE '\'%s AND %s`,
+			WHERE m.%s AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
-			"COALESCE(m.dialogue_text, m.content)", candidates.message.sql, sysPred))
-		args = append(args, scopeArgs...)
-		args = append(args, like)
-		args = append(args, candidates.message.args...)
+			contains("COALESCE(m.dialogue_text, m.content)"), candidates.message.sql, sysPred))
+		b.args = append(b.args, candidates.message.args...)
 	}
 	if hasSource(f, "thinking") && !candidates.thinking.empty {
+		b.args = append(b.args, scopeArgs...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT m.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -672,14 +688,14 @@ func substringUnion(
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
 				4 AS src, m.id AS row_id
 			FROM messages m JOIN sessions s ON s.id = m.session_id
-			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR m.content NOT LIKE ? ESCAPE '\') AND m.thinking_text LIKE ? ESCAPE '\'%s AND %s`,
+			WHERE m.%s AND (%t OR m.dialogue_text IS NOT NULL OR NOT (%s)) AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
-			!hasSource(f, "messages"), candidates.thinking.sql, sysPred))
-		args = append(args, scopeArgs...)
-		args = append(args, like, like)
-		args = append(args, candidates.thinking.args...)
+			!hasSource(f, "messages"), contains("m.content"), contains("m.thinking_text"), candidates.thinking.sql, sysPred))
+		b.args = append(b.args, candidates.thinking.args...)
 	}
 	if hasSource(f, "tool_input") && !candidates.toolInput.empty {
+		b.args = append(b.args, scopeArgs...)
+		b.args = append(b.args, candidates.toolInput.args...)
 		branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -691,24 +707,14 @@ func substringUnion(
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.%s%s AND tc.input_json LIKE ? ESCAPE '\'%s`,
-			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql, callSQL))
-		args = append(args, scopeArgs...)
-		args = append(args, candidates.toolInput.args...)
-		args = append(args, like)
-		args = append(args, callArgs...)
+			WHERE tc.%s%s AND %s%s`,
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql, contains("tc.input_json"), callSQL))
+		b.args = append(b.args, callArgs...)
 	}
 	if hasSource(f, "tool_result") {
-		// Canonical output: result_content only when the call has no result
-		// events (those are matched in the events branch below). The dedup is
-		// keyed on tool_use_id and applied only when that ID is non-empty: many
-		// agents leave tool_use_id blank, and matching '' = '' would let one
-		// empty-ID result event suppress the result_content of every other
-		// empty-ID call in the session. Empty-ID calls therefore skip the dedup
-		// -- they may surface in both branches (a harmless duplicate) but are
-		// never missed. A precise per-call key would need a call_index on
-		// tool_calls, which SQLite does not store.
 		if !candidates.toolResult.empty && f.toolResultLegacyBranches() {
+			b.args = append(b.args, scopeArgs...)
+			b.args = append(b.args, candidates.toolResult.args...)
 			branches = append(branches, fmt.Sprintf(`
 			SELECT tc.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
@@ -720,23 +726,19 @@ func substringUnion(
 			FROM tool_calls tc
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE tc.%s%s AND tc.result_content LIKE ? ESCAPE '\'
-			  AND NOT EXISTS (SELECT 1 FROM tool_result_events tre
-			    WHERE tre.session_id = tc.session_id
-			      AND tre.tool_use_id = tc.tool_use_id
-			      AND tc.tool_use_id <> '')%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql, callSQL))
-			args = append(args, scopeArgs...)
-			args = append(args, candidates.toolResult.args...)
-			args = append(args, like)
-			args = append(args, callArgs...)
+			WHERE tc.%s%s AND %s
+			  AND `+noToolResultEventsSQL+`%s`,
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql, contains("tc.result_content"), callSQL))
+			b.args = append(b.args, callArgs...)
 		}
 		if !candidates.toolEvent.empty {
+			b.args = append(b.args, scopeArgs...)
+			b.args = append(b.args, candidates.toolEvent.args...)
 			branches = append(branches, fmt.Sprintf(`
 			SELECT tre.session_id, s.project, s.agent,
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
-				'assistant' AS role, '' AS tool_name,
+				'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 				tre.tool_call_message_ordinal AS ordinal,
 				COALESCE(tre.timestamp,'') AS ts, '' AS snippet,
 				COALESCE(s.ended_at, s.started_at, '') AS sort_ts,
@@ -744,29 +746,28 @@ func substringUnion(
 			FROM tool_result_events tre
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
-			WHERE tre.%s%s AND tre.content LIKE ? ESCAPE '\'%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql, eventSQL))
-			args = append(args, scopeArgs...)
-			args = append(args, candidates.toolEvent.args...)
-			args = append(args, like)
-			args = append(args, eventArgs...)
+			WHERE tre.%s%s AND %s%s`,
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql, contains("tre.content"), eventSQL))
+			b.args = append(b.args, eventArgs...)
 		}
 	}
 	if hasSource(f, "messages") && (f.Mode == "" || f.Mode == "substring") {
-		branches = append(branches, promptImageSearchBranch(f, scope, "c.text LIKE ? ESCAPE '\\'", false))
-		args = append(args, like)
-		args = append(args, scopeArgs...)
+		branches = append(branches, promptImageSearchBranch(f, scope, contains("c.text"), false))
+		b.args = append(b.args, scopeArgs...)
 	}
 	if hasSource(f, "tool_result") && f.imageTextBranches() {
-		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, "c.text LIKE ? ESCAPE '\\'", false, callSQL, eventSQL)...)
-		args = append(args, like)
-		args = append(args, scopeArgs...)
-		args = append(args, callArgs...)
-		args = append(args, like)
-		args = append(args, scopeArgs...)
-		args = append(args, eventArgs...)
+		// Both branches use the same predicate, once per call and once per event.
+		image := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		imagePredicate := substringContainsPredicate(image, "c.text", f.Pattern)
+		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, imagePredicate, false, callSQL, eventSQL)...)
+		b.args = append(b.args, image.args...)
+		b.args = append(b.args, scopeArgs...)
+		b.args = append(b.args, callArgs...)
+		b.args = append(b.args, image.args...)
+		b.args = append(b.args, scopeArgs...)
+		b.args = append(b.args, eventArgs...)
 	}
-	return strings.Join(branches, " UNION ALL "), args
+	return strings.Join(branches, " UNION ALL "), b.args
 }
 
 // scanContentMatches runs query and assembles a ContentSearchPage, treating
@@ -1343,7 +1344,7 @@ func regexCandidateRows(
 	ctx context.Context, q messageRowsQuerier, f ContentSearchFilter, groups [][]RegexText,
 	scope string, scopeArgs []any, candidates substringCandidateFilters,
 ) (*sql.Rows, error) {
-	eventAnchorJoin := LexicalEventAnchorJoinSQL()
+	eventAnchorJoin := LexicalEventAnchorJoinSQL() + toolEventCallJoin
 	callSQL, callArgs := toolCallFilterSQL(f)
 	body := "tc.input_json"
 	if f.Operation != "" {
@@ -1474,10 +1475,7 @@ func regexCandidateRows(
 				2 AS src, tc.id AS row_id, 0 AS legacy_thinking
 			FROM tool_calls tc JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
-			WHERE %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre
-			    WHERE tre.session_id = tc.session_id AND tre.tool_use_id = tc.tool_use_id
-			      AND tc.tool_use_id <> '')
-			  AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
+			WHERE %s AND `+noToolResultEventsSQL+` AND tc.%s%s`, w, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callSQL))
 		args = append(args, scopeArgs...)
 		args = append(args, callArgs...)
 	}
@@ -1489,7 +1487,7 @@ func regexCandidateRows(
 				s.agent AS agent,
 				s.transcript_revision AS transcript_revision,
 				'tool_result' AS location,
-				'assistant' AS role, '' AS tool_name,
+				'assistant' AS role, COALESCE(tc.tool_name, '') AS tool_name,
 				tre.tool_call_message_ordinal AS ordinal,
 				COALESCE(tre.timestamp,'') AS ts,
 				tre.content AS body,
@@ -1589,7 +1587,7 @@ func ContentSearchModeSupportsScope(mode string) bool {
 const ContentSearchScopeUnsupportedMsg = "scope is only supported for substring, regex, literal, terms, semantic, and hybrid search modes"
 
 // substringSnippet builds the snippet for a substring match: it locates the
-// case-insensitive pattern in body (the LIKE already matched, so it is present;
+// case-insensitive pattern in body (the predicate already matched, so it is present;
 // fall back to the start of the body if case-folding cannot locate it) and
 // windows it.
 func (f ContentSearchFilter) substringSnippet(body string) string {
@@ -2255,6 +2253,14 @@ func ValidateContentSearchScope(scope string) error {
 // LexicalEventAnchorJoinSQL resolves the message flags of result events.
 func LexicalEventAnchorJoinSQL() string {
 	return " LEFT JOIN messages m ON m.session_id = tre.session_id AND m.ordinal = tre.tool_call_message_ordinal "
+}
+
+// MirrorToolEventJoinSQL keeps orphaned events and identifies their tool
+// when available. Both mirrors store the message ordinal on the call.
+func MirrorToolEventJoinSQL() string {
+	return ` LEFT JOIN tool_calls tc ON tc.session_id = tre.session_id
+		AND tc.message_ordinal = tre.tool_call_message_ordinal
+		AND tc.call_index = tre.call_index` + LexicalEventAnchorJoinSQL()
 }
 
 // LexicalAnchorScopeSQL filters anchors before pagination. The anchor may
@@ -3167,10 +3173,11 @@ func imageTextSearchBranches(f ContentSearchFilter, scope, eventAnchorJoin, pred
  JOIN image_text_cache c ON c.image_hash=o.image_hash AND c.succeeded=1`
 	call := fmt.Sprintf(`SELECT DISTINCT tc.session_id AS session_id,s.project AS project,s.agent AS agent,s.transcript_revision AS transcript_revision,'tool_result' AS location,'assistant' AS role,tc.tool_name AS tool_name,mm.ordinal AS ordinal,COALESCE(mm.timestamp,'') AS ts,c.text AS %s,COALESCE(s.ended_at,s.started_at,'') AS sort_ts,5 AS src,tc.id AS row_id%s
  FROM tool_calls tc JOIN messages mm ON mm.id=tc.message_id JOIN sessions s ON s.id=tc.session_id %s
- WHERE o.call_id=tc.id AND %s AND NOT EXISTS (SELECT 1 FROM tool_result_events tre WHERE tre.session_id=tc.session_id AND tre.tool_use_id=tc.tool_use_id AND tc.tool_use_id<>'') AND tc.%s%s`, textAlias, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callFilter)
-	event := fmt.Sprintf(`SELECT DISTINCT tre.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant','',tre.tool_call_message_ordinal,COALESCE(tre.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),6 AS src,tre.id AS row_id%s
- FROM tool_result_events tre JOIN sessions s ON s.id=tre.session_id %s %s
- WHERE o.event_id=tre.id AND %s AND tre.%s%s`, legacy, eventAnchorJoin, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventFilter)
+ WHERE o.call_id=tc.id AND %s AND `+noToolResultEventsSQL+` AND tc.%s%s`, textAlias, legacy, cache, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), callFilter)
+	event := fmt.Sprintf(`SELECT DISTINCT tre.session_id,s.project,s.agent,s.transcript_revision,'tool_result','assistant',COALESCE(tc.tool_name, ''),tre.tool_call_message_ordinal,COALESCE(tre.timestamp,''),c.text,COALESCE(s.ended_at,s.started_at,''),6 AS src,tre.id AS row_id%s
+ FROM sessions s %s
+ CROSS JOIN tool_result_events tre ON tre.id=o.event_id AND tre.session_id=s.id %s
+ WHERE %s AND tre.%s%s`, legacy, cache, eventAnchorJoin, predicate, scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), eventFilter)
 	return []string{call, event}
 }
 
