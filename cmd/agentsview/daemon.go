@@ -658,6 +658,7 @@ func runDaemonStatus(ctx context.Context, w io.Writer, deps daemonCommandDeps) e
 		return nil
 	}
 	fmt.Fprintln(w, "No agentsview daemon is running.")
+	writeStoppedServeLog(w, cfg.DataDir)
 	return nil
 }
 
