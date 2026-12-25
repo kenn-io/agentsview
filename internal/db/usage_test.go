@@ -6264,5 +6264,11 @@ func TestCopilotPartialCredits(t *testing.T) {
 		hourly := requireHourlyMatchesDaily(t, d, filter)
 		assert.InDelta(t, tc.credits, hourly.Totals.CopilotAICredits, 1e-9)
 		assert.Equal(t, tc.missing, hourly.Totals.CopilotUnpricedModels)
+		for _, breakdowns := range []bool{false, true} {
+			legacyFilter := filter
+			legacyFilter.Breakdowns = breakdowns
+			legacy := getDailyUsageLegacyForRollupTest(t, d, legacyFilter)
+			assert.Equal(t, tc.missing, legacy.Totals.CopilotUnpricedModels)
+		}
 	}
 }

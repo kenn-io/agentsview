@@ -303,17 +303,17 @@ describe("UsageSummaryCards", () => {
   it.each([
     { case: "some models are unpriced", credits: 7, models: ["demo-preview", "demo-mini"] },
     {
-      case: "only the selected project lacks rates",
+      case: "the selected project lacks one of the range's rates",
       credits: 0,
-      models: ["demo-preview"],
-      selected: true,
+      models: ["demo-preview", "demo-mini"],
+      selected: ["demo-mini"],
     },
     { case: "the range's priced models are free", credits: 0, models: ["demo-preview"] },
     {
-      case: "only the selected model lacks rates and the range has no credits",
+      case: "the selected model lacks a rate and the range has no credits",
       credits: 0,
       models: ["demo-preview"],
-      selected: true,
+      selected: ["demo-preview"],
       rangeCredits: 0,
     },
     { case: "every model is priced", credits: 7, models: undefined },
@@ -322,10 +322,11 @@ describe("UsageSummaryCards", () => {
     async ({ credits, models, selected, rangeCredits = 5 }) => {
       const data = summary();
       data.totals.copilotAICredits = credits;
-      data.totals.copilotUnpricedModels = models;
+      data.totals.copilotUnpricedModels = selected ?? models;
       if (selected) {
         const parent = summary();
         parent.totals.copilotAICredits = rangeCredits;
+        parent.totals.copilotUnpricedModels = models;
         usage.selectedProjectKey = "pl1:sha256:selected";
         usage.referenceSummary = parent;
       }

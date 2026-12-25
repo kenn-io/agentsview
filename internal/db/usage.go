@@ -2740,6 +2740,7 @@ func (db *DB) getDailyUsageLegacy(
 			daily = []DailyUsageEntry{}
 		}
 		totals.CacheSavings = totalSavings
+		totals.CopilotUnpricedModels = unpriced.CreditModels()
 
 		var aiCredits float64
 		for key, b := range accum {
@@ -2985,6 +2986,7 @@ func (db *DB) getDailyUsageLegacy(
 	}
 
 	totals.CacheSavings = totalSavings
+	totals.CopilotUnpricedModels = unpriced.CreditModels()
 
 	var aiCredits float64
 	for key, b := range accum {
