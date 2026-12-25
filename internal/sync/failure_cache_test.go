@@ -1033,9 +1033,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 					ctx = WithStartupReconciliation(ctx)
 				}
 				stats := engine.SyncAll(ctx, nil)
-				if tc.entry == "sync" {
-					assert.Positive(t, stats.Failed, "%+v", stats)
-				} else if tc.cleanupFails {
+				if tc.cleanupFails {
 					assert.False(t, stats.ProcessingComplete())
 					assert.Zero(t, stats.Failed)
 					assert.Positive(t, stats.providerFailures)
@@ -1049,7 +1047,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 			session, err := database.GetSessionFull(t.Context(), "session")
 			require.NoError(t, err)
 			require.NotNil(t, session)
-			if tc.entry == "sync" || tc.filtered {
+			if tc.filtered {
 				assert.Nil(t, session.SourceMissingAt)
 			} else if tc.duplicate {
 				assert.Nil(t, session.SourceMissingAt)
@@ -1059,6 +1057,10 @@ func TestReconcileVanishedSource(t *testing.T) {
 				assert.Equal(t, "yo session", messages[0].Content)
 			} else {
 				assertSourceMissingState(t, session)
+				messages, err := database.GetAllMessages(t.Context(), "session")
+				require.NoError(t, err)
+				require.NotEmpty(t, messages)
+				assert.Equal(t, "hi session", messages[0].Content)
 			}
 			unrelated, err := database.GetSessionFull(t.Context(), "unrelated")
 			require.NoError(t, err)

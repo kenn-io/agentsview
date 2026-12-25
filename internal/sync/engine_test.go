@@ -1954,7 +1954,12 @@ func TestStartupVanishedSourceRetrySecondVanish(t *testing.T) {
 	deferred.Results[0].Result.Session.ID = "session-008"
 	provider.parseOutcomes[fixture.deferredPath] = deferred
 	engine.reconcilePageSize = 2
-	provider.faults = map[string]*streamingFault{sources[1].Key: {action: "vanish"}, sources[3].Key: {pass: 2, action: "vanish"}}
+	// Archive the sources to be deleted, leaving the later ones for the pass
+	// under test to import.
+	provider.sources = sources[:4]
+	require.NoError(t, engine.ReconcileWatchRoots(t.Context(), []string{root}, false))
+	provider.sources = sources
+	provider.faults = map[string]*streamingFault{sources[1].Key: {pass: 2, action: "vanish", refresh: true}, sources[3].Key: {pass: 3, action: "vanish", refresh: true}}
 	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
 	require.True(t, provider.faults[sources[1].Key].fired.Load())
 	require.True(t, provider.faults[sources[3].Key].fired.Load())
@@ -1962,6 +1967,12 @@ func TestStartupVanishedSourceRetrySecondVanish(t *testing.T) {
 	last, err := database.GetSession(t.Context(), "session-009")
 	require.NoError(t, err)
 	assert.NotNil(t, last)
+	for _, id := range []string{"session-001", "session-003"} {
+		kept, err := database.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, kept, id)
+		assert.Nil(t, kept.DeletedAt, id)
+	}
 }
 
 type manyStreamingFactory struct{ provider *manyStreamingProvider }
@@ -12829,18 +12840,16 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				}))
 			}
 			provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}}
+			if fault == "recovered deferred" || fault == "second vanish" {
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+					return err
+				}))
+			}
 			switch fault {
 			case "recovered deferred":
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
-					return err
-				}))
 				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
 			case "second vanish":
-				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-					_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
-					return err
-				}))
 				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
 				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
 			case "recovery page":

@@ -5071,15 +5071,14 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		}
 		op.setPhase("rehydration")
 		baselineTracker := newReconciliationBaselineTracker()
-		files, err := e.rehydrateReconciliationPage(
+		files, vanished, err := e.rehydrateReconciliationPage(
 			ctx, page, providers, force,
 		)
-		if missing, ok := errors.AsType[*vanishedReconciliationSourceError](err); ok {
-			stats.vanishedSources = append(stats.vanishedSources, missing.sources...)
-			for _, source := range missing.sources {
-				baselineTracker.addFailedPath(source.FilePath)
-			}
-		} else if err != nil {
+		stats.vanishedSources = append(stats.vanishedSources, vanished...)
+		for _, source := range vanished {
+			baselineTracker.addFailedPath(source.FilePath)
+		}
+		if err != nil {
 			stats.Aborted = ctx.Err() != nil
 			stats.providerFailures++
 			retErr = err
@@ -5258,7 +5257,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		}
 	}
 	canTombstoneCompletedScopes :=
-		retErr == nil && len(stats.vanishedSources) == 0 &&
+		retErr == nil &&
 			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
@@ -6340,23 +6339,13 @@ func (e *Engine) markVanishedSourcesMissing(ctx context.Context, agent string, r
 	return errors.Join(err, e.revokeRejectedReconciliationBaselines(ctx, nil, rejected))
 }
 
-// vanishedReconciliationSourceError lists the page's candidates whose files are
-// gone. It accompanies the files that did load.
-type vanishedReconciliationSourceError struct{ sources []db.SessionSourcePath }
-
-func (e *vanishedReconciliationSourceError) Error() string {
-	paths := make([]string, len(e.sources))
-	for i, source := range e.sources {
-		paths[i] = source.FilePath
-	}
-	return "reconciliation sources vanished: " + strings.Join(paths, ", ")
-}
-
+// rehydrateReconciliationPage returns the page's loaded files and the
+// candidates whose files are gone.
 func (e *Engine) rehydrateReconciliationPage(
 	ctx context.Context, page []reconciliationCandidate,
 	providers map[parser.AgentType]parser.Provider,
 	force bool,
-) ([]parser.DiscoveredFile, error) {
+) ([]parser.DiscoveredFile, []db.SessionSourcePath, error) {
 	e.refreshReconciliationPageContainerCaptures(page)
 	files := make([]parser.DiscoveredFile, 0, len(page))
 	var vanished []db.SessionSourcePath
@@ -6364,7 +6353,7 @@ func (e *Engine) rehydrateReconciliationPage(
 		forceCandidate := force
 		provider := providers[candidate.Provider]
 		if provider == nil {
-			return nil, fmt.Errorf("rehydrate %s source: provider unavailable", candidate.Provider)
+			return nil, nil, fmt.Errorf("rehydrate %s source: provider unavailable", candidate.Provider)
 		}
 		if resolver, ok := provider.(parser.ReconciliationSourceResolver); ok {
 			var source parser.SourceRef
@@ -6381,7 +6370,7 @@ func (e *Engine) rehydrateReconciliationPage(
 				)
 			}
 			if err != nil {
-				return nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
+				return nil, nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
 			}
 			if found && reconciliationSourceIdentity(candidate.Provider, source) == candidate.Identity {
 				if e.applyReconciliationSourceStateIfValid(ctx,
@@ -6412,7 +6401,7 @@ func (e *Engine) rehydrateReconciliationPage(
 			Path: candidate.Path, EventKind: "write", WatchRoot: candidate.WatchRoot,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
+			return nil, nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
 		}
 		var matched *parser.SourceRef
 		for i := range sources {
@@ -6427,7 +6416,7 @@ func (e *Engine) rehydrateReconciliationPage(
 				vanished = append(vanished, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
 				continue
 			}
-			return nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
+			return nil, nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
 		}
 		source := *matched
 		_ = e.applyReconciliationSourceStateIfValid(ctx,
@@ -6454,10 +6443,7 @@ func (e *Engine) rehydrateReconciliationPage(
 		e.noteSQLiteContainerDiscovery(membershipFile)
 		files = append(files, file)
 	}
-	if len(vanished) > 0 {
-		return files, &vanishedReconciliationSourceError{sources: vanished}
-	}
-	return files, nil
+	return files, vanished, nil
 }
 
 // refreshReconciliationPageContainerCaptures invalidates SQLite container
@@ -7219,7 +7205,7 @@ func (e *Engine) syncAllLocked(
 		(pendingUpgrade || (since.IsZero() && scope == nil && e.soleArchiveWriter.Load())) {
 		writeMode = syncWriteBatched
 	}
-	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true}
+	options := collectAndBatchOptions{skipVanishedSources: true}
 	if writeTurnFrom(ctx) != nil {
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}

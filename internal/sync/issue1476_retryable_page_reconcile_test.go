@@ -682,31 +682,46 @@ func TestReconcileFailedFileAndLaterVanishedSourceRetriesFailedFile(t *testing.T
 
 func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {
 	t.Parallel()
-	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, deferredFixtureIndex+1)
-	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
-	deferred.Results[0].DataVersion = parser.DataVersionCurrent
-	deferred.Results[0].Result.Session.ParentSessionID = ""
-	fixture.provider.parseOutcomes[fixture.deferredPath] = deferred
-	require.NoError(t, fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false))
-	failed := fixture.sources[0].DisplayPath
-	missing := fixture.sources[1].DisplayPath
-	require.NoError(t, os.Remove(missing))
-	fixture.provider.sources = append(fixture.provider.sources[:1], fixture.provider.sources[2:]...)
-	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
-	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}, LostEvents: true}, nil, nil)
-	require.Error(t, err)
-	var retry interface{ WatchRetryBatch() WatchBatch }
-	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, []string{failed}, retry.WatchRetryBatch().Paths)
-	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
-	missingSession, err := fixture.database.GetSessionFull(t.Context(), "session-001")
-	require.NoError(t, err)
-	require.NotNil(t, missingSession)
-	assertSourceMissingState(t, missingSession)
-	failedSession, err := fixture.database.GetSessionFull(t.Context(), "session-000")
-	require.NoError(t, err)
-	require.NotNil(t, failedSession)
-	assert.Nil(t, failedSession.SourceMissingAt)
+	for _, tc := range []struct {
+		name            string
+		midPassDeletion bool
+	}{{name: "file failure"}, {name: "file failure and mid-pass deletion", midPassDeletion: true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := missingParentReconciliationFixture(t, parser.AgentCodex, deferredFixtureIndex+1)
+			deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
+			deferred.Results[0].DataVersion = parser.DataVersionCurrent
+			deferred.Results[0].Result.Session.ParentSessionID = ""
+			fixture.provider.parseOutcomes[fixture.deferredPath] = deferred
+			require.NoError(t, fixture.engine.ReconcileWatchRoots(t.Context(), []string{fixture.root}, false))
+			failed := fixture.sources[0].DisplayPath
+			missing := fixture.sources[1].DisplayPath
+			deleted := fixture.sources[2].DisplayPath
+			require.NoError(t, os.Remove(missing))
+			fixture.provider.sources = append(fixture.provider.sources[:1], fixture.provider.sources[2:]...)
+			fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
+			if tc.midPassDeletion {
+				fixture.provider.faults[deleted] = &streamingFault{pass: 2, action: "vanish"}
+			}
+			_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}, LostEvents: true}, nil, nil)
+			require.Error(t, err)
+			var retry interface{ WatchRetryBatch() WatchBatch }
+			require.ErrorAs(t, err, &retry)
+			assert.Equal(t, []string{failed}, retry.WatchRetryBatch().Paths)
+			assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
+			missingSession, err := fixture.database.GetSessionFull(t.Context(), "session-001")
+			require.NoError(t, err)
+			require.NotNil(t, missingSession)
+			assertSourceMissingState(t, missingSession)
+			failedSession, err := fixture.database.GetSessionFull(t.Context(), "session-000")
+			require.NoError(t, err)
+			require.NotNil(t, failedSession)
+			assert.Nil(t, failedSession.SourceMissingAt)
+			if tc.midPassDeletion {
+				assert.True(t, fixture.provider.faults[deleted].fired.Load())
+			}
+		})
+	}
 }
 
 func TestReconcileFailedFileThenRemovalPreservesTranscript(t *testing.T) {
