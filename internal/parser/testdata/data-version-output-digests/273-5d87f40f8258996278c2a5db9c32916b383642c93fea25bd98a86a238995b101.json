@@ -1,7 +1,7 @@
 {
   "version": 273,
   "bump": true,
-  "digest": "606a24822375c48b2a5c2f61b0caeb0dbe8acc4d43c8ca0dab91e04ae0f792a0",
+  "digest": "5d87f40f8258996278c2a5db9c32916b383642c93fea25bd98a86a238995b101",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -44,7 +44,6 @@
       "project/divergent_fork_b.jsonl": "0f7699b0fa98e4f9d215fc4139263c974bde4a8e6a8e3f6299205643ae49bbc1",
       "project/edcdb046-2ad0-4c69-8c2b-3b26490991ec.jsonl": "4c5488321ff077216715b959fb03cebe5e13054962a1e6f289270dbaad9f78c7",
       "project/edit_paths.jsonl": "5537ff7f640b5fc64389aef87a2e479b7e16b99a137d03d9779396cfc68d799b",
-      "project/fast.jsonl": "d6de92c236423d97c184ffc98dafc48331d00d1bd9741238c6297c6c7c44fac8",
       "project/harness_messages.jsonl": "fe45fd19f50b0be69c56217051102ba416037c7d59085c84306139931d4c94fa",
       "project/launched_fork.jsonl": "38b2c404175acd693c345c465174b4d1e896975b8118302f18fed2a380e6d332",
       "project/launched_run.jsonl": "0d31d028f6397f556f73d284584f184c93b4b6f65f6a8660666d592b842265f9",

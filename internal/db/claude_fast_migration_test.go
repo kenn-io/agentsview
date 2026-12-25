@@ -38,7 +38,7 @@ func TestOpenRestoresClaudeFastPricing(t *testing.T) {
 		require.NoError(t, d.ReplaceSessionMessages(ctx, agent, msgs))
 		before[agent] = revision(agent)
 	}
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return writeUserVersion(ctx, tx, 272) }))
+	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return writeUserVersion(ctx, tx, 273) }))
 	require.NoError(t, d.Close())
 	next, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 	require.NoError(t, err)

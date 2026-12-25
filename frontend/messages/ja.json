@@ -394,11 +394,11 @@
   "subagent_inline_label": "サブエージェントセッション",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} 個のメッセージ",
-        "countPlural=other": "{count} 件のメッセージ"
+        "countPlural=one": "{countLabel} 個のメッセージ",
+        "countPlural=other": "{countLabel} 件のメッセージ"
       }
     }
   ],
@@ -408,6 +408,8 @@
   "shared_failed_to_load": "読み込めませんでした",
   "subagent_inline_loading": "読み込み中...",
   "subagent_inline_no_messages": "メッセージはありません",
+  "subagent_inline_first_messages": "{total} 件中最初の {shown} 件のメッセージ",
+  "subagent_inline_first_messages_no_total": "最初の {shown} 件のメッセージ",
   "skill_block_label": "スキル: {name}",
   "tool_block_copy_input": "入力をコピーする",
   "tool_block_copied_input": "コピーされた入力",
@@ -667,9 +669,6 @@
   "analytics_summary_messages_per_session": "メッセージ/セッション",
   "analytics_summary_median_p90": "中央値 {median} / P90 {p90}",
   "analytics_summary_concentration": "最上位プロジェクトの割合",
-  "analytics_status_active": "アクティブ",
-  "analytics_status_stale": "古い",
-  "analytics_status_unclean": "不潔な",
   "analytics_filters_clear_date": "日付フィルターをクリア",
   "analytics_filters_remove_status": "ステータス フィルタから {status} を削除します",
   "analytics_filters_status": "ステータス: {status}",

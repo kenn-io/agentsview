@@ -647,6 +647,41 @@ describe("generate (multi-task)", () => {
     expect(insights.tasks).toHaveLength(0);
   });
 
+  it("clears an earlier failed task when the next generation succeeds", async () => {
+    const newInsight = makeInsight({ id: 10 });
+    vi.mocked(api.listInsights).mockResolvedValue({ insights: [newInsight] });
+    vi.mocked(api.generateInsight)
+      .mockReturnValueOnce({ abort: vi.fn(), done: Promise.reject(new Error("overloaded")) })
+      .mockReturnValueOnce({ abort: vi.fn(), done: Promise.resolve(newInsight) });
+
+    insights.generate();
+    await new Promise((r) => setTimeout(r, 0));
+    insights.generate();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(insights.selectedTask).toBeUndefined();
+    expect(insights.selectedId).toBe(10);
+  });
+
+  it("keeps a report clicked right after a generation", async () => {
+    const oldest = makeInsight({ id: 1 });
+    const newInsight = makeInsight({ id: 10 });
+    // The saved list is capped, so a full one stops short of the oldest report.
+    vi.mocked(api.listInsights).mockResolvedValue({ insights: [newInsight] });
+    vi.mocked(api.generateInsight).mockReturnValueOnce({
+      abort: vi.fn(),
+      done: Promise.resolve(newInsight),
+    });
+    insights.items = [oldest];
+
+    insights.generate();
+    await Promise.resolve();
+    insights.select(oldest.id);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(insights.selectedItem).toEqual(oldest);
+  });
+
   it("calls load instead of prepend when filters changed", async () => {
     const newInsight = makeInsight({ id: 20 });
     let resolveDone!: (s: Insight) => void;

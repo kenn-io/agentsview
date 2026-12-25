@@ -184,11 +184,8 @@ func appendExcludeSessionIDsPG(
 func (s *Store) searchContentSubstringPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
-	var words db.ContentWords
-	var ranked bool
-	if !s.cockroach {
-		f, words, ranked = db.RouteContentWords(f)
-	}
+	f, words, ranked := db.RouteContentWords(f)
+	ranked = ranked && !s.cockroach
 	if ranked && s.readTx == nil {
 		tx, err := s.beginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {

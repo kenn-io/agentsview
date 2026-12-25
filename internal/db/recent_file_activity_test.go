@@ -1,6 +1,7 @@
 package db
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,61 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			plan := queryPlanOf(t, d, query, b.Args()...)
 			assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*recorded=\?`, plan)
 			assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_category_file_path")
+			assert.Regexp(t, `(?s)SEARCH paths .*SEARCH m USING COVERING INDEX idx_messages_analytics_metadata`, plan)
+		})
+	}
+}
+
+func TestRecentFileActivityWithoutMetadataIndex(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	seedEdit(t, d, "proj", "s1", 1, 0, "config.go", "2026-06-24T10:00:00Z")
+	_, err := d.getWriter().Exec(ctx, `DROP INDEX idx_messages_analytics_metadata`)
+	require.NoError(t, err)
+
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, "config.go", res.Files[0].FilePath)
+}
+
+// Releases before source_subtype built a five-column index that covers this
+// query. The older four-column index lacks ordinal.
+func TestRecentFileActivityOlderMetadataIndex(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, columns string
+		forced        bool
+	}{
+		{"five columns", "session_id, id, timestamp, model, ordinal", true},
+		{"four columns", "session_id, id, timestamp, model", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			d := testDB(t)
+			ctx := t.Context()
+			seedEdit(t, d, "proj", "s1", 1, 0, "config.go", "2026-06-24T10:00:00Z")
+			_, err := d.getWriter().Exec(ctx, `DROP INDEX idx_messages_analytics_metadata;
+				CREATE INDEX idx_messages_analytics_metadata ON messages(`+tc.columns+`)`)
+			require.NoError(t, err)
+
+			res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
+			require.NoError(t, err)
+			require.Len(t, res.Files, 1)
+
+			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
+			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["proj","","config.go","config.go","config.go"]]`))
+			rows, err := d.queryFileActivity(ctx, "EXPLAIN QUERY PLAN "+query, b.Args())
+			require.NoError(t, err)
+			defer rows.Close()
+			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
+			if tc.forced {
+				assert.Contains(t, plan, "SEARCH m USING COVERING INDEX idx_messages_analytics_metadata")
+			} else {
+				assert.NotContains(t, plan, "idx_messages_analytics_metadata")
+			}
 		})
 	}
 }

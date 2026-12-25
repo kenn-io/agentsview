@@ -292,6 +292,7 @@ func TestDeepSeekHarnessSyncKeepsNativeMessageIDsAcrossAppends(t *testing.T) {
 		harnessSyncEvent(15, "turn/end", map[string]any{
 			"turn": 2, "reason": map[string]any{"kind": "completed"},
 		}, nil),
+		harnessSyncEvent(16, "environment/change", map[string]any{"id": "local"}, nil),
 	})
 	engine.SyncPaths([]string{path})
 	engine.SyncPaths([]string{path})

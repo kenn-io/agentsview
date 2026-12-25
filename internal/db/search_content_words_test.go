@@ -63,7 +63,7 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj",
-		[3]string{"curly-tool", "no match", "found “invoices need” here"},
+		[3]string{"curly-tool", "no match", "found invoices need here"},
 		[3]string{"tool", "ran the report", "invoice rounding decision recorded"},
 	)
 	for _, tc := range []struct {
@@ -77,7 +77,7 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 			[]wordHit{{"tool", "tool_result", 0}},
 		},
 		{
-			"curly quotes without messages are literal",
+			"curly quotes also delimit tool-only substrings",
 			ContentSearchFilter{Pattern: `“invoices need”`, Sources: []string{"tool_result"}},
 			[]wordHit{{"curly-tool", "tool_result", 0}},
 		},

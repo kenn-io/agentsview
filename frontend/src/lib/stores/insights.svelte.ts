@@ -330,10 +330,9 @@ class InsightsStore {
         this.#handles.delete(clientId);
         this.tasks = this.tasks.filter((t) => t.clientId !== clientId);
 
-        const filtersMatch = this.project === snap.project;
-        if (filtersMatch) {
+        if (this.project === snap.project) {
           this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
-          this.selectedId = insight.id;
+          this.select(insight.id);
         } else {
           void this.load();
         }
