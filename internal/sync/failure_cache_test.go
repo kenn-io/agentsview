@@ -969,6 +969,7 @@ func TestReconcileVanishedSource(t *testing.T) {
 		{name: "watch/duplicate beside unreadable", entry: "watch", duplicate: true, badStage: "unreadable"},
 		{name: "sync/sole", entry: "sync"},
 		{name: "sync/pending upgrade", entry: "sync", pendingUpgrade: true},
+		{name: "sync/pending upgrade beside unreadable", entry: "sync", pendingUpgrade: true, badStage: "unreadable"},
 		{name: "startup sync/duplicate", entry: "startup sync", duplicate: true},
 		{name: "startup sync/companion", entry: "companion"},
 		{name: "startup sync/accepted", entry: "startup sync"},
@@ -1064,6 +1065,9 @@ func TestReconcileVanishedSource(t *testing.T) {
 					assert.False(t, stats.ProcessingComplete())
 					assert.Zero(t, stats.Failed)
 					assert.Positive(t, stats.providerFailures)
+				} else if bad != "" {
+					assert.True(t, stats.OnlyFileFailures(), "%+v", stats)
+					assert.False(t, stats.Aborted, "%+v", stats)
 				} else {
 					require.Zero(t, stats.Failed, "%+v", stats)
 					require.True(t, stats.ProcessingComplete())

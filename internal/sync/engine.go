@@ -7543,7 +7543,7 @@ func (e *Engine) recoverVanishedAgent(ctx context.Context, agent parser.AgentTyp
 	ctx = context.WithValue(ctx, recoveryAttemptKey{}, true)
 	ctx = context.WithValue(ctx, recoveryMissingSourcesKey{}, &recoveryMissingSources{agent: string(agent), roots: roots, stats: stats})
 	recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, agent, roots, false, false, nil)
-	if recovered.Failed > 0 {
+	if recovered.Failed > 0 && (!recovered.OnlyFileFailures() || ctx.Value(startupReconciliationKey{}) == true) {
 		recovered.Aborted = true
 	}
 	incomplete, deferredOnly := err.(*incompleteReconciliationError) //nolint:errorlint // Only a direct deferred error is retryable here.
