@@ -275,14 +275,24 @@
     return "";
   }
 
-  onMount(() => {
+  let dateRolloverTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function scheduleDateRollover(): void {
     insights.refreshDefaultDates();
+    const now = new Date();
+    const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    dateRolloverTimer = setTimeout(scheduleDateRollover, nextMidnight.getTime() - now.getTime());
+  }
+
+  onMount(() => {
+    scheduleDateRollover();
     sessions.refreshFilterOptions();
     void insights.load();
   });
 
   onDestroy(() => {
     insights.cancelInFlightReads();
+    clearTimeout(dateRolloverTimer);
     clearTimeout(copiedInsightLinkTimer);
   });
 

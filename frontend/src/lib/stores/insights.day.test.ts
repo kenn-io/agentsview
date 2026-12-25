@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import type { Session } from "../api/types.js";
 
 const api = vi.hoisted(() => ({
   generateInsight: vi.fn(() => ({ abort: vi.fn(), done: new Promise(() => {}) })),
@@ -43,5 +44,18 @@ describe("app left open overnight", () => {
     insights.generate();
 
     expectRequested("2026-12-21", "2026-12-21");
+  });
+
+  it("keeps the day of an analyzed session", async () => {
+    const insights = await openOnMondayReturnOnFriday();
+    insights.generateForSession({
+      id: "session-1",
+      project: "proj-a",
+      started_at: new Date(2026, 11, 23, 11, 0).toISOString(),
+    } as Session);
+
+    insights.generate();
+
+    expectRequested("2026-12-23", "2026-12-23");
   });
 });

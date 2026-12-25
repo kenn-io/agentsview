@@ -15,7 +15,7 @@ import {
   type GenerateInsightHandle,
   type InsightLogEvent,
 } from "../api/client.js";
-import { localDateStr } from "../utils/dates.js";
+import { localDateStr, today } from "../utils/dates.js";
 import { failureMessage } from "../utils/failure.js";
 import { LatestRead } from "../utils/latest-read.js";
 
@@ -61,8 +61,8 @@ interface GenerationSnapshot {
 }
 
 class InsightsStore {
-  dateFrom: string = $state(localDateStr(new Date()));
-  dateTo: string = $state(localDateStr(new Date()));
+  dateFrom: string = $state(today());
+  dateTo: string = $state(today());
   type: InsightType = $state("daily_activity");
   cannedKind: CannedInsightKind = $state("prompt_maturity_review");
   project: string = $state("");
@@ -144,7 +144,7 @@ class InsightsStore {
   /** Moves untouched dates to today, for an app left open overnight. */
   refreshDefaultDates() {
     if (this.#datesChosen) return;
-    this.dateFrom = this.dateTo = localDateStr(new Date());
+    this.dateFrom = this.dateTo = today();
   }
 
   setType(type: InsightType) {
