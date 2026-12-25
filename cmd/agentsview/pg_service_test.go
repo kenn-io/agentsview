@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -904,6 +907,55 @@ func TestServiceStopAndUninstallReportRefusal(t *testing.T) {
 			require.NoError(t, os.Remove(unit))
 			tt.setRun(refusingServiceManager(false))
 			require.NoError(t, tt.mgr.uninstall(t.Context()))
+		})
+	}
+}
+
+type exitStatus int
+
+func (s exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(s)) }
+func (s exitStatus) ExitCode() int { return int(s) }
+
+func TestLaunchdStopWaitsForAJobThatIsShuttingDown(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		bootout  exitStatus
+		stopsIn  time.Duration
+		wantErr  bool
+		wantWait time.Duration
+	}{
+		{"last push still running", launchctlInProgress, 20 * time.Second, false, 20 * time.Second},
+		{"never stops", launchctlInProgress, time.Hour, true, launchdStopLimit},
+		{"refused", 1, time.Hour, true, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				m := &launchdManager{kind: pgServiceKind, uid: 501, home: t.TempDir()}
+				m.run = func(_ context.Context, _ string, args ...string) (string, error) {
+					switch {
+					case args[0] == "bootout":
+						return "", tt.bootout
+					case time.Since(start) >= tt.stopsIn:
+						return "", exitStatus(113)
+					}
+					return "", nil
+				}
+				require.NoError(t, os.MkdirAll(filepath.Dir(m.unitPath()), 0o755))
+				require.NoError(t, os.WriteFile(m.unitPath(), nil, 0o600))
+
+				err := m.uninstall(t.Context())
+				assert.Equal(t, tt.wantWait, time.Since(start))
+				if tt.wantErr {
+					require.Error(t, err)
+					assert.FileExists(t, m.unitPath())
+					return
+				}
+				require.NoError(t, err)
+				assert.NoFileExists(t, m.unitPath(), "a stopped service must not start at the next login")
+			})
 		})
 	}
 }
