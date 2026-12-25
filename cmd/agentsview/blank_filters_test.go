@@ -58,7 +58,8 @@ func TestCommandsRefuseBlankFilters(t *testing.T) {
 		{"recall query x", recall},
 		{"recall brief x", recall},
 		{"push x", "agent"},
-		{"sync", "host"},
+		{"sync", "host target"},
+		{"session compactions s1", "active-since"},
 	} {
 		for flag := range strings.FieldsSeq(tt.flags) {
 			t.Run(tt.command+" --"+flag, func(t *testing.T) {
@@ -79,6 +80,8 @@ func TestCommandsRefuseBlankFilters(t *testing.T) {
 func TestCommandsRefuseListsOfOnlySeparators(t *testing.T) {
 	for _, tt := range []struct{ command, flag, value string }{
 		{"replica pg push", "projects", ","},
+		{"replica pg push", "projects", ",\n"},
+		{"replica pg status", "exclude-projects", ",\r\n,"},
 		{"replica pg status", "exclude-projects", " , "},
 		{"session list", "outcome", ",,"},
 		{"session list", "project", ","},
@@ -124,6 +127,20 @@ func TestAgentSetupRefusesBlankAgent(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			setDoctorMemoryTestEnvironment(t, t.TempDir())
 			requireBlankRefused(t, strings.Fields(command), "agent")
+		})
+	}
+}
+
+func TestAgentSetupRefusesBlankRepeatedAgent(t *testing.T) {
+	for _, args := range [][]string{
+		{"--agent", "claude", "--agent", ""},
+		{"--agent", "", "--agent", "claude"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			setDoctorMemoryTestEnvironment(t, t.TempDir())
+			_, err := executeCommand(newRootCommand(),
+				append([]string{"agent", "setup", "--print"}, args...)...)
+			require.ErrorContains(t, err, "invalid --agent: blank value")
 		})
 	}
 }

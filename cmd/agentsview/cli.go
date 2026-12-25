@@ -52,14 +52,15 @@ func rejectBlankFilters(cmd *cobra.Command, names ...string) error {
 }
 
 // rejectBlankLists is rejectBlankFilters for options the command splits on
-// commas, where a value of only commas and spaces names nothing either.
+// commas, where a value of only commas and whitespace names nothing either.
 func rejectBlankLists(cmd *cobra.Command, names ...string) error {
 	if err := rejectBlankFilters(cmd, names...); err != nil {
 		return err
 	}
+	separator := func(r rune) bool { return r == ',' || unicode.IsSpace(r) }
 	for _, name := range names {
 		flag := cmd.Flags().Lookup(name)
-		if flag.Changed && strings.Trim(flag.Value.String(), ", \t") == "" {
+		if flag.Changed && strings.TrimFunc(flag.Value.String(), separator) == "" {
 			return cliValidationError(
 				fmt.Errorf("invalid --%s: blank value", name), commandHelpHint(cmd),
 			)
@@ -489,7 +490,7 @@ func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Comm
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "host"); err != nil {
+			if err := rejectBlankFilters(cmd, "host", "target"); err != nil {
 				return err
 			}
 			if err := validateArtifactSyncConfig(cfg); err != nil {
