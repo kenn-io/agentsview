@@ -57,8 +57,12 @@ function requestOriginMatchesLoopbackDevServer(
 export default defineConfig(({ command }) => {
   // Builds and checks also compile translations. Keep their generated output
   // separate from the runtime watched by an open development page.
-  const liveDevelopment = command === "serve" && !process.env.VITEST;
-  const devTranslations = fileURLToPath(new URL("./.paraglide/dev/", import.meta.url));
+  const testing = Boolean(process.env.VITEST);
+  const liveDevelopment = command === "serve" && !testing;
+  const separateTranslations =
+    liveDevelopment || testing
+      ? fileURLToPath(new URL(`./.paraglide/${testing ? "test" : "dev"}/`, import.meta.url))
+      : undefined;
   return {
     fmt: {
       ignorePatterns: [
@@ -260,7 +264,11 @@ export default defineConfig(({ command }) => {
       svelte(),
       paraglideVitePlugin({
         project: "./project.inlang",
-        outdir: liveDevelopment ? devTranslations : "./src/lib/paraglide",
+        outdir: separateTranslations ?? "./src/lib/paraglide",
+        // By default every message is its own module, and every test file loads
+        // all of them again. One file per language, which Node.js reads without
+        // Vite (see server.deps.external below), loads much faster.
+        ...(testing && { outputStructure: "locale-modules" as const }),
         emitTsDeclarations: true,
         strategy: ["localStorage", "preferredLanguage", "baseLocale"],
         localStorageKey: "agentsview-locale",
@@ -271,8 +279,8 @@ export default defineConfig(({ command }) => {
     },
     resolve: {
       conditions: ["browser"],
-      alias: liveDevelopment
-        ? [{ find: /^(\.\.\/)+paraglide\//, replacement: devTranslations }]
+      alias: separateTranslations
+        ? [{ find: /^(\.\.\/)+paraglide\//, replacement: separateTranslations }]
         : [],
     },
     server: {
@@ -317,11 +325,15 @@ export default defineConfig(({ command }) => {
     },
     test: {
       environment: "jsdom",
+      // Vite does not load the compiled translations, so watch mode cannot see
+      // which tests use a changed message. Run all of them again.
+      forceRerunTriggers: ["**/package.json", "**/vite.config.*", "**/messages/*.json"],
       exclude: ["e2e/**", "node_modules/**"],
       setupFiles: ["./src/vitest-setup.ts"],
       server: {
         deps: {
           inline: ["svelte"],
+          external: [/\/\.paraglide\/test\//],
         },
       },
     },
