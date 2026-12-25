@@ -754,6 +754,62 @@ describe("SessionsStore", () => {
       }
     });
 
+    it("keeps loaded pages when a rolling range advances past midnight", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
+        const day1 = rollingRange(7);
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, 7);
+
+        vi.mocked(api.getSidebarSessionIndex)
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p1" })],
+            total: 2,
+            next_cursor: "c2",
+          })
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p2" })],
+            total: 2,
+            next_cursor: null,
+          });
+
+        await sessions.load();
+        await sessions.loadMore();
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["p1", "p2"]);
+
+        vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
+        vi.mocked(api.getSidebarSessionIndex).mockClear();
+        vi.mocked(api.getSidebarSessionIndex)
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p0" })],
+            total: 2,
+            next_cursor: "c2",
+          })
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p1" })],
+            total: 2,
+            next_cursor: null,
+          });
+
+        await sessions.load();
+
+        expect(sessions.filters.dateFrom).toBe("2026-06-05");
+        expect(sessions.filters.dateTo).toBe("2026-06-11");
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["p0", "p1"]);
+        expect(vi.mocked(api.getSidebarSessionIndex).mock.calls).toHaveLength(2);
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            date_from: "2026-06-05",
+            date_to: "2026-06-11",
+            cursor: "c2",
+          }),
+          expect.anything(),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("treats an invalid deep-linked window_days as explicit bounds", async () => {
       sessions.initFromParams({
         window_days: "abc",
