@@ -93,7 +93,7 @@ export function stripIdPrefix(id: string, agent?: string): string {
 }
 
 function stripHostPrefix(id: string): string {
-  return id.replace(/~[0-9a-f]{64}$/i, "").replace(/^[^~]*~/, "");
+  return id.slice(id.indexOf("~") + 1);
 }
 
 /**
@@ -149,7 +149,7 @@ export function buildResumeCommand(
   const rawId = stripIdPrefix(stripHostPrefix(sessionId), agent);
   // The server owns collision IDs and provider capabilities. Callers ask it
   // first; don't guess a fallback for any ID that might need its resolution.
-  if (rawId.includes("_alt-") || sessionId.startsWith("legacy~")) return null;
+  if (rawId.includes("_alt-") || /^legacy~|~[0-9a-f]{64}$/i.test(sessionId)) return null;
   let cmd = builder(rawId);
 
   if (flags?.model) {

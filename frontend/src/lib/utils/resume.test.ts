@@ -352,10 +352,17 @@ describe("Claude forks and subagents", () => {
   it.each([
     [`${sessionId}-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`, sessionId],
     [`host~claude:${sessionId}-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee`, sessionId],
-    [`${sessionId}-newu0~${"a".repeat(64)}`, sessionId],
   ])("resumes %s as %s", (id, expected) => {
     expect(buildResumeCommand("claude", id)).toBe(`claude --resume ${expected}`);
   });
+
+  // A hosted listing can name a subagent after its conversation.
+  it.each([`${sessionId}~${"a".repeat(64)}`, `${sessionId}-newu0~${"a".repeat(64)}`])(
+    "leaves digest ID %s to the server",
+    (id) => {
+      expect(buildResumeCommand("claude", id)).toBeNull();
+    },
+  );
 
   it.each([
     ["agent-a1b2c3", "subagent"],

@@ -35,7 +35,7 @@ func TestHostedResumeClaudeAliases(t *testing.T) {
 				Agent: parser.AgentClaude, Project: "synthetic", Machine: "capture-device",
 				StartedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 			},
-			Messages: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "Check this example"}},
+			Messages: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "Check this example for " + id}},
 		}}}}
 		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, rawderive.ParsedManifest{Outcome: outcome}))
 		return m, accepted
@@ -49,6 +49,19 @@ func TestHostedResumeClaudeAliases(t *testing.T) {
 	project(t, "device-c", "agent-kept", "", "", parser.RelSubagent)
 	_, err := f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,relationship_type,message_count,user_message_count) VALUES('agent-kept','synthetic','archive','claude','subagent',2,1)`)
 	require.NoError(t, err)
+	// A subagent left alone under its conversation's ID takes that ID.
+	const later = "22222222-3333-4444-5555-666666666666"
+	parent, _ := project(t, "device-d", later, later, "", parser.RelNone)
+	project(t, "device-e", "agent-late", later, later, parser.RelSubagent)
+	// A retained archive subagent can record its conversation's ID as its source.
+	const kept = "33333333-4444-5555-6666-777777777777"
+	project(t, "device-f", "agent-sourced", "", "", parser.RelSubagent)
+	_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,relationship_type,source_session_id,message_count,user_message_count) VALUES('agent-sourced','synthetic','archive','claude','subagent',$1,2,1)`, kept)
+	require.NoError(t, err)
+	// A fork records the conversation it branched from.
+	const forked = "44444444-5555-6666-7777-888888888888"
+	project(t, "device-g", forked, forked, "", parser.RelNone)
+	fork, _ := project(t, "device-h", forked+"-entry", forked, forked, parser.RelFork)
 
 	h, err := NewHostedStore(t.Context(), f.dsn, f.schema, f.tenant, false)
 	require.NoError(t, err)
@@ -58,19 +71,25 @@ func TestHostedResumeClaudeAliases(t *testing.T) {
 	require.NoError(t, h.SoftDeleteSession(t.Context(), childID))
 	_, err = h.DeleteSessionIfTrashed(t.Context(), childID)
 	require.NoError(t, err)
+	parentID := f.alias(t, parent)
+	require.NoError(t, h.SoftDeleteSession(t.Context(), parentID))
+	_, err = h.DeleteSessionIfTrashed(t.Context(), parentID)
+	require.NoError(t, err)
 	cfg, err := config.Default()
 	require.NoError(t, err)
 	cfg.DataDir = t.TempDir()
 	app := server.New(cfg, h, nil)
 
-	page, err := h.ListSessions(t.Context(), db.SessionFilter{Limit: 10, IncludeChildren: true})
+	page, err := h.ListSessions(t.Context(), db.SessionFilter{Limit: 20, IncludeChildren: true})
 	require.NoError(t, err)
-	var mainID, legacyID string
+	var mainID, legacyID, sourcedID string
 	for _, s := range page.Sessions {
-		if s.RelationshipType == "" {
+		switch {
+		case s.RelationshipType == "" && s.SourceSessionID == conversation:
 			mainID = s.ID
-		}
-		if strings.HasPrefix(s.ID, "legacy~") {
+		case strings.HasPrefix(s.ID, "legacy~") && s.SourceSessionID == kept:
+			sourcedID = s.ID
+		case strings.HasPrefix(s.ID, "legacy~"):
 			legacyID = s.ID
 		}
 	}
@@ -86,18 +105,37 @@ func TestHostedResumeClaudeAliases(t *testing.T) {
 		app.Handler().ServeHTTP(w, req)
 		return w
 	}
-	t.Run("conversation listed as a subagent", func(t *testing.T) {
-		w := resume(mainID)
+	assertResumes := func(t *testing.T, id, want string) {
+		t.Helper()
+		w := resume(id)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		var response struct {
 			Command string `json:"command"`
 		}
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
-		assert.Equal(t, "claude --resume "+conversation, response.Command)
-	})
-	t.Run("retained subagent", func(t *testing.T) {
-		w := resume(legacyID)
+		assert.Equal(t, "claude --resume "+want, response.Command)
+	}
+	assertRefused := func(t *testing.T, id string) {
+		t.Helper()
+		w := resume(id)
 		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 		assert.Contains(t, w.Body.String(), "Claude Code cannot resume a subagent")
+	}
+	t.Run("conversation listed as a subagent", func(t *testing.T) {
+		assertResumes(t, mainID, conversation)
 	})
+	t.Run("retained subagent", func(t *testing.T) { assertRefused(t, legacyID) })
+	t.Run("subagent left under its conversation's ID", func(t *testing.T) {
+		s, err := h.GetSessionFull(t.Context(), later)
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		require.Equal(t, later, s.ID)
+		require.Equal(t, "subagent", s.RelationshipType)
+		assertRefused(t, later)
+	})
+	t.Run("retained subagent recording its conversation", func(t *testing.T) {
+		require.NotEmpty(t, sourcedID, "sessions: %+v", page.Sessions)
+		assertRefused(t, sourcedID)
+	})
+	t.Run("fork", func(t *testing.T) { assertResumes(t, f.alias(t, fork), forked) })
 }

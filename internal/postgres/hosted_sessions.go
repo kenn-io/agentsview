@@ -387,12 +387,12 @@ func (h *HostedStore) GetProviderResumeID(ctx context.Context, id string) (strin
 		if session == nil {
 			return "", &db.SessionIdentityError{State: "gone"}
 		}
-		if session.SourceSessionID != "" {
+		if session.SourceSessionID != "" && !isClaudeChild(session) {
 			return session.SourceSessionID, nil
 		}
 		memberID := target.SessionID
 		if !target.Legacy {
-			// Without a source ID, groups are scoped to the original parser member.
+			// Without a usable source ID, groups are scoped to the parser member.
 			// Public aliases and projected row IDs are not provider resume IDs.
 			err = h.physical.pg.QueryRowContext(ctx, `SELECT member_id FROM raw_session_branches
 				WHERE group_id=$1 AND session_id=$2 AND active ORDER BY branch_id LIMIT 1`, target.GroupID, target.SessionID).Scan(&memberID)
@@ -402,6 +402,12 @@ func (h *HostedStore) GetProviderResumeID(ctx context.Context, id string) (strin
 		}
 		return strings.TrimPrefix(memberID, session.Agent+":"), nil
 	})
+}
+
+// A Claude subagent or fork records its conversation's ID as its source ID,
+// which would hide what it is from the resume route.
+func isClaudeChild(s *db.Session) bool {
+	return s.Agent == "claude" && (s.RelationshipType == "subagent" || s.RelationshipType == "fork")
 }
 
 // GetSessionTreeMarker reads hosted identity and content in one snapshot.
