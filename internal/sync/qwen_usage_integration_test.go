@@ -99,32 +99,38 @@ func TestQwenUsageWhenShortenedTranscriptContinues(t *testing.T) {
 // take the archived reply and its bill with it.
 func TestQwenUpgradeKeepsReplyCutFromTranscript(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
-	engine, d, path := syncQwenTurn(t, qwenFirstRequest+qwenSecondRequest)
-	engine.Close()
-	require.NoError(t, d.Close())
-	archive, err := sql.Open("sqlite3", d.Path())
-	require.NoError(t, err)
-	_, err = archive.ExecContext(ctx, "UPDATE sessions SET data_version = 277; PRAGMA user_version = 277")
-	require.NoError(t, err)
-	require.NoError(t, archive.Close())
 	prompt, _, _ := strings.Cut(qwenFirstRequest, "\n")
-	require.NoError(t, os.WriteFile(path, []byte(prompt+"\n"), 0o644))
+	// Cutting after the tool call leaves as many messages as the full turn.
+	for name, shortened := range map[string]string{"after prompt": prompt + "\n", "after tool call": qwenFirstRequest} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			engine, d, path := syncQwenTurn(t, qwenFirstRequest+qwenSecondRequest)
+			engine.Close()
+			require.NoError(t, d.Close())
+			archive, err := sql.Open("sqlite3", d.Path())
+			require.NoError(t, err)
+			_, err = archive.ExecContext(ctx, "UPDATE sessions SET data_version = 277; PRAGMA user_version = 277")
+			require.NoError(t, err)
+			require.NoError(t, archive.Close())
+			require.NoError(t, os.WriteFile(path, []byte(shortened), 0o644))
 
-	reopened, err := db.OpenIsolated(ctx, d.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
-	reopened.SetEmptyCatalogPricing(db.FallbackRateMap())
-	root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
-	upgraded := sync.NewEngine(ctx, reopened, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {root}}, Machine: "local"})
-	t.Cleanup(upgraded.Close)
-	require.Zero(t, upgraded.SyncAll(ctx, nil).Failed)
+			reopened, err := db.OpenIsolated(ctx, d.Path())
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
+			reopened.SetEmptyCatalogPricing(db.FallbackRateMap())
+			root := filepath.Dir(filepath.Dir(filepath.Dir(path)))
+			upgraded := sync.NewEngine(ctx, reopened, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {root}}, Machine: "local"})
+			t.Cleanup(upgraded.Close)
+			require.Zero(t, upgraded.SyncAll(ctx, nil).Failed)
 
-	messages, err := reopened.GetAllMessages(ctx, "qwen:turn")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "Done.", messages[1].Content)
-	assertQwenDailyCosts(t, reopened, map[string]int{"2026-12-15": 596, "2026-12-16": 298})
+			messages, err := reopened.GetAllMessages(ctx, "qwen:turn")
+			require.NoError(t, err)
+			require.Len(t, messages, 2)
+			assert.Equal(t, "Done.", messages[1].Content)
+			assertQwenDailyCosts(t, reopened, map[string]int{"2026-12-15": 596, "2026-12-16": 298})
+		})
+	}
 }
 
 // Records archived without a request identity are replaced by the reparse.

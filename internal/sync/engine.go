@@ -13520,7 +13520,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 			// An upgrade reparse replaces messages, so a shortened transcript
 			// would drop archived replies and their usage.
 			if stored != nil && stored.DataVersion < db.AgentDataVersion(parser.AgentQwen) &&
-				len(candidate.Messages) < stored.MessageCount {
+				(len(candidate.Messages) < stored.MessageCount || candidate.Session.TotalOutputTokens < stored.TotalOutputTokens) {
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
 		case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
