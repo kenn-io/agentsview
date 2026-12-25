@@ -911,16 +911,16 @@ func TestServiceStopAndUninstallReportRefusal(t *testing.T) {
 	}
 }
 
-type exitStatus int
+type exitStatusError int
 
-func (s exitStatus) Error() string { return fmt.Sprintf("exit status %d", int(s)) }
-func (s exitStatus) ExitCode() int { return int(s) }
+func (s exitStatusError) Error() string { return fmt.Sprintf("exit status %d", int(s)) }
+func (s exitStatusError) ExitCode() int { return int(s) }
 
 func TestLaunchdStopWaitsForAJobThatIsShuttingDown(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name     string
-		bootout  exitStatus
+		bootout  exitStatusError
 		stopsIn  time.Duration
 		wantErr  bool
 		wantWait time.Duration
@@ -939,7 +939,7 @@ func TestLaunchdStopWaitsForAJobThatIsShuttingDown(t *testing.T) {
 					case args[0] == "bootout":
 						return "", tt.bootout
 					case time.Since(start) >= tt.stopsIn:
-						return "", exitStatus(113)
+						return "", exitStatusError(113)
 					}
 					return "", nil
 				}
