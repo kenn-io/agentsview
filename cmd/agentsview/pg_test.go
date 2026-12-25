@@ -483,7 +483,10 @@ func TestWritePGPushSummaryVectorPhase(t *testing.T) {
 				Skipped:           true,
 				SessionsUncleared: 2,
 			},
-			wantContain: []string{"Warning: no permission to clear vectors of 2 session(s) deleted from the replica"},
+			wantContain: []string{
+				"Warning: no permission to clear vectors of 2 session(s) deleted from the replica",
+				"`agentsview replica pg vectors drop <id>` removes an older model's",
+			},
 		},
 		{
 			name: "conflicts warning",

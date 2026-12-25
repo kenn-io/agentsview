@@ -437,8 +437,11 @@ When a session moves to a project outside the filter, the next filtered push
 deletes it from PostgreSQL together with its vectors.
 
 If the push role has no rights on the vector tables, a push that deletes a
-session leaves its vectors behind and prints a warning. To remove them, run
-`pg push --full` with a role that can write those tables.
+session leaves its vectors behind and prints a warning. To remove them, use a
+role that can write those tables. `pg push --full` removes the vectors of the
+active embedding model. Vectors of an older model stay until you remove that
+model's whole generation with `pg vectors drop <id>`; `pg vectors list` shows
+the IDs.
 
 #### Curation Metadata
 
