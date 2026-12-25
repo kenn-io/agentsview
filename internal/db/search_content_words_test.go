@@ -63,7 +63,7 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj",
-		[3]string{"curly-tool", "no match", "found invoices need here"},
+		[3]string{"curly-tool", "他说“你好”", "found invoices need here"},
 		[3]string{"tool", "ran the report", "invoice rounding decision recorded"},
 	)
 	for _, tc := range []struct {
@@ -77,9 +77,9 @@ func TestSearchContentKeepsSubstringSearch(t *testing.T) {
 			[]wordHit{{"tool", "tool_result", 0}},
 		},
 		{
-			"guillemets quote the whole substring",
-			ContentSearchFilter{Pattern: `«invoice rounding decision»`},
-			[]wordHit{{"tool", "tool_result", 0}},
+			"curly quotes inside guillemets are part of the substring",
+			ContentSearchFilter{Pattern: `«他说“你好”»`},
+			[]wordHit{{"curly-tool", "message", 0}},
 		},
 		{
 			"spaces just inside guillemets are not part of the substring",

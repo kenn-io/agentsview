@@ -284,6 +284,7 @@ func TestSearchContentCJKQuotedTerms(t *testing.T) {
 			records:  [][2]string{{"phrase", `修复 login "try again" page`}, {"split", "修复 login page please try again"}},
 			want:     []wordHit{{"phrase", "message", 5}},
 		},
+		{patterns: []string{`"他说“你好”" 修复`, `«他说“你好”» 修复`}, records: [][2]string{{"phrase", "他说“你好” 修复"}, {"apart", "他说 你好 修复"}}, want: []wordHit{{"phrase", "message", 2}}},
 	} {
 		d := testDB(t)
 		for _, record := range tc.records {
