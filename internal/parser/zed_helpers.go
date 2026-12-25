@@ -78,7 +78,7 @@ func zedMentionName(uri map[string]any) string {
 			if strings.TrimSpace(value) == "" {
 				return ""
 			}
-			return persistedPathBase(value)
+			return piPersistedPathBase(value)
 		}
 		switch kind {
 		case "File", "Directory":

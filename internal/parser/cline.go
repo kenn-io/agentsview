@@ -508,7 +508,7 @@ func parseClineRawMessages(
 			case "image":
 				attachments = append(attachments, imageMarker)
 			case "file":
-				attachments = append(attachments, "[Attachment: "+persistedPathBase(block.Path)+"]")
+				attachments = append(attachments, "[Attachment: "+piPersistedPathBase(block.Path)+"]")
 			case "text":
 				t := strings.TrimSpace(block.Text)
 				if t != "" {

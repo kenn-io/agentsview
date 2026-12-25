@@ -426,11 +426,11 @@ func isStepCodeChildSessionID(id string) bool {
 }
 
 func piPersistedPathSessionID(value string) string {
-	base := persistedPathBase(value)
+	base := piPersistedPathBase(value)
 	return strings.TrimSuffix(base, filepath.Ext(base))
 }
 
-func persistedPathBase(value string) string {
+func piPersistedPathBase(value string) string {
 	return filepath.Base(strings.ReplaceAll(value, `\`, "/"))
 }
 
@@ -441,7 +441,7 @@ func (read piHeaderLookup) primeParentID(
 	childPath, persistedPath string,
 	allowAbsoluteFallback bool,
 ) (string, bool) {
-	base := persistedPathBase(persistedPath)
+	base := piPersistedPathBase(persistedPath)
 	localSibling := filepath.Join(filepath.Dir(childPath), base)
 	var found bool
 	// pi-subagents names every child session.jsonl, so a nested child's parent
@@ -1030,7 +1030,7 @@ func (read piHeaderLookup) ompParentID(
 		}
 	}
 
-	base := persistedPathBase(parentReference)
+	base := piPersistedPathBase(parentReference)
 	if structuralParentID != "" && structuralParentID != childID && base == filepath.Base(structuralParentPath) {
 		return structuralParentID
 	}

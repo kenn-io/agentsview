@@ -289,13 +289,9 @@ func transcriptMessages(messages []Message) []Message {
 // lose every other argument. Only exact renderings are replaced; the rest of
 // the message stays as written.
 func redactToolUseRenderings(content string, calls []ToolCall) (string, bool) {
-	return redactToolUseRenderingsForAgent("", content, calls)
-}
-
-func redactToolUseRenderingsForAgent(agent parser.AgentType, content string, calls []ToolCall) (string, bool) {
 	var pairs []parser.ToolUseRenderingPair
 	for _, call := range calls {
-		full, redacted := toolUseRenderingToReplaceForAgent(agent, content, call)
+		full, redacted := toolUseRenderingToReplace(content, call)
 		if full == "" || full == redacted {
 			continue
 		}
@@ -324,10 +320,6 @@ func redactToolUseRenderingsForAgent(agent parser.AgentType, content string, cal
 // content. A freshly parsed call carries the exact text; a copied row only
 // has the call's name and input, so every renderer's output is tried.
 func toolUseRenderingToReplace(content string, call ToolCall) (string, string) {
-	return toolUseRenderingToReplaceForAgent("", content, call)
-}
-
-func toolUseRenderingToReplaceForAgent(agent parser.AgentType, content string, call ToolCall) (string, string) {
 	if call.Rendering != "" && strings.Contains(content, call.Rendering) {
 		return call.Rendering, parser.RedactToolUseRendering(
 			call.Rendering, call.Category, call.ToolName, call.InputJSON,
@@ -344,7 +336,7 @@ func toolUseRenderingToReplaceForAgent(agent parser.AgentType, content string, c
 	// that was inlined; a shorter match would leave the body behind.
 	var full, redacted string
 	for _, pair := range parser.ToolUseRenderingCandidates(
-		agent, call.Category, call.ToolName, call.InputJSON,
+		"", call.Category, call.ToolName, call.InputJSON,
 	) {
 		if len(pair.Full) > len(full) && strings.Contains(content, pair.Full) {
 			full, redacted = pair.Full, pair.Redacted
@@ -980,10 +972,9 @@ func redactCopiedToolUseRenderingsTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT m.id, s.agent, m.content, m.thinking_text, `+sqliteDialogueExprM+`, tc.tool_name, tc.category,
+		SELECT m.id, m.content, m.thinking_text, `+sqliteDialogueExprM+`, tc.tool_name, tc.category,
 		       COALESCE(tc.input_json, '')
 		  FROM messages m
-		  JOIN sessions s ON s.id = m.session_id
 		  JOIN tool_calls tc ON tc.message_id = m.id
 		 WHERE m.session_id IN (SELECT id FROM `+tempIDsTable+`)
 		 ORDER BY m.id, tc.call_index`)
@@ -993,7 +984,6 @@ func redactCopiedToolUseRenderingsTx(
 	defer rows.Close()
 	type pending struct {
 		id       int64
-		agent    parser.AgentType
 		content  string
 		thinking string
 		dialogue sql.NullString
@@ -1004,20 +994,17 @@ func redactCopiedToolUseRenderingsTx(
 	var entries []pending
 	for rows.Next() {
 		var id int64
-		var agent, content, thinking string
+		var content, thinking string
 		var dialogue sql.NullString
 		var call ToolCall
 		if err := rows.Scan(
-			&id, &agent, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON,
+			&id, &content, &thinking, &dialogue, &call.ToolName, &call.Category, &call.InputJSON,
 		); err != nil {
 			rows.Close()
 			return fmt.Errorf("scanning copied tool rendering: %w", err)
 		}
 		if len(entries) == 0 || entries[len(entries)-1].id != id {
-			entries = append(entries, pending{
-				id: id, agent: parser.AgentType(agent),
-				content: content, thinking: thinking, dialogue: dialogue,
-			})
+			entries = append(entries, pending{id: id, content: content, thinking: thinking, dialogue: dialogue})
 		}
 		last := &entries[len(entries)-1]
 		last.calls = append(last.calls, call)
@@ -1028,12 +1015,12 @@ func redactCopiedToolUseRenderingsTx(
 	}
 	rows.Close()
 	for _, entry := range entries {
-		content := redactCopiedUnrecoverableToolRenderings(entry.agent, entry.content, entry.calls)
-		redacted, _ := redactToolUseRenderingsForAgent(entry.agent, content, entry.calls)
+		content := redactCopiedUnrecoverableToolRenderings(entry.content, entry.calls)
+		redacted, _ := redactToolUseRenderings(content, entry.calls)
 		dialogue := entry.dialogue
 		if dialogue.Valid {
-			dialogue.String = redactCopiedUnrecoverableToolRenderings(entry.agent, dialogue.String, entry.calls)
-			dialogue.String, _ = redactToolUseRenderingsForAgent(entry.agent, dialogue.String, entry.calls)
+			dialogue.String = redactCopiedUnrecoverableToolRenderings(dialogue.String, entry.calls)
+			dialogue.String, _ = redactToolUseRenderings(dialogue.String, entry.calls)
 		}
 		if redacted == entry.content && dialogue == entry.dialogue {
 			continue
@@ -1055,60 +1042,32 @@ func redactCopiedToolUseRenderingsTx(
 	return nil
 }
 
-// copiedRendering is text a copied message may keep. A complete one can be
-// followed by further lines.
-type copiedRendering struct {
-	full     string
-	complete bool
-}
-
-func headerOnlyToolRenderer(agent parser.AgentType) bool {
-	switch agent {
-	case parser.AgentAntigravity, parser.AgentAntigravityCLI,
-		parser.AgentCortex, parser.AgentCopilot,
-		parser.AgentKiro, parser.AgentKiroIDE:
-		return true
-	default:
-		return false
-	}
-}
-
-func copiedCallRenderings(agent parser.AgentType, content string, call ToolCall) []copiedRendering {
-	var known []copiedRendering
-	// Verified header-only renderers never emit a body after the header, so a
-	// header naming only the tool holds no arguments even after an earlier
-	// rebuild dropped the input.
-	if call.ToolName != "" && headerOnlyToolRenderer(agent) {
-		header := parser.CortexRedactedToolUseRendering(call.Category, call.ToolName)
-		known = append(known, copiedRendering{full: header, complete: true})
-	}
-	// Pre-upgrade Read calls whose path key was not yet recognized rendered an
-	// empty header with no body lines.
-	if call.Category == "Read" {
-		known = append(known, copiedRendering{full: "[Read: ]", complete: true})
-	}
-	if full, redacted := toolUseRenderingToReplaceForAgent(agent, content, call); full != "" {
-		path := parser.ResolveFilePathFromJSON(call.InputJSON)
-		known = append(known, copiedRendering{
-			full:     full,
-			complete: full != redacted || path != "" && strings.Contains(full, path),
-		})
-	}
-	return known
-}
-
 // Copied rows lack exact rendering boundaries. Event summaries (for example
 // Codex and OpenHands) are not part of input_json and cannot be regenerated.
 // Keep exact renderings on the normal replacement path; for an unrecognized
 // rendering, retain preceding prose and the tool label, discarding the tail
 // because arguments and subsequent prose cannot be separated reliably.
-func redactCopiedUnrecoverableToolRenderings(agent parser.AgentType, content string, calls []ToolCall) string {
-	var known []copiedRendering
+func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) string {
+	type knownRendering struct {
+		full     string
+		complete bool
+	}
+	var known []knownRendering
 	labels := make(map[string]bool)
 	for _, call := range calls {
-		known = append(known, copiedCallRenderings(agent, content, call)...)
+		if call.Category == "Read" {
+			known = append(known, knownRendering{full: "[Read: ]", complete: true})
+		}
+		full, redacted := toolUseRenderingToReplace(content, call)
+		if full != "" {
+			path := parser.ResolveFilePathFromJSON(call.InputJSON)
+			known = append(known, knownRendering{
+				full:     full,
+				complete: full != redacted || path != "" && strings.Contains(full, path),
+			})
+		}
 		labels[call.Category], labels[call.ToolName] = true, true
-		for _, pair := range parser.ToolUseRenderingCandidates(agent, call.Category, call.ToolName, "{}") {
+		for _, pair := range parser.ToolUseRenderingCandidates("", call.Category, call.ToolName, "{}") {
 			if inside, ok := strings.CutPrefix(pair.Full, "["); ok {
 				label, _, _ := strings.Cut(inside, "]")
 				label, _, _ = strings.Cut(label, ":")
@@ -1116,7 +1075,7 @@ func redactCopiedUnrecoverableToolRenderings(agent parser.AgentType, content str
 			}
 		}
 	}
-	slices.SortFunc(known, func(a, b copiedRendering) int {
+	slices.SortFunc(known, func(a, b knownRendering) int {
 		return cmp.Compare(len(b.full), len(a.full))
 	})
 	for offset := 0; offset < len(content); {

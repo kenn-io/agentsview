@@ -525,7 +525,7 @@ func formatGeminiToolCall(tc gjson.Result) string {
 	switch name {
 	case "read_file":
 		return fmt.Sprintf(
-			"[Read: %s]", resolveFilePath(args),
+			"[Read: %s]", args.Get("file_path").Str,
 		)
 	case "write_file":
 		return fmt.Sprintf(

@@ -1969,7 +1969,7 @@ func antigravityToolCall(id, name, input string) ParsedToolCall {
 func agyToolDetail(call ParsedToolCall) string {
 	name, inputJSON := call.ToolName, call.InputJSON
 	if (name == "view_file" || name == "read_file") && call.FilePath != "" {
-		return persistedPathBase(call.FilePath)
+		return filepath.Base(call.FilePath)
 	}
 	if !strings.HasPrefix(strings.TrimSpace(inputJSON), "{") {
 		return name

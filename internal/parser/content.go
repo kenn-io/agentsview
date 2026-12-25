@@ -333,7 +333,7 @@ func formatToolUseInput(name string, input gjson.Result) string {
 		return fmt.Sprintf("[Edit: %s]", input.Get("file_path").Str)
 	case "Write":
 		return fmt.Sprintf("[Write: %s]", input.Get("file_path").Str)
-	case "Bash", "PowerShell":
+	case "Bash":
 		// Claude Code uses "command"; Amp uses "cmd"
 		if input.Get("command").Str == "" && input.Get("cmd").Str != "" {
 			return "[Bash]\n$ " + input.Get("cmd").Str
