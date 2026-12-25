@@ -57,6 +57,7 @@ import {
 } from "../utils/go-to-session.js";
 import { LatestRead } from "../utils/latest-read.js";
 import { panelReads } from "../utils/limit.js";
+import { rollingRange } from "../utils/dates.js";
 
 type SidebarIndexParams = NonNullable<
   Parameters<typeof SessionsService.getApiV1SessionsSidebarIndex>[0]
@@ -401,7 +402,16 @@ class SessionsStore {
     this.setActiveSession(null);
   }
 
+  private rollDateFilters(): void {
+    if (this.dateFiltersWindowDays === null) return;
+    const { from, to } = rollingRange(this.dateFiltersWindowDays);
+    this.filters.date = "";
+    this.filters.dateFrom = from;
+    this.filters.dateTo = to;
+  }
+
   async load(options: LoadOptions = {}) {
+    this.rollDateFilters();
     this.persistFiltersIfAllowed();
 
     const params = {
