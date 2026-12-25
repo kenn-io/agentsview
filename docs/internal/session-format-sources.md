@@ -2344,6 +2344,41 @@ fixtures retain this field; missing identities remain source-local.
   that stale cost when receipts supply the per-call usage or the session has
   linked subagents.
 
+- **Resumed charges:** `data.totalNanoAiu` on `session.shutdown` is cumulative
+  and covers work up to that event's position in the file. Without store rows or
+  receipts, and when the latest charge has model rows, a parent reply
+  with output or an uncharged shutdown's token rows after it turn the single
+  `copilot-reported` cost into one `exact` cost per covered token row, with
+  source `copilot-settled`. Each charged shutdown's rows get the increase over
+  the previous charge. Earlier totals are capped at later ones, so the rows add
+  up to the latest total. Each row's estimated cost in the embedded catalog
+  determines its share of the increase. If any row can't be priced,
+  AgentsView weights all rows by input, output, cache-read, and cache-write token
+  counts. If all weights are zero, it splits the increase evenly.
+  Later replies and later uncharged shutdowns keep catalog estimates. A shutdown
+  that repeats the previous charge without model rows keeps its breakdown.
+  If the latest charge has no usable model rows, its total stays as the
+  single `copilot-reported` cost, which suppresses catalog estimates for the
+  whole session, later usage included. A later subagent reply alone leaves the
+  parent's `copilot-reported` cost in place. With store rows or receipts, later
+  replies never settle the charge; the next charged shutdown includes them.
+  Verified 2026-12-22 against the generated types in the published
+  [Copilot SDK 1.0.34 package](https://registry.npmjs.org/@github/copilot-sdk/-/copilot-sdk-1.0.34.tgz)
+  (SHA1 `9ed6badff2f79aeea7c0a8f6c439c1a281070c73`): `ShutdownData`
+  describes its `totalNanoAiu` as "Session-wide accumulated nano-AI units
+  cost", and `ShutdownModelMetric` has an optional, experimental
+  `totalNanoAiu`, "Accumulated nano-AI units cost for this model".
+
+- **Session output totals:** With store rows or receipts, the session total
+  counts the usage rows plus uncovered replies. Without them or subagents, it is
+  the larger of the reply counts (`data.outputTokens`) added up and the shutdown
+  output plus later replies not covered by a shutdown. A shutdown with usable
+  model rows covers all earlier parent and subagent replies. With subagents,
+  those rows belong to the parent, which counts them plus its uncovered replies,
+  and each subagent session counts only its own uncovered replies. Data version
+  279 reparses available Copilot CLI sources in place for these totals and
+  resumed charges.
+
 - **Receipt schema:** Reverified 2026-10-31 against the published
   [Copilot CLI 1.0.105 Linux x64 package](https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.105.tgz)
   (SHA1 `43322d0817b8564afcfe00f3929c00b033bca116`). The embedded schema
@@ -3723,6 +3758,17 @@ schemas keep their existing ordering behavior.
   USD cost, and `usageMissing` flag. `task_metadata.json` does not carry the
   RooCode-style ID/token/cost wiring; token and cost totals are derived from
   the transcript itself.
+- **Input includes cache:**
+  [Task.ts](https://github.com/Kilo-Org/kilocode-legacy/blob/ae046acafd17993bdf12dce0f81d9ac948e17ee8/src/core/task/Task.ts#L2895)
+  stores `totalInputTokens` as `tokensIn`, and
+  [cost.ts](https://github.com/Kilo-Org/kilocode-legacy/blob/ae046acafd17993bdf12dce0f81d9ac948e17ee8/src/shared/cost.ts#L78)
+  includes cache reads and writes in it. Agentsview subtracts both. Before
+  [commit 416fa5727e](https://github.com/Kilo-Org/kilocode-legacy/commit/416fa5727e66178e4bd18548325bf8bdc9d6adab)
+  (2025-10-31), `tokensIn` held the provider's own count, which excludes
+  cache for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged
+  when it is below the cache total or the request predates that commit and
+  records `apiProtocol: "anthropic"`. Later requests from older installations
+  can still be undercounted when input is at least the cache total.
 - **Agentsview:** `internal/parser/kilo_legacy.go` and
   `internal/parser/kilo_legacy_provider.go`; the parser borrows RooCode's
   Cline message handling (tool-call pairing, reasoning, compact boundaries,
@@ -3749,6 +3795,19 @@ schemas keep their existing ordering behavior.
   cache-write, and cache-read tokens plus `totalCost` and optional API profile
   identity. Agentsview consumes the reported cost, including explicit zero,
   instead of replacing it with catalog pricing.
+- **Input includes cache:**
+  [Task.ts](https://github.com/RooCodeInc/Roo-Code/blob/b867ec9145750d0ae1ff7f02d35406e9bf2a0b16/src/core/task/Task.ts#L2662)
+  stores `totalInputTokens` as `tokensIn`, and
+  [cost.ts](https://github.com/RooCodeInc/Roo-Code/blob/b867ec9145750d0ae1ff7f02d35406e9bf2a0b16/src/shared/cost.ts#L78)
+  includes cache reads and writes in it. Agentsview subtracts both. Before
+  [commit 416fa5727e](https://github.com/RooCodeInc/Roo-Code/commit/416fa5727e66178e4bd18548325bf8bdc9d6adab)
+  (2025-10-31), `tokensIn` held the provider's own count, which excludes
+  cache for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged
+  when it is below the cache total or the request predates that commit and
+  records `apiProtocol: "anthropic"`. Later requests from older installations
+  can still be undercounted when input is at least the cache total.
+  Agentsview subtracts only the cache included in the task total, excluding
+  cache from both kinds of legacy requests.
 - **Agentsview:** `internal/parser/roocode.go` and
   `internal/parser/roocode_provider.go`; observed older Roo/Cline message
   variants remain covered by the parser's colocated fixtures.
@@ -3789,6 +3848,10 @@ schemas keep their existing ordering behavior.
   totals. Model filters, and date ranges that end before the session does, show
   the estimates; a range holding only the session's end shows the whole total.
   Data version 260 reparses stored Cline sessions to apply this.
+- **Input includes cache:**
+  [ai-sdk.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/llms/src/providers/ai-sdk.ts#L1113)
+  subtracts cache reads and writes from `inputTokens` before pricing the
+  uncached part. Agentsview subtracts both too.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [agent-runtime.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/agents/src/agent-runtime.ts#L745-L761)
   keeps an assistant message with empty `content` when the turn was only
@@ -4855,9 +4918,19 @@ schemas keep their existing ordering behavior.
   writes failures and cancellations to `functionResponse.response.error`.
   Agentsview reads that text when `response.output` is absent.
 - **Usage and cost:** `usageMetadata` supplies prompt, candidate/output,
-  cached-content, thoughts, and total tokens. Streaming records may repeat
-  cumulative values, so Agentsview aggregates carefully. Price is
-  catalog-derived.
+  cached-content, thoughts, and total tokens. Price is catalog-derived.
+- **Request boundaries (2026-12-22 at the pinned commit):**
+  [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3944-L3984)
+  records one assistant turn after each model stream ends, with the last
+  usage the stream reported. Each assistant record with token counts and with
+  text, thought, or a tool call is therefore one request. Agentsview stores it
+  as one usage record with that request's model and timestamp, even when a
+  visible reply combines several requests. The record's `uuid` identifies the
+  request, so a shortened transcript keeps the usage records already archived
+  and a returning request counts once. The reply keeps the summed output
+  and largest prompt for display. Data version 279 reparses available Qwen
+  Code sources in place; sessions whose source is gone keep their combined
+  usage.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3906-L3931)
   throws before recording a reply with no text, thought, or function call,
@@ -5666,6 +5739,11 @@ schemas keep their existing ordering behavior.
   `content.content_type: "code"`, followed by a tool message with
   `content.content_type: "execution_output"`. The parser also accepts
   `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
+- **Tool requests:** A nonempty assistant message addressed to a recipient other than
+  `all` sends input to that tool. Synthetic export and Chrome Sync fixtures
+  cover JSON in `code` for `web` and plain `text` for `bio`
+  (`TestChatGPTRecoverToolRequests`). Re-importing moves the former reply
+  text into the call. Chrome Sync fetches chats cached before this change.
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
   data. A reply without `model_slug` stays unattributed; the parser does not
@@ -6184,6 +6262,13 @@ schemas keep their existing ordering behavior.
   cached tokens. Although Forge domain data can discuss cost, Agentsview does
   not consume a direct persisted currency total from this store and instead
   catalog-prices normalized tokens.
+- **Input includes cache:**
+  [response.rs](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_app/src/dto/anthropic/response.rs#L177-L187)
+  adds cache reads and writes to `prompt_tokens`, while `cached_tokens`
+  holds reads only. Agentsview subtracts `cached_tokens`, so cache writes stay
+  in input. [Bedrock](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_repo/src/provider/bedrock.rs#L418-L429)
+  excludes cache reads and writes from the prompt. When the total equals
+  prompt plus completion plus cache, Agentsview adds cache to context only.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [result_stream_ext.rs](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_domain/src/result_stream_ext.rs#L270-L277)
   rejects an empty completion only when it has no finish reason. A `stop` or
@@ -6446,7 +6531,10 @@ schemas keep their existing ordering behavior.
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/zcode.ts).
   No producer migration or source was found.
 - **Usage and cost:** `model_usage` rows persist input, output, reasoning,
-  cache-creation, cache-read, computed total, and model data. Agentsview emits
+  cache-creation, cache-read, computed total, and model data. `input_tokens`
+  includes cache reads and writes, according to the third-party
+  [ZCode format notes](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/docs/providers/zcode.md)
+  pinned above, so Agentsview subtracts both to get uncached input. It emits
   usage events and derives monetary price from its catalog rather than a
   provider-reported USD value.
 - **Agentsview:** `internal/parser/zcode.go`; table and column semantics remain
@@ -6496,6 +6584,11 @@ schemas keep their existing ordering behavior.
   columns without attaching rows to arbitrary messages, and preserves reported
   or estimated costs. Older schemas without the ledger fall back to the
   session's accumulated counters and cost.
+
+- **Input includes cache:**
+  [token_usage.rs](https://github.com/aaif-goose/goose/blob/5ab0e6df34e69444f6f2016de40717a9f54bf816/crates/goose-provider-types/src/conversation/token_usage.rs#L66-L73)
+  defines `input_tokens` as the total input including cache reads and
+  writes. Agentsview subtracts both.
 
 - **Agentsview:** `internal/parser/goose.go` and
   `internal/parser/goose_provider.go`; the provider uses per-session content

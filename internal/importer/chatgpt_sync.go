@@ -62,8 +62,8 @@ func canCacheChatGPTDetail(listUpdatedAt, detailUpdatedAt, syncStartedAt time.Ti
 
 func chatGPTFreshness(updatedAt time.Time, session *db.Session) uint64 {
 	marker := strconv.FormatInt(updatedAt.UnixMilli(), 10)
-	// Refetch chats cached before imports included attachment names.
-	return browserFreshness(marker+":attachments", session)
+	// Refetch chats cached before tool requests were separated from replies.
+	return browserFreshness(marker+":tool-requests", session)
 }
 
 // chatGPTDetailGap spaces detail request starts by 3 s with jitter.
@@ -318,7 +318,7 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 	}
 	result = alignChatGPTLegacyReplies(store, result, archived)
 	keepChatGPTResultImages(&result, archived)
-	msgs := identityMessages(result.Session.ID, result.Messages)
+	msgs := identityMessages(result.Session.ID, keepChatGPTArchivedRequests(store, result.Messages, archived))
 	keepArchivedChatGPTModels(msgs, archived)
 	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, storeArchiveContent(store))
 	if chatGPTToolsChanged(archived, canonical) {
@@ -398,7 +398,7 @@ func chatGPTToolsChanged(archived, incoming []db.Message) bool {
 		return false
 	}
 	for i := range min(len(archived), len(incoming)) {
-		if missingCodeCall(archived[i], incoming[i]) {
+		if missingChatGPTRequest(archived[i], incoming[i]) {
 			continue
 		}
 		if !slices.EqualFunc(archived[i].ToolCalls, incoming[i].ToolCalls, func(a, b db.ToolCall) bool {
@@ -461,6 +461,59 @@ func keepChatGPTResultImages(result *parser.ParseResult, archived []db.Message) 
 			break
 		}
 	}
+}
+
+// keepChatGPTPromptImages restores archived images on tool requests whose
+// stored text still holds the prompt, so an export without the image files can
+// move the prompt into the call.
+func keepChatGPTPromptImages(incoming []parser.ParsedMessage, archived []db.Message) {
+	find := archivedChatGPTTurns(archived)
+	for i := range incoming {
+		message := &incoming[i]
+		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
+		if !ok || len(message.ToolCalls) == 0 ||
+			!db.RestoresImages(message.PriorContent, stored.Content) &&
+				!db.RestoresImages(parser.NormalizeUnicode(message.PriorContent), stored.Content) {
+			continue
+		}
+		fillChatGPTImages(message, chatGPTImage.FindAllString(stored.Content, -1))
+		message.PriorContent = stored.Content
+	}
+}
+
+// keepChatGPTArchivedRequests leaves an archived tool request as text under the
+// transcripts policy, which would drop the input of the call replacing it.
+func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage, archived []db.Message) []parser.ParsedMessage {
+	if storeArchiveContent(store) != config.ArchiveContentTranscripts {
+		return incoming
+	}
+	find := archivedChatGPTTurns(archived)
+	for i := range incoming {
+		message := &incoming[i]
+		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
+		if !ok || len(message.ToolCalls) == 0 || !chatGPTTextMoved(message.Content, message.PriorContent) ||
+			stored.Content == "" || db.CompletesText(stored.Content, message.Content) {
+			continue
+		}
+		// The request is the first call with an input. Delete it only if it is new.
+		at := slices.IndexFunc(message.ToolCalls, func(call parser.ParsedToolCall) bool { return call.InputJSON != "" })
+		if at < 0 {
+			continue
+		}
+		message.ToolCalls = slices.Delete(message.ToolCalls, at, at+min(1, max(0, len(message.ToolCalls)-len(stored.ToolCalls))))
+		message.HasToolUse = len(message.ToolCalls) > 0
+		keepChatGPTArchivedText(message, stored)
+	}
+	return incoming
+}
+
+// keepChatGPTArchivedText gives a request its stored text, or the export's
+// when that extends it or restores the stored images.
+func keepChatGPTArchivedText(message *parser.ParsedMessage, stored db.Message) {
+	if db.CompletesText(stored.Content, message.PriorContent) {
+		stored.Content, stored.ContentLength = message.PriorContent, len(message.PriorContent)
+	}
+	message.Content, message.ContentLength, message.PriorContent = stored.Content, stored.ContentLength, ""
 }
 
 var chatGPTImage = regexp.MustCompile(`\[image unavailable\]|` + chatGPTImageLink.String())

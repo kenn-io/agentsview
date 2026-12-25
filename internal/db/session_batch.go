@@ -1070,7 +1070,7 @@ func completeStoredMessagesTx(
 
 func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, error) {
 	var missing, withEvents []ToolCall
-	var filledProgram bool
+	var filledInput bool
 	for i, call := range m.ToolCalls {
 		call.CallIndex = ResolvedToolCallIndex(i, call)
 		var storedID string
@@ -1083,7 +1083,7 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 		if err == nil && storedID != call.ToolUseID {
 			continue
 		}
-		if err == nil && strings.HasPrefix(m.SessionID, "chatgpt:") && call.ToolName == "code_interpreter" && call.InputJSON != "" {
+		if err == nil && strings.HasPrefix(m.SessionID, "chatgpt:") && call.InputJSON != "" {
 			res, err := tx.Exec(`UPDATE tool_calls SET input_json = ?
 				WHERE message_id = ? AND call_index = ? AND tool_name = ? AND COALESCE(input_json, '') = ''`, call.InputJSON, id, call.CallIndex, call.ToolName)
 			if err != nil {
@@ -1093,7 +1093,7 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 			if err != nil {
 				return false, err
 			}
-			filledProgram = filledProgram || n > 0
+			filledInput = filledInput || n > 0
 		}
 		if len(call.ResultEvents) == 0 {
 			continue
@@ -1109,7 +1109,7 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 		}
 	}
 	if len(missing) == 0 && len(withEvents) == 0 {
-		return filledProgram, nil
+		return filledInput, nil
 	}
 	m.ToolCalls = missing
 	if err := insertToolCallsTx(tx, resolveToolCalls([]Message{m}, []int64{id})); err != nil {

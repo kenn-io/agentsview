@@ -1,13 +1,18 @@
 package insight
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -776,4 +781,137 @@ func TestWindowsArgLength(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, windowsArgLength(tc.in), tc.in)
 	}
+}
+
+// The test binary also plays an agent CLI and the helper it starts. Both dial
+// the test and stay until it hangs up, so a closed connection shows that a
+// process is gone.
+const (
+	fakeAgentRoleEnv    = "AGENTSVIEW_TEST_AGENT_ROLE"
+	fakeAgentAddressEnv = "AGENTSVIEW_TEST_AGENT_ADDRESS"
+
+	// hangingAgentRole starts a helper that inherits its output, then waits.
+	hangingAgentRole = "hanging"
+	// answeringAgentRole answers as Codex, starts such a helper, then exits.
+	answeringAgentRole = "answering"
+	agentHelperRole    = "helper"
+
+	fakeAgentTimeout = 20 * time.Second
+)
+
+func runFakeAgent(role string) {
+	conn, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", os.Getenv(fakeAgentAddressEnv))
+	if err != nil {
+		os.Exit(2)
+	}
+	switch role {
+	case hangingAgentRole:
+		startAgentHelper()
+	case answeringAgentRole:
+		fmt.Println(`{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"OK"}}`)
+		startAgentHelper()
+		return
+	case agentHelperRole:
+		// Tells the agent that this process has dialed the test.
+		fmt.Fprintln(os.Stderr, "ready")
+	}
+	_, _ = io.Copy(io.Discard, conn)
+}
+
+// startAgentHelper starts a helper that inherits this process's stdout.
+func startAgentHelper() {
+	// The helper outlives this function, so it takes no context.
+	child := exec.Command(os.Args[0]) //nolint:noctx // fixed current test executable.
+	child.Env = append(os.Environ(), fakeAgentRoleEnv+"="+agentHelperRole)
+	child.Stdout = os.Stdout
+	ready, err := child.StderrPipe()
+	if err != nil {
+		os.Exit(2)
+	}
+	if err := child.Start(); err != nil {
+		os.Exit(2)
+	}
+	if _, err := bufio.NewReader(ready).ReadString('\n'); err != nil {
+		os.Exit(2)
+	}
+}
+
+// startFakeAgent generates an insight with the test binary as the agent in
+// role, and returns the connections of the agent and its helper.
+func startFakeAgent(
+	ctx context.Context, t *testing.T, agent, role string,
+) ([]net.Conn, <-chan error, *Result) {
+	t.Helper()
+
+	listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, listener.Close()) })
+	t.Setenv(fakeAgentRoleEnv, role)
+	t.Setenv(fakeAgentAddressEnv, listener.Addr().String())
+
+	result := new(Result)
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		*result, err = GenerateStreamWithOptions(ctx, agent, "prompt", nil, GenerateOptions{
+			Agents: map[string]AgentConfig{agent: {Binary: os.Args[0], AllowUnsafe: true}},
+		})
+		done <- err
+	}()
+
+	conns := make([]net.Conn, 2)
+	for i := range conns {
+		require.NoError(t, listener.SetDeadline(time.Now().Add(fakeAgentTimeout)))
+		conn, err := listener.Accept()
+		require.NoError(t, err)
+		// Hanging up ends a process that is still running.
+		t.Cleanup(func() { _ = conn.Close() })
+		conns[i] = conn
+	}
+	return conns, done, result
+}
+
+func waitForInsight(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(fakeAgentTimeout):
+		require.FailNow(t, "insight generation did not return")
+		return nil
+	}
+}
+
+func requireProcessesGone(t *testing.T, conns []net.Conn) {
+	t.Helper()
+	for _, conn := range conns {
+		require.NoError(t, conn.SetReadDeadline(time.Now().Add(fakeAgentTimeout)))
+		// A killed process ends its connection with EOF or a reset.
+		_, err := conn.Read(make([]byte, 1))
+		require.Error(t, err)
+		require.NotErrorIs(t, err, os.ErrDeadlineExceeded, "a process is still running")
+	}
+}
+
+func TestGenerateStreamWithOptions_CancelStopsAgentAndItsHelpers(t *testing.T) {
+	for _, agent := range []string{"claude", "codex", "copilot", "gemini", "kiro"} {
+		t.Run(agent, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			conns, done, _ := startFakeAgent(ctx, t, agent, hangingAgentRole)
+
+			cancel()
+
+			require.Error(t, waitForInsight(t, done))
+			requireProcessesGone(t, conns)
+		})
+	}
+}
+
+func TestGenerateStreamWithOptions_KeepsAnswerWhenHelperHoldsOutput(t *testing.T) {
+	conns, done, result := startFakeAgent(t.Context(), t, "codex", answeringAgentRole)
+
+	require.NoError(t, waitForInsight(t, done))
+	assert.Equal(t, "OK", result.Content)
+	requireProcessesGone(t, conns)
 }

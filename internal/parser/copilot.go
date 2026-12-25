@@ -11,12 +11,15 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tidwall/gjson"
 	"go.yaml.in/yaml/v4"
 
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -50,7 +53,14 @@ type copilotRequest struct {
 	unattributed   bool
 }
 
+type copilotCharge struct {
+	end       int
+	total     money.Money
+	hasModels bool
+}
+
 type copilotSessionBuilder struct {
+	charges                  []copilotCharge
 	pendingSkills            []SkillInvocation
 	children                 map[string]*copilotSessionBuilder
 	skillCompleteEvents      map[string]string
@@ -474,15 +484,8 @@ func (b *copilotSessionBuilder) handleShutdown(
 	hasReportedCost := useReportedCost && totalNanoAiu.Type == gjson.Number &&
 		totalNanoAiu.Num >= 0
 
-	// totalNanoAiu is cumulative. Keep its authoritative cost on only the
-	// latest shutdown, including when that final value is zero.
-	if hasReportedCost {
-		b.clearReportedCost()
-		b.receiptAfterReportedCost = false
-	}
-
 	occurredAt := timeString(ts, b.startedAt)
-	var events []ParsedUsageEvent
+	events := []ParsedUsageEvent{}
 	data.Get("modelMetrics").ForEach(
 		func(modelKey, metrics gjson.Result) bool {
 			event, ok := copilotTokenUsage(metrics.Get("usage"))
@@ -513,14 +516,27 @@ func (b *copilotSessionBuilder) handleShutdown(
 	}
 
 	if hasReportedCost {
-		if len(events) == 0 {
+		cost := copilotCost(totalNanoAiu.Int())
+		hasModels := len(events) > 0
+		if n := len(b.charges); !hasModels && n > 0 {
+			previous := b.charges[n-1]
+			if previous.hasModels && previous.total == cost {
+				return
+			}
+		}
+		b.receiptAfterReportedCost = false
+		// Replace the cumulative total even when the new value is zero.
+		b.clearReportedCost()
+		if !hasModels {
 			events = append(events, ParsedUsageEvent{
 				Source:     "shutdown",
 				Model:      "copilot",
 				OccurredAt: occurredAt,
 			})
 		}
-		cost := copilotCost(totalNanoAiu.Int())
+		b.charges = append(b.charges, copilotCharge{
+			end: len(b.usageEvents) + len(events), total: cost, hasModels: hasModels,
+		})
 		// Carry the session-wide total on exactly one stable row so storage
 		// and sync remain row-oriented without multiplying it by model count.
 		events[0].Cost = &cost
@@ -528,6 +544,58 @@ func (b *copilotSessionBuilder) handleShutdown(
 		events[0].CostSource = copilotReportedCostSource
 	}
 	b.usageEvents = append(b.usageEvents, events...)
+}
+
+func (b *copilotSessionBuilder) hasUncoveredReply() bool {
+	return slices.ContainsFunc(b.messages[b.shutdownCoveredMessages:], func(m ParsedMessage) bool {
+		return m.Role == RoleAssistant && m.OutputTokens > 0
+	})
+}
+
+var copilotRates = sync.OnceValue(export.FallbackRateMap)
+
+func copilotChargeWeights(rows []ParsedUsageEvent) []money.Money {
+	weights := make([]money.Money, 0, len(rows))
+	for _, row := range rows {
+		rates, ok := pricing.Resolve(copilotRates(), row.Model)
+		if !ok {
+			break
+		}
+		// Shutdown rows aggregate requests, so request-size tiers don't apply.
+		cost, err := rates.CostForTokensScoped(false, row.InputTokens, row.OutputTokens, row.ReasoningTokens,
+			row.CacheCreationInputTokens, 0, row.CacheReadInputTokens)
+		if err != nil {
+			break
+		}
+		weights = append(weights, cost)
+	}
+	if len(weights) != len(rows) {
+		weights = weights[:len(rows)]
+		for i, row := range rows {
+			weights[i].Microdollars = int64(row.InputTokens + row.OutputTokens + row.CacheReadInputTokens + row.CacheCreationInputTokens)
+		}
+	}
+	return weights
+}
+
+// A resumed session needs row costs so later replies can still be priced.
+// Work backward because a later cumulative bill can correct an earlier one.
+func (b *copilotSessionBuilder) settleCoveredRows() {
+	for i, charge := range slices.Backward(b.charges) {
+		var previous copilotCharge
+		if i > 0 {
+			previous = b.charges[i-1]
+			previous.total.Microdollars = min(previous.total.Microdollars, charge.total.Microdollars)
+			b.charges[i-1].total = previous.total
+		}
+		costs := export.AllocateCostByWeight(money.MustSub(charge.total, previous.total), copilotChargeWeights(b.usageEvents[previous.end:charge.end]))
+		for j := range costs {
+			row := &b.usageEvents[previous.end+j]
+			row.Cost = &costs[j]
+			row.CostStatus = "exact"
+			row.CostSource = "copilot-settled"
+		}
+	}
 }
 
 func copilotCost(nanoAIU int64) money.Money {
@@ -851,6 +919,11 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 			b.clearReportedCost()
 		}
 		b.applyRequests(requests)
+	} else if len(b.charges) > 0 {
+		latest := b.charges[len(b.charges)-1]
+		if latest.hasModels && (len(b.usageEvents) > latest.end || b.hasUncoveredReply()) {
+			b.settleCoveredRows()
+		}
 	}
 	if len(requests) == 0 || len(b.children) == 0 {
 		b.applyMessageUsageFallback()
@@ -865,6 +938,13 @@ func (p *copilotProvider) parseSessions(ctx context.Context,
 	// Each session adds only its own uncovered message output.
 	useUsageTotals := len(requests) > 0 || (len(b.children) > 0 && len(b.uncoveredShutdownUsage) > 0)
 	results := []ParseResult{b.result(sessionID, machine, file, useUsageTotals)}
+	if len(requests) == 0 && len(b.children) == 0 {
+		total, ok, _, _ := UsageEventTokenAggregate(b.usageEvents)
+		total += b.fallbackOutput
+		if ok && total > results[0].Session.TotalOutputTokens {
+			results[0].Session.TotalOutputTokens, results[0].Session.HasTotalOutputTokens = total, true
+		}
+	}
 	results[0].Session.MalformedLines = lr.SkippedLines()
 	if len(b.children) == 0 {
 		return results, nil

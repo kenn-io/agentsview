@@ -621,7 +621,7 @@ func CompletesStoredText(stored string, incoming Message) bool {
 	n := parser.NormalizeUnicode(incoming.Content)
 	return CompletesText(stored, incoming.Content) ||
 		stored != "" && stored != incoming.Content &&
-			(stored == incoming.PriorContent || IsTextExtension(stored, incoming.PriorContent) ||
+			(stored == incoming.PriorContent || CompletesText(stored, incoming.PriorContent) ||
 				incoming.PriorContent != "" && (stored == n || CompletesText(stored, n)))
 }
 
