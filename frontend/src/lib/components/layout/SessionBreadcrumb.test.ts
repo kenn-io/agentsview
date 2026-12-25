@@ -1215,6 +1215,23 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
+  it("lists an editor installed since the session header appeared", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("codex"), onBack: () => {} },
+    });
+    await flushPromises();
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [{ id: "zed", name: "Zed", kind: "editor", bin: "zed" }],
+    });
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+    await flushPromises();
+    await tick();
+
+    expect(document.body.textContent).toContain("Zed");
+    await unmount(component);
+  });
+
   it("hides the Codex Desktop link when the opener is unavailable", async () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,

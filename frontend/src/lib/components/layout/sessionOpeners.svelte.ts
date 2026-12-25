@@ -54,7 +54,11 @@ export class SessionOpeners {
 
   constructor(getSession: () => Session | undefined) {
     this.getSession = getSession;
-    $effect(() => this.readOpeners());
+    $effect(() => {
+      // Opening the menu re-reads the list, so a newly installed tool appears.
+      void this.menuOpen;
+      this.readOpeners();
+    });
     $effect(() => this.readDirectory());
     $effect(() => () => {
       this.openersRead.cancel();
