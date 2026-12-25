@@ -128,6 +128,19 @@ func TestParseChatGPTExport(t *testing.T) {
 	assert.Equal(t, "Thanks!", msgs[2].Content)
 }
 
+func TestParseChatGPTConversation_TextRequestKeepsSentText(t *testing.T) {
+	t.Parallel()
+	data := `{"conversation_id":"ask","current_node":"req","mapping":{
+		"req":{"id":"req","message":{"author":{"role":"assistant"},"recipient":"bio",
+			"content":{"content_type":"text","parts":["User likes “quiet” cafés…"]}}}
+	}}`
+	result, err := ParseChatGPTConversation([]byte(data))
+	require.NoError(t, err)
+	require.Len(t, result.Messages, 1)
+	require.Len(t, result.Messages[0].ToolCalls, 1)
+	assert.JSONEq(t, `{"text":"User likes “quiet” cafés…"}`, result.Messages[0].ToolCalls[0].InputJSON)
+}
+
 func TestParseChatGPTConversation_AssistantCodeRecipient(t *testing.T) {
 	t.Parallel()
 	for _, recipient := range []string{"python", "python_user_visible", "python_other", "all", ""} {

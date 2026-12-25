@@ -3389,3 +3389,20 @@ func TestImportChatGPTArchivedRequests(t *testing.T) {
 		})
 	}
 }
+
+func TestImportChatGPTArchivedImageRequestRestoresImage(t *testing.T) {
+	t.Parallel()
+	nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "code", "Draw a cat"}, {"tool", "multimodal_text", "image"}}
+	old := strings.Replace(chatGPTChainConvID(chatGPTSyncID, nodes...), `"text":"image"`, `"parts":[{"content_type":"image_asset_pointer","asset_pointer":"file-service://file-cat"}]`, 1)
+	f := newChatGPTReplaceFixture(t, old)
+	f.write(t, strings.Replace(old, `"role":"assistant"}`, `"role":"assistant"},"recipient":"dalle"`, 1))
+	require.NoError(t, os.WriteFile(filepath.Join(f.dir, "file-cat.png"), []byte("\x89PNG\r\n\x1a\ncat"), 0o644))
+	stats := f.importWith(t, f.d)
+	require.Empty(t, stats.Refusals)
+	rows, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Regexp(t, `^!\[image\]\(asset://[^)]+\)$`, rows[1].Content)
+	require.Len(t, rows[1].ToolCalls, 1)
+	assert.Equal(t, "dalle", rows[1].ToolCalls[0].ToolName)
+}
