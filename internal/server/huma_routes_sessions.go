@@ -15,7 +15,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,6 +35,7 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/textcut"
 )
 
 func (s *Server) registerSessionRoutes() {
@@ -696,8 +699,8 @@ func projectSessionToolSequenceCall(
 	row signals.ToolCallRow,
 	outcome signals.ToolCallOutcome,
 ) sessionToolSequenceCall {
-	inputPreview := strings.Clone(stringutil.SafeTruncate(row.InputJSON, maxToolSequenceInputPreview))
-	resultPreview := strings.Clone(stringutil.SafeTruncate(row.ResultContent, maxToolSequenceResultPreview))
+	inputPreview := strings.Clone(textcut.PrefixBytes(row.InputJSON, maxToolSequenceInputPreview))
+	resultPreview := strings.Clone(textcut.PrefixBytes(row.ResultContent, maxToolSequenceResultPreview))
 	call := sessionToolSequenceCall{
 		Ordinal:              outcome.MessageOrdinal,
 		CallIndex:            outcome.CallIndex,
@@ -1503,8 +1506,16 @@ func requireLocalReveal(ctx context.Context, reveal bool) error {
 }
 
 // exportMessages masks detected secrets in messages that leave the archive
-// through a session export, unless the caller asked to reveal them.
+// through a session export, unless the caller asked to reveal them. It also
+// drops a result summary that repeats its sole result event.
 func exportMessages(msgs []db.Message, reveal bool) []db.Message {
+	// The caller owns msgs; compare before secrets are masked.
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			tc := &msgs[i].ToolCalls[j]
+			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
+		}
+	}
 	if reveal {
 		return msgs
 	}
@@ -1836,8 +1847,10 @@ func (s *Server) humaUploadSession(
 		return nil, apiError(http.StatusBadRequest,
 			fmt.Sprintf("parsing session: %v", err))
 	}
-	if len(results) == 0 {
-		return nil, apiError(http.StatusBadRequest, "no sessions parsed from upload")
+	if !slices.ContainsFunc(results, func(result parser.ParseResult) bool {
+		return len(result.Messages) > 0
+	}) {
+		return nil, apiError(http.StatusBadRequest, "no Claude Code messages found in upload")
 	}
 	stem := strings.TrimSuffix(safeName, ".jsonl")
 	if results[0].Session.ID != stem && parser.IsValidSessionID(results[0].Session.ID) {
@@ -1848,8 +1861,12 @@ func (s *Server) humaUploadSession(
 	}
 	writes := make([]db.SessionBatchWrite, len(results))
 	for i, pr := range results {
-		writes[i] = sessionBatchWriteFromParsed(pr.Session, pr.Messages)
+		writes[i], err = sessionBatchWriteFromParsed(ctx, pr.Session, pr.Messages)
+		if err != nil {
+			return nil, err
+		}
 		writes[i].RejectMessageCountDecrease = !in.AllowShorter
+		writes[i].KeepTrashedCopyOnlyOnPinLoss = true
 	}
 	var commitErr error
 	var uploadCommit committedUpload
@@ -1892,7 +1909,7 @@ func (s *Server) humaUploadSession(
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
 	}
-	main := results[0]
+	main := writes[0]
 	return &jsonOutput[uploadSessionResponse]{
 		Body: uploadSessionResponse{
 			SessionID: main.Session.ID,
@@ -1909,6 +1926,17 @@ type resumeSessionInput struct {
 	Body resumeRequest
 }
 
+var claudeSubagentID = regexp.MustCompile(`(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$`)
+
+// isClaudeSubagent reports whether id, the one the provider knows the session
+// by, names a subagent transcript. A listed ID can't say: a hosted listing
+// renames sessions.
+func isClaudeSubagent(session *db.Session, id string) bool {
+	return session.Agent == "claude" &&
+		(session.RelationshipType == "subagent" || session.RelationshipType == "fork") &&
+		claudeSubagentID.MatchString(id)
+}
+
 func (s *Server) humaResumeSession(
 	ctx context.Context,
 	in *resumeSessionInput,
@@ -1921,6 +1949,9 @@ func (s *Server) humaResumeSession(
 	host, rawID := parser.StripHostPrefix(in.ID)
 	if host != "" && (!req.CommandOnly || req.FromOrdinal != nil) {
 		return nil, apiError(http.StatusBadRequest, "cannot resume remote session")
+	}
+	if session.Agent == "gemini" && session.RelationshipType == "subagent" {
+		return nil, apiError(http.StatusBadRequest, "Gemini subagents cannot be resumed")
 	}
 	tmpl, ok := resumeAgents[session.Agent]
 	if !ok {
@@ -2062,6 +2093,10 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume identity", err)
 		}
 	}
+	if isClaudeSubagent(session, rawID) {
+		return nil, apiError(http.StatusBadRequest,
+			"Claude Code cannot resume a subagent; resume the session that started it")
+	}
 	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
 		return nil, err
 	}
@@ -2090,7 +2125,7 @@ func (s *Server) humaResumeSession(
 		}
 	}
 	var launchDir, workspaceDir string
-	if host != "" {
+	if host != "" || (session.Agent == "gemini" && s.db.ReadOnly()) {
 		launchDir = session.Cwd
 	} else {
 		launchDir, workspaceDir = resolveResumePaths(session)
@@ -2121,7 +2156,7 @@ func (s *Server) humaResumeSession(
 		responseCmd = buildCmd(powerShellArg)
 	}
 	switch session.Agent {
-	case "antigravity-cli":
+	case "antigravity-cli", "gemini":
 		responseCmd = commandWithDir(responseCmd, launchDir)
 	case "claude", "kiro", "pi":
 		if host != "" {
@@ -2278,7 +2313,7 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		proc := launchClaudeDesktop(context.WithoutCancel(ctx), rawID, launchDir)
+		proc := launchClaudeDesktop(context.WithoutCancel(ctx), resumeCLISessionID(session.Agent, rawID), launchDir)
 		if err := proc.Start(); err != nil {
 			log.Printf("resume: Claude Desktop launch failed: %v", err)
 			return &jsonOutput[resumeResponse]{

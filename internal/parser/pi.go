@@ -529,6 +529,7 @@ func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedM
 	}
 	input := newPiUserMessage(line, ordinal, piFencedBlock("shell", command), commandID, parent)
 	result := newPiUserMessage(line, ordinal+1, text, id, commandID)
+	input.Role = RoleTool
 	input.SourceSubtype = SourceSubtypeToolResult
 	result.SourceSubtype = SourceSubtypeToolResult
 	return []ParsedMessage{input, result}

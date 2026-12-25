@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { insights } from "./insights.svelte.js";
 import type { Session } from "../api/types.js";
 import type { DbInsight as Insight } from "../api/generated/index.js";
+import { makeInsight } from "../test-support/insights.js";
 
 const api = vi.hoisted(() => {
   class MockApiError extends Error {
@@ -42,22 +43,6 @@ vi.mock("../api/generated/index", () => ({
   },
 }));
 
-function makeInsight(overrides: Partial<Insight> = {}): Insight {
-  return {
-    id: 1,
-    type: "daily_activity",
-    date_from: "2025-01-15",
-    date_to: "2025-01-15",
-    project: null,
-    agent: "claude",
-    model: "claude-sonnet-4-20250514",
-    prompt: null,
-    content: "# Summary\nThings happened.",
-    created_at: "2025-01-15T12:00:00.000Z",
-    ...overrides,
-  };
-}
-
 function makeSession(overrides: Partial<Session> = {}): Session {
   return {
     compaction_count: 0,
@@ -78,14 +63,14 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     machine: "local",
     agent: "claude",
     first_message: "hello",
-    started_at: "2026-07-05T14:30:00Z",
-    ended_at: "2026-07-05T14:45:00Z",
+    started_at: new Date(2026, 6, 5, 11, 0).toISOString(),
+    ended_at: new Date(2026, 6, 5, 11, 15).toISOString(),
     message_count: 2,
     user_message_count: 1,
     total_output_tokens: 0,
     peak_context_tokens: 0,
     is_automated: false,
-    created_at: "2026-07-05T14:30:00Z",
+    created_at: new Date(2026, 6, 5, 11, 0).toISOString(),
     ...overrides,
   };
 }
@@ -416,6 +401,24 @@ describe("generate (multi-task)", () => {
     expect(insights.selectedTaskId).toBe(insights.tasks[0]?.clientId);
   });
 
+  it("dates a session report by the session's local day", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    api.generateInsight.mockReturnValueOnce({ abort: vi.fn(), done: new Promise(() => {}) });
+
+    try {
+      // 7 pm on July 5 in Los Angeles.
+      insights.generateForSession(makeSession({ started_at: "2026-07-06T02:00:00Z" }));
+
+      expect(api.generateInsight).toHaveBeenCalledWith(
+        expect.objectContaining({ date_from: "2026-07-05", date_to: "2026-07-05" }),
+        expect.any(Function),
+        expect.any(Function),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("generates and retries a tool-effectiveness report for a single session", async () => {
     vi.mocked(api.generateInsight)
       .mockReturnValueOnce({
@@ -645,6 +648,41 @@ describe("generate (multi-task)", () => {
     doneResolve(makeInsight({ id: 222 }));
     await new Promise((r) => setTimeout(r, 0));
     expect(insights.tasks).toHaveLength(0);
+  });
+
+  it("clears an earlier failed task when the next generation succeeds", async () => {
+    const newInsight = makeInsight({ id: 10 });
+    vi.mocked(api.listInsights).mockResolvedValue({ insights: [newInsight] });
+    vi.mocked(api.generateInsight)
+      .mockReturnValueOnce({ abort: vi.fn(), done: Promise.reject(new Error("overloaded")) })
+      .mockReturnValueOnce({ abort: vi.fn(), done: Promise.resolve(newInsight) });
+
+    insights.generate();
+    await new Promise((r) => setTimeout(r, 0));
+    insights.generate();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(insights.selectedTask).toBeUndefined();
+    expect(insights.selectedId).toBe(10);
+  });
+
+  it("keeps a report clicked right after a generation", async () => {
+    const oldest = makeInsight({ id: 1 });
+    const newInsight = makeInsight({ id: 10 });
+    // The saved list is capped, so a full one stops short of the oldest report.
+    vi.mocked(api.listInsights).mockResolvedValue({ insights: [newInsight] });
+    vi.mocked(api.generateInsight).mockReturnValueOnce({
+      abort: vi.fn(),
+      done: Promise.resolve(newInsight),
+    });
+    insights.items = [oldest];
+
+    insights.generate();
+    await Promise.resolve();
+    insights.select(oldest.id);
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(insights.selectedItem).toEqual(oldest);
   });
 
   it("calls load instead of prepend when filters changed", async () => {

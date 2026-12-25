@@ -138,6 +138,7 @@ func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
 	var output bytes.Buffer
 
 	printArtifactSyncSummary(&output, artifact.SyncResult{
+		Omitted:            []artifact.SessionOmission{{SessionID: "laptop~worker", Reason: "missing message segment"}, {Reason: "peer/checkpoint: upgrade AgentsView"}},
 		ExportedSessions:   2,
 		RejectedSessions:   1,
 		ImportedSessions:   3,
@@ -152,6 +153,8 @@ func TestPrintArtifactSyncSummaryReportsBoundedRerun(t *testing.T) {
 		"Artifacts: exported 2 sessions; imported 3 sessions and 7 messages; "+
 			"received 8 objects; published 9 objects; rejected 1 session; "+
 			"quarantined 1 object\n"+
+			"  Skipped laptop~worker: missing message segment\n"+
+			"  Skipped peer/checkpoint: upgrade AgentsView\n"+
 			"Artifact work remains; run the sync command again.\n",
 		output.String(),
 	)
@@ -494,7 +497,7 @@ func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
 		func() (agentsync.RebuildOptions, agentsync.RebuildCleanup, error),
 		func(bool, bool) error,
 	) (bool, agentsync.SyncStats, error) {
-		return false, agentsync.SyncStats{}, localFailure
+		return false, agentsync.SyncStats{RebuildRefused: "no original files"}, localFailure
 	}
 	t.Cleanup(func() { coordinateLocalSyncRunner = originalCoordinator })
 	originalArtifact := runArtifactSyncCLI
@@ -520,6 +523,7 @@ func TestRunLocalAndArtifactFolderSyncStopsAfterLocalFailure(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, localFailure)
+	require.ErrorContains(t, err, "full rebuild refused: no original files")
 	assert.False(t, artifactCalled)
 }
 

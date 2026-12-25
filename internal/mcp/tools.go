@@ -434,7 +434,7 @@ type sessionRow struct {
 	Name             string      `json:"name"`
 	StartedAt        string      `json:"started_at"`
 	EndedAt          string      `json:"ended_at"`
-	MessageCount     int         `json:"message_count" jsonschema:"Total stored messages for the session across all roles, including system messages. get_messages always drops system messages, so no roles filter makes its returned count match this; reconcile instead via message_count = returned + filtered summed over a full get_messages pagination sweep."`
+	MessageCount     int         `json:"message_count" jsonschema:"Total stored messages across all roles, including system messages. get_messages always drops system messages, so no roles filter makes its returned count match this; reconcile instead via message_count = returned + filtered summed over a full get_messages pagination sweep."`
 	UserMessageCount int         `json:"user_message_count" jsonschema:"Stored user-role messages, excluding those flagged as system-injected."`
 	OutputTokens     int64       `json:"output_tokens,omitempty"`
 	Outcome          string      `json:"outcome,omitempty"`
@@ -802,7 +802,7 @@ func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int
 	if !ok {
 		return messageOut{}, false
 	}
-	content, cut := truncate(text, maxChars)
+	content, cut := truncatePage(text, maxChars)
 	mo := messageOut{
 		Ordinal:    m.Ordinal,
 		Role:       m.Role,
@@ -1179,7 +1179,7 @@ func (t *toolset) getMessageBodyContinuation(
 	if cursor.Offset >= len(runes) {
 		return nil, getMessagesOut{}, errors.New("invalid body_cursor offset")
 	}
-	end := min(cursor.Offset+maxChars, len(runes))
+	end := cursor.Offset + utf8.RuneCountInString(wholePrefix(string(runes[cursor.Offset:]), maxChars))
 	mo := messageOut{
 		Ordinal: message.Ordinal, Role: message.Role, Content: string(runes[cursor.Offset:end]),
 		Timestamp: message.Timestamp, Model: message.Model, HasToolUse: message.HasToolUse,
@@ -1240,10 +1240,11 @@ type searchContentIn struct {
 // contextMessage is a truncated view of a service-level db.Message, used
 // for search_content's inline context_before/context_after.
 type contextMessage struct {
-	Ordinal  int    `json:"ordinal"`
-	Role     string `json:"role"`
-	Content  string `json:"content"`
-	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
+	Truncated bool   `json:"truncated,omitzero"`
+	Ordinal   int    `json:"ordinal"`
+	Role      string `json:"role"`
+	Content   string `json:"content"`
+	IsSystem  bool   `json:"is_system,omitzero"`
 }
 
 // toContextMessages converts a match's context window. With excludeSystem it
@@ -1255,9 +1256,9 @@ func toContextMessages(msgs []db.Message, excludeSystem bool) []contextMessage {
 		if excludeSystem && (m.IsSystem || db.IsSystemPrefixed(m.Content, m.Role)) {
 			continue
 		}
-		content, _ := truncate(m.Content, contextMessageMaxChars)
+		content, truncated := truncate(m.Content, contextMessageMaxChars)
 		out = append(out, contextMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem,
+			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem, Truncated: truncated,
 		})
 	}
 	if len(out) == 0 {
@@ -1279,7 +1280,7 @@ type contentMatch struct {
 	Ordinal         int      `json:"ordinal"`
 	Timestamp       string   `json:"timestamp"`
 	Snippet         string   `json:"snippet"`
-	MatchedWords    int      `json:"matched_words" jsonschema:"Retained query words the match holds in ranked word search, after dropping unquoted stop words. Zero for other searches."`
+	MatchedWords    int      `json:"matched_words" jsonschema:"Query words matched in ranked word search, else zero. Unquoted stop words count only in default SQLite CJK searches."`
 	Score           *float64 `json:"score,omitempty" jsonschema:"Relevance score for semantic/hybrid modes; omitted for substring/regex/fts."`
 	OrdinalRange    [2]int   `json:"ordinal_range" jsonschema:"[start, end] ordinals of the match's conversation unit; both equal ordinal for single-message units."`
 	Subordinate     bool     `json:"subordinate,omitzero" jsonschema:"True for a match in a sidechain run or subagent/fork session."`

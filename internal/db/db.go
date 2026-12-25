@@ -850,10 +850,33 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (262: interpret offset-free gptme timestamps as local time.)
 // (263: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
 // (264: retain Pi provider errors ahead of partial replies.)
-// (265: resolve iFlow and Antigravity read paths and classify shell and agent calls.)
+// (265: link OpenCode task calls and include delegated sessions in usage.)
+// (266: record directly invoked Codex skills.)
+// (267: retain Aider, Copilot, and Gemini working directories.)
+// (268: discard rewound turns in VS Code Copilot and Positron chats.)
+// (269: distinguish Codex shell commands from unanswered prompts.)
+// (270: record interrupted Codex turns as system messages.)
+// (271: interpret Aider history headers as local time.)
+// (272: record Gemini and Qwen skill names.)
+// (273: hide recorded Claude rewinds while retaining usage.)
+// (274: recover Antigravity edit paths, Codex prompts, Zed mentions, and Copilot thinking.)
+// (275: distinguish Pi shell commands from their output.)
+// (276: retain Copilot terminal results and decode CLI workspace titles.)
+// (277: recover Claude fast billing from archived usage.)
+// (278: retain QwenPaw message IDs across context clears.)
+// (279: separate cached tokens from inclusive prompt counts;
+//
+//	price Qwen requests individually within a turn;
+//	price resumed Copilot replies and count shutdown output.)
+//
+// (280: count separately reported Qwen thinking tokens as output.)
+//
+// (281: omit inherited Codex fork usage-only counts.)
+// (282: count stored Crush and DeepSeek harness messages after tool pairing.)
+// (283: resolve iFlow and Antigravity read paths and classify shell and agent calls.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 265
+	dataVersion                         = 283
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -3755,6 +3778,107 @@ func schemaColumnMigrations() []schemaColumnMigration {
 	}
 }
 
+// CROSS JOIN keeps tool_calls outermost, so a batch reads only its id range.
+const toolCallFilesSelect = `
+SELECT tc.id, tc.category, tc.file_path, tc.session_id, tc.call_index, tc.tool_name, tc.tool_use_id, m.ordinal, m.timestamp
+FROM tool_calls tc CROSS JOIN messages m ON m.id = tc.message_id AND m.session_id = tc.session_id
+WHERE tc.file_path IS NOT NULL AND tc.file_path <> ''`
+
+const toolCallFilesSchemaSQL = `
+CREATE TABLE IF NOT EXISTS tool_call_files (
+    tool_call_id INTEGER PRIMARY KEY,
+    category TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    call_index INTEGER,
+    tool_name TEXT NOT NULL,
+    tool_use_id TEXT,
+    ordinal INTEGER NOT NULL,
+    timestamp TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tool_call_files_activity
+    ON tool_call_files(category, file_path, session_id, ordinal, call_index, tool_name, tool_use_id, timestamp);
+CREATE TRIGGER IF NOT EXISTS tool_call_files_insert AFTER INSERT ON tool_calls
+WHEN NEW.file_path IS NOT NULL AND NEW.file_path <> '' BEGIN
+    INSERT INTO tool_call_files ` + toolCallFilesSelect + ` AND tc.id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_call_files_delete AFTER DELETE ON tool_calls BEGIN
+    DELETE FROM tool_call_files WHERE tool_call_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_call_files_update AFTER UPDATE OF
+    id, category, file_path, session_id, call_index, tool_name, tool_use_id, message_id ON tool_calls BEGIN
+    DELETE FROM tool_call_files WHERE tool_call_id = OLD.id;
+    INSERT INTO tool_call_files ` + toolCallFilesSelect + ` AND tc.id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_call_files_message AFTER UPDATE OF ordinal, timestamp ON messages
+WHEN OLD.ordinal IS NOT NEW.ordinal OR OLD.timestamp IS NOT NEW.timestamp BEGIN
+    UPDATE tool_call_files SET ordinal = NEW.ordinal, timestamp = NEW.timestamp
+    WHERE tool_call_id IN (SELECT id FROM tool_calls WHERE message_id = NEW.id);
+END;`
+
+const toolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_files_v1' AND value = 1)
+    AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_file_activity'))`
+
+const toolCallFilesCursorKey = "tool_call_files_cursor"
+
+var toolCallFilesBatchSize = 5000
+
+func backfillToolCallFilesLocked(ctx context.Context, w *writerHandle) error {
+	for done := false; !done; {
+		var err error
+		if done, err = backfillToolCallFilesBatchLocked(ctx, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backfillToolCallFilesBatchLocked copies one bounded id range of tool calls
+// and saves its position, so a stopped copy resumes and other writers can run
+// between batches.
+func backfillToolCallFilesBatchLocked(ctx context.Context, w *writerHandle) (bool, error) {
+	var done bool
+	if err := w.QueryRow(ctx, "SELECT "+toolCallFilesReady).Scan(&done); err != nil {
+		return false, fmt.Errorf("checking file activity copy: %w", err)
+	}
+	if done {
+		return true, nil
+	}
+	var cursor, maxID int64
+	var count int
+	if err := w.QueryRow(ctx, "SELECT COALESCE((SELECT value FROM stats WHERE key = ?), 0)",
+		toolCallFilesCursorKey).Scan(&cursor); err != nil {
+		return false, fmt.Errorf("reading file activity copy position: %w", err)
+	}
+	if err := w.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0), COUNT(*) FROM (
+		SELECT id FROM tool_calls WHERE id > ? ORDER BY id LIMIT ?
+	)`, cursor, toolCallFilesBatchSize).Scan(&maxID, &count); err != nil {
+		return false, fmt.Errorf("scanning file activity batch: %w", err)
+	}
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tool_call_files "+toolCallFilesSelect+
+		" AND tc.id > ? AND tc.id <= ?", cursor, maxID); err != nil {
+		return false, fmt.Errorf("copying file activity: %w", err)
+	}
+	key, value := toolCallFilesCursorKey, maxID
+	done = count < toolCallFilesBatchSize
+	if done {
+		key, value = "tool_call_files_v1", 1
+		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ?", toolCallFilesCursorKey); err != nil {
+			return false, fmt.Errorf("clearing file activity copy position: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stats(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+		return false, fmt.Errorf("saving file activity copy progress: %w", err)
+	}
+	return done, tx.Commit()
+}
+
 // A random generation distinguishes transcript histories after restoring a backup.
 const trendsGenerationSchemaSQL = `
 CREATE TRIGGER IF NOT EXISTS sessions_trends_generation_insert AFTER INSERT ON sessions BEGIN
@@ -4289,6 +4413,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if _, err := w.ExecContext(ctx, toolCallFilesSchemaSQL); err != nil {
+		return fmt.Errorf("creating file activity copy: %w", err)
+	}
 	if !deferWork {
 		progress.report("Backfilling database metadata")
 		if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
@@ -4319,6 +4446,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
 		return err
 	}
+	if err := restoreClaudeFastPricingLocked(ctx, w); err != nil {
+		return err
+	}
 	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
@@ -4328,6 +4458,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
 				return fmt.Errorf("creating %s: %w", spec.name, err)
 			}
+		}
+		if err := backfillToolCallFilesLocked(ctx, w); err != nil {
+			return err
 		}
 	}
 
@@ -5619,6 +5752,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
+		OR NOT `+toolCallFilesReady+`
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {

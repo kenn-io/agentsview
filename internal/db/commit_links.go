@@ -22,7 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -1072,7 +1072,7 @@ func sessionCommitLinkRows(ctx context.Context, q messageRowsQuerier, owners, wh
 		if ordinal.Valid {
 			r.TurnOrdinal = new(int(ordinal.Int64))
 			prompt, _ := parser.SplitUserImageLines(text.String)
-			r.TurnText = stringutil.SafeTruncate(prompt, 2000)
+			r.TurnText = textcut.PrefixBytes(prompt, 2000)
 		}
 		out = append(out, r)
 	}

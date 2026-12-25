@@ -124,7 +124,7 @@ const sessionPruneCols = `id, project, machine, agent,
 	group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
 	deleted_at, termination_status, transcript_revision,
-	file_path, file_size, created_at,
+	file_path, file_size, file_mtime, created_at,
 	pr_links, ` + sessionLabelsSelectSQL
 
 // sessionFullCols includes all columns for a complete session record.
@@ -255,7 +255,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 12 counts a failed agent in a mixed Codex wait reply.
 // Version 13 counts OpenCode multi-file patches once and recognizes shell reads.
 // Version 14 updates context windows, tool failures, compactions, and recoveries.
-const CurrentQualitySignalVersion = 14
+// Version 15 excludes tool calls from rewound turns.
+const CurrentQualitySignalVersion = 15
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -1599,6 +1600,17 @@ func (db *DB) IsSessionExcluded(ctx context.Context, id string) bool {
 	return n == 1
 }
 
+// ExcludedSessionIDs returns every ID recorded as permanently deleted, which
+// includes the earlier IDs of a deleted session that was renamed.
+func (db *DB) ExcludedSessionIDs(ctx context.Context) ([]string, error) {
+	rows, err := db.getReader().QueryContext(ctx, "SELECT id FROM excluded_sessions")
+	if err != nil {
+		return nil, fmt.Errorf("listing excluded session ids: %w", err)
+	}
+	defer rows.Close()
+	return scanStrings(rows)
+}
+
 const sessionTrashedQuery = `SELECT EXISTS (
 	SELECT 1 FROM sessions
 	WHERE deleted_at IS NOT NULL AND (
@@ -2492,7 +2504,14 @@ func UniqueNonEmptyStrings(values []string) []string {
 	return out
 }
 
-// subagentSpawnerExpr resolves the parent of the session aliased `s`
+func openCodeSessionSQL(alias string) string {
+	return fmt.Sprintf(`(%[1]s.agent IN ('opencode', 'kilo', 'mimocode')
+	OR (%[1]s.agent = 'icodemate' AND %[1]s.file_path IS NOT NULL AND (%[1]s.file_path LIKE '%%.db#%%' OR %[1]s.file_path LIKE '%%.json')))`, alias)
+}
+
+// OpenCode tasks can resume independent sessions, and forks can copy calls.
+// Keep the parser's parent for these sessions.
+// For other sessions, subagentSpawnerExpr resolves the parent of the session aliased `s`
 // from the authoritative tool_calls spawn edges (recorded by the parser
 // from toolUseResult.agentId).
 //
@@ -2588,7 +2607,7 @@ const subagentSpawnerExpr = `
 // The IS NOT NULL filter keeps the candidate list free of NULLs, so the IN
 // comparison cannot go three-valued (the partial index carries exactly those
 // rows, so the filter is free).
-const linkSubagentSessionsQuery = `
+var linkSubagentSessionsQuery = `
 	UPDATE sessions AS s
 	SET parent_session_id = (` + subagentSpawnerExpr + `
 	),
@@ -2620,6 +2639,9 @@ const linkSubagentSessionsQuery = `
 		AND tc.session_id IS NOT tc.subagent_session_id
 		AND ` + activeSubagentSpawnerSQL + `
 	)
+	` + subagentLinkConditions
+
+var subagentLinkConditions = `AND NOT ` + openCodeSessionSQL("s") + `
 	AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = s.id)
 	AND (
 		relationship_type != 'subagent'
@@ -2667,6 +2689,14 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 		return 0, err
 	}
 
+	delegated, err := repairSessionLinksOnce(ctx, tx, "opencode_subagent_repair_v1", func() (int, error) {
+		ids, err := linkSubagentsTx(ctx, tx, repairOpenCodeSubagentsSQL)
+		return len(ids), err
+	})
+	if err != nil {
+		return 0, err
+	}
+
 	// local_modified_at is bumped so the sync_marker trigger fires and
 	// push targets (PostgreSQL and ClickHouse) re-select the linked
 	// session: parent_session_id and relationship_type are mirrored
@@ -2685,7 +2715,7 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("committing subagent linking: %w", err)
 	}
-	return repaired + len(linked) + launched, nil
+	return repaired + delegated + len(linked) + launched, nil
 }
 
 // selfParentRepairStateKey marks the archive as having cleared the
@@ -2702,7 +2732,7 @@ const selfParentRepairStateKey = "subagent_self_parent_repair_v1"
 // self-edge guard in subagentSpawnerExpr keep new rows out of that state,
 // so this only ever matches rows written by earlier builds. The
 // archive-rebuild orphan copy applies the same repair to copied rows
-// (clearCopiedSelfParents).
+// (repairCopiedSessionLinks).
 const clearSelfParentedSessionsSQL = `
 	UPDATE sessions
 	SET parent_session_id = NULLIF(parser_parent_session_id, id),
@@ -2719,31 +2749,50 @@ const clearSelfParentedSessionsSQL = `
 // The caller commits the marker, repair, and ordinary linking together so a
 // failed run retries every change.
 func repairLegacySelfParentedSessions(ctx context.Context, tx *sql.Tx) (int, error) {
+	return repairSessionLinksOnce(ctx, tx, selfParentRepairStateKey, func() (int, error) {
+		res, err := tx.ExecContext(ctx, clearSelfParentedSessionsSQL)
+		if err != nil {
+			return 0, err
+		}
+		updated, err := res.RowsAffected()
+		return int(updated), err
+	})
+}
+
+// Reparse cannot reach archived children whose source has disappeared.
+// Only ICodeMate's SQLite and legacy JSON stores use OpenCode parent IDs;
+// its CLI writes Claude-format JSONL transcripts.
+var repairOpenCodeSubagentsSQL = `
+	UPDATE sessions AS s
+	SET relationship_type = 'subagent',
+	    parser_relationship_type = 'subagent',
+	    friction_rules_version = '',
+	    local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+	WHERE parent_session_id <> '' AND COALESCE(relationship_type, '') = ''
+	  AND ` + openCodeSessionSQL("s")
+
+func repairSessionLinksOnce(ctx context.Context, tx *sql.Tx, key string, repair func() (int, error)) (int, error) {
 	var repaired int
 	if err := tx.QueryRowContext(
 		ctx,
 		"SELECT EXISTS(SELECT 1 FROM pg_sync_state WHERE key = ?)",
-		selfParentRepairStateKey,
+		key,
 	).Scan(&repaired); err != nil {
-		return 0, fmt.Errorf("checking self-parent repair state: %w", err)
+		return 0, fmt.Errorf("checking %s: %w", key, err)
 	}
 	if repaired != 0 {
 		return 0, nil
 	}
-	res, err := tx.ExecContext(ctx, clearSelfParentedSessionsSQL)
+	updated, err := repair()
 	if err != nil {
-		return 0, fmt.Errorf("clearing legacy self-parented sessions: %w", err)
-	}
-	updated, err := res.RowsAffected()
-	if err != nil {
-		return 0, fmt.Errorf("counting legacy self-parent repairs: %w", err)
+		return 0, fmt.Errorf("running %s: %w", key, err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO pg_sync_state (key, value) VALUES (?, '1')
-		ON CONFLICT(key) DO NOTHING`, selfParentRepairStateKey); err != nil {
-		return 0, fmt.Errorf("recording self-parent repair state: %w", err)
+		ON CONFLICT(key) DO NOTHING`, key); err != nil {
+		return 0, fmt.Errorf("recording %s: %w", key, err)
 	}
-	return int(updated), nil
+	return updated, nil
 }
 
 // linkSubagentSessionsForSessionsQuery is linkSubagentSessionsQuery
@@ -2785,12 +2834,7 @@ func linkSubagentSessionsForSessionsQuery(ph string) string {
 		AND tc.session_id IS NOT tc.subagent_session_id
 		AND ` + activeSubagentSpawnerSQL + `
 	)
-	AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = s.id)
-	AND (
-		relationship_type != 'subagent'
-		OR parent_session_id IS NOT (` + subagentSpawnerExpr + `
-		)
-	)`
+	` + subagentLinkConditions
 }
 
 // clearDanglingSubagentParentQuery repairs a captured former child whose LAST spawn
@@ -7024,6 +7068,7 @@ func ScanSessionRows(rows *sql.Rows, includeSource, activity bool, scan func(row
 // PruneFilter defines criteria for finding sessions to prune.
 // Filters combine with AND. At least one must be set.
 type PruneFilter struct {
+	KeepIDs      []string // protect these sessions and their dependencies
 	IDs          []string // exact session IDs
 	Agent        string   // exact match
 	Project      string   // substring match (LIKE '%x%')
@@ -7092,6 +7137,15 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 	if f.FirstMessage != "" {
 		where += ` AND first_message LIKE ? ESCAPE '\'`
 		args = append(args, escapeLike(f.FirstMessage)+"%")
+	}
+
+	if len(f.KeepIDs) > 0 {
+		keep, err := json.Marshal(f.KeepIDs)
+		if err != nil {
+			return nil, fmt.Errorf("encoding kept session IDs: %w", err)
+		}
+		where += " AND id NOT IN (SELECT value FROM json_each(?))"
+		args = append(args, string(keep))
 	}
 
 	// Kept sessions protect every ancestor, including through matching rows
@@ -7167,7 +7221,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
 			&s.DeletedAt, &s.TerminationStatus, &s.TranscriptRevision,
-			&s.FilePath, &s.FileSize, &s.CreatedAt,
+			&s.FilePath, &s.FileSize, &s.FileMtime, &s.CreatedAt,
 			prLinksColumn{&s.PRLinks}, labelsColumn{&s.Labels},
 		)
 		if err != nil {

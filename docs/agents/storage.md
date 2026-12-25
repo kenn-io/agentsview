@@ -121,12 +121,12 @@ notifies open views after each committed batch.
 The open also sets the `scoped_upgrade_pending` key in the `stats` table. While
 that key is set, startup runs its initial sync and direct exports and offline
 reports can read saved rows and warn that those rows may be stale. Before
-handing a scoped upgrade to a worker, the daemon initializes a cold conversation
-export index so reads can use it during the pass. A full, authoritative sync
-pass deletes the key, even when individual sources failed to parse. Incremental
-passes, aborted passes, and passes with provider failures or deferred sources
-leave it in place. Writable servers keep serving saved rows while affected
-sources reparse and mark archive-data API responses with
+handing a scoped upgrade to a worker, the daemon finishes any pending
+visible-text backfill on an active conversation export index. A full,
+authoritative sync pass deletes the key, even when individual sources failed to
+parse. Incremental passes, aborted passes, and passes with provider failures or
+deferred sources leave it in place. Writable servers keep serving saved rows
+while affected sources reparse and mark archive-data API responses with
 `X-Agentsview-Archive-Stale: true`. This header warns that some rows may be old;
 it does not set `archive_stale` or request a full rebuild. `/sync/status`
 reports the durable marker as `upgrade_pending` and the live writer barrier
@@ -322,14 +322,13 @@ neither.
 An archive is cold until its first conversation export: sync writes no message
 projection rows, and the first `export conversations changes` builds the index
 from stored messages in one writer transaction, through the daemon when one owns
-the archive. Before a scoped upgrade, the daemon also initializes a cold index
-before handing the archive to the worker. From then on the archive is active,
-and message writes maintain the index in their own transactions. A rebuild
-copies the source's cold or active state with the archive identity before any
-other copy, and copies between archives in different states fail. Session-level
-records (policy gaps, deletion, project changes) stay transactional in both
-states. Copied orphans and trash use the same stored records; absent source
-files do not make their archived text unavailable.
+the archive. From then on the archive is active, and message writes maintain the
+index in their own transactions. A rebuild copies the source's cold or active
+state with the archive identity before any other copy, and copies between
+archives in different states fail. Session-level records (policy gaps, deletion,
+project changes) stay transactional in both states. Copied orphans and trash use
+the same stored records; absent source files do not make their archived text
+unavailable.
 
 Archive refresh seeks live conversation rows by `(session_id, ordinal)` through
 `idx_conversation_messages_ordinal`, which excludes removed rows. Keep this
@@ -375,7 +374,7 @@ rows it touches, and their classification can change or disappear. So
 `replaceSessionMessagesTx` and `applySessionMessageDiffTx` journal the session
 with `journalConversationToolSessionTx` whenever they rebuild tool call rows. A
 new write path that changes a summary input without advancing the transcript
-revision needs the same call. Do not add row triggers on `tool_calls` inserts or
+revision needs the same call. Add no journal triggers on `tool_calls` inserts or
 deletes. A change to a session's project reference is not journaled; its session
 change reports it. The subagent triggers on `sessions` read `tool_calls`, so a
 migration that rebuilds `tool_calls` must drop the `conversation_tool_*`
@@ -658,13 +657,14 @@ secret scan of its projected transcript inside that transaction, preserving
 findings with their current offsets and rule version. A changed session gets the
 normal transcript revision, Recall, signal, artifact export, usage notification,
 and post-commit revocation sequence. An unchanged session gets none of those
-publications. Full resync applies this same projection only to the IDs returned
-by its trashed and orphaned session copies, before the replacement is published.
-Freshly parsed sessions already carry the projection. Large Codex imports
-project events before scratch insertion; staged summaries and signals use that
-projected content. The command counts raw `tool_calls.result_content` and
-`tool_result_events.content` bytes separately from decoded image bytes.
-`db compact` reports file-size reclamation separately.
+publications. Drop applies when a transcript is read, never to content a reparse
+or resync takes from the archive, because the source may be gone. Under offload,
+full resync projects its trashed and orphaned session copies before the
+replacement is published. Large Codex imports project events before scratch
+insertion; staged summaries and signals use that projected content. The command
+counts raw `tool_calls.result_content` and `tool_result_events.content` bytes
+separately from decoded image bytes. `db compact` reports file-size reclamation
+separately.
 
 Transcript-only and usage-only writes keep parser checkpoints only in a form
 that holds no transcript bytes. A SHA-256 state buffers the input after the last
@@ -1549,11 +1549,21 @@ resync is required.
 
 Tools reads `tool_calls` through `idx_tool_calls_session_category`, whose
 columns cover the query, so SQLite doesn't read stored tool output. Add any new
-`tool_calls` column the query reads to that index. Tools forces
-`idx_messages_analytics_metadata` because, on large archives, SQLite can choose
-rowid lookups that read message bodies. Check the index's columns before forcing
-it: daemons build or widen both indexes after they start serving, and read-only
-archives may lack them.
+`tool_calls` column the query reads to that index. Tools, Recent Edits, and
+Recent Reads force `idx_messages_analytics_metadata` because, on large archives,
+SQLite can choose rowid lookups that read message bodies. Check the index's
+columns before forcing it: daemons build or widen both indexes after they start
+serving, and read-only archives may lack them. Tools requires every current
+column; Recent Edits and Recent Reads require only `ordinal`.
+
+`tool_call_files` copies the metadata of each tool call that has a file path,
+plus its message's ordinal and timestamp, so SQLite can find and rank Recent
+Edits and Recent Reads from one covering index. Triggers on `tool_calls` and
+`messages` keep it current. The one-time copy of existing calls commits in
+batches and saves its position, so it releases the writer between batches and
+resumes after a stop. Both views use the older query described above until it
+finishes and `idx_sessions_file_activity` exists. Requests with a project filter always use the older query so SQLite
+can narrow the sessions before reading their calls.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics

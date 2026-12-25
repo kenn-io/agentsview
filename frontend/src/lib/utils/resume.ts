@@ -11,6 +11,9 @@ export function codexThreadId(id: string): string {
   return CODEX_REVERT_PAGE_ID.exec(id)?.[1] ?? id;
 }
 
+// Claude forks are stored as <session>-<entry>; Claude Code only knows the session.
+const CLAUDE_FORK_ID = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-.+$/i;
+
 /** Codex and its forks, whose CLIs share Codex's resume flags. */
 const CODEX_FORMAT_AGENTS = new Set(["codex", "traex", "augure-code", "open-interpreter"]);
 
@@ -19,7 +22,8 @@ const RESUME_AGENTS: Record<string, (sessionId: string) => string> = Object.crea
   string,
   (sessionId: string) => string
 >;
-RESUME_AGENTS["claude"] = (id) => `claude --resume ${shellQuote(id)}`;
+RESUME_AGENTS["claude"] = (id) =>
+  `claude --resume ${shellQuote(CLAUDE_FORK_ID.exec(id)?.[1] ?? id)}`;
 RESUME_AGENTS["codex"] = (id) => `codex resume ${shellQuote(codexThreadId(id))}`;
 // TraeX ships the traex, traecli, and trae-cli aliases; use the shortest.
 RESUME_AGENTS["traex"] = (id) => `traex resume ${shellQuote(codexThreadId(id))}`;
@@ -29,7 +33,6 @@ RESUME_AGENTS["augure-code"] = (id) => `augure resume ${shellQuote(codexThreadId
 RESUME_AGENTS["open-interpreter"] = (id) => `interpreter resume ${shellQuote(codexThreadId(id))}`;
 RESUME_AGENTS["copilot"] = (id) => `copilot --resume=${shellQuote(id.split(":subagent:")[0]!)}`;
 RESUME_AGENTS["cursor"] = (id) => `cursor agent --resume ${shellQuote(id)}`;
-RESUME_AGENTS["gemini"] = (id) => `gemini --resume ${shellQuote(id)}`;
 RESUME_AGENTS["opencode"] = (id) => `opencode --session ${shellQuote(id)}`;
 RESUME_AGENTS["amp"] = (id) => `amp --resume ${shellQuote(id)}`;
 RESUME_AGENTS["kiro"] = (id) => `kiro-cli chat --resume-id ${shellQuote(id)}`;
@@ -41,7 +44,7 @@ RESUME_AGENTS["pi"] = (id) => `pi --session ${shellQuote(id)}`;
  * buildResumeCommand returns null for these agents so callers
  * don't produce incomplete fallback commands.
  */
-const SERVER_ONLY_RESUME = new Set(["antigravity-cli", "cursor", "pi"]);
+const SERVER_ONLY_RESUME = new Set(["antigravity-cli", "cursor", "gemini", "pi"]);
 
 /** Flags available for Claude Code resume. */
 export interface ClaudeResumeFlags {
@@ -104,6 +107,7 @@ type ResumeSession = {
   agent: string;
   id: string;
   cwd?: string | null;
+  relationship_type?: string | null;
 };
 
 function isImplicitAntigravitySession(id: string): boolean {
@@ -111,8 +115,16 @@ function isImplicitAntigravitySession(id: string): boolean {
   return rawId.startsWith("implicit-") || id.includes("antigravity-cli:implicit-");
 }
 
+// A hosted listing can give a conversation a subagent-shaped ID, so the
+// relationship has to agree.
+function isClaudeSubagent({ agent, id, relationship_type }: ResumeSession): boolean {
+  const child = relationship_type === "subagent" || relationship_type === "fork";
+  return agent === "claude" && child && /(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$/.test(id);
+}
+
 export function canResumeSession(session: ResumeSession): boolean {
-  if (!supportsResume(session.agent)) return false;
+  if (!supportsResume(session.agent) || isClaudeSubagent(session)) return false;
+  if (session.agent === "gemini" && session.relationship_type === "subagent") return false;
   if (session.agent !== "antigravity-cli") return true;
   return !!session.cwd && !isImplicitAntigravitySession(session.id);
 }
@@ -170,12 +182,20 @@ export function formatResumeResponseCommand(
   return commandWithCwd(response.command, response.cwd);
 }
 
+/** Why no resume command will work, or null when a local one is worth building. */
+function finalRefusal(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.code === "transcript_missing") return m.session_resume_transcript_gone();
+  return error.status === 400 ? error.message : null;
+}
+
 /**
- * Shows why a resume was refused when the agent has deleted the transcript.
- * Returns true then, so callers don't hand out a locally built command.
+ * Shows why a resume was refused for good: the agent has deleted the transcript,
+ * or the server answered 400. Returns true then, so callers don't hand out a
+ * locally built command.
  */
 export function reportTranscriptGone(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.code !== "transcript_missing") return false;
-  showFlash(m.session_resume_transcript_gone(), { tone: "danger" });
-  return true;
+  const refusal = finalRefusal(error);
+  if (refusal !== null) showFlash(refusal, { tone: "danger" });
+  return refusal !== null;
 }

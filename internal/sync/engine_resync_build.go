@@ -115,6 +115,7 @@ func (e *Engine) resyncBuildLocked(
 			{Agent: string(parser.AgentOpenCode)},
 			{Agent: string(parser.AgentKilo)},
 			{Agent: string(parser.AgentMiMoCode)},
+			{Agent: string(parser.AgentZed)},
 			{
 				Agent: string(parser.AgentIcodemate),
 				KeepJSONLRows: !slices.Contains(
@@ -378,9 +379,6 @@ func (e *Engine) resyncBuildLocked(
 		// Retry parse failures as well so the swap guard sees unresolved failures.
 		e.failures.Reset()
 		stats = e.syncAllLocked(ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false)
-		if len(stats.vanishedSources) > 0 {
-			stats.abort("source vanished during rebuild retry")
-		}
 		for source := range first.rebuildSuccessfulSources {
 			if stats.rebuildSuccessfulSources == nil {
 				stats.rebuildSuccessfulSources = make(map[machineSessionSource]struct{})

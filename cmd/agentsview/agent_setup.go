@@ -33,6 +33,9 @@ func newAgentCommand() *cobra.Command {
 	})
 	run := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := rejectBlankFilters(cmd, "agent"); err != nil {
+			return err
+		}
 		if mcp {
 			return run(cmd, args)
 		}

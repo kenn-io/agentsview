@@ -196,7 +196,7 @@ func TestFxV2MessageBlobSize(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(blob), 0o755))
 	f, err := os.Create(blob)
 	require.NoError(t, err)
-	require.NoError(t, f.Truncate(maxPersistedToolResultSize+1))
+	require.NoError(t, f.Truncate(maxPersistedToolResultSize+1)) //nolint:kennlint // benchtest: sparse file above the size limit
 	require.NoError(t, f.Close())
 	info, err := os.Stat(path)
 	require.NoError(t, err)

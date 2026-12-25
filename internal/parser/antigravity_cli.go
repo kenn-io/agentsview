@@ -347,6 +347,12 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 
 	for i := range messages {
 		messages[i].Ordinal = i
+		for j := range messages[i].ToolCalls {
+			call := &messages[i].ToolCalls[j]
+			if call.FilePath == "" && (call.Category == "Edit" || call.Category == "Write") && gjson.Valid(call.InputJSON) {
+				call.FilePath = agyUnquotePath(gjson.Get(call.InputJSON, "TargetFile").Str)
+			}
+		}
 	}
 	sort.SliceStable(messages, func(i, j int) bool {
 		return messages[i].Timestamp.Before(messages[j].Timestamp)
@@ -1944,9 +1950,11 @@ func agyUnquotePath(path string) string {
 }
 
 // ResolveReadPath removes extra JSON quoting from Antigravity tool paths.
+// A file_path argument is recorded as-is, so its quotes belong to the name.
 func ResolveReadPath(agent, input string) string {
 	path := ResolveFilePathFromJSON(input)
-	if AgentType(agent) == AgentAntigravity || AgentType(agent) == AgentAntigravityCLI {
+	antigravity := AgentType(agent) == AgentAntigravity || AgentType(agent) == AgentAntigravityCLI
+	if antigravity && gjson.Get(input, "file_path").Str == "" {
 		return agyUnquotePath(path)
 	}
 	return path

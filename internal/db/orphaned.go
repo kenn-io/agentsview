@@ -375,7 +375,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 				}
 			}
 		}
-		if err := clearCopiedSelfParents(ctx, tx, "_orphaned_ids"); err != nil {
+		if err := repairCopiedSessionLinks(ctx, tx, "_orphaned_ids"); err != nil {
 			return nil, err
 		}
 	}
@@ -810,24 +810,16 @@ func (d *DB) CopySyncStateFrom(ctx context.Context, sourcePath string) error {
 	return nil
 }
 
-// clearCopiedSelfParents applies the self-parent repair to the sessions just
-// copied from the source archive. The fresh archive's one-time
-// repairLegacySelfParentedSessions pass usually runs before orphans are
-// copied, so a self-parented row from an older source would otherwise
-// survive the rebuild.
-func clearCopiedSelfParents(
+// The fresh archive can finish its one-time link repairs before orphans arrive.
+func repairCopiedSessionLinks(
 	ctx context.Context,
 	tx *sql.Tx,
 	tempIDsTable string,
 ) error {
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE main.sessions
-		SET parent_session_id = NULLIF(parser_parent_session_id, id),
-		friction_rules_version = '',
-		local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE id IN (SELECT id FROM `+tempIDsTable+`)
-		  AND parent_session_id IS id`); err != nil {
-		return fmt.Errorf("clearing copied self-parented sessions: %w", err)
+	for _, repair := range []string{clearSelfParentedSessionsSQL, repairOpenCodeSubagentsSQL} {
+		if _, err := tx.ExecContext(ctx, repair+" AND id IN (SELECT id FROM "+tempIDsTable+")"); err != nil {
+			return fmt.Errorf("repairing copied session links: %w", err)
+		}
 	}
 	return nil
 }
@@ -875,18 +867,6 @@ func copyArtifactImportState(ctx context.Context, tx *sql.Tx) error {
 				attempt_generation, `+quarantinePending+`, enqueued_at
 			FROM old_db.artifact_import_queue WHERE true
 			ON CONFLICT(origin, kind, name) DO UPDATE SET
-				required_checkpoint_version = max(
-					artifact_import_queue.required_checkpoint_version,
-					excluded.required_checkpoint_version
-				),
-				required_manifest_version = max(
-					artifact_import_queue.required_manifest_version,
-					excluded.required_manifest_version
-				),
-				required_segment_version = max(
-					artifact_import_queue.required_segment_version,
-					excluded.required_segment_version
-				),
 				attempt_generation = max(
 					artifact_import_queue.attempt_generation,
 					excluded.attempt_generation
@@ -1699,6 +1679,11 @@ func (d *DB) CopySessionMetadataFrom(
 
 	if err := d.copyRebuiltPinsTx(ctx, tx, sourcePath); err != nil {
 		return err
+	}
+	if oldDBHasTable(ctx, tx, "pinned_messages") {
+		if err := d.preserveRebuiltPinsTx(ctx, tx, sourcePath); err != nil {
+			return err
+		}
 	}
 
 	if oldDBHasTable(ctx, tx, "cursor_usage_events") {
@@ -3463,7 +3448,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 	// Rank fallback for legacy pins without a uuid, mirroring
 	// restoreLegacyPinByRankTx: the pin transfers to the
 	// row holding its role, content, and occurrence rank within
-	// the (role, content) group including withdrawn rows, provided it kept
+	// its group (withdrawn rows count as ordinary), provided it kept
 	// its size on both sides. Rank follows the pinned occurrence
 	// across shifts from rows the re-parse inserted (e.g. hidden
 	// IDE-envelope rows); a changed group size means the rank no
@@ -3478,20 +3463,18 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 		AND (old_m.source_uuid IS NULL
 			OR old_m.source_uuid = '')`
 	}
-	oldMVisible, oldYVisible, oldY2Visible := "", "", ""
 	hasIsSystem := oldDBHasColumn(ctx, tx, "messages", "is_system")
-	if hasIsSystem && oldDBHasColumn(ctx, tx, "messages", "source_subtype") {
-		oldMVisible = " AND (old_m.is_system = 0 OR old_m.source_subtype = 'withdrawn')"
-		oldYVisible = " AND (y.is_system = 0 OR y.source_subtype = 'withdrawn')"
-		oldY2Visible = " AND (y2.is_system = 0 OR y2.source_subtype = 'withdrawn')"
-	} else if hasIsSystem {
-		oldMVisible = `
-		AND old_m.is_system = 0`
-		oldYVisible = `
-			AND y.is_system = 0`
-		oldY2Visible = `
-			AND y2.is_system = 0`
+	hasSubtype := hasIsSystem && oldDBHasColumn(ctx, tx, "messages", "source_subtype")
+	oldOrdinary := func(alias string) string {
+		if hasSubtype {
+			return "(" + alias + ".is_system = 0 OR " + alias + ".source_subtype = 'withdrawn')"
+		}
+		if hasIsSystem {
+			return "(" + alias + ".is_system = 0)"
+		}
+		return "1"
 	}
+	pinnedOrdinary := oldOrdinary("old_m")
 	if hasSourceUUID && hasIsSystem {
 		if err := copyLegacyVSCodePinsTx(ctx, tx); err != nil {
 			return err
@@ -3501,7 +3484,7 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
                 SELECT 1 FROM old_db.sessions old_s JOIN main.sessions new_s ON new_s.id = old_s.id
                 WHERE old_s.id = old_m.session_id AND old_s.agent IN ('vscode-copilot', 'positron')
                   AND new_s.agent = old_s.agent)`
-		if err := copyLegacyAttachmentPinsTx(ctx, tx, oldMVisible); err != nil {
+		if err := copyLegacyAttachmentPinsTx(ctx, tx); err != nil {
 			return err
 		}
 		legacyOnly += ` AND NOT (old_m.role = 'user' AND ` + rebuiltSessionHasAttachments + `)`
@@ -3521,37 +3504,39 @@ func (d *DB) copyRebuiltPinsTx(ctx context.Context, tx *sql.Tx, sourcePath strin
 			ON new_m.session_id = COALESCE(mapped.target_id, old_m.session_id)
 			AND new_m.role = old_m.role
 			AND new_m.content = old_m.content
-			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn')
-		WHERE 1=1`+legacyOnly+oldMVisible+`
+			AND (new_m.is_system = 0 OR new_m.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
+		WHERE 1=1`+legacyOnly+`
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y
 			WHERE y.session_id = old_m.session_id
 			AND y.role = old_m.role
-			AND y.content = old_m.content`+oldYVisible+`
+			AND y.content = old_m.content
+			AND `+oldOrdinary("y")+` = `+pinnedOrdinary+`
 		) = (
 			SELECT COUNT(*) FROM main.messages x
 			WHERE x.session_id = new_m.session_id
 			AND x.role = old_m.role
 			AND x.content = old_m.content
-			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn')
+			AND (x.is_system = 0 OR x.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 		)
 		AND (
 			SELECT COUNT(*) FROM old_db.messages y2
 			WHERE y2.session_id = old_m.session_id
 			AND y2.role = old_m.role
 			AND y2.content = old_m.content
-			AND y2.ordinal <= old_m.ordinal`+oldY2Visible+`
+			AND y2.ordinal <= old_m.ordinal
+			AND `+oldOrdinary("y2")+` = `+pinnedOrdinary+`
 		) = (
 			SELECT COUNT(*) FROM main.messages x2
 			WHERE x2.session_id = new_m.session_id
 			AND x2.role = old_m.role
 			AND x2.content = old_m.content
-			AND (x2.is_system = 0 OR x2.source_subtype = 'withdrawn')
+			AND (x2.is_system = 0 OR x2.source_subtype = 'withdrawn') = `+pinnedOrdinary+`
 			AND x2.ordinal <= new_m.ordinal
 		)`); err != nil {
 		return fmt.Errorf("copying pinned messages: %w", err)
 	}
-	return d.trashLostAiderPinsTx(ctx, tx, sourcePath)
+	return d.trashLostPinsOnResyncTx(ctx, tx, sourcePath)
 }
 
 func copyPinnedMessagesForIDs(
@@ -3842,13 +3827,13 @@ const rebuiltSessionHasAttachments = `EXISTS (
 
 // Use the same exact-content and attachment-aware rank checks as a scoped
 // reparse when a rebuilt transcript contains prompt images or files.
-func copyLegacyAttachmentPinsTx(ctx context.Context, tx *sql.Tx, oldMVisible string) error {
+func copyLegacyAttachmentPinsTx(ctx context.Context, tx *sql.Tx) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT old_m.session_id, COALESCE(mapped.target_id, old_m.session_id)
 		FROM old_db.pinned_messages p
 		JOIN old_db.messages old_m ON old_m.id = p.message_id
 		LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = old_m.session_id
-		WHERE COALESCE(old_m.source_uuid, '') = '' AND old_m.role = 'user'`+oldMVisible+`
+		WHERE COALESCE(old_m.source_uuid, '') = '' AND old_m.role = 'user'
 			AND `+rebuiltSessionHasAttachments)
 	if err != nil {
 		return fmt.Errorf("listing legacy attachment pin sessions: %w", err)
@@ -3939,3 +3924,39 @@ const sourceRootKeepsArchivedCwdSQL = `
 	AND NOT excluded.path_exact
 	AND trim(session_project_identity_snapshots.root_path) != ''
 	AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)`
+
+// Preserve only Claude Code sessions present on both sides, unless the live row or one
+// Trash copy made since old_db still holds the pins. Older copies are carried over separately.
+func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string) error {
+	rows, err := tx.QueryContext(ctx, `
+		WITH prior AS (
+			SELECT p.session_id, p.note, p.created_at,
+				COUNT(*) OVER (PARTITION BY s.id, p.note, p.created_at) AS expected
+			FROM old_db.pinned_messages p
+			JOIN old_db.messages m ON m.id = p.message_id AND m.session_id = p.session_id
+			JOIN main.sessions s ON s.id = p.session_id
+			WHERE s.deleted_at IS NULL AND s.agent = 'claude'
+		)
+		SELECT DISTINCT session_id FROM prior WHERE NOT EXISTS (
+			SELECT 1 FROM main.pinned_messages n WHERE n.note IS prior.note AND n.created_at = prior.created_at AND (n.session_id = prior.session_id OR
+			instr(n.session_id, prior.session_id || ':replaced:') = 1 AND n.session_id NOT IN (SELECT id FROM old_db.sessions)) GROUP BY n.session_id HAVING COUNT(*) >= prior.expected)`)
+	if err != nil {
+		return err
+	}
+	ids, err := scanStrings(rows)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	source, err := OpenReadOnly(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	var pending recallEvidenceRevocationEvents
+	for _, id := range ids {
+		if _, err := d.copyPriorSessionTx(ctx, tx, source, id, &pending); err != nil {
+			return fmt.Errorf("preserving pins for %s: %w", id, err)
+		}
+	}
+	return nil
+}

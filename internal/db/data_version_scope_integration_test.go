@@ -1824,16 +1824,8 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, new("Pinned second prompt"), pins[0].Note)
 	assert.Equal(t, secondContinue.Ordinal, pins[0].Ordinal)
 
-	// Skills analytics: root-only sees parent skills; IncludeSubagents adds child skill.
-	rootSkills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
-	require.NoError(t, err)
-	rootCounts := make(map[string]int, len(rootSkills.BySkill))
-	for _, s := range rootSkills.BySkill {
-		rootCounts[s.SkillName] = s.CallCount
-	}
-	assert.Equal(t, map[string]int{"plan-check": 1, "triage-mail": 1}, rootCounts)
-
-	allSkills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03", IncludeSubagents: true}, "day")
+	// Dashboard skills include both parent and child invocations by default.
+	allSkills, err := database.GetAnalyticsSkills(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"}, "day")
 	require.NoError(t, err)
 	allCounts := make(map[string]int, len(allSkills.BySkill))
 	for _, s := range allSkills.BySkill {
@@ -1887,10 +1879,10 @@ func TestCopilotSkillUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, 3, stats.ToolMix.TotalCalls, "tool_mix counts parent skill+task + child skill, excluding direct uses")
 	assert.Equal(t, map[string]int{"Task": 1, "Tool": 2}, stats.ToolMix.ByCategory)
 
-	// Tool Usage excludes direct use (2 real calls on parent).
+	// Tool Usage excludes direct use (2 parent calls and 1 child call).
 	tools, err := database.GetAnalyticsTools(ctx, db.AnalyticsFilter{From: "2026-12-01", To: "2026-12-03"})
 	require.NoError(t, err)
-	assert.Equal(t, 2, tools.TotalCalls)
+	assert.Equal(t, 3, tools.TotalCalls)
 
 	// Child session retains its identity and second sync is idempotent.
 	childSess, err := database.GetSessionFull(ctx, child)
@@ -2057,7 +2049,7 @@ func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
 		cost                           int64
 	}{
 		{`"session.usage_record"`, "", 1, 12, 12, 1000},
-		{`"session.usage_record"`, resumed, 1, 15, 15, 1000},
+		{`"session.usage_record"`, resumed, 1, 15, 15, 1006},
 		{childReceipt, "", 1, 7, 12, 1000},
 		{childReceipt, later, 2, 7, 17, 1010},
 	} {
@@ -3963,6 +3955,16 @@ func TestPiUpgradeReparsesOnlyAffectedSessions(t *testing.T) {
 				assert.Equal(t, 15997+16030, cacheRead, "the cache warm's tokens count toward usage")
 				assert.Equal(t, 30+1+8, output)
 			case "shell":
+				session, err := reopened.GetSession(ctx, tc.id)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.Equal(t, 1, session.UserMessageCount)
+				for _, mode := range []string{"", "fts"} {
+					command, err := reopened.SearchContent(ctx, db.ContentSearchFilter{Pattern: "releasecheck", Sources: []string{"messages"}, Mode: mode, IncludeOneShot: true, Limit: 10})
+					require.NoError(t, err)
+					require.Len(t, command.Matches, 1, "mode %q", mode)
+					assert.Equal(t, tc.id, command.Matches[0].SessionID)
+				}
 				page, err := reopened.Search(ctx, db.SearchFilter{Query: "blockedviolet", Limit: 10})
 				require.NoError(t, err)
 				require.Len(t, page.Results, 1)
@@ -4032,7 +4034,9 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	files := make(map[string]string)
 	for _, file := range edits.Files {
 		require.NotEmpty(t, file.Calls)
-		files[file.FilePath] = file.Calls[0].SessionID
+		rel, err := filepath.Rel(root, filepath.FromSlash(file.FilePath))
+		require.NoError(t, err)
+		files[rel] = file.Calls[0].SessionID
 	}
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }
@@ -4238,7 +4242,7 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 }
 
 func TestToolCallFactsUpgrade(t *testing.T) {
-	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(265))
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(283))
 	ctx := t.Context()
 	root, codex := t.TempDir(), t.TempDir()
 	const plain = "c0000000-0000-4000-8000-000000000259"
@@ -4259,7 +4263,7 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path='' WHERE tool_name='Read';
 			UPDATE tool_calls SET category='Other' WHERE tool_name='PowerShell';
-			UPDATE sessions SET data_version=264; PRAGMA user_version=264`)
+			UPDATE sessions SET data_version=282; PRAGMA user_version=282`)
 		return err
 	}))
 	path := database.Path()
@@ -4267,9 +4271,9 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	database, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	assert.Equal(t, 265, database.GetSessionDataVersion(ctx, "codex:"+id))
-	assert.Equal(t, 265, database.GetSessionDataVersion(ctx, plain))
-	assert.Equal(t, 264, database.GetSessionDataVersion(ctx, session))
+	assert.Equal(t, 283, database.GetSessionDataVersion(ctx, "codex:"+id))
+	assert.Equal(t, 283, database.GetSessionDataVersion(ctx, plain))
+	assert.Equal(t, 282, database.GetSessionDataVersion(ctx, session))
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
@@ -4316,6 +4320,51 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 	assert.Equal(t, session, history.Calls[0].SessionID)
 }
 
+func TestCodexShellCommandUpgradeCompletesSession(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(269))
+	ctx := t.Context()
+	root := t.TempDir()
+	const shell, plain = "a0000000-0000-4000-8000-000000000269", "b0000000-0000-4000-8000-000000000269"
+	for id, last := range map[string]string{shell: "<user_shell_command>\n<command>\ngit status\n</command>\n<result>\nclean\n</result>\n</user_shell_command>", plain: "One more thing"} {
+		body := testjsonl.NewSessionBuilder().
+			AddCodexMeta("2026-10-01T10:00:00Z", id, "/work", "user").
+			AddCodexMessage("2026-10-01T10:00:01Z", "user", "Fix the bug").
+			AddCodexMessage("2026-10-01T10:00:02Z", "assistant", "Fixed.").
+			AddCodexMessage("2026-10-01T10:00:03Z", "user", last).String()
+		dbtest.WriteTestFile(t, filepath.Join(root, "2026", "10", "01", "rollout-2026-10-01T10-00-00-"+id+".jsonl"), []byte(body))
+	}
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, DisableFilesystemProjectDiscovery: true}
+	database := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		for _, stmt := range []string{"UPDATE sessions SET data_version = 268, outcome = 'abandoned'", "UPDATE messages SET source_subtype = '' WHERE source_subtype = 'local_command'", "PRAGMA user_version = 268"} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolatedWithArchiveContent(ctx, path, config.ArchiveContentFull)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	require.False(t, database.NeedsResync())
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(ctx, nil)
+	assert.Equal(t, 1, stats.Synced)
+	assert.Equal(t, 1, stats.Skipped)
+	for id, want := range map[string]string{shell: "completed", plain: "abandoned"} {
+		session, err := database.GetSessionFull(ctx, "codex:"+id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, want, session.Outcome, id)
+	}
+}
+
 func TestLocalCommandUpgradeReparsesInPlace(t *testing.T) {
 	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(253))
 	ctx := t.Context()
@@ -4353,6 +4402,154 @@ func TestLocalCommandUpgradeReparsesInPlace(t *testing.T) {
 		require.Len(t, messages, 1)
 		assert.Equal(t, want, messages[0].SourceSubtype, id)
 	}
+}
+
+func TestArchivedOpenCodeSubagentUsage(t *testing.T) {
+	t.Run("in place", func(t *testing.T) { checkArchivedOpenCodeUsage(t, false) })
+	t.Run("full rebuild", func(t *testing.T) { checkArchivedOpenCodeUsage(t, true) })
+}
+
+func newOpenCodeTaskArchive(t *testing.T) (*db.DB, *sync.Engine, string) {
+	t.Helper()
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "opencode.db")
+	data, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "opencode", "opencode-task.db"))
+	require.NoError(t, err)
+	dbtest.WriteTestFile(t, path, data)
+	database := dbtest.OpenTestDB(t)
+	require.NoError(t, database.UpsertModelPricing([]db.ModelPricing{{
+		ModelPattern: "claude-sonnet-4-5", InputPerMTok: money.Money{Microdollars: 3_000_000}, OutputPerMTok: money.Money{Microdollars: 15_000_000},
+	}}))
+	engine := sync.NewEngine(ctx, database, sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}})
+	t.Cleanup(engine.Close)
+	return database, engine, path
+}
+
+func TestOpenCodeTaskReferencesIndependentSession(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, engine, path := newOpenCodeTaskArchive(t)
+	source, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { source.Close() })
+	_, err = source.ExecContext(ctx, "UPDATE session SET parent_id = NULL WHERE id = 'ses_child'")
+	require.NoError(t, err)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	require.NoError(t, database.UpsertSession(ctx, db.Session{ID: "launcher", Agent: "claude", Project: "notes"}))
+	link, err := database.SetSessionExternalParent(ctx, "opencode:ses_child", "launcher")
+	require.NoError(t, err)
+	assert.True(t, link.Applied)
+	_, err = source.ExecContext(ctx, "UPDATE session SET time_updated=time_updated+20000 WHERE id='ses_child'")
+	require.NoError(t, err)
+	require.Positive(t, engine.SyncAll(ctx, nil).Synced)
+	msgs, err := database.GetAllMessages(ctx, "opencode:ses_parent")
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	assert.Equal(t, "opencode:ses_child", msgs[1].ToolCalls[0].SubagentSessionID)
+	usage, err := service.SessionUsageWithSubagents(ctx, database, "opencode:ses_parent", true)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	assert.Zero(t, usage.SubagentCount)
+	assert.EqualValues(t, 9000, usage.Cost.Microdollars)
+	updated, err := database.LinkSubagentSessionsContext(ctx)
+	require.NoError(t, err)
+	assert.Zero(t, updated)
+	child, err := database.GetSessionFull(ctx, "opencode:ses_child")
+	require.NoError(t, err)
+	require.NotNil(t, child)
+	assert.Equal(t, new("launcher"), child.ParentSessionID)
+}
+
+func TestOpenCodeForkKeepsLinkWithoutSubagentCost(t *testing.T) {
+	t.Parallel()
+	for _, when := range []string{"before first import", "after first import"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database, engine, path := newOpenCodeTaskArchive(t)
+			source, err := sql.Open("sqlite3", path)
+			require.NoError(t, err)
+			t.Cleanup(func() { source.Close() })
+			// Older task metadata names only the child. Copy it along with the conversation.
+			_, err = source.ExecContext(ctx, `
+				INSERT INTO session SELECT 'ses_fork', project_id, NULL, 'Fork', directory, time_created+10000, time_updated+10000 FROM session WHERE id='ses_parent';
+				INSERT INTO message SELECT 'f'||id, 'ses_fork', time_created, time_updated, data FROM message WHERE session_id='ses_parent';
+				INSERT INTO part SELECT 'f'||id, 'f'||message_id, 'ses_fork', time_created, time_updated, data FROM part WHERE session_id='ses_parent'`)
+			require.NoError(t, err)
+			if when == "after first import" {
+				require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+			}
+			_, err = source.ExecContext(ctx, `
+				DELETE FROM part WHERE id='m02p1';
+				UPDATE session SET time_updated=time_updated+20000 WHERE id='ses_parent'`)
+			require.NoError(t, err)
+			engine.SyncAll(ctx, nil)
+			for _, id := range []string{"opencode:ses_parent", "opencode:ses_fork"} {
+				msgs, err := database.GetAllMessages(ctx, id)
+				require.NoError(t, err)
+				require.Len(t, msgs, 4)
+				usage, err := service.SessionUsageWithSubagents(ctx, database, id, true)
+				require.NoError(t, err)
+				require.NotNil(t, usage)
+				if id == "opencode:ses_parent" {
+					assert.Empty(t, msgs[1].ToolCalls)
+					assert.Equal(t, 1, usage.SubagentCount)
+					assert.EqualValues(t, 909000, usage.Cost.Microdollars)
+				} else {
+					require.Len(t, msgs[1].ToolCalls, 1)
+					assert.Equal(t, "opencode:ses_child", msgs[1].ToolCalls[0].SubagentSessionID)
+					assert.Zero(t, usage.SubagentCount)
+					assert.EqualValues(t, 9000, usage.Cost.Microdollars)
+				}
+			}
+		})
+	}
+}
+
+func checkArchivedOpenCodeUsage(t *testing.T, rebuild bool) {
+	t.Helper()
+	ctx := t.Context()
+	database, engine, path := newOpenCodeTaskArchive(t)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	require.NoError(t, os.Remove(path))
+
+	// Older imports retained the parent ID but neither the type nor the task link.
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			DELETE FROM pg_sync_state WHERE key = 'opencode_subagent_repair_v1';
+			UPDATE tool_calls SET subagent_session_id = NULL;
+			UPDATE sessions SET relationship_type = '', parser_relationship_type = '',
+				friction_rules_version = 'current',
+				local_modified_at = '2020-01-01T00:00:00.000Z' WHERE id = 'opencode:ses_child'`)
+		return err
+	}))
+	if rebuild {
+		stats := engine.ResyncAll(ctx, nil)
+		require.False(t, stats.Aborted, "warnings: %v", stats.Warnings)
+	} else {
+		_, err := database.AssignSessionProject(ctx, "opencode:ses_parent", "billing")
+		require.NoError(t, err)
+		updated, err := database.LinkSubagentSessionsContext(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 1, updated)
+	}
+	child, err := database.GetSessionFull(ctx, "opencode:ses_child")
+	require.NoError(t, err)
+	require.NotNil(t, child)
+	assert.Empty(t, child.FrictionRulesVersion)
+	if !rebuild {
+		assert.Equal(t, "billing", child.Project)
+	}
+	if assert.NotNil(t, child.LocalModifiedAt) {
+		assert.Greater(t, *child.LocalModifiedAt, "2020-01-01T00:00:00.000Z")
+	}
+	usage, err := service.SessionUsageWithSubagents(ctx, database, "opencode:ses_parent", true)
+	require.NoError(t, err)
+	require.NotNil(t, usage)
+	assert.Equal(t, 1, usage.SubagentCount)
+	assert.EqualValues(t, 909000, usage.Cost.Microdollars)
 }
 
 func TestClaudeBackgroundForkUpgradeRestoresSharedOpening(t *testing.T) {
@@ -4512,4 +4709,18 @@ func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
 	check("errored", 2)
 	dbtest.WriteTestFile(t, source, bytes.Join(lines[:4], nil))
 	check("completed", 3)
+}
+
+func TestUpgradeFrom137AcrossAllParserScopes(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "PRAGMA user_version=137")
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	upgraded, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, upgraded.Close())
 }

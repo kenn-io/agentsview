@@ -16,12 +16,14 @@ import (
 	"unicode/utf16"
 
 	"github.com/google/shlex"
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathenv"
 )
 
 // resumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
@@ -68,6 +70,10 @@ const syntheticModel = "<synthetic>"
 // resumeCLISessionID returns the session id the agent's CLI knows the
 // session by, which can differ from the id the archive stores it under.
 func resumeCLISessionID(agent, rawID string) string {
+	// Claude appends the fork entry ID to the session UUID in the archive.
+	if agent == "claude" && len(rawID) > 37 && rawID[36] == '-' && uuid.Validate(rawID[:36]) == nil {
+		return rawID[:36]
+	}
 	if agent == "copilot" {
 		rawID, _, _ = strings.Cut(rawID, ":subagent:")
 	}
@@ -410,6 +416,10 @@ func resumeLaunchCwd(agent, openerID, goos, cwd string) string {
 func detectTerminal(
 	cmd string, cwd string, tc config.TerminalConfig,
 ) (bin string, args []string, name string, err error) {
+	// The new terminal inherits this process's PATH, so pick up agents
+	// installed since start. A failed read leaves PATH as it was.
+	_ = pathenv.RefreshPath()
+
 	// Custom terminal mode — use the user-configured binary + args.
 	if tc.Mode == "custom" && tc.CustomBin != "" {
 		path, lookErr := exec.LookPath(tc.CustomBin)

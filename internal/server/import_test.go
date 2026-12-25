@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -22,6 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/importer"
 )
 
@@ -632,12 +635,12 @@ func postChatGPTExport(t *testing.T, srv *Server, conversations string) map[stri
 
 func TestHandleImportChatGPTReportsRefusalReasons(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		data   string
-		reason string
+		name           string
+		data           string
+		reason, detail string
 	}{
-		{name: "diverged", data: strings.Replace(chatGPTRefusalConvWithAppend, `"Hello"`, `"Changed archived message"`, 1), reason: "diverged"},
-		{name: "shorter_export", data: chatGPTRefusalConv, reason: "shorter_export"},
+		{name: "diverged", data: strings.Replace(chatGPTRefusalConvWithAppend, `"Hello"`, `"Changed archived message"`, 1), reason: "diverged", detail: "export history diverges from the archived messages"},
+		{name: "shorter_export", data: chatGPTRefusalConv, reason: "shorter_export", detail: "export has 1 messages, archive has 2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := testServer(t, 5*time.Second)
@@ -647,7 +650,7 @@ func TestHandleImportChatGPTReportsRefusalReasons(t *testing.T) {
 			wire := postChatGPTExport(t, srv, tc.data)
 			assert.InDelta(t, float64(1), wire["errors"], 0)
 			assert.Equal(t, []any{
-				map[string]any{"session_id": "chatgpt:cg-1", "reason": tc.reason},
+				map[string]any{"session_id": "chatgpt:cg-1", "title": "Test", "reason": tc.reason, "detail": tc.detail},
 			}, wire["refusals"])
 		})
 	}
@@ -710,7 +713,7 @@ func TestHandleImportClaudeAIStreamsRefusalsOnlyWhenDone(t *testing.T) {
 	require.NotNil(t, done, "body: %s", rec.Body.String())
 	assert.Equal(t, 1, done.Errors)
 	assert.Equal(t, []importer.ImportRefusal{
-		{SessionID: "claude-ai:refusal-sse-001", Reason: importer.RefusalShorterExport},
+		{SessionID: "claude-ai:refusal-sse-001", Title: "Refusal SSE", Reason: importer.RefusalShorterExport, Detail: "export has 1 messages, archive has 2"},
 	}, done.Refusals)
 }
 
@@ -900,30 +903,50 @@ func TestClaudeAISyncMutationNotifications(t *testing.T) {
 // Every import attempt that reaches the importer broadcasts, because a failed
 // import can still commit title-only changes. Uploads rejected before the
 // importer runs leave open lists alone.
+// An import that adds or updates nothing leaves the embedding and extraction
+// schedulers alone. Even a partial import must notify them of committed changes.
 func TestHandleImportBroadcastsAfterImportAttempts(t *testing.T) {
+	t.Parallel()
+	const claudeAI, chatGPT = "/api/v1/import/claude-ai", "/api/v1/import/chatgpt"
+	claudeAIExport := []byte("[" + claudeAIUploadConv + "]")
+	chatGPTExport := chatGPTExportZip(t, chatGPTRefusalConv)
 	for _, tt := range []struct {
 		name, path, file string
-		data             []byte
+		archived, data   []byte
 		wantCode         int
-		titleOnly        bool
+		wantNotified     int
 	}{
-		{"chatgpt", "/api/v1/import/chatgpt", "export.zip", chatGPTExportZip(t, chatGPTRefusalConv), http.StatusOK, false},
-		{"chatgpt partial", "/api/v1/import/chatgpt", "export.zip", chatGPTExportZip(t, chatGPTRefusalConv, "["), http.StatusInternalServerError, false},
-		{"claude-ai title only then malformed", "/api/v1/import/claude-ai", "conversations.json", []byte(strings.ReplaceAll("["+claudeAIUploadConv+",{", "SSE Test", "Renamed chat")), http.StatusInternalServerError, true},
-		{"chatgpt rejected zip", "/api/v1/import/chatgpt", "export.zip", []byte("not a zip"), http.StatusBadRequest, false},
+		{"claude-ai new", claudeAI, "conversations.json", nil, claudeAIExport, http.StatusOK, 1},
+		{"claude-ai new then malformed", claudeAI, "conversations.json", nil, []byte("[" + claudeAIUploadConv + ",{"), http.StatusInternalServerError, 1},
+		{"claude-ai renamed", claudeAI, "conversations.json", claudeAIExport, bytes.ReplaceAll(claudeAIExport, []byte("SSE Test"), []byte("Renamed chat")), http.StatusOK, 1},
+		{"claude-ai title only then malformed", claudeAI, "conversations.json", claudeAIExport, []byte(strings.ReplaceAll("["+claudeAIUploadConv+",{", "SSE Test", "Renamed chat")), http.StatusInternalServerError, 1},
+		{"claude-ai unchanged", claudeAI, "conversations.json", claudeAIExport, claudeAIExport, http.StatusOK, 0},
+		{"chatgpt new", chatGPT, "export.zip", nil, chatGPTExport, http.StatusOK, 1},
+		{"chatgpt updated", chatGPT, "export.zip", chatGPTExport, chatGPTExportZip(t, chatGPTRefusalConvWithAppend), http.StatusOK, 1},
+		{"chatgpt new then malformed", chatGPT, "export.zip", nil, chatGPTExportZip(t, chatGPTRefusalConv, "["), http.StatusInternalServerError, 1},
+		{"chatgpt rejected zip", chatGPT, "export.zip", nil, []byte("not a zip"), http.StatusBadRequest, 0},
+		{"chatgpt unchanged", chatGPT, "export.zip", chatGPTExport, chatGPTExport, http.StatusOK, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			srv := testServer(t, 5*time.Second)
-			if tt.titleOnly {
-				postImport(t, srv, tt.path, tt.file, []byte("["+claudeAIUploadConv+"]"), false)
+			t.Parallel()
+			mutations, recall := 0, 0
+			srv := testServer(t, 5*time.Second,
+				WithSessionMutationNotifier(func() { mutations++ }),
+				WithRecallCorpusMutationNotifier(func() { recall++ }),
+			)
+			if tt.archived != nil {
+				require.Equal(t, 1, postImport(t, srv, tt.path, tt.file, tt.archived, false).Imported)
+				mutations, recall = 0, 0
 			}
+
 			srv.broadcaster = NewBroadcaster(0)
 			events, unsubscribe := srv.broadcaster.Subscribe()
 			defer unsubscribe()
-			req := importRequest(t, tt.path, tt.file, tt.data, false)
 			rec := httptest.NewRecorder()
-			srv.mux.ServeHTTP(rec, req)
+			srv.mux.ServeHTTP(rec, importRequest(t, tt.path, tt.file, tt.data, false))
 			require.Equal(t, tt.wantCode, rec.Code, "body: %s", rec.Body.String())
+			assert.Equal(t, tt.wantNotified, mutations, "session mutation notifications")
+			assert.Equal(t, tt.wantNotified, recall, "recall corpus notifications")
 
 			if tt.wantCode == http.StatusBadRequest {
 				// Emit delivers synchronously, so a broadcast would already be buffered.
@@ -938,4 +961,51 @@ func TestHandleImportBroadcastsAfterImportAttempts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestImportPathSameAddress(t *testing.T) {
+	srv := testServer(t, 5*time.Second)
+	ctx := context.WithValue(t.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 8080})
+	for _, tc := range []struct {
+		remote    string
+		forwarded bool
+		want      int
+	}{
+		{"192.0.2.11:1234", false, http.StatusForbidden},
+		{"192.0.2.10:1234", false, http.StatusOK},
+		{"192.0.2.10:1234", true, http.StatusForbidden},
+	} {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/import/path", strings.NewReader(fmt.Sprintf(`{"type":"claude-ai","path":%q}`, filepath.Join(t.TempDir(), "missing"))))
+		req.RemoteAddr = tc.remote
+		req.Header.Set("Content-Type", "application/json")
+		if tc.forwarded {
+			req.Header.Set("X-Forwarded-For", "192.0.2.11")
+		}
+		rec := httptest.NewRecorder()
+		srv.mux.ServeHTTP(rec, req)
+		require.Equal(t, tc.want, rec.Code, rec.Body.String())
+		if tc.want == http.StatusForbidden {
+			assert.Contains(t, rec.Body.String(), "computer running AgentsView")
+		}
+	}
+}
+
+func TestImportPathTimeZone(t *testing.T) {
+	t.Setenv("TZ", "UTC")
+	f := newSyncRouteFixture(t)
+	path := filepath.Join(t.TempDir(), "activity.html")
+	dbtest.WriteTestFile(t, path, []byte(dbtest.GeminiAppsHTML("CST")))
+	for _, tc := range []struct {
+		zone   string
+		status int
+	}{
+		{"Mars/Olympus", http.StatusBadRequest},
+		{"Asia/Shanghai", http.StatusOK},
+	} {
+		rec := serveJSON(t, f.handler, http.MethodPost, "/api/v1/import/path", map[string]string{"path": path, "type": "gemini-apps", "time_zone": tc.zone})
+		require.Equal(t, tc.status, rec.Code, rec.Body.String())
+	}
+	var started string
+	require.NoError(t, f.db.Reader().QueryRowContext(t.Context(), "SELECT started_at FROM sessions WHERE agent = 'gemini-apps'").Scan(&started))
+	assert.Contains(t, started, "2025-01-02T07:04:05")
 }

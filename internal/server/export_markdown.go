@@ -12,7 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 type exportMarkdownOptions struct {
@@ -79,13 +79,6 @@ func (s *Server) loadExportSessionTree(
 	msgs, err := s.db.GetAllMessages(ctx, sessionID)
 	if err != nil {
 		return nil, err
-	}
-	// GetAllMessages returns owned data; compare before secrets are masked.
-	for i := range msgs {
-		for j := range msgs[i].ToolCalls {
-			tc := &msgs[i].ToolCalls[j]
-			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
-		}
 	}
 	tree := &exportSessionTree{
 		Session:          sess,
@@ -511,19 +504,12 @@ func markdownToolFallback(tc *db.ToolCall) string {
 		return ""
 	}
 	if toolName == "Edit" || toolName == "Write" || stringValue(params["command"]) == "strReplace" {
-		if diff := EditDiff(toolName, tc.InputJSON, "", nil); diff != "" {
+		if diff := EditDiff(toolName, tc.InputJSON, "", nil, 200); diff != "" {
 			return diff
 		}
 	}
-	if toolName == "Read" {
-		if path := firstString(params, "path", "file_path"); path != "" {
-			return path
-		}
-	}
-	if toolName == "Bash" {
-		if cmd := firstString(params, "command", "cmd"); cmd != "" {
-			return "$ " + cmd
-		}
+	if view, _ := readOrBashInput(toolName, params); view != "" {
+		return view
 	}
 	lines := []string{}
 	for _, key := range sortedJSONKeys(params) {
@@ -547,8 +533,32 @@ func markdownToolFallback(tc *db.ToolCall) string {
 	return strings.Join(lines, "\n")
 }
 
+func readOrBashInput(name string, params map[string]any) (string, []string) {
+	switch name {
+	case "Read":
+		if key, path := firstField(params, "path", "file_path"); path != "" {
+			return path, []string{key}
+		}
+	case "Bash":
+		if key, command := firstField(params, "command", "cmd"); command != "" {
+			return "$ " + command, []string{key}
+		}
+	}
+	return "", nil
+}
+
 // EditDiff renders an archived edit or write. Redaction precedes truncation.
-func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) string {
+func EditDiff(
+	toolName, inputJSON, filePath string, redact func(string) string, maxLines int,
+) string {
+	diff, _ := editDiff(toolName, inputJSON, filePath, redact, maxLines)
+	return diff
+}
+
+// editDiff is EditDiff plus the input fields the diff shows.
+func editDiff(
+	toolName, inputJSON, filePath string, redact func(string) string, maxLines int,
+) (string, []string) {
 	var params map[string]any
 	err := json.Unmarshal([]byte(inputJSON), &params)
 	if err == nil && (toolName == "Edit" || stringValue(params["command"]) == "strReplace") {
@@ -556,16 +566,16 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			if redact != nil {
 				diff = redact(diff)
 			}
-			return capLines(diff, 200)
+			return capLines(diff, maxLines), []string{"diff"}
 		}
 	}
-	patch := ""
+	patch, patchKey := "", ""
 	if err != nil {
 		if strings.Contains(inputJSON, "*** Begin Patch") {
 			patch = inputJSON
 		}
 	} else if toolName != "Write" {
-		patch = firstString(params, "patch", "patch_text", "patchText", "input")
+		patchKey, patch = firstField(params, "patch", "patch_text", "patchText", "input")
 	}
 	if strings.Contains(patch, "*** Begin Patch") {
 		if filePath != "" {
@@ -574,23 +584,23 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 		if redact != nil {
 			patch = redact(patch)
 		}
-		return capLines(patch, 200)
+		return capLines(patch, maxLines), []string{patchKey}
 	}
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	finish := func(text string) string {
 		if redact != nil {
 			text = redact(text)
 		}
-		return capLines(text, 200)
+		return capLines(text, maxLines)
 	}
 	if toolName == "Edit" || stringValue(params["command"]) == "strReplace" {
 		if patch != "" {
-			return finish(patch)
+			return finish(patch), []string{patchKey}
 		}
-		oldText := firstString(params, "old_string", "old_str", "oldString", "oldStr")
-		newText := firstString(params, "new_string", "new_str", "newString", "newStr")
+		oldKey, oldText := firstField(params, "old_string", "old_str", "oldString", "oldStr")
+		newKey, newText := firstField(params, "new_string", "new_str", "newString", "newStr")
 		if oldText != "" || newText != "" {
 			var oldLines, newLines []string
 			for line := range strings.Lines(oldText) {
@@ -613,7 +623,7 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			for _, line := range newLines {
 				lines = append(lines, "+"+line)
 			}
-			return finish(strings.Join(lines, "\n"))
+			return finish(strings.Join(lines, "\n")), []string{oldKey, newKey}
 		}
 	}
 	if toolName == "Write" {
@@ -623,8 +633,8 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			}
 			allLines := strings.Split(text, "\n")
 			show := allLines
-			if len(show) > 200 {
-				show = show[:200]
+			if len(show) > maxLines {
+				show = show[:maxLines]
 			}
 			body := []string{fmt.Sprintf("@@ -0,0 +1,%d @@", len(allLines))}
 			for _, line := range show {
@@ -633,10 +643,10 @@ func EditDiff(toolName, inputJSON, filePath string, redact func(string) string) 
 			if len(show) != len(allLines) {
 				body = append(body, fmt.Sprintf("... (%d lines total)", len(allLines)))
 			}
-			return strings.Join(body, "\n")
+			return strings.Join(body, "\n"), []string{"content"}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 func stringValue(v any) string {
@@ -645,19 +655,25 @@ func stringValue(v any) string {
 }
 
 func firstString(params map[string]any, keys ...string) string {
+	_, s := firstField(params, keys...)
+	return s
+}
+
+// firstField returns the first of keys that holds a non-empty string.
+func firstField(params map[string]any, keys ...string) (string, string) {
 	for _, key := range keys {
 		if s := stringValue(params[key]); s != "" {
-			return s
+			return key, s
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func truncateMarkdownFallback(s string, maximum int) string {
 	if len(s) <= maximum {
 		return s
 	}
-	return stringutil.SafeTruncate(s, maximum) + "…"
+	return textcut.PrefixBytes(s, maximum) + "…"
 }
 
 func capLines(text string, maximum int) string {

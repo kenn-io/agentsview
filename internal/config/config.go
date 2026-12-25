@@ -38,6 +38,7 @@ import (
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/fsname"
 )
 
 // TerminalConfig holds terminal launch preferences.
@@ -1744,7 +1745,7 @@ func (l Loader) Default() (Config, error) {
 		if def.DefaultRootEnvVar != "" {
 			root = l.env.Get(def.DefaultRootEnvVar)
 		}
-		for _, rel := range def.DefaultDirs {
+		for _, rel := range DefaultDirsForHome(def, home) {
 			if root != "" {
 				dirs = append(dirs, reRootDefaultDir(root, rel, def.DefaultRootDir))
 				continue
@@ -1880,6 +1881,18 @@ func dedupeTrimmedStrings(values []string) []string {
 	return out
 }
 
+// DefaultDirsForHome returns the relative session directories selected for this home.
+func DefaultDirsForHome(def parser.AgentDef, home string) []string {
+	if def.Type != parser.AgentQwenPaw {
+		return def.DefaultDirs
+	}
+	// QwenPaw keeps using an existing CoPaw installation after the rename.
+	if _, err := os.Stat(filepath.Join(home, ".copaw")); err == nil {
+		return def.DefaultDirs[:1]
+	}
+	return def.DefaultDirs[1:]
+}
+
 // AgentHomeDirs derives the native session roots that an agent keeps under
 // an alternate home directory, mirroring how DefaultRootEnvVar re-roots the
 // agent's default directories. It returns nil for agents without defaults.
@@ -1888,7 +1901,7 @@ func AgentHomeDirs(def parser.AgentDef, home string) []string {
 		return nil
 	}
 	dirs := make([]string, 0, len(def.DefaultDirs))
-	for _, rel := range def.DefaultDirs {
+	for _, rel := range DefaultDirsForHome(def, home) {
 		dirs = append(dirs, reRootDefaultDir(home, rel, def.DefaultRootDir))
 	}
 	return dirs
@@ -2850,7 +2863,7 @@ func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.Agen
 		}
 		cleaned := make([]string, 0, len(dirs))
 		for _, raw := range dirs {
-			dir := canonicalS3Scheme(strings.TrimSpace(raw))
+			dir := canonicalS3Scheme(fsname.UnquoteWindowsPath(strings.TrimSpace(raw)))
 			if dir == "" {
 				continue
 			}
@@ -2943,7 +2956,7 @@ func NormalizeAgentHomes(
 		seen := make(map[string]struct{}, len(homes))
 		cleaned := make([]string, 0, len(homes))
 		for i, raw := range homes {
-			home := strings.TrimSpace(raw)
+			home := fsname.UnquoteWindowsPath(strings.TrimSpace(raw))
 			if _, err := normalizeAgentHomeDir(env, home); err != nil {
 				return nil, fmt.Errorf(
 					"agent_homes: agents.%s.homes: entry %d: %w", def.Type, i+1, err)
@@ -3236,7 +3249,7 @@ func RegisterServeFlags(fs *flag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,
@@ -3304,7 +3317,7 @@ func RegisterServePFlags(fs *pflag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,

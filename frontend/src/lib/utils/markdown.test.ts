@@ -320,6 +320,14 @@ describe("renderMarkdown", () => {
       },
     );
 
+    it("shows a note quote as a callout only with file links as text", () => {
+      const source = "> [!NOTE]\n> Body";
+      const callout = parseHTML(renderMarkdown(source, { fileLinksAsText: true }));
+      expect(callout.querySelector(".kit-markdown-alert--note")).not.toBeNull();
+      const quote = parseHTML(renderMarkdown(source));
+      expect(quote.querySelector("blockquote")!.textContent).toContain("[!NOTE]");
+    });
+
     it("replaces file links with escaped text only when asked", () => {
       const untouched = [null, null, "%3Cimg%3E.py"];
       expect(targets(renderMarkdown(source))).toEqual(untouched);

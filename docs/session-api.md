@@ -780,6 +780,9 @@ directory, but it must contain a path separator: `./session.jsonl` is a path,
 while `session.jsonl` is treated as a session ID. Any argument that isn't a path
 to an existing file is also treated as a session ID.
 
+If AgentsView lacks permission to open a file, `session sync <path>` reports
+the path and the permission error.
+
 `session sync <id>` refuses the ID of a session collected over SSH or HTTP. To
 refresh that session, run `agentsview source sync --host <host>`.
 
@@ -1150,10 +1153,22 @@ filters and exempts child sessions from the one-shot exclusion.
 
 You cannot combine `--regex`, `--fts`, `--semantic`, and `--hybrid`. `--fts`
 is the fastest mode on large archives, though it searches message bodies only.
-Substring (the default) and regex modes also scan `tool_calls.input_json`,
-`tool_calls.result_content`, and `tool_result_events` rows. `--failed`
-(`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
-ClickHouse in substring and regex modes only; passing them with other modes or
+Substring (the default), literal, and regex modes also scan `tool_calls.input_json`,
+`tool_calls.result_content`, and `tool_result_events` rows.
+
+Some agents, including Aider, gptme, and Pi, record tool output as separate user
+or assistant messages with no tool name or status. Substring, literal, and regex
+searches return that output as `tool_result`, so `--in tool_result` finds it and
+`--in messages` does not. `--failed`, `--tool`, `--operation`, `--fts`,
+`--semantic`, `--hybrid`, and HTTP `mode=terms` skip it. A command typed with
+`!` in Pi stays searchable as a message and doesn’t count as a prompt.
+
+Attached files, and shell output that some agents save under the `tool` role,
+count as messages. Substring, literal, regex, `--fts`, and `mode=terms` searches
+find them; `--semantic` and `--hybrid` do not.
+
+`--failed` (`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
+ClickHouse in substring, literal, and regex modes only; passing them with other modes or
 incompatible `--in` sources returns HTTP 400, and remote `--server` queries
 require API version 55 or later. `--semantic` and
 `--hybrid` require an embedding index and return a single ranked page (passing
@@ -1163,14 +1178,19 @@ setup, scoring, and limitations.
 SQLite substring, regex, and terms searches, and hybrid multi-word keyword
 scans, stop after two minutes and release their reader connection.
 
-On SQLite, PostgreSQL, and ClickHouse, a default multi-word search that
-includes `messages` returns exact text matches first, then messages ordered by
-how many query words they contain, with that count in `matched_words`. Unquoted
+On SQLite, PostgreSQL, and ClickHouse, a default multi-word search without
+Chinese, Japanese, or Korean text that includes `messages` returns exact text
+matches first, then messages ordered by how many query words they contain, with that count in `matched_words`. Unquoted
 stop words do not count, regular word forms count, and a quoted phrase inside
 the query requires its words together and in order. `--fts` and hybrid's
 keyword leg use the same word matching unless the query starts with a quote and
-holds only quoted phrases or FTS5 operators, which keeps FTS5 behavior. Other
-searches report `matched_words` as `0`.
+holds only quoted phrases or FTS5 operators, which keeps FTS5 behavior. On
+SQLite, a default multi-word search containing Chinese, Japanese, or Korean text
+returns exact text matches first, then only messages containing every word and,
+exactly as written, every quoted phrase, and `matched_words` counts every word,
+stop words included; a query that is one quoted phrase returns exact text
+matches only. On PostgreSQL and ClickHouse, searches containing Chinese,
+Japanese, or Korean text return exact text matches only. Other searches report `matched_words` as `0`.
 
 On PostgreSQL, an explicit `--fts` query starting with a quote honors `AND`,
 `OR`, `NOT`, and parentheses as SQLite does. `NEAR(...)` and prefix `*`
@@ -1579,10 +1599,13 @@ answers at once and is not marked stale. A required parser rebuild sets the
 stale header independently. API 44 adds `collection_off` to sync status and
 `X-Agentsview-Not-Collecting: true` when local session collection is off. The
 header marks GET requests to `/sessions`, `/sessions/*`, `/session-stats`,
-`/session-ids/resolve`, `/recent-edits`, `/search`, and `/search/*`, and POST
-requests to `/commits/sessions` (all under `/api/v1`). Newer sessions may be
-missing from those results. An older explicit `--server` target may omit the
-header even when collection is off.
+`/session-ids/resolve`, `/recent-edits`, `/search`, `/search/*`,
+`/usage/summary`, `/usage/summary/stream`, `/usage/pairwise-comparison`,
+`/activity/report`, and `/activity/report/{report_id}/sessions`, and POST
+requests to `/commits/sessions` and `/sessions/{id}/messages/changes` (all under
+`/api/v1`). Newer sessions may be missing from those results, including usage
+totals, activity reports, and model comparisons. An older explicit `--server`
+target may omit the header even when collection is off.
 
 With HTTP `--own-only`, the CLI reads usage from the archive and, if you pass
 `--wait`, can start deferred ingestion. HTTP `--no-sync` reads the archive

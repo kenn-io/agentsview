@@ -175,7 +175,25 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	262: {parser.AgentGptme},
 	263: {parser.AgentGemini, parser.AgentQwen, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	264: {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent},
-	265: {
+	265: {parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate},
+	266: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	267: {parser.AgentAider, parser.AgentCopilot, parser.AgentGemini},
+	268: {parser.AgentVSCodeCopilot, parser.AgentPositron},
+	269: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	270: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	271: {parser.AgentAider},
+	272: {parser.AgentGemini, parser.AgentQwen},
+	273: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate},
+	274: {parser.AgentAntigravityCLI, parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentZed, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
+	275: {parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent},
+	276: {parser.AgentCopilot, parser.AgentVSCodeCopilot, parser.AgentPositron, parser.AgentWindsurf},
+	277: {}, // Restore Claude fast pricing from stored usage at open.
+	278: {parser.AgentQwenPaw},
+	279: {parser.AgentCline, parser.AgentGoose, parser.AgentForge, parser.AgentRooCode, parser.AgentZCode, parser.AgentKiloLegacy, parser.AgentQwen, parser.AgentCopilot},
+	280: {parser.AgentQwen},
+	281: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	282: {parser.AgentCrush, parser.AgentDeepSeekHarness},
+	283: {
 		parser.AgentIflow, parser.AgentAntigravity, parser.AgentAntigravityCLI, parser.AgentGemini, parser.AgentQwen,
 		parser.AgentOmnigent, parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentOpenClaude,
 	},
@@ -197,7 +215,10 @@ var dataVersionSessionScopes = map[int]string{
 	244: "agent NOT IN ('pi', 'omp', 'omo', 'stepcode', 'direct-api', 'prime-agent') OR " + transcriptContains("bashExecution"),
 	253: "(" + transcriptContains("<command-name>") + " OR " + transcriptContains("<bash-input>") + ")",
 	263: "CASE agent WHEN 'gemini' THEN " + transcriptContains("$rewindTo") + " WHEN 'qwen' THEN 1 ELSE " + transcriptContains("thread_rolled_back") + " END",
-	265: "agent <> 'claude' OR " + transcriptContains("PowerShell"),
+	269: transcriptContains("<user_shell_command>"),
+	275: transcriptContains("bashExecution"),
+	281: transcriptContains("history_base"),
+	283: "agent <> 'claude' OR " + transcriptContains("PowerShell"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
@@ -549,7 +570,9 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 func invalidateAgentParseCaches(ctx context.Context, tx *sql.Tx, table, key string, agents []parser.AgentType) error {
 	where := []string{"instr(" + key + ", ?) = 0"}
 	args := []any{ProviderAgentSkipMarker}
-	for _, agent := range agents {
+	// Repeated agents across versions can exceed SQLite's expression depth.
+	slices.Sort(agents)
+	for _, agent := range slices.Compact(agents) {
 		qualifier := ProviderAgentSkipMarker + string(agent)
 		where = append(where, "instr("+key+" || '?', ?) > 0", "instr("+key+", ?) > 0")
 		args = append(args, qualifier+"?", qualifier+"&")
