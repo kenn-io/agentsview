@@ -169,6 +169,7 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "summary", "project", func(s *Session) {
 				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.TerminationStatus = new("truncated")
 			})
 			if tc.name == "cold read-only" {
 				reader, err := OpenReadOnly(t.Context(), d.Path())
@@ -188,7 +189,9 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 			}))
 			require.NoError(t, conn.Close())
 
-			_, err = d.GetAnalyticsSummary(t.Context(), baseFilter())
+			filter := baseFilter()
+			filter.Termination = "unclean"
+			_, err = d.GetAnalyticsSummary(t.Context(), filter)
 			require.EqualError(t, err, tc.want)
 		})
 	}
@@ -262,6 +265,14 @@ func TestGetAnalyticsSummary(t *testing.T) {
 		s := mustSummary(t, d, ctx, emptyFilter())
 		assert.Equal(t, 0, s.TotalSessions, "TotalSessions")
 		assert.Empty(t, s.Models, "Models")
+	})
+
+	t.Run("WhitespaceModelFilter", func(t *testing.T) {
+		full := mustSummary(t, d, ctx, baseFilter())
+		f := baseFilter()
+		f.Model = " "
+		got := mustSummary(t, d, ctx, f)
+		assert.Equal(t, full, got)
 	})
 }
 
@@ -5303,12 +5314,12 @@ func TestSQLiteTimeModifier(t *testing.T) {
 	})
 }
 
-func observeToolsQuery(t *testing.T) func() string {
+func observeQuery(t *testing.T, substr string) func() string {
 	t.Helper()
 	var query string
 	previous := analyticsQueryObserver
 	analyticsQueryObserver = func(q string) {
-		if strings.Contains(q, "FROM tool_calls") {
+		if strings.Contains(q, substr) {
 			query = q
 		}
 	}
@@ -5320,6 +5331,11 @@ func observeToolsQuery(t *testing.T) func() string {
 		query = ""
 		return q
 	}
+}
+
+func observeToolsQuery(t *testing.T) func() string {
+	t.Helper()
+	return observeQuery(t, "FROM tool_calls")
 }
 
 func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
