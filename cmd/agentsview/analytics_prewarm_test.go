@@ -35,7 +35,7 @@ func startPrewarmProbe(t *testing.T, passTime time.Duration) *prewarmProbe {
 		defer close(done)
 		runAnalyticsPrewarm(ctx, func(context.Context) error {
 			p.starts = append(p.starts, time.Since(begin))
-			time.Sleep(p.passTime)
+			time.Sleep(p.passTime) //nolint:kennlint // sleeptest: every caller runs the probe in a synctest bubble
 			if p.failures.Add(-1) >= 0 {
 				return errors.New("archive busy")
 			}
