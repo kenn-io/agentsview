@@ -98,21 +98,15 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 				assert.NotEmpty(t, stat)
 			}
 
-			var modelsQuery string
-			previous := analyticsQueryObserver
-			analyticsQueryObserver = func(q string) {
-				modelsQuery = q
-			}
-			t.Cleanup(func() { analyticsQueryObserver = previous })
+			observedModels := observeQuery(t, "SELECT DISTINCT model")
 
 			filter := baseFilter()
 			summary, err := d.GetAnalyticsSummary(t.Context(), filter)
-			analyticsQueryObserver = previous
 			require.NoError(t, err)
 			assert.Equal(t, 2, summary.TotalSessions)
 			assert.Equal(t, 40, summary.TotalMessages)
 			assert.Equal(t, []string{"model-a", "model-b"}, summary.Models)
-			require.NotEmpty(t, modelsQuery)
+			modelsQuery := observedModels()
 			toolSummary, err := d.GetAnalyticsTools(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, 40, toolSummary.TotalCalls)

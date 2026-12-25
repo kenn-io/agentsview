@@ -5306,12 +5306,12 @@ func TestSQLiteTimeModifier(t *testing.T) {
 	})
 }
 
-func observeToolsQuery(t *testing.T) func() string {
+func observeQuery(t *testing.T, substr string) func() string {
 	t.Helper()
 	var query string
 	previous := analyticsQueryObserver
 	analyticsQueryObserver = func(q string) {
-		if strings.Contains(q, "FROM tool_calls") {
+		if strings.Contains(q, substr) {
 			query = q
 		}
 	}
@@ -5323,6 +5323,11 @@ func observeToolsQuery(t *testing.T) func() string {
 		query = ""
 		return q
 	}
+}
+
+func observeToolsQuery(t *testing.T) func() string {
+	t.Helper()
+	return observeQuery(t, "FROM tool_calls")
 }
 
 func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
