@@ -483,7 +483,7 @@ func TestWritePGPushSummaryVectorPhase(t *testing.T) {
 				Skipped:           true,
 				SessionsUncleared: 2,
 			},
-			wantContain: []string{"Warning: no permission to clear vectors of 2 session(s) that left the project filter"},
+			wantContain: []string{"Warning: no permission to clear vectors of 2 session(s) deleted from the replica"},
 		},
 		{
 			name: "conflicts warning",

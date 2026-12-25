@@ -434,10 +434,11 @@ project set may still scan the matching local sessions once to seed that scoped
 watermark. Later pushes with the same filter set use the scoped watermark.
 
 When a session moves to a project outside the filter, the next filtered push
-deletes it from PostgreSQL together with its vectors. If the push role has no
-rights on the vector tables, the push still deletes the session and prints a
-warning. To remove the vectors it left behind, run `pg push --full` with a role
-that can write those tables.
+deletes it from PostgreSQL together with its vectors.
+
+If the push role has no rights on the vector tables, a push that deletes a
+session leaves its vectors behind and prints a warning. To remove them, run
+`pg push --full` with a role that can write those tables.
 
 #### Curation Metadata
 

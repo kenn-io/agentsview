@@ -362,7 +362,6 @@ func (s *Sync) pushWithOptions(
 		noteFull("the local archive lost its record of earlier pushes, as happens after a rebuild")
 	}
 	var reconciledScopeMoveIDs []string
-	var unclearedVectors int
 	var identityRefreshSessionIDs []string
 	// Keep the backfill marker scoped to target only; all other push
 	// state remains scoped by full effective sync state (including filter
@@ -623,8 +622,8 @@ func (s *Sync) pushWithOptions(
 				identityRefreshSessionIDs, candidate.ID,
 			)
 		}
-		reconciledScopeMoveIDs, unclearedVectors, scopeErr = s.reconcilePGProjectScopeMoves(
-			ctx, markerID, legacyMarkerMachines, scopeMoveCandidates,
+		reconciledScopeMoveIDs, scopeErr = s.reconcilePGProjectScopeMoves(
+			ctx, markerID, legacyMarkerMachines, scopeMoveCandidates, &result,
 		)
 		if scopeErr != nil {
 			return result, scopeErr
@@ -810,7 +809,7 @@ func (s *Sync) pushWithOptions(
 		}
 		s.incRun = nil
 		if full && result.Errors == 0 {
-			if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines); err != nil {
+			if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, &result); err != nil {
 				return result, err
 			}
 		}
@@ -886,11 +885,12 @@ func (s *Sync) pushWithOptions(
 		if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
 			return result, fmt.Errorf("pushing stars and pins: %w", err)
 		}
-		result.Vectors, err = s.runVectorPushPhase(
+		vectors, err := s.runVectorPushPhase(
 			ctx, full || opts.FullVectors, vectorScope,
 			opts.LastReconciledVectorGeneration, nil, onProgress,
 		)
-		result.Vectors.SessionsUncleared = unclearedVectors
+		vectors.SessionsUncleared = result.Vectors.SessionsUncleared
+		result.Vectors = vectors
 		if err != nil {
 			return result, err
 		}
@@ -990,7 +990,7 @@ func (s *Sync) pushWithOptions(
 	}
 	s.incRun = nil
 	if full && result.Errors == 0 {
-		if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines); err != nil {
+		if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, &result); err != nil {
 			return result, err
 		}
 	}
@@ -1077,11 +1077,12 @@ func (s *Sync) pushWithOptions(
 	if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
 		return result, fmt.Errorf("pushing stars and pins: %w", err)
 	}
-	result.Vectors, err = s.runVectorPushPhase(
+	vectors, err := s.runVectorPushPhase(
 		ctx, full || opts.FullVectors, vectorScope,
 		opts.LastReconciledVectorGeneration, failedSessions, onProgress,
 	)
-	result.Vectors.SessionsUncleared = unclearedVectors
+	vectors.SessionsUncleared = result.Vectors.SessionsUncleared
+	result.Vectors = vectors
 	if err != nil {
 		return result, err
 	}
@@ -2498,7 +2499,7 @@ func purgePGExcludedPushSessions(
 // Reconcile after publishing sessions so Codex page curation transfers finish
 // before deletion cascades. The unfinished full run keeps failed cleanup retryable.
 func (s *Sync) reconcilePGMissingSessions(
-	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, result *storage.PushResult,
 ) error {
 	where, args := s.ownedPGSessionsWhere(ownerMarker)
 	// Empty Codex thread anchors still own remote restore/purge scope.
@@ -2602,10 +2603,15 @@ func (s *Sync) reconcilePGMissingSessions(
 			log.Printf("postgres push: kept %d older Codex thread(s) that still hold pins, stars, or titles", len(kept))
 			missing = slices.DeleteFunc(missing, func(id string) bool { return slices.Contains(kept, id) })
 		}
-		if _, err := deletePGSessionsWhere(ctx, tx, where, args, missing); err != nil {
+		_, uncleared, err := deletePGSessionsWhere(ctx, tx, where, args, missing)
+		if err != nil {
 			return fmt.Errorf("deleting pg sessions absent from the archive: %w", err)
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		result.Vectors.SessionsUncleared += uncleared
+		return nil
 	})
 	if err != nil {
 		return err
@@ -2639,39 +2645,67 @@ func (s *Sync) claimablePGSessionsWhere(ownerMarker string, legacyMarkerMachines
 
 // deletePGSessionsWhere deletes the given sessions that match where, along
 // with their commit links and vectors, and returns the IDs it deleted.
+// uncleared counts deleted sessions whose vectors this role may not remove.
 func deletePGSessionsWhere(
 	ctx context.Context, tx *sql.Tx, where string, args []any, ids []string,
-) ([]string, error) {
+) (deleted []string, uncleared int, err error) {
 	rows, err := tx.QueryContext(ctx,
 		"DELETE FROM sessions WHERE "+where+fmt.Sprintf(" AND id = ANY($%d) RETURNING id", len(args)+1),
 		append(slices.Clone(args), ids)...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	var deleted []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		deleted = append(deleted, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	for _, id := range deleted {
-		if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
-			return nil, err
+	cleared, err := clearDeletedSessionVectors(ctx, tx, deleted)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !cleared {
+		uncleared = len(deleted)
+	}
+	return deleted, uncleared, nil
+}
+
+// clearDeletedSessionVectors removes the vectors of sessions that tx just
+// deleted. It reports false when the role has no rights on the vector tables:
+// such a role can still push sessions, so the deletes in tx must survive.
+func clearDeletedSessionVectors(ctx context.Context, tx *sql.Tx, ids []string) (bool, error) {
+	if len(ids) == 0 {
+		return true, nil
+	}
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT deleted_session_vectors`); err != nil {
+		return false, fmt.Errorf("saving session deletes: %w", err)
+	}
+	for _, id := range ids {
+		err := clearSessionVectorsTx(ctx, tx, id)
+		if isInsufficientPrivilege(err) {
+			if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT deleted_session_vectors`); rollbackErr != nil {
+				return false, errors.Join(err, rollbackErr)
+			}
+			log.Printf("pgsync: cannot clear vectors of %d deleted session(s): %v", len(ids), err)
+			return false, nil
+		}
+		if err != nil {
+			return false, err
 		}
 	}
-	return deleted, nil
+	return true, nil
 }
 
 // deletePGPermanentlyDeletedSessions removes this archive's PostgreSQL copies
@@ -2698,7 +2732,7 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 		if err != nil {
 			return err
 		}
-		deleted, err := deletePGSessionsWhere(ctx, tx, where, args, append(aliased, chunk...))
+		deleted, uncleared, err := deletePGSessionsWhere(ctx, tx, where, args, append(aliased, chunk...))
 		if err != nil {
 			return err
 		}
@@ -2706,21 +2740,22 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 			return err
 		}
 		result.DeletedStale += len(deleted)
+		result.Vectors.SessionsUncleared += uncleared
 		return nil
 	})
 }
 
 // reconcilePGProjectScopeMoves deletes this archive's PostgreSQL sessions that
-// moved to a project outside the filter. uncleared counts the deleted sessions
-// whose vectors this role may not remove.
+// moved to a project outside the filter, and returns their IDs.
 func (s *Sync) reconcilePGProjectScopeMoves(
 	ctx context.Context,
 	ownerMarker string,
 	legacyMarkerMachines []string,
 	changedSessions []db.Session,
-) (deletedIDs []string, uncleared int, err error) {
+	result *storage.PushResult,
+) ([]string, error) {
 	if len(changedSessions) == 0 {
-		return nil, 0, nil
+		return nil, nil
 	}
 	localSessions := make(map[string]db.Session, len(changedSessions))
 	changedIDs := make([]string, 0, len(changedSessions))
@@ -2734,7 +2769,7 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 		WHERE owner_marker = $1 AND id = ANY($2)`,
 		ownerMarker, changedIDs)
 	if err != nil {
-		return nil, 0, fmt.Errorf(
+		return nil, fmt.Errorf(
 			"listing changed pg sessions for scope reconciliation: %w", err,
 		)
 	}
@@ -2745,7 +2780,7 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 	for rows.Next() {
 		var id, project string
 		if err := rows.Scan(&id, &project); err != nil {
-			return nil, 0, fmt.Errorf("scanning owned pg session for scope reconciliation: %w", err)
+			return nil, fmt.Errorf("scanning owned pg session for scope reconciliation: %w", err)
 		}
 		if !db.ProjectMatchesPushScope(project, s.projects, s.excludeProjects) {
 			continue
@@ -2758,89 +2793,36 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("iterating owned pg sessions for scope reconciliation: %w", err)
+		return nil, fmt.Errorf("iterating owned pg sessions for scope reconciliation: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if len(staleIDs) == 0 {
-		return nil, 0, nil
+		return nil, nil
 	}
 	sort.Strings(staleIDs)
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, 0, fmt.Errorf("begin project-scope reconciliation: %w", err)
+		return nil, fmt.Errorf("begin project-scope reconciliation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	// A legacy thread can still hold pins for an included page. Transfer
 	// them before the out-of-scope thread's deletion cascades to its curation.
 	if err := s.migrateCodexPages(ctx, tx, staleSessions, ownerMarker, legacyMarkerMachines); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	// Another machine can take over a session after the listing above, so only
 	// the rows that this delete removed lose their links and vectors.
-	deleted, err := deleteOwnedPGSessions(ctx, tx, ownerMarker, staleIDs)
+	deleted, uncleared, err := deletePGSessionsWhere(ctx, tx, "owner_marker = $1", []any{ownerMarker}, staleIDs)
 	if err != nil {
-		return nil, 0, fmt.Errorf("deleting pg sessions that moved out of scope: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
-		return nil, 0, fmt.Errorf("deleting commit links of pg sessions that moved out of scope: %w", err)
-	}
-	cleared, err := clearScopeMoveVectors(ctx, tx, deleted)
-	if err != nil {
-		return nil, 0, err
-	}
-	if !cleared {
-		uncleared = len(deleted)
+		return nil, fmt.Errorf("deleting pg sessions that moved out of scope: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, 0, fmt.Errorf("commit project-scope reconciliation: %w", err)
+		return nil, fmt.Errorf("commit project-scope reconciliation: %w", err)
 	}
-	return deleted, uncleared, nil
-}
-
-// clearScopeMoveVectors removes the vectors of sessions that tx just deleted.
-// It reports false when the role has no rights on the vector tables: such a
-// role can still push sessions, so the deletes in tx must survive.
-func clearScopeMoveVectors(ctx context.Context, tx *sql.Tx, ids []string) (bool, error) {
-	if len(ids) == 0 {
-		return true, nil
-	}
-	if _, err := tx.ExecContext(ctx, `SAVEPOINT scope_move_vectors`); err != nil {
-		return false, fmt.Errorf("saving project-scope reconciliation: %w", err)
-	}
-	for _, id := range ids {
-		err := clearSessionVectorsTx(ctx, tx, id)
-		if isInsufficientPrivilege(err) {
-			if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT scope_move_vectors`); rollbackErr != nil {
-				return false, errors.Join(err, rollbackErr)
-			}
-			log.Printf("pgsync: cannot clear vectors of %d session(s) that moved out of the project filter: %v", len(ids), err)
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-	}
-	return true, nil
-}
-
-func deleteOwnedPGSessions(ctx context.Context, tx *sql.Tx, ownerMarker string, ids []string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx,
-		`DELETE FROM sessions WHERE owner_marker = $1 AND id = ANY($2) RETURNING id`, ownerMarker, ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	deleted := []string{}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		deleted = append(deleted, id)
-	}
-	return deleted, rows.Err()
+	result.Vectors.SessionsUncleared += uncleared
+	return deleted, nil
 }
 
 // listPGProjectScopeMoveCandidates returns the same incremental sync-marker

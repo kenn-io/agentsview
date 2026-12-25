@@ -2176,22 +2176,22 @@ func TestPushRemovesVectorsOfSessionMovedOutOfScope(t *testing.T) {
 	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genID)))
 }
 
-// A role that may write sessions but not the vector tables still removes a
-// session that left the filter, and the result says its vectors stayed. A later
-// full push by a role that can write them removes the vectors.
-func TestPushWithoutVectorRightsRemovesSessionMovedOutOfScope(t *testing.T) {
+// A role that may write sessions but not the vector tables still removes
+// sessions that left the filter or the archive, and the result says that their
+// vectors stayed. A later full push by a role that can write them removes them.
+func TestPushWithoutVectorRightsRemovesSessions(t *testing.T) {
 	t.Parallel()
 	sync, localDB, pg := newVectorPushTestSync(t)
-	seedVectorSessionProject(t, localDB, "mover", "alpha")
-	seedVectorSessionProject(t, localDB, "stays", "alpha")
 	source := &fakeVectorSource{
 		gen:    storage.VectorGenerationInfo{Fingerprint: "fp-rights", Model: "m", Dimension: 4},
 		hasGen: true,
-		hashes: map[string]string{"mover": "h1", "stays": "h2"},
-		docs: map[string][]storage.VectorPushDoc{
-			"mover": {vdoc("mover", "mover#0", 0, "moved text", "hc1", []float32{1, 0, 0, 0})},
-			"stays": {vdoc("stays", "stays#0", 0, "kept text", "hc2", []float32{0, 1, 0, 0})},
-		},
+		hashes: map[string]string{},
+		docs:   map[string][]storage.VectorPushDoc{},
+	}
+	for _, id := range []string{"moved", "deleted", "dropped", "stays"} {
+		seedVectorSessionProject(t, localDB, id, "alpha")
+		source.hashes[id] = "h-" + id
+		source.docs[id] = []storage.VectorPushDoc{vdoc(id, id+"#0", 0, id, "hc-"+id, []float32{1, 0, 0, 0})}
 	}
 	sync.vectorSource = source
 	sync.projects = []string{"alpha"}
@@ -2200,23 +2200,40 @@ func TestPushWithoutVectorRightsRemovesSessionMovedOutOfScope(t *testing.T) {
 
 	sync.pg = openWithoutVectorRights(t, pg)
 	sync.vectorSource = nil
+	pushLeavesVectors := func(full bool, id string) {
+		t.Helper()
+		res, err := sync.Push(t.Context(), full, nil)
+		require.NoError(t, err, id)
+		assert.Equal(t, 1, res.Vectors.SessionsUncleared, id)
+		assert.Zero(t, countRows(t, pg, `SELECT COUNT(*) FROM sessions WHERE id = $1`, id), id)
+		assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents WHERE session_id = $1`, id), id)
+	}
+
 	require.NoError(t, localDB.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET project = 'beta', local_modified_at = ? WHERE id = 'mover'`,
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET project = 'beta', local_modified_at = ? WHERE id = 'moved'`,
 			time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
 		return err
 	}))
-	res, err := sync.Push(t.Context(), false, nil)
+	pushLeavesVectors(false, "moved")
+
+	require.NoError(t, localDB.DeleteSession(t.Context(), "deleted"))
+	pushLeavesVectors(false, "deleted")
+
+	// A parser drop is not a user deletion, so only a full push finds it.
+	_, err = localDB.DeleteParserExcludedSessions(t.Context(), []string{"dropped"})
 	require.NoError(t, err)
-	assert.Equal(t, 1, res.Vectors.SessionsUncleared)
-	assert.Zero(t, countRows(t, pg, `SELECT COUNT(*) FROM sessions WHERE id = 'mover'`))
-	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents WHERE session_id = 'mover'`))
+	pushLeavesVectors(true, "dropped")
 
 	sync.pg = pg
 	sync.vectorSource = source
-	res, err = sync.Push(t.Context(), true, nil)
+	for _, id := range []string{"deleted", "dropped"} {
+		delete(source.hashes, id)
+		delete(source.docs, id)
+	}
+	res, err := sync.Push(t.Context(), true, nil)
 	require.NoError(t, err)
 	assert.Zero(t, res.Vectors.SessionsUncleared)
-	assert.Zero(t, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents WHERE session_id = 'mover'`))
+	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents`))
 	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents WHERE session_id = 'stays'`))
 }
 

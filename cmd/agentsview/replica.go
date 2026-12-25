@@ -389,7 +389,7 @@ func writeReplicaVectorPushSummary(
 	if v.SessionsUncleared > 0 {
 		fmt.Fprintf(
 			w,
-			"Warning: no permission to clear vectors of %d session(s) that left the project filter; a full push with vectors by a role that can write the vector tables removes them\n",
+			"Warning: no permission to clear vectors of %d session(s) deleted from the replica; a full push with vectors by a role that can write the vector tables removes them\n",
 			v.SessionsUncleared,
 		)
 	}
