@@ -124,21 +124,25 @@ export interface HighlightSegment {
  */
 /** The browser's copy of LeadingPhraseQuotes in internal/stringutil/quotes.go. */
 function leadingPhraseQuotes(query: string): string {
-  if (query.startsWith('"')) return query;
-  const straight = query
-    .replace(/«\s*([^«»"“”„]*[^«»"“”„\s])\s*»/g, "«$1»")
-    .replace(/[“”„]/g, '"')
-    // As in kit's StraightQuotes, a pair inside a quoted phrase stays.
-    .replace(/"[^"]*"?|«([^«»"]*)»/g, (match, inner?: string) =>
-      inner === undefined ? match : `"${inner}"`,
+  const straight = query.replace(/"[^"]*"?|[^"]+/g, (part) => {
+    if (part.startsWith('"')) return part;
+    return (
+      part
+        .replace(/«\s*([^«»"“”„]*[^«»"“”„\s])\s*»/g, "«$1»")
+        .replace(/[“”„]/g, '"')
+        // As in kit's StraightQuotes, a pair inside a quoted phrase stays.
+        .replace(/"[^"]*"?|«([^«»"]*)»/g, (match, inner?: string) =>
+          inner === undefined ? match : `"${inner}"`,
+        )
     );
+  });
   return /^"\s*[^"\s]/.test(straight) ? straight : query;
 }
 
 /**
  * Split a search query into terms the way the backend does (see
  * PrepareFTSQuery and FTSTerms in internal/db/search.go): a query that starts
- * with a phrase in « », “ ” or „ “ reads like one in double quotes. A query
+ * with a quoted phrase reads « », “ ” and „ “ like double quotes. A query
  * that starts with a double quote uses FTS syntax, where quoted runs are single
  * terms and a doubled quote inside one is a literal quote; any other query is
  * literal whitespace-separated words, quotes included.

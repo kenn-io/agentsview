@@ -230,6 +230,13 @@ describe("highlightTerms", () => {
         { text: " api", match: false },
       ]);
     }
+    for (const query of ['"release notes" «final report»', '«release notes» "final report"']) {
+      expect(highlightTerms("release notes, final report", query)).toEqual([
+        { text: "release notes", match: true },
+        { text: ", ", match: false },
+        { text: "final report", match: true },
+      ]);
+    }
     expect(highlightTerms("fix «bug» now", "fix «bug»")).toEqual([
       { text: "fix", match: true },
       { text: " ", match: false },

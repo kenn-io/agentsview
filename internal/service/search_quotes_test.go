@@ -17,6 +17,8 @@ func TestDirectSearchReadsOtherPhraseQuotes(t *testing.T) {
 	for id, content := range map[string]string{
 		"phrase": "drafted the release notes today",
 		"apart":  "notes on the next release",
+		"report": "sent the final report",
+		"decoy":  "final other report",
 	} {
 		dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
 			dbtest.UserMsg(id, 0, content),
@@ -49,5 +51,13 @@ func TestDirectSearchReadsOtherPhraseQuotes(t *testing.T) {
 	for _, query := range []string{`«release notes»`, `“release notes”`, "«\u00a0release notes\u202f»"} {
 		assert.Equal(t, sessions(straight), sessions(query), query)
 		assert.Equal(t, matches(straight), matches(query), query)
+	}
+
+	const either = `"release notes" OR "final report"`
+	require.ElementsMatch(t, []string{"phrase", "report"}, sessions(either))
+	require.ElementsMatch(t, []string{"phrase", "report"}, matches(either))
+	for _, query := range []string{`"release notes" OR «final report»`, `«release notes» OR "final report"`} {
+		assert.ElementsMatch(t, sessions(either), sessions(query), query)
+		assert.ElementsMatch(t, matches(either), matches(query), query)
 	}
 }
