@@ -415,21 +415,22 @@ func writeReplicaVectorPushSummary(
 }
 
 // writeUnclearedVectorsWarning says how to remove the vectors that a push had
-// to leave behind. The commands name the pushed target, because without one
-// they act on the default target. Only PostgreSQL pushes report such sessions.
+// to leave behind. The drop command names the pushed target, because without one
+// it acts on the default target. The message prints no push command: one without
+// this push's project filters would publish the projects they exclude. Only
+// PostgreSQL pushes report such sessions.
 func writeUnclearedVectorsWarning(w io.Writer, target string, sessions int) {
 	if sessions == 0 {
 		return
 	}
-	push, drop := "agentsview replica pg push --full", "agentsview replica pg vectors drop <id>"
+	drop := "agentsview replica pg vectors drop <id>"
 	if target != "" {
-		push += " " + target
 		drop += " --target " + target
 	}
 	fmt.Fprintf(
 		w,
-		"Warning: no permission to clear vectors of %d session(s) deleted from the replica. With a role that can write the vector tables, `%s` removes those of the active embedding model, and `%s` removes an older model's\n",
-		sessions, push, drop,
+		"Warning: no permission to clear vectors of %d session(s) deleted from the replica. To remove those of the active embedding model, repeat this push with `--full` and the same project filters, using a role that can write the vector tables. `%s` removes an older model's\n",
+		sessions, drop,
 	)
 }
 

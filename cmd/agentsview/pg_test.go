@@ -527,12 +527,14 @@ func TestWriteUnclearedVectorsWarningNamesThePushedTarget(t *testing.T) {
 
 	writeUnclearedVectorsWarning(&out, "work", 2)
 	assert.Contains(t, out.String(), "vectors of 2 session(s)")
-	assert.Contains(t, out.String(), "`agentsview replica pg push --full work`")
+	assert.Contains(t, out.String(), "with `--full` and the same project filters")
+	assert.NotContains(t, out.String(), "pg push",
+		"a push command without the filters would publish excluded projects")
 	assert.Contains(t, out.String(), "`agentsview replica pg vectors drop <id> --target work`")
 
 	out.Reset()
 	writeUnclearedVectorsWarning(&out, "", 1)
-	assert.Contains(t, out.String(), "`agentsview replica pg push --full`")
+	assert.NotContains(t, out.String(), "pg push")
 	assert.Contains(t, out.String(), "`agentsview replica pg vectors drop <id>`")
 }
 
