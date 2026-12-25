@@ -12045,7 +12045,8 @@ func (e *Engine) recomputeSignalsFromDBWithHook(
 			)
 		}
 		projectedSession, msgs := e.db.ProjectSessionForStorage(*sess, msgs)
-		update, findings := e.computeSignalsAndSecretsForStorage(projectedSession, msgs)
+		// Offsets must index the saved text, so no image policy applies here.
+		update, findings := computeSignalsAndSecrets(projectedSession, msgs)
 		heapBytes := recomputeHeapBytes(msgs, findings)
 		var state db.SessionSignalState
 		if isCodexFormatAgent(parser.AgentType(sess.Agent)) {
@@ -12817,11 +12818,11 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				}
 				werr = e.db.ReplaceSessionContentWithCheckpointAndToolResultImages(ctx,
 					s.ID, msgs, update, findings, cp, blobs,
-					e.toolResultImages,
+					prepared.imagePolicy,
 				)
 			} else {
 				werr = e.db.ReplaceSessionContentWithToolResultImages(ctx,
-					s.ID, msgs, update, findings, e.toolResultImages,
+					s.ID, msgs, update, findings, prepared.imagePolicy,
 				)
 			}
 		} else if replaceMessages {
@@ -12829,7 +12830,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				msgs = []db.Message{}
 			}
 			werr = e.db.ReplaceSessionMessagesWithToolResultImages(ctx,
-				s.ID, msgs, e.toolResultImages,
+				s.ID, msgs, prepared.imagePolicy,
 			)
 		} else {
 			if !e.disableSignalRecompute && ctx.Err() != nil {
@@ -13100,7 +13101,14 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	candidate.Messages, _ = e.projectToolResultImagesForPrepare(candidate.Messages)
+	// Drop already ran when the transcript was read. What reconciliation took
+	// from the archive keeps its images, so neither project nor write under Drop.
+	imagePolicy := e.toolResultImages
+	if imagePolicy != config.ToolResultImagesDrop {
+		candidate.Messages, _ = e.projectToolResultImagesForPrepare(candidate.Messages)
+	} else if history.PriorContributed || (forkState != nil && forkState.PreserveHistory) {
+		imagePolicy = config.ToolResultImagesKeep
+	}
 	if err := ctx.Err(); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
@@ -13113,7 +13121,10 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	prepared := preparedSessionWrite{PreparedSession: rows, codexForkState: forkState, stagedToolKeys: stagedToolKeys}
+	prepared := preparedSessionWrite{
+		PreparedSession: rows, codexForkState: forkState,
+		stagedToolKeys: stagedToolKeys, imagePolicy: imagePolicy,
+	}
 	if forkState != nil {
 		// Totals describe the sanitized message and independent event rows that
 		// will be committed. Session-summary events are not additive usage.
@@ -13161,7 +13172,7 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	if derive && pw.staged == nil && !e.disableSignalRecompute {
 		prepared.Signals, prepared.Findings = e.computeSignalsAndSecretsForStorage(
-			prepared.Session, prepared.Messages,
+			prepared.Session, prepared.Messages, imagePolicy,
 		)
 	}
 	if recordAnomalies {
@@ -13649,6 +13660,10 @@ func (e *Engine) writeStagedFullParse(
 		}
 		positions = sourcePositions
 	}
+	imagePolicy := e.toolResultImages
+	if write != nil {
+		imagePolicy = *write.ToolResultImages
+	}
 	var closure db.StagedSignalsFunc
 	if !e.disableSignalRecompute {
 		closure = func(verdicts map[string]db.StagedToolVerdict) (
@@ -13663,7 +13678,7 @@ func (e *Engine) writeStagedFullParse(
 				}
 				verdicts = finalVerdicts
 			}
-			update, findings, err := e.computeFullSignalsAndSecretsForStorage(s, msgs, verdicts)
+			update, findings, err := e.computeFullSignalsAndSecretsForStorage(s, msgs, verdicts, imagePolicy)
 			if err != nil {
 				return db.SessionSignalUpdate{}, nil, err
 			}
@@ -13902,7 +13917,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				PlanUsage:           prepared.PlanUsage,
 				SessionTotal:        prepared.SessionTotal,
 				ReplaceSessionTotal: true,
-				ToolResultImages:    &e.toolResultImages,
+				ToolResultImages:    &prepared.imagePolicy,
 				ResultsFiltered:     true,
 				IdentityObservation: identityObservationOrZero(
 					identityObservation, hasIdentityObservation,
@@ -14318,7 +14333,7 @@ func (e *Engine) writeSessionFullWithResolver(
 			msgs = []db.Message{}
 		}
 		if err := e.db.ReplaceSessionMessagesWithToolResultImages(ctx,
-			s.ID, msgs, e.toolResultImages,
+			s.ID, msgs, prepared.imagePolicy,
 		); err != nil {
 			log.Printf(
 				"replace messages for %s: %v",
@@ -14348,7 +14363,7 @@ func (e *Engine) writeSessionFullWithResolver(
 		}
 		if err := e.db.ReplaceSessionContentWithCheckpointAndToolResultImages(ctx,
 			s.ID, msgs, update, prepared.Findings, checkpoint, checkpointBlobs,
-			e.toolResultImages,
+			prepared.imagePolicy,
 		); err != nil {
 			log.Printf(
 				"replace messages for %s: %v",

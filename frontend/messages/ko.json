@@ -2445,7 +2445,7 @@
   "settings_tool_result_images_offload": "별도 저장",
   "settings_images_when_saving": "저장할 때",
   "settings_images_stored": "저장된 이미지",
-  "settings_tool_result_images_hint": "저장된 결과는 원래 이미지 설정을 유지합니다. 삭제는 프롬프트에 붙여 넣은 이미지에도 적용됩니다. 유지로 바꿔도 삭제된 이미지는 복원되지 않습니다.",
+  "settings_tool_result_images_hint": "저장된 결과는 원래 이미지 설정을 유지하지만, 전체 재동기화에서 원본 파일을 다시 읽는 세션에는 현재 설정이 적용됩니다. 삭제는 프롬프트에 붙여 넣은 이미지에도 적용됩니다. 유지로 바꿔도 삭제된 이미지는 복원되지 않습니다.",
   "settings_tool_images_title": "도구 결과 이미지",
   "settings_image_cleanup_intro": "옮기면 저장된 PNG, JPEG, WebP, GIF 이미지가 별도 파일로 이동하며 계속 볼 수 있습니다. 다른 형식의 인라인 이미지는 도구 결과에 남습니다. 제거하면 자리 표시자로 바뀝니다.",
   "settings_image_cleanup_project_label": "프로젝트 포함",
