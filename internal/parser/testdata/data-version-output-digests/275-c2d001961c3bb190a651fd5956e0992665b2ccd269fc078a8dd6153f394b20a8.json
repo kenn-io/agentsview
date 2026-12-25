@@ -1,7 +1,7 @@
 {
   "version": 275,
   "bump": true,
-  "digest": "6fc96065c3dec124c995c1f65647385ba85c671598983e1bee5fd2b0fb50ebd2",
+  "digest": "c2d001961c3bb190a651fd5956e0992665b2ccd269fc078a8dd6153f394b20a8",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -124,7 +124,7 @@
       "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001/subagents/agent-0000000000000001.jsonl": "76129fc1aa259703bda02cc35ca8ee536e274b0a31a22f329088e40f0e7dd6c9"
     },
     "crush": {
-      "crush.db#session": "f142506e607bb7aff582e203dc278e9d3f14006d0c8585aa4208becaf98539f5"
+      "crush.db#session": "cbbf5a8962cedad11efecbcf11c3891cf7b451dc3337c33c6bdeb8b40f0a3d64"
     },
     "cursor": {
       "project/agent-transcripts/session.jsonl": "6c3b3caa3f4e60fe73253830a9c2c79417247dfe125c9ff16a2245469a6a3f68"
@@ -133,7 +133,7 @@
       "state.vscdb": "c1c9ccc97aa77f557e666b2867a46ddcb77dc2414d146d2f549ac1b47596e0dc"
     },
     "deepseek-harness": {
-      "--workspace-example--/watch-id/session.v4.jsonl": "3ec5cae58a432711a855e7b33e96351c1757728b1dbe707356c140b4b08de11a"
+      "--workspace-example--/watch-id/session.v4.jsonl": "b5b4297113de078e76576b59b888c07074f929c1f5e3a3cf0545a6778ed34453"
     },
     "deepseek-tui": {
       "session_123.json": "a972a20399c701f91a592dc8e652db0cafbb268e90d7ab78e8c6bf735c6cfe30"
@@ -285,7 +285,7 @@
     "pi": {
       "encoded-cwd/fork.jsonl": "1b6e384ec14aaf1311e0f9f09700a9b076750aa1f71ed52bf54d2e03af64f0b9",
       "encoded-cwd/session-123.jsonl": "36db7f940b59461d792bf4a7567da7dc02369b0a5a12f942d28bfc8b700623e4",
-      "encoded-cwd/session-bash.jsonl": "4cd64377fda018b1e5e2d61c7c7de90f5bcdc434072dcc5cb890f72990cc5b8b",
+      "encoded-cwd/session-bash.jsonl": "00065cb1b40c813b9424c8d0709911c9c03e95e6945d803aabe34bf417f768d1",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",
       "encoded-cwd/session-image.jsonl": "ba0a61c1474187f3b8b92db565c025f4d84b8c68c2d9013b7aff774a90f4300c",
       "encoded-cwd/session-provider-error.jsonl": "b911be1c186181e44d17befaec7f5ccf5fe249706de5d06b217e113d4ea30337",

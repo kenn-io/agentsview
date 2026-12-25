@@ -29,7 +29,13 @@ hit's location. get_messages reads message text only and omits separate
 thinking and tool payloads. Adjacent dialogue does not verify a matching
 payload.
 
-For a location: message hit whose role is outside the default user and
+Some agents save tool output as its own user or assistant message with no tool
+call, and hits on it also report tool_result. For each tool_result hit, first read its ordinal
+with get_messages. Cite that message only if it has no has_tool_use flag and
+contains the match. A flagged message can show the command, not its output.
+
+Attached files, and shell output some agents save under the tool role, report
+message. For a message hit whose role is outside the default user and
 assistant roles, include the hit role in the get_messages roles array when it
 is eligible (for example, tool). Verify that the returned ordinal contains
 the match before citing it. If the matching message cannot be read, disclose
@@ -43,7 +49,7 @@ raise max_chars_per_message within its limit or disclose the unread remainder.
 `
 
 const mcpToolCalls = `
-For tool_input or tool_result hits, use get_tool_calls with session_id and
+For tool_input hits and other tool_result hits, use get_tool_calls with session_id and
 include_results: true to inspect saved, masked inputs and results. Set limit
 above 1 to read more than one call per page, and follow next_cursor until a
 page passes the hit's message ordinal. Follow each result_cursor for truncated
@@ -62,6 +68,6 @@ unavailable evidence.
 `
 
 const mcpMemoryLimit = `
-Report matching thinking, tool inputs and tool results as unread evidence in
-this profile.
+Report matching thinking, tool inputs and other tool results as unread evidence
+in this profile.
 `
