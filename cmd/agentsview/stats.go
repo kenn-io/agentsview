@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -250,8 +249,8 @@ func printStatsHuman(w io.Writer, stats *service.SessionStats) error {
 
 // errWriter wraps an io.Writer and remembers the first write error.
 // Subsequent writes become no-ops so the rest of the formatter can run
-// to completion without re-checking err on every Fprintf, and tabwriter
-// flushes propagate failures the same way.
+// to completion without re-checking err on every Fprintf, and table
+// writes propagate failures the same way.
 type errWriter struct {
 	w   io.Writer
 	err error
@@ -305,8 +304,7 @@ func printTotals(w io.Writer, s *service.SessionStats) {
 func printArchetypes(w io.Writer, s *service.SessionStats) {
 	a := s.Archetypes
 	fmt.Fprintln(w, "Archetypes")
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	rows := []struct {
+	counts := []struct {
 		name  string
 		count int
 	}{
@@ -316,10 +314,11 @@ func printArchetypes(w io.Writer, s *service.SessionStats) {
 		{"Deep", a.Deep},
 		{"Marathon", a.Marathon},
 	}
-	for _, r := range rows {
-		fmt.Fprintf(tw, "  %s\t%s\n", r.name, fmtInt(r.count))
+	var rows [][]string
+	for _, c := range counts {
+		rows = append(rows, []string{"  " + c.name, fmtInt(c.count)})
 	}
-	tw.Flush()
+	_ = termtext.WriteTable(w, rows)
 	if a.Primary != "" {
 		fmt.Fprintf(w, "  Primary: %s  (primary_human: %s)\n",
 			a.Primary, a.PrimaryHuman)
@@ -372,15 +371,15 @@ func printToolMix(w io.Writer, s *service.SessionStats) {
 	if len(top) > 5 {
 		top = top[:5]
 	}
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	var rows [][]string
 	for _, e := range top {
 		name := e.key
 		if name == "" {
 			name = "(uncategorized)"
 		}
-		fmt.Fprintf(tw, "  %s\t%s\n", name, fmtInt(e.val))
+		rows = append(rows, []string{"  " + name, fmtInt(e.val)})
 	}
-	tw.Flush()
+	_ = termtext.WriteTable(w, rows)
 	fmt.Fprintf(w, "  (total tool calls: %s)\n", fmtInt(m.TotalCalls))
 	fmt.Fprintln(w)
 }
@@ -407,7 +406,7 @@ func printAgentPortfolio(w io.Writer, s *service.SessionStats) {
 	}
 	fmt.Fprintln(w, "Agent portfolio")
 	entries := sortedIntMap(p.BySessions)
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	var rows [][]string
 	for _, e := range entries {
 		agent := e.key
 		sessions := e.val
@@ -417,14 +416,14 @@ func printAgentPortfolio(w io.Writer, s *service.SessionStats) {
 		if agent == p.Primary {
 			marker = "  [primary]"
 		}
-		fmt.Fprintf(tw, "  %s\t%s sessions\t%s tokens\t%s msgs%s\n",
-			agent,
-			fmtInt(sessions),
-			fmtInt64(tokens),
-			fmtInt(msgs),
-			marker)
+		rows = append(rows, []string{
+			"  " + agent,
+			fmtInt(sessions) + " sessions",
+			fmtInt64(tokens) + " tokens",
+			fmtInt(msgs) + " msgs" + marker,
+		})
 	}
-	tw.Flush()
+	_ = termtext.WriteTable(w, rows)
 	fmt.Fprintln(w)
 }
 

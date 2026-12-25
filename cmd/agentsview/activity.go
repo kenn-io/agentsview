@@ -13,7 +13,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
@@ -628,18 +627,18 @@ func printActivityReportTo(w io.Writer, r activity.Report) {
 	printActivitySessions(w, r.BySession)
 }
 
-// printActivityTotals prints the totals block via a tabwriter.
+// printActivityTotals prints the totals block as a table.
 func printActivityTotals(writer io.Writer, t activity.Totals) {
-	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(w, "Active minutes\t%.1f\n", t.ActiveMinutes)
-	fmt.Fprintf(w, "Idle minutes\t%.1f\n", t.IdleMinutes)
-	fmt.Fprintf(w, "Agent minutes\t%.1f\n", t.AgentMinutes)
-	fmt.Fprintf(w, "Sessions\t%d (%d untimed)\n", t.Sessions, t.UntimedSessions)
-	fmt.Fprintf(w, "Distinct projects\t%d\n", t.DistinctProjects)
-	fmt.Fprintf(w, "Distinct models\t%d\n", t.DistinctModels)
-	fmt.Fprintf(w, "Output tokens\t%d\n", t.OutputTokens)
-	fmt.Fprintf(w, "Cost\t%s\n", fmtCost(t.Cost))
-	w.Flush()
+	_ = termtext.WriteTable(writer, [][]string{
+		{"Active minutes", fmt.Sprintf("%.1f", t.ActiveMinutes)},
+		{"Idle minutes", fmt.Sprintf("%.1f", t.IdleMinutes)},
+		{"Agent minutes", fmt.Sprintf("%.1f", t.AgentMinutes)},
+		{"Sessions", fmt.Sprintf("%d (%d untimed)", t.Sessions, t.UntimedSessions)},
+		{"Distinct projects", strconv.Itoa(t.DistinctProjects)},
+		{"Distinct models", strconv.Itoa(t.DistinctModels)},
+		{"Output tokens", strconv.Itoa(t.OutputTokens)},
+		{"Cost", fmtCost(t.Cost)},
+	})
 }
 
 // printActivityPeak prints peak concurrency and when it occurred, in loc.
