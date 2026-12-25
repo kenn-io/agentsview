@@ -3762,9 +3762,10 @@ func schemaColumnMigrations() []schemaColumnMigration {
 	}
 }
 
+// CROSS JOIN keeps tool_calls outermost, so a batch reads only its id range.
 const toolCallFilesSelect = `
 SELECT tc.id, tc.category, tc.file_path, tc.session_id, tc.call_index, tc.tool_name, tc.tool_use_id, m.ordinal, m.timestamp
-FROM tool_calls tc JOIN messages m ON m.id = tc.message_id AND m.session_id = tc.session_id
+FROM tool_calls tc CROSS JOIN messages m ON m.id = tc.message_id AND m.session_id = tc.session_id
 WHERE tc.file_path IS NOT NULL AND tc.file_path <> ''`
 
 const toolCallFilesSchemaSQL = `
@@ -3802,27 +3803,65 @@ END;`
 const toolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_files_v1' AND value = 1)
     AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_file_activity'))`
 
+const (
+	toolCallFilesCursorKey = "tool_call_files_cursor"
+	toolCallFilesBatchSize = 5000
+)
+
 func backfillToolCallFilesLocked(ctx context.Context, w *writerHandle) error {
+	for done := false; !done; {
+		var err error
+		if done, err = backfillToolCallFilesBatchLocked(ctx, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backfillToolCallFilesBatchLocked copies one bounded id range of tool calls
+// and saves its position, so a stopped copy resumes and other writers can run
+// between batches.
+func backfillToolCallFilesBatchLocked(ctx context.Context, w *writerHandle) (bool, error) {
 	var done bool
 	if err := w.QueryRow(ctx, "SELECT "+toolCallFilesReady).Scan(&done); err != nil {
-		return fmt.Errorf("checking file activity copy: %w", err)
+		return false, fmt.Errorf("checking file activity copy: %w", err)
 	}
 	if done {
-		return nil
+		return true, nil
+	}
+	var cursor, maxID int64
+	var count int
+	if err := w.QueryRow(ctx, "SELECT COALESCE((SELECT value FROM stats WHERE key = ?), 0)",
+		toolCallFilesCursorKey).Scan(&cursor); err != nil {
+		return false, fmt.Errorf("reading file activity copy position: %w", err)
+	}
+	if err := w.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0), COUNT(*) FROM (
+		SELECT id FROM tool_calls WHERE id > ? ORDER BY id LIMIT ?
+	)`, cursor, toolCallFilesBatchSize).Scan(&maxID, &count); err != nil {
+		return false, fmt.Errorf("scanning file activity batch: %w", err)
 	}
 	tx, err := w.Begin(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tool_call_files "+toolCallFilesSelect); err != nil {
-		return fmt.Errorf("copying file activity: %w", err)
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tool_call_files "+toolCallFilesSelect+
+		" AND tc.id > ? AND tc.id <= ?", cursor, maxID); err != nil {
+		return false, fmt.Errorf("copying file activity: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO stats(key, value) VALUES ('tool_call_files_v1', 1)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`); err != nil {
-		return fmt.Errorf("marking file activity copy: %w", err)
+	key, value := toolCallFilesCursorKey, maxID
+	done = count < toolCallFilesBatchSize
+	if done {
+		key, value = "tool_call_files_v1", 1
+		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ?", toolCallFilesCursorKey); err != nil {
+			return false, fmt.Errorf("clearing file activity copy position: %w", err)
+		}
 	}
-	return tx.Commit()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stats(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+		return false, fmt.Errorf("saving file activity copy progress: %w", err)
+	}
+	return done, tx.Commit()
 }
 
 // A random generation distinguishes transcript histories after restoring a backup.

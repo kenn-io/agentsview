@@ -325,6 +325,19 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle
 	return err
 }
 
+// runDeferredToolCallFilesBackfill takes the writer once per batch.
+func (db *DB) runDeferredToolCallFilesBackfill(ctx context.Context) error {
+	for done := false; !done; {
+		if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) (err error) {
+			done, err = backfillToolCallFilesBatchLocked(ctx, w)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RunDeferredStartupRepairs runs repairs needed independently of the full pass.
 func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
@@ -443,9 +456,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
-		return backfillToolCallFilesLocked(ctx, w)
-	}); err != nil {
+	if err := db.runDeferredToolCallFilesBackfill(ctx); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {

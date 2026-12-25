@@ -660,6 +660,56 @@ func TestDaemonUpgradePreservesStructuredPRLinksAcrossConcurrentWrite(t *testing
 		"BackfillPRLinks must not promote a post-upgrade derived PR link into structured_pr_links")
 }
 
+func TestDeferredFileActivityCopyKeepsProgressWhenStopped(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	seedSessionWithMessage(t, d, "archive")
+	w := d.getWriter()
+	_, err = w.Exec(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12000)
+		INSERT INTO tool_calls(id, message_id, session_id, tool_name, category, file_path, call_index)
+		SELECT n.i, m.id, m.session_id, 'Edit', 'Edit', 'a.go', n.i FROM n, messages m`)
+	require.NoError(t, err)
+	_, err = w.Exec(ctx, `DELETE FROM tool_call_files;
+		DELETE FROM stats WHERE key = 'tool_call_files_v1';
+		CREATE TRIGGER stop_copy BEFORE INSERT ON tool_call_files WHEN NEW.tool_call_id > 11000
+		BEGIN SELECT RAISE(ABORT, 'stopped'); END`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
+	count := func(q string) (n int) {
+		t.Helper()
+		require.NoError(t, daemon.getReader().QueryRowContext(ctx, q).Scan(&n))
+		return n
+	}
+	const copied = `SELECT count(*) FROM tool_call_files`
+	const marked = `SELECT count(*) FROM stats WHERE key = 'tool_call_files_v1'`
+	require.ErrorContains(t, daemon.RunDeferredMaintenance(ctx), "stopped")
+	kept := count(copied)
+	assert.Positive(t, kept, "a stopped copy keeps the rows it finished")
+	assert.Zero(t, count(marked))
+
+	// Rows already copied are not copied again on the retry.
+	_, err = daemon.getWriter().Exec(ctx, `DROP TRIGGER stop_copy;
+		CREATE TRIGGER no_recopy BEFORE INSERT ON tool_call_files
+		WHEN EXISTS (SELECT 1 FROM tool_call_files WHERE tool_call_id = NEW.tool_call_id)
+		BEGIN SELECT RAISE(ABORT, 'copied twice'); END`)
+	require.NoError(t, err)
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	assert.Equal(t, 12000, count(copied))
+	assert.Equal(t, 1, count(marked))
+
+	_, err = daemon.getWriter().Exec(ctx, "ANALYZE")
+	require.NoError(t, err)
+	plan := queryPlanOf(t, daemon, toolCallFilesSelect+" AND tc.id > ? AND tc.id <= ?", 0, 1)
+	assert.NotContains(t, plan, "SCAN m", "a batch reads only its own messages")
+}
+
 func TestDeferredDialogueDedupeResumesAndRestoresTriggers(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
