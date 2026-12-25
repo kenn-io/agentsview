@@ -195,7 +195,10 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme
  * one-line snippet still shows the match.
  */
 export function shortenLeadIn(leadIn: string): string {
-  const chars = Array.from(graphemeSegmenter.segment(leadIn.replace(/\s+/g, " ")), (s) => s.segment);
+  const chars = Array.from(
+    graphemeSegmenter.segment(leadIn.replace(/\s+/g, " ")),
+    (s) => s.segment,
+  );
   if (chars.length <= SNIPPET_LEAD_IN) return leadIn;
   const tail = chars.slice(-SNIPPET_LEAD_IN).join("");
   return "..." + tail.replace(/^\S* (?=\S)/, "");

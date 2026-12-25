@@ -609,21 +609,25 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 				}, false)
 			}))
 			require.NoError(t, conn.Close())
-			colRows, err := d.getWriter().QueryContext(t.Context(), `PRAGMA table_info(messages)`)
-			require.NoError(t, err)
-			var cols []string
-			for colRows.Next() {
-				var cid, notnull, pk int
-				var name, typ string
-				var dflt sql.NullString
-				require.NoError(t, colRows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk))
-				if name == "dialogue_text" {
-					cols = append(cols, "snippet_body(session_id, dialogue_text) AS dialogue_text")
-				} else {
-					cols = append(cols, name)
+			cols := func() []string {
+				colRows, err := d.getWriter().QueryContext(t.Context(), `PRAGMA table_info(messages)`)
+				require.NoError(t, err)
+				defer colRows.Close()
+				var cols []string
+				for colRows.Next() {
+					var cid, notnull, pk int
+					var name, typ string
+					var dflt sql.NullString
+					require.NoError(t, colRows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk))
+					if name == "dialogue_text" {
+						cols = append(cols, "snippet_body(session_id, dialogue_text) AS dialogue_text")
+					} else {
+						cols = append(cols, name)
+					}
 				}
-			}
-			require.NoError(t, colRows.Close())
+				require.NoError(t, colRows.Err())
+				return cols
+			}()
 			_, err = d.getWriter().Exec(t.Context(),
 				`ALTER TABLE messages RENAME TO messages_raw; CREATE VIEW messages AS SELECT `+strings.Join(cols, ", ")+` FROM messages_raw`)
 			require.NoError(t, err)
@@ -1984,18 +1988,6 @@ func TestSearch_DateRange(t *testing.T) {
 	}
 }
 
-func TestSearchSnippetLiteralMarkup(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "short", "project")
-	insertMessages(t, d, userMsg("short", 0, "<mark> \x01OPEN\x02 literal shortmarker </mark>"))
-	short, err := d.Search(t.Context(), SearchFilter{Query: "shortmarker", Limit: 1})
-	require.NoError(t, err)
-	require.Len(t, short.Results, 1)
-	assert.Equal(t, "<mark> \x01OPEN\x02 literal <mark>shortmarker</mark> </mark>", short.Results[0].Snippet)
-}
-
 func TestBoundSnippet(t *testing.T) {
 	cases := []struct {
 		name, input, contains string
@@ -2092,70 +2084,4 @@ func TestSearchMessageSnippetLookupByPrimaryKey(t *testing.T) {
 		assert.NotRegexp(t, `\bSCAN messages\b`, step, joined)
 	}
 	assert.NotContains(t, joined, "message_search_content", joined)
-}
-
-func TestSearchOROperandDoesNotHighlightSubstringMiss(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, userMsg("s1", 0, "fileserver "+strings.Repeat("x ", 300)+"zebra"))
-	page, err := d.Search(t.Context(), SearchFilter{Query: `"files" OR "zebra"`, Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	assert.Contains(t, page.Results[0].Snippet, "<mark>zebra</mark>")
-	assert.NotContains(t, page.Results[0].Snippet, "<mark>files</mark>")
-}
-
-func TestSearchSnippetBalancedMarkupWithEarlierMatch(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "s1", "proj")
-	body := strings.Repeat("p ", 50) + "alpha " + strings.Repeat("q", 55) + " alpha beta " + strings.Repeat("z ", 300)
-	insertMessages(t, d, userMsg("s1", 0, body))
-	page, err := d.Search(t.Context(), SearchFilter{Query: "alpha beta", Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	snip := page.Results[0].Snippet
-	assert.Equal(t, strings.Count(snip, "<mark>"), strings.Count(snip, "</mark>"), snip)
-	plain := strings.NewReplacer("<mark>", "", "</mark>", "").Replace(snip)
-	assert.NotContains(t, plain, ">", snip)
-	assert.NotContains(t, plain, "<", snip)
-}
-
-func TestSearchReadOnlyUnfoldedArchiveHighlightsWithoutSubstringFallback(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, userMsg("s1", 0, "fileserver "+strings.Repeat("x ", 300)+"Straße"))
-	_, err := d.getWriter().Exec(t.Context(), "UPDATE stats SET value = '2' WHERE key = ?", searchCorpusVersionStatsKey)
-	require.NoError(t, err)
-	_, err = d.getWriter().Exec(t.Context(), "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
-	require.NoError(t, err)
-
-	ro, err := OpenReadOnly(t.Context(), d.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = ro.Close() })
-
-	page, err := ro.Search(t.Context(), SearchFilter{Query: `"files" OR "Straße"`, Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	assert.Contains(t, page.Results[0].Snippet, "<mark>Straße</mark>")
-	assert.NotContains(t, page.Results[0].Snippet, "<mark>files</mark>")
-}
-
-func TestSearchSnippetOmitsEmptyTrailingMark(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "s1", "proj")
-	body := "needle " + strings.Repeat("x", 475) + " needle " + strings.Repeat("y", 100)
-	insertMessages(t, d, userMsg("s1", 0, body))
-
-	page, err := d.Search(t.Context(), SearchFilter{Query: "needle", Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	assert.NotContains(t, page.Results[0].Snippet, "<mark></mark>")
 }

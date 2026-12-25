@@ -324,3 +324,178 @@ func TestSearchSnippetName(t *testing.T) {
 	}
 	assert.ElementsMatch(t, []int{-1, 0}, ordinals)
 }
+
+func TestSearchSnippetLiteralMarkup(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	requireWordIndex(t, d)
+	dbtest.SeedSession(t, d, "short", "project")
+	dbtest.SeedMessages(t, d, dbtest.UserMsg("short", 0, "<mark> \x01OPEN\x02 literal shortmarker </mark>"))
+	short, err := d.Search(t.Context(), db.SearchFilter{Query: "shortmarker", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, short.Results, 1)
+	assert.Equal(t, "<mark> \x01OPEN\x02 literal <mark>shortmarker</mark> </mark>", short.Results[0].Snippet)
+}
+
+func TestSearchOROperandDoesNotHighlightSubstringMiss(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	requireWordIndex(t, d)
+	dbtest.SeedSession(t, d, "s1", "proj")
+	dbtest.SeedMessages(t, d, dbtest.UserMsg("s1", 0, "fileserver "+strings.Repeat("x ", 300)+"zebra"))
+	page, err := d.Search(t.Context(), db.SearchFilter{Query: `"files" OR "zebra"`, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Contains(t, page.Results[0].Snippet, "<mark>zebra</mark>")
+	assert.NotContains(t, page.Results[0].Snippet, "<mark>files</mark>")
+}
+
+func TestSearchSnippetBalancedMarkupWithEarlierMatch(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	requireWordIndex(t, d)
+	dbtest.SeedSession(t, d, "s1", "proj")
+	body := strings.Repeat("p ", 50) + "alpha " + strings.Repeat("q", 55) + " alpha beta " + strings.Repeat("z ", 300)
+	dbtest.SeedMessages(t, d, dbtest.UserMsg("s1", 0, body))
+	page, err := d.Search(t.Context(), db.SearchFilter{Query: "alpha beta", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	snip := page.Results[0].Snippet
+	assert.Equal(t, strings.Count(snip, "<mark>"), strings.Count(snip, "</mark>"), snip)
+	plain := strings.NewReplacer("<mark>", "", "</mark>", "").Replace(snip)
+	assert.NotContains(t, plain, ">", snip)
+	assert.NotContains(t, plain, "<", snip)
+}
+
+func TestSearchReadOnlyUnfoldedArchiveHighlightsWithoutSubstringFallback(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	requireWordIndex(t, d)
+	dbtest.SeedSession(t, d, "s1", "proj")
+	dbtest.SeedMessages(t, d, dbtest.UserMsg("s1", 0, "fileserver "+strings.Repeat("x ", 300)+"Straße"))
+	path := d.Path()
+	require.NoError(t, d.Close())
+	raw, err := sql.Open("agentsview_archive_sqlite3", path)
+	require.NoError(t, err)
+	for _, stmt := range []string{
+		`UPDATE stats SET value = '2' WHERE key = 'message_search_corpus_version'`,
+		`INSERT INTO messages_fts(messages_fts) VALUES('rebuild')`,
+	} {
+		_, err := raw.ExecContext(t.Context(), stmt)
+		require.NoError(t, err, stmt)
+	}
+	require.NoError(t, raw.Close())
+
+	ro, err := db.OpenReadOnly(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ro.Close() })
+
+	page, err := ro.Search(t.Context(), db.SearchFilter{Query: `"files" OR "Straße"`, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Contains(t, page.Results[0].Snippet, "<mark>Straße</mark>")
+	assert.NotContains(t, page.Results[0].Snippet, "<mark>files</mark>")
+}
+
+func TestSearchSnippetOmitsEmptyTrailingMark(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	requireWordIndex(t, d)
+	dbtest.SeedSession(t, d, "s1", "proj")
+	body := "needle " + strings.Repeat("x", 475) + " needle " + strings.Repeat("y", 100)
+	dbtest.SeedMessages(t, d, dbtest.UserMsg("s1", 0, body))
+
+	page, err := d.Search(t.Context(), db.SearchFilter{Query: "needle", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.NotContains(t, page.Results[0].Snippet, "<mark></mark>")
+}
+
+func seedPhraseWordSearch(t *testing.T, d *db.DB, project string, entries ...[2]string) {
+	t.Helper()
+	for i, e := range entries {
+		id, content := e[0], e[1]
+		ended := fmt.Sprintf("2026-05-20T12:00:%02dZ", 59-i)
+		dbtest.SeedSession(t, d, id, project, func(s *db.Session) {
+			s.Agent = "claude"
+			s.UserMessageCount = 2
+			s.EndedAt = &ended
+		})
+		msg := db.Message{SessionID: id, Role: "assistant", Content: content, Timestamp: ended}
+		require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{msg}))
+	}
+}
+
+func TestSearchContentNaturalPhrasesMatchText(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	requireWordIndex(t, d)
+	seedPhraseWordSearch(t, d, "proj",
+		[2]string{"phrase", "rounding, of invoices decision"},
+		[2]string{"stemmed", "round of invoice decision"},
+		[2]string{"curly", "alpha beta gamma"},
+		[2]string{"separated", "alpha beta then gamma"},
+		[2]string{"both", "connection refused server.example"},
+		[2]string{"partial", "connection refused"},
+	)
+	type wordHit struct {
+		session, location string
+		words             int
+	}
+	wordHits := func(page db.ContentSearchPage) []wordHit {
+		out := make([]wordHit, len(page.Matches))
+		for i, m := range page.Matches {
+			out[i] = wordHit{m.SessionID, m.Location, m.MatchedWords}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		pattern, mode string
+		want          []wordHit
+	}{
+		{`decision "rounding of invoices"`, "", []wordHit{{"phrase", "message", 4}}},
+		{`decision "rounding of invoices"`, "fts", []wordHit{{"phrase", "message", 4}}},
+		{`decision "rounding of invoices"`, "hybrid", []wordHit{{"phrase", "message", 4}}},
+		{`"rounding of invoices" decision`, "fts", []wordHit{{"phrase", "message", 4}}},
+		{`"connection refused" server.example`, "fts", []wordHit{{"both", "message", 3}, {"partial", "message", 2}}},
+		{`missing "rounding of invoices"`, "fts", []wordHit{{"phrase", "message", 3}}},
+		{"alpha “beta gamma”", "", []wordHit{{"curly", "message", 3}}},
+	} {
+		page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: tc.pattern, Mode: tc.mode, KeywordOnly: tc.mode == "hybrid"})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, wordHits(page), "%s mode %q", tc.pattern, tc.mode)
+	}
+}
+
+func TestSearchContentQuotedPhraseWithWordMatchesAccentedText(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	requireWordIndex(t, d)
+	seedPhraseWordSearch(t, d, "proj",
+		[2]string{"cafe", "café menu report"},
+		[2]string{"muller", "Müller GmbH report"},
+		[2]string{"strasse", "Straße sign report"},
+	)
+	for _, mode := range []string{"fts", "substring"} {
+		for _, tc := range []struct {
+			pattern string
+			want    string
+		}{
+			{`"cafe menu" report`, "cafe"},
+			{`"muller gmbh" report`, "muller"},
+			{`"strasse sign" report`, "strasse"},
+		} {
+			t.Run(mode+"/"+tc.want, func(t *testing.T) {
+				t.Parallel()
+				page, err := d.SearchContent(t.Context(), db.ContentSearchFilter{
+					Pattern: tc.pattern,
+					Mode:    mode,
+					Limit:   10,
+				})
+				require.NoError(t, err)
+				require.Len(t, page.Matches, 1)
+				assert.Equal(t, tc.want, page.Matches[0].SessionID)
+			})
+		}
+	}
+}
