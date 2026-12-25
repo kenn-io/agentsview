@@ -753,6 +753,26 @@ func TestCopiedTranscriptsDropUnrecoverableToolText(t *testing.T) {
 			want: "Inspecting files.\n[Bash]",
 		},
 		{
+			// Codex summary matching the tool name still precedes a command body.
+			name: "codex-tool-name-bash-summary", agent: "codex", version: 100,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content:   "Running.\n[Bash: exec_command]\n$ printf private",
+				ToolCalls: []ToolCall{{ToolName: "exec_command", Category: "Bash", InputJSON: `{"cmd":"printf private"}`}},
+			},
+			want: "Running.\n[Bash]",
+		},
+		{
+			// Codex spawn_agent summary matching the tool name precedes its prompt.
+			name: "codex-tool-name-task-summary", agent: "codex", version: 100,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content:   "Delegating.\n[Task: spawn_agent]\nsecret prompt",
+				ToolCalls: []ToolCall{{ToolName: "spawn_agent", Category: "Task", InputJSON: `{"agent_type":"explorer","message":"secret prompt"}`}},
+			},
+			want: "Delegating.\n[Task]",
+		},
+		{
 			// Older Antigravity headers named the tool instead of the file.
 			name: "antigravity-nameless-read", agent: "antigravity-cli", version: 105,
 			message: Message{
@@ -771,6 +791,26 @@ func TestCopiedTranscriptsDropUnrecoverableToolText(t *testing.T) {
 				ToolCalls: []ToolCall{{ToolName: "read_file", Category: "Read"}},
 			},
 			want: "Reading.\n[Read: read_file]\nThe file is fine.",
+		},
+		{
+			// Pre-upgrade iFlow read_file calls with absolute_path rendered an empty Read header.
+			name: "iflow-legacy-empty-read", agent: "iflow", version: 105,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content:   "Reading.\n[Read: ]\nThe file is fine.",
+				ToolCalls: []ToolCall{{ToolName: "read_file", Category: "Read", InputJSON: `{"absolute_path":"/w/a.go"}`}},
+			},
+			want: "Reading.\n[Read: ]\nThe file is fine.",
+		},
+		{
+			// Post-upgrade iFlow read_file calls keep their resolved path.
+			name: "iflow-resolved-read", agent: "iflow", version: 105,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content:   "Reading.\n[Read: /w/a.go]\nThe file is fine.",
+				ToolCalls: []ToolCall{{ToolName: "read_file", Category: "Read", InputJSON: `{"absolute_path":"/w/a.go"}`}},
+			},
+			want: "Reading.\n[Read: /w/a.go]\nThe file is fine.",
 		},
 		{
 			name: "legacy-codex", agent: "codex", version: 104,
