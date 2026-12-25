@@ -1966,10 +1966,21 @@ func antigravityToolCall(id, name, input string) ParsedToolCall {
 	return call
 }
 
+func agyLegacyViewFileRendering(category, name, inputJSON string) string {
+	if name != "view_file" || !gjson.Valid(inputJSON) {
+		return ""
+	}
+	uri := strings.TrimSpace(gjson.Get(inputJSON, "AbsolutePathURI").Str)
+	if uri == "" {
+		return ""
+	}
+	return formatToolHeader(category, filepath.Base(strings.TrimPrefix(uri, "file://")))
+}
+
 func agyToolDetail(call ParsedToolCall) string {
 	name, inputJSON := call.ToolName, call.InputJSON
 	if (name == "view_file" || name == "read_file") && call.FilePath != "" {
-		return filepath.Base(call.FilePath)
+		return piPersistedPathBase(call.FilePath)
 	}
 	if !strings.HasPrefix(strings.TrimSpace(inputJSON), "{") {
 		return name

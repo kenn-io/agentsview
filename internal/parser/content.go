@@ -674,6 +674,10 @@ func ToolUseRenderingCandidates(
 			Redacted: formatToolHeader(category, name),
 		},
 		{
+			Full:     agyLegacyViewFileRendering(category, name, inputJSON),
+			Redacted: formatToolHeader(category, name),
+		},
+		{
 			Full:     codexToolUseRendering(name, inputJSON),
 			Redacted: collapseToolHeader(codexToolUseRendering(name, inputJSON)),
 		},

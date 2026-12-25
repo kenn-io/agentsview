@@ -763,6 +763,19 @@ func TestCopiedTranscriptsDropUnrecoverableToolText(t *testing.T) {
 			want: "Reading.\n[Read]\nThe file is fine.",
 		},
 		{
+			// Pre-upgrade Antigravity view_file headers used the raw URI basename.
+			name: "antigravity-legacy-uri-view-file", agent: "antigravity-cli", version: 282,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content: "[Read: a%20b.go]\n[Read: c%20d.go]",
+				ToolCalls: []ToolCall{
+					{ToolName: "view_file", Category: "Read", InputJSON: `{"AbsolutePathURI":"file:///w/a%20b.go"}`},
+					{ToolName: "view_file", Category: "Read", InputJSON: `{"AbsolutePathURI":"file:///w/c%20d.go"}`},
+				},
+			},
+			want: "[Read: view_file]\n[Read: view_file]",
+		},
+		{
 			name: "legacy-codex", agent: "codex", version: 104,
 			message: Message{Role: "user", Model: "model-a", Content: "unpaired agent result"},
 		},
