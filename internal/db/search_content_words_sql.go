@@ -46,7 +46,7 @@ func WordRegexSQL(b *QueryBuilder, raw string, q ContentWords, all bool) string 
 		}
 	}
 	for _, phrase := range q.Phrases {
-		words := strings.FieldsFunc(b.foldWord(phrase), isSeparator)
+		words := strings.FieldsFunc(b.FoldWord(phrase), isSeparator)
 		for i := range words {
 			words[i] = regexp.QuoteMeta(words[i])
 		}
@@ -72,7 +72,7 @@ func wordTermPattern(b *QueryBuilder, term [][]string) string {
 	for i, forms := range term {
 		folded := make([]string, len(forms))
 		for j, form := range forms {
-			folded[j] = b.foldWord(form)
+			folded[j] = b.FoldWord(form)
 		}
 		parts[i] = compactForms(b, folded)
 	}

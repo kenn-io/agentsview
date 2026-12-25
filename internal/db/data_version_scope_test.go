@@ -280,6 +280,25 @@ func TestFoldedSearchCompatibilityVersion(t *testing.T) {
 	require.Empty(t, providers)
 }
 
+func TestFoldedSearchUpgradeReparsesOnlyChangedProviders(t *testing.T) {
+	providers := ScopedDataVersionProviders(272, CurrentDataVersion())
+	require.NotNil(t, providers, "an upgrade from 272 must not rebuild every provider")
+	for _, agent := range []parser.AgentType{parser.AgentQwen, parser.AgentCrush, parser.AgentDeepSeekHarness} {
+		assert.Contains(t, providers, agent)
+	}
+	path := filepath.Join(t.TempDir(), "archive.db")
+	d := testDBAtPath(t, path, "folded search upgrade")
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		return writeUserVersion(t.Context(), tx, 272)
+	}))
+	require.NoError(t, d.Close())
+
+	reopened, err := OpenIsolated(t.Context(), path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+	assert.False(t, reopened.NeedsResync())
+}
+
 func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	const legacyVersion = 204
 	// Later scoped versions reparse nothing, so no scope entry decides the result.

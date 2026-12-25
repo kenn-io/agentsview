@@ -873,6 +873,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 //
 // (281: omit inherited Codex fork usage-only counts.)
 // (282: count stored Crush and DeepSeek harness messages after tool pairing.)
+//
 // (283: older binaries cannot write through the folded search triggers; no reparse.)
 const (
 	codexUsageClassificationDataVersion = 204

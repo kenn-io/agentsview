@@ -14,7 +14,6 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/search/lexical"
-	"go.kenn.io/kit/search/textmatch"
 )
 
 const (
@@ -134,12 +133,11 @@ func (s *Store) wordIndexReady(ctx context.Context, words db.ContentWords) (bool
 	if s.caseOnlyText {
 		name = caseOnlyWordIndex
 	}
+	b := db.NewQueryBuilder(s.textDialect(), 0)
 	for _, term := range words.Terms {
 		for _, part := range term {
 			for _, form := range part {
-				if !s.caseOnlyText {
-					form = textmatch.Fold(form)
-				}
+				form = b.FoldWord(form)
 				if len(form) >= 2048 || !nativeWord.MatchString(form) {
 					return false, nil
 				}
@@ -164,10 +162,7 @@ func keywordCandidates(b *db.QueryBuilder, column string, words db.ContentWords,
 		for _, part := range term {
 			var forms []string
 			for _, form := range part {
-				if b.FoldsText() {
-					form = textmatch.Fold(form)
-				}
-				forms = append(forms, "plainto_tsquery('simple', "+b.Add(form)+")")
+				forms = append(forms, "plainto_tsquery('simple', "+b.Add(b.FoldWord(form))+")")
 			}
 			parts = append(parts, "("+strings.Join(forms, " || ")+")")
 		}

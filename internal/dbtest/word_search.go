@@ -50,6 +50,7 @@ func SeedWordSearch(t *testing.T, d *db.DB) {
 		{"both-valid", "word-unicode-all", "invoice_ rounding"},
 		{"compound", "word-compound", "invoices rounding decided"},
 		{"accent", "word-accent", "café"},
+		{"ligature", "word-ligature", "o\ufb03ce door"},
 	} {
 		SeedSession(t, d, entry.id, entry.project, func(s *db.Session) {
 			s.UserMessageCount = 2
@@ -85,6 +86,24 @@ func AssertMirrorWordAccents(t *testing.T, store db.Store) {
 				} else {
 					assert.Empty(t, page.Matches)
 				}
+			})
+		}
+	}
+}
+
+// AssertMirrorWordAsTyped checks that the mirrors' word matching finds text
+// typed with a character their fold leaves alone, such as a ligature.
+func AssertMirrorWordAsTyped(t *testing.T, store db.Store) {
+	t.Helper()
+	for _, mode := range []string{"substring", "fts", "hybrid"} {
+		for _, pattern := range []string{"o\ufb03ce absentword", "policy \"o\ufb03ce door\""} {
+			t.Run("as typed/"+pattern+"/"+mode, func(t *testing.T) {
+				page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+					Pattern: pattern, Mode: mode, Project: "word-ligature", KeywordOnly: mode == "hybrid",
+				})
+				require.NoError(t, err)
+				require.Len(t, page.Matches, 1)
+				assert.Equal(t, "ligature", page.Matches[0].SessionID)
 			})
 		}
 	}

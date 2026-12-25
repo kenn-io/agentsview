@@ -1,6 +1,8 @@
 package db
 
 import (
+	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -114,6 +116,31 @@ func postgresFoldSQL(expr string) string {
 		"'" + foldAccentPattern + "', '\\1', 'g'), " +
 		"'" + foldDiaeresisPattern + "', '\\1', 'g') COLLATE \"und-x-icu\"), " +
 		"'" + foldLetters + "', '" + foldLettersTo + "'), 'ß', 'ss'), NFC)"
+}
+
+var (
+	foldAccentRegexp    = regexp.MustCompile(foldAccentPattern)
+	foldDiaeresisRegexp = regexp.MustCompile(foldDiaeresisPattern)
+)
+
+// mirrorFold takes the same steps as postgresFoldSQL and ClickHouseFoldSQL, for
+// query words bound into a mirror's patterns.
+func mirrorFold(word string) string {
+	word = strings.Map(func(r rune) rune {
+		if strings.ContainsRune(foldWide, r) {
+			return r - '！' + '!'
+		}
+		return r
+	}, norm.NFD.String(word))
+	word = foldAccentRegexp.ReplaceAllString(word, "$1")
+	word = foldDiaeresisRegexp.ReplaceAllString(word, "$1")
+	word = strings.Map(func(r rune) rune {
+		if i := slices.Index([]rune(foldLetters), r); i >= 0 {
+			return []rune(foldLettersTo)[i]
+		}
+		return r
+	}, strings.ToLower(word))
+	return norm.NFC.String(strings.ReplaceAll(word, "ß", "ss"))
 }
 
 // ClickHouseFoldSQL wraps a ClickHouse text expression in the fold. Its search

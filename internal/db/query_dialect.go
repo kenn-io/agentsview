@@ -524,9 +524,6 @@ func (d QueryDialect) WithoutTextFold() QueryDialect {
 	return d
 }
 
-// FoldsText reports whether ordinary text is compared folded.
-func (b *QueryBuilder) FoldsText() bool { return b.dialect.foldText != nil }
-
 // TextMatchSQL matches ordinary text in col against param, a placeholder bound
 // to an escaped LIKE pattern body.
 func (b *QueryBuilder) TextMatchSQL(col, param string) string {
@@ -548,12 +545,15 @@ func (b *QueryBuilder) FoldText(expr string) string {
 	return b.dialect.foldText(expr)
 }
 
-// foldWord folds a query word the way FoldText folds the column it is compared to.
-func (b *QueryBuilder) foldWord(word string) string {
+// FoldsText reports whether ordinary text is compared folded.
+func (b *QueryBuilder) FoldsText() bool { return b.dialect.foldText != nil }
+
+// FoldWord folds a query word the way FoldText folds the column it is compared to.
+func (b *QueryBuilder) FoldWord(word string) string {
 	if b.dialect.foldText == nil {
 		return word
 	}
-	return textmatch.Fold(word)
+	return mirrorFold(word)
 }
 
 // ContainsPredicate renders a parameterized substring match of ordinary text:

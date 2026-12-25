@@ -41,6 +41,7 @@ func TestClickHouseWordSearchParity(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	dbtest.AssertWordSearch(t, store)
 	dbtest.AssertMirrorWordAccents(t, store)
+	dbtest.AssertMirrorWordAsTyped(t, store)
 	dbtest.AssertExplicitMirrorFTS(t, store)
 }
 
