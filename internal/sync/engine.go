@@ -13157,17 +13157,8 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 		)
 	}
 	if keepsArchivedUsage(candidate.Parsed.Session) {
-		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
-		if err != nil {
+		if err := e.keepArchivedUsage(ctx, &prepared.PreparedSession); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
-		}
-		for _, event := range events {
-			if event.DedupKey == "" || strings.HasSuffix(event.DedupKey, "|v2") || slices.ContainsFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }) {
-				continue
-			}
-			prepared.UsageEvents = append(prepared.UsageEvents, event)
-			prepared.Session.TotalOutputTokens += event.OutputTokens
-			prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
 		}
 	}
 	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
@@ -13247,6 +13238,30 @@ func (e *Engine) archivedUsageEvents(ctx context.Context, id string) ([]db.Usage
 		return nil, fmt.Errorf("keep token counts of %s: the archive cannot read usage events", id)
 	}
 	return reader.GetUsageEvents(ctx, id)
+}
+
+// keepArchivedUsage adds back the archived records the parse no longer
+// contains, and restores the model of a parsed record that lost it, such as a
+// Qwen child's after its .meta.json is deleted.
+func (e *Engine) keepArchivedUsage(ctx context.Context, prepared *ingest.PreparedSession) error {
+	s := &prepared.Session
+	events, err := e.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		if event.DedupKey == "" || strings.HasSuffix(event.DedupKey, "|v2") {
+			continue
+		}
+		if i := slices.IndexFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }); i >= 0 {
+			prepared.UsageEvents[i].Model = cmp.Or(prepared.UsageEvents[i].Model, event.Model)
+			continue
+		}
+		prepared.UsageEvents = append(prepared.UsageEvents, event)
+		s.TotalOutputTokens += event.OutputTokens
+		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
+	}
+	return nil
 }
 
 func (e *Engine) keepGrokUsage(

@@ -110,3 +110,38 @@ func TestQwenUsageReplacesRecordsWithoutRequestIdentity(t *testing.T) {
 	rewriteQwenTurn(t, engine, path, qwenFirstRequest+qwenSecondRequest+qwenThirdRequest)
 	assertQwenDailyCosts(t, d, map[string]int{"2026-12-15": 596, "2026-12-16": 298, "2026-12-17": 298})
 }
+
+// A child's model can come from its .meta.json alone, which can be deleted
+// while the transcript stays.
+func TestQwenChildUsageKeepsModelWithoutMetadata(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	dir := filepath.Join(root, "project", "subagents", "turn")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, "agent-a1.jsonl")
+	meta := filepath.Join(dir, "agent-a1.meta.json")
+	transcript := strings.ReplaceAll(qwenFirstRequest+qwenSecondRequest, `"model":"openrouter/qwen/qwen3.7-flash",`, "")
+	require.NoError(t, os.WriteFile(path, []byte(transcript), 0o644))
+	require.NoError(t, os.WriteFile(meta, []byte(`{"model":"openrouter/qwen/qwen3.7-flash"}`), 0o644))
+	d := dbtest.OpenTestDB(t)
+	d.SetEmptyCatalogPricing(db.FallbackRateMap())
+	engine := sync.NewEngine(ctx, d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {root}}, Machine: "local"})
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	costs := map[string]int{"2026-12-15": 596, "2026-12-16": 298}
+	assertQwenDailyCosts(t, d, costs)
+
+	require.NoError(t, os.Remove(meta))
+	require.NoError(t, engine.SyncPathsContext(ctx, []string{meta}))
+	assertQwenDailyCosts(t, d, costs)
+
+	// A model the metadata names again replaces the archived one.
+	require.NoError(t, os.WriteFile(meta, []byte(`{"model":"example-model"}`), 0o644))
+	require.NoError(t, engine.SyncPathsContext(ctx, []string{meta}))
+	events, err := d.GetUsageEvents(ctx, "qwen:turn:subagent:agent-a1")
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	for _, event := range events {
+		assert.Equal(t, "example-model", event.Model)
+	}
+}
