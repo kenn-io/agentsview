@@ -398,7 +398,7 @@ To set it up from the CLI instead, follow these steps:
    because `serve` embeds queries at search time.
 
     ```bash
-    agentsview replica clickhouse serve --no-browser
+    agentsview replica clickhouse serve
     ```
 
     The startup log contains

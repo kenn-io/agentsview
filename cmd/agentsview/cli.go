@@ -212,7 +212,7 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 			"foreground serve is running, serve reports its URL and exits with\n" +
 			"status 1 so a service manager retries; --background exits with status 0.\n" +
 			"Stopping the server also stops its background sync and file watchers.",
-		Example: "  agentsview serve --no-browser\n" +
+		Example: "  agentsview serve\n" +
 			"  agentsview serve --background",
 		GroupID:      groupCore,
 		SilenceUsage: true,
