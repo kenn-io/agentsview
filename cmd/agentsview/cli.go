@@ -231,7 +231,8 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Start the web UI and sync server",
-		Long: "Start the web UI, API, and session sync in one server process.\n\n" +
+		Long: "Start the web UI, API, and session sync in one server process.\n" +
+			"Open the URL it prints to use the web UI.\n\n" +
 			"Runs in the foreground unless --background is set. `agentsview daemon\n" +
 			"start` starts this same server in the background using saved configuration.\n" +
 			"Foreground serve replaces a same-version temporary background server.\n" +
@@ -239,7 +240,7 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 			"foreground serve is running, serve reports its URL and exits with\n" +
 			"status 1 so a service manager retries; --background exits with status 0.\n" +
 			"Stopping the server also stops its background sync and file watchers.",
-		Example: "  agentsview serve --no-browser\n" +
+		Example: "  agentsview serve\n" +
 			"  agentsview serve --background",
 		GroupID:      groupCore,
 		SilenceUsage: true,
@@ -1017,7 +1018,7 @@ func writeRootHelp(w io.Writer, root *cobra.Command) {
 	fmt.Fprintln(w, "  AGENTSVIEW_MODE         Deployment default: serve or pg-serve")
 	fmt.Fprintln(w, "  AGENTSVIEW_AUTH_TOKEN_FILE")
 	fmt.Fprintln(w, "                          Daemon token file in deployment mode")
-	fmt.Fprintln(w, "  AGENTSVIEW_HOST, AGENTSVIEW_REQUIRE_AUTH, AGENTSVIEW_NO_BROWSER")
+	fmt.Fprintln(w, "  AGENTSVIEW_HOST, AGENTSVIEW_REQUIRE_AUTH")
 	fmt.Fprintln(w, "                          Listener defaults when AGENTSVIEW_MODE is set")
 	fmt.Fprintln(w, "  AGENTSVIEW_PG_URL       PostgreSQL connection URL for sync")
 	fmt.Fprintln(w, "  AGENTSVIEW_PG_MACHINE   Machine name for PG sync")

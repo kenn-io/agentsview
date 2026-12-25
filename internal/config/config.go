@@ -3249,7 +3249,7 @@ func RegisterServeFlags(fs *flag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,
@@ -3317,7 +3317,7 @@ func RegisterServePFlags(fs *pflag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,
