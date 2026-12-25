@@ -3,6 +3,7 @@ package insight
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -412,8 +413,9 @@ func generateCodex(
 
 // codexEvent represents a JSONL event from codex --json.
 type codexEvent struct {
-	Type  string `json:"type"`
-	Error struct {
+	Type    string `json:"type"`
+	Message string `json:"message,omitempty"` // "error" events
+	Error   struct {
 		Message string `json:"message,omitempty"`
 	} `json:"error,omitempty"`
 	Item struct {
@@ -423,6 +425,9 @@ type codexEvent struct {
 	} `json:"item,omitempty"`
 }
 
+// codexStreamError stands in for a failure with no message.
+const codexStreamError = "codex stream error"
+
 // parseCodexStream reads codex JSONL and extracts
 // agent_message text from item.completed/item.updated events.
 func parseCodexStream(
@@ -431,6 +436,9 @@ func parseCodexStream(
 	br := bufio.NewReader(r)
 	messages := make([]string, 0)
 	indexByID := make(map[string]int)
+	// Codex also reports retries as "error" events, so one
+	// fails the stream only if the turn never completes.
+	var streamErr string
 
 	for {
 		line, err := br.ReadString('\n')
@@ -445,15 +453,20 @@ func parseCodexStream(
 			if json.Unmarshal(
 				[]byte(trimmed), &ev,
 			) == nil {
-				if ev.Type == "turn.failed" ||
-					ev.Type == "error" {
-					msg := ev.Error.Message
-					if msg == "" {
-						msg = "codex stream error"
-					}
+				switch ev.Type {
+				case "turn.failed":
 					return "", fmt.Errorf(
-						"codex: %s", msg,
+						"codex: %s", cmp.Or(
+							ev.Error.Message, streamErr,
+							codexStreamError,
+						),
 					)
+				case "error":
+					streamErr = cmp.Or(
+						ev.Message, streamErr, codexStreamError,
+					)
+				case "turn.completed":
+					streamErr = ""
 				}
 
 				isMsg := (ev.Type == "item.completed" ||
@@ -482,6 +495,9 @@ func parseCodexStream(
 		}
 	}
 
+	if streamErr != "" {
+		return "", fmt.Errorf("codex: %s", streamErr)
+	}
 	return strings.Join(messages, "\n"), nil
 }
 
