@@ -506,6 +506,7 @@ describe("AgentDirSettings", () => {
         for (const label of [
           "New Claude Code scan folder",
           "Claude Code scan folder /sessions/claude",
+          "New Claude Code home directory",
         ]) {
           const input = field(label);
           type(input, "/mnt/drive/claude");

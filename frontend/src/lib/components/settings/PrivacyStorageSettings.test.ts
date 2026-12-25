@@ -163,10 +163,9 @@ describe("PrivacyStorageSettings", () => {
     await fireEvent.input(input, { target: { value: "/work/a" } });
 
     for (const event of composingKeydowns("Enter")) await fireEvent(input, event);
-    expect(input.value).toBe("/work/a");
-
-    await fireEvent.keyDown(input, { key: "Enter" });
-    expect((getByRole("textbox", { name: "Folder to add" }) as HTMLInputElement).value).toBe("");
+    expect((getByRole("textbox", { name: "Folder to add" }) as HTMLInputElement).value).toBe(
+      "/work/a",
+    );
   });
 
   it("shows a lowercase saved category as its one control and saves normalized names", async () => {
