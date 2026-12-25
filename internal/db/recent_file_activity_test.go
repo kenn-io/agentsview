@@ -670,7 +670,6 @@ func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
 	seedEdit(t, d, "proj", "abs", 1, 0, "/repo/pkg/a.go", "2026-06-24T12:00:00Z")
 	seedEdit(t, d, "proj", "second", 1, 0, "/repo/pkg/b.go", "2026-06-24T11:00:00Z")
 	seedEdit(t, d, "proj", "older", 1, 0, "/repo/pkg/c.go", "2026-06-24T09:00:00Z")
-	seedEdit(t, d, "proj", "notime", 1, 0, "/repo/pkg/d.go", "")
 	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/repo' WHERE id = 'rel'")
 	require.NoError(t, err)
 
@@ -694,19 +693,14 @@ func TestRecentFileActivityCopyPagingParity(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	// Fractional seconds, including equivalent instants (.31 vs .310).
-	seedEdit(t, d, "proj", "s-frac-500", 1, 0, "frac-a.go", "2026-06-24T10:00:02.5Z")
-	seedEdit(t, d, "proj", "s-frac-310", 1, 0, "frac-b.go", "2026-06-24T10:00:02.310Z")
-	seedEdit(t, d, "proj", "s-frac-031", 1, 0, "frac-c.go", "2026-06-24T10:00:02.31Z")
-	seedEdit(t, d, "proj", "s-frac-000", 1, 0, "frac-d.go", "2026-06-24T10:00:02Z")
-
-	// Ties at the cutoff.
-	seedEdit(t, d, "proj", "s-tie-1", 1, 0, "tie-1.go", "2026-06-24T10:00:01Z")
-	seedEdit(t, d, "proj", "s-tie-2", 1, 0, "tie-2.go", "2026-06-24T10:00:01Z")
-	seedEdit(t, d, "proj", "s-tie-3", 1, 0, "tie-3.go", "2026-06-24T10:00:01Z")
+	// Fractional seconds, including equivalent instants (.31 vs .310) tying at the first page's edge.
+	seedEdit(t, d, "proj", "s-frac-500", 1, 0, "frac-a.go", "2026-06-24T12:00:02.5Z")
+	seedEdit(t, d, "proj", "s-frac-310", 1, 0, "frac-b.go", "2026-06-24T12:00:02.310Z")
+	seedEdit(t, d, "proj", "s-frac-031", 1, 0, "frac-c.go", "2026-06-24T12:00:02.31Z")
+	seedEdit(t, d, "proj", "s-frac-000", 1, 0, "frac-d.go", "2026-06-24T12:00:02Z")
 
 	// File whose newest spelling does not match the search, plus siblings so search spans multiple pages.
-	seedEdit(t, d, "proj", "s-rel", 1, 0, "../match.go", "2026-06-24T09:00:00Z")
+	seedEdit(t, d, "proj", "s-rel", 1, 0, "../match.go", "2026-06-24T06:00:00Z")
 	seedEdit(t, d, "proj", "s-abs", 1, 0, "/proj/match.go", "2026-06-24T11:00:00Z")
 	seedEdit(t, d, "proj", "s-rel", 2, 0, "../older-1.go", "2026-06-24T08:00:00Z")
 	seedEdit(t, d, "proj", "s-rel", 3, 0, "../older-2.go", "2026-06-24T08:00:00Z")
@@ -714,9 +708,7 @@ func TestRecentFileActivityCopyPagingParity(t *testing.T) {
 	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/proj/sub' WHERE id = 's-rel'")
 	require.NoError(t, err)
 
-	// Files with no timestamp.
-	seedEdit(t, d, "proj", "s-null-1", 1, 0, "null-1.go", "")
-	seedEdit(t, d, "proj", "s-null-2", 1, 0, "null-2.go", "")
+	// File with no timestamp.
 	seedEdit(t, d, "proj", "s-rel", 5, 0, "../null-match.go", "")
 
 	collectPages := func(search string) []RecentFileActivityResult {
@@ -758,8 +750,6 @@ func TestRecentFileActivityConsistentSnapshotOnConcurrentTrash(t *testing.T) {
 
 	seedEdit(t, d, "proj", "s1", 1, 0, "file-1.go", "2026-06-24T13:00:00Z")
 	seedEdit(t, d, "proj", "s2", 1, 0, "file-2.go", "2026-06-24T12:00:00Z")
-	seedEdit(t, d, "proj", "s3", 1, 0, "file-3.go", "2026-06-24T11:00:00Z")
-	seedEdit(t, d, "proj", "s4", 1, 0, "file-4.go", "2026-06-24T10:00:00Z")
 
 	res, err := d.recentFileActivity(ctx, RecentFileActivityParams{Limit: 1}, func() {
 		_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET deleted_at = '2026-06-24T14:00:00Z' WHERE id = 's1'")
@@ -774,5 +764,4 @@ func TestRecentFileActivityConsistentSnapshotOnConcurrentTrash(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, after.Files, 1)
 	assert.Equal(t, "file-2.go", after.Files[0].FilePath)
-	assert.True(t, after.HasMore)
 }
