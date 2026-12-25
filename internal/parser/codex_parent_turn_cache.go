@@ -18,9 +18,23 @@ type codexParentTurnCacheKey struct {
 	device uint64
 }
 
+type codexParentTokenCount struct {
+	digest  [8]byte
+	endByte int64
+	line    uint32
+	rollout uint32
+}
+type codexParentHistory struct {
+	parentID    string
+	rollouts    []string
+	turnIDs     map[string]struct{}
+	tokenCounts []codexParentTokenCount
+	counts      bool // tokenCounts was collected, even if empty
+}
+
 type codexParentTurnCacheEntry struct {
 	files   []codexParentTurnCacheKey
-	turnIDs map[string]struct{}
+	history codexParentHistory
 }
 
 type codexParentTurnCache struct {
@@ -61,23 +75,23 @@ func codexParentTurnCacheKeyFor(
 // Inventories are nonempty and remain unchanged after Put.
 func (c *codexParentTurnCache) Get(
 	files []codexParentTurnCacheKey,
-) (map[string]struct{}, bool) {
+) (codexParentHistory, bool) {
 	if c == nil {
-		return nil, false
+		return codexParentHistory{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	elem, ok := c.entries[files[0].path]
 	if !ok || !slices.Equal(elem.Value.(codexParentTurnCacheEntry).files, files) {
-		return nil, false
+		return codexParentHistory{}, false
 	}
 	c.recent.MoveToFront(elem)
-	return elem.Value.(codexParentTurnCacheEntry).turnIDs, true
+	return elem.Value.(codexParentTurnCacheEntry).history, true
 }
 
 func (c *codexParentTurnCache) Put(
 	files []codexParentTurnCacheKey,
-	turnIDs map[string]struct{},
+	history codexParentHistory,
 ) {
 	if c == nil || c.maxEntries <= 0 {
 		return
@@ -86,12 +100,12 @@ func (c *codexParentTurnCache) Put(
 	defer c.mu.Unlock()
 	key := files[0].path
 	if elem, ok := c.entries[key]; ok {
-		elem.Value = codexParentTurnCacheEntry{files: files, turnIDs: turnIDs}
+		elem.Value = codexParentTurnCacheEntry{files: files, history: history}
 		c.recent.MoveToFront(elem)
 		return
 	}
 	elem := c.recent.PushFront(codexParentTurnCacheEntry{
-		files: files, turnIDs: turnIDs,
+		files: files, history: history,
 	})
 	c.entries[key] = elem
 	for len(c.entries) > c.maxEntries {

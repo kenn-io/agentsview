@@ -32932,6 +32932,15 @@ func (a ArtifactExchangeRequest) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(a))
 }
 
+type ArtifactSessionOmission struct {
+	Reason    string  `json:"reason" validate:"required"`
+	SessionID *string `json:"session_id,omitempty"`
+}
+
+func (a ArtifactSessionOmission) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
 type ArtifactSessionPushEnvelope struct {
 	ExternalParentSessionID *string                              `json:"external_parent_session_id,omitempty"`
 	Manifest                map[string]any                       `json:"manifest"`
@@ -33007,19 +33016,34 @@ func (a ArtifactSessionPushEnvelope_Segments_Item) Validate() error {
 }
 
 type ArtifactSyncResult struct {
-	ExportedSessions   int64  `json:"exported_sessions"`
-	ImportedMessages   int64  `json:"imported_messages"`
-	ImportedSessions   int64  `json:"imported_sessions"`
-	More               bool   `json:"more"`
-	Origin             string `json:"origin" validate:"required"`
-	PublishedArtifacts int64  `json:"published_artifacts"`
-	Quarantined        int64  `json:"quarantined"`
-	ReceivedArtifacts  int64  `json:"received_artifacts"`
-	RejectedSessions   int64  `json:"rejected_sessions"`
+	ExportedSessions   int64                     `json:"exported_sessions"`
+	ImportedMessages   int64                     `json:"imported_messages"`
+	ImportedSessions   int64                     `json:"imported_sessions"`
+	More               bool                      `json:"more"`
+	Omitted            []ArtifactSessionOmission `json:"omitted,omitempty"`
+	Origin             string                    `json:"origin" validate:"required"`
+	PublishedArtifacts int64                     `json:"published_artifacts"`
+	Quarantined        int64                     `json:"quarantined"`
+	ReceivedArtifacts  int64                     `json:"received_artifacts"`
+	RejectedSessions   int64                     `json:"rejected_sessions"`
 }
 
 func (a ArtifactSyncResult) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+	var errors runtime.ValidationErrors
+	for i, item := range a.Omitted {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Omitted[%d]", i), err)
+			}
+		}
+	}
+	if err := typesValidator.Var(a.Origin, "required"); err != nil {
+		errors = errors.Append("Origin", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type BranchTotal = service.BranchTotal

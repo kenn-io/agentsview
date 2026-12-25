@@ -88,6 +88,9 @@ func newFrictionRunCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "date"); err != nil {
+				return err
+			}
 			if format != "human" && format != "json" {
 				return errors.New("--format must be human or json")
 			}

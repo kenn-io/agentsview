@@ -20,6 +20,7 @@ export * from "./apiErrorResponse.ts";
 export * from "./applyWorktreeMappingsRequest.ts";
 export * from "./applyWorktreeMappingsResponse.ts";
 export * from "./artifactExchangeRequest.ts";
+export * from "./artifactSessionOmission.ts";
 export * from "./artifactSessionPushEnvelope.ts";
 export * from "./artifactSessionPushEnvelopeManifest.ts";
 export * from "./artifactSessionPushEnvelopeSegmentsItem.ts";

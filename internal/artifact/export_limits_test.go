@@ -150,10 +150,7 @@ func TestExportRejectsNativeSessionIDsImporterCannotRepresent(t *testing.T) {
 				store,
 				contractOrigin,
 				session,
-				messages,
-				nil,
-				nil,
-				"",
+				db.ArtifactExportData{Messages: messages},
 				productionArtifactLimits(), false,
 			)
 			require.ErrorIs(t, err, ErrArtifactExportRejected)
@@ -177,7 +174,7 @@ func TestExportRejectsPlanUsageGroupsImporterRejects(t *testing.T) {
 	}
 
 	_, _, err := exportLoadedSessionToStore(
-		t.Context(), store, contractOrigin, session, messages, nil, planUsage, "", limits, false,
+		t.Context(), store, contractOrigin, session, db.ArtifactExportData{Messages: messages, PlanUsage: planUsage}, limits, false,
 	)
 	require.ErrorIs(t, err, ErrArtifactExportRejected)
 	assert.Contains(t, err.Error(), "manifest plan usage group limit exceeded for sess-1: got 3, limit 2")
@@ -557,7 +554,7 @@ func TestExportSessionRejectsAggregateLimitsBeforeWritingWithSmallLimits(t *test
 			messages, err := database.GetAllMessages(ctx, "sess-1")
 			require.NoError(t, err)
 			_, _, err = exportLoadedSessionToStore(
-				ctx, store, origin, sess, messages, nil, nil, "", limits, false,
+				ctx, store, origin, sess, db.ArtifactExportData{Messages: messages}, limits, false,
 			)
 			require.Error(t, err)
 			require.ErrorIs(t, err, ErrArtifactExportRejected)

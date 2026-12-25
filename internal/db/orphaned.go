@@ -867,18 +867,6 @@ func copyArtifactImportState(ctx context.Context, tx *sql.Tx) error {
 				attempt_generation, `+quarantinePending+`, enqueued_at
 			FROM old_db.artifact_import_queue WHERE true
 			ON CONFLICT(origin, kind, name) DO UPDATE SET
-				required_checkpoint_version = max(
-					artifact_import_queue.required_checkpoint_version,
-					excluded.required_checkpoint_version
-				),
-				required_manifest_version = max(
-					artifact_import_queue.required_manifest_version,
-					excluded.required_manifest_version
-				),
-				required_segment_version = max(
-					artifact_import_queue.required_segment_version,
-					excluded.required_segment_version
-				),
 				attempt_generation = max(
 					artifact_import_queue.attempt_generation,
 					excluded.attempt_generation

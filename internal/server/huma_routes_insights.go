@@ -243,7 +243,7 @@ func (s *Server) humaGenerateInsight(
 		if session == nil {
 			return nil, apiError(http.StatusNotFound, "session not found")
 		}
-		date := insightSessionDate(session)
+		date := insightSessionDate(session, db.LoadLocationOr(req.Timezone, time.UTC))
 		if req.DateFrom == "" && date != "" {
 			req.DateFrom = date
 		}
@@ -548,7 +548,7 @@ func (s *Server) insightSaveErrorMessage(err error) string {
 	return "failed to save insight"
 }
 
-func insightSessionDate(session *db.Session) string {
+func insightSessionDate(session *db.Session, loc *time.Location) string {
 	if session == nil {
 		return ""
 	}
@@ -558,7 +558,7 @@ func insightSessionDate(session *db.Session) string {
 		session.CreatedAt,
 	} {
 		if len(ts) >= len("2006-01-02") {
-			return ts[:10]
+			return db.LocalDate(ts, loc)
 		}
 	}
 	return ""

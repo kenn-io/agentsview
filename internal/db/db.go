@@ -870,9 +870,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 //	price resumed Copilot replies and count shutdown output.)
 //
 // (280: count separately reported Qwen thinking tokens as output.)
+//
+// (281: omit inherited Codex fork usage-only counts.)
+// (282: count stored Crush and DeepSeek harness messages after tool pairing.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 280
+	dataVersion                         = 282
 )
 
 const archiveOnlyVersionBase = 1 << 20

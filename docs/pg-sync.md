@@ -219,10 +219,11 @@ agentsview replica pg service install
 agentsview replica pg serve
 ```
 
-This opens the read-only web UI at `http://127.0.0.1:8080`, backed entirely by
-PostgreSQL. Source sessions stay in PostgreSQL, and Usage keeps a disposable
-local cache. The server does no file watching, and its session UI and APIs do
-not accept session uploads. A writable deployment can also expose the separate
+Open the URL it prints, usually `http://127.0.0.1:8080`, to use the read-only
+web UI, backed entirely by PostgreSQL. Source sessions stay in PostgreSQL, and
+Usage keeps a disposable local cache. The server does no file watching, and its
+session UI and APIs do not accept session uploads. A writable deployment can
+also expose the separate
 [hosted raw-sync control plane](/docs/hosted-raw-sync/#http-control-plane).
 
 ______________________________________________________________________

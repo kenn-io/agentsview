@@ -1667,6 +1667,8 @@ type CodexForkInfo struct {
 	// TurnContexts contains every source turn ID, including empty IDs and
 	// contexts suppressed as replay, in source order.
 	TurnContexts []string
+	// InheritedUsage identifies the count dropped as copied from the parent.
+	InheritedUsage *ParsedMessage
 }
 
 // CodexMessageOrigin identifies a record within its source rollout.

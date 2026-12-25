@@ -191,9 +191,15 @@ func newInsightGenerateCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "project", "session-id"); err != nil {
+				return err
+			}
 			tr, token, err := resolveInsightTransport(cmd)
 			if err != nil {
 				return err
+			}
+			if req.SessionID != "" && strings.TrimSpace(req.Timezone) == "" {
+				req.Timezone = localTimezone()
 			}
 			result, err := postInsightGenerate(
 				cmd.Context(), tr, token, req, cmd.ErrOrStderr(),
@@ -221,7 +227,7 @@ func newInsightGenerateCommand() *cobra.Command {
 	)
 	flags.StringVar(
 		&req.Timezone, "timezone", "",
-		"IANA timezone for the date range (empty means UTC)",
+		"IANA timezone for the date range (empty means local with --session-id, else UTC)",
 	)
 	return cmd
 }
