@@ -15,7 +15,6 @@ export interface SyncSyncStats {
   orphaned_copied?: number;
   rebuild_phases?: SyncRebuildPhaseStats[];
   rebuild_refused?: string;
-  rescan_lost_source?: boolean;
   skipped: number;
   synced: number;
   titles_updated?: number;

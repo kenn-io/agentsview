@@ -378,7 +378,7 @@ func (e *Engine) resyncBuildLocked(
 		first := stats
 		// Retry parse failures as well so the swap guard sees unresolved failures.
 		e.failures.Reset()
-		stats = e.rebuildRescanLocked(ctx, reportResyncProgress)
+		stats = e.syncAllLocked(ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false)
 		for source := range first.rebuildSuccessfulSources {
 			if stats.rebuildSuccessfulSources == nil {
 				stats.rebuildSuccessfulSources = make(map[machineSessionSource]struct{})
@@ -1198,12 +1198,4 @@ func (e *Engine) resyncBuildLocked(
 	stats.Tombstoned = pendingTombstoned
 	stats.LinksUpdated = pendingLinksUpdated
 	return stats, nil
-}
-
-// rebuildRescanLocked is a rebuild's one extra scan after a deletion. Losing a
-// file in it too asks for a full sync once the rebuild is installed.
-func (e *Engine) rebuildRescanLocked(ctx context.Context, onProgress ProgressFunc) SyncStats {
-	stats := e.syncAllLocked(ctx, onProgress, time.Time{}, nil, syncWriteBulk, true, false)
-	stats.RescanLostSource = len(stats.vanishedSources) > 0
-	return stats
 }

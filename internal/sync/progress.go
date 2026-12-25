@@ -112,10 +112,6 @@ type SyncStats struct {
 	// LinksPending is the worker's terminal snapshot of unfinished linking.
 	// The daemon retains it for its next poll when the worker exits.
 	LinksPending bool `json:"links_pending,omitempty"`
-	// RescanLostSource asks for a full sync because the one extra scan after a
-	// deletion lost a file too. It stays set until a watcher queues that sync,
-	// so a worker process hands it to the daemon.
-	RescanLostSource bool `json:"rescan_lost_source,omitempty"`
 
 	// Anomalies aggregates per-run parser/sanitizer anomaly signals
 	// surfaced in the CLI sync summary. These are live per-run counters

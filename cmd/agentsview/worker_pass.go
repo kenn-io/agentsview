@@ -71,7 +71,7 @@ func workerRetryableResult(result workerResult, err error) bool {
 }
 
 func queueWorkerRetries(ctx context.Context, engine *sync.Engine, database *db.DB, result workerResult, stats *sync.SyncStats, err error, completeUpgrade bool) bool {
-	if !workerRetryableResult(result, err) || !engine.QueueWorkerRetries(stats, result.OnlyFileFailures) || !engine.QueueLostRescan(stats) {
+	if !workerRetryableResult(result, err) || !engine.QueueWorkerRetries(stats, result.OnlyFileFailures) {
 		return false
 	}
 	if completeUpgrade && (result.Deferred > 0 || result.OnlyFileFailures) {

@@ -9730,8 +9730,6 @@ components:
           type: array
         rebuild_refused:
           type: string
-        rescan_lost_source:
-          type: boolean
         skipped:
           format: int64
           type: integer
