@@ -295,7 +295,8 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	add func(project, cwd, recorded, resolved, display string) error,
 ) error {
 	b := NewQueryBuilder(dialect, 0)
-	from, filters := "tool_calls tc JOIN sessions s ON s.id = tc.session_id", ""
+	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
+	var filters string
 	selectClause, groupBy := "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path", ""
 	if dialect.fileActivityCopy {
 		from, filters = fileActivityCopyFromAndFilters(p, b)
