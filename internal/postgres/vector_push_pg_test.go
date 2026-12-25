@@ -1322,6 +1322,7 @@ func TestVectorPushLazyChunkAttachment(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, [][]string{{"A"}}, src.hashScopes)
 		assert.Zero(t, result.SessionsPushed)
+		assert.Zero(t, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents WHERE session_id = 'A'`))
 	})
 }
 

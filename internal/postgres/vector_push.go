@@ -1314,12 +1314,15 @@ func (s *Sync) evictVectorSessions(
 			res.Conflicts++
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+		// Someone may have dropped the generation since it was resolved.
+		if slices.Contains(scope.genIDs, scope.gen.id) {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 DELETE FROM %s WHERE doc_key IN (
     SELECT doc_key FROM vector_documents WHERE session_id = $1)`, table),
-			sessionID); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("evicting chunks for session %s: %w", sessionID, err)
+				sessionID); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("evicting chunks for session %s: %w", sessionID, err)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `
 DELETE FROM vector_push_state
