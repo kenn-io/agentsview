@@ -40,6 +40,7 @@ func TestOpenClaudeDiscoverParseAndFindSource(t *testing.T) {
 				"role":        "assistant",
 				"stop_reason": "end_turn",
 				"usage": map[string]any{
+					"speed":                       "fast",
 					"input_tokens":                12,
 					"cache_creation_input_tokens": 3,
 					"cache_read_input_tokens":     2,
@@ -122,6 +123,7 @@ func TestOpenClaudeDiscoverParseAndFindSource(t *testing.T) {
 	assert.Equal(t, RoleUser, result.Messages[0].Role)
 	assert.Equal(t, RoleAssistant, result.Messages[1].Role)
 	assert.Equal(t, "end_turn", result.Messages[1].StopReason)
+	assert.Equal(t, "anthropic-fast", result.Messages[1].ProviderID)
 	assert.Equal(t, 7, result.Messages[1].OutputTokens)
 	assert.Equal(t, 17, result.Messages[1].ContextTokens)
 	assert.True(t, result.Messages[1].HasOutputTokens)

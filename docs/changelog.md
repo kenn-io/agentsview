@@ -143,6 +143,9 @@ The latest release is
 
 **Bug fixes**
 
+- Claude fast mode requests now cost what fast mode charges, including in
+  sessions already in your archive. If a model has no fast price, the daily
+  report names it and uses its standard price.
 - `agentsview session prune` now skips and names chats whose own transcript file
   changed since the last sync, such as one you resumed, and keeps their parent
   and subagent sessions. With `--id`, a changed chat stops the prune with an

@@ -311,7 +311,7 @@ func newServer(opts ServeOptions) *mcp.Server {
 
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        ToolGetSessionUsage,
-			Description: "Explain one session's cost, source, peak context, unpriced models, per-model tokens and costs, and paged requests. Use breakdown_sort cost for expensive requests. Includes subagents unless own_only. Indexes missing sessions first.",
+			Description: "Explain one session's cost, source, peak context, unpriced models, per-model tokens and costs, and paged requests. Indexes missing sessions first.",
 			Annotations: readOnly,
 		}, t.sessionUsage)
 
