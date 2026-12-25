@@ -176,9 +176,6 @@ type SyncStats struct {
 	// must account for all of filesOK before the resync abort guard
 	// treats a zero-write run as intentional.
 	cwdFilteredFiles int
-	// longerCopiesKept counts sessions left out because the archive holds a
-	// longer copy from another file.
-	longerCopiesKept int
 	// placeholdersDeleted counts committed empty-placeholder row deletions
 	// during in-place sync so cleanup-only passes still notify UI listeners.
 	placeholdersDeleted int

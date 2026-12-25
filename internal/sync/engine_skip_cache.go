@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -373,50 +372,50 @@ func appendOnlyTranscripts(agent parser.AgentType) bool {
 }
 
 // keepLongerCopy marks a write of s to yield to a longer copy, and reports
-// whether the archive already holds one.
-func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session, agent parser.AgentType) (bool, error) {
+// whether the archive already holds one. A rebuild first compares the copies it
+// reads with each other, so there it only notes the session.
+func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error) {
 	s.KeepLongerCopy()
 	stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
 	if err != nil || stored == nil || stored.FilePath == nil ||
 		!s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
 		return false, err
 	}
-	// A rebuild compares the copies it reads with each other. The archive
-	// decides only for a longer copy that the rebuild does not read.
-	return e.archiveStore == nil || !e.rebuildReads(ctx, agent, *stored.FilePath), nil
+	if e.longerArchived != nil {
+		e.longerArchived.Store(s.ID, nil)
+	}
+	return e.archiveStore == nil, nil
 }
 
-// rebuildReads reports whether discovery finds the file at a stored path in a
-// configured folder and can read it with the metadata next to it.
-func (e *Engine) rebuildReads(ctx context.Context, agent parser.AgentType, stored string) bool {
-	if e.pathRewriter != nil {
-		if e.storedPathResolver == nil {
+// restoreLongerCopies removes the noted sessions from a finished rebuild when
+// the archive still has the longer copy, so that the orphan copy carries that
+// one over. It compares the result, because a rebuild can miss the longer file
+// for many reasons: it is gone, damaged, filtered, or no longer configured.
+func (e *Engine) restoreLongerCopies(ctx context.Context, rebuilt, archive *db.DB) error {
+	var shorter []string
+	var err error
+	e.longerArchived.Range(func(id, _ any) bool {
+		var kept, stored *db.Session
+		if kept, err = rebuilt.GetSessionFull(ctx, id.(string)); err != nil {
 			return false
 		}
-		local, ok := e.storedPathResolver(stored)
-		if !ok {
+		if stored, err = archive.GetSessionFull(ctx, id.(string)); err != nil {
 			return false
 		}
-		stored = local
+		if kept == nil || kept.DeletedAt != nil || stored == nil || stored.DeletedAt != nil || stored.FilePath == nil {
+			return true
+		}
+		kept.KeepLongerCopy()
+		if kept.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
+			shorter = append(shorter, id.(string))
+		}
+		return true
+	})
+	if err != nil {
+		return err
 	}
-	roots, factory := e.sources().agentDirs[agent], e.sources().providerFactories[agent]
-	if factory == nil {
-		return false
-	}
-	provider := factory.NewProvider(parser.ProviderConfig{Roots: roots})
-	source, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored})
-	if err != nil || !found {
-		return false
-	}
-	// The lookup also finds files of folders that are no longer configured.
-	file, ok := source.Opaque.(parser.JSONLSource)
-	if !ok || !slices.ContainsFunc(roots, func(root string) bool {
-		return root != "" && filepath.Clean(root) == file.Root
-	}) {
-		return false
-	}
-	_, err = provider.Fingerprint(ctx, source)
-	return err == nil
+	_, err = rebuilt.DeleteParserExcludedSessions(ctx, shorter)
+	return err
 }
 
 // longerCopySkipKey carries the size as a source hash, so an entry for another

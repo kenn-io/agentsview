@@ -165,18 +165,18 @@ func TestResyncKeepsLongerCopyFromRemovedRoot(t *testing.T) {
 	}
 }
 
-// A rebuild can fail to read the longer copy although its file is on disk
-// below a configured folder.
-func TestResyncKeepsLongerQwenCopyItCannotRead(t *testing.T) {
+// A rebuild can miss the longer copy although its file is on disk in or below
+// a configured folder.
+func TestResyncKeepsLongerQwenCopyItMisses(t *testing.T) {
 	t.Parallel()
 	const id = "0198c0de-0000-7000-8000-000000004720"
 	const other = "0198c0de-0000-7000-8000-000000004721"
 	const chat, child = "project/chats/" + id + ".jsonl", "project/subagents/" + id + "/agent-one.jsonl"
-	write := func(t *testing.T, root, name, id string, prompts int) string {
+	write := func(t *testing.T, root, name, id, cwd string, prompts int) string {
 		t.Helper()
 		var lines strings.Builder
 		for i := range prompts {
-			fmt.Fprintf(&lines, `{"uuid":"u%d","sessionId":%q,"timestamp":"2026-01-01T00:00:00Z","type":"user","cwd":"/workspace/app","message":{"role":"user","parts":[{"text":"prompt %d"}]}}`+"\n", i, id, i)
+			fmt.Fprintf(&lines, `{"uuid":"u%d","sessionId":%q,"timestamp":"2026-01-01T00:00:00Z","type":"user","cwd":%q,"message":{"role":"user","parts":[{"text":"prompt %d"}]}}`+"\n", i, id, cwd, i)
 		}
 		path := filepath.Join(root, filepath.FromSlash(name))
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
@@ -185,12 +185,20 @@ func TestResyncKeepsLongerQwenCopyItCannotRead(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, path, session string
-		hide                func(t *testing.T, live, path string) (root string)
+		// hide changes the files or the configuration before the rebuild.
+		hide func(t *testing.T, live, path string, cfg *EngineConfig)
 	}{
-		{"folder above the sessions configured", chat, "qwen:" + id, func(_ *testing.T, live, _ string) string {
-			return filepath.Dir(live)
+		{"folder above the sessions configured", chat, "qwen:" + id, func(_ *testing.T, live, _ string, cfg *EngineConfig) {
+			cfg.AgentDirs[parser.AgentQwen][0] = filepath.Dir(live)
 		}},
-		{"unreadable subagent metadata", child, "qwen:" + id + ":subagent:agent-one", func(t *testing.T, live, path string) string {
+		{"working directory left out", chat, "qwen:" + id, func(_ *testing.T, _, _ string, cfg *EngineConfig) {
+			cfg.IncludeCwdPrefixes = []string{"/backup"}
+		}},
+		{"file cut below the backup", chat, "qwen:" + id, func(t *testing.T, live, _ string, _ *EngineConfig) {
+			t.Helper()
+			write(t, live, chat, id, "/workspace/app", 1)
+		}},
+		{"unreadable subagent metadata", child, "qwen:" + id + ":subagent:agent-one", func(t *testing.T, _, path string, _ *EngineConfig) {
 			t.Helper()
 			if os.Geteuid() <= 0 {
 				t.Skip("needs file permissions that apply to the current user")
@@ -198,29 +206,34 @@ func TestResyncKeepsLongerQwenCopyItCannotRead(t *testing.T) {
 			meta := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
 			require.NoError(t, os.WriteFile(meta, []byte("{}"), 0o600))
 			require.NoError(t, os.Chmod(meta, 0))
-			return live
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			live, backup := filepath.Join(t.TempDir(), "projects"), t.TempDir()
-			path := write(t, live, tc.path, id, 8)
-			write(t, backup, tc.path, id, 2)
+			path := write(t, live, tc.path, id, "/workspace/app", 8)
+			write(t, backup, tc.path, id, "/backup/app", 2)
 			// A rebuild that saves nothing is dropped, so it needs another session.
-			write(t, backup, "project/chats/"+other+".jsonl", other, 1)
+			write(t, backup, "project/chats/"+other+".jsonl", other, "/backup/app", 1)
 			database := openTestDB(t)
-			resync := func(roots ...string) int {
-				engine := NewEngine(t.Context(), database, EngineConfig{
-					AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: roots}, Machine: "local",
-				})
+			cfg := EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: {live, backup}}, Machine: "local",
+			}
+			resync := func() int {
+				engine := NewEngine(t.Context(), database, cfg)
 				t.Cleanup(engine.Close)
 				stats := engine.ResyncAll(t.Context(), nil)
 				assert.False(t, stats.Aborted, "%v", stats.Warnings)
 				engine.Close()
 				return len(messageContents(t, database, tc.session))
 			}
-			require.Equal(t, 8, resync(live, backup))
-			assert.Equal(t, 8, resync(tc.hide(t, live, path), backup))
+			require.Equal(t, 8, resync())
+			tc.hide(t, live, path, &cfg)
+			assert.Equal(t, 8, resync())
+			session, err := database.GetSessionFull(t.Context(), tc.session)
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, 8, session.MessageCount)
 		})
 	}
 }

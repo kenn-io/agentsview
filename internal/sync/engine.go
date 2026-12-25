@@ -390,6 +390,9 @@ type Engine struct {
 	// During a resync/rebuild it points at the original DB while
 	// e.db points at the fresh one; nil means e.db is the archive.
 	archiveStore db.Store
+	// longerArchived collects the IDs of sessions that a rebuild wrote from a
+	// shorter copy than the archived one; see restoreLongerCopies.
+	longerArchived *gosync.Map
 	// archiveRebuildIndex snapshots source ownership in the original archive
 	// for one rebuild; nil outside a rebuild, where e.db is queried instead.
 	archiveRebuildIndex *archiveRebuildIndex
@@ -2891,13 +2894,6 @@ func resyncSwapAbortReason(
 		stats.Failed == 0 &&
 		stats.cwdFilteredSessions > 0 &&
 		stats.filesOK == stats.cwdFilteredFiles+stats.parserExcludedFiles
-	// A session left out for its longer archived copy was read, parsed, and
-	// compared. That shows a working rebuild as well as a written session does,
-	// so it does not have to account for the other files. The orphan copy
-	// restores the longer copies.
-	longerCopiesOnly := stats.Synced == 0 &&
-		stats.Failed == stats.preservedRetryFailures &&
-		stats.longerCopiesKept > 0
 	switch {
 	case stats.Aborted:
 		if stats.abortCause != "" {
@@ -2915,7 +2911,6 @@ func resyncSwapAbortReason(
 		!deferredOnly &&
 		!excludedOnly &&
 		!cwdFilteredOnly &&
-		!longerCopiesOnly &&
 		!pushReservedOnly:
 		reason := fmt.Sprintf(
 			"the rebuild found %s but saved none (%d could not be read, %d wait for a retry)",
@@ -6824,7 +6819,6 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	)
 	dst.cwdFilteredSessions += src.cwdFilteredSessions
 	dst.cwdFilteredFiles += src.cwdFilteredFiles
-	dst.longerCopiesKept += src.longerCopiesKept
 	dst.CwdUpdated += src.CwdUpdated
 	dst.TitlesUpdated += src.TitlesUpdated
 	dst.LinksUpdated += src.LinksUpdated
@@ -8735,7 +8729,6 @@ func (e *Engine) syncProviderDBBackedAgent(
 				stats.RecordFailed()
 			}
 			stats.cwdFilteredSessions += outcome.cwdFiltered
-			stats.longerCopiesKept += outcome.longerCopiesKept
 		} else {
 			for _, pw := range pending {
 				if ctx.Err() != nil {
@@ -9352,7 +9345,6 @@ func (e *Engine) collectAndBatchWithOptions(
 			)
 			e.recordUnresolvedCodexForksAfterWrite(pending, outcome.written)
 			stats.cwdFilteredSessions += outcome.cwdFiltered
-			stats.longerCopiesKept += outcome.longerCopiesKept
 			progress.MessagesIndexed += outcome.writtenMessages
 			stats.messagesIndexed = progress.MessagesIndexed
 		}()
@@ -12300,9 +12292,7 @@ type writeBatchOutcome struct {
 	writtenMessages int
 	failedSessions  int
 	cwdFiltered     int
-	// longerCopiesKept counts writes left out for a longer copy in the archive.
-	longerCopiesKept int
-	written          []bool
+	written         []bool
 	// resolved includes actual writes plus user-excluded or trashed sessions.
 	// It stays separate from written so stats and baselines count real writes.
 	resolved []bool
@@ -12730,7 +12720,6 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.writtenMessages += written.writtenMessages
 			outcome.failedSessions += written.failedSessions
 			outcome.cwdFiltered += written.cwdFiltered
-			outcome.longerCopiesKept += written.longerCopiesKept
 			outcome.written[i] = written.written[0]
 			outcome.resolved[i] = written.resolved[0]
 			if written.err != nil {
@@ -12752,7 +12741,6 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
 			case sessionWriteLongerCopyKept:
-				outcome.longerCopiesKept++
 				outcome.resolved[i] = true
 				e.cacheLongerCopyKept(pw)
 			case sessionWritePreservedNeedsFullReparse:
@@ -13064,7 +13052,7 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
 	if appendOnlyTranscripts(pw.sess.Agent) {
-		kept, err := e.keepLongerCopy(ctx, &s, pw.sess.Agent)
+		kept, err := e.keepLongerCopy(ctx, &s)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
@@ -14073,7 +14061,6 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
 				case sessionWriteLongerCopyKept:
-					outcome.longerCopiesKept++
 					outcome.resolved[pendingIndex] = true
 					e.cacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:
