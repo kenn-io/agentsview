@@ -776,6 +776,19 @@ func TestCopiedTranscriptsDropUnrecoverableToolText(t *testing.T) {
 			want: "[Read: view_file]\n[Read: view_file]",
 		},
 		{
+			// Pre-upgrade Antigravity view_file headers used host filepath.Base on AbsolutePath.
+			name: "antigravity-legacy-windows-path-view-file", agent: "antigravity-cli", version: 282,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content: "[Read: " + filepath.Base(`C:\w\a.go`) + "]\n[Read: " + filepath.Base(`C:\w\b.go`) + "]",
+				ToolCalls: []ToolCall{
+					{ToolName: "view_file", Category: "Read", InputJSON: `{"AbsolutePath":"C:\\w\\a.go"}`},
+					{ToolName: "view_file", Category: "Read", InputJSON: `{"AbsolutePath":"C:\\w\\b.go"}`},
+				},
+			},
+			want: "[Read: view_file]\n[Read: view_file]",
+		},
+		{
 			name: "legacy-codex", agent: "codex", version: 104,
 			message: Message{Role: "user", Model: "model-a", Content: "unpaired agent result"},
 		},

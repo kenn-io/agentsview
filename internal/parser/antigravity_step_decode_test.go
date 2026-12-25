@@ -28,7 +28,7 @@ func TestAntigravityCLIReadPaths(t *testing.T) {
 	assert.Equal(t, "/w/a b.go", msg.ToolCalls[1].FilePath)
 	assert.Equal(t, `c:\w\win.go`, msg.ToolCalls[2].FilePath)
 	assert.Equal(t, `C:\w\back.go`, msg.ToolCalls[3].FilePath)
-	assert.Equal(t, "[Read: a.go]\n[Read: a b.go]\n[Read: win.go]\n[Read: back.go]", msg.Content)
+	assert.Equal(t, "[Read: a.go]\n[Read: a%20b.go]\n[Read: win.go]\n[Read: back.go]", msg.Content)
 }
 
 // TestDecodeAntigravityStepBodies pins how each gemini_coder.Step body

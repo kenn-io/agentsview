@@ -1966,20 +1966,9 @@ func antigravityToolCall(id, name, input string) ParsedToolCall {
 	return call
 }
 
-func agyLegacyViewFileRendering(category, name, inputJSON string) string {
-	if name != "view_file" || !gjson.Valid(inputJSON) {
-		return ""
-	}
-	uri := strings.TrimSpace(gjson.Get(inputJSON, "AbsolutePathURI").Str)
-	if uri == "" {
-		return ""
-	}
-	return formatToolHeader(category, filepath.Base(strings.TrimPrefix(uri, "file://")))
-}
-
 func agyToolDetail(call ParsedToolCall) string {
 	name, inputJSON := call.ToolName, call.InputJSON
-	if (name == "view_file" || name == "read_file") && call.FilePath != "" {
+	if name == "read_file" && call.FilePath != "" {
 		return piPersistedPathBase(call.FilePath)
 	}
 	if !strings.HasPrefix(strings.TrimSpace(inputJSON), "{") {
@@ -2005,6 +1994,11 @@ func agyToolDetail(call ParsedToolCall) string {
 		return ""
 	}
 	switch name {
+	case "view_file":
+		if p := getString("AbsolutePathURI", "AbsolutePath", "path"); p != "" {
+			p = strings.TrimPrefix(p, "file://")
+			return filepath.Base(p)
+		}
 	case "write_to_file", "replace_file_content", "multi_replace_file_content":
 		if p := getString("TargetFile", "file_path", "path"); p != "" {
 			return filepath.Base(p)
