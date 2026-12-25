@@ -41,8 +41,8 @@ func SeedTextMatch(t *testing.T, d *db.DB) {
 }
 
 // AssertTextMatch checks in-session search, session name search, and content
-// search in each of modes against every textmatch example, and that regex and
-// literal search find ligatureText as typed.
+// search in each of modes against every textmatch example, and that regex,
+// literal, and tool output search find ligatureText as typed.
 func AssertTextMatch(t *testing.T, store db.Store, modes ...string) {
 	t.Helper()
 	for _, mode := range []string{"regex", "literal"} {
@@ -52,6 +52,11 @@ func AssertTextMatch(t *testing.T, store db.Store, modes ...string) {
 		require.NoError(t, err, "%s as typed", mode)
 		assert.Len(t, page.Matches, 1, "%s as typed", mode)
 	}
+	page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+		Pattern: "o\ufb03ce", Project: "tm-typed", Sources: []string{"messages", "tool_result"}, Limit: 5,
+	})
+	require.NoError(t, err, "substring with tool output, as typed")
+	assert.Len(t, page.Matches, 1, "substring with tool output, as typed")
 	for i, e := range textmatchtest.Examples() {
 		name := fmt.Sprintf("example %d %+q in %+q", i, e.Query, e.Text)
 		text, named := fmt.Sprintf("tm-text-%d", i), fmt.Sprintf("tm-name-%d", i)

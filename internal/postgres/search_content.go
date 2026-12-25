@@ -322,8 +322,8 @@ func pgMessagesBranch(
 	}
 	// The CASE hides both arms from the trigram index, so narrow by what
 	// each arm's matches hold.
-	if folded := db.FoldedLiteral(f.Pattern); f.SearchToolOutput() && folded != "" {
-		contentPred = textMatch(d, dialogueColumn, pb, escapeLike(folded)) + " AND " + contentPred
+	if literal := db.TrimmedLiteral(f.Pattern); f.SearchToolOutput() && literal != "" {
+		contentPred = textMatch(d, dialogueColumn, pb, escapeLike(literal)) + " AND " + contentPred
 	}
 
 	source, contentPred := keywordSource(ctx, f, op, contentPred)

@@ -565,19 +565,11 @@ func (b *QueryBuilder) ContainsPredicate(col, pattern string) string {
 	if b.dialect.foldText == nil {
 		return b.CaseContainsPredicate(col, pattern)
 	}
-	like := "%" + EscapeLikePattern(pattern) + "%"
-	ph := b.Add(like)
+	ph := b.Add("%" + EscapeLikePattern(pattern) + "%")
 	if b.dialect.name == "postgres" {
 		ph += "::text"
 	}
-	folded := b.dialect.foldText(col) + " LIKE " + b.dialect.foldText(ph) +
-		b.likeEscape()
-	if b.dialect.name != "clickhouse" {
-		return folded
-	}
-	// ASCII text folds to its lowercase, which ILIKE matches far faster.
-	return "if(length(" + col + ") = lengthUTF8(" + col + "), " +
-		col + " ILIKE " + b.dialect.foldText(b.Add(like)) + ", " + folded + ")"
+	return b.dialect.foldText(col) + " LIKE " + b.dialect.foldText(ph) + b.likeEscape()
 }
 
 // sqliteContainsPredicate matches term in col with the Go function match. An

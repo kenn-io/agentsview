@@ -150,9 +150,3 @@ func (q messageFTSQuery) trigramQuery() string {
 	}
 	return ""
 }
-
-func uncasedUnspacedTerm(term string) bool {
-	return strings.IndexFunc(term, func(r rune) bool {
-		return r != 'ー' && !lexical.ContainsUnspaced(string(r))
-	}) < 0
-}

@@ -86,17 +86,6 @@ export interface PreparedSearchText {
 // A letter folds with the marks and Hangul jamo written after it.
 const FOLD_UNIT = /\P{ASCII}[\p{M}\u1160-\u11ff]*|\p{ASCII}\p{M}+/gu;
 const CASE_UNIT = /\P{ASCII}/gu;
-const foldedUnits = new Map<string, string>();
-
-function foldUnit(unit: string): string {
-  let folded = foldedUnits.get(unit);
-  if (folded === undefined) {
-    folded = foldText(unit);
-    if (foldedUnits.size >= 10000) foldedUnits.clear();
-    foldedUnits.set(unit, folded);
-  }
-  return folded;
-}
 
 /** Tool input and output are searched by letter case only; see blockKey. */
 export function foldsBlock(kind: string): boolean {
@@ -114,7 +103,7 @@ export function prepareSearchText(text: string, fold = true): PreparedSearchText
     const start = match.index;
     if (start > previous) parts.push(text.slice(previous, start).toLowerCase());
     const unit = match[0];
-    const replaced = fold ? foldUnit(unit) : unit.toLowerCase();
+    const replaced = fold ? foldText(unit) : unit.toLowerCase();
     parts.push(replaced);
     previous = start + unit.length;
     if (replaced.length !== unit.length) {
