@@ -3796,7 +3796,7 @@ END;
 CREATE TRIGGER IF NOT EXISTS tool_call_files_message AFTER UPDATE OF ordinal, timestamp ON messages
 WHEN OLD.ordinal IS NOT NEW.ordinal OR OLD.timestamp IS NOT NEW.timestamp BEGIN
     UPDATE tool_call_files SET ordinal = NEW.ordinal, timestamp = NEW.timestamp
-    WHERE tool_call_id IN (SELECT id FROM tool_calls WHERE message_id = NEW.id AND session_id = NEW.session_id);
+    WHERE tool_call_id IN (SELECT id FROM tool_calls WHERE message_id = NEW.id);
 END;`
 
 const toolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_files_v1' AND value = 1)

@@ -111,27 +111,65 @@ func TestRecentFileActivityOlderMetadataIndex(t *testing.T) {
 
 func TestRecentFileActivityPathJoinWithStaleStats(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	// Before importing many folders with shared filenames, most names were unique.
-	_, err := d.getWriter().Exec(ctx, `ANALYZE;
-		DELETE FROM sqlite_stat1 WHERE idx = 'idx_tool_call_files_activity';
+	for _, useCopy := range []bool{false, true} {
+		d := testDB(t)
+		ctx := t.Context()
+		// Before importing many folders with shared filenames, most names were unique.
+		table, index, stats := "tool_calls", "idx_tool_calls_category_file_path", "400000 80000 2 1 1 1 1 1"
+		if useCopy {
+			table, index, stats = "tool_call_files", "idx_tool_call_files_activity", "400000 80000 2 1 1 1 1 1 1"
+		}
+		_, err := d.getWriter().Exec(ctx, `ANALYZE;
+		DELETE FROM sqlite_stat1 WHERE idx = ?;
 		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
-			('tool_call_files', 'idx_tool_call_files_activity', '400000 80000 2 1 1 1 1 1 1'),
+			(?, ?, ?),
 			('sessions', 'idx_sessions_project', '16000 4000');
+		ANALYZE sqlite_schema;`, index, table, index, stats)
+		require.NoError(t, err)
+		reader, err := OpenReadOnly(ctx, d.Path())
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+		dialect := SQLiteQueryDialect()
+		dialect.fileActivityCopy = useCopy
+		b := NewQueryBuilder(dialect, 0)
+		p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
+		query := BuildRecentFileActivityQuery(p, b, b.Add(`[["p","/a","main.go","/a/main.go","/a/main.go"]]`))
+		plan := queryPlanOf(t, reader, query, b.Args()...)
+		assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*cwd=\?`, plan, "copy=%t", useCopy)
+	}
+}
+
+func TestRecentFileActivityMessageUpdatePlan(t *testing.T) {
+	t.Parallel()
+	w := testDB(t).getWriter()
+	ctx := t.Context()
+	// Stale statistics can make a session look cheaper than a message.
+	_, err := w.Exec(ctx, `ANALYZE;
+		DELETE FROM sqlite_stat1 WHERE tbl = 'tool_calls';
+		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
+			('tool_calls', 'idx_tool_calls_session', '400000 2'),
+			('tool_calls', 'idx_tool_calls_message', '400000 10');
 		ANALYZE sqlite_schema;`)
 	require.NoError(t, err)
-	reader, err := OpenReadOnly(ctx, d.Path())
+	var root int
+	require.NoError(t, w.QueryRow(ctx, "SELECT rootpage FROM sqlite_schema WHERE name = 'idx_tool_calls_message'").Scan(&root))
+	// EXPLAIN QUERY PLAN omits triggers. Inspect the indexes opened by the update.
+	rows, err := w.Query(ctx, "EXPLAIN UPDATE messages SET timestamp = ? WHERE id = ?", "2026-06-24T12:00:00Z", 1)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-
-	dialect := SQLiteQueryDialect()
-	dialect.fileActivityCopy = true
-	b := NewQueryBuilder(dialect, 0)
-	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
-	query := BuildRecentFileActivityQuery(p, b, b.Add(`[["p","/a","main.go","/a/main.go","/a/main.go"]]`))
-	plan := queryPlanOf(t, reader, query, b.Args()...)
-	assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*cwd=\?`, plan)
+	defer rows.Close()
+	var indexes []int
+	for rows.Next() {
+		var op string
+		var page int
+		var unused any
+		require.NoError(t, rows.Scan(&unused, &op, &unused, &page, &unused, &unused, &unused, &unused))
+		if op == "OpenRead" {
+			indexes = append(indexes, page)
+		}
+	}
+	require.NoError(t, rows.Err())
+	assert.Contains(t, indexes, root, "message update should use idx_tool_calls_message")
 }
 
 func TestRecentFileActivityCopy(t *testing.T) {
