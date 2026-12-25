@@ -11,9 +11,9 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/stringutil"
 	syncer "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/docbank/docbank"
+	"go.kenn.io/kit/textcut"
 )
 
 type drainRun struct {
@@ -260,7 +260,7 @@ func (m *Manager) drainAttachment(cfg config.ArchiveSource, progress syncer.Prog
 			}
 			if err != nil {
 				m.recordFailure(key, item.Target, err)
-				message := stringutil.SafeTruncate(err.Error(), maxSourceErrorBytes)
+				message := textcut.PrefixBytes(err.Error(), maxSourceErrorBytes)
 				recordErr := m.engine.RunExclusive(func() error { return m.database.RecordArchiveSourceError(m.ctx, item.Provenance, message) })
 				retErr = errors.Join(retErr, err, recordErr)
 				if errors.Is(err, docbank.ErrBackupRepositoryLocked) {

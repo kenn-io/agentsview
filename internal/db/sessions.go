@@ -1603,6 +1603,17 @@ func (db *DB) IsSessionExcluded(ctx context.Context, id string) bool {
 	return n == 1
 }
 
+// ExcludedSessionIDs returns every ID recorded as permanently deleted, which
+// includes the earlier IDs of a deleted session that was renamed.
+func (db *DB) ExcludedSessionIDs(ctx context.Context) ([]string, error) {
+	rows, err := db.getReader().QueryContext(ctx, "SELECT id FROM excluded_sessions")
+	if err != nil {
+		return nil, fmt.Errorf("listing excluded session ids: %w", err)
+	}
+	defer rows.Close()
+	return scanStrings(rows)
+}
+
 const sessionTrashedQuery = `SELECT EXISTS (
 	SELECT 1 FROM sessions
 	WHERE deleted_at IS NOT NULL AND (

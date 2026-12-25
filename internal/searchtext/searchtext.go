@@ -4,6 +4,10 @@ package searchtext
 
 import (
 	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
 	"iter"
 	"regexp"
 	"slices"
@@ -212,4 +216,41 @@ func termSpans(body, term string) ([][2]int, bool) {
 		return starts, true
 	}
 	return all, false
+}
+
+// PorterMatches returns the folded text SQLite's word index matches in body for
+// operand, using before and after, which body must not contain, to read
+// highlight(). It indexes body alone: highlight() on messages_fts would apply
+// the folded index's token positions to the stored text.
+func PorterMatches(ctx context.Context, tx *sql.Tx, body, operand, before, after string) ([]string, error) {
+	for _, stmt := range []string{
+		`CREATE VIRTUAL TABLE IF NOT EXISTS temp.snippet_fts
+			USING fts5(content, rendered, tokenize='porter unicode61')`,
+		`DELETE FROM snippet_fts`,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return nil, fmt.Errorf("preparing snippet index: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO snippet_fts(content, rendered)
+		SELECT folded, folded FROM (SELECT agentsview_fold_text(?) AS folded)`, body); err != nil {
+		return nil, fmt.Errorf("indexing snippet body: %w", err)
+	}
+	var marked string
+	err := tx.QueryRowContext(ctx, `SELECT highlight(snippet_fts, 1, ?, ?)
+		FROM snippet_fts WHERE snippet_fts MATCH ?`,
+		before, after, operand).Scan(&marked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("matching snippet body: %w", err)
+	}
+	var matches []string
+	for _, part := range strings.Split(marked, before)[1:] {
+		if text, _, ok := strings.Cut(part, after); ok && !slices.Contains(matches, text) {
+			matches = append(matches, text)
+		}
+	}
+	return matches, nil
 }

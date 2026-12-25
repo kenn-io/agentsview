@@ -159,7 +159,7 @@ func TestCodexForkStagedRetryKeepsPayloadsInScratch(t *testing.T) {
 	}
 }
 
-func TestCodexForkStagedRetainedResultsApplyImagePolicy(t *testing.T) {
+func TestCodexForkStagedRetainedResultsKeepImagesUnderDrop(t *testing.T) {
 	t.Parallel()
 	e, d, cp, _, meta := forkReviewEngine(t, 1, parser.AgentCodex)
 	e.toolResultImages = config.ToolResultImagesKeep
@@ -179,8 +179,7 @@ func TestCodexForkStagedRetainedResultsApplyImagePolicy(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, stored, 1)
 	require.Len(t, stored[0].ToolCalls, 1)
-	assert.NotContains(t, stored[0].ToolCalls[0].ResultContent, "data:image/png")
-	assert.Contains(t, stored[0].ToolCalls[0].ResultContent, `"type":"agentsview_image"`)
+	assert.Contains(t, stored[0].ToolCalls[0].ResultContent, "data:image/png")
 	require.Len(t, stored[0].ToolCalls[0].ResultEvents, 1)
-	assert.NotContains(t, stored[0].ToolCalls[0].ResultEvents[0].Content, "data:image/png")
+	assert.Contains(t, stored[0].ToolCalls[0].ResultEvents[0].Content, "data:image/png")
 }

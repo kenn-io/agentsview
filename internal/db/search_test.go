@@ -2006,6 +2006,7 @@ func TestSearchSnippetPassage(t *testing.T) {
 		{"most stemmed terms", "connected dropping", "a connection " + filler + "it dropped the connection", "<mark>dropped</mark> the <mark>connection</mark>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			d := testDB(t)
 			requireFTS(t, d)
 			insertSession(t, d, "passage", "project")
@@ -2026,6 +2027,7 @@ func TestSearchContentBooleanSnippetFolded(t *testing.T) {
 	seedSearchSession(t, d, "boolean", "project", [][2]string{{"user", strings.Repeat("unrelated padding ", 40) + "Straße."}})
 	for _, query := range []string{`"strasse"`, `"strasse" NOT absent`, `"missing" OR "strasse"`} {
 		t.Run(query, func(t *testing.T) {
+			t.Parallel()
 			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Mode: "fts", Pattern: query, SessionID: "boolean", Limit: 1})
 			require.NoError(t, err)
 			require.Len(t, page.Matches, 1)

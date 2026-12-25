@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // embeddableMessagePredicate matches messages the search surfaces: not
@@ -187,7 +188,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	args = append(args, builder.Args()...)
 	// image_candidates, then image_ranked with the message branch's filters.
 	args = append(args, termArgs...)
-	args = append(args, firstTerm)
+	args = append(args, firstTerm, firstTerm)
 	args = append(args, termArgs...)
 	args = append(args, builder.Args()...)
 	args = append(args, namePattern, namePattern)
@@ -206,7 +207,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		WITH msg_grouped AS (
 			SELECT m.session_id AS session_id,
 				argMin(
-					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 200), (toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1)),
+					tuple(m.ordinal, substringUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), 1, 201), (toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1)),
 						s.project, s.agent, s.machine, COALESCE(s.display_name, s.session_name, s.first_message, ''),
 						COALESCE(s.ended_at, s.started_at, s.created_at)),
 					tuple((toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1)) < 0, abs((toInt64(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?)) * if(positionCaseInsensitiveUTF8(if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content), ?) = 0, -1, 1))), m.ordinal, m.id)
@@ -221,7 +222,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			SELECT g.session_id AS session_id, g.winner.4 AS project, g.winner.5 AS agent, g.winner.6 AS machine,
 				g.winner.7 AS name, g.winner.8 AS session_ended_at,
 				g.winner.1 AS ordinal, g.winner.2 AS snippet,
-				1.0 AS rank, 1 AS match_priority, g.winner.3 AS match_pos
+				1.0 AS rank, 1 AS match_priority, g.winner.3 AS match_pos, toInt64(0) AS snippet_lead
 			FROM msg_grouped g
 		),
 		image_candidates AS (
@@ -233,8 +234,9 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			SELECT it.session_id AS session_id, s.project AS project, s.agent AS agent, s.machine AS machine,
 				COALESCE(s.display_name, s.session_name, s.first_message, '') AS name,
 				COALESCE(s.ended_at, s.started_at, s.created_at) AS session_ended_at,
-				it.message_ordinal AS ordinal, substringUTF8(it.text, greatest(1, positionCaseInsensitiveUTF8(it.text, ?) - 100), 200) AS snippet,
+				it.message_ordinal AS ordinal, substringUTF8(it.text, greatest(1, positionCaseInsensitiveUTF8(it.text, ?) - 132), 233) AS snippet,
 				1.0 AS rank, 2 AS match_priority, 0 AS match_pos,
+				least(32, greatest(0, toInt64(positionCaseInsensitiveUTF8(it.text, ?)) - 101)) AS snippet_lead,
 				ROW_NUMBER() OVER (
 					PARTITION BY it.session_id
 					ORDER BY it.message_ordinal ASC, it.call_index ASC, it.event_index ASC,
@@ -257,7 +259,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		),
 		image_matches AS (
 			SELECT session_id, project, agent, machine, name, session_ended_at,
-				ordinal, snippet, rank, match_priority, match_pos
+				ordinal, snippet, rank, match_priority, match_pos, snippet_lead
 			FROM image_ranked
 			WHERE rn = 1
 		),
@@ -280,7 +282,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 						THEN COALESCE(s.first_message, '')
 					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '')
 				END AS snippet,
-				1.0 AS rank, 2 AS match_priority, 0 AS match_pos
+				1.0 AS rank, 2 AS match_priority, 0 AS match_pos, toInt64(0) AS snippet_lead
 			FROM sessions s
 			WHERE s.id IN (SELECT id FROM name_candidates)
 				AND s.id IN (
@@ -298,7 +300,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 				)
 		)
 		SELECT session_id, project, agent, machine, name,
-			session_ended_at, ordinal, snippet, rank
+			session_ended_at, ordinal, snippet, rank, snippet_lead
 		FROM (
 			SELECT * FROM msg_matches
 			UNION ALL
@@ -316,9 +318,13 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	for rows.Next() {
 		var r db.SearchResult
 		var ended any
+		var lead int64
 		if err := rows.Scan(&r.SessionID, &r.Project, &r.Agent, &r.Machine, &r.Name,
-			&ended, &r.Ordinal, &r.Snippet, &r.Rank); err != nil {
+			&ended, &r.Ordinal, &r.Snippet, &r.Rank, &lead); err != nil {
 			return db.SearchPage{}, fmt.Errorf("scanning clickhouse search result: %w", err)
+		}
+		if r.Ordinal >= 0 { // name matches stay whole
+			r.Snippet = stringutil.RuneWindow(r.Snippet, int(lead), 200)
 		}
 		r.SessionEndedAt = formatDBTime(ended)
 		results = append(results, r)
@@ -783,7 +789,7 @@ func (s *Store) collectContentMatchesPass(
 // each escaped literal across result branches.
 func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 	for i := range literals {
-		literals[i].Text = stringutil.SafeTruncate(literals[i].Text, 512)
+		literals[i].Text = textcut.PrefixBytes(literals[i].Text, 512)
 	}
 	return literals
 }

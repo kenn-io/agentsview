@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -22,6 +23,7 @@ type preparedSessionWrite struct {
 	ingest.PreparedSession
 	codexForkState *db.CodexForkState
 	stagedToolKeys map[string]string
+	imagePolicy    config.ToolResultImages
 }
 
 const codexForkUnresolvedWarning = "Fork parent unavailable. Messages remain visible; unverified history may include parent replay, and its token usage is withheld until reconciliation."
@@ -55,6 +57,13 @@ func (e *Engine) codexForkProvenanceKey(session db.Session, message db.Message) 
 		}
 	}
 	return db.CodexForkMessageKey(message)
+}
+
+// codexForkSavedForComparison applies the image policy of the new read to a
+// saved message, so a prompt with a saved image matches itself read under drop.
+func (e *Engine) codexForkSavedForComparison(m db.Message) []db.Message {
+	messages, _ := e.projectToolResultImagesForPrepare([]db.Message{m})
+	return messages
 }
 
 // reconcileCodexFork keeps available content while the replay parent is absent.
@@ -239,7 +248,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			inheritedPrior[i] = true
 			continue
 		}
-		_, projected := e.db.ProjectSessionForStorage(c.Session, []db.Message{m})
+		_, projected := e.db.ProjectSessionForStorage(c.Session, e.codexForkSavedForComparison(m))
 		if len(projected) > 0 {
 			key, err = e.codexForkComparisonKey(projected[0])
 			if err != nil {

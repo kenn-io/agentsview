@@ -2546,7 +2546,7 @@
   "settings_tool_result_images_offload": "Offload",
   "settings_images_when_saving": "When saving",
   "settings_images_stored": "Stored images",
-  "settings_tool_result_images_hint": "Saved results keep their original image setting. Drop also removes pasted prompt images. Switching back to Keep won't restore removed images.",
+  "settings_tool_result_images_hint": "Saved results keep their original image setting, but sessions that a full resync reads again from source files get the current one. Drop also removes pasted prompt images. Switching back to Keep won't restore removed images.",
   "settings_tool_images_title": "Tool-result images",
   "settings_image_cleanup_intro": "Moving puts stored PNG, JPEG, WebP, and GIF images in separate files and keeps them viewable. Inline images in other formats stay in their tool results. Removing replaces images with placeholders.",
   "settings_image_cleanup_project_label": "Project contains",

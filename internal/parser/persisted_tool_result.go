@@ -5,46 +5,47 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/ctxio"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // readPersistedToolResultText reads a saved tool output from f and returns it
 // as markTruncatedPersistedToolResult cuts it. The file is read straight into
 // the string, which is sized from the file's length, so an output of several
-// megabytes is allocated once. limit is at most the 16 MiB cap, and reads stop
-// one byte past it.
-func readPersistedToolResultText(ctx context.Context, f *os.File, limit int64) (string, bool, error) {
+// megabytes is allocated once. limit is at most maxSize, and reads stop one rune
+// past it, so the cut sees a whole rune after the cap.
+func readPersistedToolResultText(ctx context.Context, f *os.File, limit int64, maxSize int) (string, bool, error) {
 	var text strings.Builder
 	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
-		text.Grow(int(min(info.Size(), limit+1)))
+		text.Grow(int(min(info.Size(), limit+utf8.UTFMax)))
 	}
-	r := io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, limit+1)
+	r := io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, limit+utf8.UTFMax)
 	if _, err := io.Copy(&text, r); err != nil {
 		return "", false, err
 	}
-	return capPersistedToolResultText(text.String(), limit)
+	return capPersistedToolResultText(text.String(), limit, maxSize)
 }
 
-// capPersistedToolResultText applies the 16 MiB cap to text read up to limit.
+// capPersistedToolResultText applies the maxSize cap to text read up to limit.
 // Text that outgrew a limit below the cap is unresolved: cutting it would store
 // partial content as the whole output.
-func capPersistedToolResultText(text string, limit int64) (string, bool, error) {
-	if int64(len(text)) > limit && limit < maxPersistedToolResultSize {
+func capPersistedToolResultText(text string, limit int64, maxSize int) (string, bool, error) {
+	if int64(len(text)) > limit && limit < int64(maxSize) {
 		return "", false, nil
 	}
-	return markTruncatedPersistedToolResult(text), true, nil
+	return markTruncatedPersistedToolResult(text, maxSize), true, nil
 }
 
 const persistedToolResultTruncatedSuffix = "\n\n[agentsview: persisted tool result truncated at 16 MiB]"
 
-// markTruncatedPersistedToolResult cuts text to maxPersistedToolResultSize and
+// markTruncatedPersistedToolResult cuts text to maxSize bytes and
 // appends a marker when it was longer.
-func markTruncatedPersistedToolResult(text string) string {
-	if len(text) <= maxPersistedToolResultSize {
+func markTruncatedPersistedToolResult(text string, maxSize int) string {
+	if len(text) <= maxSize {
 		return text
 	}
-	return stringutil.SafeTruncate(text, maxPersistedToolResultSize) +
+	return textcut.PrefixBytes(text, maxSize) +
 		persistedToolResultTruncatedSuffix
 }

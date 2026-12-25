@@ -35,7 +35,7 @@ import (
 
 	"github.com/ccoveille/go-safecast/v2"
 	"go.kenn.io/agentsview/internal/money"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // kiloLegacyDefaultDirs returns the platform-specific default
@@ -389,7 +389,7 @@ func parseKiloLegacySession(
 	}
 	sessionName := firstMsg
 	if len(sessionName) > 80 {
-		sessionName = stringutil.SafeTruncate(sessionName, 77) + "..."
+		sessionName = textcut.PrefixBytes(sessionName, 77) + "..."
 	}
 	if sessionName == "" {
 		sessionName = projectHint

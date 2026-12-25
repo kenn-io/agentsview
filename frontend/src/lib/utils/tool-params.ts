@@ -1,3 +1,5 @@
+import { truncate } from "./format.js";
+
 /** Extracts display metadata and fallback content from tool call input_json. */
 
 export interface MetaTag {
@@ -37,13 +39,6 @@ function pathMetaValue(value: unknown): Pick<MetaTag, "value" | "displayValue"> 
   const canonical = paramText(value);
   const displayValue = pathDisplayValue(canonical);
   return displayValue === canonical ? { value: canonical } : { value: canonical, displayValue };
-}
-
-export function truncate(s: string, max: number): string {
-  if (s.length <= max) return s;
-  // A code point above U+FFFF starting at max - 1 spans the cut, so drop it whole.
-  const end = (s.codePointAt(max - 1) ?? 0) > 0xffff ? max - 1 : max;
-  return s.slice(0, end) + "\u2026";
 }
 
 type Params = Record<string, unknown>;

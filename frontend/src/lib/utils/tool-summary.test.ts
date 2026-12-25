@@ -660,7 +660,7 @@ describe("summarizeToolCall", () => {
             input_json: JSON.stringify({ file_path: path }),
           }),
         ),
-      ).toBe(path.slice(0, 100) + "…");
+      ).toBe(path.slice(0, 99) + "…");
     });
 
     it("preserves short and root-marked absolute paths", () => {

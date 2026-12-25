@@ -3,6 +3,9 @@ package friction
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"unicode/utf8"
+
+	"golang.org/x/exp/utf8string"
 )
 
 const titleContextRunes = 80
@@ -12,22 +15,28 @@ const titleContextRunes = 80
 func (s Signal) Title() string {
 	switch s.Kind {
 	case KindCorrection:
-		return "[friction/correction] " + s.SubjectID + ": " + TruncateRunes(s.Text, titleContextRunes)
+		return "[friction/correction] " + s.SubjectID + ": " + titleCut(s.Text)
 	case KindError:
-		return "[friction/error] " + s.ToolName + ": " + TruncateRunes(s.Text, titleContextRunes)
+		return "[friction/error] " + s.ToolName + ": " + titleCut(s.Text)
 	case KindWorkaround:
-		return "[friction/workaround] " + s.Label + ": " + TruncateRunes(s.Text, titleContextRunes)
+		return "[friction/workaround] " + s.Label + ": " + titleCut(s.Text)
 	case KindPattern:
-		return "[friction/pattern] " + s.SubjectID + ": " + TruncateRunes(s.Text, titleContextRunes)
+		return "[friction/pattern] " + s.SubjectID + ": " + titleCut(s.Text)
 	case KindDeferral:
-		return "[friction/deferral] " + s.SubjectID + ": " + TruncateRunes(s.Label, titleContextRunes)
+		return "[friction/deferral] " + s.SubjectID + ": " + titleCut(s.Label)
 	case KindFrustration:
-		return "[friction/frustration] " + s.SubjectID + ": " + TruncateRunes(s.Text, titleContextRunes)
+		return "[friction/frustration] " + s.SubjectID + ": " + titleCut(s.Text)
 	case KindInterruption:
 		return "[friction/interruption] " + s.SubjectID
 	default:
 		return "[friction/" + string(s.Kind) + "] " + s.SubjectID
 	}
+}
+
+// titleCut cuts by code points and is exempt from whole-character shortening:
+// Fingerprint hashes the title, and that hash is a pattern's stored identity.
+func titleCut(s string) string {
+	return utf8string.NewString(s).Slice(0, min(titleContextRunes, utf8.RuneCountInString(s)))
 }
 
 // Fingerprint is the full SHA-256 hash of the deterministic title.

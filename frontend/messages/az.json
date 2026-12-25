@@ -2523,7 +2523,7 @@
   "settings_tool_result_images_offload": "Ayrıca saxla",
   "settings_images_when_saving": "Saxlayarkən",
   "settings_images_stored": "Saxlanılmış şəkillər",
-  "settings_tool_result_images_hint": "Saxlanmış nəticələr ilkin şəkil ayarını saxlayır. Sil seçimi sorğulara yapışdırılmış şəkillərə də aiddir. Saxla seçiminə qayıtmaq silinən şəkilləri bərpa etmir.",
+  "settings_tool_result_images_hint": "Saxlanmış nəticələr ilkin şəkil ayarını saxlayır, lakin tam yenidən sinxronlaşdırmanın mənbə fayllarından yenidən oxuduğu sessiyalara cari ayar tətbiq olunur. Sil seçimi sorğulara yapışdırılmış şəkillərə də aiddir. Saxla seçiminə qayıtmaq silinən şəkilləri bərpa etmir.",
   "settings_tool_images_title": "Alət nəticələrindəki şəkillər",
   "settings_image_cleanup_intro": "Köçürmə saxlanılmış PNG, JPEG, WebP və GIF şəkillərini ayrıca fayllara qoyur və onlara baxmaq mümkün qalır. Digər formatlardakı daxili şəkillər alət nəticələrində qalır. Silmək şəkilləri yer tutucularla əvəz edir.",
   "settings_image_cleanup_project_label": "Layihə adında olan mətn",

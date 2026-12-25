@@ -1,6 +1,7 @@
 <!-- ABOUTME: Renders a collapsible tool call block with metadata tags and content. -->
 <!-- ABOUTME: Supports Task tool calls with inline subagent conversation expansion. -->
 <script lang="ts">
+  import { truncate } from "../../utils/format.js";
   import { onDestroy, type Snippet } from "svelte";
   import type { DbToolCall as ToolCall } from "../../api/generated/index.js";
   import DocbankMatches from "./DocbankMatches.svelte";
@@ -124,13 +125,13 @@
     const rc = previewResult(toolCall?.result_content ?? "");
     if (!rc) return "";
     const nl = rc.indexOf("\n");
-    return (nl === -1 ? rc : rc.slice(0, nl)).slice(0, 100);
+    return truncate(nl === -1 ? rc : rc.slice(0, nl), 100);
   });
   let historyPreviewLine = $derived.by(() => {
     const last = resultEvents[resultEvents.length - 1];
     if (!last) return "";
     const stored = toolCall?.result_events?.[last.rawIndex]?.content ?? "";
-    return `${last.status}: ${previewResult(stored).split("\n")[0]}`.slice(0, 100);
+    return truncate(`${last.status}: ${previewResult(stored).split("\n")[0]}`, 100);
   });
   let inputParams = $derived(parseToolInput(toolCall?.input_json).params);
   let imageAlt = $derived.by(() => {
@@ -145,7 +146,7 @@
     return match ? { path: match[1], add: match[2], del: match[3] ?? null } : null;
   });
   let structuredSummaryTitle = $derived(toolCall ? summarizeToolCallPath(toolCall) : null);
-  let legacyPreview = $derived(content.split("\n")[0]?.slice(0, 100) ?? "");
+  let legacyPreview = $derived(truncate(content.split("\n")[0] ?? "", 100));
 
   // Display and search share this source; copy retains the complete payload.
   let resolvedInput = $derived(resolveToolInput(toolCall, content));

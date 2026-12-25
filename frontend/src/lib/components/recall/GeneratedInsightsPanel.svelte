@@ -275,13 +275,19 @@
     return "";
   }
 
+  let dateRefreshTimer: ReturnType<typeof setInterval> | undefined;
+
   onMount(() => {
+    insights.refreshDefaultDates();
+    // Polled because a midnight timeout runs late after sleep or a clock change.
+    dateRefreshTimer = setInterval(() => insights.refreshDefaultDates(), 1000);
     sessions.refreshFilterOptions();
     void insights.load();
   });
 
   onDestroy(() => {
     insights.cancelInFlightReads();
+    clearInterval(dateRefreshTimer);
     clearTimeout(copiedInsightLinkTimer);
   });
 
@@ -507,7 +513,7 @@
                 </div>
               {/if}
             </div>
-            <p>{insights.selectedTask.error || insights.selectedTask.phase}</p>
+            <p class="task-message">{insights.selectedTask.error || insights.selectedTask.phase}</p>
           {:else if insights.selectedItem}
             <div class="generated-detail-head">
               <div class="generated-meta">
@@ -816,6 +822,11 @@
   :global(.generated-detail) article {
     min-height: 100%;
     padding: 1rem 1.15rem;
+  }
+
+  .task-message {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .generated-detail-head {

@@ -3,7 +3,6 @@ package db
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"math"
 	"regexp"
@@ -15,10 +14,10 @@ import (
 
 	"go.kenn.io/kit/search/lexical"
 	"go.kenn.io/kit/search/textmatch"
+	"go.kenn.io/kit/textcut"
 
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/searchtext"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -564,42 +563,6 @@ func markSnippet(body, phrase, query string, indexed func(operand string) []stri
 	}, snippetPassage, snippetOpen, snippetClose)
 }
 
-// porterMatches returns the folded text SQLite's word index matches in body for
-// operand. It indexes body alone: highlight() on messages_fts would apply the
-// folded index's token positions to the stored text.
-func porterMatches(ctx context.Context, tx *sql.Tx, body, operand string) ([]string, error) {
-	for _, stmt := range []string{
-		`CREATE VIRTUAL TABLE IF NOT EXISTS temp.snippet_fts
-			USING fts5(content, rendered, tokenize='porter unicode61')`,
-		`DELETE FROM snippet_fts`,
-	} {
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return nil, fmt.Errorf("preparing snippet index: %w", err)
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO snippet_fts(content, rendered)
-		SELECT folded, folded FROM (SELECT agentsview_fold_text(?) AS folded)`, body); err != nil {
-		return nil, fmt.Errorf("indexing snippet body: %w", err)
-	}
-	var marked string
-	err := tx.QueryRowContext(ctx, `SELECT highlight(snippet_fts, 1, ?, ?)
-		FROM snippet_fts WHERE snippet_fts MATCH ?`,
-		snippetOpen, snippetClose, operand).Scan(&marked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("matching snippet body: %w", err)
-	}
-	var matches []string
-	for _, part := range strings.Split(marked, snippetOpen)[1:] {
-		if text, _, ok := strings.Cut(part, snippetClose); ok && !slices.Contains(matches, text) {
-			matches = append(matches, text)
-		}
-	}
-	return matches, nil
-}
-
 // boundSnippet preserves the highlight at offset mark while bounding the complete markup.
 func boundSnippet(s string, mark int) string {
 	rendered := snippetMarkup.Replace(s)
@@ -616,7 +579,7 @@ func boundSnippet(s string, mark int) string {
 		start = 0
 	}
 	// Rendered markup is valid UTF-8 and has the same byte lengths as the delimiters.
-	cut := len(stringutil.SafeTruncate(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
+	cut := len(textcut.PrefixBytes(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
 	w := s[start : start+cut]
 	if i := strings.LastIndexByte(w, 0xff); i >= 0 && !strings.HasPrefix(w[i:], snippetOpen) && !strings.HasPrefix(w[i:], snippetClose) {
 		w = w[:i]
@@ -1148,7 +1111,7 @@ func (db *DB) searchAttempt(
 				return nil
 			}
 			var matches []string
-			matches, matchErr = porterMatches(ctx, tx, r.Snippet, operand)
+			matches, matchErr = searchtext.PorterMatches(ctx, tx, r.Snippet, operand, snippetOpen, snippetClose)
 			return matches
 		})
 		if matchErr != nil {
