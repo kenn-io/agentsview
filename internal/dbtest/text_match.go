@@ -10,8 +10,12 @@ import (
 	"go.kenn.io/kit/search/textmatch/textmatchtest"
 )
 
+// ligatureText has a character the mirrors' folds keep and textmatch expands.
+const ligatureText = "the o\ufb03ce door"
+
 // SeedTextMatch writes, for each textmatch example, a session holding its text
-// as a message and another holding it as the session's name.
+// as a message and another holding it as the session's name. It also writes a
+// session holding ligatureText.
 func SeedTextMatch(t *testing.T, d *db.DB) {
 	t.Helper()
 	for i, e := range textmatchtest.Examples() {
@@ -28,12 +32,26 @@ func SeedTextMatch(t *testing.T, d *db.DB) {
 			}}))
 		}
 	}
+	SeedSession(t, d, "tm-typed", "tm-typed", func(session *db.Session) {
+		session.UserMessageCount = 2
+	})
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "tm-typed", []db.Message{{
+		SessionID: "tm-typed", Role: "user", Content: ligatureText,
+	}}))
 }
 
 // AssertTextMatch checks in-session search, session name search, and content
-// search in each of modes against every textmatch example.
+// search in each of modes against every textmatch example, and that regex and
+// literal search find ligatureText as typed.
 func AssertTextMatch(t *testing.T, store db.Store, modes ...string) {
 	t.Helper()
+	for _, mode := range []string{"regex", "literal"} {
+		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{
+			Pattern: "o\ufb03ce", Mode: mode, Project: "tm-typed", Limit: 5,
+		})
+		require.NoError(t, err, "%s as typed", mode)
+		assert.Len(t, page.Matches, 1, "%s as typed", mode)
+	}
 	for i, e := range textmatchtest.Examples() {
 		name := fmt.Sprintf("example %d %+q in %+q", i, e.Query, e.Text)
 		text, named := fmt.Sprintf("tm-text-%d", i), fmt.Sprintf("tm-name-%d", i)

@@ -611,7 +611,7 @@ func (b *QueryBuilder) RegexLiteralFilter(col string, texts []RegexText, ordinar
 	contains := b.CaseContainsPredicate
 	if ordinary && b.dialect.foldText != nil {
 		contains = func(col, text string) string {
-			return b.ContainsPredicate(col, FoldedLiteral(text))
+			return b.ContainsPredicate(col, TrimmedLiteral(text))
 		}
 	}
 	var filter strings.Builder

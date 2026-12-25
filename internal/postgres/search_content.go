@@ -718,11 +718,11 @@ func pgTextPrefilterClause(d db.QueryDialect, col string, lit []db.RegexText, pb
 	}
 	clauses := []string{col + " IS NOT NULL"}
 	for _, text := range lit {
-		folded := db.FoldedLiteral(text.Text)
-		if folded == "" {
+		literal := db.TrimmedLiteral(text.Text)
+		if literal == "" {
 			continue
 		}
-		clause := textMatch(d, col, pb, escapeLike(folded))
+		clause := textMatch(d, col, pb, escapeLike(literal))
 		if text.Decoded {
 			alternatives := []string{clause}
 			for _, alt := range db.LiteralEscapedText {

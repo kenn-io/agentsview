@@ -72,12 +72,19 @@ func SourceSpan(location, text, pattern string) (int, int, bool) {
 	return TextSpan(text, pattern)
 }
 
-// FoldedLiteral returns textmatch.Fold of the part of an as-typed literal that
-// every folded text holding the literal also holds, for narrowing a regex or
-// literal search through folded indexes. A neighboring mark can change the
-// letter at either edge (и followed by U+0306 is й), so an edge other than an
-// ASCII letter or digit is dropped.
+// FoldedLiteral returns textmatch.Fold of TrimmedLiteral(literal), for SQLite,
+// whose folded indexes are written by textmatch.
 func FoldedLiteral(literal string) string {
+	return textmatch.Fold(TrimmedLiteral(literal))
+}
+
+// TrimmedLiteral returns the part of an as-typed literal whose fold every folded
+// text holding the literal also holds, for narrowing a regex or literal search
+// through folded indexes. A neighboring mark can change the letter at either
+// edge (и followed by U+0306 is й), so an edge other than an ASCII letter or
+// digit is dropped. The mirrors fold the result themselves: their fold differs
+// from textmatch's on some characters, such as ligatures.
+func TrimmedLiteral(literal string) string {
 	plain := func(c byte) bool {
 		return c < utf8.RuneSelf && (unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)))
 	}
@@ -108,7 +115,7 @@ func FoldedLiteral(literal string) string {
 			literal = literal[:i]
 		}
 	}
-	return textmatch.Fold(literal)
+	return literal
 }
 
 // The mirrors write textmatch.Fold with server built-ins, so their indexes can

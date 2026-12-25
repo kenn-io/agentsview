@@ -556,7 +556,7 @@ func contentLookup(f db.ContentSearchFilter) contentLookups {
 	if f.Mode == "fts" {
 		literals = db.FTSTerms(db.PrepareFTSQuery(f.Pattern))
 	}
-	trimmed := foldedLiterals(literals)
+	trimmed := trimmedLiterals(literals)
 	return contentLookups{
 		text:  foldedLookup(literals, len(literals)),
 		image: foldedLookup(trimmed, len(trimmed)),
@@ -564,12 +564,12 @@ func contentLookup(f db.ContentSearchFilter) contentLookups {
 	}
 }
 
-// foldedLiterals trims literals matched as typed for a fold index; see
-// db.FoldedLiteral.
-func foldedLiterals(literals []string) []string {
+// trimmedLiterals trims literals matched as typed for a fold index; see
+// db.TrimmedLiteral.
+func trimmedLiterals(literals []string) []string {
 	trimmed := make([]string, len(literals))
 	for i, literal := range literals {
-		trimmed[i] = db.FoldedLiteral(literal)
+		trimmed[i] = db.TrimmedLiteral(literal)
 	}
 	return trimmed
 }
@@ -796,7 +796,7 @@ func (s *Store) collectContentMatches(
 			required = append(required, db.LiteralEscapedText...)
 		}
 	}
-	trimmed := foldedLiterals(required)
+	trimmed := trimmedLiterals(required)
 	ordinary := foldedLookup(trimmed, atLeast)
 	lookups := contentLookups{text: ordinary, image: ordinary, tool: textLookup(required, atLeast)}
 	scopeWhere, scopeArgs := contentScope(f, contentLookups{})
