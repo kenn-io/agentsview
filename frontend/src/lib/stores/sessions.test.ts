@@ -4929,6 +4929,87 @@ describe("SessionsStore live refresh", () => {
     }
   });
 
+  // Two listed pages; `first` is what the server now returns for page 1.
+  function mockTwoPages(...first: SkinnySessionRow[]) {
+    api.getSidebarSessionIndex.mockImplementation(async ({ cursor }: { cursor?: string }) =>
+      cursor
+        ? { sessions: [makeSkinnyRow({ id: "older" })], total: 2, next_cursor: "page-3" }
+        : { sessions: first, total: 2, next_cursor: "page-2" },
+    );
+  }
+
+  async function loadTwoPages(sessions: ReturnType<typeof createSessionsStore>) {
+    mockTwoPages(makeSkinnyRow({ id: "newer" }));
+    await sessions.load();
+    await sessions.loadMore();
+    api.getSidebarSessionIndex.mockClear();
+  }
+
+  it("keeps every loaded page through a live refresh", async () => {
+    vi.useFakeTimers();
+    let receive!: (event: { scope: string }) => void;
+    const spy = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
+      receive = fn as (event: { scope: string }) => void;
+      return () => {};
+    });
+    events.settleStartup();
+    const sessions = createSessionsStore();
+    const detach = sessions.attachSidebar();
+    try {
+      await loadTwoPages(sessions);
+      mockTwoPages(makeSkinnyRow({ id: "newer", message_count: 5 }));
+      receive({ scope: "sessions" });
+      await vi.advanceTimersByTimeAsync(300);
+
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "older"]);
+      expect(sessions.sessions[0]!.message_count).toBe(5);
+      expect(sessions.nextCursor).toBe("page-3");
+    } finally {
+      detach();
+      spy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("rereads both loaded pages when page 1 gains a subagent", async () => {
+    const sessions = createSessionsStore();
+    await loadTwoPages(sessions);
+    mockTwoPages(
+      makeSkinnyRow({ id: "newer" }),
+      makeSkinnyRow({ id: "child", parent_session_id: "newer", relationship_type: "subagent" }),
+    );
+
+    await sessions.load();
+
+    expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "child", "older"]);
+  });
+
+  it("starts again from page 1 after a filter change", async () => {
+    const sessions = createSessionsStore();
+    await loadTwoPages(sessions);
+    sessions.filters.agent = "codex";
+
+    await sessions.load();
+
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
+  });
+
+  it("rereads both recently active pages after the clock moves", async () => {
+    vi.useFakeTimers();
+    try {
+      const sessions = createSessionsStore();
+      sessions.filters.recentlyActive = true;
+      await loadTwoPages(sessions);
+      vi.advanceTimersByTime(60_000);
+
+      await sessions.load();
+
+      expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each(["sessions", "sync"])(
     "shows a session restored in another tab after a coalesced %s notification",
     async (scope) => {

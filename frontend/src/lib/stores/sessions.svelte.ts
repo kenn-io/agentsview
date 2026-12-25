@@ -113,6 +113,9 @@ class SessionsStore {
   sidebarLoadError: string | null = $state(null);
   // The failure came from a later page, so Retry repeats that page.
   private sidebarPageFailed = false;
+  // The filters behind the listed rows, and the pages read for them.
+  private listedFilters = "";
+  private listedPages = 0;
   #savedFilters = loadSavedFilters();
   private filterPersistenceHeld = false;
   filters: Filters = $state(this.#savedFilters.filters);
@@ -440,6 +443,9 @@ class SessionsStore {
     const version = ++this.loadVersion;
     const indexVersion = this.sidebarIndexVersion + 1;
     const renamedDuringLoad = new Map<string, string | undefined>();
+    // active_since follows the clock, so only whether it is set names the list.
+    const filters = JSON.stringify({ ...params, active_since: !!params.active_since });
+    const depth = filters === this.listedFilters ? this.listedPages : 1;
     // Keep the existing list visible during reloads, but mark
     // loading=true so large filter expansions expose that more
     // pages are still being fetched after page 1 is published.
@@ -451,15 +457,29 @@ class SessionsStore {
         this.firstReadWaiting = false;
       }
       this.inFlightLoadRenames.add(renamedDuringLoad);
-      const index = await SessionsService.getApiV1SessionsSidebarIndex(params, { signal });
+      let index = await SessionsService.getApiV1SessionsSidebarIndex(params, { signal });
       if (this.loadVersion !== version) return;
+      // Reread every listed page before publishing, so the list never
+      // shrinks midway. A session can move between pages while they're read.
+      const listed = new Map(index.sessions.map((row) => [row.id, row]));
+      let pages = 1;
+      for (; pages < depth && index.next_cursor; pages++) {
+        index = await SessionsService.getApiV1SessionsSidebarIndex(
+          { ...params, cursor: index.next_cursor },
+          { signal },
+        );
+        if (this.loadVersion !== version) return;
+        for (const row of index.sessions) listed.set(row.id, row);
+      }
 
       this.sidebarIndexVersion = indexVersion;
       this.hydratedSessionsByVersion.set(indexVersion, new Map());
       this.sidebarHydrationEpochByVersion.set(indexVersion, 0);
       this.pruneSidebarHydrationVersions(indexVersion);
-      const rows = index.sessions.map((row) => this.sidebarRowWithRenames(row, renamedDuringLoad));
-      this.sidebarIndexIds = new Set(index.sessions.map((row) => row.id));
+      const rows = Array.from(listed.values(), (row) =>
+        this.sidebarRowWithRenames(row, renamedDuringLoad),
+      );
+      this.sidebarIndexIds = new Set(listed.keys());
       this.sidebarIndexIdsVersion = indexVersion;
       const activeId = this.activeSessionId;
       const kept = activeId ? this.byId.get(activeId) : undefined;
@@ -470,6 +490,8 @@ class SessionsStore {
       }
       this.nextCursor = index.next_cursor ?? null;
       this.total = index.total;
+      this.listedFilters = filters;
+      this.listedPages = pages;
       void this.refreshArchiveEmpty(version);
       this.sidebarLoadError = null;
       this.sidebarPageFailed = false;
@@ -656,6 +678,7 @@ class SessionsStore {
         ...appended,
       ]);
       this.nextCursor = index.next_cursor ?? null;
+      this.listedPages++;
       this.total = index.total;
       if (this.sidebarPageFailed) {
         this.sidebarLoadError = null;
