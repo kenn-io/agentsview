@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathenv"
 )
 
 // Opener represents an application that can open a project directory.
@@ -249,7 +250,7 @@ func findOpeners(candidates []openerCandidate) []Opener {
 			if isAppBundle(bin) {
 				_, err = os.Stat(bin)
 			} else {
-				path, err = exec.LookPath(bin)
+				path, err = pathenv.LookPath(bin)
 			}
 			if err != nil {
 				continue
