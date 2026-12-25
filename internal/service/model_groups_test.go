@@ -45,13 +45,13 @@ func TestModelGroupsGroupDaily(t *testing.T) {
 			name: "aggregate tokens and costs",
 			daily: []db.DailyUsageEntry{
 				{Date: "2024-06-01", ModelBreakdowns: []db.ModelBreakdown{
-					{ModelName: "a", InputTokens: 1, OutputTokens: 2, CacheCreationTokens: 3, CacheReadTokens: 4, Cost: money.Money{Microdollars: 11}},
+					{ModelName: "a", Unpriced: true, InputTokens: 1, OutputTokens: 2, CacheCreationTokens: 3, CacheReadTokens: 4, Cost: money.Money{Microdollars: 11}},
 					{ModelName: "b", InputTokens: 10, OutputTokens: 20, CacheCreationTokens: 30, CacheReadTokens: 40, Cost: money.Money{Microdollars: 22}},
 				}},
 				{Date: "2024-06-02", ModelBreakdowns: []db.ModelBreakdown{{ModelName: "b", InputTokens: 5, Cost: money.Money{Microdollars: 7}}}},
 			},
 			breakdowns: [][]db.ModelBreakdown{
-				{{ModelName: "group", InputTokens: 11, OutputTokens: 22, CacheCreationTokens: 33, CacheReadTokens: 44, Cost: money.Money{Microdollars: 33}}},
+				{{ModelName: "group", Unpriced: true, InputTokens: 11, OutputTokens: 22, CacheCreationTokens: 33, CacheReadTokens: 44, Cost: money.Money{Microdollars: 33}}},
 				{{ModelName: "group", InputTokens: 5, Cost: money.Money{Microdollars: 7}}},
 			},
 			models: []string{"group"},

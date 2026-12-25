@@ -4666,3 +4666,17 @@ func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
 	dbtest.WriteTestFile(t, source, bytes.Join(lines[:4], nil))
 	check("completed", 3)
 }
+
+func TestUpgradeFrom137AcrossAllParserScopes(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "PRAGMA user_version=137")
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	upgraded, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, upgraded.Close())
+}

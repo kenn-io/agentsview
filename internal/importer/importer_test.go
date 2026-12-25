@@ -865,7 +865,7 @@ func TestImportChatGPTRejectsShorterOrDivergentHistory(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, stats.Errors)
 			assert.Zero(t, stats.Updated)
-			assert.Equal(t, []ImportRefusal{{SessionID: "chatgpt:cg-1", Reason: tc.reason}}, stats.Refusals)
+			assertImportRefusal(t, stats, "chatgpt:cg-1", tc.reason)
 			after, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
 			require.NoError(t, err)
 			assert.Equal(t, before, after)
@@ -1028,7 +1028,7 @@ func TestImportChatGPTReimportConvertsOlderParse(t *testing.T) {
 			require.Len(t, after, 2)
 			assert.Equal(t, before.ID, after[1].ID)
 			if tc.refuse {
-				assert.Equal(t, []ImportRefusal{{SessionID: "chatgpt:cg-1", Reason: RefusalDiverged}}, stats.Refusals)
+				assertImportRefusal(t, stats, "chatgpt:cg-1", RefusalDiverged)
 				assert.Equal(t, tc.stored, after[1].Content)
 				return
 			}
@@ -1198,7 +1198,7 @@ func TestImportChatGPTReimportKeepsLegacyEmptyReplies(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(changed), 0o644))
 	stats, err = ImportChatGPT(ctx, d, dir, assets, nil)
 	require.NoError(t, err)
-	assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalDiverged}}, stats.Refusals)
+	assertImportRefusal(t, stats, id, RefusalDiverged)
 	rows, err := d.GetAllMessages(ctx, id)
 	require.NoError(t, err)
 	assert.Equal(t, after, rows)
@@ -1341,7 +1341,7 @@ func TestImportClaudeAIRejectsShorterExport(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Errors)
 	assert.Zero(t, stats.Updated)
-	assert.Equal(t, []ImportRefusal{{SessionID: "claude-ai:import-test-001", Reason: RefusalShorterExport}}, stats.Refusals)
+	assertImportRefusal(t, stats, "claude-ai:import-test-001", RefusalShorterExport)
 
 	after, err := d.GetAllMessages(ctx, "claude-ai:import-test-001")
 	require.NoError(t, err)
@@ -1900,7 +1900,7 @@ func TestImportChatGPTFailedFillKeepsSessionRow(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(renamed), 0o644))
 	stats, _ := ImportChatGPT(ctx, failFillStore{d}, dir, assetsDir, nil)
 	assert.Equal(t, 1, stats.Errors)
-	assert.Equal(t, []ImportRefusal{{SessionID: "chatgpt:cg-tool", Reason: RefusalTransient}}, stats.Refusals)
+	assertImportRefusal(t, stats, "chatgpt:cg-tool", RefusalTransient)
 
 	after, err := d.GetSession(ctx, "chatgpt:cg-tool")
 	require.NoError(t, err)
@@ -2067,7 +2067,7 @@ func TestImportStatsRecord(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var stats ImportStats
 			stats.record("s1", importNew, tc.err)
-			assert.Equal(t, ImportStats{Errors: 1, Refusals: []ImportRefusal{{SessionID: "s1", Reason: tc.want}}}, stats)
+			assert.Equal(t, ImportStats{Errors: 1, Refusals: []ImportRefusal{{SessionID: "s1", Reason: tc.want, Detail: tc.err.Error()}}}, stats)
 		})
 	}
 
@@ -2087,7 +2087,7 @@ func TestImportClaudeAIReportsTrashedSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Errors)
 	assert.Zero(t, stats.Skipped)
-	assert.Equal(t, []ImportRefusal{{SessionID: "claude-ai:import-test-001", Reason: RefusalTrashed}}, stats.Refusals)
+	assertImportRefusal(t, stats, "claude-ai:import-test-001", RefusalTrashed)
 	full, err := d.GetSessionFull(ctx, "claude-ai:import-test-001")
 	require.NoError(t, err)
 	require.NotNil(t, full)
@@ -2490,8 +2490,8 @@ func TestImportChatGPTReplaceOnlyListedRefusals(t *testing.T) {
 	stats := f.importWith(t, f.d, "chatgpt:cg-a", "chatgpt:cg-d", "chatgpt:not-in-export")
 	assert.Equal(t, 2, stats.Updated, "the listed replacement and the listed append")
 	assert.Equal(t, []ImportRefusal{
-		{SessionID: "chatgpt:cg-b", Reason: RefusalDiverged},
-		{SessionID: "chatgpt:cg-c", Reason: RefusalShorterExport},
+		{SessionID: "chatgpt:cg-b", Reason: RefusalDiverged, Detail: "export history diverges from the archived messages"},
+		{SessionID: "chatgpt:cg-c", Reason: RefusalShorterExport, Detail: "export has 2 messages, archive has 3"},
 	}, stats.Refusals)
 	copies := replacedCopies(t, f.d, "")
 	require.Len(t, copies, 1)
@@ -2548,7 +2548,7 @@ func TestImportChatGPTReplaceIgnoresTransientError(t *testing.T) {
 
 	replaces := 0
 	stats := f.importWith(t, diskFullStore{DB: f.d, replaces: &replaces}, "chatgpt:cg-1")
-	assert.Equal(t, []ImportRefusal{{SessionID: "chatgpt:cg-1", Reason: RefusalTransient}}, stats.Refusals)
+	assertImportRefusal(t, stats, "chatgpt:cg-1", RefusalTransient)
 	assert.Zero(t, replaces, "a transient write error must not trigger replace")
 }
 
@@ -2592,7 +2592,7 @@ func TestImportClaudeAIReplace(t *testing.T) {
 		require.NoError(t, d.SoftDeleteSession(t.Context(), id))
 
 		stats := replace(t, d)
-		assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTrashed}}, stats.Refusals)
+		assertImportRefusal(t, stats, id, RefusalTrashed)
 		assert.Empty(t, replacedCopies(t, d, ""))
 	})
 }
@@ -2648,7 +2648,7 @@ func TestImportClaudeAIFailedMessageWrite(t *testing.T) {
 			assert.Equal(t, 1, stats.Errors)
 			assert.Zero(t, indexing)
 			assert.True(t, d.HasFTS(ctx))
-			assert.Equal(t, []ImportRefusal{{SessionID: id, Reason: RefusalTransient}}, stats.Refusals)
+			assertImportRefusal(t, stats, id, RefusalTransient)
 			after, err := d.GetSessionFull(ctx, id)
 			require.NoError(t, err)
 			assert.Equal(t, before, after)
@@ -3275,6 +3275,15 @@ func TestImportClaudeAIReimportKeepsPinsWhenAttachmentGainsText(t *testing.T) {
 			assert.Equal(t, expected, notes)
 		})
 	}
+}
+
+func assertImportRefusal(t *testing.T, stats ImportStats, id string, reason RefusalReason) {
+	t.Helper()
+	require.Len(t, stats.Refusals, 1)
+	refusal := stats.Refusals[0]
+	assert.Equal(t, id, refusal.SessionID)
+	assert.Equal(t, reason, refusal.Reason)
+	assert.NotEmpty(t, refusal.Detail)
 }
 
 func TestImportChatGPTReimportMissingImageWithDocument(t *testing.T) {

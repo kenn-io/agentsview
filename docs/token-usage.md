@@ -522,7 +522,8 @@ that contributed to that row. Pass `--breakdown` to print indented per-model
 sub-rows so you can see which model drove spend each day. In JSON output,
 `--breakdown` also populates per-project, per-agent, and per-machine breakdown
 arrays for every day, so you can separate costs from shared multi-machine
-archives without a second query.
+archives without a second query. A model with no known price is named beside the
+total; see [Models without a price](#models-without-a-price).
 
 On large archives, AgentsView serves aggregate usage reads from a local cache
 of daily totals that stays exact as sessions sync. The first query after an
@@ -650,6 +651,30 @@ sessions without waiting for a live LiteLLM fetch. Version 0.33.0 adds
 `claude-fable-5` at its launch rates ($10 input, $50 output, $12.50 cache
 creation, and $1 cache read per million tokens).
 
+<a id="models-without-a-price"></a>
+
+### Models without a price
+
+When AgentsView has no rate for a model, the model's estimated cost is missing
+from your totals. AgentsView names those models in these places:
+
+- `agentsview report usage daily` lists them on the `TOTAL` row, such as
+  `unpriced: my-model`. A day shows `n/a` instead of `$0.00` when none of its
+  models has a price. With `--breakdown`, so does a model row with no known cost.
+- `agentsview report usage statusline` adds them after today's spend.
+- On the Usage page, the Total Cost card reads "Excludes unpriced: my-model",
+  and "Unpriced" replaces `$0.00` for models, projects, agents, and branches
+  under Cost attribution and for sessions under Top sessions by cost.
+
+A row that has a cost for only some of its usage shows that amount with no mark,
+so check the names beside the total. A model isn't listed for sessions whose
+agent reported the whole session's cost, because the total already includes it.
+Filtering the Usage page by model uses estimates instead, so the model is listed
+there.
+
+With [model aliases](#model-aliases), the Total Cost card lists the original
+model names, while model rows show the alias.
+
 ### Custom model pricing
 
 Since 0.24.0, you can supply per-million-token rates for models missing from
@@ -761,8 +786,9 @@ with `group_models=true` on `/api/v1/usage/summary`,
 `/api/v1/usage/summary/stream`, and `/api/v1/usage/pairwise-comparison`. On the
 analytics summary, that flag adds `model_aliases` for the picker while keeping
 the model list raw. When aliases are configured, grouped usage summaries omit
-`schema_version` and `pricing`. Without the flag, responses, `usage daily`,
-exports, and MCP keep raw model names and raw `pricing.models` entries.
+`schema_version` and `pricing`, and `unpricedModels` keeps the original model
+names, both for the range and for each day. Without the flag, responses,
+`usage daily`, exports, and MCP keep raw model names and raw `pricing.models` entries.
 
 ### Posit Assistant billing
 
@@ -1189,6 +1215,13 @@ fails, the map is `{}` (failures write a warning to stderr and the report
 continues). Without `--breakdown`, `machine_labels` is omitted and the command
 does not read the catalog. Adding this field does not change `schema_version`.
 
+If the totals leave out [models without a price](#models-without-a-price),
+`unpricedModels` lists their names in alphabetical order, and each affected
+`modelBreakdowns` row has `unpriced: true`. With `--breakdown`, so do affected
+`projectBreakdowns` and `agentBreakdowns` rows, but `machineBreakdowns` rows are
+never marked. A row can have both `unpriced: true` and a cost above zero, which
+means the cost is partial. Both fields are omitted otherwise.
+
 ### JSON contract
 
 `agentsview report usage daily --json` is a versioned JSON surface. The Usage daily
@@ -1379,6 +1412,13 @@ With `--agent claude`:
 $6.42 today (claude)
 ```
 
+When the total leaves out [models without a price](#models-without-a-price), the
+line names them:
+
+```
+$9.61 today (unpriced: my-model)
+```
+
 Pass `--json` to emit the same values for scripts, with cost in exact
 microdollars instead of a formatted string:
 
@@ -1391,7 +1431,8 @@ microdollars instead of a formatted string:
 }
 ```
 
-When you filter with `--agent`, the JSON object includes `agent`.
+When you filter with `--agent`, the JSON object includes `agent`. When models
+have no price, it includes their names in `unpricedModels`.
 
 This command always reports the current local-time day. To get the full row
 instead, run `agentsview report usage daily --since $(date +%Y-%m-%d)`.

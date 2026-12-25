@@ -587,6 +587,7 @@ func (db *DB) GetTopSessionsByCost(
 func foldUsageTopSessions(sessions []usageQuerySession, groups []usageFactsGroup, filter UsageFilter) ([]TopSessionEntry, error) {
 	var err error
 	type totals struct {
+		unpriced                             bool
 		input, output, cacheWrite, cacheRead int
 		cost                                 money.Money
 		authoritative                        *money.Money
@@ -601,6 +602,7 @@ func foldUsageTopSessions(sessions []usageQuerySession, groups []usageFactsGroup
 			current = &totals{}
 			bySession[group.SessionID] = current
 		}
+		current.unpriced = current.unpriced || (!group.RateOK && (group.ComputedRequestCount > 0 || group.ComputedAggregateCount > 0) && group.hasTokens())
 		current.input += int(group.InputTokens)
 		current.output += int(group.OutputTokens)
 		current.cacheWrite += int(group.CacheCreationTokens)
@@ -627,6 +629,7 @@ func foldUsageTopSessions(sessions []usageQuerySession, groups []usageFactsGroup
 			cost = *value.authoritative
 		}
 		entry := TopSessionEntry{
+			Unpriced:  value.unpriced && value.authoritative == nil,
 			SessionID: sessionID, DisplayName: sessionID,
 			InputTokens: value.input, OutputTokens: value.output,
 			CacheCreationTokens: value.cacheWrite,

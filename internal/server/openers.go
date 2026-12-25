@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathenv"
 )
 
 // Opener represents an application that can open a project directory.
@@ -169,6 +170,10 @@ func codexDesktopApp(dirs []string) string {
 }
 
 func detectOpeners() []Opener {
+	// Launched openers inherit this process's PATH, so refresh it even when
+	// the list is cached. A failed read leaves PATH as it was.
+	_ = pathenv.RefreshPath()
+
 	openerCacheMu.Lock()
 	defer openerCacheMu.Unlock()
 
