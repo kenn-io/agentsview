@@ -392,7 +392,10 @@ func (e *Engine) longerCopyKept(file parser.DiscoveredFile) bool {
 		return false
 	}
 	info, err := os.Stat(file.Path)
-	return err == nil && info.ModTime().UnixNano() == mtime
+	if err != nil {
+		return false
+	}
+	return info.ModTime().UnixNano() == mtime
 }
 
 // normalizeSourceHashSkipCache performs the one archive-sized pass needed to
