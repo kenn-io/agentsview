@@ -492,7 +492,7 @@ func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage
 		message := &incoming[i]
 		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
 		if !ok || len(message.ToolCalls) == 0 || !chatGPTTextMoved(message.Content, message.PriorContent) ||
-			!db.CompletesStoredText(stored.Content, db.Message{Content: message.Content, PriorContent: message.PriorContent}) {
+			!db.CompletesStoredText(stored.Content, db.Message{Content: message.Content, PriorContent: message.PriorContent}) || db.CompletesText(stored.Content, message.Content) {
 			continue
 		}
 		// The request is the first call with an input. Delete it only if it is new.
@@ -502,9 +502,18 @@ func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage
 		}
 		message.ToolCalls = slices.Delete(message.ToolCalls, at, at+min(1, max(0, len(message.ToolCalls)-len(stored.ToolCalls))))
 		message.HasToolUse = len(message.ToolCalls) > 0
-		message.Content, message.ContentLength, message.PriorContent = stored.Content, stored.ContentLength, ""
+		keepChatGPTArchivedText(message, stored)
 	}
 	return incoming
+}
+
+// keepChatGPTArchivedText gives a request its stored text, or the export's
+// when that restores the stored images.
+func keepChatGPTArchivedText(message *parser.ParsedMessage, stored db.Message) {
+	if db.RestoresImages(stored.Content, message.PriorContent) {
+		stored.Content, stored.ContentLength = message.PriorContent, len(message.PriorContent)
+	}
+	message.Content, message.ContentLength, message.PriorContent = stored.Content, stored.ContentLength, ""
 }
 
 var chatGPTImage = regexp.MustCompile(`\[image unavailable\]|` + chatGPTImageLink.String())
