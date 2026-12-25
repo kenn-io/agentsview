@@ -21,4 +21,5 @@ export interface DbDailyUsageEntry {
   outputTokens: number;
   projectBreakdowns: DbProjectBreakdown[];
   totalCost: MoneyMoney;
+  unpricedModels?: string[];
 }

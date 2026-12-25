@@ -33199,6 +33199,7 @@ type DBAgentBreakdown struct {
 	Cost                MoneyMoney `json:"cost"`
 	InputTokens         int64      `json:"inputTokens"`
 	OutputTokens        int64      `json:"outputTokens"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBAgentBreakdown) Validate() error {
@@ -33226,6 +33227,7 @@ type DBBranchBreakdown struct {
 	OutputTokens        int64      `json:"outputTokens"`
 	Project             string     `json:"project" validate:"required"`
 	ProjectKey          string     `json:"project_key" validate:"required"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBBranchBreakdown) Validate() error {
@@ -33722,6 +33724,7 @@ type DBModelBreakdown struct {
 	InputTokens         int64      `json:"inputTokens"`
 	ModelName           string     `json:"modelName" validate:"required"`
 	OutputTokens        int64      `json:"outputTokens"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBModelBreakdown) Validate() error {
@@ -33775,6 +33778,7 @@ type DBProjectBreakdown struct {
 	OutputTokens        int64      `json:"outputTokens"`
 	Project             string     `json:"project" validate:"required"`
 	ProjectKey          string     `json:"project_key" validate:"required"`
+	Unpriced            *bool      `json:"unpriced,omitempty"`
 }
 
 func (d DBProjectBreakdown) Validate() error {
@@ -36594,6 +36598,7 @@ type ServiceUsagePairwiseComparisonSide struct {
 	TokensPerSession    *float64    `json:"tokensPerSession,omitempty"`
 	TotalCost           MoneyMoney  `json:"totalCost"`
 	TotalTokens         int64       `json:"totalTokens"`
+	Unpriced            *bool       `json:"unpriced,omitempty"`
 	Value               *string     `json:"value,omitempty"`
 }
 
@@ -37390,6 +37395,7 @@ type UsageSummaryResponse struct {
 	SessionCounts          DBUsageSessionCounts             `json:"sessionCounts"`
 	To                     string                           `json:"to" validate:"required"`
 	Totals                 DBUsageTotals                    `json:"totals"`
+	UnpricedModels         []string                         `json:"unpricedModels,omitempty"`
 	UnsupportedUsage       *UnsupportedUsage                `json:"unsupportedUsage,omitempty"`
 }
 
