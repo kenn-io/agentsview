@@ -813,7 +813,9 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Re-parse Pi-family sources whose transcripts hold a usage entry in place;
 // source and session identities are unchanged.)
 // (231: separate Copilot CLI subagent transcripts and usage.)
-// (236: omit inherited Codex fork usage-only counts).
+// (232: store images from user prompts.)
+// (233: capture T3 Code prompt screenshots.)
+// (234: older builds cannot maintain prompt-image text.)
 // (235: adopt versioned Antigravity response_model slugs when model_display_name
 // omits the generation number, such as "Gemini Neon (High)" with "gemini-4-neon".
 // Re-parse Antigravity and Antigravity CLI sources in place; source and session
@@ -868,9 +870,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 //	price resumed Copilot replies and count shutdown output.)
 //
 // (280: count separately reported Qwen thinking tokens as output.)
+//
+// (281: omit inherited Codex fork usage-only counts.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 280
+	dataVersion                         = 281
 )
 
 const archiveOnlyVersionBase = 1 << 20

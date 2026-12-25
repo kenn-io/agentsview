@@ -26,7 +26,6 @@ import (
 // parser. A provider left out keeps stale output marked as current.
 // Validate the map with validateDataVersionScopes.
 var dataVersionScopes = map[int][]parser.AgentType{
-	236: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	132: {parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentGrok},
 	133: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode},
 	135: {parser.AgentVibe},
@@ -192,6 +191,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	278: {parser.AgentQwenPaw},
 	279: {parser.AgentCline, parser.AgentGoose, parser.AgentForge, parser.AgentRooCode, parser.AgentZCode, parser.AgentKiloLegacy, parser.AgentQwen, parser.AgentCopilot},
 	280: {parser.AgentQwen},
+	281: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -199,7 +199,6 @@ var dataVersionScopes = map[int][]parser.AgentType{
 // the condition cannot change. transcriptContains only narrows supported
 // single-file sources; sources with other parser inputs stay eligible to reparse.
 var dataVersionSessionScopes = map[int]string{
-	236: transcriptContains("history_base"),
 	209: transcriptContains("token_usage_record"),
 	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
 	223: "is_automated = 1 AND user_message_count <= 1 AND " + transcriptContains("planContent"),
@@ -213,6 +212,7 @@ var dataVersionSessionScopes = map[int]string{
 	263: "CASE agent WHEN 'gemini' THEN " + transcriptContains("$rewindTo") + " WHEN 'qwen' THEN 1 ELSE " + transcriptContains("thread_rolled_back") + " END",
 	269: transcriptContains("<user_shell_command>"),
 	275: transcriptContains("bashExecution"),
+	281: transcriptContains("history_base"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
