@@ -1585,8 +1585,7 @@ They compare `textmatch.Fold` of the query and of the text. Only
 Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
 match `и`.
 
-The message and session title indexes store folded text; the CJK message index
-holds text as stored. Content search
+The message, CJK message, and session title indexes store folded text. Content search
 folds the query words it looks up there. Its snippets for session search come
 from the text as stored, since FTS5's token positions belong to the folded text.
 

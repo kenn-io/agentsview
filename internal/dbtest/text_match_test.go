@@ -265,7 +265,7 @@ func TestSearchContentFTSSnippetMatchesFoldedText(t *testing.T) {
 	}
 }
 
-// The CJK index holds text as typed, so its queries must not be folded.
+// The CJK index holds folded text, matching messages_fts.
 func TestCJKFTSFindsAccentedAndFullWidthText(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
