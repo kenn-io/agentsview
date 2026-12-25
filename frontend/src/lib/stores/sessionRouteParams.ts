@@ -201,6 +201,17 @@ export function sessionRouteParamsForDetailExit(
   return sessionRouteParamsForFilters(filterParams, currentParams);
 }
 
+export function replaceSessionFilterParams(
+  currentParams: Record<string, string>,
+  nextFilterParams: Record<string, string>,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  for (const [key, value] of Object.entries(currentParams)) {
+    if (!SESSION_FILTER_KEYS.has(key)) next[key] = value;
+  }
+  return { ...next, ...nextFilterParams };
+}
+
 export function filterParamsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
   for (const k of SESSION_FILTER_KEYS) {
     if ((a[k] ?? "") !== (b[k] ?? "")) return false;

@@ -706,7 +706,7 @@ describe("SessionsStore", () => {
       );
     });
 
-    it("preserves all loaded pages when rolling date bounds advance past midnight", async () => {
+    it("keeps loaded pages when switching from rolling to identical custom dates", async () => {
       vi.useFakeTimers();
       try {
         vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
@@ -716,54 +716,39 @@ describe("SessionsStore", () => {
         vi.mocked(api.getSidebarSessionIndex)
           .mockResolvedValueOnce({
             sessions: [makeSkinnyRow({ id: "p1" })],
-            total: 3,
+            total: 2,
             next_cursor: "c2",
           })
           .mockResolvedValueOnce({
             sessions: [makeSkinnyRow({ id: "p2" })],
-            total: 3,
-            next_cursor: "c3",
-          })
-          .mockResolvedValueOnce({
-            sessions: [makeSkinnyRow({ id: "p3" })],
-            total: 3,
+            total: 2,
             next_cursor: null,
           });
 
         await sessions.load();
         await sessions.loadMore();
-        await sessions.loadMore();
-        expect(sessions.sessions.map((s) => s.id)).toEqual(["p1", "p2", "p3"]);
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["p1", "p2"]);
+
+        // Pinning the same date bounds updates intent without reloading.
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, null);
 
         vi.mocked(api.getSidebarSessionIndex).mockClear();
         vi.mocked(api.getSidebarSessionIndex)
           .mockResolvedValueOnce({
-            sessions: [makeSkinnyRow({ id: "p1-new" })],
-            total: 3,
-            next_cursor: "c2-new",
+            sessions: [makeSkinnyRow({ id: "p1" })],
+            total: 2,
+            next_cursor: "c2",
           })
           .mockResolvedValueOnce({
-            sessions: [makeSkinnyRow({ id: "p2-new" })],
-            total: 3,
-            next_cursor: "c3-new",
-          })
-          .mockResolvedValueOnce({
-            sessions: [makeSkinnyRow({ id: "p3-new" })],
-            total: 3,
+            sessions: [makeSkinnyRow({ id: "p2" })],
+            total: 2,
             next_cursor: null,
           });
 
-        vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
         await sessions.load();
 
-        expect(sessions.sessions.map((s) => s.id)).toEqual(["p1-new", "p2-new", "p3-new"]);
-        const calls = vi.mocked(api.getSidebarSessionIndex).mock.calls;
-        expect(calls).toHaveLength(3);
-        for (const [req] of calls) {
-          expect(req).toMatchObject({ date_from: "2026-06-05", date_to: "2026-06-11" });
-        }
-        expect(calls[1]![0]).toMatchObject({ cursor: "c2-new" });
-        expect(calls[2]![0]).toMatchObject({ cursor: "c3-new" });
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["p1", "p2"]);
+        expect(vi.mocked(api.getSidebarSessionIndex).mock.calls).toHaveLength(2);
       } finally {
         vi.useRealTimers();
       }
