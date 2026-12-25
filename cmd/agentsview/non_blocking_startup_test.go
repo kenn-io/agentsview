@@ -331,27 +331,9 @@ func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 					})
 				}()
 				<-locked
-				first, started := ingestion.sessionRefresh("gemini:aaa")
-				require.True(t, started)
+				first := ingestion.sessionRefresh("gemini:aaa")
 				require.NotNil(t, first)
-				second, secondStarted := ingestion.sessionRefresh("gemini:aaa")
-				assert.Equal(t, first, second)
-				assert.False(t, secondStarted)
-				returned := make(chan struct{})
-				go func() {
-					ingestion.RefreshSessionDuringStartupCatchup(t.Context(), "gemini:aaa")
-					close(returned)
-				}()
-				select {
-				case <-returned:
-				case <-time.After(time.Second):
-					require.FailNow(t, "RefreshSessionDuringStartupCatchup waited on an already running refresh")
-				}
-				select {
-				case <-first:
-					require.FailNow(t, "first refresh finished before lock release")
-				default:
-				}
+				assert.Equal(t, first, ingestion.sessionRefresh("gemini:aaa"))
 				release()
 				require.NoError(t, <-released)
 				<-first
@@ -375,6 +357,79 @@ func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStartupSessionRefreshConcurrentReaderWaits(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "source")
+	cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}}
+	writeReloadGeminiSession(t, root, "aaa")
+	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	engine := agentsync.NewEngine(t.Context(), database, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs})
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	require.True(t, engine.StartupReconciled())
+	require.NoError(t, os.WriteFile(reloadGeminiSessionPath(root, "aaa"), []byte(testjsonl.GeminiSessionJSON("aaa", "project", "2026-08-09T10:00:00Z", "2026-08-09T10:02:00Z", []map[string]any{
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:00:00Z", "hello from aaa"),
+		testjsonl.GeminiUserMsg("user", "2026-08-09T10:02:00Z", "new during watcher catch-up"),
+	})), 0o644))
+	synctest.Test(t, func(t *testing.T) {
+		idleTracker := server.NewIdleTracker(0, func() {})
+		ingestion := newDaemonIngestionDeferred(t.Context(), cfg, engine, database, idleTracker, nil)
+		defer ingestion.Stop()
+		ingestion.startWatchersFn = func(config.Config) *ingestionWatchers {
+			return &ingestionWatchers{
+				stopWatcher:   func() {},
+				openDispatch:  func() {},
+				pauseDispatch: func() {},
+				queueRetry:    func(agentsync.WatchBatch) {},
+				flushPending:  func(context.Context) error { return nil },
+				flushRetry:    func(context.Context) error { return nil },
+				poller:        newUnwatchedPollCoordinator(t.Context(), engine, idleTracker, nil),
+			}
+		}
+		ingestion.StartWatchers()
+		synctest.Wait()
+		locked, unlock, released := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		release := sync.OnceFunc(func() { close(unlock) })
+		defer release()
+		go func() {
+			released <- engine.RunExclusive(func() error {
+				close(locked)
+				<-unlock
+				return nil
+			})
+		}()
+		<-locked
+		firstDone := make(chan struct{})
+		go func() {
+			ingestion.RefreshSessionDuringStartupCatchup(t.Context(), "gemini:aaa")
+			close(firstDone)
+		}()
+		synctest.Wait()
+		require.True(t, engine.LiveSyncWaiting())
+		secondDone := make(chan struct{})
+		var after *db.Session
+		var readErr error
+		go func() {
+			ingestion.RefreshSessionDuringStartupCatchup(t.Context(), "gemini:aaa")
+			after, readErr = database.GetSessionFull(t.Context(), "gemini:aaa")
+			close(secondDone)
+		}()
+		synctest.Wait()
+		select {
+		case <-secondDone:
+			require.FailNow(t, "concurrent reader returned before refresh lock released")
+		default:
+		}
+		release()
+		require.NoError(t, <-released)
+		<-firstDone
+		<-secondDone
+		require.NoError(t, readErr)
+		require.NotNil(t, after)
+		assert.Equal(t, 2, after.MessageCount)
+	})
 }
 
 func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.T) {

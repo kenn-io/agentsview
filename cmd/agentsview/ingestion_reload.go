@@ -472,11 +472,8 @@ func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
 }
 
 // RefreshSessionDuringStartupCatchup refreshes a session until startup and the
-// watcher registration catch-up complete. Only the request that starts a
-// session's refresh waits, up to ingestionWaitBudget; a concurrent request
-// returns immediately while that refresh is already running. A request that
-// gives up after its budget leaves the daemon's refresh running for the next
-// read.
+// watcher registration catch-up complete. A request that gives up after its
+// budget leaves the daemon's refresh running for the next read.
 func (d *daemonIngestion) RefreshSessionDuringStartupCatchup(ctx context.Context, sessionID string) {
 	d.mu.Lock()
 	pending := !d.stopped && (!d.engine.StartupReconciled() || d.watcherCatchupPending)
@@ -488,8 +485,8 @@ func (d *daemonIngestion) RefreshSessionDuringStartupCatchup(ctx context.Context
 	if err != nil || upgrade {
 		return
 	}
-	done, started := d.sessionRefresh(sessionID)
-	if !started {
+	done := d.sessionRefresh(sessionID)
+	if done == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, ingestionWaitBudget)
@@ -501,20 +498,19 @@ func (d *daemonIngestion) RefreshSessionDuringStartupCatchup(ctx context.Context
 }
 
 // sessionRefresh returns the channel closed when the session's refresh ends,
-// starting one on the daemon context unless one is already running. started
-// reports whether this call began the refresh.
-func (d *daemonIngestion) sessionRefresh(sessionID string) (<-chan struct{}, bool) {
+// starting one on the daemon context unless one is already running.
+func (d *daemonIngestion) sessionRefresh(sessionID string) <-chan struct{} {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if done, ok := d.refreshing[sessionID]; ok {
-		return done, false
+		return done
 	}
 	finish, ok := d.idleTracker.BeginWork()
 	if !ok || d.stopped {
 		if ok {
 			finish()
 		}
-		return nil, false
+		return nil
 	}
 	done := make(chan struct{})
 	if d.refreshing == nil {
@@ -529,7 +525,7 @@ func (d *daemonIngestion) sessionRefresh(sessionID string) (<-chan struct{}, boo
 		d.mu.Unlock()
 		close(done)
 	})
-	return done, true
+	return done
 }
 
 // readFlushDueLocked reports whether a read should sync the changes the
