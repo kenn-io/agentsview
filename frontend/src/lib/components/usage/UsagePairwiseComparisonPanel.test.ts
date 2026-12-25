@@ -253,6 +253,25 @@ describe("UsagePairwiseComparisonPanel", () => {
     unmount(component);
   });
 
+  it("heads a project column with the project name", async () => {
+    const component = mount(UsagePairwiseComparisonPanel, {
+      target: document.body,
+    });
+    await tick();
+
+    const headings = [...document.querySelectorAll("thead th")].map((cell) =>
+      cell.textContent!.trim(),
+    );
+    expect(headings).toEqual([
+      "Metric",
+      "Model: claude-sonnet-4-20250514",
+      "Project: beta",
+      "Delta",
+    ]);
+
+    unmount(component);
+  });
+
   it("renders null backend ratios as the empty-state marker", async () => {
     usage.pairwiseComparison = {
       ...pairwiseComparison(),
