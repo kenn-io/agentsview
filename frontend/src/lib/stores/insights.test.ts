@@ -78,14 +78,14 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     machine: "local",
     agent: "claude",
     first_message: "hello",
-    started_at: "2026-07-05T14:30:00Z",
-    ended_at: "2026-07-05T14:45:00Z",
+    started_at: new Date(2026, 6, 5, 11, 0).toISOString(),
+    ended_at: new Date(2026, 6, 5, 11, 15).toISOString(),
     message_count: 2,
     user_message_count: 1,
     total_output_tokens: 0,
     peak_context_tokens: 0,
     is_automated: false,
-    created_at: "2026-07-05T14:30:00Z",
+    created_at: new Date(2026, 6, 5, 11, 0).toISOString(),
     ...overrides,
   };
 }
@@ -414,6 +414,24 @@ describe("generate (multi-task)", () => {
       expect.any(Function),
     );
     expect(insights.selectedTaskId).toBe(insights.tasks[0]?.clientId);
+  });
+
+  it("dates a session report by the session's local day", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    api.generateInsight.mockReturnValueOnce({ abort: vi.fn(), done: new Promise(() => {}) });
+
+    try {
+      // 7 pm on July 5 in Los Angeles.
+      insights.generateForSession(makeSession({ started_at: "2026-07-06T02:00:00Z" }));
+
+      expect(api.generateInsight).toHaveBeenCalledWith(
+        expect.objectContaining({ date_from: "2026-07-05", date_to: "2026-07-05" }),
+        expect.any(Function),
+        expect.any(Function),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("generates and retries a tool-effectiveness report for a single session", async () => {

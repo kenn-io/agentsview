@@ -392,5 +392,5 @@ export const insights = new InsightsStore();
 
 function sessionInsightDate(session: Session): string {
   const ts = session.started_at || session.ended_at || session.created_at;
-  return ts.slice(0, 10);
+  return localDateStr(new Date(ts));
 }
