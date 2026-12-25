@@ -1609,18 +1609,27 @@ const (
 	analyticsMetadataHint    = " INDEXED BY idx_messages_analytics_metadata"
 )
 
+type analyticsToolQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // Read-only archives and bulk imports can lack the metadata index.
 func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*sql.Rows, error) {
-	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	return queryAnalyticsTools(ctx, db.getReader(), q, args)
+}
+
+func queryAnalyticsTools(ctx context.Context, querier analyticsToolQuerier, q string, args []any) (*sql.Rows, error) {
+	rows, err := querier.QueryContext(ctx, q, args...)
 	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
 	if !ok || sqliteErr.Code != sqlite3.ErrError {
 		return rows, err
 	}
 	var exists bool
-	if checkErr := db.getReader().QueryRowContext(ctx, `SELECT EXISTS (
+	if checkErr := querier.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_messages_analytics_metadata'
 	)`).Scan(&exists); checkErr == nil && !exists {
-		return db.getReader().QueryContext(ctx, strings.Replace(q, analyticsMetadataHint, "", 1), args...)
+		return querier.QueryContext(ctx, strings.Replace(q, analyticsMetadataHint, "", 1), args...)
 	}
 	return rows, err
 }

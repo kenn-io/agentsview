@@ -677,7 +677,7 @@ func TestRecentFileActivityResolveActivityPathsNarrowsToPage(t *testing.T) {
 	dialect := SQLiteQueryDialect()
 	dialect.fileActivityCopy = true
 	var got [][2]string
-	err = ResolveActivityPaths(ctx, RecentFileActivityParams{Limit: 1}, dialect, d.getReader().QueryContext, func(_, _, recorded, resolved, _ string) error {
+	err = ResolveActivityPaths(ctx, NormalizeRecentFileActivityParams(RecentFileActivityParams{Limit: 1}), dialect, d.getReader().QueryContext, func(_, _, recorded, resolved, _ string) error {
 		got = append(got, [2]string{recorded, resolved})
 		return nil
 	})
@@ -749,4 +749,30 @@ func TestRecentFileActivityCopyPagingParity(t *testing.T) {
 	withoutCopySearch := collectPages("../")
 	assert.Equal(t, withoutCopyAll, withCopyAll)
 	assert.Equal(t, withoutCopySearch, withCopySearch)
+}
+
+func TestRecentFileActivityConsistentSnapshotOnConcurrentTrash(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	seedEdit(t, d, "proj", "s1", 1, 0, "file-1.go", "2026-06-24T13:00:00Z")
+	seedEdit(t, d, "proj", "s2", 1, 0, "file-2.go", "2026-06-24T12:00:00Z")
+	seedEdit(t, d, "proj", "s3", 1, 0, "file-3.go", "2026-06-24T11:00:00Z")
+	seedEdit(t, d, "proj", "s4", 1, 0, "file-4.go", "2026-06-24T10:00:00Z")
+
+	res, err := d.recentFileActivity(ctx, RecentFileActivityParams{Limit: 1}, func() {
+		_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET deleted_at = '2026-06-24T14:00:00Z' WHERE id = 's1'")
+		require.NoError(t, err)
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, "file-1.go", res.Files[0].FilePath)
+	assert.True(t, res.HasMore, "read snapshot must not drop HasMore when a write commits after discovery")
+
+	after, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, after.Files, 1)
+	assert.Equal(t, "file-2.go", after.Files[0].FilePath)
+	assert.True(t, after.HasMore)
 }
