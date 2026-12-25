@@ -14,7 +14,7 @@ require (
 	github.com/ryanrolds/sqlclosecheck v0.6.0 // indirect
 	github.com/spf13/pathologize v1.1.0 // indirect
 	github.com/yuin/goldmark/v2 v2.1.16 // indirect
-	go.kenn.io/kit v0.72.1-0.20261225093725-b4b59d4b30d2 // indirect
+	go.kenn.io/kit v0.72.1-0.20261225164001-19e5e43c1795 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
