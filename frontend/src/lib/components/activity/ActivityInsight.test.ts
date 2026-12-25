@@ -8,14 +8,7 @@ import { tick } from "svelte";
 const mocks = vi.hoisted(() => ({
   generateInsight: vi.fn(),
   getInsights: vi.fn(),
-  setType: vi.fn(),
-  setDateFrom: vi.fn(),
-  setDateTo: vi.fn(),
-  setProject: vi.fn(),
-  setAgent: vi.fn(),
   navigate: vi.fn(),
-  agent: "claude" as string,
-  requestAgent: undefined as string | undefined,
   serverVersion: {
     read_only: false,
   } as {
@@ -39,21 +32,6 @@ vi.mock("../../stores/sync.svelte.js", () => ({
     },
   },
 }));
-vi.mock("../../stores/insights.svelte.js", () => ({
-  insights: {
-    setType: mocks.setType,
-    setDateFrom: mocks.setDateFrom,
-    setDateTo: mocks.setDateTo,
-    setProject: mocks.setProject,
-    setAgent: mocks.setAgent,
-    get agent() {
-      return mocks.agent;
-    },
-    get requestAgent() {
-      return mocks.requestAgent;
-    },
-  },
-}));
 vi.mock("../../stores/router.svelte.js", () => ({
   router: {
     navigate: mocks.navigate,
@@ -62,6 +40,7 @@ vi.mock("../../stores/router.svelte.js", () => ({
 }));
 
 import ActivityInsight from "./ActivityInsight.svelte";
+import { insights } from "../../stores/insights.svelte.js";
 
 // jsdom has no ResizeObserver; the kit-ui Typeahead observes its open
 // option list to keep the fixed-position popover placed correctly.
@@ -81,8 +60,8 @@ beforeEach(() => {
     if (typeof m === "function") m.mockReset();
   }
   mocks.serverVersion = { read_only: false };
-  mocks.agent = "claude";
-  mocks.requestAgent = undefined;
+  insights.tasks = [];
+  insights.resetAgent();
   mocks.getInsights.mockResolvedValue({ insights: [] });
 });
 
@@ -150,6 +129,7 @@ describe("ActivityInsight", () => {
         agent: undefined,
       }),
       expect.any(Function),
+      expect.any(Function),
     );
   });
 
@@ -160,12 +140,11 @@ describe("ActivityInsight", () => {
     expect(trigger.textContent).toContain("Claude");
     await fireEvent.click(trigger);
     await fireEvent.mouseDown(screen.getByRole("option", { name: "Codex" }));
-    expect(mocks.setAgent).toHaveBeenCalledWith("codex");
+    expect(insights.agent).toBe("codex");
   });
 
   it("generates with the selected agent, not a hardcoded one", async () => {
-    mocks.agent = "codex";
-    mocks.requestAgent = "codex";
+    insights.setAgent("codex");
     mocks.generateInsight.mockReturnValue({
       abort: vi.fn(),
       done: new Promise(() => {}),
@@ -176,14 +155,51 @@ describe("ActivityInsight", () => {
     expect(mocks.generateInsight).toHaveBeenCalledWith(
       expect.objectContaining({ agent: "codex" }),
       expect.any(Function),
+      expect.any(Function),
     );
   });
 
-  it("ignores a generation that settles after the range changed", async () => {
+  it("keeps a run going after the panel closes and shows it on return", async () => {
+    let finish!: (insight: unknown) => void;
+    const abort = vi.fn();
+    mocks.generateInsight.mockReturnValue({
+      abort,
+      done: new Promise((r) => {
+        finish = r;
+      }),
+    });
+    const range = { dateFrom: "2026-06-15", dateTo: "2026-06-21" };
+    const first = render(ActivityInsight, range);
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+    first.unmount();
+    expect(abort).not.toHaveBeenCalled();
+
+    render(ActivityInsight, range);
+    await settle();
+    expect(document.body.textContent).toContain("Generating");
+
+    const saved = {
+      id: 7,
+      project: null,
+      content: "FINISHED RESULT",
+      type: "daily_activity",
+      date_from: range.dateFrom,
+      date_to: range.dateTo,
+      agent: "claude",
+      model: null,
+      prompt: null,
+      created_at: "2026-06-21T00:00:00Z",
+    };
+    mocks.getInsights.mockResolvedValue({ insights: [saved] });
+    finish(saved);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("FINISHED RESULT"));
+  });
+
+  it("does not show another range's run after the range changes", async () => {
     let resolveStale!: (insight: unknown) => void;
-    const abortStale = vi.fn();
     mocks.generateInsight.mockReturnValueOnce({
-      abort: abortStale,
+      abort: vi.fn(),
       done: new Promise((r) => {
         resolveStale = r;
       }),
@@ -198,12 +214,11 @@ describe("ActivityInsight", () => {
     await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
     expect(mocks.generateInsight).toHaveBeenCalledTimes(1);
 
-    // Range change aborts and invalidates the in-flight generation.
     await rerender({ dateFrom: "2026-06-08", dateTo: "2026-06-14" });
     await settle();
-    expect(abortStale).toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Generating");
 
-    // The aborted generation settles late; its result must not reach the panel.
+    // The first range's run settles late; its result must not reach this range.
     resolveStale({
       id: 99,
       project: null,
@@ -228,10 +243,10 @@ describe("ActivityInsight", () => {
       name: /generated insights|open in recall/i,
     });
     await fireEvent.click(link);
-    expect(mocks.setType).toHaveBeenCalledWith("daily_activity");
-    expect(mocks.setDateFrom).toHaveBeenCalledWith("2026-06-15");
-    expect(mocks.setDateTo).toHaveBeenCalledWith("2026-06-21");
-    expect(mocks.setProject).toHaveBeenCalledWith("");
+    expect(insights.type).toBe("daily_activity");
+    expect(insights.dateFrom).toBe("2026-06-15");
+    expect(insights.dateTo).toBe("2026-06-21");
+    expect(insights.project).toBe("");
     expect(mocks.navigate).toHaveBeenCalledWith("recall", {
       tab: "generated",
     });

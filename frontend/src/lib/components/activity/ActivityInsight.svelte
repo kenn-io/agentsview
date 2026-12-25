@@ -3,13 +3,7 @@
   import { EmptyState, Spinner, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { InsightsService, type DbInsight } from "../../api/generated/index";
-  import {
-    isAbortError,
-  } from "../../api/runtime.js";
-  import {
-    generateInsight,
-    type GenerateInsightHandle,
-  } from "../../api/client.js";
+  import { isAbortError } from "../../api/runtime.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { insights } from "../../stores/insights.svelte.js";
   import { router } from "../../stores/router.svelte.js";
@@ -30,18 +24,14 @@
 
   let insight: DbInsight | null = $state(null);
   let loading = $state(false);
-  let generating = $state(false);
-  let phase = $state("");
-  let error: string | null = $state(null);
+
+  // The store owns the run, so it survives leaving this page or range.
+  const task = $derived(insights.rangeTask(dateFrom, dateTo));
+  const generating = $derived(task?.status === "generating");
+  const hasTask = $derived(task !== undefined);
 
   // Guards stale fetch responses when the range changes mid-flight.
   let fetchVersion = 0;
-  // Bumped on every generation start and on abort, so a generation that
-  // settles after the range changed (or after a newer one started) is
-  // ignored instead of clobbering the current handle or panel state.
-  let genVersion = 0;
-  // The in-flight generation, so we can abort it on range change/unmount.
-  let handle: GenerateInsightHandle | null = null;
   const insightListRead = new LatestRead();
 
   /**
@@ -81,23 +71,15 @@
     displayLabel: agentLabel(name),
   }));
 
-  function abortGeneration() {
-    handle?.abort();
-    handle = null;
-    // Invalidate the aborted generation so its late settle is a no-op.
-    genVersion++;
-  }
-
   $effect(() => {
     // Read both bounds synchronously so the effect re-runs when either
     // changes, and capture them so the closures below stay stable.
     const from = dateFrom;
     const to = dateTo;
+    // A run that finishes leaves the store, so read its saved report.
+    void hasTask;
     const v = ++fetchVersion;
     const signal = insightListRead.begin();
-    abortGeneration();
-    error = null;
-    generating = false;
     loading = true;
 
     InsightsService.getApiV1Insights({
@@ -126,10 +108,7 @@
       })
       .finally(() => insightListRead.finish(signal));
 
-    return () => {
-      insightListRead.cancel();
-      abortGeneration();
-    };
+    return () => insightListRead.cancel();
   });
 
   // The agent choice is shared with the Generated insights panel via the
@@ -140,42 +119,7 @@
 
   function handleGenerate() {
     if (generationUnavailable || generating) return;
-    generating = true;
-    phase = "starting";
-    error = null;
-
-    const v = ++genVersion;
-    const current = generateInsight(
-      {
-        type: "daily_activity",
-        date_from: dateFrom,
-        date_to: dateTo,
-        timezone,
-        agent: insights.requestAgent,
-      },
-      (p) => {
-        if (v !== genVersion) return;
-        phase = p;
-      },
-    );
-    handle = current;
-
-    current.done
-      .then((result) => {
-        if (v !== genVersion) return;
-        handle = null;
-        insight = result;
-        generating = false;
-      })
-      .catch((e) => {
-        if (v !== genVersion) return;
-        handle = null;
-        if (e instanceof DOMException && e.name === "AbortError") {
-          return;
-        }
-        error = e instanceof Error ? e.message : m.activity_insight_generation_failed();
-        generating = false;
-      });
+    insights.generateForRange(dateFrom, dateTo, timezone);
   }
 </script>
 
@@ -212,16 +156,26 @@
     </div>
   {/snippet}
 
-  {#if loading}
-    <div class="state muted">{m.activity_insight_loading()}</div>
-  {:else if generating}
+  {#if generating}
     <div class="state generating">
       <span aria-hidden="true"><Spinner size={12} /></span>
-      <span>{m.activity_insight_generating_phase({ phase })}</span>
+      <span>{m.activity_insight_generating_phase({ phase: task?.phase ?? "" })}</span>
     </div>
-  {:else if error}
-    <div class="state error" {@attach errorTelemetry("insight")}>
-      <span>{error}</span>
+  {:else if loading}
+    <div class="state muted">{m.activity_insight_loading()}</div>
+  {:else if insight}
+    <article
+      class="markdown-body"
+      use:highlightCodeFences={{ content: insight.content }}
+      use:loadAssetImages={insight.content}
+    >
+      {@html renderMarkdown(insight.content, {
+        renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
+      })}
+    </article>
+  {:else if task?.status === "error"}
+    <div class="state error" {@attach errorTelemetry("insight", task.clientId)}>
+      <span>{task.error}</span>
       <div class="gen-row">
         {@render agentPicker()}
         <button
@@ -234,16 +188,6 @@
         </button>
       </div>
     </div>
-  {:else if insight}
-    <article
-      class="markdown-body"
-      use:highlightCodeFences={{ content: insight.content }}
-      use:loadAssetImages={insight.content}
-    >
-      {@html renderMarkdown(insight.content, {
-        renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
-      })}
-    </article>
   {:else}
     <EmptyState title={m.activity_insight_empty_text()}>
       {@render agentPicker()}

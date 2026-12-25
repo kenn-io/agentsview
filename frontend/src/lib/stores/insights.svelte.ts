@@ -38,6 +38,7 @@ export interface InsightTask {
   automatedScope: AutomatedScope;
   sessionId?: string;
   sessionFilters?: InsightGenerationFilters;
+  timezone?: string;
   status: "generating" | "done" | "error";
   phase: string;
   error: string | null;
@@ -58,6 +59,7 @@ interface GenerationSnapshot {
   automatedScope: AutomatedScope;
   sessionId?: string;
   sessionFilters?: InsightGenerationFilters;
+  timezone?: string;
 }
 
 class InsightsStore {
@@ -189,6 +191,29 @@ class InsightsStore {
     this.selectedId = null;
   }
 
+  /** The latest running or failed all-projects daily report for exactly this range. */
+  rangeTask(dateFrom: string, dateTo: string): InsightTask | undefined {
+    return this.tasks.findLast(
+      (t) =>
+        t.type === "daily_activity" && !t.project && t.dateFrom === dateFrom && t.dateTo === dateTo,
+    );
+  }
+
+  generateForRange(dateFrom: string, dateTo: string, timezone: string) {
+    const previous = this.rangeTask(dateFrom, dateTo);
+    if (previous?.status === "error") this.dismissTask(previous.clientId);
+    this.#startGeneration({
+      type: "daily_activity",
+      dateFrom,
+      dateTo,
+      project: "",
+      agent: this.requestAgent,
+      promptText: "",
+      automatedScope: "human",
+      timezone,
+    });
+  }
+
   generate(includeOneShot = true) {
     this.#startGeneration({
       type: this.type,
@@ -251,6 +276,7 @@ class InsightsStore {
         automatedScope: task.automatedScope,
         sessionId: task.sessionId,
         sessionFilters: task.sessionFilters ? { ...task.sessionFilters } : undefined,
+        timezone: task.timezone,
       },
       clientId,
       true,
@@ -274,6 +300,7 @@ class InsightsStore {
       automatedScope: snap.automatedScope,
       sessionId: snap.sessionId,
       sessionFilters: snap.sessionFilters ? { ...snap.sessionFilters } : undefined,
+      timezone: snap.timezone,
       status: "generating",
       phase: "generating",
       error: null,
@@ -298,7 +325,7 @@ class InsightsStore {
         project: snap.project || undefined,
         prompt: snap.promptText || undefined,
         session_id: snap.sessionId,
-        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        timezone: snap.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
         agent: snap.agent,
         kind: snap.kind,
         llm_opt_in: snap.type === "llm_canned" ? true : undefined,
