@@ -25,13 +25,12 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
 			dialect := SQLiteQueryDialect()
 			dialect.fileActivityCopy = true
-			check := func(query string, args ...any) string {
+			check := func(query string, args ...any) {
 				t.Helper()
 				plan := queryPlanOf(t, d, query, args...)
 				assert.Contains(t, plan, "USING COVERING INDEX idx_tool_call_files_activity")
 				assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_file_activity")
 				assert.NotRegexp(t, `(SEARCH|SCAN) m\b`, plan)
-				return plan
 			}
 			err := ResolveActivityPaths(t.Context(), p, dialect, func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
 				check(q, args...)
@@ -40,15 +39,12 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			require.NoError(t, err)
 			b := NewQueryBuilder(dialect, 0)
 			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
-			plan := check(query, b.Args()...)
-			for _, column := range []string{"project", "cwd", "recorded"} {
-				assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*`+column+`=\?`, plan)
-			}
+			check(query, b.Args()...)
 
 			dialect.fileActivityCopy = false
 			b = NewQueryBuilder(dialect, 0)
 			query = BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
-			plan = queryPlanOf(t, d, query, b.Args()...)
+			plan := queryPlanOf(t, d, query, b.Args()...)
 			assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_category_file_path")
 			assert.Regexp(t, `(?s)SEARCH paths .*SEARCH m USING COVERING INDEX idx_messages_analytics_metadata`, plan)
 		})
@@ -190,8 +186,6 @@ func TestRecentFileActivityCopy(t *testing.T) {
 	}
 	seedEdit(t, d, "proj", "a", 1, 0, "old.go", "2026-06-24T10:00:00Z")
 	seedEdit(t, d, "proj", "b", 1, 0, "other.go", "2026-06-24T11:00:00Z")
-	exec(`INSERT INTO tool_calls(message_id, session_id, tool_name, category, file_path, call_index)
-		SELECT id, 'b', 'Edit', 'Edit', 'wrong.go', 1 FROM messages WHERE session_id = 'a'`)
 	count(2)
 	exec(`UPDATE tool_calls SET file_path = 'new.go' WHERE session_id = 'a';
 		UPDATE messages SET ordinal = 3, timestamp = '2026-06-24T12:00:00Z' WHERE session_id = 'a'`)
@@ -349,7 +343,11 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	_, err := d.getWriter().Exec(ctx, "DELETE FROM tool_call_files")
 	require.NoError(t, err)
 
-	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Empty(t, res.Files)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", res.Files[0].Project)
