@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/insight"
@@ -141,7 +142,7 @@ func insightGenerateClientMessage(
 		msg = msg[:idx]
 	}
 	if idx := strings.Index(msg, "\nstderr:"); idx > 0 {
-		stderr := strings.TrimSpace(msg[idx+len("\nstderr:"):])
+		stderr := strings.TrimSpace(ansi.Strip(msg[idx+len("\nstderr:"):]))
 		msg = msg[:idx]
 		// The cut can split a character, and the JSON encoder drops the
 		// whole error event on invalid UTF-8.

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1488,6 +1489,36 @@ func TestGenerateInsight_ErrorMessageStderr(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGenerateInsight_ErrorMessageDropsColorCodes(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLI is a shell script")
+	}
+	bin := filepath.Join(t.TempDir(), "kiro-cli")
+	require.NoError(t, os.WriteFile(bin, []byte(`#!/bin/sh
+cat >/dev/null
+printf '\033[31merror:\033[0m not signed in\n' >&2
+exit 1
+`), 0o755))
+	stubGen := func(
+		ctx context.Context, _, prompt string, onLog insight.LogFunc,
+	) (insight.Result, error) {
+		return insight.GenerateStreamWithOptions(ctx, "kiro", prompt, onLog,
+			insight.GenerateOptions{Agents: map[string]insight.AgentConfig{
+				"kiro": {Binary: bin},
+			}})
+	}
+	te := setupWithServerOpts(t, []server.Option{
+		server.WithGenerateStreamFunc(stubGen),
+	})
+
+	w := te.post(t, "/api/v1/insights/generate",
+		`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`)
+	assertStatus(t, w, http.StatusOK)
+	require.Contains(t, w.Body.String(),
+		`"message":"kiro-cli failed: exit status 1\nerror: not signed in"`)
 }
 
 func TestGenerateInsight_ErrorMessageStripsRaw(t *testing.T) {

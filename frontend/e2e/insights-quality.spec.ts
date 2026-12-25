@@ -202,6 +202,32 @@ test.describe("Generated insights", () => {
     await expect(generate).toBeDisabled();
   });
 
+  test("wraps a long path in a failed task on a phone", async ({ page }) => {
+    await page.route("**/api/v1/version", (route) =>
+      route.fulfill({
+        json: { version: "test", commit: "test", read_only: false },
+      }),
+    );
+    await page.route("**/api/v1/insights", (route) => route.fulfill({ json: { insights: [] } }));
+    const message = `claude CLI failed: exit status 1\ncannot read /home/sam/${"config_".repeat(30)}`;
+    await page.route("**/api/v1/insights/generate", (route) =>
+      route.fulfill({
+        contentType: "text/event-stream",
+        body: `event: error\ndata: ${JSON.stringify({ message })}\n\n`,
+      }),
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/recall?tab=generated");
+    await page
+      .getByRole("region", { name: "Generated insights" })
+      .getByRole("button", { name: "Generate" })
+      .click();
+
+    const error = page.locator(".generated-detail p");
+    await expect(error).toContainText("cannot read");
+    expect(await error.evaluate((p) => p.scrollWidth - p.clientWidth)).toBeLessThanOrEqual(1);
+  });
+
   test("retries failed generated insight tasks", async ({ page }) => {
     let generateCalls = 0;
     await page.route("**/api/v1/version", (route) =>
