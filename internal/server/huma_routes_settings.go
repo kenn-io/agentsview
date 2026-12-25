@@ -270,7 +270,9 @@ func (s *Server) humaUpdateSettings(
 			if err != nil || !filepath.IsAbs(expanded) {
 				return nil, apiError(http.StatusBadRequest, "project folder must be absolute")
 			}
-			dirs = append(dirs, expanded)
+			if !slices.Contains(dirs, expanded) {
+				dirs = append(dirs, expanded)
+			}
 		}
 		patch["sync_include_cwd_prefixes"] = dirs
 	}

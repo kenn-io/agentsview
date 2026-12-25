@@ -7159,6 +7159,25 @@ func TestSettingsAcceptPathsCopiedFromWindows(t *testing.T) {
 		})
 	}
 
+	// The settings screen removes a folder by its text, so a second copy
+	// of a listed folder must not get its own row.
+	t.Run("project folder listed twice", func(t *testing.T) {
+		second := folder + " "
+		if windows {
+			second = `"` + folder + `"`
+		}
+		body, err := json.Marshal(map[string][]string{
+			"sync_include_cwd_prefixes": {folder, second},
+		})
+		require.NoError(t, err)
+		w := te.put(t, "/api/v1/settings", string(body))
+		assertStatus(t, w, http.StatusOK)
+		got := decode[struct {
+			Folders []string `json:"sync_include_cwd_prefixes"`
+		}](t, w)
+		assert.Equal(t, []string{folder}, got.Folders)
+	})
+
 	t.Run("worktree folder", func(t *testing.T) {
 		w := te.post(t, "/api/v1/settings/worktree-mappings",
 			fmt.Sprintf(`{"path_prefix":%s,"project":"app"}`, quoted))
