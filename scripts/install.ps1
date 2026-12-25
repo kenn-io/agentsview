@@ -242,7 +242,7 @@ function Install-agentsview {
         Write-Info 'Get started:'
         Write-Info '  agentsview serve    # Start the server; open the URL it prints'
         Write-Info '  agentsview update   # Check for and install updates'
-        Write-Info '  To enable search by meaning, choose Settings -> Embeddings -> Search by meaning.'
+        Write-Info '  To enable search by meaning, choose Settings -> Search by meaning -> Turn on.'
     } finally {
         if ($staged -and (Test-Path -LiteralPath $staged)) {
             Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
