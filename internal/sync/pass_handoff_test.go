@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -868,25 +867,11 @@ func TestStreamReconciliationSkipsHandoffWhenCacheWritten(t *testing.T) {
 		"# aider chat started at 2026-06-09 14:01:00\n#### second prompt  \nsecond answer\n"
 	require.NoError(t, os.WriteFile(historyPath, []byte(history), 0o644))
 
-	listAiderIDs := func(archive *db.DB) []string {
-		page, err := archive.ListSessions(t.Context(), db.SessionFilter{
-			Agent: string(parser.AgentAider), Limit: 10,
-		})
-		require.NoError(t, err)
-		ids := sessionIDs(page.Sessions)
-		slices.Sort(ids)
-		return ids
-	}
-
-	baselineArchive := openTestDB(t)
-	baselineEngine := NewEngine(t.Context(), baselineArchive, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentAider: {root}},
-		Machine:   "local",
-	})
-	t.Cleanup(baselineEngine.Close)
-	require.NoError(t, baselineEngine.ReconcileWatchRoots(t.Context(), nil, true))
-	baselineIDs := listAiderIDs(baselineArchive)
-	require.Len(t, baselineIDs, 2)
+	firstRawID, ok := parser.AiderRawIDAt(historyPath, 0)
+	require.True(t, ok)
+	secondRawID, ok := parser.AiderRawIDAt(historyPath, 1)
+	require.True(t, ok)
+	expectedIDs := []string{"aider:" + firstRawID, "aider:" + secondRawID}
 
 	archive := openTestDB(t)
 	engine := NewEngine(t.Context(), archive, EngineConfig{
@@ -928,5 +913,9 @@ func TestStreamReconciliationSkipsHandoffWhenCacheWritten(t *testing.T) {
 	requireReceiveWithin(t, liveHeld, 10*time.Second)
 	assert.Equal(t, 2, calls)
 	assert.False(t, ranBetween.Load(), "queued live update must not run while Aider writes to the reconciliation cache")
-	assert.Equal(t, baselineIDs, listAiderIDs(archive))
+	page, err := archive.ListSessions(t.Context(), db.SessionFilter{
+		Agent: string(parser.AgentAider), Limit: 10,
+	})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, expectedIDs, sessionIDs(page.Sessions))
 }
