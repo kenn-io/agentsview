@@ -445,7 +445,7 @@ class UsageStore {
   }
 
   pairwiseProjectLabel(key: string): string {
-    return this.summary?.projectTotals.find((entry) => entry.project_key === key)?.project ?? key;
+    return this.summary?.projectTotals.find((entry) => entry.project_key === key)?.project || key;
   }
 
   mergeKnownProjects(
