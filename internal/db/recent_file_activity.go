@@ -89,11 +89,12 @@ func (db *DB) recentFileActivity(ctx context.Context, p RecentFileActivityParams
 	}
 	defer func() { _ = tx.Rollback() }()
 	dialect := SQLiteQueryDialect()
-	// Project filters can narrow sessions before scanning their calls.
-	if p.Project == "" {
-		if err := tx.QueryRowContext(ctx, "SELECT "+toolCallFilesReady).Scan(&dialect.fileActivityCopy); err != nil {
-			return RecentFileActivityResult{}, fmt.Errorf("checking file activity copy: %w", err)
-		}
+	readySQL := toolCallFilesReady
+	if strings.TrimSpace(p.Project) != "" {
+		readySQL = toolCallFilesProjectReady
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT "+readySQL).Scan(&dialect.fileActivityCopy); err != nil {
+		return RecentFileActivityResult{}, fmt.Errorf("checking file activity copy: %w", err)
 	}
 	b := NewQueryBuilder(dialect, 0)
 	var pairs [][5]string
@@ -233,11 +234,15 @@ func filePathSearchClause(search string, b *QueryBuilder) string {
 	return ""
 }
 
-func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
-	categoryClause := "tc.category IN ('Edit','Write')"
+func fileActivityCategoryClause(alias string, p RecentFileActivityParams, b *QueryBuilder) string {
 	if p.Category != "" {
-		categoryClause = "tc.category = " + b.Add(p.Category)
+		return alias + ".category = " + b.Add(p.Category)
 	}
+	return alias + ".category IN ('Edit','Write')"
+}
+
+func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
+	categoryClause := fileActivityCategoryClause("tc", p, b)
 	projectClause := ""
 	if pred := b.ProjectPredicate("s.project", p.Project, true); pred != "" {
 		projectClause = "AND " + pred
@@ -261,6 +266,28 @@ func matchesActivityPath(display, recorded, search string) bool {
 // Keep the category scan outside the session and path lookups.
 const fileActivityCopyFrom = `tool_call_files tc CROSS JOIN sessions s INDEXED BY idx_sessions_file_activity ON s.id = tc.session_id`
 
+const toolCallFilesProjectReady = `(` + toolCallFilesReady + `
+    AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_session_category'))`
+
+func fileActivityCopyFromAndFilters(p RecentFileActivityParams, b *QueryBuilder) (from, filters string) {
+	if strings.TrimSpace(p.Project) != "" {
+		from = `sessions s
+  CROSS JOIN tool_calls tc_idx INDEXED BY idx_tool_calls_session_category
+    ON tc_idx.session_id = s.id AND ` + fileActivityCategoryClause("tc_idx", p, b) + `
+  CROSS JOIN tool_call_files tc
+    ON tc.tool_call_id = tc_idx.id`
+		projectClause := ""
+		if pred := b.ProjectPredicate("s.project", p.Project, true); pred != "" {
+			projectClause = "AND " + pred
+		}
+		filters = `WHERE tc.file_path <> ''
+    AND s.deleted_at IS NULL
+    ` + projectClause
+		return from, filters
+	}
+	return fileActivityCopyFrom, fileActivityFilters(p, b)
+}
+
 // ResolveActivityPaths emits all spellings of each matching file that can
 // appear on the requested page, so the ranking join excludes later arrivals.
 func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
@@ -268,13 +295,16 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	add func(project, cwd, recorded, resolved, display string) error,
 ) error {
 	b := NewQueryBuilder(dialect, 0)
-	from, selectClause, groupBy := "tool_calls tc JOIN sessions s ON s.id = tc.session_id", "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path", ""
+	from, filters := "tool_calls tc JOIN sessions s ON s.id = tc.session_id", ""
+	selectClause, groupBy := "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path", ""
 	if dialect.fileActivityCopy {
-		from = fileActivityCopyFrom
+		from, filters = fileActivityCopyFromAndFilters(p, b)
 		selectClause = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, COALESCE(MAX(" + dialect.instant("tc.timestamp") + "), '')"
 		groupBy = "\n\t  GROUP BY 1, 2, 3"
+	} else {
+		filters = fileActivityFilters(p, b)
 	}
-	rows, err := query(ctx, selectClause+" FROM "+from+" "+fileActivityFilters(p, b)+groupBy, b.Args()...)
+	rows, err := query(ctx, selectClause+" FROM "+from+" "+filters+groupBy, b.Args()...)
 	if err != nil {
 		return fmt.Errorf("querying recorded paths: %w", err)
 	}
@@ -327,9 +357,6 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 
 // BuildRecentFileActivityQuery ranks calls by resolved key.
 func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, paths string) string {
-	filters := fileActivityFilters(p, b)
-
-	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
 	rowNumber, rowSuffix := "ROW_NUMBER()", ""
 	countExpr := "COUNT(*) OVER (PARTITION BY tc.project, tc.path_key)"
 	sessionCountExpr := "COUNT(DISTINCT session_id)"
@@ -343,6 +370,7 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
 	}
 	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
+	var filters string
 	message, pathJoin, afterPaths := "m", "INNER JOIN", ""
 	callKey, callJoin := "tc.id", "input_tc.id = r.call_key"
 	prefix, filePath := "WITH ", "tc.file_path"
@@ -353,16 +381,20 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 ), `
 		paths, filePath = "paths", "+tc.file_path"
 		if b.dialect.fileActivityCopy {
-			from, message, callKey, pathJoin = fileActivityCopyFrom, "tc", "tc.tool_call_id", "CROSS JOIN"
+			from, filters = fileActivityCopyFromAndFilters(p, b)
+			message, callKey, pathJoin = "tc", "tc.tool_call_id", "CROSS JOIN"
 		} else {
+			filters = fileActivityFilters(p, b)
 			// Probe message metadata only after filtering paths.
 			afterPaths = "\n  CROSS JOIN messages m" + analyticsMetadataHint + " ON m.session_id = tc.session_id AND m.id = tc.message_id"
 		}
 	} else {
 		from = "tool_calls tc JOIN messages m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal JOIN sessions s ON s.id = tc.session_id"
+		filters = fileActivityFilters(p, b)
 		callKey = "tc.session_id"
 		callJoin = "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index"
 	}
+	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
 	query := prefix + `activity AS (
   SELECT s.project AS project, paths.resolved AS path_key, paths.display AS file_path,
          tc.session_id AS session_id, tc.tool_name AS tool_name,

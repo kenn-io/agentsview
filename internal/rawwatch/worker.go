@@ -138,6 +138,16 @@ func (w *Worker) HandleBatch(
 		}
 		return w.drainLocked(ctx)
 	}
+	paths := make([]string, 0, len(batch.Paths))
+	for _, path := range batch.Paths {
+		// Our own read-only SQLite backup creates or touches -shm and an
+		// empty -wal; real commits reach the database file or a -wal with
+		// frames.
+		if sqliteReaderEvent(path) {
+			continue
+		}
+		paths = append(paths, path)
+	}
 	for _, provider := range w.providers {
 		if provider.Capabilities().RawCapture.Support != parser.CapabilitySupported {
 			continue
@@ -151,7 +161,7 @@ func (w *Worker) HandleBatch(
 		needsAudit := false
 		rejected := false
 		seen := make(map[string]struct{})
-		for _, path := range batch.Paths {
+		for _, path := range paths {
 			for _, root := range plan.Roots {
 				if !rawWatchPathWithin(root.Path, path) {
 					continue
@@ -306,4 +316,17 @@ func rawWatchPathWithin(root, path string) bool {
 	relative, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
 	return err == nil && relative != ".." &&
 		!strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+func sqliteReaderEvent(path string) bool {
+	if dbPath, ok := strings.CutSuffix(path, "-shm"); ok {
+		return parser.IsRegularFile(dbPath)
+	}
+	if dbPath, ok := strings.CutSuffix(path, "-wal"); ok {
+		_, match := parser.SQLiteContainerPathForEvent(
+			filepath.Dir(dbPath), path, filepath.Base(dbPath), true,
+		)
+		return !match
+	}
+	return false
 }

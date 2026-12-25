@@ -310,14 +310,14 @@ func EnsureServeBaseSchema(
 	if err := migrateMoneyColumnsPG(ctx, pg, existingColumns); err != nil {
 		return result, err
 	}
-	if err := migrateAccountUsageCountersPG(ctx, pg); err != nil {
-		return result, err
-	}
 	if err := migratePricingLayoutPG(ctx, pg); err != nil {
 		return result, err
 	}
 	addedColumns, err := ensureColumns(ctx, pg, existingColumns, alters)
 	if err != nil {
+		return result, err
+	}
+	if err := widenTokenColumnsPG(ctx, pg); err != nil {
 		return result, err
 	}
 	usageColumnsAdded := slices.Contains(addedColumns, "usage_output_tokens") ||
