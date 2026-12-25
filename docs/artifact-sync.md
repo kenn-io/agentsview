@@ -136,10 +136,11 @@ database from backup, keep only one active writer for that restored origin.
   usage total the next time they change, or after
   `agentsview source sync --full --target <folder>` on the computer that owns
   them.
-- Upgrade the computers that receive sessions first. If a computer imported a
-  session before you upgraded it, that session gets its parent and recorded
-  usage total there only the next time the session changes. Running
-  `agentsview source sync --full` doesn't send it again.
+- Upgrade the computers that receive sessions first. If an upgraded computer
+  sends a session with its parent and recorded usage total to a computer that
+  isn't upgraded yet, the receiving computer drops both. After you upgrade it,
+  they arrive only the next time the session changes, and
+  `agentsview source sync --full` doesn't send them again.
 - If you clear the parent of a session received from another computer, it comes
   back when that session next changes on its own computer, but a different
   parent you assign stays.
