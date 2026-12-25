@@ -7110,3 +7110,59 @@ func TestUploadSession_BlockedToolResult(t *testing.T) {
 	assert.Empty(t, call.ResultContent)
 	assert.Equal(t, len("example.txt"), call.ResultContentLength)
 }
+
+// Windows "Copy as path" surrounds a folder with quotes. Other hosts allow
+// quotes in file names, so there the quoted text is not the folder.
+func TestSettingsAcceptPathsCopiedFromWindows(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	folder := t.TempDir()
+	windows := runtime.GOOS == "windows"
+	quoted, err := json.Marshal(` "` + folder + `" `)
+	require.NoError(t, err)
+	want := folder
+	if !windows {
+		want = `"` + folder + `"`
+	}
+
+	for name, body := range map[string]string{
+		"project folder":    `{"sync_include_cwd_prefixes":[%s]}`,
+		"agent scan folder": `{"scan_dirs":{"gemini":[%s]}}`,
+		"agent home":        `{"agent_homes":{"codex":[%s]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := te.put(t, "/api/v1/settings", fmt.Sprintf(body, quoted))
+			// An agent home need not be absolute, so it is saved as typed.
+			if !windows && name != "agent home" {
+				assertStatus(t, w, http.StatusBadRequest)
+				return
+			}
+			assertStatus(t, w, http.StatusOK)
+			got := decode[struct {
+				Folders   []string `json:"sync_include_cwd_prefixes"`
+				Providers []struct {
+					ID       string   `json:"id"`
+					ScanDirs []string `json:"scan_dirs"`
+					Homes    []string `json:"homes"`
+				} `json:"session_providers"`
+			}](t, w)
+			saved := got.Folders
+			for _, p := range got.Providers {
+				if name == "agent scan folder" && p.ID == "gemini" {
+					saved = p.ScanDirs
+				}
+				if name == "agent home" && p.ID == "codex" {
+					saved = p.Homes
+				}
+			}
+			assert.Equal(t, []string{want}, saved)
+		})
+	}
+
+	t.Run("worktree folder", func(t *testing.T) {
+		w := te.post(t, "/api/v1/settings/worktree-mappings",
+			fmt.Sprintf(`{"path_prefix":%s,"project":"app"}`, quoted))
+		assertStatus(t, w, http.StatusCreated)
+		assert.Equal(t, filepath.ToSlash(want), decode[db.WorktreeProjectMapping](t, w).PathPrefix)
+	})
+}

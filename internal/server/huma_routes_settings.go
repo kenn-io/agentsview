@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/fsname"
 
 	"github.com/danielgtaylor/huma/v2"
 )
@@ -265,7 +266,7 @@ func (s *Server) humaUpdateSettings(
 	if in.Body.SyncIncludeCwdPrefixes != nil {
 		dirs := make([]string, 0, len(*in.Body.SyncIncludeCwdPrefixes))
 		for _, dir := range *in.Body.SyncIncludeCwdPrefixes {
-			expanded, err := pathutil.ExpandHomeIn(s.cfg.Env(), dir)
+			expanded, err := pathutil.ExpandHomeIn(s.cfg.Env(), fsname.UnquoteWindowsPath(strings.TrimSpace(dir)))
 			if err != nil || !filepath.IsAbs(expanded) {
 				return nil, apiError(http.StatusBadRequest, "project folder must be absolute")
 			}
