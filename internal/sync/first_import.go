@@ -41,7 +41,7 @@ func (e *Engine) syncNewest(ctx context.Context, onProgress ProgressFunc, onWrit
 }
 
 // RunFirstImport publishes recent sessions before completing startup reconciliation.
-// Tool text remains searchable by scan until the background index build finishes.
+// Text remains searchable by scan until the background index build finishes.
 func (e *Engine) RunFirstImport(ctx context.Context, onProgress ProgressFunc) (SyncStats, bool, error) {
 	pending, err := e.db.GetSyncState(ctx, FirstImportPendingKey)
 	if err != nil {
@@ -52,15 +52,14 @@ func (e *Engine) RunFirstImport(ctx context.Context, onProgress ProgressFunc) (S
 		if err := e.db.SetSyncState(ctx, FirstImportPendingKey, "1"); err != nil {
 			return SyncStats{}, false, err
 		}
-		if err := e.db.DropToolIndex(ctx); err != nil {
-			log.Printf("first import: defer tool indexing: %v", err)
-		} else {
-			defer func() {
-				if err := e.db.QueueToolIndexRepair(context.WithoutCancel(ctx)); err != nil {
-					log.Printf("first import: queue tool index repair: %v", err)
-				}
-			}()
+		if err := e.db.SuspendImportIndexes(ctx); err != nil {
+			log.Printf("first import: defer text indexing: %v", err)
 		}
+		defer func() {
+			if err := e.db.ResumeImportIndexes(context.WithoutCancel(ctx)); err != nil {
+				log.Printf("first import: queue index build: %v", err)
+			}
+		}()
 	}
 	refresh := make(chan struct{}, 1)
 	done := make(chan struct{})

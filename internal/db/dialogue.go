@@ -146,7 +146,7 @@ func (db *DB) RepairMessageFTS(ctx context.Context) error {
 				db.messageFTSRepairPending.Store(false)
 			}
 			if db.searchIndexRepairPending.Load() {
-				if _, err := ensureSubstringIndex(ctx, w, nil, false); err != nil {
+				if done, err := buildSubstringIndexBatch(ctx, w); err != nil || !done {
 					return false, err
 				}
 				if _, err := ensureCJKFTS(ctx, w, false, false); err != nil {

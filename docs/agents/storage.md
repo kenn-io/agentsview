@@ -135,11 +135,13 @@ separately as `writes_paused`. A failed pass can reopen the writer and clear
 writer receive HTTP 503 with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
-for the bulk load; the live writer keeps SQLite's 1,000-page default. The
-threshold only triggers a passive checkpoint after a commit, so a large
-transaction or a pinned reader can push the WAL past it (249 MiB was observed).
-Before closing the replacement, the build runs a checked truncate checkpoint.
-The swap installs only the main file, so a failed checkpoint or close aborts it.
+for the bulk load. The daemon's first import raises the live writer to the same
+size and its page cache to 64 MiB until the import ends; otherwise the live
+writer keeps SQLite's 1,000-page default. The threshold only triggers a passive
+checkpoint after a commit, so a large transaction or a pinned reader can push
+the WAL past it (249 MiB was observed). Before closing the replacement, the
+build runs a checked truncate checkpoint. The swap installs only the main file,
+so a failed checkpoint or close aborts it.
 
 Codex forks keep accepting available messages when their replay parent is
 unavailable. Each full fork write records parent turn membership and per-message
@@ -1562,8 +1564,9 @@ Edits and Recent Reads from one covering index. Triggers on `tool_calls` and
 `messages` keep it current. The one-time copy of existing calls commits in
 batches and saves its position, so it releases the writer between batches and
 resumes after a stop. Both views use the older query described above until it
-finishes and `idx_sessions_file_activity` exists. Requests with a project filter always use the older query so SQLite
-can narrow the sessions before reading their calls.
+finishes and `idx_sessions_file_activity` exists. Requests with a project filter
+always use the older query so SQLite can narrow the sessions before reading
+their calls.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics
@@ -1597,23 +1600,22 @@ narrows candidates. A search intersects the listed IDs for the pattern's
 sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
 Regex search intersects index lists for required literals and filters every
 source with NUL-safe `instr`; Go's regex engine decides the final match. The
-filter folds case only for case-insensitive literals. A regex with
-alternatives (`foo|bar`) uses the index only when every alternative requires
-literal text of at least three characters; otherwise the search scans. Each
-alternative uses up to 32 of its trigrams. The filter keeps at most eight
-literal combinations. A part that would push past eight is left out, while
-earlier parts still narrow: in `(foo|bar)(baz|qux|quux)(one|two)`, the first
-two groups make six combinations and the third group is dropped. The tokenizer
-folds case for every script while `LIKE` and `lower()` fold only ASCII, so the
-index returns a superset and results stay identical to a scan. Patterns shorter
-than three characters and single-session searches keep the scan. Message and
-thinking branches also scan when their index lists more than a quarter of the
-messages in the scope's sessions. A capped count of the listed IDs makes that
-choice; it stops as soon as the share is passed. Substring search also indexes
-tool input, call result, and result-event text in separate contentless-delete
-trigram tables. Each field scans when its global candidate count exceeds 4
-million or a quarter of the source rows in scope. Regex search continues to scan
-tool text.
+filter folds case only for case-insensitive literals. A regex with alternatives
+(`foo|bar`) uses the index only when every alternative requires literal text of
+at least three characters; otherwise the search scans. Each alternative uses up
+to 32 of its trigrams. The filter keeps at most eight literal combinations. A
+part that would push past eight is left out, while earlier parts still narrow:
+in `(foo|bar)(baz|qux|quux)(one|two)`, the first two groups make six
+combinations and the third group is dropped. The tokenizer folds case for every
+script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
+branches also scan when their index lists more than a quarter of the messages in
+the scope's sessions. A capped count of the listed IDs makes that choice; it
+stops as soon as the share is passed. Substring search also indexes tool input,
+call result, and result-event text in separate contentless-delete trigram
+tables. Each field scans when its global candidate count exceeds 4 million or a
+quarter of the source rows in scope. Regex search continues to scan tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its
@@ -1655,6 +1657,19 @@ so a search that chose index filters before the drop gets a missing-table error;
 it reruns once and scans.
 
 The first writable open builds missing message indexes for an existing archive.
+The daemon builds them in the background instead, in short transactions, so
+other writes wait for one batch. It fills tables under temporary names and
+renames them at the end, so a search sees no index or a complete one. The
+triggers on the temporary tables skip messages after the saved position, and a
+stopped build continues from there. Every message needs a row, even without
+text, because FTS5 reports corruption once more rows are deleted than were
+added.
+
+The daemon's first import drops the tool index and, while the archive has no
+sessions, the message and thinking indexes, and queues their build when it ends.
+Substring, terms, and regex searches scan until then. Word search uses
+`messages_fts`, which stays current. A killed import needs no other repair.
+
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse keeps an existing
 index and its triggers, and defers building a missing index until the reparse
@@ -1989,10 +2004,10 @@ own metadata, which is why the docs below call the database a mirror.
   by primary key. Keep the lookup's expression identical to the index's, keep
   every filter it applies looser than the exact search, and keep the scan as
   the fallback for text the index cannot look up and for parts without it. A
-  lookup on a table without its index misses matches.
-  Do not pass `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole
-  column. PostgreSQL has its trigram indexes and SQLite has FTS5, so neither
-  needs this.
+  lookup on a table without its index misses matches. Do not pass
+  `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole column.
+  PostgreSQL has its trigram indexes and SQLite has FTS5, so neither needs
+  this.
 - Read rows named by a CTE or external table with `WHERE key IN (SELECT ...)`
   inside a subquery. Joining a session-keyed table directly loads all of it,
   because the join's keys do not reach that read.
