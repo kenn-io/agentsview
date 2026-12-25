@@ -12057,7 +12057,8 @@ func (e *Engine) recomputeSignalsFromDBWithHook(
 			)
 		}
 		projectedSession, msgs := e.db.ProjectSessionForStorage(*sess, msgs)
-		update, findings := e.computeSignalsAndSecretsForStorage(projectedSession, msgs, e.toolResultImages)
+		// Offsets must index the saved text, so no image policy applies here.
+		update, findings := computeSignalsAndSecrets(projectedSession, msgs)
 		heapBytes := recomputeHeapBytes(msgs, findings)
 		var state db.SessionSignalState
 		if isCodexFormatAgent(parser.AgentType(sess.Agent)) {

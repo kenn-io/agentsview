@@ -18965,7 +18965,8 @@ func TestFullResyncKeepsSavedImagesUnderDrop(t *testing.T) {
 	env.writeClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "hello").AddClaudeAssistant(tsEarlyS5, "answer").String())
 	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
 
-	prompt := `![image](data:image/png;base64,AAEC)`
+	const key = "AKIA" + "7QHWN2DKR4FYPLJM"
+	prompt := "![image](data:image/png;base64,AAEC)\n\nmy key is " + key
 	result := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
 	ids := []string{"orphan-image", "trashed-image"}
 	for _, id := range ids {
@@ -18994,6 +18995,13 @@ func TestFullResyncKeepsSavedImagesUnderDrop(t *testing.T) {
 		assert.Equal(t, prompt, messages[0].Content)
 		require.Len(t, messages[1].ToolCalls, 1)
 		assert.Equal(t, result, messages[1].ToolCalls[0].ResultContent)
+
+		// A later signal recompute must locate findings in the saved text.
+		require.NoError(t, engine.BackfillSignalComputer()(ctx, id))
+		findings, err := env.db.SessionSecretFindings(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, findings, 1)
+		assert.Equal(t, key, prompt[findings[0].MatchStart:findings[0].MatchEnd])
 	}
 }
 
