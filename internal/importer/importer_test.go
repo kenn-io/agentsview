@@ -3190,7 +3190,9 @@ func TestImportChatGPTBrowserCode(t *testing.T) {
 	rows, err := d.GetAllMessages(t.Context(), "chatgpt:cg-tool")
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
-	assert.Empty(t, rows[2].ToolCalls)
+	require.Len(t, rows[2].ToolCalls, 1)
+	assert.Equal(t, "browser.search", rows[2].ToolCalls[0].ToolName)
+	assert.Empty(t, rows[2].Content)
 }
 
 func TestImportChatGPTReimportFencedQuotes(t *testing.T) {
@@ -3439,4 +3441,193 @@ func TestImportChatGPTReimportPartialImagesWithDocument(t *testing.T) {
 	page, err := f.d.Search(t.Context(), db.SearchFilter{Query: "report"})
 	require.NoError(t, err)
 	assert.Len(t, page.Results, 1)
+}
+
+func TestImportChatGPTArchivedRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name, recipient, stored, input, reply string
+		results                               []chatGPTNodeSpec
+	}{
+		{"image", "dalle", "Draw a cat", "Draw a cat", "[image unavailable]", []chatGPTNodeSpec{{"tool", "multimodal_text", "image"}}},
+		{"browser", "browser", "Find cats", "Find cats", "", []chatGPTNodeSpec{{"tool", "tether_quote", "quote"}, {"tool", "tether_browsing_display", "display"}}},
+		{"partial", "bio", "User likes", "User likes cats", "", nil},
+		{"empty", "bio", "", "", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "text", tc.stored}}
+			nodes = append(nodes, tc.results...)
+			nodes = append(nodes, chatGPTNodeSpec{"assistant", "text", "Done"})
+			old := strings.Replace(chatGPTChainConvID(chatGPTSyncID, nodes...), `"text":"image"`, `"parts":[{"content_type":"image_asset_pointer","asset_pointer":"file-service://cat"}]`, 1)
+			f := newChatGPTReplaceFixture(t, old)
+			detail := strings.Replace(old, `"role":"assistant"}`, `"role":"assistant"},"recipient":"`+tc.recipient+`"`, 1)
+			if tc.input != tc.stored {
+				detail = strings.Replace(detail, tc.stored, tc.input, 1)
+			}
+			f.write(t, detail)
+			stats := f.importWith(t, f.d)
+			require.Zero(t, stats.Errors)
+			rows, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+			require.NoError(t, err)
+			if tc.input == "" {
+				require.Equal(t, []string{"Cats", "Done"}, messageContents(rows))
+				return
+			}
+			require.Equal(t, []string{"Cats", tc.reply, "Done"}, messageContents(rows))
+			calls := rows[1].ToolCalls
+			if tc.recipient == "browser" {
+				require.Len(t, calls, 3)
+				assert.Equal(t, "web_search", calls[0].ToolName)
+				assert.Equal(t, "web_search", calls[1].ToolName)
+				calls = calls[2:]
+			}
+			require.Len(t, calls, 1)
+			assert.Equal(t, tc.recipient, calls[0].ToolName)
+		})
+	}
+}
+
+func TestImportChatGPTArchivedImageRequestWithoutImageFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, prompt, later string }{
+		{"same prompt", "Draw a cat", "Draw a cat"},
+		{"curly quotes", "Draw a “cat”", "Draw a “cat”"},
+		{"changed prompt", "Draw a cat", "Draw a dog"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "code", tc.prompt}, {"tool", "multimodal_text", "image"}}
+			old := strings.Replace(chatGPTChainConvID(chatGPTSyncID, nodes...), `"text":"image"`, `"parts":[{"content_type":"image_asset_pointer","asset_pointer":"file-service://file-cat"}]`, 1)
+			f := newChatGPTReplaceFixture(t, "[]")
+			f.write(t, old)
+			asset := filepath.Join(f.dir, "file-cat.png")
+			require.NoError(t, os.WriteFile(asset, []byte("\x89PNG\r\n\x1a\ncat"), 0o644))
+			require.Equal(t, 1, f.importWith(t, f.d).Imported)
+			before, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+			require.NoError(t, err)
+			require.Len(t, before, 2)
+
+			require.NoError(t, os.Remove(asset))
+			later := strings.Replace(old, `"role":"assistant"}`, `"role":"assistant"},"recipient":"dalle"`, 1)
+			f.write(t, strings.Replace(later, tc.prompt, tc.later, 1))
+			stats := f.importWith(t, f.d)
+			after, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+			require.NoError(t, err)
+			require.Len(t, after, 2)
+			if tc.prompt != tc.later {
+				require.Len(t, stats.Refusals, 1)
+				assert.Equal(t, before[1].Content, after[1].Content)
+				assert.Empty(t, after[1].ToolCalls)
+				return
+			}
+			require.Empty(t, stats.Refusals)
+			assert.Equal(t, chatGPTImageLink.FindString(before[1].Content), after[1].Content)
+			require.Len(t, after[1].ToolCalls, 1)
+			assert.Equal(t, "dalle", after[1].ToolCalls[0].ToolName)
+		})
+	}
+}
+
+func TestImportChatGPTArchivedImageRequestRestoresImage(t *testing.T) {
+	t.Parallel()
+	nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "code", "Draw a cat"}, {"tool", "multimodal_text", "image"}}
+	text := strings.Replace(chatGPTChainConvID(chatGPTSyncID, nodes...), `"text":"image"`, `"parts":[{"content_type":"image_asset_pointer","asset_pointer":"file-service://file-cat"}]`, 1)
+	call := strings.Replace(text, `"role":"assistant"}`, `"role":"assistant"},"recipient":"dalle"`, 1)
+	for _, tc := range []struct {
+		name, old string
+		archive   config.ArchiveContent
+	}{
+		{"full", text, config.ArchiveContentFull},
+		{"transcripts archived as text", text, config.ArchiveContentTranscripts},
+		{"transcripts archived as call", call, config.ArchiveContentTranscripts},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newChatGPTReplaceFixture(t, "[]")
+			f.d.SetArchiveContent(tc.archive)
+			f.write(t, tc.old)
+			require.Equal(t, 1, f.importWith(t, f.d).Imported)
+			before, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+			require.NoError(t, err)
+			require.Len(t, before, 2)
+			require.Contains(t, before[1].Content, parser.ImageUnavailable)
+
+			f.write(t, call)
+			require.NoError(t, os.WriteFile(filepath.Join(f.dir, "file-cat.png"), []byte("\x89PNG\r\n\x1a\ncat"), 0o644))
+			stats := f.importWith(t, f.d)
+			require.Empty(t, stats.Refusals)
+			rows, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+			require.NoError(t, err)
+			require.Len(t, rows, 2)
+			assert.NotContains(t, rows[1].Content, parser.ImageUnavailable)
+			assert.Regexp(t, `!\[image\]\(asset://[^)]+\)$`, rows[1].Content)
+			assert.Equal(t, len(rows[1].Content), rows[1].ContentLength)
+			switch {
+			case tc.archive == config.ArchiveContentFull:
+				assert.True(t, strings.HasPrefix(rows[1].Content, "!["), rows[1].Content)
+				require.Len(t, rows[1].ToolCalls, 1)
+				assert.Equal(t, "dalle", rows[1].ToolCalls[0].ToolName)
+			case tc.old == text:
+				assert.Contains(t, rows[1].Content, "Draw a cat")
+				assert.Empty(t, rows[1].ToolCalls)
+			default:
+				require.Len(t, rows[1].ToolCalls, 1)
+			}
+		})
+	}
+}
+
+// A reply that was never a tool request gets no calls from an export re-import.
+func TestImportChatGPTGrownReplyGainsNoCall(t *testing.T) {
+	t.Parallel()
+	nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "text", "Looking"}}
+	f := newChatGPTReplaceFixture(t, chatGPTChainConvID(chatGPTSyncID, nodes...))
+	nodes[1] = chatGPTNodeSpec{"assistant", "text", "Looking now"}
+	nodes = append(nodes, chatGPTNodeSpec{"tool", "tether_quote", "quote"})
+	f.write(t, chatGPTChainConvID(chatGPTSyncID, nodes...))
+	require.Zero(t, f.importWith(t, f.d).Errors)
+	rows, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"Cats", "Looking now"}, messageContents(rows))
+	assert.Empty(t, rows[1].ToolCalls)
+}
+
+// A full-storage re-import restores request inputs the transcripts policy
+// dropped, and keeps inputs already stored.
+func TestImportChatGPTRestoresRequestInputs(t *testing.T) {
+	t.Parallel()
+	conv := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Plan lunch"},
+		chatGPTNodeSpec{"assistant", "code", "lunch"},
+		chatGPTNodeSpec{"assistant", "text", "User is vegetarian."},
+		chatGPTNodeSpec{"assistant", "text", "Done."},
+	)
+	conv = strings.Replace(conv, `"content":{"content_type":"code"`, `"recipient":"web","content":{"content_type":"code"`, 1)
+	conv = strings.Replace(conv, `"content":{"content_type":"text","parts":["User`, `"recipient":"bio","content":{"content_type":"text","parts":["User`, 1)
+	f := newChatGPTReplaceFixture(t, "[]")
+	inputs := func() []string {
+		rows, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+		require.NoError(t, err)
+		require.Len(t, rows, 4)
+		require.Len(t, rows[1].ToolCalls, 1)
+		require.Len(t, rows[2].ToolCalls, 1)
+		return []string{rows[1].ToolCalls[0].InputJSON, rows[2].ToolCalls[0].InputJSON}
+	}
+	f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+	f.write(t, conv)
+	require.Equal(t, 1, f.importWith(t, f.d).Imported)
+	require.Equal(t, []string{"", ""}, inputs())
+
+	// A handle never loosens its policy, so full storage needs a new one.
+	full, err := db.Open(t.Context(), f.d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, full.Close()) })
+	f.d = full
+	assert.Equal(t, 1, f.importWith(t, f.d).Updated)
+	restored := []string{`{"text":"lunch"}`, `{"text":"User is vegetarian."}`}
+	assert.Equal(t, restored, inputs())
+	assert.Equal(t, 1, f.importWith(t, f.d).Skipped)
+
+	f.write(t, strings.Replace(conv, `"text":"lunch"`, `"text":"dinner"`, 1))
+	assert.Equal(t, 1, f.importWith(t, f.d).Skipped)
+	assert.Equal(t, restored, inputs())
 }
