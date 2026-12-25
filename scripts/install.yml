@@ -12,4 +12,4 @@ next_steps: |-
   Get started:
     agentsview serve    # Start the server; open the URL it prints
     agentsview update   # Check for and install updates
-    To enable search by meaning, choose Settings -> Embeddings -> Turn on.
+    To enable search by meaning, choose Settings -> Embeddings -> Search by meaning.
