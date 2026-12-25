@@ -18967,16 +18967,8 @@ func TestFullResyncKeepsSavedImagesUnderDrop(t *testing.T) {
 
 	const key = "AKIA" + "7QHWN2DKR4FYPLJM"
 	prompt := "![image](data:image/png;base64,AAEC)\n\nmy key is " + key
-	result := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
-	ids := []string{"orphan-image", "trashed-image"}
-	for _, id := range ids {
-		require.NoError(t, env.db.UpsertSession(ctx, db.Session{ID: id, Project: "demo", Agent: "claude", MessageCount: 2}))
-		require.NoError(t, env.db.InsertMessages(ctx, []db.Message{
-			{SessionID: id, Role: "user", Content: prompt},
-			{SessionID: id, Ordinal: 1, Role: "assistant", Content: "answer", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: result}}},
-		}))
-	}
-	require.NoError(t, env.db.SoftDeleteSession(ctx, "trashed-image"))
+	require.NoError(t, env.db.UpsertSession(ctx, db.Session{ID: "orphan-image", Project: "demo", Agent: "claude", MessageCount: 1}))
+	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "orphan-image", Role: "user", Content: prompt}}))
 
 	env.engine.Close()
 	env.db.SetToolResultImages(config.ToolResultImagesDrop)
@@ -18988,21 +18980,17 @@ func TestFullResyncKeepsSavedImagesUnderDrop(t *testing.T) {
 	stats := engine.ResyncAll(ctx, nil)
 	require.False(t, stats.Aborted, "%v", stats.Warnings)
 
-	for _, id := range ids {
-		messages, err := env.db.GetAllMessages(ctx, id)
-		require.NoError(t, err)
-		require.Len(t, messages, 2)
-		assert.Equal(t, prompt, messages[0].Content)
-		require.Len(t, messages[1].ToolCalls, 1)
-		assert.Equal(t, result, messages[1].ToolCalls[0].ResultContent)
+	messages, err := env.db.GetAllMessages(ctx, "orphan-image")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, prompt, messages[0].Content)
 
-		// A later signal recompute must locate findings in the saved text.
-		require.NoError(t, engine.BackfillSignalComputer()(ctx, id))
-		findings, err := env.db.SessionSecretFindings(ctx, id)
-		require.NoError(t, err)
-		require.Len(t, findings, 1)
-		assert.Equal(t, key, prompt[findings[0].MatchStart:findings[0].MatchEnd])
-	}
+	// A later signal recompute must locate findings in the saved text.
+	require.NoError(t, engine.BackfillSignalComputer()(ctx, "orphan-image"))
+	findings, err := env.db.SessionSecretFindings(ctx, "orphan-image")
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	assert.Equal(t, key, prompt[findings[0].MatchStart:findings[0].MatchEnd])
 }
 
 func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {

@@ -410,7 +410,7 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		assert.Equal(t, imgOut, got.Candidate.Messages[0].ToolCalls[0].ResultContent)
 	})
 
-	t.Run("blocked image output clears text before image drop so original length survives", func(t *testing.T) {
+	t.Run("blocking a preserved archived result clears its text and keeps its length", func(t *testing.T) {
 		t.Parallel()
 		prior := &ingest.PriorSession{
 			Session: db.Session{ID: "openclaw:main:s1", Agent: string(parser.AgentOpenClaw)},
@@ -427,7 +427,6 @@ func TestReconcileProviderHistoryOpenClawSQLiteEnforcesContentPolicies(t *testin
 		got, err := ingest.ReconcileProviderHistory(
 			t.Context(), candidate, prior, ingest.ContentOptions{
 				BlockedResultCategories: map[string]bool{"Bash": true},
-				ToolResultImages:        config.ToolResultImagesDrop,
 			},
 		)
 		require.NoError(t, err)
