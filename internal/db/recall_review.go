@@ -33,6 +33,48 @@ func (a RecallReviewAction) Validate() error {
 	}
 }
 
+const recallApprovedTransferableStatsKey = "recall_approved_transferable_v1"
+
+// backfillApprovedRecallTransferableLocked makes entries approved before
+// approval set transferable eligible for trusted reads. It runs once per
+// archive. The caller must hold db.mu.
+func backfillApprovedRecallTransferableLocked(
+	ctx context.Context, w *writerHandle,
+) error {
+	var done bool
+	if err := w.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 1)`,
+		recallApprovedTransferableStatsKey).Scan(&done); err != nil {
+		return fmt.Errorf("checking approved recall backfill: %w", err)
+	}
+	if done {
+		return nil
+	}
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("beginning approved recall backfill: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE recall_entries
+		SET transferable = 1,
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+		WHERE review_state = ? AND provenance_ok = 1 AND transferable = 0`,
+		corerecall.ReviewStateHumanReviewed); err != nil {
+		return fmt.Errorf("backfilling approved recall entries: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+		recallApprovedTransferableStatsKey); err != nil {
+		return fmt.Errorf("marking approved recall backfill: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing approved recall backfill: %w", err)
+	}
+	return nil
+}
+
 // ReviewRecallEntry records a terminal human decision for one automatic
 // entry. The transition and returned representation share one transaction so
 // callers never receive a failure after a decision was durably committed.
@@ -92,17 +134,19 @@ func (db *DB) ReviewRecallEntry(
 
 	nextStatus := corerecall.StatusAccepted
 	nextReview := corerecall.ReviewStateHumanReviewed
-	guard := ""
+	set, guard := "", ""
 	if action == RecallReviewArchive {
 		nextStatus = corerecall.StatusArchived
 		nextReview = corerecall.ReviewStateHumanRejected
 	} else {
+		// Approval is the promotion that lets trusted reads serve the entry.
+		set = ", transferable = 1"
 		guard = " AND provenance_ok != 0"
 	}
 	result, err := tx.ExecContext(ctx, `
 		UPDATE recall_entries
 		SET status = ?, review_state = ?,
-			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`+set+`
 		WHERE id = ? AND status = ? AND review_state = ?`+guard,
 		nextStatus, nextReview, id, corerecall.StatusAccepted,
 		corerecall.ReviewStateUnreviewedAuto,
