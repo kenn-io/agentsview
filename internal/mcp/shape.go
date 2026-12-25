@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/textcut"
 )
 
@@ -53,12 +54,19 @@ const (
 	contextMessageMaxChars = 500
 )
 
-// truncate cuts s to at most max runes on a rune boundary, returning
+// truncate keeps the whole characters of s that fit in max runes, returning
 // the (possibly shortened) string and whether truncation occurred.
 func truncate(s string, maximum int) (string, bool) {
 	if maximum <= 0 {
 		return s, false
 	}
+	prefix := stringutil.TruncateRunes(s, maximum, "")
+	return prefix, len(prefix) < len(s)
+}
+
+// truncatePage is truncate for a first page that a cursor continues: it uses
+// wholePrefix, so the page is never empty.
+func truncatePage(s string, maximum int) (string, bool) {
 	prefix := wholePrefix(s, maximum)
 	return prefix, len(prefix) < len(s)
 }

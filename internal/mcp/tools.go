@@ -802,7 +802,7 @@ func filterAndMapMessage(m db.Message, roles []string, mode string, maxChars int
 	if !ok {
 		return messageOut{}, false
 	}
-	content, cut := truncate(text, maxChars)
+	content, cut := truncatePage(text, maxChars)
 	mo := messageOut{
 		Ordinal:    m.Ordinal,
 		Role:       m.Role,

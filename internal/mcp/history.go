@@ -304,7 +304,7 @@ func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, positi
 // firstResultPage returns the first maxChars of masked text and the cursor
 // that continues it, or none when the text fits.
 func firstResultPage(base toolResultCursor, event *db.ToolResultEvent, text string, maxChars int) (string, bool, string) {
-	page, cut := truncate(text, maxChars)
+	page, cut := truncatePage(text, maxChars)
 	if !cut {
 		return page, false, ""
 	}

@@ -58,6 +58,10 @@ func TestTruncate(t *testing.T) {
 	assert.True(t, cut)
 	assert.Equal(t, "hé", s)
 
+	s, cut = truncate("e\u0301x", 1)
+	assert.Empty(t, s, "an over-long character is dropped, not split")
+	assert.True(t, cut)
+
 	s, cut = truncate("anything", 0)
 	assert.Equal(t, "anything", s)
 	assert.False(t, cut, "max<=0 means no truncation")
