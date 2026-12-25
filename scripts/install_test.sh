@@ -38,6 +38,7 @@ for shell in bash zsh fish; do
 done
 
 # A refused download leaves the installed program in place.
+printf '#!/bin/sh\necho downloaded\n' > "$work/agentsview"
 refused() {
     local output
     if output=$(bash < "$scripts/install.sh" 2>&1); then exit 1; fi
