@@ -140,6 +140,39 @@ func TestChatGPTTranscriptsKeepsArchivedRequest(t *testing.T) {
 	}
 }
 
+// A request that grew since it was archived as text keeps the newer text.
+func TestChatGPTTranscriptsExtendsGrownRequest(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Lunch"},
+		chatGPTNodeSpec{"assistant", "text", "User is"},
+	)
+	grown := strings.Replace(old, `"content":{"content_type":"text","parts":["User is"`,
+		`"recipient":"bio","content":{"content_type":"text","parts":["User is vegetarian."`, 1)
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newChatGPTReplaceFixture(t, old)
+			f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+			if mode == "import" {
+				f.write(t, grown)
+				assert.Zero(t, f.importWith(t, f.d).Errors)
+			} else {
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(grown, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Zero(t, stats.Errors)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Lunch", "User is vegetarian."}, messageContents(rows))
+			assert.Equal(t, len(rows[1].Content), rows[1].ContentLength)
+			assert.Empty(t, rows[1].ToolCalls)
+		})
+	}
+}
+
 func TestChatGPTTranscriptsExtendsGrownReplyWithCode(t *testing.T) {
 	t.Parallel()
 	const id = "chatgpt:" + chatGPTSyncID

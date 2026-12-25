@@ -508,9 +508,9 @@ func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage
 }
 
 // keepChatGPTArchivedText gives a request its stored text, or the export's
-// when that restores the stored images.
+// when that extends it or restores the stored images.
 func keepChatGPTArchivedText(message *parser.ParsedMessage, stored db.Message) {
-	if db.RestoresImages(stored.Content, message.PriorContent) {
+	if db.CompletesText(stored.Content, message.PriorContent) {
 		stored.Content, stored.ContentLength = message.PriorContent, len(message.PriorContent)
 	}
 	message.Content, message.ContentLength, message.PriorContent = stored.Content, stored.ContentLength, ""
