@@ -5046,6 +5046,23 @@ describe("SessionsStore live refresh", () => {
     expect(sessions.sidebarLoadError).toBeNull();
   });
 
+  it("retries once when a later cursor stays rejected", async () => {
+    const sessions = createSessionsStore();
+    await loadTwoPages(sessions);
+    let rejections = 0;
+    api.getSidebarSessionIndex.mockImplementation(async (params) => {
+      // Gives in eventually, so an endless retry fails the test instead of hanging it.
+      if (params?.cursor && ++rejections < 10) throw new ApiError(400, "invalid cursor");
+      return { sessions: [makeSkinnyRow({ id: "newer" })], total: 2, next_cursor: "page-2" };
+    });
+
+    await sessions.load();
+
+    // Page 1 and the rejected page 2, then one retry.
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(4);
+    expect(sessions.sidebarLoadError).toBe("invalid cursor");
+  });
+
   it.each(["sessions", "sync"])(
     "shows a session restored in another tab after a coalesced %s notification",
     async (scope) => {

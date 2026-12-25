@@ -67,6 +67,7 @@ type ClearSessionFiltersOptions = {
   preserveLabelsAndPR?: boolean;
 };
 type LoadOptions = {
+  cursorRetry?: boolean;
   force?: boolean;
 };
 
@@ -420,7 +421,7 @@ class SessionsStore {
     this.sidebarAbort?.abort();
     const controller = new AbortController();
     this.sidebarAbort = controller;
-    const promise = this.loadSidebarPage(params, controller.signal);
+    const promise = this.loadSidebarPage(params, controller.signal, options.cursorRetry);
     this.sidebarLoadPromise = promise;
     this.sidebarLoadSignature = signature;
     try {
@@ -447,7 +448,7 @@ class SessionsStore {
 
   private firstReadWaiting = false;
 
-  private async loadSidebarPage(params: SidebarIndexParams, signal: AbortSignal) {
+  private async loadSidebarPage(params: SidebarIndexParams, signal: AbortSignal, retry = false) {
     const version = ++this.loadVersion;
     const indexVersion = this.sidebarIndexVersion + 1;
     const renamedDuringLoad = new Map<string, string | undefined>();
@@ -508,7 +509,7 @@ class SessionsStore {
     } catch (error) {
       if (this.loadVersion !== version) return;
       this.sidebarPageFailed = false;
-      if (isInvalidCursor(error)) return this.load({ force: true });
+      if (isInvalidCursor(error) && !retry) return this.load({ force: true, cursorRetry: true });
       // A rejected filter has no matching rows; showing the previous
       // filter's rows under it would mislabel them.
       if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
