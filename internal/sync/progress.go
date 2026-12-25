@@ -890,5 +890,5 @@ func (s *SyncStats) S3ListingError() error {
 	if len(s.S3ListingErrors) == 0 {
 		return nil
 	}
-	return ListingError("S3 listing failed: " + strings.Join(s.S3ListingErrors, "; "))
+	return ListingError("S3 listing failed: " + strings.Join(s.Warnings, "; "))
 }

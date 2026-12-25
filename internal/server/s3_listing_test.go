@@ -4,7 +4,9 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -90,4 +92,25 @@ func TestWatcherFlushWithS3(t *testing.T) {
 	te := newS3ListingServer(t, "s3://bucket/sessions", nil, server.WithIngestionFreshness(readyWatcher{}))
 	body := te.post(t, "/api/v1/sync?changes_only=true", "").Body.String()
 	require.Contains(t, body, server.S3ListingFailedCode)
+}
+
+func TestHumaLocalSyncKeepsProviderWarningsWithFailedS3Listing(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("POSIX chmod 0000 permission test requires non-root Unix")
+	}
+	const root = "s3://bucket/laptop/raw/claude"
+	deniedRoot := t.TempDir()
+	require.NoError(t, os.Chmod(deniedRoot, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(deniedRoot, 0o755) })
+	te := newS3ListingServer(t, root, func(c *config.Config) {
+		c.AgentDirs[parser.AgentAmp] = []string{deniedRoot}
+	})
+
+	body := te.post(t, "/api/v1/sync", "").Body.String()
+	assert.Contains(t, body, "event: error")
+	assert.Contains(t, body, server.S3ListingFailedCode)
+	assert.Contains(t, body, root)
+	assert.Contains(t, body, deniedRoot)
+	assert.Contains(t, body, "disabled_agents")
+	assert.Equal(t, 1, strings.Count(body, root))
 }
