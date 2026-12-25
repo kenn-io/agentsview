@@ -1276,7 +1276,10 @@ func (e *Engine) processProviderFile(
 	// every routine sync.
 	memberForceParseRequested := e.forceParse || e.forceFullParse || file.ForceParse ||
 		fileForceFullParse
+	// Codex-format sources were decided above: a size and mtime match must
+	// not override a title change found there.
 	if !forceSourceCwdParse && !incForceReplace && !memberForceParseRequested &&
+		!isCodexFormatAgent(file.Agent) &&
 		(e.providerDBBackedWorkerSourceFresh(ctx, file.Agent, source, fingerprint) || e.providerSourceUnchangedInDB(
 			ctx, source, fingerprint, providerSemantics, preParseStatHash,
 		)) {
