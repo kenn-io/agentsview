@@ -12713,8 +12713,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			return outcome
 		}
-		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude || revisesEarlierMessages(pw.sess.Agent) {
-			// Keep contributing paths and content in the same transaction.
+		if pw.requiresAtomicWrite(claudeSources) || revisesEarlierMessages(pw.sess.Agent) {
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
 			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || stale)
@@ -13157,18 +13156,9 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
-	if candidate.Parsed.Session.Agent == parser.AgentFx && filepath.Base(candidate.Parsed.Session.File.Path) == "log.jsonl" {
-		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
-		if err != nil {
+	if keepsArchivedUsage(candidate.Parsed.Session) {
+		if err := e.keepArchivedUsage(ctx, &prepared.PreparedSession); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
-		}
-		for _, event := range events {
-			if strings.HasSuffix(event.DedupKey, "|v2") || slices.ContainsFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }) {
-				continue
-			}
-			prepared.UsageEvents = append(prepared.UsageEvents, event)
-			prepared.Session.TotalOutputTokens += event.OutputTokens
-			prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
 		}
 	}
 	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
@@ -13190,6 +13180,15 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 		e.recordPreparedSessionAnomalies(pw, prepared)
 	}
 	return prepared, sessionWriteOK, ctx.Err()
+}
+
+// keepsArchivedUsage reports whether archived usage records survive a parse
+// that no longer contains them: Fx logs, and Qwen transcripts, which can be cut
+// short while the archive keeps their replies. Records without a key cannot be
+// matched to the parse, so the parse replaces them.
+func keepsArchivedUsage(s parser.ParsedSession) bool {
+	return s.Agent == parser.AgentQwen ||
+		(s.Agent == parser.AgentFx && filepath.Base(s.File.Path) == "log.jsonl")
 }
 
 func (e *Engine) recordPreparedSessionAnomalies(
@@ -13239,6 +13238,30 @@ func (e *Engine) archivedUsageEvents(ctx context.Context, id string) ([]db.Usage
 		return nil, fmt.Errorf("keep token counts of %s: the archive cannot read usage events", id)
 	}
 	return reader.GetUsageEvents(ctx, id)
+}
+
+// keepArchivedUsage adds back the archived records the parse no longer
+// contains, and restores the model of a parsed record that lost it, such as a
+// Qwen child's after its .meta.json is deleted.
+func (e *Engine) keepArchivedUsage(ctx context.Context, prepared *ingest.PreparedSession) error {
+	s := &prepared.Session
+	events, err := e.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		if event.DedupKey == "" || strings.HasSuffix(event.DedupKey, "|v2") {
+			continue
+		}
+		if i := slices.IndexFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }); i >= 0 {
+			prepared.UsageEvents[i].Model = cmp.Or(prepared.UsageEvents[i].Model, event.Model)
+			continue
+		}
+		prepared.UsageEvents = append(prepared.UsageEvents, event)
+		s.TotalOutputTokens += event.OutputTokens
+		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
+	}
+	return nil
 }
 
 func (e *Engine) keepGrokUsage(
@@ -14207,6 +14230,12 @@ func shouldReplaceFullParseMessages(
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path))
 }
 
+func (pw pendingWrite) requiresAtomicWrite(claudeSources []string) bool {
+	return claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift ||
+		pw.sess.Agent == parser.AgentClaude ||
+		(pw.sess.Agent == parser.AgentQwen && len(pw.usageEvents) > 0)
+}
+
 // writeSessionFull upserts a session and does a full
 // delete+reinsert of its messages. Used by explicit
 // single-session re-syncs where existing content may have
@@ -14240,7 +14269,7 @@ func (e *Engine) writeSessionFullWithResolver(
 	if err != nil {
 		return err
 	}
-	if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude {
+	if pw.requiresAtomicWrite(claudeSources) {
 		outcome := e.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{pw}, true)
 		if outcome.err != nil {
 			return outcome.err

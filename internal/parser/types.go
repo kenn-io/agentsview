@@ -2138,6 +2138,14 @@ func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
 	return msg, true
 }
 
+// uncachedInput splits an inclusive prompt count for providers that report cache usage separately.
+func uncachedInput(total, reads, writes int) int {
+	if total < reads+writes {
+		return total
+	}
+	return total - reads - writes
+}
+
 // accumulateMessageTokenUsage rolls up explicit per-message token
 // metadata into session totals without inferring presence from raw
 // numeric values alone.

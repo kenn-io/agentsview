@@ -619,7 +619,7 @@ func (r *PricingResolver) resolveGenAI(
 				CacheReadPerMTok:    resolved.CacheReadPerMTok,
 				UpdatedAt:           r.genAIUpdatedAt,
 				Source:              r.genAISource,
-				Bands:               genAIPricingBands(resolved.Bands),
+				Bands:               catalogPricingBands(resolved.Bands),
 			},
 			Pattern: resolved.ModelPattern,
 			OK:      true,
@@ -728,7 +728,27 @@ func genAIProviderAndModel(model string) (string, string) {
 	return provider, unqualified
 }
 
-func genAIPricingBands(bands []pricingpkg.PricingBand) []PricingBand {
+// FallbackRateMap converts the embedded fallback pricing into rates keyed by
+// model pattern, tagged as embedded.
+func FallbackRateMap() map[string]ModelRates {
+	fallback := pricingpkg.FallbackPricing()
+	out := make(map[string]ModelRates, len(fallback))
+	for _, p := range fallback {
+		rates := ModelRates{
+			InputPerMTok:        p.InputPerMTok,
+			OutputPerMTok:       p.OutputPerMTok,
+			CacheWritePerMTok:   p.CacheCreationPerMTok,
+			CacheWrite1hPerMTok: p.CacheCreation1hPerMTok,
+			CacheReadPerMTok:    p.CacheReadPerMTok,
+			Source:              PricingRowSourceEmbedded,
+			Bands:               catalogPricingBands(p.Bands),
+		}
+		out[p.ModelPattern] = rates
+	}
+	return out
+}
+
+func catalogPricingBands(bands []pricingpkg.PricingBand) []PricingBand {
 	out := make([]PricingBand, len(bands))
 	for i, band := range bands {
 		out[i] = PricingBand{
