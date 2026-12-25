@@ -253,7 +253,11 @@ describe("UsagePairwiseComparisonPanel", () => {
     unmount(component);
   });
 
-  it("heads a project column with the project name", async () => {
+  it.each([
+    ["the project name", true, "Project: beta"],
+    ["the project key without totals", false, "Project: pl1:sha256:beta"],
+  ])("heads a project column with %s", async (_name, totalsLoaded, heading) => {
+    if (!totalsLoaded) usage.summary = null;
     const component = mount(UsagePairwiseComparisonPanel, {
       target: document.body,
     });
@@ -262,12 +266,7 @@ describe("UsagePairwiseComparisonPanel", () => {
     const headings = [...document.querySelectorAll("thead th")].map((cell) =>
       cell.textContent!.trim(),
     );
-    expect(headings).toEqual([
-      "Metric",
-      "Model: claude-sonnet-4-20250514",
-      "Project: beta",
-      "Delta",
-    ]);
+    expect(headings).toEqual(["Metric", "Model: claude-sonnet-4-20250514", heading, "Delta"]);
 
     unmount(component);
   });
