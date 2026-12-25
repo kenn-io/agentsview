@@ -1813,6 +1813,36 @@ func TestTermsAcrossAttachedText(t *testing.T) {
 	assert.Equal(t, [2]int{0, 2}, got.Matches[0].OrdinalRange)
 }
 
+func TestSearchStandaloneSources(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "attached", "proj")
+	insertMessages(t, d,
+		Message{SessionID: "attached", Role: "tool", Content: "quartz file", SourceSubtype: "tool_result"},
+		Message{SessionID: "attached", Ordinal: 1, Role: "assistant", Content: "quartz output", SourceSubtype: "tool_result"})
+	for _, mode := range []string{"substring", "regex", "literal"} {
+		for _, tc := range []struct{ source, location, snippet string }{
+			{"messages", "message", "file"},
+			{"tool_result", "tool_result", "output"},
+		} {
+			t.Run(mode+"/"+tc.source, func(t *testing.T) {
+				got, err := d.SearchContent(t.Context(), ContentSearchFilter{
+					Pattern: "quartz", Mode: mode, Sources: []string{tc.source}, IncludeOneShot: true,
+				})
+				require.NoError(t, err)
+				require.Len(t, got.Matches, 1)
+				assert.Equal(t, tc.location, got.Matches[0].Location)
+				assert.Contains(t, got.Matches[0].Snippet, tc.snippet)
+			})
+		}
+	}
+}
+
+func TestStandaloneOutputPlan(t *testing.T) {
+	f := ContentSearchFilter{Mode: "substring", Sources: []string{"tool_result"}}
+	plan := explainQueryPlan(t, testDB(t), "SELECT m.content FROM messages m WHERE "+f.MessageRowPredicate()+" AND instr(m.content, ?)>0", "quartz")
+	assert.Contains(t, strings.Join(plan, " "), "idx_messages_tool_result")
+}
+
 func TestSearchContentSubstringFoldCycle(t *testing.T) {
 	d := testDB(t)
 	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "ΦΩΣ STRASSE"}})

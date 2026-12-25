@@ -24,7 +24,7 @@ import (
 var templatesFS embed.FS
 
 // Bump MemoryPluginVersion and both plugin manifests when shipped contents change.
-const MemoryPluginVersion = "0.1.6"
+const MemoryPluginVersion = "0.1.7"
 
 //go:generate go run ./cmd/render-memory-plugin -out ../../plugins/agentsview-memory
 
