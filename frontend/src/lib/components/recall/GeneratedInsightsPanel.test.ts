@@ -61,6 +61,7 @@ const state = vi.hoisted(() => {
       dismissTask: vi.fn(),
       generate: mocks.generate,
       load: mocks.load,
+      refreshDefaultDates: vi.fn(),
       retryTask: vi.fn(),
       select: mocks.select,
       selectTask: mocks.selectTask,

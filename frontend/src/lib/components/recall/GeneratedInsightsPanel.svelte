@@ -275,13 +275,19 @@
     return "";
   }
 
+  let dateRefreshTimer: ReturnType<typeof setInterval> | undefined;
+
   onMount(() => {
+    insights.refreshDefaultDates();
+    // Polled because a midnight timeout runs late after sleep or a clock change.
+    dateRefreshTimer = setInterval(() => insights.refreshDefaultDates(), 1000);
     sessions.refreshFilterOptions();
     void insights.load();
   });
 
   onDestroy(() => {
     insights.cancelInFlightReads();
+    clearInterval(dateRefreshTimer);
     clearTimeout(copiedInsightLinkTimer);
   });
 
