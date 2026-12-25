@@ -294,7 +294,9 @@ func ReadStatus(
 	sessionSQL := `SELECT COUNT(*) FROM sessions`
 	messageSQL := `SELECT COUNT(*) FROM messages`
 	var sessionArgs, messageArgs []any
-	if pred, args := statusProjectPredicate(projects, exclude); pred != "" {
+	if pred, args := statusProjectPredicate(
+		db.ProjectFilterNames(projects), db.ProjectFilterNames(exclude),
+	); pred != "" {
 		sessionSQL += " WHERE " + pred
 		messageSQL += " WHERE session_id IN (SELECT id FROM sessions WHERE " + pred + ")"
 		sessionArgs = args

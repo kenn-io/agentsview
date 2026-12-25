@@ -37,6 +37,15 @@ func TestPushProjectFilterMatchesFolderSpelling(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, chtest.Count(t, syncer.conn, "sessions", "id = '"+tt.pushed+"'"))
 			assert.Zero(t, chtest.Count(t, syncer.conn, "sessions", "id = '"+tt.notPushed+"'"))
+
+			// Status takes the filter as typed and counts what it selects.
+			unfiltered := newTestSync(t, local, Target{URL: dsn, Database: database}, storage.PusherOptions{})
+			_, err = unfiltered.Push(t.Context(), true, nil)
+			require.NoError(t, err)
+			status, err := ReadStatus(t.Context(), Target{URL: dsn, Database: database}, fixtureMachine, "",
+				tt.opts.Projects, tt.opts.ExcludeProjects)
+			require.NoError(t, err)
+			assert.Equal(t, 1, status.Sessions)
 		})
 	}
 }
