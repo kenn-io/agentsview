@@ -1711,6 +1711,9 @@ agentsview source cursor sync-usage [flags]
 | `--email`     | config        | Filter by Cursor team member email   |
 | `--user-id`   | config        | Filter by Cursor team member user ID |
 
+A blank `--email ""` or `--user-id ""` clears both configured member filters and
+fetches the whole organization, unless the other flag names a member.
+
 Cursor allows 60 requests per minute to this API per team, shared across every
 tool using the team's admin keys. The command spaces requests, including
 retries, at least one second apart. If Cursor responds with

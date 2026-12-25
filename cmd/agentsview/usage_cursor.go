@@ -40,7 +40,8 @@ func newUsageCursorCommand() *cobra.Command {
 		Short: "Ingest Cursor admin usage events",
 		Long: "Fetch Cursor organization usage through the configured admin API and store it in the local archive. " +
 			"It requires a Cursor admin API key. " +
-			"Explicit --email or --user-id overrides the configured member selection.",
+			"Explicit --email or --user-id overrides the configured member selection. " +
+			"A blank --email \"\" or --user-id \"\" clears both configured member filters and fetches the whole organization, unless the other flag names a member.",
 		Example:      "  agentsview source cursor sync-usage --since 2026-10-01 --until 2026-10-07",
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
