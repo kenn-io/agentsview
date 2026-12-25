@@ -12,4 +12,5 @@ export interface BranchTotal {
   outputTokens: number;
   project: string;
   project_key: string;
+  unpriced?: boolean;
 }

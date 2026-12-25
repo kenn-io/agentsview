@@ -304,22 +304,14 @@ func newServer(opts ServeOptions) *mcp.Server {
 
 	if !memoryOnly {
 		mcp.AddTool(s, &mcp.Tool{
-			Name: ToolGetUsageSummary,
-			Description: "Aggregate token usage and cost across all agents: totals plus per-day breakdown, " +
-				"filterable by project, agent, machine, and date range. Use get_session_usage for one " +
-				"session's breakdown.",
+			Name:        ToolGetUsageSummary,
+			Description: "Get total and daily tokens and costs by project, agent, machine, or date range. Use get_session_usage for one session.",
 			Annotations: readOnly,
 		}, t.usageSummary)
 
 		mcp.AddTool(s, &mcp.Tool{
-			Name: ToolGetSessionUsage,
-			Description: "Explain one session's token usage and cost, as in `agentsview session " +
-				"usage`. Use after get_activity_report with sessions_sort cost finds an expensive " +
-				"session. Returns total output and peak context tokens, cost and its " +
-				"source, unpriced models, input, output, and cache read and write tokens and " +
-				"cost per model, and paged request rows (breakdown_sort cost sorts " +
-				"by descending cost). Totals include subagent sessions unless own_only is set. " +
-				"Indexes unindexed sessions first; reads indexed ones as stored.",
+			Name:        ToolGetSessionUsage,
+			Description: "Explain one session's cost, source, peak context, unpriced models, per-model tokens and costs, and paged requests. breakdown_sort=cost ranks them. Includes subagents unless own_only. Indexes new sessions first.",
 			Annotations: readOnly,
 		}, t.sessionUsage)
 

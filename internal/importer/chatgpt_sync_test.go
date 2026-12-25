@@ -1789,3 +1789,17 @@ func TestChatGPTRepairsArchivedPrograms(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncChatGPTListsFailedChatUnderItsRename(t *testing.T) {
+	const id = "chatgpt:" + chatGPTSyncID
+	d := testDB(t)
+	details := 0
+	_, err := syncChatGPT(t.Context(), d, chatGPTSyncFetch(t, "1706745710", chatGPTSyncDetail(1706745710, false, "Question"), &details), BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	require.NoError(t, d.RenameSession(t.Context(), id, new("My rename")))
+
+	stats, err := syncChatGPT(t.Context(), d, chatGPTSyncFetch(t, "1706745720", "{", &details), BrowserSyncOptions{}, nil)
+	require.NoError(t, err)
+	assertImportRefusal(t, stats, id, RefusalTransient)
+	assert.Equal(t, "My rename", stats.Refusals[0].Title)
+}

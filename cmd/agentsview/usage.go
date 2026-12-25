@@ -286,9 +286,10 @@ type UsageStatuslineConfig struct {
 // money.Money so callers read exact microdollars instead of scraping the
 // formatted string.
 type usageStatuslineReport struct {
-	Date  string      `json:"date"`
-	Cost  money.Money `json:"cost"`
-	Agent string      `json:"agent,omitempty"`
+	UnpricedModels []string    `json:"unpricedModels,omitempty"`
+	Date           string      `json:"date"`
+	Cost           money.Money `json:"cost"`
+	Agent          string      `json:"agent,omitempty"`
 }
 
 func usageDateForTimezone(now time.Time, timezone string) string {
@@ -359,9 +360,10 @@ func writeUsageStatuslineJSON(
 ) error {
 	enc := jsontext.NewEncoder(w, jsontext.WithIndent("  "))
 	report := usageStatuslineReport{
-		Date:  date,
-		Cost:  result.Totals.TotalCost,
-		Agent: agent,
+		UnpricedModels: result.UnpricedModels,
+		Date:           date,
+		Cost:           result.Totals.TotalCost,
+		Agent:          agent,
 	}
 	if err := json.MarshalEncode(enc, report); err != nil {
 		return err
@@ -370,13 +372,26 @@ func writeUsageStatuslineJSON(
 }
 
 func printUsageStatusline(w io.Writer, result db.DailyUsageResult, agent string) error {
+	var notes []string
 	if agent != "" {
-		_, err := fmt.Fprintf(w, "%s today (%s)\n",
-			fmtCost(result.Totals.TotalCost), agent)
-		return err
+		notes = append(notes, agent)
 	}
-	_, err := fmt.Fprintf(w, "%s today\n", fmtCost(result.Totals.TotalCost))
+	if note := unpricedNote(result.UnpricedModels); note != "" {
+		notes = append(notes, note)
+	}
+	suffix := ""
+	if len(notes) > 0 {
+		suffix = " (" + strings.Join(notes, "; ") + ")"
+	}
+	_, err := fmt.Fprintf(w, "%s today%s\n", fmtCost(result.Totals.TotalCost), suffix)
 	return err
+}
+
+func unpricedNote(models []string) string {
+	if len(models) == 0 {
+		return ""
+	}
+	return "unpriced: " + sanitizeTerminal(strings.Join(models, ", "))
 }
 
 func applyCustomPricing(database *db.DB, cfg config.Config) {
@@ -735,12 +750,13 @@ func fetchHTTPDailyUsage(
 		schemaVersion = int(*out.SchemaVersion)
 	}
 	report := dailyUsageReport{
-		SchemaVersion: schemaVersion,
-		Pricing:       out.Pricing,
-		Projects:      out.Projects,
-		Daily:         out.Daily,
-		Totals:        out.Totals,
-		SessionCounts: out.SessionCounts,
+		SchemaVersion:  schemaVersion,
+		Pricing:        out.Pricing,
+		Projects:       out.Projects,
+		Daily:          out.Daily,
+		UnpricedModels: out.UnpricedModels,
+		Totals:         out.Totals,
+		SessionCounts:  out.SessionCounts,
 	}
 	if out.PlanOnlySessions != nil {
 		report.PlanOnlySessions = int(*out.PlanOnlySessions)
@@ -792,18 +808,35 @@ func printDailyTable(
 
 	for _, day := range result.Daily {
 		models := joinModels(day.ModelsUsed)
+		cost := fmtCost(day.TotalCost)
+		if day.TotalCost.Microdollars == 0 && len(day.ModelBreakdowns) > 0 {
+			allUnpriced := true
+			for _, mb := range day.ModelBreakdowns {
+				if !mb.Unpriced {
+					allUnpriced = false
+					break
+				}
+			}
+			if allUnpriced {
+				cost = "n/a"
+			}
+		}
 		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%s\t%s\n",
 			day.Date,
 			day.InputTokens,
 			day.OutputTokens,
 			day.CacheCreationTokens,
 			day.CacheReadTokens,
-			fmtCost(day.TotalCost),
+			cost,
 			models,
 		)
 
 		if breakdown {
 			for _, mb := range day.ModelBreakdowns {
+				cost := fmtCost(mb.Cost)
+				if mb.Unpriced && mb.Cost.Microdollars == 0 {
+					cost = "n/a"
+				}
 				fmt.Fprintf(w,
 					"  %s\t%d\t%d\t%d\t%d\t%s\t\n",
 					mb.ModelName,
@@ -811,7 +844,7 @@ func printDailyTable(
 					mb.OutputTokens,
 					mb.CacheCreationTokens,
 					mb.CacheReadTokens,
-					fmtCost(mb.Cost),
+					cost,
 				)
 			}
 		}
@@ -819,12 +852,12 @@ func printDailyTable(
 
 	fmt.Fprintln(w,
 		"----\t-----\t------\t--------\t--------\t----\t------")
-	fmt.Fprintf(w, "TOTAL\t%d\t%d\t%d\t%d\t%s\t\n",
+	fmt.Fprintf(w, "TOTAL\t%d\t%d\t%d\t%d\t%s\t%s\n",
 		result.Totals.InputTokens,
 		result.Totals.OutputTokens,
 		result.Totals.CacheCreationTokens,
 		result.Totals.CacheReadTokens,
-		fmtCost(result.Totals.TotalCost),
+		fmtCost(result.Totals.TotalCost), unpricedNote(result.UnpricedModels),
 	)
 
 	if result.Pricing != nil {

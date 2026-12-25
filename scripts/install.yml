@@ -1,0 +1,15 @@
+name: agentsview
+repo: kenn-io/agentsview
+url: https://agentsview.io
+unix:
+  checksum: skippable
+windows:
+  skip_checksum: true
+  arm64_emulation: true
+  after_upgrade: |-
+    Restart AgentsView to use the new version (background server: agentsview daemon restart).
+next_steps: |-
+  Get started:
+    agentsview serve    # Start the server and open browser
+    agentsview update   # Check for and install updates
+    To enable search by meaning, choose Settings -> Embeddings -> Turn on.

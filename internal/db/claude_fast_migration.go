@@ -17,10 +17,10 @@ func restoreClaudeFastPricingLocked(ctx context.Context, w *writerHandle) error 
 	}
 	defer func() { _ = tx.Rollback() }()
 	version, _, err := readUserVersion(ctx, tx)
-	if err != nil || version >= 274 {
+	if err != nil || version >= 275 {
 		return err
 	}
-	// Sync can leave user_version below 274, so record completion separately.
+	// Sync can leave user_version below 275, so record completion separately.
 	result, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO stats(key, value)
 		SELECT ?, 1 WHERE EXISTS (SELECT 1 FROM sessions)`, claudeFastStatsKey)
 	if err != nil {

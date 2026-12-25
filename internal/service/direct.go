@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -1287,7 +1288,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		return nil, err
 	}
 	useDefault := req.LeftDimension == "" && req.LeftValue == "" && req.RightDimension == "" && req.RightValue == ""
-	var sides *db.UsagePairwiseSides
+	var rankingResult db.DailyUsageResult
 	if req.FallbackToDefault && !useDefault {
 		if err := validatePairwiseDimension(req.LeftDimension, req.LeftValue, "left"); err != nil {
 			return nil, err
@@ -1307,11 +1308,10 @@ func (b *directBackend) UsagePairwiseComparison(
 		rankingFilter := base
 		rankingFilter.Breakdowns, rankingFilter.PairwiseSides = true, true
 		rankingFilter.SkipSessionCounts = true
-		rankingResult, err := b.db.GetDailyUsage(ctx, rankingFilter)
+		rankingResult, err = b.db.GetDailyUsage(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
 		}
-		sides = rankingResult.Pairwise
 		rankingPlanUsage, err := b.db.GetPlanUsageSessionCounts(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
@@ -1371,7 +1371,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		if dimension == "project" {
 			values = filter.ProjectFilterLabels()
 		}
-		if result, ok := sides.Side(dimension, values); ok {
+		if result, ok := rankingResult.Pairwise.Side(dimension, values); ok && !usagePairwiseSideUnpriced(rankingResult, dimension, values) && result.Totals.TotalCost.Microdollars != 0 {
 			return result, nil
 		}
 		return b.db.GetDailyUsage(ctx, filter)
@@ -1402,6 +1402,16 @@ func (b *directBackend) UsagePairwiseComparison(
 	out.Left.Dimension, out.Left.Value = req.LeftDimension, req.LeftValue
 	out.Right.Dimension, out.Right.Value = req.RightDimension, req.RightValue
 	return &out, nil
+}
+
+// usagePairwiseSideUnpriced reports whether a selected project has unpriced
+// usage. Ranked sides already mark unpriced models inexact.
+func usagePairwiseSideUnpriced(ranking db.DailyUsageResult, dimension string, values []string) bool {
+	return dimension == "project" && slices.ContainsFunc(ranking.Daily, func(day db.DailyUsageEntry) bool {
+		return slices.ContainsFunc(day.ProjectBreakdowns, func(p db.ProjectBreakdown) bool {
+			return p.Unpriced && slices.ContainsFunc(values, func(v string) bool { return export.SafeProjectDisplayLabel(v) == p.Project })
+		})
+	})
 }
 
 // maxContentSearchContext is the largest --context value SearchContent

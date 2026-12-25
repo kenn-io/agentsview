@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { render } from "@testing-library/svelte";
@@ -222,6 +223,10 @@ describe("BranchPicker", () => {
 
     expect(rowNames()).toEqual(["gamma", "alpha", "beta"]);
     expect(document.activeElement?.textContent?.trim()).toBe("gamma");
+
+    for (const event of composingKeydowns("Escape")) document.activeElement!.dispatchEvent(event);
+    await flush();
+    expect(document.querySelector("[role=listbox]")).not.toBeNull();
 
     document.activeElement!.dispatchEvent(
       new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),

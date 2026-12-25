@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from "vite-plus/test";
 import { mount as mountComponent, unmount as unmountComponent, tick } from "svelte";
 import { createClassComponent as createLegacyComponent } from "svelte/legacy";
@@ -459,6 +460,29 @@ describe("SessionBreadcrumb", () => {
     expect(rename).toHaveBeenLastCalledWith("run:123456789abcdef", "My new name");
     expect(document.querySelector(".rename-input")).toBeNull();
   });
+  it("leaves a rename open while a word is composing", async () => {
+    const rename = vi.spyOn(sessions, "renameSession").mockResolvedValue(undefined);
+    onTestFinished(() => rename.mockRestore());
+    mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("claude"), onBack: () => {} },
+    });
+    await tick();
+    document.querySelector<HTMLButtonElement>(".actions-btn")!.click();
+    await tick();
+    [...document.querySelectorAll<HTMLButtonElement>(".actions-menu-item")]
+      .find((button) => button.textContent?.trim() === "Rename")!
+      .click();
+    await tick();
+    const input = document.querySelector<HTMLInputElement>(".rename-input")!;
+    for (const event of [...composingKeydowns("Enter"), ...composingKeydowns("Escape")]) {
+      input.dispatchEvent(event);
+    }
+    await tick();
+    expect(document.querySelector(".rename-input")).toBe(input);
+    expect(rename).not.toHaveBeenCalled();
+  });
+
   it("does not restore a failed rename on another session", async () => {
     const pending = deferred<void>();
     const rename = vi.spyOn(sessions, "renameSession").mockReturnValueOnce(pending.promise);
@@ -1212,6 +1236,58 @@ describe("SessionBreadcrumb", () => {
     const codexMenuIndex = menuLabels.findIndex((label) => label?.includes("Codex Desktop"));
     expect(codexMenuIndex).toBeLessThan(menuLabels.indexOf("Copy command"));
 
+    await unmount(component);
+  });
+
+  it("lists an editor installed since the session header appeared", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("codex"), onBack: () => {} },
+    });
+    await flushPromises();
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [{ id: "zed", name: "Zed", kind: "editor", bin: "zed" }],
+    });
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+    await flushPromises();
+    await tick();
+
+    expect(document.body.textContent).toContain("Zed");
+    await unmount(component);
+  });
+
+  it("keeps the listed editors when a re-read fails", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [{ id: "zed", name: "Zed", kind: "editor", bin: "zed" }],
+    });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("codex"), onBack: () => {} },
+    });
+    await flushPromises();
+    openersService.getApiV1Openers.mockRejectedValue(new Error("offline"));
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+    await flushPromises();
+    await tick();
+
+    expect(document.body.textContent).toContain("Zed");
+    await unmount(component);
+  });
+
+  it("does not re-read the openers when the Open menu closes", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("codex"), onBack: () => {} },
+    });
+    await flushPromises();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn")!;
+    trigger.click();
+    await flushPromises();
+    trigger.click();
+    await flushPromises();
+
+    // One read on mount and one on open.
+    expect(openersService.getApiV1Openers).toHaveBeenCalledTimes(2);
     await unmount(component);
   });
 
