@@ -422,7 +422,7 @@ func redactToolInput(raw string, maxChars int) (string, bool) {
 // --- get_recent_edits and get_recent_reads ---
 
 type recentFilesIn struct {
-	Path    string `json:"path,omitempty" jsonschema:"Case-insensitive file path substring, e.g. internal/mcp/server.go. Omit to match all paths."`
+	Path    string `json:"path,omitempty" jsonschema:"Part of a file path, ignoring case and accents, e.g. internal/mcp/server.go. Omit to match all paths."`
 	Project string `json:"project,omitempty" jsonschema:"Restrict to one project."`
 	Limit   int    `json:"limit,omitempty" jsonschema:"Max files, default 10, max 50."`
 	Cursor  int    `json:"cursor,omitempty" jsonschema:"Pagination cursor from a previous next_cursor."`

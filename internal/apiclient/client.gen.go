@@ -27711,7 +27711,7 @@ type GetAPIV1RecentEditsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
-	// Search Filter by file path substring (case-insensitive)
+	// Search Part of a file path; ignores letter case and accents
 	Search *string `json:"search,omitempty"`
 
 	// Category Exact tool call category (e.g. Read); omit to include Edit and Write

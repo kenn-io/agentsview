@@ -552,10 +552,11 @@ session changes, the cursor becomes invalid and the call fails with
 `source_changed`. When that happens, restart from `get_tool_calls` with
 `include_results`.
 
-`get_recent_edits` matches `path` as a case-insensitive substring of edited file
-paths, or lists every recently edited file if you omit `path`. Files come back
-newest edit first at 10 per page (maximum 50), and each file includes up to 20
-of its newest Edit and Write calls along with the session that made each one.
+`get_recent_edits` matches `path` against any part of an edited file's path,
+ignoring letter case and accents, or lists every recently edited file if you
+omit `path`. Files come back newest edit first at 10 per page (maximum 50), and
+each file includes up to 20 of its newest Edit and Write calls along with the
+session that made each one.
 
 `get_recent_reads` uses the same path, project, and pagination options for Read
 calls. Supply `path` to narrow the results because Read calls are common and

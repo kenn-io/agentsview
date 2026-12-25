@@ -13798,12 +13798,12 @@ paths:
           schema:
             description: Comma-separated opaque project keys to leave out
             type: string
-        - description: Case-insensitive branch name substring
+        - description: Part of a branch name; ignores letter case and accents
           explode: false
           in: query
           name: search
           schema:
-            description: Case-insensitive branch name substring
+            description: Part of a branch name; ignores letter case and accents
             type: string
         - description: Maximum number of branch names
           explode: false
@@ -21495,12 +21495,12 @@ paths:
           schema:
             description: Filter by project
             type: string
-        - description: Filter by file path substring (case-insensitive)
+        - description: Part of a file path; ignores letter case and accents
           explode: false
           in: query
           name: search
           schema:
-            description: Filter by file path substring (case-insensitive)
+            description: Part of a file path; ignores letter case and accents
             type: string
         - description: Exact tool call category (e.g. Read); omit to include Edit and Write
           explode: false
