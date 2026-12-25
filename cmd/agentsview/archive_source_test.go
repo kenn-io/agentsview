@@ -629,11 +629,11 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 				t.Cleanup(attached.Close)
 				defer stubLaunchSyncWorker(t, func(ctx context.Context, c config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 					var wire bytes.Buffer
-					_ = runSyncWorkerContext(ctx, c, request, &wire)
+					workerErr := runSyncWorkerContext(ctx, c, request, &wire)
 					result, readErr := readWorkerResult(&wire, nil)
 					require.NoError(t, readErr)
 					require.Equal(t, "ok", result.Status)
-					return result, nil
+					return result, workerErr
 				})()
 				runner := withAttachedSources(attached, func(ctx context.Context, _ func(sync.Progress)) (sync.SyncStats, error) {
 					stats, _, err := runForegroundWorkerSyncPass(ctx, ctx, cfg, engine, database, lock, nil)
