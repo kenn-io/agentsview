@@ -276,6 +276,7 @@
   }
 
   onMount(() => {
+    insights.refreshDefaultDates();
     sessions.refreshFilterOptions();
     void insights.load();
   });

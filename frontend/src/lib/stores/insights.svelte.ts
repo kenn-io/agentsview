@@ -84,6 +84,8 @@ class InsightsStore {
   #handles = new Map<string, GenerateInsightHandle>();
   #nextTaskId = 0;
   #version = 0;
+  /** Set once something else picks the dates; until then they mean today. */
+  #datesChosen = false;
   #listRead = new LatestRead();
 
   get selectedItem(): DbInsight | undefined {
@@ -130,11 +132,19 @@ class InsightsStore {
   }
 
   setDateFrom(date: string) {
+    this.#datesChosen = true;
     this.dateFrom = date;
   }
 
   setDateTo(date: string) {
+    this.#datesChosen = true;
     this.dateTo = date;
+  }
+
+  /** Moves untouched dates to today, for an app left open overnight. */
+  refreshDefaultDates() {
+    if (this.#datesChosen) return;
+    this.dateFrom = this.dateTo = localDateStr(new Date());
   }
 
   setType(type: InsightType) {
@@ -190,6 +200,7 @@ class InsightsStore {
   }
 
   generate(includeOneShot = true) {
+    this.refreshDefaultDates();
     this.#startGeneration({
       type: this.type,
       dateFrom: this.dateFrom,
@@ -216,8 +227,8 @@ class InsightsStore {
   ) {
     const date = sessionInsightDate(session);
     this.type = type;
-    this.dateFrom = date;
-    this.dateTo = date;
+    this.setDateFrom(date);
+    this.setDateTo(date);
     this.project = session.project || "";
     this.automatedScope = "human";
     this.#startGeneration(
