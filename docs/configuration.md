@@ -2454,6 +2454,7 @@ the scripts in your query:
 - A leading double quote switches to explicit FTS5 expressions, including
     phrases and operators, in any language. For example, `"검색 기능"` requires
     the two terms together, while `검색 기능` allows text between them.
+    If SQLite can't read such a query, the other words are searched as text; quoted phrases, `AND`, `OR`, and `NOT` keep their meaning.
 
 Japanese and Korean matching is character-based: it does not analyze grammatical
 word forms or expand readings, romanizations, or spelling variants. Chinese word

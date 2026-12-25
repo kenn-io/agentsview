@@ -858,10 +858,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (270: record interrupted Codex turns as system messages.)
 // (271: interpret Aider history headers as local time.)
 // (272: record Gemini and Qwen skill names.)
-// (273: retain QwenPaw message IDs across context clears.)
+// (273: hide recorded Claude rewinds while retaining usage.)
+// (274: retain QwenPaw message IDs across context clears.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 273
+	dataVersion                         = 274
 )
 
 const archiveOnlyVersionBase = 1 << 20

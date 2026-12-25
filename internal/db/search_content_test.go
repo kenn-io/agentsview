@@ -533,7 +533,8 @@ func TestSearchContentFTSContentColumnFilter(t *testing.T) {
 			}{
 				{`"needle" AND content:needle`, 1, false},
 				{`"hiddenneedle" AND content:hiddenneedle`, 0, false},
-				{`"absent") OR (hiddenneedle`, 0, true},
+				{`"absent") OR (hiddenneedle`, 0, false},
+				{`"absent" OR`, 0, true},
 			} {
 				t.Run(tc.pattern, func(t *testing.T) {
 					page, err := d.SearchContent(t.Context(), ContentSearchFilter{
@@ -1028,10 +1029,9 @@ func TestSearchContentFTSInvalidQuery(t *testing.T) {
 	seedSearchSession(t, d, "f2", "proj", [][2]string{
 		{"user", "hello world"},
 	})
-	// A lone double quote is an unbalanced FTS phrase, so SQLite raises a
-	// generic syntax error that must be classified as user input, not a 500.
+	// A dangling Boolean operator is a user input error.
 	_, err := d.SearchContent(t.Context(), ContentSearchFilter{
-		Pattern: `"`, Mode: "fts",
+		Pattern: `"hello" OR`, Mode: "fts",
 		Sources: []string{"messages"}, Limit: 50,
 	})
 	var inputErr *SearchInputError
@@ -1811,4 +1811,52 @@ func TestTermsAcrossAttachedText(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.Matches, 1)
 	assert.Equal(t, [2]int{0, 2}, got.Matches[0].OrdinalRange)
+}
+
+func TestSearchContentSubstringFoldCycle(t *testing.T) {
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "ΦΩΣ STRASSE"}})
+	for _, session := range []string{"", "demo"} {
+		for _, pattern := range []string{"ϕως", "ſtrasse"} {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, SessionID: session})
+			require.NoError(t, err)
+			assert.Len(t, page.Matches, 1, "pattern %q, session %q", pattern, session)
+		}
+	}
+}
+
+func TestSearchContentSubstringUnicodeCase(t *testing.T) {
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Привет Ärger HELLO ΚΟΣΜΟΣ ΛΌΓΟΣ IŞIK"}})
+	for _, pattern := range []string{"привет", "ärger", "hello", "κοσμος", "λόγος"} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern})
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, 1, pattern)
+	}
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "ışık", SessionID: "demo"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
+}
+
+func TestSubstringContainsPredicateSQLite(t *testing.T) {
+	d := testDB(t)
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	positive := substringContainsPredicate(b, "input", "CAFÉ")
+	negative := substringContainsPredicate(b, "result", "CAFÉ")
+	var found, absent bool
+	err := d.getReader().QueryRowContext(t.Context(), "SELECT "+positive+", NOT "+negative+" FROM (SELECT NULL AS input, NULL AS result)", b.Args()...).Scan(&found, &absent)
+	require.NoError(t, err)
+	assert.False(t, found)
+	assert.True(t, absent)
+
+	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
+	predicate := substringContainsPredicate(b, "body", "数据istanbul")
+	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	require.NoError(t, err)
+	assert.False(t, found)
+	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
+	predicate = termsContainsPredicate(b, "body", "数据istanbul")
+	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	require.NoError(t, err)
+	assert.True(t, found)
 }
