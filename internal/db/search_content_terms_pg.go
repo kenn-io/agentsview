@@ -24,7 +24,7 @@ func BuildTermsSearchSQLPG(f ContentSearchFilter, terms []string, dialect QueryD
 	// only contributes to the subordinate pass, including its main branch.
 	sub := SubordinateSessionSQL("s")
 	member := "(m.role IN ('user','assistant') OR (m.role = 'tool' AND m.source_subtype = 'tool_result')) AND NOT m.is_system AND " +
-		PostgresSystemPrefixSQL("m.content", "m.role")
+		DialoguePredicate("m") + " AND " + PostgresSystemPrefixSQL("m.content", "m.role")
 	query := `
 		WITH page AS MATERIALIZED (
 			SELECT s.*, e.*

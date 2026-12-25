@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ const (
 type ImportRefusal struct {
 	Detail    string        `json:"detail,omitempty"`
 	SessionID string        `json:"session_id"`
+	Title     string        `json:"title,omitempty"` // the name AgentsView shows for the chat, else the export's title
 	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,transient"`
 }
 
@@ -178,11 +180,12 @@ func ImportClaudeAIWithOptions(
 		status, err := claudeAIImport.importConversation(
 			ctx, store, result, fts, opts,
 		)
-		stats.record(result.Session.ID, status, err)
+		stats.record(result.Session.ID, status, err, result.Session.SessionName)
 		cb.progress(stats)
 		return nil
 	})
 
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
 }
@@ -222,11 +225,11 @@ func refusalReason(err error) RefusalReason {
 	return RefusalTransient
 }
 
-// record counts one conversation's outcome and lists it when the write failed.
-func (s *ImportStats) record(sessionID string, status importStatus, err error) {
+// record counts one conversation's outcome and lists it under the export's title if the write failed.
+func (s *ImportStats) record(sessionID string, status importStatus, err error, title string) {
 	if err != nil {
 		s.Errors++
-		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Reason: refusalReason(err), Detail: err.Error()})
+		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Title: title, Reason: refusalReason(err), Detail: err.Error()})
 		log.Printf("import: skipping %s: %v", sessionID, err)
 		return
 	}
@@ -237,6 +240,19 @@ func (s *ImportStats) record(sessionID string, status importStatus, err error) {
 		s.Updated++
 	case importSkipped:
 		s.Skipped++
+	}
+}
+
+// nameRefusals renames each refused chat to the name AgentsView shows for its archived copy, which the user may have changed.
+func nameRefusals(ctx context.Context, store db.Store, refusals []ImportRefusal) {
+	for i := range refusals {
+		archived, err := store.GetSessionFull(ctx, refusals[i].SessionID)
+		if err != nil || archived == nil {
+			continue
+		}
+		if name := cmp.Or(archived.DisplayName, archived.SessionName, archived.FirstMessage); name != nil {
+			refusals[i].Title = cmp.Or(*name, refusals[i].Title)
+		}
 	}
 }
 
@@ -435,12 +451,13 @@ func ImportChatGPTWithOptions(
 			status, err := chatGPTImport.importConversation(
 				ctx, store, result, fts, opts,
 			)
-			stats.record(result.Session.ID, status, err)
+			stats.record(result.Session.ID, status, err, result.Session.SessionName)
 			cb.progress(stats)
 			return nil
 		},
 	)
 
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
 }

@@ -1289,6 +1289,7 @@ func embeddableUnitsQuery(since, sessionID string, includeAutomated bool, agents
 	preds := []string{
 		"m.role IN ('user', 'assistant')",
 		"m.is_system = 0",
+		DialoguePredicate("m"),
 		"s.deleted_at IS NULL",
 		SystemPrefixSQL("m.content", "m.role"),
 	}
