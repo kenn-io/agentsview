@@ -618,8 +618,10 @@ func printFrictionFindings(w io.Writer, page *service.FrictionFindingPage) error
 		if f.Retry != nil {
 			retry = fmt.Sprintf("%d:%d", f.Retry.MessageOrdinal, f.Retry.CallIndex)
 		}
-		rows = append(rows, []string{sanitizeTerminal(f.SessionID), msg, retry,
-			sanitizeTerminal(f.Kind), sanitizeTerminal(f.Detector), sanitizeTerminal(f.Title)})
+		rows = append(rows, []string{
+			sanitizeTerminal(f.SessionID), msg, retry,
+			sanitizeTerminal(f.Kind), sanitizeTerminal(f.Detector), sanitizeTerminal(f.Title),
+		})
 	}
 	if err := termtext.WriteTable(w, rows); err != nil {
 		return err

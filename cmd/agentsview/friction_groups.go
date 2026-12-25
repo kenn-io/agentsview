@@ -9,9 +9,9 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kit/tui/termtext"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 func newFrictionGroupsCommand() *cobra.Command {
