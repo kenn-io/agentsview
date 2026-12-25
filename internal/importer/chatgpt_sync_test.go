@@ -1800,5 +1800,6 @@ func TestSyncChatGPTListsFailedChatUnderItsRename(t *testing.T) {
 
 	stats, err := syncChatGPT(t.Context(), d, chatGPTSyncFetch(t, "1706745720", "{", &details), BrowserSyncOptions{}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, []ImportRefusal{{SessionID: id, Title: "My rename", Reason: RefusalTransient}}, stats.Refusals)
+	assertImportRefusal(t, stats, id, RefusalTransient)
+	assert.Equal(t, "My rename", stats.Refusals[0].Title)
 }
