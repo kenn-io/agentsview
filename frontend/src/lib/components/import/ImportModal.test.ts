@@ -1058,3 +1058,23 @@ it("keeps the refused list and shows the error when a Replace fails", async () =
   expect(screen.getAllByText("Trip plan")).toHaveLength(2);
   expect(replace()).toBeTruthy();
 });
+
+it("names an untitled refused chat by its first message without the image markup", async () => {
+  // An untitled chat arrives named by its stored first message.
+  const image = `![image](asset://${"a".repeat(64)}.png)`;
+  syncBrowser.mockResolvedValueOnce({
+    ...stats,
+    errors: 2,
+    refusals: [
+      { session_id: "chatgpt:a", title: `${image}\nWhat is this plant?`, reason: "diverged" },
+      { session_id: "chatgpt:b", title: image, reason: "diverged" },
+    ],
+  });
+  render(ImportModal, props());
+  await clickSync();
+  await waitFor(() => expect(screen.getByText("chatgpt:b")).toBeTruthy());
+  expect(screen.getByText("What is this plant?").title).toBe("What is this plant?");
+  // A chat with only an image has no preview, so it is listed once, by its ID.
+  expect(screen.getAllByText("chatgpt:b")).toHaveLength(1);
+  expect(screen.queryByText(/asset:/)).toBeNull();
+});

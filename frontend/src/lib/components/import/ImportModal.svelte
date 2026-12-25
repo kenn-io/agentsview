@@ -7,6 +7,7 @@
   } from "../../api/generated/index.js";
   import { Button, Card, Chip, CopyCommand, IconButton, Modal, Notice, Spinner, TextInput, Typeahead } from "@kenn-io/kit-ui";
   import { LatestRead } from "../../utils/latest-read.js";
+  import { normalizeMessagePreview } from "../../utils/messages.js";
   import { XIcon } from "../../icons.js";
   import { m } from "../../i18n/index.js";
   import { untrack } from "svelte";
@@ -558,13 +559,14 @@
           {/if}
           <ul class="refusals">
             {#each shownResult.refusals as refusal, i (i)}
-              {@const title = refusal.title || refusal.session_id}
+              {@const shown = normalizeMessagePreview(refusal.title)}
+              {@const title = shown || refusal.session_id}
               <!-- Two chats can share a title, so the ID tells them apart. -->
-              {@const name = refusal.title ? `${refusal.title} (${refusal.session_id})` : title}
+              {@const name = shown ? `${shown} (${refusal.session_id})` : title}
               <li>
                 <div class="refusal-text">
                   <span class="refusal-title" {title}>{title}</span>
-                  {#if refusal.title}
+                  {#if shown}
                     <span class="refusal-id">{refusal.session_id}</span>
                   {/if}
                   <span class="refusal-reason">{refusalLabels[refusal.reason]()}</span>
