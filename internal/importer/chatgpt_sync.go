@@ -491,16 +491,16 @@ func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage
 	for i := range incoming {
 		message := &incoming[i]
 		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
-		if !ok || len(message.ToolCalls) <= len(stored.ToolCalls) ||
+		if !ok || len(message.ToolCalls) == 0 || message.Content != "" && len(message.ToolCalls) <= len(stored.ToolCalls) ||
 			!db.CompletesStoredText(stored.Content, db.Message{Content: message.Content, PriorContent: message.PriorContent}) {
 			continue
 		}
-		// The request is the only call with an input ahead of any tool code.
+		// The request is the first call with an input. Delete it only if it is new.
 		at := slices.IndexFunc(message.ToolCalls, func(call parser.ParsedToolCall) bool { return call.InputJSON != "" })
 		if at < 0 {
 			continue
 		}
-		message.ToolCalls = slices.Delete(message.ToolCalls, at, at+1)
+		message.ToolCalls = slices.Delete(message.ToolCalls, at, at+min(1, max(0, len(message.ToolCalls)-len(stored.ToolCalls))))
 		message.HasToolUse = len(message.ToolCalls) > 0
 		message.Content, message.ContentLength, message.PriorContent = stored.Content, stored.ContentLength, ""
 	}
