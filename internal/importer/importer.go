@@ -498,7 +498,7 @@ func upsertChatGPTConversation(
 	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
-	msgs := identityMessages(s.ID, aligned.Messages)
+	msgs := identityMessages(s.ID, keepChatGPTArchivedRequests(store, aligned.Messages, archived))
 	// Compare against the export as it would be stored, not as parsed:
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.

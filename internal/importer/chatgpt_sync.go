@@ -318,7 +318,7 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 	}
 	result = alignChatGPTLegacyReplies(store, result, archived)
 	keepChatGPTResultImages(&result, archived)
-	msgs := identityMessages(result.Session.ID, result.Messages)
+	msgs := identityMessages(result.Session.ID, keepChatGPTArchivedRequests(store, result.Messages, archived))
 	keepArchivedChatGPTModels(msgs, archived)
 	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, storeArchiveContent(store))
 	if chatGPTToolsChanged(archived, canonical) {
@@ -479,6 +479,32 @@ func keepChatGPTPromptImages(incoming []parser.ParsedMessage, archived []db.Mess
 		fillChatGPTImages(message, chatGPTImage.FindAllString(stored.Content, -1))
 		message.PriorContent = stored.Content
 	}
+}
+
+// keepChatGPTArchivedRequests leaves an archived tool request as text under the
+// transcripts policy, which would drop the input of the call replacing it.
+func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage, archived []db.Message) []parser.ParsedMessage {
+	if storeArchiveContent(store) != config.ArchiveContentTranscripts {
+		return incoming
+	}
+	find := archivedChatGPTTurns(archived)
+	for i := range incoming {
+		message := &incoming[i]
+		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
+		if !ok || len(message.ToolCalls) <= len(stored.ToolCalls) ||
+			!db.CompletesStoredText(stored.Content, db.Message{Content: message.Content, PriorContent: message.PriorContent}) {
+			continue
+		}
+		// The request is the only call with an input ahead of any tool code.
+		at := slices.IndexFunc(message.ToolCalls, func(call parser.ParsedToolCall) bool { return call.InputJSON != "" })
+		if at < 0 {
+			continue
+		}
+		message.ToolCalls = slices.Delete(message.ToolCalls, at, at+1)
+		message.HasToolUse = len(message.ToolCalls) > 0
+		message.Content, message.ContentLength, message.PriorContent = stored.Content, stored.ContentLength, ""
+	}
+	return incoming
 }
 
 var chatGPTImage = regexp.MustCompile(`\[image unavailable\]|` + chatGPTImageLink.String())

@@ -81,6 +81,42 @@ func TestChatGPTRecoverToolRequests(t *testing.T) {
 	}
 }
 
+// The transcripts policy drops tool inputs, so an archived request stays as text.
+func TestChatGPTTranscriptsKeepsArchivedRequest(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Draft an essay"},
+		chatGPTNodeSpec{"assistant", "code", `{\"content\":\"essay\"}`},
+	)
+	detail := strings.Replace(old, `"content":{"content_type":"code"`,
+		`"recipient":"canmore.create_textdoc","content":{"content_type":"code"`, 1)
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newChatGPTReplaceFixture(t, old)
+			f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+			before, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, before, 2)
+			if mode == "import" {
+				f.write(t, detail)
+				assert.Zero(t, f.importWith(t, f.d).Errors)
+			} else {
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(detail, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Zero(t, stats.Errors)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Len(t, rows, 2)
+			assert.Equal(t, before[1].Content, rows[1].Content)
+			assert.Empty(t, rows[1].ToolCalls)
+		})
+	}
+}
+
 func TestChatGPTRecoverAttachments(t *testing.T) {
 	const id = "chatgpt:" + chatGPTSyncID
 	old := chatGPTChainConvID(chatGPTSyncID,
