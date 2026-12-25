@@ -9,9 +9,15 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 )
 
+// analyticsPrewarmMinInterval is the shortest time between passes that sync
+// activity starts. A pass reads every session row and rewrites the saved parts
+// of every window, so its cost follows the archive and not the change. A page
+// opened between passes still refills only the sessions that changed.
+const analyticsPrewarmMinInterval = 10 * time.Minute
+
 // startAnalyticsPrewarm fills the usual dashboard windows after startup, after
-// sync activity, when analytics requests bring a new timezone, and after local
-// midnight moves the windows. Sync events arrive at the broadcaster's coalescing interval at most.
+// sync activity (at most once per analyticsPrewarmMinInterval), when analytics
+// requests bring a new timezone, and after local midnight moves the windows.
 // The returned func stops it.
 func startAnalyticsPrewarm(ctx context.Context, database *db.DB, broadcaster *server.Broadcaster) func() {
 	ctx, cancel := context.WithCancel(ctx)
@@ -45,25 +51,37 @@ func runAnalyticsPrewarm(
 		if err := pass(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("analytics prewarm: %v", err)
 		}
-		if !waitForPrewarm(ctx, wakes, zoneWakes, func() bool { return dayKey() != key }) {
+		notBefore := time.Now().Add(analyticsPrewarmMinInterval)
+		if !waitForPrewarm(ctx, wakes, zoneWakes, notBefore, func() bool { return dayKey() != key }) {
 			return
 		}
 	}
 }
 
-// waitForPrewarm blocks until another pass is due: a sync wake, a new
-// timezone, or a date rollover found by the quarter-hourly check. It reports
-// false when the prewarm should stop.
-func waitForPrewarm(ctx context.Context, wakes <-chan server.Event, zoneWakes <-chan struct{}, rolled func() bool) bool {
+// waitForPrewarm blocks until another pass is due: a sync wake once notBefore
+// has passed, a new timezone, or a date rollover found by the quarter-hourly
+// check. It reports false when the prewarm should stop.
+func waitForPrewarm(
+	ctx context.Context, wakes <-chan server.Event, zoneWakes <-chan struct{},
+	notBefore time.Time, rolled func() bool,
+) bool {
+	changed := false
 	for {
-		timer := time.NewTimer(untilNextDay(time.Now()))
+		wait := untilNextDay(time.Now())
+		if changed {
+			wait = min(wait, time.Until(notBefore))
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return false
 		case _, ok := <-wakes:
 			timer.Stop()
-			return ok
+			if !ok {
+				return false
+			}
+			changed = true
 		case <-zoneWakes:
 			timer.Stop()
 			return true
@@ -71,6 +89,9 @@ func waitForPrewarm(ctx context.Context, wakes <-chan server.Event, zoneWakes <-
 			if rolled() {
 				return true
 			}
+		}
+		if changed && !time.Now().Before(notBefore) {
+			return true
 		}
 	}
 }
