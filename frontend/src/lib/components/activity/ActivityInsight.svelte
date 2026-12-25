@@ -25,6 +25,15 @@
   // The store owns the run, so it survives leaving this page or range.
   const task = $derived(insights.rangeTask(dateFrom, dateTo));
   const generating = $derived(task?.status === "generating");
+  // A run that finishes lists its report in the store, even while another
+  // run for the range continues. Keyed by id so a list reload changes nothing.
+  const savedId = $derived(insights.items.find(exactReport(dateFrom, dateTo))?.id);
+
+  /** Matches the all-projects daily report for exactly this range. */
+  function exactReport(from: string, to: string) {
+    return (i: DbInsight) =>
+      i.type === "daily_activity" && !i.project && i.date_from === from && i.date_to === to;
+  }
 
   // Guards stale fetch responses when the range changes mid-flight.
   let fetchVersion = 0;
@@ -74,14 +83,12 @@
     // changes, and capture them so the closures below stay stable.
     const from = dateFrom;
     const to = dateTo;
-    // A run that finishes leaves the store, so read its saved report.
-    void generating;
+    void savedId;
     if (`${from}/${to}` !== readRange) {
       readRange = `${from}/${to}`;
       insight = null;
     }
-    const isExact = (i: DbInsight) =>
-      i.type === "daily_activity" && !i.project && i.date_from === from && i.date_to === to;
+    const isExact = exactReport(from, to);
     const v = ++fetchVersion;
     const signal = insightListRead.begin();
     loading = true;

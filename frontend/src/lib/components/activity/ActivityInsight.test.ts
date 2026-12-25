@@ -248,6 +248,21 @@ describe("ActivityInsight", () => {
     expect(document.body.textContent).not.toContain("Generating");
   });
 
+  it("shows the first finished report while a second run for the range continues", async () => {
+    const first = pendingRun();
+    pendingRun();
+    render(ActivityInsight, range);
+    await settle();
+    await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+    insights.setDateFrom(range.dateFrom);
+    insights.setDateTo(range.dateTo);
+    insights.generate();
+
+    mocks.getInsights.mockResolvedValue({ insights: [report("FIRST REPORT")] });
+    first.resolve(report("FIRST REPORT"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("FIRST REPORT"));
+  });
+
   it("does not reload the range when another range's run starts and finishes", async () => {
     render(ActivityInsight, range);
     await settle();
