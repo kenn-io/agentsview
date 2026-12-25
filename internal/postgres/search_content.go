@@ -308,24 +308,24 @@ func pgMessagesBranch(
 	ctx context.Context, d db.QueryDialect, f db.ContentSearchFilter, escapedPat string,
 	pb *paramBuilder, op string,
 ) (string, error) {
-	contentPred, err := pgContentSearchPredicate(
-		d, dialogueColumn, f, escapedPat, pb, op,
-	)
+	// Each arm binds its parameters only when its SQL is used.
+	var err error
+	contentPred := f.MessageMatch(
+		func() string { return pgCaseMatch(dialogueColumn, pb, escapedPat) },
+		func() string {
+			var pred string
+			pred, err = pgContentSearchPredicate(d, dialogueColumn, f, escapedPat, pb, op)
+			return pred
+		})
 	if err != nil {
 		return "", err
 	}
-
-	if f.SearchToolOutput() {
-		ordinary := contentPred
-		contentPred = f.MessageMatch(
-			func() string { return pgCaseMatch(dialogueColumn, pb, escapedPat) },
-			func() string { return ordinary })
-		// The CASE hides both arms from the trigram index, so narrow by what
-		// each arm's matches hold.
-		if folded := db.FoldedLiteral(f.Pattern); folded != "" {
-			contentPred = textMatch(d, dialogueColumn, pb, escapeLike(folded)) + " AND " + contentPred
-		}
+	// The CASE hides both arms from the trigram index, so narrow by what
+	// each arm's matches hold.
+	if folded := db.FoldedLiteral(f.Pattern); f.SearchToolOutput() && folded != "" {
+		contentPred = textMatch(d, dialogueColumn, pb, escapeLike(folded)) + " AND " + contentPred
 	}
+
 	source, contentPred := keywordSource(ctx, f, op, contentPred)
 	sysPred := "TRUE"
 	if f.ExcludeSystem {
