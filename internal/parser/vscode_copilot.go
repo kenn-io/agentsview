@@ -712,7 +712,10 @@ func (td vscodeCopilotToolData) terminalText() string {
 	})
 	text = strings.ReplaceAll(ansi.Strip(text), "\r\n", "\n")
 	if td.Output.Truncated {
-		return strings.TrimSuffix(text, "\n") + "\n[output truncated]"
+		if text = strings.TrimSuffix(text, "\n"); text != "" {
+			text += "\n"
+		}
+		return text + "[output truncated]"
 	}
 	return text
 }

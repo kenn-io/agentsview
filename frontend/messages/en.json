@@ -907,7 +907,7 @@
   "usage_summary_total_cost": "Total Cost",
   "usage_summary_total_tokens": "Total Tokens",
   "usage_summary_copilot_ai_credits": "Copilot AI Credits",
-  "usage_summary_copilot_ai_credits_partial": "Partial: no rate for {models} in the full date range",
+  "usage_summary_copilot_ai_credits_partial": "Partial: no rate for {models}",
   "usage_summary_unsupported_copilot_no_token_data": "Copilot sessions matched this range, but Copilot does not record per-message token usage.",
   "usage_summary_unsupported_generic": "Matching sessions do not expose token usage data.",
   "usage_summary_total_input": "Total Input",

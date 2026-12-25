@@ -947,8 +947,8 @@ expose the `copilotAICredits` field.
 
 When a selected Copilot model has no known rate, the credit total leaves out its
 usage. The dashboard card then names the model, for example `Partial: no rate
-for demo-preview in the full date range`, and usage report totals list every
-such model in `copilotUnpricedModels`. To include that usage, add a [custom
+for demo-preview`, and usage report totals list every such model in
+`copilotUnpricedModels`. To include that usage, add a [custom
 model price](#custom-model-pricing). A model priced at zero counts as priced,
 and a session is never partial when its Copilot-reported total sets the cost.
 Model-filtered reports, and date ranges that end before the reported total, use

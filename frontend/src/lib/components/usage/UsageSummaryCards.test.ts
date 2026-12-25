@@ -335,7 +335,7 @@ describe("UsageSummaryCards", () => {
 
       expect(cardValue("Copilot AI Credits")).toBe(String(credits));
       expect(cardSub("Copilot AI Credits")).toBe(
-        models ? `Partial: no rate for ${models.join(", ")} in the full date range` : undefined,
+        models ? `Partial: no rate for ${models.join(", ")}` : undefined,
       );
     },
   );
@@ -362,7 +362,7 @@ describe("UsageSummaryCards", () => {
 
       expect(cardValue("Copilot AI Credits")).toBe("0");
       expect(cardSub("Copilot AI Credits")).toBe(
-        "Partial: no rate for demo-preview in the full date range",
+        "Partial: no rate for demo-preview",
       );
     },
   );
@@ -379,7 +379,7 @@ describe("UsageSummaryCards", () => {
     await tick();
 
     expect(cardSub("Copilot AI Credits")).toBe(
-      "Partial: no rate for demo-preview, demo-mini in the full date range",
+      "Partial: no rate for demo-preview, demo-mini",
     );
   });
 
