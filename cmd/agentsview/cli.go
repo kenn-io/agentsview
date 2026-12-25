@@ -988,7 +988,7 @@ func writeRootHelp(w io.Writer, root *cobra.Command) {
 	fmt.Fprintln(w, "  AGENTSVIEW_MODE         Deployment default: serve or pg-serve")
 	fmt.Fprintln(w, "  AGENTSVIEW_AUTH_TOKEN_FILE")
 	fmt.Fprintln(w, "                          Daemon token file in deployment mode")
-	fmt.Fprintln(w, "  AGENTSVIEW_HOST, AGENTSVIEW_REQUIRE_AUTH, AGENTSVIEW_NO_BROWSER")
+	fmt.Fprintln(w, "  AGENTSVIEW_HOST, AGENTSVIEW_REQUIRE_AUTH")
 	fmt.Fprintln(w, "                          Listener defaults when AGENTSVIEW_MODE is set")
 	fmt.Fprintln(w, "  AGENTSVIEW_PG_URL       PostgreSQL connection URL for sync")
 	fmt.Fprintln(w, "  AGENTSVIEW_PG_MACHINE   Machine name for PG sync")
