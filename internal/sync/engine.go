@@ -5649,7 +5649,9 @@ func (e *Engine) streamReconciliationCandidates(
 	containerListsWatermarkOnly := e.sqliteContainerListsWatermarkOnly(
 		preContainerStates,
 	)
+	state := handoffPassFrom(ctx)
 	for _, plan := range plans {
+		writes := parser.ReconciliationCacheWrites(ctx)
 		agent := plan.agent
 		if plan.err != nil {
 			failures++
@@ -5755,6 +5757,13 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 			}
 			err = discover(ctx, func(source parser.SourceRef) error {
+				// A handoff empties the pass cache. Aider, Visual Studio
+				// Copilot, and other providers fill it while listing and read
+				// it back before they finish, so emptying it mid-listing loses
+				// conversations or renumbers them.
+				if state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0 && parser.ReconciliationCacheWrites(ctx) == writes && e.handoffLive(ctx) {
+					writes = parser.ReconciliationCacheWrites(ctx)
+				}
 				emitted = true
 				candidate, ok := e.reconciliationCandidate(ctx,
 					provider, source, rankingRoots, watchRoots,
