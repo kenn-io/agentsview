@@ -43,6 +43,13 @@ type resumeCountsOnlyStore struct {
 
 type resumeIdentityStore struct{ readOnlyTestStore }
 
+// memberIdentityStore answers as a hosted store does for a renamed session.
+type memberIdentityStore struct{ readOnlyTestStore }
+
+func (memberIdentityStore) GetProviderResumeID(context.Context, string) (string, error) {
+	return "agent-one", nil
+}
+
 func (resumeIdentityStore) GetProviderResumeID(context.Context, string) (string, error) {
 	return "implicit-abc", nil
 }
@@ -2244,7 +2251,7 @@ func TestResumeClaudeSubagent(t *testing.T) {
 	assertRefused("agent-first")
 
 	cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
-	srv := server.New(cfg, resumeIdentityStore{readOnlyTestStore{Store: te.db}}, nil)
+	srv := server.New(cfg, memberIdentityStore{readOnlyTestStore{Store: te.db}}, nil)
 	te.handler = wrapTestHandler(cfg, srv.Handler())
 	assertRefused(aliased)
 }

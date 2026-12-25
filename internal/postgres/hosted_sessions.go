@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func (h *HostedStore) GetSession(ctx context.Context, id string) (*db.Session, error) {
@@ -390,7 +391,7 @@ func (h *HostedStore) GetProviderResumeID(ctx context.Context, id string) (strin
 		if session.SourceSessionID != "" && !isClaudeChild(session) {
 			return session.SourceSessionID, nil
 		}
-		memberID := target.SessionID
+		_, memberID := parser.StripHostPrefix(target.SessionID) // SSH sync adds the host
 		if !target.Legacy {
 			// Without a usable source ID, groups are scoped to the parser member.
 			// Public aliases and projected row IDs are not provider resume IDs.

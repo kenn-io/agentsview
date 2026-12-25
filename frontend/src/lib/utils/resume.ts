@@ -149,7 +149,7 @@ export function buildResumeCommand(
   const rawId = stripIdPrefix(stripHostPrefix(sessionId), agent);
   // The server owns collision IDs and provider capabilities. Callers ask it
   // first; don't guess a fallback for any ID that might need its resolution.
-  if (rawId.includes("_alt-") || /^legacy~|~[0-9a-f]{64}$/i.test(sessionId)) return null;
+  if (rawId.includes("_alt-")) return null;
   let cmd = builder(rawId);
 
   if (flags?.model) {
@@ -182,12 +182,20 @@ export function formatResumeResponseCommand(
   return commandWithCwd(response.command, response.cwd);
 }
 
+/** Why no resume command will work, or null when a local one is worth building. */
+function finalRefusal(error: unknown): string | null {
+  if (!(error instanceof ApiError)) return null;
+  if (error.code === "transcript_missing") return m.session_resume_transcript_gone();
+  return error.status === 400 ? error.message : null;
+}
+
 /**
- * Shows why a resume was refused when the agent has deleted the transcript.
- * Returns true then, so callers don't hand out a locally built command.
+ * Shows why a resume was refused for good: the agent has deleted the transcript,
+ * or the server answered 400. Returns true then, so callers don't hand out a
+ * locally built command.
  */
 export function reportTranscriptGone(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.code !== "transcript_missing") return false;
-  showFlash(m.session_resume_transcript_gone(), { tone: "danger" });
-  return true;
+  const refusal = finalRefusal(error);
+  if (refusal !== null) showFlash(refusal, { tone: "danger" });
+  return refusal !== null;
 }

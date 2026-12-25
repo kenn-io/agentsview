@@ -719,6 +719,25 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
+  it("keeps Open in Claude Code on a subagent with no directory or other openers", async () => {
+    sessionsService.getApiV1SessionsByIdDirectory.mockResolvedValue({ path: "" });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("claude", { id: "agent-a1b2c3", relationship_type: "subagent" }),
+        onBack: () => {},
+      },
+    });
+    try {
+      await flushPromises();
+      document.querySelector<HTMLButtonElement>(".resume-btn")?.click();
+      await tick();
+      expect(document.querySelector('[data-testid="claude-code-link"]')).toBeTruthy();
+    } finally {
+      await unmount(component);
+    }
+  });
+
   it("keeps whole-session resume request bodies unchanged", async () => {
     sessionsService.postApiV1SessionsByIdResume.mockResolvedValue({
       launched: false,
@@ -1058,18 +1077,29 @@ describe("SessionBreadcrumb", () => {
     messages.clear();
   });
 
-  it.each(["Copy command", "Default terminal", "Test Terminal"])(
-    "says the transcript is gone instead of building a resume command from %s",
-    async (item) => {
+  it.each(
+    ["Copy command", "Default terminal", "Test Terminal"].flatMap((item) => [
+      [
+        item,
+        new ApiError(409, "original transcript is gone", "transcript_missing"),
+        "Can't resume: original transcript is gone",
+      ] as const,
+      [
+        item,
+        new ApiError(400, "Claude Code cannot resume a subagent"),
+        "Claude Code cannot resume a subagent",
+      ] as const,
+    ]),
+  )(
+    "shows why instead of building a resume command from %s after %s",
+    async (item, error, message) => {
       vi.mocked(copyToClipboard).mockClear();
       const flash = vi.spyOn(kit, "showFlash");
       onTestFinished(() => flash.mockRestore());
       openersService.getApiV1Openers.mockResolvedValue({
         openers: [{ id: "test-terminal", name: "Test Terminal", kind: "terminal", bin: "wt.exe" }],
       });
-      sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(
-        new ApiError(409, "original transcript is gone", "transcript_missing"),
-      );
+      sessionsService.postApiV1SessionsByIdResume.mockRejectedValue(error);
 
       const component = mount(SessionBreadcrumb, {
         target: document.body,
@@ -1086,9 +1116,7 @@ describe("SessionBreadcrumb", () => {
         .find((button) => button.textContent?.includes(item))!
         .click();
       await vi.waitFor(() => {
-        expect(flash).toHaveBeenCalledWith("Can't resume: original transcript is gone", {
-          tone: "danger",
-        });
+        expect(flash).toHaveBeenCalledWith(message, { tone: "danger" });
       });
       expect(copyToClipboard).not.toHaveBeenCalled();
 
@@ -2020,34 +2048,6 @@ describe("SessionBreadcrumb", () => {
       }
     },
   );
-
-  // A hosted listing names a retained subagent legacy~<digest>; the server refuses it.
-  it("copies no guessed command when the server refuses a legacy session", async () => {
-    vi.mocked(SessionsService.postApiV1SessionsByIdResume).mockRejectedValueOnce(
-      new Error("Claude Code cannot resume a subagent"),
-    );
-    const component = mount(SessionBreadcrumb, {
-      target: document.body,
-      props: {
-        session: makeSession("claude", {
-          id: `legacy~${"a".repeat(64)}`,
-          relationship_type: "subagent",
-        }),
-        onBack: () => {},
-      },
-    });
-    try {
-      await flushPromises();
-      const trigger = document.querySelector<HTMLButtonElement>(".resume-btn")!;
-      trigger.click();
-      await tick();
-      document.querySelector<HTMLButtonElement>(".open-menu-item")!.click();
-      await vi.waitFor(() => expect(trigger.textContent).toContain("Not supported"));
-      expect(copyToClipboard).not.toHaveBeenCalled();
-    } finally {
-      await unmount(component);
-    }
-  });
 
   it("hides the remote menu for unsupported agents", async () => {
     const component = mount(SessionBreadcrumb, {

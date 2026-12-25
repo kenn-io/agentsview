@@ -98,7 +98,7 @@ export class SessionOpeners {
   readonly showDropdown = $derived(
     sync.hostSessionActionsAvailable &&
       (this.canCopyCommand ||
-        this.codexLink !== null ||
+        (this.codexLink ?? this.claudeLink) !== null ||
         (this.isLocal &&
           (this.editorOpeners.length > 0 ||
             this.fileOpeners.length > 0 ||

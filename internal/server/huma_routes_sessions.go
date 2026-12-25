@@ -17,7 +17,6 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
@@ -1921,13 +1920,13 @@ type resumeSessionInput struct {
 
 var claudeSubagentID = regexp.MustCompile(`(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$`)
 
-// isClaudeSubagent reports whether any of the session's IDs names a subagent
-// transcript. A hosted listing can give a conversation a subagent-shaped ID,
-// so the relationship has to agree.
-func isClaudeSubagent(session *db.Session, ids ...string) bool {
+// isClaudeSubagent reports whether id, the one the provider knows the session
+// by, names a subagent transcript. A listed ID can't say: a hosted listing
+// renames sessions.
+func isClaudeSubagent(session *db.Session, id string) bool {
 	return session.Agent == "claude" &&
 		(session.RelationshipType == "subagent" || session.RelationshipType == "fork") &&
-		slices.ContainsFunc(ids, claudeSubagentID.MatchString)
+		claudeSubagentID.MatchString(id)
 }
 
 func (s *Server) humaResumeSession(
@@ -2086,7 +2085,7 @@ func (s *Server) humaResumeSession(
 			return nil, internalError("resume identity", err)
 		}
 	}
-	if isClaudeSubagent(session, in.ID, rawID) {
+	if isClaudeSubagent(session, rawID) {
 		return nil, apiError(http.StatusBadRequest,
 			"Claude Code cannot resume a subagent; resume the session that started it")
 	}

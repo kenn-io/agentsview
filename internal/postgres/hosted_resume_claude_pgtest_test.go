@@ -62,6 +62,17 @@ func TestHostedResumeClaudeAliases(t *testing.T) {
 	const forked = "44444444-5555-6666-7777-888888888888"
 	project(t, "device-g", forked, forked, "", parser.RelNone)
 	fork, _ := project(t, "device-h", forked+"-entry", forked, forked, parser.RelFork)
+	// A fork left alone in its conversation's group takes the name of the
+	// subagent that arrived first.
+	const named = "66666666-7777-8888-9999-aaaaaaaaaaaa"
+	first, _ := project(t, "device-i", "agent-named", named, named, parser.RelSubagent)
+	project(t, "device-j", named+"-entry", named, named, parser.RelFork)
+	// SSH sync stores a session under its host's name.
+	const remote = "55555555-6666-7777-8888-999999999999"
+	for id, rel := range map[string]string{"box~" + remote: "subagent", "box~" + remote + "-entry": "fork"} {
+		_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,relationship_type,source_session_id,message_count,user_message_count) VALUES($1,'synthetic','box','claude',$2,$3,2,1)`, id, rel, remote)
+		require.NoError(t, err)
+	}
 
 	h, err := NewHostedStore(t.Context(), f.dsn, f.schema, f.tenant, false)
 	require.NoError(t, err)
@@ -70,6 +81,10 @@ func TestHostedResumeClaudeAliases(t *testing.T) {
 	childID := f.alias(t, child)
 	require.NoError(t, h.SoftDeleteSession(t.Context(), childID))
 	_, err = h.DeleteSessionIfTrashed(t.Context(), childID)
+	require.NoError(t, err)
+	firstID := f.alias(t, first)
+	require.NoError(t, h.SoftDeleteSession(t.Context(), firstID))
+	_, err = h.DeleteSessionIfTrashed(t.Context(), firstID)
 	require.NoError(t, err)
 	parentID := f.alias(t, parent)
 	require.NoError(t, h.SoftDeleteSession(t.Context(), parentID))
@@ -138,4 +153,14 @@ func TestHostedResumeClaudeAliases(t *testing.T) {
 		assertRefused(t, sourcedID)
 	})
 	t.Run("fork", func(t *testing.T) { assertResumes(t, f.alias(t, fork), forked) })
+	t.Run("SSH-synced subagent type", func(t *testing.T) { assertResumes(t, "box~"+remote, remote) })
+	t.Run("SSH-synced fork", func(t *testing.T) { assertResumes(t, "box~"+remote+"-entry", remote) })
+	t.Run("fork listed under a subagent's name", func(t *testing.T) {
+		s, err := h.GetSessionFull(t.Context(), "agent-named")
+		require.NoError(t, err)
+		require.NotNil(t, s)
+		require.Equal(t, "agent-named", s.ID)
+		require.Equal(t, "fork", s.RelationshipType)
+		assertResumes(t, s.ID, named)
+	})
 }
