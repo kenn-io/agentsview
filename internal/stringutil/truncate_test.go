@@ -31,3 +31,23 @@ func TestTruncateRunes(t *testing.T) {
 		})
 	}
 }
+
+func TestRuneWindow(t *testing.T) {
+	const coder = "\U0001f469\u200d\U0001f4bb"
+	for _, tt := range []struct {
+		name, input string
+		lead, width int
+		want        string
+	}{
+		{"whole text", "abc", 0, 5, "abc"},
+		{"window", "abcdef", 2, 3, "cde"},
+		{"lead past text", "ab", 5, 3, ""},
+		{"start inside a character", coder + "abcd", 1, 4, "ab"},
+		{"end inside a character", "ab" + coder, 0, 3, "ab"},
+		{"both edges", coder + "ab" + coder, 2, 4, "ab"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, RuneWindow(tt.input, tt.lead, tt.width))
+		})
+	}
+}
