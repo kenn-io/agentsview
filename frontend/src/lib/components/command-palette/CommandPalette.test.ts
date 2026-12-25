@@ -38,12 +38,7 @@ const {
     retry: vi.fn(),
     setMode: vi.fn(),
     setSort: vi.fn(),
-    range: { mode: "relative", days: 0 } as {
-      mode: string;
-      days?: number;
-      from?: string;
-      to?: string;
-    },
+    range: { mode: "relative", days: 0 } as { mode: string; days?: number },
     setRange: vi.fn(),
     resetRange: vi.fn(),
     endSession: vi.fn(),
@@ -235,8 +230,6 @@ describe("CommandPalette", () => {
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockImplementation(() => new Promise(() => {}));
     mockEmbeddingsService.postApiV1EmbeddingsBuild.mockReset();
     mockSessions.activeSessionId = null;
-    mockSessions.filters.project = "";
-    mockSessions.projects = [{ name: "proj-a", session_count: 2 }];
     mockSessions.deselectSession.mockImplementation(() => {
       mockSessions.activeSessionId = null;
     });
@@ -290,33 +283,6 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
-  it("keeps matching projects listed beside server results", async () => {
-    mockSessions.sessions = [
-      { ...makeSession("s1", "cursor"), project: "Müller" },
-      makeSession("s2", "unknown"),
-    ];
-    mockSearchStore.results = [
-      makeSearchResult({ snippet: "Call Müller today", snippetFormat: "plain-text" }),
-    ];
-    const component = mount(CommandPalette, { target: document.body });
-    await tick();
-    await enterSearchQuery("muller");
-
-    const rows = Array.from(document.querySelectorAll(".item-agent"), (el) => el.textContent);
-    expect(rows).toEqual(["Codex", "Cursor"]);
-    expect(document.querySelector(".item-snippet mark")?.textContent).toBe("Müller");
-
-    document
-      .querySelector<HTMLInputElement>(".palette-input")!
-      .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
-    document
-      .querySelector<HTMLInputElement>(".palette-input")!
-      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    expect(mockRouter.navigateToSession).toHaveBeenCalledWith("s1");
-
-    unmount(component);
-  });
-
   it.each(["plain-text", "highlighted-html"])(
     "starts a %s snippet near a match deep in the message",
     async (snippetFormat) => {
@@ -340,7 +306,7 @@ describe("CommandPalette", () => {
     ["Müller_GmbH", "Müller_GmbH"],
     ["clients_archive_2024_Müller_GmbH", "…Müller_GmbH"],
   ])("marks why the project %s matched", async (project, shown) => {
-    mockSessions.sessions = [{ ...makeSession("s1", "cursor"), project }];
+    mockSearchStore.results = [makeSearchResult({ project })];
     const component = mount(CommandPalette, { target: document.body });
     await tick();
     await enterSearchQuery("muller");
@@ -348,56 +314,6 @@ describe("CommandPalette", () => {
     const name = document.querySelector(".item-project")!;
     expect(name.textContent?.trim()).toBe(shown);
     expect(name.querySelector("mark")?.textContent).toBe("Müller");
-
-    unmount(component);
-  });
-
-  it.each([
-    ["ends on the day", "2026-12-23T12:00:00", "2026-12-24T12:00:00", "2026-12-24", 1],
-    ["starts on the day", "2026-12-24T12:00:00", "2026-12-25T12:00:00", "2026-12-24", 1],
-    ["spans the day", "2026-12-23T12:00:00", "2026-12-25T12:00:00", "2026-12-24", 1],
-    ["ended before the day", "2026-12-22T12:00:00", "2026-12-23T12:00:00", "2026-12-24", 0],
-  ])("lists a project match whose session %s", async (_, started, ended, day, rows) => {
-    mockSessions.sessions = [
-      { ...makeSession("s1", "cursor"), project: "Müller", started_at: started, ended_at: ended },
-    ];
-    mockSearchStore.range = { mode: "custom", from: day, to: day };
-    const component = mount(CommandPalette, { target: document.body });
-    await tick();
-    await enterSearchQuery("muller");
-
-    expect(document.querySelectorAll(".item-agent")).toHaveLength(rows);
-
-    unmount(component);
-  });
-
-  it("filters project matches by a project whose name has a comma", async () => {
-    mockSessions.projects = [{ name: "Müller, Inc", session_count: 1 }];
-    mockSessions.filters.project = "Müller, Inc";
-    mockSessions.sessions = [{ ...makeSession("s1", "cursor"), project: "Müller, Inc" }];
-    const component = mount(CommandPalette, { target: document.body });
-    await tick();
-    await enterSearchQuery("muller");
-
-    expect(document.querySelectorAll(".item-agent")).toHaveLength(1);
-
-    unmount(component);
-  });
-
-  it("offers the session ID copy cell on project-name results", async () => {
-    mockSessions.sessions = [{ ...makeSession("codex:abc123def456", "codex"), project: "Müller" }];
-    const component = mount(CommandPalette, { target: document.body });
-    await tick();
-    await enterSearchQuery("muller");
-
-    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
-    input.setSelectionRange(input.value.length, input.value.length);
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    await tick();
-
-    const active = document.getElementById(input.getAttribute("aria-activedescendant")!);
-    expect(active?.classList.contains("item-id")).toBe(true);
-    expect(active?.textContent).toContain("codex:abc123def456");
 
     unmount(component);
   });

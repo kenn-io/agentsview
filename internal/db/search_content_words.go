@@ -1960,7 +1960,6 @@ func hydrateContentWordPage(
 
 	targets := searchtext.Targets(q.forms)
 	out := make([]ContentMatch, 0, len(picked))
-	var ftsSnippetStmt *sql.Stmt
 	for _, c := range picked {
 		fr, ok := byID[c.id]
 		if !ok {
@@ -1975,30 +1974,19 @@ func hydrateContentWordPage(
 		if start, end, found := wordSnippetSpan(fr.body, f.Pattern, targets); found {
 			m.Snippet = f.BuildSnippet(fr.body, start, end)
 		} else {
-			if ftsSnippetStmt == nil {
-				ftsSnippetStmt, err = tx.PrepareContext(ctx,
-					`SELECT snippet(messages_fts, 0, '', '', '...', 32)
-					FROM messages_fts WHERE rowid = ? AND messages_fts.content MATCH ?`,
-				)
-				if err != nil {
-					return nil, fmt.Errorf("preparing word snippet: %w", err)
-				}
-				defer ftsSnippetStmt.Close()
+			at, found, err := stemSpan(ctx, tx, fr.body, f.Pattern, q.snippetTerm())
+			if err != nil {
+				return nil, fmt.Errorf("placing word snippet: %w", err)
 			}
-			var fragment string
-			_ = ftsSnippetStmt.QueryRowContext(ctx, c.id, q.snippetTerm()).Scan(&fragment)
-			m.Snippet = f.SemanticSnippet(fr.body, fragment)
+			if found {
+				m.Snippet = f.BuildSnippet(fr.body, at, at)
+			} else {
+				m.Snippet = f.SemanticSnippet(fr.body, "")
+			}
 		}
 		out = append(out, m)
 	}
 	return out, nil
-}
-
-func wordPreview(f ContentSearchFilter, body string, targets []string, fallback func() string) string {
-	if start, end, found := wordSnippetSpan(body, f.Pattern, targets); found {
-		return f.BuildSnippet(body, start, end)
-	}
-	return f.SemanticSnippet(body, fallback())
 }
 
 // lexicalMessageFilter is the scope, system, and anchor filter the substring

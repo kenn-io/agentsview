@@ -19,8 +19,6 @@
   import { searchStore } from "../../stores/search.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
-  import { localDateStr } from "../../utils/dates.js";
-  import { resolveRange } from "../shared/rangeSelection.js";
   import { ignoreShortcut, protectFindInput } from "../../search/find-input.js";
   import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
@@ -135,33 +133,6 @@
   // else recent sessions
   let showSearchResults = $derived(isServerSearchQuery(inputValue));
 
-  // Server search doesn't match project names, so sessions of a matching
-  // project are listed after its results, under the same filters.
-  let projectMatches = $derived.by(() => {
-    if (!showSearchResults) return [];
-    const q = foldText(inputValue);
-    // As on the server, a value naming one project is not split at its commas.
-    const projects = sessions.projects.some((p) => p.name === project)
-      ? [project]
-      : project.split(",").map((name) => name.trim()).filter(Boolean);
-    const { range } = searchStore;
-    const dates = range.mode === "relative" && range.days === 0 ? null : resolveRange(range);
-    const listed = new Set(searchStore.results.map((r) => r.session_id));
-    return sessions.sessions
-      .filter((s) => {
-        if (listed.has(s.id) || !foldText(s.project).includes(q)) return false;
-        if (projects.length && !projects.includes(s.project)) return false;
-        if (!dates) return true;
-        // As on the server, a session is in range if its activity overlaps it.
-        const first = s.started_at ?? s.created_at;
-        return (
-          localDateStr(new Date(first)) <= dates.to &&
-          localDateStr(new Date(s.ended_at ?? first)) >= dates.from
-        );
-      })
-      .slice(0, 10);
-  });
-
   // A bounded Full text search sends the browser timezone. A server known to
   // predate local-day filtering ignores it and filters by UTC; the search still
   // runs, so only warn. An unknown version (not yet loaded) stays quiet.
@@ -181,11 +152,10 @@
   }
   let hasMore = $derived(isMoreRowShown());
   let moreIndex = $derived(searchStore.results.length);
-  let projectStart = $derived(searchStore.results.length + (hasMore ? 1 : 0));
 
   let totalItems = $derived(
     showSearchResults
-      ? (searchStore.isSearching ? 0 : projectStart + projectMatches.length)
+      ? (searchStore.isSearching ? 0 : searchStore.results.length + (hasMore ? 1 : 0))
       : recentSessions.length,
   );
 
@@ -193,24 +163,20 @@
   // Key handling reads it fresh through areResultsListed().
   function areResultsListed(): boolean {
     return showSearchResults
-      ? !searchStore.isSearching &&
-          !searchStore.error &&
-          searchStore.results.length + projectMatches.length > 0
+      ? !searchStore.isSearching && !searchStore.error && searchStore.results.length > 0
       : recentSessions.length > 0;
   }
   let resultsListed = $derived(areResultsListed());
 
-  // Rows of a search have a copy cell, except the more row.
-  function hasCopyCell(row: number): boolean {
-    return (
-      showSearchResults &&
-      row >= 0 &&
-      row < totalItems &&
-      !(isMoreRowShown() && row === moreIndex)
-    );
-  }
+  // Only search results have a copy cell.
   let activeColumn = $derived<0 | 1>(
-    selectedColumn === 1 && resultsListed && hasCopyCell(selectedIndex) ? 1 : 0,
+    selectedColumn === 1 &&
+      showSearchResults &&
+      resultsListed &&
+      selectedIndex >= 0 &&
+      selectedIndex < searchStore.results.length
+      ? 1
+      : 0,
   );
 
   // A shorter result list can leave the selection past its end; keep it on
@@ -252,7 +218,7 @@
 
   // Result rows form a grid the input controls (the ARIA combobox pattern):
   // focus stays in the input, and arrows move the active cell. Column 0
-  // opens the result; column 1, in a search, copies its session ID.
+  // opens the result; column 1, on search results, copies its session ID.
   function handleKeydown(e: KeyboardEvent) {
     // While a search runs, the store still holds the previous results, which
     // are not shown; arrows and Enter must not act on those hidden rows.
@@ -271,8 +237,9 @@
     } else if (
       e.key === "ArrowRight" &&
       activeColumn === 0 &&
+      showSearchResults &&
       listed &&
-      hasCopyCell(selectedIndex)
+      selectedIndex < searchStore.results.length
     ) {
       // Only past the end of the text, so the caret still moves within it.
       const input = e.currentTarget as HTMLInputElement;
@@ -332,14 +299,12 @@
       const result = searchStore.results[selectedIndex];
       if (result) {
         selectSearchResult(result);
-        return;
       }
-    }
-    const session = showSearchResults
-      ? projectMatches[selectedIndex - projectStart]
-      : recentSessions[selectedIndex];
-    if (session) {
-      selectSession(session, selectedIndex);
+    } else {
+      const session = recentSessions[selectedIndex];
+      if (session) {
+        selectSession(session);
+      }
     }
   }
 
@@ -348,8 +313,8 @@
   // Selecting through the sessions store before the route commits
   // starts hydration under the old route, where it can be cancelled
   // or lost (#1190).
-  function selectSession(s: Session, row: number) {
-    retainSelection(row);
+  function selectSession(s: Session) {
+    retainSelection(recentSessions.indexOf(s));
     router.navigateToSession(s.id);
     close();
   }
@@ -445,73 +410,6 @@
   {:else}
     {truncate(name, 20)}
   {/if}
-{/snippet}
-
-<!-- Shows the eight characters after any agent prefix and copies the canonical
-     ID; the indent scrolls the prefix out of view. -->
-{#snippet copyCell(sessionId: string, agent: string, row: number)}
-  {@const displayId = stripIdPrefix(sessionId, agent)}
-  <div
-    role="gridcell"
-    id={cellId(row, 1)}
-    tabindex="-1"
-    class="item-id"
-    class:active={row === selectedIndex && activeColumn === 1}
-    aria-selected={row === selectedIndex && activeColumn === 1}
-    aria-label={m.command_palette_copy_session_id_value({ id: sessionId })}
-    style:--id-prefix="{sessionId.length - displayId.length}ch"
-    onmousedown={(e) => e.preventDefault()}
-    onmouseenter={() => (selectedIndex = row)}
-    {@attach untabbable}
-  >
-    <CopyValue
-      value={sessionId}
-      label={m.command_palette_copy_session_id()}
-      ariaLabel={m.command_palette_copy_session_id_value({ id: sessionId })}
-      copiedLabel={m.common_copied()}
-      failedLabel={m.common_copy_failed()}
-    />
-  </div>
-{/snippet}
-
-{#snippet sessionRow(session: Session, row: number, inSearch: boolean)}
-  {@const preview = session.display_name ?? normalizeMessagePreview(sessions.view(session).first_message)}
-  <div class="palette-row" role="row">
-    <button
-      type="button"
-      role="gridcell"
-      id={cellId(row, 0)}
-      tabindex="-1"
-      class="palette-item"
-      class:has-copy={inSearch}
-      class:selected={row === selectedIndex}
-      aria-selected={row === selectedIndex && activeColumn === 0}
-      onmousedown={(e) => e.preventDefault()}
-      onclick={() => selectSession(session, row)}
-      onmouseenter={() => {
-        selectedIndex = row;
-        selectedColumn = 0;
-      }}
-    >
-      <span class="item-body">
-        <span class="item-name">{preview
-          ? truncate(preview, 60)
-          : session.project}</span>
-      </span>
-      <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>{agentLabel(session.agent, session.agent_label)}</span>
-      {#if inSearch}
-        <span class="item-meta search-meta">
-          <span class="item-project">{@render matchedProject(session.project)}</span>
-          <span class="item-date">{'\u00a0· '}{formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}</span>
-        </span>
-      {:else}
-        <span class="item-meta">
-          {formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}
-        </span>
-      {/if}
-    </button>
-    {#if inSearch}{@render copyCell(session.id, session.agent, row)}{/if}
-  </div>
 {/snippet}
 
 <!-- The backdrop: a press that starts and ends on it closes the palette;
@@ -685,7 +583,7 @@
               />
             </div>
           </div>
-        {:else if searchStore.results.length + projectMatches.length === 0}
+        {:else if searchStore.results.length === 0}
           <EmptyState
             align="top"
             class="palette-empty"
@@ -698,6 +596,7 @@
                when pressed. -->
           <div role="grid" id={gridId} aria-label={m.command_palette_search_results()}>
             {#each searchStore.results as result, i}
+              {@const displayId = stripIdPrefix(result.session_id, result.agent)}
               <div class="palette-row" role="row">
                 <button
                   type="button"
@@ -726,11 +625,33 @@
                   </span>
                   <span class="item-agent" style:--agent-ink={agentInk(result.agent)}>{agentLabel(result.agent)}</span>
                   <span class="item-meta search-meta">
-                    <span class="item-project">{truncate(result.project, 20)}</span>
+                    <span class="item-project">{@render matchedProject(result.project)}</span>
                     {#if result.timestamp}<span class="item-date">{'\u00a0· '}{formatRelativeTime(result.timestamp, ui.alwaysShowYear)}</span>{/if}
                   </span>
                 </button>
-                {@render copyCell(result.session_id, result.agent, i)}
+                <!-- Shows the eight characters after any agent prefix and copies
+                     the canonical ID; the indent scrolls the prefix out of view. -->
+                <div
+                  role="gridcell"
+                  id={cellId(i, 1)}
+                  tabindex="-1"
+                  class="item-id"
+                  class:active={i === selectedIndex && activeColumn === 1}
+                  aria-selected={i === selectedIndex && activeColumn === 1}
+                  aria-label={m.command_palette_copy_session_id_value({ id: result.session_id })}
+                  style:--id-prefix="{result.session_id.length - displayId.length}ch"
+                  onmousedown={(e) => e.preventDefault()}
+                  onmouseenter={() => (selectedIndex = i)}
+                  {@attach untabbable}
+                >
+                  <CopyValue
+                    value={result.session_id}
+                    label={m.command_palette_copy_session_id()}
+                    ariaLabel={m.command_palette_copy_session_id_value({ id: result.session_id })}
+                    copiedLabel={m.common_copied()}
+                    failedLabel={m.common_copy_failed()}
+                  />
+                </div>
               </div>
             {/each}
             {#if hasMore}
@@ -762,9 +683,6 @@
                 </button>
               </div>
             {/if}
-            {#each projectMatches as session, i (session.id)}
-              {@render sessionRow(session, projectStart + i, true)}
-            {/each}
           </div>
         {/if}
       {:else}
@@ -772,7 +690,31 @@
         {#if recentSessions.length > 0}
           <div role="grid" id={gridId} aria-labelledby="{uid}-recent-label">
             {#each recentSessions as session, i}
-              {@render sessionRow(session, i, false)}
+              {@const preview = session.display_name ?? normalizeMessagePreview(sessions.view(session).first_message)}
+              <div class="palette-row" role="row">
+                <button
+                  type="button"
+                  role="gridcell"
+                  id={cellId(i, 0)}
+                  tabindex="-1"
+                  class="palette-item"
+                  class:selected={i === selectedIndex}
+                  aria-selected={i === selectedIndex}
+                  onmousedown={(e) => e.preventDefault()}
+                  onclick={() => selectSession(session)}
+                  onmouseenter={() => (selectedIndex = i)}
+                >
+                  <span class="item-body">
+                    <span class="item-name">{preview
+                      ? truncate(preview, 60)
+                      : session.project}</span>
+                  </span>
+                  <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>{agentLabel(session.agent, session.agent_label)}</span>
+                  <span class="item-meta">
+                    {formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}
+                  </span>
+                </button>
+              </div>
             {/each}
           </div>
         {/if}

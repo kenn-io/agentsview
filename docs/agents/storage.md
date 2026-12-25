@@ -1579,7 +1579,8 @@ statistics.
 ### Text matching rule
 
 In a local SQLite archive, the web UI's searches ignore letter case and accents:
-session search, session titles, and the branch and Recent Edits path filters.
+session search, session titles and project names, and the branch and Recent
+Edits path filters.
 They compare `textmatch.Fold` of the query and of the text. Only
 Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
 match `и`.

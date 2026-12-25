@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"math"
 	"regexp"
@@ -611,11 +612,11 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 	return page, classifyFTSError(err)
 }
 
-// searchNameSelect is one UNION ALL select of display_name, session_name, and
-// first_message matches that the FTS branch didn't return.
+// searchNameSelect is one UNION ALL select of display_name, session_name,
+// first_message, and project matches that the FTS branch didn't return.
 func searchNameSelect(
 	from, where, tier, filterClause, excludeSQL, plainQuery string,
-	filterArgs []any,
+	filterArgs []any, projects string,
 ) (string, []any) {
 	// The snippet CASE and the WHERE each match the name and opening message.
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
@@ -624,11 +625,15 @@ func searchNameSelect(
 	}
 	opening := func() string { return searchtext.ContainsPredicate(b, "s.first_message", plainQuery) }
 	nameCase, openingCase, nameMatch, openingMatch := name(), opening(), name(), opening()
-	args := append(b.Args(), filterArgs...)
+	projectMatch, projectArgs := "", []any{}
+	if projects != "" {
+		projectMatch, projectArgs = "OR s.project IN (SELECT value FROM json_each(?))", []any{projects}
+	}
+	args := slices.Concat(b.Args(), projectArgs, filterArgs)
 	return fmt.Sprintf(`
 			UNION ALL
 
-			-- Name branch: display_name / session_name / first_message matches not in FTS branch
+			-- Name branch: title, opening message, and project matches not in FTS branch
 			SELECT s.id, s.project, s.agent, s.machine,
 				COALESCE(s.display_name, s.session_name, s.first_message, '') AS name,
 				COALESCE(s.ended_at, s.started_at, '') AS session_ended_at,
@@ -645,7 +650,8 @@ func searchNameSelect(
 				%s AS tier
 			FROM %s
 			WHERE %s (%s
-				OR %s)
+				OR %s
+				%s)
 				AND s.deleted_at IS NULL
 				AND EXISTS (
 					SELECT 1 FROM messages mx
@@ -657,7 +663,36 @@ func searchNameSelect(
 				AND s.id NOT IN (
 					%s
 				)`, nameCase, openingCase, tier, from, where, nameMatch, openingMatch,
-		filterClause, excludeSQL), args
+		projectMatch, filterClause, excludeSQL), args
+}
+
+// matchingProjects returns the project names holding query as a JSON array,
+// or "" when none does.
+func matchingProjects(ctx context.Context, tx *sql.Tx, query string) (string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT DISTINCT project FROM sessions")
+	if err != nil {
+		return "", fmt.Errorf("reading project names: %w", err)
+	}
+	defer rows.Close()
+	folded := textmatch.Fold(query)
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return "", fmt.Errorf("scanning project name: %w", err)
+		}
+		if strings.Contains(textmatch.Fold(name), folded) {
+			names = append(names, name)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", fmt.Errorf("reading project names: %w", err)
+	}
+	if len(names) == 0 {
+		return "", nil
+	}
+	list, err := json.Marshal(names)
+	return string(list), err
 }
 
 // searchAttempt reads one page. A newest-first attempt with a shortlist
@@ -944,8 +979,12 @@ func (db *DB) searchAttempt(
 	}
 	// Sessions whose title or opening message can match, when the title index
 	// narrows them enough; empty reads every one.
-	nameQuery := ""
+	nameQuery, projects := "", ""
 	if includeNames {
+		projects, err = matchingProjects(ctx, tx, plainQuery)
+		if err != nil {
+			return SearchPage{}, false, false, err
+		}
 		nameQuery, err = db.sessionNameCandidates(ctx, tx, plainQuery)
 		if err != nil {
 			return SearchPage{}, false, false, err
@@ -1000,8 +1039,14 @@ func (db *DB) searchAttempt(
 					// narrows the list to leave old openings unread.
 					list += " AND +rowid IN (" + cutoff + ")"
 				}
+				listArgs := []any{nameQuery}
+				// The title index doesn't list project names.
+				if projects != "" {
+					list += " UNION ALL SELECT rowid FROM sessions WHERE project IN (SELECT value FROM json_each(?))"
+					listArgs = append(listArgs, projects)
+				}
 				nameClause += " AND s.rowid IN (" + list + ")"
-				filterArgs = slices.Concat(nameProjectArgs, []any{nameQuery}, ftsSessionsArgs)
+				filterArgs = slices.Concat(nameProjectArgs, listArgs, ftsSessionsArgs)
 				// The project index rejects listed sessions of other
 				// projects without reading them.
 				if f.Project != "" && strings.HasSuffix(from, "sessions s") {
@@ -1009,7 +1054,7 @@ func (db *DB) searchAttempt(
 				}
 			}
 			part, selectArgs := searchNameSelect(from, where, nameTier,
-				nameClause, ftsSessionsSQL, plainQuery, filterArgs)
+				nameClause, ftsSessionsSQL, plainQuery, filterArgs, projects)
 			nameBranchSQL += part
 			args = append(args, selectArgs...)
 		}

@@ -1062,7 +1062,8 @@ agentsview session search <pattern> [flags]
 Every content match includes `machine` and `display_name` across all supported
 search modes and sources. `display_name` uses the user title, falls back to the
 provider session name, and is `null` when neither exists. Session search at
-`GET /api/v1/search` also includes `machine` alongside its existing `name`.
+`GET /api/v1/search` also includes `machine` alongside its existing `name`. It
+matches message text, session titles, opening messages, and project names.
 
 The content-search response includes `active_filter_applied`, which is `true`
 when `exclude_active_since` ran before pagination. All current stores support

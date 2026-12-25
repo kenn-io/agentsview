@@ -944,30 +944,55 @@ func TestSelectContentWordPageHybridDefersSnippet(t *testing.T) {
 	assert.Empty(t, matches[0].Snippet)
 }
 
-func TestHybridWordFragmentErrorsAndEmpty(t *testing.T) {
+func TestHybridStemSpan(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
-	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "organizing schedules"}})
+	const body = "we are organizing schedules"
 
-	fragment, err := d.hybridWordFragment(t.Context(), "s1", 0, "organizing")
+	at, found, err := d.hybridStemSpan(t.Context(), body, "organization", `"organization"`)
 	require.NoError(t, err)
-	assert.Contains(t, fragment, "organizing")
+	require.True(t, found)
+	assert.Equal(t, strings.Index(body, "organizing"), at)
 
-	fragment, err = d.hybridWordFragment(t.Context(), "s1", 7, "organizing")
+	_, found, err = d.hybridStemSpan(t.Context(), body, "absent", `"absent"`)
 	require.NoError(t, err)
-	assert.Empty(t, fragment)
+	assert.False(t, found)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = d.hybridWordFragment(ctx, "s1", 0, "organizing")
+	_, _, err = d.hybridStemSpan(ctx, body, "organizing", `"organizing"`)
 	require.ErrorIs(t, err, context.Canceled)
 
-	ctx, cancel = context.WithTimeout(t.Context(), 0)
-	defer cancel()
-	_, err = d.hybridWordFragment(ctx, "s1", 0, "organizing")
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-
-	_, err = d.hybridWordFragment(t.Context(), "s1", 0, `"unbalanced`)
+	_, _, err = d.hybridStemSpan(t.Context(), body, "unbalanced", `"unbalanced`)
 	require.Error(t, err)
+}
+
+// A stem-only preview centers on the matched word, even where folding joins
+// words that the stored text splits.
+func TestSearchContentStemSnippetAfterFoldedText(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	body := strings.Repeat("go\u0332od ", 80) + strings.Repeat("unrelated padding ", 40) +
+		"we are organizing schedules " + strings.Repeat("trailing text ", 60)
+	seedSearchSession(t, d, "stem", "project", [][2]string{{"user", body}})
+	d.SetVectorSearcher(&fakeVectorSearcher{})
+
+	for _, tc := range []struct{ mode, pattern string }{
+		{"fts", "organization absentword"},
+		{"substring", "organization absentword"},
+		{"hybrid", "organization absentword"},
+		{"hybrid", `"organization" NOT absentword`},
+	} {
+		t.Run(tc.mode+" "+tc.pattern, func(t *testing.T) {
+			t.Parallel()
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+				Mode: tc.mode, Pattern: tc.pattern, Sources: []string{"messages"}, Limit: 1,
+			})
+			require.NoError(t, err)
+			require.Len(t, page.Matches, 1)
+			assert.Contains(t, page.Matches[0].Snippet, "organizing schedules")
+		})
+	}
 }

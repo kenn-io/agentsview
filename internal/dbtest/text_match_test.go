@@ -63,7 +63,7 @@ func TestSearchSnippetMarksOriginalText(t *testing.T) {
 func TestSearchReindexesOlderArchive(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
-	seedTextMatch(t, d, "text", "example", "ask Müller today")
+	seedTextMatch(t, d, "text", "example", "die Straße ist lang")
 	seedTextMatch(t, d, "name", "Müller", "filler")
 	path := d.Path()
 	require.NoError(t, d.Close())
@@ -85,7 +85,17 @@ func TestSearchReindexesOlderArchive(t *testing.T) {
 	upgraded, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
-	assert.Equal(t, []string{"ask <mark>Müller</mark> today"}, searchSnippets(t, upgraded, "text", "muller"))
+	// Search reads every session when the title index is missing, so check the
+	// index itself.
+	raw, err = sql.Open("agentsview_archive_sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	var titles int
+	require.NoError(t, raw.QueryRowContext(t.Context(),
+		`SELECT COUNT(*) FROM session_name_trigram_fts WHERE session_name_trigram_fts MATCH '"mul" AND "lle" AND "ler"'`,
+	).Scan(&titles))
+	assert.Equal(t, 1, titles)
+	assert.Equal(t, []string{"die <mark>Straße</mark> ist lang"}, searchSnippets(t, upgraded, "text", "strasse"))
 	assert.Len(t, searchSnippets(t, upgraded, "name", "muller"), 1)
 }
 
@@ -122,5 +132,32 @@ func TestSearchSnippetMarksIndexedWords(t *testing.T) {
 		if tc.reject != "" {
 			assert.NotContains(t, snippets[0], tc.reject, tc.id)
 		}
+	}
+}
+
+// A project name matches like a session name, including for sessions the title
+// index doesn't list.
+func TestSearchMatchesProjectNames(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	seedTextMatch(t, d, "other", "example", "filler")
+	name := "example"
+	dbtest.SeedSession(t, d, "s", "Müller_GmbH", func(s *db.Session) {
+		s.SessionName = &name
+		s.UserMessageCount = 2
+	})
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "s", []db.Message{{
+		SessionID: "s", Role: "user", Content: "filler",
+	}}))
+	for _, f := range []db.SearchFilter{
+		{Query: "muller"},
+		{Query: "muller", Sort: "recency"},
+		{Query: "muller", Project: "Müller_GmbH"},
+	} {
+		page, err := d.Search(t.Context(), f)
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1, "%+v", f)
+		assert.Equal(t, "s", page.Results[0].SessionID)
+		assert.Equal(t, -1, page.Results[0].Ordinal)
 	}
 }

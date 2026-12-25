@@ -329,7 +329,7 @@ func (s *Store) Search(
 
 	runtime := s.runtimeState()
 	page, handled, err := snapshotRetained(ctx, s, "search|"+f.Slot(), &runtime.search, &runtime.standbySearch, func(ctx context.Context, view *Store, version string) (db.SearchPage, error) {
-		page, _, err := kept.LoadJSON(&s.trendsDisk, "search-v2|"+f.Slot(), version, nil, func() (db.SearchPage, error) { return s.searchKept(ctx, view, f) })
+		page, _, err := kept.LoadJSON(&s.trendsDisk, "search-v3|"+f.Slot(), version, nil, func() (db.SearchPage, error) { return s.searchKept(ctx, view, f) })
 		return page, err
 	})
 	if handled && err == nil {
@@ -484,7 +484,8 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				NULL::integer AS event_index, NULL::integer AS image_index, NULL::text AS processor
 			FROM sessions s
 			WHERE (COALESCE(s.display_name, s.session_name) ILIKE '%%' || $1 || '%%' ESCAPE E'\\'
-				OR s.first_message ILIKE '%%' || $1 || '%%' ESCAPE E'\\')
+				OR s.first_message ILIKE '%%' || $1 || '%%' ESCAPE E'\\'
+				OR s.project ILIKE '%%' || $1 || '%%' ESCAPE E'\\')
 				AND s.deleted_at IS NULL
 				AND EXISTS (
 					SELECT 1 FROM messages mx

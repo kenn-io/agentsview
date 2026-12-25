@@ -1979,10 +1979,9 @@ func (db *DB) searchContentFTS(
 // than on a stray earlier "foo". The approximation only affects snippet
 // centering, not redaction, which scans the full body.
 func (f ContentSearchFilter) ftsSnippet(body, segmentedTerm string) string {
-	// The index holds folded text, so the locator folds too.
-	start, end := ftsSnippetRange(f.Pattern, body, searchtext.Span)
+	start, end := FTSSnippetRange(f.Pattern, body)
 	if start == end && segmentedTerm != "" {
-		start, end, _ = searchtext.Span(body, segmentedTerm)
+		start, end, _ = stringutil.CaseInsensitiveSpan(body, segmentedTerm)
 	}
 	return f.BuildSnippet(body, start, end)
 }
@@ -1997,20 +1996,13 @@ func (f ContentSearchFilter) ftsSnippet(body, segmentedTerm string) string {
 // that does not parse falls back to its first term. Failing all of these, it
 // returns the start of the body.
 func FTSSnippetRange(pattern, body string) (int, int) {
-	return ftsSnippetRange(pattern, body, stringutil.CaseInsensitiveSpan)
-}
-
-// spanFunc locates sub in body under a backend's matching rule.
-type spanFunc func(body, sub string) (int, int, bool)
-
-func ftsSnippetRange(pattern, body string, span spanFunc) (int, int) {
-	if start, end, ok := ftsPhraseSpan(pattern, body, span); ok {
+	if start, end, ok := ftsPhraseSpan(pattern, body); ok {
 		return start, end
 	}
 	expr, err := ParseFTSExpression(pattern)
 	if err != nil {
 		if terms := FTSTerms(PrepareFTSQuery(pattern)); len(terms) > 0 {
-			if start, end, ok := ftsTermSpan(body, terms[0], span); ok {
+			if start, end, ok := ftsTermSpan(body, terms[0]); ok {
 				return start, end
 			}
 		}
@@ -2020,13 +2012,13 @@ func ftsSnippetRange(pattern, body string, span spanFunc) (int, int) {
 		return 0, 0
 	}
 	matched := expr.matchedTerms(func(t *FTSExpr) bool {
-		_, _, ok := span(body, t.Term)
+		_, _, ok := stringutil.CaseInsensitiveSpan(body, t.Term)
 		return ok
 	})
-	if start, end, ok := firstFTSTermSpan(body, matched, span); ok {
+	if start, end, ok := firstFTSTermSpan(body, matched); ok {
 		return start, end
 	}
-	start, end, _ := firstFTSTermSpan(body, expr.positiveTerms(), span)
+	start, end, _ := firstFTSTermSpan(body, expr.positiveTerms())
 	return start, end
 }
 
@@ -2036,7 +2028,7 @@ func ftsSnippetRange(pattern, body string, span spanFunc) (int, int) {
 // "foo-bar" and "run" matches "running"; substring evaluation would then
 // follow a branch the row did not match.
 func sqliteFTSSnippetRange(pattern, body string, expr *FTSExpr, hits string) (int, int) {
-	if start, end, ok := ftsPhraseSpan(pattern, body, searchtext.Span); ok {
+	if start, end, ok := ftsPhraseSpan(pattern, body); ok {
 		return start, end
 	}
 	held := make(map[*FTSExpr]bool)
@@ -2044,7 +2036,7 @@ func sqliteFTSSnippetRange(pattern, body string, expr *FTSExpr, hits string) (in
 		held[t] = i < len(hits) && hits[i] == '1'
 	}
 	matched := expr.matchedTerms(func(t *FTSExpr) bool { return held[t] })
-	start, end, _ := firstFTSTermSpan(body, matched, searchtext.Span)
+	start, end, _ := firstFTSTermSpan(body, matched)
 	return start, end
 }
 
@@ -2064,9 +2056,9 @@ func sqliteFTSTermHitsSQL(expr *FTSExpr, fold func(string) string) (string, []an
 }
 
 // ftsPhraseSpan locates the de-quoted raw pattern in body.
-func ftsPhraseSpan(pattern, body string, span spanFunc) (int, int, bool) {
+func ftsPhraseSpan(pattern, body string) (int, int, bool) {
 	if phrase := strings.Trim(pattern, "\""); phrase != "" {
-		return span(body, phrase)
+		return stringutil.CaseInsensitiveSpan(body, phrase)
 	}
 	return 0, 0, false
 }
@@ -2075,9 +2067,9 @@ func ftsPhraseSpan(pattern, body string, span spanFunc) (int, int, bool) {
 // locates in body. Only when none is found does it try each term without
 // trailing '*' markers, which SQLite reads as a prefix marker, or as
 // punctuation inside quotes.
-func firstFTSTermSpan(body string, terms []*FTSExpr, span spanFunc) (int, int, bool) {
+func firstFTSTermSpan(body string, terms []*FTSExpr) (int, int, bool) {
 	for _, t := range terms {
-		if start, end, ok := ftsTermSpan(body, t.Term, span); ok {
+		if start, end, ok := ftsTermSpan(body, t.Term); ok {
 			return start, end, true
 		}
 	}
@@ -2087,7 +2079,7 @@ func firstFTSTermSpan(body string, terms []*FTSExpr, span spanFunc) (int, int, b
 			continue
 		}
 		for _, word := range []string{stem, firstField(stem)} {
-			if start, end, ok := ftsTokenStartSpan(body, word, span); ok {
+			if start, end, ok := ftsTokenStartSpan(body, word); ok {
 				return start, end, true
 			}
 		}
@@ -2097,12 +2089,12 @@ func firstFTSTermSpan(body string, terms []*FTSExpr, span spanFunc) (int, int, b
 
 // ftsTermSpan locates term in body, falling back to its first word so a phrase
 // the engine matched across punctuation still centers near the match.
-func ftsTermSpan(body, term string, span spanFunc) (int, int, bool) {
-	if start, end, ok := span(body, term); ok {
+func ftsTermSpan(body, term string) (int, int, bool) {
+	if start, end, ok := stringutil.CaseInsensitiveSpan(body, term); ok {
 		return start, end, true
 	}
 	if word := firstField(term); word != "" && word != term {
-		return span(body, word)
+		return stringutil.CaseInsensitiveSpan(body, word)
 	}
 	return 0, 0, false
 }
@@ -2110,14 +2102,14 @@ func ftsTermSpan(body, term string, span spanFunc) (int, int, bool) {
 // ftsTokenStartSpan locates word where it starts a token in body, preferring
 // an occurrence that is a whole token. SQLite matches tokens, so an occurrence
 // inside a longer word is never the match.
-func ftsTokenStartSpan(body, word string, span spanFunc) (int, int, bool) {
+func ftsTokenStartSpan(body, word string) (int, int, bool) {
 	if strings.TrimSpace(word) == "" {
 		return 0, 0, false
 	}
 	isWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 	found, foundStart, foundEnd := false, 0, 0
 	for off := 0; off < len(body); {
-		start, end, ok := span(body[off:], word)
+		start, end, ok := stringutil.CaseInsensitiveSpan(body[off:], word)
 		if !ok {
 			break
 		}
@@ -2551,6 +2543,7 @@ type hybridDisplay struct {
 	subordinate  bool
 	snippet      string
 	matchedWords int
+	stemQuery    string // FTS query whose stemmed match places the preview
 }
 
 // hybridLeg is one rank-ordered fusion leg: entries for RRFMerge plus each
@@ -2781,8 +2774,14 @@ func (db *DB) fetchHybridFTSBatch(
 	}
 	scope, scopeArgs := semanticSessionScopeSubquery(f)
 	from, predicate, order, args := ftsQuery.contentSQL(ctx, db)
-	snippet := "''" // SemanticSnippet locates literal terms in the full message.
-	if len(ftsQuery.literals) == 0 {
+	// SemanticSnippet locates literal terms in the full message. Only the CJK
+	// index holds text as stored, so only its snippet() cuts at the match.
+	snippet, stemQuery := "''", ""
+	switch {
+	case len(ftsQuery.literals) > 0:
+	case ftsQuery.table == "messages_fts":
+		stemQuery = ftsQuery.match
+	default:
 		snippet = "snippet(" + ftsQuery.table + ", 0, '', '', '...', 32)"
 	}
 	query := fmt.Sprintf(`
@@ -2801,7 +2800,7 @@ func (db *DB) fetchHybridFTSBatch(
 
 	var hits []hybridDisplay
 	for rows.Next() {
-		var hit hybridDisplay
+		hit := hybridDisplay{stemQuery: stemQuery}
 		if err := rows.Scan(&hit.sessionID, &hit.ordinal, &hit.snippet); err != nil {
 			return nil, fmt.Errorf("scan hybrid fts hit: %w", err)
 		}
@@ -2926,15 +2925,21 @@ func (db *DB) enrichHybridMatches(
 		content := info.content
 		if _, fromFTS := ftsDisplay[m.Unit.Key]; fromFTS {
 			content = info.dialogueContent
+			stemQuery := d.stemQuery
 			if d.matchedWords > 0 {
-				var fragmentErr error
-				d.snippet = wordPreview(previewFilter, content, targets, func() string {
-					fragment, err := db.hybridWordFragment(ctx, d.sessionID, d.ordinal, q.snippetTerm())
-					fragmentErr = err
-					return fragment
-				})
-				if fragmentErr != nil {
-					return nil, fragmentErr
+				if start, end, found := wordSnippetSpan(content, f.Pattern, targets); found {
+					d.snippet = previewFilter.BuildSnippet(content, start, end)
+				} else {
+					stemQuery = q.snippetTerm()
+				}
+			}
+			if stemQuery != "" {
+				at, found, err := db.hybridStemSpan(ctx, content, f.Pattern, stemQuery)
+				if err != nil {
+					return nil, err
+				}
+				if found {
+					d.snippet = previewFilter.BuildSnippet(content, at, at)
 				}
 			}
 		}
@@ -2964,21 +2969,27 @@ func (db *DB) enrichHybridMatches(
 	return out, nil
 }
 
-// hybridWordFragment returns the FTS snippet, empty when no row matches, and other read errors.
-func (db *DB) hybridWordFragment(
-	ctx context.Context, sessionID string, ordinal int, term string,
-) (string, error) {
-	var fragment string
-	err := db.getReader().QueryRowContext(ctx, `SELECT snippet(messages_fts, 0, '', '', '...', 32)
-		FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
-		WHERE m.session_id = ? AND m.ordinal = ? AND messages_fts.content MATCH ?`, sessionID, ordinal, term).Scan(&fragment)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
+// stemSpan returns where in body the passage SQLite's word index matches for
+// query starts, preferring the one near pattern's words. FTS5's snippet() can't
+// say: it applies the folded index's token positions to the stored text.
+func stemSpan(ctx context.Context, tx *sql.Tx, body, pattern, query string) (int, bool, error) {
+	matches, err := searchtext.PorterMatcher(ctx, tx, body, snippetOpen, snippetClose)(query)
 	if err != nil {
-		return "", err
+		return 0, false, err
 	}
-	return fragment, nil
+	// Without delimiters, the offset in the marked text is the offset in body.
+	_, at := searchtext.Mark(body, pattern, matches, func(int) []string { return nil }, snippetPassage, "", "")
+	return at, at >= 0, nil
+}
+
+// hybridStemSpan is stemSpan in a read transaction of its own.
+func (db *DB) hybridStemSpan(ctx context.Context, body, pattern, query string) (int, bool, error) {
+	tx, err := db.getReader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, false, fmt.Errorf("starting snippet read: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	return stemSpan(ctx, tx, body, pattern, query)
 }
 
 // UniqueSessionIDs returns the distinct session IDs referenced by hits.
