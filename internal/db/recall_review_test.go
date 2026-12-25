@@ -209,7 +209,9 @@ func TestOpenMakesPreviouslyApprovedRecallEntriesTransferable(t *testing.T) {
 	ctx := t.Context()
 	path := d.Path()
 	insertSession(t, d, "review-session", "agentsview")
-	for id, provenance := range map[string]bool{"sourced": true, "revoked": false} {
+	// Older builds approved entries without setting transferable.
+	approveWithOlderBuild := func(d *DB, id string, provenance bool) {
+		t.Helper()
 		_, err := d.InsertRecallEntry(ctx, RecallEntry{
 			ID: id, Type: "fact", Scope: "project",
 			Status:      corerecall.StatusAccepted,
@@ -219,22 +221,31 @@ func TestOpenMakesPreviouslyApprovedRecallEntriesTransferable(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	// An archive written before the backfill existed has no marker.
-	_, err := d.getWriter().Exec(ctx, "DELETE FROM stats WHERE key = ?",
-		recallApprovedTransferableStatsKey)
-	require.NoError(t, err)
-	require.NoError(t, d.Close())
-
-	reopened, err := Open(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-
-	for id, want := range map[string]bool{"sourced": true, "revoked": false} {
-		got, err := reopened.GetRecallEntry(ctx, id)
+	reopen := func(d *DB) *DB {
+		t.Helper()
+		require.NoError(t, d.Close())
+		reopened, err := Open(ctx, path)
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, reopened.Close()) })
+		return reopened
+	}
+	assertTransferable := func(d *DB, id string, want bool) {
+		t.Helper()
+		got, err := d.GetRecallEntry(ctx, id)
 		require.NoError(t, err)
 		require.NotNil(t, got)
 		assert.Equal(t, want, got.Transferable, id)
 	}
+
+	approveWithOlderBuild(d, "sourced", true)
+	approveWithOlderBuild(d, "revoked", false)
+	upgraded := reopen(d)
+	assertTransferable(upgraded, "sourced", true)
+	assertTransferable(upgraded, "revoked", false)
+
+	// Downgrade, approve another entry, and upgrade again.
+	approveWithOlderBuild(upgraded, "approved-after-downgrade", true)
+	assertTransferable(reopen(upgraded), "approved-after-downgrade", true)
 }
 
 func TestReviewRecallEntryAdvancesRelevantRevisions(t *testing.T) {

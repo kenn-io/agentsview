@@ -33,44 +33,20 @@ func (a RecallReviewAction) Validate() error {
 	}
 }
 
-const recallApprovedTransferableStatsKey = "recall_approved_transferable_v1"
-
-// backfillApprovedRecallTransferableLocked makes entries approved before
-// approval set transferable eligible for trusted reads. It runs once per
-// archive. The caller must hold db.mu.
+// backfillApprovedRecallTransferableLocked makes approved entries eligible for
+// trusted reads when a build whose approval left transferable unset wrote them.
+// It runs on every writable open because such a build can approve more entries
+// after a newer build has opened the archive. The caller must hold db.mu.
 func backfillApprovedRecallTransferableLocked(
 	ctx context.Context, w *writerHandle,
 ) error {
-	var done bool
-	if err := w.QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM stats WHERE key = ? AND value = 1)`,
-		recallApprovedTransferableStatsKey).Scan(&done); err != nil {
-		return fmt.Errorf("checking approved recall backfill: %w", err)
-	}
-	if done {
-		return nil
-	}
-	tx, err := w.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("beginning approved recall backfill: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.ExecContext(ctx, `
+	if _, err := w.ExecContext(ctx, `
 		UPDATE recall_entries
 		SET transferable = 1,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE review_state = ? AND provenance_ok = 1 AND transferable = 0`,
 		corerecall.ReviewStateHumanReviewed); err != nil {
 		return fmt.Errorf("backfilling approved recall entries: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-		recallApprovedTransferableStatsKey); err != nil {
-		return fmt.Errorf("marking approved recall backfill: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing approved recall backfill: %w", err)
 	}
 	return nil
 }
