@@ -81,11 +81,8 @@ func (db *DB) RecentFileActivity(
 	}
 	defer release()
 	dialect := SQLiteQueryDialect()
-	// Project filters can narrow sessions before scanning their calls.
-	if p.Project == "" {
-		if err := db.getReader().QueryRowContext(ctx, "SELECT "+toolCallFilesReady).Scan(&dialect.fileActivityCopy); err != nil {
-			return RecentFileActivityResult{}, fmt.Errorf("checking file activity copy: %w", err)
-		}
+	if err := db.getReader().QueryRowContext(ctx, "SELECT "+toolCallFilesReady).Scan(&dialect.fileActivityCopy); err != nil {
+		return RecentFileActivityResult{}, fmt.Errorf("checking file activity copy: %w", err)
 	}
 	b := NewQueryBuilder(dialect, 0)
 	var pairs [][5]string

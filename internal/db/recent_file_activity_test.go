@@ -16,13 +16,18 @@ import (
 func TestRecentFileActivityCoveringIndex(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	for _, tc := range []struct{ name, category string }{
-		{"edits", ""},
-		{"reads", "Read"},
+	for _, tc := range []struct{ name, category, project string }{
+		{"edits", "", ""},
+		{"reads", "Read", ""},
+		{"edits_project", "", "alpha"},
+		{"reads_project", "Read", "alpha"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
+			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{
+				Category: tc.category,
+				Project:  tc.project,
+			})
 			dialect := SQLiteQueryDialect()
 			dialect.fileActivityCopy = true
 			check := func(query string, args ...any) {
@@ -41,12 +46,14 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
 			check(query, b.Args()...)
 
-			dialect.fileActivityCopy = false
-			b = NewQueryBuilder(dialect, 0)
-			query = BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
-			plan := queryPlanOf(t, d, query, b.Args()...)
-			assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_category_file_path")
-			assert.Regexp(t, `(?s)SEARCH paths .*SEARCH m USING COVERING INDEX idx_messages_analytics_metadata`, plan)
+			if tc.project == "" {
+				dialect.fileActivityCopy = false
+				b = NewQueryBuilder(dialect, 0)
+				query = BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
+				plan := queryPlanOf(t, d, query, b.Args()...)
+				assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_category_file_path")
+				assert.Regexp(t, `(?s)SEARCH paths .*SEARCH m USING COVERING INDEX idx_messages_analytics_metadata`, plan)
+			}
 		})
 	}
 }
@@ -339,15 +346,7 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	seedEdit(t, d, "alpha", "sAlpha", 1, 0, "a.go", "2026-06-24T10:00:00Z")
 	seedEdit(t, d, "beta", "sBeta", 1, 0, "b.go", "2026-06-24T10:00:00Z")
 
-	// Project filters should read the original calls even when the copy is ready.
-	_, err := d.getWriter().Exec(ctx, "DELETE FROM tool_call_files")
-	require.NoError(t, err)
-
-	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
-	require.NoError(t, err)
-	require.Empty(t, res.Files)
-
-	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", res.Files[0].Project)
@@ -366,6 +365,18 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: " "})
 	require.NoError(t, err)
 	assert.Len(t, res.Files, 3)
+
+	// Project filters read the copy when it is ready.
+	_, err = d.getWriter().Exec(ctx, "DELETE FROM tool_call_files")
+	require.NoError(t, err)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Empty(t, res.Files)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
+	require.NoError(t, err)
+	require.Empty(t, res.Files)
 }
 
 func TestRecentFileActivitySearchFilter(t *testing.T) {
