@@ -13512,17 +13512,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 					candidate.Session.ID, reason)
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentQwen:
-			stored, err := e.historyStore().GetSessionFull(ctx, candidate.Session.ID)
-			if err != nil {
-				return ingest.HistoryResult{}, err
-			}
-			// An upgrade reparse replaces messages, so a shortened transcript
-			// would drop archived replies and their usage.
-			if stored != nil && stored.DataVersion < db.AgentDataVersion(parser.AgentQwen) &&
-				(len(candidate.Messages) < stored.MessageCount || candidate.Session.TotalOutputTokens < stored.TotalOutputTokens) {
-				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
-			}
 		case parser.AgentRooCode, parser.AgentKiloLegacy, parser.AgentCline:
 			if len(candidate.Messages) > 0 {
 				break
