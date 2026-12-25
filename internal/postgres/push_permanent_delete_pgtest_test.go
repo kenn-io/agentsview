@@ -106,6 +106,29 @@ func TestIncrementalPushRemovesDeletedLegacyCodexThread(t *testing.T) {
 	}
 }
 
+func TestPushRemovesDeletedSessionPublishedBeforeOwnershipTracking(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, pgPushTestSchema)
+	ctx := t.Context()
+	local := testDB(t)
+	require.NoError(t, local.UpsertSession(ctx, db.Session{
+		ID: "deleted", Project: "alpha", Machine: "laptop", Agent: "claude",
+	}))
+	syncer, err := New(ctx, pgURL, pgPushTestSchema, local, "laptop", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	// Rows pushed by older versions carry no owner marker until a later push.
+	_, err = syncer.pg.ExecContext(ctx, "UPDATE sessions SET owner_marker = '' WHERE id = 'deleted'")
+	require.NoError(t, err)
+
+	require.NoError(t, local.DeleteSession(ctx, "deleted"))
+	result, err := syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 1, result.DeletedStale)
+}
+
 // writeVibeSession writes a Vibe transcript. With no session ID it has no
 // meta.json yet, so the session is stored under its folder name.
 func writeVibeSession(t *testing.T, root, folder, sessionID string) string {

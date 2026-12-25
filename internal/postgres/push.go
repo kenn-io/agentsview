@@ -629,7 +629,7 @@ func (s *Sync) pushWithOptions(
 			return result, scopeErr
 		}
 	}
-	if err := s.deletePGPermanentlyDeletedSessions(ctx, markerID, &result); err != nil {
+	if err := s.deletePGPermanentlyDeletedSessions(ctx, markerID, legacyMarkerMachines, &result); err != nil {
 		return result, fmt.Errorf("deleting permanently deleted pg sessions: %w", err)
 	}
 	if err := s.syncMachineMetadata(ctx); err != nil {
@@ -2626,6 +2626,14 @@ func (s *Sync) ownedPGSessionsWhere(ownerMarker string) (string, []any) {
 	return where, args
 }
 
+// claimablePGSessionsWhere is ownedPGSessionsWhere plus the unmarked rows,
+// published before ownership tracking, that a push from here would claim.
+func (s *Sync) claimablePGSessionsWhere(ownerMarker string, legacyMarkerMachines []string) (string, []any) {
+	where, args := s.appendPGProjectScope("sessions", []string{pgOwnerMatchSQL("sessions", "$1", "$2", "$3")},
+		[]any{ownerMarker, s.machine, normalizeLegacyMachinesArg(legacyMarkerMachines)})
+	return strings.Join(where, " AND "), args
+}
+
 // deletePGSessionsWhere deletes the given sessions that match where, along
 // with their commit links and vectors, and returns the IDs it deleted.
 func deletePGSessionsWhere(
@@ -2669,14 +2677,14 @@ func deletePGSessionsWhere(
 // archive rebuild. It records no PostgreSQL exclusion: another archive may
 // still publish its own copy.
 func (s *Sync) deletePGPermanentlyDeletedSessions(
-	ctx context.Context, ownerMarker string, result *storage.PushResult,
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, result *storage.PushResult,
 ) error {
 	ids, err := s.local.ExcludedSessionIDs(ctx)
 	if err != nil {
 		return err
 	}
 	// A deleted thread anchor goes too, even one holding legacy trash scope.
-	where, args := s.ownedPGSessionsWhere(ownerMarker)
+	where, args := s.claimablePGSessionsWhere(ownerMarker, legacyMarkerMachines)
 	return db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
 		tx, err := s.pg.BeginTx(ctx, nil)
 		if err != nil {
