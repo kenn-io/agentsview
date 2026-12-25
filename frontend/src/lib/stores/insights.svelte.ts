@@ -333,13 +333,12 @@ class InsightsStore {
         this.#handles.delete(clientId);
         this.tasks = this.tasks.filter((t) => t.clientId !== clientId);
 
-        const filtersMatch = this.project === snap.project;
-        if (filtersMatch) {
+        if (this.project === snap.project) {
           this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
-          this.selectedId = insight.id;
-        } else {
-          void this.load();
+          this.select(insight.id);
         }
+        // Replaces any older list read, which would drop the new report.
+        void this.load();
       })
       .catch((e) => {
         this.#handles.delete(clientId);

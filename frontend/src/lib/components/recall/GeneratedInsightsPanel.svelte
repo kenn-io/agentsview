@@ -135,8 +135,8 @@
 
   function handleGenerate() {
     if (generationUnavailable) return;
-    // The run's result replaces the linked report, loaded yet or not.
-    setRouteInsight(null);
+    // A linked report not on screen yet must not replace the run's result.
+    if (selectedInsightFromRoute() !== insights.selectedId) setRouteInsight(null);
     insights.setType("llm_canned");
     insights.generate(sessions.filters.includeOneShot);
   }

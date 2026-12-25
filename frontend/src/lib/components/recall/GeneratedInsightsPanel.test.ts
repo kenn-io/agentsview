@@ -305,6 +305,19 @@ describe("GeneratedInsightsPanel", () => {
     expect(router.params).toEqual({ tab: "generated" });
   });
 
+  it("keeps the link to the report on screen while generating", async () => {
+    router.params = { tab: "generated", insight: "42" };
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+      .find((button) => button.textContent?.trim() === "Generate")!
+      .click();
+
+    expect(mocks.generate).toHaveBeenCalledOnce();
+    expect(router.params).toEqual({ tab: "generated", insight: "42" });
+  });
+
   it("writes selected reports to the Generated insights deep link", async () => {
     component = mount(GeneratedInsightsPanel, { target: document.body });
     await tick();
