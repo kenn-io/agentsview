@@ -1,4 +1,4 @@
-package server
+package httputil
 
 import (
 	"compress/gzip"
@@ -10,7 +10,9 @@ import (
 
 const gzipMinLength = 512
 
-func gzipMiddleware(next http.Handler) http.Handler {
+// GzipMiddleware compresses API responses for clients that accept it, except
+// the ones that stream.
+func GzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !shouldGzip(r) {
 			next.ServeHTTP(w, r)
@@ -159,7 +161,7 @@ func (w *gzipResponseWriter) startGzip() error {
 	}
 	w.Header().Del("Content-Length")
 	w.Header().Set("Content-Encoding", "gzip")
-	addVaryHeader(w.Header(), "Accept-Encoding")
+	AddVaryHeader(w.Header(), "Accept-Encoding")
 	w.writer = gzip.NewWriter(w.ResponseWriter)
 	w.compressing = true
 	w.ResponseWriter.WriteHeader(w.status)
@@ -192,7 +194,8 @@ func headerContainsToken(value, token string) bool {
 	return false
 }
 
-func addVaryHeader(h http.Header, value string) {
+// AddVaryHeader adds value to the Vary header unless it is there already.
+func AddVaryHeader(h http.Header, value string) {
 	vary := h.Values("Vary")
 	for _, line := range vary {
 		if headerContainsToken(line, value) {

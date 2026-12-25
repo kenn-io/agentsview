@@ -24,10 +24,6 @@ func extractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 	return ingest.ExtractToolCallRows(messages)
 }
 
-func extractContextTokens(messages []db.Message) []signals.ContextTokenRow {
-	return ingest.ExtractContextTokens(messages)
-}
-
 func extractCompactBoundaryOrdinals(messages []db.Message) []int {
 	return ingest.ExtractCompactBoundaryOrdinals(messages)
 }

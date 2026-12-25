@@ -1,4 +1,4 @@
-package sync
+package ingest
 
 import (
 	"testing"
@@ -59,7 +59,7 @@ func TestExtractToolCallRows(t *testing.T) {
 		},
 	}
 
-	got := extractToolCallRows(msgs)
+	got := ExtractToolCallRows(msgs)
 	want := []signals.ToolCallRow{
 		{
 			ToolUseID:           "call-1",
@@ -119,7 +119,7 @@ func TestExtractToolCallRowsSequenceEvidence(t *testing.T) {
 		},
 	}
 
-	rows := extractToolCallRows(msgs)
+	rows := ExtractToolCallRows(msgs)
 	got := signals.ExtractToolSequences(rows, false)
 	assert.Equal(t, []signals.ToolCallOutcome{
 		{
@@ -159,7 +159,7 @@ func TestExtractToolCallRowsStagedSummary(t *testing.T) {
 		},
 	}
 
-	rows := extractToolCallRows(msgs)
+	rows := ExtractToolCallRows(msgs)
 	got := signals.ExtractToolSequences(rows, false)
 	assert.Equal(t, []signals.ToolCallOutcome{
 		{
@@ -193,7 +193,7 @@ func TestExtractToolCallRowsRestoresSingleEventSummary(t *testing.T) {
 		}},
 	}}
 	db.RestoreMessageResultContent(msgs)
-	rows := extractToolCallRows(msgs)
+	rows := ExtractToolCallRows(msgs)
 	assert.Equal(t, content, rows[0].ResultContent)
 	assert.Equal(t, signals.ToolOutcomeContent,
 		signals.ExtractToolSequences(rows, false).Calls[0].Outcome)
@@ -205,7 +205,7 @@ func TestExtractToolCallRowsRestoresSingleEventSummary(t *testing.T) {
 		{Content: "second", ContentLength: 6},
 	}
 	db.RestoreMessageResultContent(msgs)
-	rows = extractToolCallRows(msgs)
+	rows = ExtractToolCallRows(msgs)
 	assert.Empty(t, rows[0].ResultContent)
 	assert.Equal(t, signals.ToolOutcomeUnknown,
 		signals.ExtractToolSequences(rows, false).Calls[0].Outcome)
@@ -227,7 +227,7 @@ func TestExtractContextTokens(t *testing.T) {
 		// Zero/missing tokens are still emitted (caller cares).
 		{Ordinal: 4, Role: "assistant"},
 	}
-	got := extractContextTokens(msgs)
+	got := ExtractContextTokens(msgs)
 	want := []signals.ContextTokenRow{
 		{ContextTokens: 1000, HasContextTokens: true},
 		{ContextTokens: 2000, HasContextTokens: true},
@@ -245,11 +245,11 @@ func TestExtractCompactBoundaryOrdinals(t *testing.T) {
 		{Ordinal: 3, Role: "assistant"},
 		{Ordinal: 4, Role: "user", IsCompactBoundary: true},
 	}
-	got := extractCompactBoundaryOrdinals(msgs)
+	got := ExtractCompactBoundaryOrdinals(msgs)
 	want := []int{2, 4}
 	assert.Equal(t, want, got)
 
-	assert.Nil(t, extractCompactBoundaryOrdinals(nil), "extractCompactBoundaryOrdinals(nil) should return nil")
+	assert.Nil(t, ExtractCompactBoundaryOrdinals(nil), "ExtractCompactBoundaryOrdinals(nil) should return nil")
 }
 
 func TestExtractMostCommonModel(t *testing.T) {
@@ -261,16 +261,16 @@ func TestExtractMostCommonModel(t *testing.T) {
 		{Role: "assistant", Model: "claude-opus-4-6"},
 		{Role: "assistant", Model: ""}, // ignored
 	}
-	assert.Equal(t, "claude-sonnet-4-5", extractMostCommonModel(msgs))
+	assert.Equal(t, "claude-sonnet-4-5", ExtractMostCommonModel(msgs))
 
 	// Tie broken by chronological-first.
 	tied := []db.Message{
 		{Role: "assistant", Model: "claude-sonnet-4-5"},
 		{Role: "assistant", Model: "claude-opus-4-6"},
 	}
-	assert.Equal(t, "claude-sonnet-4-5", extractMostCommonModel(tied), "tied")
+	assert.Equal(t, "claude-sonnet-4-5", ExtractMostCommonModel(tied), "tied")
 
-	assert.Empty(t, extractMostCommonModel(nil), "empty")
+	assert.Empty(t, ExtractMostCommonModel(nil), "empty")
 }
 
 func TestExtractLastMessageRole(t *testing.T) {
@@ -282,11 +282,11 @@ func TestExtractLastMessageRole(t *testing.T) {
 		{Ordinal: 3, Role: "user", Content: "system noise", IsSystem: true},
 		{Ordinal: 4, Role: "user", Content: "/exit", SourceSubtype: parser.SourceSubtypeLocalCommand},
 	}
-	role, content := extractLastMessageRole(msgs)
+	role, content := ExtractLastMessageRole(msgs)
 	assert.Equal(t, "user", role)
 	assert.Equal(t, "thanks", content)
 
-	role, content = extractLastMessageRole(nil)
+	role, content = ExtractLastMessageRole(nil)
 	assert.Empty(t, role, "nil case role")
 	assert.Empty(t, content, "nil case content")
 }
@@ -328,7 +328,7 @@ func TestComputeSignalsFromMessages_Errors(t *testing.T) {
 		{Ordinal: 3, Role: "assistant", Content: "I give up"},
 	}
 
-	got := computeSignalsFromMessages(sess, msgs)
+	got := ComputeSignalsFromMessages(sess, msgs)
 
 	assert.True(t, got.HasToolCalls, "HasToolCalls = false, want true")
 	assert.True(t, got.HasContextData, "HasContextData = false, want true")
@@ -347,7 +347,7 @@ func TestComputeSignalsFromMessages_ProviderFailureStatuses(t *testing.T) {
 		{ToolName: "Read", Category: "Read", ResultEvents: []db.ToolResultEvent{{Status: "error"}}},
 		{ToolName: "Read", Category: "Read", ResultEvents: []db.ToolResultEvent{{Status: "denied"}}},
 	}}}
-	got := computeSignalsFromMessages(db.Session{ID: "session-a", MessageCount: 1}, msgs)
+	got := ComputeSignalsFromMessages(db.Session{ID: "session-a", MessageCount: 1}, msgs)
 	assert.Equal(t, 2, got.ToolFailureSignalCount)
 	assert.Equal(t, 2, got.FinalFailureStreak)
 }
@@ -363,7 +363,7 @@ func TestComputeSignalsFromMessages_ExplicitBoundariesOverrideHeuristic(t *testi
 		{Ordinal: 3, Role: "assistant", Model: "claude-sonnet-4-5"},
 		{Ordinal: 4, Role: "user", IsCompactBoundary: true},
 	}
-	got := computeSignalsFromMessages(sess, msgs)
+	got := ComputeSignalsFromMessages(sess, msgs)
 	assert.Equal(t, 2, got.CompactionCount)
 }
 
@@ -376,7 +376,7 @@ func TestComputeSignalsFromMessages_DirectAPISkipsTokenDropCompactions(t *testin
 		{Ordinal: 3, Role: "assistant", Model: "gpt-6-luna", HasContextTokens: true, ContextTokens: 90_000},
 		{Ordinal: 4, Role: "assistant", Model: "gpt-6-luna", HasContextTokens: true, ContextTokens: 15_000},
 	}
-	directAPI := computeSignalsFromMessages(
+	directAPI := ComputeSignalsFromMessages(
 		db.Session{ID: "direct-api:batch", Agent: string(parser.AgentDirectAPI), MessageCount: len(msgs), PeakContextTokens: 92_200},
 		msgs,
 	)
@@ -384,7 +384,7 @@ func TestComputeSignalsFromMessages_DirectAPISkipsTokenDropCompactions(t *testin
 	require.NotNil(t, directAPI.ContextPressureMax)
 	assert.InDelta(t, 0.1, *directAPI.ContextPressureMax, 1e-9)
 
-	interactive := computeSignalsFromMessages(
+	interactive := ComputeSignalsFromMessages(
 		db.Session{ID: "pi:interactive", Agent: string(parser.AgentPi), MessageCount: len(msgs), PeakContextTokens: 92_200},
 		msgs,
 	)
@@ -398,10 +398,10 @@ func TestSignalsIgnoreToolResultPrompts(t *testing.T) {
 		{Ordinal: 1, Role: "assistant", Content: "Finished successfully."},
 		{Ordinal: 2, Role: "user", SourceSubtype: "tool_result", Content: "WHY IS THIS STILL BROKEN"},
 	}
-	got := computeSignalsFromMessages(db.Session{MessageCount: 3}, messages)
+	got := ComputeSignalsFromMessages(db.Session{MessageCount: 3}, messages)
 	assert.Equal(t, "assistant", got.EndedWithRole)
 	assert.Equal(t, 1, got.QualitySignals.ShortPromptCount)
-	orphan := computeSignalsFromMessages(db.Session{MessageCount: 1}, messages[2:])
+	orphan := ComputeSignalsFromMessages(db.Session{MessageCount: 1}, messages[2:])
 	assert.Empty(t, orphan.EndedWithRole)
 	assert.Zero(t, orphan.QualitySignals.ShortPromptCount)
 }

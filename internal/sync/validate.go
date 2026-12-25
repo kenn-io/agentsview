@@ -7,10 +7,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-const (
-	maxModelLen        = db.MaxModelLen
-	maxPlausibleTokens = db.MaxPlausibleTokens
-)
+const maxPlausibleTokens = db.MaxPlausibleTokens
 
 type validationStats = db.ValidationStats
 
@@ -27,20 +24,8 @@ func validateAndSanitizeContext(
 	return db.ValidateAndSanitizeContext(ctx, s, msgs, events)
 }
 
-func sanitizeMessage(m *db.Message) validationStats {
-	return db.SanitizeMessage(m)
-}
-
-func sanitizeUsageEvent(ev *db.UsageEvent) validationStats {
-	return db.SanitizeUsageEvent(ev)
-}
-
 func sanitizeSession(s *db.Session) validationStats {
 	return db.SanitizeSession(s)
-}
-
-func clampModel(p *string) bool {
-	return db.ClampModel(p)
 }
 
 func clampedTokens(v int) int {
