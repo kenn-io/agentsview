@@ -4971,6 +4971,37 @@ describe("SessionsStore live refresh", () => {
     }
   });
 
+  it("shows a requested page when a live refresh overtakes it", async () => {
+    vi.useFakeTimers();
+    let receive!: (event: { scope: string }) => void;
+    const spy = vi.spyOn(events, "subscribe").mockImplementation((fn) => {
+      receive = fn as (event: { scope: string }) => void;
+      return () => {};
+    });
+    events.settleStartup();
+    const sessions = createSessionsStore();
+    const detach = sessions.attachSidebar();
+    try {
+      mockTwoPages(makeSkinnyRow({ id: "newer" }));
+      await sessions.load();
+      let answer!: (page: unknown) => void;
+      api.getSidebarSessionIndex.mockImplementationOnce(
+        () => new Promise((resolve) => (answer = resolve)),
+      );
+      const more = sessions.loadMore();
+      receive({ scope: "sessions" });
+      await vi.advanceTimersByTimeAsync(300);
+      answer({ sessions: [makeSkinnyRow({ id: "older" })], total: 2, next_cursor: "page-3" });
+      await more;
+
+      expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "older"]);
+    } finally {
+      detach();
+      spy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("rereads both loaded pages when page 1 gains a subagent", async () => {
     const sessions = createSessionsStore();
     await loadTwoPages(sessions);

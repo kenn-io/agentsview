@@ -648,6 +648,7 @@ class SessionsStore {
     const signal = this.routeSignal();
     const renamedDuringLoad = new Map<string, string | undefined>();
     this.loading = true;
+    this.listedPages++; // early, so a refresh that overtakes the request reads this page
     try {
       this.inFlightLoadRenames.add(renamedDuringLoad);
       const index = await SessionsService.getApiV1SessionsSidebarIndex(
@@ -678,7 +679,6 @@ class SessionsStore {
         ...appended,
       ]);
       this.nextCursor = index.next_cursor ?? null;
-      this.listedPages++;
       this.total = index.total;
       if (this.sidebarPageFailed) {
         this.sidebarLoadError = null;
