@@ -21,7 +21,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#ebb66d1332addf0517303bdfd55aadd6e68964ef",
+    "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#81d0fc156313f9d8e054f5aa4dfbbb0f9e97a403",
     "@lucide/svelte": "1.64.0",
     "@tanstack/virtual-core": "3.19.9",
     "d3-hierarchy": "3.1.2",

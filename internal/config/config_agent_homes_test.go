@@ -381,3 +381,11 @@ func TestCLILoadPreservesCodexHomeMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestQwenPawAgentHomeDirs(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	def, ok := parser.AgentByType(parser.AgentQwenPaw)
+	require.True(t, ok)
+	assert.Equal(t, []string{filepath.Join(home, "workspaces")}, AgentHomeDirs(def, home))
+}

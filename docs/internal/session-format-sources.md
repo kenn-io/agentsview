@@ -2376,7 +2376,7 @@ fixtures retain this field; missing identities remain source-local.
   model rows covers all earlier parent and subagent replies. With subagents,
   those rows belong to the parent, which counts them plus its uncovered replies,
   and each subagent session counts only its own uncovered replies. Data version
-  278 reparses available Copilot CLI sources in place for these totals and
+  279 reparses available Copilot CLI sources in place for these totals and
   resumed charges.
 
 - **Receipt schema:** Reverified 2026-10-31 against the published
@@ -4928,7 +4928,7 @@ schemas keep their existing ordering behavior.
   visible reply combines several requests. The record's `uuid` identifies the
   request, so a shortened transcript keeps the usage records already archived
   and a returning request counts once. The reply keeps the summed output
-  and largest prompt for display. Data version 278 reparses available Qwen
+  and largest prompt for display. Data version 279 reparses available Qwen
   Code sources in place; sessions whose source is gone keep their combined
   usage.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
@@ -7333,23 +7333,35 @@ schemas keep their existing ordering behavior.
 
 ## QwenPaw (`qwenpaw`)
 
-- **Format:** Workspace `sessions/<name>.json` documents whose
-  `agent.memory.content` holds message/content-block pairs.
+- **Format:** QwenPaw 2 saves messages in `agent.state.context` in each workspace
+  `sessions/<name>.json` file. When state is absent or null, QwenPaw reads the
+  1.x `[message, marks]` pairs in `agent.memory.content`.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/agentscope-ai/QwenPaw.git` at
-  `a15a69fca73e67c17dc47326e933eaa259fa0d8d`; see the context
-  [serializer](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/serialize.py)
-  and
-  [history implementation](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/history.py).
-- **Usage and cost:** The consumed session memory contains messages and content
-  blocks but no per-message billing usage. QwenPaw has separate token-usage
-  services, but Agentsview does not join that accounting store to session
-  files; cache, reasoning totals, and USD cost are therefore absent.
+  `a15a69fca73e67c17dc47326e933eaa259fa0d8d`:
+  [state writer and loader](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/react_agent.py#L200-L253),
+  [legacy converter](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/_compat/message.py),
+  and [scroll manager](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/manager.py).
+  [AgentScope 2.0.4.post1](https://pypi.org/project/agentscope/2.0.4.post1/#files)
+  defines messages in `message/_base.py` and blocks in `message/_block.py`.
+  New messages use `created_at` and `tool_call` blocks with JSON string inputs.
+- **Usage and cost:** AgentsView doesn't read token counts or calculate costs.
 - **Agentsview:** `internal/parser/qwenpaw.go` and
-  `internal/parser/qwenpaw_provider.go`. Reverified 2026-09-16 against the
-  parser: first-message previews keep at most 300 runes without a suffix. The
-  shared truncation helper preserves that display rule; the recorded format
-  and usage handling are unchanged.
+  `internal/parser/qwenpaw_provider.go` read only the saved conversation window.
+  Sync keeps archived messages when QwenPaw 2 compacts or clears that window.
+  Sync matches messages by ID. For older messages without IDs, the role,
+  timestamp, and tool call IDs must match, and each saved line must appear
+  in order in the converted text. Conversion can insert a line for an attached
+  file. Sync uses the latest text and keeps each tool call's longest output,
+  ignoring scroll placeholders. It doesn't read `history.db`.
+  Usage-only archives match older rows by role and timestamp. Sync adds messages
+  newer than the archived end time to the stored totals, counting only non-system
+  user messages toward the user total. Each total is at least the count in the
+  current file.
+  AgentScope hints contain a string or text and data blocks. The
+  [memory manager](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/memoryspace.py#L47)
+  treats `loop_continuation` and `auto_continue` as synthetic user messages.
+  QwenPaw uses `~/.copaw` if it exists and `~/.qwenpaw` otherwise.
 
 ## Shelley (`shelley`)
 

@@ -1745,7 +1745,7 @@ func (l Loader) Default() (Config, error) {
 		if def.DefaultRootEnvVar != "" {
 			root = l.env.Get(def.DefaultRootEnvVar)
 		}
-		for _, rel := range def.DefaultDirs {
+		for _, rel := range DefaultDirsForHome(def, home) {
 			if root != "" {
 				dirs = append(dirs, reRootDefaultDir(root, rel, def.DefaultRootDir))
 				continue
@@ -1881,6 +1881,18 @@ func dedupeTrimmedStrings(values []string) []string {
 	return out
 }
 
+// DefaultDirsForHome returns the relative session directories selected for this home.
+func DefaultDirsForHome(def parser.AgentDef, home string) []string {
+	if def.Type != parser.AgentQwenPaw {
+		return def.DefaultDirs
+	}
+	// QwenPaw keeps using an existing CoPaw installation after the rename.
+	if _, err := os.Stat(filepath.Join(home, ".copaw")); err == nil {
+		return def.DefaultDirs[:1]
+	}
+	return def.DefaultDirs[1:]
+}
+
 // AgentHomeDirs derives the native session roots that an agent keeps under
 // an alternate home directory, mirroring how DefaultRootEnvVar re-roots the
 // agent's default directories. It returns nil for agents without defaults.
@@ -1889,7 +1901,7 @@ func AgentHomeDirs(def parser.AgentDef, home string) []string {
 		return nil
 	}
 	dirs := make([]string, 0, len(def.DefaultDirs))
-	for _, rel := range def.DefaultDirs {
+	for _, rel := range DefaultDirsForHome(def, home) {
 		dirs = append(dirs, reRootDefaultDir(home, rel, def.DefaultRootDir))
 	}
 	return dirs

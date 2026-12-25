@@ -1084,7 +1084,7 @@ var Registry = []AgentDef{
 		DisplayName: "QwenPaw",
 		EnvVar:      "QWENPAW_DIR",
 		ConfigKey:   "qwenpaw_dirs",
-		DefaultDirs: []string{".copaw/workspaces"},
+		DefaultDirs: []string{".copaw/workspaces", ".qwenpaw/workspaces"},
 		IDPrefix:    "qwenpaw:",
 		FileBased:   true,
 	},
