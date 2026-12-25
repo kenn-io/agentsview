@@ -1632,6 +1632,13 @@ usage, not priced, are left out of these totals." Sessions whose turns were
 captured only in part add a second note that their token counts are low. With
 `--json`, the counts are `planOnlySessions` and `partlyCapturedSessions`.
 
+When the totals leave out
+[models without a price](/docs/token-usage/#models-without-a-price), the `TOTAL`
+row names them. A day shows `n/a` for cost when none of its models has a price,
+and so does a `--breakdown` model row with no known cost. With `--json`,
+`unpricedModels` lists the names, and affected model rows have `unpriced: true`,
+as do project and agent rows with `--breakdown`.
+
 **Examples:**
 
 ```bash
@@ -1679,6 +1686,10 @@ $ agentsview report usage statusline --json
   }
 }
 ```
+
+When the total leaves out
+[models without a price](/docs/token-usage/#models-without-a-price), the line
+names them, and the JSON includes `unpricedModels`.
 
 See [Token Usage & Costs](/docs/token-usage/#agentsview-usage-statusline) for
 Starship and tmux integration examples.

@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,7 +23,7 @@ type ImportStats struct {
 	Updated  int `json:"updated"`
 	Skipped  int `json:"skipped"`
 	Errors   int `json:"errors"`
-	// Refusals names each conversation a per-conversation write refused (each also counted in Errors); Gemini Apps parse errors are counted without an entry, and progress callbacks get counts only.
+	// Refusals names each conversation the import refused (each also counted in Errors); Gemini Apps parse errors are counted without an entry, and progress callbacks get counts only.
 	Refusals []ImportRefusal `json:"refusals,omitempty"`
 }
 
@@ -33,6 +34,7 @@ const (
 	RefusalDiverged      RefusalReason = "diverged"       // export rewrites archived messages
 	RefusalShorterExport RefusalReason = "shorter_export" // export has fewer messages than the archive
 	RefusalTrashed       RefusalReason = "trashed"        // session is in the trash
+	RefusalUnreadable    RefusalReason = "unreadable"     // invalid conversation data in the export
 	RefusalTransient     RefusalReason = "transient"      // anything else; a later import may succeed
 )
 
@@ -40,7 +42,8 @@ const (
 type ImportRefusal struct {
 	Detail    string        `json:"detail,omitempty"`
 	SessionID string        `json:"session_id"`
-	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,transient"`
+	Title     string        `json:"title,omitempty"` // the name AgentsView shows for the chat, else the export's title
+	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,unreadable,transient"`
 }
 
 // ImportCallbacks provides optional progress reporting.
@@ -137,8 +140,9 @@ func cleanupContext(ctx context.Context) context.Context {
 // has fewer messages than the archive, which is refused unless
 // opts lists the session for replacement (see ImportOptions).
 // User-renamed display names are preserved. Excluded (deleted)
-// sessions are counted as skipped. Refused conversations are
-// counted as errors and listed in Refusals with a reason.
+// sessions are counted as skipped. Refused and unreadable
+// conversations are counted as errors and listed in Refusals
+// with a reason; the rest of the export still imports.
 func ImportClaudeAIWithOptions(
 	ctx context.Context,
 	store db.Store,
@@ -166,24 +170,31 @@ func ImportClaudeAIWithOptions(
 	}
 
 	err := exporter.ParseClaudeAIExport(r, func(
-		result parser.ParseResult,
+		result parser.ParseResult, parseErr error,
 	) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
-		result.Session.Machine = resolvedImportMachine(
-			result.Session.Machine, machine,
-		)
-		status, err := claudeAIImport.importConversation(
-			ctx, store, result, fts, opts,
-		)
-		stats.record(result.Session.ID, status, err)
+		var status importStatus
+		var err error
+		if parseErr != nil {
+			err = refuse(RefusalUnreadable, parseErr)
+		} else {
+			result.Session.Machine = resolvedImportMachine(
+				result.Session.Machine, machine,
+			)
+			status, err = claudeAIImport.importConversation(
+				ctx, store, result, fts, opts,
+			)
+		}
+		stats.record(result.Session.ID, status, err, result.Session.SessionName)
 		cb.progress(stats)
 		return nil
 	})
 
-	retErr = err
+	nameRefusals(ctx, store, stats.Refusals)
+	retErr = cmp.Or(err, ctx.Err())
 	return
 }
 
@@ -222,11 +233,11 @@ func refusalReason(err error) RefusalReason {
 	return RefusalTransient
 }
 
-// record counts one conversation's outcome and lists it when the write failed.
-func (s *ImportStats) record(sessionID string, status importStatus, err error) {
+// record counts one conversation's outcome and lists it under the export's title if the write failed.
+func (s *ImportStats) record(sessionID string, status importStatus, err error, title string) {
 	if err != nil {
 		s.Errors++
-		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Reason: refusalReason(err), Detail: err.Error()})
+		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Title: title, Reason: refusalReason(err), Detail: err.Error()})
 		log.Printf("import: skipping %s: %v", sessionID, err)
 		return
 	}
@@ -237,6 +248,19 @@ func (s *ImportStats) record(sessionID string, status importStatus, err error) {
 		s.Updated++
 	case importSkipped:
 		s.Skipped++
+	}
+}
+
+// nameRefusals renames each refused chat to the name AgentsView shows for its archived copy, which the user may have changed.
+func nameRefusals(ctx context.Context, store db.Store, refusals []ImportRefusal) {
+	for i := range refusals {
+		archived, err := store.GetSessionFull(ctx, refusals[i].SessionID)
+		if err != nil || archived == nil {
+			continue
+		}
+		if name := cmp.Or(archived.DisplayName, archived.SessionName, archived.FirstMessage); name != nil {
+			refusals[i].Title = cmp.Or(*name, refusals[i].Title)
+		}
 	}
 }
 
@@ -435,12 +459,13 @@ func ImportChatGPTWithOptions(
 			status, err := chatGPTImport.importConversation(
 				ctx, store, result, fts, opts,
 			)
-			stats.record(result.Session.ID, status, err)
+			stats.record(result.Session.ID, status, err, result.Session.SessionName)
 			cb.progress(stats)
 			return nil
 		},
 	)
 
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
 }

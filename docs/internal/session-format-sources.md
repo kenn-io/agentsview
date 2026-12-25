@@ -919,6 +919,7 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Codex (`codex`)
 
+- **Repository instructions:** [Codex UserInstructions](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context/user_instructions.rs) writes `# AGENTS.md instructions`, optionally followed by ` for <directory>`, then a block delimited by `<INSTRUCTIONS>` and `</INSTRUCTIONS>`. Prompt extraction preserves other headings that start with the same words.
 - **Rollbacks:** Codex keeps the old turns in the file and writes a `thread_rolled_back` event. AgentsView drops the last `num_turns` turns from the active conversation. It counts each `agent_message` and each user message unless any input text matches [context Codex injected](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context/contextual_user_message.rs), such as a shell command, a hook prompt, or a warning. Like [Codex rollback replay](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context_manager/history.rs), it counts message items even when the corresponding events are missing.
 
 - **Search and shell calls (checked 2026-12-22):** The [Codex response item definitions](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs) put web searches in `web_search_call.action` (`query`, `queries`, or a page URL and optional pattern), shell arguments in `local_shell_call.action.command` (an array), and tool searches in `tool_search_call.arguments`. The parser prefers `call_id` to `id` and keeps only the command from a shell action, which can also carry environment variables.
@@ -2382,7 +2383,12 @@ fixtures retain this field; missing identities remain source-local.
   keys. No local Copilot session was available to check. Agentsview uses the
   name as the session name whether the user chose it or Copilot generated it.
   The first message falls back to the name only when the session has no user
-  message.
+  message. Copilot writes `name` as a YAML scalar, so a name containing a
+  colon is quoted and a multi-line name uses a block scalar such as `|-`
+  ([#4383](https://github.com/kenn-io/agentsview/issues/4383)). Agentsview
+  decodes the file as YAML and turns line breaks in the name into spaces. If
+  the YAML is unreadable or the name is blank, the session has no name. Data
+  version 276 reparses available Copilot CLI sources in place.
 
 - **Store evidence:** Reverified 2026-09-10 against the published Copilot CLI
   1.0.83
@@ -4173,6 +4179,13 @@ schemas keep their existing ordering behavior.
   [chatModel.ts](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/model/chatModel.ts)
   and
   [chatSessionStore.ts](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/model/chatSessionStore.ts).
+- **Thinking:** VS Code includes
+  [`IChatThinkingPart` in serialized responses](https://github.com/microsoft/vscode/blob/66debb55d571fc7f9c96608e3dddc9813bb341d3/src/vs/workbench/contrib/chat/common/model/chatModel.ts#L2277).
+  Its [optional `value`](https://github.com/microsoft/vscode/blob/66debb55d571fc7f9c96608e3dddc9813bb341d3/src/vs/workbench/contrib/chat/common/chatService/chatService.ts#L721-L724)
+  is a string or an array of string chunks. The
+  [chat model](https://github.com/microsoft/vscode/blob/66debb55d571fc7f9c96608e3dddc9813bb341d3/src/vs/workbench/contrib/chat/common/model/chatModel.ts#L1101-L1155)
+  joins chunks without a separator and treats empty or missing text as a
+  boundary between thinking blocks.
 - **Usage and cost:** Request metadata can persist prompt and output tokens plus
   the resolved model, but has no cache split or provider-reported USD cost in
   the consumed shape. Copilot credits are not treated as currency.
@@ -4190,6 +4203,23 @@ schemas keep their existing ordering behavior.
   `result.metadata.toolCallRounds`. Each assistant message records the model
   that served its turn (`result.metadata.resolvedModel`, falling back to the
   request's prefixed `modelId`).
+- **Terminal results (2026-12-22):** A terminal call's `toolSpecificData` can
+  hold printed output in `terminalCommandOutput.text` and the exit code in
+  `terminalCommandState.exitCode`
+  ([#4365](https://github.com/kenn-io/agentsview/issues/4365)). Both are
+  optional in
+  [chatService.ts](https://github.com/microsoft/vscode/blob/9cb567748fa42cace991458e43017d3648e7a930/src/vs/workbench/contrib/chat/common/chatService/chatService.ts)
+  at `9cb567748fa42cace991458e43017d3648e7a930`. At the same commit,
+  [terminalCommandArtifactCollector.ts](https://github.com/microsoft/vscode/blob/9cb567748fa42cace991458e43017d3648e7a930/src/vs/workbench/contrib/terminalContrib/chatAgentTools/browser/tools/terminalCommandArtifactCollector.ts)
+  saves partial output with no exit code when it can't find a finished
+  command. Its partial capture calls `getRangeAsVT`, so the text can contain
+  color codes, `\r\n`, and `ESC[nC` cursor moves in place of blank cells.
+  Agentsview turns those moves into spaces, strips the other escape codes,
+  and normalizes line endings. It marks output as truncated when VS Code sets
+  `terminalCommandOutput.truncated`. It stores one result event per call that has
+  output or an exit code: `completed` for exit code 0, `errored` for any
+  other code, and no status when the code is missing. Positron and Windsurf
+  share this decoding. Data version 276 reparses all three in place.
 - **Shared tool call IDs (2026-10-26):** One tool call can persist as two
   `toolInvocationSerialized` items with the same `toolCallId`. A web fetch
   stores a `presentation: "hidden"` `copilot_fetchWebPage` placeholder and the
@@ -5381,6 +5411,11 @@ schemas keep their existing ordering behavior.
   input, and result match, so a result that arrives after its call is stored
   even though the text is the same (`TestImportClaudeAIStoresLateToolResult`,
   `TestSyncClaudeAIStoresLateToolResult`).
+- **Unreadable conversations:** Imports are untrusted input. An exported
+  conversation whose `created_at` or `updated_at` is not RFC 3339 counts as an
+  error and the rest of the export still imports
+  (`TestImportClaudeAIContinuesPastUnreadableConversation`). No captured export
+  contains one.
 - **Agentsview:** `internal/parser/claude_ai.go` parses exports;
   `internal/importer/claude_ai_sync.go` imports browser-fetched chats through
   the shared runner in `internal/importer/browser_sync.go`.
@@ -6297,7 +6332,8 @@ schemas keep their existing ordering behavior.
 - **Agentsview:** `internal/parser/positron_provider.go` and the shared decoding
   in `internal/parser/vscode_copilot.go`; the lack of usage export is a parser
   limitation, not proof that upstream never records metadata. Session names
-  follow the VS Code Copilot `customTitle` rule.
+  follow the VS Code Copilot `customTitle` rule, and terminal results follow
+  its `toolSpecificData` rule.
 
 ## Posit Assistant (`posit-assistant`)
 
@@ -6478,6 +6514,10 @@ schemas keep their existing ordering behavior.
   [thread_store.rs](https://github.com/zed-industries/zed/blob/f14fea9bf3c93797d5161f7440ed418655bc6c57/crates/agent/src/thread_store.rs)
   and
   [thread.rs](https://github.com/zed-industries/zed/blob/f14fea9bf3c93797d5161f7440ed418655bc6c57/crates/agent/src/thread.rs).
+- **User mentions:** Zed stores the label fields in the tagged `Mention.uri`
+  object and the attached context in `Mention.content`. Keep the label inline
+  with surrounding text and omit the context. See
+  [MentionUri::name](https://github.com/zed-industries/zed/blob/f8d55a03a6e2e625a8e26b69aee45035e07a6e0f/crates/acp_thread/src/mention.rs).
 - **Usage and cost:** Thread metadata can persist aggregate input and output
   token usage with model identity. It does not provide per-message cache or
   reasoning splits in the consumed shape. Agentsview emits one aggregate usage
@@ -6832,7 +6872,9 @@ schemas keep their existing ordering behavior.
   `replace_file_content`, and `multi_replace_file_content`; `AbsolutePath` /
   `AbsolutePathURI` on `view_file`; `DirectoryPath` / `DirectoryPathURI` on
   `list_dir`; `SearchPath` / `SearchPathURI` on `grep_search`; and `Cwd` when
-  a working directory is specified). Reporting sync extracts these structured
+  a working directory is specified). In plaintext brain transcripts
+  (`transcript.jsonl`), Antigravity JSON-encodes each path argument value.
+  AgentsView decodes it once to recover the path. Reporting sync extracts these structured
   paths for repository touch observation. Data version 213 reparses
   Antigravity CLI sources in place.
 

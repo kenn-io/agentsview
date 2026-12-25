@@ -5293,12 +5293,8 @@ func TestUploadSession_ReuploadPreservesPins(t *testing.T) {
 	}
 }
 
-// TestUploadSession_ReuploadDropsPinOnEditedMessage documents the
-// intended limit: a re-upload that edits the pinned UUID-less message
-// itself destroys the only identity the pin can follow, so the pin is
-// dropped rather than guessed onto the edited row. Both stores apply
-// the same rule, keeping SQLite and PostgreSQL consistent.
-func TestUploadSession_ReuploadDropsPinOnEditedMessage(t *testing.T) {
+// Editing a message without a UUID moves its pin to Trash with the old copy.
+func TestUploadSession_ReuploadTrashesPinOnEditedMessage(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 
@@ -5331,7 +5327,10 @@ func TestUploadSession_ReuploadDropsPinOnEditedMessage(t *testing.T) {
 	)
 	require.NoError(t, err, "ListPinnedMessages")
 	assert.Empty(t, pins,
-		"editing the pinned message drops the pin")
+		"the edited message must not inherit the pin")
+	trash, err := te.db.ListTrashedSessions(t.Context())
+	require.NoError(t, err)
+	require.Len(t, trash, 1)
 }
 
 func TestUploadSession_ReuploadDoesNotMoveLegacyPinToIDEEnvelope(t *testing.T) {
@@ -7110,4 +7109,84 @@ func TestUploadSession_BlockedToolResult(t *testing.T) {
 	call := msgs[0].ToolCalls[0]
 	assert.Empty(t, call.ResultContent)
 	assert.Equal(t, len("example.txt"), call.ResultContentLength)
+}
+
+// Windows "Copy as path" surrounds a folder with quotes. Other hosts allow
+// quotes in file names, so there the quoted text is not the folder.
+func TestSettingsAcceptPathsCopiedFromWindows(t *testing.T) {
+	t.Parallel()
+	folder := t.TempDir()
+	windows := runtime.GOOS == "windows"
+	quoted, err := json.Marshal(` "` + folder + `" `)
+	require.NoError(t, err)
+	want := folder
+	if !windows {
+		want = `"` + folder + `"`
+	}
+
+	for name, body := range map[string]string{
+		"project folder":    `{"sync_include_cwd_prefixes":[%s]}`,
+		"agent scan folder": `{"scan_dirs":{"gemini":[%s]}}`,
+		"agent home":        `{"agent_homes":{"codex":[%s]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
+			w := te.put(t, "/api/v1/settings", fmt.Sprintf(body, quoted))
+			// An agent home need not be absolute, so it is saved as typed.
+			if !windows && name != "agent home" {
+				assertStatus(t, w, http.StatusBadRequest)
+				return
+			}
+			assertStatus(t, w, http.StatusOK)
+			got := decode[struct {
+				Folders   []string `json:"sync_include_cwd_prefixes"`
+				Providers []struct {
+					ID       string   `json:"id"`
+					ScanDirs []string `json:"scan_dirs"`
+					Homes    []string `json:"homes"`
+				} `json:"session_providers"`
+			}](t, w)
+			saved := got.Folders
+			for _, p := range got.Providers {
+				if name == "agent scan folder" && p.ID == "gemini" {
+					saved = p.ScanDirs
+				}
+				if name == "agent home" && p.ID == "codex" {
+					saved = p.Homes
+				}
+			}
+			assert.Equal(t, []string{want}, saved)
+		})
+	}
+
+	// The settings screen removes a folder by its text, so a second copy
+	// of a listed folder must not get its own row.
+	t.Run("project folder listed twice", func(t *testing.T) {
+		t.Parallel()
+		te := setup(t)
+		second := folder + " "
+		if windows {
+			second = `"` + folder + `"`
+		}
+		body, err := json.Marshal(map[string][]string{
+			"sync_include_cwd_prefixes": {folder, second},
+		})
+		require.NoError(t, err)
+		w := te.put(t, "/api/v1/settings", string(body))
+		assertStatus(t, w, http.StatusOK)
+		got := decode[struct {
+			Folders []string `json:"sync_include_cwd_prefixes"`
+		}](t, w)
+		assert.Equal(t, []string{folder}, got.Folders)
+	})
+
+	t.Run("worktree folder", func(t *testing.T) {
+		t.Parallel()
+		te := setup(t)
+		w := te.post(t, "/api/v1/settings/worktree-mappings",
+			fmt.Sprintf(`{"path_prefix":%s,"project":"app"}`, quoted))
+		assertStatus(t, w, http.StatusCreated)
+		assert.Equal(t, filepath.ToSlash(want), decode[db.WorktreeProjectMapping](t, w).PathPrefix)
+	})
 }

@@ -433,6 +433,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - agent
         - inputTokens
@@ -680,6 +682,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -1176,6 +1180,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - agent
         - inputTokens
@@ -1232,6 +1238,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -1782,6 +1790,10 @@ components:
           type: array
         totalCost:
           $ref: "#/components/schemas/MoneyMoney"
+        unpricedModels:
+          items:
+            type: string
+          type: array
       required:
         - date
         - inputTokens
@@ -2304,6 +2316,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - modelName
         - inputTokens
@@ -2478,6 +2492,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -4993,6 +5009,8 @@ components:
         totalTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - sessionId
         - displayName
@@ -5189,6 +5207,10 @@ components:
         copilotAICredits:
           format: double
           type: number
+        copilotUnpricedModels:
+          items:
+            type: string
+          type: array
         inputTokens:
           format: int64
           type: integer
@@ -6349,9 +6371,12 @@ components:
             - diverged
             - shorter_export
             - trashed
+            - unreadable
             - transient
           type: string
         session_id:
+          type: string
+        title:
           type: string
       required:
         - session_id
@@ -6681,6 +6706,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -8880,6 +8907,8 @@ components:
         totalTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
         value:
           type: string
       required:
@@ -9964,6 +9993,10 @@ components:
           type: string
         totals:
           $ref: "#/components/schemas/DbUsageTotals"
+        unpricedModels:
+          items:
+            type: string
+          type: array
         unsupportedUsage:
           $ref: "#/components/schemas/UnsupportedUsage"
       required:

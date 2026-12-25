@@ -1252,6 +1252,14 @@ shows the message content (expandable for long messages), its session and
 project, and actions to copy the content, unpin it, or jump back to the source
 message in its session.
 
+If a Claude Code rewind removes a pinned message from a session, the previous
+version of the session stays in [Trash](#trash) with its pins and notes. Pins on
+messages that survive the rewind stay on the current session. Pins on the trashed
+copy don't appear on the Pinned page, and emptying Trash permanently deletes them
+and their notes. When AgentsView instead
+[hides the turns you took back](#forks-and-subagent-sessions), their pins stay on
+the hidden messages in the current session.
+
 ### Session resume menu
 
 Select a session and open **Resume** in the detail header. For supported local

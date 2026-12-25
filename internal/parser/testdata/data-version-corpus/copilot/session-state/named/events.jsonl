@@ -1,0 +1,2 @@
+{"type":"session.start","data":{"sessionId":"named"},"timestamp":"2025-01-15T10:00:00Z"}
+{"type":"user.message","data":{"content":"Fix login"},"timestamp":"2025-01-15T10:00:01Z"}

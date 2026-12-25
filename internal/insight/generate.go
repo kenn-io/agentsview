@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"regexp"
 	"runtime"
 	"sort"
@@ -19,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathenv"
 )
 
 // geminiInsightModel is the model passed to the gemini CLI
@@ -135,9 +135,9 @@ func GenerateStreamWithOptions(
 
 func resolveAgentBinary(agent string, opts GenerateOptions) (string, error) {
 	if cfg, ok := opts.Agents[agent]; ok && strings.TrimSpace(cfg.Binary) != "" {
-		return strings.TrimSpace(cfg.Binary), nil
+		return pathenv.LookPath(strings.TrimSpace(cfg.Binary))
 	}
-	return exec.LookPath(agentBinary(agent))
+	return pathenv.LookPath(agentBinary(agent))
 }
 
 // agentEnv returns the current environment with

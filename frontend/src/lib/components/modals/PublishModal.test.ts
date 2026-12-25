@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
 import { ui } from "../../stores/ui.svelte.js";
@@ -184,6 +185,19 @@ describe("PublishModal", () => {
 
     expect(services.postApiV1InsightsByIdPublish).not.toHaveBeenCalled();
     expect(services.postApiV1SessionsByIdPublish).not.toHaveBeenCalled();
+  });
+
+  it("waits for the word before saving a typed token", async () => {
+    ui.activeModal = "publish";
+    component = mount(PublishModal, { target: document.body });
+    services.resolveConfig({ configured: false });
+    await flushAsync();
+    const input = document.querySelector<HTMLInputElement>(".token-input")!;
+    input.value = "example-token";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    for (const event of composingKeydowns("Enter")) input.dispatchEvent(event);
+    await flushAsync();
+    expect(services.postApiV1ConfigGithub).not.toHaveBeenCalled();
   });
 
   it.each([true, false])(
