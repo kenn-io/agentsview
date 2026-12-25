@@ -405,16 +405,6 @@ class SessionsStore {
   private rollDateFilters(): void {
     if (this.dateFiltersWindowDays === null || this.listDay !== null) return;
     const { from, to } = rollingRange(this.dateFiltersWindowDays);
-    const prevFrom = this.filters.dateFrom;
-    const prevTo = this.filters.dateTo;
-    if (this.listedFilters && (prevFrom !== from || prevTo !== to)) {
-      const listed = JSON.parse(this.listedFilters) as Record<string, unknown>;
-      if (listed.date_from === prevFrom && listed.date_to === prevTo) {
-        listed.date_from = from;
-        listed.date_to = to;
-        this.listedFilters = JSON.stringify(listed);
-      }
-    }
     this.filters.date = "";
     this.filters.dateFrom = from;
     this.filters.dateTo = to;
