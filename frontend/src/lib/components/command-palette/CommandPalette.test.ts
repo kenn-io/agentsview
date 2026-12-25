@@ -310,6 +310,43 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
+  it.each(["plain-text", "highlighted-html"])(
+    "starts a %s snippet near a match deep in the message",
+    async (snippetFormat) => {
+      const lead = "The cart loader reads every image first. The slowest account is ";
+      const word = snippetFormat === "plain-text" ? "Müller" : "<mark>Müller</mark>";
+      mockSearchStore.results = [
+        makeSearchResult({ snippet: `${lead}${word}, with 400 lines.`, snippetFormat }),
+      ];
+      const component = mount(CommandPalette, { target: document.body });
+      await tick();
+      await enterSearchQuery("muller");
+
+      const text = document.querySelector(".item-snippet")?.textContent?.trim();
+      expect(text).toBe("...The slowest account is Müller, with 400 lines.");
+
+      unmount(component);
+    },
+  );
+
+  it("offers the session ID copy cell on project-name results", async () => {
+    mockSessions.sessions = [{ ...makeSession("codex:abc123def456", "codex"), project: "Müller" }];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("muller");
+
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await tick();
+
+    const active = document.getElementById(input.getAttribute("aria-activedescendant")!);
+    expect(active?.classList.contains("item-id")).toBe(true);
+    expect(active?.textContent).toContain("codex:abc123def456");
+
+    unmount(component);
+  });
+
   it("names each recent session's agent in its agent ink, including fallback", async () => {
     const component = mount(CommandPalette, {
       target: document.body,

@@ -28,6 +28,7 @@
     formatRelativeTime,
     truncate,
     sanitizeSnippet, highlightTerms,
+    shortenLeadIn,
   } from "../../utils/format.js";
   import { agentInk, agentLabel } from "../../utils/agents.js";
   import { stripIdPrefix } from "../../utils/resume.js";
@@ -191,15 +192,17 @@
   }
   let resultsListed = $derived(areResultsListed());
 
-  // Only search results have a copy cell.
-  let activeColumn = $derived<0 | 1>(
-    selectedColumn === 1 &&
+  // Rows of a search have a copy cell, except the more row.
+  function hasCopyCell(row: number): boolean {
+    return (
       showSearchResults &&
-      resultsListed &&
-      selectedIndex >= 0 &&
-      selectedIndex < searchStore.results.length
-      ? 1
-      : 0,
+      row >= 0 &&
+      row < totalItems &&
+      !(isMoreRowShown() && row === moreIndex)
+    );
+  }
+  let activeColumn = $derived<0 | 1>(
+    selectedColumn === 1 && resultsListed && hasCopyCell(selectedIndex) ? 1 : 0,
   );
 
   // A shorter result list can leave the selection past its end; keep it on
@@ -241,7 +244,7 @@
 
   // Result rows form a grid the input controls (the ARIA combobox pattern):
   // focus stays in the input, and arrows move the active cell. Column 0
-  // opens the result; column 1, on search results, copies its session ID.
+  // opens the result; column 1, in a search, copies its session ID.
   function handleKeydown(e: KeyboardEvent) {
     // While a search runs, the store still holds the previous results, which
     // are not shown; arrows and Enter must not act on those hidden rows.
@@ -260,9 +263,8 @@
     } else if (
       e.key === "ArrowRight" &&
       activeColumn === 0 &&
-      showSearchResults &&
       listed &&
-      selectedIndex < searchStore.results.length
+      hasCopyCell(selectedIndex)
     ) {
       // Only past the end of the text, so the caret still moves within it.
       const input = e.currentTarget as HTMLInputElement;
@@ -409,7 +411,46 @@
 
 <svelte:window onkeydown={handleEscape} />
 
-{#snippet sessionRow(session: Session, row: number, showProject: boolean)}
+<!-- A snippet is one line, so it starts near its first match to keep it in view. -->
+{#snippet snippetText(result: PaletteSearchResult)}
+  {#if result.snippetFormat !== "plain-text" && /<mark>/i.test(result.snippet)}
+    {@const mark = result.snippet.search(/<mark>/i)}
+    {@html sanitizeSnippet(shortenLeadIn(result.snippet.slice(0, mark)) + result.snippet.slice(mark))}
+  {:else}
+    <!-- Backends without match markers get the query words emphasized here. -->
+    {@const segments = highlightTerms(result.snippet, inputValue)}
+    {#each segments as segment, i}{#if segment.match}<mark>{segment.text}</mark>{:else}{i === 0 && segments.length > 1 ? shortenLeadIn(segment.text) : segment.text}{/if}{/each}
+  {/if}
+{/snippet}
+
+<!-- Shows the eight characters after any agent prefix and copies the canonical
+     ID; the indent scrolls the prefix out of view. -->
+{#snippet copyCell(sessionId: string, agent: string, row: number)}
+  {@const displayId = stripIdPrefix(sessionId, agent)}
+  <div
+    role="gridcell"
+    id={cellId(row, 1)}
+    tabindex="-1"
+    class="item-id"
+    class:active={row === selectedIndex && activeColumn === 1}
+    aria-selected={row === selectedIndex && activeColumn === 1}
+    aria-label={m.command_palette_copy_session_id_value({ id: sessionId })}
+    style:--id-prefix="{sessionId.length - displayId.length}ch"
+    onmousedown={(e) => e.preventDefault()}
+    onmouseenter={() => (selectedIndex = row)}
+    {@attach untabbable}
+  >
+    <CopyValue
+      value={sessionId}
+      label={m.command_palette_copy_session_id()}
+      ariaLabel={m.command_palette_copy_session_id_value({ id: sessionId })}
+      copiedLabel={m.common_copied()}
+      failedLabel={m.common_copy_failed()}
+    />
+  </div>
+{/snippet}
+
+{#snippet sessionRow(session: Session, row: number, inSearch: boolean)}
   {@const preview = session.display_name ?? normalizeMessagePreview(sessions.view(session).first_message)}
   <div class="palette-row" role="row">
     <button
@@ -418,8 +459,9 @@
       id={cellId(row, 0)}
       tabindex="-1"
       class="palette-item"
+      class:has-copy={inSearch}
       class:selected={row === selectedIndex}
-      aria-selected={row === selectedIndex}
+      aria-selected={row === selectedIndex && activeColumn === 0}
       onmousedown={(e) => e.preventDefault()}
       onclick={() => selectSession(session, row)}
       onmouseenter={() => {
@@ -433,11 +475,18 @@
           : session.project}</span>
       </span>
       <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>{agentLabel(session.agent, session.agent_label)}</span>
-      <span class="item-meta">
-        {#if showProject}<span class="item-project">{truncate(session.project, 20)}</span>{'\u00a0· '}{/if}
-        {formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}
-      </span>
+      {#if inSearch}
+        <span class="item-meta search-meta">
+          <span class="item-project">{truncate(session.project, 20)}</span>
+          <span class="item-date">{'\u00a0· '}{formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}</span>
+        </span>
+      {:else}
+        <span class="item-meta">
+          {formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}
+        </span>
+      {/if}
     </button>
+    {#if inSearch}{@render copyCell(session.id, session.agent, row)}{/if}
   </div>
 {/snippet}
 
@@ -625,7 +674,6 @@
                when pressed. -->
           <div role="grid" id={gridId} aria-label={m.command_palette_search_results()}>
             {#each searchStore.results as result, i}
-              {@const displayId = stripIdPrefix(result.session_id, result.agent)}
               <div class="palette-row" role="row">
                 <button
                   type="button"
@@ -648,12 +696,7 @@
                     {/if}
                     {#if result.snippet && result.snippet.replace(/<\/?mark>/g, '') !== result.name}
                       <span class="item-snippet">
-                        {#if result.snippetFormat !== "plain-text" && /<mark>/i.test(result.snippet)}
-                          {@html sanitizeSnippet(result.snippet)}
-                        {:else}
-                          <!-- Backends without match markers get the query words emphasized here. -->
-                          {#each highlightTerms(result.snippet, inputValue) as segment}{#if segment.match}<mark>{segment.text}</mark>{:else}{segment.text}{/if}{/each}
-                        {/if}
+                        {@render snippetText(result)}
                       </span>
                     {/if}
                   </span>
@@ -663,29 +706,7 @@
                     {#if result.timestamp}<span class="item-date">{'\u00a0· '}{formatRelativeTime(result.timestamp, ui.alwaysShowYear)}</span>{/if}
                   </span>
                 </button>
-                <!-- Shows the eight characters after any agent prefix and copies
-                     the canonical ID; the indent scrolls the prefix out of view. -->
-                <div
-                  role="gridcell"
-                  id={cellId(i, 1)}
-                  tabindex="-1"
-                  class="item-id"
-                  class:active={i === selectedIndex && activeColumn === 1}
-                  aria-selected={i === selectedIndex && activeColumn === 1}
-                  aria-label={m.command_palette_copy_session_id_value({ id: result.session_id })}
-                  style:--id-prefix="{result.session_id.length - displayId.length}ch"
-                  onmousedown={(e) => e.preventDefault()}
-                  onmouseenter={() => (selectedIndex = i)}
-                  {@attach untabbable}
-                >
-                  <CopyValue
-                    value={result.session_id}
-                    label={m.command_palette_copy_session_id()}
-                    ariaLabel={m.command_palette_copy_session_id_value({ id: result.session_id })}
-                    copiedLabel={m.common_copied()}
-                    failedLabel={m.common_copy_failed()}
-                  />
-                </div>
+                {@render copyCell(result.session_id, result.agent, i)}
               </div>
             {/each}
             {#if hasMore}

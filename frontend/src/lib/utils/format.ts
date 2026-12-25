@@ -186,6 +186,20 @@ export function highlightTerms(text: string, query: string): HighlightSegment[] 
   return segments;
 }
 
+/** Characters kept before a snippet's first match; a phone line fits about twice this. */
+const SNIPPET_LEAD_IN = 24;
+
+/**
+ * Cut the text before a snippet's first match to its last few words, so a
+ * one-line snippet still shows the match.
+ */
+export function shortenLeadIn(leadIn: string): string {
+  const chars = Array.from(leadIn.replace(/\s+/g, " "));
+  if (chars.length <= SNIPPET_LEAD_IN) return leadIn;
+  const tail = chars.slice(-SNIPPET_LEAD_IN).join("");
+  return "..." + tail.replace(/^\S* (?=\S)/, "");
+}
+
 /**
  * Sanitize an HTML snippet from FTS search results.
  * Only allows <mark> tags for highlighting; strips everything else.
