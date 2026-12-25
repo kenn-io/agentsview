@@ -13058,7 +13058,7 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 	}
 }
 
-func qwenPawHistoryFixture(t *testing.T) (*db.DB, func(string) []db.Message) {
+func qwenPawHistoryFixture(t *testing.T, blocked ...string) (*db.DB, func(string) []db.Message) {
 	t.Helper()
 	ctx := t.Context()
 	database := openTestDB(t)
@@ -13067,6 +13067,7 @@ func qwenPawHistoryFixture(t *testing.T) (*db.DB, func(string) []db.Message) {
 	require.NoError(t, os.MkdirAll(dir, 0o755))
 	e := NewEngine(ctx, database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {root}}, Machine: "local",
+		BlockedResultCategories: blocked,
 	})
 	const id = "qwenpaw:default:chat"
 	save := func(data string) []db.Message {
@@ -13222,6 +13223,35 @@ func TestQwenPawDistinctIDsAfterClear(t *testing.T) {
 			assert.Equal(t, "new", msgs[1].SourceUUID)
 		})
 	}
+}
+
+func TestQwenPawConvertedHistoryKeepsThinkingWithoutID(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t)
+	require.Len(t, save(`{"agent":{"memory":{"content":[
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:00","content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"done"}]},[]]
+	]}}}`), 1)
+	msgs := save(`{"agent":{"state":{"context":[
+		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"done"}]}
+	]}}}`)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "reply", msgs[0].SourceUUID)
+	assert.Equal(t, "plan", msgs[0].ThinkingText)
+	assert.True(t, msgs[0].HasThinking)
+}
+
+func TestQwenPawBlockedToolOutputCompletesLater(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t, "Read")
+	const call = `{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file"}]}`
+	require.Len(t, save(`{"agent":{"state":{"context":[`+call+`]}}}`), 1)
+	msgs := save(`{"agent":{"state":{"context":[` + call + `,
+		{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"full output"}]}
+	]}}}`)
+	require.NotEmpty(t, msgs)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	assert.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("full output"), msgs[0].ToolCalls[0].ResultContentLength)
 }
 
 func TestQwenPawToolOutputGrows(t *testing.T) {

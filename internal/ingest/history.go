@@ -780,7 +780,7 @@ func qwenPawOutputLength(call db.ToolCall) int {
 	if strings.HasPrefix(call.ResultContent, "[scroll folded]") {
 		return 0
 	}
-	return len(call.ResultContent)
+	return call.ResultContentLength
 }
 
 func restoreQwenPawToolOutputs(old db.Message, fresh *db.Message) {
@@ -800,13 +800,13 @@ func restoreQwenPawToolOutputs(old db.Message, fresh *db.Message) {
 // restoreQwenPawContent keeps what a compacted copy of a message dropped.
 func restoreQwenPawContent(old db.Message, fresh *db.Message) {
 	restoreQwenPawToolOutputs(old, fresh)
+	fresh.ThinkingText = joinQwenPawText(old.ThinkingText, db.SanitizeUTF8(fresh.ThinkingText))
+	fresh.HasThinking = fresh.HasThinking || old.HasThinking
 	if old.SourceUUID == "" {
 		return
 	}
 	fresh.Content = joinQwenPawText(old.Content, db.SanitizeUTF8(fresh.Content))
 	fresh.ContentLength = len(fresh.Content)
-	fresh.ThinkingText = joinQwenPawText(old.ThinkingText, db.SanitizeUTF8(fresh.ThinkingText))
-	fresh.HasThinking = fresh.HasThinking || old.HasThinking
 }
 
 // joinQwenPawText joins saved and fresh on the lines ending one and starting
