@@ -6097,6 +6097,75 @@ func TestCopyInsightsFrom(t *testing.T) {
 	assert.Equal(t, "test insight content", insights[0].Content, "content")
 }
 
+func TestCopyInsightsFromPreservesIDs(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	ctx := t.Context()
+
+	srcPath := filepath.Join(dir, "src.db")
+	srcDB := testDBAtPath(t, srcPath, "src")
+	t.Cleanup(func() { srcDB.Close() })
+
+	id1, err := srcDB.InsertInsight(ctx, Insight{
+		Type:     "daily_activity",
+		DateFrom: "2025-01-14",
+		DateTo:   "2025-01-14",
+		Agent:    "claude",
+		Content:  "deleted insight",
+	})
+	require.NoError(t, err, "InsertInsight 1")
+	id2, err := srcDB.InsertInsight(ctx, Insight{
+		Type:     "daily_activity",
+		DateFrom: "2025-01-15",
+		DateTo:   "2025-01-15",
+		Agent:    "claude",
+		Content:  "second insight",
+	})
+	require.NoError(t, err, "InsertInsight 2")
+	id3, err := srcDB.InsertInsight(ctx, Insight{
+		Type:     "daily_activity",
+		DateFrom: "2025-01-16",
+		DateTo:   "2025-01-16",
+		Agent:    "claude",
+		Content:  "third insight",
+	})
+	require.NoError(t, err, "InsertInsight 3")
+	require.NoError(t, srcDB.DeleteInsight(ctx, id1), "DeleteInsight")
+	require.NoError(t, srcDB.Close(), "Close srcDB")
+
+	dstPath := filepath.Join(dir, "dst.db")
+	dstDB := testDBAtPath(t, dstPath, "dst")
+	t.Cleanup(func() { dstDB.Close() })
+
+	require.NoError(t, dstDB.CopyInsightsFrom(ctx, srcPath), "CopyInsightsFrom")
+
+	deleted, err := dstDB.GetInsight(ctx, id1)
+	require.NoError(t, err, "GetInsight deleted")
+	assert.Nil(t, deleted, "deleted insight ID should remain absent")
+
+	got2, err := dstDB.GetInsight(ctx, id2)
+	require.NoError(t, err, "GetInsight 2")
+	require.NotNil(t, got2)
+	assert.Equal(t, id2, got2.ID)
+	assert.Equal(t, "second insight", got2.Content)
+
+	got3, err := dstDB.GetInsight(ctx, id3)
+	require.NoError(t, err, "GetInsight 3")
+	require.NotNil(t, got3)
+	assert.Equal(t, id3, got3.ID)
+	assert.Equal(t, "third insight", got3.Content)
+
+	id4, err := dstDB.InsertInsight(ctx, Insight{
+		Type:     "daily_activity",
+		DateFrom: "2025-01-17",
+		DateTo:   "2025-01-17",
+		Agent:    "claude",
+		Content:  "fourth insight",
+	})
+	require.NoError(t, err, "InsertInsight 4")
+	assert.Greater(t, id4, id3, "new insight should not reuse earlier IDs")
+}
+
 func TestCopyModelPricingFrom(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
