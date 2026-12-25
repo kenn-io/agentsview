@@ -382,10 +382,10 @@
   "subagent_inline_label": "서브에이전트 세션",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=other": "메시지 {count}개"
+        "countPlural=other": "메시지 {countLabel}개"
       }
     }
   ],
@@ -395,6 +395,8 @@
   "shared_failed_to_load": "불러오기 실패",
   "subagent_inline_loading": "불러오는 중...",
   "subagent_inline_no_messages": "메시지 없음",
+  "subagent_inline_first_messages": "전체 메시지 {total}개 중 처음 {shown}개",
+  "subagent_inline_first_messages_no_total": "처음 메시지 {shown}개",
   "skill_block_label": "스킬: {name}",
   "tool_block_copy_input": "입력 복사",
   "tool_block_copied_input": "입력이 복사되었습니다",
@@ -655,9 +657,6 @@
   "analytics_summary_messages_per_session": "세션당 메시지",
   "analytics_summary_median_p90": "중앙값 {median} / p90 {p90}",
   "analytics_summary_concentration": "집중도",
-  "analytics_status_active": "활성",
-  "analytics_status_stale": "정체됨",
-  "analytics_status_unclean": "비정상 종료",
   "analytics_filters_clear_date": "날짜 필터 지우기",
   "analytics_filters_remove_status": "상태 필터에서 {status} 제거",
   "analytics_filters_status": "상태: {status}",

@@ -394,11 +394,11 @@
   "subagent_inline_label": "Subagent session",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} message",
-        "countPlural=other": "{count} messages"
+        "countPlural=one": "{countLabel} message",
+        "countPlural=other": "{countLabel} messages"
       }
     }
   ],
@@ -408,6 +408,8 @@
   "shared_failed_to_load": "Failed to load",
   "subagent_inline_loading": "Loading...",
   "subagent_inline_no_messages": "No messages",
+  "subagent_inline_first_messages": "First {shown} of {total} messages",
+  "subagent_inline_first_messages_no_total": "First {shown} messages",
   "skill_block_label": "Skill: {name}",
   "tool_block_copy_input": "Copy input",
   "tool_block_copied_input": "Copied input",
@@ -675,9 +677,6 @@
   "analytics_summary_messages_per_session": "Messages/Session",
   "analytics_summary_median_p90": "med {median} / p90 {p90}",
   "analytics_summary_concentration": "Concentration",
-  "analytics_status_active": "Active",
-  "analytics_status_stale": "Stale",
-  "analytics_status_unclean": "Unclean",
   "analytics_filters_clear_date": "Clear date filter",
   "analytics_filters_remove_status": "Remove {status} from status filter",
   "analytics_filters_status": "Status: {status}",

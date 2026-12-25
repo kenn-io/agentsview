@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 title: Changelog
 description: Release history for AgentsView
 ---
@@ -143,6 +143,13 @@ The latest release is
 
 **Bug fixes**
 
+- `agentsview session prune` now skips and names chats whose own transcript file
+  changed since the last sync, such as one you resumed, and keeps their parent
+  and subagent sessions. With `--id`, a changed chat stops the prune with an
+  error. For chats split across several files, prune checks only the main file.
+  Run `AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full` before retrying
+  skipped chats or pruning chats split across files or stored in a shared file
+  or database. See [`session prune`](/docs/commands/#agentsview-prune).
 - AgentsView Desktop remembers your remote server or your choice to disconnect
   when the local server restarts on another port, preventing silent switches
   back to the local archive. It also keeps your theme, high contrast, sidebar
