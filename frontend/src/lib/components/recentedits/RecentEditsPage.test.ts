@@ -474,10 +474,7 @@ describe("RecentEditsPage", () => {
   it("starts the next page after the rows already returned", async () => {
     mocks.getApiV1RecentEdits
       .mockResolvedValueOnce({
-        files: [
-          fileAt("/x/a.go"),
-          fileAt("/x/b.go"),
-        ],
+        files: [fileAt("/x/a.go"), fileAt("/x/b.go")],
         has_more: true,
       })
       .mockResolvedValueOnce({
