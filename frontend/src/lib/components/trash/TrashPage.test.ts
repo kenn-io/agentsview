@@ -6,22 +6,25 @@ import { setLocale } from "../../i18n/index.js";
 
 const mocks = vi.hoisted(() => ({
   getApiV1Trash: vi.fn(),
+  deleteApiV1Trash: vi.fn(),
   restoreSession: vi.fn(),
+  clearRecentlyDeleted: vi.fn(),
+  invalidateFilterCaches: vi.fn(),
 }));
 
 vi.mock("../../api/generated/index", () => ({
   SessionsService: {
     getApiV1Trash: mocks.getApiV1Trash,
     deleteApiV1SessionsByIdPermanent: vi.fn(),
-    deleteApiV1Trash: vi.fn(),
+    deleteApiV1Trash: mocks.deleteApiV1Trash,
   },
 }));
 
 vi.mock("../../stores/sessions.svelte.js", () => ({
   sessions: {
     restoreSession: mocks.restoreSession,
-    clearRecentlyDeleted: vi.fn(),
-    invalidateFilterCaches: vi.fn(),
+    clearRecentlyDeleted: mocks.clearRecentlyDeleted,
+    invalidateFilterCaches: mocks.invalidateFilterCaches,
   },
 }));
 
@@ -116,6 +119,55 @@ describe("TrashPage", () => {
     document.querySelector<HTMLButtonElement>(".restore-btn")!.click();
 
     await vi.waitFor(() => expect(getFlashMessage()).toBe("session is locked"));
+    expect(document.body.textContent).toContain("Fix the sync watcher");
+  });
+
+  it("refreshes instead of emptying when unseen trashed sessions exist, then empties on the next press", async () => {
+    const unseen = {
+      ...trashed,
+      id: "s2",
+      display_name: "Design notes for the billing migration",
+    };
+    mocks.getApiV1Trash
+      .mockResolvedValueOnce({ sessions: [trashed] })
+      .mockResolvedValueOnce({ sessions: [trashed, unseen] })
+      .mockResolvedValueOnce({ sessions: [trashed, unseen] });
+    mocks.deleteApiV1Trash.mockResolvedValueOnce({ deleted: 2 });
+
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".empty-all-btn")).not.toBeNull());
+
+    const emptyButton = document.querySelector<HTMLButtonElement>(".empty-all-btn")!;
+    emptyButton.click();
+
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Design notes for the billing migration"),
+    );
+    expect(mocks.deleteApiV1Trash).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Fix the sync watcher");
+    expect(document.querySelector(".trash-count")?.textContent).toBe("2");
+    await vi.waitFor(() => expect(emptyButton.disabled).toBe(false));
+
+    emptyButton.click();
+
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Trash is empty"));
+    expect(mocks.deleteApiV1Trash).toHaveBeenCalledTimes(1);
+    expect(mocks.clearRecentlyDeleted).toHaveBeenCalledTimes(1);
+    expect(mocks.invalidateFilterCaches).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a failed refresh before emptying and deletes nothing", async () => {
+    mocks.getApiV1Trash
+      .mockResolvedValueOnce({ sessions: [trashed] })
+      .mockRejectedValueOnce(new Error("database locked"));
+
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".empty-all-btn")).not.toBeNull());
+
+    document.querySelector<HTMLButtonElement>(".empty-all-btn")!.click();
+
+    await vi.waitFor(() => expect(getFlashMessage()).toBe("database locked"));
+    expect(mocks.deleteApiV1Trash).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("Fix the sync watcher");
   });
 });

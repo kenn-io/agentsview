@@ -72,8 +72,16 @@
   }
 
   async function emptyAll() {
+    if (emptying) return;
     emptying = true;
     try {
+      const res = await SessionsService.getApiV1Trash();
+      const latest = res.sessions ?? [];
+      const shown = new Set(trashedSessions.map((s) => s.id));
+      if (latest.some((s) => !shown.has(s.id))) {
+        trashedSessions = latest;
+        return;
+      }
       await SessionsService.deleteApiV1Trash();
       trashedSessions = [];
       sessions.clearRecentlyDeleted();
