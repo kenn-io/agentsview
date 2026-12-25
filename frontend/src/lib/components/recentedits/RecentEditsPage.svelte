@@ -37,6 +37,8 @@
   const PAGE = 50;
   let files = $state<DbFileActivity[]>([]);
   let hasMore = $state(false);
+  // Rows the server has returned, counting repeats left out of files.
+  let nextOffset = 0;
   let loadError: string | null = $state(null);
   let loading = $state(true);
   let expanded = $state<Set<string>>(new Set());
@@ -133,14 +135,14 @@
     if (reset) dropJump();
     const project = sessions.filters.project || undefined;
     const searchTerm = search.trim() || undefined;
-    // Derive the page offset from what is already loaded so a failed page
-    // never advances past unfetched groups; each page returns exactly PAGE
-    // groups while has_more holds.
-    const requestOffset = reset ? 0 : files.length;
+    // The offset advances only when a page arrives, so a failed page is
+    // asked for again.
+    const requestOffset = reset ? 0 : nextOffset;
     loading = true;
     loadError = null;
     if (reset) {
       files = [];
+      nextOffset = 0;
     }
     try {
       const res = (await RecentFileActivityService.getApiV1RecentEdits({
@@ -151,9 +153,12 @@
         }, { signal }));
       // A newer project change, refresh, or load-more supersedes this one.
       if (seq !== requestSeq || !pageRead.isCurrent(signal)) return;
-      files = reset
-        ? (res.files ?? [])
-        : [...files, ...(res.files ?? [])];
+      // Edits made since the last page shift the list down, so this page can
+      // repeat rows that are already listed.
+      const listed = new Set(files.map(key));
+      const page = res.files ?? [];
+      files = [...files, ...page.filter((f) => !listed.has(key(f)))];
+      nextOffset = requestOffset + page.length;
       hasMore = res.has_more ?? false;
     } catch (e) {
       if (isAbortError(e) || !pageRead.isCurrent(signal)) return;

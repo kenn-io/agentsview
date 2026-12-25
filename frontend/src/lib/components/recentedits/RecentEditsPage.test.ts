@@ -458,7 +458,7 @@ describe("RecentEditsPage", () => {
     });
   });
 
-  it("derives the load-more offset from the loaded file count", async () => {
+  it("starts the next page after the rows already returned", async () => {
     const fileAt = (path: string, ts: string, sid: string) => ({
       project: "p",
       file_path: path,
@@ -492,12 +492,43 @@ describe("RecentEditsPage", () => {
     await tick();
     await tick();
 
-    // The second request must start at the loaded file count (2), not a
+    // The second request must start after the returned rows (2), not a
     // blindly pre-incremented offset, so a failed page can't skip rows.
     const calls = mocks.getApiV1RecentEdits.mock.calls as unknown as Array<[{ offset: number }]>;
     expect(calls).toHaveLength(2);
     expect(calls[0]![0].offset).toBe(0);
     expect(calls[1]![0].offset).toBe(2);
+  });
+
+  it("lists each file once when new edits shift rows into the next page", async () => {
+    const fileAt = (path: string) => ({
+      project: "p",
+      file_path: path,
+      call_count: 1,
+      session_count: 1,
+      last_activity_at: "2026-06-24T12:00:00Z",
+      last_session_id: "s1",
+      calls_truncated: false,
+      calls: [],
+    });
+    mocks.getApiV1RecentEdits
+      .mockResolvedValueOnce({ files: [fileAt("/x/a.go"), fileAt("/x/b.go")], has_more: true })
+      // Two newer files push both loaded rows onto the second page.
+      .mockResolvedValueOnce({ files: [fileAt("/x/a.go"), fileAt("/x/b.go")], has_more: true })
+      .mockResolvedValueOnce({ files: [fileAt("/x/b.go"), fileAt("/x/c.go")], has_more: false });
+
+    component = mount(RecentEditsPage, { target: document.body });
+    const loadMore = () => document.querySelector<HTMLButtonElement>(".re-load-more");
+    await vi.waitFor(() => expect(loadMore()).not.toBeNull());
+    loadMore()!.click();
+    await vi.waitFor(() => expect(mocks.getApiV1RecentEdits).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(loadMore()!.disabled).toBe(false));
+    loadMore()!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("x/c.go"));
+
+    expect(document.querySelectorAll(".re-file-row")).toHaveLength(3);
+    const calls = mocks.getApiV1RecentEdits.mock.calls as unknown as Array<[{ offset: number }]>;
+    expect(calls.map((call) => call[0].offset)).toEqual([0, 2, 4]);
   });
 
   it("shows a failed first page with Retry instead of the empty state", async () => {
