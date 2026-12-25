@@ -17,6 +17,11 @@ resolve configured directory arrays. To print the API schema, run
 For common backend and output flags, run `agentsview session --help`. Core
 commands also include examples and note their limits.
 
+A filter set to an empty value, such as `--project "$P"` with
+`P` unset, is refused and names the flag, so it can't widen a command. Leave the
+flag off to apply no filter. `source cursor sync-usage --email ""` or
+`--user-id ""` still clears the configured member filter.
+
 ## Recover from CLI errors
 
 When a command fails, it writes `fatal: <message>` followed by

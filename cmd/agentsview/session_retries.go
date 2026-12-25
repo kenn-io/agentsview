@@ -22,6 +22,9 @@ func newSessionRetriesCommand() *cobra.Command {
 		Long:  "Read saved Codex retry events directly from the local SQLite archive. Pass a full session ID to scope to one thread, or omit it to search across threads.",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "turn", "error", "since", "until"); err != nil {
+				return err
+			}
 			if cmd.Flags().Changed("server") || cmd.Flags().Changed("server-token-file") || pgReadRequested(cmd) {
 				return cliUsageError(errors.New("session retries reads the local SQLite archive only"), "")
 			}

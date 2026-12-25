@@ -223,6 +223,12 @@ func newExportSessionsCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd,
+				"project", "exclude-project", "machine", "agent", "date", "date-from",
+				"date-to", "active-since", "git-branch", "outcome", "health-grade",
+			); err != nil {
+				return err
+			}
 			defer startSyncProfile(*profile)()
 			cfg.MinToolFailuresSet = cmd.Flags().Changed("min-tool-failures")
 			if cfg.JSON {

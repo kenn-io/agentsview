@@ -28,6 +28,9 @@ func newPGRawParityCommand() *cobra.Command {
 			"printing a complete report when parity fails.",
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "machine", "device", "provider"); err != nil {
+				return err
+			}
 			if strings.TrimSpace(legacyTarget) == "" {
 				return errors.New("raw-parity requires --legacy")
 			}

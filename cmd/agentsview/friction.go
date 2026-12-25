@@ -88,6 +88,9 @@ func newFrictionRunCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "date"); err != nil {
+				return err
+			}
 			if format != "human" && format != "json" {
 				return errors.New("--format must be human or json")
 			}
@@ -472,6 +475,9 @@ func newFrictionDigestCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "from", "to"); err != nil {
+				return err
+			}
 			if format != "md" && format != "json" {
 				return errors.New("--format must be md or json")
 			}
@@ -539,6 +545,9 @@ func newFrictionFindingsCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "date", "kind", "session"); err != nil {
+				return err
+			}
 			if format != "table" && format != "json" {
 				return errors.New("--format must be table or json")
 			}
@@ -577,6 +586,9 @@ func newFrictionPatternsCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "kind", "since"); err != nil {
+				return err
+			}
 			if format != "table" && format != "json" {
 				return errors.New("--format must be table or json")
 			}

@@ -59,6 +59,13 @@ func newSessionSearchCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd,
+				"project", "exclude-project", "machine", "agent", "date", "date-from",
+				"date-to", "active-since", "project-key", "branch", "since", "in", "tool",
+				"operation", "scope", "exclude-session",
+			); err != nil {
+				return err
+			}
 			var sources []string
 			for s := range strings.SplitSeq(in, ",") {
 				if s = strings.TrimSpace(s); s != "" {

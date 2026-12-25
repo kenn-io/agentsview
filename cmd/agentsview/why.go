@@ -58,6 +58,9 @@ func newWhyCommand() *cobra.Command {
 		GroupID: groupData,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "origin"); err != nil {
+				return err
+			}
 			if (len(args) == 1) == cmd.Flags().Changed("commit") {
 				return cliUsageError(errors.New("provide exactly one path or --commit SHA"), "")
 			}

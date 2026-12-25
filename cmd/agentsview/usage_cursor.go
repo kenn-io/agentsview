@@ -45,6 +45,9 @@ func newUsageCursorCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "since", "until"); err != nil {
+				return err
+			}
 			cfg.EmailChanged = cmd.Flags().Changed("email")
 			cfg.UserIDChanged = cmd.Flags().Changed("user-id")
 			return runUsageCursor(cmd.Context(), cfg)

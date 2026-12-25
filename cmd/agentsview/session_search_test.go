@@ -980,7 +980,11 @@ func TestSessionSearchRemoteFTSHints(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			before := ftsCalls
 			backend = tc.backend
-			out, err := executeCommand(newRootCommand(), "session", "--server", ts.URL, "--server-token-file", tokenFile, "search", tc.pattern, "--in", tc.source, "--json", "--regex="+strconv.FormatBool(tc.regex))
+			args := []string{"session", "--server", ts.URL, "--server-token-file", tokenFile, "search", tc.pattern, "--json", "--regex=" + strconv.FormatBool(tc.regex)}
+			if tc.source != "" {
+				args = append(args, "--in", tc.source)
+			}
+			out, err := executeCommand(newRootCommand(), args...)
 			require.NoError(t, err)
 			got := decodeCLIJSON[struct {
 				Hints []contentSearchCLIHint `json:"hints"`

@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/kit/cliflag"
 	"golang.org/x/term"
 )
 
@@ -39,6 +40,15 @@ func projectBranchFilter(project, projectKey, branch string) (string, error) {
 		return branch, nil
 	}
 	return branchFilterToken(project, branch)
+}
+
+// rejectBlankFilters refuses a filter set to a blank value, such as one from an
+// unset shell variable, which would otherwise widen the command.
+func rejectBlankFilters(cmd *cobra.Command, names ...string) error {
+	if err := cliflag.RejectBlank(cmd, names...); err != nil {
+		return cliValidationError(err, commandHelpHint(cmd))
+	}
+	return nil
 }
 
 func branchFilterToken(project, branch string) (string, error) {
@@ -462,6 +472,9 @@ func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Comm
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "host"); err != nil {
+				return err
+			}
 			if err := validateArtifactSyncConfig(cfg); err != nil {
 				return err
 			}
@@ -749,6 +762,9 @@ func newUsageDailyCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "since", "until", "agent"); err != nil {
+				return err
+			}
 			cfg.JSON = outputFormat(cmd) == "json"
 			cfg.OutputWriter = cmd.OutOrStdout()
 			cfg.ErrorWriter = cmd.ErrOrStderr()
@@ -782,6 +798,9 @@ func newUsageStatuslineCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, "agent"); err != nil {
+				return err
+			}
 			cfg.JSON = outputFormat(cmd) == "json"
 			cfg.OutputWriter = cmd.OutOrStdout()
 			cfg.ErrorWriter = cmd.ErrOrStderr()
@@ -823,6 +842,12 @@ func newActivityReportCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd,
+				"project", "branch", "agent", "machine", "sessions-bucket-start",
+				"sessions-bucket-end",
+			); err != nil {
+				return err
+			}
 			cfg.JSON = outputFormat(cmd) == "json"
 			cfg.OutputWriter = cmd.OutOrStdout()
 			cfg.ErrorWriter = cmd.ErrOrStderr()

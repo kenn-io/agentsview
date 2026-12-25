@@ -39,6 +39,9 @@ func newSessionCompactionsCommand() *cobra.Command {
 					}
 				}
 			}
+			if err := rejectBlankFilters(cmd, "exclude-label"); err != nil {
+				return err
+			}
 			if maxBytes < 0 {
 				return cliUsageError(errors.New("--max-bytes must be 0 or more"), "")
 			}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -145,6 +146,10 @@ func newRecallListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, append(slices.Clone(recallFilterFlagNames),
+				"query", "updated-since", "created-since")...); err != nil {
+				return err
+			}
 			svc, cleanup, err := resolveRecallEntryService(cmd)
 			if err != nil {
 				return err
@@ -218,6 +223,9 @@ func newRecallStatsCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, append(slices.Clone(recallFilterFlagNames), "query")...); err != nil {
+				return err
+			}
 			svc, cleanup, err := resolveRecallEntryService(cmd)
 			if err != nil {
 				return err
@@ -418,6 +426,9 @@ func newRecallQueryCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, recallFilterFlagNames...); err != nil {
+				return err
+			}
 			// A default read must not leave query events on a shared hub.
 			svc, cleanup, err := resolveRecallQueryService(cmd)
 			if err != nil {
@@ -584,6 +595,9 @@ func newRecallBriefCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := rejectBlankFilters(cmd, recallFilterFlagNames...); err != nil {
+				return err
+			}
 			// A default read must not leave query events on a shared hub.
 			svc, cleanup, err := resolveRecallQueryService(cmd)
 			if err != nil {
@@ -1112,6 +1126,23 @@ func printRecallImportItemHuman(
 		fmt.Fprintf(w, "  reason=%s", sanitizeTerminal(item.Reason))
 	}
 	fmt.Fprintln(w)
+}
+
+// recallFilterFlagNames are the entry filters shared by every recall read.
+var recallFilterFlagNames = []string{
+	"project",
+	"cwd",
+	"git-branch",
+	"agent",
+	"type",
+	"scope",
+	"status",
+	"extractor-method",
+	"source-session-id",
+	"source-episode-id",
+	"source-run-id",
+	"supersedes-entry-id",
+	"superseded-by-entry-id",
 }
 
 func addRecallFilterFlags(cmd *cobra.Command, f *service.RecallFilter) {
