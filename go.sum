@@ -438,12 +438,16 @@ go.kenn.io/docbank v0.22.1-0.20261225155413-3d1d06857231 h1:tMUp6K2cqiZqFfGqKS1d
 go.kenn.io/docbank v0.22.1-0.20261225155413-3d1d06857231/go.mod h1:FW/1KhmqHjZ/G0aSKusvy+8qU8SMVg58VlAeZO+Q84c=
 go.kenn.io/docbank v0.22.1-0.20261225172809-ac3bfa900c4d h1:tRkulsGqPOkgRqC0ZqN3pagUaM7N64qd/hVuOGTO1ms=
 go.kenn.io/docbank v0.22.1-0.20261225172809-ac3bfa900c4d/go.mod h1:P683a17gsOUa21PtFIB7i91p8IYn1R/UAPcseg805uw=
+go.kenn.io/docbank v0.22.1-0.20261225224019-c51be9bc5d17 h1:erUceC7kIYJTtNwSHz0Jc7a/aL52fu90OjU7lI239uo=
+go.kenn.io/docbank v0.22.1-0.20261225224019-c51be9bc5d17/go.mod h1:lHVpDvYvpeYKAh5LIKDB6RsQpoeyVtnYaBTBKj4p26w=
 go.kenn.io/kata v0.28.0 h1:NlxV0zGX3XlWHrELEKelA/PLLRzPfOYVFGXnWDKbOt0=
 go.kenn.io/kata v0.28.0/go.mod h1:Ir7u2yEj3waNBu40dbbcnxHw/BsnTLWh7m6Vfp6TPZo=
 go.kenn.io/kit v0.72.1-0.20261225055912-53cb73ac13ec h1:KbyEO8EI4NDzTPhstbbOnnEDV7UpcqsqV8tfHZeIZeM=
 go.kenn.io/kit v0.72.1-0.20261225055912-53cb73ac13ec/go.mod h1:7xUb7MZWek+5snd96gY9ylkctw2WdId0abaQuS1jiKE=
 go.kenn.io/kit v0.72.1-0.20261225170510-9bb60b57329b h1:0PCbFADmxVLmwgx8d8DtlML+vgfwMj8zeLxx7+0orZ8=
 go.kenn.io/kit v0.72.1-0.20261225170510-9bb60b57329b/go.mod h1:7xUb7MZWek+5snd96gY9ylkctw2WdId0abaQuS1jiKE=
+go.kenn.io/kit v0.72.1-0.20261225225412-151e4c08cba8 h1:l2t6UDIOPo+oG0ixH1RWZzcRYvj4KlhnCUwdcqVp5i4=
+go.kenn.io/kit v0.72.1-0.20261225225412-151e4c08cba8/go.mod h1:7xUb7MZWek+5snd96gY9ylkctw2WdId0abaQuS1jiKE=
 go.mongodb.org/mongo-driver/v2 v2.10.0 h1:BYJLuVSu3/xDvToG+VQyoTPS+jxq9tuQDf+1nAlFKSE=
 go.mongodb.org/mongo-driver/v2 v2.10.0/go.mod h1:PxPyIAlsI1jkYZvUNfTr++ggyBP+RSaxHYctt6TcZc4=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
