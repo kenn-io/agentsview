@@ -13931,13 +13931,10 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
-		if agent == parser.AgentGrok &&
+		return agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
 			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
-				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })) {
-			return true
-		}
-		return false
+				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary }))
 	}
 
 	prepWorkers := 1
