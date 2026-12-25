@@ -189,7 +189,9 @@ describe("OutcomeTotals", () => {
 
   it("waits for the word before saving a typed GitHub token", async () => {
     const post = vi.spyOn(ConfigService, "postApiV1ConfigGithub").mockResolvedValue({} as never);
-    renderComponent(OutcomeTotals, { props: setupProps });
+    renderComponent(OutcomeTotals, {
+      props: { ...setupProps, onIncludePullRequests: vi.fn() },
+    });
     await fireEvent.click(screen.getByRole("button", { name: "Add GitHub token" }));
     const input = screen.getByLabelText<HTMLInputElement>("Add GitHub token");
     await fireEvent.input(input, { target: { value: "ghp_example" } });
