@@ -204,7 +204,8 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Start the web UI and sync server",
-		Long: "Start the web UI, API, and session sync in one server process.\n\n" +
+		Long: "Start the web UI, API, and session sync in one server process.\n" +
+			"Open the URL it prints to use the web UI.\n\n" +
 			"Runs in the foreground unless --background is set. `agentsview daemon\n" +
 			"start` starts this same server in the background using saved configuration.\n" +
 			"Foreground serve replaces a same-version temporary background server.\n" +
