@@ -756,8 +756,13 @@ func TestRecentFileActivityCopyPagingParity(t *testing.T) {
 	seedEdit(t, d, "proj", "s-rel", 3, 0, "../older-2.go", "2026-06-24T08:00:00Z")
 	seedEdit(t, d, "proj", "s-rel", 4, 0, "../older-3.go", "2026-06-24T07:00:00Z")
 	seedEdit(t, d, "proj", "s-rel", 5, 0, "../null-match.go", "")
-	_, err := d.getWriter().Exec(ctx, "UPDATE sessions SET cwd = '/proj/sub' WHERE id = 's-rel'")
+	_, err := d.getWriter().Exec(ctx, `
+		UPDATE sessions SET cwd = '/proj/sub' WHERE id = 's-rel';
+		UPDATE messages SET timestamp = NULL WHERE session_id = 's-rel' AND ordinal = 5`)
 	require.NoError(t, err)
+	var nullTS sql.NullString
+	require.NoError(t, d.getWriter().QueryRow(ctx, "SELECT timestamp FROM tool_call_files WHERE session_id = 's-rel' AND file_path = '../null-match.go'").Scan(&nullTS))
+	require.False(t, nullTS.Valid)
 	collectPages := func(search string) (pages []RecentFileActivityResult) {
 		t.Helper()
 		for offset := 0; offset < 100; offset += 2 {
