@@ -13070,23 +13070,12 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
 	if appendOnlyTranscripts(pw.sess.Agent) {
-		s.KeepLongerCopy()
-		stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
+		kept, err := e.keepLongerCopy(ctx, &s, pw.sess)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
-		if stored != nil && stored.FilePath != nil &&
-			s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
-			// A rebuild reads every file again, so there the archive decides
-			// only for a longer copy whose file is gone. Codex discovery reads
-			// one of several copies, so its longer one may not come up again.
-			kept := e.archiveStore == nil || pw.sess.Agent == parser.AgentCodex
-			if !kept {
-				_, kept = e.storedFileGone(*stored.FilePath)
-			}
-			if kept {
-				return preparedSessionWrite{}, sessionWriteLongerCopyKept, nil
-			}
+		if kept {
+			return preparedSessionWrite{}, sessionWriteLongerCopyKept, nil
 		}
 	}
 	if e.archiveSessionPolicy != nil {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -136,23 +137,147 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 	}
 }
 
+func writePiCopy(t *testing.T, root, id string, prompts int) string {
+	t.Helper()
+	lines := []string{fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-01-01T00:00:00Z","cwd":"/workspace/app"}`, id)}
+	for i := range prompts {
+		lines = append(lines, fmt.Sprintf(`{"type":"message","id":"m%d","message":{"role":"user","content":[{"type":"text","text":"prompt %d"}]}}`, i, i))
+	}
+	path := filepath.Join(root, "encoded-cwd", id+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600))
+	return path
+}
+
+// The folder of the longer copy can leave the configuration while its files
+// stay on disk. The rebuild does not read them then.
+func TestResyncKeepsLongerCopyFromRemovedRoot(t *testing.T) {
+	t.Parallel()
+	const id = "0198c0de-0000-7000-8000-000000004716"
+	live, backup := t.TempDir(), t.TempDir()
+	writePiCopy(t, live, id, 8)
+	writePiCopy(t, backup, id, 2)
+	database := openTestDB(t)
+	for _, roots := range [][]string{{live, backup}, {backup}} {
+		engine := NewEngine(t.Context(), database, EngineConfig{
+			AgentDirs: map[parser.AgentType][]string{parser.AgentPi: roots}, Machine: "local",
+		})
+		t.Cleanup(engine.Close)
+		stats := engine.ResyncAll(t.Context(), nil)
+		assert.False(t, stats.Aborted, "%v", stats.Warnings)
+		msgs, err := database.GetAllMessages(t.Context(), "pi:"+id)
+		require.NoError(t, err)
+		assert.Len(t, msgs, 8, "%d folders configured", len(roots))
+		engine.Close()
+	}
+}
+
+func writeCodexCopy(t *testing.T, sessions, id string, at time.Time, lines ...string) string {
+	t.Helper()
+	path := filepath.Join(sessions, "2026", "01", "01", "rollout-2026-01-01T00-00-00-"+id+".jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines...)), 0o600))
+	require.NoError(t, os.Chtimes(path, at, at))
+	return path
+}
+
+// A quick sync reads only files changed since a cutoff and one copy of each
+// Codex session.
+func TestQuickSyncReadsGrownCodexCopyBesideNewerBackup(t *testing.T) {
+	t.Parallel()
+	const id, ts = "0198c0de-0000-7000-8000-000000004717", "2026-01-01T00:00:00Z"
+	live, backup := t.TempDir(), t.TempDir()
+	prompts := func(n int) []string {
+		lines := []string{testjsonl.CodexSessionMetaJSON(id, "/workspace/app", "user", ts)}
+		for i := range n {
+			lines = append(lines, testjsonl.CodexMsgJSON("user", fmt.Sprintf("prompt %d", i), ts))
+		}
+		return lines
+	}
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {live, backup}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	cutoff := time.Now().Add(-time.Hour)
+	writeCodexCopy(t, live, id, cutoff.Add(-time.Minute), prompts(8)...)
+	engine.SyncAll(t.Context(), nil)
+
+	writeCodexCopy(t, live, id, cutoff.Add(time.Minute), prompts(10)...)
+	writeCodexCopy(t, backup, id, cutoff.Add(2*time.Minute), prompts(4)...)
+	engine.SyncAllSince(t.Context(), cutoff, nil)
+	assert.Len(t, messageContents(t, database, "codex:"+id), 10)
+}
+
+// A labeled run home names the project, so it comes before an ordinary copy of
+// any length.
+func TestLabeledCodexCopyReplacesLongerOrdinaryCopy(t *testing.T) {
+	t.Parallel()
+	const id, ts = "0198c0de-0000-7000-8000-000000004718", "2026-01-01T00:00:00Z"
+	ordinary, logs := t.TempDir(), t.TempDir()
+	meta := testjsonl.CodexSessionMetaJSON(id, "/workspace/app", "codex_exec", ts)
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {ordinary, logs}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	at := time.Now().Add(-time.Hour)
+	writeCodexCopy(t, ordinary, id, at, meta, testjsonl.CodexMsgJSON("user", "one", ts), testjsonl.CodexMsgJSON("user", "two", ts))
+	engine.SyncAll(t.Context(), nil)
+	writeCodexCopy(t, filepath.Join(logs, "label", ".codex-run-v1-abc", "sessions"), id, at, meta, testjsonl.CodexMsgJSON("user", "one", ts))
+	for _, sync := range []func(){
+		func() { engine.SyncAll(t.Context(), nil) },
+		func() { engine.ResyncAll(t.Context(), nil) },
+	} {
+		sync()
+		session, err := database.GetSessionFull(t.Context(), "codex:"+id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, "label", session.Project)
+		assert.Equal(t, []string{"one"}, messageContents(t, database, "codex:"+id))
+	}
+}
+
+// A fork loses the messages it copied once its parent's file turns up, so the
+// same file then has fewer messages than the archive.
+func TestCodexForkCopyDropsInheritedMessages(t *testing.T) {
+	t.Parallel()
+	const parent, child = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	const page, ts = "33333333-3333-4333-8333-333333333333", "2026-09-01T10:00:00Z"
+	first, second := t.TempDir(), t.TempDir()
+	database := openTestDB(t)
+	engine := NewEngine(t.Context(), database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {first, second}}, Machine: "local",
+	})
+	t.Cleanup(engine.Close)
+	turn := func(id, answer string) []string {
+		return []string{testjsonl.CodexTurnContextWithIDJSON("gpt-5", id, ts), testjsonl.CodexMsgJSON("assistant", answer, ts)}
+	}
+	head, inherited := turn("head-turn", "head answer"), turn("page-turn", "page answer")
+	at := time.Now().Add(-time.Hour)
+	fork := slices.Concat([]string{testjsonl.CodexForkedSessionMetaJSON(child, parent, "/workspace/app", "user", ts)},
+		head, inherited, turn("child-turn", "child answer"))
+	writeCodexCopy(t, first, parent, at, slices.Concat([]string{testjsonl.CodexSessionMetaJSON(parent, "/workspace/app", "user", ts)}, head)...)
+	path := writeCodexCopy(t, first, child, at, fork...)
+	engine.SyncAll(t.Context(), nil)
+	require.Equal(t, []string{"page answer", "child answer"}, messageContents(t, database, "codex:"+child))
+
+	pageMeta := testjsonl.CodexSessionMetaWithFieldsJSON(parent, "/workspace/app", "user", ts, map[string]any{
+		"history_mode": "paginated", "history_base": map[string]any{"thread_id": parent, "end_ordinal_exclusive": 3},
+	})
+	writeCodexCopy(t, first, parent+"_"+page, at, slices.Concat([]string{pageMeta}, inherited)...)
+	require.NoError(t, os.Remove(path))
+	engine.SyncPaths([]string{writeCodexCopy(t, second, child, at, fork...)})
+	assert.Equal(t, []string{"child answer"}, messageContents(t, database, "codex:"+child))
+}
+
 // A file that did not change is not parsed again, whether its copy won or lost.
 func TestSyncParsesUnchangedCopiesOnce(t *testing.T) {
 	t.Parallel()
 	const id = "0198c0de-0000-7000-8000-000000004714"
 	live, backup := t.TempDir(), t.TempDir()
-	write := func(root string, prompts int) {
-		t.Helper()
-		lines := []string{fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-01-01T00:00:00Z","cwd":"/workspace/app"}`, id)}
-		for i := range prompts {
-			lines = append(lines, fmt.Sprintf(`{"type":"message","id":"m%d","message":{"role":"user","content":[{"type":"text","text":"prompt %d"}]}}`, i, i))
-		}
-		path := filepath.Join(root, "encoded-cwd", id+".jsonl")
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
-		require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600))
-	}
-	write(live, 8)
-	write(backup, 2)
+	writePiCopy(t, live, id, 8)
+	path := writePiCopy(t, backup, id, 2)
 	database := openTestDB(t)
 	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {live, backup}}, Machine: "local"}
 	engine := NewEngine(t.Context(), database, cfg)
@@ -165,7 +290,11 @@ func TestSyncParsesUnchangedCopiesOnce(t *testing.T) {
 	engine = NewEngine(t.Context(), database, cfg)
 	assert.Equal(t, 2, engine.SyncAll(t.Context(), nil).Skipped, "after a restart")
 
-	write(backup, 9)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	writePiCopy(t, backup, id, 9)
+	// Some file systems keep times too coarse to tell the two writes apart.
+	require.NoError(t, os.Chtimes(path, info.ModTime(), info.ModTime()))
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	msgs, err := database.GetAllMessages(t.Context(), "pi:"+id)
 	require.NoError(t, err)

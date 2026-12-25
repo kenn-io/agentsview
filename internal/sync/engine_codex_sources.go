@@ -456,6 +456,12 @@ func preferNewestCodexDiscoveredFile(
 				return preferred
 			}
 		}
+		// The larger copy is further along, even if a backup was touched later.
+		if appendOnlyTranscripts(candidate.Agent) {
+			if larger, compared := parser.LargerRolloutCopy(candidate.Path, current.Path); compared {
+				return larger
+			}
+		}
 		candMTime, candOK := discoveredFileMTime(candidate.Path)
 		currMTime, currOK := discoveredFileMTime(current.Path)
 		if candOK && currOK && candMTime != currMTime {

@@ -36,8 +36,8 @@ var ErrSessionExcluded = errors.New("session excluded")
 // Upload/import callers should surface a conflict instead of overwriting it.
 var ErrSessionTrashed = errors.New("session trashed")
 
-// ErrLongerCopyStored reports that the archive holds more messages of the same
-// session from another copy of its file. The caller skips the shorter copy.
+// ErrLongerCopyStored reports that the archive holds the same session from a
+// larger copy of its file. The caller skips the shorter copy.
 var ErrLongerCopyStored = errors.New("session has a longer copy in the archive")
 
 // KeepLongerCopy makes a write of s fail with ErrLongerCopyStored when the
@@ -45,11 +45,12 @@ var ErrLongerCopyStored = errors.New("session has a longer copy in the archive")
 func (s *Session) KeepLongerCopy() { s.keepLongerCopy = true }
 
 // YieldsTo reports whether a write that keeps the longer copy leaves the stored
-// one in place: it has more messages and comes from a file with the same name
-// in another folder. Counts from another parser version are not comparable.
-func (s Session) YieldsTo(storedPath string, storedMessages, storedDataVersion int) bool {
-	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == dataVersion &&
-		storedMessages > s.MessageCount && storedPath != *s.FilePath &&
+// one in place: it was read from a larger file with the same name in another
+// folder. File sizes compare across parser versions. Message counts do not, and
+// the count of a Codex fork drops once its parent's history turns up.
+func (s Session) YieldsTo(storedPath string, storedSize int64) bool {
+	return s.keepLongerCopy && s.FilePath != nil && s.FileSize != nil &&
+		storedSize > *s.FileSize && storedPath != *s.FilePath &&
 		sourceFileName(storedPath) == sourceFileName(*s.FilePath)
 }
 
@@ -2276,16 +2277,17 @@ func upsertSessionExec(
 	var previousParent sql.NullString
 	var previousRelationship, previousStructuredPRLinks string
 	var previousSpawnLinked bool
-	var previousDataVersion, previousMessageCount int
+	var previousDataVersion int
+	var previousFileSize int64
 	var previousFilePath string
 	var deletedAt, sourceMissingAt sql.NullString
 	err = tx.QueryRowContext(ctx,
-		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version, message_count, COALESCE(file_path, '') "+
+		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version, COALESCE(file_size, 0), COALESCE(file_path, '') "+
 			"FROM sessions WHERE id = ?", s.ID,
 	).Scan(
 		&previousProject, &previousSessionName, &deletedAt, &sourceMissingAt, &previousAutomated,
 		&previousParent, &previousRelationship, &previousStructuredPRLinks, &previousSpawnLinked, &previousDataVersion,
-		&previousMessageCount, &previousFilePath,
+		&previousFileSize, &previousFilePath,
 	)
 	result := sessionUpsertResult{
 		inserted:                 errors.Is(err, sql.ErrNoRows),
@@ -2315,7 +2317,7 @@ func upsertSessionExec(
 	if deletedAt.Valid {
 		return sessionUpsertResult{}, ErrSessionTrashed
 	}
-	if s.YieldsTo(previousFilePath, previousMessageCount, previousDataVersion) {
+	if s.YieldsTo(previousFilePath, previousFileSize) {
 		return sessionUpsertResult{}, ErrLongerCopyStored
 	}
 	// Only page-shaped IDs can inherit a thread's trash. Ordinary writes

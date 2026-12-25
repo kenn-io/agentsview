@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -355,8 +356,8 @@ const sourceHashSkipMarker = "?source_hash="
 const longerCopySkipMarker = "?longer_copy"
 
 // appendOnlyTranscripts reports whether an agent only ever adds to a session
-// file, rewinds and compactions included, so that of two copies the one with
-// more messages is the newer one. Other agents can drop messages from a file:
+// file, rewinds and compactions included, so that the larger of two copies is
+// the newer one. Other agents can drop messages from a file:
 // VS Code Copilot when a prompt is edited, Oh My Pi when it discards a failed
 // reply (discardEntryDurably in can1357/oh-my-pi at 197d70f47b60).
 //
@@ -371,12 +372,72 @@ func appendOnlyTranscripts(agent parser.AgentType) bool {
 	return agent == parser.AgentCodex || agent == parser.AgentPi || agent == parser.AgentQwen
 }
 
+// keepLongerCopy marks a write of s to yield to a longer copy, and reports
+// whether the archive already holds one. A copy from a labeled Codex run home
+// never yields: discovery ranks those before the others and by time.
+func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session, parsed parser.ParsedSession) (bool, error) {
+	if parsed.Agent == parser.AgentCodex &&
+		parser.CodexLabeledSource(e.sources().agentDirs[parsed.Agent], parsed.File.Path) {
+		return false, nil
+	}
+	s.KeepLongerCopy()
+	stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
+	if err != nil || stored == nil || stored.FilePath == nil || stored.FileSize == nil ||
+		!s.YieldsTo(*stored.FilePath, *stored.FileSize) {
+		return false, err
+	}
+	// A rebuild compares the copies it reads with each other. The archive
+	// decides only for a longer copy that the rebuild does not read. Codex
+	// discovery reads one of several copies, so that can be any of them.
+	return e.archiveStore == nil || parsed.Agent == parser.AgentCodex ||
+		!e.rebuildReads(parsed.Agent, *stored.FilePath), nil
+}
+
+// rebuildReads reports whether the file at a stored path is in a configured
+// folder and can be read.
+func (e *Engine) rebuildReads(agent parser.AgentType, stored string) bool {
+	if e.pathRewriter != nil {
+		if e.storedPathResolver == nil {
+			return false
+		}
+		local, ok := e.storedPathResolver(stored)
+		if !ok {
+			return false
+		}
+		stored = local
+	}
+	if !slices.ContainsFunc(e.sources().agentDirs[agent], func(root string) bool {
+		return root != "" && samePathOrDescendant(stored, filepath.Clean(root))
+	}) {
+		return false
+	}
+	file, err := os.Open(stored)
+	if err != nil {
+		return false
+	}
+	return file.Close() == nil
+}
+
+// longerCopySkipKey carries the size as a source hash, so an entry for another
+// size of the file is replaced.
+func longerCopySkipKey(path string, agent parser.AgentType, size int64) string {
+	return providerAgentSkipCacheKey(path, agent) + longerCopySkipMarker +
+		sourceHashSkipMarker + strconv.FormatInt(size, 10)
+}
+
 // cacheLongerCopyKept remembers a file whose session has a longer copy in the
 // archive. No stored row has its path, so the checks that compare a file with
 // its row would parse it again on every pass.
 func (e *Engine) cacheLongerCopyKept(pw pendingWrite) {
 	file := pw.sess.File
-	e.cacheSkip(providerAgentSkipCacheKey(file.Path, pw.sess.Agent)+longerCopySkipMarker, file.Mtime)
+	info, err := os.Stat(file.Path)
+	// The parsed time also covers the session index or metadata file next to
+	// the transcript, so it can be later. An earlier one means that the
+	// transcript changed after it was read.
+	if err != nil || info.ModTime().UnixNano() > file.Mtime {
+		return
+	}
+	e.cacheSkip(longerCopySkipKey(file.Path, pw.sess.Agent, info.Size()), info.ModTime().UnixNano())
 }
 
 // longerCopyKept reports whether file lost to a longer copy before and has not
@@ -385,17 +446,14 @@ func (e *Engine) longerCopyKept(file parser.DiscoveredFile) bool {
 	if !appendOnlyTranscripts(file.Agent) || e.archiveStore != nil || e.forceParseBypassesCache(file) {
 		return false
 	}
-	e.skipMu.RLock()
-	mtime, cached := e.skipCache[providerAgentSkipCacheKey(file.Path, file.Agent)+longerCopySkipMarker]
-	e.skipMu.RUnlock()
-	if !cached {
-		return false
-	}
 	info, err := os.Stat(file.Path)
 	if err != nil {
 		return false
 	}
-	return info.ModTime().UnixNano() == mtime
+	e.skipMu.RLock()
+	mtime, cached := e.skipCache[longerCopySkipKey(file.Path, file.Agent, info.Size())]
+	e.skipMu.RUnlock()
+	return cached && info.ModTime().UnixNano() == mtime
 }
 
 // normalizeSourceHashSkipCache performs the one archive-sized pass needed to
