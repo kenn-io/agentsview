@@ -13924,7 +13924,8 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			hasUnresolvedPersistedToolResult(pw.msgs) {
 			return true
 		}
-		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) {
+		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) ||
+			agent == parser.AgentQwenPaw && pw.sess.SourceVersion == "qwenpaw-2" {
 			return true
 		}
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {

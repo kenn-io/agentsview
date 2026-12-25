@@ -13271,19 +13271,28 @@ func TestQwenPawToolOutputGrows(t *testing.T) {
 
 func TestQwenPawResyncRestoresHiddenToolContent(t *testing.T) {
 	t.Parallel()
-	for name, first := range map[string]EngineConfig{
-		"unblocked tool":      {BlockedResultCategories: []string{"Read"}},
-		"transcripts to full": {ArchiveContent: config.ArchiveContentTranscripts},
+	transcripts := EngineConfig{ArchiveContent: config.ArchiveContentTranscripts}
+	for name, tc := range map[string]struct {
+		first EngineConfig
+		// compacted is the output the source holds at the resync.
+		compacted string
+	}{
+		"unblocked tool":                    {first: EngineConfig{BlockedResultCategories: []string{"Read"}}},
+		"transcripts to full":               {first: transcripts},
+		"transcripts to full after folding": {first: transcripts, compacted: "[scroll folded]"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "sessions.db")
 			root := t.TempDir()
-			dbtest.WriteTestFile(t, filepath.Join(root, "default", "sessions", "chat.json"), []byte(`{"agent":{"state":{"context":[
-				{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{\"path\":\"a\"}"}]},
-				{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"full output"}]}
-			]}}}`))
+			write := func(output string) {
+				dbtest.WriteTestFile(t, filepath.Join(root, "default", "sessions", "chat.json"), []byte(`{"agent":{"state":{"context":[
+					{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{\"path\":\"a\"}"}]},
+					{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"`+output+`"}]}
+				]}}}`))
+			}
+			write("full output")
 			sync := func(cfg EngineConfig, run func(*Engine)) db.ToolCall {
 				t.Helper()
 				cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentQwenPaw: {root}}
@@ -13301,15 +13310,58 @@ func TestQwenPawResyncRestoresHiddenToolContent(t *testing.T) {
 				require.Len(t, msgs[0].ToolCalls, 1)
 				return msgs[0].ToolCalls[0]
 			}
-			hidden := sync(first, func(e *Engine) { e.SyncAll(ctx, nil) })
+			hidden := sync(tc.first, func(e *Engine) { e.SyncAll(ctx, nil) })
 			require.Empty(t, hidden.ResultContent)
 			require.Equal(t, len("full output"), hidden.ResultContentLength)
 
+			want := "full output"
+			if tc.compacted != "" {
+				write(tc.compacted)
+				// Transcript-only storage kept the length but not the output.
+				want = ""
+			}
 			call := sync(EngineConfig{}, func(e *Engine) {
 				require.False(t, e.ResyncAll(ctx, nil).Aborted)
 			})
-			assert.Equal(t, "full output", call.ResultContent)
+			assert.Equal(t, want, call.ResultContent)
+			assert.Equal(t, len("full output"), call.ResultContentLength)
 			assert.JSONEq(t, `{"path":"a"}`, call.InputJSON)
 		})
 	}
+}
+
+func TestQwenPawResyncPreparesSavedHistoriesAlone(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	chats := []string{"one", "two", "three"}
+	write := func(context string) {
+		for _, chat := range chats {
+			dbtest.WriteTestFile(t, filepath.Join(root, "default", "sessions", chat+".json"),
+				[]byte(`{"agent":{"state":{"context":[`+context+`]}}}`))
+		}
+	}
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { database.Close() })
+	e := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(e.Close)
+
+	older := `{"id":"old","role":"user","content":[{"type":"text","text":"older"}]},`
+	newer := `{"id":"new","role":"user","content":[{"type":"text","text":"newer"}]}`
+	write(older + newer)
+	e.SyncAll(ctx, nil)
+	write(newer)
+	require.False(t, e.ResyncAll(ctx, nil).Aborted)
+
+	for _, chat := range chats {
+		msgs, err := database.GetAllMessages(ctx, "qwenpaw:default:"+chat)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+	}
+	// A session prepared alone is written before the next one loads its history.
+	assert.EqualValues(t, len(chats), e.phaseStats.Batches.Load())
 }
