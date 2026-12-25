@@ -2265,6 +2265,7 @@ func (s *Store) dailyUsageForCatalog(
 				"summing clickhouse usage total: %w", err)
 		}
 	}
+	result.Totals.CopilotUnpricedModels = unpriced.CreditModels()
 	result.Totals.CacheSavings = totalSavings
 
 	var aiCredits float64

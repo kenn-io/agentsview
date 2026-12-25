@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -8,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
@@ -89,6 +91,12 @@ func ReconcileProviderHistory(
 	agent := candidate.Parsed.Session.Agent
 	if agent == "" {
 		agent = parser.AgentType(candidate.Session.Agent)
+	}
+	if agent == parser.AgentQwenPaw && candidate.Parsed.Session.SourceVersion == "qwenpaw-2" {
+		if err := prior.loadMessages(ctx); err != nil {
+			return HistoryResult{}, err
+		}
+		return mergeQwenPawHistory(ctx, candidate, prior, options)
 	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
 	// shared Claude transcript layout for its CLI path, so an icodemate
@@ -766,4 +774,166 @@ func claudePrefixUsageMatches(cur, prev db.Message) bool {
 		curUsage.CacheCreation1hTokens == prevUsage.CacheCreation1hTokens &&
 		curUsage.CacheReadTokens == prevUsage.CacheReadTokens &&
 		curUsage.WebSearchRequests <= prevUsage.WebSearchRequests
+}
+
+func qwenPawOutputLength(call db.ToolCall) int {
+	if strings.HasPrefix(call.ResultContent, "[scroll folded]") {
+		return 0
+	}
+	return call.ResultContentLength
+}
+
+func restoreQwenPawToolOutputs(old db.Message, fresh *db.Message) {
+	calls := slices.Clone(old.ToolCalls)
+	for _, call := range fresh.ToolCalls {
+		i := slices.IndexFunc(calls, func(c db.ToolCall) bool { return c.ToolUseID == call.ToolUseID })
+		if i < 0 {
+			calls = append(calls, call)
+		} else {
+			if old := calls[i]; qwenPawOutputLength(old) > qwenPawOutputLength(call) {
+				call.ResultContent, call.ResultContentLength, call.ResultEvents = old.ResultContent, old.ResultContentLength, old.ResultEvents
+			}
+			calls[i] = call
+		}
+	}
+	fresh.ToolCalls = calls
+	fresh.HasToolUse = len(calls) > 0
+}
+
+// restoreQwenPawContent keeps what a compacted copy of a message dropped.
+func restoreQwenPawContent(old db.Message, fresh *db.Message) {
+	restoreQwenPawToolOutputs(old, fresh)
+	fresh.ThinkingText = joinQwenPawText(old.ThinkingText, db.SanitizeUTF8(fresh.ThinkingText))
+	fresh.HasThinking = fresh.HasThinking || old.HasThinking
+	if old.SourceUUID == "" {
+		return
+	}
+	fresh.Content = joinQwenPawText(old.Content, db.SanitizeUTF8(fresh.Content))
+	fresh.ContentLength = len(fresh.Content)
+}
+
+// joinQwenPawText joins saved and fresh on the lines ending one and starting
+// the other. A value that contains the other replaces it; empty keeps saved.
+func joinQwenPawText(saved, fresh string) string {
+	if strings.Contains(saved, fresh) {
+		return saved
+	}
+	if strings.Contains(fresh, saved) || matchesQwenPawLines(saved, fresh) {
+		return fresh
+	}
+	old, lines := strings.Split(saved, "\n"), strings.Split(fresh, "\n")
+	overlap := min(len(old), len(lines))
+	for overlap > 0 && !slices.Equal(old[len(old)-overlap:], lines[:overlap]) {
+		overlap--
+	}
+	return strings.Join(append(old, lines[overlap:]...), "\n")
+}
+
+func qwenPawFirstMessage(messages []db.Message, fallback *string) *string {
+	for _, m := range messages {
+		if m.Role == "user" && !m.IsSystem && strings.TrimSpace(m.Content) != "" {
+			return new(stringutil.TruncateRunes(m.Content, 300, ""))
+		}
+	}
+	return cloneStringPtr(fallback)
+}
+
+func matchesQwenPawLines(saved, converted string) bool {
+	if saved == converted || saved == "" {
+		return true
+	}
+	lines := strings.Split(saved, "\n")
+	for line := range strings.SplitSeq(converted, "\n") {
+		if line == lines[0] {
+			lines = lines[1:]
+			if len(lines) == 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// QwenPaw 2 saves a sliding window. Keep gaps in the archive, replacing
+// each overlapping message with its latest version.
+func mergeQwenPawHistory(ctx context.Context, candidate Candidate, prior *PriorSession, options ContentOptions) (HistoryResult, error) {
+	fresh := candidate.Messages
+	byID := make(map[string]int, len(fresh))
+	for i, m := range fresh {
+		byID[m.SourceUUID] = i
+	}
+	usageOnly := options.ArchiveContent.UsageOnly()
+	merged := make([]db.Message, 0, max(len(prior.Messages), len(fresh)))
+	next := 0
+	sameToolID := func(a, b db.ToolCall) bool { return a.ToolUseID == b.ToolUseID }
+	for i, old := range prior.Messages {
+		at, found := byID[old.SourceUUID]
+		if old.SourceUUID == "" {
+			at = next + slices.IndexFunc(fresh[next:], func(m db.Message) bool {
+				if old.Timestamp == "" || m.Timestamp != old.Timestamp || m.Role != old.Role {
+					return false
+				}
+				// Only the first 2.x conversion rewrites lines of ID-less rows.
+				return usageOnly || (old.Content == db.SanitizeUTF8(m.Content) || prior.Session.SourceVersion != "qwenpaw-2" && matchesQwenPawLines(old.Content, db.SanitizeUTF8(m.Content))) &&
+					slices.EqualFunc(old.ToolCalls, m.ToolCalls, sameToolID)
+			})
+			found = at >= next
+			// Leave a partial match for a later archived row that matches exactly.
+			if found && !usageOnly {
+				m := fresh[at]
+				content := db.SanitizeUTF8(m.Content)
+				if old.Content != content {
+					found = !slices.ContainsFunc(prior.Messages[i+1:], func(row db.Message) bool {
+						return row.SourceUUID == "" && row.Timestamp == m.Timestamp && row.Role == m.Role && row.Content == content &&
+							slices.EqualFunc(row.ToolCalls, m.ToolCalls, sameToolID)
+					})
+				}
+			}
+			if found {
+				db.SetLegacyPinOrdinal(&fresh[at], old.Ordinal)
+				if fresh[at].Content != old.Content {
+					fresh[at].PriorContent = old.Content
+				}
+			}
+		}
+		if !found {
+			merged = append(merged, old)
+		} else if at >= next {
+			if !usageOnly {
+				restoreQwenPawContent(old, &fresh[at])
+			}
+			merged = append(merged, fresh[next:at+1]...)
+			next = at + 1
+		}
+	}
+	merged = append(merged, fresh[next:]...)
+	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
+	for i := range merged {
+		merged[i].Ordinal = i
+	}
+	candidate.Messages = dropToolResultImagesIfPolicy(merged, options)
+	session := &candidate.Session
+	session.StartedAt = earlierSessionTime(prior.Session.StartedAt, session.StartedAt)
+	session.EndedAt = laterSessionTime(prior.Session.EndedAt, session.EndedAt)
+	session.FirstMessage = qwenPawFirstMessage(merged, cmp.Or(prior.Session.FirstMessage, session.FirstMessage))
+	if usageOnly {
+		// Usage archives omit user rows, so merged rows give only a lower bound.
+		total, users := prior.Session.MessageCount, prior.Session.UserMessageCount
+		for _, m := range fresh {
+			if prior.Session.EndedAt == nil || !sessionTimeAfter(&m.Timestamp, prior.Session.EndedAt) {
+				continue
+			}
+			total++
+			if m.Role == "user" && !m.IsSystem {
+				users++
+			}
+		}
+		session.MessageCount = max(total, session.MessageCount, len(merged))
+		session.UserMessageCount = max(users, session.UserMessageCount)
+		candidate.Parsed.Session.CountsAuthoritative = true
+	}
+	if err := ApplySessionMessageDerivedFieldsContext(ctx, session, merged, usageOnly); err != nil {
+		return HistoryResult{}, err
+	}
+	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
 }

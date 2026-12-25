@@ -11,6 +11,7 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/worktree"
+	"go.kenn.io/kit/fsname"
 )
 
 var (
@@ -67,6 +68,7 @@ func normalizeWorktreeMapping(
 	if layout != "" && layout != WorktreeMappingLayoutPattern {
 		pattern = ""
 	}
+	pathPrefix = fsname.UnquoteWindowsPath(strings.TrimSpace(pathPrefix))
 	rule, err := (worktree.Rule{PathPrefix: pathPrefix, Layout: layout, Project: project, Pattern: pattern}).Normalize()
 	if err != nil {
 		return WorktreeProjectMapping{}, fmt.Errorf("%w: %w", ErrWorktreeMappingInvalid, err)

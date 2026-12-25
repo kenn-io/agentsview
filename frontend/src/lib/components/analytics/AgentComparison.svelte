@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
+  import { formatSecondsDuration } from "../../utils/duration.js";
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import { router } from "../../stores/router.svelte.js";
@@ -16,15 +17,6 @@
     toolsPerMin: number;
     totalToolCalls: number;
     topCategories: string[];
-  }
-
-  function formatDuration(sec: number): string {
-    if (sec <= 0) return "-";
-    if (sec < 1) return `${Math.round(sec * 1000)}ms`;
-    if (sec < 60) return `${sec.toFixed(1)}s`;
-    const m = Math.floor(sec / 60);
-    const s = Math.round(sec % 60);
-    return s > 0 ? `${m}m ${s}s` : `${m}m`;
   }
 
   function formatRate(val: number): string {
@@ -143,7 +135,7 @@
             {formatCount(agent.messages)}
           </span>
           <span class="col-num" role="cell">
-            {formatDuration(agent.turnCycleP50)}
+            {formatSecondsDuration(agent.turnCycleP50)}
           </span>
           <span class="col-num" role="cell">
             {formatRate(agent.msgsPerMin)}
@@ -239,6 +231,10 @@
     width: 72px;
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+
+  .table-row .col-num {
+    white-space: nowrap;
   }
 
   .col-cats {

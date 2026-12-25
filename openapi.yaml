@@ -5221,6 +5221,10 @@ components:
         copilotAICredits:
           format: double
           type: number
+        copilotUnpricedModels:
+          items:
+            type: string
+          type: array
         inputTokens:
           format: int64
           type: integer
@@ -5583,6 +5587,8 @@ components:
           $ref: "#/components/schemas/MoneyMoney"
         priced_model:
           type: string
+        standard_rate_estimate:
+          type: boolean
       required:
         - priced_model
         - matched_pattern
@@ -6381,6 +6387,7 @@ components:
             - diverged
             - shorter_export
             - trashed
+            - unreadable
             - transient
           type: string
         session_id:

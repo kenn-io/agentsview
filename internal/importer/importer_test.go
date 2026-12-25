@@ -167,6 +167,63 @@ func TestImportClaudeAI(t *testing.T) {
 	assert.Len(t, msgs, 2)
 }
 
+// One conversation with an unreadable timestamp is reported by ID and must not
+// keep the conversations after it out of the archive.
+func TestImportClaudeAIContinuesPastUnreadableConversation(t *testing.T) {
+	first := strings.Trim(testConversationsJSON, "[]")
+	second := strings.Replace(first, "import-test-001", "broken", 1)
+	lastChat := strings.Replace(first, "import-test-001", "after", 1)
+	for _, tt := range []struct{ name, date, replacement string }{
+		{"empty created_at", `"2026-02-01T09:00:00.000000Z"`, `""`},
+		{"numeric created_at", `"2026-02-01T09:00:00.000000Z"`, `123`},
+		{"null updated_at", `"2026-02-01T09:15:00.000000Z"`, `null`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := testDB(t)
+			broken := strings.Replace(second, tt.date, tt.replacement, 1)
+			export := "[" + first + "," + broken + "," + lastChat + "]"
+			var last ImportStats
+			stats, err := ImportClaudeAI(t.Context(), d, strings.NewReader(export),
+				&ImportCallbacks{OnProgress: func(s ImportStats) { last = s }})
+			require.NoError(t, err)
+			require.Len(t, stats.Refusals, 1)
+			assert.Equal(t, ImportStats{
+				Imported: 2,
+				Errors:   1,
+				Refusals: []ImportRefusal{{
+					SessionID: "claude-ai:broken", Title: "First Chat",
+					Reason: RefusalUnreadable, Detail: stats.Refusals[0].Detail,
+				}},
+			}, stats)
+			assert.Equal(t, ImportStats{Imported: 2, Errors: 1}, last)
+
+			retry, err := ImportClaudeAI(t.Context(), d, strings.NewReader(export), nil)
+			require.NoError(t, err)
+			assert.Equal(t, ImportStats{Skipped: 2, Errors: 1, Refusals: stats.Refusals}, retry)
+		})
+	}
+}
+
+func TestImportClaudeAICancelAfterUnreadableConversation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, err := ImportClaudeAI(ctx, testDB(t), strings.NewReader(`[{"uuid":"broken","created_at":"bad","chat_messages":[{}]},{}]`),
+		&ImportCallbacks{OnProgress: func(ImportStats) { cancel() }})
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestImportClaudeAICancelBeforeUnreadableConversation(t *testing.T) {
+	first := strings.Trim(testConversationsJSON, "[]")
+	broken := strings.Replace(first, "import-test-001", "broken", 1)
+	broken = strings.Replace(broken, "2026-02-01T09:00:00.000000Z", "", 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stats, err := ImportClaudeAI(ctx, testDB(t), strings.NewReader("["+first+","+broken+"]"),
+		&ImportCallbacks{OnProgress: func(ImportStats) { cancel() }})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Equal(t, ImportStats{Imported: 1}, stats)
+}
+
 func TestImportDuringScopedUpgradeKeepsToolSearch(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
