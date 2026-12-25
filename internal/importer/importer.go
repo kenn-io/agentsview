@@ -959,11 +959,11 @@ func compareSyncedPrefix(
 			if tc.ToolName != in.ToolName || tc.Category != in.Category {
 				return nil, false
 			}
-			if tc.ToolName == "code_interpreter" && in.InputJSON != "" && tc.InputJSON != in.InputJSON {
-				if tc.InputJSON != "" {
+			if in.InputJSON != "" && tc.InputJSON != in.InputJSON {
+				if tc.ToolName == "code_interpreter" && tc.InputJSON != "" {
 					return nil, false
 				}
-				fill = true
+				fill = fill || tc.InputJSON == ""
 			}
 			if emptyToolResult(tc) && !emptyToolResult(in) {
 				fill = true
@@ -978,8 +978,14 @@ func compareSyncedPrefix(
 
 // Older ChatGPT imports kept tool requests as assistant text without a call.
 func missingChatGPTRequest(a, b db.Message) bool {
-	return strings.HasPrefix(b.SessionID, "chatgpt:") && (b.Content == "" || strings.HasSuffix(b.PriorContent, "\n\n"+b.Content)) &&
+	return strings.HasPrefix(b.SessionID, "chatgpt:") && chatGPTTextMoved(b.Content, b.PriorContent) &&
 		len(b.ToolCalls) > len(a.ToolCalls) && db.CompletesStoredText(a.Content, b)
+}
+
+// chatGPTTextMoved reports whether a row's earlier text moved into a tool call,
+// leaving at most the images that followed it.
+func chatGPTTextMoved(content, prior string) bool {
+	return content == "" || strings.HasSuffix(prior, "\n\n"+content)
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {

@@ -140,6 +140,41 @@ func TestChatGPTTranscriptsKeepsArchivedRequest(t *testing.T) {
 	}
 }
 
+func TestChatGPTTranscriptsExtendsGrownReplyWithCode(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Cats"},
+		chatGPTNodeSpec{"assistant", "text", "Looking"},
+	)
+	grown := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Cats"},
+		chatGPTNodeSpec{"assistant", "text", "Looking now"},
+		chatGPTNodeSpec{"tool", "code", "print(42)"},
+	)
+	// An export re-import never adds calls to a reply; sync does.
+	for mode, calls := range map[string]int{"import": 0, "sync": 1} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newChatGPTReplaceFixture(t, old)
+			f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+			if mode == "import" {
+				f.write(t, grown)
+				assert.Zero(t, f.importWith(t, f.d).Errors)
+			} else {
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(grown, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Zero(t, stats.Errors)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Cats", "Looking now"}, messageContents(rows))
+			assert.Len(t, rows[1].ToolCalls, calls)
+		})
+	}
+}
+
 func TestChatGPTRecoverAttachments(t *testing.T) {
 	const id = "chatgpt:" + chatGPTSyncID
 	old := chatGPTChainConvID(chatGPTSyncID,

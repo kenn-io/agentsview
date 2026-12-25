@@ -3462,3 +3462,44 @@ func TestImportChatGPTGrownReplyGainsNoCall(t *testing.T) {
 	require.Equal(t, []string{"Cats", "Looking now"}, messageContents(rows))
 	assert.Empty(t, rows[1].ToolCalls)
 }
+
+// A full-storage re-import restores request inputs the transcripts policy
+// dropped, and keeps inputs already stored.
+func TestImportChatGPTRestoresRequestInputs(t *testing.T) {
+	t.Parallel()
+	conv := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Plan lunch"},
+		chatGPTNodeSpec{"assistant", "code", "lunch"},
+		chatGPTNodeSpec{"assistant", "text", "User is vegetarian."},
+		chatGPTNodeSpec{"assistant", "text", "Done."},
+	)
+	conv = strings.Replace(conv, `"content":{"content_type":"code"`, `"recipient":"web","content":{"content_type":"code"`, 1)
+	conv = strings.Replace(conv, `"content":{"content_type":"text","parts":["User`, `"recipient":"bio","content":{"content_type":"text","parts":["User`, 1)
+	f := newChatGPTReplaceFixture(t, "[]")
+	inputs := func() []string {
+		rows, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+		require.NoError(t, err)
+		require.Len(t, rows, 4)
+		require.Len(t, rows[1].ToolCalls, 1)
+		require.Len(t, rows[2].ToolCalls, 1)
+		return []string{rows[1].ToolCalls[0].InputJSON, rows[2].ToolCalls[0].InputJSON}
+	}
+	f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+	f.write(t, conv)
+	require.Equal(t, 1, f.importWith(t, f.d).Imported)
+	require.Equal(t, []string{"", ""}, inputs())
+
+	// A handle never loosens its policy, so full storage needs a new one.
+	full, err := db.Open(t.Context(), f.d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, full.Close()) })
+	f.d = full
+	assert.Equal(t, 1, f.importWith(t, f.d).Updated)
+	restored := []string{`{"text":"lunch"}`, `{"text":"User is vegetarian."}`}
+	assert.Equal(t, restored, inputs())
+	assert.Equal(t, 1, f.importWith(t, f.d).Skipped)
+
+	f.write(t, strings.Replace(conv, `"text":"lunch"`, `"text":"dinner"`, 1))
+	assert.Equal(t, 1, f.importWith(t, f.d).Skipped)
+	assert.Equal(t, restored, inputs())
+}

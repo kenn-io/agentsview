@@ -491,7 +491,7 @@ func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage
 	for i := range incoming {
 		message := &incoming[i]
 		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
-		if !ok || len(message.ToolCalls) == 0 || message.Content != "" && len(message.ToolCalls) <= len(stored.ToolCalls) ||
+		if !ok || len(message.ToolCalls) == 0 || !chatGPTTextMoved(message.Content, message.PriorContent) ||
 			!db.CompletesStoredText(stored.Content, db.Message{Content: message.Content, PriorContent: message.PriorContent}) {
 			continue
 		}
