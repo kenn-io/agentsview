@@ -36,7 +36,6 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 			func(i int) string { return testjsonl.CodexMsgJSON("user", fmt.Sprintf("prompt %d", i), at) },
 		},
 		{parser.AgentPi, "encoded-cwd/" + id + ".jsonl", "pi:" + id, piHeader, piPrompt},
-		{parser.AgentOMP, "encoded-cwd/" + id + ".jsonl", "omp:" + id, piHeader, piPrompt},
 		{
 			parser.AgentQwen, "project/chats/" + id + ".jsonl", "qwen:" + id, "",
 			func(i int) string {
@@ -134,5 +133,88 @@ func TestSyncKeepsLongerCopyOfSessionInTwoRoots(t *testing.T) {
 				assert.GreaterOrEqual(t, count(), 7, "after the other file was shortened")
 			})
 		}
+	}
+}
+
+// A file that did not change is not parsed again, whether its copy won or lost.
+func TestSyncParsesUnchangedCopiesOnce(t *testing.T) {
+	t.Parallel()
+	const id = "0198c0de-0000-7000-8000-000000004714"
+	live, backup := t.TempDir(), t.TempDir()
+	write := func(root string, prompts int) {
+		t.Helper()
+		lines := []string{fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-01-01T00:00:00Z","cwd":"/workspace/app"}`, id)}
+		for i := range prompts {
+			lines = append(lines, fmt.Sprintf(`{"type":"message","id":"m%d","message":{"role":"user","content":[{"type":"text","text":"prompt %d"}]}}`, i, i))
+		}
+		path := filepath.Join(root, "encoded-cwd", id+".jsonl")
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600))
+	}
+	write(live, 8)
+	write(backup, 2)
+	database := openTestDB(t)
+	cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {live, backup}}, Machine: "local"}
+	engine := NewEngine(t.Context(), database, cfg)
+	t.Cleanup(func() { engine.Close() })
+	engine.SyncAll(t.Context(), nil)
+	engine.SyncAll(t.Context(), nil)
+	assert.Equal(t, 2, engine.SyncAll(t.Context(), nil).Skipped, "third pass")
+
+	engine.Close()
+	engine = NewEngine(t.Context(), database, cfg)
+	assert.Equal(t, 2, engine.SyncAll(t.Context(), nil).Skipped, "after a restart")
+
+	write(backup, 9)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	msgs, err := database.GetAllMessages(t.Context(), "pi:"+id)
+	require.NoError(t, err)
+	assert.Len(t, msgs, 9, "a changed copy is read again")
+}
+
+// Editing a prompt in VS Code Copilot removes the later ones, so a copy from
+// before the edit has more messages and is still the older one.
+func TestSyncFollowsEditedChatDespiteLongerCopy(t *testing.T) {
+	t.Parallel()
+	for _, rebuild := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rebuild %t", rebuild), func(t *testing.T) {
+			t.Parallel()
+			live, backup := t.TempDir(), t.TempDir()
+			tick := time.Now().Add(-time.Hour)
+			write := func(root string, prompts ...string) string {
+				t.Helper()
+				var requests []string
+				for i, prompt := range prompts {
+					requests = append(requests, fmt.Sprintf(`{"requestId":"r%d","message":{"text":%q},"response":[],"timestamp":%d}`, i, prompt, 1704103200000+i))
+				}
+				path := filepath.Join(root, "workspaceStorage", "abc123", "chatSessions", "chat.json")
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"sessionId":"chat","creationDate":1704103200000,"lastMessageDate":1704103260000,"requests":[`+strings.Join(requests, ",")+`]}`), 0o600))
+				tick = tick.Add(time.Minute)
+				require.NoError(t, os.Chtimes(path, tick, tick))
+				return path
+			}
+			database := openTestDB(t)
+			engine := NewEngine(t.Context(), database, EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentVSCodeCopilot: {live, backup}}, Machine: "local",
+			})
+			t.Cleanup(engine.Close)
+			write(live, "one", "two", "three", "four")
+			engine.SyncAll(t.Context(), nil)
+			engine.SyncPaths([]string{write(backup, "one", "two", "three", "four")})
+
+			write(live, "one", "edited")
+			if rebuild {
+				engine.ResyncAll(t.Context(), nil)
+			}
+			engine.SyncPaths([]string{write(live, "one", "edited", "next")})
+			msgs, err := database.GetAllMessages(t.Context(), "vscode-copilot:chat")
+			require.NoError(t, err)
+			var texts []string
+			for _, msg := range msgs {
+				texts = append(texts, msg.Content)
+			}
+			assert.Equal(t, []string{"one", "edited", "next"}, texts)
+		})
 	}
 }

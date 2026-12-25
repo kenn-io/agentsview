@@ -1739,13 +1739,18 @@ func preferCodexSource(candidate, current SourceRef) bool {
 	if cand.Layout != curr.Layout {
 		return cand.Layout == CodexLayoutDated
 	}
+	if candidate.Provider == AgentCodex {
+		if larger, compared := LargerRolloutCopy(candidate.DisplayPath, current.DisplayPath); compared {
+			return larger
+		}
+	}
 	return preferCodexRolloutPath(candidate.DisplayPath, current.DisplayPath)
 }
 
 // preferCodexRolloutPath orders two files of one session within a layout:
 // the plain rollout before the compressed one, because Codex appends to the
-// plain file and unpacks a resumed thread back to it, then the larger of two
-// copies in different folders, then the lexically smaller path.
+// plain file and unpacks a resumed thread back to it, then the lexically
+// smaller path.
 // This is representation precedence. A suffix alone does not establish which
 // of two independently imported copies has newer content; Codex compression
 // does not create divergent copies across configured roots.
@@ -1754,9 +1759,6 @@ func preferCodexRolloutPath(candidate, current string) bool {
 	currCompressed := isCompressedCodexRolloutPath(current)
 	if candCompressed != currCompressed {
 		return !candCompressed
-	}
-	if larger, compared := LargerRolloutCopy(candidate, current); compared {
-		return larger
 	}
 	return candidate < current
 }

@@ -6179,8 +6179,10 @@ func (e *Engine) reconciliationCandidate(ctx context.Context,
 		// Match discovery: dated layout, then plain rollout, then the larger
 		// copy, then path.
 		preference2 = boolPreference(!strings.HasSuffix(path, ".jsonl.zst"))
-		if info, err := os.Stat(statPath); err == nil {
-			preference3 = info.Size()
+		if appendOnlyTranscripts(agent) {
+			if info, err := os.Stat(statPath); err == nil {
+				preference3 = info.Size()
+			}
 		}
 	}
 	if isOpenCodeFormatAgent(agent) && !claudeFormat {
@@ -12304,8 +12306,7 @@ type writeBatchOutcome struct {
 	writtenMessages int
 	failedSessions  int
 	cwdFiltered     int
-	// longerCopiesKept counts rebuild writes left out for a longer copy in the
-	// original archive.
+	// longerCopiesKept counts writes left out for a longer copy in the archive.
 	longerCopiesKept int
 	written          []bool
 	// resolved includes actual writes plus user-excluded or trashed sessions.
@@ -12758,6 +12759,8 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				outcome.cwdFiltered++
 			case sessionWriteLongerCopyKept:
 				outcome.longerCopiesKept++
+				outcome.resolved[i] = true
+				e.cacheLongerCopyKept(pw)
 			case sessionWritePreservedNeedsFullReparse:
 				if err := e.markPreservedTruncatedClaudeForFullReparse(
 					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
@@ -13063,29 +13066,25 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	candidate.Messages, _ = e.projectToolResultImagesForPrepare(candidate.Messages)
 	s, msgs := candidate.Session, candidate.Messages
-	// Claude-format agents compare their copies during discovery, and OpenClaw
-	// ranks its files, where a shorter one can be preferred on purpose. Agents
-	// whose files can share a session ID store each file on its own.
-	if !isClaudeFormatAgent(pw.sess.Agent) && pw.sess.Agent != parser.AgentOpenClaw &&
-		!parser.SharesSessionIDs(pw.sess.Agent) {
-		s.KeepLongerCopy()
-	}
 	if err := e.applyRemoteRewritesContext(ctx, &s, msgs); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	if e.archiveStore != nil {
-		// A rebuild writes to an empty database, so ask the original archive
-		// about a copy whose file is gone. It is carried over when no file
-		// writes the session. A file that still exists is read by this rebuild
-		// and compared when it is written, except that Codex discovery reads
-		// only one of several copies.
-		stored, err := e.archiveStore.GetSessionFull(ctx, s.ID)
+	if appendOnlyTranscripts(pw.sess.Agent) {
+		s.KeepLongerCopy()
+		stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}
 		if stored != nil && stored.FilePath != nil &&
 			s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
-			if _, gone := e.storedFileGone(*stored.FilePath); gone || isCodexFormatAgent(pw.sess.Agent) {
+			// A rebuild reads every file again, so there the archive decides
+			// only for a longer copy whose file is gone. Codex discovery reads
+			// one of several copies, so its longer one may not come up again.
+			kept := e.archiveStore == nil || pw.sess.Agent == parser.AgentCodex
+			if !kept {
+				_, kept = e.storedFileGone(*stored.FilePath)
+			}
+			if kept {
 				return preparedSessionWrite{}, sessionWriteLongerCopyKept, nil
 			}
 		}
@@ -14092,6 +14091,8 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 					outcome.cwdFiltered++
 				case sessionWriteLongerCopyKept:
 					outcome.longerCopiesKept++
+					outcome.resolved[pendingIndex] = true
+					e.cacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:
 					if err := e.markPreservedTruncatedClaudeForFullReparse(
 						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),

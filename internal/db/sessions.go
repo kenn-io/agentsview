@@ -46,16 +46,11 @@ func (s *Session) KeepLongerCopy() { s.keepLongerCopy = true }
 
 // YieldsTo reports whether a write that keeps the longer copy leaves the stored
 // one in place: it has more messages and comes from a file with the same name
-// in another folder. Counts from another parser version are not comparable. A
-// session inside a database, whose path ends with "#" and its ID, never yields:
-// the database is not a copy of that one session.
+// in another folder. Counts from another parser version are not comparable.
 func (s Session) YieldsTo(storedPath string, storedMessages, storedDataVersion int) bool {
-	if !s.keepLongerCopy || s.FilePath == nil || storedDataVersion != dataVersion ||
-		storedMessages <= s.MessageCount || storedPath == *s.FilePath {
-		return false
-	}
-	name := sourceFileName(*s.FilePath)
-	return name == sourceFileName(storedPath) && !strings.Contains(name, "#")
+	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == dataVersion &&
+		storedMessages > s.MessageCount && storedPath != *s.FilePath &&
+		sourceFileName(storedPath) == sourceFileName(*s.FilePath)
 }
 
 // sourceFileName returns the last element of a path from any operating system.

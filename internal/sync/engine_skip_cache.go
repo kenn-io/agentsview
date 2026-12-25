@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -349,6 +350,50 @@ func (e *Engine) shouldCacheSkip(
 }
 
 const sourceHashSkipMarker = "?source_hash="
+
+// longerCopySkipMarker keys the entry of a file that lost to a longer copy.
+const longerCopySkipMarker = "?longer_copy"
+
+// appendOnlyTranscripts reports whether an agent only ever adds to a session
+// file, rewinds and compactions included, so that of two copies the one with
+// more messages is the newer one. Other agents can drop messages from a file:
+// VS Code Copilot when a prompt is edited, Oh My Pi when it discards a failed
+// reply (discardEntryDurably in can1357/oh-my-pi at 197d70f47b60).
+//
+// Checked in the producers' sources on 2026-12-25:
+//   - Codex appends to a rollout, and a rollback is a record: rollout/src/recorder.rs
+//     in openai/codex at f8cc658d4616.
+//   - Pi rewrites a file only to upgrade its version, which keeps all messages:
+//     core/session-manager.ts in earendil-works/pi at 0c50accd9388.
+//   - Qwen Code never rewrites a chat, and a rewind is a record:
+//     services/chatRecordingService.ts in QwenLM/qwen-code at eca367e6527f.
+func appendOnlyTranscripts(agent parser.AgentType) bool {
+	return agent == parser.AgentCodex || agent == parser.AgentPi || agent == parser.AgentQwen
+}
+
+// cacheLongerCopyKept remembers a file whose session has a longer copy in the
+// archive. No stored row has its path, so the checks that compare a file with
+// its row would parse it again on every pass.
+func (e *Engine) cacheLongerCopyKept(pw pendingWrite) {
+	file := pw.sess.File
+	e.cacheSkip(providerAgentSkipCacheKey(file.Path, pw.sess.Agent)+longerCopySkipMarker, file.Mtime)
+}
+
+// longerCopyKept reports whether file lost to a longer copy before and has not
+// changed since. A rebuild has to compare its copies again.
+func (e *Engine) longerCopyKept(file parser.DiscoveredFile) bool {
+	if !appendOnlyTranscripts(file.Agent) || e.archiveStore != nil || e.forceParseBypassesCache(file) {
+		return false
+	}
+	e.skipMu.RLock()
+	mtime, cached := e.skipCache[providerAgentSkipCacheKey(file.Path, file.Agent)+longerCopySkipMarker]
+	e.skipMu.RUnlock()
+	if !cached {
+		return false
+	}
+	info, err := os.Stat(file.Path)
+	return err == nil && info.ModTime().UnixNano() == mtime
+}
 
 // normalizeSourceHashSkipCache performs the one archive-sized pass needed to
 // repair legacy duplicate source-hash entries and build the watcher-time
