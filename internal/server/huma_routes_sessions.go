@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -1844,8 +1845,10 @@ func (s *Server) humaUploadSession(
 		return nil, apiError(http.StatusBadRequest,
 			fmt.Sprintf("parsing session: %v", err))
 	}
-	if len(results) == 0 {
-		return nil, apiError(http.StatusBadRequest, "no sessions parsed from upload")
+	if !slices.ContainsFunc(results, func(result parser.ParseResult) bool {
+		return len(result.Messages) > 0
+	}) {
+		return nil, apiError(http.StatusBadRequest, "no Claude Code messages found in upload")
 	}
 	stem := strings.TrimSuffix(safeName, ".jsonl")
 	if results[0].Session.ID != stem && parser.IsValidSessionID(results[0].Session.ID) {
@@ -1856,7 +1859,10 @@ func (s *Server) humaUploadSession(
 	}
 	writes := make([]db.SessionBatchWrite, len(results))
 	for i, pr := range results {
-		writes[i] = sessionBatchWriteFromParsed(pr.Session, pr.Messages)
+		writes[i], err = sessionBatchWriteFromParsed(ctx, pr.Session, pr.Messages)
+		if err != nil {
+			return nil, err
+		}
 		writes[i].RejectMessageCountDecrease = !in.AllowShorter
 		writes[i].KeepTrashedCopyOnlyOnPinLoss = true
 	}
@@ -1901,7 +1907,7 @@ func (s *Server) humaUploadSession(
 	if s.broadcaster != nil {
 		s.broadcaster.Emit("sessions")
 	}
-	main := results[0]
+	main := writes[0]
 	return &jsonOutput[uploadSessionResponse]{
 		Body: uploadSessionResponse{
 			SessionID: main.Session.ID,
