@@ -374,7 +374,7 @@ rows it touches, and their classification can change or disappear. So
 `replaceSessionMessagesTx` and `applySessionMessageDiffTx` journal the session
 with `journalConversationToolSessionTx` whenever they rebuild tool call rows. A
 new write path that changes a summary input without advancing the transcript
-revision needs the same call. Do not add row triggers on `tool_calls` inserts or
+revision needs the same call. Add no journal triggers on `tool_calls` inserts or
 deletes. A change to a session's project reference is not journaled; its session
 change reports it. The subagent triggers on `sessions` read `tool_calls`, so a
 migration that rebuilds `tool_calls` must drop the `conversation_tool_*`
