@@ -1,9 +1,0 @@
-{
-  "version": 243,
-  "digest": "56c461eafda75e05ee108a12ced52a917540a564bd83f2e62fb7cd00a8dd30af",
-  "providers": {
-    "copilot": {
-      "session-state/resumed.jsonl": "a2357c3e3f2822a649220f3d1f2c270d9bfb1ed47f67e14adcf4558a029435e0"
-    }
-  }
-}
