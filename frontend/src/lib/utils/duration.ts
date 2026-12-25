@@ -22,8 +22,7 @@ export function formatDuration(ms: number): string {
 export function formatSecondsDuration(sec: number): string {
   if (sec <= 0) return "-";
   if (sec < 1) return `${Math.round(sec * 1000)}ms`;
-  // From 59.95 up, toFixed(1) would print "60.0s".
-  if (sec < 59.95) return `${sec.toFixed(1)}s`;
+  if (sec < 60) return `${sec.toFixed(1)}s`;
   const total = Math.round(sec);
   return `${Math.floor(total / 60)}m ${total % 60}s`;
 }

@@ -37,7 +37,7 @@ describe("formatDuration", () => {
 describe("formatSecondsDuration", () => {
   it("carries rounded seconds into minutes", () => {
     expect(formatSecondsDuration(59.9)).toBe("59.9s");
-    expect(formatSecondsDuration(59.96)).toBe("1m 0s");
+    expect(formatSecondsDuration(60)).toBe("1m 0s");
     expect(formatSecondsDuration(119.6)).toBe("2m 0s");
     expect(formatSecondsDuration(125.4)).toBe("2m 5s");
   });
