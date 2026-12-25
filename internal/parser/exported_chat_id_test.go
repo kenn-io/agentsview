@@ -14,7 +14,8 @@ func TestChatExportsSkipDamagedConversationIDs(t *testing.T) {
 		return `{"uuid":"` + id + `","name":"n","created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z","chat_messages":[{"uuid":"m1","sender":"human","text":"hello","created_at":"2026-01-02T03:04:05Z"}]}`
 	}
 	var got []string
-	err := (&claudeAIImportOnlyProvider{}).ParseClaudeAIExport(strings.NewReader("["+claude("ab")+","+claude(`a\u0000b`)+","+claude("cd")+"]"), func(r ParseResult) error {
+	err := (&claudeAIImportOnlyProvider{}).ParseClaudeAIExport(strings.NewReader("["+claude("ab")+","+claude(`a\u0000b`)+","+claude("cd")+"]"), func(r ParseResult, err error) error {
+		require.NoError(t, err)
 		got = append(got, r.Session.ID)
 		return nil
 	})
