@@ -2252,21 +2252,7 @@ func genAIEffectivePricingRow(
 // FallbackRateMap converts the embedded fallback pricing into rates keyed by
 // model pattern, tagged as embedded.
 func FallbackRateMap() map[string]export.ModelRates {
-	fallback := pricingpkg.FallbackPricing()
-	out := make(map[string]export.ModelRates, len(fallback))
-	for _, p := range fallback {
-		rates := export.ModelRates{
-			InputPerMTok:        p.InputPerMTok,
-			OutputPerMTok:       p.OutputPerMTok,
-			CacheWritePerMTok:   p.CacheCreationPerMTok,
-			CacheWrite1hPerMTok: p.CacheCreation1hPerMTok,
-			CacheReadPerMTok:    p.CacheReadPerMTok,
-			Source:              export.PricingRowSourceEmbedded,
-			Bands:               catalogPricingBands(p.Bands),
-		}
-		out[p.ModelPattern] = rates
-	}
-	return out
+	return export.FallbackRateMap()
 }
 
 // ModelPricingRates converts a stored pricing row to rates. An unparseable
@@ -2288,21 +2274,6 @@ func ModelPricingRates(p ModelPricing) export.ModelRates {
 		UpdatedAt:           updatedAt,
 		Bands:               storedPricingBands(p.Bands),
 	}
-}
-
-func catalogPricingBands(bands []pricingpkg.PricingBand) []export.PricingBand {
-	out := make([]export.PricingBand, len(bands))
-	for i, band := range bands {
-		out[i] = export.PricingBand{
-			AboveInputTokens:    band.AboveInputTokens,
-			InputPerMTok:        band.InputPerMTok,
-			OutputPerMTok:       band.OutputPerMTok,
-			CacheWritePerMTok:   band.CacheCreationPerMTok,
-			CacheWrite1hPerMTok: band.CacheCreation1hPerMTok,
-			CacheReadPerMTok:    band.CacheReadPerMTok,
-		}
-	}
-	return out
 }
 
 func storedPricingBands(bands []PricingBand) []export.PricingBand {
