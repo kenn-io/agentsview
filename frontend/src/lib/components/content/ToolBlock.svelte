@@ -165,17 +165,6 @@
       && bashCommandText(inputParams) !== null));
   let commandHtml = $state<string | null>(null);
   let subagentSessionId = $derived(isTask ? toolCall?.subagent_session_id ?? null : null);
-  const CONTENT_PREVIEW_LINES = 20;
-  let displayContent = $derived.by(() => {
-    const raw = scriptCommands ?? resolvedInput.text;
-    if (!raw) return { text: "", isLong: false };
-    const lines = raw.split("\n");
-    const isLong = lines.length > CONTENT_PREVIEW_LINES;
-    return { text: isLong && !contentFullyExpanded ? lines.slice(0, CONTENT_PREVIEW_LINES).join("\n") : raw,
-      isLong, totalLines: lines.length };
-  });
-  let showAllLinesLabel = $derived(displayContent.isLong
-    ? m.tool_block_show_all_lines({ count: displayContent.totalLines ?? 0 }) : "");
   let isDiff = $derived(resolvedInput.text.startsWith("--- a/") || resolvedInput.text.startsWith("@@"));
   let diffLines = $derived(isDiff ? resolvedInput.text.split("\n") : []);
   // The file fields and a leading @@ hunk header share one muted strip.
@@ -186,6 +175,21 @@
       && (diffLines[0]?.startsWith("@@") ?? false),
   );
   let bodyDiffLines = $derived(mergeHunk ? diffLines.slice(1) : diffLines);
+  const CONTENT_PREVIEW_LINES = 20;
+  // A diff scrolls inside its own box, so its preview can run longer.
+  const DIFF_PREVIEW_LINES = 200;
+  let displayContent = $derived.by(() => {
+    const raw = scriptCommands ?? resolvedInput.text;
+    if (!raw) return { text: "", lines: [], isLong: false, totalLines: 0 };
+    const diffBody = !!fallbackContent && isDiff;
+    const lines = diffBody ? bodyDiffLines : raw.split("\n");
+    const limit = diffBody ? DIFF_PREVIEW_LINES : CONTENT_PREVIEW_LINES;
+    const isLong = lines.length > limit;
+    const shown = isLong && !contentFullyExpanded ? lines.slice(0, limit) : lines;
+    return { text: shown.join("\n"), lines: shown, isLong, totalLines: lines.length };
+  });
+  let showAllLinesLabel = $derived(displayContent.isLong
+    ? m.tool_block_show_all_lines({ count: displayContent.totalLines }) : "");
 
   $effect(() => {
     const source = displayContent.text;
@@ -267,20 +271,20 @@
     {#if taskPrompt}
       <pre class="tool-content" {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "x" })}>{taskPrompt}</pre>
     {:else if fallbackContent && isDiff}
-      <pre class="diff-view" class:after-strip={!!metaTags} {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "both" })}>{#each bodyDiffLines as line, index}<span class="diff-line {line.startsWith('@@') ? 'diff-hunk' : line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-del' : 'diff-ctx'}">{line}</span>{index < bodyDiffLines.length - 1 ? "\n" : ""}{/each}</pre>
+      <pre class="diff-view" class:after-strip={!!metaTags} {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "both" })}>{#each displayContent.lines as line, index}<span class="diff-line {line.startsWith('@@') ? 'diff-hunk' : line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-del' : 'diff-ctx'}">{line}</span>{index < displayContent.lines.length - 1 ? "\n" : ""}{/each}</pre>
     {:else if displayContent.text}
       {#if isCommand}
         <pre class="tool-content tool-command" {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "x" })}><code>{#if commandHtml !== null}{@html commandHtml}{:else}{displayContent.text}{/if}</code></pre>
       {:else}
         <pre class="tool-content" {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "x" })}>{displayContent.text}</pre>
       {/if}
-      {#if displayContent.isLong}
-        <button class="show-more-btn" onclick={(e) => {
-          e.stopPropagation();
-          userContentFullyExpanded = !contentFullyExpanded;
-          contentOverrideSeq = inSessionSearch.navigationRevision;
-        }}>{contentFullyExpanded ? m.tool_block_show_less() : showAllLinesLabel}</button>
-      {/if}
+    {/if}
+    {#if !taskPrompt && displayContent.isLong}
+      <button class="show-more-btn" onclick={(e) => {
+        e.stopPropagation();
+        userContentFullyExpanded = !contentFullyExpanded;
+        contentOverrideSeq = inSessionSearch.navigationRevision;
+      }}>{contentFullyExpanded ? m.tool_block_show_less() : showAllLinesLabel}</button>
     {/if}
     {#if toolCall?.result_content}
       <div class="output-header-row" class:with-hint={!outputCollapsed && !!sourceTextForSearch}>

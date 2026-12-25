@@ -1812,3 +1812,51 @@ func TestTermsAcrossAttachedText(t *testing.T) {
 	require.Len(t, got.Matches, 1)
 	assert.Equal(t, [2]int{0, 2}, got.Matches[0].OrdinalRange)
 }
+
+func TestSearchContentSubstringFoldCycle(t *testing.T) {
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "ΦΩΣ STRASSE"}})
+	for _, session := range []string{"", "demo"} {
+		for _, pattern := range []string{"ϕως", "ſtrasse"} {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, SessionID: session})
+			require.NoError(t, err)
+			assert.Len(t, page.Matches, 1, "pattern %q, session %q", pattern, session)
+		}
+	}
+}
+
+func TestSearchContentSubstringUnicodeCase(t *testing.T) {
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Привет Ärger HELLO ΚΟΣΜΟΣ ΛΌΓΟΣ IŞIK"}})
+	for _, pattern := range []string{"привет", "ärger", "hello", "κοσμος", "λόγος"} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern})
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, 1, pattern)
+	}
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "ışık", SessionID: "demo"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
+}
+
+func TestSubstringContainsPredicateSQLite(t *testing.T) {
+	d := testDB(t)
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	positive := substringContainsPredicate(b, "input", "CAFÉ")
+	negative := substringContainsPredicate(b, "result", "CAFÉ")
+	var found, absent bool
+	err := d.getReader().QueryRowContext(t.Context(), "SELECT "+positive+", NOT "+negative+" FROM (SELECT NULL AS input, NULL AS result)", b.Args()...).Scan(&found, &absent)
+	require.NoError(t, err)
+	assert.False(t, found)
+	assert.True(t, absent)
+
+	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
+	predicate := substringContainsPredicate(b, "body", "数据istanbul")
+	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	require.NoError(t, err)
+	assert.False(t, found)
+	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
+	predicate = termsContainsPredicate(b, "body", "数据istanbul")
+	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	require.NoError(t, err)
+	assert.True(t, found)
+}
