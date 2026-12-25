@@ -43,10 +43,19 @@ func projectBranchFilter(project, projectKey, branch string) (string, error) {
 }
 
 // rejectBlankFilters refuses a filter set to a blank value, such as one from an
-// unset shell variable, which would otherwise widen the command.
+// unset shell variable, which would otherwise widen the command. A value made of
+// only commas and spaces names nothing, so it is blank too.
 func rejectBlankFilters(cmd *cobra.Command, names ...string) error {
 	if err := cliflag.RejectBlank(cmd, names...); err != nil {
 		return cliValidationError(err, commandHelpHint(cmd))
+	}
+	for _, name := range names {
+		flag := cmd.Flags().Lookup(name)
+		if flag.Changed && strings.Trim(flag.Value.String(), ", \t") == "" {
+			return cliValidationError(
+				fmt.Errorf("invalid --%s: blank value", name), commandHelpHint(cmd),
+			)
+		}
 	}
 	return nil
 }
@@ -545,20 +554,14 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if cmd.Flags().Changed("agent") && agent == "" {
-				return errors.New("--agent must not be empty")
+			if err := rejectBlankFilters(cmd, "agent", "project", "first-message", "id"); err != nil {
+				return err
 			}
 			if cmd.Flags().Changed("before") && !timeutil.IsValidDate(before) {
 				return cliValidationError(
 					fmt.Errorf("invalid --before %q", before),
 					"use a valid calendar date as YYYY-MM-DD",
 				)
-			}
-			if cmd.Flags().Changed("project") && project == "" {
-				return errors.New("--project must not be empty")
-			}
-			if cmd.Flags().Changed("first-message") && firstMessage == "" {
-				return errors.New("--first-message must not be empty")
 			}
 			var mm *int
 			if maxMessages != -1 {
@@ -844,7 +847,7 @@ func newActivityReportCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if err := rejectBlankFilters(cmd,
 				"project", "branch", "agent", "machine", "sessions-bucket-start",
-				"sessions-bucket-end",
+				"sessions-bucket-end", "date", "from", "to", "preset",
 			); err != nil {
 				return err
 			}

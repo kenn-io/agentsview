@@ -226,6 +226,7 @@ func newExportSessionsCommand() *cobra.Command {
 			if err := rejectBlankFilters(cmd,
 				"project", "exclude-project", "machine", "agent", "date", "date-from",
 				"date-to", "active-since", "git-branch", "outcome", "health-grade",
+				"start-folder",
 			); err != nil {
 				return err
 			}
@@ -353,9 +354,6 @@ func startExportDaemon(ctx context.Context, cfg *config.Config) (*DaemonRuntime,
 func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 	if err := validateSessionFilters(cfg.Date, cfg.DateFrom, cfg.DateTo, cfg.ActiveSince, cfg.Outcome, cfg.HealthGrade); err != nil {
 		return err
-	}
-	if slices.Contains(cfg.StartFolderFilter, "") {
-		return errors.New("--start-folder cannot be empty")
 	}
 	if cmd.Flags().Changed("fields") {
 		for _, opt := range []struct{ flag, field string }{

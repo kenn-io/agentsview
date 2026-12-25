@@ -196,7 +196,7 @@ func newInsightGenerateCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "project"); err != nil {
+			if err := rejectBlankFilters(cmd, "project", "session-id"); err != nil {
 				return err
 			}
 			tr, token, err := resolveInsightTransport(cmd)

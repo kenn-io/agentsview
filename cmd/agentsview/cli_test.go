@@ -122,12 +122,14 @@ func TestPruneCommandRejectsEmptyFilters(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"agent only", []string{"--agent="}, "--agent must not be empty"},
-		{"agent with project", []string{"--agent=", "--project", "project-a"}, "--agent must not be empty"},
-		{"project only", []string{"--project="}, "--project must not be empty"},
-		{"project with before", []string{"--project=", "--before", "2027-01-01", "--yes"}, "--project must not be empty"},
-		{"first message only", []string{"--first-message="}, "--first-message must not be empty"},
-		{"first message with project", []string{"--first-message=", "--project", "project-a"}, "--first-message must not be empty"},
+		{"spaces agent", []string{"--agent=  "}, "invalid --agent: blank value"},
+		{"empty id", []string{"--id="}, "invalid --id: blank value"},
+		{"agent only", []string{"--agent="}, "invalid --agent: blank value"},
+		{"agent with project", []string{"--agent=", "--project", "project-a"}, "invalid --agent: blank value"},
+		{"project only", []string{"--project="}, "invalid --project: blank value"},
+		{"project with before", []string{"--project=", "--before", "2027-01-01", "--yes"}, "invalid --project: blank value"},
+		{"first message only", []string{"--first-message="}, "invalid --first-message: blank value"},
+		{"first message with project", []string{"--first-message=", "--project", "project-a"}, "invalid --first-message: blank value"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			called := false

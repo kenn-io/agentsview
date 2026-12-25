@@ -18,18 +18,21 @@ func TestCommandsRefuseBlankFilters(t *testing.T) {
 	for _, tt := range []struct{ command, flags string }{
 		{"session list", sessions + " project-key branch since outcome health-grade model label pr"},
 		{"session search x", sessions + " project-key branch since in tool operation scope exclude-session"},
-		{"export sessions", sessions + " git-branch outcome health-grade"},
+		{"export sessions", sessions + " git-branch outcome health-grade start-folder"},
 		{"secrets scan", "project agent date-from date-to"},
 		{"secrets list", "project agent date-from date-to rule"},
 		{"insight list", "type project date-from date-to"},
-		{"insight generate", "project"},
+		{"insight generate", "project session-id"},
+		{"embeddings activate 1", "store"},
+		{"embeddings retire 1", "store"},
+		{"replica pg vectors drop 1", "target"},
 		{"report usage daily", "since until agent"},
 		{"report usage statusline", "agent"},
-		{"report activity", "project branch agent machine sessions-bucket-start sessions-bucket-end"},
+		{"report activity", "project branch agent machine sessions-bucket-start sessions-bucket-end date from to preset"},
 		{"report stats", "since until agent include-project exclude-project"},
 		{"source cursor sync-usage", "since until"},
 		{"friction run", "date"},
-		{"friction digest", "from to"},
+		{"friction digest", "date from to"},
 		{"friction findings", "date kind session"},
 		{"friction patterns", "kind since"},
 		{"friction groups", "session"},
@@ -65,6 +68,21 @@ func TestCommandsRefuseBlankFilters(t *testing.T) {
 		t.Run("replica pg raw-parity --"+flag, func(t *testing.T) {
 			other := map[string]string{"machine": "--device=x", "device": "--machine=x"}[flag]
 			requireBlankRefused(t, []string{"replica", "pg", "raw-parity", "--legacy=x", other}, flag)
+		})
+	}
+}
+
+func TestCommandsRefuseListsOfOnlySeparators(t *testing.T) {
+	for _, tt := range []struct{ command, flag, value string }{
+		{"replica pg push", "projects", ","},
+		{"replica pg status", "exclude-projects", " , "},
+		{"session list", "outcome", ",,"},
+	} {
+		t.Run(tt.command+" --"+tt.flag, func(t *testing.T) {
+			testDataDir(t)
+			_, err := executeCommand(newRootCommand(),
+				append(strings.Fields(tt.command), "--"+tt.flag, tt.value)...)
+			require.ErrorContains(t, err, "invalid --"+tt.flag+": blank value")
 		})
 	}
 }

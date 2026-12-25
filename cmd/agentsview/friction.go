@@ -475,7 +475,7 @@ func newFrictionDigestCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd, "from", "to"); err != nil {
+			if err := rejectBlankFilters(cmd, "date", "from", "to"); err != nil {
 				return err
 			}
 			if format != "md" && format != "json" {
