@@ -18,20 +18,40 @@
   } from "../../branchFilters.js";
   import { parseTerminationStatuses, terminationStatusLabel } from "../../utils/terminationStatus.js";
 
+  interface Props {
+    // False on a page that doesn't apply the model filter and has its own
+    // project, agent, and scope pickers. Those three get a chip only while they
+    // match the Sessions filters.
+    showPageFilters?: boolean;
+  }
+
+  let { showPageFilters = true }: Props = $props();
+
+  // A URL can repeat a value in a list filter; each value gets one chip.
+  const unique = (values: string[]) => [...new Set(values)];
+
+  const project = $derived(
+    showPageFilters || analytics.projectMatchesSessions ? analytics.project : "",
+  );
+  const automatedScope = $derived(
+    showPageFilters || analytics.scopeMatchesSessions
+      ? analytics.automatedScope
+      : "human",
+  );
   const selectedAgents = $derived(
-    analytics.agent
-      ? analytics.agent.split(",")
+    (showPageFilters || analytics.agentMatchesSessions) && analytics.agent
+      ? unique(analytics.agent.split(","))
       : [],
   );
   const selectedModels = $derived(
-    analytics.model
-      ? analytics.model.split(",").filter((model) => model.length > 0)
+    showPageFilters && analytics.model
+      ? unique(analytics.model.split(",").filter((model) => model.length > 0))
       : [],
   );
-  const selectedMachines = $derived(sessions.selectedMachines);
+  const selectedMachines = $derived(unique(sessions.selectedMachines));
   const selectedBranches = $derived(
     analytics.branch
-      ? analytics.branch.split(BRANCH_LIST_SEP).map((token) => ({
+      ? unique(analytics.branch.split(BRANCH_LIST_SEP)).map((token) => ({
           token,
           label: branchTokenLabel(token, m.shared_no_branch()),
         }))
@@ -83,7 +103,7 @@
   const filterCount = $derived(
     (analytics.selectedDate !== null ? 1 : 0) +
     (analytics.selectedActivityRange !== null ? 1 : 0) +
-    (analytics.project !== "" ? 1 : 0) +
+    (project !== "" ? 1 : 0) +
     (analytics.excludeUnknownProject ? 1 : 0) +
     selectedMachines.length +
     selectedBranches.length +
@@ -92,13 +112,13 @@
     selectedStatuses.length +
     (analytics.minUserMessages > 0 ? 1 : 0) +
     (!analytics.includeOneShot ? 1 : 0) +
-    (analytics.automatedScope !== "human" ? 1 : 0) +
+    (automatedScope !== "human" ? 1 : 0) +
     (analytics.recentlyActive ? 1 : 0) +
     (hasTime ? 1 : 0)
   );
 </script>
 
-{#if analytics.hasActiveFilters}
+{#if filterCount > 0}
   <div class="active-filters">
     <span class="filters-label">{m.shared_active_filters_label()}</span>
 
@@ -134,7 +154,7 @@
       </button>
     {/if}
 
-    {#if analytics.project}
+    {#if project}
       <button
         class="filter-chip"
         onclick={() => analytics.clearProject()}
@@ -143,7 +163,7 @@
         <span class="chip-icon">
           <FolderIcon size="10" strokeWidth="1.8" aria-hidden="true" />
         </span>
-        {analytics.project}
+        {project}
         <span class="chip-x">
           <XIcon size="11" strokeWidth="2.4" aria-hidden="true" />
         </span>
@@ -281,13 +301,13 @@
       </button>
     {/if}
 
-    {#if analytics.automatedScope !== "human"}
+    {#if automatedScope !== "human"}
       <button
         class="filter-chip"
         onclick={() => analytics.clearIncludeAutomated()}
         title={m.shared_active_filters_clear_automated()}
       >
-        {analytics.automatedScope === "automated"
+        {automatedScope === "automated"
           ? m.analytics_filters_only_automated()
           : m.shared_active_filters_automated_included()}
         <span class="chip-x">
@@ -315,7 +335,7 @@
     {#if filterCount > 1}
       <button
         class="clear-all"
-        onclick={() => analytics.clearAllFilters()}
+        onclick={() => analytics.clearAllFilters(showPageFilters)}
         title={m.shared_active_filters_clear_all()}
       >
         {m.shared_active_filters_clear_all_label()}
