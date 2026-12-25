@@ -667,6 +667,7 @@ lint-sql:
 
 lint-config-check:
 	$(KIT_TOOL) kennlint config -check
+	$(KIT_TOOL) kennlint install-scripts -check
 
 # Check the Huma API contract without rewriting files.
 lint-huma: pricing-snapshot ensure-embed-dir

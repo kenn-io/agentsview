@@ -14,5 +14,6 @@ export interface ServiceUsagePairwiseComparisonSide {
   tokensPerSession?: number;
   totalCost: MoneyMoney;
   totalTokens: number;
+  unpriced?: boolean;
   value?: string;
 }

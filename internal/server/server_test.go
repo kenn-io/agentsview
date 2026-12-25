@@ -34,6 +34,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -4979,21 +4980,6 @@ func TestUploadSessionVariants(t *testing.T) {
 		}
 	})
 
-	t.Run("empty replacement broadcasts", func(t *testing.T) {
-		content := testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "Hello upload").String()
-		assertStatus(t, te.upload(t, "empty-replacement.jsonl", content, "project=myproj&machine=remote"), http.StatusOK)
-		events, unsubscribe := te.broadcaster.Subscribe()
-		defer unsubscribe()
-		w := te.upload(t, "empty-replacement.jsonl", `{"type":"system","timestamp":"2026-03-01T10:00:00Z"}`+"\n", "project=myproj&machine=remote&allow_shorter=true")
-		assertStatus(t, w, http.StatusOK)
-		select {
-		case event := <-events:
-			assert.Equal(t, "sessions", event.Scope)
-		case <-time.After(5 * time.Second):
-			require.FailNow(t, "empty replacement did not broadcast sessions")
-		}
-	})
-
 	t.Run("sanitizes parsed rows", func(t *testing.T) {
 		rawInput := db.MaxPlausibleTokens + 200
 		rawOutput := db.MaxPlausibleTokens + 100
@@ -5078,45 +5064,45 @@ func TestUploadSessionVariants(t *testing.T) {
 func TestUploadSession_Errors(t *testing.T) {
 	te := setup(t)
 
+	content := claudeTranscriptWithMessageCount(1)
 	tests := []struct {
 		name     string
 		filename string
-		content  string
 		query    string
 	}{
 		{
 			"InvalidExtension",
-			"bad.txt", "content", "project=myproj",
+			"bad.txt", "project=myproj",
 		},
 		{
 			"MissingProject",
-			"test.jsonl", "{}", "",
+			"test.jsonl", "",
 		},
 		{
 			"TraversalProject",
-			"test.jsonl", "{}", "project=../../../etc",
+			"test.jsonl", "project=../../../etc",
 		},
 		{
 			"TraversalFilename",
-			"..secret.jsonl", "{}", "project=safe",
+			"..secret.jsonl", "project=safe",
 		},
 		{
 			"DotPrefixProject",
-			"test.jsonl", "{}", "project=.hidden",
+			"test.jsonl", "project=.hidden",
 		},
 		{
 			"DotPrefixFilename",
-			".hidden.jsonl", "{}", "project=safe",
+			".hidden.jsonl", "project=safe",
 		},
 		{
 			"SlashInProject",
-			"test.jsonl", "{}", "project=foo/bar",
+			"test.jsonl", "project=foo/bar",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := te.upload(t,
-				tt.filename, tt.content, tt.query)
+				tt.filename, content, tt.query)
 			assertStatus(t, w, http.StatusBadRequest)
 		})
 	}
@@ -5207,9 +5193,17 @@ func TestUploadSession_RejectsShorterReplacementWithoutConsent(t *testing.T) {
 	requireSessionMessages(96)
 	requireArchive(longTranscript)
 
+	events, unsubscribe := te.broadcaster.Subscribe()
+	defer unsubscribe()
 	w = te.upload(t, sessionID+".jsonl", shortTranscript,
 		query+"&allow_shorter=true")
 	assertStatus(t, w, http.StatusOK)
+	select {
+	case event := <-events:
+		assert.Equal(t, "sessions", event.Scope)
+	default:
+		require.FailNow(t, "shorter replacement did not broadcast sessions")
+	}
 	requireSessionMessages(24)
 	requireArchive(shortTranscript)
 }
@@ -5299,12 +5293,8 @@ func TestUploadSession_ReuploadPreservesPins(t *testing.T) {
 	}
 }
 
-// TestUploadSession_ReuploadDropsPinOnEditedMessage documents the
-// intended limit: a re-upload that edits the pinned UUID-less message
-// itself destroys the only identity the pin can follow, so the pin is
-// dropped rather than guessed onto the edited row. Both stores apply
-// the same rule, keeping SQLite and PostgreSQL consistent.
-func TestUploadSession_ReuploadDropsPinOnEditedMessage(t *testing.T) {
+// Editing a message without a UUID moves its pin to Trash with the old copy.
+func TestUploadSession_ReuploadTrashesPinOnEditedMessage(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
 
@@ -5337,7 +5327,10 @@ func TestUploadSession_ReuploadDropsPinOnEditedMessage(t *testing.T) {
 	)
 	require.NoError(t, err, "ListPinnedMessages")
 	assert.Empty(t, pins,
-		"editing the pinned message drops the pin")
+		"the edited message must not inherit the pin")
+	trash, err := te.db.ListTrashedSessions(t.Context())
+	require.NoError(t, err)
+	require.Len(t, trash, 1)
 }
 
 func TestUploadSession_ReuploadDoesNotMoveLegacyPinToIDEEnvelope(t *testing.T) {
@@ -5429,18 +5422,22 @@ func TestUploadSession_ReuploadFollowsLegacyPinAcrossIDEEnvelopeSplit(t *testing
 	assert.Equal(t, "Legacy reply", msgs[2].Content)
 }
 
-func TestUploadSession_EmptyFile(t *testing.T) {
+func TestUploadSession_CodexRollout(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
+	content := testjsonl.NewSessionBuilder().
+		AddCodexMeta(tsEarly, "rollout", "/work/myproj", "codex_cli_rs").
+		AddCodexMessage(tsEarlyS5, "user", "Hello").
+		String()
 
-	w := te.upload(t, "empty.jsonl", "",
-		"project=myproj")
-	assertStatus(t, w, http.StatusOK)
+	w := te.upload(t, "rollout.jsonl", content, "project=myproj")
+	assertStatus(t, w, http.StatusBadRequest)
+	assertErrorResponse(t, w, "no Claude Code messages found in upload")
 
-	resp := decode[uploadResponse](t, w)
-	if resp.Messages != 0 {
-		assert.Failf(t, "test failed", "messages = %v, want 0", resp.Messages)
-	}
+	session, err := te.db.GetSessionFull(t.Context(), "rollout")
+	require.NoError(t, err)
+	assert.Nil(t, session)
+	assert.NoFileExists(t, filepath.Join(te.dataDir, "uploads", "myproj", "rollout.jsonl"))
 }
 
 // noFlushWriter wraps an http.ResponseWriter without Flusher.
@@ -7066,4 +7063,50 @@ func TestMarkdownSessionExport_BlockVisibility(t *testing.T) {
 	assert.NotContains(t, hidden.Body.String(), "<message")
 	invalid := te.get(t, "/api/v1/sessions/visible-demo/md?hide=bogus")
 	assertStatus(t, invalid, http.StatusBadRequest)
+}
+
+func TestUploadSession_PreservesToolCallsAndThinking(t *testing.T) {
+	te := setup(t)
+	const transcript = `{"type":"user","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"List files"}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"Check the directory"},{"type":"tool_use","id":"call1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:03Z","message":{"role":"assistant","content":"One file."}}
+`
+	for _, output := range []string{"example.txt", "updated.txt"} {
+		body := strings.Replace(transcript, "example.txt", output, 1)
+		w := te.upload(t, "upload-tools.jsonl", body, "project=myproj&machine=remote")
+		assertStatus(t, w, http.StatusOK)
+		var response struct {
+			Messages int `json:"messages"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		assert.Equal(t, 3, response.Messages)
+		msgs, err := te.db.GetAllMessages(t.Context(), "upload-tools")
+		require.NoError(t, err)
+		require.Len(t, msgs, 3)
+		assert.Equal(t, "Check the directory", msgs[1].ThinkingText)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		call := msgs[1].ToolCalls[0]
+		assert.Equal(t, "Bash", call.ToolName)
+		assert.Equal(t, output, call.ResultContent)
+		assert.Equal(t, "One file.", msgs[2].Content)
+	}
+}
+
+const toolResultTranscript = `{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"call1","name":"Bash","input":{"command":"ls"}}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call1","content":"example.txt"}]}}
+`
+
+func TestUploadSession_BlockedToolResult(t *testing.T) {
+	te := setup(t)
+	te.db.SetBlockedResultFilter(ingest.BlockedResultFilter([]string{"Bash"}), ingest.ComputeSignalsAndSecrets)
+	w := te.upload(t, "blocked.jsonl", toolResultTranscript, "project=myproj&machine=remote")
+	assertStatus(t, w, http.StatusOK)
+	msgs, err := te.db.GetAllMessages(t.Context(), "blocked")
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	call := msgs[0].ToolCalls[0]
+	assert.Empty(t, call.ResultContent)
+	assert.Equal(t, len("example.txt"), call.ResultContentLength)
 }

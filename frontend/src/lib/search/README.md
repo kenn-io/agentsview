@@ -1,7 +1,8 @@
 # In-session find
 
 Find searches the selected session's message text, thinking, skills, code, tool
-inputs, outputs, and result history. Inline subagent transcripts remain scoped
+inputs, outputs, and result history. A history event that repeats the call's
+output is counted once, as the output. Inline subagent transcripts remain scoped
 to their own sessions. Counts come from the filtered message data, independently
 of virtualized rows and disclosure state. Thinking within grouped tool messages
 uses the same indexed text and stable keys as standalone thinking blocks.

@@ -1252,6 +1252,14 @@ shows the message content (expandable for long messages), its session and
 project, and actions to copy the content, unpin it, or jump back to the source
 message in its session.
 
+If a Claude Code rewind removes a pinned message from a session, the previous
+version of the session stays in [Trash](#trash) with its pins and notes. Pins on
+messages that survive the rewind stay on the current session. Pins on the trashed
+copy don't appear on the Pinned page, and emptying Trash permanently deletes them
+and their notes. When AgentsView instead
+[hides the turns you took back](#forks-and-subagent-sessions), their pins stay on
+the hidden messages in the current session.
+
 ### Session resume menu
 
 Select a session and open **Resume** in the detail header. For supported local
@@ -1504,7 +1512,7 @@ ______________________________________________________________________
 
 ## Session upload
 
-Upload session JSONL files from other machines through the API:
+Upload Claude Code session JSONL files from other machines through the API:
 
 ```bash
 curl -F "file=@session.jsonl" \
@@ -1514,6 +1522,9 @@ curl -F "file=@session.jsonl" \
 AgentsView stores each uploaded JSONL file as sent in `~/.agentsview/uploads/`,
 including any content your archive settings exclude. Resync doesn't read these
 files. Database rows follow the selected archive content policy.
+
+Uploading a file with no Claude Code messages, such as an empty file or a Codex
+session, returns `400 Bad Request` and saves nothing.
 
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add

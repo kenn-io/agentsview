@@ -1,7 +1,7 @@
 {
   "version": 274,
   "bump": true,
-  "digest": "94c8a227ac48bb858f0b3951dcf15f3279899344ef56eb3c6175c1be9695a9a3",
+  "digest": "6150fdd0f31af8787de9e04b5c3373fb473388471bc8e85771a59918955237a3",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -124,7 +124,7 @@
       "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001/subagents/agent-0000000000000001.jsonl": "76129fc1aa259703bda02cc35ca8ee536e274b0a31a22f329088e40f0e7dd6c9"
     },
     "crush": {
-      "crush.db#session": "f142506e607bb7aff582e203dc278e9d3f14006d0c8585aa4208becaf98539f5"
+      "crush.db#session": "cbbf5a8962cedad11efecbcf11c3891cf7b451dc3337c33c6bdeb8b40f0a3d64"
     },
     "cursor": {
       "project/agent-transcripts/session.jsonl": "6c3b3caa3f4e60fe73253830a9c2c79417247dfe125c9ff16a2245469a6a3f68"
@@ -133,7 +133,7 @@
       "state.vscdb": "c1c9ccc97aa77f557e666b2867a46ddcb77dc2414d146d2f549ac1b47596e0dc"
     },
     "deepseek-harness": {
-      "--workspace-example--/watch-id/session.v4.jsonl": "3ec5cae58a432711a855e7b33e96351c1757728b1dbe707356c140b4b08de11a"
+      "--workspace-example--/watch-id/session.v4.jsonl": "b5b4297113de078e76576b59b888c07074f929c1f5e3a3cf0545a6778ed34453"
     },
     "deepseek-tui": {
       "session_123.json": "a972a20399c701f91a592dc8e652db0cafbb268e90d7ab78e8c6bf735c6cfe30"
@@ -380,7 +380,7 @@
       "db/db.sqlite#session-tools": "6df72e79b1b4ebf4d66008dafeb4da448b9a39eec745393725293ad983cf37ca"
     },
     "zed": {
-      "threads/threads.db": "a7f331a68dcf7fa59a2ec4fee77dc57749052830610840dfaaff11840474ca8d"
+      "threads/threads.db": "d44760eb88240cb506231b01d24be0ae4a3f8b272170f362de56a00921316b85"
     },
     "zencoder": {
       "abc-123-def.jsonl": "598c1e5975e7a33800f03e599ec90fffdfa4e8dcdefac22ca1380df258d74322",

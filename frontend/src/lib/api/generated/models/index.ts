@@ -401,6 +401,7 @@ export * from "./headApiV1RawSyncUploadsByUploadIdPathParameters.ts";
 export * from "./importerImportRefusal.ts";
 export * from "./importerImportRefusalReason.ts";
 export * from "./importerImportStats.ts";
+export * from "./importPathRequest.ts";
 export * from "./insightsResponse.ts";
 export * from "./integrationsdocbankMatch.ts";
 export * from "./integrationsdocbankMatchState.ts";

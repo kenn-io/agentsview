@@ -1215,6 +1215,58 @@ describe("SessionBreadcrumb", () => {
     await unmount(component);
   });
 
+  it("lists an editor installed since the session header appeared", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("codex"), onBack: () => {} },
+    });
+    await flushPromises();
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [{ id: "zed", name: "Zed", kind: "editor", bin: "zed" }],
+    });
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+    await flushPromises();
+    await tick();
+
+    expect(document.body.textContent).toContain("Zed");
+    await unmount(component);
+  });
+
+  it("keeps the listed editors when a re-read fails", async () => {
+    openersService.getApiV1Openers.mockResolvedValue({
+      openers: [{ id: "zed", name: "Zed", kind: "editor", bin: "zed" }],
+    });
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("codex"), onBack: () => {} },
+    });
+    await flushPromises();
+    openersService.getApiV1Openers.mockRejectedValue(new Error("offline"));
+    document.querySelector<HTMLButtonElement>(".resume-btn")!.click();
+    await flushPromises();
+    await tick();
+
+    expect(document.body.textContent).toContain("Zed");
+    await unmount(component);
+  });
+
+  it("does not re-read the openers when the Open menu closes", async () => {
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: { session: makeSession("codex"), onBack: () => {} },
+    });
+    await flushPromises();
+    const trigger = document.querySelector<HTMLButtonElement>(".resume-btn")!;
+    trigger.click();
+    await flushPromises();
+    trigger.click();
+    await flushPromises();
+
+    // One read on mount and one on open.
+    expect(openersService.getApiV1Openers).toHaveBeenCalledTimes(2);
+    await unmount(component);
+  });
+
   it("hides the Codex Desktop link when the opener is unavailable", async () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,
