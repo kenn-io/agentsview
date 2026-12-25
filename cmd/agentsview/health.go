@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // HealthConfig configures the `health` command.
@@ -397,9 +397,9 @@ func truncate(s string, n int) string {
 		return s
 	}
 	if n <= 1 {
-		return stringutil.SafeTruncate(s, n)
+		return textcut.PrefixBytes(s, n)
 	}
-	return stringutil.SafeTruncate(s, n-1) + "…"
+	return textcut.PrefixBytes(s, n-1) + "…"
 }
 
 func shortID(id string) string {

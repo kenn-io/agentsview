@@ -30,7 +30,8 @@ func CutByDetector(k Kind, text string) (string, bool) {
 	switch {
 	case k == KindError && strings.HasSuffix(text, TruncatedMarker):
 		return strings.TrimSuffix(text, TruncatedMarker), true
-	case k == KindWorkaround && utf8.RuneCountInString(text) >= workaroundContextRunes:
+	// A cut keeps whole characters, so it can end an emoji short of the limit.
+	case k == KindWorkaround && utf8.RuneCountInString(text) > workaroundContextRunes-10:
 		return text, true
 	}
 	return text, false

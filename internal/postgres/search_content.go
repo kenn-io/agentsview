@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // SearchContent implements content search for the PostgreSQL read-only store.
@@ -677,7 +678,7 @@ func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string 
 	for _, text := range lit {
 		var b strings.Builder
 		if text.Fold {
-			t := stringutil.SafeTruncate(text.Text, pgFoldedMaxBytes)
+			t := textcut.PrefixBytes(text.Text, pgFoldedMaxBytes)
 			b.WriteString(col + " ~ " + pb.add(pgFoldedPattern(t)))
 		} else {
 			fmt.Fprintf(&b, "%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, pb.add(escapeLike(text.Text)))
@@ -749,7 +750,7 @@ func pgToolInputCandidateBranch(
 	for _, text := range lit {
 		literal := text.Text
 		if text.Fold {
-			literal = stringutil.SafeTruncate(literal, pgFoldedMaxBytes)
+			literal = textcut.PrefixBytes(literal, pgFoldedMaxBytes)
 		}
 		if pgTrigramText(literal) {
 			selective = true

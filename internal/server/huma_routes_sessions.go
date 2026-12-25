@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/agentsview/internal/stringutil"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/textcut"
 )
 
 func (s *Server) registerSessionRoutes() {
@@ -698,8 +699,8 @@ func projectSessionToolSequenceCall(
 	row signals.ToolCallRow,
 	outcome signals.ToolCallOutcome,
 ) sessionToolSequenceCall {
-	inputPreview := strings.Clone(stringutil.SafeTruncate(row.InputJSON, maxToolSequenceInputPreview))
-	resultPreview := strings.Clone(stringutil.SafeTruncate(row.ResultContent, maxToolSequenceResultPreview))
+	inputPreview := strings.Clone(textcut.PrefixBytes(row.InputJSON, maxToolSequenceInputPreview))
+	resultPreview := strings.Clone(textcut.PrefixBytes(row.ResultContent, maxToolSequenceResultPreview))
 	call := sessionToolSequenceCall{
 		Ordinal:              outcome.MessageOrdinal,
 		CallIndex:            outcome.CallIndex,

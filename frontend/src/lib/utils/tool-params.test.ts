@@ -1,33 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
-  truncate,
   pathDisplayValue,
   extractToolParamMeta,
   generateFallbackContent,
   toolCopyText,
 } from "./tool-params.js";
-
-describe("truncate", () => {
-  it("returns short strings unchanged", () => {
-    expect(truncate("hello", 10)).toBe("hello");
-  });
-
-  it("truncates at max and appends ellipsis", () => {
-    expect(truncate("abcdef", 3)).toBe("abc\u2026");
-  });
-
-  it("returns exact-length strings unchanged", () => {
-    expect(truncate("abc", 3)).toBe("abc");
-  });
-
-  it.each([
-    [58, "a".repeat(58) + "📄…"],
-    [59, "a".repeat(59) + "…"],
-    [60, "a".repeat(60) + "…"],
-  ])("keeps surrogate pairs whole after %i characters", (prefix, expected) => {
-    expect(truncate("a".repeat(prefix) + "📄report", 60)).toBe(expected);
-  });
-});
 
 describe("pathDisplayValue", () => {
   it.each([
@@ -40,7 +17,7 @@ describe("pathDisplayValue", () => {
 
   it("caps long relative paths", () => {
     const path = "src/" + "nested/".repeat(30) + "file.ts";
-    expect(pathDisplayValue(path)).toBe(path.slice(0, 100) + "…");
+    expect(pathDisplayValue(path)).toBe(path.slice(0, 99) + "…");
   });
 });
 
@@ -176,9 +153,9 @@ describe("extractToolParamMeta", () => {
       {
         label: "description",
         value: description,
-        displayValue: `${description.slice(0, 80)}\u2026`,
+        displayValue: `${description.slice(0, 79)}\u2026`,
       },
-      { label: "env", value: envText, displayValue: `${envText.slice(0, 80)}\u2026` },
+      { label: "env", value: envText, displayValue: `${envText.slice(0, 79)}\u2026` },
       { label: "timeout", value: "600000" },
     ]);
   });

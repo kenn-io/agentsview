@@ -5,22 +5,23 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/ctxio"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // readPersistedToolResultText reads a saved tool output from f and returns it
 // as markTruncatedPersistedToolResult cuts it. The file is read straight into
 // the string, which is sized from the file's length, so an output of several
 // megabytes is allocated once. limit is at most the 16 MiB cap, and reads stop
-// one byte past it.
+// one rune past it, so the cut sees a whole rune after the cap.
 func readPersistedToolResultText(ctx context.Context, f *os.File, limit int64) (string, bool, error) {
 	var text strings.Builder
 	if info, err := f.Stat(); err == nil && info.Mode().IsRegular() {
-		text.Grow(int(min(info.Size(), limit+1)))
+		text.Grow(int(min(info.Size(), limit+utf8.UTFMax)))
 	}
-	r := io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, limit+1)
+	r := io.LimitReader(ctxio.Reader{Context: ctx, Reader: f}, limit+utf8.UTFMax)
 	if _, err := io.Copy(&text, r); err != nil {
 		return "", false, err
 	}
@@ -45,6 +46,6 @@ func markTruncatedPersistedToolResult(text string) string {
 	if len(text) <= maxPersistedToolResultSize {
 		return text
 	}
-	return stringutil.SafeTruncate(text, maxPersistedToolResultSize) +
+	return textcut.PrefixBytes(text, maxPersistedToolResultSize) +
 		persistedToolResultTruncatedSuffix
 }

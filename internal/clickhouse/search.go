@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // embeddableMessagePredicate matches messages the search surfaces: not
@@ -783,7 +784,7 @@ func (s *Store) collectContentMatchesPass(
 // each escaped literal across result branches.
 func boundRegexRequiredText(literals []db.RegexText) []db.RegexText {
 	for i := range literals {
-		literals[i].Text = stringutil.SafeTruncate(literals[i].Text, 512)
+		literals[i].Text = textcut.PrefixBytes(literals[i].Text, 512)
 	}
 	return literals
 }

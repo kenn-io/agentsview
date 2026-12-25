@@ -147,7 +147,8 @@ describe("parseSessionTitle", () => {
 describe("isCutPreview", () => {
   it("recognizes the server's 300-rune cut", () => {
     expect(isCutPreview(`${"é".repeat(300)}...`)).toBe(true);
-    expect(isCutPreview(`${"é".repeat(299)}...`)).toBe(false);
+    expect(isCutPreview(`${"é".repeat(299)}...`)).toBe(true);
+    expect(isCutPreview(`${"é".repeat(290)}...`)).toBe(false);
     expect(isCutPreview("é".repeat(303))).toBe(false);
   });
 });

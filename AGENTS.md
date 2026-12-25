@@ -92,11 +92,9 @@ handle their own toolchain setup.
 
 - Prefer the standard library over new dependencies, and keep emojis out of code
   and output so CLI, logs, and UI stay technical and predictable.
-- **UTF-8 truncation**: use `internal/stringutil.SafeTruncate` for byte-limited
-  display text (add suffixes at the call site and reserve their bytes when the
-  limit includes them) and `internal/stringutil.TruncateRunes` for rune-count
-  limits (the limit excludes the suffix). Keep byte and rune limits distinct;
-  both assume valid UTF-8 and do not sanitize malformed input.
+- **Text truncation**: cut with `go.kenn.io/kit/textcut` (`PrefixBytes`,
+  `PrefixRunes`), which keeps whole characters. Use
+  `internal/stringutil.TruncateRunes` to add a suffix to a rune-limited cut.
 - **Go contexts**: any function that does I/O, queries a database, calls a
   process or service, sleeps, retries, or waits on a channel takes
   `ctx context.Context` first and forwards it. Cobra commands start from
