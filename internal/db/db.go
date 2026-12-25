@@ -4451,9 +4451,6 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
-	if err := backfillApprovedRecallTransferableLocked(ctx, w); err != nil {
-		return err
-	}
 
 	if !deferWork {
 		for _, spec := range deferredMigrationIndexSpecs {

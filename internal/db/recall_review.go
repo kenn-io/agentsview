@@ -33,26 +33,6 @@ func (a RecallReviewAction) Validate() error {
 	}
 }
 
-// backfillApprovedRecallTransferableLocked makes approved entries eligible for
-// trusted reads when a build whose approval left transferable unset wrote them.
-// It runs on every writable open because such a build can approve more entries
-// after a newer build has opened the archive. The caller must hold db.mu.
-func backfillApprovedRecallTransferableLocked(
-	ctx context.Context, w *writerHandle,
-) error {
-	// Literal values let SQLite match the partial index.
-	if _, err := w.ExecContext(ctx, `
-		UPDATE recall_entries
-			INDEXED BY idx_recall_entries_approved_untransferable
-		SET transferable = 1,
-			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE status = 'accepted' AND review_state = 'human_reviewed'
-			AND provenance_ok = 1 AND transferable = 0`); err != nil {
-		return fmt.Errorf("backfilling approved recall entries: %w", err)
-	}
-	return nil
-}
-
 // ReviewRecallEntry records a terminal human decision for one automatic
 // entry. The transition and returned representation share one transaction so
 // callers never receive a failure after a decision was durably committed.

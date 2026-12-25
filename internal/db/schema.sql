@@ -572,12 +572,6 @@ CREATE INDEX IF NOT EXISTS idx_recall_entries_updated
     ON recall_entries(updated_at DESC, id);
 CREATE INDEX IF NOT EXISTS idx_recall_entries_supersession
     ON recall_entries(supersedes_entry_id, superseded_by_entry_id);
--- Holds only approved entries awaiting the startup transferable repair, so that
--- repair does not scan the table on every writable open.
-CREATE INDEX IF NOT EXISTS idx_recall_entries_approved_untransferable
-    ON recall_entries(id)
-    WHERE status = 'accepted' AND review_state = 'human_reviewed'
-        AND provenance_ok = 1 AND transferable = 0;
 
 -- Monotonic source revision for Recall vector freshness. Unlike timestamps,
 -- this cannot collide when several corpus mutations happen in one clock tick.

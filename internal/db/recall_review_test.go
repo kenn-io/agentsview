@@ -203,59 +203,6 @@ func TestReviewRecallEntryRejectsInvalidTransitions(t *testing.T) {
 	}
 }
 
-func TestOpenMakesPreviouslyApprovedRecallEntriesTransferable(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	path := d.Path()
-	insertSession(t, d, "review-session", "agentsview")
-	// Older builds approved entries without setting transferable.
-	approveWithOlderBuild := func(d *DB, id, status string, provenance bool) {
-		t.Helper()
-		_, err := d.InsertRecallEntry(ctx, RecallEntry{
-			ID: id, Type: "fact", Scope: "project",
-			Status:      status,
-			ReviewState: corerecall.ReviewStateHumanReviewed,
-			Title:       "Entry", Body: "Body", ProvenanceOK: provenance,
-			SourceSessionID: "review-session",
-		})
-		require.NoError(t, err)
-	}
-	reopen := func(d *DB) *DB {
-		t.Helper()
-		require.NoError(t, d.Close())
-		reopened, err := Open(ctx, path)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-		return reopened
-	}
-	assertTransferable := func(d *DB, id string, want bool) {
-		t.Helper()
-		got, err := d.GetRecallEntry(ctx, id)
-		require.NoError(t, err)
-		require.NotNil(t, got)
-		assert.Equal(t, want, got.Transferable, id)
-	}
-
-	approveWithOlderBuild(d, "sourced", corerecall.StatusAccepted, true)
-	approveWithOlderBuild(d, "revoked", corerecall.StatusAccepted, false)
-	approveWithOlderBuild(d, "superseded", corerecall.StatusArchived, true)
-	archived, err := d.GetRecallEntry(ctx, "superseded")
-	require.NoError(t, err)
-	require.NotNil(t, archived)
-	upgraded := reopen(d)
-	assertTransferable(upgraded, "sourced", true)
-	assertTransferable(upgraded, "revoked", false)
-	after, err := upgraded.GetRecallEntry(ctx, "superseded")
-	require.NoError(t, err)
-	assert.Equal(t, archived, after, "archived entries stay unchanged")
-
-	// Downgrade, approve another entry, and upgrade again.
-	approveWithOlderBuild(upgraded, "approved-after-downgrade",
-		corerecall.StatusAccepted, true)
-	assertTransferable(reopen(upgraded), "approved-after-downgrade", true)
-}
-
 func TestReviewRecallEntryAdvancesRelevantRevisions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
