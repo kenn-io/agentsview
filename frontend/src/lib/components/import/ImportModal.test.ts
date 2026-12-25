@@ -1021,9 +1021,7 @@ it("lists chats a Sync refused without offering Replace", async () => {
   syncBrowser.mockResolvedValueOnce({
     ...stats,
     errors: 1,
-    refusals: [
-      { session_id: "claude-ai:a", title: "Trip plan", reason: "diverged" },
-    ],
+    refusals: [{ session_id: "claude-ai:a", title: "Trip plan", reason: "diverged" }],
   });
   render(ImportModal, props());
   await clickSync();
