@@ -389,6 +389,7 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
             {@html renderMarkdown(segment.content, {
               renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
               fileLinksAsText: true,
+              alerts: true,
             })}
           </div>
         {/if}

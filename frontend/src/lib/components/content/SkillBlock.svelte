@@ -62,6 +62,7 @@
       {@html renderMarkdown(content, {
         renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
         fileLinksAsText: true,
+        alerts: true,
       })}
     </div>
   {/if}
