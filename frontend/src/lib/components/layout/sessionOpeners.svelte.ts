@@ -17,7 +17,6 @@ import {
   buildResumeCommand,
   formatResumeResponseCommand,
   canResumeSession,
-  isClaudeSubagent,
   reportTranscriptGone,
 } from "../../utils/resume.js";
 
@@ -26,7 +25,7 @@ interface SessionDirectoryResponse {
 }
 
 function resumeFallbackFailure(agent: string): string {
-  return agent === "antigravity-cli" || agent === "claude"
+  return agent === "antigravity-cli"
     ? m.session_breadcrumb_failed()
     : m.session_breadcrumb_not_supported();
 }
@@ -72,11 +71,6 @@ export class SessionOpeners {
     this.session ? canResumeSession(this.session) && this.isLocal : false,
   );
 
-  // A Claude subagent can't be resumed; the server resumes its main conversation.
-  readonly canResumeParent = $derived(
-    this.session ? isClaudeSubagent(this.session) && !!this.session.parent_session_id : false,
-  );
-
   readonly codexLink = $derived(
     this.session && this.openers.some((o) => o.id === "codex-desktop")
       ? codexDesktopLink(this.session.agent, this.session.id)
@@ -104,7 +98,6 @@ export class SessionOpeners {
   readonly showDropdown = $derived(
     sync.hostSessionActionsAvailable &&
       (this.canCopyCommand ||
-        this.canResumeParent ||
         this.codexLink !== null ||
         (this.isLocal &&
           (this.editorOpeners.length > 0 ||

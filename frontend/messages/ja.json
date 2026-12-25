@@ -207,7 +207,6 @@
   "session_breadcrumb_resume_session_in_terminal": "ターミナルでセッションを再開する",
   "session_breadcrumb_session_actions": "セッションアクション",
   "session_breadcrumb_resume_session": "セッションを再開する",
-  "session_breadcrumb_resume_parent_session": "親セッションを再開する",
   "session_breadcrumb_resume": "再開する",
   "session_breadcrumb_open": "開ける",
   "session_breadcrumb_default_terminal": "デフォルトの端末",

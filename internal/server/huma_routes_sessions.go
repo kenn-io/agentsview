@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -1141,7 +1142,7 @@ func (s *Server) hostPathsDetached(ctx context.Context) (bool, error) {
 	return detached, nil
 }
 
-// resumeSession returns the live session for a resume request.
+// resumeSession returns the live session after rejecting copied archives.
 func (s *Server) resumeSession(ctx context.Context, id string) (*db.Session, error) {
 	session, err := s.db.GetSessionFull(ctx, id)
 	if err != nil {
@@ -1150,7 +1151,7 @@ func (s *Server) resumeSession(ctx context.Context, id string) (*db.Session, err
 	if session == nil || session.DeletedAt != nil {
 		return nil, apiError(http.StatusNotFound, "session not found")
 	}
-	return session, nil
+	return session, s.requireAttachedHostPaths(ctx)
 }
 
 func (s *Server) humaOpenSession(
@@ -1918,29 +1919,24 @@ type resumeSessionInput struct {
 	Body resumeRequest
 }
 
+var claudeSubagentID = regexp.MustCompile(`(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$`)
+
+// isClaudeSubagent reports whether any of the session's IDs names a subagent
+// transcript. A hosted listing can give a conversation a subagent-shaped ID,
+// so the relationship has to agree.
+func isClaudeSubagent(session *db.Session, ids ...string) bool {
+	return session.Agent == "claude" &&
+		(session.RelationshipType == "subagent" || session.RelationshipType == "fork") &&
+		slices.ContainsFunc(ids, claudeSubagentID.MatchString)
+}
+
 func (s *Server) humaResumeSession(
 	ctx context.Context,
 	in *resumeSessionInput,
 ) (*jsonOutput[resumeResponse], error) {
-	return s.resumeSessionWithParents(ctx, in, make(map[string]bool))
-}
-
-var claudeSubagentID = regexp.MustCompile(`(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$`)
-
-func (s *Server) resumeSessionWithParents(
-	ctx context.Context, in *resumeSessionInput, visited map[string]bool,
-) (*jsonOutput[resumeResponse], error) {
-	const invalidParent = "Claude Code cannot resume a subagent; resume the session that started it"
 	session, err := s.resumeSession(ctx, in.ID)
 	if err != nil {
 		return nil, err
-	}
-	if len(visited) == 0 {
-		if err := s.requireAttachedHostPaths(ctx); err != nil {
-			return nil, err
-		}
-	} else if session.Agent != "claude" {
-		return nil, apiError(http.StatusBadRequest, invalidParent)
 	}
 	req := in.Body
 	host, rawID := parser.StripHostPrefix(in.ID)
@@ -2084,22 +2080,15 @@ func (s *Server) resumeSessionWithParents(
 	}
 	prefix := session.Agent + ":"
 	rawID = strings.TrimPrefix(rawID, prefix)
-	if session.Agent == "claude" && claudeSubagentID.MatchString(in.ID) {
-		parent := session.ParserParentSessionID
-		if parent == nil || *parent == "" {
-			parent = session.ParentSessionID
-		}
-		visited[in.ID] = true
-		if parent == nil || *parent == "" || visited[*parent] {
-			return nil, apiError(http.StatusBadRequest, invalidParent)
-		}
-		return s.resumeSessionWithParents(ctx, &resumeSessionInput{ID: *parent, Body: req}, visited)
-	}
 	if provider, ok := s.db.(db.ProviderResumeIdentityStore); ok {
 		rawID, err = provider.GetProviderResumeID(ctx, in.ID)
 		if err != nil {
 			return nil, internalError("resume identity", err)
 		}
+	}
+	if isClaudeSubagent(session, in.ID, rawID) {
+		return nil, apiError(http.StatusBadRequest,
+			"Claude Code cannot resume a subagent; resume the session that started it")
 	}
 	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
 		return nil, err

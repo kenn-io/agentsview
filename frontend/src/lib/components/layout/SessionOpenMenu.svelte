@@ -11,7 +11,6 @@
     TriangleAlertIcon,
   } from "../../icons.js";
   import { m } from "../../i18n/index.js";
-  import { sync } from "../../stores/sync.svelte.js";
   import type { SessionOpeners } from "./sessionOpeners.svelte.js";
 
   // The session header's Resume/Open trigger and its menu. The header owns
@@ -73,21 +72,6 @@
     >{openers.feedback}</span>
     {#if openers.menuOpen}
       <div class="open-menu">
-        {#if openers.canResumeParent}
-          <button
-            class="open-menu-item"
-            onclick={() =>
-              sync.readOnly || !openers.isLocal
-                ? openers.copyResumeCommand()
-                : openers.resumeDefault()}
-          >
-            <span class="open-menu-num">
-              <SquareTerminalIcon size="14" aria-hidden="true" />
-            </span>
-            <span class="open-menu-name">{m.session_breadcrumb_resume_parent_session()}</span>
-          </button>
-          {#if openers.isLocal}<div class="open-menu-divider"></div>{/if}
-        {/if}
         {#if openers.canLaunch}
           {#each openers.terminalOpeners as opener, i (opener.id)}
             <button

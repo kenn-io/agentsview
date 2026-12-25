@@ -661,9 +661,6 @@ For a session recorded in a Windows folder, `command` uses PowerShell syntax,
 such as
 `Set-Location -LiteralPath 'C:\repo' -ErrorAction Stop; claude --resume abc-123`.
 
-For a Claude Code subagent, a request without `from_ordinal` resumes the main
-conversation that started it, and `command` is that conversation's command.
-
 Setting `command_only: true` returns the command without launching a terminal.
 If a launch attempt fails, the response still includes the command along with
 `launched: false` and an `error` code such as `no_terminal_found`,

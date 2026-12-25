@@ -1,0 +1,103 @@
+//go:build pgtest
+
+package postgres
+
+import (
+	"encoding/json/v2"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/rawderive"
+	"go.kenn.io/agentsview/internal/rawsync"
+	"go.kenn.io/agentsview/internal/server"
+)
+
+// A hosted listing can rename either side of a Claude conversation, so the ID
+// alone doesn't say whether a session is a subagent.
+func TestHostedResumeClaudeAliases(t *testing.T) {
+	t.Parallel()
+	const conversation = "11111111-2222-3333-4444-555555555555"
+	f := newProjectionFixture(t)
+	project := func(t *testing.T, device, id, sourceID, parent string, rel parser.RelationshipType) (rawsync.CanonicalManifest, rawsync.CommitResult) {
+		t.Helper()
+		m, accepted := f.accept(t, device, "capture-"+device, "", parser.AgentClaude)
+		outcome := parser.ParseOutcome{ResultSetComplete: true, ForceReplace: true, Results: []parser.ParseResultOutcome{{Result: parser.ParseResult{
+			Session: parser.ParsedSession{
+				ID: id, SourceSessionID: sourceID, ParentSessionID: parent, RelationshipType: rel,
+				Agent: parser.AgentClaude, Project: "synthetic", Machine: "capture-device",
+				StartedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			},
+			Messages: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "Check this example"}},
+		}}}}
+		require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, rawderive.ParsedManifest{Outcome: outcome}))
+		return m, accepted
+	}
+	// The subagent transcript records its conversation's ID and arrives first,
+	// so the conversation is listed under the subagent's name.
+	child, _ := project(t, "device-a", "agent-child", conversation, conversation, parser.RelSubagent)
+	project(t, "device-b", conversation, conversation, "", parser.RelNone)
+	// A retained archive subagent that collides with an upload is listed as
+	// legacy~<digest>, and records no provider session ID.
+	project(t, "device-c", "agent-kept", "", "", parser.RelSubagent)
+	_, err := f.runtime.ExecContext(t.Context(), `INSERT INTO sessions(id,project,machine,agent,relationship_type,message_count,user_message_count) VALUES('agent-kept','synthetic','archive','claude','subagent',2,1)`)
+	require.NoError(t, err)
+
+	h, err := NewHostedStore(t.Context(), f.dsn, f.schema, f.tenant, false)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, h.Close()) })
+	// Purging the subagent leaves only the conversation in the group.
+	childID := f.alias(t, child)
+	require.NoError(t, h.SoftDeleteSession(t.Context(), childID))
+	_, err = h.DeleteSessionIfTrashed(t.Context(), childID)
+	require.NoError(t, err)
+	cfg, err := config.Default()
+	require.NoError(t, err)
+	cfg.DataDir = t.TempDir()
+	app := server.New(cfg, h, nil)
+
+	page, err := h.ListSessions(t.Context(), db.SessionFilter{Limit: 10, IncludeChildren: true})
+	require.NoError(t, err)
+	var mainID, legacyID string
+	for _, s := range page.Sessions {
+		if s.RelationshipType == "" {
+			mainID = s.ID
+		}
+		if strings.HasPrefix(s.ID, "legacy~") {
+			legacyID = s.ID
+		}
+	}
+	require.Equal(t, "agent-child", mainID, "conversation listed under the subagent's name")
+	require.NotEmpty(t, legacyID, "retained subagent: %+v", page.Sessions)
+
+	resume := func(id string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/sessions/"+id+"/resume", strings.NewReader(`{"command_only":true}`))
+		req.Host = "localhost:8080"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://localhost:8080")
+		w := httptest.NewRecorder()
+		app.Handler().ServeHTTP(w, req)
+		return w
+	}
+	t.Run("conversation listed as a subagent", func(t *testing.T) {
+		w := resume(mainID)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var response struct {
+			Command string `json:"command"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+		assert.Equal(t, "claude --resume "+conversation, response.Command)
+	})
+	t.Run("retained subagent", func(t *testing.T) {
+		w := resume(legacyID)
+		assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), "Claude Code cannot resume a subagent")
+	})
+}

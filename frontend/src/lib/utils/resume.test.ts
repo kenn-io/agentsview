@@ -358,12 +358,18 @@ describe("Claude forks and subagents", () => {
   });
 
   it.each([
-    "agent-a1b2c3",
-    "claude:agent-a1b2c3",
-    "host~agent-a1b2c3",
-    `agent-one~${"a".repeat(64)}`,
-  ])("does not offer resume for subagent %s", (id) => {
-    expect(canResumeSession({ agent: "claude", id })).toBe(false);
-    expect(buildResumeCommand("claude", id)).toBeNull();
+    ["agent-a1b2c3", "subagent"],
+    ["claude:agent-a1b2c3", "subagent"],
+    ["host~agent-a1b2c3", "fork"],
+    [`agent-one~${"a".repeat(64)}`, "subagent"],
+  ])("does not offer resume for subagent %s", (id, relationship_type) => {
+    expect(canResumeSession({ agent: "claude", id, relationship_type })).toBe(false);
+  });
+
+  // A hosted listing can give a conversation its subagent's name.
+  it("offers resume for a conversation with a subagent-shaped ID", () => {
+    expect(canResumeSession({ agent: "claude", id: "agent-child", relationship_type: "" })).toBe(
+      true,
+    );
   });
 });

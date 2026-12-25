@@ -115,10 +115,11 @@ function isImplicitAntigravitySession(id: string): boolean {
   return rawId.startsWith("implicit-") || id.includes("antigravity-cli:implicit-");
 }
 
-export function isClaudeSubagent(session: ResumeSession): boolean {
-  return (
-    session.agent === "claude" && /(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$/.test(session.id)
-  );
+// A hosted listing can give a conversation a subagent-shaped ID, so the
+// relationship has to agree.
+function isClaudeSubagent({ agent, id, relationship_type }: ResumeSession): boolean {
+  const child = relationship_type === "subagent" || relationship_type === "fork";
+  return agent === "claude" && child && /(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$/.test(id);
 }
 
 export function canResumeSession(session: ResumeSession): boolean {
@@ -141,7 +142,7 @@ export function buildResumeCommand(
   sessionId: string,
   flags?: ClaudeResumeFlags,
 ): string | null {
-  if (SERVER_ONLY_RESUME.has(agent) || isClaudeSubagent({ agent, id: sessionId })) return null;
+  if (SERVER_ONLY_RESUME.has(agent)) return null;
   const builder = RESUME_AGENTS[agent];
   if (!builder) return null;
 
