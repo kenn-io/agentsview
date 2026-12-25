@@ -477,11 +477,15 @@ func (db *DB) getAnalyticsModelsForSessionIDs(
 	models := make([]string, 0)
 	if err := queryChunked(unique, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
+		// The unary plus keeps idx_messages_model_session, the partial index
+		// behind the session model filter, out of this query: at larger chunk
+		// sizes SQLite otherwise skip-scans that index instead of reading
+		// idx_messages_analytics_metadata.
 		found, err := db.queryAnalyticsModels(ctx, `
 			SELECT DISTINCT model
 			FROM messages
 			WHERE session_id IN `+ph+`
-			AND model <> ''
+			AND +model <> ''
 			ORDER BY model`,
 			args,
 		)
@@ -986,7 +990,7 @@ func (db *DB) getAnalyticsSummaryGo(
 		return s, nil
 	}
 
-	if f.Model != "" {
+	if strings.TrimSpace(f.Model) != "" {
 		ids := make([]string, 0, len(all))
 		for _, r := range all {
 			ids = append(ids, r.id)
@@ -1015,7 +1019,9 @@ func (db *DB) getAnalyticsSummaryGo(
 			s.TotalOutputTokens += r.outputTokens
 			s.TokenReportingSessions++
 		}
-		days[r.date] = true
+		if r.date != "" {
+			days[r.date] = true
+		}
 		projects[r.project] += r.messages
 		msgCounts = append(msgCounts, r.messages)
 		sessionIDs = append(sessionIDs, r.id)
