@@ -586,7 +586,7 @@ func boundSnippet(s string, mark int) string {
 	}
 	// Rendered markup is valid UTF-8 and has the same byte lengths as the delimiters.
 	w := s[start : start+len(textcut.PrefixBytes(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))]
-	if i := strings.LastIndexByte(w, 0xff); i >= 0 && !strings.HasPrefix(w[i:], snippetOpen) && !strings.HasPrefix(w[i:], snippetClose) {
+	if i := strings.LastIndexByte(w, 0xff); i >= 0 && (w[i:] == snippetOpen || (!strings.HasPrefix(w[i:], snippetOpen) && !strings.HasPrefix(w[i:], snippetClose))) {
 		w = w[:i]
 	}
 	dropped := len(w) < len(s)-start

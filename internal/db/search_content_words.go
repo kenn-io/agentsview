@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/searchtext"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // contentWords is a natural-language query: the words a message can hold,
@@ -151,12 +152,12 @@ func contentWordsQuery(pattern string, fold func(string) string) (contentWords, 
 func (q contentWords) snippetTerm() string { return strings.Join(q.terms, " OR ") }
 
 // phraseMatch reports whether body holds the words of phrase adjacent and in
-// order, ignoring case, with only punctuation or space between them.
+// order, under textmatch's rule, with only punctuation or space between them.
 func phraseMatch(body, phrase string) bool {
-	want := strings.FieldsFunc(phrase, isSeparator)
-	have := strings.FieldsFunc(body, isSeparator)
+	want := strings.FieldsFunc(textmatch.Fold(phrase), isSeparator)
+	have := strings.FieldsFunc(textmatch.Fold(body), isSeparator)
 	for i := 0; i+len(want) <= len(have); i++ {
-		if slices.EqualFunc(have[i:i+len(want)], want, strings.EqualFold) {
+		if slices.Equal(have[i:i+len(want)], want) {
 			return true
 		}
 	}

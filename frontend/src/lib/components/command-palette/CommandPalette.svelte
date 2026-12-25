@@ -26,6 +26,7 @@
     formatRelativeTime,
     truncate,
     sanitizeSnippet, highlightTerms,
+    searchTerms,
     shortenLeadIn,
   } from "../../utils/format.js";
   import { createOccurrenceMatcher, prepareSearchText } from "../../search/dom-text.js";
@@ -399,7 +400,7 @@
 <!-- Marks why a project name matched. A match past the usual cut moves to the
      front so it stays visible. -->
 {#snippet matchedProject(name: string)}
-  {@const match = createOccurrenceMatcher(inputValue)(prepareSearchText(name))[0]}
+  {@const match = createOccurrenceMatcher(searchTerms(inputValue).join(" "))(prepareSearchText(name))[0]}
   {#if match}
     {@const from = match.end < 20 ? 0 : match.start}
     {@const lead = from ? "…" : ""}

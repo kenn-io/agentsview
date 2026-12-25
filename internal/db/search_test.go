@@ -2123,3 +2123,39 @@ func TestSearchSnippetBalancedMarkupWithEarlierMatch(t *testing.T) {
 	assert.NotContains(t, plain, ">", snip)
 	assert.NotContains(t, plain, "<", snip)
 }
+
+func TestSearchReadOnlyUnfoldedArchiveHighlightsWithoutSubstringFallback(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "s1", "proj")
+	insertMessages(t, d, userMsg("s1", 0, "fileserver "+strings.Repeat("x ", 300)+"Straße"))
+	_, err := d.getWriter().Exec(t.Context(), "UPDATE stats SET value = '2' WHERE key = ?", searchCorpusVersionStatsKey)
+	require.NoError(t, err)
+	_, err = d.getWriter().Exec(t.Context(), "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')")
+	require.NoError(t, err)
+
+	ro, err := OpenReadOnly(t.Context(), d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ro.Close() })
+
+	page, err := ro.Search(t.Context(), SearchFilter{Query: `"files" OR "Straße"`, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.Contains(t, page.Results[0].Snippet, "<mark>Straße</mark>")
+	assert.NotContains(t, page.Results[0].Snippet, "<mark>files</mark>")
+}
+
+func TestSearchSnippetOmitsEmptyTrailingMark(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "s1", "proj")
+	body := "needle " + strings.Repeat("x", 475) + " needle " + strings.Repeat("y", 100)
+	insertMessages(t, d, userMsg("s1", 0, body))
+
+	page, err := d.Search(t.Context(), SearchFilter{Query: "needle", Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Results, 1)
+	assert.NotContains(t, page.Results[0].Snippet, "<mark></mark>")
+}

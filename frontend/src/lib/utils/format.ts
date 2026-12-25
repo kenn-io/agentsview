@@ -130,7 +130,7 @@ export interface HighlightSegment {
  * a doubled quote inside one is a literal quote; any other query is literal
  * whitespace-separated words, quotes included.
  */
-function searchTerms(raw: string): string[] {
+export function searchTerms(raw: string): string[] {
   const query = raw.trim();
   if (!query.startsWith('"')) return query.split(/\s+/).filter(Boolean);
   const terms: string[] = [];
@@ -188,13 +188,14 @@ export function highlightTerms(text: string, query: string): HighlightSegment[] 
 
 /** Characters kept before a snippet's first match; a phone line fits about twice this. */
 const SNIPPET_LEAD_IN = 24;
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
  * Cut the text before a snippet's first match to its last few words, so a
  * one-line snippet still shows the match.
  */
 export function shortenLeadIn(leadIn: string): string {
-  const chars = Array.from(leadIn.replace(/\s+/g, " "));
+  const chars = Array.from(graphemeSegmenter.segment(leadIn.replace(/\s+/g, " ")), (s) => s.segment);
   if (chars.length <= SNIPPET_LEAD_IN) return leadIn;
   const tail = chars.slice(-SNIPPET_LEAD_IN).join("");
   return "..." + tail.replace(/^\S* (?=\S)/, "");

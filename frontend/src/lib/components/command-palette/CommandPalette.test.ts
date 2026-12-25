@@ -1645,4 +1645,22 @@ describe("CommandPalette", () => {
 
     unmount(component);
   });
+
+  it("highlights matched project names when the query has outer whitespace or FTS quotes", async () => {
+    mockSearchStore.results = [
+      makeSearchResult({
+        project: "Müller_GmbH",
+        snippet: "matching content",
+      }),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+
+    for (const query of ["  muller  ", '"muller"']) {
+      await enterSearchQuery(query);
+      const mark = document.querySelector(".item-project mark");
+      expect(mark?.textContent, query).toBe("Müller");
+    }
+
+    unmount(component);
+  });
 });

@@ -872,3 +872,35 @@ func TestSearchContentWordTierStream(t *testing.T) {
 		})
 	}
 }
+
+func TestSearchContentQuotedPhraseWithWordMatchesAccentedText(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	seedWordSearch(t, d, "proj",
+		[3]string{"cafe", "café menu report", ""},
+		[3]string{"muller", "Müller GmbH report", ""},
+		[3]string{"strasse", "Straße sign report", ""},
+	)
+	for _, mode := range []string{"fts", "substring"} {
+		for _, tc := range []struct {
+			pattern string
+			want    string
+		}{
+			{`"cafe menu" report`, "cafe"},
+			{`"muller gmbh" report`, "muller"},
+			{`"strasse sign" report`, "strasse"},
+		} {
+			t.Run(mode+"/"+tc.want, func(t *testing.T) {
+				page, err := d.SearchContent(t.Context(), ContentSearchFilter{
+					Pattern: tc.pattern,
+					Mode:    mode,
+					Limit:   10,
+				})
+				require.NoError(t, err)
+				require.Len(t, page.Matches, 1)
+				assert.Equal(t, tc.want, page.Matches[0].SessionID)
+			})
+		}
+	}
+}
