@@ -191,6 +191,7 @@ func TestResyncKeepsLongerQwenCopyItCannotRead(t *testing.T) {
 			return filepath.Dir(live)
 		}},
 		{"unreadable subagent metadata", child, "qwen:" + id + ":subagent:agent-one", func(t *testing.T, live, path string) string {
+			t.Helper()
 			if os.Geteuid() <= 0 {
 				t.Skip("needs file permissions that apply to the current user")
 			}
