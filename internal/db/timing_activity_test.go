@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"testing"
 	"time"
 
@@ -370,6 +371,69 @@ func TestActivityTiming_VisiblePrompts(t *testing.T) {
 			assert.Equal(t, 0, got.Activity[0].Ordinal)
 			assert.Equal(t, int64(6000), got.Activity[0].UnattributedMs)
 			assert.Zero(t, got.ToolDurationMs)
+		})
+	}
+}
+
+func TestAssembleTiming_TurnEndsWithItsLastCompletedCall(t *testing.T) {
+	t.Parallel()
+	const (
+		turnStart = "2026-04-26T10:00:00Z"
+		firstEnd  = "2026-04-26T10:00:02Z"
+		lastEnd   = "2026-04-26T10:00:05Z"
+	)
+	call := func(message int64, end string) CallRow {
+		return CallRow{MessageID: message, ToolName: "Bash", Category: "Bash", ExecutionStart: turnStart, ExecutionEnd: end}
+	}
+	tests := []struct {
+		name  string
+		calls []CallRow
+		want  *int64
+	}{
+		{"last call ends the turn", []CallRow{call(1, firstEnd), call(1, lastEnd)}, new(int64(5000))},
+		{"calls out of order", []CallRow{call(1, lastEnd), call(1, firstEnd)}, new(int64(5000))},
+		{"open call first", []CallRow{call(1, ""), call(1, lastEnd)}, nil},
+		{"open call last", []CallRow{call(1, lastEnd), call(1, "")}, nil},
+		{"open call in another message", []CallRow{call(1, firstEnd), call(2, "")}, new(int64(2000))},
+		{"no calls", nil, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			got := AssembleTiming(
+				&Session{},
+				[]TurnRow{{MessageID: 1, Ordinal: 1, Timestamp: turnStart, HasToolUse: true, Role: "assistant"}},
+				tc.calls, time.Date(2026, 4, 26, 11, 0, 0, 0, time.UTC),
+			)
+			require.Len(t, got.Turns, 1)
+			assert.Equal(t, tc.want, got.Turns[0].DurationMs)
+		})
+	}
+}
+
+// BenchmarkAssembleTiming measures sessions where every turn runs one tool, at
+// two sizes, so the ratio shows how the cost grows with the transcript.
+func BenchmarkAssembleTiming(b *testing.B) {
+	start := time.Date(2026, 4, 26, 10, 0, 0, 0, time.UTC)
+	for _, size := range []int{1_000, 10_000} {
+		turns := make([]TurnRow, size)
+		calls := make([]CallRow, size)
+		for i := range size {
+			at := start.Add(time.Duration(i) * time.Second)
+			turns[i] = TurnRow{
+				MessageID: int64(i + 1), Ordinal: int64(i), Timestamp: at.Format(time.RFC3339),
+				HasToolUse: true, Role: "assistant",
+			}
+			calls[i] = CallRow{
+				MessageID: int64(i + 1), ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"ls"}`,
+				ExecutionStart: at.Format(time.RFC3339), ExecutionEnd: at.Add(time.Second).Format(time.RFC3339),
+			}
+		}
+		b.Run(fmt.Sprintf("calls=%d", size), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				AssembleTiming(&Session{}, turns, calls, start)
+			}
 		})
 	}
 }
