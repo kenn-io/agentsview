@@ -4919,6 +4919,11 @@ schemas keep their existing ordering behavior.
   Agentsview reads that text when `response.output` is absent.
 - **Usage and cost:** `usageMetadata` supplies prompt, candidate/output,
   cached-content, thoughts, and total tokens. Price is catalog-derived.
+  Qwen's [OpenAI converter](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/openaiContentGenerator/converter.ts#L1253-L1285)
+  includes thoughts in candidates. Agentsview adds thoughts to output only
+  when prompt, candidates, and thoughts sum to the reported total. A missing
+  prompt or candidate count is zero in that sum. Requests with no prompt,
+  candidate, or cached count are skipped.
 - **Request boundaries (2026-12-22 at the pinned commit):**
   [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3944-L3984)
   records one assistant turn after each model stream ends, with the last
@@ -5739,6 +5744,11 @@ schemas keep their existing ordering behavior.
   `content.content_type: "code"`, followed by a tool message with
   `content.content_type: "execution_output"`. The parser also accepts
   `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
+- **Tool requests:** A nonempty assistant message addressed to a recipient other than
+  `all` sends input to that tool. Synthetic export and Chrome Sync fixtures
+  cover JSON in `code` for `web` and plain `text` for `bio`
+  (`TestChatGPTRecoverToolRequests`). Re-importing moves the former reply
+  text into the call. Chrome Sync fetches chats cached before this change.
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
   data. A reply without `model_slug` stays unattributed; the parser does not

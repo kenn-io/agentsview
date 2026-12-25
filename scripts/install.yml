@@ -10,6 +10,6 @@ windows:
     Restart AgentsView to use the new version (background server: agentsview daemon restart).
 next_steps: |-
   Get started:
-    agentsview serve    # Start the server and open browser
+    agentsview serve    # Start the server; open the URL it prints
     agentsview update   # Check for and install updates
     To enable search by meaning, choose Settings -> Embeddings -> Turn on.

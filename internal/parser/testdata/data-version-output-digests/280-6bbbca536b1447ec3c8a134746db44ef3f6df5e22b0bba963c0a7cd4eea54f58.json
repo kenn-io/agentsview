@@ -1,7 +1,7 @@
 {
   "version": 280,
   "bump": true,
-  "digest": "96f511547c2461911a1a17860a48c3435e818895dcda400b17cddce0a92ba2a7",
+  "digest": "6bbbca536b1447ec3c8a134746db44ef3f6df5e22b0bba963c0a7cd4eea54f58",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -127,7 +127,7 @@
       "org/ws/local_50000000-0000-4000-8000-000000000001/.claude/projects/-sessions-demo/c0000000-0000-4000-8000-000000000001/subagents/agent-0000000000000001.jsonl": "76129fc1aa259703bda02cc35ca8ee536e274b0a31a22f329088e40f0e7dd6c9"
     },
     "crush": {
-      "crush.db#session": "f142506e607bb7aff582e203dc278e9d3f14006d0c8585aa4208becaf98539f5"
+      "crush.db#session": "cbbf5a8962cedad11efecbcf11c3891cf7b451dc3337c33c6bdeb8b40f0a3d64"
     },
     "cursor": {
       "project/agent-transcripts/session.jsonl": "6c3b3caa3f4e60fe73253830a9c2c79417247dfe125c9ff16a2245469a6a3f68"
@@ -136,7 +136,7 @@
       "state.vscdb": "c1c9ccc97aa77f557e666b2867a46ddcb77dc2414d146d2f549ac1b47596e0dc"
     },
     "deepseek-harness": {
-      "--workspace-example--/watch-id/session.v4.jsonl": "3ec5cae58a432711a855e7b33e96351c1757728b1dbe707356c140b4b08de11a"
+      "--workspace-example--/watch-id/session.v4.jsonl": "b5b4297113de078e76576b59b888c07074f929c1f5e3a3cf0545a6778ed34453"
     },
     "deepseek-tui": {
       "session_123.json": "a972a20399c701f91a592dc8e652db0cafbb268e90d7ab78e8c6bf735c6cfe30"
@@ -327,6 +327,7 @@
       "project/chats/session-error.jsonl": "d22027ad4b0b83a77a9c4991cdbc7795323a84a95e0249b215e55c3b12a67b98",
       "project/chats/session-images.jsonl": "af7ed4b1aac96f74d34ba357f14110f53b6ea575b6ad99789c88b79e98173414",
       "project/chats/session-rewind.jsonl": "e59d3a02947c668c0f68f2606cdc1bb05d4f6921df7569fe6b9f720278f9f666",
+      "project/chats/session-thinking.jsonl": "0e758bf59f2588c0797f962cd602d0eecdecc3d702e995475ff2dcfa2670c0b0",
       "project/chats/session-tools.jsonl": "95ac4610832b188853014014bc191cfcf8c3df4303dea1657255d692083ed574",
       "project/chats/session-typed.jsonl": "3893184d11f7e65b7ced50c220e771cd7a4a2abfc2cd7475e58e1f1b164acf03"
     },

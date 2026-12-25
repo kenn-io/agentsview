@@ -1,6 +1,8 @@
 package db
 
 import (
+	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -21,10 +23,28 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{Category: tc.category})
-			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a"]]`))
+			dialect := SQLiteQueryDialect()
+			dialect.fileActivityCopy = true
+			check := func(query string, args ...any) {
+				t.Helper()
+				plan := queryPlanOf(t, d, query, args...)
+				assert.Contains(t, plan, "USING COVERING INDEX idx_tool_call_files_activity")
+				assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_file_activity")
+				assert.NotRegexp(t, `(SEARCH|SCAN) m\b`, plan)
+			}
+			err := ResolveActivityPaths(t.Context(), p, dialect, func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
+				check(q, args...)
+				return d.getReader().QueryContext(ctx, q, args...)
+			}, nil)
+			require.NoError(t, err)
+			b := NewQueryBuilder(dialect, 0)
+			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
+			check(query, b.Args()...)
+
+			dialect.fileActivityCopy = false
+			b = NewQueryBuilder(dialect, 0)
+			query = BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
 			plan := queryPlanOf(t, d, query, b.Args()...)
-			assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*recorded=\?`, plan)
 			assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_category_file_path")
 			assert.Regexp(t, `(?s)SEARCH paths .*SEARCH m USING COVERING INDEX idx_messages_analytics_metadata`, plan)
 		})
@@ -36,7 +56,7 @@ func TestRecentFileActivityWithoutMetadataIndex(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	seedEdit(t, d, "proj", "s1", 1, 0, "config.go", "2026-06-24T10:00:00Z")
-	_, err := d.getWriter().Exec(ctx, `DROP INDEX idx_messages_analytics_metadata`)
+	_, err := d.getWriter().Exec(ctx, `DELETE FROM stats WHERE key = 'tool_call_files_v1'; DROP INDEX idx_messages_analytics_metadata`)
 	require.NoError(t, err)
 
 	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
@@ -61,7 +81,7 @@ func TestRecentFileActivityOlderMetadataIndex(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
 			seedEdit(t, d, "proj", "s1", 1, 0, "config.go", "2026-06-24T10:00:00Z")
-			_, err := d.getWriter().Exec(ctx, `DROP INDEX idx_messages_analytics_metadata;
+			_, err := d.getWriter().Exec(ctx, `DELETE FROM stats WHERE key = 'tool_call_files_v1'; DROP INDEX idx_messages_analytics_metadata;
 				CREATE INDEX idx_messages_analytics_metadata ON messages(`+tc.columns+`)`)
 			require.NoError(t, err)
 
@@ -87,25 +107,108 @@ func TestRecentFileActivityOlderMetadataIndex(t *testing.T) {
 
 func TestRecentFileActivityPathJoinWithStaleStats(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	// Before importing many folders with shared filenames, most names were unique.
-	_, err := d.getWriter().Exec(ctx, `ANALYZE;
-		DELETE FROM sqlite_stat1 WHERE idx = 'idx_tool_calls_category_file_path';
+	for _, useCopy := range []bool{false, true} {
+		d := testDB(t)
+		ctx := t.Context()
+		// Before importing many folders with shared filenames, most names were unique.
+		table, index, stats := "tool_calls", "idx_tool_calls_category_file_path", "400000 80000 2 1 1 1 1 1"
+		if useCopy {
+			table, index, stats = "tool_call_files", "idx_tool_call_files_activity", "400000 80000 2 1 1 1 1 1 1"
+		}
+		_, err := d.getWriter().Exec(ctx, `ANALYZE;
+		DELETE FROM sqlite_stat1 WHERE idx = ?;
 		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
-			('tool_calls', 'idx_tool_calls_category_file_path', '400000 80000 2 1 1 1 1 1'),
+			(?, ?, ?),
 			('sessions', 'idx_sessions_project', '16000 4000');
+		ANALYZE sqlite_schema;`, index, table, index, stats)
+		require.NoError(t, err)
+		reader, err := OpenReadOnly(ctx, d.Path())
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, reader.Close()) })
+
+		dialect := SQLiteQueryDialect()
+		dialect.fileActivityCopy = useCopy
+		b := NewQueryBuilder(dialect, 0)
+		p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
+		query := BuildRecentFileActivityQuery(p, b, b.Add(`[["p","/a","main.go","/a/main.go","/a/main.go"]]`))
+		plan := queryPlanOf(t, reader, query, b.Args()...)
+		assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*project=\? AND cwd=\? AND recorded=\?`, plan, "copy=%t", useCopy)
+	}
+}
+
+func TestRecentFileActivityMessageUpdatePlan(t *testing.T) {
+	t.Parallel()
+	w := testDB(t).getWriter()
+	ctx := t.Context()
+	// Stale statistics can make a session look cheaper than a message.
+	_, err := w.Exec(ctx, `ANALYZE;
+		DELETE FROM sqlite_stat1 WHERE tbl = 'tool_calls';
+		INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES
+			('tool_calls', 'idx_tool_calls_session', '400000 2'),
+			('tool_calls', 'idx_tool_calls_message', '400000 10');
 		ANALYZE sqlite_schema;`)
 	require.NoError(t, err)
-	reader, err := OpenReadOnly(ctx, d.Path())
+	var root int
+	require.NoError(t, w.QueryRow(ctx, "SELECT rootpage FROM sqlite_schema WHERE name = 'idx_tool_calls_message'").Scan(&root))
+	// EXPLAIN QUERY PLAN omits triggers. Inspect the indexes opened by the update.
+	rows, err := w.Query(ctx, "EXPLAIN UPDATE messages SET timestamp = ? WHERE id = ?", "2026-06-24T12:00:00Z", 1)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, reader.Close()) })
+	defer rows.Close()
+	var indexes []int
+	for rows.Next() {
+		var op string
+		var page int
+		var unused any
+		require.NoError(t, rows.Scan(&unused, &op, &unused, &page, &unused, &unused, &unused, &unused))
+		if op == "OpenRead" {
+			indexes = append(indexes, page)
+		}
+	}
+	require.NoError(t, rows.Err())
+	assert.Contains(t, indexes, root, "message update should use idx_tool_calls_message")
+}
 
-	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
-	query := BuildRecentFileActivityQuery(p, b, b.Add(`[["p","/a","main.go","/a/main.go","/a/main.go"]]`))
-	plan := queryPlanOf(t, reader, query, b.Args()...)
-	assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*cwd=\?`, plan)
+func TestRecentFileActivityCopy(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	w := d.getWriter()
+	exec := func(q string) {
+		t.Helper()
+		_, err := w.Exec(ctx, q)
+		require.NoError(t, err)
+	}
+	count := func(want int) {
+		t.Helper()
+		var n int
+		require.NoError(t, w.QueryRow(ctx, "SELECT count(*) FROM tool_call_files").Scan(&n))
+		require.Equal(t, want, n)
+	}
+	seedEdit(t, d, "proj", "a", 1, 0, "old.go", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "proj", "b", 1, 0, "other.go", "2026-06-24T11:00:00Z")
+	count(2)
+	exec(`UPDATE tool_calls SET file_path = 'new.go' WHERE session_id = 'a';
+		UPDATE messages SET ordinal = 3, timestamp = '2026-06-24T12:00:00Z' WHERE session_id = 'a'`)
+	var path, stamp string
+	var ordinal int
+	require.NoError(t, w.QueryRow(ctx, "SELECT file_path, ordinal, timestamp FROM tool_call_files WHERE session_id = 'a'").Scan(&path, &ordinal, &stamp))
+	assert.Equal(t, "new.go", path)
+	assert.Equal(t, 3, ordinal)
+	assert.Equal(t, "2026-06-24T12:00:00Z", stamp)
+
+	exec(`DELETE FROM stats WHERE key = 'tool_call_files_v1'; DELETE FROM tool_call_files WHERE session_id = 'a'`)
+	before, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Len(t, before.Files, 2)
+	require.NoError(t, backfillToolCallFilesLocked(ctx, w))
+	count(2)
+	after, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+	exec("DELETE FROM tool_calls WHERE session_id = 'a'")
+	count(1)
+	exec("DELETE FROM sessions WHERE id = 'b'")
+	count(0)
 }
 
 // seedEdit inserts a session (project, deleted_at NULL), a message (ordinal,
@@ -236,7 +339,15 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	seedEdit(t, d, "alpha", "sAlpha", 1, 0, "a.go", "2026-06-24T10:00:00Z")
 	seedEdit(t, d, "beta", "sBeta", 1, 0, "b.go", "2026-06-24T10:00:00Z")
 
-	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
+	// Project filters should read the original calls even when the copy is ready.
+	_, err := d.getWriter().Exec(ctx, "DELETE FROM tool_call_files")
+	require.NoError(t, err)
+
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{})
+	require.NoError(t, err)
+	require.Empty(t, res.Files)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1, "project filter should narrow to alpha only")
 	assert.Equal(t, "alpha", res.Files[0].Project)

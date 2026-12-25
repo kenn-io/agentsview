@@ -238,7 +238,7 @@ INSTALL_FAILURE
     printf 'Installed agentsview in %s\n' "$install_dir"
     configure_path
     printf '%s\n' 'Get started:'
-    printf '%s\n' '  agentsview serve    # Start the server and open browser'
+    printf '%s\n' '  agentsview serve    # Start the server; open the URL it prints'
     printf '%s\n' '  agentsview update   # Check for and install updates'
     printf '%s\n' '  To enable search by meaning, choose Settings -> Embeddings -> Turn on.'
 }

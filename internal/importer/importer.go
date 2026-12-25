@@ -520,10 +520,11 @@ func upsertChatGPTConversation(
 	}
 	if !sync { // Sync has already restored the archived images.
 		keepChatGPTResultImages(&result, archived)
+		keepChatGPTPromptImages(result.Messages, archived)
 	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
-	msgs := identityMessages(s.ID, aligned.Messages)
+	msgs := identityMessages(s.ID, keepChatGPTArchivedRequests(store, aligned.Messages, archived))
 	// Compare against the export as it would be stored, not as parsed:
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
@@ -814,7 +815,7 @@ func syncedFillRows(
 		if !sync {
 			row.SourceUUID, row.SourceParentUUID = "", ""
 		}
-		if missingCodeCall(archived[i], row) {
+		if missingChatGPTRequest(archived[i], row) {
 			rows = append(rows, row)
 			continue
 		}
@@ -978,17 +979,17 @@ func compareSyncedPrefix(
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {
 			return nil, false
 		}
-		fill := missingCodeCall(a, b)
+		fill := missingChatGPTRequest(a, b)
 		for j, tc := range existing[i].ToolCalls {
 			in := incoming[i].ToolCalls[j]
 			if tc.ToolName != in.ToolName || tc.Category != in.Category {
 				return nil, false
 			}
-			if tc.ToolName == "code_interpreter" && in.InputJSON != "" && tc.InputJSON != in.InputJSON {
-				if tc.InputJSON != "" {
+			if in.InputJSON != "" && tc.InputJSON != in.InputJSON {
+				if tc.ToolName == "code_interpreter" && tc.InputJSON != "" {
 					return nil, false
 				}
-				fill = true
+				fill = fill || tc.InputJSON == ""
 			}
 			if emptyToolResult(tc) && !emptyToolResult(in) {
 				fill = true
@@ -1001,10 +1002,16 @@ func compareSyncedPrefix(
 	return completed, true
 }
 
-// Older ChatGPT imports kept assistant code as fenced text without a call.
-func missingCodeCall(a, b db.Message) bool {
-	return len(a.ToolCalls) == 0 && strings.HasPrefix(b.SessionID, "chatgpt:") &&
-		strings.HasPrefix(b.Content, "```") && len(b.ToolCalls) == 1 && b.ToolCalls[0].ToolName == "code_interpreter"
+// Older ChatGPT imports kept tool requests as assistant text without a call.
+func missingChatGPTRequest(a, b db.Message) bool {
+	return strings.HasPrefix(b.SessionID, "chatgpt:") && chatGPTTextMoved(b.Content, b.PriorContent) &&
+		len(b.ToolCalls) > len(a.ToolCalls) && db.CompletesStoredText(a.Content, b)
+}
+
+// chatGPTTextMoved reports whether a row's earlier text moved into a tool call,
+// leaving at most the images that followed it.
+func chatGPTTextMoved(content, prior string) bool {
+	return content == "" || strings.HasSuffix(prior, "\n\n"+content)
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {
