@@ -147,7 +147,7 @@ func mirrorFold(word string) string {
 // predicates and skip indexes must use the same expression.
 func ClickHouseFoldSQL(expr string) string {
 	return "normalizeUTF8NFC(replaceAll(translateUTF8(lowerUTF8(replaceRegexpAll(replaceRegexpAll(" +
-		"translateUTF8(normalizeUTF8NFD(" + expr + "), '" + foldWide + "', '" + foldNarrow + "'), " +
+		"translateUTF8(normalizeUTF8NFD(toValidUTF8(" + expr + ")), '" + foldWide + "', '" + foldNarrow + "'), " +
 		"'" + foldAccentPattern + "', '\\\\1'), " +
 		"'" + foldDiaeresisPattern + "', '\\\\1')), " +
 		"'" + foldLetters + "', '" + foldLettersTo + "'), 'ß', 'ss'))"
