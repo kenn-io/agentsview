@@ -101,7 +101,7 @@ var hostedLinkFromSQL = ` FROM raw_session_links e
  WHERE NOT COALESCE(` + rawBranchExclusionSQL("owner", "") + `,false) `
 
 func (s *Store) sessionDialect() db.QueryDialect {
-	d := s.textDialect()
+	d := db.PostgresQueryDialect()
 	if !s.hostedRelations {
 		return d
 	}

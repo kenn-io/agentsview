@@ -15,9 +15,9 @@ func (s *Store) RecentFileActivity(
 	ctx context.Context, p db.RecentFileActivityParams,
 ) (db.RecentFileActivityResult, error) {
 	p = db.NormalizeRecentFileActivityParams(p)
-	b := db.NewQueryBuilder(s.textDialect(), 0)
+	b := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)
 	var projects, dirs, recorded, resolved, displays []string
-	err := db.ResolveActivityPaths(ctx, p, s.textDialect(), s.pg.QueryContext, func(project, dir, path, full, display string) error {
+	err := db.ResolveActivityPaths(ctx, p, db.PostgresQueryDialect(), s.pg.QueryContext, func(project, dir, path, full, display string) error {
 		projects = append(projects, project)
 		dirs = append(dirs, dir)
 		recorded = append(recorded, path)

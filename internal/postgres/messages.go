@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
@@ -245,9 +244,8 @@ func (s *Store) GetResumeModelCounts(
 	return counts, nil
 }
 
-// SearchSession performs substring search within a single session's messages,
-// returning matching ordinals. Message text follows textmatch's rule and tool
-// text ignores case only.
+// SearchSession performs ILIKE substring search within a single
+// session's messages, returning matching ordinals.
 func (s *Store) SearchSession(
 	ctx context.Context, sessionID, query string,
 ) ([]int, error) {
@@ -255,11 +253,6 @@ func (s *Store) SearchSession(
 		return nil, nil
 	}
 	like := "%" + escapeLike(query) + "%"
-	b := db.NewQueryBuilder(s.textDialect(), 2)
-	const column = "(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"
-	text := db.SessionMessageMatch(
-		func() string { return b.CaseContainsPredicate(column, query) },
-		func() string { return b.ContainsPredicate(column, query) })
 	rows, err := s.pg.QueryContext(ctx, `
 		SELECT DISTINCT m.ordinal
 		FROM messages m
@@ -273,11 +266,11 @@ func (s *Store) SearchSession(
 		WHERE m.session_id = $1
 			AND m.is_system = FALSE
 			AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
-			AND (`+text+`
+			AND ((CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END) ILIKE $2
 				OR tc.result_content ILIKE $2
 				OR tre.content ILIKE $2)
 		ORDER BY m.ordinal ASC`,
-		append([]any{sessionID, like}, b.Args()...)...,
+		sessionID, like,
 	)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -356,7 +349,7 @@ func searchOrderBy(sort string) string {
 
 func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string, []any) {
 	// plainTerm is the de-quoted query joined back into one string. It feeds
-	// the name-branch match (matching the typed text against the short session
+	// the name-branch ILIKE (matching the typed text against the short session
 	// name) and centers the message snippet, mirroring SQLite's plainQuery.
 	// terms is the per-term decomposition: every term must appear in the
 	// message content (AND), matching SQLite FTS5's implicit AND so the same
@@ -388,21 +381,13 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 	outerOrderBy := searchOrderBy(f.Sort)
 	pageOrderBy := strings.NewReplacer("match_priority", "p.match_priority", "match_pos", "p.match_pos", "session_ended_at", "p.session_ended_at", "session_id", "p.session_id").Replace(outerOrderBy)
 
-	// $1 = escaped LIKE pattern body for the name branch (full plain term)
-	// $2 = raw first term (for POSITION)
+	// $1 = escaped ILIKE pattern for the name branch (full plain term)
+	// $2 = raw first term (for POSITION — case folded in expression)
 	args := []any{escapeLike(plainTerm), firstTerm, plainTerm}
 	argIdx := 4
-	text := db.NewQueryBuilder(s.textDialect(), 0)
-	// positionText is the form of expr that POSITION compares.
-	positionText := func(expr string) string {
-		if text.FoldsText() {
-			return text.FoldText(expr)
-		}
-		return "LOWER(" + expr + ")"
-	}
 
 	// Message branch matches every term (AND). Each term gets its own escaped
-	// placeholder so a multi-word query requires all terms to be present
+	// ILIKE placeholder so a multi-word query requires all terms to be present
 	// without demanding they be contiguous, exactly like SQLite FTS5.
 	termParams := make([]int, len(terms))
 	for i, t := range terms {
@@ -413,13 +398,11 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 	termPredicate := func(column string) string {
 		clauses := make([]string, len(termParams))
 		for i, p := range termParams {
-			clauses[i] = text.TextMatchSQL(column, "$"+strconv.Itoa(p))
+			clauses[i] = fmt.Sprintf(
+				"%s ILIKE '%%' || $%d || '%%' ESCAPE E'\\\\'", column, p)
 		}
 		return strings.Join(clauses, "\n\t\t\t\t\tAND ")
 	}
-	messageText := "(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"
-	matchPos := "(POSITION(" + positionText("$2::text") + " IN f.body) * CASE WHEN POSITION(" +
-		positionText("$3::text") + " IN f.body) = 0 THEN -1 ELSE 1 END)"
 
 	builder := db.NewQueryBuilder(db.PostgresQueryDialect(), argIdx-1)
 	sessionClause := ""
@@ -442,7 +425,7 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 	}
 	tail := `SELECT session_id, match_priority, match_pos, session_ended_at, ordinal, kind, source_kind, call_index, event_index, image_index, processor FROM page ORDER BY ` + outerOrderBy
 	if !keys {
-		tail = searchRowsTail(text, pageOrderBy)
+		tail = searchRowsTail(pageOrderBy)
 	}
 	query := fmt.Sprintf(`
 		WITH msg_matches AS (
@@ -450,21 +433,19 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				m.session_id,
 				COALESCE(s.ended_at, s.started_at) AS session_ended_at,
 				m.ordinal,
-				`+matchPos+` AS match_pos,
+				(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) * CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN -1 ELSE 1 END) AS match_pos,
 				'message' AS kind,
 				NULL::text AS source_kind, NULL::integer AS call_index,
 				NULL::integer AS event_index, NULL::integer AS image_index, NULL::text AS processor
 			FROM messages m
 			JOIN sessions s ON m.session_id = s.id
-			-- OFFSET 0 keeps the fold to one evaluation a row.
-			CROSS JOIN LATERAL (SELECT `+positionText(messageText)+` AS body OFFSET 0) f
 			WHERE %s
 				AND s.deleted_at IS NULL
 				AND m.is_system = FALSE
 				AND `+db.PostgresSystemPrefixSQL("m.content", "m.role")+`
 				%s
 			ORDER BY m.session_id,
-				`+matchPos+` < 0 ASC, ABS(`+matchPos+`) ASC,
+				(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) * CASE WHEN POSITION(LOWER($3) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)) = 0 THEN -1 ELSE 1 END) < 0 ASC, ABS(POSITION(LOWER($2) IN LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END))) ASC,
 				m.ordinal ASC
 		),
 		-- Image text matches sessions without a message match. It ranks with
@@ -501,8 +482,8 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 				NULL::text AS source_kind, NULL::integer AS call_index,
 				NULL::integer AS event_index, NULL::integer AS image_index, NULL::text AS processor
 			FROM sessions s
-			WHERE (%s
-				OR %s)
+			WHERE (COALESCE(s.display_name, s.session_name) ILIKE '%%' || $1 || '%%' ESCAPE E'\\'
+				OR s.first_message ILIKE '%%' || $1 || '%%' ESCAPE E'\\')
 				AND s.deleted_at IS NULL
 				AND EXISTS (
 					SELECT 1 FROM messages mx
@@ -526,29 +507,28 @@ func (s *Store) searchQuery(f db.SearchFilter, ids []string, keys bool) (string,
 		%s
 		)
 		%s`,
-		termPredicate(messageText), sessionClause,
-		termPredicate("it.text"), sessionClause,
-		text.TextMatchSQL("COALESCE(s.display_name, s.session_name)", "$1"),
-		text.TextMatchSQL("s.first_message", "$1"), sessionClause,
+		termPredicate("(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"), sessionClause,
+		termPredicate("it.text"), sessionClause, sessionClause,
 		outerOrderBy, limit, tail)
 	return query, args
 }
 
-// searchRowsTail selects the page rows. A content hit's snippet column holds
-// the whole text, which scanSearchRows windows.
-func searchRowsTail(text *db.QueryBuilder, orderBy string) string {
-	name := "COALESCE(s.display_name, s.session_name)"
+func searchRowsTail(orderBy string) string {
 	return `SELECT p.session_id, s.project, s.agent, s.machine,
 			COALESCE(s.display_name, s.session_name, s.first_message, '') AS name,
 			p.session_ended_at, p.ordinal,
 			CASE WHEN p.kind = 'name' THEN
-				CASE WHEN ` + text.TextMatchSQL(name, "$1") + `
+				CASE WHEN COALESCE(s.display_name, s.session_name) ILIKE '%' || $1 || '%' ESCAPE E'\\'
 					THEN COALESCE(s.display_name, s.session_name, '')
-					WHEN ` + text.TextMatchSQL("s.first_message", "$1") + `
+					WHEN s.first_message ILIKE '%' || $1 || '%' ESCAPE E'\\'
 					THEN COALESCE(s.first_message, '')
 					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '') END
-			ELSE COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text, '')
-			END AS snippet, 1.0 AS rank, p.match_pos
+			ELSE CASE WHEN POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) > 100
+				THEN '...' || SUBSTRING(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text)
+					FROM GREATEST(1, POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) - 50) FOR 200) || '...'
+				ELSE SUBSTRING(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text) FROM 1 FOR 200)
+					|| CASE WHEN LENGTH(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text)) > 200 THEN '...' ELSE '' END
+			END END AS snippet, 1.0 AS rank, p.match_pos
 		FROM page p
 		JOIN sessions s ON s.id = p.session_id
 		LEFT JOIN messages m ON p.kind = 'message' AND m.session_id = p.session_id AND m.ordinal = p.ordinal
@@ -576,10 +556,6 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 
 func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (db.SearchPage, error) {
 	results := []db.SearchResult{}
-	var term string
-	if terms := db.FTSTerms(db.PrepareFTSQuery(f.Query)); len(terms) > 0 {
-		term = terms[0]
-	}
 	for rows.Next() {
 		var r db.SearchResult
 		var endedAt *time.Time
@@ -596,10 +572,6 @@ func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (db.SearchPage, error) {
 		}
 		if endedAt != nil {
 			r.SessionEndedAt = FormatISO8601(*endedAt)
-		}
-		// Name hits carry no message and show the whole name.
-		if r.Ordinal != -1 {
-			r.Snippet = searchWindow(r.Snippet, term)
 		}
 		results = append(results, r)
 	}

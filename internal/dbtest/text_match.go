@@ -10,7 +10,7 @@ import (
 	"go.kenn.io/kit/search/textmatch/textmatchtest"
 )
 
-// ligatureText has a character the mirrors' folds keep and textmatch expands.
+// ligatureText has a character ClickHouse's fold keeps and textmatch expands.
 const ligatureText = "the o\ufb03ce door"
 
 // SeedTextMatch writes, for each textmatch example, a session holding its text

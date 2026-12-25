@@ -34,10 +34,16 @@ func SeedToolOutput(t *testing.T, d *db.DB) {
 	require.NoError(t, d.SaveImageText(t.Context(), images[0].SHA256, identity, "screenshottext", false))
 }
 
-func AssertToolOutput(t *testing.T, store db.Store) {
+// AssertToolOutput checks tool output search. ignoresAccents says whether the
+// store's message text ignores accents.
+func AssertToolOutput(t *testing.T, store db.Store, ignoresAccents bool) {
 	t.Helper()
 	messages, results := []string{"messages"}, []string{"tool_result"}
-	for query, want := range map[string][]int{"VIOLET": {1, 2}, "víolet": nil, "appróved": {3}} {
+	var accented []int
+	if ignoresAccents {
+		accented = []int{3}
+	}
+	for query, want := range map[string][]int{"VIOLET": {1, 2}, "víolet": nil, "appróved": accented} {
 		ordinals, err := store.SearchSession(t.Context(), outputSession, query)
 		require.NoError(t, err, query)
 		assert.ElementsMatch(t, want, ordinals, query)

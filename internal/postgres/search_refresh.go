@@ -245,14 +245,13 @@ func (s *Store) sortSearchKeys(ctx context.Context, sort string, keys []pgSearch
 }
 
 func (s *Store) hydrateSearchKeys(ctx context.Context, f db.SearchFilter, keys []pgSearchKey) (db.SearchPage, error) {
-	text := db.NewQueryBuilder(s.textDialect(), 0)
-	query := `WITH page AS (SELECT * FROM ` + searchKeyUnnest(2) + ` WITH ORDINALITY AS k(` + searchKeyColumns + `, rank_order)) ` + searchRowsTail(text, "p.rank_order")
+	query := `WITH page AS (SELECT * FROM ` + searchKeyUnnest(3) + ` WITH ORDINALITY AS k(` + searchKeyColumns + `, rank_order)) ` + searchRowsTail("p.rank_order")
 	prepared := db.PrepareFTSQuery(f.Query)
 	terms := db.FTSTerms(prepared)
 	if len(terms) == 0 {
 		return db.SearchPage{}, nil
 	}
-	args := append([]any{escapeLike(db.StripFTSQuotes(prepared))}, searchKeyArgs(keys)...)
+	args := append([]any{escapeLike(db.StripFTSQuotes(prepared)), terms[0]}, searchKeyArgs(keys)...)
 	rows, err := s.pg.QueryContext(ctx, query, args...)
 	if err != nil {
 		return db.SearchPage{}, fmt.Errorf("hydrating search: %w", err)

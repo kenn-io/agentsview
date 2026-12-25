@@ -213,7 +213,7 @@ func TestHostedProvisioningKeepsTrigramInPublic(t *testing.T) {
 			_, err = owner.ExecContext(t.Context(), `DROP SCHEMA tenant_a CASCADE`)
 			require.NoError(t, err)
 			var indexed bool
-			require.NoError(t, owner.QueryRowContext(t.Context(), `SELECT to_regclass('tenant_b.idx_messages_dialogue_fold_trgm') IS NOT NULL`).Scan(&indexed))
+			require.NoError(t, owner.QueryRowContext(t.Context(), `SELECT to_regclass('tenant_b.idx_messages_dialogue_trgm') IS NOT NULL`).Scan(&indexed))
 			assert.True(t, indexed, "tenant B keeps its dialogue index")
 		})
 	}
@@ -245,7 +245,7 @@ func TestHostedProvisioningSkipsTrigramIndexesItCannotRelocate(t *testing.T) {
 	assert.Equal(t, "mirror", trigramSchema(t, owner))
 	require.Error(t, BuildToolSearchIndexes(t.Context(), owner, "tenant_a", false))
 	var indexed bool
-	require.NoError(t, owner.QueryRowContext(t.Context(), `SELECT to_regclass('tenant_a.idx_messages_dialogue_fold_trgm') IS NOT NULL`).Scan(&indexed))
+	require.NoError(t, owner.QueryRowContext(t.Context(), `SELECT to_regclass('tenant_a.idx_messages_dialogue_trgm') IS NOT NULL`).Scan(&indexed))
 	assert.False(t, indexed)
 	for _, index := range toolSearchIndexesPG {
 		assert.False(t, pgIndexValid(t.Context(), owner, "tenant_a", index.name), index.name)

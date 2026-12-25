@@ -68,14 +68,15 @@ func SeedWordSearch(t *testing.T, d *db.DB) {
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "long", []db.Message{{SessionID: "long", Role: "assistant", Content: body}}))
 }
 
-// AssertMirrorWordAccents checks that the mirrors' word matching ignores accents.
-func AssertMirrorWordAccents(t *testing.T, store db.Store) {
+// AssertMirrorWordAccents checks a mirror's word matching of accented text,
+// which ignoresAccents says whether an unaccented word finds.
+func AssertMirrorWordAccents(t *testing.T, store db.Store, ignoresAccents bool) {
 	t.Helper()
 	for _, mode := range []string{"substring", "fts", "hybrid"} {
 		for _, tc := range []struct {
 			pattern string
 			want    bool
-		}{{"café absentword", true}, {"cafe absentword", true}} {
+		}{{"café absentword", true}, {"cafe absentword", ignoresAccents}} {
 			t.Run("accent/"+tc.pattern+"/"+mode, func(t *testing.T) {
 				page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: tc.pattern, Mode: mode, Project: "word-accent", KeywordOnly: mode == "hybrid"})
 				require.NoError(t, err)

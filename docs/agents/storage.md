@@ -1584,10 +1584,11 @@ statistics.
 - Regex and literal modes match as typed.
 
 SQLite's indexes for messages, thinking, session titles, and recall store folded
-text. PostgreSQL and ClickHouse fold in SQL (`textfold.Postgres`,
-`textfold.ClickHouse`), and a search must use the same expression as its index.
-PostgreSQL servers that can't run the fold, including CockroachDB, ignore letter
-case only.
+text. ClickHouse folds in SQL (`textfold.ClickHouse`), and a search must use the
+same expression as its index. PostgreSQL and CockroachDB ignore letter case
+only, because folding there re-reads every message on each search. One
+exception: the Recent Edits path filter matches in Go
+(`ResolveActivityPaths`), so it ignores accents on every backend.
 
 When kit changes the fold, `TestTextFoldRuleMatchesIndexVersions` fails. Bump
 the index versions in the same change as the test's hash.

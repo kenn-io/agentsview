@@ -68,22 +68,6 @@ func TestPGDialogueSearchParity(t *testing.T) {
 	})
 }
 
-func TestPGSearchFollowsTextMatchExamples(t *testing.T) {
-	t.Parallel()
-	server, _ := testPGServer(t)
-	if server.cockroach {
-		t.Skip("CockroachDB has no normalize(), so its ordinary text ignores case only")
-	}
-	syncer, local, _, ctx := newSessionProvenancePushSync(t, "agentsview_text_match_test")
-	dbtest.SeedTextMatch(t, local)
-	_, err := syncer.Push(ctx, true, nil)
-	require.NoError(t, err)
-	store, err := NewStore(t.Context(), testPGURL(t), syncer.schema, true)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	dbtest.AssertTextMatch(t, store, "substring", "terms")
-}
-
 func TestPGWordSearchParity(t *testing.T) {
 	t.Parallel()
 	server, _ := testPGServer(t)
@@ -98,8 +82,7 @@ func TestPGWordSearchParity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	dbtest.AssertWordSearch(t, store)
-	dbtest.AssertMirrorWordAccents(t, store)
-	dbtest.AssertMirrorWordAsTyped(t, store)
+	dbtest.AssertMirrorWordAccents(t, store, false)
 	dbtest.AssertExplicitMirrorFTS(t, store, "hybrid")
 }
 

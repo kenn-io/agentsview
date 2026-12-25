@@ -596,22 +596,13 @@ func createContentSearchIndexesConcurrentPG(ctx context.Context, conn *sql.Conn,
 	if err != nil {
 		return err
 	}
-	indexes, err := searchIndexesPG(ctx, conn)
-	if err != nil {
-		return err
-	}
-	for _, index := range indexes {
+	for _, index := range contentSearchIndexesPG {
 		createSQL := fmt.Sprintf(
 			`CREATE INDEX CONCURRENTLY IF NOT EXISTS %s ON %s.messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`,
 			index.name, quotedSchema, index.expression, quotedExt,
 		)
 		if err := ensureConcurrentIndexPG(ctx, conn, schema, quotedSchema, index.name, createSQL); err != nil {
 			return err
-		}
-		if index.replaces != "" {
-			if _, err := conn.ExecContext(ctx, `DROP INDEX CONCURRENTLY IF EXISTS `+quotedSchema+`.`+index.replaces); err != nil {
-				return err
-			}
 		}
 	}
 	_, err = conn.ExecContext(ctx, `ALTER INDEX `+quotedSchema+`.idx_messages_content_trgm SET (fastupdate = off)`)

@@ -40,12 +40,7 @@ func NewStore(
 		pg.Close()
 		return nil, err
 	}
-	folds, err := textFolds(ctx, pg)
-	if err != nil {
-		pg.Close()
-		return nil, err
-	}
-	return &Store{pg: pg, ownedDB: pg, cockroach: cockroach, serverEncoding: encoding, caseOnlyText: !folds}, nil
+	return &Store{pg: pg, ownedDB: pg, cockroach: cockroach, serverEncoding: encoding}, nil
 }
 
 // servePoolConns is the most connections a serving pool opens. Page requests

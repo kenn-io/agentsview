@@ -1,4 +1,4 @@
-// Package textfold writes the mirrors' form of textmatch.Fold.
+// Package textfold writes ClickHouse's form of textmatch.Fold.
 package textfold
 
 import (
@@ -9,7 +9,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// The mirrors write textmatch.Fold with server built-ins, so their indexes can
+// ClickHouse writes textmatch.Fold with server built-ins, so its indexes can
 // hold the result: decompose, narrow full-width letters and digits, drop the
 // accents of Latin and Greek letters and the diaeresis of ё, lowercase, map the
 // letters lowercasing keeps apart, and recompose.
@@ -39,22 +39,13 @@ var foldWide, foldNarrow = func() (string, string) {
 	return wide.String(), narrow.String()
 }()
 
-// Postgres wraps a PostgreSQL text expression in the fold.
-func Postgres(expr string) string {
-	return "normalize(replace(translate(lower(regexp_replace(regexp_replace(" +
-		"translate(normalize(" + expr + ", NFD), '" + foldWide + "', '" + foldNarrow + "'), " +
-		"'" + foldAccentPattern + "', '\\1', 'g'), " +
-		"'" + foldDiaeresisPattern + "', '\\1', 'g') COLLATE \"und-x-icu\"), " +
-		"'" + foldLetters + "', '" + foldLettersTo + "'), 'ß', 'ss'), NFC)"
-}
-
 var (
 	foldAccentRegexp    = regexp.MustCompile(foldAccentPattern)
 	foldDiaeresisRegexp = regexp.MustCompile(foldDiaeresisPattern)
 )
 
-// Word takes the same steps as Postgres and ClickHouse, for
-// query words bound into a mirror's patterns.
+// Word takes the same steps as ClickHouse, for query words bound into its
+// patterns.
 func Word(word string) string {
 	word = strings.Map(func(r rune) rune {
 		if strings.ContainsRune(foldWide, r) {

@@ -1476,45 +1476,10 @@ func pgTrgmSchema(ctx context.Context, pg hostedQuerier) (string, error) {
 	return quoteIdentifier(schema)
 }
 
-// contentSearchIndex is a trigram index on messages. replaces names the index
-// it supersedes, dropped once it is in place.
-type contentSearchIndex struct{ name, expression, replaces string }
-
-var caseOnlySearchIndexesPG = []contentSearchIndex{
-	{name: "idx_messages_content_trgm", expression: "content"},
-	{name: "idx_messages_dialogue_trgm", expression: "(COALESCE(dialogue_text, content))"},
-	{name: "idx_messages_thinking_trgm", expression: "thinking_text"},
-}
-
-// contentSearchIndexesPG holds folded dialogue and thinking text, matching the
-// expressions search compares.
-var contentSearchIndexesPG = func() []contentSearchIndex {
-	b := db.NewQueryBuilder(db.PostgresQueryDialect(), 0)
-	return []contentSearchIndex{
-		caseOnlySearchIndexesPG[0],
-		{
-			name:       "idx_messages_dialogue_fold_trgm",
-			expression: "(" + b.FoldText("COALESCE(dialogue_text, content)") + ")",
-			replaces:   "idx_messages_dialogue_trgm",
-		},
-		{
-			name:       "idx_messages_thinking_fold_trgm",
-			expression: "(" + b.FoldText("thinking_text") + ")",
-			replaces:   "idx_messages_thinking_trgm",
-		},
-	}
-}()
-
-// searchIndexesPG returns the content indexes this server's search uses.
-func searchIndexesPG(ctx context.Context, q hostedQuerier) ([]contentSearchIndex, error) {
-	folds, err := textFolds(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	if !folds {
-		return caseOnlySearchIndexesPG, nil
-	}
-	return contentSearchIndexesPG, nil
+var contentSearchIndexesPG = []struct{ name, expression string }{
+	{"idx_messages_content_trgm", "content"},
+	{"idx_messages_dialogue_trgm", "(COALESCE(dialogue_text, content))"},
+	{"idx_messages_thinking_trgm", "thinking_text"},
 }
 
 // createContentSearchIndexesPG accelerates content, dialogue, and thinking
@@ -1532,19 +1497,10 @@ func createContentSearchIndexesPG(ctx context.Context, pg interface {
 	if err != nil {
 		return err
 	}
-	indexes, err := searchIndexesPG(ctx, pg)
-	if err != nil {
-		return err
-	}
 	// Disable the pending list so continuous ingest cannot grow it unbounded.
-	for _, index := range indexes {
+	for _, index := range contentSearchIndexesPG {
 		if _, err := pg.ExecContext(ctx, fmt.Sprintf(`CREATE INDEX IF NOT EXISTS %s ON messages USING gin (%s %s.gin_trgm_ops) WITH (fastupdate = off)`, index.name, index.expression, quotedExt)); err != nil {
 			return err
-		}
-		if index.replaces != "" {
-			if _, err := pg.ExecContext(ctx, "DROP INDEX IF EXISTS "+index.replaces); err != nil {
-				return err
-			}
 		}
 	}
 	// Existing content indexes may still have fastupdate enabled.

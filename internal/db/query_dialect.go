@@ -306,7 +306,6 @@ func PostgresQueryDialect() QueryDialect {
 		castCursor:             pgCastCursor,
 		terminationExpr:        "COALESCE(ended_at, started_at, created_at)",
 		terminationKind:        timestampTimestamptz,
-		foldText:               textfold.Postgres,
 		caseInsensitiveLike:    "ILIKE",
 		caseInsensitiveLikeEsc: `ESCAPE E'\\'`,
 		regexPredicate: func(col, ph string) string {
@@ -519,24 +518,6 @@ func (b *QueryBuilder) Args() []any {
 	return append([]any{}, b.args...)
 }
 
-// WithoutTextFold returns the dialect for a server that can't run the fold.
-func (d QueryDialect) WithoutTextFold() QueryDialect {
-	d.foldText = nil
-	return d
-}
-
-// TextMatchSQL matches ordinary text in col against param, a placeholder bound
-// to an escaped LIKE pattern body.
-func (b *QueryBuilder) TextMatchSQL(col, param string) string {
-	if b.dialect.foldText == nil {
-		return col + " " + b.dialect.caseInsensitiveLike + " '%'||" + param + "||'%'" + b.likeEscape()
-	}
-	if b.dialect.name == "postgres" {
-		param += "::text"
-	}
-	return b.dialect.foldText(col) + " LIKE '%'||" + b.dialect.foldText(param) + "||'%'" + b.likeEscape()
-}
-
 // FoldText returns the SQL form of textmatch.Fold over expr, or expr itself
 // when the dialect compares ordinary text by case only.
 func (b *QueryBuilder) FoldText(expr string) string {
@@ -545,9 +526,6 @@ func (b *QueryBuilder) FoldText(expr string) string {
 	}
 	return b.dialect.foldText(expr)
 }
-
-// FoldsText reports whether ordinary text is compared folded.
-func (b *QueryBuilder) FoldsText() bool { return b.dialect.foldText != nil }
 
 // FoldWord folds a query word the way FoldText folds the column it is compared to.
 func (b *QueryBuilder) FoldWord(word string) string {
@@ -567,9 +545,6 @@ func (b *QueryBuilder) ContainsPredicate(col, pattern string) string {
 		return b.CaseContainsPredicate(col, pattern)
 	}
 	ph := b.Add("%" + EscapeLikePattern(pattern) + "%")
-	if b.dialect.name == "postgres" {
-		ph += "::text"
-	}
 	return b.dialect.foldText(col) + " LIKE " + b.dialect.foldText(ph) + b.likeEscape()
 }
 
