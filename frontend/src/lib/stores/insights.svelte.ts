@@ -60,6 +60,11 @@ interface GenerationSnapshot {
   sessionFilters?: InsightGenerationFilters;
 }
 
+/** Puts a just-generated report first, in place of any stored copy. */
+function withResult(items: DbInsight[], result?: DbInsight): DbInsight[] {
+  return result ? [result, ...items.filter((s) => s.id !== result.id)] : items;
+}
+
 class InsightsStore {
   dateFrom: string = $state(localDateStr(new Date()));
   dateTo: string = $state(localDateStr(new Date()));
@@ -111,9 +116,7 @@ class InsightsStore {
     try {
       const res = await InsightsService.getApiV1Insights({}, { signal });
       if (this.#version === v && this.#listRead.isCurrent(signal)) {
-        this.items = result
-          ? [result, ...res.insights.filter((s) => s.id !== result.id)]
-          : res.insights;
+        this.items = withResult(res.insights, result);
         this.error = null;
         if (this.selectedId !== null && !this.items.some((s) => s.id === this.selectedId)) {
           this.selectedId = null;
@@ -338,7 +341,7 @@ class InsightsStore {
         this.tasks = this.tasks.filter((t) => t.clientId !== clientId);
 
         if (this.project === snap.project) {
-          this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
+          this.items = withResult(this.items, insight);
           this.select(insight.id);
         }
         // Replaces any older list read, which would drop the new report.
