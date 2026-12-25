@@ -374,7 +374,7 @@ rows it touches, and their classification can change or disappear. So
 `replaceSessionMessagesTx` and `applySessionMessageDiffTx` journal the session
 with `journalConversationToolSessionTx` whenever they rebuild tool call rows. A
 new write path that changes a summary input without advancing the transcript
-revision needs the same call. Do not add row triggers on `tool_calls` inserts or
+revision needs the same call. Add no journal triggers on `tool_calls` inserts or
 deletes. A change to a session's project reference is not journaled; its session
 change reports it. The subagent triggers on `sessions` read `tool_calls`, so a
 migration that rebuilds `tool_calls` must drop the `conversation_tool_*`
@@ -1554,6 +1554,15 @@ SQLite can choose rowid lookups that read message bodies. Check the index's
 columns before forcing it: daemons build or widen both indexes after they start
 serving, and read-only archives may lack them. Tools requires every current
 column; Recent Edits and Recent Reads require only `ordinal`.
+
+`tool_call_files` copies the metadata of each tool call that has a file path,
+plus its message's ordinal and timestamp, so SQLite can find and rank Recent
+Edits and Recent Reads from one covering index. Triggers on `tool_calls` and
+`messages` keep it current. The one-time copy of existing calls commits in
+batches and saves its position, so it releases the writer between batches and
+resumes after a stop. Both views use the older query described above until it
+finishes and `idx_sessions_file_activity` exists. Requests with a project filter always use the older query so SQLite
+can narrow the sessions before reading their calls.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics

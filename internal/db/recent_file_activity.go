@@ -80,9 +80,16 @@ func (db *DB) RecentFileActivity(
 		return RecentFileActivityResult{}, err
 	}
 	defer release()
-	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	dialect := SQLiteQueryDialect()
+	// Project filters can narrow sessions before scanning their calls.
+	if p.Project == "" {
+		if err := db.getReader().QueryRowContext(ctx, "SELECT "+toolCallFilesReady).Scan(&dialect.fileActivityCopy); err != nil {
+			return RecentFileActivityResult{}, fmt.Errorf("checking file activity copy: %w", err)
+		}
+	}
+	b := NewQueryBuilder(dialect, 0)
 	var pairs [][5]string
-	err = ResolveActivityPaths(ctx, p, SQLiteQueryDialect(), db.getReader().QueryContext, func(project, cwd, recorded, key, display string) error {
+	err = ResolveActivityPaths(ctx, p, dialect, db.getReader().QueryContext, func(project, cwd, recorded, key, display string) error {
 		pairs = append(pairs, [5]string{project, cwd, recorded, key, display})
 		return nil
 	})
@@ -226,7 +233,7 @@ func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
 		projectClause = "AND " + pred
 	}
 	return `WHERE ` + categoryClause + `
-    AND tc.file_path IS NOT NULL AND tc.file_path <> ''
+    AND tc.file_path <> ''
     AND s.deleted_at IS NULL
     ` + projectClause
 }
@@ -241,6 +248,9 @@ func matchesActivityPath(display, recorded, search string) bool {
 	return strings.Contains(foldFilePath(display), search)
 }
 
+// Keep the category scan outside the session and path lookups.
+const fileActivityCopyFrom = `tool_call_files tc CROSS JOIN sessions s INDEXED BY idx_sessions_file_activity ON s.id = tc.session_id`
+
 // ResolveActivityPaths includes unchanged paths so the ranking join excludes
 // new path pairs that arrived after discovery.
 func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
@@ -248,8 +258,12 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	add func(project, cwd, recorded, resolved, display string) error,
 ) error {
 	b := NewQueryBuilder(dialect, 0)
+	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
+	if dialect.fileActivityCopy {
+		from = fileActivityCopyFrom
+	}
 	rows, err := query(ctx, `SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path
-	  FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
+	  FROM `+from+`
 	  `+fileActivityFilters(p, b), b.Args()...)
 	if err != nil {
 		return fmt.Errorf("querying recorded paths: %w", err)
@@ -302,19 +316,24 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 	if b.dialect.fileActivityTimestamp != nil {
 		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
 	}
-	var beforePaths, afterPaths string
+	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
+	message, pathJoin, afterPaths := "m", "INNER JOIN", ""
 	callKey, callJoin := "tc.id", "input_tc.id = r.call_key"
 	prefix, filePath := "WITH ", "tc.file_path"
 	if b.dialect.name == "sqlite" {
 		// Use unary + to prevent SQLite from probing tool_calls by filename alone.
 		prefix = `WITH paths(project, cwd, recorded, resolved, display) AS MATERIALIZED (
-  SELECT value ->> 0, value ->> 1, CAST(value ->> 2 AS TEXT), value ->> 3, value ->> 4 FROM json_each(` + paths + `)
+  SELECT CAST(value ->> 0 AS TEXT), value ->> 1, CAST(value ->> 2 AS TEXT), value ->> 3, value ->> 4 FROM json_each(` + paths + `)
 ), `
 		paths, filePath = "paths", "+tc.file_path"
-		// Probe message metadata only after filtering paths.
-		afterPaths = "\n  CROSS JOIN messages m" + analyticsMetadataHint + " ON m.session_id = tc.session_id AND m.id = tc.message_id"
+		if b.dialect.fileActivityCopy {
+			from, message, callKey, pathJoin = fileActivityCopyFrom, "tc", "tc.tool_call_id", "CROSS JOIN"
+		} else {
+			// Probe message metadata only after filtering paths.
+			afterPaths = "\n  CROSS JOIN messages m" + analyticsMetadataHint + " ON m.session_id = tc.session_id AND m.id = tc.message_id"
+		}
 	} else {
-		beforePaths = "\n  JOIN messages m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal"
+		from = "tool_calls tc JOIN messages m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal JOIN sessions s ON s.id = tc.session_id"
 		callKey = "tc.session_id"
 		callJoin = "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index"
 	}
@@ -322,11 +341,10 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
   SELECT s.project AS project, paths.resolved AS path_key, paths.display AS file_path,
          tc.session_id AS session_id, tc.tool_name AS tool_name,
          tc.category AS category, tc.tool_use_id AS tool_use_id,
-         tc.call_index AS call_index, m.ordinal AS ordinal,
-         m.timestamp AS timestamp, ` + callKey + ` AS call_key
-  FROM tool_calls tc` + beforePaths + `
-  JOIN sessions s ON s.id = tc.session_id
-  INNER JOIN ` + paths + ` ON paths.project = s.project AND paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = ` + filePath + afterPaths + `
+         tc.call_index AS call_index, ` + message + `.ordinal AS ordinal,
+         ` + message + `.timestamp AS timestamp, ` + callKey + ` AS call_key
+  FROM ` + from + `
+  ` + pathJoin + " " + paths + ` ON paths.project = s.project AND paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = ` + filePath + afterPaths + `
   ` + filters + `
 ),
 ranked AS (
