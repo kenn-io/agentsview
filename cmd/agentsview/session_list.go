@@ -398,7 +398,7 @@ func printSessionListHuman(
 		if isSessionRecentlyActive(s, now) {
 			marker = activeMarker
 		}
-		name := truncName(sanitizeTerminal(sessionDisplayName(s)), sessionNameWidth)
+		name := truncName(sessionDisplayName(s), sessionNameWidth)
 		rows = append(rows, []string{
 			marker,
 			s.ID,
