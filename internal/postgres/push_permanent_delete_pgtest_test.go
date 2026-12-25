@@ -154,7 +154,7 @@ func TestPushRemovesDeletedLegacyCodexThreadAfterRebuild(t *testing.T) {
 	}
 }
 
-func TestPushRemovesDeletedSessionPublishedUnderItsOldID(t *testing.T) {
+func TestPushRemovesDeletedSessionPublishedUnderAnotherID(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, pgPushTestSchema)
 	ctx := t.Context()
@@ -187,4 +187,22 @@ func TestPushRemovesDeletedSessionPublishedUnderItsOldID(t *testing.T) {
 	push()
 	assert.False(t, published("vibe:"+renamed))
 	assert.False(t, published("vibe:"+folder), "the old ID holds the same deleted transcript")
+
+	// A lost meta.json moves the session back to its folder name.
+	const lostFolder = "session_20260617_083518_def456"
+	const lost = "def456ab-0000-0000-0000-000000000000"
+	messages := writeVibeSession(t, root, lostFolder, lost)
+	engine.SyncPaths([]string{messages})
+	push()
+	require.True(t, published("vibe:"+lost))
+	require.NoError(t, os.Remove(filepath.Join(filepath.Dir(messages), "meta.json")))
+	later := time.Now().Add(2 * time.Hour)
+	require.NoError(t, os.Chtimes(messages, later, later))
+	engine.SyncPaths([]string{messages})
+	push()
+	require.True(t, published("vibe:"+lostFolder))
+	require.NoError(t, local.DeleteSession(ctx, "vibe:"+lostFolder))
+	push()
+	assert.False(t, published("vibe:"+lostFolder))
+	assert.False(t, published("vibe:"+lost), "the new ID holds the same deleted transcript")
 }

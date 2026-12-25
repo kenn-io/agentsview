@@ -630,7 +630,7 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 	if err := s.deletePGPermanentlyDeletedSessions(ctx, markerID, &result); err != nil {
-		return result, err
+		return result, fmt.Errorf("deleting permanently deleted pg sessions: %w", err)
 	}
 	if err := s.syncMachineMetadata(ctx); err != nil {
 		return result, err
@@ -2677,13 +2677,17 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 	}
 	// A deleted thread anchor goes too, even one holding legacy trash scope.
 	where, args := s.ownedPGSessionsWhere(ownerMarker)
-	err = db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
+	return db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
 		tx, err := s.pg.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = tx.Rollback() }()
-		deleted, err := deletePGSessionsWhere(ctx, tx, where, args, chunk)
+		aliased, err := queryStrings(ctx, tx, `SELECT session_id FROM session_aliases WHERE alias_id = ANY($1)`, chunk)
+		if err != nil {
+			return err
+		}
+		deleted, err := deletePGSessionsWhere(ctx, tx, where, args, append(aliased, chunk...))
 		if err != nil {
 			return err
 		}
@@ -2693,10 +2697,6 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 		result.DeletedStale += len(deleted)
 		return nil
 	})
-	if err != nil {
-		return fmt.Errorf("deleting permanently deleted pg sessions: %w", err)
-	}
-	return nil
 }
 
 func (s *Sync) reconcilePGProjectScopeMoves(
