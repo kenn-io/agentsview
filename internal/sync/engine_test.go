@@ -13252,6 +13252,13 @@ func TestQwenPawBlockedToolOutputCompletesLater(t *testing.T) {
 	require.Len(t, msgs[0].ToolCalls, 1)
 	assert.Empty(t, msgs[0].ToolCalls[0].ResultContent)
 	assert.Equal(t, len("full output"), msgs[0].ToolCalls[0].ResultContentLength)
+
+	msgs = save(`{"agent":{"state":{"context":[` + call + `,
+		{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"[scroll folded] old tool result content cleared"}]}
+	]}}}`)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	assert.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("full output"), msgs[0].ToolCalls[0].ResultContentLength)
 }
 
 func TestQwenPawToolOutputGrows(t *testing.T) {

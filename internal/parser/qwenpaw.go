@@ -265,7 +265,7 @@ func parseQwenPawMessage(
 				output := block.Get("output")
 				tr := ParsedToolResult{
 					ToolUseID:     block.Get("id").Str,
-					ContentLength: toolResultContentLength(output),
+					ContentLength: qwenpawOutputLength(output),
 					ContentRaw:    output.Raw,
 				}
 				pm.ToolResults = append(pm.ToolResults, tr)
@@ -277,6 +277,15 @@ func parseQwenPawMessage(
 	pm.Content = strings.Join(textParts, "\n")
 	pm.ContentLength = len(pm.Content)
 	return pm, true
+}
+
+// qwenpawOutputLength gives QwenPaw's folding note no length of its own, so
+// it cannot replace a saved output's length when settings hide the text.
+func qwenpawOutputLength(output gjson.Result) int {
+	if strings.HasPrefix(DecodeContent(output.Raw), "[scroll folded]") {
+		return 0
+	}
+	return toolResultContentLength(output)
 }
 
 // qwenpawRole maps a QwenPaw role string to (ParsedMessage role,
