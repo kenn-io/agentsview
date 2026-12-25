@@ -2021,6 +2021,34 @@ describe("SessionBreadcrumb", () => {
     },
   );
 
+  // A hosted listing names a retained subagent legacy~<digest>; the server refuses it.
+  it("copies no guessed command when the server refuses a legacy session", async () => {
+    vi.mocked(SessionsService.postApiV1SessionsByIdResume).mockRejectedValueOnce(
+      new Error("Claude Code cannot resume a subagent"),
+    );
+    const component = mount(SessionBreadcrumb, {
+      target: document.body,
+      props: {
+        session: makeSession("claude", {
+          id: `legacy~${"a".repeat(64)}`,
+          relationship_type: "subagent",
+        }),
+        onBack: () => {},
+      },
+    });
+    try {
+      await flushPromises();
+      const trigger = document.querySelector<HTMLButtonElement>(".resume-btn")!;
+      trigger.click();
+      await tick();
+      document.querySelector<HTMLButtonElement>(".open-menu-item")!.click();
+      await vi.waitFor(() => expect(trigger.textContent).toContain("Not supported"));
+      expect(copyToClipboard).not.toHaveBeenCalled();
+    } finally {
+      await unmount(component);
+    }
+  });
+
   it("hides the remote menu for unsupported agents", async () => {
     const component = mount(SessionBreadcrumb, {
       target: document.body,

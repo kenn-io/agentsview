@@ -149,7 +149,7 @@ export function buildResumeCommand(
   const rawId = stripIdPrefix(stripHostPrefix(sessionId), agent);
   // The server owns collision IDs and provider capabilities. Callers ask it
   // first; don't guess a fallback for any ID that might need its resolution.
-  if (rawId.includes("_alt-")) return null;
+  if (rawId.includes("_alt-") || sessionId.startsWith("legacy~")) return null;
   let cmd = builder(rawId);
 
   if (flags?.model) {
