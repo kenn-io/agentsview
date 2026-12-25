@@ -44,7 +44,7 @@ func TestSearchReadOnlyUnfoldedWordIndexes(t *testing.T) {
 	})
 	for _, tc := range []struct{ name, mode, pattern string }{
 		{"content word", "fts", "Straße"},
-		{"content words", "substring", "lang Straße"},
+		{"content words", "substring", "missing Straße"},
 		{"content expression", "fts", `"Straße" NOT absent`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
