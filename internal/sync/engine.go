@@ -4715,9 +4715,12 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	if len(stats.vanishedSources) > 0 && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
-		e.forgetFileFailures(ctx, &stats)
+		accumulated := new(SyncStats)
+		*accumulated = stats
+		e.forgetFileFailures(ctx, accumulated)
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
-		mergeReconciliationSyncStats(&stats, retry)
+		mergeReconciliationSyncStats(accumulated, retry)
+		stats = *accumulated
 		stats.providerFailures = retry.providerFailures
 		tombstoned += retryTombstoned
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr
