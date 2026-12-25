@@ -18958,6 +18958,45 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 	}
 }
 
+func TestFullResyncKeepsSavedImagesUnderDrop(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	ctx := t.Context()
+	env.writeClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "hello").AddClaudeAssistant(tsEarlyS5, "answer").String())
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
+
+	prompt := `![image](data:image/png;base64,AAEC)`
+	result := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
+	ids := []string{"orphan-image", "trashed-image"}
+	for _, id := range ids {
+		require.NoError(t, env.db.UpsertSession(ctx, db.Session{ID: id, Project: "demo", Agent: "claude", MessageCount: 2}))
+		require.NoError(t, env.db.InsertMessages(ctx, []db.Message{
+			{SessionID: id, Role: "user", Content: prompt},
+			{SessionID: id, Ordinal: 1, Role: "assistant", Content: "answer", ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: result}}},
+		}))
+	}
+	require.NoError(t, env.db.SoftDeleteSession(ctx, "trashed-image"))
+
+	env.engine.Close()
+	env.db.SetToolResultImages(config.ToolResultImagesDrop)
+	engine := sync.NewEngine(ctx, env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+		Machine:   "local", ToolResultImages: config.ToolResultImagesDrop,
+	})
+	t.Cleanup(engine.Close)
+	stats := engine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+
+	for _, id := range ids {
+		messages, err := env.db.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, messages, 2)
+		assert.Equal(t, prompt, messages[0].Content)
+		require.Len(t, messages[1].ToolCalls, 1)
+		assert.Equal(t, result, messages[1].ToolCalls[0].ResultContent)
+	}
+}
+
 func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 	t.Parallel()
 	smallStart := testjsonl.ClaudeUserJSON("start", tsZero)

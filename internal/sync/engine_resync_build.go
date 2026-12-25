@@ -1047,7 +1047,7 @@ func (e *Engine) resyncBuildLocked(
 		log.Printf("resync: reclassify is_automated: %v", err)
 	}
 
-	if newDB.ToolResultImages() != config.ToolResultImagesKeep {
+	if newDB.ToolResultImages() == config.ToolResultImagesOffload {
 		if err := newDB.ProjectToolImagesForSessions(ctx, copiedSessionIDs); err != nil {
 			log.Printf("resync: project copied tool-result images: %v", err)
 			stats.Aborted = true

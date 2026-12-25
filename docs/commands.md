@@ -1420,8 +1420,9 @@ chat-imported images already have.
 Migration updates images already in the archive. To store future supported
 images in the same asset directory, set `tool_result_images = "offload"` and
 restart the daemon. With `keep`, a later reparse or full resync can restore
-inline images from provider source files; with `drop`, ingestion and full
-resync replace images with text descriptions. `db strip --images` also removes
+inline images from provider source files; with `drop`, ingestion replaces
+images with text descriptions, including when a full resync reads source files
+again. Sessions that a full resync copies from the archive keep their images. `db strip --images` also removes
 offloaded references and prompt images from selected sessions, then deletes unused
 asset files across the archive. You must pass `--images`, and the command never modifies provider
 source files. A separate serving host needs the matching `{dataDir}/assets`

@@ -2558,7 +2558,7 @@
   "settings_tool_result_images_offload": "Stocker séparément",
   "settings_images_when_saving": "À l’enregistrement",
   "settings_images_stored": "Images stockées",
-  "settings_tool_result_images_hint": "Les résultats enregistrés gardent leur réglage initial. Supprimer retire aussi les images collées dans les messages. Revenir à Conserver ne les restaure pas.",
+  "settings_tool_result_images_hint": "Les résultats enregistrés gardent leur réglage initial, mais une resynchronisation complète applique le réglage actuel aux sessions dont les fichiers source existent encore. Supprimer retire aussi les images collées dans les messages. Revenir à Conserver ne les restaure pas.",
   "settings_tool_images_title": "Images des résultats d'outils",
   "settings_image_cleanup_intro": "Déplacer place les images PNG, JPEG, WebP et GIF stockées dans des fichiers séparés et les garde visibles. Les images intégrées dans d'autres formats restent dans leurs résultats d'outil. Supprimer remplace les images par des espaces réservés.",
   "settings_image_cleanup_project_label": "Le projet contient",
