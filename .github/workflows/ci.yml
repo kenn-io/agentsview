@@ -962,13 +962,16 @@ jobs:
           # renovate: datasource=docker
           image="clickhouse/clickhouse-server:26.8@sha256:3ddc359dd4c29921f1b926559344c14c7d98f024e1db9d9d02926e182426fba2"
           kit-retry 3 5 docker pull "$image"
+          quiet=internal/clickhouse/chtest/no-system-logs.xml:/etc/clickhouse-server/config.d/no-system-logs.xml:ro
           docker run -d --name integration-clickhouse --user clickhouse \
             -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse:uid=101,gid=101,mode=0700 \
+            -v "$PWD/$quiet" \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 --health-cmd "clickhouse-client --query 'SELECT 1'" \
             --health-interval 2s --health-timeout 5s --health-retries 15 "$image"
           # Share the server that simulates NFS across testpool workers.
           docker run -d --name integration-clickhouse-no-exchange \
             -p 19001:9000 --tmpfs /var/lib/clickhouse \
+            -v "$PWD/$quiet" \
             --security-opt seccomp=internal/clickhouse/chtest/no-rename-flags.json \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 --health-cmd "clickhouse-client --query 'SELECT 1'" \
             --health-interval 2s --health-timeout 5s --health-retries 15 "$image"
