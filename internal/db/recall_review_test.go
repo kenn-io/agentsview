@@ -210,11 +210,11 @@ func TestOpenMakesPreviouslyApprovedRecallEntriesTransferable(t *testing.T) {
 	path := d.Path()
 	insertSession(t, d, "review-session", "agentsview")
 	// Older builds approved entries without setting transferable.
-	approveWithOlderBuild := func(d *DB, id string, provenance bool) {
+	approveWithOlderBuild := func(d *DB, id, status string, provenance bool) {
 		t.Helper()
 		_, err := d.InsertRecallEntry(ctx, RecallEntry{
 			ID: id, Type: "fact", Scope: "project",
-			Status:      corerecall.StatusAccepted,
+			Status:      status,
 			ReviewState: corerecall.ReviewStateHumanReviewed,
 			Title:       "Entry", Body: "Body", ProvenanceOK: provenance,
 			SourceSessionID: "review-session",
@@ -237,14 +237,22 @@ func TestOpenMakesPreviouslyApprovedRecallEntriesTransferable(t *testing.T) {
 		assert.Equal(t, want, got.Transferable, id)
 	}
 
-	approveWithOlderBuild(d, "sourced", true)
-	approveWithOlderBuild(d, "revoked", false)
+	approveWithOlderBuild(d, "sourced", corerecall.StatusAccepted, true)
+	approveWithOlderBuild(d, "revoked", corerecall.StatusAccepted, false)
+	approveWithOlderBuild(d, "superseded", corerecall.StatusArchived, true)
+	archived, err := d.GetRecallEntry(ctx, "superseded")
+	require.NoError(t, err)
+	require.NotNil(t, archived)
 	upgraded := reopen(d)
 	assertTransferable(upgraded, "sourced", true)
 	assertTransferable(upgraded, "revoked", false)
+	after, err := upgraded.GetRecallEntry(ctx, "superseded")
+	require.NoError(t, err)
+	assert.Equal(t, archived, after, "archived entries stay unchanged")
 
 	// Downgrade, approve another entry, and upgrade again.
-	approveWithOlderBuild(upgraded, "approved-after-downgrade", true)
+	approveWithOlderBuild(upgraded, "approved-after-downgrade",
+		corerecall.StatusAccepted, true)
 	assertTransferable(reopen(upgraded), "approved-after-downgrade", true)
 }
 

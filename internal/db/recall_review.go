@@ -40,12 +40,14 @@ func (a RecallReviewAction) Validate() error {
 func backfillApprovedRecallTransferableLocked(
 	ctx context.Context, w *writerHandle,
 ) error {
+	// Literal values let SQLite match the partial index.
 	if _, err := w.ExecContext(ctx, `
 		UPDATE recall_entries
+			INDEXED BY idx_recall_entries_approved_untransferable
 		SET transferable = 1,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-		WHERE review_state = ? AND provenance_ok = 1 AND transferable = 0`,
-		corerecall.ReviewStateHumanReviewed); err != nil {
+		WHERE status = 'accepted' AND review_state = 'human_reviewed'
+			AND provenance_ok = 1 AND transferable = 0`); err != nil {
 		return fmt.Errorf("backfilling approved recall entries: %w", err)
 	}
 	return nil
