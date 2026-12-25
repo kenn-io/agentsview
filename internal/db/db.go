@@ -861,9 +861,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (273: hide recorded Claude rewinds while retaining usage.)
 // (274: recover Antigravity edit paths, Codex prompts, Zed mentions, and Copilot thinking.)
 // (275: distinguish Pi shell commands from their output.)
+// (276: retain Copilot terminal results and decode CLI workspace titles.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 275
+	dataVersion                         = 276
 )
 
 const archiveOnlyVersionBase = 1 << 20

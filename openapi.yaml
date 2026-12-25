@@ -5207,6 +5207,10 @@ components:
         copilotAICredits:
           format: double
           type: number
+        copilotUnpricedModels:
+          items:
+            type: string
+          type: array
         inputTokens:
           format: int64
           type: integer

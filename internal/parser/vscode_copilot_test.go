@@ -16,6 +16,12 @@ import (
 
 const testVSCodeCopilotHardRecordLimit = 16 * 1024
 
+func TestCopilotTerminalOversizedGap(t *testing.T) {
+	var td vscodeCopilotToolData
+	td.Output.Text = "a\x1b[999999999999999999999999Cb"
+	assert.Equal(t, "a"+strings.Repeat(" ", 4096)+"b", td.terminalText())
+}
+
 func TestParseVSCodeCopilotSession(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -539,7 +545,8 @@ func TestExtractVSCopilotInputJSON(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var inv, past, td jsontext.Value
+			var inv, past jsontext.Value
+			var td vscodeCopilotToolData
 			if tt.invMsg != "" {
 				inv = jsontext.Value(tt.invMsg)
 			}
@@ -547,7 +554,7 @@ func TestExtractVSCopilotInputJSON(t *testing.T) {
 				past = jsontext.Value(tt.pastMsg)
 			}
 			if tt.toolData != "" {
-				td = jsontext.Value(tt.toolData)
+				require.NoError(t, json.Unmarshal([]byte(tt.toolData), &td))
 			}
 			got := extractVSCopilotInputJSON(inv, past, td)
 
@@ -1660,4 +1667,36 @@ func TestParseVSCodeCopilotSession_Thinking(t *testing.T) {
 	assert.Equal(t, "[Thinking]\nRecheck.\n[/Thinking]", msgs[5].Content)
 	assert.Equal(t, new(""), msgs[5].DialogueText)
 	assert.Equal(t, "Recheck.", msgs[5].ThinkingText)
+}
+
+func TestVSCodeCopilotTerminalResults(t *testing.T) {
+	for _, tc := range []struct{ data, status, content string }{
+		{`"terminalCommandOutput":{"text":"\u001b[31mfail\u001b[0m\u001b[3Chere\r\n"},"terminalCommandState":{"exitCode":1}`, "errored", "fail   here\n"},
+		{`"terminalCommandState":{"exitCode":0}`, "completed", ""},
+		{`"terminalCommandOutput":{"text":"done"}`, "", "done"},
+		{`"terminalCommandOutput":{"text":"partial","truncated":true}`, "", "partial\n[output truncated]"},
+		{`"terminalCommandOutput":{"text":"","truncated":true}`, "", "[output truncated]"},
+		{`"terminalCommandState":{}`, "", ""},
+	} {
+		raw := jsontext.Value(`{"kind":"toolInvocationSerialized","toolId":"copilot_runInTerminal","toolCallId":"call","toolSpecificData":{"kind":"terminal",` + tc.data + `}}`)
+		_, _, calls := parseVSCodeCopilotResponse([]jsontext.Value{raw})
+		require.Len(t, calls, 1)
+		if tc.status == "" && tc.content == "" {
+			assert.Empty(t, calls[0].ResultEvents)
+			continue
+		}
+		require.Len(t, calls[0].ResultEvents, 1)
+		event := calls[0].ResultEvents[0]
+		assert.Equal(t, tc.status, event.Status)
+		assert.Equal(t, tc.content, event.Content)
+	}
+}
+
+func TestPositronTerminalResult(t *testing.T) {
+	_, msgs, err := (&positronProvider{}).parseSession("testdata/data-version-corpus/vscode-copilot/workspaceStorage/workspace-hash/chatSessions/terminal.json", "project", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[1].ToolCalls[0].ResultEvents, 1)
+	assert.Equal(t, "errored", msgs[1].ToolCalls[0].ResultEvents[0].Status)
 }

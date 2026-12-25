@@ -168,6 +168,24 @@
     return String(v.toFixed(0));
   }
 
+  // Names the models whose requests the credit total leaves out.
+  function partialCreditsNote(): string {
+    const models = [
+      ...new Set([
+        ...(usage.colorSummary?.totals.copilotUnpricedModels ?? []),
+        ...(usage.summary?.totals.copilotUnpricedModels ?? []),
+      ]),
+    ];
+    return models.length
+      ? m.usage_summary_copilot_ai_credits_partial({ models: models.join(", ") })
+      : "";
+  }
+
+  // True when the range has credits, or it or the selection lacks a model rate.
+  function showsCredits(): boolean {
+    return !!(usage.colorSummary?.totals.copilotAICredits || partialCreditsNote());
+  }
+
   function hiddenNote() {
     const cost = usage.hiddenCost;
     if (!cost) return undefined;
@@ -276,11 +294,13 @@
         note: hiddenNote,
         featured: true,
       },
-      ...(usage.colorSummary?.totals.copilotAICredits
+      ...(showsCredits()
         ? [
             {
               label: () => m.usage_summary_copilot_ai_credits(),
               value: () => fmtCredits(usage.summary?.totals.copilotAICredits ?? 0),
+              sub: partialCreditsNote,
+              subLines: (partialCreditsNote() ? 2 : 1) as 1 | 2,
             },
           ]
         : []),

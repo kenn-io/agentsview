@@ -904,6 +904,7 @@
   "usage_summary_total_cost": "Ümumi xərc",
   "usage_summary_total_tokens": "Cəmi tokenlər",
   "usage_summary_copilot_ai_credits": "Copilot süni intellekt kreditləri",
+  "usage_summary_copilot_ai_credits_partial": "Qismən: {models} üçün tarif yoxdur",
   "usage_summary_unsupported_copilot_no_token_data": "Bu aralığa uyğun Copilot sessiyaları var, lakin Copilot hər mesaj üzrə token istifadəsini qeydə almır.",
   "usage_summary_unsupported_generic": "Uyğun gələn sessiyalar token istifadəsi məlumatlarını təqdim etmir.",
   "usage_summary_total_input": "Cəmi giriş",

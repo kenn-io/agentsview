@@ -175,3 +175,18 @@ func TestRecordUsageFactsPricingBulkCounts(t *testing.T) {
 	require.Len(t, rate.Application.Bands, 1)
 	require.Equal(t, 5, rate.Application.Bands[0].RequestCount)
 }
+
+func TestCopilotMissingRatesStayWithTheirAgentAndSession(t *testing.T) {
+	database := testDB(t)
+	groups := []usageFactsGroup{
+		{SessionID: "other", Agent: "claude", Date: "2026-08-10", PricingTimestamp: "2026-08-10T12:00:00Z", Model: "shared", PricedModel: "shared", ComputedAggregateCount: 1, InputTokens: 10},
+		{SessionID: "priced", Agent: "copilot", Date: "2026-08-11", PricingTimestamp: "2026-08-11T12:00:00Z", Model: "shared", PricedModel: "shared-priced", RateOK: true, ComputedAggregateCount: 1, InputTokens: 10},
+		{SessionID: "recorded", Agent: "copilot", Date: "2026-08-11", Model: "recorded", ReportedCount: 1, CostMicrodollars: 10000},
+		{SessionID: "covered", Agent: "copilot", Date: "2026-08-11", Model: "unknown", ComputedAggregateCount: 1, InputTokens: 10},
+		{SessionID: "covered", Agent: "copilot", Date: "2026-08-11", Model: "shutdown", AuthoritativeCostMicrodollars: new(int64(20000))},
+	}
+	daily, err := database.assembleDailyUsageFacts(t.Context(), UsageFilter{}, usageFactsResult{Groups: groups}, export.NewPricingResolver([]export.EffectivePricingRow{{ModelPattern: "shared-priced"}}))
+	require.NoError(t, err)
+	require.Empty(t, daily.Totals.CopilotUnpricedModels)
+	require.InDelta(t, 3, daily.Totals.CopilotAICredits, 1e-9)
+}

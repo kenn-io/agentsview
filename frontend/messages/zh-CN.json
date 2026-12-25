@@ -877,6 +877,7 @@
   "usage_summary_total_cost": "总成本",
   "usage_summary_total_tokens": "总 Token",
   "usage_summary_copilot_ai_credits": "Copilot AI Credits",
+  "usage_summary_copilot_ai_credits_partial": "部分统计：{models} 无费率",
   "usage_summary_total_input": "总输入",
   "usage_summary_daily_burn": "每日消耗",
   "usage_summary_daily_burn_tokens": "每日消耗",

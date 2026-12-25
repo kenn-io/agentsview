@@ -2383,7 +2383,12 @@ fixtures retain this field; missing identities remain source-local.
   keys. No local Copilot session was available to check. Agentsview uses the
   name as the session name whether the user chose it or Copilot generated it.
   The first message falls back to the name only when the session has no user
-  message.
+  message. Copilot writes `name` as a YAML scalar, so a name containing a
+  colon is quoted and a multi-line name uses a block scalar such as `|-`
+  ([#4383](https://github.com/kenn-io/agentsview/issues/4383)). Agentsview
+  decodes the file as YAML and turns line breaks in the name into spaces. If
+  the YAML is unreadable or the name is blank, the session has no name. Data
+  version 276 reparses available Copilot CLI sources in place.
 
 - **Store evidence:** Reverified 2026-09-10 against the published Copilot CLI
   1.0.83
@@ -4198,6 +4203,23 @@ schemas keep their existing ordering behavior.
   `result.metadata.toolCallRounds`. Each assistant message records the model
   that served its turn (`result.metadata.resolvedModel`, falling back to the
   request's prefixed `modelId`).
+- **Terminal results (2026-12-22):** A terminal call's `toolSpecificData` can
+  hold printed output in `terminalCommandOutput.text` and the exit code in
+  `terminalCommandState.exitCode`
+  ([#4365](https://github.com/kenn-io/agentsview/issues/4365)). Both are
+  optional in
+  [chatService.ts](https://github.com/microsoft/vscode/blob/9cb567748fa42cace991458e43017d3648e7a930/src/vs/workbench/contrib/chat/common/chatService/chatService.ts)
+  at `9cb567748fa42cace991458e43017d3648e7a930`. At the same commit,
+  [terminalCommandArtifactCollector.ts](https://github.com/microsoft/vscode/blob/9cb567748fa42cace991458e43017d3648e7a930/src/vs/workbench/contrib/terminalContrib/chatAgentTools/browser/tools/terminalCommandArtifactCollector.ts)
+  saves partial output with no exit code when it can't find a finished
+  command. Its partial capture calls `getRangeAsVT`, so the text can contain
+  color codes, `\r\n`, and `ESC[nC` cursor moves in place of blank cells.
+  Agentsview turns those moves into spaces, strips the other escape codes,
+  and normalizes line endings. It marks output as truncated when VS Code sets
+  `terminalCommandOutput.truncated`. It stores one result event per call that has
+  output or an exit code: `completed` for exit code 0, `errored` for any
+  other code, and no status when the code is missing. Positron and Windsurf
+  share this decoding. Data version 276 reparses all three in place.
 - **Shared tool call IDs (2026-10-26):** One tool call can persist as two
   `toolInvocationSerialized` items with the same `toolCallId`. A web fetch
   stores a `presentation: "hidden"` `copilot_fetchWebPage` placeholder and the
@@ -6310,7 +6332,8 @@ schemas keep their existing ordering behavior.
 - **Agentsview:** `internal/parser/positron_provider.go` and the shared decoding
   in `internal/parser/vscode_copilot.go`; the lack of usage export is a parser
   limitation, not proof that upstream never records metadata. Session names
-  follow the VS Code Copilot `customTitle` rule.
+  follow the VS Code Copilot `customTitle` rule, and terminal results follow
+  its `toolSpecificData` rule.
 
 ## Posit Assistant (`posit-assistant`)
 

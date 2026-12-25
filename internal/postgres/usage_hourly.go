@@ -67,7 +67,7 @@ func (s *Store) readDirectHourlyUsage(ctx context.Context, f db.UsageFilter) (db
 			}
 			seen[token] = struct{}{}
 		}
-		in, out, cc, cr, cost, savings, _, err := pgDailyUsageAmounts(r, rateResolver)
+		in, out, cc, cr, cost, savings, unpriced, err := pgDailyUsageAmounts(r, rateResolver)
 		if err != nil {
 			return db.HourlyUsageResult{}, err
 		}
@@ -75,7 +75,7 @@ func (s *Store) readDirectHourlyUsage(ctx context.Context, f db.UsageFilter) (db
 		if !f.HasModelFilter() && r.costSource == db.CopilotReportedCostSource && r.cost.Valid {
 			auth = new(money.Money{Microdollars: r.cost.Int64})
 		}
-		if err := builder.Add(r.sessionID, r.project, r.agent, r.machine, r.model, r.providerID, r.ts.Time, in, out, cc, cr, cost, savings, auth); err != nil {
+		if err := builder.Add(r.sessionID, r.project, r.agent, r.machine, r.model, r.providerID, r.ts.Time, in, out, cc, cr, cost, savings, auth, unpriced); err != nil {
 			return db.HourlyUsageResult{}, err
 		}
 	}

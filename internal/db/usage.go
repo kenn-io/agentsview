@@ -1969,12 +1969,13 @@ func SortBranchBreakdowns(bbd []BranchBreakdown) {
 
 // UsageTotals holds aggregate token and cost totals.
 type UsageTotals struct {
-	InputTokens         int         `json:"inputTokens"`
-	OutputTokens        int         `json:"outputTokens"`
-	CacheCreationTokens int         `json:"cacheCreationTokens"`
-	CacheReadTokens     int         `json:"cacheReadTokens"`
-	TotalCost           money.Money `json:"totalCost"`
-	CopilotAICredits    float64     `json:"copilotAICredits,omitzero"`
+	InputTokens           int         `json:"inputTokens"`
+	OutputTokens          int         `json:"outputTokens"`
+	CacheCreationTokens   int         `json:"cacheCreationTokens"`
+	CacheReadTokens       int         `json:"cacheReadTokens"`
+	TotalCost             money.Money `json:"totalCost"`
+	CopilotAICredits      float64     `json:"copilotAICredits,omitzero"`
+	CopilotUnpricedModels []string    `json:"copilotUnpricedModels,omitempty"`
 	// CacheSavings is the net dollar delta vs an uncached run:
 	// cache reads save (input_rate - cache_read_rate) per token,
 	// cache creations cost (input_rate - cache_creation_rate)
@@ -2739,6 +2740,7 @@ func (db *DB) getDailyUsageLegacy(
 			daily = []DailyUsageEntry{}
 		}
 		totals.CacheSavings = totalSavings
+		totals.CopilotUnpricedModels = unpriced.CreditModels()
 
 		var aiCredits float64
 		for key, b := range accum {
@@ -2984,6 +2986,7 @@ func (db *DB) getDailyUsageLegacy(
 	}
 
 	totals.CacheSavings = totalSavings
+	totals.CopilotUnpricedModels = unpriced.CreditModels()
 
 	var aiCredits float64
 	for key, b := range accum {
@@ -4056,6 +4059,20 @@ func (u UnpricedUsage) Mark(daily []DailyUsageEntry) []string {
 		}
 	}
 	return SortedKeys(names)
+}
+
+// CreditModels returns the models without a rate among agents billed in AI
+// Credits. Call it after dropping sessions with a reported total.
+func (u UnpricedUsage) CreditModels() []string {
+	models := make(map[string]struct{})
+	for _, session := range u {
+		for k := range session {
+			if parser.AgentNameUsesAICredits(k.agent) {
+				models[k.model] = struct{}{}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(models))
 }
 
 // HasUsageTokens excludes cost-only rows and web-search fees.
