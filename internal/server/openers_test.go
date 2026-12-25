@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -161,6 +162,24 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	}
 	require.NotNil(t, explorer, "Explorer should be found under SystemRoot")
 	assert.Equal(t, "files", explorer.Kind)
+}
+
+func TestDetectOpenersRefreshesPathOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PATH is only refreshed on Windows")
+	}
+	t.Setenv("PATH", t.TempDir())
+	resetOpenerCache(t)
+
+	detectOpeners()
+
+	system32 := filepath.Join(os.Getenv("SystemRoot"), "System32")
+	assert.True(t, slices.ContainsFunc(
+		filepath.SplitList(os.Getenv("PATH")),
+		func(entry string) bool {
+			return strings.EqualFold(filepath.Clean(entry), system32)
+		},
+	), "PATH should include System32 again")
 }
 
 func resetOpenerCache(t *testing.T) {

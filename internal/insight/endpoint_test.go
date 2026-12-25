@@ -218,5 +218,5 @@ func TestGenerateStreamWithOptions_EndpointUnsetUsesCLI(t *testing.T) {
 		Agents: map[string]AgentConfig{"claude": {Binary: "missing-cli-for-endpoint-unset-test"}},
 	})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "start claude")
+	assert.Contains(t, err.Error(), "claude CLI not found")
 }
