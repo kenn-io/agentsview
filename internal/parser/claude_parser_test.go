@@ -1802,21 +1802,19 @@ func TestParseClaudeSession_ResolvesPersistedToolResultOutput(
 	assert.Equal(t, fullOutput, got.DecodedContent())
 }
 
-func TestReadClaudePersistedToolResultKeepsCharacterAtCapWhole(t *testing.T) {
+func TestReadPersistedToolResultTextKeepsCharacterAtCapWhole(t *testing.T) {
 	t.Parallel()
 
-	sessionDir := t.TempDir()
-	resultPath := filepath.Join(sessionDir, "parent-session", "tool-results", "accent.txt")
-	require.NoError(t, os.MkdirAll(filepath.Dir(resultPath), 0o755))
-	head := strings.Repeat("a", maxPersistedToolResultSize-1)
-	require.NoError(t, os.WriteFile(resultPath, []byte(head+"e\u0301 tail"), 0o644))
+	resultPath := filepath.Join(t.TempDir(), "accent.txt")
+	require.NoError(t, os.WriteFile(resultPath, []byte("aaae\u0301 tail"), 0o644))
+	f, err := os.Open(resultPath)
+	require.NoError(t, err)
+	defer f.Close()
 
-	got, ok, err := readClaudePersistedToolResultContext(
-		t.Context(), filepath.Join(sessionDir, "parent-session.jsonl"), resultPath,
-	)
+	got, ok, err := readPersistedToolResultText(t.Context(), f, 4, 4)
 	require.NoError(t, err)
 	require.True(t, ok)
-	assert.Equal(t, head+persistedToolResultTruncatedSuffix, got, "kept %d bytes", len(got))
+	assert.Equal(t, "aaa"+persistedToolResultTruncatedSuffix, got)
 }
 
 func TestReadClaudePersistedToolResultTruncatesOversizedFile(

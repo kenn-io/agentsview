@@ -459,7 +459,7 @@ func fxFullToolOutput(dir, name string, storedBytes int64, previewLen int) (stri
 	if !ok || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
 		return "", false
 	}
-	marked := markTruncatedPersistedToolResult(text)
+	marked := markTruncatedPersistedToolResult(text, maxPersistedToolResultSize)
 	if !utf8.ValidString(marked) {
 		return "", false
 	}

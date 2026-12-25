@@ -3119,7 +3119,7 @@ func readClaudePersistedToolResultLimit(
 	if err != nil {
 		return "", false, nil //nolint:nilerr // Optional persisted-output enrichment preserves the original transcript on failure.
 	}
-	text, fits, readErr := readPersistedToolResultText(ctx, f, limit)
+	text, fits, readErr := readPersistedToolResultText(ctx, f, limit, maxPersistedToolResultSize)
 	closeErr := f.Close()
 	if errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
 		return "", false, readErr
