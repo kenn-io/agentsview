@@ -292,6 +292,7 @@ func TestInsightGenerateCommand_DefaultTimezone(t *testing.T) {
 		want string
 	}{
 		{"session", []string{"--type", "agent_analysis", "--session-id", "session-1"}, localTimezone()},
+		{"session with blank zone", []string{"--type", "agent_analysis", "--session-id", "session-1", "--timezone", "   "}, localTimezone()},
 		{"date range", []string{"--date-from", "2026-09-01", "--date-to", "2026-09-15"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

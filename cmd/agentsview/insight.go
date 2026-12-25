@@ -195,7 +195,7 @@ func newInsightGenerateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if req.SessionID != "" && req.Timezone == "" {
+			if req.SessionID != "" && strings.TrimSpace(req.Timezone) == "" {
 				req.Timezone = localTimezone()
 			}
 			result, err := postInsightGenerate(
