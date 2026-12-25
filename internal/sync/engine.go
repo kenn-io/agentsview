@@ -13422,7 +13422,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentGrok:
+		case parser.AgentGrok, parser.AgentQwenPaw:
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -13924,19 +13924,17 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			hasUnresolvedPersistedToolResult(pw.msgs) {
 			return true
 		}
-		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) {
+		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) ||
+			agent == parser.AgentQwenPaw && pw.sess.SourceVersion == "qwenpaw-2" {
 			return true
 		}
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
-		if agent == parser.AgentGrok &&
+		return agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
 			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
-				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })) {
-			return true
-		}
-		return false
+				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary }))
 	}
 
 	prepWorkers := 1

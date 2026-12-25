@@ -863,9 +863,10 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (275: distinguish Pi shell commands from their output.)
 // (276: retain Copilot terminal results and decode CLI workspace titles.)
 // (277: recover Claude fast billing from archived usage.)
+// (278: retain QwenPaw message IDs across context clears.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 277
+	dataVersion                         = 278
 )
 
 const archiveOnlyVersionBase = 1 << 20
