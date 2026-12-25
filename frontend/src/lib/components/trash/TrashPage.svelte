@@ -76,8 +76,20 @@
     emptying = true;
     try {
       const shown = new Set(trashedSessions.map((s) => s.id));
-      const res = await SessionsService.getApiV1Trash();
-      const latest = res.sessions ?? [];
+      const signal = trashRead.begin();
+      let latest: Session[];
+      try {
+        const res = await SessionsService.getApiV1Trash({ signal });
+        // A newer reload, or leaving the page, voids this press.
+        if (!trashRead.isCurrent(signal)) return;
+        latest = res.sessions ?? [];
+      } catch (e) {
+        if (isAbortError(e) || !trashRead.isCurrent(signal)) return;
+        throw e;
+      } finally {
+        // begin() may have cancelled a reload that would have cleared this.
+        if (trashRead.finish(signal)) loading = false;
+      }
       loadError = null;
       if (latest.some((s) => !shown.has(s.id))) {
         trashedSessions = latest;

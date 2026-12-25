@@ -42,6 +42,8 @@ const trashed = {
   deleted_at: "2026-06-24T12:00:00Z",
 };
 
+const unseen = { ...trashed, id: "s2", display_name: "Design notes for the billing migration" };
+
 function alert(): Promise<Element> {
   return vi.waitFor(() => {
     const el = document.querySelector('[role="alert"]');
@@ -123,11 +125,6 @@ describe("TrashPage", () => {
   });
 
   it("refreshes instead of emptying when unseen trashed sessions exist, then empties on the next press", async () => {
-    const unseen = {
-      ...trashed,
-      id: "s2",
-      display_name: "Design notes for the billing migration",
-    };
     mocks.getApiV1Trash
       .mockResolvedValueOnce({ sessions: [trashed] })
       .mockResolvedValueOnce({ sessions: [trashed, unseen] })
@@ -157,15 +154,10 @@ describe("TrashPage", () => {
   });
 
   it("compares against the list shown at the press, not one reloaded during the read", async () => {
-    const unseen = { ...trashed, id: "s2", display_name: "Design notes for the billing migration" };
-    let answer!: (res: { sessions: (typeof trashed)[] }) => void;
+    const read = Promise.withResolvers<{ sessions: (typeof trashed)[] }>();
     mocks.getApiV1Trash
       .mockResolvedValueOnce({ sessions: [trashed] })
-      .mockReturnValueOnce(
-        new Promise((resolve) => {
-          answer = resolve;
-        }),
-      )
+      .mockReturnValueOnce(read.promise)
       .mockResolvedValue({ sessions: [unseen] });
     mocks.restoreSession.mockResolvedValueOnce(undefined);
 
@@ -177,7 +169,7 @@ describe("TrashPage", () => {
       expect(document.body.textContent).toContain("Design notes for the billing migration"),
     );
 
-    answer({ sessions: [unseen] });
+    read.resolve({ sessions: [unseen] });
 
     await vi.waitFor(() =>
       expect(document.querySelector<HTMLButtonElement>(".empty-all-btn")!.disabled).toBe(false),
@@ -189,6 +181,73 @@ describe("TrashPage", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("Trash is empty"));
     expect(mocks.deleteApiV1Trash).toHaveBeenCalledTimes(1);
   });
+
+  it("drops a read that a restore's reload has overtaken", async () => {
+    const read = Promise.withResolvers<{ sessions: (typeof trashed)[] }>();
+    mocks.getApiV1Trash
+      .mockResolvedValueOnce({ sessions: [trashed] })
+      .mockReturnValueOnce(read.promise)
+      .mockResolvedValueOnce({ sessions: [unseen] });
+    mocks.restoreSession.mockResolvedValueOnce(undefined);
+
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".empty-all-btn")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".empty-all-btn")!.click();
+    document.querySelector<HTMLButtonElement>(".restore-btn")!.click();
+    await vi.waitFor(() =>
+      expect(document.body.textContent).toContain("Design notes for the billing migration"),
+    );
+
+    read.resolve({ sessions: [unseen, trashed] });
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(mocks.deleteApiV1Trash).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Fix the sync watcher");
+    expect(document.querySelector(".trash-count")?.textContent).toBe("1");
+  });
+
+  it("deletes nothing when a reload empties the list before the read answers", async () => {
+    const read = Promise.withResolvers<{ sessions: (typeof trashed)[] }>();
+    mocks.getApiV1Trash
+      .mockResolvedValueOnce({ sessions: [trashed] })
+      .mockReturnValueOnce(read.promise)
+      .mockResolvedValueOnce({ sessions: [] });
+
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".empty-all-btn")).not.toBeNull());
+    document.querySelector<HTMLButtonElement>(".empty-all-btn")!.click();
+    document.querySelector<HTMLButtonElement>(".perm-delete-btn")!.click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Trash is empty"));
+
+    read.resolve({ sessions: [trashed] });
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(mocks.deleteApiV1Trash).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Trash is empty");
+  });
+
+  it.each(["succeeds", "fails"])(
+    "does nothing when the page closes before a read that %s",
+    async (outcome) => {
+      const read = Promise.withResolvers<{ sessions: (typeof trashed)[] }>();
+      mocks.getApiV1Trash
+        .mockResolvedValueOnce({ sessions: [trashed] })
+        .mockReturnValueOnce(read.promise);
+
+      component = mount(TrashPage, { target: document.body });
+      await vi.waitFor(() => expect(document.querySelector(".empty-all-btn")).not.toBeNull());
+      document.querySelector<HTMLButtonElement>(".empty-all-btn")!.click();
+      await unmount(component);
+      component = undefined;
+
+      if (outcome === "succeeds") read.resolve({ sessions: [trashed] });
+      else read.reject(new Error("database locked"));
+      await new Promise((resolve) => setTimeout(resolve));
+
+      expect(mocks.deleteApiV1Trash).not.toHaveBeenCalled();
+      expect(getFlashMessage()).toBeFalsy();
+    },
+  );
 
   it("ignores the repeat click of a double-click", async () => {
     mocks.getApiV1Trash.mockResolvedValue({ sessions: [trashed] });
@@ -237,6 +296,19 @@ describe("TrashPage", () => {
 
     await vi.waitFor(() => expect(getFlashMessage()).toBe("database locked"));
     expect(mocks.deleteApiV1Trash).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Fix the sync watcher");
+  });
+
+  it("reports a failed delete and keeps the session listed", async () => {
+    mocks.getApiV1Trash.mockResolvedValue({ sessions: [trashed] });
+    mocks.deleteApiV1Trash.mockRejectedValueOnce(new Error("archive is read-only"));
+
+    component = mount(TrashPage, { target: document.body });
+    await vi.waitFor(() => expect(document.querySelector(".empty-all-btn")).not.toBeNull());
+
+    document.querySelector<HTMLButtonElement>(".empty-all-btn")!.click();
+
+    await vi.waitFor(() => expect(getFlashMessage()).toBe("archive is read-only"));
     expect(document.body.textContent).toContain("Fix the sync watcher");
   });
 });
