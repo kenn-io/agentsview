@@ -38,7 +38,6 @@ export interface InsightTask {
   automatedScope: AutomatedScope;
   sessionId?: string;
   sessionFilters?: InsightGenerationFilters;
-  timezone?: string;
   status: "generating" | "done" | "error";
   phase: string;
   error: string | null;
@@ -59,7 +58,6 @@ interface GenerationSnapshot {
   automatedScope: AutomatedScope;
   sessionId?: string;
   sessionFilters?: InsightGenerationFilters;
-  timezone?: string;
 }
 
 class InsightsStore {
@@ -191,15 +189,17 @@ class InsightsStore {
     this.selectedId = null;
   }
 
-  /** The latest running or failed all-projects daily report for exactly this range. */
+  /** The all-projects daily report run for exactly this range: the latest
+   *  running one, else the latest failed one. */
   rangeTask(dateFrom: string, dateTo: string): InsightTask | undefined {
-    return this.tasks.findLast(
+    const runs = this.tasks.filter(
       (t) =>
         t.type === "daily_activity" && !t.project && t.dateFrom === dateFrom && t.dateTo === dateTo,
     );
+    return runs.findLast((t) => t.status === "generating") ?? runs.at(-1);
   }
 
-  generateForRange(dateFrom: string, dateTo: string, timezone: string) {
+  generateForRange(dateFrom: string, dateTo: string) {
     const previous = this.rangeTask(dateFrom, dateTo);
     if (previous?.status === "error") this.dismissTask(previous.clientId);
     this.#startGeneration({
@@ -210,7 +210,6 @@ class InsightsStore {
       agent: this.requestAgent,
       promptText: "",
       automatedScope: "human",
-      timezone,
     });
   }
 
@@ -276,7 +275,6 @@ class InsightsStore {
         automatedScope: task.automatedScope,
         sessionId: task.sessionId,
         sessionFilters: task.sessionFilters ? { ...task.sessionFilters } : undefined,
-        timezone: task.timezone,
       },
       clientId,
       true,
@@ -300,7 +298,6 @@ class InsightsStore {
       automatedScope: snap.automatedScope,
       sessionId: snap.sessionId,
       sessionFilters: snap.sessionFilters ? { ...snap.sessionFilters } : undefined,
-      timezone: snap.timezone,
       status: "generating",
       phase: "generating",
       error: null,
@@ -325,7 +322,7 @@ class InsightsStore {
         project: snap.project || undefined,
         prompt: snap.promptText || undefined,
         session_id: snap.sessionId,
-        timezone: snap.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         agent: snap.agent,
         kind: snap.kind,
         llm_opt_in: snap.type === "llm_canned" ? true : undefined,
@@ -357,8 +354,9 @@ class InsightsStore {
         this.#handles.delete(clientId);
         this.tasks = this.tasks.filter((t) => t.clientId !== clientId);
 
+        // Listed first, so the report survives a failed list read.
+        this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
         if (this.project === snap.project) {
-          this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
           this.select(insight.id);
         } else {
           void this.load();

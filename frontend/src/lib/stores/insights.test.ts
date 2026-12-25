@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
 import { insights } from "./insights.svelte.js";
 import type { Session } from "../api/types.js";
 import type { DbInsight as Insight } from "../api/generated/index.js";
+import { makeInsight } from "../test-support/insights.js";
 
 const api = vi.hoisted(() => {
   class MockApiError extends Error {
@@ -41,22 +42,6 @@ vi.mock("../api/generated/index", () => ({
     deleteApiV1InsightsById: vi.fn(({ id }) => api.deleteInsight(id)),
   },
 }));
-
-function makeInsight(overrides: Partial<Insight> = {}): Insight {
-  return {
-    id: 1,
-    type: "daily_activity",
-    date_from: "2025-01-15",
-    date_to: "2025-01-15",
-    project: null,
-    agent: "claude",
-    model: "claude-sonnet-4-20250514",
-    prompt: null,
-    content: "# Summary\nThings happened.",
-    created_at: "2025-01-15T12:00:00.000Z",
-    ...overrides,
-  };
-}
 
 function makeSession(overrides: Partial<Session> = {}): Session {
   return {

@@ -16,11 +16,7 @@
   import { LightbulbIcon, PlusIcon } from "../../icons.js";
   import { LatestRead } from "../../utils/latest-read.js";
 
-  let {
-    dateFrom,
-    dateTo,
-    timezone = "",
-  }: { dateFrom: string; dateTo: string; timezone?: string } = $props();
+  let { dateFrom, dateTo }: { dateFrom: string; dateTo: string } = $props();
 
   let insight: DbInsight | null = $state(null);
   let loading = $state(false);
@@ -28,10 +24,12 @@
   // The store owns the run, so it survives leaving this page or range.
   const task = $derived(insights.rangeTask(dateFrom, dateTo));
   const generating = $derived(task?.status === "generating");
-  const hasTask = $derived(task !== undefined);
+  const taskCount = $derived(insights.tasks.length);
 
   // Guards stale fetch responses when the range changes mid-flight.
   let fetchVersion = 0;
+  // The range `insight` belongs to.
+  let readRange = "";
   const insightListRead = new LatestRead();
 
   /**
@@ -77,7 +75,13 @@
     const from = dateFrom;
     const to = dateTo;
     // A run that finishes leaves the store, so read its saved report.
-    void hasTask;
+    void taskCount;
+    if (`${from}/${to}` !== readRange) {
+      readRange = `${from}/${to}`;
+      insight = null;
+    }
+    const isExact = (i: DbInsight) =>
+      i.type === "daily_activity" && !i.project && i.date_from === from && i.date_to === to;
     const v = ++fetchVersion;
     const signal = insightListRead.begin();
     loading = true;
@@ -94,16 +98,14 @@
         // (e.g. a single day) and project-scoped ones. This panel shows the
         // global insight for the exact range, so match both bounds and drop
         // project-scoped rows before taking the newest.
-        const list = res.insights.filter(
-          (i) => !i.project && i.date_from === from && i.date_to === to,
-        );
-        insight = list[0] ?? null;
+        insight = res.insights.find(isExact) ?? null;
         loading = false;
       })
       .catch((e) => {
         if (isAbortError(e) || !insightListRead.isCurrent(signal)) return;
         if (v !== fetchVersion) return;
-        insight = null;
+        // A run that just finished has already listed its report in the store.
+        insight = insights.items.find(isExact) ?? insight;
         loading = false;
       })
       .finally(() => insightListRead.finish(signal));
@@ -119,7 +121,7 @@
 
   function handleGenerate() {
     if (generationUnavailable || generating) return;
-    insights.generateForRange(dateFrom, dateTo, timezone);
+    insights.generateForRange(dateFrom, dateTo);
   }
 </script>
 
@@ -128,7 +130,7 @@
     <span class="panel-title">
       <LightbulbIcon size="13" strokeWidth="1.8" aria-hidden="true" />
       <span>{m.activity_insight_title()}</span>
-      {#if !loading && insight?.model}
+      {#if insight?.model}
         <span class="insight-model">{insight.model}</span>
       {/if}
     </span>
@@ -156,14 +158,7 @@
     </div>
   {/snippet}
 
-  {#if generating}
-    <div class="state generating">
-      <span aria-hidden="true"><Spinner size={12} /></span>
-      <span>{m.activity_insight_generating_phase({ phase: task?.phase ?? "" })}</span>
-    </div>
-  {:else if loading}
-    <div class="state muted">{m.activity_insight_loading()}</div>
-  {:else if insight}
+  {#if insight}
     <article
       class="markdown-body"
       use:highlightCodeFences={{ content: insight.content }}
@@ -173,6 +168,13 @@
         renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
       })}
     </article>
+  {:else if generating}
+    <div class="state generating">
+      <span aria-hidden="true"><Spinner size={12} /></span>
+      <span>{m.activity_insight_generating_phase({ phase: task?.phase ?? "" })}</span>
+    </div>
+  {:else if loading}
+    <div class="state muted">{m.activity_insight_loading()}</div>
   {:else if task?.status === "error"}
     <div class="state error" {@attach errorTelemetry("insight", task.clientId)}>
       <span>{task.error}</span>
