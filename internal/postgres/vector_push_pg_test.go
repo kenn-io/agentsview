@@ -2226,10 +2226,9 @@ func TestPushWithoutVectorRightsRemovesSessions(t *testing.T) {
 
 	sync.pg = pg
 	sync.vectorSource = source
-	for _, id := range []string{"deleted", "dropped"} {
-		delete(source.hashes, id)
-		delete(source.docs, id)
-	}
+	// The local index can still hold a session the archive deleted.
+	delete(source.hashes, "dropped")
+	delete(source.docs, "dropped")
 	res, err := sync.Push(t.Context(), true, nil)
 	require.NoError(t, err)
 	assert.Zero(t, res.Vectors.SessionsUncleared)

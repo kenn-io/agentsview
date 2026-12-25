@@ -228,6 +228,7 @@ func runReplicaPushTarget(
 	)
 	if err == nil || result.SessionsPushed > 0 || result.MessagesPushed > 0 {
 		writeReplicaPushSummary(os.Stdout, backend.DisplayName(), result)
+		writeUnclearedVectorsWarning(os.Stdout, ref.Name, result.Vectors.SessionsUncleared)
 	}
 	if err != nil {
 		return err
@@ -386,13 +387,6 @@ func writeReplicaPushSummary(
 func writeReplicaVectorPushSummary(
 	w io.Writer, displayName string, v storage.VectorPushResult,
 ) {
-	if v.SessionsUncleared > 0 {
-		fmt.Fprintf(
-			w,
-			"Warning: no permission to clear vectors of %d session(s) deleted from the replica; with a role that can write the vector tables, a full push with vectors removes those of the active embedding model, and `agentsview replica pg vectors drop <id>` removes an older model's\n",
-			v.SessionsUncleared,
-		)
-	}
 	if v.Skipped {
 		if v.SkippedReason != "" {
 			fmt.Fprintf(w, "Vectors: skipped (%s)\n", v.SkippedReason)
@@ -418,6 +412,25 @@ func writeReplicaVectorPushSummary(
 			v.SessionsDeferred,
 		)
 	}
+}
+
+// writeUnclearedVectorsWarning says how to remove the vectors that a push had
+// to leave behind. The commands name the pushed target, because without one
+// they act on the default target. Only PostgreSQL pushes report such sessions.
+func writeUnclearedVectorsWarning(w io.Writer, target string, sessions int) {
+	if sessions == 0 {
+		return
+	}
+	push, drop := "agentsview replica pg push --full", "agentsview replica pg vectors drop <id>"
+	if target != "" {
+		push += " " + target
+		drop += " --target " + target
+	}
+	fmt.Fprintf(
+		w,
+		"Warning: no permission to clear vectors of %d session(s) deleted from the replica. With a role that can write the vector tables, `%s` removes those of the active embedding model, and `%s` removes an older model's\n",
+		sessions, push, drop,
+	)
 }
 
 func runReplicaStatus(

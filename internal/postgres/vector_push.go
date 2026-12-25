@@ -493,7 +493,7 @@ func (s *Sync) skipVectorsOnPrivilegeError(err error, res *storage.VectorPushRes
 }
 
 // applyVectorDeltas pushes changed/new sessions and evicts sessions absent from
-// local, accumulating counters into res. Sessions owned by another machine are
+// local or from PostgreSQL, accumulating counters into res. Sessions owned by another machine are
 // left untouched on both paths and counted in res.Conflicts (ownership
 // conflicts mirror the session push). When a project filter is active, sessions
 // that fail the filter are excluded from both paths entirely: they are neither
@@ -555,6 +555,7 @@ func (s *Sync) applyVectorDeltas(
 			VectorChunksPushed:  res.ChunksPushed,
 		})
 	}
+	var evict, foreign []string
 	for sessionID, agg := range local {
 		examined++
 		if _, skip := outOfScope[sessionID]; skip {
@@ -566,7 +567,7 @@ func (s *Sync) applyVectorDeltas(
 			continue
 		}
 		_, repair := s.fullVectorSessions[sessionID]
-		if !repair && hasState && prev.docAggHash == agg &&
+		if !repair && hasState && prev.sessionExists && prev.docAggHash == agg &&
 			(!full || s.fullRun.vectorDone(gen.id, sessionID, agg)) {
 			res.SessionsUnchanged++
 			continue
@@ -585,6 +586,9 @@ func (s *Sync) applyVectorDeltas(
 		if outcome.deferred {
 			res.DeferSession(sessionID)
 		}
+		if hasState && outcome.missing {
+			evict = append(evict, sessionID)
+		}
 		if outcome.pushed {
 			res.SessionsPushed++
 			res.DocsPushed += outcome.docs
@@ -600,7 +604,6 @@ func (s *Sync) applyVectorDeltas(
 	}
 	report()
 
-	var evict, foreign []string
 	for sessionID, st := range pgState {
 		_, skip := outOfScope[sessionID]
 		// A filter protects the vectors of a session that PostgreSQL still
@@ -1006,13 +1009,14 @@ func scanVectorPushState(
 // sessions row is owned by another machine (counted in res.Conflicts);
 // deferred marks a skip because the session's export hash no longer matched
 // its delta-scan hash — the local index changed mid-push, so nothing was
-// written and the next push re-derives the delta; a skip with neither flag
-// means the sessions row is gone (the session phase did not push it).
+// written and the next push re-derives the delta; missing marks a skip because
+// the sessions row is gone (the session phase did not push it).
 // docs/chunks/deleted are zero on any skip.
 type vectorSessionOutcome struct {
 	pushed   bool
 	conflict bool
 	deferred bool
+	missing  bool
 	docs     int
 	chunks   int
 	deleted  int
@@ -1048,7 +1052,7 @@ func (s *Sync) pushVectorSession(
 		sessionID,
 	).Scan(&ownerMarker, &machine)
 	if errors.Is(err, sql.ErrNoRows) {
-		return vectorSessionOutcome{}, nil
+		return vectorSessionOutcome{missing: true}, nil
 	}
 	if err != nil {
 		return vectorSessionOutcome{}, fmt.Errorf(

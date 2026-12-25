@@ -441,7 +441,9 @@ session leaves its vectors behind and prints a warning. To remove them, use a
 role that can write those tables. `pg push --full` removes the vectors of the
 active embedding model. Vectors of an older model stay until you remove that
 model's whole generation with `pg vectors drop <id>`; `pg vectors list` shows
-the IDs.
+the IDs. After a push to a named target, pass that name to these commands too:
+`pg push <name> --full`, and `--target <name>` for both `pg vectors` commands.
+Without it, they act on the default target.
 
 #### Curation Metadata
 

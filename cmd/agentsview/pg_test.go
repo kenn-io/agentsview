@@ -478,17 +478,6 @@ func TestWritePGPushSummaryVectorPhase(t *testing.T) {
 			wantAbsent: []string{"Vectors:"},
 		},
 		{
-			name: "uncleared warning without a vector phase",
-			vectors: storage.VectorPushResult{
-				Skipped:           true,
-				SessionsUncleared: 2,
-			},
-			wantContain: []string{
-				"Warning: no permission to clear vectors of 2 session(s) deleted from the replica",
-				"`agentsview replica pg vectors drop <id>` removes an older model's",
-			},
-		},
-		{
 			name: "conflicts warning",
 			vectors: storage.VectorPushResult{
 				SessionsPushed: 1,
@@ -529,6 +518,22 @@ func TestWritePGPushSummaryVectorPhase(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWriteUnclearedVectorsWarningNamesThePushedTarget(t *testing.T) {
+	var out bytes.Buffer
+	writeUnclearedVectorsWarning(&out, "work", 0)
+	assert.Empty(t, out.String())
+
+	writeUnclearedVectorsWarning(&out, "work", 2)
+	assert.Contains(t, out.String(), "vectors of 2 session(s)")
+	assert.Contains(t, out.String(), "`agentsview replica pg push --full work`")
+	assert.Contains(t, out.String(), "`agentsview replica pg vectors drop <id> --target work`")
+
+	out.Reset()
+	writeUnclearedVectorsWarning(&out, "", 1)
+	assert.Contains(t, out.String(), "`agentsview replica pg push --full`")
+	assert.Contains(t, out.String(), "`agentsview replica pg vectors drop <id>`")
 }
 
 func TestWritePGPushSummaryReportsErrorCount(t *testing.T) {
