@@ -4076,6 +4076,56 @@ func TestCopilotReplyOutputUpgradeReparsesInPlace(t *testing.T) {
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
 }
 
+func TestAntigravityWholePromptUpgradeReparsesInPlace(t *testing.T) {
+	t.Parallel()
+	const uuid = "bbbb2222-cccc-dddd-eeee-ffffffffffff"
+	body, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "antigravity", "conversations", uuid+".db"))
+	require.NoError(t, err)
+	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
+		t.Run(string(agent), func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database := dbtest.OpenTestDB(t)
+			root := t.TempDir()
+			dbtest.WriteTestFile(t, filepath.Join(root, "conversations", uuid+".db"), body)
+			cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{agent: {root}}}
+			engine := sync.NewEngine(ctx, database, cfg)
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+
+			// Version 280 kept only the first text item of each prompt.
+			require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `
+					UPDATE messages SET content='Rename', content_length=6 WHERE ordinal=0;
+					UPDATE messages SET content='First run', content_length=9 WHERE ordinal=2;
+					UPDATE sessions SET first_message='Rename', data_version=280;
+					PRAGMA user_version=280`)
+				return err
+			}))
+			path := database.Path()
+			require.NoError(t, database.Close())
+			database, err := db.OpenIsolated(ctx, path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, database.Close()) })
+			engine = sync.NewEngine(ctx, database, cfg)
+			t.Cleanup(engine.Close)
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+			id := string(agent) + ":" + uuid
+			const prompt = "Rename @[Quote] to total, and drop @[Quote] entirely"
+			messages, err := database.GetAllMessages(ctx, id)
+			require.NoError(t, err)
+			require.Len(t, messages, 4)
+			assert.Equal(t, prompt, messages[0].Content)
+			assert.Equal(t, "First run /plan on calc.py", messages[2].Content)
+			session, err := database.GetSessionFull(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, new(prompt), session.FirstMessage)
+			assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, id))
+		})
+	}
+}
+
 func TestGeminiToolErrorUpgradeReparsesInPlace(t *testing.T) {
 	scope := db.ScopedDataVersionProviders(243, 244)
 	require.Contains(t, scope, parser.AgentGemini)

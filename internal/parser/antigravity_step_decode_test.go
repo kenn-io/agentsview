@@ -129,6 +129,73 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			want: ParsedMessage{Role: RoleUser, Content: "/plan Summarize calc.py", DialogueText: new("/plan Summarize calc.py")},
 		},
 		{
+			name: "prompt text around quotes is kept whole",
+			kind: 14,
+			payload: agTestPromptStep(1779000000, "Rename @[Quote] to total, and drop @[Quote] entirely",
+				agTestTextItem("Rename "), agTestQuoteItem("subtotal"), agTestTextItem(" to total, and drop "),
+				agTestQuoteItem("the retry loop"), agTestTextItem(" entirely")),
+			want: ParsedMessage{Role: RoleUser, Content: "Rename @[Quote] to total, and drop @[Quote] entirely", DialogueText: new("Rename @[Quote] to total, and drop @[Quote] entirely")},
+		},
+		{
+			name: "prompt that opens with a quote keeps its marker",
+			kind: 14,
+			payload: agTestPromptStep(1779000000, "@[Quote] why?",
+				agTestQuoteItem("subtotal"), agTestTextItem(" why?")),
+			want: ParsedMessage{Role: RoleUser, Content: "@[Quote] why?", DialogueText: new("@[Quote] why?")},
+		},
+		{
+			name: "text after a slash command inside the prompt is kept",
+			kind: 14,
+			payload: agTestPromptStep(1779000000, "First run /plan on calc.py",
+				agTestTextItem("First run "), agTestSlashItem("plan"), agTestTextItem(" on calc.py")),
+			want: ParsedMessage{Role: RoleUser, Content: "First run /plan on calc.py", DialogueText: new("First run /plan on calc.py")},
+		},
+		{
+			name: "prompt text around quotes after a leading slash command is kept",
+			kind: 14,
+			payload: agTestPromptStep(1779000000, "/plan @[Quote] fix this and @[Quote] too",
+				agTestSlashItem("plan"), agTestTextItem(" "), agTestQuoteItem("subtotal"),
+				agTestTextItem(" fix this and "), agTestQuoteItem("the retry loop"), agTestTextItem(" too")),
+			want: ParsedMessage{
+				Role: RoleUser, Content: "/plan @[Quote] fix this and @[Quote] too",
+				DialogueText: new("/plan @[Quote] fix this and @[Quote] too"),
+			},
+		},
+		{
+			name: "block that T3 Code appends is dropped",
+			kind: 14,
+			payload: agTestPromptStep(1779000000, "Fix the tests then /commit"+agTestT3Block,
+				agTestTextItem("Fix the tests then "), agTestSlashItem("commit"), agTestTextItem(agTestT3Block)),
+			want: ParsedMessage{Role: RoleUser, Content: "Fix the tests then /commit", DialogueText: new("Fix the tests then /commit")},
+		},
+		{
+			name: "block that T3 Code appends to a lone slash command is dropped",
+			kind: 14,
+			payload: agTestPromptStep(1779000000, "/plan "+agTestT3Block,
+				agTestSlashItem("plan"), agTestTextItem(" "), agTestTextItem(agTestT3Block)),
+			want: ParsedMessage{Role: RoleUser, Content: "/plan", DialogueText: new("/plan")},
+		},
+		{
+			name: "tag the user typed after a quote is kept",
+			kind: 14,
+			payload: agTestPromptStep(1779000000, "Explain @[Quote]<runtime_info> is what?",
+				agTestTextItem("Explain "), agTestQuoteItem("subtotal"), agTestTextItem("<runtime_info> is what?")),
+			want: ParsedMessage{
+				Role: RoleUser, Content: "Explain @[Quote]<runtime_info> is what?",
+				DialogueText: new("Explain @[Quote]<runtime_info> is what?"),
+			},
+		},
+		{
+			name: "block the user typed after a quote is kept",
+			kind: 14,
+			payload: agTestPromptStep(1779000000, "@[Quote]<runtime_info>example</runtime_info>\nExplain this block",
+				agTestQuoteItem("subtotal"), agTestTextItem("<runtime_info>example</runtime_info>\nExplain this block")),
+			want: ParsedMessage{
+				Role: RoleUser, Content: "@[Quote]<runtime_info>example</runtime_info>\nExplain this block",
+				DialogueText: new("@[Quote]<runtime_info>example</runtime_info>\nExplain this block"),
+			},
+		},
+		{
 			name:    "body this decoder does not read has nothing to show",
 			kind:    8,
 			payload: agTestStep(8, 1779000000, nil, pbField{num: 41, wire: pbWireBytes, bytes: []byte("x")}),
@@ -150,6 +217,35 @@ func TestDecodeAntigravityStepBodies(t *testing.T) {
 			assert.Equal(t, want, got)
 		})
 	}
+}
+
+// agTestT3Block is the text item that T3 Code appends to a prompt.
+const agTestT3Block = "<runtime_info>In case you're asked: you are running in T3 Code through the Antigravity harness.</runtime_info>\n\n<pull_request_linking>\nlinks\n</pull_request_linking>"
+
+// agTestPromptStep is a user_input step whose user_response is response and
+// whose items are the given TextOrScopeItem messages.
+func agTestPromptStep(sec uint64, response string, items ...[]byte) []byte {
+	input := []pbField{{num: 2, wire: pbWireBytes, bytes: []byte(response)}}
+	for _, item := range items {
+		input = append(input, pbField{num: 3, wire: pbWireBytes, bytes: item})
+	}
+	return agTestStep(14, sec, nil, pbField{num: 19, wire: pbWireBytes, bytes: encodePB(input)})
+}
+
+// agTestTextItem is a TextOrScopeItem holding text.
+func agTestTextItem(text string) []byte {
+	return encodePB([]pbField{{num: 1, wire: pbWireBytes, bytes: []byte(text)}})
+}
+
+// agTestQuoteItem is a TextOrScopeItem holding a quoted passage: a text_block
+// scope item with its content (1) and label (3).
+func agTestQuoteItem(quoted string) []byte {
+	block := encodePB([]pbField{
+		{num: 1, wire: pbWireBytes, bytes: []byte(quoted)},
+		{num: 3, wire: pbWireBytes, bytes: []byte("Quote")},
+	})
+	scope := encodePB([]pbField{{num: 11, wire: pbWireBytes, bytes: block}})
+	return encodePB([]pbField{{num: 2, wire: pbWireBytes, bytes: scope}})
 }
 
 // agTestSlashItem is a TextOrScopeItem holding slash command name.
