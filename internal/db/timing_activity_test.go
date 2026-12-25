@@ -396,6 +396,11 @@ func TestAssembleTiming_TurnEndsWithItsLastCompletedCall(t *testing.T) {
 		{"open call last", []CallRow{call(1, lastEnd), call(1, "")}, nil},
 		{"open call in another message", []CallRow{call(1, firstEnd), call(2, "")}, new(int64(2000))},
 		{"no calls", nil, nil},
+		{"ended before the turn", []CallRow{{MessageID: 1, ExecutionStart: "2026-04-26T09:59:50Z", ExecutionEnd: "2026-04-26T09:59:55Z"}}, nil},
+		{"subagent outlives its call", []CallRow{{
+			MessageID: 1, ExecutionStart: turnStart, ExecutionEnd: firstEnd,
+			SubagentSessionID: new("child"), SubagentStart: turnStart, SubagentEnd: lastEnd,
+		}}, new(int64(2000))},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -411,8 +416,9 @@ func TestAssembleTiming_TurnEndsWithItsLastCompletedCall(t *testing.T) {
 	}
 }
 
-// BenchmarkAssembleTiming measures sessions where every turn runs one tool, at
-// two sizes, so the ratio shows how the cost grows with the transcript.
+// BenchmarkAssembleTiming measures sessions where every turn runs one tool and
+// the user writes a prompt every 50 turns, at two sizes, so the ratio shows how
+// the cost grows with the transcript.
 func BenchmarkAssembleTiming(b *testing.B) {
 	start := time.Date(2026, 4, 26, 10, 0, 0, 0, time.UTC)
 	for _, size := range []int{1_000, 10_000} {
@@ -423,6 +429,9 @@ func BenchmarkAssembleTiming(b *testing.B) {
 			turns[i] = TurnRow{
 				MessageID: int64(i + 1), Ordinal: int64(i), Timestamp: at.Format(time.RFC3339),
 				HasToolUse: true, Role: "assistant",
+			}
+			if i%50 == 0 {
+				turns[i].Role, turns[i].ContentLength = "user", 100
 			}
 			calls[i] = CallRow{
 				MessageID: int64(i + 1), ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"ls"}`,
