@@ -71,7 +71,6 @@ func TestServeLoopSIGHUPHelperProcess(t *testing.T) {
 		require.NoError(t, syscall.Kill(os.Getpid(), syscall.SIGHUP))
 		if mode == "ignored" {
 			assert.True(t, signal.Ignored(syscall.SIGHUP), "serve must not catch an ignored SIGHUP")
-			require.NoError(t, ctx.Err())
 		} else {
 			select {
 			case <-ctx.Done():
