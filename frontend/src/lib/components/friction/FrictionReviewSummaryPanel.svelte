@@ -216,7 +216,7 @@
     font-size: 12px;
     color: var(--text-muted);
   }
-  .state.error { flex-wrap: wrap; color: var(--accent-red); }
+  .state.error { flex-direction: column; align-items: flex-start; color: var(--accent-red); }
   .state.error > span { white-space: pre-wrap; overflow-wrap: anywhere; }
   .gen-row {
     display: flex;

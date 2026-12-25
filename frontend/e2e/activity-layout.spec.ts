@@ -1,5 +1,9 @@
 import { test, expect, type Locator } from "@playwright/test";
-import { expectReadableError, failGenerationOnPhone } from "./helpers/insight-error";
+import {
+  expectControlsBelow,
+  expectReadableError,
+  failGenerationOnPhone,
+} from "./helpers/insight-error";
 import { measureRows } from "./helpers/row-fit";
 
 test("keeps the concurrency overlay selector inside its chart card", async ({ page }) => {
@@ -255,7 +259,7 @@ test("shows the longest project name whole without resizing its chip", async ({ 
   await expect(label).toHaveText("Project explorer");
 });
 
-test("shows a long insight error above its controls on a phone", async ({ page }) => {
+test("shows a long insight error above its controls", async ({ page }) => {
   await failGenerationOnPhone(page);
   await page.goto("/activity");
   await page.getByRole("button", { name: "Generate", exact: true }).click();
@@ -265,4 +269,5 @@ test("shows a long insight error above its controls on a phone", async ({ page }
   await retry.scrollIntoViewIfNeeded();
   const box = (await retry.boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await expectControlsBelow(page, page.locator(".state.error > span"));
 });

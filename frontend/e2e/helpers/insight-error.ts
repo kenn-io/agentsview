@@ -4,7 +4,7 @@ const LONG_MESSAGE = [
   "claude CLI failed: exit status 1",
   "Error: not signed in",
   ...Array.from({ length: 20 }, () => "warning: retrying"),
-  `cannot read /home/sam/${"config_".repeat(30)}`,
+  `cannot read /home/sam/${"config_".repeat(12)}`,
 ].join("\n");
 
 /** Fails every insight generation with a long, multi-line CLI excerpt, on a phone. */
@@ -35,4 +35,15 @@ export async function expectReadableError(error: Locator) {
   });
   expect(widths.overflow).toBeLessThanOrEqual(1);
   expect(widths.unused).toBeLessThanOrEqual(1);
+}
+
+/** The picker and Retry sit under the excerpt, on its left edge, at phone and desktop widths. */
+export async function expectControlsBelow(page: Page, error: Locator) {
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const text = (await error.boundingBox())!;
+    const controls = (await error.locator("xpath=following-sibling::*[1]").boundingBox())!;
+    expect(controls.y).toBeGreaterThanOrEqual(text.y + text.height);
+    expect(Math.abs(controls.x - text.x)).toBeLessThanOrEqual(1);
+  }
 }

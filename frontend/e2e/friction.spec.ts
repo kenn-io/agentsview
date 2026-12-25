@@ -1,5 +1,9 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { expectReadableError, failGenerationOnPhone } from "./helpers/insight-error";
+import {
+  expectControlsBelow,
+  expectReadableError,
+  failGenerationOnPhone,
+} from "./helpers/insight-error";
 import { clickNavTab, expectActiveNavTab } from "./helpers/nav";
 
 const DATE = "2026-09-21";
@@ -305,7 +309,7 @@ test.describe("Friction Log", () => {
     expect(await overhang()).toBeLessThanOrEqual(0.5);
   });
 
-  test("shows a long summary error above its controls on a phone", async ({ page }) => {
+  test("shows a long summary error above its controls", async ({ page }) => {
     await failGenerationOnPhone(page);
     await page.route("**/api/v1/version", (route) =>
       route.fulfill({
@@ -327,6 +331,7 @@ test.describe("Friction Log", () => {
     await retry.scrollIntoViewIfNeeded();
     const box = (await retry.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await expectControlsBelow(page, page.locator(".state.error > span"));
   });
 
   test("files a recurring pattern to Kata and shows the issue", async ({ page }) => {
