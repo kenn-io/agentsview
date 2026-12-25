@@ -280,8 +280,9 @@ func (r *PricingResolver) ResolveBilledAt(providerID, reportedModel, canonicalMo
 	if r == nil || !lookup.OK || lookup.Rates.Source == PricingRowSourceCustom {
 		return pricedModel, lookup, nil
 	}
-	if providerID == pricingpkg.OpenAIPriorityProviderID {
-		return pricedModel, r.withPriorityTier(lookup, pricedModel), nil
+	if providerID == pricingpkg.OpenAIPriorityProviderID || providerID == pricingpkg.AnthropicFastProviderID {
+		adjusted, err := r.withPriorityTier(lookup, pricedModel, providerID)
+		return pricedModel, adjusted, err
 	}
 	policy, ok := pricingpkg.BillingPolicyFor(providerID)
 	if !ok {
@@ -296,26 +297,35 @@ func (r *PricingResolver) ResolveBilledAt(providerID, reportedModel, canonicalMo
 	return pricedModel, lookup, nil
 }
 
-func (r *PricingResolver) withPriorityTier(lookup PricingLookup, pricedModel string) PricingLookup {
-	pattern, rates, ok := r.priorityRow(pricedModel)
-	if !ok {
-		return lookup
-	}
-	lookup.Rates = rates
-	lookup.Rates.Bands = slices.Clone(rates.Bands)
-	lookup.Pattern = pattern
-	lookup.Adjustment = pricingpkg.OpenAIPriorityProviderID
-	return lookup
-}
+const anthropicStandardEstimate = "anthropic-fast@standard"
 
-// priorityRow returns the LiteLLM priority row and rates for a model.
-func (r *PricingResolver) priorityRow(model string) (string, ModelRates, bool) {
-	base := r.Lookup(model)
+func (r *PricingResolver) withPriorityTier(lookup PricingLookup, pricedModel, providerID string) (PricingLookup, error) {
+	base := r.Lookup(pricedModel)
 	pattern := catalog.PriorityPattern(base.Pattern)
-	if rates, ok := r.byModel[pattern]; base.OK && ok {
-		return pattern, rates, true
+	rates, ok := r.byModel[pattern]
+	if !base.OK || !ok {
+		if providerID == pricingpkg.AnthropicFastProviderID {
+			lookup.Adjustment = anthropicStandardEstimate
+		}
+		return lookup, nil
 	}
-	return "", ModelRates{}, false
+	if providerID == pricingpkg.AnthropicFastProviderID {
+		if base.Rates.InputPerMTok.Microdollars <= 0 {
+			lookup.Adjustment = anthropicStandardEstimate
+			return lookup, nil
+		}
+		scaled, err := scaleModelRates(lookup.Rates, rates.InputPerMTok.Microdollars, base.Rates.InputPerMTok.Microdollars)
+		if err != nil {
+			return PricingLookup{}, err
+		}
+		lookup.Rates = scaled
+	} else {
+		lookup.Rates = rates
+		lookup.Rates.Bands = slices.Clone(rates.Bands)
+	}
+	lookup.Pattern = pattern
+	lookup.Adjustment = providerID
+	return lookup, nil
 }
 
 func scaleModelRates(r ModelRates, numerator, denominator int64) (ModelRates, error) {
@@ -1014,6 +1024,7 @@ func (r *PricingResolver) BuildBlock() (PricingBlock, error) {
 			modelComputed = modelComputed || rec.computed
 			modelReported = modelReported || rec.reported
 			rate := EffectiveModelRate{
+				StandardRateEstimate:    rec.lookup.Adjustment == anthropicStandardEstimate,
 				PricedModel:             key.pricedModel,
 				InputCostPerMTok:        rec.lookup.Rates.InputPerMTok,
 				OutputCostPerMTok:       rec.lookup.Rates.OutputPerMTok,

@@ -862,13 +862,14 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (274: recover Antigravity edit paths, Codex prompts, Zed mentions, and Copilot thinking.)
 // (275: distinguish Pi shell commands from their output.)
 // (276: retain Copilot terminal results and decode CLI workspace titles.)
-// (277: separate cached tokens from inclusive prompt counts;
+// (277: recover Claude fast billing from archived usage.)
+// (278: separate cached tokens from inclusive prompt counts;
 //
 //	price Qwen requests individually within a turn;
 //	price resumed Copilot replies and count shutdown output.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 277
+	dataVersion                         = 278
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -4332,6 +4333,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 		return err
 	}
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
+		return err
+	}
+	if err := restoreClaudeFastPricingLocked(ctx, w); err != nil {
 		return err
 	}
 	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {

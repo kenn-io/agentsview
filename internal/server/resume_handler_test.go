@@ -43,6 +43,13 @@ type resumeCountsOnlyStore struct {
 
 type resumeIdentityStore struct{ readOnlyTestStore }
 
+// memberIdentityStore answers as a hosted store does for a renamed session.
+type memberIdentityStore struct{ readOnlyTestStore }
+
+func (memberIdentityStore) GetProviderResumeID(context.Context, string) (string, error) {
+	return "agent-one", nil
+}
+
 func (resumeIdentityStore) GetProviderResumeID(context.Context, string) (string, error) {
 	return "implicit-abc", nil
 }
@@ -2222,4 +2229,29 @@ func TestResumeGeminiSubagent(t *testing.T) {
 	w := te.post(t, "/api/v1/sessions/gemini:worker/resume", `{"command_only":true}`)
 	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 	assert.Contains(t, w.Body.String(), "Gemini subagents")
+}
+
+func TestResumeClaudeSubagent(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	parent := "root"
+	aliased := "agent-one~" + strings.Repeat("a", 64)
+	for _, id := range []string{"agent-first", aliased} {
+		te.seedSession(t, id, "project", 1, func(s *db.Session) {
+			s.Agent = "claude"
+			s.ParentSessionID = &parent
+			s.RelationshipType = "subagent"
+		})
+	}
+	assertRefused := func(id string) {
+		w := te.post(t, "/api/v1/sessions/"+id+"/resume", `{"command_only":true}`)
+		assertStatus(t, w, http.StatusBadRequest)
+		assert.Contains(t, w.Body.String(), "Claude Code cannot resume a subagent")
+	}
+	assertRefused("agent-first")
+
+	cfg := config.Config{Host: "127.0.0.1", DataDir: te.dataDir, WriteTimeout: 30 * time.Second}
+	srv := server.New(cfg, memberIdentityStore{readOnlyTestStore{Store: te.db}}, nil)
+	te.handler = wrapTestHandler(cfg, srv.Handler())
+	assertRefused(aliased)
 }
