@@ -14,8 +14,9 @@ import (
 // shouldSkipCodexFingerprint reports whether a Codex-format source can be
 // skipped given its provider SourceFingerprint. A stored size or hash mismatch,
 // a project needing reparse, or a stale data version forces a reparse.
-// Modified times are not compared. A Codex session is also reparsed when its
-// stored title differs from the current session_index.jsonl title.
+// Modified times are not compared, but a zero stored one forces a reparse:
+// ResetAllMtimes writes it. A Codex session is also reparsed when its stored
+// title differs from the current session_index.jsonl title.
 func (e *Engine) shouldSkipCodexFingerprint(ctx context.Context,
 	agent parser.AgentType,
 	path string,
@@ -38,10 +39,10 @@ func (e *Engine) codexFingerprintFreshness(ctx context.Context,
 	if e.pathRewriter != nil {
 		lookupPath = e.pathRewriter(path)
 	}
-	storedSize, _, ok := e.db.GetFileInfoByAgentPath(ctx,
+	storedSize, storedMtime, ok := e.db.GetFileInfoByAgentPath(ctx,
 		lookupPath, string(agent),
 	)
-	if !ok || storedSize != fingerprint.Size {
+	if !ok || storedMtime == 0 || storedSize != fingerprint.Size {
 		return false, false
 	}
 	if !e.providerFingerprintHashMatchesDB(ctx,
