@@ -238,7 +238,7 @@ function Install-agentsview {
             }
         }
         Write-Info 'Get started:'
-        Write-Info '  agentsview serve    # Start the server and open browser'
+        Write-Info '  agentsview serve    # Start the server; open the URL it prints'
         Write-Info '  agentsview update   # Check for and install updates'
         Write-Info '  To enable search by meaning, choose Settings -> Embeddings -> Turn on.'
     } finally {
