@@ -530,9 +530,7 @@ func searchRowsTail(orderBy string) string {
 					ELSE 1 END
 				FOR 233)
 			END AS snippet, 1.0 AS rank, p.match_pos,
-			CASE WHEN p.kind = 'name' THEN -1
-				WHEN POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) > 100 THEN 32
-				ELSE 0 END AS snippet_lead
+			CASE WHEN POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) > 100 THEN 32 ELSE 0 END AS snippet_lead
 		FROM page p
 		JOIN sessions s ON s.id = p.session_id
 		LEFT JOIN messages m ON p.kind = 'message' AND m.session_id = p.session_id AND m.ordinal = p.ordinal
@@ -577,9 +575,7 @@ func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (db.SearchPage, error) {
 		if endedAt != nil {
 			r.SessionEndedAt = FormatISO8601(*endedAt)
 		}
-		// Name matches carry -1 and stay whole. Other fragments start lead
-		// code points before the excerpt.
-		if lead >= 0 {
+		if r.Ordinal >= 0 { // name matches stay whole
 			window := stringutil.RuneWindow(r.Snippet, lead, 200)
 			if lead > 0 {
 				window = "..." + window + "..."

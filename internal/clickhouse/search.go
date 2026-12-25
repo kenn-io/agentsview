@@ -282,7 +282,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 						THEN COALESCE(s.first_message, '')
 					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '')
 				END AS snippet,
-				1.0 AS rank, 2 AS match_priority, 0 AS match_pos, toInt64(-1) AS snippet_lead
+				1.0 AS rank, 2 AS match_priority, 0 AS match_pos, toInt64(0) AS snippet_lead
 			FROM sessions s
 			WHERE s.id IN (SELECT id FROM name_candidates)
 				AND s.id IN (
@@ -323,8 +323,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 			&ended, &r.Ordinal, &r.Snippet, &r.Rank, &lead); err != nil {
 			return db.SearchPage{}, fmt.Errorf("scanning clickhouse search result: %w", err)
 		}
-		// Name matches carry -1 and stay whole.
-		if lead >= 0 {
+		if r.Ordinal >= 0 { // name matches stay whole
 			r.Snippet = stringutil.RuneWindow(r.Snippet, int(lead), 200)
 		}
 		r.SessionEndedAt = formatDBTime(ended)

@@ -26,6 +26,5 @@ func RuneWindow(s string, lead, width int) string {
 	for chars := graphemes.FromString(s); lead > 0 && chars.Next(); from = chars.End() {
 		lead -= utf8.RuneCountInString(chars.Value())
 	}
-	// lead is now negative by what a character straddling the start took.
 	return textcut.PrefixRunes(s[from:], width+min(lead, 0))
 }
