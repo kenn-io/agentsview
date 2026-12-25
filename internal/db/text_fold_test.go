@@ -61,6 +61,25 @@ func TestRecallListFollowsTextMatchExamples(t *testing.T) {
 	}
 }
 
+func TestSearchSessionToolOutputFoldsCase(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{
+		{Role: "assistant", Content: "ran it", ToolCalls: []ToolCall{{
+			ToolName: "Bash", Category: "Bash", ToolUseID: "t1", ResultContent: "мюллер",
+		}}},
+		{Ordinal: 1, Role: "assistant", Content: "ran it again", ToolCalls: []ToolCall{{
+			ToolName: "Bash", Category: "Bash", ToolUseID: "t2",
+			ResultEvents: []ToolResultEvent{{Content: "отчет"}},
+		}}},
+	})
+	for query, want := range map[string][]int{"МЮЛЛЕР": {0}, "ОТЧЕТ": {1}} {
+		ordinals, err := d.SearchSession(t.Context(), "demo", query)
+		require.NoError(t, err)
+		assert.Equal(t, want, ordinals, query)
+	}
+}
+
 func TestSearchContentMatchingRules(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

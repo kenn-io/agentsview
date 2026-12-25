@@ -1117,9 +1117,10 @@ func (db *DB) SearchSession(
 	// on the same message into a single result. tool_result_events joins in
 	// alongside it because a summary its single event repeats is not stored
 	// on the call, and the frontend renders the event content either way.
-	like := "%" + escapeLike(query) + "%"
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	text := b.ContainsPredicate("(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)", query)
+	result := substringContainsPredicate(b, "tc.result_content", query)
+	event := substringContainsPredicate(b, "tre.content", query)
 	rows, err := db.getReader().QueryContext(ctx,
 		`SELECT DISTINCT m.ordinal
 		 FROM messages m
@@ -1132,10 +1133,10 @@ func (db *DB) SearchSession(
 		   AND m.is_system = 0
 		   AND `+SystemPrefixSQL("m.content", "m.role")+`
 		   AND (`+text+`
-		        OR tc.result_content LIKE ? ESCAPE '\'
-		        OR tre.content LIKE ? ESCAPE '\')
+		        OR `+result+`
+		        OR `+event+`)
 		 ORDER BY m.ordinal ASC`,
-		append(append([]any{sessionID}, b.Args()...), like, like)...,
+		append([]any{sessionID}, b.Args()...)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("session search: %w", err)
