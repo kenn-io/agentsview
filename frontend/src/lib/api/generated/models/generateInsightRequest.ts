@@ -6,8 +6,8 @@ import type { CannedSessionFiltersInput } from "./cannedSessionFiltersInput.ts";
 export interface GenerateInsightRequest {
   agent?: string;
   automated_scope?: string;
-  date_from: string;
-  date_to: string;
+  date_from?: string;
+  date_to?: string;
   filters?: CannedSessionFiltersInput;
   force_refresh?: boolean;
   kind?: string;

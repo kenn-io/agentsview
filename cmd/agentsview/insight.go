@@ -13,13 +13,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/requestsign"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 type insightListResponse struct {
@@ -191,9 +191,15 @@ func newInsightGenerateCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "project", "session-id"); err != nil {
+				return err
+			}
 			tr, token, err := resolveInsightTransport(cmd)
 			if err != nil {
 				return err
+			}
+			if req.SessionID != "" && strings.TrimSpace(req.Timezone) == "" {
+				req.Timezone = localTimezone()
 			}
 			result, err := postInsightGenerate(
 				cmd.Context(), tr, token, req, cmd.ErrOrStderr(),
@@ -221,7 +227,7 @@ func newInsightGenerateCommand() *cobra.Command {
 	)
 	flags.StringVar(
 		&req.Timezone, "timezone", "",
-		"IANA timezone for the date range (empty means UTC)",
+		"IANA timezone for the date range (empty means local with --session-id, else UTC)",
 	)
 	return cmd
 }
@@ -475,24 +481,23 @@ func printInsightList(w io.Writer, insights []db.Insight) error {
 		_, err := fmt.Fprintln(w, "(no insights)")
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "ID\tTYPE\tRANGE\tPROJECT\tAGENT\tCREATED")
+	rows := [][]string{{"ID", "TYPE", "RANGE", "PROJECT", "AGENT", "CREATED"}}
 	for _, insight := range insights {
 		project := "-"
 		if insight.Project != nil && *insight.Project != "" {
 			project = *insight.Project
 		}
 		rangeText := insight.DateFrom + ".." + insight.DateTo
-		_, _ = fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\n",
-			insight.ID,
-			sanitizeTerminal(insight.Type),
-			sanitizeTerminal(rangeText),
-			sanitizeTerminal(project),
-			sanitizeTerminal(insight.Agent),
-			sanitizeTerminal(insight.CreatedAt),
-		)
+		rows = append(rows, []string{
+			strconv.FormatInt(insight.ID, 10),
+			insight.Type,
+			rangeText,
+			project,
+			insight.Agent,
+			insight.CreatedAt,
+		})
 	}
-	return tw.Flush()
+	return termtext.WriteTable(w, rows)
 }
 
 func printInsight(cmd *cobra.Command, insight *db.Insight) error {

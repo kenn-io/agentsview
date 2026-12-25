@@ -502,6 +502,21 @@ func TestDaemonStatusRendersStoppedStartingReadOnlyAndIncompatible(t *testing.T)
 	}
 }
 
+func TestDaemonStatusNamesServeLogWhenStopped(t *testing.T) {
+	deps, out := daemonCommandTestDeps(t)
+	dataDir, err := deps.resolveDataDir()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(
+		serveLogPath(dataDir), []byte("fatal: boom\n"), 0o600,
+	))
+
+	require.NoError(t, executeDaemonCommand(t, *deps, out, "status"))
+
+	assert.Equal(t,
+		"No agentsview daemon is running.\nLogs: "+serveLogPath(dataDir)+"\n",
+		out.String())
+}
+
 func TestDaemonStartContentionStartLockWithoutSnapshotUsesRecoveryError(t *testing.T) {
 	deps, out := daemonCommandTestDeps(t)
 	deps.acquireLaunchLockWithError = func(string) (daemonLaunchLock, bool, error) { return nil, false, nil }

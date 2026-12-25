@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 func TestSessionSearchFlagValidation(t *testing.T) {
@@ -721,7 +721,7 @@ func TestPrintContentMatchesTableWideRunesAlign(t *testing.T) {
 	col := func(line string) int {
 		i := strings.Index(line, "message")
 		require.GreaterOrEqual(t, i, 0)
-		return runewidth.StringWidth(line[:i])
+		return termtext.DisplayWidth(line[:i])
 	}
 	assert.Equal(t, col(lines[1]), col(lines[2]),
 		"LOCATION starts at the same display column despite wide runes")
@@ -745,7 +745,7 @@ func TestPrintContentMatchesTableWideSnippetBudget(t *testing.T) {
 	require.NoError(t, printContentMatchesTable(&buf, res, width, renderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 2)
-	assert.LessOrEqual(t, runewidth.StringWidth(lines[1]), width,
+	assert.LessOrEqual(t, termtext.DisplayWidth(lines[1]), width,
 		"row fits the terminal in display cells")
 	assert.True(t, strings.HasSuffix(lines[1], "…"))
 }
@@ -902,18 +902,28 @@ func TestSessionSearchSQLiteQuotedPatternOmitsFTSHint(t *testing.T) {
 
 func TestSessionSearchRebuilding(t *testing.T) {
 	newAgentDataDir(t)
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"error":"AgentsView is rebuilding its search index, which can take several minutes. Try again when it finishes"}`))
-	}))
-	t.Cleanup(ts.Close)
-	var stdout, stderr bytes.Buffer
-	err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", "--fts", "--server", ts.URL}, &stdout, &stderr)
-	require.Error(t, err)
-	assert.Equal(t, cliUnavailableExitCode, reportCLIError(err, &stderr))
-	assert.Contains(t, stderr.String(), "AgentsView is rebuilding its search index, which can take several minutes\n")
-	assert.Contains(t, stderr.String(), "hint: try again when it finishes\n")
+	const rebuilding = "AgentsView is rebuilding its search index, which can take several minutes"
+	const embeddingsHint = "check the embeddings server, or use --fts for keyword search (without --scope)"
+	refused := db.ErrSemanticTransient.Error() + ": dial tcp: connection refused"
+	starting := db.ErrSemanticTransient.Error() + ": search by meaning is still starting; try again in a few seconds"
+	for _, tc := range []struct{ mode, message, display, hint string }{
+		{"--fts", rebuilding + ". Try again when it finishes", rebuilding, "try again when it finishes"},
+		{"--semantic", refused, refused, embeddingsHint},
+		{"--hybrid", starting, starting, embeddingsHint},
+	} {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"` + tc.message + `"}`))
+		}))
+		t.Cleanup(ts.Close)
+		var stdout, stderr bytes.Buffer
+		err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", tc.mode, "--server", ts.URL}, &stdout, &stderr)
+		require.Error(t, err)
+		assert.Equal(t, cliUnavailableExitCode, reportCLIError(err, &stderr))
+		assert.Contains(t, stderr.String(), tc.display+"\n")
+		assert.Contains(t, stderr.String(), "hint: "+tc.hint+"\n")
+	}
 }
 
 func TestSessionSearchRemoteFTSHints(t *testing.T) {

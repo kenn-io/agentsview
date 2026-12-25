@@ -20,12 +20,6 @@ func patchToolCallRowsWithContentFailures(
 	ingest.PatchToolCallRowsWithContentFailures(rows, messages, failures)
 }
 
-func computeSignalsFromToolRows(
-	session db.Session, messages []db.Message, rows []signals.ToolCallRow,
-) db.SessionSignalUpdate {
-	return ingest.ComputeSignalsFromToolRows(session, messages, rows)
-}
-
 func extractToolCallRows(messages []db.Message) []signals.ToolCallRow {
 	return ingest.ExtractToolCallRows(messages)
 }

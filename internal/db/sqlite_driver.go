@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
 
+	"go.kenn.io/agentsview/internal/parser"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -131,8 +133,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_terms_contains", func(text, term string) bool {
-		_, _, ok := stringutil.CaseInsensitiveSpan(text, term)
-		return ok
+		text = strings.Map(stringutil.LowerSearchRune, text)
+		term = strings.Map(stringutil.LowerSearchRune, term)
+		return strings.Contains(text, term)
 	}, true); err != nil {
 		return err
 	}
@@ -189,7 +192,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}, true); err != nil {
 		return err
 	}
-	return nil
+	return conn.RegisterFunc("agentsview_read_path", parser.ResolveReadPath, true)
 }
 
 func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {

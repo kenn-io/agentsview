@@ -10,10 +10,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"go.kenn.io/agentsview/internal/kept"
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -395,6 +396,15 @@ type SearchFilter struct {
 	Limit    int
 }
 
+// SearchSessionPredicates scopes message, image, and session name matches.
+func (b *QueryBuilder) SearchSessionPredicates(f SearchFilter, prefix string) []string {
+	var preds []string
+	if pred := b.ProjectPredicate(prefix+"project", f.Project, true); pred != "" {
+		preds = append(preds, pred)
+	}
+	return append(preds, b.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return prefix + col })...)
+}
+
 // Slot identifies an exact search selection.
 func (f SearchFilter) Slot() string { return fmt.Sprintf("%#v", f) }
 
@@ -452,7 +462,7 @@ func (db *DB) Search(
 		return db.search(ctx, f, cjk)
 	}
 	key := fmt.Sprintf("%s|%t", f.Slot(), cjk)
-	if !cjk && containsCJK(f.Query) {
+	if !cjk && lexical.ContainsUnspaced(f.Query) {
 		key += "|literal"
 	}
 	version := db.searchVersion(ctx, cjk)
@@ -479,14 +489,9 @@ func searchRecencyCandidates(
 		return nil, nil, nil
 	}
 	sessionWhere := []string{"s.deleted_at IS NULL"}
-	var sessionArgs []any
-	if f.Project != "" {
-		sessionWhere = append(sessionWhere, "s.project = ?")
-		sessionArgs = append(sessionArgs, f.Project)
-	}
-	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	sessionWhere = append(sessionWhere, dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col })...)
-	sessionArgs = append(sessionArgs, dateBuilder.Args()...)
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	sessionWhere = append(sessionWhere, b.SearchSessionPredicates(f, "s.")...)
+	sessionArgs := b.Args()
 	querySQL := fmt.Sprintf(`SELECT s.id, s.message_count FROM sessions s WHERE %s ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, s.id ASC LIMIT %d`, strings.Join(sessionWhere, " AND "), size)
 	rows, err := tx.QueryContext(ctx, querySQL, sessionArgs...)
 	if err != nil {
@@ -548,7 +553,7 @@ func boundSnippet(s string) string {
 		start = 0
 	}
 	// Rendered markup is valid UTF-8 and has the same byte lengths as the delimiters.
-	cut := len(stringutil.SafeTruncate(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
+	cut := len(textcut.PrefixBytes(rendered[start:], snippetMaxBytes-len(head)-len("...")-len(snippetClose)))
 	w := s[start : start+cut]
 	if i := strings.LastIndexByte(w, 0xff); i >= 0 && !strings.HasPrefix(w[i:], snippetOpen) && !strings.HasPrefix(w[i:], snippetClose) {
 		w = w[:i]
@@ -651,7 +656,7 @@ func (db *DB) searchAttempt(
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
 	orderBy := "rank ASC, (match_pos = 0) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
 	matchPosSQL := "CASE WHEN agentsview_terms_contains(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query) THEN max(instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query)), 1) ELSE 0 END"
-	if len(ftsQuery.literals) == 1 && uncasedCJKTerm(ftsQuery.plain) {
+	if len(ftsQuery.literals) == 1 && uncasedUnspacedTerm(ftsQuery.plain) {
 		// Every candidate already contains this term.
 		matchPosSQL = "max(instr(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query), 1)"
 	}
@@ -677,26 +682,15 @@ func (db *DB) searchAttempt(
 		SystemPrefixSQL("m2.content", "m2.role"),
 	}
 
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	innerWhere = append(innerWhere, b.SearchSessionPredicates(f, "s2.")...)
+	ftsArgs = append(ftsArgs, b.Args()...)
+	nameBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	nameProjectClause := ""
-	var nameProjectArgs []any
-	if f.Project != "" {
-		innerWhere = append(innerWhere, "s2.project = ?")
-		ftsArgs = append(ftsArgs, f.Project)
-		nameProjectClause = "AND s.project = ?"
-		nameProjectArgs = []any{f.Project}
+	if predicates := nameBuilder.SearchSessionPredicates(f, "s."); len(predicates) > 0 {
+		nameProjectClause = " AND " + strings.Join(predicates, " AND ")
 	}
-
-	dateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	datePreds := dateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s2." + col })
-	innerWhere = append(innerWhere, datePreds...)
-	ftsArgs = append(ftsArgs, dateBuilder.Args()...)
-	nameDateBuilder := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	var nameProjectClauseSb394 strings.Builder
-	for _, pred := range nameDateBuilder.SessionDateRangePredicates(f.DateFrom, f.DateTo, f.Timezone, func(col string) string { return "s." + col }) {
-		nameProjectClauseSb394.WriteString(" AND " + pred)
-	}
-	nameProjectClause += nameProjectClauseSb394.String()
-	nameProjectArgs = append(nameProjectArgs, nameDateBuilder.Args()...)
+	nameProjectArgs := nameBuilder.Args()
 
 	innerWhereSQL := strings.Join(innerWhere, " AND ")
 	// Strip FTS quoting before substring operations. PrepareFTSQuery wraps
@@ -1152,25 +1146,15 @@ func (db *DB) SearchSession(
 	return ordinals, rows.Err()
 }
 
-// PrepareFTSQuery turns a user's raw search input into a well-formed SQLite
-// FTS5 MATCH expression. Each whitespace-separated term is wrapped in double
-// quotes (with any embedded quote doubled, per FTS5 escaping), which makes
-// punctuation literal inside the term and combines the terms under FTS5's
-// implicit AND. Quoting is what prevents a single token containing an FTS5
-// operator character (e.g. "error-401" or "status:500") from being parsed as
-// query syntax and raising a malformed-query error (an HTTP 500).
-//
-// An empty/whitespace-only input is returned unchanged. An input the caller
-// already opened with a double quote is treated as a deliberate FTS5 expression
-// (including an explicit "exact phrase") and is passed through untouched, so
-// exact-phrase matching remains opt-in via a leading quote.
-//
-// SQLite session search, PostgreSQL search, and HTTP query preparation use this
-// helper. SQLite natural-content search prepares its word queries separately.
+// PrepareFTSQuery quotes ordinary search terms for FTS5's implicit AND.
+// A leading quote also allows phrases and explicit Boolean operators.
 func PrepareFTSQuery(raw string) string {
 	raw = strings.TrimSpace(raw)
-	if raw == "" || strings.HasPrefix(raw, `"`) {
+	if raw == "" {
 		return raw
+	}
+	if strings.HasPrefix(raw, `"`) {
+		return prepareQuotedFTS(raw)
 	}
 	prepared, err := literalFTSAnalyzer.PrepareLiteral(raw)
 	if err != nil {
@@ -1178,6 +1162,52 @@ func PrepareFTSQuery(raw string) string {
 		return raw
 	}
 	return prepared.Match
+}
+
+var ftsWords = regexp.MustCompile(`"(?:[^"]|"")*"|[^\s"]+`)
+
+func prepareQuotedFTS(raw string) string {
+	if ftsReadable(raw) {
+		return raw
+	}
+	if strings.Count(raw, `"`)%2 == 1 { // phrase still being typed
+		if strings.HasSuffix(raw, `"`) && len(raw) > 1 {
+			raw = strings.TrimSpace(raw[:len(raw)-1])
+		} else {
+			raw += `"`
+		}
+	}
+	words := ftsWords.FindAllString(raw, -1)
+	for i, w := range words {
+		if w != "AND" && w != "OR" && w != "NOT" && !strings.HasPrefix(w, `"`) {
+			words[i] = `"` + w + `"`
+		}
+	}
+	return strings.Join(words, " ")
+}
+
+// Let SQLite check the expression against an empty index with the same columns.
+var ftsSyntaxDB = sync.OnceValue(func() *sql.DB {
+	conn, err := sql.Open(sqliteArchiveDriverName, ":memory:")
+	if err != nil {
+		return nil
+	}
+	conn.SetMaxOpenConns(1)
+	if _, err := conn.Exec("CREATE VIRTUAL TABLE f USING fts5(content, rendered)"); err != nil {
+		conn.Close()
+		return nil
+	}
+	return conn
+})
+
+func ftsReadable(raw string) bool {
+	conn := ftsSyntaxDB()
+	if conn == nil {
+		return true
+	}
+	var n int
+	err := conn.QueryRowContext(context.Background(), "SELECT 1 FROM f WHERE f MATCH ?", raw).Scan(&n)
+	return err == nil || err == sql.ErrNoRows
 }
 
 // literalFTSAnalyzer quotes each whitespace-separated term, doubling embedded

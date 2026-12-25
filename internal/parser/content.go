@@ -324,12 +324,7 @@ func formatToolUseInput(name string, input gjson.Result) string {
 	case "ExitPlanMode":
 		return "[Exiting Plan Mode]"
 	case "Read":
-		// Claude Code uses "file_path"; Amp uses "path"
-		path := input.Get("file_path").Str
-		if path == "" {
-			path = input.Get("path").Str
-		}
-		return fmt.Sprintf("[Read: %s]", path)
+		return fmt.Sprintf("[Read: %s]", resolveFilePath(input))
 	case "Glob":
 		return formatGlob(input)
 	case "Grep":
@@ -551,26 +546,21 @@ func formatTask(input gjson.Result) string {
 
 // resolveFilePath prefers file paths over Gemini list_directory's dir_path.
 func resolveFilePath(input gjson.Result) string {
-	if p := input.Get("file_path").Str; p != "" {
-		return p
+	for _, key := range []string{"file_path", "path", "filePath", "file", "notebook_path", "absolute_path", "AbsolutePath", "Path"} {
+		if p := input.Get(key).Str; p != "" {
+			return p
+		}
 	}
-	if p := input.Get("path").Str; p != "" {
-		return p
-	}
-	if p := input.Get("filePath").Str; p != "" {
-		return p
-	}
-	if p := input.Get("file").Str; p != "" {
-		return p
-	}
-	if p := input.Get("notebook_path").Str; p != "" {
-		return p
+	if uri := input.Get("AbsolutePathURI").Str; uri != "" {
+		if path := FileURIPath(agyUnquotePath(uri)); path != "" {
+			return path
+		}
 	}
 	return input.Get("dir_path").Str
 }
 
 // ResolveFilePathFromJSON returns the first nonempty string in file_path,
-// path, filePath, file, notebook_path, then dir_path. Invalid JSON or no path returns "".
+// path, filePath, file, notebook_path, absolute_path, AbsolutePath, Path, AbsolutePathURI, then dir_path. Invalid JSON or no path returns "".
 func ResolveFilePathFromJSON(inputJSON string) string {
 	if inputJSON == "" || !gjson.Valid(inputJSON) {
 		return ""
@@ -661,7 +651,7 @@ func ToolUseRenderingCandidates(
 	case AgentCodex:
 		full := codexToolUseRendering(name, inputJSON)
 		pairs := []ToolUseRenderingPair{{Full: full, Redacted: collapseToolHeader(full)}}
-		return appendCodexHostedRendering(pairs, name, inputJSON)
+		return appendCodexRenderings(pairs, name, inputJSON)
 	default:
 		// Keep the existing search for providers without a selected renderer.
 	}
@@ -680,7 +670,7 @@ func ToolUseRenderingCandidates(
 			Redacted: geminiRedactedToolUseRendering(name, inputJSON),
 		},
 		{
-			Full:     formatToolHeader(category, agyToolDetail(name, inputJSON)),
+			Full:     formatToolHeader(category, agyToolDetail(antigravityToolCall("", name, inputJSON))),
 			Redacted: formatToolHeader(category, name),
 		},
 		{
@@ -716,10 +706,17 @@ func ToolUseRenderingCandidates(
 			kept = append(kept, pair)
 		}
 	}
-	return appendCodexHostedRendering(kept, name, inputJSON)
+	return appendCodexRenderings(kept, name, inputJSON)
 }
 
-func appendCodexHostedRendering(pairs []ToolUseRenderingPair, name, inputJSON string) []ToolUseRenderingPair {
+func appendCodexRenderings(pairs []ToolUseRenderingPair, name, inputJSON string) []ToolUseRenderingPair {
+	if name == "apply_patch" {
+		input := gjson.Parse(inputJSON)
+		if path := input.Get("path").Str; path != "" && input.Get("kind").Exists() && input.Get("diff").Exists() {
+			full := formatToolHeader("Edit", path)
+			pairs = append(pairs, ToolUseRenderingPair{Full: full, Redacted: collapseToolHeader(full)})
+		}
+	}
 	if full := codexHostedRendering(name, inputJSON); full != "" {
 		pairs = append(pairs, ToolUseRenderingPair{Full: full, Redacted: collapseToolHeader(full)})
 	}
@@ -788,13 +785,20 @@ func geminiToolCallBlock(name, inputJSON string) (gjson.Result, bool) {
 }
 
 func codexToolUseRendering(name, inputJSON string) string {
-	block, ok := toolUseBlock(name, inputJSON)
-	if !ok {
+	if name == "" {
 		return ""
 	}
-	return formatCodexFunctionCall(
-		name, gjson.Parse(`{"arguments":`+block.Get("input").Raw+`}`),
-	)
+	args := strings.TrimSpace(inputJSON)
+	if args == "" {
+		args = "{}"
+	} else if !gjson.Valid(args) {
+		raw, err := json.Marshal(inputJSON)
+		if err != nil {
+			return ""
+		}
+		args = string(raw)
+	}
+	return formatCodexFunctionCall(name, gjson.Parse(`{"arguments":`+args+`}`))
 }
 
 // reduceToolInputToPaths keeps only the path-like arguments of a tool input.
@@ -803,7 +807,7 @@ func reduceToolInputToPaths(inputJSON string) string {
 	kept := map[string]string{}
 	input.ForEach(func(key, value gjson.Result) bool {
 		switch key.Str {
-		case "file_path", "path", "notebook_path", "dir_path":
+		case "file_path", "path", "notebook_path", "absolute_path", "AbsolutePath", "Path", "AbsolutePathURI", "dir_path":
 			// Get used the first occurrence, including an empty value.
 			if _, seen := kept[key.Str]; !seen {
 				kept[key.Str] = value.Str
@@ -881,3 +885,5 @@ func openHandsToolUseRendering(name, inputJSON string) string {
 	}
 	return strings.TrimSpace(formatOpenHandsAction(name, gjson.Parse(input), ""))
 }
+
+const imageMarker = "[image]"

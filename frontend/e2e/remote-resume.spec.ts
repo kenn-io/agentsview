@@ -79,6 +79,8 @@ for (const width of [1280, 768, 400]) {
     });
     await page.keyboard.press("1");
     expect(resumeBodies).toEqual([]);
+    // The clipboard outlives each test, so it may already hold this command.
+    await page.evaluate(() => navigator.clipboard.writeText(""));
     await menu.getByRole("button", { name: "Copy command", exact: true }).click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(command);
     expect(resumeBodies).toEqual([{ command_only: true }]);

@@ -1747,6 +1747,11 @@ func TestListSessionsProjectFilter(t *testing.T) {
 	requireCount(t, d, filterWith(func(f *SessionFilter) {
 		f.Project = "proj_a"
 	}), 2)
+
+	insertSession(t, d, "spaced-0", " proj_b")
+	requireSessions(t, d, filterWith(func(f *SessionFilter) {
+		f.Project = " proj_b"
+	}), []string{"spaced-0"})
 }
 
 func TestListSessionsMachineMultiSelect(t *testing.T) {
@@ -2115,6 +2120,29 @@ func TestReplaceSessionMessagesPinSourceUUIDFollowsRow(t *testing.T) {
 	if assert.NotNil(t, pins[0].Note, "pin note want %q", note) {
 		assert.Equal(t, note, *pins[0].Note, "pin note")
 	}
+}
+
+func TestReplaceSessionMessagesSystemPin(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	insertSession(t, d, "s", "p")
+	card := asSystem(asstMsg("s", 0, "same"))
+	insertMessages(t, d, card, asstMsg("s", 1, "same"))
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("card"))
+	require.NoError(t, err)
+	reply := asstMsg("s", 0, "rendered")
+	reply.PriorContent = "same"
+	card.Ordinal = 1
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{reply, card}))
+	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, 1, pins[0].Ordinal)
+	assert.Equal(t, new("card"), pins[0].Note)
 }
 
 // TestReplaceSessionMessagesPinFallsBackToOrdinal verifies that
@@ -6907,6 +6935,8 @@ func TestCopyOrphanedDataFrom_LegacyNoIsSystem(t *testing.T) {
 		DROP VIEW IF EXISTS message_trigram_source;
 		DROP TRIGGER IF EXISTS conversation_usage_key_insert;
 		DROP TRIGGER IF EXISTS conversation_usage_key_move;
+		DROP TRIGGER IF EXISTS tool_call_files_insert;
+		DROP TRIGGER IF EXISTS tool_call_files_update;
 		CREATE TABLE messages_new (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,
@@ -7700,6 +7730,54 @@ func TestCopySessionMetadataFrom_CodexPagePins(t *testing.T) {
 	}
 }
 
+func TestCopySessionMetadataFrom_SystemPins(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "old.db")
+	src := testDBAtPath(t, path, "src")
+	dst := testDB(t)
+	for _, d := range []*DB{src, dst} {
+		insertSession(t, d, "cards", "p")
+		insertSession(t, d, "images", "p")
+		card := func(i int, text string) Message {
+			return asSystem(userMsg("cards", i, text))
+		}
+		imageCard := asSystem(userMsg("images", 1, "notification"))
+		insertMessages(t, d, userMsg("images", 0, "[image unavailable]\n\nquestion"), imageCard)
+		if d == src {
+			insertMessages(t, d, card(0, "summary"), card(1, "same"), userMsg("cards", 2, "same"), card(3, "same"))
+		} else {
+			insertMessages(t, d, userMsg("cards", 0, "context"), card(1, "summary"), card(2, "same"), card(3, "same"), userMsg("cards", 4, "same"))
+		}
+	}
+	for id, notes := range map[string]map[int]string{
+		"cards":  {0: "summary", 2: "prompt", 3: "second"},
+		"images": {1: "notification"},
+	} {
+		msgs, err := src.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		for i, note := range notes {
+			_, err = src.PinMessage(ctx, id, msgs[i].ID, &note)
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, src.Close())
+	require.NoError(t, dst.CopySessionMetadataFrom(ctx, path))
+	for id, want := range map[string]map[int]string{
+		"cards":  {1: "summary", 3: "second", 4: "prompt"},
+		"images": {1: "notification"},
+	} {
+		pins, err := dst.ListPinnedMessages(ctx, id, "")
+		require.NoError(t, err)
+		got := map[int]string{}
+		for _, pin := range pins {
+			require.NotNil(t, pin.Note)
+			got[pin.Ordinal] = *pin.Note
+		}
+		assert.Equal(t, want, got, id)
+	}
+}
+
 func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -7719,6 +7797,22 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 
 	srcPath := filepath.Join(dir, "src.db")
 	srcDB := testDBAtPath(t, srcPath, "src")
+	const rewind = "gemini:demo"
+	insertRewind := func(d *DB) {
+		insertSessionWithSourcePath(t, d, rewind, "gemini", "/demo/session.jsonl")
+		first := userMsg(rewind, 0, "same")
+		first.IsSystem, first.SourceSubtype = true, "withdrawn"
+		insertMessages(t, d, first, userMsg(rewind, 1, "same"))
+	}
+	insertRewind(srcDB)
+	msgs, err := srcDB.GetAllMessages(ctx, rewind)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	for i, note := range []string{"withdrawn", "visible"} {
+		_, err = srcDB.PinMessage(ctx, rewind, msgs[i].ID, &note)
+		require.NoError(t, err)
+	}
+
 	// Unchanged duplicate set: the fresh DB has the same two
 	// identical rows, so the pin keeps its ordinal.
 	insertSession(t, srcDB, "dup-keep", "proj")
@@ -7750,6 +7844,7 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 	dstPath := filepath.Join(dir, "dst.db")
 	dstDB := testDBAtPath(t, dstPath, "dst")
 	defer dstDB.Close()
+	insertRewind(dstDB)
 	insertSession(t, dstDB, "dup-keep", "proj")
 	insertMessages(t, dstDB, identical("dup-keep", 0, 1)...)
 	insertSession(t, dstDB, "dup-changed", "proj")
@@ -7780,6 +7875,13 @@ func TestCopySessionMetadataFrom_IdenticalDuplicatePins(t *testing.T) {
 		"shifted duplicates must keep the pin")
 	assert.Equal(t, 2, pins[0].Ordinal,
 		"pin follows the second occurrence, not the saved ordinal")
+
+	pins, err = dstDB.ListPinnedMessages(ctx, rewind, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 2)
+	for _, pin := range pins {
+		assert.Equal(t, new([]string{"withdrawn", "visible"}[pin.Ordinal]), pin.Note)
+	}
 }
 
 // TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply models a
@@ -7854,11 +7956,30 @@ func TestCopySessionMetadataFrom_LegacyPinFollowsShiftedReply(
 
 func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testing.T) {
 	t.Parallel()
+	checkLostPinInTrash(t, "aider", 240, "Intro\n#### Details\nExplanation")
+}
+
+func TestCopySessionMetadataFrom_RewindKeepsPinnedNoteInTrash(t *testing.T) {
+	t.Parallel()
+	for _, agent := range []string{"vscode-copilot", "positron"} {
+		t.Run(agent+"/upgrade", func(t *testing.T) {
+			t.Parallel()
+			checkLostPinInTrash(t, agent, 267, "Intro")
+		})
+		t.Run(agent+"/resync", func(t *testing.T) {
+			t.Parallel()
+			checkLostPinInTrash(t, agent, CurrentDataVersion(), "Intro")
+		})
+	}
+}
+
+func checkLostPinInTrash(t *testing.T, agent string, version int, replacement string) {
+	t.Helper()
 	ctx := t.Context()
-	const id = "aider:demo"
+	id := agent + ":demo"
 	src, dst := testDB(t), testDB(t)
 	for _, d := range []*DB{src, dst} {
-		insertSessionWithSourcePath(t, d, id, "aider", "/demo/.aider.chat.history.md#0")
+		insertSessionWithSourcePath(t, d, id, agent, "/demo/chat")
 	}
 	insertMessages(t, src,
 		Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro"},
@@ -7871,9 +7992,11 @@ func TestCopySessionMetadataFrom_AiderMergedReplyKeepsPinnedNoteInTrash(t *testi
 	note := "Check this explanation"
 	_, err = src.PinMessage(ctx, id, msgs[2].ID, &note)
 	require.NoError(t, err)
-	_, err = src.getWriter().Exec(ctx, "PRAGMA user_version = 240; UPDATE sessions SET data_version = 240")
+	_, err = src.getWriter().Exec(ctx, fmt.Sprintf("PRAGMA user_version = %d", version))
 	require.NoError(t, err)
-	insertMessages(t, dst, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: "Intro\n#### Details\nExplanation"})
+	err = src.SetSessionDataVersion(ctx, id, version)
+	require.NoError(t, err)
+	insertMessages(t, dst, Message{SessionID: id, Ordinal: 0, Role: "assistant", Content: replacement})
 	require.NoError(t, dst.CopySessionMetadataFrom(ctx, src.Path()))
 
 	var content, savedNote string
@@ -10432,11 +10555,18 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	path := d.Path()
 	seedSessionWithMessage(t, d, "archive")
 	seedSessionWithMessage(t, d, "unchanged")
+	seedSessionWithMessage(t, d, "literal")
+	const literal = `{"Path":"\"a.go\""}`
+	_, updateErr := d.getWriter().Exec(ctx, "UPDATE sessions SET agent='antigravity' WHERE id='archive'")
+	require.NoError(t, updateErr)
 	cases := []struct {
 		category             string
 		input, initial, want any
 	}{
 		{"Read", `{"dir_path":"src"}`, nil, "src"},
+		{"Read", `{"Path":"\"/w/a.go\"","dir_path":"d"}`, nil, "/w/a.go"},
+		{"Read", `{"Path":"\"a.go\" "}`, nil, `"a.go" `},
+		{"Read", literal, nil, `"a.go"`},
 		{"Read", `{"dir_path":"lib"}`, "", "lib"},
 		{"Read", `{"dir_path":"d","file":"f","filePath":"c","path":"p","file_path":"a"}`, nil, "a"},
 		{"Read", `{"file_path":"","path":"p","filePath":"c","file":"f","dir_path":"d"}`, nil, "p"},
@@ -10456,7 +10586,9 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	w := d.getWriter()
 	for i, tc := range cases {
 		session := "archive"
-		if tc.initial == tc.want {
+		if tc.input == literal {
+			session = "literal"
+		} else if tc.initial == tc.want {
 			session = "unchanged"
 		}
 		_, err := w.Exec(ctx, `INSERT INTO tool_calls
@@ -10471,7 +10603,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(ctx, `UPDATE sessions SET sync_marker = ?`, watermark)
 	require.NoError(t, err)
-	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
+	_, err = w.Exec(ctx, `UPDATE stats SET key = 'tool_call_read_file_path_backfill_v1' WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
 	require.NoError(t, err)
 	checkMarker := func(d *DB, key string) {
 		t.Helper()
@@ -10480,6 +10612,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 		require.Equal(t, 1, value)
 	}
 	checkMarker(d, toolCallFieldBackfillStatsKey)
+	checkMarker(d, "tool_call_read_file_path_backfill_v1")
 	reopen := func(d *DB) *DB {
 		t.Helper()
 		require.NoError(t, d.Close())
@@ -10490,11 +10623,11 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	d = reopen(d)
 	checkMarker(d, toolCallReadFilePathBackfillStatsKey)
-	for _, id := range []string{"archive", "unchanged"} {
+	for _, id := range []string{"archive", "literal", "unchanged"} {
 		var local, marker string
 		require.NoError(t, d.getReader().QueryRowContext(ctx,
 			`SELECT local_modified_at, sync_marker FROM sessions WHERE id = ?`, id).Scan(&local, &marker))
-		if id == "archive" {
+		if id != "unchanged" {
 			assert.Greater(t, local, modified)
 			assert.Greater(t, marker, watermark)
 		} else {
@@ -10504,8 +10637,8 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	selected, err := d.ListSessionsForMirrorWindow(ctx, "2099-01-01T00:00:01.000Z", nil, nil)
 	require.NoError(t, err)
-	require.Len(t, selected, 1)
-	assert.Equal(t, "archive", selected[0].ID)
+	require.Len(t, selected, 2)
+	assert.ElementsMatch(t, []string{"archive", "literal"}, []string{selected[0].ID, selected[1].ID})
 	for i, tc := range cases {
 		var got any
 		require.NoError(t, d.getReader().QueryRowContext(ctx,
@@ -10680,6 +10813,7 @@ func TestGetSessionForIncrementalUsageTargets(t *testing.T) {
 		{"reply after reasoning", []usageRow{{"user", false, "", ""}, {"assistant", true, "", ""}, {"assistant", false, "", ""}}, new(2), nil},
 		{"newest has usage", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"assistant", true, "{}", ""}}, new(1), nil},
 		{"orphan tool result", []usageRow{{"user", false, "", ""}, {"assistant", false, "", ""}, {"user", false, "", "tool_result"}}, new(1), nil},
+		{"interrupted reply", []usageRow{{"assistant", false, "", ""}, {"system", false, "", "interrupted"}}, new(0), nil},
 		{"user boundary", []usageRow{{"assistant", false, "", ""}, {"user", false, "", ""}}, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -10866,7 +11000,7 @@ func TestTrashSubagentTree(t *testing.T) {
 	assert.False(t, d.IsSessionExcluded(ctx, "fork"))
 }
 
-func TestTrashListsParentBeforeSubagents(t *testing.T) {
+func TestTrashListsAllSessionsWithParentBeforeSubagents(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	_, err := d.getWriter().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 510)
@@ -10877,7 +11011,7 @@ func TestTrashListsParentBeforeSubagents(t *testing.T) {
 	require.NoError(t, d.SoftDeleteSession(ctx, "root"))
 	trashed, err := d.ListTrashedSessions(ctx)
 	require.NoError(t, err)
-	require.Len(t, trashed, 500)
+	require.Len(t, trashed, 511)
 	assert.Equal(t, "root", trashed[0].ID)
 }
 
@@ -10908,4 +11042,54 @@ func TestSyncSubagentAfterParentDeletion(t *testing.T) {
 			require.NotNil(t, child)
 		})
 	}
+}
+
+func TestRewoundPromptPin(t *testing.T) {
+	for _, tc := range []struct{ agent, role string }{
+		{"codex", "user"}, {"codex", "assistant"}, {"gemini", "user"}, {"qwen", "user"},
+	} {
+		t.Run(tc.agent+"/"+tc.role, func(t *testing.T) {
+			ctx := t.Context()
+			d := testDB(t)
+			insertSession(t, d, "s", "project", func(s *Session) { s.Agent = tc.agent })
+			old := Message{SessionID: "s", Role: tc.role, Content: "review @notes", Timestamp: "2026-01-01T10:00:00Z"}
+			first := old
+			first.IsSystem, first.SourceSubtype = true, "withdrawn"
+			insertMessages(t, d, old)
+			msgs, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("check this"))
+			require.NoError(t, err)
+			first.Ordinal = 1
+			require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{{SessionID: "s", Role: "assistant", Content: "earlier"}, first}))
+			stored, err := d.GetAllMessages(ctx, "s")
+			require.NoError(t, err)
+			require.Len(t, stored, 2)
+			assert.Equal(t, "withdrawn", stored[1].SourceSubtype)
+			pins, err := d.ListPinnedMessages(ctx, "s", "")
+			require.NoError(t, err)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 1, pins[0].Ordinal)
+			assert.Equal(t, new("check this"), pins[0].Note)
+		})
+	}
+}
+
+func TestRewoundRetryKeepsVisiblePin(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	insertSession(t, d, "s", "project", func(s *Session) { s.Agent = "codex" })
+	first, second := userMsg("s", 0, "continue"), userMsg("s", 1, "discard")
+	insertMessages(t, d, first, second)
+	msgs, err := d.GetAllMessages(ctx, "s")
+	require.NoError(t, err)
+	_, err = d.PinMessage(ctx, "s", msgs[0].ID, new("original"))
+	require.NoError(t, err)
+	second.IsSystem, second.SourceSubtype = true, "withdrawn"
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "s", []Message{first, second, userMsg("s", 2, "continue")}))
+	pins, err := d.ListPinnedMessages(ctx, "s", "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Zero(t, pins[0].Ordinal)
+	assert.Equal(t, new("original"), pins[0].Note)
 }

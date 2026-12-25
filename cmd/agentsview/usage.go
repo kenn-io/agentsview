@@ -10,9 +10,10 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
-	"text/tabwriter"
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
@@ -28,6 +29,7 @@ import (
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 // quickSyncMargin pads the mtime cutoff backward from the
@@ -35,33 +37,6 @@ import (
 // during the prior sync. Smaller values are faster but risk
 // missing recent writes; 10s is a safe default.
 const quickSyncMargin = 10 * time.Second
-
-// defaultUsageDays is the default lookback window for
-// `agentsview usage daily` when neither --since nor --all is
-// given. Matches ccusage's default and avoids scanning the
-// full history when users usually want recent spend.
-const defaultUsageDays = 30
-
-// defaultUsageDateRange mirrors the HTTP usage route's default range:
-// fill a missing upper bound with today, then fill a missing lower
-// bound relative to that upper bound. Callers that intentionally want
-// an open-ended range must set NoDefaultRange instead of calling this.
-func defaultUsageDateRange(
-	from, to string, now time.Time,
-) (string, string) {
-	now = now.UTC()
-	if to == "" {
-		to = now.Format("2006-01-02")
-	}
-	if from == "" {
-		t, err := time.Parse("2006-01-02", to)
-		if err != nil {
-			t = now
-		}
-		from = t.AddDate(0, 0, -defaultUsageDays).Format("2006-01-02")
-	}
-	return from, to
-}
 
 type UsageDailyConfig struct {
 	cmd          *cobra.Command
@@ -312,9 +287,10 @@ type UsageStatuslineConfig struct {
 // money.Money so callers read exact microdollars instead of scraping the
 // formatted string.
 type usageStatuslineReport struct {
-	Date  string      `json:"date"`
-	Cost  money.Money `json:"cost"`
-	Agent string      `json:"agent,omitempty"`
+	UnpricedModels []string    `json:"unpricedModels,omitempty"`
+	Date           string      `json:"date"`
+	Cost           money.Money `json:"cost"`
+	Agent          string      `json:"agent,omitempty"`
 }
 
 func usageDateForTimezone(now time.Time, timezone string) string {
@@ -385,9 +361,10 @@ func writeUsageStatuslineJSON(
 ) error {
 	enc := jsontext.NewEncoder(w, jsontext.WithIndent("  "))
 	report := usageStatuslineReport{
-		Date:  date,
-		Cost:  result.Totals.TotalCost,
-		Agent: agent,
+		UnpricedModels: result.UnpricedModels,
+		Date:           date,
+		Cost:           result.Totals.TotalCost,
+		Agent:          agent,
 	}
 	if err := json.MarshalEncode(enc, report); err != nil {
 		return err
@@ -396,13 +373,26 @@ func writeUsageStatuslineJSON(
 }
 
 func printUsageStatusline(w io.Writer, result db.DailyUsageResult, agent string) error {
+	var notes []string
 	if agent != "" {
-		_, err := fmt.Fprintf(w, "%s today (%s)\n",
-			fmtCost(result.Totals.TotalCost), agent)
-		return err
+		notes = append(notes, agent)
 	}
-	_, err := fmt.Fprintf(w, "%s today\n", fmtCost(result.Totals.TotalCost))
+	if note := unpricedNote(result.UnpricedModels); note != "" {
+		notes = append(notes, note)
+	}
+	suffix := ""
+	if len(notes) > 0 {
+		suffix = " (" + strings.Join(notes, "; ") + ")"
+	}
+	_, err := fmt.Fprintf(w, "%s today%s\n", fmtCost(result.Totals.TotalCost), suffix)
 	return err
+}
+
+func unpricedNote(models []string) string {
+	if len(models) == 0 {
+		return ""
+	}
+	return "unpriced: " + sanitizeTerminal(strings.Join(models, ", "))
 }
 
 func applyCustomPricing(database *db.DB, cfg config.Config) {
@@ -761,12 +751,13 @@ func fetchHTTPDailyUsage(
 		schemaVersion = int(*out.SchemaVersion)
 	}
 	report := dailyUsageReport{
-		SchemaVersion: schemaVersion,
-		Pricing:       out.Pricing,
-		Projects:      out.Projects,
-		Daily:         out.Daily,
-		Totals:        out.Totals,
-		SessionCounts: out.SessionCounts,
+		SchemaVersion:  schemaVersion,
+		Pricing:        out.Pricing,
+		Projects:       out.Projects,
+		Daily:          out.Daily,
+		UnpricedModels: out.UnpricedModels,
+		Totals:         out.Totals,
+		SessionCounts:  out.SessionCounts,
 	}
 	if out.PlanOnlySessions != nil {
 		report.PlanOnlySessions = int(*out.PlanOnlySessions)
@@ -807,53 +798,85 @@ func newUsageProgressPrinter(w io.Writer) (func(string), func()) {
 func printDailyTable(
 	output io.Writer, result db.DailyUsageResult, breakdown bool,
 ) error {
-	w := tabwriter.NewWriter(
-		output, 0, 4, 2, ' ', 0,
-	)
-
-	fmt.Fprintln(w,
-		"DATE\tINPUT\tOUTPUT\tCACHE_CR\tCACHE_RD\tCOST\tMODELS")
-	fmt.Fprintln(w,
-		"----\t-----\t------\t--------\t--------\t----\t------")
+	rule := []string{"----", "-----", "------", "--------", "--------", "----", "------"}
+	rows := [][]string{
+		{"DATE", "INPUT", "OUTPUT", "CACHE_CR", "CACHE_RD", "COST", "MODELS"},
+		rule,
+	}
 
 	for _, day := range result.Daily {
 		models := joinModels(day.ModelsUsed)
-		fmt.Fprintf(w, "%s\t%d\t%d\t%d\t%d\t%s\t%s\n",
+		cost := fmtCost(day.TotalCost)
+		if day.TotalCost.Microdollars == 0 && len(day.ModelBreakdowns) > 0 {
+			allUnpriced := true
+			for _, mb := range day.ModelBreakdowns {
+				if !mb.Unpriced {
+					allUnpriced = false
+					break
+				}
+			}
+			if allUnpriced {
+				cost = "n/a"
+			}
+		}
+		rows = append(rows, []string{
 			day.Date,
-			day.InputTokens,
-			day.OutputTokens,
-			day.CacheCreationTokens,
-			day.CacheReadTokens,
-			fmtCost(day.TotalCost),
+			strconv.Itoa(day.InputTokens),
+			strconv.Itoa(day.OutputTokens),
+			strconv.Itoa(day.CacheCreationTokens),
+			strconv.Itoa(day.CacheReadTokens),
+			cost,
 			models,
-		)
+		})
 
 		if breakdown {
 			for _, mb := range day.ModelBreakdowns {
-				fmt.Fprintf(w,
-					"  %s\t%d\t%d\t%d\t%d\t%s\t\n",
-					mb.ModelName,
-					mb.InputTokens,
-					mb.OutputTokens,
-					mb.CacheCreationTokens,
-					mb.CacheReadTokens,
-					fmtCost(mb.Cost),
-				)
+				cost := fmtCost(mb.Cost)
+				if mb.Unpriced && mb.Cost.Microdollars == 0 {
+					cost = "n/a"
+				}
+				rows = append(rows, []string{
+					"  " + mb.ModelName,
+					strconv.Itoa(mb.InputTokens),
+					strconv.Itoa(mb.OutputTokens),
+					strconv.Itoa(mb.CacheCreationTokens),
+					strconv.Itoa(mb.CacheReadTokens),
+					cost,
+					"",
+				})
 			}
 		}
 	}
 
-	fmt.Fprintln(w,
-		"----\t-----\t------\t--------\t--------\t----\t------")
-	fmt.Fprintf(w, "TOTAL\t%d\t%d\t%d\t%d\t%s\t\n",
-		result.Totals.InputTokens,
-		result.Totals.OutputTokens,
-		result.Totals.CacheCreationTokens,
-		result.Totals.CacheReadTokens,
-		fmtCost(result.Totals.TotalCost),
-	)
+	rows = append(rows, rule, []string{
+		"TOTAL",
+		strconv.Itoa(result.Totals.InputTokens),
+		strconv.Itoa(result.Totals.OutputTokens),
+		strconv.Itoa(result.Totals.CacheCreationTokens),
+		strconv.Itoa(result.Totals.CacheReadTokens),
+		fmtCost(result.Totals.TotalCost), unpricedNote(result.UnpricedModels),
+	})
+	if err := termtext.WriteTable(output, rows); err != nil {
+		return err
+	}
 
-	return w.Flush()
+	if result.Pricing != nil {
+		var estimates []string
+		for model, provenance := range result.Pricing.Models {
+			for _, rate := range provenance.Resolutions {
+				if rate.StandardRateEstimate {
+					estimates = append(estimates, model)
+					break
+				}
+			}
+		}
+		if len(estimates) > 0 {
+			slices.Sort(estimates)
+			_, err := fmt.Fprintln(output, "Fast mode requests priced at standard rates:", strings.Join(estimates, ", "))
+			return err
+		}
+	}
+	return nil
 }
 
 // localTimezone returns the IANA name of the system's local timezone.

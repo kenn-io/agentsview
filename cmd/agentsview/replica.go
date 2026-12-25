@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -646,10 +645,7 @@ func prepareReplicaServeImpl(
 	}
 
 	applyClassifierConfig(appCfg)
-	ctx, stop := signal.NotifyContext(
-		ctx,
-		os.Interrupt, syscall.SIGTERM,
-	)
+	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
 	store, err := backend.OpenServeStore(ctx, target.Target)
 	if err != nil {
 		stop()

@@ -643,7 +643,7 @@ func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy confi
 		messages = PublishUserImages(messages, assetsDir)
 	}
 	if policy == config.ToolResultImagesDrop {
-		messages = stripUserMessageImages(messages)
+		messages = StripUserMessageImages(messages)
 	}
 	if db.ArchiveContent().OmitsToolContent() {
 		if messages == nil {
@@ -688,8 +688,8 @@ func PublishUserImages(messages []Message, assetsDir string) []Message {
 	return messages
 }
 
-// stripUserMessageImages also handles inline images received without image bodies.
-func stripUserMessageImages(messages []Message) []Message {
+// StripUserMessageImages also handles inline images received without image bodies.
+func StripUserMessageImages(messages []Message) []Message {
 	var copied bool
 	for i, msg := range messages {
 		msg, changed := stripUserMessageImage(msg)
@@ -734,7 +734,7 @@ func (db *DB) ProjectToolResultImagesForComparison(
 ) ([]Message, ToolImageStats) {
 	if policy == config.ToolResultImagesDrop {
 		messages = PublishUserImages(messages, "")
-		messages = stripUserMessageImages(messages)
+		messages = StripUserMessageImages(messages)
 	}
 	if db.ArchiveContent().OmitsToolContent() {
 		if messages == nil {

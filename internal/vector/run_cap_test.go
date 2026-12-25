@@ -177,3 +177,25 @@ func legacyRunSource(t *testing.T, archive *db.DB) *fakeUnitSource {
 	require.NoError(t, err)
 	return src
 }
+
+func TestBuildDropsLegacyToolOutputOnce(t *testing.T) {
+	ctx := t.Context()
+	ix := openTestIndex(t)
+	src := &fakeUnitSource{rows: []fakeUnit{
+		{unit: userDoc("old", "", 0, "tool output"), endedAt: "2024-01-01T00:00:00Z"},
+		{unit: userDoc("new", "", 0, "question"), endedAt: "2024-02-01T00:00:00Z"},
+	}}
+	build := func() {
+		t.Helper()
+		_, err := ix.Build(ctx, src, fakeBuildEncoder(), fakeGeneration("model"), BuildOptions{})
+		require.NoError(t, err)
+	}
+	build()
+	require.NoError(t, ix.metaDelete(ctx, runMaxRunesMetaKey))
+	require.NoError(t, ix.metaSet(ctx, "run_max_runes", strconv.Itoa(RunMaxRunes(ix.split.MaxRunes))))
+	src.rows = src.rows[1:]
+	build()
+	assert.Equal(t, []string{"o:new:0"}, mirrorDocKeys(t, ix))
+	build()
+	assert.NotEmpty(t, src.gotSince)
+}

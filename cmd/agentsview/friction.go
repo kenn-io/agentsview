@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/tui/termtext"
 	"golang.org/x/term"
 
 	"go.kenn.io/agentsview/internal/apiclient"
@@ -88,6 +88,9 @@ func newFrictionRunCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "date"); err != nil {
+				return err
+			}
 			if format != "human" && format != "json" {
 				return errors.New("--format must be human or json")
 			}
@@ -609,8 +612,7 @@ func printFrictionFindings(w io.Writer, page *service.FrictionFindingPage) error
 		_, err := fmt.Fprintln(w, "(no friction findings)")
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "SESSION\tMSG\tRETRY\tKIND\tDETECTOR\tTITLE")
+	rows := [][]string{{"SESSION", "MSG", "RETRY", "KIND", "DETECTOR", "TITLE"}}
 	for _, f := range page.Findings {
 		msg, retry := "-", "-"
 		if f.MessageOrdinal != nil {
@@ -619,10 +621,12 @@ func printFrictionFindings(w io.Writer, page *service.FrictionFindingPage) error
 		if f.Retry != nil {
 			retry = fmt.Sprintf("%d:%d", f.Retry.MessageOrdinal, f.Retry.CallIndex)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", sanitizeTerminal(f.SessionID), msg, retry,
-			sanitizeTerminal(f.Kind), sanitizeTerminal(f.Detector), sanitizeTerminal(f.Title))
+		rows = append(rows, []string{
+			sanitizeTerminal(f.SessionID), msg, retry,
+			sanitizeTerminal(f.Kind), sanitizeTerminal(f.Detector), sanitizeTerminal(f.Title),
+		})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
 	}
 	if page.NextCursor != "" {
@@ -652,8 +656,7 @@ func printFrictionPatterns(w io.Writer, page *service.FrictionPatternPage) error
 		_, err := fmt.Fprintln(w, "(no friction patterns)")
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "COUNT\tSESSIONS\tLAST SEEN\tKIND\tFINGERPRINT\tISSUE\tTITLE")
+	rows := [][]string{{"COUNT", "SESSIONS", "LAST SEEN", "KIND", "FINGERPRINT", "ISSUE", "TITLE"}}
 	for _, p := range page.Patterns {
 		issue := "-"
 		switch {
@@ -662,11 +665,13 @@ func printFrictionPatterns(w io.Writer, page *service.FrictionPatternPage) error
 		case p.Filing != nil:
 			issue = frictionFilingLabel(p.Filing.State)
 		}
-		_, _ = fmt.Fprintf(tw, "%d\t%d\t%s\t%s\t%s\t%s\t%s\n", p.OccurrenceCount, p.SessionCount,
-			sanitizeTerminal(p.LastSeenDate), sanitizeTerminal(p.Kind),
-			sanitizeTerminal(p.Fingerprint), sanitizeTerminal(issue), sanitizeTerminal(p.Title))
+		rows = append(rows, []string{
+			strconv.Itoa(p.OccurrenceCount), strconv.Itoa(p.SessionCount),
+			p.LastSeenDate, p.Kind,
+			p.Fingerprint, issue, p.Title,
+		})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
 	}
 	if page.NextCursor != "" {

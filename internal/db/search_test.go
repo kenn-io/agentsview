@@ -683,6 +683,7 @@ func TestSearchPagedSnippetOutput(t *testing.T) {
 	}{
 		{"relevance", SearchFilter{Query: "alpha"}, []string{"a", "b", "c"}, []string{"<mark>alpha</mark> tail", "lead <mark>alpha</mark>", "alpha session"}},
 		{"recency", SearchFilter{Query: "alpha", Sort: "recency"}, []string{"c", "b", "a"}, []string{"alpha session", "lead <mark>alpha</mark>", "<mark>alpha</mark> tail"}},
+		{"several projects", SearchFilter{Query: "alpha", Sort: "recency", Project: "project-a,project-b"}, []string{"c", "b", "a"}, []string{"alpha session", "lead <mark>alpha</mark>", "<mark>alpha</mark> tail"}},
 		{"project", SearchFilter{Query: "alpha", Project: "project-a"}, []string{"a", "c"}, []string{"<mark>alpha</mark> tail", "alpha session"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1402,11 +1403,24 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "single colon token quoted literal", raw: "status:500", want: `"status:500"`},
 		{name: "embedded quote doubled", raw: `say"hi`, want: `"say""hi"`},
 		{name: "leading quote is passthrough phrase", raw: `"fix bug"`, want: `"fix bug"`},
+		{name: "phrase and port", raw: `"connection refused" localhost:5432`, want: `"connection refused" "localhost:5432"`},
+		{name: "readable prefix", raw: `"host"*`, want: `"host"*`},
+		{name: "literal star before port", raw: `"host"* localhost:5432`, want: `"host" "*" "localhost:5432"`},
+		{name: "spaced filter", raw: `"a" content :x`, want: `"a" content :x`},
+		{name: "excluded column", raw: `"a" -content:x`, want: `"a" -content:x`},
+		{name: "parentheses", raw: `"a" (b)`, want: `"a" "(b)"`},
+		{name: "JSON", raw: `"name": "value"`, want: `"name" ":" "value"`},
+		{name: "function", raw: `"x" AND main()`, want: `"x" AND "main()"`},
+		{name: "literal near", raw: `"a" OR NEAR(b c) OR localhost:5432`, want: `"a" OR "NEAR(b" "c)" OR "localhost:5432"`},
+		{name: "unfinished phrase", raw: `"connection refused`, want: `"connection refused"`},
+		{name: "unfinished second phrase", raw: `"connection refused" "`, want: `"connection refused"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, PrepareFTSQuery(tt.raw))
+			got := PrepareFTSQuery(tt.raw)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, got, PrepareFTSQuery(got))
 		})
 	}
 }

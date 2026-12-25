@@ -59,9 +59,13 @@ func storedFields(v reflect.Value, root string) any {
 			if field.Name == "ForkedFromSessionID" && v.Field(i).Len() == 0 {
 				continue
 			}
-			// Session.Models is derived from messages and usage events when sessions are listed.
-			if field.Name == "Models" && v.Type() == reflect.TypeFor[db.Session]() {
-				continue
+			if v.Type() == reflect.TypeFor[db.Session]() {
+				switch field.Name {
+				case "Models": // Derived when listing sessions.
+					continue
+				case "BumpLocalModifiedAt": // Controls the write but isn't stored.
+					continue
+				}
 			}
 			fields[field.Name] = storedFields(v.Field(i), root)
 		}

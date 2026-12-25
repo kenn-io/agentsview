@@ -16,10 +16,19 @@ import (
 // contentWords is a natural-language query: the words a message can hold,
 // counted per message, and the quoted phrases it must contain.
 type contentWords struct {
-	terms   []string   // one FTS expression per word, covering its regular forms
+	terms   []string   // one FTS expression per word, or the literal words for CJK
+	literal bool       // require every term as a substring in one message
 	phrases []string   // quoted phrases checked against the message's own words
 	match   string     // FTS expression requiring word-bearing phrases
 	forms   [][]string // each word's regular forms, for the other backends
+}
+
+func (q contentWords) wordCount() int {
+	if !q.literal {
+		return len(q.terms)
+	}
+	// A quoted phrase matches as one literal but contributes each distinct word.
+	return len(ParseContentSearchTerms(strings.Join(q.terms, " ")))
 }
 
 // ContentWords is a natural query for backends without FTS5: each word's
@@ -59,7 +68,7 @@ func RouteContentWords(f ContentSearchFilter) (ContentSearchFilter, ContentWords
 	if f.Mode == "fts" && (hasFTSPrefix(f.Pattern) || strings.HasPrefix(strings.TrimSpace(f.Pattern), `NOT "`)) {
 		return f, ContentWords{}, false
 	}
-	f, q, ok := routeContentWords(f)
+	f, q, ok := routeContentWords(f, false)
 	return f, ContentWords{Terms: mirrorWordForms(q.forms), Phrases: q.phrases}, ok
 }
 
@@ -97,12 +106,15 @@ func hasFTSPrefix(pattern string) bool {
 	return false
 }
 
-func routeContentWords(f ContentSearchFilter) (ContentSearchFilter, contentWords, bool) {
+func routeContentWords(f ContentSearchFilter, allowLiteral bool) (ContentSearchFilter, contentWords, bool) {
 	words := f.Mode == "fts" && !explicitFTSExpression(f.Pattern)
-	if f.Mode != "fts" && hasSource(f, "messages") {
+	if f.Mode != "fts" {
 		var quoted bool
 		f.Pattern, quoted = unquoteContentSearch(f.Pattern)
-		words = !quoted && len(strings.Fields(f.Pattern)) > 1
+		words = !quoted && hasSource(f, "messages") && len(strings.Fields(f.Pattern)) > 1
+		if words && allowLiteral && containsCJK(f.Pattern) {
+			return f, contentWords{terms: cjkContentTerms(f.Pattern), literal: true}, true
+		}
 	}
 	if !words {
 		return f, contentWords{}, false
@@ -2021,7 +2033,7 @@ func wordPreview(f ContentSearchFilter, body string, targets []string, fallback 
 // search applies to messages.
 func lexicalMessageFilter(f ContentSearchFilter) contentWordFilter {
 	sessionsWhere, sessionsArgs := contentScopeWhere(f)
-	where := LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect())
+	where := DialoguePredicate("m") + " AND " + LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect())
 	if f.ExcludeSystem {
 		where += " AND m.is_system = 0 AND " + SystemPrefixSQL("m.content", "m.role")
 	}
@@ -2043,17 +2055,22 @@ func (db *DB) searchContentWords(
 		total := 0
 		filter := lexicalMessageFilter(f)
 		if exact {
-			if matches, total, err = exactContentRows(ctx, tx, f, candidates, len(q.terms)); err != nil {
+			if matches, total, err = exactContentRows(ctx, tx, f, candidates, q.wordCount()); err != nil {
 				return nil, err
 			}
-			filter.where += ` AND COALESCE(m.dialogue_text, m.content) NOT LIKE ? ESCAPE '\'`
-			filter.args = append(filter.args, "%"+escapeLike(f.Pattern)+"%")
+			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+			filter.where += " AND NOT (" + substringContainsPredicate(b, "COALESCE(m.dialogue_text, m.content)", f.Pattern) + ")"
+			filter.args = append(filter.args, b.args...)
 		}
 		if len(matches) > f.Limit {
 			return matches, nil
 		}
-		words, err := selectContentWordPage(ctx, tx, f, q, filter,
-			max(0, f.Cursor-total), f.Limit+1-len(matches))
+		offset, need := max(0, f.Cursor-total), f.Limit+1-len(matches)
+		if q.literal {
+			words, err := db.literalWordRows(ctx, tx, f, q, filter, candidates.sessions, offset, need)
+			return append(matches, words...), err
+		}
+		words, err := selectContentWordPage(ctx, tx, f, q, filter, offset, need)
 		return append(matches, words...), err
 	}
 	var matches []ContentMatch
@@ -2072,6 +2089,33 @@ func (db *DB) searchContentWords(
 		return ContentSearchPage{}, err
 	}
 	return db.contentMatchPage(ctx, matches, f.Limit, f.Cursor)
+}
+
+// literalWordRows checks the message itself because tokenization can drop
+// punctuation or split a word in unspaced text.
+func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFilter, q contentWords, filter contentWordFilter, sessions *contentSessions, offset, need int) ([]ContentMatch, error) {
+	var out []ContentMatch
+	fts := messageFTSQuery{literals: q.terms}
+	predicate, args := fts.literalWhere("COALESCE(m.dialogue_text, m.content)")
+	const query = `SELECT m.session_id, s.project, s.agent, s.transcript_revision,
+		'message', m.role, '', m.ordinal, COALESCE(m.timestamp, ''),
+		COALESCE(m.dialogue_text, m.content), '', ?
+		FROM messages m JOIN sessions s ON s.id = m.session_id
+		WHERE %s AND %s AND m.%s
+		ORDER BY julianday(COALESCE(s.ended_at, s.started_at)) DESC, m.session_id, m.ordinal, m.id
+		LIMIT ?`
+	args = append([]any{q.wordCount()}, args...)
+	args = append(args, filter.args...)
+	err := walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, scopeArgs []any) (bool, error) {
+		batchArgs := args
+		batchArgs = append(batchArgs, scopeArgs...)
+		rows, err := scanContentRows(ctx, tx, fmt.Sprintf(query, predicate, filter.where, scope), append(batchArgs, offset+need-len(out)), func(body, _ string) string {
+			return f.ftsSnippet(body, q.terms[0])
+		})
+		out = append(out, rows...)
+		return len(out) >= offset+need, err
+	})
+	return out[min(offset, len(out)):], err
 }
 
 // substringMaterializeLimit bounds the candidate IDs cached per branch.

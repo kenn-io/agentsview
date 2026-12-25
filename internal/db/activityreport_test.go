@@ -1667,21 +1667,31 @@ func TestGetActivityReport_TitleNeverFallsBackToFirstMessage(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	insertSession(t, d, "private-title", "safe-project", func(s *Session) {
-		s.Agent = "claude"
-		s.FirstMessage = Ptr("distinctive private prompt sentinel")
-		s.StartedAt = Ptr("2026-06-16T10:00:00Z")
-		s.EndedAt = Ptr("2026-06-16T10:02:00Z")
-	})
-	seedMessage(t, d, "private-title", 1, "user", "2026-06-16T10:00:00Z", "")
-	seedMessage(t, d, "private-title", 2, "assistant", "2026-06-16T10:02:00Z", "opus")
+	ids := []string{
+		"remote~codex:019b1df2-99e1-7a65-abc1-281612345678",
+		"remote~codex:019b1df2-a095-7975-91f5-0fdd89abcdef",
+		"qwenpaw:workspace:10011223344@im.wechat",
+		"qwenpaw:workspace:10055667788@im.wechat",
+	}
+	for _, id := range ids {
+		insertSession(t, d, id, "safe-project", func(s *Session) {
+			s.Agent = "codex"
+			s.FirstMessage = Ptr("distinctive private prompt sentinel")
+			s.StartedAt = Ptr("2026-06-16T10:00:00Z")
+			s.EndedAt = Ptr("2026-06-16T10:02:00Z")
+		})
+		seedMessage(t, d, id, 1, "user", "2026-06-16T10:00:00Z", "")
+		seedMessage(t, d, id, 2, "assistant", "2026-06-16T10:02:00Z", "opus")
+	}
 
 	r, err := d.GetActivityReport(ctx, AnalyticsFilter{Timezone: "UTC"},
 		dayQuery(t, "2026-06-16", "UTC"))
 	require.NoError(t, err)
-	require.Len(t, r.BySession, 1)
-	assert.Equal(t, "safe-project", r.BySession[0].Title)
-	assert.NotContains(t, r.BySession[0].Title, "private prompt sentinel")
+	require.Len(t, r.BySession, len(ids))
+	for _, row := range r.BySession {
+		assert.Empty(t, row.Title)
+		assert.Equal(t, "safe-project", row.Project)
+	}
 }
 
 // TestGetActivityReport_OpenSessionWithInRangeMessageIncluded confirms a

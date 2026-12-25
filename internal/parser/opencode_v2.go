@@ -342,11 +342,7 @@ func loadOpenCodeV2Messages(ctx context.Context, db *sql.DB, sessionID, cwd stri
 		case "user":
 			pm.Role, pm.Content = RoleUser, data.Text
 			for _, file := range data.Files {
-				name := file.Name
-				if name == "" {
-					name = file.MIME
-				}
-				attachment := "[Attachment: " + name + "]"
+				attachment := openCodeAttachment(file.Name, file.MIME)
 				if strings.HasPrefix(file.MIME, "text/") {
 					decoded, err := base64.StdEncoding.DecodeString(file.Data)
 					if err == nil && utf8.Valid(decoded) && len(decoded) != 0 {
@@ -497,6 +493,12 @@ func openCodeV2ToolCall(ctx context.Context, item openCodeV2Content, cwd string)
 	}
 	if item.State.Status == "pending" || item.State.Status == "streaming" {
 		call.InputJSON = ""
+	}
+	switch item.Name {
+	case "subagent":
+		call.SubagentSessionID = openCodeSubagentID(item.State.Metadata, "sessionID")
+	case "task":
+		call.SubagentSessionID = openCodeSubagentID(item.State.Metadata, "sessionId")
 	}
 	if item.Name == "skill" {
 		call.SkillName = gjson.Get(call.InputJSON, "name").Str

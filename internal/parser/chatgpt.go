@@ -4,13 +4,14 @@
 package parser
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 )
@@ -68,9 +69,28 @@ type chatGPTThought struct {
 }
 
 type chatGPTMeta struct {
+	Attachments []struct {
+		Name          string `json:"name"`
+		MIMEType      string `json:"mime_type"`
+		MIMETypeCamel string `json:"mimeType"`
+	} `json:"attachments"`
 	Hidden            bool             `json:"is_visually_hidden_from_conversation"`
 	ModelSlug         string           `json:"model_slug"`
 	ContentReferences []jsontext.Value `json:"content_references"`
+}
+
+func (m chatGPTMeta) withAttachments(content string) string {
+	for _, file := range m.Attachments {
+		name := strings.TrimSpace(file.Name)
+		if name == "" || strings.HasPrefix(strings.ToLower(cmp.Or(file.MIMEType, file.MIMETypeCamel)), "image/") {
+			continue
+		}
+		if content != "" {
+			content += "\n"
+		}
+		content += fmt.Sprintf("[Attachment: %s]", name)
+	}
+	return content
 }
 
 // ChatGPTExportParser is implemented by the ChatGPT import-only provider to
@@ -97,17 +117,10 @@ func (p *chatGPTImportOnlyProvider) ParseChatGPTExport(
 ) error {
 	// Support both numbered shards (conversations-000.json)
 	// and a single conversations.json file.
-	matches, err := filepath.Glob(
-		filepath.Join(dir, "conversations-*.json"),
-	)
-	if err != nil {
-		return fmt.Errorf("globbing conversations: %w", err)
-	}
-
-	single := filepath.Join(dir, "conversations.json")
+	matches, _ := fs.Glob(os.DirFS(filepath.Clean(dir)), "conversations-*.json")
 	if len(matches) == 0 {
-		if _, err := os.Stat(single); err == nil {
-			matches = []string{single}
+		if _, err := os.Stat(filepath.Join(dir, "conversations.json")); err == nil {
+			matches = []string{"conversations.json"}
 		}
 	}
 
@@ -117,9 +130,8 @@ func (p *chatGPTImportOnlyProvider) ParseChatGPTExport(
 		)
 	}
 
-	sort.Strings(matches)
-
-	for _, path := range matches {
+	for _, name := range matches {
+		path := filepath.Join(dir, name)
 		if err := parseChatGPTFile(
 			path, assets, onConversation,
 		); err != nil {
@@ -269,7 +281,9 @@ func isChatGPTTranscript(part jsontext.Value) bool {
 }
 
 // linearizeDAG walks parent pointers from currentNode to root,
-// then reverses to get chronological order.
+// then reverses to get chronological order. Imports are untrusted
+// input, so a parent chain that revisits a node stops there and keeps
+// the nodes reached so far instead of looping forever.
 func linearizeDAG(
 	mapping map[string]chatGPTNode,
 	currentNode string,
@@ -279,12 +293,14 @@ func linearizeDAG(
 	}
 
 	chain := make([]chatGPTNode, 0)
+	seen := make(map[string]bool)
 	nodeID := currentNode
 	for {
 		node, ok := mapping[nodeID]
-		if !ok {
+		if !ok || seen[nodeID] {
 			break
 		}
+		seen[nodeID] = true
 		chain = append(chain, node)
 		if node.Parent == nil || *node.Parent == "" {
 			break
@@ -323,6 +339,9 @@ func buildChatGPTMessages(
 
 		switch role {
 		case "user":
+			if !msg.Metadata.Hidden || content != "" {
+				content = msg.Metadata.withAttachments(content)
+			}
 			pm := ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          RoleUser,
@@ -352,11 +371,14 @@ func buildChatGPTMessages(
 				ContentLength: len(content),
 				Model:         msg.Metadata.ModelSlug,
 			}
+			if content != "" && msg.Recipient != "" && msg.Recipient != "all" {
+				pm.PriorContent = content
+				pm.Content, pm.ContentLength = "", 0
+				pm.HasToolUse = true
+				pm.ToolCalls = []ParsedToolCall{chatGPTRequest(msg, content)}
+			}
 			msgs = append(msgs, pm)
 			lastAsstID = len(msgs) - 1
-			if msg.Content.ContentType == "code" && (msg.Recipient == "python" || msg.Recipient == "python_user_visible") {
-				attachToolToAssistant(&msgs, lastAsstID, msg, content)
-			}
 			ordinal++
 
 		case "system":
@@ -402,6 +424,32 @@ func dropEmptyChatGPTReplies(msgs []ParsedMessage) ([]ParsedMessage, []ParsedMes
 	return kept, omitted
 }
 
+func chatGPTRequest(msg *chatGPTMessage, content string) ParsedToolCall {
+	if msg.Content.ContentType == "code" {
+		if msg.Recipient == "python" || msg.Recipient == "python_user_visible" {
+			return chatGPTProgram(msg.Content.Text)
+		}
+		content = msg.Content.Text
+	}
+	if !jsontext.Value(content).IsValid() {
+		input, _ := json.Marshal(map[string]string{"text": content})
+		content = string(input)
+	}
+	return ParsedToolCall{ToolName: msg.Recipient, Category: NormalizeToolCategory(msg.Recipient), InputJSON: content}
+}
+
+func chatGPTProgram(program string) ParsedToolCall {
+	var input []byte
+	if program != "" {
+		input, _ = json.Marshal(map[string]string{"command": program})
+	}
+	return ParsedToolCall{
+		ToolName:  "code_interpreter",
+		InputJSON: string(input),
+		Category:  NormalizeToolCategory("code_interpreter"),
+	}
+}
+
 // attachToolToAssistant attaches a tool node's content to the
 // preceding assistant message as a ParsedToolCall.
 func attachToolToAssistant(
@@ -420,15 +468,7 @@ func attachToolToAssistant(
 
 	switch ct {
 	case "code":
-		var input []byte
-		if msg.Content.Text != "" {
-			input, _ = json.Marshal(map[string]string{"command": msg.Content.Text})
-		}
-		asst.ToolCalls = append(asst.ToolCalls, ParsedToolCall{
-			ToolName:  "code_interpreter",
-			InputJSON: string(input),
-			Category:  NormalizeToolCategory("code_interpreter"),
-		})
+		asst.ToolCalls = append(asst.ToolCalls, chatGPTProgram(msg.Content.Text))
 
 	case "execution_output":
 		// Pair with the last code_interpreter tool call.
@@ -441,7 +481,12 @@ func attachToolToAssistant(
 		}
 
 	case "tether_quote", "tether_browsing_display":
-		asst.ToolCalls = append(asst.ToolCalls, ParsedToolCall{
+		// Keep archived search results in their original positions before the new request.
+		at := len(asst.ToolCalls)
+		if at > 0 && asst.ToolCalls[at-1].ToolName != "code_interpreter" && asst.ToolCalls[at-1].InputJSON != "" {
+			at--
+		}
+		asst.ToolCalls = slices.Insert(asst.ToolCalls, at, ParsedToolCall{
 			ToolName: "web_search",
 			Category: NormalizeToolCategory("web_search"),
 		})

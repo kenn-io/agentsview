@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 // SessionBatchWrite is one full session rewrite for a bulk
@@ -18,8 +19,9 @@ import (
 // complete message set to store, the computed signal values,
 // and the data version to stamp after messages are written.
 type SessionBatchWrite struct {
-	artifactImport bool
-	CodexForkState *CodexForkState
+	artifactImport          bool
+	ExternalParentSessionID *string
+	CodexForkState          *CodexForkState
 	// StagedToolKeys maps final occurrence keys back to the parsed scratch keys.
 	StagedToolKeys    map[string]string
 	ArchiveProvenance *ArchiveSessionProvenance
@@ -52,9 +54,9 @@ type SessionBatchWrite struct {
 	// append, stored-row completion, and metadata-only writes so omitted rows
 	// are never deleted.
 	ReplaceIfStale bool
-	// KeepTrashedCopyOnlyOnPinLoss limits ReplaceSessionKeepingTrashedCopy to replacements that lose a pin or note.
+	// KeepTrashedCopyOnlyOnPinLoss keeps the previous session in Trash only if a replacement loses a pin or note.
 	KeepTrashedCopyOnlyOnPinLoss bool
-	// CompleteStoredRows preserves message IDs while completing text, model, and source identity.
+	// CompleteStoredRows preserves message IDs while completing text, usage, model, and source identity.
 	// It adds missing calls and fills missing ChatGPT programs, empty results, and missing events on matching calls.
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
@@ -297,7 +299,7 @@ func (db *DB) WriteSessionBatchContext(
 
 func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, write SessionBatchWrite, pending *recallEvidenceRevocationEvents) (int, string, error) {
 	var count int
-	if write.ReplaceMessages && write.KeepTrashedCopyOnlyOnPinLoss {
+	if write.KeepTrashedCopyOnlyOnPinLoss {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages WHERE session_id = ?`, write.Session.ID).Scan(&count); err != nil {
 			return 0, "", err
 		}
@@ -306,6 +308,19 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), nil)
 		return n, "", err
 	}
+	var prior sessionCopyData
+	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &prior)
+	if err != nil || len(prior.pins) == 0 {
+		return n, "", err
+	}
+	var restored int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages p JOIN messages m ON m.id = p.message_id WHERE p.session_id = ?`, write.Session.ID).Scan(&restored); err != nil {
+		return 0, "", err
+	}
+	prior.pins = slices.DeleteFunc(prior.pins, func(pin savedPin) bool { return pin.messageFound == 0 })
+	if restored >= len(prior.pins) {
+		return n, "", nil
+	}
 	src, err := db.GetArtifactExportSession(ctx, write.Session.ID)
 	if err != nil {
 		return 0, "", fmt.Errorf("reading session for pin preservation: %w", err)
@@ -313,36 +328,7 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 	if src == nil {
 		return 0, "", fmt.Errorf("session %s missing during pin preservation", write.Session.ID)
 	}
-	stored, err := sessionMessagesTx(ctx, tx, write.Session.ID)
-	if err != nil {
-		return 0, "", err
-	}
-	events, err := usageEventsWithQuerier(ctx, tx, write.Session.ID, 0)
-	if err != nil {
-		return 0, "", err
-	}
-	planUsage, err := sessionPlanUsageWithQuerier(ctx, tx, write.Session.ID)
-	if err != nil {
-		return 0, "", err
-	}
-	parent, err := loadSessionExternalParent(ctx, tx, write.Session.ID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, "", err
-	}
-	var pins []savedPin
-	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &pins)
-	if err != nil {
-		return 0, "", err
-	}
-	var restored int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM pinned_messages p JOIN messages m ON m.id = p.message_id WHERE p.session_id = ?`, write.Session.ID).Scan(&restored); err != nil {
-		return 0, "", err
-	}
-	pins = slices.DeleteFunc(pins, func(pin savedPin) bool { return pin.messageFound == 0 })
-	if restored >= len(pins) {
-		return n, "", nil
-	}
-	copyID, err := db.writeTrashedSessionCopyTx(ctx, tx, queries, *src, stored, events, planUsage, pins, parent, pending)
+	copyID, err := db.writeTrashedSessionCopyTx(ctx, tx, queries, *src, prior, pending)
 	if err == nil {
 		_, err = linkSubagentSessionsForSessionsTx(ctx, tx, []string{write.Session.ID, copyID})
 	}
@@ -378,14 +364,10 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	for i, write := range writes {
 		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
+		var copyID string
 		if err == nil {
 			write = db.storageSessionBatchWrite(sanitized)
-			messagesWritten, err = db.writeOneSessionBatchTx(
-				ctx, tx, tx,
-				write,
-				&pendingRecallRevocations,
-				db.usageOnlyStorage(), nil,
-			)
+			messagesWritten, copyID, err = db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
 		}
 		if err != nil {
 			result.WrittenSessions = 0
@@ -410,6 +392,9 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 		result.WrittenMessages += messagesWritten
 		result.WrittenIndexes = append(result.WrittenIndexes, i)
 		writtenUsageIDs = append(writtenUsageIDs, write.Session.ID)
+		if copyID != "" {
+			writtenUsageIDs = append(writtenUsageIDs, copyID)
+		}
 	}
 
 	if _, err := linkSubagentSessionsForSessionsTx(ctx, tx, writtenUsageIDs); err != nil {
@@ -579,7 +564,7 @@ func (db *DB) writeOneSessionBatchTx(
 	write SessionBatchWrite,
 	pendingRecallRevocations *recallEvidenceRevocationEvents,
 	usageOnly bool,
-	pinSnapshot *[]savedPin,
+	prior *sessionCopyData,
 ) (int, error) {
 	upsertResult, err := db.upsertSessionBatchTx(ctx, tx, write)
 	if err != nil {
@@ -598,9 +583,7 @@ func (db *DB) writeOneSessionBatchTx(
 	replacementTranscriptChanged := false
 	var stored []Message
 	if replaceMessages && sessionExists {
-		stored, err = sessionMessagesTx(
-			ctx, tx, write.Session.ID,
-		)
+		stored, err = prior.read(ctx, tx, write.Session.ID)
 		if err != nil {
 			return 0, err
 		}
@@ -669,8 +652,8 @@ func (db *DB) writeOneSessionBatchTx(
 			if err != nil {
 				return 0, err
 			}
-			if pinSnapshot != nil {
-				*pinSnapshot = pins
+			if prior != nil {
+				prior.pins = pins
 			}
 			if err := deleteSessionMessagesTx(queries, write.Session.ID); err != nil {
 				return 0, err
@@ -679,12 +662,12 @@ func (db *DB) writeOneSessionBatchTx(
 			// The rows keep their pins, but a caller that copies the old
 			// transcript still needs them for the copy. That includes a
 			// usage-only replace whose retained rows are all unchanged.
-			if pinSnapshot != nil {
+			if prior != nil {
 				snapshot, err := savePinsTx(queries, write.Session.ID, msgs)
 				if err != nil {
 					return 0, err
 				}
-				*pinSnapshot = snapshot
+				prior.pins = snapshot
 			}
 			if err := applySessionMessageDiffTx(ctx, tx, write.Session.ID, diffPlan); err != nil {
 				return 0, err
@@ -705,7 +688,7 @@ func (db *DB) writeOneSessionBatchTx(
 				return 0, err
 			}
 			completed, err = completeStoredMessagesTx(
-				queries, write.Session.ID, msgs, maxOrd,
+				queries, &write.Session, msgs, maxOrd,
 			)
 			if err != nil {
 				return 0, err
@@ -980,26 +963,34 @@ func fillEmptyToolResultsTx(
 
 // Complete archived ordinals in place so pins and notes keep their message IDs.
 func completeStoredMessagesTx(
-	tx transactionQueries, sessionID string, msgs []Message, maxOrd int,
+	tx transactionQueries, session *Session, msgs []Message, maxOrd int,
 ) (int, error) {
+	sessionID := session.ID
+	geminiOrQwen := session.Agent == "gemini" || session.Agent == "qwen"
+	subagent := session.RelationshipType == "subagent" && (geminiOrQwen || session.Agent == "kimi")
 	completed := 0
 	for _, m := range msgs {
 		if m.Ordinal > maxOrd {
 			continue
 		}
 		var id int64
-		var role, stored, thinking, model, sourceUUID, sourceParentUUID string
+		var role, stored, thinking, model, sourceUUID, sourceParentUUID, subtype string
 		var dialogue *string
 		var dialogueIsContent, isSystem, hasToolUse bool
 		var contentLength int
+		var usage string
+		var contextTokens, outputTokens int
+		var hasContext, hasOutput bool
 		err := tx.QueryRow(
 			`SELECT id, role, content, content_length, thinking_text, model, source_uuid, source_parent_uuid,
-			        dialogue_text, dialogue_is_content, is_system, has_tool_use
+			        dialogue_text, dialogue_is_content, is_system, has_tool_use, source_subtype,
+			        token_usage, context_tokens, output_tokens, has_context_tokens, has_output_tokens
 			 FROM messages
 			 WHERE session_id = ? AND ordinal = ?`,
 			sessionID, m.Ordinal,
 		).Scan(&id, &role, &stored, &contentLength, &thinking, &model, &sourceUUID, &sourceParentUUID,
-			&dialogue, &dialogueIsContent, &isSystem, &hasToolUse)
+			&dialogue, &dialogueIsContent, &isSystem, &hasToolUse, &subtype,
+			&usage, &contextTokens, &outputTokens, &hasContext, &hasOutput)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -1007,9 +998,28 @@ func completeStoredMessagesTx(
 			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
 		replaceText := role == m.Role && (CompletesStoredText(stored, m) || stored == "" && m.Content != "")
+		withdraw := m.SourceSubtype == parser.SourceSubtypeWithdrawn && subtype != m.SourceSubtype && role == m.Role && (stored == m.Content || replaceText)
+		if withdraw {
+			isSystem, subtype = true, m.SourceSubtype
+		}
 		sameSource := sourceUUID != "" && sourceUUID == m.SourceUUID
-		if role != m.Role || (!sameSource && stored != "" && stored != m.Content && !replaceText) {
+		matches := role == m.Role && (sameSource || stored == "" || stored == m.Content || replaceText)
+		if !matches {
 			m.ToolCalls, m.HasToolUse = nil, false
+		}
+		usageChanged := false
+		fillThinking := false
+		completeUsage := matches && (geminiOrQwen || subagent)
+		if completeUsage && (sourceUUID == "" || m.SourceUUID == "" || sameSource) {
+			fillThinking = subagent && m.ThinkingText != "" && (thinking == "" || IsTextExtension(thinking, m.ThinkingText))
+			grows := m.ContextTokens > contextTokens || m.OutputTokens > outputTokens
+			if len(m.TokenUsage) > 0 && usage != string(m.TokenUsage) && (usage == "" || m.ContextTokens >= contextTokens && m.OutputTokens >= outputTokens) {
+				usage = string(m.TokenUsage)
+				usageChanged = true
+			}
+			usageChanged = usageChanged || grows || m.HasContextTokens && !hasContext || m.HasOutputTokens && !hasOutput
+			contextTokens, outputTokens = max(contextTokens, m.ContextTokens), max(outputTokens, m.OutputTokens)
+			hasContext, hasOutput = hasContext || m.HasContextTokens, hasOutput || m.HasOutputTokens
 		}
 		added, err := completeStoredCallsTx(tx, id, m)
 		if err != nil {
@@ -1018,26 +1028,40 @@ func completeStoredMessagesTx(
 		toolUse := hasToolUse || m.HasToolUse || len(m.ToolCalls) > 0
 		filledUUID := cmp.Or(sourceUUID, m.SourceUUID)
 		filledParentUUID := cmp.Or(sourceParentUUID, m.SourceParentUUID)
-		if !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
+		if !withdraw && !fillThinking && !usageChanged && !replaceText && toolUse == hasToolUse && model == cmp.Or(model, m.Model) && sourceUUID == filledUUID && sourceParentUUID == filledParentUUID {
 			if added {
 				completed++
 			}
 			continue
 		}
+		if subtype != parser.SourceSubtypeWithdrawn && stored == "" && (replaceText || subagent && matches) {
+			isSystem = m.IsSystem
+		}
+		if fillThinking {
+			thinking = m.ThinkingText
+		}
 		if replaceText {
-			if stored == "" {
-				isSystem = m.IsSystem
-			}
 			stored, contentLength = m.Content, m.ContentLength
 			dialogue, dialogueIsContent = StoredDialogue(m.Content, thinking, m.DialogueText)
 		}
-		if _, err := tx.Exec(
-			`UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
-			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?
-			 WHERE id = ?`,
+		update := `UPDATE messages SET content = ?, content_length = ?, model = ?, source_uuid = ?, source_parent_uuid = ?,
+			        dialogue_text = ?, dialogue_is_content = ?, is_system = ?, has_tool_use = ?, source_subtype = ?,
+			        is_compact_boundary = CASE WHEN ? THEN 0 ELSE is_compact_boundary END`
+		args := []any{
 			stored, contentLength, cmp.Or(model, m.Model), filledUUID, filledParentUUID,
-			dialogue, dialogueIsContent, isSystem, toolUse, id,
-		); err != nil {
+			dialogue, dialogueIsContent, isSystem, toolUse, subtype, withdraw,
+		}
+		if usageChanged {
+			usageOutput, searches := storedMessageUsageCounters(usage)
+			update += `, token_usage = ?, context_tokens = ?, output_tokens = ?, has_context_tokens = ?, has_output_tokens = ?,
+			             usage_output_tokens = ?, usage_web_search_requests = ?`
+			args = append(args, usage, contextTokens, outputTokens, hasContext, hasOutput, usageOutput, searches)
+		}
+		if fillThinking {
+			update += `, thinking_text = ?, has_thinking = 1`
+			args = append(args, thinking)
+		}
+		if _, err := tx.Exec(update+" WHERE id = ?", append(args, id)...); err != nil {
 			return 0, fmt.Errorf("completing message for %s ordinal %d: %w", sessionID, m.Ordinal, err)
 		}
 		completed++
@@ -1047,7 +1071,7 @@ func completeStoredMessagesTx(
 
 func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, error) {
 	var missing, withEvents []ToolCall
-	var filledProgram bool
+	var filledInput bool
 	for i, call := range m.ToolCalls {
 		call.CallIndex = ResolvedToolCallIndex(i, call)
 		var storedID string
@@ -1060,7 +1084,7 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 		if err == nil && storedID != call.ToolUseID {
 			continue
 		}
-		if err == nil && strings.HasPrefix(m.SessionID, "chatgpt:") && call.ToolName == "code_interpreter" && call.InputJSON != "" {
+		if err == nil && strings.HasPrefix(m.SessionID, "chatgpt:") && call.InputJSON != "" {
 			res, err := tx.Exec(`UPDATE tool_calls SET input_json = ?
 				WHERE message_id = ? AND call_index = ? AND tool_name = ? AND COALESCE(input_json, '') = ''`, call.InputJSON, id, call.CallIndex, call.ToolName)
 			if err != nil {
@@ -1070,7 +1094,7 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 			if err != nil {
 				return false, err
 			}
-			filledProgram = filledProgram || n > 0
+			filledInput = filledInput || n > 0
 		}
 		if len(call.ResultEvents) == 0 {
 			continue
@@ -1086,7 +1110,7 @@ func completeStoredCallsTx(tx transactionQueries, id int64, m Message) (bool, er
 		}
 	}
 	if len(missing) == 0 && len(withEvents) == 0 {
-		return filledProgram, nil
+		return filledInput, nil
 	}
 	m.ToolCalls = missing
 	if err := insertToolCallsTx(tx, resolveToolCalls([]Message{m}, []int64{id})); err != nil {

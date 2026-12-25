@@ -3,6 +3,7 @@ package db
 import (
 	"cmp"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -14,9 +15,11 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/mattn/go-sqlite3"
+
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // maxSQLVars is the maximum bind variables per IN clause to stay
@@ -102,6 +105,7 @@ type AnalyticsFilter struct {
 	To             string // ISO date YYYY-MM-DD, inclusive
 	Machine        string // optional machine filter
 	Project        string // optional project filter
+	ExcludeProject string
 	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch        string
 	Agent            string // optional agent filter
@@ -119,12 +123,8 @@ type AnalyticsFilter struct {
 	AutomatedScope     string // "", "human", "all", or "automated"
 	ActiveSince        string // ISO timestamp cutoff
 	Termination        string // "", "clean", or "unclean"
-	// IncludeSubagents counts subagent sessions (including workflow
-	// subagents) in token/session aggregates. It is opt-in and set only
-	// on the sum/count surfaces GetAnalyticsSummary and
-	// GetAnalyticsProjects. Distribution surfaces (session-shape,
-	// velocity, timing) leave it false so short subagent sessions do not
-	// skew them.
+	// IncludeSubagents counts independent subagent work in totals and
+	// their drilldowns. Leave it false for session distributions.
 	IncludeSubagents bool
 	// IncludeForks counts fork sessions (rewound conversation branches
 	// split out by the claude and piebald parsers). Fork sessions hold
@@ -994,13 +994,7 @@ func (db *DB) GetAnalyticsSummary(
 				LIMIT 1
 			), '') AS most_active,
 			COALESCE(ROUND((
-				SELECT SUM(messages)
-				FROM (
-					SELECT messages
-					FROM project_totals
-					ORDER BY messages DESC
-					LIMIT 3
-				)
+				SELECT MAX(messages) FROM project_totals
 			) * 1.0 / NULLIF(SUM(message_count), 0), 3), 0) AS concentration
 		FROM filtered`
 
@@ -1254,20 +1248,9 @@ func (db *DB) getAnalyticsSummaryGo(
 		}
 	}
 
-	// Concentration: fraction of messages in top 3 projects
 	if s.TotalMessages > 0 {
-		counts := make([]int, 0, len(projects))
-		for _, c := range projects {
-			counts = append(counts, c)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(counts)))
-		top := min(3, len(counts))
-		topSum := 0
-		for _, c := range counts[:top] {
-			topSum += c
-		}
 		s.Concentration = math.Round(
-			float64(topSum)/float64(s.TotalMessages)*1000,
+			float64(maxMsgs)/float64(s.TotalMessages)*1000,
 		) / 1000
 	}
 
@@ -1330,12 +1313,12 @@ func (db *DB) getModelScopedToolCallCounts(
 	if err := queryChunked(sessionIDs, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		rows, err := db.getReader().QueryContext(ctx, `
-			SELECT tc.session_id, m.model, COALESCE(m.timestamp, ''), COUNT(*)
+			SELECT tc.session_id, m.model, COALESCE(m.timestamp, ''), `+sqliteToolCallCount+`
 			FROM tool_calls tc
 			JOIN messages m
 				ON m.session_id = tc.session_id
 				AND m.id = tc.message_id
-			WHERE tc.session_id IN `+ph+`
+			WHERE `+NotWithdrawnSQL("m")+` AND tc.session_id IN `+ph+`
 			GROUP BY tc.session_id, m.model, COALESCE(m.timestamp, '')`,
 			args...,
 		)
@@ -1621,6 +1604,33 @@ func (db *DB) GetAnalyticsActivity(
 	}, nil
 }
 
+const (
+	analyticsToolMessageJoin = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id`
+	analyticsMetadataHint    = " INDEXED BY idx_messages_analytics_metadata"
+)
+
+// Read-only archives and bulk imports can lack the metadata index.
+func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*sql.Rows, error) {
+	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
+	if !ok || sqliteErr.Code != sqlite3.ErrError {
+		return rows, err
+	}
+	var exists bool
+	if checkErr := db.getReader().QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_messages_analytics_metadata'
+	)`).Scan(&exists); checkErr == nil && !exists {
+		return db.getReader().QueryContext(ctx, strings.Replace(q, analyticsMetadataHint, "", 1), args...)
+	}
+	return rows, err
+}
+
+func analyticsToolCountsSQL(ph string) string {
+	return `SELECT tc.session_id, ` + sqliteToolCallCount + ` FROM tool_calls tc` + analyticsToolMessageJoin + `
+		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph + `
+		GROUP BY tc.session_id`
+}
+
 // mergeActivityToolCalls queries tool_calls for a chunk of
 // session IDs and adds counts to the matching activity buckets.
 func (db *DB) mergeActivityToolCalls(
@@ -1631,15 +1641,9 @@ func (db *DB) mergeActivityToolCalls(
 	model string,
 ) error {
 	ph, args := InPlaceholders(chunk)
-	q := `SELECT tc.session_id, COUNT(*)
-		FROM tool_calls tc`
-	if model != "" {
-		q += `
-		JOIN messages m
-			ON m.session_id = tc.session_id AND m.id = tc.message_id`
-	}
-	q += `
-		WHERE tc.session_id IN ` + ph
+	q := `SELECT tc.session_id, ` + sqliteToolCallCount + `
+		FROM tool_calls tc` + analyticsToolMessageJoin + `
+		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph
 	if modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 		"m.model", model,
 	); modelPred != "" {
@@ -3035,17 +3039,17 @@ func analyticsToolsQuery(
 	groupExpr string,
 ) string {
 	query := `SELECT tc.session_id, tc.category,
-			TRIM(tc.tool_name), ` + fmt.Sprintf(ToolCallCountSQL, "tc", "tc.message_id", sqlitePatchID, "tc.id") +
+			TRIM(tc.tool_name), ` + sqliteToolCallCount +
 		`, MAX(COALESCE(m.timestamp, '')), MIN(m.ordinal)` + ToolEffectivenessSQL("tc", "s.quality_signal_version")
 	query += `
 		FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id
 		LEFT JOIN messages m`
 	if useMetadataIndex {
-		query += " INDEXED BY idx_messages_analytics_metadata"
+		query += analyticsMetadataHint
 	}
 	query += `
 			ON m.session_id = tc.session_id AND m.id = tc.message_id
-		WHERE tc.session_id IN ` + placeholders
+		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + placeholders
 	if modelPred != "" {
 		query += `
 			AND ` + modelPred
@@ -3128,14 +3132,14 @@ func ToolsDatePeriods(f AnalyticsFilter) []ToolsDatePeriod {
 }
 
 const (
-	analyticsSkillMessageJoin  = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.id = tc.message_id`
 	analyticsSkillRowIDsSQL    = `SELECT rowid FROM tool_calls WHERE skill_name IS NOT NULL`
-	analyticsSkillReadAheadSQL = `SELECT tc.session_id, COALESCE(NULLIF(s.started_at, ''), s.created_at), s.agent, s.project, m.timestamp, m.model FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id` + analyticsSkillMessageJoin + ` WHERE tc.id = ?`
+	analyticsSkillReadAheadSQL = `SELECT tc.session_id, COALESCE(NULLIF(s.started_at, ''), s.created_at), s.agent, s.project, m.timestamp, m.model FROM tool_calls tc JOIN sessions s ON s.id = tc.session_id` + analyticsToolMessageJoin + ` WHERE tc.id = ?`
 )
 
 // GetAnalyticsTools returns tool usage analytics aggregated
 // from the tool_calls table.
 func (db *DB) GetAnalyticsTools(ctx context.Context, f AnalyticsFilter) (ToolsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	if TerminationUsesTime(f.Termination) {
 		return db.analyticsTools(ctx, f)
 	}
@@ -3273,9 +3277,7 @@ func (db *DB) toolRowsFor(ctx context.Context, f AnalyticsFilter, sessionMap map
 			}
 			q := analyticsToolsQuery(ph, modelPred, windowPred, useMetadataIndex, groupExpr)
 			observeAnalyticsQuery(q)
-			rows, qErr := db.getReader().QueryContext(
-				ctx, q, chunkArgs...,
-			)
+			rows, qErr := db.queryAnalyticsTools(ctx, q, chunkArgs)
 			if qErr != nil {
 				return fmt.Errorf(
 					"querying tool_calls: %w", qErr,
@@ -3364,6 +3366,7 @@ func (f AnalyticsFilter) ResolveSkillRowTime(
 func (db *DB) GetAnalyticsSkills(
 	ctx context.Context, f AnalyticsFilter, granularity string,
 ) (SkillsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
 		return SkillsAnalyticsResponse{}, err
@@ -3400,8 +3403,8 @@ func (db *DB) GetAnalyticsSkills(
 		db.readAheadRows(ctx, db.getReader(), analyticsSkillReadAheadSQL, analyticsSkillRowIDsSQL)
 	}
 	q := `SELECT tc.session_id, TRIM(tc.skill_name), COUNT(*), COALESCE(m.timestamp, ''), s.ts, s.agent, s.project
-		FROM ` + from + analyticsSkillMessageJoin + `
-		WHERE tc.skill_name IS NOT NULL AND TRIM(tc.skill_name) != ''`
+		FROM ` + from + analyticsToolMessageJoin + `
+		WHERE ` + NotWithdrawnSQL("m") + ` AND tc.skill_name IS NOT NULL AND TRIM(tc.skill_name) != ''`
 	modelPred, modelArgs := sqliteAnalyticsCSVPredicate("m.model", f.Model)
 	if modelPred != "" {
 		q += " AND " + modelPred
@@ -3865,10 +3868,7 @@ func (db *DB) analyticsVelocity(ctx context.Context, f AnalyticsFilter) (Velocit
 		err = queryChunked(sessionIDs,
 			func(chunk []string) error {
 				ph, chunkArgs := InPlaceholders(chunk)
-				q := `SELECT session_id, COUNT(*)
-					FROM tool_calls
-					WHERE session_id IN ` + ph + `
-					GROUP BY session_id`
+				q := analyticsToolCountsSQL(ph)
 				rows, qErr := db.getReader().QueryContext(
 					ctx, q, chunkArgs...,
 				)
@@ -4311,6 +4311,7 @@ func (db *DB) GetAnalyticsSignalSessions(
 	defer release()
 
 	if IsToolMetric(signal) {
+		f.IncludeSubagents = true
 		f.ToolMetric = signal
 		rows, err := db.analyticsToolRows(ctx, f)
 		if err != nil {
@@ -5055,9 +5056,9 @@ func truncateExcerpt(s string, maximum int) string {
 		return s
 	}
 	if maximum <= 3 {
-		return stringutil.SafeTruncate(s, maximum)
+		return textcut.PrefixBytes(s, maximum)
 	}
-	return stringutil.SafeTruncate(s, maximum-3) + "..."
+	return textcut.PrefixBytes(s, maximum-3) + "..."
 }
 
 func spaceReplacer(s string) string {
