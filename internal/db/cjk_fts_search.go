@@ -27,7 +27,7 @@ func (db *DB) prepareMessageFTSQuery(
 
 func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk bool) (messageFTSQuery, error) {
 	trimmed := strings.TrimSpace(raw)
-	prepared := foldFTSQuery(PrepareFTSQuery(trimmed))
+	prepared := db.messageFTSFold(ctx)(PrepareFTSQuery(trimmed))
 	query := messageFTSQuery{
 		table: "messages_fts",
 		match: prepared,
@@ -99,6 +99,22 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 // ftsOperators matches quoted strings and FTS5's operators, which are
 // recognized only in upper case.
 var ftsOperators = regexp.MustCompile(`"(?:[^"]|"")*"|\b(?:AND|OR|NOT|NEAR)\b`)
+
+// messageFTSFold returns how to prepare a messages_fts query: as typed until a
+// writable open has rebuilt the index with folded text.
+func (db *DB) messageFTSFold(ctx context.Context) func(string) string {
+	return func(query string) string {
+		var folded bool
+		err := db.getReader().QueryRowContext(ctx,
+			"SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS INTEGER)>=CAST(? AS INTEGER))",
+			searchCorpusVersionStatsKey, searchCorpusVersion,
+		).Scan(&folded)
+		if err != nil || !folded {
+			return query
+		}
+		return foldFTSQuery(query)
+	}
+}
 
 // foldFTSQuery folds an FTS5 query's operands to match the folded index.
 func foldFTSQuery(query string) string {

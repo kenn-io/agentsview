@@ -636,7 +636,7 @@ func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
 func (db *DB) searchContentSubstring(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
-	f, q, words := routeContentWords(f, true)
+	f, q, words := routeContentWords(f, true, db.messageFTSFold(ctx))
 	if f.SessionID == "" {
 		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
@@ -1941,7 +1941,7 @@ func (db *DB) searchContentFTS(
 		}
 		defer release()
 	}
-	if _, q, words := routeContentWords(f, false); words {
+	if _, q, words := routeContentWords(f, false, db.messageFTSFold(ctx)); words {
 		return db.searchContentWords(ctx, f, q, false)
 	}
 	ftsQuery, err := db.prepareMessageFTSQuery(ctx, f.Pattern)
@@ -1961,7 +1961,7 @@ func (db *DB) searchContentFTS(
 	termHits, args := "''", []any{}
 	expr, _ := ParseFTSExpression(f.Pattern)
 	if expr != nil && expr.hasOrNot() && expr.sqliteProbeable() {
-		termHits, args = sqliteFTSTermHitsSQL(expr)
+		termHits, args = sqliteFTSTermHitsSQL(expr, db.messageFTSFold(ctx))
 	} else {
 		expr = nil
 	}
@@ -2067,13 +2067,13 @@ func sqliteFTSSnippetRange(pattern, body string, expr *FTSExpr, hits string) (in
 // per term of expr, in query order, reporting whether the indexed content of
 // the row m.id matches that term's source text alone. It is meant for the
 // messages_fts query, whose table name the caller substitutes.
-func sqliteFTSTermHitsSQL(expr *FTSExpr) (string, []any) {
+func sqliteFTSTermHitsSQL(expr *FTSExpr, fold func(string) string) (string, []any) {
 	var parts []string
 	var args []any
 	for _, t := range expr.terms() {
 		parts = append(parts, "EXISTS (SELECT 1 FROM messages_fts AS term_fts "+
 			"WHERE term_fts.content MATCH ? AND term_fts.rowid = m.id)")
-		args = append(args, foldFTSQuery(t.Raw))
+		args = append(args, fold(t.Raw))
 	}
 	return strings.Join(parts, " || "), args
 }
@@ -2718,7 +2718,7 @@ func (db *DB) hybridFTSLeg(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay, k)}
-	q, words := contentWordsQuery(f.Pattern)
+	q, words := contentWordsQuery(f.Pattern, db.messageFTSFold(ctx))
 	words = words && !explicitFTSExpression(f.Pattern)
 	var ranked []hybridDisplay
 	if words {
@@ -2927,7 +2927,7 @@ func (db *DB) enrichHybridMatches(
 		return nil, err
 	}
 
-	q, _ := contentWordsQuery(f.Pattern)
+	q, _ := contentWordsQuery(f.Pattern, db.messageFTSFold(ctx))
 	targets := wordSnippetTargets(q)
 	previewFilter := f
 	previewFilter.RevealSecrets = true

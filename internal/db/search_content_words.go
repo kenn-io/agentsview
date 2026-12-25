@@ -70,7 +70,7 @@ func RouteContentWords(f ContentSearchFilter) (ContentSearchFilter, ContentWords
 	if f.Mode == "fts" && (hasFTSPrefix(f.Pattern) || strings.HasPrefix(strings.TrimSpace(f.Pattern), `NOT "`)) {
 		return f, ContentWords{}, false
 	}
-	f, q, ok := routeContentWords(f, false)
+	f, q, ok := routeContentWords(f, false, foldFTSQuery)
 	return f, ContentWords{Terms: mirrorWordForms(q.forms), Phrases: q.phrases}, ok
 }
 
@@ -108,7 +108,7 @@ func hasFTSPrefix(pattern string) bool {
 	return false
 }
 
-func routeContentWords(f ContentSearchFilter, allowLiteral bool) (ContentSearchFilter, contentWords, bool) {
+func routeContentWords(f ContentSearchFilter, allowLiteral bool, fold func(string) string) (ContentSearchFilter, contentWords, bool) {
 	words := f.Mode == "fts" && !explicitFTSExpression(f.Pattern)
 	if f.Mode != "fts" {
 		var quoted bool
@@ -121,14 +121,14 @@ func routeContentWords(f ContentSearchFilter, allowLiteral bool) (ContentSearchF
 	if !words {
 		return f, contentWords{}, false
 	}
-	q, ok := contentWordsQuery(f.Pattern)
+	q, ok := contentWordsQuery(f.Pattern, fold)
 	return f, q, ok
 }
 
 // contentWordsQuery prepares pattern for ranked word search. It reports false
 // when the pattern has no word FTS can count, or when it needs the CJK index,
 // whose segmentation the word count does not model.
-func contentWordsQuery(pattern string) (contentWords, bool) {
+func contentWordsQuery(pattern string, fold func(string) string) (contentWords, bool) {
 	if containsCJK(pattern) {
 		return contentWords{}, false
 	}
@@ -138,11 +138,11 @@ func contentWordsQuery(pattern string) (contentWords, bool) {
 		return contentWords{}, false
 	}
 	if len(natural.Phrases) > 0 {
-		q.match = foldFTSQuery(natural.Match)
+		q.match = fold(natural.Match)
 		q.phrases = append(q.phrases, natural.Phrases...)
 	}
 	for _, term := range natural.CountTerms {
-		q.terms = append(q.terms, foldFTSQuery(term.Match))
+		q.terms = append(q.terms, fold(term.Match))
 		q.forms = append(q.forms, term.Forms)
 	}
 	return q, true

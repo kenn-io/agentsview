@@ -35,7 +35,7 @@ func TestSearchContentWordsFallsBackWhenImportDropsFTS(t *testing.T) {
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj", [3]string{"exact", "invoice rounding decision", ""})
 	f := ContentSearchFilter{Pattern: "invoice rounding decision", Limit: 50, Sources: []string{"messages"}}
-	q, ok := contentWordsQuery(f.Pattern)
+	q, ok := contentWordsQuery(f.Pattern, foldFTSQuery)
 	require.True(t, ok)
 	require.NoError(t, d.DropFTS(t.Context()))
 
@@ -684,7 +684,7 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 				}
 				f := tc.filter
 				f.Mode = mode
-				q, ok := contentWordsQuery(f.Pattern)
+				q, ok := contentWordsQuery(f.Pattern, foldFTSQuery)
 				require.True(t, ok)
 				filter := lexicalMessageFilter(f)
 				if mode == "hybrid" {
@@ -813,7 +813,7 @@ func TestSearchContentWordTierStream(t *testing.T) {
 			}
 			f := tc.filter
 			f.Pattern, f.Mode = tc.pattern, tc.mode
-			q, ok := contentWordsQuery(f.Pattern)
+			q, ok := contentWordsQuery(f.Pattern, foldFTSQuery)
 			require.True(t, ok)
 			filter := lexicalMessageFilter(f)
 			if f.Mode == "hybrid" {

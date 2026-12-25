@@ -855,7 +855,7 @@ func (db *DB) listRecallFTSCandidates(
 	query := "SELECT " + recallBaseColsQualified +
 		" FROM recall_entries_fts" +
 		" JOIN recall_entries ON recall_entries.rowid = recall_entries_fts.rowid" +
-		" WHERE recall_entries_fts MATCH ? AND " + where +
+		" WHERE " + recallFTSCurrent + " AND recall_entries_fts MATCH ? AND " + where +
 		" ORDER BY bm25(recall_entries_fts), " +
 		recallStableSQLTieOrder("recall_entries") +
 		", recall_entries.updated_at DESC, recall_entries.id ASC LIMIT ?"
@@ -972,7 +972,7 @@ func (db *DB) listRecallEvidenceFTSCandidates(
 		" JOIN recall_evidence" +
 		" ON recall_evidence.id = recall_evidence_fts.rowid" +
 		" JOIN recall_entries ON recall_entries.id = recall_evidence.entry_id" +
-		" WHERE recall_evidence_fts MATCH ? AND " + where +
+		" WHERE " + recallFTSCurrent + " AND recall_evidence_fts MATCH ? AND " + where +
 		" GROUP BY recall_entries.id" +
 		" ORDER BY " + scoreExpr + " DESC, " +
 		recallStableSQLTieOrder("recall_entries") +

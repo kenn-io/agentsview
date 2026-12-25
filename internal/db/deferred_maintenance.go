@@ -612,6 +612,13 @@ const (
 	recallFTSVersion         = 2
 )
 
+// recallFTSCurrent matches nothing until the recall indexes hold folded text,
+// so search scans the rows of an archive no writable open has rebuilt.
+var recallFTSCurrent = fmt.Sprintf(
+	"EXISTS(SELECT 1 FROM stats WHERE key='%s' AND CAST(value AS INTEGER)>=%d)",
+	recallFTSVersionStatsKey, recallFTSVersion,
+)
+
 const recallEntriesBackfill = `INSERT INTO recall_entries_fts(rowid, title, body, trigger)
 	SELECT rowid, agentsview_fold_text(title), agentsview_fold_text(body),
 		agentsview_fold_text(trigger) FROM recall_entries`
