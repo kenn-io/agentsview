@@ -2798,11 +2798,11 @@ column built from each match's timestamp so you can spot recent evidence
 without opening the session, and matches without a usable timestamp show `—`.
 
 A phrase in `« »`, `“ ”`, `„ “`, or `” ”` searches like one in straight quotes,
-so `'«release notes»'` finds what `'"release notes"'` finds. The command palette
-reads these marks when the query opens with a quoted phrase. On SQLite and
-PostgreSQL, a multi-word message search with `session search`, including
-`--fts` and hybrid, also reads them later in the query. Regex, literal, and terms
-modes match the marks as typed.
+so `'«release notes»'` finds what `'"release notes"'` finds. The command palette's
+Full text mode reads these marks when the query opens with a quoted phrase. On
+SQLite and PostgreSQL, a multi-word message search with `session search`
+(including `--fts` and hybrid) or the palette's Hybrid mode also reads them later
+in the query. Regex, literal, and terms modes match the marks as typed.
 
 Use `--failed` to search only tool results recorded as failed, and
 `--tool <name>` to search only the inputs and results of one exact tool name,
