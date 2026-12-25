@@ -173,6 +173,47 @@ func TestChatGPTTranscriptsExtendsGrownRequest(t *testing.T) {
 	}
 }
 
+// A request archived before markup was converted no longer matches the export,
+// and its stored text is the only copy under the transcripts policy.
+func TestChatGPTTranscriptsKeepsArchivedMarkupRequest(t *testing.T) {
+	t.Parallel()
+	const id = "chatgpt:" + chatGPTSyncID
+	const markup = `User likes <Entity category="software" value="Example Synth"/>.`
+	old := chatGPTChainConvID(chatGPTSyncID,
+		chatGPTNodeSpec{"user", "text", "Remember"},
+		chatGPTNodeSpec{"assistant", "text", strings.ReplaceAll(markup, `"`, `\"`)},
+	)
+	detail := strings.Replace(old, `"content":{"content_type":"text","parts":["User`,
+		`"recipient":"bio","content":{"content_type":"text","parts":["User`, 1)
+	for _, mode := range []string{"import", "sync"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			f := newChatGPTReplaceFixture(t, old)
+			f.d.SetArchiveContent(config.ArchiveContentTranscripts)
+			// Store the reply as the earlier parser did, markup included.
+			require.NoError(t, f.d.Update(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(),
+					"UPDATE messages SET content = ?, content_length = ? WHERE session_id = ? AND role = 'assistant'",
+					markup, len(markup), id)
+				return err
+			}))
+			if mode == "import" {
+				f.write(t, detail)
+				assert.Zero(t, f.importWith(t, f.d).Errors)
+			} else {
+				details := 0
+				stats, err := syncChatGPT(t.Context(), f.d, chatGPTSyncFetch(t, "1706745710", strings.Trim(detail, "[]"), &details), BrowserSyncOptions{}, nil)
+				require.NoError(t, err)
+				assert.Zero(t, stats.Errors)
+			}
+			rows, err := f.d.GetAllMessages(t.Context(), id)
+			require.NoError(t, err)
+			require.Equal(t, []string{"Remember", markup}, messageContents(rows))
+			assert.Empty(t, rows[1].ToolCalls)
+		})
+	}
+}
+
 func TestChatGPTTranscriptsExtendsGrownReplyWithCode(t *testing.T) {
 	t.Parallel()
 	const id = "chatgpt:" + chatGPTSyncID

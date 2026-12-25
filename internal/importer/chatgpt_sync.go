@@ -492,7 +492,7 @@ func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage
 		message := &incoming[i]
 		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
 		if !ok || len(message.ToolCalls) == 0 || !chatGPTTextMoved(message.Content, message.PriorContent) ||
-			!db.CompletesStoredText(stored.Content, db.Message{Content: message.Content, PriorContent: message.PriorContent}) || db.CompletesText(stored.Content, message.Content) {
+			stored.Content == "" || db.CompletesText(stored.Content, message.Content) {
 			continue
 		}
 		// The request is the first call with an input. Delete it only if it is new.
