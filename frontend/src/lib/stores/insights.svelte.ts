@@ -189,6 +189,30 @@ class InsightsStore {
     this.selectedId = null;
   }
 
+  /** The all-projects daily report run for exactly this range: the latest
+   *  running one, else the latest failed one. */
+  rangeTask(dateFrom: string, dateTo: string): InsightTask | undefined {
+    const runs = this.tasks.filter(
+      (t) =>
+        t.type === "daily_activity" && !t.project && t.dateFrom === dateFrom && t.dateTo === dateTo,
+    );
+    return runs.findLast((t) => t.status === "generating") ?? runs.at(-1);
+  }
+
+  generateForRange(dateFrom: string, dateTo: string) {
+    const previous = this.rangeTask(dateFrom, dateTo);
+    if (previous?.status === "error") this.dismissTask(previous.clientId);
+    this.#startGeneration({
+      type: "daily_activity",
+      dateFrom,
+      dateTo,
+      project: "",
+      agent: this.requestAgent,
+      promptText: "",
+      automatedScope: "human",
+    });
+  }
+
   generate(includeOneShot = true) {
     this.#startGeneration({
       type: this.type,
@@ -330,8 +354,9 @@ class InsightsStore {
         this.#handles.delete(clientId);
         this.tasks = this.tasks.filter((t) => t.clientId !== clientId);
 
+        // Listed first, so the report survives a failed list read.
+        this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
         if (this.project === snap.project) {
-          this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
           this.select(insight.id);
         } else {
           void this.load();
