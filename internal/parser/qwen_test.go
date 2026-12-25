@@ -52,6 +52,32 @@ func findQwenTestSourceFile(tb testing.TB, root, rawID string) string {
 	return source.DisplayPath
 }
 
+func TestParseQwenSessionSeparateThinkingTokens(t *testing.T) {
+	content := `{"uuid":"a1","sessionId":"thinking","type":"assistant","message":{"role":"model","parts":[{"text":"Considering options","thought":true}]},"usageMetadata":{"promptTokenCount":100,"thoughtsTokenCount":20,"totalTokenCount":120}}`
+	for _, tc := range []struct {
+		name     string
+		path     string
+		messages int
+		output   int
+	}{
+		{"candidates present", "testdata/data-version-corpus/qwen/project/chats/session-thinking.jsonl", 2, 5100},
+		{"candidates omitted", createTestFile(t, "qwen-session.jsonl", content), 1, 20},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sess, msgs, err := parseQwenTestSession(t, tc.path, "", "local")
+			require.NoError(t, err)
+			require.NotNil(t, sess)
+			require.Len(t, msgs, tc.messages)
+			reply := msgs[len(msgs)-1]
+			assert.True(t, reply.HasOutputTokens)
+			assert.Equal(t, tc.output, reply.OutputTokens)
+			assert.Equal(t, tc.output, sess.TotalOutputTokens)
+			require.Len(t, sess.UsageEvents, 1)
+			assert.Equal(t, tc.output, sess.UsageEvents[0].OutputTokens)
+		})
+	}
+}
+
 func TestParseQwenSession(t *testing.T) {
 	t.Parallel()
 
