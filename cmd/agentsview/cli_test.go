@@ -116,19 +116,31 @@ func TestPruneCommandFilters(t *testing.T) {
 	}}, got)
 }
 
+func TestPruneCommandMatchesSpaceFiltersLiterally(t *testing.T) {
+	t.Parallel()
+	var got []PruneConfig
+	cmd := newPruneCommandWithRunner(func(_ context.Context, cfg PruneConfig) {
+		got = append(got, cfg)
+	})
+	_, err := executeCommand(cmd, "--project", "  ", "--first-message", "  ")
+	require.NoError(t, err)
+	assert.Equal(t, []PruneConfig{{
+		Filter: db.PruneFilter{Project: "  ", FirstMessage: "  "},
+	}}, got)
+}
+
 func TestPruneCommandRejectsEmptyFilters(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"spaces agent", []string{"--agent=  "}, "invalid --agent: blank value"},
-		{"agent only", []string{"--agent="}, "invalid --agent: blank value"},
-		{"agent with project", []string{"--agent=", "--project", "project-a"}, "invalid --agent: blank value"},
-		{"project only", []string{"--project="}, "invalid --project: blank value"},
-		{"project with before", []string{"--project=", "--before", "2027-01-01", "--yes"}, "invalid --project: blank value"},
-		{"first message only", []string{"--first-message="}, "invalid --first-message: blank value"},
-		{"first message with project", []string{"--first-message=", "--project", "project-a"}, "invalid --first-message: blank value"},
+		{"agent only", []string{"--agent="}, "--agent must not be empty"},
+		{"agent with project", []string{"--agent=", "--project", "project-a"}, "--agent must not be empty"},
+		{"project only", []string{"--project="}, "--project must not be empty"},
+		{"project with before", []string{"--project=", "--before", "2027-01-01", "--yes"}, "--project must not be empty"},
+		{"first message only", []string{"--first-message="}, "--first-message must not be empty"},
+		{"first message with project", []string{"--first-message=", "--project", "project-a"}, "--first-message must not be empty"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			called := false

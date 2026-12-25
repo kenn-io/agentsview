@@ -10,7 +10,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"unicode"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -58,10 +57,9 @@ func rejectBlankLists(cmd *cobra.Command, names ...string) error {
 	if err := rejectBlankFilters(cmd, names...); err != nil {
 		return err
 	}
-	separator := func(r rune) bool { return r == ',' || unicode.IsSpace(r) }
 	for _, name := range names {
 		flag := cmd.Flags().Lookup(name)
-		if flag.Changed && strings.TrimFunc(flag.Value.String(), separator) == "" {
+		if flag.Changed && len(splitProjectList(flag.Value.String())) == 0 {
 			return cliValidationError(
 				fmt.Errorf("invalid --%s: blank value", name), commandHelpHint(cmd),
 			)
@@ -564,14 +562,20 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "agent", "project", "first-message"); err != nil {
-				return err
+			if cmd.Flags().Changed("agent") && agent == "" {
+				return errors.New("--agent must not be empty")
 			}
 			if cmd.Flags().Changed("before") && !timeutil.IsValidDate(before) {
 				return cliValidationError(
 					fmt.Errorf("invalid --before %q", before),
 					"use a valid calendar date as YYYY-MM-DD",
 				)
+			}
+			if cmd.Flags().Changed("project") && project == "" {
+				return errors.New("--project must not be empty")
+			}
+			if cmd.Flags().Changed("first-message") && firstMessage == "" {
+				return errors.New("--first-message must not be empty")
 			}
 			var mm *int
 			if maxMessages != -1 {
