@@ -383,12 +383,12 @@ func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session, agent parser
 	}
 	// A rebuild compares the copies it reads with each other. The archive
 	// decides only for a longer copy that the rebuild does not read.
-	return e.archiveStore == nil || !e.rebuildReads(agent, *stored.FilePath), nil
+	return e.archiveStore == nil || !e.rebuildReads(ctx, agent, *stored.FilePath), nil
 }
 
-// rebuildReads reports whether the file at a stored path is in a configured
-// folder and can be read.
-func (e *Engine) rebuildReads(agent parser.AgentType, stored string) bool {
+// rebuildReads reports whether discovery finds the file at a stored path in a
+// configured folder and can read it with the metadata next to it.
+func (e *Engine) rebuildReads(ctx context.Context, agent parser.AgentType, stored string) bool {
 	if e.pathRewriter != nil {
 		if e.storedPathResolver == nil {
 			return false
@@ -399,16 +399,24 @@ func (e *Engine) rebuildReads(agent parser.AgentType, stored string) bool {
 		}
 		stored = local
 	}
-	if !slices.ContainsFunc(e.sources().agentDirs[agent], func(root string) bool {
-		return root != "" && samePathOrDescendant(stored, filepath.Clean(root))
+	roots, factory := e.sources().agentDirs[agent], e.sources().providerFactories[agent]
+	if factory == nil {
+		return false
+	}
+	provider := factory.NewProvider(parser.ProviderConfig{Roots: roots})
+	source, found, err := provider.FindSource(ctx, parser.FindSourceRequest{StoredFilePath: stored})
+	if err != nil || !found {
+		return false
+	}
+	// The lookup also finds files of folders that are no longer configured.
+	file, ok := source.Opaque.(parser.JSONLSource)
+	if !ok || !slices.ContainsFunc(roots, func(root string) bool {
+		return root != "" && filepath.Clean(root) == file.Root
 	}) {
 		return false
 	}
-	file, err := os.Open(stored)
-	if err != nil {
-		return false
-	}
-	return file.Close() == nil
+	_, err = provider.Fingerprint(ctx, source)
+	return err == nil
 }
 
 // longerCopySkipKey carries the size as a source hash, so an entry for another

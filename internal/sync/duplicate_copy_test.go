@@ -165,6 +165,65 @@ func TestResyncKeepsLongerCopyFromRemovedRoot(t *testing.T) {
 	}
 }
 
+// A rebuild can fail to read the longer copy although its file is on disk
+// below a configured folder.
+func TestResyncKeepsLongerQwenCopyItCannotRead(t *testing.T) {
+	t.Parallel()
+	const id = "0198c0de-0000-7000-8000-000000004720"
+	const other = "0198c0de-0000-7000-8000-000000004721"
+	const chat, child = "project/chats/" + id + ".jsonl", "project/subagents/" + id + "/agent-one.jsonl"
+	write := func(t *testing.T, root, name, id string, prompts int) string {
+		t.Helper()
+		var lines strings.Builder
+		for i := range prompts {
+			fmt.Fprintf(&lines, `{"uuid":"u%d","sessionId":%q,"timestamp":"2026-01-01T00:00:00Z","type":"user","cwd":"/workspace/app","message":{"role":"user","parts":[{"text":"prompt %d"}]}}`+"\n", i, id, i)
+		}
+		path := filepath.Join(root, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(lines.String()), 0o600))
+		return path
+	}
+	for _, tc := range []struct {
+		name, path, session string
+		hide                func(t *testing.T, live, path string) (root string)
+	}{
+		{"folder above the sessions configured", chat, "qwen:" + id, func(_ *testing.T, live, _ string) string {
+			return filepath.Dir(live)
+		}},
+		{"unreadable subagent metadata", child, "qwen:" + id + ":subagent:agent-one", func(t *testing.T, live, path string) string {
+			if os.Geteuid() <= 0 {
+				t.Skip("needs file permissions that apply to the current user")
+			}
+			meta := strings.TrimSuffix(path, ".jsonl") + ".meta.json"
+			require.NoError(t, os.WriteFile(meta, []byte("{}"), 0o600))
+			require.NoError(t, os.Chmod(meta, 0))
+			return live
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			live, backup := filepath.Join(t.TempDir(), "projects"), t.TempDir()
+			path := write(t, live, tc.path, id, 8)
+			write(t, backup, tc.path, id, 2)
+			// A rebuild that saves nothing is dropped, so it needs another session.
+			write(t, backup, "project/chats/"+other+".jsonl", other, 1)
+			database := openTestDB(t)
+			resync := func(roots ...string) int {
+				engine := NewEngine(t.Context(), database, EngineConfig{
+					AgentDirs: map[parser.AgentType][]string{parser.AgentQwen: roots}, Machine: "local",
+				})
+				t.Cleanup(engine.Close)
+				stats := engine.ResyncAll(t.Context(), nil)
+				assert.False(t, stats.Aborted, "%v", stats.Warnings)
+				engine.Close()
+				return len(messageContents(t, database, tc.session))
+			}
+			require.Equal(t, 8, resync(live, backup))
+			assert.Equal(t, 8, resync(tc.hide(t, live, path), backup))
+		})
+	}
+}
+
 // A file that did not change is not parsed again, whether its copy won or lost.
 func TestSyncParsesUnchangedCopiesOnce(t *testing.T) {
 	t.Parallel()
