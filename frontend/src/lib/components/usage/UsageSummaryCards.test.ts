@@ -361,9 +361,7 @@ describe("UsageSummaryCards", () => {
       await tick();
 
       expect(cardValue("Copilot AI Credits")).toBe("0");
-      expect(cardSub("Copilot AI Credits")).toBe(
-        "Partial: no rate for demo-preview",
-      );
+      expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview");
     },
   );
 
@@ -378,9 +376,7 @@ describe("UsageSummaryCards", () => {
     component = mount(UsageSummaryCards, { target: document.body });
     await tick();
 
-    expect(cardSub("Copilot AI Credits")).toBe(
-      "Partial: no rate for demo-preview, demo-mini",
-    );
+    expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview, demo-mini");
   });
 
   it("labels uncached input and adds total input", async () => {
