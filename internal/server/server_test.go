@@ -7115,7 +7115,6 @@ func TestUploadSession_BlockedToolResult(t *testing.T) {
 // quotes in file names, so there the quoted text is not the folder.
 func TestSettingsAcceptPathsCopiedFromWindows(t *testing.T) {
 	t.Parallel()
-	te := setup(t)
 	folder := t.TempDir()
 	windows := runtime.GOOS == "windows"
 	quoted, err := json.Marshal(` "` + folder + `" `)
@@ -7131,6 +7130,8 @@ func TestSettingsAcceptPathsCopiedFromWindows(t *testing.T) {
 		"agent home":        `{"agent_homes":{"codex":[%s]}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			te := setup(t)
 			w := te.put(t, "/api/v1/settings", fmt.Sprintf(body, quoted))
 			// An agent home need not be absolute, so it is saved as typed.
 			if !windows && name != "agent home" {
@@ -7162,6 +7163,8 @@ func TestSettingsAcceptPathsCopiedFromWindows(t *testing.T) {
 	// The settings screen removes a folder by its text, so a second copy
 	// of a listed folder must not get its own row.
 	t.Run("project folder listed twice", func(t *testing.T) {
+		t.Parallel()
+		te := setup(t)
 		second := folder + " "
 		if windows {
 			second = `"` + folder + `"`
@@ -7179,6 +7182,8 @@ func TestSettingsAcceptPathsCopiedFromWindows(t *testing.T) {
 	})
 
 	t.Run("worktree folder", func(t *testing.T) {
+		t.Parallel()
+		te := setup(t)
 		w := te.post(t, "/api/v1/settings/worktree-mappings",
 			fmt.Sprintf(`{"path_prefix":%s,"project":"app"}`, quoted))
 		assertStatus(t, w, http.StatusCreated)
