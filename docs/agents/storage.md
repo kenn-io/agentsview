@@ -1562,7 +1562,9 @@ Edits and Recent Reads from one covering index. Triggers on `tool_calls` and
 `messages` keep it current. The one-time copy of existing calls commits in
 batches and saves its position, so it releases the writer between batches and
 resumes after a stop. Both views use the older query described above until it
-finishes and `idx_sessions_file_activity` exists.
+finishes and `idx_sessions_file_activity` exists; project-filtered requests
+narrow sessions first and join `tool_call_files` through
+`idx_tool_calls_session_category` when that index also exists.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics

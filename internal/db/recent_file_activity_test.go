@@ -19,6 +19,7 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 	for _, tc := range []struct{ name, category, project string }{
 		{"edits", "", ""},
 		{"reads", "Read", ""},
+		{"edits_whitespace_project", "", " "},
 		{"edits_project", "", "alpha"},
 		{"reads_project", "Read", "alpha"},
 	} {
@@ -33,8 +34,15 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			check := func(query string, args ...any) {
 				t.Helper()
 				plan := queryPlanOf(t, d, query, args...)
-				assert.Contains(t, plan, "USING COVERING INDEX idx_tool_call_files_activity")
-				assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_file_activity")
+				if strings.TrimSpace(tc.project) != "" {
+					assert.Contains(t, plan, "SEARCH s USING INDEX idx_sessions_project")
+					assert.Contains(t, plan, "SEARCH tc_idx USING COVERING INDEX idx_tool_calls_session_category")
+					assert.Contains(t, plan, "SEARCH tc USING INTEGER PRIMARY KEY")
+					assert.NotContains(t, plan, "SCAN tool_calls")
+				} else {
+					assert.Contains(t, plan, "USING COVERING INDEX idx_tool_call_files_activity")
+					assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_file_activity")
+				}
 				assert.NotRegexp(t, `(SEARCH|SCAN) m\b`, plan)
 			}
 			err := ResolveActivityPaths(t.Context(), p, dialect, func(ctx context.Context, q string, args ...any) (*sql.Rows, error) {
@@ -46,7 +54,7 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
 			check(query, b.Args()...)
 
-			if tc.project == "" {
+			if strings.TrimSpace(tc.project) == "" {
 				dialect.fileActivityCopy = false
 				b = NewQueryBuilder(dialect, 0)
 				query = BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
@@ -354,17 +362,32 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 
 	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha,beta"})
 	require.NoError(t, err)
-	assert.Len(t, res.Files, 2)
+	require.Len(t, res.Files, 2)
+	assert.ElementsMatch(t, []string{"a.go", "b.go"}, []string{res.Files[0].FilePath, res.Files[1].FilePath})
 
 	seedEdit(t, d, ",", "sComma", 1, 0, "comma.go", "2026-06-24T10:00:00Z")
 	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: ","})
 	require.NoError(t, err)
 	require.Len(t, res.Files, 1)
 	assert.Equal(t, ",", res.Files[0].Project)
+	assert.Equal(t, "comma.go", res.Files[0].FilePath)
 
 	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: " "})
 	require.NoError(t, err)
-	assert.Len(t, res.Files, 3)
+	require.Len(t, res.Files, 3)
+	assert.ElementsMatch(t, []string{"a.go", "b.go", "comma.go"}, []string{res.Files[0].FilePath, res.Files[1].FilePath, res.Files[2].FilePath})
+
+	// Explicit category + project exercises both ON and WHERE placeholders.
+	require.NoError(t, d.InsertMessages(ctx, []Message{{
+		SessionID: "sAlpha", Ordinal: 2, Role: "assistant", Content: "[Read: r.go]", ContentLength: 12,
+		Timestamp: "2026-06-24T10:05:00Z", HasToolUse: true,
+		ToolCalls: []ToolCall{{SessionID: "sAlpha", ToolName: "Read", Category: "Read", FilePath: "r.go", CallIndex: 0}},
+	}}))
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha", Category: "Read"})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, "alpha", res.Files[0].Project)
+	assert.Equal(t, "r.go", res.Files[0].FilePath)
 
 	// Project filters read the copy when it is ready.
 	_, err = d.getWriter().Exec(ctx, "DELETE FROM tool_call_files")
@@ -377,6 +400,34 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
 	require.NoError(t, err)
 	require.Empty(t, res.Files)
+
+	// Without tool_call_files_v1, project-filtered queries fall back to tool_calls.
+	_, err = d.getWriter().Exec(ctx, "DELETE FROM stats WHERE key = 'tool_call_files_v1'")
+	require.NoError(t, err)
+
+	res, err = d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, "alpha", res.Files[0].Project)
+	assert.Equal(t, "a.go", res.Files[0].FilePath)
+}
+
+func TestRecentFileActivityProjectFilterWithoutSessionCategoryIndex(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+
+	seedEdit(t, d, "alpha", "sAlpha", 1, 0, "a.go", "2026-06-24T10:00:00Z")
+	seedEdit(t, d, "beta", "sBeta", 1, 0, "b.go", "2026-06-24T10:00:00Z")
+
+	_, err := d.getWriter().Exec(ctx, "DROP INDEX idx_tool_calls_session_category")
+	require.NoError(t, err)
+
+	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 1)
+	assert.Equal(t, "alpha", res.Files[0].Project)
+	assert.Equal(t, "a.go", res.Files[0].FilePath)
 }
 
 func TestRecentFileActivitySearchFilter(t *testing.T) {
