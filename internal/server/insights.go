@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/danielgtaylor/huma/v2"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -119,20 +122,31 @@ func normalizeCannedSessionFilters(
 	return filters, "", true
 }
 
+// insightStderrMaxBytes bounds the stderr shown in a generation error.
+const insightStderrMaxBytes = 1000
+
+// noReasonRE matches a CLI failure that names no reason of its own, including
+// the Gemini and Codex parsers' stand-in for a stream error with no message.
+var noReasonRE = regexp.MustCompile(`(failed(: exit status \S+| with empty result)|: (codex )?stream error\)?)$`)
+
 func insightGenerateClientMessage(
 	agent string, err error,
 ) string {
 	if err == nil {
 		return agent + " generation failed"
 	}
-	msg := err.Error()
-	// Strip stderr dump after newline for the short client message; full details
-	// are in the log stream.
-	if idx := strings.Index(msg, "\nstderr:"); idx > 0 {
-		msg = msg[:idx]
-	}
-	if idx := strings.Index(msg, "\nraw:"); idx > 0 {
-		msg = msg[:idx]
+	// Strip stderr and raw output dumps. A raw line inside stderr is part of
+	// it, so split off stderr first.
+	msg, stderr, _ := strings.Cut(err.Error(), "\nstderr:")
+	msg, _, _ = strings.Cut(msg, "\nraw:")
+	// An invalid byte can swallow the start of a color code.
+	stderr = strings.TrimSpace(ansi.Strip(strings.ToValidUTF8(stderr, "")))
+	// Keep the end, where the reason follows any warnings. The cut can split a
+	// character, and invalid UTF-8 drops the whole error event.
+	excerpt := stringutil.SanitizeUTF8(
+		stderr[max(0, len(stderr)-insightStderrMaxBytes):])
+	if excerpt != "" && noReasonRE.MatchString(msg) {
+		msg += "\n" + excerpt
 	}
 	return msg
 }
