@@ -1,85 +1,26 @@
-package db
+// Package trigrampack shortens text without losing any sequence that SQLite's
+// trigram tokenizer finds in it.
+package trigrampack
 
 import (
 	"math/bits"
-	"runtime"
 	"slices"
 	"strings"
-	"sync"
 )
 
 const (
-	// trigramSuperNode is the virtual balancing vertex in the 128x128 ASCII
+	// superNode is the virtual balancing vertex in the 128x128 ASCII
 	// bigram De Bruijn graph (vertices 0..16383 represent folded 2-byte prefixes).
-	trigramSuperNode uint16 = 16384
+	superNode uint16 = 16384
 
-	// trigramTrailSeparator separates disconnected trails and non-ASCII trigrams.
+	// trailSeparator separates disconnected trails and non-ASCII trigrams.
 	// Using two 0x01 bytes keeps middle bridge trigrams in at most 2*128 keys
 	// (x\x01\x01 and \x01\x01y) rather than 128*128 (x\x01y), which reduces FTS5
 	// hash table pressure and index size.
-	trigramTrailSeparator = "\x01\x01"
-
-	// trigramPackMaxWorkers bounds parallel packing goroutines so memory stays
-	// small (each worker holds ~300 KiB of scratch tables).
-	trigramPackMaxWorkers = 8
+	trailSeparator = "\x01\x01"
 )
 
-type toolSubstringRow struct {
-	id      int64
-	content string
-}
-
-// toolSubstringBuilder holds reusable per-worker trigram packing state across
-// batches of a tool substring index build. Callers discard it when the build
-// finishes so scratch memory is not retained.
-type toolSubstringBuilder struct {
-	packers      []*trigramPacker
-	raisedConfig [3]bool
-}
-
-func newToolSubstringBuilder() *toolSubstringBuilder {
-	return &toolSubstringBuilder{}
-}
-
-func (b *toolSubstringBuilder) ensurePackers(n int) {
-	for len(b.packers) < n {
-		b.packers = append(b.packers, newTrigramPacker())
-	}
-}
-
-// packRows deduplicates trigrams for each row in parallel.
-func (b *toolSubstringBuilder) packRows(rows []toolSubstringRow) []string {
-	out := make([]string, len(rows))
-	if len(rows) == 0 {
-		return out
-	}
-	if len(rows) == 1 {
-		b.ensurePackers(1)
-		out[0] = b.packers[0].pack(rows[0].content)
-		return out
-	}
-	workers := min(runtime.GOMAXPROCS(0), trigramPackMaxWorkers, len(rows))
-	b.ensurePackers(workers)
-	jobs := make(chan int, len(rows))
-	for i := range rows {
-		jobs <- i
-	}
-	close(jobs)
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for w := range workers {
-		go func(pk *trigramPacker) {
-			defer wg.Done()
-			for idx := range jobs {
-				out[idx] = pk.pack(rows[idx].content)
-			}
-		}(b.packers[w])
-	}
-	wg.Wait()
-	return out
-}
-
-// trigramPacker compresses a document into a shorter string containing every
+// Packer compresses a document into a shorter string containing every
 // 3-character sequence SQLite's FTS5 trigram tokenizer extracts from the input.
 //
 // Because tool_*_trigram_fts uses detail='none' and content=”, contentless_delete=1,
@@ -87,12 +28,12 @@ func (b *toolSubstringBuilder) packRows(rows []toolSubstringRow) []string {
 // documents on delete. Packing unique ASCII trigrams with Hierholzer's algorithm
 // over a super-node-balanced De Bruijn graph eliminates duplicate trigram
 // tokenization inside SQLite while minimizing separator overhead.
-type trigramPacker struct {
+type Packer struct {
 	bitset      []uint64 // 16384 * 2 uint64s = 256 KiB; vertex u=(c0<<7)|c1, bit c2 in 0..127
 	inDeg       []uint8  // 16384 bytes
 	outDeg      []uint8  // 16384 bytes
-	superIn     []uint8  // virtual edges v -> trigramSuperNode
-	superOut    []uint16 // virtual edges trigramSuperNode -> u
+	superIn     []uint8  // virtual edges v -> superNode
+	superOut    []uint16 // virtual edges superNode -> u
 	seenVert    []uint64 // 16384/64 = 256 uint64s
 	active      []uint16 // vertices touched in current document
 	stack       []uint16 // Hierholzer DFS stack
@@ -101,8 +42,10 @@ type trigramPacker struct {
 	nonASCIIOut []string
 }
 
-func newTrigramPacker() *trigramPacker {
-	return &trigramPacker{
+// New returns a packer. It holds about 300 KiB of scratch tables and is not safe
+// for concurrent use.
+func New() *Packer {
+	return &Packer{
 		bitset:   make([]uint64, 16384*2),
 		inDeg:    make([]uint8, 16384),
 		outDeg:   make([]uint8, 16384),
@@ -116,7 +59,7 @@ func newTrigramPacker() *trigramPacker {
 	}
 }
 
-func (p *trigramPacker) markActive(v uint16) {
+func (p *Packer) markActive(v uint16) {
 	w := v >> 6
 	m := uint64(1) << (v & 63)
 	if p.seenVert[w]&m == 0 {
@@ -125,7 +68,7 @@ func (p *trigramPacker) markActive(v uint16) {
 	}
 }
 
-func (p *trigramPacker) addASCII(b0, b1, b2 byte) bool {
+func (p *Packer) addASCII(b0, b1, b2 byte) bool {
 	if b0 >= 'A' && b0 <= 'Z' {
 		b0 += 'a' - 'A'
 	}
@@ -150,8 +93,8 @@ func (p *trigramPacker) addASCII(b0, b1, b2 byte) bool {
 	return true
 }
 
-func (p *trigramPacker) nextEdge(u uint16) (uint16, bool) {
-	if u == trigramSuperNode {
+func (p *Packer) nextEdge(u uint16) (uint16, bool) {
+	if u == superNode {
 		if len(p.superOut) == 0 {
 			return 0, false
 		}
@@ -174,7 +117,7 @@ func (p *trigramPacker) nextEdge(u uint16) (uint16, bool) {
 	}
 	if p.superIn[u] > 0 {
 		p.superIn[u]--
-		return trigramSuperNode, true
+		return superNode, true
 	}
 	return 0, false
 }
@@ -200,9 +143,9 @@ func nextTrigramChar(s string, i int) (start, end int, ok bool) {
 	return i, end, true
 }
 
-// pack returns a string containing every trigram of s under SQLite FTS5's
+// Pack returns a string containing every trigram of s under SQLite FTS5's
 // trigram tokenizer, or s itself if packing does not shrink it by at least 25%.
-func (p *trigramPacker) pack(s string) string {
+func (p *Packer) Pack(s string) string {
 	n := len(s)
 	if n < 3 {
 		return s
@@ -281,7 +224,7 @@ func (p *trigramPacker) pack(s string) string {
 	}
 
 	var out strings.Builder
-	out.Grow(uniqueASCII + len(p.superOut)*(2+len(trigramTrailSeparator)) + uniqueNonASCII*6 + 64)
+	out.Grow(uniqueASCII + len(p.superOut)*(2+len(trailSeparator)) + uniqueNonASCII*6 + 64)
 
 	emitTour := func(start uint16) {
 		p.stack = p.stack[:0]
@@ -299,16 +242,16 @@ func (p *trigramPacker) pack(s string) string {
 		inTrail := false
 		for k, v := range slices.Backward(p.tour) {
 
-			if v == trigramSuperNode {
+			if v == superNode {
 				inTrail = false
 				continue
 			}
 			if !inTrail {
-				if k == 0 || p.tour[k-1] == trigramSuperNode {
+				if k == 0 || p.tour[k-1] == superNode {
 					continue
 				}
 				if out.Len() > 0 {
-					out.WriteString(trigramTrailSeparator)
+					out.WriteString(trailSeparator)
 				}
 				out.WriteByte(byte(v >> 7))
 				out.WriteByte(byte(v & 0x7f))
@@ -320,7 +263,7 @@ func (p *trigramPacker) pack(s string) string {
 	}
 
 	for len(p.superOut) > 0 {
-		emitTour(trigramSuperNode)
+		emitTour(superNode)
 	}
 	for _, u := range p.active {
 		for p.outDeg[u] > 0 {
@@ -336,7 +279,7 @@ func (p *trigramPacker) pack(s string) string {
 
 	for _, sl := range p.nonASCIIOut {
 		if out.Len() > 0 {
-			out.WriteString(trigramTrailSeparator)
+			out.WriteString(trailSeparator)
 		}
 		out.WriteString(sl)
 	}
