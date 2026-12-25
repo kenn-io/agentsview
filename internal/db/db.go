@@ -859,10 +859,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (271: interpret Aider history headers as local time.)
 // (272: record Gemini and Qwen skill names.)
 // (273: hide recorded Claude rewinds while retaining usage.)
-// (274: retain Copilot terminal results and decode CLI workspace titles.)
+// (274: recover Antigravity edit paths, Codex prompts, Zed mentions, and Copilot thinking.)
+// (275: retain Copilot terminal results and decode CLI workspace titles.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 274
+	dataVersion                         = 275
 )
 
 const archiveOnlyVersionBase = 1 << 20

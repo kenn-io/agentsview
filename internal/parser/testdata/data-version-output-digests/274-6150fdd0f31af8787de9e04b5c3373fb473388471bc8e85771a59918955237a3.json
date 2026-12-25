@@ -1,7 +1,7 @@
 {
   "version": 274,
   "bump": true,
-  "digest": "0ed3fc182b5ee2c7c2aa575f9a6e8dfc522cdc553ccbc4bd88c603e175ea32f3",
+  "digest": "6150fdd0f31af8787de9e04b5c3373fb473388471bc8e85771a59918955237a3",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -111,7 +111,6 @@
       "session-state/compact.jsonl": "2807892e42a90634b986f5d2f908b1f7256b300675f76c63628523ebf7403ae0",
       "session-state/cwd.jsonl": "b6396f3d6c9f04044e17370d33f8688303b023fbc95ddf3a307063cf3e4d3aca",
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
-      "session-state/named/events.jsonl": "8eb905778bd8fd3001be2ce167d233ff61c387180fc873e4df5c23027559bd83",
       "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
       "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
       "session-state/skills.jsonl": "2cb5d4b3e9348b86da6c8a6ed054b1d29fe994984c6bfda8d8feba26b23be8b0",
@@ -365,7 +364,6 @@
       "workspaceStorage/workspace-hash/chatSessions/links.json": "110aa368cd5882e569e1e73a7a12e0137af55d3371fdc36f0044a3e5c860a7a9",
       "workspaceStorage/workspace-hash/chatSessions/rewind.jsonl": "b22e6325e92fe021f153c22532315a2b84f79572334e8327bae5d3b205dcdb0b",
       "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52",
-      "workspaceStorage/workspace-hash/chatSessions/terminal.json": "2cdfa2107820230c6036933e8da3673f9948dec0ba071baac8aeb52aa262a155",
       "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018"
     },
     "warp": {
@@ -382,7 +380,7 @@
       "db/db.sqlite#session-tools": "6df72e79b1b4ebf4d66008dafeb4da448b9a39eec745393725293ad983cf37ca"
     },
     "zed": {
-      "threads/threads.db": "a7f331a68dcf7fa59a2ec4fee77dc57749052830610840dfaaff11840474ca8d"
+      "threads/threads.db": "d44760eb88240cb506231b01d24be0ae4a3f8b272170f362de56a00921316b85"
     },
     "zencoder": {
       "abc-123-def.jsonl": "598c1e5975e7a33800f03e599ec90fffdfa4e8dcdefac22ca1380df258d74322",

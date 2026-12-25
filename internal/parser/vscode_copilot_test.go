@@ -292,7 +292,7 @@ func TestVSCodeCopilotInlineReferences(t *testing.T) {
 
 func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
 	ref := jsontext.Value(`{"kind":"inlineReference","inlineReference":{"name":"load_config"}}`)
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte("{\"value\":\"```py\\n\"}"),
 		ref,
 		[]byte("{\"value\":\"()\\n```\\nCall `\"}"),
@@ -304,7 +304,7 @@ func TestVSCodeCopilotInlineReferenceInCode(t *testing.T) {
 }
 
 func TestVSCodeCopilotInlineReferenceAfterStrayBacktick(t *testing.T) {
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte("{\"value\":\"Press the ` key.\\n\\nOpen \"}"),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/src/__init__.py"}}`),
 	})
@@ -312,7 +312,7 @@ func TestVSCodeCopilotInlineReferenceAfterStrayBacktick(t *testing.T) {
 }
 
 func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","inlineReference":{"uri":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"},"range":{"startLineNumber":2}}}`),
 		[]byte(`{"value":" in "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"path":"/c:/src/config.py","fsPath":"c:\\src\\config.py"}}`),
@@ -321,7 +321,7 @@ func TestVSCodeCopilotInlineReferenceWindowsPaths(t *testing.T) {
 }
 
 func TestVSCodeCopilotInvalidResponseNames(t *testing.T) {
-	text, calls := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, calls := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"value":"Read ","name":42}`),
 		[]byte(`{"kind":"inlineReference","name":42,"inlineReference":{"path":"/src/a.py"}}`),
 		[]byte(`{"value":" and "}`),
@@ -334,7 +334,7 @@ func TestVSCodeCopilotInvalidResponseNames(t *testing.T) {
 }
 
 func TestVSCodeCopilotInlineReferenceLabels(t *testing.T) {
-	text, _ := parseVSCodeCopilotResponse([]jsontext.Value{
+	text, _, _ := parseVSCodeCopilotResponse([]jsontext.Value{
 		[]byte(`{"kind":"inlineReference","name":"alias","inlineReference":{"name":"original","location":{"uri":{"path":"/src/config.py"}}}}`),
 		[]byte(`{"value":" in "}`),
 		[]byte(`{"kind":"inlineReference","inlineReference":{"external":"file:///src/config.py"}}`),
@@ -1633,6 +1633,42 @@ func TestVSCodeCopilotRequestSourceIdentity(t *testing.T) {
 	}
 }
 
+func TestParseVSCodeCopilotSession_Thinking(t *testing.T) {
+	const data = `{"version":3,"sessionId":"thinking","requests":[
+		{"message":{"text":"Which option?"},"response":[
+			{"kind":"thinking","value":"Reject cormorant."},
+			{"kind":"thinking","value":["Check ","gannet."]},
+			{"value":"Use gannet."}
+		]},
+		{"message":{"text":"Why?"},"response":[
+			{"kind":"thinking","value":""},
+			{"kind":"thinking","value":[]},
+			{"kind":"thinking","id":"boundary"},
+			{"value":"It fits."}
+		]},
+		{"message":{"text":"Are you sure?"},"response":[
+			{"kind":"thinking","value":"Recheck."}
+		]}
+	]}`
+	path := filepath.Join(t.TempDir(), "chat.json")
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+	_, msgs, err := parseVSCodeCopilotTestSession(t, path, "proj", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 6)
+	const content = "[Thinking]\nReject cormorant.\n\nCheck gannet.\n[/Thinking]\n\nUse gannet."
+	assert.Equal(t, content, msgs[1].Content)
+	assert.Equal(t, len(content), msgs[1].ContentLength)
+	assert.Equal(t, new("Use gannet."), msgs[1].DialogueText)
+	assert.True(t, msgs[1].HasThinking)
+	assert.Equal(t, "Reject cormorant.\n\nCheck gannet.", msgs[1].ThinkingText)
+	assert.Equal(t, "It fits.", msgs[3].Content)
+	assert.False(t, msgs[3].HasThinking)
+	assert.Empty(t, msgs[3].ThinkingText)
+	assert.Equal(t, "[Thinking]\nRecheck.\n[/Thinking]", msgs[5].Content)
+	assert.Equal(t, new(""), msgs[5].DialogueText)
+	assert.Equal(t, "Recheck.", msgs[5].ThinkingText)
+}
+
 func TestVSCodeCopilotTerminalResults(t *testing.T) {
 	for _, tc := range []struct{ data, status, content string }{
 		{`"terminalCommandOutput":{"text":"\u001b[31mfail\u001b[0m\u001b[3Chere\r\n"},"terminalCommandState":{"exitCode":1}`, "errored", "fail   here\n"},
@@ -1642,7 +1678,7 @@ func TestVSCodeCopilotTerminalResults(t *testing.T) {
 		{`"terminalCommandState":{}`, "", ""},
 	} {
 		raw := jsontext.Value(`{"kind":"toolInvocationSerialized","toolId":"copilot_runInTerminal","toolCallId":"call","toolSpecificData":{"kind":"terminal",` + tc.data + `}}`)
-		_, calls := parseVSCodeCopilotResponse([]jsontext.Value{raw})
+		_, _, calls := parseVSCodeCopilotResponse([]jsontext.Value{raw})
 		require.Len(t, calls, 1)
 		if tc.status == "" && tc.content == "" {
 			assert.Empty(t, calls[0].ResultEvents)

@@ -1231,6 +1231,19 @@ func TestDetectTerminalWindows(t *testing.T) {
 	require.EqualError(t, err, "cmd.exe not found")
 }
 
+func TestDetectTerminalFindsProgramMissingFromPathOnWindows(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("PATH is only refreshed on Windows")
+	}
+	t.Setenv("PATH", t.TempDir())
+
+	bin, _, _, err := detectTerminal("x", "", config.TerminalConfig{
+		Mode: "custom", CustomBin: "powershell.exe",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "powershell.exe", strings.ToLower(filepath.Base(bin)))
+}
+
 func TestResumeCommandQuotedAppliesQuote(t *testing.T) {
 	t.Parallel()
 	quote := func(v string) string { return "<" + v + ">" }

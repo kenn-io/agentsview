@@ -24,9 +24,9 @@ func SeedHourlyParity(t *testing.T, local *db.DB, prefix string) {
 	require.NoError(t, local.UpsertModelPricing([]db.ModelPricing{
 		{
 			ModelPattern: "claude-hourly", InputPerMTok: money.Money{Microdollars: 3_000_000},
-			OutputPerMTok: money.Money{Microdollars: 15_000_000},
+			OutputPerMTok:        money.Money{Microdollars: 15_000_000},
 			CacheCreationPerMTok: money.Money{Microdollars: 3_750_000},
-			CacheReadPerMTok: money.Money{Microdollars: 300_000},
+			CacheReadPerMTok:     money.Money{Microdollars: 300_000},
 		},
 		{ModelPattern: "copilot-hourly", InputPerMTok: money.Money{Microdollars: 1_000_000}, OutputPerMTok: money.Money{Microdollars: 3_000_000}},
 		{ModelPattern: "cursor-hourly", InputPerMTok: money.Money{Microdollars: 2_000_000}, OutputPerMTok: money.Money{Microdollars: 6_000_000}},

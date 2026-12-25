@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1331,4 +1332,48 @@ func TestSyncEngineAntigravityCLI_ToolOutputsPairWithCalls(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Equal(t, 1, sess.UserMessageCount)
+}
+
+func TestAntigravityCLIRecentEdits(t *testing.T) {
+	const id = "04385df3-99c4-4772-81a9-24fb6508046a"
+	root := t.TempDir()
+	convDir := filepath.Join(root, "conversations")
+	require.NoError(t, os.MkdirAll(convDir, 0o755))
+	copyAntigravityCLITestSchemaTemplate(t, filepath.Join(convDir, id+".db"))
+	testjsonl.WriteAntigravityBrainTranscript(t, root, id, `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-03T12:00:00Z","content":"Update settings"}
+{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T12:01:00Z","tool_calls":[{"name":"edit_file","args":{"Path":"\"\\/demo\\/review\\/first.ini\""}},{"name":"write_file","args":{"Path":"\u0060settings.ini\u0060"}},{"name":"replace_file_content","args":{"TargetFile":"/demo/review/third.ini"}},{"name":"write_to_file","args":{"TargetFile":"/demo/review/fourth.ini"}},{"name":"edit_file","args":{"file_path":"\"literal.ini\""}}]}
+`)
+	ctx := t.Context()
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
+		t.Run(string(policy), func(t *testing.T) {
+			engine, archive := newAntigravitySummaryEngine(t, parser.AgentAntigravityCLI, root, policy)
+			require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+			engine.Close()
+
+			// Version 240 stored these calls without paths, and transcript archives dropped the arguments.
+			require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path=NULL; UPDATE sessions SET data_version=240; PRAGMA user_version=240`)
+				return err
+			}))
+			path := archive.Path()
+			require.NoError(t, archive.Close())
+			upgraded, err := db.OpenIsolatedWithArchiveContent(ctx, path, policy)
+			require.NoError(t, err)
+			t.Cleanup(func() { upgraded.Close() })
+			reparse := sync.NewEngine(ctx, upgraded, sync.EngineConfig{
+				AgentDirs: map[parser.AgentType][]string{parser.AgentAntigravityCLI: {root}},
+				Machine:   "host-a", ArchiveContent: policy,
+			})
+			t.Cleanup(reparse.Close)
+			require.Equal(t, 1, reparse.SyncAll(ctx, nil).Synced)
+			result, err := upgraded.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: ".ini"})
+			require.NoError(t, err)
+			var paths []string
+			for _, file := range result.Files {
+				assert.Equal(t, "antigravity-cli:"+id, file.LastSessionID)
+				paths = append(paths, file.FilePath)
+			}
+			assert.ElementsMatch(t, []string{"/demo/review/first.ini", "`settings.ini`", "/demo/review/third.ini", "/demo/review/fourth.ini", `"literal.ini"`}, paths)
+		})
+	}
 }
