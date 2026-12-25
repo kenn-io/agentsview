@@ -621,10 +621,10 @@ ______________________________________________________________________
 
 Manage the writable SQLite server, which runs the web UI, API, session sync,
 and file watchers in a single process. `daemon start` launches the same server
-as `serve --background`, using your saved configuration and without opening a
-browser. You do not need a separate `serve` command. Unlike
-`serve --background`, which exits after `daemon_idle_timeout` when idle,
-`daemon start` stays running until you run `daemon stop`.
+as `serve --background`, using your saved configuration. You do not need a
+separate `serve` command. Unlike `serve --background`, which exits after
+`daemon_idle_timeout` when idle, `daemon start` stays running until you run
+`daemon stop`.
 
 ```bash
 agentsview daemon start
