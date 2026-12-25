@@ -367,6 +367,7 @@ func AssembleTiming(
 	}
 
 	out.PromptSkills = promptSkills(turns, callsByMsg)
+	boundaries := completedCallBoundaries(calls)
 	for _, t := range turns {
 		if !t.HasToolUse {
 			continue
@@ -376,9 +377,9 @@ func AssembleTiming(
 		if turnCalls == nil {
 			turnCalls = []CallTiming{}
 		}
-		if completedAt, ok := completedCallBoundary(calls, t.MessageID); ok {
-			if start, valid := timingTimestamp(t.Timestamp); valid && completedAt >= start {
-				v := completedAt - start
+		if completed := boundaries[t.MessageID]; completed.ok {
+			if start, valid := timingTimestamp(t.Timestamp); valid && completed.at >= start {
+				v := completed.at - start
 				t.DurationMs = &v
 			}
 		}
@@ -405,23 +406,26 @@ func AssembleTiming(
 	return out
 }
 
-func completedCallBoundary(calls []CallRow, messageID int64) (int64, bool) {
-	var boundary int64
-	matched := false
+type callBoundary struct {
+	at int64
+	ok bool
+}
+
+// completedCallBoundaries maps each message to the end of its last call. A
+// message with any call that lacks a closed interval has no boundary.
+func completedCallBoundaries(calls []CallRow) map[int64]callBoundary {
+	out := make(map[int64]callBoundary)
 	for _, call := range calls {
-		if call.MessageID != messageID {
-			continue
-		}
 		interval, ok := executionInterval(call)
-		if !ok {
-			return 0, false
+		held, seen := out[call.MessageID]
+		switch {
+		case !ok:
+			out[call.MessageID] = callBoundary{}
+		case !seen || held.ok && interval.end > held.at:
+			out[call.MessageID] = callBoundary{at: interval.end, ok: true}
 		}
-		if !matched || interval.end > boundary {
-			boundary = interval.end
-		}
-		matched = true
 	}
-	return boundary, matched
+	return out
 }
 
 func primaryTimingCategory(calls []CallTiming) string {
