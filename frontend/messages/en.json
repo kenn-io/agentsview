@@ -917,6 +917,7 @@
   "usage_summary_peak_day_tokens": "Peak Day",
   "usage_summary_cache_hit": "Cache Hit",
   "usage_summary_vs_prior": "{value} vs prior",
+  "usage_summary_excludes_unpriced": "Excludes unpriced: {models}",
   "usage_summary_cached_tokens": "{value} cached",
   "usage_summary_avg_day": "avg/day",
   "usage_hidden_cost": "+{value} hidden",
@@ -947,6 +948,7 @@
     }
   ],
   "usage_unattributed": "Unattributed",
+  "usage_unpriced": "Unpriced",
   "usage_cost_over_time_title": "Cost over time",
   "usage_tokens_over_time_title": "Tokens over time",
   "usage_cost_attribution_title": "Cost attribution",

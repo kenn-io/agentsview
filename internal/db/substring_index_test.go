@@ -254,9 +254,9 @@ func requireSubstringIndexIntact(t *testing.T, d *DB) {
 	}
 }
 
-// The index only narrows the rows LIKE checks, so every search must return
-// what a full scan returns: ASCII case folding, non-ASCII case kept
-// distinct, LIKE wildcards and quotes taken literally, patterns too short
+// The index only narrows the rows to check, so every search must return
+// what a full scan returns: ASCII and Unicode case folding,
+// LIKE wildcards and quotes taken literally, patterns too short
 // for the index, patterns longer than the trigram cap, and thinking text.
 func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 	oldBatch, oldThreshold, oldLimit := substringWalkFirstBatch, substringCandidateBatchThreshold, substringMaterializeLimit
@@ -293,8 +293,8 @@ func TestSearchContentSubstringIndexMatchesScan(t *testing.T) {
 		"deploy-window":  {{"message", 0}},
 		"100% complete_": {{"message", 1}},
 		`"ship it"`:      {{"message", 1}},
-		"\u00fcber":      {{"message", 3}},
-		"\u00dcBER":      {{"message", 2}},
+		"\u00fcber":      {{"message", 2}, {"message", 3}},
+		"\u00dcBER":      {{"message", 2}, {"message", 3}},
 		"ab":             {{"message", 4}},
 		"zebra-crossing": {{"thinking", 5}},
 		`Done: 100% complete_now and "ship it" twice`: {{"message", 1}},

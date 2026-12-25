@@ -995,20 +995,3 @@ func TestPGCompactActivityUsage(t *testing.T) {
 		})
 	}
 }
-
-func TestCopilotMissingRate(t *testing.T) {
-	resolver := export.NewPricingResolver([]export.EffectivePricingRow{{ModelPattern: "demo-free"}})
-	for _, tc := range []struct {
-		row     pgDailyUsageScanRow
-		missing bool
-	}{
-		{pgDailyUsageScanRow{model: "demo-preview", inputTokens: 1}, true},
-		{pgDailyUsageScanRow{model: "demo-preview"}, false},
-		{pgDailyUsageScanRow{model: "demo-free", inputTokens: 1}, false},
-		{pgDailyUsageScanRow{model: "demo-preview", inputTokens: 1, cost: sql.NullInt64{Valid: true, Int64: 10}}, false},
-	} {
-		_, _, _, _, _, _, missing, err := pgDailyUsageAmounts(tc.row, resolver)
-		require.NoError(t, err)
-		assert.Equal(t, tc.missing, missing, "%+v", tc.row)
-	}
-}

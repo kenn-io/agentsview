@@ -123,12 +123,6 @@ type Fact struct {
 	ActivityEligible         bool
 }
 
-// HasBillableUsage reports whether a catalog price could apply.
-func (f Fact) HasBillableUsage() bool {
-	return f.InputTokens != 0 || f.OutputTokens != 0 || f.ReasoningTokens != 0 ||
-		f.CacheCreationTokens != 0 || f.CacheReadTokens != 0 || f.WebSearchRequests != 0
-}
-
 // FromMessage returns a normalized fact for a usage- or activity-eligible row.
 func FromMessage(in MessageInput) (Fact, bool) {
 	tokenEligible := in.TokenUsage != "" && in.Model != "" &&

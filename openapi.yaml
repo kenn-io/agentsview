@@ -433,6 +433,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - agent
         - inputTokens
@@ -680,6 +682,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -1176,6 +1180,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - agent
         - inputTokens
@@ -1232,6 +1238,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -1782,6 +1790,10 @@ components:
           type: array
         totalCost:
           $ref: "#/components/schemas/MoneyMoney"
+        unpricedModels:
+          items:
+            type: string
+          type: array
       required:
         - date
         - inputTokens
@@ -2304,6 +2316,8 @@ components:
         outputTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - modelName
         - inputTokens
@@ -2478,6 +2492,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -4993,6 +5009,8 @@ components:
         totalTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
       required:
         - sessionId
         - displayName
@@ -6325,9 +6343,29 @@ components:
       required:
         - configured
       type: object
+    ImportPathRequest:
+      additionalProperties: false
+      properties:
+        path:
+          minLength: 1
+          type: string
+        replace:
+          items:
+            type: string
+          type: array
+        time_zone:
+          type: string
+        type:
+          type: string
+      required:
+        - type
+        - path
+      type: object
     ImporterImportRefusal:
       additionalProperties: false
       properties:
+        detail:
+          type: string
         reason:
           enum:
             - diverged
@@ -6665,6 +6703,8 @@ components:
           type: string
         project_key:
           type: string
+        unpriced:
+          type: boolean
       required:
         - project_key
         - project
@@ -8864,6 +8904,8 @@ components:
         totalTokens:
           format: int64
           type: integer
+        unpriced:
+          type: boolean
         value:
           type: string
       required:
@@ -9948,6 +9990,10 @@ components:
           type: string
         totals:
           $ref: "#/components/schemas/DbUsageTotals"
+        unpricedModels:
+          items:
+            type: string
+          type: array
         unsupportedUsage:
           $ref: "#/components/schemas/UnsupportedUsage"
       required:
@@ -18267,6 +18313,91 @@ paths:
                 $ref: "#/components/schemas/ApiErrorResponse"
           description: Gateway Timeout
       summary: Answer Claude.ai browser fetch
+      tags:
+        - Import
+  /api/v1/import/path:
+    post:
+      operationId: post-api-v1-import-path
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ImportPathRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            text/event-stream:
+              schema:
+                type: string
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Conflict
+        "422":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Unprocessable Entity
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Internal Server Error
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Not Implemented
+        "502":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Bad Gateway
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+          description: Gateway Timeout
+      summary: Import a chat export from a local path
       tags:
         - Import
   /api/v1/import/{platform}/sync:

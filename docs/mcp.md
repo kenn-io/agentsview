@@ -352,6 +352,8 @@ start, are left out by default, as `get_messages` leaves them out:
   never flagged, and it applies to `context` messages too.
 - `exclusions.system` reports whether the filter applied. When it empties a
   first page, an `excluded_system` hint counts the hidden matches.
+  If a session filter also hides the match, `excluded_combined` can suggest
+  both the session include flag and `exclude_system: false` in `retry_with`.
 - Set `exclude_system: false` to include system messages. A match or context
   message on one then reports `is_system: true`. The flag is omitted for
   ordinary conversation and for unflagged prefixed messages.

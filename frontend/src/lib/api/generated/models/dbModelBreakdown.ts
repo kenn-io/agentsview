@@ -10,4 +10,5 @@ export interface DbModelBreakdown {
   inputTokens: number;
   modelName: string;
   outputTokens: number;
+  unpriced?: boolean;
 }

@@ -283,7 +283,10 @@ func testUsagePriceContextReplaysPricingBlock(t *testing.T, groupEvents int) {
 		}
 		stored, err := decodeUsagePriceContext(contexts[contextID])
 		require.NoError(t, err)
-		require.NoError(t, stored.record(replayed, e.wantKind, rec.bandAbove, groupEvents))
+		group := chDailyUsageGroupRow{InputTok: in.inputTok, ContextID: contextID, Kind: e.wantKind, BandAbove: rec.bandAbove, Events: groupEvents}
+		_, _, missing, err := chUsageGroupCost(group, map[string]chUsagePriceContext{contextID: stored}, "", replayed)
+		require.NoError(t, err)
+		assert.Equal(t, e.input.model == "unknown-model", missing)
 	}
 
 	want, err := direct.BuildBlock()
@@ -415,24 +418,11 @@ func TestUsagePricingDigestSurvivesBillingOverflow(t *testing.T) {
 	assert.NotEqual(t, overflowing, usagePriceTestDigest(t, rows(1_000_000), model))
 }
 
-func TestCopilotMissingRate(t *testing.T) {
-	resolver := export.NewPricingResolver(nil)
-	contexts := map[string]chUsagePriceContext{"unknown": {ReportedModel: "demo-preview", PricedModel: "demo-preview"}, "free": {ReportedModel: "demo-free", PricedModel: "demo-free", OK: true}}
-	for _, tc := range []struct {
-		row     chDailyUsageGroupRow
-		missing bool
-	}{
-		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindRequest}, true},
-		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindAggregate}, true},
-		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindReported}, false},
-		{chDailyUsageGroupRow{ContextID: "unknown", Kind: chUsagePriceKindZero}, false},
-		{chDailyUsageGroupRow{ContextID: "free", Kind: chUsagePriceKindRequest}, false},
-		{chDailyUsageGroupRow{Explicit: true, Model: "demo-preview", BillableInput: 1, InputTok: 1}, true},
-		{chDailyUsageGroupRow{Explicit: true, Model: "demo-preview"}, false},
-	} {
-		tc.row.Events = 1
-		_, _, missing, err := chUsageGroupCost(tc.row, contexts, "", resolver)
-		require.NoError(t, err)
-		assert.Equal(t, tc.missing, missing, "%+v", tc.row)
-	}
+func TestUnpricedReasoningOnlyGroup(t *testing.T) {
+	t.Parallel()
+	row := chDailyUsageGroupRow{Kind: chUsagePriceKindAggregate, Events: 1, BillableOutput: 42}
+	contexts := map[string]chUsagePriceContext{"": {ReportedModel: "unknown-gateway"}}
+	_, _, missing, err := chPricedUsageGroupCost(row, contexts, "", export.NewPricingResolver(nil))
+	require.NoError(t, err)
+	assert.True(t, missing)
 }

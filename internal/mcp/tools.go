@@ -434,7 +434,7 @@ type sessionRow struct {
 	Name             string      `json:"name"`
 	StartedAt        string      `json:"started_at"`
 	EndedAt          string      `json:"ended_at"`
-	MessageCount     int         `json:"message_count" jsonschema:"Total stored messages for the session across all roles, including system messages. get_messages always drops system messages, so no roles filter makes its returned count match this; reconcile instead via message_count = returned + filtered summed over a full get_messages pagination sweep."`
+	MessageCount     int         `json:"message_count" jsonschema:"Total stored messages across all roles, including system messages. get_messages always drops system messages, so no roles filter makes its returned count match this; reconcile instead via message_count = returned + filtered summed over a full get_messages pagination sweep."`
 	UserMessageCount int         `json:"user_message_count" jsonschema:"Stored user-role messages, excluding those flagged as system-injected."`
 	OutputTokens     int64       `json:"output_tokens,omitempty"`
 	Outcome          string      `json:"outcome,omitempty"`
@@ -1240,10 +1240,11 @@ type searchContentIn struct {
 // contextMessage is a truncated view of a service-level db.Message, used
 // for search_content's inline context_before/context_after.
 type contextMessage struct {
-	Ordinal  int    `json:"ordinal"`
-	Role     string `json:"role"`
-	Content  string `json:"content"`
-	IsSystem bool   `json:"is_system,omitzero" jsonschema:"True for a system message."`
+	Truncated bool   `json:"truncated,omitzero"`
+	Ordinal   int    `json:"ordinal"`
+	Role      string `json:"role"`
+	Content   string `json:"content"`
+	IsSystem  bool   `json:"is_system,omitzero"`
 }
 
 // toContextMessages converts a match's context window. With excludeSystem it
@@ -1255,9 +1256,9 @@ func toContextMessages(msgs []db.Message, excludeSystem bool) []contextMessage {
 		if excludeSystem && (m.IsSystem || db.IsSystemPrefixed(m.Content, m.Role)) {
 			continue
 		}
-		content, _ := truncate(m.Content, contextMessageMaxChars)
+		content, truncated := truncate(m.Content, contextMessageMaxChars)
 		out = append(out, contextMessage{
-			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem,
+			Ordinal: m.Ordinal, Role: m.Role, Content: content, IsSystem: m.IsSystem, Truncated: truncated,
 		})
 	}
 	if len(out) == 0 {
