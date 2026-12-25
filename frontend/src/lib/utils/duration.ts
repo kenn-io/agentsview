@@ -16,3 +16,14 @@ export function formatDuration(ms: number): string {
   const m = Math.floor((ms % 3_600_000) / 60_000);
   return `${h}h ${m}m`;
 }
+
+/** Formats an analytics duration given in seconds. Rounds before splitting
+ * into minutes, so 119.6 reads "2m 0s" rather than "1m 60s". */
+export function formatSecondsDuration(sec: number): string {
+  if (sec <= 0) return "-";
+  if (sec < 1) return `${Math.round(sec * 1000)}ms`;
+  // From 59.95 up, toFixed(1) would print "60.0s".
+  if (sec < 59.95) return `${sec.toFixed(1)}s`;
+  const total = Math.round(sec);
+  return `${Math.floor(total / 60)}m ${total % 60}s`;
+}
