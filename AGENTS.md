@@ -92,9 +92,12 @@ handle their own toolchain setup.
 
 - Prefer the standard library over new dependencies, and keep emojis out of code
   and output so CLI, logs, and UI stay technical and predictable.
-- **Text truncation**: cut with `go.kenn.io/kit/textcut` (`PrefixBytes`,
-  `PrefixRunes`), which keeps whole characters. Use
-  `internal/stringutil.TruncateRunes` to add a suffix to a rune-limited cut.
+- **Text truncation**: in Go, cut to a byte or rune limit with
+  `go.kenn.io/kit/textcut` (`PrefixBytes`, `PrefixRunes`), which keeps whole
+  characters. Use `internal/stringutil.TruncateRunes` to add a suffix to a
+  rune-limited cut; its limit excludes the suffix. In the frontend, use
+  `truncate` from `frontend/src/lib/utils/format.ts`; its limit includes the
+  ellipsis.
 - **Go contexts**: any function that does I/O, queries a database, calls a
   process or service, sleeps, retries, or waits on a channel takes
   `ctx context.Context` first and forwards it. Cobra commands start from
