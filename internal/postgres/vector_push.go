@@ -499,8 +499,9 @@ func (s *Sync) skipVectorsOnPrivilegeError(err error, res *storage.VectorPushRes
 // that fail the filter are excluded from both paths entirely: they are neither
 // pushed, counted unchanged, evicted, nor counted as conflicts, mirroring the
 // session push's project scope so a filtered `pg push` never touches vector
-// state for out-of-scope sessions. Local candidates are scoped by their live
-// local project and PG-only eviction candidates by their PG project (see
+// state for out-of-scope sessions that PostgreSQL still has. State whose
+// PostgreSQL session is gone is stale and evicted whatever the filter says.
+// Local candidates are scoped by their live local project and PG-only eviction candidates by their PG project (see
 // vectorSessionsOutOfScope). Changed sessions in failedSessions are deferred
 // rather than pushed: their session-phase push failed, so sending newer
 // vectors would leave pgvector data ahead of the sessions/messages rows.
@@ -601,10 +602,13 @@ func (s *Sync) applyVectorDeltas(
 
 	var evict, foreign []string
 	for sessionID, st := range pgState {
-		if _, inLocal := local[sessionID]; inLocal {
+		_, skip := outOfScope[sessionID]
+		// A filter protects the vectors of a session that PostgreSQL still
+		// has. Once its row is gone, the vectors are stale.
+		if skip && st.sessionExists {
 			continue
 		}
-		if _, skip := outOfScope[sessionID]; skip {
+		if _, inLocal := local[sessionID]; inLocal && !skip {
 			continue
 		}
 		if _, failed := failedSessions[sessionID]; failed {

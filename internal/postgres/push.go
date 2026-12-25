@@ -362,6 +362,7 @@ func (s *Sync) pushWithOptions(
 		noteFull("the local archive lost its record of earlier pushes, as happens after a rebuild")
 	}
 	var reconciledScopeMoveIDs []string
+	var unclearedVectors int
 	var identityRefreshSessionIDs []string
 	// Keep the backfill marker scoped to target only; all other push
 	// state remains scoped by full effective sync state (including filter
@@ -622,7 +623,7 @@ func (s *Sync) pushWithOptions(
 				identityRefreshSessionIDs, candidate.ID,
 			)
 		}
-		reconciledScopeMoveIDs, scopeErr = s.reconcilePGProjectScopeMoves(
+		reconciledScopeMoveIDs, unclearedVectors, scopeErr = s.reconcilePGProjectScopeMoves(
 			ctx, markerID, legacyMarkerMachines, scopeMoveCandidates,
 		)
 		if scopeErr != nil {
@@ -886,6 +887,7 @@ func (s *Sync) pushWithOptions(
 			ctx, full || opts.FullVectors, vectorScope,
 			opts.LastReconciledVectorGeneration, nil, onProgress,
 		)
+		result.Vectors.SessionsUncleared = unclearedVectors
 		if err != nil {
 			return result, err
 		}
@@ -1076,6 +1078,7 @@ func (s *Sync) pushWithOptions(
 		ctx, full || opts.FullVectors, vectorScope,
 		opts.LastReconciledVectorGeneration, failedSessions, onProgress,
 	)
+	result.Vectors.SessionsUncleared = unclearedVectors
 	if err != nil {
 		return result, err
 	}
@@ -2642,14 +2645,17 @@ func (s *Sync) reconcilePGMissingSessions(
 	return nil
 }
 
+// reconcilePGProjectScopeMoves deletes this archive's PostgreSQL sessions that
+// moved to a project outside the filter. uncleared counts the deleted sessions
+// whose vectors this role may not remove.
 func (s *Sync) reconcilePGProjectScopeMoves(
 	ctx context.Context,
 	ownerMarker string,
 	legacyMarkerMachines []string,
 	changedSessions []db.Session,
-) ([]string, error) {
+) (deletedIDs []string, uncleared int, err error) {
 	if len(changedSessions) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	localSessions := make(map[string]db.Session, len(changedSessions))
 	changedIDs := make([]string, 0, len(changedSessions))
@@ -2663,7 +2669,7 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 		WHERE owner_marker = $1 AND id = ANY($2)`,
 		ownerMarker, changedIDs)
 	if err != nil {
-		return nil, fmt.Errorf(
+		return nil, 0, fmt.Errorf(
 			"listing changed pg sessions for scope reconciliation: %w", err,
 		)
 	}
@@ -2674,7 +2680,7 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 	for rows.Next() {
 		var id, project string
 		if err := rows.Scan(&id, &project); err != nil {
-			return nil, fmt.Errorf("scanning owned pg session for scope reconciliation: %w", err)
+			return nil, 0, fmt.Errorf("scanning owned pg session for scope reconciliation: %w", err)
 		}
 		if !db.ProjectMatchesPushScope(project, s.projects, s.excludeProjects) {
 			continue
@@ -2687,43 +2693,71 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating owned pg sessions for scope reconciliation: %w", err)
+		return nil, 0, fmt.Errorf("iterating owned pg sessions for scope reconciliation: %w", err)
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(staleIDs) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	sort.Strings(staleIDs)
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, fmt.Errorf("begin project-scope reconciliation: %w", err)
+		return nil, 0, fmt.Errorf("begin project-scope reconciliation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	// A legacy thread can still hold pins for an included page. Transfer
 	// them before the out-of-scope thread's deletion cascades to its curation.
 	if err := s.migrateCodexPages(ctx, tx, staleSessions, ownerMarker, legacyMarkerMachines); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	// Another machine can take over a session after the listing above, so only
 	// the rows that this delete removed lose their links and vectors.
 	deleted, err := deleteOwnedPGSessions(ctx, tx, ownerMarker, staleIDs)
 	if err != nil {
-		return nil, fmt.Errorf("deleting pg sessions that moved out of scope: %w", err)
+		return nil, 0, fmt.Errorf("deleting pg sessions that moved out of scope: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
-		return nil, fmt.Errorf("deleting commit links of pg sessions that moved out of scope: %w", err)
+		return nil, 0, fmt.Errorf("deleting commit links of pg sessions that moved out of scope: %w", err)
 	}
-	for _, id := range deleted {
-		if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
-			return nil, err
-		}
+	cleared, err := clearScopeMoveVectors(ctx, tx, deleted)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !cleared {
+		uncleared = len(deleted)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit project-scope reconciliation: %w", err)
+		return nil, 0, fmt.Errorf("commit project-scope reconciliation: %w", err)
 	}
-	return deleted, nil
+	return deleted, uncleared, nil
+}
+
+// clearScopeMoveVectors removes the vectors of sessions that tx just deleted.
+// It reports false when the role has no rights on the vector tables: such a
+// role can still push sessions, so the deletes in tx must survive.
+func clearScopeMoveVectors(ctx context.Context, tx *sql.Tx, ids []string) (bool, error) {
+	if len(ids) == 0 {
+		return true, nil
+	}
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT scope_move_vectors`); err != nil {
+		return false, fmt.Errorf("saving project-scope reconciliation: %w", err)
+	}
+	for _, id := range ids {
+		err := clearSessionVectorsTx(ctx, tx, id)
+		if isInsufficientPrivilege(err) {
+			if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT scope_move_vectors`); rollbackErr != nil {
+				return false, errors.Join(err, rollbackErr)
+			}
+			log.Printf("pgsync: cannot clear vectors of %d session(s) that moved out of the project filter: %v", len(ids), err)
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func deleteOwnedPGSessions(ctx context.Context, tx *sql.Tx, ownerMarker string, ids []string) ([]string, error) {

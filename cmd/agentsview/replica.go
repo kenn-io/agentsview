@@ -387,6 +387,13 @@ func writeReplicaPushSummary(
 func writeReplicaVectorPushSummary(
 	w io.Writer, displayName string, v storage.VectorPushResult,
 ) {
+	if v.SessionsUncleared > 0 {
+		fmt.Fprintf(
+			w,
+			"Warning: no permission to clear vectors of %d session(s) that left the project filter; a full push with vectors by a role that can write the vector tables removes them\n",
+			v.SessionsUncleared,
+		)
+	}
 	if v.Skipped {
 		if v.SkippedReason != "" {
 			fmt.Fprintf(w, "Vectors: skipped (%s)\n", v.SkippedReason)

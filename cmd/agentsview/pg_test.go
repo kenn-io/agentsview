@@ -478,6 +478,14 @@ func TestWritePGPushSummaryVectorPhase(t *testing.T) {
 			wantAbsent: []string{"Vectors:"},
 		},
 		{
+			name: "uncleared warning without a vector phase",
+			vectors: storage.VectorPushResult{
+				Skipped:           true,
+				SessionsUncleared: 2,
+			},
+			wantContain: []string{"Warning: no permission to clear vectors of 2 session(s) that left the project filter"},
+		},
+		{
 			name: "conflicts warning",
 			vectors: storage.VectorPushResult{
 				SessionsPushed: 1,
