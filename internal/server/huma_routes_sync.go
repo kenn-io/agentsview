@@ -89,9 +89,18 @@ type remoteSyncRequest struct {
 // read transaction on the archive, so the WAL checkpoint could not finish.
 const archiveBusyCode = "archive_busy"
 
+const S3ListingFailedCode = "s3_listing_failed"
+
+func manualSyncError(stats syncpkg.SyncStats, err error) error {
+	return errors.Join(err, stats.S3ListingError())
+}
+
 func syncErrorPayload(err error) map[string]string {
 	payload := map[string]string{"error": err.Error()}
+	_, listingOnly := syncpkg.AsListingError(err)
 	switch {
+	case listingOnly:
+		payload["code"] = S3ListingFailedCode
 	case errors.Is(err, syncpkg.ErrSyncInProgress):
 		payload["code"] = "sync_running"
 	case errors.Is(err, db.ErrWALCheckpointBusy):
@@ -439,7 +448,7 @@ func (s *Server) humaTriggerSync(
 			s.notifyAfterSync(stats, err)
 			if err != nil {
 				writeHumaJSON(hctx, http.StatusInternalServerError,
-					apiResponseError{Message: err.Error()})
+					syncErrorPayload(err))
 				return
 			}
 			writeHumaJSON(hctx, http.StatusOK, stats)
@@ -482,6 +491,9 @@ func (s *Server) runSyncWhenReady(
 		}
 		stats, err := s.runSyncWithResyncFallback(ctx, engine, progress)
 		if !in.Wait || !errors.Is(err, syncpkg.ErrSyncInProgress) {
+			if !in.StartupOnly {
+				err = manualSyncError(stats, err)
+			}
 			return stats, err
 		}
 		if progress != nil {
@@ -510,7 +522,7 @@ const ResyncRequiredHeader = "X-Agentsview-Resync-Required"
 // archive: no daemon ingestion runs them, or the archive needs a rebuild that
 // only a full pass performs. Attached archives still need finishLocalSync.
 func (s *Server) flushLocalChanges(ctx context.Context) (bool, error) {
-	if s.ingestionFreshness == nil || s.archiveStale() {
+	if s.ingestionFreshness == nil || s.archiveStale() || s.ingestionConfig().HasEnabledS3Root() {
 		return false, nil
 	}
 	return s.ingestionFreshness.FlushChanges(ctx)
@@ -614,7 +626,7 @@ func (s *Server) humaTriggerResync(
 			stats, err := s.runResyncRoute(ctx, engine, nil)
 			if err != nil {
 				writeHumaJSON(hctx, http.StatusInternalServerError,
-					apiResponseError{Message: err.Error()})
+					syncErrorPayload(err))
 				return
 			}
 			writeHumaJSON(hctx, http.StatusOK, stats)
@@ -728,7 +740,7 @@ func (s *Server) runResyncRoute(
 		err = errors.Join(refused, err)
 	}
 	s.notifyAfterSync(stats, err)
-	return stats, err
+	return stats, manualSyncError(stats, err)
 }
 
 func (s *Server) humaSyncRemotes(
@@ -1006,6 +1018,17 @@ func (s *Server) runRemoteSyncRequest(
 	response.cause = blocked
 	if (blocked == nil && ctx.Err() == nil) || remoteStats.SessionsSynced > 0 || (localStats != nil && localStats.ChangedArchive()) {
 		s.notifyOnDemandSyncDone()
+	}
+	if localStats != nil {
+		if err := localStats.S3ListingError(); err != nil {
+			response.cause = errors.Join(blocked, err)
+			if blocked == nil {
+				response.ErrorCode = S3ListingFailedCode
+				response.Error = err.Error()
+			} else {
+				response.Error += "; " + err.Error()
+			}
+		}
 	}
 	if errors.Is(blocked, syncpkg.ErrUnifiedRebuildAborted) {
 		response.ErrorCode = "unified_rebuild_aborted"

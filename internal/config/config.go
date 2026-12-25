@@ -1546,6 +1546,21 @@ func (c Config) AgentDisabled(agent parser.AgentType) bool {
 	return slices.Contains(c.DisabledAgents, agent)
 }
 
+// HasEnabledS3Root reports whether any enabled agent scans an S3 root.
+func (c Config) HasEnabledS3Root() bool {
+	for agent, roots := range c.AgentDirs {
+		if c.AgentDisabled(agent) {
+			continue
+		}
+		for _, root := range roots {
+			if strings.HasPrefix(root, "s3://") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c Config) ConfiguredDirs(agent parser.AgentType) []string {
 	return append([]string(nil), c.AgentDirs[agent]...)
 }

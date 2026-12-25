@@ -4964,6 +4964,8 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx, listings := parser.WithS3ListingErrors(ctx)
+	defer func() { stats.recordS3ListingErrors(listings()) }()
 	ctx = withSettleUnresolvedCodexForks(ctx)
 	// Share S3 Codex parent downloads across every reconciliation page.
 	ctx, closeS3ParentCache := withS3CodexParentCache(ctx)
@@ -7014,6 +7016,8 @@ func (e *Engine) syncAllLocked(
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx, listings := parser.WithS3ListingErrors(ctx)
+	defer func() { stats.recordS3ListingErrors(listings()) }()
 	e.refreshSourceIdentities(ctx)
 
 	if recordSyncState {
@@ -7510,6 +7514,7 @@ func (e *Engine) syncAllLocked(
 	if since.IsZero() && scope == nil && e.archiveRebuildIndex == nil {
 		stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
 	}
+	stats.recordS3ListingErrors(listings())
 	// Store the anomaly-folded stats so LastSyncStats (UI) matches the
 	// value returned to the CLI summary. The deferred applyTo only reads
 	// the accumulator, so folding a separate copy here does not
