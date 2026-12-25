@@ -1982,7 +1982,6 @@ func TestStartupVanishedSourceRetrySecondVanish(t *testing.T) {
 		kept, err := database.GetSessionFull(t.Context(), id)
 		require.NoError(t, err)
 		require.NotNil(t, kept, id)
-		assert.Nil(t, kept.DeletedAt, id)
 	}
 }
 

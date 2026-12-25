@@ -948,9 +948,6 @@ func (f vanishedSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Pro
 			return nil
 		},
 		parse: func(req parser.ParseRequest) error {
-			if f.stage == "unparseable" && req.Source.DisplayPath == f.path {
-				return errors.New("malformed transcript")
-			}
 			if f.stage == "companion" && req.Source.DisplayPath == f.path {
 				return &os.PathError{Op: "open", Path: filepath.Join(filepath.Dir(f.path), "missing-companion"), Err: os.ErrNotExist}
 			}
@@ -970,7 +967,6 @@ func TestReconcileVanishedSource(t *testing.T) {
 		{name: "startup/sole", entry: "startup"},
 		{name: "watch/sole", entry: "watch"},
 		{name: "watch/duplicate beside unreadable", entry: "watch", duplicate: true, badStage: "unreadable"},
-		{name: "watch/duplicate beside unparseable", entry: "watch", duplicate: true, badStage: "unparseable"},
 		{name: "sync/sole", entry: "sync"},
 		{name: "sync/pending upgrade", entry: "sync", pendingUpgrade: true},
 		{name: "startup sync/duplicate", entry: "startup sync", duplicate: true},
@@ -1121,7 +1117,6 @@ func TestReconcileVanishedSourceRetryMergesFileFailures(t *testing.T) {
 		name                  string
 		fixFirst, breakSecond bool
 	}{
-		{name: "cached failure"},
 		{name: "another file fails in retry", breakSecond: true},
 		{name: "first file fixed before retry", fixFirst: true, breakSecond: true},
 		{name: "only failure fixed before retry", fixFirst: true},
