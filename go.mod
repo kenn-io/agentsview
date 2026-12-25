@@ -16,6 +16,7 @@ require (
 	github.com/aws/smithy-go v1.28.13
 	github.com/ccoveille/go-safecast/v2 v2.1.1
 	github.com/cenkalti/backoff/v7 v7.0.3
+	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/coder/websocket v1.8.16
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/dlclark/regexp2/v2 v2.14.0
@@ -50,7 +51,7 @@ require (
 	github.com/yuin/goldmark/v2 v2.1.16
 	go.kenn.io/docbank v0.22.1-0.20261225003324-658a918f0ea9
 	go.kenn.io/kata v0.28.0
-	go.kenn.io/kit v0.72.1-0.20261225005443-88c1cf95a000
+	go.kenn.io/kit v0.72.1-0.20261225013035-48e343498e23
 	go.opentelemetry.io/otel v1.48.0
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
@@ -102,7 +103,6 @@ require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect
 	github.com/charmbracelet/ultraviolet v0.0.0-20261204153200-39a299002c94 // indirect
-	github.com/charmbracelet/x/ansi v0.12.0 // indirect
 	github.com/charmbracelet/x/term v0.2.2 // indirect
 	github.com/charmbracelet/x/termios v0.1.1 // indirect
 	github.com/charmbracelet/x/windows v0.2.2 // indirect

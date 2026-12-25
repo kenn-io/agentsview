@@ -2015,6 +2015,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 		if daily == nil {
 			daily = []db.DailyUsageEntry{}
 		}
+		totals.CopilotUnpricedModels = unpriced.CreditModels()
 		totals.CacheSavings = totalSavings
 
 		var aiCredits float64
@@ -2252,6 +2253,7 @@ func (s *Store) readDirectDailyUsage(ctx context.Context, f db.UsageFilter) (db.
 	if daily == nil {
 		daily = []db.DailyUsageEntry{}
 	}
+	totals.CopilotUnpricedModels = unpriced.CreditModels()
 	totals.CacheSavings = totalSavings
 
 	var aiCredits float64

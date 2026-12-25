@@ -5207,6 +5207,10 @@ components:
         copilotAICredits:
           format: double
           type: number
+        copilotUnpricedModels:
+          items:
+            type: string
+          type: array
         inputTokens:
           format: int64
           type: integer
@@ -6369,6 +6373,7 @@ components:
             - diverged
             - shorter_export
             - trashed
+            - unreadable
             - transient
           type: string
         session_id:

@@ -6230,3 +6230,45 @@ func TestMixedRecordedAndUnpricedUsage(t *testing.T) {
 		})
 	}
 }
+
+func TestCopilotPartialCredits(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "demo-priced", InputPerMTok: money.MustParseDollars("35")}}))
+	insertSession(t, d, "copilot:partial", "proj", func(s *Session) { s.Agent = "copilot"; s.StartedAt = new("2026-08-10T10:00:00Z") })
+	reported := money.MustParseDollars("0.01")
+	events := []UsageEvent{
+		{Source: "turn", Model: "demo-priced", InputTokens: 1000, OccurredAt: "2026-08-10T10:00:00Z", DedupKey: "priced"},
+		{Source: "turn", Model: "demo-preview", InputTokens: 1000, OccurredAt: "2026-08-10T10:01:00Z", DedupKey: "preview"},
+		{Source: "turn", Model: "demo-reported", InputTokens: 1000, Cost: &reported, CostStatus: "exact", OccurredAt: "2026-08-10T10:02:00Z", DedupKey: "reported"},
+		{Source: "turn", Model: "demo-thinking", ReasoningTokens: 1000, OccurredAt: "2026-08-10T10:04:00Z", DedupKey: "thinking"},
+		{Source: "turn", Model: "demo-empty", OccurredAt: "2026-08-10T10:03:00Z", DedupKey: "empty"},
+	}
+	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "copilot:partial", events))
+	insertSession(t, d, "claude:unknown", "proj", func(s *Session) { s.Agent = "claude"; s.StartedAt = new("2026-08-10T10:00:00Z") })
+	insertMessages(t, d, Message{SessionID: "claude:unknown", Role: "assistant", Timestamp: "2026-08-10T10:30:00Z", Model: "other-unknown", TokenUsage: jsontext.Value(`{"input_tokens":1000}`)})
+	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
+	for _, tc := range []struct {
+		rate    string
+		credits float64
+		missing []string
+	}{
+		{"", 4.5, []string{"demo-preview", "demo-thinking"}},
+		{"0", 4.5, []string{"demo-thinking"}},
+		{"70", 11.5, []string{"demo-thinking"}},
+	} {
+		if tc.rate != "" {
+			require.NoError(t, d.UpsertModelPricing([]ModelPricing{{ModelPattern: "demo-preview", InputPerMTok: money.MustParseDollars(tc.rate)}}))
+		}
+		warmJournaledUsage(t, d, filter)
+		hourly := requireHourlyMatchesDaily(t, d, filter)
+		assert.InDelta(t, tc.credits, hourly.Totals.CopilotAICredits, 1e-9)
+		assert.Equal(t, tc.missing, hourly.Totals.CopilotUnpricedModels)
+		for _, breakdowns := range []bool{false, true} {
+			legacyFilter := filter
+			legacyFilter.Breakdowns = breakdowns
+			legacy := getDailyUsageLegacyForRollupTest(t, d, legacyFilter)
+			assert.Equal(t, tc.missing, legacy.Totals.CopilotUnpricedModels)
+		}
+	}
+}

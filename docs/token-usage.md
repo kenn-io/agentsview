@@ -352,9 +352,12 @@ cache write, with cache reads noted beneath it. The remaining cards show output
 tokens, daily burn, peak day, cache hit rate, project and model counts, and
 active days. **Daily Burn** divides the total cost, or total tokens in **Tokens**
 mode, by every calendar day in the selected range, including days without usage.
-A range that ends in the future counts only the days through today. When
-Copilot-family sessions have priced usage, an extra **Copilot AI Credits** card
-shows the same spend converted at 100 credits per dollar.
+A range that ends in the future counts only the days through today.
+
+When Copilot-family usage in the date range has a cost or a model
+with no known rate, an extra **Copilot AI Credits** card shows Copilot-family
+spend converted at 100 credits per dollar. The card says when that number is
+[missing models with no known rate](#copilot-ai-credits).
 
 ![Usage summary cards](/docs/assets/generated/screenshots/usage-summary-cards.png)
 
@@ -954,6 +957,19 @@ otherwise they derive from the catalog estimate. The Usage dashboard displays
 this as an optional summary card, `agentsview session usage` prints an
 `AI Credits` line for priced Copilot-family sessions, and usage report totals
 expose the `copilotAICredits` field.
+
+When a selected Copilot model has no known rate, the credit total leaves out its
+usage. The dashboard card then names the model, for example `Partial: no rate
+for demo-preview`, and usage report totals list every such model in
+`copilotUnpricedModels`. To include that usage, add a [custom
+model price](#custom-model-pricing). A model priced at zero counts as priced,
+and a session is never partial when its Copilot-reported total sets the cost.
+Model-filtered reports, and date ranges that end before the reported total, use
+catalog prices instead, so they can be partial for that session. The card
+appears when Copilot usage in the date range costs more than zero, or when the
+date range or current selection has a Copilot model with no known rate. If the
+selected Copilot usage has no known rate and nothing else selected has a cost,
+the card shows `0` with the note.
 
 ### Claude streaming & Codex token events
 

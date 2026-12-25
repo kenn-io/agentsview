@@ -38,6 +38,7 @@ import (
 	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/fsname"
 )
 
 // TerminalConfig holds terminal launch preferences.
@@ -2850,7 +2851,7 @@ func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.Agen
 		}
 		cleaned := make([]string, 0, len(dirs))
 		for _, raw := range dirs {
-			dir := canonicalS3Scheme(strings.TrimSpace(raw))
+			dir := canonicalS3Scheme(fsname.UnquoteWindowsPath(strings.TrimSpace(raw)))
 			if dir == "" {
 				continue
 			}
@@ -2943,7 +2944,7 @@ func NormalizeAgentHomes(
 		seen := make(map[string]struct{}, len(homes))
 		cleaned := make([]string, 0, len(homes))
 		for i, raw := range homes {
-			home := strings.TrimSpace(raw)
+			home := fsname.UnquoteWindowsPath(strings.TrimSpace(raw))
 			if _, err := normalizeAgentHomeDir(env, home); err != nil {
 				return nil, fmt.Errorf(
 					"agent_homes: agents.%s.homes: entry %d: %w", def.Type, i+1, err)
