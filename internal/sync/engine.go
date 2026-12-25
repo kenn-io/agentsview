@@ -6379,7 +6379,10 @@ func (e *Engine) rehydrateReconciliationPage(
 	e.refreshReconciliationPageContainerCaptures(page)
 	files := make([]parser.DiscoveredFile, 0, len(page))
 	for _, candidate := range page {
-		forceCandidate := force
+		// Codex-format freshness checks verify content, so re-parsing is only
+		// needed where they find a change. Other providers can rewrite a
+		// source without moving what their checks compare.
+		forceCandidate := force && !isCodexFormatAgent(candidate.Provider)
 		provider := providers[candidate.Provider]
 		if provider == nil {
 			return nil, fmt.Errorf("rehydrate %s source: provider unavailable", candidate.Provider)

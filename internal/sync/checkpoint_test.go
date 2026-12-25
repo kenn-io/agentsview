@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,6 +233,36 @@ func TestCodexCheckpointInPlaceRewriteSameSizeSameMtimeIsRejected(t *testing.T) 
 	require.True(t, ok)
 	assert.Equal(t, int64(len(initial)), cp.Offset,
 		"the rewritten bytes are the same length, so the checkpoint offset stays")
+}
+
+func TestReconcileAfterLostEventsReparsesOnlyChangedCodexSessions(t *testing.T) {
+	env := setupTestEnv(t)
+	ctx := t.Context()
+	path := writeCheckpointCodexSession(t, env, checkpointCodexInitial())
+	env.engine.SyncAll(ctx, nil)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(ctx, nil, true))
+	assert.NotContains(t, logs.String(), "full parse codex",
+		"an unchanged session must not be re-parsed")
+
+	// A lost event can hide a rewrite that keeps the size and modified time.
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	raw = bytes.Replace(raw, []byte("run command"), []byte("run commanc"), 1)
+	require.NoError(t, os.WriteFile(path, raw, 0o644))
+	require.NoError(t, os.Chtimes(path, time.Now(), info.ModTime()))
+
+	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(ctx, nil, true))
+	msgs := fetchMessages(t, env.db, "codex:"+checkpointTestUUID)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "run commanc", msgs[0].Content)
 }
 
 func TestCodexIncrementalRetentionMatchesCursorAvailability(t *testing.T) {
