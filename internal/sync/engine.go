@@ -6176,14 +6176,8 @@ func (e *Engine) reconciliationCandidate(ctx context.Context,
 		if codexLayoutForPath(path) == parser.CodexLayoutDated {
 			preference1 = 1
 		}
-		// Match discovery: dated layout, then plain rollout, then the larger
-		// copy, then path.
+		// Match discovery: dated layout, then plain rollout, then path.
 		preference2 = boolPreference(!strings.HasSuffix(path, ".jsonl.zst"))
-		if appendOnlyTranscripts(agent) {
-			if info, err := os.Stat(statPath); err == nil {
-				preference3 = info.Size()
-			}
-		}
 	}
 	if isOpenCodeFormatAgent(agent) && !claudeFormat {
 		if statPath == path {
@@ -13070,7 +13064,7 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
 	if appendOnlyTranscripts(pw.sess.Agent) {
-		kept, err := e.keepLongerCopy(ctx, &s, pw.sess)
+		kept, err := e.keepLongerCopy(ctx, &s, pw.sess.Agent)
 		if err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
 		}

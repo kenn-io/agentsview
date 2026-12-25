@@ -1739,11 +1739,6 @@ func preferCodexSource(candidate, current SourceRef) bool {
 	if cand.Layout != curr.Layout {
 		return cand.Layout == CodexLayoutDated
 	}
-	if candidate.Provider == AgentCodex {
-		if larger, compared := LargerRolloutCopy(candidate.DisplayPath, current.DisplayPath); compared {
-			return larger
-		}
-	}
 	return preferCodexRolloutPath(candidate.DisplayPath, current.DisplayPath)
 }
 
@@ -1761,21 +1756,6 @@ func preferCodexRolloutPath(candidate, current string) bool {
 		return !candCompressed
 	}
 	return candidate < current
-}
-
-// LargerRolloutCopy reports whether candidate is the larger of two files with
-// one name. Codex only appends to a rollout, so the larger copy is further
-// along. compared is false when sizes do not decide.
-func LargerRolloutCopy(candidate, current string) (larger, compared bool) {
-	if filepath.Base(candidate) != filepath.Base(current) {
-		return false, false
-	}
-	candInfo, candErr := os.Stat(candidate)
-	currInfo, currErr := os.Stat(current)
-	if candErr != nil || currErr != nil || candInfo.Size() == currInfo.Size() {
-		return false, false
-	}
-	return candInfo.Size() > currInfo.Size(), true
 }
 
 func codexProviderUserMessageCount(messages []ParsedMessage) int {

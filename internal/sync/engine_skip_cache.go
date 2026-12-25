@@ -356,41 +356,34 @@ const sourceHashSkipMarker = "?source_hash="
 const longerCopySkipMarker = "?longer_copy"
 
 // appendOnlyTranscripts reports whether an agent only ever adds to a session
-// file, rewinds and compactions included, so that the larger of two copies is
-// the newer one. Other agents can drop messages from a file:
+// file, rewinds and compactions included, so that of two copies the one with
+// more messages is the newer one. Other agents can drop messages from a file:
 // VS Code Copilot when a prompt is edited, Oh My Pi when it discards a failed
-// reply (discardEntryDurably in can1357/oh-my-pi at 197d70f47b60).
+// reply (discardEntryDurably in can1357/oh-my-pi at 197d70f47b60), and Codex
+// when a rollout is migrated (rollout_migration.rs in openai/codex at
+// f8cc658d4616).
 //
 // Checked in the producers' sources on 2026-12-25:
-//   - Codex appends to a rollout, and a rollback is a record: rollout/src/recorder.rs
-//     in openai/codex at f8cc658d4616.
 //   - Pi rewrites a file only to upgrade its version, which keeps all messages:
 //     core/session-manager.ts in earendil-works/pi at 0c50accd9388.
 //   - Qwen Code never rewrites a chat, and a rewind is a record:
 //     services/chatRecordingService.ts in QwenLM/qwen-code at eca367e6527f.
 func appendOnlyTranscripts(agent parser.AgentType) bool {
-	return agent == parser.AgentCodex || agent == parser.AgentPi || agent == parser.AgentQwen
+	return agent == parser.AgentPi || agent == parser.AgentQwen
 }
 
 // keepLongerCopy marks a write of s to yield to a longer copy, and reports
-// whether the archive already holds one. A copy from a labeled Codex run home
-// never yields: discovery ranks those before the others and by time.
-func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session, parsed parser.ParsedSession) (bool, error) {
-	if parsed.Agent == parser.AgentCodex &&
-		parser.CodexLabeledSource(e.sources().agentDirs[parsed.Agent], parsed.File.Path) {
-		return false, nil
-	}
+// whether the archive already holds one.
+func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session, agent parser.AgentType) (bool, error) {
 	s.KeepLongerCopy()
 	stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
-	if err != nil || stored == nil || stored.FilePath == nil || stored.FileSize == nil ||
-		!s.YieldsTo(*stored.FilePath, *stored.FileSize) {
+	if err != nil || stored == nil || stored.FilePath == nil ||
+		!s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
 		return false, err
 	}
 	// A rebuild compares the copies it reads with each other. The archive
-	// decides only for a longer copy that the rebuild does not read. Codex
-	// discovery reads one of several copies, so that can be any of them.
-	return e.archiveStore == nil || parsed.Agent == parser.AgentCodex ||
-		!e.rebuildReads(parsed.Agent, *stored.FilePath), nil
+	// decides only for a longer copy that the rebuild does not read.
+	return e.archiveStore == nil || !e.rebuildReads(agent, *stored.FilePath), nil
 }
 
 // rebuildReads reports whether the file at a stored path is in a configured
@@ -431,8 +424,8 @@ func longerCopySkipKey(path string, agent parser.AgentType, size int64) string {
 func (e *Engine) cacheLongerCopyKept(pw pendingWrite) {
 	file := pw.sess.File
 	info, err := os.Stat(file.Path)
-	// The parsed time also covers the session index or metadata file next to
-	// the transcript, so it can be later. An earlier one means that the
+	// The parsed time also covers the metadata file next to a Qwen Code
+	// subagent's transcript, so it can be later. An earlier one means that the
 	// transcript changed after it was read.
 	if err != nil || info.ModTime().UnixNano() > file.Mtime {
 		return

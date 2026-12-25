@@ -93,11 +93,6 @@ func preferDiscoveredFile(
 		if candCompressed != currCompressed {
 			return !candCompressed
 		}
-		if appendOnlyTranscripts(candidate.Agent) {
-			if larger, compared := parser.LargerRolloutCopy(candidate.Path, current.Path); compared {
-				return larger
-			}
-		}
 		return candidate.Path < current.Path
 	}
 	return false
