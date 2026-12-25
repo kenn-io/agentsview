@@ -12896,7 +12896,7 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				pending, pendingErr := database.ScopedUpgradePending(t.Context())
 				require.NoError(t, pendingErr)
 				assert.False(t, pending)
-				assert.True(t, retry.FullSync)
+				assert.False(t, retry.FullSync)
 			default:
 				assert.False(t, engine.StartupReconciled(), "stats=%+v err=%v", stats, err)
 				switch fault {
