@@ -20,8 +20,8 @@ import (
 
 type generateInsightRequest struct {
 	Type           string                     `json:"type"`
-	DateFrom       string                     `json:"date_from"`
-	DateTo         string                     `json:"date_to"`
+	DateFrom       string                     `json:"date_from" required:"false"`
+	DateTo         string                     `json:"date_to" required:"false"`
 	Project        string                     `json:"project,omitempty"`
 	Prompt         string                     `json:"prompt,omitempty"`
 	SessionID      string                     `json:"session_id,omitempty"`

@@ -78,14 +78,14 @@ function makeSession(overrides: Partial<Session> = {}): Session {
     machine: "local",
     agent: "claude",
     first_message: "hello",
-    started_at: "2026-07-05T14:30:00Z",
-    ended_at: "2026-07-05T14:45:00Z",
+    started_at: "2026-07-05T11:00:00Z",
+    ended_at: "2026-07-05T11:15:00Z",
     message_count: 2,
     user_message_count: 1,
     total_output_tokens: 0,
     peak_context_tokens: 0,
     is_automated: false,
-    created_at: "2026-07-05T14:30:00Z",
+    created_at: "2026-07-05T11:00:00Z",
     ...overrides,
   };
 }

@@ -195,6 +195,9 @@ func newInsightGenerateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if req.SessionID != "" && req.Timezone == "" {
+				req.Timezone = localTimezone()
+			}
 			result, err := postInsightGenerate(
 				cmd.Context(), tr, token, req, cmd.ErrOrStderr(),
 			)
@@ -221,7 +224,7 @@ func newInsightGenerateCommand() *cobra.Command {
 	)
 	flags.StringVar(
 		&req.Timezone, "timezone", "",
-		"IANA timezone for the date range (empty means UTC)",
+		"IANA timezone for the date range (empty means local with --session-id, else UTC)",
 	)
 	return cmd
 }

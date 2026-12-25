@@ -341,6 +341,7 @@ func TestGenerateInsight_Validation(t *testing.T) {
 		wantBody string
 	}{
 		{"InvalidType", `{"type":"bad","date_from":"2025-01-15","date_to":"2025-01-15"}`, ""},
+		{"OmittedDates", `{"type":"daily_activity"}`, "invalid date_from"},
 		{"InvalidDateFrom", `{"type":"daily_activity","date_from":"bad","date_to":"2025-01-15"}`, "date_from"},
 		{"InvalidDateTo", `{"type":"daily_activity","date_from":"2025-01-15","date_to":"bad"}`, "date_to"},
 		{"DateToBeforeDateFrom", `{"type":"daily_activity","date_from":"2025-01-16","date_to":"2025-01-15"}`, "date_to must be"},
@@ -554,7 +555,7 @@ func TestGenerateInsight_SingleSessionDefaultDateUsesTimezone(t *testing.T) {
 			})
 
 			w := te.post(t, "/api/v1/insights/generate",
-				`{"type":"agent_analysis","session_id":"session-1","date_from":"","date_to":"","timezone":"`+
+				`{"type":"agent_analysis","session_id":"session-1","timezone":"`+
 					tc.timezone+`"}`)
 			assertStatus(t, w, http.StatusOK)
 			events := parseSSE(w.Body.String())

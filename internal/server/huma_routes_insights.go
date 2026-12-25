@@ -243,12 +243,7 @@ func (s *Server) humaGenerateInsight(
 		if session == nil {
 			return nil, apiError(http.StatusNotFound, "session not found")
 		}
-		// An empty timezone loads as UTC.
-		loc, err := time.LoadLocation(req.Timezone)
-		if err != nil {
-			return nil, serverError(err)
-		}
-		date := insightSessionDate(session, loc)
+		date := insightSessionDate(session, db.LoadLocationOr(req.Timezone, time.UTC))
 		if req.DateFrom == "" && date != "" {
 			req.DateFrom = date
 		}
