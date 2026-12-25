@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/textfold"
 )
 
 // contentSearchColumns lists the columns each content search source reads,
@@ -75,7 +76,7 @@ func textIndex(name, column string) indexSpec {
 // foldedTextIndex indexes every three-character piece of an ordinary text
 // column's fold.
 func foldedTextIndex(name, column string) indexSpec {
-	return indexSpec{name: name, expr: db.ClickHouseFoldSQL(column), typ: "text(tokenizer = ngrams(3))"}
+	return indexSpec{name: name, expr: textfold.ClickHouse(column), typ: "text(tokenizer = ngrams(3))"}
 }
 
 // textIndexNames lists the text indexes a lookup relies on.
@@ -103,8 +104,8 @@ func foldedLookup(literals []string, atLeast int) string {
 			atLeast-- // Any row could hold it.
 			continue
 		}
-		needle := db.ClickHouseFoldSQL(fmt.Sprintf("unhex('%x')", stringutil.TruncateRunes(literal, 64, "")))
-		held = append(held, fmt.Sprintf("hasAllTokens(%s, ngrams(%s, 3))", db.ClickHouseFoldSQL("%[1]s"), needle))
+		needle := textfold.ClickHouse(fmt.Sprintf("unhex('%x')", stringutil.TruncateRunes(literal, 64, "")))
+		held = append(held, fmt.Sprintf("hasAllTokens(%s, ngrams(%s, 3))", textfold.ClickHouse("%[1]s"), needle))
 	}
 	return atLeastOf(held, atLeast)
 }

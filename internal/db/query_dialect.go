@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kit/search/textmatch"
 
+	"go.kenn.io/agentsview/internal/textfold"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -305,7 +306,7 @@ func PostgresQueryDialect() QueryDialect {
 		castCursor:             pgCastCursor,
 		terminationExpr:        "COALESCE(ended_at, started_at, created_at)",
 		terminationKind:        timestampTimestamptz,
-		foldText:               postgresFoldSQL,
+		foldText:               textfold.Postgres,
 		caseInsensitiveLike:    "ILIKE",
 		caseInsensitiveLikeEsc: `ESCAPE E'\\'`,
 		regexPredicate: func(col, ph string) string {
@@ -369,7 +370,7 @@ func ClickHouseQueryDialect() QueryDialect {
 		castCursor:          clickhouseCastCursor,
 		terminationExpr:     "COALESCE(ended_at, started_at, created_at)",
 		terminationKind:     timestampCast,
-		foldText:            ClickHouseFoldSQL,
+		foldText:            textfold.ClickHouse,
 		caseInsensitiveLike: "ILIKE",
 		regexPredicate: func(col, ph string) string {
 			return "match(" + col + ", concat('(?i)', " + ph + "))"
@@ -553,7 +554,7 @@ func (b *QueryBuilder) FoldWord(word string) string {
 	if b.dialect.foldText == nil {
 		return word
 	}
-	return mirrorFold(word)
+	return textfold.Word(word)
 }
 
 // ContainsPredicate renders a parameterized substring match of ordinary text:

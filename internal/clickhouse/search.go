@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/textfold"
 )
 
 // embeddableMessagePredicate matches messages the search surfaces: not
@@ -202,7 +203,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	args = append(args, builder.Args()...)
 	args = append(args, chosenArgs...)
 	// The position of the first term, negated when the whole query is absent.
-	position := "positionUTF8(" + db.ClickHouseFoldSQL(messageText) + ", " + db.ClickHouseFoldSQL("?") + ")"
+	position := "positionUTF8(" + textfold.ClickHouse(messageText) + ", " + textfold.ClickHouse("?") + ")"
 	matchPos := "(toInt64(" + position + ") * if(" + position + " = 0, -1, 1))"
 	orderBy := "match_priority ASC, (match_pos < 0) ASC, abs(match_pos) ASC, session_ended_at DESC, session_id ASC"
 	if f.Sort == "recency" {

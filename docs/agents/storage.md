@@ -1584,8 +1584,8 @@ statistics.
 - Regex and literal modes match as typed.
 
 SQLite's indexes for messages, thinking, session titles, and recall store folded
-text. PostgreSQL and ClickHouse fold in SQL (`postgresFoldSQL`,
-`ClickHouseFoldSQL`), and a search must use the same expression as its index.
+text. PostgreSQL and ClickHouse fold in SQL (`textfold.Postgres`,
+`textfold.ClickHouse`), and a search must use the same expression as its index.
 PostgreSQL servers that can't run the fold, including CockroachDB, ignore letter
 case only.
 
