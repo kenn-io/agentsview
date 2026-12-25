@@ -5002,6 +5002,46 @@ describe("SessionsStore live refresh", () => {
     }
   });
 
+  it("does not count a page that failed to load", async () => {
+    const sessions = createSessionsStore();
+    await loadTwoPages(sessions);
+    api.getSidebarSessionIndex.mockRejectedValueOnce(new Error("offline"));
+    await sessions.loadMore();
+    api.getSidebarSessionIndex.mockClear();
+
+    await sessions.load();
+
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts from page 1 after a rejected filter is undone", async () => {
+    const sessions = createSessionsStore();
+    await loadTwoPages(sessions);
+    const agent = sessions.filters.agent;
+    sessions.filters.agent = "codex";
+    api.getSidebarSessionIndex.mockRejectedValueOnce(new ApiError(400, "bad filter"));
+    await sessions.load();
+    sessions.filters.agent = agent;
+    api.getSidebarSessionIndex.mockClear();
+
+    await sessions.load();
+
+    expect(api.getSidebarSessionIndex).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the reread over when a later cursor is rejected", async () => {
+    const sessions = createSessionsStore();
+    await loadTwoPages(sessions);
+    api.getSidebarSessionIndex
+      .mockResolvedValueOnce({ sessions: [], total: 2, next_cursor: "page-2" })
+      .mockRejectedValueOnce(new ApiError(400, "invalid cursor"));
+
+    await sessions.load();
+
+    expect(sessions.sessions.map((s) => s.id)).toEqual(["newer", "older"]);
+    expect(sessions.sidebarLoadError).toBeNull();
+  });
+
   it("rereads both loaded pages when page 1 gains a subagent", async () => {
     const sessions = createSessionsStore();
     await loadTwoPages(sessions);

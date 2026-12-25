@@ -87,6 +87,10 @@ export interface RecentlyDeletedSessions {
   timer: ReturnType<typeof setTimeout>;
 }
 
+function isInvalidCursor(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 400 && error.message === "invalid cursor";
+}
+
 class SessionsStore {
   sessions: Session[] = $state.raw([]);
   details = new SvelteMap<string, Session>();
@@ -116,6 +120,8 @@ class SessionsStore {
   // The filters behind the listed rows, and the pages read for them.
   private listedFilters = "";
   private listedPages = 0;
+  // Counts a page still loading, so a refresh that overtakes it reads it.
+  private requestedPages = 0;
   #savedFilters = loadSavedFilters();
   private filterPersistenceHeld = false;
   filters: Filters = $state(this.#savedFilters.filters);
@@ -286,6 +292,9 @@ class SessionsStore {
     this.details.clear();
     this.nextCursor = null;
     this.total = 0;
+    this.listedFilters = "";
+    this.listedPages = 0;
+    this.requestedPages = 0;
   }
 
   attachSidebar(): () => void {
@@ -445,7 +454,8 @@ class SessionsStore {
     const renamedDuringLoad = new Map<string, string | undefined>();
     // active_since follows the clock, so only whether it is set names the list.
     const filters = JSON.stringify({ ...params, active_since: !!params.active_since });
-    const depth = filters === this.listedFilters ? this.listedPages : 1;
+    const depth =
+      filters === this.listedFilters ? Math.max(this.listedPages, this.requestedPages) : 1;
     // Keep the existing list visible during reloads, but mark
     // loading=true so large filter expansions expose that more
     // pages are still being fetched after page 1 is published.
@@ -492,12 +502,15 @@ class SessionsStore {
       this.total = index.total;
       this.listedFilters = filters;
       this.listedPages = pages;
+      this.requestedPages = 0;
       void this.refreshArchiveEmpty(version);
       this.sidebarLoadError = null;
       this.sidebarPageFailed = false;
     } catch (error) {
       if (this.loadVersion !== version) return;
       this.sidebarPageFailed = false;
+      // A restarted server rejects the cursors it issued before.
+      if (isInvalidCursor(error)) return this.load({ force: true });
       // A rejected filter has no matching rows; showing the previous
       // filter's rows under it would mislabel them.
       if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
@@ -648,7 +661,7 @@ class SessionsStore {
     const signal = this.routeSignal();
     const renamedDuringLoad = new Map<string, string | undefined>();
     this.loading = true;
-    this.listedPages++; // early, so a refresh that overtakes the request reads this page
+    this.requestedPages = this.listedPages + 1;
     try {
       this.inFlightLoadRenames.add(renamedDuringLoad);
       const index = await SessionsService.getApiV1SessionsSidebarIndex(
@@ -680,19 +693,21 @@ class SessionsStore {
       ]);
       this.nextCursor = index.next_cursor ?? null;
       this.total = index.total;
+      this.listedPages++;
       if (this.sidebarPageFailed) {
         this.sidebarLoadError = null;
         this.sidebarPageFailed = false;
       }
     } catch (error) {
       if (signal.aborted || isAbortError(error) || this.loadVersion !== version) return;
+      this.requestedPages = 0;
       if (error instanceof ApiError && error.code === "invalid_machine_filter") {
         this.resetPagination();
         this.sidebarLoadError = error.message;
         this.sidebarPageFailed = false;
         return;
       }
-      if (error instanceof ApiError && error.status === 400 && error.message === "invalid cursor") {
+      if (isInvalidCursor(error)) {
         this.nextCursor = null;
         await this.load({ force: true });
         return;
@@ -1805,6 +1820,7 @@ class SessionsStore {
 
   cancelRouteReads(): void {
     this.sidebarRefreshQueued = false;
+    this.requestedPages = 0;
     this.sidebarAbort?.abort();
     this.sidebarAbort = null;
     this.sidebarLoadPromise = null;
