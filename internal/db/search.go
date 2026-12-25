@@ -1069,7 +1069,7 @@ func (db *DB) searchAttempt(
 	// apply token positions from the folded index to the original text.
 	const (
 		imageSnippet   = "SELECT text FROM image_text_cache WHERE rowid=page.image_rowid"
-		messageSnippet = "SELECT rendered FROM message_search_content WHERE id = page.best_rowid"
+		messageSnippet = "SELECT CASE WHEN role = 'user' THEN COALESCE(dialogue_text, content) ELSE content END FROM messages WHERE id = page.best_rowid"
 	)
 
 	// Relevance ordering needs match_pos before pagination. Recency ordering

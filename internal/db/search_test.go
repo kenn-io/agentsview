@@ -589,8 +589,8 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 			d.rawReader().SetMaxOpenConns(1)
 			conn, err := d.getReader().Conn(t.Context())
 			require.NoError(t, err)
-			// FTS5 loads snippet bodies through its external-content view. Instrument
-			// that boundary so this checks which bodies snippets read, and the output.
+			// Snippets load user message bodies directly from messages after pagination.
+			// Wrap dialogue_text in a view so this checks which rows snippets read.
 			reads := map[string]int{}
 			contentLowerCalls := 0
 			require.NoError(t, conn.Raw(func(driverConn any) error {
@@ -603,18 +603,29 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 				}, false); err != nil {
 					return err
 				}
-				return register("snippet_body", func(id, content string) string {
+				return register("snippet_body", func(id string, content any) any {
 					reads[id]++
 					return content
 				}, false)
 			}))
 			require.NoError(t, conn.Close())
-			_, err = d.getWriter().Exec(t.Context(), `
-		DROP VIEW message_search_content;
-		CREATE VIEW message_search_content AS
-		SELECT id, session_id, snippet_body(session_id, content) AS rendered,
-			snippet_body(session_id, COALESCE(dialogue_text, content)) AS content
-		FROM messages`)
+			colRows, err := d.getWriter().QueryContext(t.Context(), `PRAGMA table_info(messages)`)
+			require.NoError(t, err)
+			var cols []string
+			for colRows.Next() {
+				var cid, notnull, pk int
+				var name, typ string
+				var dflt sql.NullString
+				require.NoError(t, colRows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk))
+				if name == "dialogue_text" {
+					cols = append(cols, "snippet_body(session_id, dialogue_text) AS dialogue_text")
+				} else {
+					cols = append(cols, name)
+				}
+			}
+			require.NoError(t, colRows.Close())
+			_, err = d.getWriter().Exec(t.Context(),
+				`ALTER TABLE messages RENAME TO messages_raw; CREATE VIEW messages AS SELECT `+strings.Join(cols, ", ")+` FROM messages_raw`)
 			require.NoError(t, err)
 			for _, sort := range []string{"relevance", "recency"} {
 				for _, tc := range []struct {
@@ -631,18 +642,31 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 						require.NoError(t, err)
 						if sort == "recency" {
 							assert.Zero(t, contentLowerCalls)
+							for _, id := range tc.wantSnippetIDs {
+								assert.Positive(t, reads[id])
+								delete(reads, id)
+							}
+							if index.name == "cjk" {
+								// The index availability probe may read one other row.
+								assert.LessOrEqual(t, len(reads), 1)
+							} else {
+								assert.Empty(t, reads)
+							}
 						} else {
 							assert.Positive(t, contentLowerCalls)
-						}
-						for _, id := range tc.wantSnippetIDs {
-							assert.Positive(t, reads[id])
-							delete(reads, id)
-						}
-						if index.name == "cjk" {
-							// The index availability probe may read one other row.
-							assert.LessOrEqual(t, len(reads), 1)
-						} else {
-							assert.Empty(t, reads)
+							wantSet := map[string]bool{}
+							for _, id := range tc.wantSnippetIDs {
+								wantSet[id] = true
+							}
+							nonPageMax := 0
+							for id, n := range reads {
+								if !wantSet[id] && n > nonPageMax {
+									nonPageMax = n
+								}
+							}
+							for _, id := range tc.wantSnippetIDs {
+								assert.Greater(t, reads[id], nonPageMax)
+							}
 						}
 						assert.Equal(t, tc.wantNext, page.NextCursor)
 						var ids []string
@@ -2054,4 +2078,18 @@ func TestSearchExactPhraseUnicodeTie(t *testing.T) {
 		require.Len(t, page.Results, 1)
 		assert.Equal(t, 31, page.Results[0].Ordinal)
 	}
+}
+
+func TestSearchMessageSnippetLookupByPrimaryKey(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "s1", "proj")
+	insertMessages(t, d, userMsg("s1", 0, "find this needle in the archive"))
+	plan := searchPlan(t, d, SearchFilter{Query: "needle", Limit: 10})
+	joined := strings.Join(plan, "\n")
+	for _, step := range plan {
+		assert.NotRegexp(t, `\bSCAN messages\b`, step, joined)
+	}
+	assert.NotContains(t, joined, "message_search_content", joined)
 }
