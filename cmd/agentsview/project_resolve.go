@@ -67,7 +67,7 @@ func printProjectResolution(w io.Writer, resolution service.ProjectResolution) e
 	return termtext.WriteTable(w, [][]string{
 		{"Project:", resolution.Project},
 		{"Project key:", resolution.ProjectKey},
-		{"Source:", string(resolution.Source)},
+		{"Source:", resolution.Source},
 		{"Sessions:", sessions},
 		{"Directory:", resolution.Cwd},
 	})

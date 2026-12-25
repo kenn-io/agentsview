@@ -636,7 +636,7 @@ func printActivityTotals(writer io.Writer, t activity.Totals) {
 		{"Sessions", fmt.Sprintf("%d (%d untimed)", t.Sessions, t.UntimedSessions)},
 		{"Distinct projects", strconv.Itoa(t.DistinctProjects)},
 		{"Distinct models", strconv.Itoa(t.DistinctModels)},
-		{"Output tokens", fmt.Sprint(t.OutputTokens)},
+		{"Output tokens", strconv.Itoa(t.OutputTokens)},
 		{"Cost", fmtCost(t.Cost)},
 	})
 }
