@@ -66,3 +66,31 @@ func TestDirectSearchReadsOtherPhraseQuotes(t *testing.T) {
 		assert.ElementsMatch(t, matches(either), matches(query), query)
 	}
 }
+
+// Curly marks inside a phrase are part of its text, whatever marks quote it.
+func TestDirectSearchContentKeepsCurlyQuotesInPhraseBesideWords(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	for id, content := range map[string]string{
+		"phrase": "他说“你好” 修复",
+		"apart":  "他说 你好 修复",
+	} {
+		dbtest.SeedSessionWithMessages(t, d, id, "proj", []db.Message{
+			dbtest.UserMsg(id, 0, content),
+			dbtest.AsstMsg(id, 1, "understood"),
+		}, dbtest.WithMessageCounts(3, 2))
+	}
+	be := service.NewDirectBackend(d, nil)
+	matches := func(query string) []string {
+		res, err := be.SearchContent(t.Context(), service.ContentSearchRequest{Pattern: query})
+		require.NoError(t, err, query)
+		ids := []string{}
+		for _, m := range res.Matches {
+			ids = append(ids, m.SessionID)
+		}
+		return ids
+	}
+	const straight = `"他说“你好”" 修复`
+	require.Equal(t, []string{"phrase"}, matches(straight))
+	assert.Equal(t, matches(straight), matches(`«他说“你好”» 修复`))
+}

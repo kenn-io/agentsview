@@ -117,11 +117,6 @@ export interface HighlightSegment {
   match: boolean;
 }
 
-/**
- * Split plain snippet text into segments, flagging case-insensitive
- * occurrences of the query's words (two or more characters). Used to
- * emphasize matches when a backend returns snippets without <mark> tags.
- */
 /** The browser's copy of LeadingPhraseQuotes in internal/stringutil/quotes.go. */
 function leadingPhraseQuotes(query: string): string {
   const straight = query.replace(/"[^"]*"?|[^"]+/g, (part) => {
@@ -179,6 +174,11 @@ function searchTerms(raw: string): string[] {
   return terms;
 }
 
+/**
+ * Split plain snippet text into segments, flagging case-insensitive
+ * occurrences of the query's words (two or more characters). Used to
+ * emphasize matches when a backend returns snippets without <mark> tags.
+ */
 export function highlightTerms(text: string, query: string): HighlightSegment[] {
   // Terms keep their exact spelling and the regex uses Unicode case folding,
   // so "İstanbul" and the Kelvin sign match as typed.
