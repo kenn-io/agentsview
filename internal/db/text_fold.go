@@ -39,10 +39,10 @@ func FoldedLiteral(literal string) string {
 
 // TrimmedLiteral returns the part of an as-typed literal whose fold every folded
 // text holding the literal also holds, for narrowing a regex or literal search
-// through folded indexes. A neighboring mark can change the letter at either
-// edge (и followed by U+0306 is й), so an edge other than an ASCII letter or
-// digit is dropped. The mirrors fold the result themselves: their fold differs
-// from textmatch's on some characters, such as ligatures.
+// through folded indexes. A neighbor can change some edge characters (и
+// followed by U+0306 is й), so those are dropped. The mirrors fold the result
+// themselves: their fold differs from textmatch's on some characters, such as
+// ligatures.
 func TrimmedLiteral(literal string) string {
 	plain := func(c byte) bool {
 		return c < utf8.RuneSelf && (unicode.IsLetter(rune(c)) || unicode.IsDigit(rune(c)))
@@ -53,7 +53,7 @@ func TrimmedLiteral(literal string) string {
 		r, _ := utf8.DecodeRuneInString(s)
 		return !unicode.Is(unicode.M, r) && norm.NFC.PropertiesString(s).BoundaryBefore()
 	}
-	if literal != "" && !plain(literal[0]) {
+	if literal != "" && !startsLetter(literal) {
 		_, n := utf8.DecodeRuneInString(literal)
 		for n < len(literal) && !startsLetter(literal[n:]) {
 			_, size := utf8.DecodeRuneInString(literal[n:])
@@ -70,7 +70,7 @@ func TrimmedLiteral(literal string) string {
 				break
 			}
 		}
-		if !plain(literal[i]) {
+		if !plain(literal[i]) && !norm.NFC.PropertiesString(literal[i:]).BoundaryAfter() {
 			literal = literal[:i]
 		}
 	}
