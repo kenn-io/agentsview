@@ -37,7 +37,6 @@ const (
 	messageDialogueBackfillStateKey        = "pg_message_dialogue_backfill_v1"
 	dialogueCopyBackfillStateKey           = "pg_dialogue_copy_backfill_v1"
 	transcriptRevisionBackfillStateKey     = "pg_transcript_revision_backfill_v1"
-	sessionDeletionPublicationStateKey     = "pg_session_deletion_publication_revision"
 	sessionProvenanceBackfillStateKey      = "pg_session_provenance_backfill_v2"
 	timestampNormalizationBackfillStateKey = "pg_timestamp_normalization_backfill_v1"
 	unfilteredPublicationScope             = "all-projects"
@@ -630,7 +629,7 @@ func (s *Sync) pushWithOptions(
 			return result, scopeErr
 		}
 	}
-	if err := s.deletePGPermanentlyDeletedSessions(ctx, state, markerID, &result); err != nil {
+	if err := s.deletePGPermanentlyDeletedSessions(ctx, markerID, &result); err != nil {
 		return result, err
 	}
 	if err := s.syncMachineMetadata(ctx); err != nil {
@@ -2666,44 +2665,15 @@ func deletePGSessionsWhere(
 
 // deletePGPermanentlyDeletedSessions removes this archive's PostgreSQL copies
 // of sessions the user deleted forever. Such a session has no local row for a
-// push to list, so this reads the local deletion journal. It records no
-// PostgreSQL exclusion: another archive may still publish its own copy.
+// push to list, so every push reads the local exclusions, which survive an
+// archive rebuild. It records no PostgreSQL exclusion: another archive may
+// still publish its own copy.
 func (s *Sync) deletePGPermanentlyDeletedSessions(
-	ctx context.Context, state syncStateStore, ownerMarker string,
-	result *storage.PushResult,
+	ctx context.Context, ownerMarker string, result *storage.PushResult,
 ) error {
-	revision, err := s.local.SessionDeletionPublicationRevision(ctx)
+	ids, err := s.local.ExcludedSessionIDs(ctx)
 	if err != nil {
 		return err
-	}
-	// A rebuilt archive starts its journal over.
-	stateKey := sessionDeletionPublicationStateKey + ":" + s.databaseGeneration
-	stored, err := state.GetSyncState(ctx, stateKey)
-	if err != nil {
-		return fmt.Errorf("reading session deletion publication revision: %w", err)
-	}
-	published, err := strconv.ParseInt(stored, 10, 64)
-	if err != nil || published < 0 || published > revision {
-		published = 0
-	}
-	if published == revision {
-		return nil
-	}
-	tombstones, err := s.local.LoadSessionDeletionDelta(ctx, published, revision, nil, nil)
-	if err != nil {
-		return err
-	}
-	var ids []string
-	for _, tombstone := range tombstones {
-		// The journal also records rows the parser dropped or replaced.
-		// A full push removes those, moving their pins and stars first.
-		excluded, err := s.local.SessionExcluded(ctx, tombstone.SessionID)
-		if err != nil {
-			return err
-		}
-		if excluded {
-			ids = append(ids, tombstone.SessionID)
-		}
 	}
 	// A deleted thread anchor goes too, even one holding legacy trash scope.
 	where, args := s.ownedPGSessionsWhere(ownerMarker)
@@ -2725,9 +2695,6 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 	})
 	if err != nil {
 		return fmt.Errorf("deleting permanently deleted pg sessions: %w", err)
-	}
-	if err := state.SetSyncState(ctx, stateKey, strconv.FormatInt(revision, 10)); err != nil {
-		return fmt.Errorf("writing session deletion publication revision: %w", err)
 	}
 	return nil
 }

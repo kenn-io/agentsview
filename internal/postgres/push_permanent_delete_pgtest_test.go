@@ -3,13 +3,17 @@
 package postgres
 
 import (
-	"database/sql"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
 func TestIncrementalPushRemovesPermanentlyDeletedSessions(t *testing.T) {
@@ -60,17 +64,6 @@ func TestIncrementalPushRemovesPermanentlyDeletedSessions(t *testing.T) {
 	_, err := local.DeleteParserExcludedSessions(ctx, []string{"parser-dropped"})
 	require.NoError(t, err)
 
-	// A push that cannot read the local deletions must leave them for the next.
-	raw, err := sql.Open("sqlite3", local.Path())
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	_, err = raw.ExecContext(ctx, "ALTER TABLE excluded_sessions RENAME TO hidden_exclusions")
-	require.NoError(t, err)
-	_, err = alpha.Push(ctx, false, nil)
-	require.ErrorContains(t, err, "reading session exclusion")
-	_, err = raw.ExecContext(ctx, "ALTER TABLE hidden_exclusions RENAME TO excluded_sessions")
-	require.NoError(t, err)
-
 	assert.Equal(t, 1, push(alpha))
 	assert.Equal(t, []string{"kept", "other-project", "parser-dropped"}, published(),
 		"a filtered push removes only deletions in its projects")
@@ -105,4 +98,87 @@ func TestIncrementalPushRemovesDeletedLegacyCodexThread(t *testing.T) {
 		require.NoError(t, err)
 		assert.Nil(t, session, "%s was deleted forever", id)
 	}
+}
+
+// writeVibeSession writes a Vibe transcript. With no session ID it has no
+// meta.json yet, so the session is stored under its folder name.
+func writeVibeSession(t *testing.T, root, folder, sessionID string) string {
+	t.Helper()
+	dir := filepath.Join(root, folder)
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	messages := filepath.Join(dir, "messages.jsonl")
+	require.NoError(t, os.WriteFile(messages, []byte(`{"role":"user","content":"hello vibe"}`+"\n"), 0o644))
+	if sessionID != "" {
+		meta := filepath.Join(dir, "meta.json")
+		require.NoError(t, os.WriteFile(meta, []byte(`{"session_id":"`+sessionID+`"}`+"\n"), 0o644))
+		later := time.Now().Add(time.Hour)
+		require.NoError(t, os.Chtimes(meta, later, later))
+	}
+	return messages
+}
+
+func vibeEngine(t *testing.T, local *db.DB, root string) *sync.Engine {
+	t.Helper()
+	return sync.NewEngine(t.Context(), local, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentVibe: {root}},
+		Machine:   "machine",
+	})
+}
+
+func TestPushRemovesDeletedLegacyCodexThreadAfterRebuild(t *testing.T) {
+	t.Parallel()
+	local, syncer, store := newCodexTrashMirror(t)
+	ctx := t.Context()
+	root := t.TempDir()
+	writeVibeSession(t, root, "session_20260101_000000_kept", "kept")
+	engine := vibeEngine(t, local, root)
+	engine.SyncAll(ctx, nil)
+	deleted, err := local.EmptyTrash(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 3, deleted)
+	stats := engine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+	for _, id := range []string{codexTrashThread, codexTrashPage, codexTrashSibling} {
+		session, err := store.GetSessionFull(ctx, id)
+		require.NoError(t, err)
+		assert.Nil(t, session, "%s was deleted forever", id)
+	}
+}
+
+func TestPushRemovesDeletedSessionPublishedUnderItsOldID(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, pgPushTestSchema)
+	ctx := t.Context()
+	local := testDB(t)
+	root := t.TempDir()
+	const folder = "session_20260616_083518_abc123"
+	const renamed = "abc123de-0000-0000-0000-000000000000"
+	engine := vibeEngine(t, local, root)
+	syncer, err := New(ctx, pgURL, pgPushTestSchema, local, "machine", true, storage.PusherOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+	push := func() {
+		_, err := syncer.Push(ctx, false, nil)
+		require.NoError(t, err)
+	}
+	published := func(id string) bool {
+		var found bool
+		require.NoError(t, syncer.pg.QueryRowContext(ctx,
+			"SELECT EXISTS (SELECT 1 FROM sessions WHERE id = $1)", id).Scan(&found))
+		return found
+	}
+
+	engine.SyncPaths([]string{writeVibeSession(t, root, folder, "")})
+	push()
+	require.True(t, published("vibe:"+folder))
+	engine.SyncPaths([]string{writeVibeSession(t, root, folder, renamed)})
+	push()
+	require.True(t, published("vibe:"+renamed))
+	require.NoError(t, local.DeleteSession(ctx, "vibe:"+renamed))
+	push()
+	assert.False(t, published("vibe:"+renamed))
+	assert.False(t, published("vibe:"+folder), "the old ID holds the same deleted transcript")
 }

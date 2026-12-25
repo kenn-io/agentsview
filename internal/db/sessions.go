@@ -1593,20 +1593,22 @@ const sessionExcludedQuery = `SELECT EXISTS (
 // IsSessionExcluded returns true if the session ID was
 // permanently deleted by the user.
 func (db *DB) IsSessionExcluded(ctx context.Context, id string) bool {
-	excluded, _ := db.SessionExcluded(ctx, id)
-	return excluded
+	var n int
+	_ = db.getReader().QueryRow(ctx,
+		sessionExcludedQuery, id,
+	).Scan(&n)
+	return n == 1
 }
 
-// SessionExcluded is IsSessionExcluded for callers that must not treat a
-// failed read as "not deleted".
-func (db *DB) SessionExcluded(ctx context.Context, id string) (bool, error) {
-	var n int
-	if err := db.getReader().QueryRow(ctx,
-		sessionExcludedQuery, id,
-	).Scan(&n); err != nil {
-		return false, fmt.Errorf("reading session exclusion %s: %w", id, err)
+// ExcludedSessionIDs returns every ID recorded as permanently deleted, which
+// includes the earlier IDs of a deleted session that was renamed.
+func (db *DB) ExcludedSessionIDs(ctx context.Context) ([]string, error) {
+	rows, err := db.getReader().QueryContext(ctx, "SELECT id FROM excluded_sessions")
+	if err != nil {
+		return nil, fmt.Errorf("listing excluded session ids: %w", err)
 	}
-	return n == 1, nil
+	defer rows.Close()
+	return scanStrings(rows)
 }
 
 const sessionTrashedQuery = `SELECT EXISTS (
