@@ -263,6 +263,28 @@ describe("ActivityInsight", () => {
     expect(mocks.getInsights).toHaveBeenCalledTimes(reads);
   });
 
+  it("shows the finished report without waiting for the saved list", async () => {
+    const older = pendingRun();
+    const newer = pendingRun();
+    insights.generateForRange(range.dateFrom, range.dateTo);
+    insights.setDateFrom(range.dateFrom);
+    insights.setDateTo(range.dateTo);
+    insights.generate();
+    older.reject(new Error("older failure"));
+    newer.reject(new Error("newer failure"));
+    render(ActivityInsight, range);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("newer failure"));
+
+    const retry = pendingRun();
+    await fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+    mocks.getInsights.mockReturnValue(new Promise(() => {}));
+    vi.mocked(reportErrorShown).mockClear();
+    retry.resolve(report("FINISHED RESULT"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("FINISHED RESULT"));
+    // The older run's error must not flash up before the report does.
+    expect(reportErrorShown).not.toHaveBeenCalled();
+  });
+
   it("shows a failed run's error while the list read is still pending", async () => {
     const run = pendingRun();
     render(ActivityInsight, range);

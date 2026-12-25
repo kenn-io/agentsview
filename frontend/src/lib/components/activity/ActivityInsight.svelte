@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { EmptyState, Spinner, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
@@ -68,7 +69,7 @@
     displayLabel: agentLabel(name),
   }));
 
-  $effect(() => {
+  $effect.pre(() => {
     // Read both bounds synchronously so the effect re-runs when either
     // changes, and capture them so the closures below stay stable.
     const from = dateFrom;
@@ -84,6 +85,8 @@
     const v = ++fetchVersion;
     const signal = insightListRead.begin();
     loading = true;
+    // A run that just finished has already listed its report in the store.
+    insight = untrack(() => insights.items.find(isExact) ?? insight);
 
     InsightsService.getApiV1Insights({
         type: "daily_activity",
@@ -103,8 +106,6 @@
       .catch((e) => {
         if (isAbortError(e) || !insightListRead.isCurrent(signal)) return;
         if (v !== fetchVersion) return;
-        // A run that just finished has already listed its report in the store.
-        insight = insights.items.find(isExact) ?? insight;
         loading = false;
       })
       .finally(() => insightListRead.finish(signal));
