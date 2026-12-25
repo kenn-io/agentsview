@@ -598,9 +598,14 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 				ConfiguredRootID: configured.ID,
 				SourceKey:        tc.dbName,
 			}
-			first, ok, err := store.CaptureBase(t.Context(), identity)
-			require.NoError(t, err)
-			require.True(t, ok)
+			captureBase := func() rawcheckpoint.CaptureBaseState {
+				t.Helper()
+				base, ok, err := store.CaptureBase(t.Context(), identity)
+				require.NoError(t, err)
+				require.True(t, ok)
+				return base
+			}
+			first := captureBase()
 			require.Equal(t, rawsync.ManifestSnapshot, first.Kind)
 			require.FileExists(t, dbPath+"-shm")
 
@@ -608,9 +613,7 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 			require.NoError(t, worker.HandleBatch(
 				t.Context(), syncpkg.WatchBatch{Paths: []string{dbPath + "-shm"}},
 			))
-			afterShm, ok, err := store.CaptureBase(t.Context(), identity)
-			require.NoError(t, err)
-			require.True(t, ok)
+			afterShm := captureBase()
 			assert.Equal(t, first.ObservationRevision, afterShm.ObservationRevision)
 			assert.Equal(t, first.CaptureID, afterShm.CaptureID)
 
@@ -618,9 +621,7 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 				t.Context(),
 				syncpkg.WatchBatch{Paths: []string{dbPath + "-shm", dbPath + "-wal"}},
 			))
-			afterEmptyWAL, ok, err := store.CaptureBase(t.Context(), identity)
-			require.NoError(t, err)
-			require.True(t, ok)
+			afterEmptyWAL := captureBase()
 			assert.Equal(t, first.ObservationRevision, afterEmptyWAL.ObservationRevision)
 			assert.Equal(t, first.CaptureID, afterEmptyWAL.CaptureID)
 
@@ -634,21 +635,14 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 				t.Context(),
 				syncpkg.WatchBatch{Paths: []string{dbPath + "-shm", dbPath + "-wal"}},
 			))
-			afterMissingHelpers, ok, err := store.CaptureBase(t.Context(), identity)
-			require.NoError(t, err)
-			require.True(t, ok)
+			afterMissingHelpers := captureBase()
 			assert.Equal(t, first.ObservationRevision, afterMissingHelpers.ObservationRevision)
 			assert.Equal(t, first.CaptureID, afterMissingHelpers.CaptureID)
 
 			// 3. A real write into -wal must advance both revision and capture ID.
 			writer, err = sql.Open("sqlite3", dbPath)
 			require.NoError(t, err)
-			writerClosed := false
-			t.Cleanup(func() {
-				if !writerClosed {
-					require.NoError(t, writer.Close())
-				}
-			})
+			t.Cleanup(func() { require.NoError(t, writer.Close()) })
 			_, err = writer.ExecContext(
 				t.Context(),
 				`PRAGMA wal_autocheckpoint=0; INSERT INTO items VALUES ('second');`,
@@ -657,23 +651,18 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 			require.NoError(t, worker.HandleBatch(
 				t.Context(), syncpkg.WatchBatch{Paths: []string{dbPath + "-wal"}},
 			))
-			afterWrite, ok, err := store.CaptureBase(t.Context(), identity)
-			require.NoError(t, err)
-			require.True(t, ok)
+			afterWrite := captureBase()
 			assert.Greater(t, afterWrite.ObservationRevision, first.ObservationRevision)
 			assert.NotEqual(t, first.CaptureID, afterWrite.CaptureID)
 
 			// 4. Deleting the database while a stale -shm remains must tombstone it.
 			require.NoError(t, writer.Close())
-			writerClosed = true
 			require.NoError(t, os.Remove(dbPath))
 			require.NoError(t, os.WriteFile(dbPath+"-shm", []byte("stale"), 0o600))
 			require.NoError(t, worker.HandleBatch(
 				t.Context(), syncpkg.WatchBatch{Paths: []string{dbPath + "-shm"}},
 			))
-			deleted, ok, err := store.CaptureBase(t.Context(), identity)
-			require.NoError(t, err)
-			require.True(t, ok)
+			deleted := captureBase()
 			assert.Equal(t, rawsync.ManifestTombstone, deleted.Kind)
 		})
 	}
