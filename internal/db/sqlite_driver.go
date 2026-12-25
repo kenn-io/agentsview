@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -131,8 +132,9 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 		return err
 	}
 	if err := conn.RegisterFunc("agentsview_terms_contains", func(text, term string) bool {
-		_, _, ok := stringutil.CaseInsensitiveSpan(text, term)
-		return ok
+		text = strings.Map(stringutil.LowerSearchRune, text)
+		term = strings.Map(stringutil.LowerSearchRune, term)
+		return strings.Contains(text, term)
 	}, true); err != nil {
 		return err
 	}

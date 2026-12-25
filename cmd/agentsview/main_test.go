@@ -3386,6 +3386,48 @@ var staleArchiveExportCommands = [][]string{
 	{"export", "conversations", "changes"},
 }
 
+func busyExportDaemon(t *testing.T) testDaemonEndpoint {
+	t.Helper()
+	ts := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(ts.Close)
+	return serverEndpoint(t, ts)
+}
+
+func TestConversationExportStaleArchiveAdvice(t *testing.T) {
+	const retry = "Try again once the archive rebuild finishes. If no rebuild is running, run `agentsview source sync`"
+	for _, tc := range []struct {
+		name   string
+		daemon func(*testing.T) testDaemonEndpoint
+		opts   []runtimeRecordOption
+		want   string
+	}{
+		{name: "no daemon", want: "daemon restart"},
+		{name: "busy daemon", daemon: busyExportDaemon, want: retry},
+		{name: "read-only daemon", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeReadOnly(true)}, want: "daemon restart"},
+		{name: "older daemon", daemon: newPingDaemon, opts: []runtimeRecordOption{withRuntimeAPIVersion(14)}, want: "daemon restart"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir, _ := staleExportArchive(t)
+			if tc.daemon != nil {
+				startExternalLockHolderForHardKill(t, daemonOwnerLockPath(dataDir))
+				writeRuntimeRecordFixture(t, dataDir, runtimeRecordForEndpoint(tc.daemon(t), tc.opts...))
+			} else if runtime.GOOS != "windows" {
+				require.NoError(t, os.Chmod(dataDir, 0o750))
+			}
+			stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
+			require.ErrorContains(t, err, tc.want)
+			assert.Empty(t, stdout)
+			if tc.daemon == nil && runtime.GOOS != "windows" {
+				info, err := os.Stat(dataDir)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o750), info.Mode().Perm())
+			}
+		})
+	}
+}
+
 func TestExportDuringDaemonStartingSaysToWait(t *testing.T) {
 	dataDir, _ := staleExportArchive(t)
 	holdExternalDaemonStartLock(t, dataDir)

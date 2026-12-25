@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,10 +96,7 @@ func TestClaudeDAGPostProcessingStopsAfterContextCancellation(t *testing.T) {
 			entryType: "user", line: `{"type":"user","message":{"content":"x"}}`,
 		}
 	}
-	_, _, err := parseDAG(
-		newCancelOnErrCheckContext(t, 2), entries, "session", "project", "machine", "",
-		FileInfo{}, nil, time.Time{}, time.Time{}, claudeSessionMeta{}, false,
-	)
+	_, _, err := buildClaudeDAG(newCancelOnErrCheckContext(t, 2), entries)
 	require.ErrorIs(t, err, context.Canceled)
 }
 

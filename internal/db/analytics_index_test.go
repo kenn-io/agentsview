@@ -135,8 +135,21 @@ func TestAnalyticsToolsCoveringIndexes(t *testing.T) {
 	assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_session_category")
 	assert.Contains(t, plan, "USING COVERING INDEX idx_messages_analytics_metadata")
 
-	_, err = d.getWriter().Exec(t.Context(), "DROP INDEX idx_messages_analytics_metadata")
+	// A bulk import drops the index after Tools has checked its columns.
+	observe := analyticsQueryObserver
+	analyticsQueryObserver = func(query string) {
+		observe(query)
+		if strings.Contains(query, analyticsMetadataHint) {
+			analyticsQueryObserver = observe
+			require.NoError(t, d.DropBulkImportIndexes(t.Context()))
+		}
+	}
+	got, err = d.GetAnalyticsTools(t.Context(), AnalyticsFilter{})
 	require.NoError(t, err)
+	require.Equal(t, 1, got.TotalCalls)
+	require.Contains(t, observed(), analyticsMetadataHint)
+
+	// The next query should omit the missing index without a retry.
 	rows, err := d.analyticsToolRows(t.Context(), baseFilter())
 	require.NoError(t, err)
 	require.Len(t, rows, 1)

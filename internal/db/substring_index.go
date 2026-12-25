@@ -11,11 +11,11 @@ import (
 )
 
 // The substring index lists, for each three-character sequence, the messages
-// whose text contains it. A LIKE '%pattern%' search intersects the lists for
+// whose text contains it. A substring search intersects the lists for
 // the pattern's sequences instead of reading every message body. detail=none
 // keeps only message IDs, about a fifth of the indexed text, and the search
-// still applies its LIKE to each candidate, so the index only has to return
-// a superset: it folds case for every script, while LIKE folds only ASCII.
+// checks each candidate with LIKE or, for terms with cased non-ASCII
+// letters, a Go function. The index only has to return a superset.
 // Dialogue text and thinking text get separate tables because a detail=none
 // table cannot tell which column a sequence came from.
 const schemaSubstringIndex = `
@@ -760,7 +760,13 @@ func (db *DB) substringCandidates(
 	if f.SessionID != "" {
 		return out, nil
 	}
-	query, ok := substringIndexGroupsQuery(groups)
+	var query string
+	var ok bool
+	if (f.Mode == "" || f.Mode == "substring") && len(groups) == 1 && len(groups[0]) == 1 {
+		query, ok = termsIndexQuery(groups[0][0])
+	} else {
+		query, ok = substringIndexGroupsQuery(groups)
+	}
 	if !ok {
 		return out, nil
 	}
@@ -959,7 +965,11 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, groups
 			for _, group := range groups {
 				var terms []string
 				for _, literal := range capRegexLiterals(group) {
-					terms = append(terms, "instr(lower(c.text), lower(?)) > 0")
+					if isASCIITerm(literal) {
+						terms = append(terms, "instr(lower(c.text), lower(?)) > 0")
+					} else {
+						terms = append(terms, "agentsview_terms_contains(c.text, ?)")
+					}
 					literalArgs = append(literalArgs, literal)
 				}
 				if len(terms) == 0 {
