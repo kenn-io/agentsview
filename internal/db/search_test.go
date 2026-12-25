@@ -2000,7 +2000,7 @@ func TestSearchSnippetPassage(t *testing.T) {
 		{"stem of a longer query", "connected", filler + "the connection dropped", "the <mark>connection</mark> dropped"},
 		{"stem of an adverb", "generously", filler + "a generous offer", "a <mark>generous</mark> offer"},
 		{"stem beside accents", "organization", filler + "Müller can organize it", "can <mark>organize</mark> it"},
-		{"word inside a longer word", "generous", "ungenerous " + filler + "give generously", "give <mark>generous</mark>ly"},
+		{"word inside a longer word", "generous", "ungenerous " + filler + "give generously", "give <mark>generously</mark>"},
 		{"full phrase", "dinner menu", "lunch menu " + filler + "the dinner menu", "<mark>dinner</mark> <mark>menu</mark>"},
 		{"most terms", "dinner menu", "lunch menu " + filler + "menu for dinner", "<mark>menu</mark> for <mark>dinner</mark>"},
 		{"phrase join", `"dinner" + "menu"`, filler + "the dinner menu", "<mark>dinner menu</mark>"},

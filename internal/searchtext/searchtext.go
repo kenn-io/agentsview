@@ -122,22 +122,19 @@ func ContainsPredicate(b SQLiteBuilder, col, pattern string) string {
 // returns the offset in the result of the mark that opens the passage best
 // matching the query: the whole phrase, or else the most distinct terms within
 // width bytes. It returns -1 when nothing matches. FTS5 matches other forms of
-// a word, and a phrase across punctuation, so a term that starts no word of
-// body marks the text indexed returns for it.
+// a word, and a phrase across punctuation, so a term marks the text indexed
+// returns for it, or where it occurs when indexed returns none.
 func Mark(body, phrase string, terms []string, indexed func(term int) []string, width int, before, after string) (string, int) {
 	type hit struct{ start, end, term int }
 	var hits []hit
 	for i, term := range terms {
-		found, atWord := termSpans(body, strings.TrimRight(term, "*"))
-		if !atWord {
-			var matched [][2]int
-			for _, text := range indexed(i) {
-				spans, _ := termSpans(body, text)
-				matched = append(matched, spans...)
-			}
-			if len(matched) > 0 {
-				found = matched
-			}
+		var found [][2]int
+		for _, text := range indexed(i) {
+			spans, _ := termSpans(body, text)
+			found = append(found, spans...)
+		}
+		if len(found) == 0 {
+			found, _ = termSpans(body, strings.TrimRight(term, "*"))
 		}
 		for _, span := range found {
 			hits = append(hits, hit{span[0], span[1], i})
@@ -145,8 +142,15 @@ func Mark(body, phrase string, terms []string, indexed func(term int) []string, 
 	}
 	slices.SortFunc(hits, func(a, b hit) int { return cmp.Compare(a.start, b.start) })
 	anchor := -1
-	if spans, atWord := termSpans(body, phrase); atWord {
-		anchor = spans[0][0]
+	// The phrase anchors only where it begins and ends in marked text: "files"
+	// also starts "fileserver", which the index doesn't match.
+	spans, atWord := termSpans(body, phrase)
+	at := slices.IndexFunc(spans, func(span [2]int) bool {
+		return slices.ContainsFunc(hits, func(h hit) bool { return h.start == span[0] }) &&
+			slices.ContainsFunc(hits, func(h hit) bool { return h.start < span[1] && span[1] <= h.end })
+	})
+	if atWord && at >= 0 {
+		anchor = spans[at][0]
 	} else {
 		most := 0
 		for i, first := range hits {
@@ -208,24 +212,42 @@ func termSpans(body, term string) ([][2]int, bool) {
 	return all, false
 }
 
-// PorterMatches returns the folded text SQLite's word index matches in body for
-// operand, using before and after, which body must not contain, to read
-// highlight(). It indexes body alone: highlight() on messages_fts would apply
-// the folded index's token positions to the stored text.
-func PorterMatches(ctx context.Context, tx *sql.Tx, body, operand, before, after string) ([]string, error) {
+// PorterMatcher returns a lookup of the folded text SQLite's word index matches
+// in body for an operand, using before and after, which body must not contain,
+// to read highlight(). It indexes body alone, on the first lookup: highlight()
+// on messages_fts would apply the folded index's token positions to the stored
+// text. A lookup is valid until another matcher of tx is used.
+func PorterMatcher(ctx context.Context, tx *sql.Tx, body, before, after string) func(operand string) ([]string, error) {
+	indexed := false
+	return func(operand string) ([]string, error) {
+		if !indexed {
+			if err := indexSnippetBody(ctx, tx, body); err != nil {
+				return nil, err
+			}
+			indexed = true
+		}
+		return porterMatches(ctx, tx, operand, before, after)
+	}
+}
+
+func indexSnippetBody(ctx context.Context, tx *sql.Tx, body string) error {
 	for _, stmt := range []string{
 		`CREATE VIRTUAL TABLE IF NOT EXISTS temp.snippet_fts
 			USING fts5(content, rendered, tokenize='porter unicode61')`,
 		`DELETE FROM snippet_fts`,
 	} {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return nil, fmt.Errorf("preparing snippet index: %w", err)
+			return fmt.Errorf("preparing snippet index: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO snippet_fts(content, rendered)
-		SELECT folded, folded FROM (SELECT agentsview_fold_text(?) AS folded)`, body); err != nil {
-		return nil, fmt.Errorf("indexing snippet body: %w", err)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO snippet_fts(content, rendered) VALUES(?1, ?1)`,
+		textmatch.Fold(body)); err != nil {
+		return fmt.Errorf("indexing snippet body: %w", err)
 	}
+	return nil
+}
+
+func porterMatches(ctx context.Context, tx *sql.Tx, operand, before, after string) ([]string, error) {
 	var marked string
 	// A column filter highlights only its own column, so read both.
 	err := tx.QueryRowContext(ctx, `SELECT highlight(snippet_fts, 0, ?1, ?2) || highlight(snippet_fts, 1, ?1, ?2)

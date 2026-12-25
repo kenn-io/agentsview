@@ -1109,12 +1109,13 @@ func (db *DB) searchAttempt(
 			continue
 		}
 		var matchErr error
+		lookup := searchtext.PorterMatcher(ctx, tx, r.Snippet, snippetOpen, snippetClose)
 		marked, mark := markSnippet(r.Snippet, plainQuery, ftsQuery.match, func(operand string) []string {
 			if !stems || matchErr != nil {
 				return nil
 			}
 			var matches []string
-			matches, matchErr = searchtext.PorterMatches(ctx, tx, r.Snippet, operand, snippetOpen, snippetClose)
+			matches, matchErr = lookup(operand)
 			return matches
 		})
 		if matchErr != nil {

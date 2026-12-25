@@ -28,7 +28,11 @@ func (db *DB) prepareMessageFTSQuery(
 func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk bool) (messageFTSQuery, error) {
 	trimmed := strings.TrimSpace(raw)
 	typed := PrepareFTSQuery(trimmed)
-	prepared := db.messageFTSFold(ctx)(typed)
+	// The CJK index holds text as typed; only messages_fts holds folded text.
+	prepared := typed
+	if !cjk {
+		prepared = db.messageFTSFold(ctx)(typed)
+	}
 	// plain and literals are matched against stored text, so they stay as typed.
 	query := messageFTSQuery{
 		table: "messages_fts",

@@ -3,6 +3,7 @@ package dbtest_test
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -86,4 +87,40 @@ func TestSearchReindexesOlderArchive(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 	assert.Equal(t, []string{"ask <mark>Müller</mark> today"}, searchSnippets(t, upgraded, "text", "muller"))
 	assert.Len(t, searchSnippets(t, upgraded, "name", "muller"), 1)
+}
+
+// A snippet marks the words the index matched, not a longer word that happens
+// to start with the query.
+func TestSearchSnippetMarksIndexedWords(t *testing.T) {
+	t.Parallel()
+	d := dbtest.OpenTestDB(t)
+	filler := strings.Repeat("filler ", 200)
+	for _, tc := range []struct {
+		id, body, query, want, reject string
+	}{
+		{
+			"first", "fileserver " + filler + "read the file", "files",
+			"<mark>file</mark>", "<mark>files</mark>erver",
+		},
+		{
+			"forms", "file and files", "files",
+			"<mark>file</mark> and <mark>files</mark>", "",
+		},
+		{
+			"phrase", "read fileserver " + filler + "read the file", "read files",
+			"<mark>file</mark>", "<mark>files</mark>erver",
+		},
+		{
+			"accented", "Müllerstraße " + filler + "ask Müller", "mullers",
+			"<mark>Müller</mark>", "<mark>Müllers</mark>",
+		},
+	} {
+		seedTextMatch(t, d, tc.id, tc.id, tc.body)
+		snippets := searchSnippets(t, d, tc.id, tc.query)
+		require.Len(t, snippets, 1, tc.id)
+		assert.Contains(t, snippets[0], tc.want, tc.id)
+		if tc.reject != "" {
+			assert.NotContains(t, snippets[0], tc.reject, tc.id)
+		}
+	}
 }
