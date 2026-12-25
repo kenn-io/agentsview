@@ -303,17 +303,17 @@ describe("UsageSummaryCards", () => {
   it.each([
     { case: "some models are unpriced", credits: 7, models: ["demo-preview", "demo-mini"] },
     {
-      case: "the selected project lacks one of the range's rates",
+      case: "only the selected project lacks rates",
       credits: 0,
-      models: ["demo-preview", "demo-mini"],
-      selected: ["demo-mini"],
+      models: ["demo-preview"],
+      selected: true,
     },
     { case: "the range's priced models are free", credits: 0, models: ["demo-preview"] },
     {
-      case: "the selected model lacks a rate and the range has no credits",
+      case: "only the selected model lacks rates and the range has no credits",
       credits: 0,
       models: ["demo-preview"],
-      selected: ["demo-preview"],
+      selected: true,
       rangeCredits: 0,
     },
     { case: "every model is priced", credits: 7, models: undefined },
@@ -322,11 +322,10 @@ describe("UsageSummaryCards", () => {
     async ({ credits, models, selected, rangeCredits = 5 }) => {
       const data = summary();
       data.totals.copilotAICredits = credits;
-      data.totals.copilotUnpricedModels = selected ?? models;
+      data.totals.copilotUnpricedModels = models;
       if (selected) {
         const parent = summary();
         parent.totals.copilotAICredits = rangeCredits;
-        parent.totals.copilotUnpricedModels = models;
         usage.selectedProjectKey = "pl1:sha256:selected";
         usage.referenceSummary = parent;
       }
@@ -367,6 +366,22 @@ describe("UsageSummaryCards", () => {
       );
     },
   );
+
+  it("names each unpriced model once when the selection and range share one", async () => {
+    const range = summary();
+    range.totals.copilotUnpricedModels = ["demo-preview", "demo-mini"];
+    const selection = summary();
+    selection.totals.copilotUnpricedModels = ["demo-mini"];
+    usage.selectedProjectKey = "pl1:sha256:selected";
+    usage.referenceSummary = range;
+    usage.summary = selection;
+    component = mount(UsageSummaryCards, { target: document.body });
+    await tick();
+
+    expect(cardSub("Copilot AI Credits")).toBe(
+      "Partial: no rate for demo-preview, demo-mini in the full date range",
+    );
+  });
 
   it("labels uncached input and adds total input", async () => {
     usage.summary = issueSummary();
