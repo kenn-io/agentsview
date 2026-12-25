@@ -414,7 +414,8 @@ func (s *Store) SearchBranchNames(ctx context.Context, query db.BranchQuery) (db
 		args = append(args, projectArgs...)
 	}
 	if query.Search != "" {
-		q += " AND " + textContains("git_branch", query.Search, &args)
+		q += " AND git_branch ILIKE ?"
+		args = append(args, "%"+db.EscapeLikePattern(query.Search)+"%")
 	}
 	q += ` GROUP BY git_branch
 		ORDER BY MAX(` + sessionActivityExpr + `) DESC NULLS LAST, git_branch

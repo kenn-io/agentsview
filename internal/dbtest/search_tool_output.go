@@ -34,20 +34,9 @@ func SeedToolOutput(t *testing.T, d *db.DB) {
 	require.NoError(t, d.SaveImageText(t.Context(), images[0].SHA256, identity, "screenshottext", false))
 }
 
-// AssertToolOutput checks tool output search. ignoresAccents says whether the
-// store's message text ignores accents.
-func AssertToolOutput(t *testing.T, store db.Store, ignoresAccents bool) {
+func AssertToolOutput(t *testing.T, store db.Store) {
 	t.Helper()
 	messages, results := []string{"messages"}, []string{"tool_result"}
-	var accented []int
-	if ignoresAccents {
-		accented = []int{3}
-	}
-	for query, want := range map[string][]int{"VIOLET": {1, 2}, "víolet": nil, "appróved": accented} {
-		ordinals, err := store.SearchSession(t.Context(), outputSession, query)
-		require.NoError(t, err, query)
-		assert.ElementsMatch(t, want, ordinals, query)
-	}
 	for _, mode := range []string{"substring", "regex", "fts", "hybrid"} {
 		t.Run("standalone/"+mode, func(t *testing.T) {
 			search := func(f db.ContentSearchFilter) []db.ContentMatch {
@@ -96,9 +85,6 @@ func AssertToolOutput(t *testing.T, store db.Store, ignoresAccents bool) {
 					assert.Equal(t, role, matches[i].Role)
 					assert.Equal(t, "tool_result", matches[i].Location)
 				}
-				f.Pattern = "víolet"
-				assert.Empty(t, search(f), "tool output ignores letter case only")
-				f.Pattern = "violet"
 			}
 			f.FailedOnly = true
 			assert.Empty(t, search(f))

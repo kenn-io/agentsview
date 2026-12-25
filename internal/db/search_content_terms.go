@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // termsSnippetSeparator joins the per-term windows of a terms snippet when
@@ -68,8 +70,15 @@ func isASCIITerm(term string) bool {
 	return strings.IndexFunc(term, func(r rune) bool { return r > unicode.MaxASCII }) < 0
 }
 
-// substringContainsPredicate matches tool text, which ignores case only. SQLite
-// keeps LIKE for terms without cased non-ASCII letters.
+// termsContainsPredicate keeps SQLite's native LIKE path for ASCII terms.
+func termsContainsPredicate(b *QueryBuilder, col, term string) string {
+	if b.dialect.name == "sqlite" && !isASCIITerm(term) {
+		return "agentsview_terms_contains(" + col + ", " + b.Add(term) + ")"
+	}
+	return b.ContainsPredicate(col, term)
+}
+
+// substringContainsPredicate keeps LIKE for terms without cased non-ASCII letters.
 func substringContainsPredicate(b *QueryBuilder, col, term string) string {
 	if b.dialect.name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
 		// Dotted I lowercases to i but has no SimpleFold partner.
@@ -77,7 +86,7 @@ func substringContainsPredicate(b *QueryBuilder, col, term string) string {
 	}) >= 0 {
 		return "agentsview_terms_contains(COALESCE(" + col + ", ''), " + b.Add(term) + ")"
 	}
-	return b.CaseContainsPredicate(col, term)
+	return b.ContainsPredicate(col, term)
 }
 
 // sqliteFoldsLikeGo reports whether SQLite's trigram tokenizer folds r to the
@@ -112,10 +121,9 @@ func termsTrigramSafe(r rune) bool {
 	return !termsUnfoldedLower()[l]
 }
 
-// termsIndexQuery returns the trigram query for a term in the tool indexes,
-// which hold text as typed. An ASCII term matches by LIKE, which SQLite's
-// folding covers, so every trigram can be used; any other term is matched by
-// Go, so only runs of safely folded runes can be.
+// termsIndexQuery returns the trigram query for a term. An ASCII term matches
+// by LIKE, which SQLite's folding covers, so every trigram can be used; any
+// other term is matched by Go, so only runs of safely folded runes can be.
 func termsIndexQuery(term string) (string, bool) {
 	if isASCIITerm(term) {
 		return substringIndexQuery(term)
@@ -218,7 +226,7 @@ func buildTermsSearchSQL(
 	hitTests := make([]string, len(terms))
 	for i, term := range terms {
 		hitFlags[i] = fmt.Sprintf(",\n\t\t\t\tCASE WHEN %s THEN 1 ELSE 0 END AS hit_%d",
-			b.ContainsPredicate(frag.messageText, term), i)
+			termsContainsPredicate(b, frag.messageText, term), i)
 		exchangeHits[i] = fmt.Sprintf(",\n\t\t\t\tMAX(hit_%d) OVER exchange AS exchange_hit_%d", i, i)
 		hitTests[i] = fmt.Sprintf("h.exchange_hit_%d = 1", i)
 	}
@@ -228,11 +236,11 @@ func buildTermsSearchSQL(
 			  AND m.session_id IN (
 				SELECT session_id FROM messages
 				WHERE session_id IN (SELECT id FROM scoped)
-				  AND ` + b.ContainsPredicate(frag.prefilterText, term) + ")")
+				  AND ` + termsContainsPredicate(b, frag.prefilterText, term) + ")")
 	}
 	predicates := make([]string, 0, len(terms)+1)
 	for _, term := range terms {
-		predicates = append(predicates, b.ContainsPredicate("body", term))
+		predicates = append(predicates, termsContainsPredicate(b, "body", term))
 	}
 	switch f.Scope {
 	case "top":
@@ -359,7 +367,7 @@ func (f ContentSearchFilter) TermsSnippet(body string, terms []string) string {
 	type window struct{ lo, hi int }
 	windows := make([]window, 0, len(terms))
 	for _, term := range terms {
-		start, end, ok := TextSpan(body, term)
+		start, end, ok := stringutil.CaseInsensitiveSpan(body, term)
 		if !ok {
 			continue
 		}

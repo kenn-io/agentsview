@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/searchtext"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -926,7 +928,7 @@ func TestSelectContentWordPageHybridDefersSnippet(t *testing.T) {
 	requireFTS(t, d)
 	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", strings.Repeat("padding ", 80) + "organizing"}})
 	f := ContentSearchFilter{Mode: "hybrid", Pattern: "organization absentword"}
-	q, ok := contentWordsQuery(f.Pattern, foldFTSQuery)
+	q, ok := contentWordsQuery(f.Pattern, searchtext.FoldFTSQuery)
 	require.True(t, ok)
 	snapshot, err := d.BeginMessageSnapshot(t.Context())
 	require.NoError(t, err)

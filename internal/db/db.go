@@ -6493,8 +6493,7 @@ func (db *DB) DropFTS(ctx context.Context) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx,
-		"DELETE FROM stats WHERE key IN (?, ?, ?, ?)", cjkFTSFingerprintStatsKey, searchCorpusVersionStatsKey,
-		toolSubstringStateKey, substringIndexStateKey,
+		"DELETE FROM stats WHERE key IN (?, ?, ?)", cjkFTSFingerprintStatsKey, searchCorpusVersionStatsKey, toolSubstringStateKey,
 	); err != nil {
 		return fmt.Errorf("clearing FTS versions: %w", err)
 	}

@@ -7,10 +7,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
-	"strconv"
 	"strings"
-
-	"go.kenn.io/kit/search/textmatch"
 )
 
 // The substring index lists, for each three-character sequence, the messages
@@ -20,12 +17,11 @@ import (
 // checks each candidate with LIKE or, for terms with cased non-ASCII
 // letters, a Go function. The index only has to return a superset.
 // Dialogue text and thinking text get separate tables because a detail=none
-// table cannot tell which column a sequence came from. Both hold folded text,
-// so lookups fold their literals too.
+// table cannot tell which column a sequence came from.
 const schemaSubstringIndex = `
 CREATE VIEW IF NOT EXISTS message_trigram_source AS
-SELECT id, session_id, agentsview_fold_text(COALESCE(dialogue_text, content)) AS content,
-    agentsview_fold_text(thinking_text) AS thinking FROM messages;
+SELECT id, session_id, COALESCE(dialogue_text, content) AS content,
+    thinking_text AS thinking FROM messages;
 CREATE VIRTUAL TABLE IF NOT EXISTS message_trigram_fts USING fts5(
     content,
     content='message_trigram_source', content_rowid='id',
@@ -38,22 +34,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS thinking_trigram_fts USING fts5(
 );
 CREATE TRIGGER IF NOT EXISTS messages_trigram_ai AFTER INSERT ON messages BEGIN
     INSERT INTO message_trigram_fts(rowid, content)
-        VALUES (new.id, agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
-    INSERT INTO thinking_trigram_fts(rowid, thinking) VALUES (new.id, agentsview_fold_text(new.thinking_text));
+        VALUES (new.id, COALESCE(new.dialogue_text, new.content));
+    INSERT INTO thinking_trigram_fts(rowid, thinking) VALUES (new.id, new.thinking_text);
 END;
 ` + messagesTrigramADTriggerDDL + `
 CREATE TRIGGER IF NOT EXISTS messages_trigram_au
 AFTER UPDATE OF content, dialogue_text, thinking_text ON messages BEGIN
     INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
-        SELECT 'delete', old.id, agentsview_fold_text(COALESCE(old.dialogue_text, old.content))
+        SELECT 'delete', old.id, COALESCE(old.dialogue_text, old.content)
         WHERE COALESCE(old.dialogue_text, old.content) IS NOT COALESCE(new.dialogue_text, new.content);
     INSERT INTO message_trigram_fts(rowid, content)
-        SELECT new.id, agentsview_fold_text(COALESCE(new.dialogue_text, new.content))
+        SELECT new.id, COALESCE(new.dialogue_text, new.content)
         WHERE COALESCE(old.dialogue_text, old.content) IS NOT COALESCE(new.dialogue_text, new.content);
     INSERT INTO thinking_trigram_fts(thinking_trigram_fts, rowid, thinking)
-        SELECT 'delete', old.id, agentsview_fold_text(old.thinking_text) WHERE old.thinking_text IS NOT new.thinking_text;
+        SELECT 'delete', old.id, old.thinking_text WHERE old.thinking_text IS NOT new.thinking_text;
     INSERT INTO thinking_trigram_fts(rowid, thinking)
-        SELECT new.id, agentsview_fold_text(new.thinking_text) WHERE old.thinking_text IS NOT new.thinking_text;
+        SELECT new.id, new.thinking_text WHERE old.thinking_text IS NOT new.thinking_text;
 END;
 `
 
@@ -62,9 +58,9 @@ END;
 const messagesTrigramADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_trigram_ad AFTER DELETE ON messages BEGIN
     INSERT INTO message_trigram_fts(message_trigram_fts, rowid, content)
-        VALUES ('delete', old.id, agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+        VALUES ('delete', old.id, COALESCE(old.dialogue_text, old.content));
     INSERT INTO thinking_trigram_fts(thinking_trigram_fts, rowid, thinking)
-        VALUES ('delete', old.id, agentsview_fold_text(old.thinking_text));
+        VALUES ('delete', old.id, old.thinking_text);
 END;
 `
 
@@ -76,13 +72,6 @@ var dropSubstringIndexSQL = []string{
 	"DROP TABLE IF EXISTS thinking_trigram_fts",
 	"DROP VIEW IF EXISTS message_trigram_source",
 }
-
-// A change to textmatch.Fold needs a new version, here and for the session
-// title, message, and recall indexes, which all hold folded text.
-const (
-	substringIndexStateKey = "substring_index_version"
-	substringIndexVersion  = 2
-)
 
 const (
 	toolSubstringStateKey         = "tool_substring_index_ready"
@@ -533,22 +522,19 @@ func setToolSubstringFTSConfigTx(ctx context.Context, tx *sql.Tx, index string, 
 	return err
 }
 
-// ensureSubstringIndex builds the substring index for an archive that lacks it
-// or holds an older version, after column migrations have added thinking_text.
-// The build reads every message body, so a large archive waits for it on the
-// first writable open after an upgrade. Builds without FTS5 keep scanning
-// bodies.
+// ensureSubstringIndex builds the substring index once for an archive that
+// lacks it, after column migrations have added thinking_text. The build reads
+// every message body, so a large archive waits for it on the first writable
+// open after an upgrade. Builds without FTS5 keep scanning bodies.
 func ensureSubstringIndex(ctx context.Context, w *writerHandle, progress OpenProgressFunc, deferBuild bool) (bool, error) {
-	var available, current bool
+	var available, exists bool
 	if err := w.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name = 'fts5'),
-			EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_trigram_fts')
-			AND EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS INTEGER)>=?)`,
-		substringIndexStateKey, substringIndexVersion,
-	).Scan(&available, &current); err != nil {
+			EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_trigram_fts')`,
+	).Scan(&available, &exists); err != nil {
 		return false, fmt.Errorf("checking substring index: %w", err)
 	}
-	if !available || current {
+	if !available || exists {
 		return false, nil
 	}
 	if deferBuild {
@@ -583,21 +569,17 @@ func rebuildSubstringIndex(ctx context.Context, w *writerHandle) error {
 			return fmt.Errorf("building substring index: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx,
-		"INSERT OR REPLACE INTO stats(key,value) VALUES(?, ?)", substringIndexStateKey, substringIndexVersion,
-	); err != nil {
-		return fmt.Errorf("recording substring index version: %w", err)
-	}
 	return tx.Commit()
 }
 
-// hasSubstringIndex reports whether both index tables exist, load on this
-// connection, and hold this version's fold. Archives that a writable open has
-// not upgraded yet, and bulk imports that dropped the index, fall back to
-// scanning bodies.
+// hasSubstringIndex reports whether both index tables exist and load on this
+// connection. Archives that a writable open has not upgraded yet, and bulk
+// imports that dropped the index, fall back to scanning bodies.
 func (db *DB) hasSubstringIndex(ctx context.Context, q recallQueryRower) bool {
-	return hasBuiltIndex(ctx, q, substringIndexStateKey, strconv.Itoa(substringIndexVersion),
-		"message_trigram_fts", "thinking_trigram_fts")
+	var message, thinking sql.NullInt64
+	err := q.QueryRowContext(ctx,
+		"SELECT (SELECT 1 FROM message_trigram_fts LIMIT 1), (SELECT 1 FROM thinking_trigram_fts LIMIT 1)").Scan(&message, &thinking)
+	return err == nil
 }
 
 // substringIndexDropped reports whether err came from a query that named a
@@ -778,33 +760,17 @@ func (db *DB) substringCandidates(
 	if f.SessionID != "" {
 		return out, nil
 	}
-	var toolQuery string
-	var toolOK bool
-	// Regex and literal searches match as typed, so the folded indexes can
-	// only be given what survives folding.
-	// Standalone tool output matches by letter case only, so it narrows the same way.
-	ordinary := (f.Mode == "" || f.Mode == "substring") && f.Operation == "" && !f.SearchToolOutput()
-	folded := make([][]string, len(groups))
-	for i, group := range groups {
-		folded[i] = make([]string, len(group))
-		for j, literal := range group {
-			if ordinary {
-				folded[i][j] = textmatch.Fold(literal)
-			} else {
-				folded[i][j] = FoldedLiteral(literal)
-			}
-		}
-	}
-	messageQuery, messageOK := substringIndexGroupsQuery(folded)
+	var query string
+	var ok bool
 	if (f.Mode == "" || f.Mode == "substring") && len(groups) == 1 && len(groups[0]) == 1 {
-		toolQuery, toolOK = termsIndexQuery(groups[0][0])
+		query, ok = termsIndexQuery(groups[0][0])
 	} else {
-		toolQuery, toolOK = substringIndexGroupsQuery(groups)
+		query, ok = substringIndexGroupsQuery(groups)
 	}
-	if !messageOK && !toolOK {
+	if !ok {
 		return out, nil
 	}
-	messageIndex := messageOK && (f.MessageRowPredicate() != "" || hasSource(f, "thinking")) && db.hasSubstringIndex(ctx, tx)
+	messageIndex := (f.MessageRowPredicate() != "" || hasSource(f, "thinking")) && db.hasSubstringIndex(ctx, tx)
 	branchLimit := limit
 	if messageIndex {
 		scopeMessages, exact, err := sessions.messagesAtLeast(ctx, limit*substringIndexMaxShare)
@@ -827,7 +793,7 @@ func (db *DB) substringCandidates(
 		if !messageIndex || !branch.enabled {
 			continue
 		}
-		n, err := materializeSubstringCandidates(ctx, tx, branch.table, branch.temp, messageQuery, branchLimit)
+		n, err := materializeSubstringCandidates(ctx, tx, branch.table, branch.temp, query, branchLimit)
 		if err != nil {
 			return out, err
 		}
@@ -839,8 +805,7 @@ func (db *DB) substringCandidates(
 			*branch.filter = candidateFilter(branch.temp, "m", "messages", n, substringCandidateBatchThreshold)
 		}
 	}
-	if toolOK && hasToolSubstringIndex(ctx, tx) {
-		query := toolQuery
+	if hasToolSubstringIndex(ctx, tx) {
 		if f.Mode == "literal" || f.Operation != "" {
 			query = literalEscapedQuery(query)
 		}
@@ -1006,16 +971,6 @@ func (c substringCandidateFilters) sessionNarrower(f ContentSearchFilter, groups
 						terms = append(terms, "agentsview_terms_contains(c.text, ?)")
 					}
 					literalArgs = append(literalArgs, literal)
-					if hasSource(f, "messages") {
-						// Prompt images follow the ordinary rule, tool images
-						// ignore case only, and this narrows both.
-						fold := textmatch.Fold
-						if f.Mode == "literal" || f.Mode == "regex" {
-							fold = FoldedLiteral
-						}
-						terms[len(terms)-1] = "(" + terms[len(terms)-1] + " OR agentsview_text_contains(c.text, ?))"
-						literalArgs = append(literalArgs, fold(literal))
-					}
 				}
 				if len(terms) == 0 {
 					alternatives = nil
@@ -1128,7 +1083,7 @@ func (db *DB) termsIndexQueries(ctx context.Context, q recallQueryRower, f Conte
 	}
 	indexed := make(map[string]termsIndexEntry, len(terms))
 	for _, term := range terms {
-		query, ok := substringIndexQuery(textmatch.Fold(term))
+		query, ok := termsIndexQuery(term)
 		if !ok {
 			continue
 		}

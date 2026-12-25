@@ -63,7 +63,6 @@ vi.mock("../../stores/inSessionSearch.svelte.js", async () => {
       },
       navigationRevision: 0,
       isCurrentBlock: () => false,
-      isCaseOnlyBlock: () => false,
       countForBlock: () => 0,
       currentOccurrence: () => -1,
     },

@@ -558,28 +558,6 @@ func TestSubstringCandidatesOnlyForSelectivePatterns(t *testing.T) {
 	require.NotEmpty(t, got.message.sql)
 }
 
-// A search that covers tool output narrows messages by what TrimmedLiteral
-// keeps of the word, which must be all of a word no neighbor can change.
-func TestSubstringCandidatesKeepUncasedWordsWithToolOutput(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj", func(s *Session) {
-		s.MessageCount = 8
-		s.UserMessageCount = 4
-	})
-	for i := range 8 {
-		content := "common words here"
-		if i == 3 {
-			content = "李小龙"
-		}
-		insertMessages(t, d, asstMsg("s1", i, content))
-	}
-	f := ContentSearchFilter{Pattern: "李小龙", Sources: []string{"messages", "tool_result"}}
-	got, err := testSubstringCandidates(t, d, t.Context(), f, []string{f.Pattern})
-	require.NoError(t, err)
-	assert.NotEmpty(t, got.message.sql)
-}
-
 func TestSubstringCandidatesAboveCacheLimit(t *testing.T) {
 	old := substringCandidateBatchThreshold
 	substringCandidateBatchThreshold = 2

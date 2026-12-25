@@ -283,6 +283,33 @@ describe("CommandPalette", () => {
     unmount(component);
   });
 
+  it("keeps matching projects listed beside server results", async () => {
+    mockSessions.sessions = [
+      { ...makeSession("s1", "cursor"), project: "Müller" },
+      makeSession("s2", "unknown"),
+    ];
+    mockSearchStore.results = [
+      makeSearchResult({ snippet: "Call Müller today", snippetFormat: "plain-text" }),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("muller");
+
+    const rows = Array.from(document.querySelectorAll(".item-agent"), (el) => el.textContent);
+    expect(rows).toEqual(["Codex", "Cursor"]);
+    expect(document.querySelector(".item-snippet mark")?.textContent).toBe("Müller");
+
+    document
+      .querySelector<HTMLInputElement>(".palette-input")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    document
+      .querySelector<HTMLInputElement>(".palette-input")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(mockRouter.navigateToSession).toHaveBeenCalledWith("s1");
+
+    unmount(component);
+  });
+
   it("names each recent session's agent in its agent ink, including fallback", async () => {
     const component = mount(CommandPalette, {
       target: document.body,

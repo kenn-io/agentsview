@@ -23,5 +23,5 @@ func TestSearchContentToolFilters(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	dbtest.AssertOperationFilters(t, store)
 	dbtest.AssertToolFilters(t, store)
-	dbtest.AssertToolOutput(t, store, true)
+	dbtest.AssertToolOutput(t, store)
 }

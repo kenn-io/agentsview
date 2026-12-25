@@ -10,8 +10,8 @@ import (
 	"strings"
 	"unicode"
 
-	"go.kenn.io/kit/search/textmatch"
-	"golang.org/x/text/unicode/norm"
+	"go.kenn.io/agentsview/internal/searchtext"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // contentWords is a natural-language query: the words a message can hold,
@@ -42,19 +42,18 @@ type ContentWords struct {
 // WordSnippetRange finds the exact pattern or the first whole word matching a
 // query form, falling back to the start of body.
 func WordSnippetRange(body, pattern string, words ContentWords) (int, int) {
-	if start, end, ok := TextSpan(body, pattern); ok {
+	if start, end, ok := stringutil.CaseInsensitiveSpan(body, pattern); ok {
 		return start, end
 	}
 	offset := 0
-	for word := range strings.FieldsFuncSeq(body, isWordBreak) {
+	for word := range strings.FieldsFuncSeq(body, isSeparator) {
 		offset += strings.Index(body[offset:], word)
-		folded := textmatch.Fold(word)
 		for _, term := range words.Terms {
 			// A form spanning punctuation centers on its first word, as
 			// ftsTermSpan does for phrases matched across punctuation.
 			if slices.ContainsFunc(term[0], func(form string) bool {
-				parts := strings.FieldsFunc(form, isWordBreak)
-				return len(parts) > 0 && folded == textmatch.Fold(parts[0])
+				parts := strings.FieldsFunc(form, isSeparator)
+				return len(parts) > 0 && strings.EqualFold(word, parts[0])
 			}) {
 				return offset, offset + len(word)
 			}
@@ -70,7 +69,7 @@ func RouteContentWords(f ContentSearchFilter) (ContentSearchFilter, ContentWords
 	if f.Mode == "fts" && (hasFTSPrefix(f.Pattern) || strings.HasPrefix(strings.TrimSpace(f.Pattern), `NOT "`)) {
 		return f, ContentWords{}, false
 	}
-	f, q, ok := routeContentWords(f, false, foldFTSQuery)
+	f, q, ok := routeContentWords(f, false, searchtext.FoldFTSQuery)
 	return f, ContentWords{Terms: mirrorWordForms(q.forms), Phrases: q.phrases}, ok
 }
 
@@ -132,7 +131,7 @@ func contentWordsQuery(pattern string, fold func(string) string) (contentWords, 
 	if containsCJK(pattern) {
 		return contentWords{}, false
 	}
-	natural, err := literalFTSAnalyzer.PrepareNatural(norm.NFC.String(pattern))
+	natural, err := literalFTSAnalyzer.PrepareNatural(pattern)
 	var q contentWords
 	if err != nil || len(natural.CountTerms) == 0 {
 		return contentWords{}, false
@@ -152,12 +151,12 @@ func contentWordsQuery(pattern string, fold func(string) string) (contentWords, 
 func (q contentWords) snippetTerm() string { return strings.Join(q.terms, " OR ") }
 
 // phraseMatch reports whether body holds the words of phrase adjacent and in
-// order under textmatch's rule, with only punctuation or space between them.
+// order, ignoring case, with only punctuation or space between them.
 func phraseMatch(body, phrase string) bool {
-	want := strings.FieldsFunc(textmatch.Fold(phrase), isSeparator)
-	have := strings.FieldsFunc(textmatch.Fold(body), isSeparator)
+	want := strings.FieldsFunc(phrase, isSeparator)
+	have := strings.FieldsFunc(body, isSeparator)
 	for i := 0; i+len(want) <= len(have); i++ {
-		if slices.Equal(have[i:i+len(want)], want) {
+		if slices.EqualFunc(have[i:i+len(want)], want, strings.EqualFold) {
 			return true
 		}
 	}
@@ -165,9 +164,6 @@ func phraseMatch(body, phrase string) bool {
 }
 
 func isSeparator(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
-
-// isWordBreak splits text as stored, where an accent may be a mark of its own.
-func isWordBreak(r rune) bool { return isSeparator(r) && !unicode.IsMark(r) }
 
 // unquoteContentSearch returns the text inside a single fully quoted query.
 func unquoteContentSearch(pattern string) (string, bool) {
@@ -1891,42 +1887,15 @@ func rankAndHydrateTempRows(
 	return hydrateContentWordPage(ctx, tx, f, q, picked)
 }
 
-// wordSnippetTargets extracts the unique leading words of q.forms once per
-// page so snippet centering avoids re-splitting forms on every word of body.
-func wordSnippetTargets(q contentWords) []string {
-	var targets []string
-	seen := make(map[string]struct{})
-	for _, forms := range q.forms {
-		for _, form := range forms {
-			parts := strings.FieldsFunc(form, isWordBreak)
-			if len(parts) == 0 {
-				continue
-			}
-			w := textmatch.Fold(parts[0])
-			if _, ok := seen[w]; ok {
-				continue
-			}
-			seen[w] = struct{}{}
-			targets = append(targets, w)
-		}
-	}
-	return targets
-}
-
 // wordSnippetSpan locates the exact pattern or the first whole word matching a
 // query form in body. It reports false only when FTS5 matched via stemming
 // outside the regular forms list.
 func wordSnippetSpan(body, pattern string, targets []string) (int, int, bool) {
-	if start, end, ok := TextSpan(body, pattern); ok {
+	if start, end, ok := searchtext.Span(body, pattern); ok {
 		return start, end, true
 	}
-	offset := 0
-	for word := range strings.FieldsFuncSeq(body, isWordBreak) {
-		offset += strings.Index(body[offset:], word)
-		if slices.Contains(targets, textmatch.Fold(word)) {
-			return offset, offset + len(word), true
-		}
-		offset += len(word)
+	for start, end := range searchtext.Words(body, targets) {
+		return start, end, true
 	}
 	return 0, 0, false
 }
@@ -1989,7 +1958,7 @@ func hydrateContentWordPage(
 		return nil, fmt.Errorf("closing word matches: %w", err)
 	}
 
-	targets := wordSnippetTargets(q)
+	targets := searchtext.Targets(q.forms)
 	out := make([]ContentMatch, 0, len(picked))
 	var ftsSnippetStmt *sql.Stmt
 	for _, c := range picked {
@@ -2062,11 +2031,7 @@ func (db *DB) searchContentWords(
 				return nil, err
 			}
 			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-			const column = "COALESCE(m.dialogue_text, m.content)"
-			listed := f.MessageMatch(
-				func() string { return substringContainsPredicate(b, column, f.Pattern) },
-				func() string { return b.ContainsPredicate(column, f.Pattern) })
-			filter.where += " AND NOT (" + listed + ")"
+			filter.where += " AND NOT (" + substringContainsPredicate(b, "COALESCE(m.dialogue_text, m.content)", f.Pattern) + ")"
 			filter.args = append(filter.args, b.args...)
 		}
 		if len(matches) > f.Limit {
@@ -2116,7 +2081,7 @@ func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	err := walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, scopeArgs []any) (bool, error) {
 		batchArgs := args
 		batchArgs = append(batchArgs, scopeArgs...)
-		rows, err := scanContentRows(ctx, tx, fmt.Sprintf(query, predicate, filter.where, scope), append(batchArgs, offset+need-len(out)), func(_, body, _ string) string {
+		rows, err := scanContentRows(ctx, tx, fmt.Sprintf(query, predicate, filter.where, scope), append(batchArgs, offset+need-len(out)), func(body, _ string) string {
 			return f.ftsSnippet(body, q.terms[0])
 		})
 		out = append(out, rows...)
@@ -2183,8 +2148,8 @@ func substringBatchRows(
 	args = append([]any{skip, skip + need, words}, args...)
 	args = append(args, skip, skip+need)
 	total := 0
-	rows, err := scanContentRows(ctx, tx, query, args, func(location, body, _ string) string {
-		return f.substringSnippet(location, body)
+	rows, err := scanContentRows(ctx, tx, query, args, func(body, _ string) string {
+		return f.substringSnippet(body)
 	}, &total)
 	if err != nil {
 		return nil, 0, err

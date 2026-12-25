@@ -273,10 +273,6 @@ export class InSessionSearchStore {
     return key ? (this.index?.byBlock.get(key) ?? 0) : 0;
   }
 
-  isCaseOnlyBlock(key: string | undefined): boolean {
-    return !!key && !!this.index?.caseOnly.has(key);
-  }
-
   countForOrdinal(ordinal: number): number {
     return this.index?.byOrdinal.get(ordinal) ?? 0;
   }

@@ -8,61 +8,19 @@ import (
 	"unicode/utf8"
 
 	chdriver "github.com/ClickHouse/clickhouse-go/v2"
-	"go.kenn.io/kit/search/textmatch"
-	"golang.org/x/text/unicode/norm"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/stringutil"
-	"go.kenn.io/agentsview/internal/textfold"
 )
 
 // contentSearchColumns lists the columns each content search source reads,
 // spelled as in their text indexes. A lookup on a column without one misses
 // matches.
-// toolOutputColumns keys standalone tool output, which is stored as messages
-// and matched by case.
-const toolOutputColumns = "tool_output"
-
-var contentSearchColumns = map[string][]struct {
-	table, column string
-	lookup        func(contentLookups) string
-}{
-	"messages": {
-		{"messages", "COALESCE(dialogue_text, content)", ordinaryLookup},
-		{"image_text", "text", ordinaryLookup},
-	},
-	"thinking":        {{"messages", "thinking_text", ordinaryLookup}},
-	toolOutputColumns: {{"messages", "COALESCE(dialogue_text, content)", imageLookup}},
-	"tool_input":      {{"tool_calls", "input_json", toolLookup}},
-	"tool_result": {
-		{"tool_calls", "result_content", toolLookup},
-		{"tool_result_events", "content", toolLookup},
-		{"image_text", "text", imageLookup},
-	},
-}
-
-// contentLookups holds a content search's lookup for each kind of column. The
-// zero value narrows nothing.
-type contentLookups struct {
-	text  string // message and thinking text, on the fold index
-	image string // tool result image text, on the fold index, matched by case
-	tool  string // tool input and output, on the lowercase index
-}
-
-func ordinaryLookup(l contentLookups) string { return l.text }
-func imageLookup(l contentLookups) string    { return l.image }
-func toolLookup(l contentLookups) string     { return l.tool }
-
-// answers reports whether every column the sources read has a lookup.
-func (l contentLookups) answers(sources []string) bool {
-	for _, source := range sources {
-		for _, c := range contentSearchColumns[source] {
-			if c.lookup(l) == "" {
-				return false
-			}
-		}
-	}
-	return true
+var contentSearchColumns = map[string][]struct{ table, column string }{
+	"messages":    {{"messages", "COALESCE(dialogue_text, content)"}, {"image_text", "text"}},
+	"thinking":    {{"messages", "thinking_text"}},
+	"tool_input":  {{"tool_calls", "input_json"}},
+	"tool_result": {{"tool_calls", "result_content"}, {"tool_result_events", "content"}, {"image_text", "text"}},
 }
 
 // textIndex indexes every three-character piece of a lowercased column, which
@@ -71,43 +29,6 @@ func (l contentLookups) answers(sources []string) bool {
 // folds; lower misses some on older servers.
 func textIndex(name, column string) indexSpec {
 	return indexSpec{name: name, expr: "lowerUTF8(" + column + ")", typ: "text(tokenizer = ngrams(3))"}
-}
-
-// foldedTextIndex indexes every three-character piece of an ordinary text
-// column's fold.
-func foldedTextIndex(name, column string) indexSpec {
-	return indexSpec{name: name, expr: textfold.ClickHouse(column), typ: "text(tokenizer = ngrams(3))"}
-}
-
-// textIndexNames lists the text indexes a lookup relies on.
-func textIndexNames() []string {
-	var names []string
-	for _, t := range mirrorTables {
-		for _, i := range t.indexes {
-			if strings.HasPrefix(i.typ, "text(") {
-				names = append(names, i.name)
-			}
-		}
-	}
-	return names
-}
-
-// foldedLookup is textLookup for the fold indexes: it returns the condition
-// that the fold of the %[1]s text could hold the fold of at least atLeast of
-// literals, or "".
-func foldedLookup(literals []string, atLeast int) string {
-	var held []string
-	for _, literal := range literals {
-		literal = norm.NFC.String(literal)
-		if !utf8.ValidString(literal) || min(utf8.RuneCountInString(literal),
-			utf8.RuneCountInString(textmatch.Fold(literal))) < 3 {
-			atLeast-- // Any row could hold it.
-			continue
-		}
-		needle := textfold.ClickHouse(fmt.Sprintf("unhex('%x')", stringutil.TruncateRunes(literal, 64, "")))
-		held = append(held, fmt.Sprintf("hasAllTokens(%s, ngrams(%s, 3))", textfold.ClickHouse("%[1]s"), needle))
-	}
-	return atLeastOf(held, atLeast)
 }
 
 // textLookup returns the condition that the text named by its %[1]s verb could
@@ -127,11 +48,6 @@ func textLookup(literals []string, atLeast int) string {
 		// prefix already selects few rows.
 		held = append(held, fmt.Sprintf("hasAllTokens(lowerUTF8(%%[1]s), ngrams(lowerUTF8(unhex('%x')), 3))", stringutil.TruncateRunes(literal, 64, "")))
 	}
-	return atLeastOf(held, atLeast)
-}
-
-// atLeastOf is the condition that at least atLeast of held pass, or "".
-func atLeastOf(held []string, atLeast int) string {
 	if atLeast <= 0 {
 		return ""
 	}
@@ -152,13 +68,6 @@ func couldHold(lookup, column string) string {
 // candidateSessions is the external table a search of candidates reads.
 const candidateSessions = "(SELECT id FROM content_search_sessions)"
 
-// searchSettings lets a search statement pass the default 256 KiB
-// max_query_size: folded predicates spell out the fold for each term and
-// column.
-func searchSettings() chdriver.Settings {
-	return chdriver.Settings{"max_query_size": 4 << 20}
-}
-
 // newestMatches returns the matches of f from f.Cursor up to one past f.Limit,
 // in the order of a full scan: rows that pass exact, a textLookup, then messages
 // holding every one of words, then one fewer, and so on, each list newest
@@ -168,8 +77,7 @@ func searchSettings() chdriver.Settings {
 // When the text indexes cannot answer, search runs once over every session.
 func newestMatches[T any](
 	ctx context.Context, s *Store, f db.ContentSearchFilter, scopeWhere string, scopeArgs []any,
-	exact contentLookups, words db.ContentWords,
-	search func(ctx context.Context, f db.ContentSearchFilter, lookups contentLookups, matched string) ([]T, error),
+	exact string, words db.ContentWords, search func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]T, error),
 ) ([]T, error) {
 	scanned := ""
 	if len(words.Terms) > 0 {
@@ -179,18 +87,11 @@ func newestMatches[T any](
 	// the scan in a part without it. These tables have only text indexes, and a
 	// part gets them together (addSkipIndexes), so such a part stores no index
 	// data.
-	// A mirror from an older release has its own indexes until maintenance adds
-	// the current ones, so the parts check alone does not show them missing.
-	var unbuilt, defined uint64
-	names := textIndexNames()
-	placeholders, nameArgs := db.InPlaceholders(names)
-	if err := s.queryRowContext(ctx, `SELECT (SELECT count() FROM system.parts
+	var unbuilt uint64
+	if err := s.queryRowContext(ctx, `SELECT count() FROM system.parts
 		WHERE database = currentDatabase() AND table IN ('messages', 'tool_calls', 'tool_result_events', 'image_text')
-			AND active AND rows > 0 AND secondary_indices_compressed_bytes = 0 AND NOT startsWith(name, 'patch-')),
-		(SELECT count() FROM system.data_skipping_indices
-		WHERE database = currentDatabase() AND name IN `+placeholders+`)`,
-		nameArgs...,
-	).Scan(&unbuilt, &defined); err != nil {
+			AND active AND rows > 0 AND secondary_indices_compressed_bytes = 0 AND NOT startsWith(name, 'patch-')`,
+	).Scan(&unbuilt); err != nil {
 		return nil, fmt.Errorf("checking clickhouse text indexes: %w", err)
 	}
 	// Each list is read from its start, so the page is cut from the whole. A
@@ -198,30 +99,28 @@ func newestMatches[T any](
 	first, want := f, f.Cursor+f.Limit+1
 	first.Cursor, first.Limit = 0, want-1
 	// A swapped join would hold the matched text in memory.
-	settings := searchSettings()
-	settings["query_plan_join_swap_table"] = "false"
+	settings := chdriver.Settings{"query_plan_join_swap_table": "false"}
 	scan := chdriver.Context(ctx, chdriver.WithSettings(settings))
-	if unbuilt > 0 || defined < uint64(len(names)) || want < 0 {
-		return search(scan, f, contentLookups{}, scanned)
+	if unbuilt > 0 || want < 0 {
+		return search(scan, f, "", scanned)
 	}
 	var matches []T
 	for held := len(words.Terms) + 1; held > 0 && len(matches) < want; held-- {
-		lookups, matched := exact, ""
+		lookup, matched := exact, ""
 		if held <= len(words.Terms) {
 			first.Sources = []string{"messages"}
-			lookups = contentLookups{text: foldedLookup(words.CandidatePrefixes(), held)}
-			matched = fmt.Sprintf("tier = 1 AND n = %d", held)
+			lookup, matched = textLookup(words.CandidatePrefixes(), held), fmt.Sprintf("tier = 1 AND n = %d", held)
 		} else if f.Mode == "fts" && held > 1 {
 			continue
 		}
+		if lookup == "" {
+			return search(scan, f, "", scanned)
+		}
 		sources := first.Sources
-		if first.SearchToolOutput() {
-			sources = append(slices.Clone(sources), toolOutputColumns)
+		if first.SearchToolOutput() && !slices.Contains(sources, "messages") {
+			sources = append(slices.Clone(sources), "messages")
 		}
-		if !lookups.answers(sources) {
-			return search(scan, f, contentLookups{}, scanned)
-		}
-		ids, rows, err := s.contentCandidates(scan, sources, scopeWhere, scopeArgs, lookups)
+		ids, rows, err := s.contentCandidates(ctx, sources, scopeWhere, scopeArgs, lookup)
 		if err != nil {
 			return nil, err
 		}
@@ -231,7 +130,6 @@ func newestMatches[T any](
 		filters := chdriver.WithSettings(chdriver.Settings{
 			"additional_table_filters":   "{'messages':" + listed + ",'tool_calls':" + listed + ",'tool_result_events':" + listed + "}",
 			"query_plan_join_swap_table": settings["query_plan_join_swap_table"],
-			"max_query_size":             settings["max_query_size"],
 		})
 		// Search the fewest newest sessions whose candidate rows could fill
 		// the page, and widen while too few of those rows match.
@@ -245,7 +143,7 @@ func newestMatches[T any](
 			if err != nil {
 				return nil, err
 			}
-			list, err = search(chdriver.Context(ctx, chdriver.WithExternalTable(table), filters), first, lookups, matched)
+			list, err = search(chdriver.Context(ctx, chdriver.WithExternalTable(table), filters), first, lookup, matched)
 			if err != nil {
 				return nil, err
 			}
@@ -257,15 +155,15 @@ func newestMatches[T any](
 	return matches[min(f.Cursor, len(matches)):min(want, len(matches))], nil
 }
 
-// contentCandidates lists the sessions with rows that pass lookups, newest
+// contentCandidates lists the sessions with rows that pass lookup, newest
 // first, and the number of those rows in each.
 func (s *Store) contentCandidates(
-	ctx context.Context, sources []string, scopeWhere string, scopeArgs []any, lookups contentLookups,
+	ctx context.Context, sources []string, scopeWhere string, scopeArgs []any, lookup string,
 ) (ids []string, rows []int, err error) {
 	var branches []string
 	for _, source := range sources {
 		for _, c := range contentSearchColumns[source] {
-			branches = append(branches, "SELECT session_id FROM "+c.table+" WHERE "+fmt.Sprintf(c.lookup(lookups), c.column))
+			branches = append(branches, "SELECT session_id FROM "+c.table+" WHERE "+fmt.Sprintf(lookup, c.column))
 		}
 	}
 	// final = 0 lets the lookup read only the index. It can name a session

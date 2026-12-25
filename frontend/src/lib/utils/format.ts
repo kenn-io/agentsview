@@ -1,5 +1,6 @@
 import { formatCount as kitFormatCount } from "@kenn-io/kit-ui/utils/format";
 import { formatDateTime, getLocale, m } from "../i18n/index.js";
+import { createOccurrenceMatcher, prepareSearchText } from "../search/dom-text.js";
 export { formatMoney as formatCost } from "../money.js";
 
 // Note kit-ui keeps `truncate` in its time module, not format. `formatNumber`
@@ -118,8 +119,8 @@ export interface HighlightSegment {
 }
 
 /**
- * Split plain snippet text into segments, flagging case-insensitive
- * occurrences of the query's words (two or more characters). Used to
+ * Split plain snippet text into segments, flagging occurrences, ignoring case
+ * and accents, of the query's words (two or more characters). Used to
  * emphasize matches when a backend returns snippets without <mark> tags.
  */
 /**
@@ -162,23 +163,24 @@ function searchTerms(raw: string): string[] {
 }
 
 export function highlightTerms(text: string, query: string): HighlightSegment[] {
-  // Terms keep their exact spelling and the regex uses Unicode case folding,
-  // so "İstanbul" and the Kelvin sign match as typed.
-  const terms = [...new Set(searchTerms(query).filter((term) => term.length >= 2))].sort(
-    (a, b) => b.length - a.length,
-  );
+  const terms = [...new Set(searchTerms(query).filter((term) => term.length >= 2))];
   if (terms.length === 0 || text === "") return [{ text, match: false }];
-  const pattern = new RegExp(
-    `(${terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`,
-    "giu",
-  );
+  const prepared = prepareSearchText(text);
+  const found = terms
+    .flatMap((term) => createOccurrenceMatcher(term)(prepared))
+    .sort((a, b) => a.start - b.start);
+  const spans: { start: number; end: number }[] = [];
+  for (const { start, end } of found) {
+    const open = spans.at(-1);
+    if (open && start < open.end) open.end = Math.max(open.end, end);
+    else spans.push({ start, end });
+  }
   const segments: HighlightSegment[] = [];
   let last = 0;
-  for (const found of text.matchAll(pattern)) {
-    const start = found.index ?? 0;
+  for (const { start, end } of spans) {
     if (start > last) segments.push({ text: text.slice(last, start), match: false });
-    segments.push({ text: found[0], match: true });
-    last = start + found[0].length;
+    segments.push({ text: text.slice(start, end), match: true });
+    last = end;
   }
   if (last < text.length) segments.push({ text: text.slice(last), match: false });
   return segments;

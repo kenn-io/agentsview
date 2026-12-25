@@ -11,7 +11,7 @@ import (
 
 // The session title index lists, for each three-character sequence, the
 // sessions whose shown name or opening message contains it, by sessions.rowid.
-// Like the substring index it holds folded text and only has to return a
+// It holds folded text and, like the substring index, only has to return a
 // superset: search still matches each candidate.
 const (
 	sessionNameIndexTable    = "session_name_trigram_fts"

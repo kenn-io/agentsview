@@ -193,6 +193,10 @@ func TestCJKLiteralSnippets(t *testing.T) {
 	assert.Contains(t, f.SemanticSnippet(body, hits[0].snippet), "修复")
 }
 
+func TestUncasedCJKLongVowel(t *testing.T) {
+	assert.True(t, uncasedUnspacedTerm("サーバー"))
+}
+
 func TestCJKLiteralKeepsWordMatches(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

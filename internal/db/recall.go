@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/searchtext"
+
 	corerecall "go.kenn.io/agentsview/internal/recall"
 )
 
@@ -1622,10 +1624,10 @@ func buildRecallEntryWhere(q RecallQuery, includeText bool) (string, []any) {
 	}
 	if includeText && q.Text != "" {
 		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-		title := b.ContainsPredicate("title", q.Text)
-		body := b.ContainsPredicate("body", q.Text)
-		trigger := b.ContainsPredicate("trigger", q.Text)
-		snippet := b.ContainsPredicate("recall_evidence.snippet", q.Text)
+		title := searchtext.ContainsPredicate(b, "title", q.Text)
+		body := searchtext.ContainsPredicate(b, "body", q.Text)
+		trigger := searchtext.ContainsPredicate(b, "trigger", q.Text)
+		snippet := searchtext.ContainsPredicate(b, "recall_evidence.snippet", q.Text)
 		preds = append(preds, "("+title+`
 			OR `+body+`
 			OR `+trigger+`
@@ -1649,7 +1651,7 @@ func buildRecallMetadataWhere(terms []string) (string, []any) {
 	for _, term := range terms {
 		var columns []string
 		for _, col := range []string{"project", "cwd", "git_branch", "agent"} {
-			columns = append(columns, b.ContainsPredicate(col, term))
+			columns = append(columns, searchtext.ContainsPredicate(b, col, term))
 		}
 		preds = append(preds, "("+strings.Join(columns, " OR ")+")")
 	}

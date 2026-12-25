@@ -17,7 +17,6 @@ vi.mock("../../stores/inSessionSearch.svelte.js", () => ({
     },
     countForBlock: () => state.count,
     isCurrentBlock: () => state.current >= 0,
-    isCaseOnlyBlock: () => false,
     currentOccurrence: () => state.current,
   },
 }));

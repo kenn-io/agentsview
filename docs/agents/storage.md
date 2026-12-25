@@ -1561,8 +1561,9 @@ Edits and Recent Reads from one covering index. Triggers on `tool_calls` and
 `messages` keep it current. The one-time copy of existing calls commits in
 batches and saves its position, so it releases the writer between batches and
 resumes after a stop. Both views use the older query described above until it
-finishes and `idx_sessions_file_activity` exists. Requests with a project filter always use the older query so SQLite
-can narrow the sessions before reading their calls.
+finishes and `idx_sessions_file_activity` exists. Requests with a project filter
+always use the older query so SQLite can narrow the sessions before reading
+their calls.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics
@@ -1576,29 +1577,26 @@ statistics.
 
 ### Text matching rule
 
-- Message and thinking text, recall entries, names, paths, and branches ignore
-  letter case and accents. Search compares `textmatch.Fold` of the query and
-  of the text. Only Latin and Greek letters lose every accent: `ё` matches
-  `е`, but `й` doesn't match `и`.
-- Tool input and output ignore letter case only.
-- Regex and literal modes match as typed.
+In a local SQLite archive, the web UI's searches ignore letter case and accents:
+session search, session titles, the branch and Recent Edits path filters, and
+Recall entries. They compare `textmatch.Fold` of the query and of the text. Only
+Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
+match `и`.
 
-SQLite's indexes for messages, thinking, session titles, and recall store folded
-text. ClickHouse folds in SQL (`textfold.ClickHouse`), and a search must use the
-same expression as its index. PostgreSQL and CockroachDB ignore letter case
-only, because folding there re-reads every message on each search. One
-exception: the Recent Edits path filter matches in Go
-(`ResolveActivityPaths`), so it ignores accents on every backend.
+The message, session title, and recall indexes store folded text. Content search
+folds the query words it looks up there. Its snippets for session search come
+from the text as stored, since FTS5's token positions belong to the folded text.
 
-When kit changes the fold, `TestTextFoldRuleMatchesIndexVersions` fails. Bump
-the index versions in the same change as the test's hash.
+When kit changes the fold, `TestTextFoldRuleMatchesIndexVersions` in
+`internal/searchtext` fails. Bump the index versions in the same change as the
+test's hash.
 
 ### Substring search index
 
 Substring and regex content search narrow their message and thinking branches
 with two FTS5 tables that use the built-in `trigram` tokenizer:
-`message_trigram_fts` over the folded `COALESCE(dialogue_text, content)` and
-`thinking_trigram_fts` over the folded `thinking_text`. Both read from the
+`message_trigram_fts` over `COALESCE(dialogue_text, content)` and
+`thinking_trigram_fts` over `thinking_text`. Both read from the
 `message_trigram_source` view and store `detail='none'` and `columnsize=0`, so
 they hold only message IDs per three-character sequence, about a fifth of the
 indexed text. Each field gets its own table because a `detail='none'` table
@@ -1612,35 +1610,25 @@ at most a quarter of scoped messages; otherwise the branch scans. Tool branches
 use lists with at most 4 million IDs and at most a quarter of their scoped
 source rows. A fill may include one extra ID to detect overflow. The index only
 narrows candidates. A search intersects the listed IDs for the pattern's
-sequences, up to 32 of them. Substring search then checks each row by the text
-matching rule. Regex and literal searches look up `FoldedLiteral` in the folded
-tables. It drops a character at either end of the literal when an accent next to
-it in the text could change how it folds. Regex search intersects index lists
-for required literals and filters every source with NUL-safe `instr`; Go's regex
-engine decides the final match. The filter folds case only for case-insensitive
-literals. A regex with alternatives (`foo|bar`) uses the index only when every
-alternative requires literal text of at least three characters; otherwise the
-search scans. Each alternative uses up to 32 of its trigrams. The filter keeps
-at most eight literal combinations. A part that would push past eight is left
-out, while earlier parts still narrow: in `(foo|bar)(baz|qux|quux)(one|two)`,
-the first two groups make six combinations and the third group is dropped. The
-tokenizer folds case for every script while `LIKE` and `lower()` fold only
-ASCII, so the index returns a superset and results stay identical to a scan.
-Patterns shorter than three characters and single-session searches keep the
-scan. Message and thinking branches also scan when their index lists more than a
-quarter of the messages in the scope's sessions. A capped count of the listed
-IDs makes that choice; it stops as soon as the share is passed. Substring search
-also indexes tool input, call result, and result-event text in separate
-contentless-delete trigram tables. Each field scans when its global candidate
-count exceeds 4 million or a quarter of the source rows in scope. Regex search
-continues to scan tool text.
-
-The tool indexes hold text as typed. SQLite's tokenizer and `LIKE` miss some of
-Go's Unicode case pairs, such as dotted I, the Kelvin sign, and pairs newer than
-SQLite's fold table. Go therefore matches tool text when the pattern has cased
-non-ASCII letters. An ASCII pattern can look up any of its trigrams. Any other
-pattern looks up only runs of letters that SQLite and Go fold alike
-(`termsTrigramSafe`), and scans when it has none of at least three characters.
+sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
+Regex search intersects index lists for required literals and filters every
+source with NUL-safe `instr`; Go's regex engine decides the final match. The
+filter folds case only for case-insensitive literals. A regex with alternatives
+(`foo|bar`) uses the index only when every alternative requires literal text of
+at least three characters; otherwise the search scans. Each alternative uses up
+to 32 of its trigrams. The filter keeps at most eight literal combinations. A
+part that would push past eight is left out, while earlier parts still narrow:
+in `(foo|bar)(baz|qux|quux)(one|two)`, the first two groups make six
+combinations and the third group is dropped. The tokenizer folds case for every
+script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
+branches also scan when their index lists more than a quarter of the messages in
+the scope's sessions. A capped count of the listed IDs makes that choice; it
+stops as soon as the share is passed. Substring search also indexes tool input,
+call result, and result-event text in separate contentless-delete trigram
+tables. Each field scans when its global candidate count exceeds 4 million or a
+quarter of the source rows in scope. Regex search continues to scan tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its
@@ -1662,9 +1650,15 @@ that exchange's messages, and joins bodies only for the page. When the index
 lists no term, the session prefilter finds the sessions where each term occurs
 and the query groups every message of those sessions into exchanges. Both
 queries must return the same rows; `TestSearchContentTermsAnchorMatchesScan`
-compares them. A term that folds to ASCII uses `LIKE` and calls Go only for rows
-with non-ASCII text; any other term always calls Go. Terms that differ only in
-letter case count as one.
+compares them. ASCII terms use SQLite `LIKE`; terms containing non-ASCII text
+use Go's Unicode lowercase matching. Term de-duplication uses the same lowercase
+mapping and keeps the first spelling unless a later one is non-ASCII, so the
+matcher never depends on term order. The trigram tokenizer and `LIKE` do not
+share all of Go's Unicode case mappings, including dotted I, Kelvin sign, and
+case pairs newer than SQLite's fold table. An ASCII term indexes every trigram;
+any other term indexes only runs of runes whose whole Go case class SQLite folds
+to one token (`termsTrigramSafe`, checked against SQLite for every rune), and
+scans when it has no such run.
 
 Triggers keep both tables current on message insert, delete, and edits to
 `content`, `dialogue_text`, or `thinking_text`. Bulk session deletes remove a
@@ -2010,10 +2004,10 @@ own metadata, which is why the docs below call the database a mirror.
   by primary key. Keep the lookup's expression identical to the index's, keep
   every filter it applies looser than the exact search, and keep the scan as
   the fallback for text the index cannot look up and for parts without it. A
-  lookup on a table without its index misses matches.
-  Do not pass `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole
-  column. PostgreSQL has its trigram indexes and SQLite has FTS5, so neither
-  needs this.
+  lookup on a table without its index misses matches. Do not pass
+  `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole column.
+  PostgreSQL has its trigram indexes and SQLite has FTS5, so neither needs
+  this.
 - Read rows named by a CTE or external table with `WHERE key IN (SELECT ...)`
   inside a subquery. Joining a session-keyed table directly loads all of it,
   because the join's keys do not reach that read.

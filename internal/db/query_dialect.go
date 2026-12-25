@@ -10,9 +10,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"go.kenn.io/kit/search/textmatch"
-
-	"go.kenn.io/agentsview/internal/textfold"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -58,16 +55,13 @@ type QueryDialect struct {
 	castCursor func(string, valueKind) string
 	// emptyStringIsNull is true for backends (SQLite) that store unset
 	// timestamps as empty strings rather than SQL NULL.
-	emptyStringIsNull     bool
-	terminationExpr       string
-	terminationKind       timestampKind
-	messageMembership     func(string, string) string
-	signedWindowCounts    bool
-	fileActivityCopy      bool
-	fileActivityTimestamp func(string) string
-	// foldText wraps a mirror's text expression in its form of textmatch.Fold.
-	// Nil leaves ordinary text ignoring case only.
-	foldText                    func(expr string) string
+	emptyStringIsNull           bool
+	terminationExpr             string
+	terminationKind             timestampKind
+	messageMembership           func(string, string) string
+	signedWindowCounts          bool
+	fileActivityCopy            bool
+	fileActivityTimestamp       func(string) string
 	caseInsensitiveLike         string
 	caseInsensitiveLikeEsc      string
 	regexPredicate              func(string, string) string
@@ -369,7 +363,6 @@ func ClickHouseQueryDialect() QueryDialect {
 		castCursor:          clickhouseCastCursor,
 		terminationExpr:     "COALESCE(ended_at, started_at, created_at)",
 		terminationKind:     timestampCast,
-		foldText:            textfold.ClickHouse,
 		caseInsensitiveLike: "ILIKE",
 		regexPredicate: func(col, ph string) string {
 			return "match(" + col + ", concat('(?i)', " + ph + "))"
@@ -518,81 +511,26 @@ func (b *QueryBuilder) Args() []any {
 	return append([]any{}, b.args...)
 }
 
-// FoldText returns the SQL form of textmatch.Fold over expr, or expr itself
-// when the dialect compares ordinary text by case only.
-func (b *QueryBuilder) FoldText(expr string) string {
-	if b.dialect.foldText == nil {
-		return expr
-	}
-	return b.dialect.foldText(expr)
-}
-
-// FoldWord folds a query word the way FoldText folds the column it is compared to.
-func (b *QueryBuilder) FoldWord(word string) string {
-	if b.dialect.foldText == nil {
-		return word
-	}
-	return textfold.Word(word)
-}
-
-// ContainsPredicate renders a parameterized substring match of ordinary text:
-// message and thinking text, names, and paths.
+// ContainsPredicate renders a parameterized case-insensitive substring match.
 func (b *QueryBuilder) ContainsPredicate(col, pattern string) string {
-	if b.dialect.name == "sqlite" {
-		return b.sqliteContainsPredicate(col, textmatch.Fold(pattern))
-	}
-	if b.dialect.foldText == nil {
-		return b.CaseContainsPredicate(col, pattern)
-	}
 	ph := b.Add("%" + EscapeLikePattern(pattern) + "%")
-	return b.dialect.foldText(col) + " LIKE " + b.dialect.foldText(ph) + b.likeEscape()
+	return col + " " + b.dialect.caseInsensitiveLike + " " + ph + " " +
+		b.dialect.caseInsensitiveLikeEsc
 }
 
-// sqliteContainsPredicate matches folded in col. An ASCII term uses native
-// LIKE, which already matches ASCII rows, so those never call Go.
-func (b *QueryBuilder) sqliteContainsPredicate(col, folded string) string {
-	if !isASCIITerm(folded) {
-		return "agentsview_text_contains(COALESCE(" + col + ", ''), " + b.Add(folded) + ")"
-	}
-	like := b.CaseContainsPredicate(col, folded)
-	return "(" + like + " OR (length(" + col + ") <> octet_length(" + col + ")" +
-		" AND agentsview_text_contains(" + col + ", " + b.Add(folded) + ")))"
-}
-
-// CaseContainsPredicate renders a parameterized case-insensitive substring
-// match, the rule for tool input and output.
-func (b *QueryBuilder) CaseContainsPredicate(col, pattern string) string {
-	ph := b.Add("%" + EscapeLikePattern(pattern) + "%")
-	return col + " " + b.dialect.caseInsensitiveLike + " " + ph + b.likeEscape()
-}
-
-func (b *QueryBuilder) likeEscape() string {
-	if b.dialect.caseInsensitiveLikeEsc == "" {
-		return ""
-	}
-	return " " + b.dialect.caseInsensitiveLikeEsc
-}
-
-// RegexLiteralFilter adds substring prefilters for required regex text. In
-// ordinary columns they read the fold, which the mirrors index.
-func (b *QueryBuilder) RegexLiteralFilter(col string, texts []RegexText, ordinary bool) string {
-	contains := b.CaseContainsPredicate
-	if ordinary && b.dialect.foldText != nil {
-		contains = func(col, text string) string {
-			return b.ContainsPredicate(col, TrimmedLiteral(text))
-		}
-	}
+// RegexLiteralFilter adds substring prefilters for required regex text.
+func (b *QueryBuilder) RegexLiteralFilter(col string, texts []RegexText) string {
 	var filter strings.Builder
 	for _, text := range texts {
 		filter.WriteString(" AND ")
 		if text.Decoded {
 			filter.WriteString("(")
 		}
-		filter.WriteString(contains(col, text.Text))
+		filter.WriteString(b.ContainsPredicate(col, text.Text))
 		if text.Decoded {
 			for _, alt := range LiteralEscapedText {
 				filter.WriteString(" OR ")
-				filter.WriteString(contains(col, alt))
+				filter.WriteString(b.ContainsPredicate(col, alt))
 			}
 			filter.WriteString(")")
 		}

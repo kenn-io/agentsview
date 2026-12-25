@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 // migrateRecallReviewStateConstraintLocked removes the legacy SQL enum from
@@ -147,8 +149,8 @@ func migrateRecallSearchIndexesTx(ctx context.Context, tx *sql.Tx) error {
 	for _, index := range []struct {
 		table, triggerPrefix, schema, backfill string
 	}{
-		{"recall_entries_fts", "recall_entries", recallEntriesFTS, recallEntriesBackfill},
-		{"recall_evidence_fts", "recall_evidence", recallEvidenceFTS, recallEvidenceBackfill},
+		{"recall_entries_fts", "recall_entries", recallEntriesFTS, searchtext.RecallEntriesBackfill},
+		{"recall_evidence_fts", "recall_evidence", recallEvidenceFTS, searchtext.RecallEvidenceBackfill},
 	} {
 		var ddl string
 		err := tx.QueryRowContext(ctx,

@@ -2,12 +2,7 @@
 import type { MarkdownRenderOptions } from "../utils/markdown.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
 import { collectSearchBlocks, type SearchBlock } from "./block-text.js";
-import {
-  createOccurrenceMatcher,
-  foldsBlock,
-  prepareSearchText,
-  type PreparedSearchText,
-} from "./dom-text.js";
+import { createOccurrenceMatcher, prepareSearchText, type PreparedSearchText } from "./dom-text.js";
 
 // Weak ownership releases folded text when a message version is discarded.
 // Retain the source too so accidental in-place block updates cannot use stale text.
@@ -16,7 +11,7 @@ const preparedBlocks = new WeakMap<SearchBlock, { source: string; text: Prepared
 function preparedText(block: SearchBlock): PreparedSearchText {
   const cached = preparedBlocks.get(block);
   if (cached?.source === block.text) return cached.text;
-  const text = prepareSearchText(block.text, foldsBlock(block.kind, block.caseOnly));
+  const text = prepareSearchText(block.text);
   preparedBlocks.set(block, { source: block.text, text });
   return text;
 }
@@ -33,8 +28,6 @@ export interface SessionIndex {
   matches: Match[];
   byBlock: Map<string, number>;
   byOrdinal: Map<number, number>;
-  /** Matched blocks to highlight by letter case only. */
-  caseOnly: Set<string>;
   total: number;
 }
 
@@ -56,7 +49,6 @@ export function buildSessionIndex(
     matches: [],
     byBlock: new Map(),
     byOrdinal: new Map(),
-    caseOnly: new Set(),
     total: 0,
   };
   if (!query.trim()) return index;
@@ -75,7 +67,6 @@ export function buildSessionIndex(
       const occurrences = matchText(preparedText(block));
       if (!occurrences.length) continue;
       index.byBlock.set(block.key, occurrences.length);
-      if (block.caseOnly) index.caseOnly.add(block.key);
       index.byOrdinal.set(
         block.ordinal,
         (index.byOrdinal.get(block.ordinal) ?? 0) + occurrences.length,

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 const sourceFreshnessIndexSQL = `CREATE INDEX IF NOT EXISTS idx_sessions_source_freshness
@@ -619,17 +621,10 @@ var recallFTSCurrent = fmt.Sprintf(
 	recallFTSVersionStatsKey, recallFTSVersion,
 )
 
-const recallEntriesBackfill = `INSERT INTO recall_entries_fts(rowid, title, body, trigger)
-	SELECT rowid, agentsview_fold_text(title), agentsview_fold_text(body),
-		agentsview_fold_text(trigger) FROM recall_entries`
-
-const recallEvidenceBackfill = `INSERT INTO recall_evidence_fts(rowid, snippet)
-	SELECT id, agentsview_fold_text(snippet) FROM recall_evidence`
-
 func ensureRecallFTSLocked(ctx context.Context, w *writerHandle, deferRepair bool) (deferred bool, err error) {
 	specs := []recallFTSSpec{
-		{"recall entries", "recall_entries", "recall_entries_fts", recallEntriesFTS, recallEntriesBackfill},
-		{"recall evidence", "recall_evidence", "recall_evidence_fts", recallEvidenceFTS, recallEvidenceBackfill},
+		{"recall entries", "recall_entries", "recall_entries_fts", recallEntriesFTS, searchtext.RecallEntriesBackfill},
+		{"recall evidence", "recall_evidence", "recall_evidence_fts", recallEvidenceFTS, searchtext.RecallEvidenceBackfill},
 	}
 	var current bool
 	if err := w.QueryRowContext(ctx,

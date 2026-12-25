@@ -3,7 +3,6 @@
 package clickhouse
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -40,58 +39,8 @@ func TestClickHouseWordSearchParity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	dbtest.AssertWordSearch(t, store)
-	dbtest.AssertMirrorWordAccents(t, store, true)
-	dbtest.AssertMirrorWordAsTyped(t, store)
+	dbtest.AssertMirrorWordAccents(t, store)
 	dbtest.AssertExplicitMirrorFTS(t, store)
-}
-
-func TestClickHouseSearchFollowsTextMatchExamples(t *testing.T) {
-	t.Parallel()
-	local, target := seedFixture(t)
-	dbtest.SeedTextMatch(t, local)
-	syncer := newTestSync(t, local, target, storage.PusherOptions{})
-	_, err := syncer.Push(t.Context(), false, nil)
-	require.NoError(t, err)
-	store, err := NewStore(t.Context(), target)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	dbtest.AssertTextMatch(t, store, "substring")
-
-	// A mirror from before the fold indexes still answers, both before and
-	// after schema maintenance reaches it.
-	for _, ddl := range []string{
-		"ALTER TABLE messages DROP INDEX dialogue_fold_pieces, DROP INDEX thinking_fold_pieces",
-		"ALTER TABLE messages ADD INDEX dialogue_pieces lowerUTF8(COALESCE(dialogue_text, content)) TYPE text(tokenizer = ngrams(3))",
-		"ALTER TABLE messages MATERIALIZE INDEX dialogue_pieces",
-		"ALTER TABLE image_text DROP INDEX text_fold_pieces",
-	} {
-		_, err = store.DB().ExecContext(t.Context(), ddl+" SETTINGS mutations_sync=2")
-		require.NoError(t, err)
-	}
-	dbtest.AssertTextMatch(t, store, "substring")
-	require.NoError(t, EnsureSchemaOn(t.Context(), store.DB()))
-	indexes, err := readSkipIndexes(t.Context(), store.DB())
-	require.NoError(t, err)
-	assert.NotContains(t, indexes["messages"], "dialogue_pieces")
-	assert.Contains(t, indexes["messages"], "dialogue_fold_pieces")
-	dbtest.AssertTextMatch(t, store, "substring")
-}
-
-func TestClickHouseSearchAcceptsLongQueries(t *testing.T) {
-	t.Parallel()
-	store, _, _ := newPushedStore(t)
-	words := make([]string, 50) // enough to pass the default max_query_size
-	for i := range words {
-		words[i] = fmt.Sprintf("отсутствует%02d", i)
-	}
-	query := strings.Join(words, " ")
-	_, err := store.Search(t.Context(), db.SearchFilter{Query: query, Limit: 5})
-	require.NoError(t, err)
-	for _, mode := range []string{"substring", "fts"} {
-		page, err := store.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: query, Mode: mode, Limit: 5})
-		require.NoError(t, err, mode)
-		assert.Empty(t, page.Matches, mode)
-	}
 }
 
 func TestDialogueClickHouseBackfillsExistingPushCursor(t *testing.T) {

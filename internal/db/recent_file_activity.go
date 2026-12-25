@@ -7,15 +7,18 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/signals"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/textmatch"
 )
 
 // RecentFileActivityParams controls the cross-session file activity query.
 type RecentFileActivityParams struct {
 	Project         string // optional project filter ("" = all)
-	Search          string // optional file_path substring under textmatch's rule ("" = all)
+	Search          string // optional file_path substring ("" = all)
 	Category        string // exact tool category ("" = Edit and Write)
 	Limit           int    // max file groups per page
 	Offset          int    // file groups to skip
@@ -195,9 +198,28 @@ func ScanRecentFileActivity(
 	return RecentFileActivityResult{Files: files, HasMore: hasMore}, nil
 }
 
+// SQLite LIKE folds only ASCII. Even an ASCII search can match a non-ASCII
+// variant when the fold cycle extends past the lowercase letter (K or ſ).
+func needsUnicodePathFold(r rune) bool {
+	return r >= utf8.RuneSelf || unicode.SimpleFold(unicode.ToLower(r)) >= utf8.RuneSelf
+}
+
+// foldFilePath maps each simple fold cycle to its smallest rune, which
+// agrees with SQLite's upper() on ASCII paths.
+func foldFilePath(path string) string {
+	return strings.Map(stringutil.FoldRune, path)
+}
+
 func filePathSearchClause(search string, b *QueryBuilder) string {
+	if b.dialect.name == "sqlite" && strings.ContainsFunc(search, needsUnicodePathFold) {
+		// Keep ASCII paths in SQLite to avoid a Go callback per tool call.
+		return `AND instr(CASE
+      WHEN length(tc.file_path) = octet_length(tc.file_path) THEN upper(tc.file_path)
+      ELSE agentsview_fold_path(tc.file_path)
+    END, ` + b.Add(foldFilePath(search)) + ") > 0"
+	}
 	if search != "" {
-		return "AND " + b.ContainsPredicate("tc.file_path", search)
+		return "AND " + strings.TrimSpace(b.ContainsPredicate("tc.file_path", search))
 	}
 	return ""
 }
@@ -217,14 +239,14 @@ func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
     ` + projectClause
 }
 
-func matchesActivityPath(display, recorded, search string) bool {
-	if strings.Contains(textmatch.Fold(recorded), search) {
+func matchesActivityPath(display, recorded, search string, fold func(string) string) bool {
+	if strings.Contains(fold(recorded), search) {
 		return true
 	}
 	if IsWindowsAbsolutePath(display) {
 		search = strings.ReplaceAll(search, `\`, "/")
 	}
-	return strings.Contains(textmatch.Fold(display), search)
+	return strings.Contains(fold(display), search)
 }
 
 // Keep the category scan outside the session and path lookups.
@@ -252,7 +274,12 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	var pairs []pair
 	type fileKey struct{ project, path string }
 	matched := make(map[fileKey]bool)
-	search := textmatch.Fold(p.Search)
+	// Local archives follow textmatch's rule; the mirrors ignore letter case only.
+	fold := foldFilePath
+	if dialect.name == "sqlite" {
+		fold = textmatch.Fold
+	}
+	search := fold(p.Search)
 	for rows.Next() {
 		var project, cwd, recorded string
 		if err := rows.Scan(&project, &cwd, &recorded); err != nil {
@@ -260,7 +287,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		}
 		key, display := recordedPathKey(recorded, cwd)
 		pairs = append(pairs, pair{project, cwd, recorded, key, display})
-		if matchesActivityPath(display, recorded, search) {
+		if matchesActivityPath(display, recorded, search, fold) {
 			matched[fileKey{project, key}] = true
 		}
 	}

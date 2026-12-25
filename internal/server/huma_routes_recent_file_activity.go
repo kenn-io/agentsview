@@ -12,7 +12,7 @@ type recentFileActivityInput struct {
 	Limit    int    `query:"limit" minimum:"1" maximum:"200" default:"50" doc:"Max files per page"`
 	Offset   int    `query:"offset" minimum:"0" default:"0" doc:"Files to skip"`
 	Project  string `query:"project" doc:"Filter by project"`
-	Search   string `query:"search" doc:"Part of a file path; ignores letter case and accents"`
+	Search   string `query:"search" doc:"Case-insensitive file path substring; a local archive also ignores accents"`
 	Category string `query:"category" doc:"Exact tool call category (e.g. Read); omit to include Edit and Write"`
 }
 

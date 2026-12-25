@@ -52,11 +52,6 @@ describe("shared text matching rule", () => {
     expect(slices(name, "muller")).toEqual(["Müller".normalize("NFD")]);
     expect(slices(name, "ller")).toEqual(["ller"]);
   });
-  it("searches tool text by letter case only", () => {
-    expect(findOccurrences("Müller", "muller", false, false)).toEqual([]);
-    expect(findOccurrences("Müller", "MÜLLER", false, false)).toEqual([{ start: 0, end: 6 }]);
-    expect(findOccurrences("ΟΣ", "ος", false, false)).toEqual([]);
-  });
 });
 
 describe("prepared occurrence matching", () => {
@@ -90,17 +85,6 @@ describe("prepared occurrence matching", () => {
       { start: 0, end: 6 },
       { start: 9, end: 15 },
     ]);
-  });
-  it("preserves Unicode scalar lowercasing on deterministic mixed input", () => {
-    let seed = 721;
-    const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
-    for (let sample = 0; sample < 2000; sample++) {
-      const text = Array.from({ length: 20 }, () => String.fromCodePoint(next() % 0x110000)).join(
-        "",
-      );
-      const expected = Array.from(text, (point) => point.toLowerCase()).join("");
-      expect(prepareSearchText(text, false).value).toBe(expected);
-    }
   });
   it("stores only expansion boundaries for mostly ASCII Unicode blocks", () => {
     const text = "A".repeat(100000) + "ß" + "Z".repeat(100000);

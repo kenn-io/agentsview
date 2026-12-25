@@ -19,6 +19,8 @@
   import { searchStore } from "../../stores/search.svelte.js";
   import { sync } from "../../stores/sync.svelte.js";
   import { supportsLocalDateSearch } from "../../api/remoteVersion.js";
+  import { localDateStr } from "../../utils/dates.js";
+  import { resolveRange } from "../shared/rangeSelection.js";
   import { ignoreShortcut, protectFindInput } from "../../search/find-input.js";
   import StateNotice from "../shared/StateNotice.svelte";
   import { router } from "../../stores/router.svelte.js";
@@ -131,6 +133,26 @@
   // else recent sessions
   let showSearchResults = $derived(isServerSearchQuery(inputValue));
 
+  // Server search doesn't match project names, so sessions of a matching
+  // project are listed after its results, under the same filters.
+  let projectMatches = $derived.by(() => {
+    if (!showSearchResults) return [];
+    const q = foldText(inputValue);
+    const projects = project ? project.split(",") : null;
+    const { range } = searchStore;
+    const dates = range.mode === "relative" && range.days === 0 ? null : resolveRange(range);
+    const listed = new Set(searchStore.results.map((r) => r.session_id));
+    return sessions.sessions
+      .filter((s) => {
+        if (listed.has(s.id) || !foldText(s.project).includes(q)) return false;
+        if (projects && !projects.includes(s.project)) return false;
+        if (!dates) return true;
+        const day = localDateStr(new Date(s.ended_at ?? s.started_at ?? s.created_at));
+        return day >= dates.from && day <= dates.to;
+      })
+      .slice(0, 10);
+  });
+
   // A bounded Full text search sends the browser timezone. A server known to
   // predate local-day filtering ignores it and filters by UTC; the search still
   // runs, so only warn. An unknown version (not yet loaded) stays quiet.
@@ -150,10 +172,11 @@
   }
   let hasMore = $derived(isMoreRowShown());
   let moreIndex = $derived(searchStore.results.length);
+  let projectStart = $derived(searchStore.results.length + (hasMore ? 1 : 0));
 
   let totalItems = $derived(
     showSearchResults
-      ? (searchStore.isSearching ? 0 : searchStore.results.length + (hasMore ? 1 : 0))
+      ? (searchStore.isSearching ? 0 : projectStart + projectMatches.length)
       : recentSessions.length,
   );
 
@@ -161,7 +184,9 @@
   // Key handling reads it fresh through areResultsListed().
   function areResultsListed(): boolean {
     return showSearchResults
-      ? !searchStore.isSearching && !searchStore.error && searchStore.results.length > 0
+      ? !searchStore.isSearching &&
+          !searchStore.error &&
+          searchStore.results.length + projectMatches.length > 0
       : recentSessions.length > 0;
   }
   let resultsListed = $derived(areResultsListed());
@@ -297,12 +322,14 @@
       const result = searchStore.results[selectedIndex];
       if (result) {
         selectSearchResult(result);
+        return;
       }
-    } else {
-      const session = recentSessions[selectedIndex];
-      if (session) {
-        selectSession(session);
-      }
+    }
+    const session = showSearchResults
+      ? projectMatches[selectedIndex - projectStart]
+      : recentSessions[selectedIndex];
+    if (session) {
+      selectSession(session, selectedIndex);
     }
   }
 
@@ -311,8 +338,8 @@
   // Selecting through the sessions store before the route commits
   // starts hydration under the old route, where it can be cancelled
   // or lost (#1190).
-  function selectSession(s: Session) {
-    retainSelection(recentSessions.indexOf(s));
+  function selectSession(s: Session, row: number) {
+    retainSelection(row);
     router.navigateToSession(s.id);
     close();
   }
@@ -381,6 +408,38 @@
 </script>
 
 <svelte:window onkeydown={handleEscape} />
+
+{#snippet sessionRow(session: Session, row: number, showProject: boolean)}
+  {@const preview = session.display_name ?? normalizeMessagePreview(sessions.view(session).first_message)}
+  <div class="palette-row" role="row">
+    <button
+      type="button"
+      role="gridcell"
+      id={cellId(row, 0)}
+      tabindex="-1"
+      class="palette-item"
+      class:selected={row === selectedIndex}
+      aria-selected={row === selectedIndex}
+      onmousedown={(e) => e.preventDefault()}
+      onclick={() => selectSession(session, row)}
+      onmouseenter={() => {
+        selectedIndex = row;
+        selectedColumn = 0;
+      }}
+    >
+      <span class="item-body">
+        <span class="item-name">{preview
+          ? truncate(preview, 60)
+          : session.project}</span>
+      </span>
+      <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>{agentLabel(session.agent, session.agent_label)}</span>
+      <span class="item-meta">
+        {#if showProject}<span class="item-project">{truncate(session.project, 20)}</span>{'\u00a0· '}{/if}
+        {formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}
+      </span>
+    </button>
+  </div>
+{/snippet}
 
 <!-- The backdrop: a press that starts and ends on it closes the palette;
      keyboard users close it with Escape (handled on the window). -->
@@ -553,7 +612,7 @@
               />
             </div>
           </div>
-        {:else if searchStore.results.length === 0}
+        {:else if searchStore.results.length + projectMatches.length === 0}
           <EmptyState
             align="top"
             class="palette-empty"
@@ -658,6 +717,9 @@
                 </button>
               </div>
             {/if}
+            {#each projectMatches as session, i (session.id)}
+              {@render sessionRow(session, projectStart + i, true)}
+            {/each}
           </div>
         {/if}
       {:else}
@@ -665,31 +727,7 @@
         {#if recentSessions.length > 0}
           <div role="grid" id={gridId} aria-labelledby="{uid}-recent-label">
             {#each recentSessions as session, i}
-              {@const preview = session.display_name ?? normalizeMessagePreview(sessions.view(session).first_message)}
-              <div class="palette-row" role="row">
-                <button
-                  type="button"
-                  role="gridcell"
-                  id={cellId(i, 0)}
-                  tabindex="-1"
-                  class="palette-item"
-                  class:selected={i === selectedIndex}
-                  aria-selected={i === selectedIndex}
-                  onmousedown={(e) => e.preventDefault()}
-                  onclick={() => selectSession(session)}
-                  onmouseenter={() => (selectedIndex = i)}
-                >
-                  <span class="item-body">
-                    <span class="item-name">{preview
-                      ? truncate(preview, 60)
-                      : session.project}</span>
-                  </span>
-                  <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>{agentLabel(session.agent, session.agent_label)}</span>
-                  <span class="item-meta">
-                    {formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}
-                  </span>
-                </button>
-              </div>
+              {@render sessionRow(session, i, false)}
             {/each}
           </div>
         {/if}

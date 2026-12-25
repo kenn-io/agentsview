@@ -265,7 +265,7 @@ func TestSubstringSnippetUnicodeOffset(t *testing.T) {
 	pat := "MATCH"
 	body := strings.Repeat("Ⱥ", 100) + pat + " trailing context here"
 	f := ContentSearchFilter{Pattern: pat, Mode: "substring"}
-	got := f.substringSnippet("message", body) // must not panic
+	got := f.substringSnippet(body) // must not panic
 	assert.Contains(t, got, pat, "snippet did not center on the match")
 }
 
@@ -598,7 +598,7 @@ func TestSearchContentTermsUnicodeCase(t *testing.T) {
 		{"\u0130tem item second", [2]int{8, 9}, false},
 		{"item \u0130tem second", [2]int{8, 9}, false},
 		{"\u0130tem third", [2]int{10, 11}, false},
-		{"\u1C8A\u1C8A\u1C8A", [2]int{12, 13}, false},
+		{"\u1C8A\u1C8A\u1C8A", [2]int{12, 13}, true},
 		{"数据分析", [2]int{14, 15}, false},
 	} {
 		t.Run(tc.pattern, func(t *testing.T) {
@@ -1885,7 +1885,7 @@ func TestSubstringContainsPredicateSQLite(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
-	predicate = b.ContainsPredicate("body", "数据istanbul")
+	predicate = termsContainsPredicate(b, "body", "数据istanbul")
 	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
 	require.NoError(t, err)
 	assert.True(t, found)

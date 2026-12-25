@@ -22,7 +22,6 @@ vi.mock("../../stores/inSessionSearch.svelte.js", () => ({
     },
     navigationRevision: 1,
     isCurrentBlock: (key: string | undefined) => !!key && key === searchState.current,
-    isCaseOnlyBlock: () => false,
     countForBlock: (key: string | undefined) => (key && key === searchState.current ? 1 : 0),
     currentOccurrence: () => 0,
   },

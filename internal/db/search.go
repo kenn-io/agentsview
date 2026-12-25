@@ -12,16 +12,17 @@ import (
 	"strings"
 	"sync"
 
-	"go.kenn.io/agentsview/internal/kept"
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/lexical"
 	"go.kenn.io/kit/search/textmatch"
+
+	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/searchtext"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
 	DefaultSearchLimit = 50
 	MaxSearchLimit     = 500
-	snippetTokenLength = 32
 	snippetMaxBytes    = 512
 )
 
@@ -538,6 +539,26 @@ const snippetOpen, snippetClose = "\xffmark>", "\xff/mark>"
 
 var snippetMarkup = strings.NewReplacer(snippetOpen, "<mark>", snippetClose, "</mark>")
 
+// markSnippet wraps every match of query's terms in body with the snippet
+// delimiters.
+func markSnippet(body, query string) string {
+	var terms []string
+	if expr, err := ParseFTSExpression(query); err == nil && expr != nil {
+		for _, t := range expr.positiveTerms() {
+			terms = append(terms, t.Term)
+		}
+	} else {
+		terms = FTSTerms(PrepareFTSQuery(query))
+	}
+	return searchtext.Mark(body, terms, func(term string) []string {
+		words, ok := contentWordsQuery(term, searchtext.FoldFTSQuery)
+		if !ok {
+			return nil
+		}
+		return searchtext.Targets(words.forms)
+	}, snippetOpen, snippetClose)
+}
+
 // boundSnippet preserves the first generated highlight while bounding the complete markup.
 func boundSnippet(s string) string {
 	rendered := snippetMarkup.Replace(s)
@@ -592,9 +613,9 @@ func searchNameSelect(
 	// The snippet CASE and the WHERE each match the name and opening message.
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	name := func() string {
-		return b.ContainsPredicate("COALESCE(s.display_name, s.session_name)", plainQuery)
+		return searchtext.ContainsPredicate(b, "COALESCE(s.display_name, s.session_name)", plainQuery)
 	}
-	opening := func() string { return b.ContainsPredicate("s.first_message", plainQuery) }
+	opening := func() string { return searchtext.ContainsPredicate(b, "s.first_message", plainQuery) }
 	nameCase, openingCase, nameMatch, openingMatch := name(), opening(), name(), opening()
 	args := append(b.Args(), filterArgs...)
 	return fmt.Sprintf(`
@@ -894,11 +915,9 @@ func (db *DB) searchAttempt(
 	}
 	imageRank, imageFrom, imageWhere := "messages_fts.rank", "messages_fts JOIN image_text_cache c ON c.rowid=messages_fts.rowid", "messages_fts MATCH ?"
 	imageArgs := []any{f.Query}
-	imageSnippet := fmt.Sprintf(`SELECT snippet(messages_fts, 1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d) FROM messages_fts WHERE messages_fts.rowid=page.image_rowid AND messages_fts MATCH ?`, snippetTokenLength)
 	if literal {
 		imageRank, imageFrom = "-1.0", "image_text_cache c"
 		imageWhere, imageArgs = ftsQuery.where("c.text", "c.rowid", wordRows)
-		imageSnippet = "SELECT text FROM image_text_cache WHERE rowid=page.image_rowid"
 	}
 	imageSelectSQL := fmt.Sprintf(`
 			SELECT s.id,s.project,s.agent,s.machine,
@@ -994,17 +1013,12 @@ func (db *DB) searchAttempt(
 		}
 	}
 	args = append(args, f.Limit+1, f.Cursor) // LIMIT / OFFSET
-	if !literal {
-		args = append(args, f.Query)
-	}
-	messageSnippet := fmt.Sprintf(`SELECT snippet(messages_fts, -1, x'ff6d61726b3e', x'ff2f6d61726b3e', '...', %d)
-				FROM messages_fts
-				WHERE messages_fts.rowid = page.best_rowid AND %s`, snippetTokenLength, matchSQL)
-	if literal {
-		messageSnippet = "SELECT CASE WHEN role = 'user' THEN COALESCE(dialogue_text, content) ELSE content END FROM messages WHERE id = page.best_rowid"
-	} else {
-		args = append(args, f.Query)
-	}
+	// The page selects whole bodies and Go marks them: FTS5's snippet() would
+	// apply token positions from the folded index to the original text.
+	const (
+		imageSnippet   = "SELECT text FROM image_text_cache WHERE rowid=page.image_rowid"
+		messageSnippet = "SELECT rendered FROM message_search_content WHERE id = page.best_rowid"
+	)
 
 	// Relevance ordering needs match_pos before pagination. Recency ordering
 	// does not, so it avoids scanning every matching message for the position.
@@ -1073,13 +1087,7 @@ func (db *DB) searchAttempt(
 		}
 		// Name matches have no highlight to center a window around.
 		if r.Ordinal != -1 {
-			if literal && !strings.Contains(r.Snippet, snippetOpen) {
-				start, end := FTSSnippetRange(ftsQuery.match, r.Snippet)
-				if end > start {
-					r.Snippet = r.Snippet[:start] + snippetOpen + r.Snippet[start:end] + snippetClose + r.Snippet[end:]
-				}
-			}
-			r.Snippet = boundSnippet(r.Snippet)
+			r.Snippet = boundSnippet(markSnippet(r.Snippet, ftsQuery.match))
 		}
 		results = append(results, r)
 	}
@@ -1110,20 +1118,14 @@ func (db *DB) SearchSession(
 	if query == "" {
 		return nil, nil
 	}
-	// Match as the browser find bar does: message text by textmatch's rule,
-	// tool text, including output stored as a message, by case.
+	// Use LIKE for substring semantics consistent with browser find-bar UX.
+	// SQLite LIKE is case-insensitive for ASCII by default.
 	// LEFT JOIN tool_calls so that a hit in result_content also surfaces
 	// the parent message ordinal; DISTINCT collapses multiple tool calls
 	// on the same message into a single result. tool_result_events joins in
 	// alongside it because a summary its single event repeats is not stored
 	// on the call, and the frontend renders the event content either way.
-	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	const column = "(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"
-	text := SessionMessageMatch(
-		func() string { return substringContainsPredicate(b, column, query) },
-		func() string { return b.ContainsPredicate(column, query) })
-	result := substringContainsPredicate(b, "tc.result_content", query)
-	event := substringContainsPredicate(b, "tre.content", query)
+	like := "%" + escapeLike(query) + "%"
 	rows, err := db.getReader().QueryContext(ctx,
 		`SELECT DISTINCT m.ordinal
 		 FROM messages m
@@ -1135,11 +1137,11 @@ func (db *DB) SearchSession(
 		 WHERE m.session_id = ?
 		   AND m.is_system = 0
 		   AND `+SystemPrefixSQL("m.content", "m.role")+`
-		   AND (`+text+`
-		        OR `+result+`
-		        OR `+event+`)
+		   AND ((CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END) LIKE ? ESCAPE '\'
+		        OR tc.result_content LIKE ? ESCAPE '\'
+		        OR tre.content LIKE ? ESCAPE '\')
 		 ORDER BY m.ordinal ASC`,
-		append([]any{sessionID}, b.Args()...)...,
+		sessionID, like, like, like,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("session search: %w", err)
@@ -1230,7 +1232,7 @@ var literalFTSAnalyzer = lexical.Literal()
 // multi-term AND query like `"error" "401"` yields ["error", "401"], a single
 // quoted operator token `"error-401"` yields ["error-401"], and an explicit
 // exact phrase `"fix bug"` yields a single ["fix bug"] term. This lets the
-// substring backends (SQLite and PostgreSQL name and content matching)
+// substring backends (SQLite name-branch LIKE/instr, PostgreSQL ILIKE)
 // reconstruct the same AND-of-terms vs. exact-phrase semantics the FTS engine
 // applies, keeping behavior identical across backends.
 func FTSTerms(v string) []string {

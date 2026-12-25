@@ -1,4 +1,4 @@
-package db_test
+package dbtest_test
 
 import (
 	"testing"
@@ -14,6 +14,6 @@ func TestSearchContentToolFilters(t *testing.T) {
 	dbtest.SeedToolOutput(t, d)
 	dbtest.AssertOperationFilters(t, d)
 	dbtest.AssertToolFilters(t, d)
-	dbtest.AssertToolOutput(t, d, true)
+	dbtest.AssertToolOutput(t, d)
 	dbtest.AssertToolOutputTerms(t, d)
 }

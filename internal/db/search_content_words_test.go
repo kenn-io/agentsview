@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/searchtext"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -35,7 +37,7 @@ func TestSearchContentWordsFallsBackWhenImportDropsFTS(t *testing.T) {
 	requireFTS(t, d)
 	seedWordSearch(t, d, "proj", [3]string{"exact", "invoice rounding decision", ""})
 	f := ContentSearchFilter{Pattern: "invoice rounding decision", Limit: 50, Sources: []string{"messages"}}
-	q, ok := contentWordsQuery(f.Pattern, foldFTSQuery)
+	q, ok := contentWordsQuery(f.Pattern, searchtext.FoldFTSQuery)
 	require.True(t, ok)
 	require.NoError(t, d.DropFTS(t.Context()))
 
@@ -169,30 +171,6 @@ func TestSearchContentPhraseWordPages(t *testing.T) {
 		filter.Cursor = page.NextCursor
 	}
 	assert.Equal(t, wordHits(whole), paged)
-}
-
-func TestSearchContentWordsListAccentedExactMatchOnce(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	seedWordSearch(t, d, "proj",
-		[3]string{"exact", "café menu", ""},
-		[3]string{"words", "menu of the cafe", ""},
-	)
-	for _, limit := range []int{1, 50} {
-		var sessions []string
-		for cursor := 0; ; {
-			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "cafe menu", Limit: limit, Cursor: cursor})
-			require.NoError(t, err)
-			for _, hit := range wordHits(page) {
-				sessions = append(sessions, hit.session)
-			}
-			if cursor = page.NextCursor; cursor == 0 {
-				break
-			}
-		}
-		assert.Equal(t, []string{"exact", "words"}, sessions, "limit %d", limit)
-	}
 }
 
 func TestSearchContentWordPagesFollowExactTotal(t *testing.T) {
@@ -684,7 +662,7 @@ func TestSearchContentRankedWordStream(t *testing.T) {
 				}
 				f := tc.filter
 				f.Mode = mode
-				q, ok := contentWordsQuery(f.Pattern, foldFTSQuery)
+				q, ok := contentWordsQuery(f.Pattern, searchtext.FoldFTSQuery)
 				require.True(t, ok)
 				filter := lexicalMessageFilter(f)
 				if mode == "hybrid" {
@@ -813,7 +791,7 @@ func TestSearchContentWordTierStream(t *testing.T) {
 			}
 			f := tc.filter
 			f.Pattern, f.Mode = tc.pattern, tc.mode
-			q, ok := contentWordsQuery(f.Pattern, foldFTSQuery)
+			q, ok := contentWordsQuery(f.Pattern, searchtext.FoldFTSQuery)
 			require.True(t, ok)
 			filter := lexicalMessageFilter(f)
 			if f.Mode == "hybrid" {

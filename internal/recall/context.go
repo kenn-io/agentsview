@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"go.kenn.io/kit/search/textmatch"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -449,12 +449,12 @@ func focusedBodyExcerpt(body, focusText string, maxBytes int) string {
 	for _, term := range terms {
 		searchFrom := 0
 		for {
-			idx, end, _ := textmatch.Find(body[searchFrom:], term, true)
-			if idx < 0 {
+			idx, end, ok := stringutil.CaseInsensitiveSpan(body[searchFrom:], term)
+			if !ok {
 				break
 			}
 			start := excerptStartForMatch(body, searchFrom+idx)
-			excerpt := textmatch.Fold(truncateToBytes(body[start:], budget))
+			excerpt := strings.ToLower(truncateToBytes(body[start:], budget))
 			score := focusedExcerptScore(excerpt, terms)
 			if score > bestScore || (score == bestScore &&
 				(bestStart < 0 || start < bestStart)) {
@@ -507,7 +507,7 @@ func focusedExcerptScore(excerpt string, terms []string) int {
 }
 
 func focusTerms(focusText string) []string {
-	focusText = textmatch.Fold(focusText)
+	focusText = strings.ToLower(focusText)
 	tokens := tokenPattern.FindAllString(focusText, -1)
 	excluded := excludedFocusTerms(focusText)
 	seen := map[string]struct{}{}
