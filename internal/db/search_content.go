@@ -510,6 +510,12 @@ func (f ContentSearchFilter) MessageMatch(output, ordinary func() string) string
 	return "CASE WHEN " + ToolOutputPredicate + " THEN " + output() + " ELSE " + ordinary() + " END"
 }
 
+// SessionMessageMatch matches message text for the in-session find bar.
+func SessionMessageMatch(output, ordinary func() string) string {
+	f := ContentSearchFilter{Sources: []string{"messages", "tool_result"}}
+	return f.MessageMatch(output, ordinary)
+}
+
 // FileOperationCategories maps a file operation to the stored tool call
 // categories it covers.
 func FileOperationCategories(operation string) ([]string, error) {

@@ -11,6 +11,7 @@ export interface SearchBlockState {
   count: number;
   current: boolean;
   occurrence: number;
+  caseOnly?: boolean;
 }
 
 interface TextSpan {
@@ -124,7 +125,7 @@ export function searchBlock(
         domText(element),
         state.query,
         state.wholeWord,
-        foldsBlock(key!.split(":")[1] ?? ""),
+        foldsBlock(key!.split(":")[1] ?? "", state.caseOnly),
       );
       const boundaries = mapOccurrences(element, occurrences);
       const ranges = boundaries.map((boundary) =>

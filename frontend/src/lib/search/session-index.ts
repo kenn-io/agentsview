@@ -16,7 +16,7 @@ const preparedBlocks = new WeakMap<SearchBlock, { source: string; text: Prepared
 function preparedText(block: SearchBlock): PreparedSearchText {
   const cached = preparedBlocks.get(block);
   if (cached?.source === block.text) return cached.text;
-  const text = prepareSearchText(block.text, foldsBlock(block.kind));
+  const text = prepareSearchText(block.text, foldsBlock(block.kind, block.caseOnly));
   preparedBlocks.set(block, { source: block.text, text });
   return text;
 }
@@ -33,6 +33,8 @@ export interface SessionIndex {
   matches: Match[];
   byBlock: Map<string, number>;
   byOrdinal: Map<number, number>;
+  /** Matched blocks to highlight by letter case only. */
+  caseOnly: Set<string>;
   total: number;
 }
 
@@ -54,6 +56,7 @@ export function buildSessionIndex(
     matches: [],
     byBlock: new Map(),
     byOrdinal: new Map(),
+    caseOnly: new Set(),
     total: 0,
   };
   if (!query.trim()) return index;
@@ -72,6 +75,7 @@ export function buildSessionIndex(
       const occurrences = matchText(preparedText(block));
       if (!occurrences.length) continue;
       index.byBlock.set(block.key, occurrences.length);
+      if (block.caseOnly) index.caseOnly.add(block.key);
       index.byOrdinal.set(
         block.ordinal,
         (index.byOrdinal.get(block.ordinal) ?? 0) + occurrences.length,

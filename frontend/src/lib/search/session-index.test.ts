@@ -85,6 +85,14 @@ describe("buildSessionIndex", () => {
     ]);
   });
 
+  it("searches output stored as a message by letter case only", () => {
+    const source = [message(0, "Müller", { source_subtype: "tool_result" })];
+    expect(buildSessionIndex(source, "muller").total).toBe(0);
+    const index = buildSessionIndex(source, "MÜLLER");
+    expect(index.total).toBe(1);
+    expect([...index.caseOnly]).toEqual([index.matches[0]!.blockKey]);
+  });
+
   it("retains source UTF-16 offsets for Unicode folds", () => {
     const source = [message(0, "𐐀 İ 中文 𐐨 i 中文")];
     const [block] = collectSearchBlocks(source[0]!);

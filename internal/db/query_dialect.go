@@ -561,7 +561,7 @@ func (b *QueryBuilder) FoldWord(word string) string {
 // message and thinking text, names, and paths.
 func (b *QueryBuilder) ContainsPredicate(col, pattern string) string {
 	if b.dialect.name == "sqlite" {
-		return b.sqliteContainsPredicate("agentsview_text_contains", col, textmatch.Fold(pattern))
+		return b.sqliteContainsPredicate(col, textmatch.Fold(pattern))
 	}
 	if b.dialect.foldText == nil {
 		return b.CaseContainsPredicate(col, pattern)
@@ -573,16 +573,15 @@ func (b *QueryBuilder) ContainsPredicate(col, pattern string) string {
 	return b.dialect.foldText(col) + " LIKE " + b.dialect.foldText(ph) + b.likeEscape()
 }
 
-// sqliteContainsPredicate matches term in col with the Go function match. An
-// ASCII term uses native LIKE, which already matches ASCII rows, so those never
-// call Go.
-func (b *QueryBuilder) sqliteContainsPredicate(match, col, term string) string {
-	if !isASCIITerm(term) {
-		return match + "(COALESCE(" + col + ", ''), " + b.Add(term) + ")"
+// sqliteContainsPredicate matches folded in col. An ASCII term uses native
+// LIKE, which already matches ASCII rows, so those never call Go.
+func (b *QueryBuilder) sqliteContainsPredicate(col, folded string) string {
+	if !isASCIITerm(folded) {
+		return "agentsview_text_contains(COALESCE(" + col + ", ''), " + b.Add(folded) + ")"
 	}
-	like := b.CaseContainsPredicate(col, term)
+	like := b.CaseContainsPredicate(col, folded)
 	return "(" + like + " OR (length(" + col + ") <> octet_length(" + col + ")" +
-		" AND " + match + "(" + col + ", " + b.Add(term) + ")))"
+		" AND agentsview_text_contains(" + col + ", " + b.Add(folded) + ")))"
 }
 
 // CaseContainsPredicate renders a parameterized case-insensitive substring

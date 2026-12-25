@@ -376,7 +376,12 @@ func (s *Store) SearchSession(ctx context.Context, sessionID, query string) ([]i
 	pattern := "%" + db.EscapeLikePattern(query) + "%"
 	ctx = chdriver.Context(ctx, chdriver.WithSettings(searchSettings()))
 	args := []any{sessionID}
-	messageMatch := textContains("if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content)", query, &args)
+	const column = "if(m.role = 'user', COALESCE(m.dialogue_text, m.content), m.content)"
+	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
+	messageMatch := db.SessionMessageMatch(
+		func() string { return b.CaseContainsPredicate(column, query) },
+		func() string { return b.ContainsPredicate(column, query) })
+	args = append(args, b.Args()...)
 	args = append(args, pattern, pattern)
 	rows, err := s.queryContext(ctx, `
 		SELECT DISTINCT m.ordinal

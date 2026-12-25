@@ -54,29 +54,21 @@ func TestSearchContentMatchingRules(t *testing.T) {
 		{Ordinal: 1, Role: "assistant", Content: "ran it", ToolCalls: []ToolCall{{
 			ToolName: "Bash", Category: "Bash", ToolUseID: "t1", ResultContent: "Müller",
 		}}},
-		{Ordinal: 2, Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{{
-			ToolName: "Bash", Category: "Bash", ToolUseID: "t2",
-			InputJSON: `{"command":"ls İstanbul"}`, ResultContent: "273 \u212Aelvin",
-		}}},
 	})
 	for _, tc := range []struct {
 		name, pattern, mode, source string
 		want                        int
-		session                     string
 	}{
-		{"tool output ignores case only", "muller", "substring", "tool_result", 0, ""},
-		{"tool output folds case", "MÜLLER", "substring", "tool_result", 1, ""},
-		{"message folds case", "МЮЛЛЕР", "substring", "messages", 1, ""},
-		{"regex edge finds a decomposed letter", "и", "regex", "messages", 1, ""},
-		{"regex matches as typed", "muller|мюллер|Muller", "regex", "tool_result", 0, ""},
-		{"ASCII term finds dotted capital I", "istanbul", "substring", "tool_input", 1, "demo"},
-		{"ASCII term finds the Kelvin sign", "kelvin", "substring", "tool_result", 1, "demo"},
+		{"tool output ignores case only", "muller", "substring", "tool_result", 0},
+		{"tool output folds case", "MÜLLER", "substring", "tool_result", 1},
+		{"message folds case", "МЮЛЛЕР", "substring", "messages", 1},
+		{"regex edge finds a decomposed letter", "и", "regex", "messages", 1},
+		{"regex matches as typed", "muller|мюллер|Muller", "regex", "tool_result", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			page, err := d.SearchContent(t.Context(), ContentSearchFilter{
 				Pattern: tc.pattern, Mode: tc.mode, Sources: []string{tc.source},
-				SessionID: tc.session,
 			})
 			require.NoError(t, err)
 			assert.Len(t, page.Matches, tc.want)

@@ -7,6 +7,7 @@ export function searchBlock(key: string | undefined) {
   const current = $derived(inSessionSearch.isCurrentBlock(key));
   const count = $derived(inSessionSearch.countForBlock(key));
   const occurrence = $derived(inSessionSearch.currentOccurrence(key));
+  const caseOnly = $derived(inSessionSearch.isCaseOnlyBlock(key));
   return attachSearchBlock(key, () => {
     // Re-selecting the only match is a new reveal too. It releases a manual
     // native-disclosure override without repainting every other mounted block.
@@ -17,6 +18,7 @@ export function searchBlock(key: string | undefined) {
       count,
       current,
       occurrence,
+      caseOnly,
     };
   });
 }

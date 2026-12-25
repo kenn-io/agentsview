@@ -171,6 +171,30 @@ func TestSearchContentPhraseWordPages(t *testing.T) {
 	assert.Equal(t, wordHits(whole), paged)
 }
 
+func TestSearchContentWordsListAccentedExactMatchOnce(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	seedWordSearch(t, d, "proj",
+		[3]string{"exact", "café menu", ""},
+		[3]string{"words", "menu of the cafe", ""},
+	)
+	for _, limit := range []int{1, 50} {
+		var sessions []string
+		for cursor := 0; ; {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "cafe menu", Limit: limit, Cursor: cursor})
+			require.NoError(t, err)
+			for _, hit := range wordHits(page) {
+				sessions = append(sessions, hit.session)
+			}
+			if cursor = page.NextCursor; cursor == 0 {
+				break
+			}
+		}
+		assert.Equal(t, []string{"exact", "words"}, sessions, "limit %d", limit)
+	}
+}
+
 func TestSearchContentWordPagesFollowExactTotal(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

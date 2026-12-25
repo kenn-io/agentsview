@@ -1111,14 +1111,17 @@ func (db *DB) SearchSession(
 		return nil, nil
 	}
 	// Match as the browser find bar does: message text by textmatch's rule,
-	// tool text by case.
+	// tool text, including output stored as a message, by case.
 	// LEFT JOIN tool_calls so that a hit in result_content also surfaces
 	// the parent message ordinal; DISTINCT collapses multiple tool calls
 	// on the same message into a single result. tool_result_events joins in
 	// alongside it because a summary its single event repeats is not stored
 	// on the call, and the frontend renders the event content either way.
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	text := b.ContainsPredicate("(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)", query)
+	const column = "(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"
+	text := SessionMessageMatch(
+		func() string { return substringContainsPredicate(b, column, query) },
+		func() string { return b.ContainsPredicate(column, query) })
 	result := substringContainsPredicate(b, "tc.result_content", query)
 	event := substringContainsPredicate(b, "tre.content", query)
 	rows, err := db.getReader().QueryContext(ctx,

@@ -69,13 +69,13 @@ func isASCIITerm(term string) bool {
 }
 
 // substringContainsPredicate matches tool text, which ignores case only. SQLite
-// keeps LIKE for non-ASCII terms without cased letters.
+// keeps LIKE for terms without cased non-ASCII letters.
 func substringContainsPredicate(b *QueryBuilder, col, term string) string {
-	if b.dialect.name == "sqlite" && (isASCIITerm(term) || strings.IndexFunc(term, func(r rune) bool {
+	if b.dialect.name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
 		// Dotted I lowercases to i but has no SimpleFold partner.
 		return r > unicode.MaxASCII && (unicode.SimpleFold(r) != r || unicode.ToLower(r) != r)
-	}) >= 0) {
-		return b.sqliteContainsPredicate("agentsview_terms_contains", col, term)
+	}) >= 0 {
+		return "agentsview_terms_contains(COALESCE(" + col + ", ''), " + b.Add(term) + ")"
 	}
 	return b.CaseContainsPredicate(col, term)
 }

@@ -37,6 +37,8 @@ export interface SearchBlock {
   kind: SearchBlockKind;
   text: string;
   label?: string;
+  /** Tool output stored as a message, which is searched by letter case only. */
+  caseOnly?: boolean;
 }
 
 const messageBlocks = [
@@ -93,6 +95,9 @@ export function collectSearchBlocks(
   const segments: PromptSegment[] = typed
     ? parseTypedPrompt(splitUserImageLines(message.content).text)
     : enrichSegments(parseMessageContent(message), message.tool_calls);
+  const caseOnly =
+    message.source_subtype === "tool_result" &&
+    (message.role === "user" || message.role === "assistant");
   const add = (kind: SearchBlockKind, index: number | string, text: string, label?: string) => {
     if (!text) return;
     blocks.push({
@@ -101,6 +106,7 @@ export function collectSearchBlocks(
       kind,
       text,
       label,
+      caseOnly,
     });
   };
   segments.forEach((segment, index) => {

@@ -256,7 +256,10 @@ func (s *Store) SearchSession(
 	}
 	like := "%" + escapeLike(query) + "%"
 	b := db.NewQueryBuilder(s.textDialect(), 2)
-	text := b.ContainsPredicate("(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)", query)
+	const column = "(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)"
+	text := db.SessionMessageMatch(
+		func() string { return b.CaseContainsPredicate(column, query) },
+		func() string { return b.ContainsPredicate(column, query) })
 	rows, err := s.pg.QueryContext(ctx, `
 		SELECT DISTINCT m.ordinal
 		FROM messages m

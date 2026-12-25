@@ -88,8 +88,8 @@ const FOLD_UNIT = /\P{ASCII}[\p{M}\u1160-\u11ff]*|\p{ASCII}\p{M}+/gu;
 const CASE_UNIT = /\P{ASCII}/gu;
 
 /** Tool input and output are searched by letter case only; see blockKey. */
-export function foldsBlock(kind: string): boolean {
-  return !kind.startsWith("tool-");
+export function foldsBlock(kind: string, caseOnly = false): boolean {
+  return !caseOnly && !kind.startsWith("tool-");
 }
 
 /** Fold ASCII runs natively and each other letter independently. */
