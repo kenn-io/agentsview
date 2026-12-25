@@ -193,6 +193,28 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 			lastValues: []string{"TITLE", "first", "second"},
 		},
 		{
+			name: "friction findings",
+			print: func(w io.Writer) {
+				require.NoError(t, printFrictionFindings(w, &service.FrictionFindingPage{
+					Findings: []service.FrictionFindingView{
+						{SessionID: wideName, Title: "first"},
+						{SessionID: "plain", Title: "second"},
+					},
+				}))
+			},
+			lastValues: []string{"TITLE", "first", "second"},
+		},
+		{
+			name: "friction error groups",
+			print: func(w io.Writer) {
+				require.NoError(t, printFrictionGroups(w, []db.FrictionErrorGroup{
+					{SessionID: wideName, Title: "first"},
+					{SessionID: "plain", Title: "second"},
+				}))
+			},
+			lastValues: []string{"ERROR", "first", "second"},
+		},
+		{
 			name: "model mix",
 			print: func(w io.Writer) {
 				printModelMix(w, &service.SessionStats{

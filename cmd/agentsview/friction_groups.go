@@ -6,9 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"text/tabwriter"
+	"strconv"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/tui/termtext"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 )
@@ -57,11 +58,13 @@ func printFrictionGroups(out io.Writer, groups []db.FrictionErrorGroup) error {
 		_, err := fmt.Fprintln(out, "(no current friction error groups)")
 		return err
 	}
-	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "CALLS\tSESSIONS\tLATEST CALL (SESSION / MESSAGE / CALL)\tERROR")
+	rows := [][]string{{"CALLS", "SESSIONS", "LATEST CALL (SESSION / MESSAGE / CALL)", "ERROR"}}
 	for _, g := range groups {
-		_, _ = fmt.Fprintf(w, "%d\t%d\t%s / %d / %d\t%s\n", g.OccurrenceCount, g.SessionCount,
-			friction.SanitizeDisplay(g.SessionID), g.MessageOrdinal, g.CallIndex, friction.SanitizeDisplay(g.Title))
+		rows = append(rows, []string{
+			strconv.Itoa(g.OccurrenceCount), strconv.Itoa(g.SessionCount),
+			fmt.Sprintf("%s / %d / %d", friction.SanitizeDisplay(g.SessionID), g.MessageOrdinal, g.CallIndex),
+			friction.SanitizeDisplay(g.Title),
+		})
 	}
-	return w.Flush()
+	return termtext.WriteTable(out, rows)
 }

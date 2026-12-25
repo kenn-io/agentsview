@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -610,8 +609,7 @@ func printFrictionFindings(w io.Writer, page *service.FrictionFindingPage) error
 		_, err := fmt.Fprintln(w, "(no friction findings)")
 		return err
 	}
-	tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "SESSION\tMSG\tRETRY\tKIND\tDETECTOR\tTITLE")
+	rows := [][]string{{"SESSION", "MSG", "RETRY", "KIND", "DETECTOR", "TITLE"}}
 	for _, f := range page.Findings {
 		msg, retry := "-", "-"
 		if f.MessageOrdinal != nil {
@@ -620,10 +618,10 @@ func printFrictionFindings(w io.Writer, page *service.FrictionFindingPage) error
 		if f.Retry != nil {
 			retry = fmt.Sprintf("%d:%d", f.Retry.MessageOrdinal, f.Retry.CallIndex)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", sanitizeTerminal(f.SessionID), msg, retry,
-			sanitizeTerminal(f.Kind), sanitizeTerminal(f.Detector), sanitizeTerminal(f.Title))
+		rows = append(rows, []string{sanitizeTerminal(f.SessionID), msg, retry,
+			sanitizeTerminal(f.Kind), sanitizeTerminal(f.Detector), sanitizeTerminal(f.Title)})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
 	}
 	if page.NextCursor != "" {
