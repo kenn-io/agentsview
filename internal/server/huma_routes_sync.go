@@ -522,24 +522,10 @@ const ResyncRequiredHeader = "X-Agentsview-Resync-Required"
 // archive: no daemon ingestion runs them, or the archive needs a rebuild that
 // only a full pass performs. Attached archives still need finishLocalSync.
 func (s *Server) flushLocalChanges(ctx context.Context) (bool, error) {
-	if s.ingestionFreshness == nil || s.archiveStale() || hasEnabledS3Root(s.ingestionConfig()) {
+	if s.ingestionFreshness == nil || s.archiveStale() || s.ingestionConfig().HasEnabledS3Root() {
 		return false, nil
 	}
 	return s.ingestionFreshness.FlushChanges(ctx)
-}
-
-func hasEnabledS3Root(cfg config.Config) bool {
-	for agent, roots := range cfg.AgentDirs {
-		if slices.Contains(cfg.DisabledAgents, agent) {
-			continue
-		}
-		for _, root := range roots {
-			if strings.HasPrefix(root, "s3://") {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (s *Server) syncPending() bool {
