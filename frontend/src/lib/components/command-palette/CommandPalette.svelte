@@ -4,6 +4,7 @@
     Button,
     CopyValue,
     EmptyState,
+    foldText,
     IconButton,
     KbdBadge,
     overlayScrollbars,
@@ -110,13 +111,13 @@
   // Filtered recent sessions (client-side filter)
   let recentSessions = $derived.by(() => {
     if (inputValue.length > 0 && !isServerSearchQuery(inputValue)) {
-      const q = inputValue.toLowerCase();
+      const q = foldText(inputValue);
       return sessions.sessions
         .filter(
           (s) =>
-            s.project.toLowerCase().includes(q) ||
-            (s.display_name?.toLowerCase().includes(q) ?? false) ||
-            (sessions.view(s).first_message?.toLowerCase().includes(q) ?? false),
+            foldText(s.project).includes(q) ||
+            foldText(s.display_name ?? "").includes(q) ||
+            foldText(sessions.view(s).first_message ?? "").includes(q),
         )
         .slice(0, 10);
     }

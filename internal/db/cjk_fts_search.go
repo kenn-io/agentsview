@@ -3,10 +3,12 @@ package db
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 
 	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 type messageFTSQuery struct {
@@ -25,7 +27,7 @@ func (db *DB) prepareMessageFTSQuery(
 
 func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk bool) (messageFTSQuery, error) {
 	trimmed := strings.TrimSpace(raw)
-	prepared := PrepareFTSQuery(trimmed)
+	prepared := foldFTSQuery(PrepareFTSQuery(trimmed))
 	query := messageFTSQuery{
 		table: "messages_fts",
 		match: prepared,
@@ -74,7 +76,7 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 
 	simpleFTSJiebaMu.Lock()
 	err = conn.QueryRowContext(
-		ctx, "SELECT jieba_query(?, 0)", trimmed,
+		ctx, "SELECT jieba_query(?, 0)", foldFTSQuery(trimmed),
 	).Scan(&query.match)
 	simpleFTSJiebaMu.Unlock()
 	if err != nil {
@@ -94,6 +96,27 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 	return query, nil
 }
 
+// ftsOperators matches quoted strings and FTS5's operators, which are
+// recognized only in upper case.
+var ftsOperators = regexp.MustCompile(`"(?:[^"]|"")*"|\b(?:AND|OR|NOT|NEAR)\b`)
+
+// foldFTSQuery folds an FTS5 query's operands to match the folded index.
+func foldFTSQuery(query string) string {
+	var b strings.Builder
+	rest := 0
+	for _, span := range ftsOperators.FindAllStringIndex(query, -1) {
+		b.WriteString(textmatch.Fold(query[rest:span[0]]))
+		if token := query[span[0]:span[1]]; token[0] == '"' {
+			b.WriteString(textmatch.Fold(token))
+		} else {
+			b.WriteString(token)
+		}
+		rest = span[1]
+	}
+	b.WriteString(textmatch.Fold(query[rest:]))
+	return b.String()
+}
+
 // cjkScripts routes text containing Han, Hangul, Hiragana, or Katakana to the
 // CJK index. Only its script detection is used here; query preparation stays
 // with the simple tokenizer's jieba_query.
@@ -107,12 +130,7 @@ func (q messageFTSQuery) literalWhere(column string) (string, []any) {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	predicates := make([]string, 0, len(q.literals))
 	for _, term := range q.literals {
-		if uncasedUnspacedTerm(term) {
-			// These scripts have no case variants. Keep the scan inside SQLite.
-			predicates = append(predicates, "instr("+column+", "+b.Add(term)+") > 0")
-		} else {
-			predicates = append(predicates, termsContainsPredicate(b, column, term))
-		}
+		predicates = append(predicates, b.ContainsPredicate(column, term))
 	}
 	return predicateTree(predicates, " AND "), b.Args()
 }
@@ -126,7 +144,7 @@ func (q messageFTSQuery) where(column, id, words string) (string, []any) {
 
 func (q messageFTSQuery) trigramQuery() string {
 	for _, term := range q.literals {
-		if match, ok := termsIndexQuery(term); ok {
+		if match, ok := substringIndexQuery(textmatch.Fold(term)); ok {
 			return match
 		}
 	}

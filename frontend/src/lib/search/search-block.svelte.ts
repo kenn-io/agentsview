@@ -1,6 +1,6 @@
 /** Attach native highlights to a mounted block without rewriting its DOM. */
 import type { Attachment } from "svelte/attachments";
-import { domText, findOccurrences, type TextOccurrence } from "./dom-text.js";
+import { domText, findOccurrences, foldsBlock, type TextOccurrence } from "./dom-text.js";
 import { highlightRegistry } from "./highlight-registry.js";
 import { createDetailsReveal } from "./details-reveal.js";
 import "./search.css";
@@ -120,7 +120,12 @@ export function searchBlock(
         disclosures.update();
         return;
       }
-      const occurrences = findOccurrences(domText(element), state.query, state.wholeWord);
+      const occurrences = findOccurrences(
+        domText(element),
+        state.query,
+        state.wholeWord,
+        foldsBlock(key!.split(":")[1] ?? ""),
+      );
       const boundaries = mapOccurrences(element, occurrences);
       const ranges = boundaries.map((boundary) =>
         typeof StaticRange === "function"

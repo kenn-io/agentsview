@@ -28,7 +28,7 @@ func TestTextIndexSearch(t *testing.T) {
 				require.NoError(t, err)
 			}
 			if state != "indexed" {
-				exec("ALTER TABLE messages DROP INDEX dialogue_pieces, DROP INDEX thinking_pieces")
+				exec("ALTER TABLE messages DROP INDEX dialogue_fold_pieces, DROP INDEX thinking_fold_pieces")
 				exec("SYSTEM STOP MERGES messages")
 			}
 			addMessage := func(session, body string, version int) {
@@ -80,7 +80,8 @@ func TestTextIndexSearch(t *testing.T) {
 				{"regex", db.ContentSearchFilter{Pattern: `abcd\b`, Mode: "regex"}, []string{"s5"}},
 				{"regex page", db.ContentSearchFilter{Pattern: `(?i)abcd`, Mode: "regex", Limit: 1, Cursor: 1}, []string{"s5"}},
 				{"case folds beyond ASCII", db.ContentSearchFilter{Pattern: "café"}, []string{"s10"}},
-				{"sigma is scanned", db.ContentSearchFilter{Pattern: "ΟΔΟΣ"}, []string{"s10"}},
+				{"accents fold", db.ContentSearchFilter{Pattern: "cafe"}, []string{"s10"}},
+				{"sigma folds", db.ContentSearchFilter{Pattern: "ΟΔΟΣ"}, []string{"s10"}},
 				{"wildcards are literal", db.ContentSearchFilter{Pattern: `"0% off_s"`}, []string{"s11"}},
 				{"short text is scanned", db.ContentSearchFilter{Pattern: "0%"}, []string{"s11", "s14"}},
 				{"SQL syntax is literal", db.ContentSearchFilter{Pattern: `"\'s ? $1 @p \\ d"`, Sources: []string{"tool_input", "thinking", "messages"}}, []string{"s12"}},
@@ -129,7 +130,7 @@ func assertLookupsUseIndexes(t *testing.T, store *Store) {
 		WHERE current_database = currentDatabase() AND type = 'QueryFinish' AND query LIKE '%GROUP BY session_id SETTINGS final = 0%'`) {
 		plan.WriteString(strings.Join(lines("EXPLAIN indexes = 1 "+lookup), "\n"))
 	}
-	for _, index := range []string{"dialogue_pieces", "thinking_pieces", "input_pieces", "result_pieces", "content_pieces", "text_pieces"} {
+	for _, index := range textIndexNames() {
 		assert.Contains(t, plan.String(), "__text_index_"+index+"_")
 	}
 	assert.NotContains(t, plan.String(), "hasAllTokens(", "a lookup reads the text")

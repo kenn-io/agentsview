@@ -25,8 +25,9 @@ import (
 // movePricingMeta) and stores pricing times as timestamps (see
 // typePricingTimes). Version 13 records launcher-link provenance. Version 14
 // adds the fork source of a session. Version 15 records direct skill uses.
-// Version 16 defaults large transcript columns to ZSTD(3).
-const SchemaVersion = 16
+// Version 16 defaults large transcript columns to ZSTD(3). Version 17 indexes
+// message, thinking, and image text by their fold.
+const SchemaVersion = 17
 
 // Metadata keys shared by every archive that pushes into the mirror.
 const (
@@ -393,8 +394,8 @@ var mirrorTables = []tableSpec{
 			col("is_compact_boundary", tBool),
 		},
 		indexes: []indexSpec{
-			textIndex("dialogue_pieces", "COALESCE(dialogue_text, content)"),
-			textIndex("thinking_pieces", "thinking_text"),
+			foldedTextIndex("dialogue_fold_pieces", "COALESCE(dialogue_text, content)"),
+			foldedTextIndex("thinking_fold_pieces", "thinking_text"),
 		},
 		orderBy: []string{"session_id", "ordinal"},
 	},
@@ -688,7 +689,7 @@ var mirrorTables = []tableSpec{
 			col("provider", tString), col("model", tString),
 			col("revision", tString), col("text", tString),
 		},
-		indexes: []indexSpec{textIndex("text_pieces", "text")},
+		indexes: []indexSpec{foldedTextIndex("text_fold_pieces", "text")},
 		orderBy: []string{"session_id", "source_kind", "message_ordinal", "call_index", "event_index", "image_index", "processor"},
 	},
 	{
@@ -1080,6 +1081,10 @@ var retiredSkipIndexes = []struct{ table, name string }{
 	// expansion re-selected almost every granule it skipped, so the
 	// Activity report's usage read ran 1.2x to 3.4x slower with it.
 	{"usage_messages", "usage_time"},
+	// Ordinary text indexed by lowercase, replaced by its fold.
+	{"messages", "dialogue_pieces"},
+	{"messages", "thinking_pieces"},
+	{"image_text", "text_pieces"},
 }
 
 // dropSkipIndex removes a skipping index. Callers check that the index

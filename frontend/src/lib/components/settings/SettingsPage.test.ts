@@ -702,6 +702,11 @@ describe("SettingsPage", () => {
     expect(nav.querySelectorAll("button")).toHaveLength(1);
     expect(nav.textContent).toContain("Général");
 
+    search.value = "ｐａｒａｍｅｔｒｅｓ";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    await tick();
+    expect(nav.querySelectorAll("button")).toHaveLength(1);
+
     unmount(component);
   });
 });

@@ -14,12 +14,14 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 const (
-	wordIndex      = "idx_messages_keyword_fts"
-	cjkIndex       = "idx_messages_dialogue_pgroonga"
-	dialogueColumn = "COALESCE(m.dialogue_text, m.content)"
+	wordIndex         = "idx_messages_keyword_folded_fts"
+	caseOnlyWordIndex = "idx_messages_keyword_fts"
+	cjkIndex          = "idx_messages_dialogue_pgroonga"
+	dialogueColumn    = "COALESCE(m.dialogue_text, m.content)"
 )
 
 // Split punctuation before PostgreSQL parses filenames, email addresses and
@@ -67,9 +69,23 @@ func createKeywordIndexes(ctx context.Context, pg *sql.Conn, schema, quoted stri
 		ddl := "CREATE INDEX CONCURRENTLY IF NOT EXISTS " + name + " ON " + quoted + ".messages USING " + expr
 		return ensureConcurrentIndexPG(ctx, pg, schema, quoted, name, ddl)
 	}
-	const column = "COALESCE(dialogue_text, content)"
-	if err := create(wordIndex, "gin ("+wordVector(column)+") WITH (fastupdate = off)"); err != nil {
+	folds, err := textFolds(ctx, pg)
+	if err != nil {
 		return err
+	}
+	const column = "COALESCE(dialogue_text, content)"
+	name, text := caseOnlyWordIndex, column
+	if folds {
+		name = wordIndex
+		text = db.NewQueryBuilder(db.PostgresQueryDialect(), 0).FoldText(column)
+	}
+	if err := create(name, "gin ("+wordVector(text)+") WITH (fastupdate = off)"); err != nil {
+		return err
+	}
+	if folds {
+		if _, err := pg.ExecContext(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+quoted+"."+caseOnlyWordIndex); err != nil {
+			return err
+		}
 	}
 	if os.Getenv("AGENTSVIEW_PG_CJK") != "1" {
 		return nil
@@ -114,9 +130,16 @@ func (s *Store) wordIndexReady(ctx context.Context, words db.ContentWords) (bool
 	if s.cockroach || s.hostedRelations {
 		return false, nil
 	}
+	name := wordIndex
+	if s.caseOnlyText {
+		name = caseOnlyWordIndex
+	}
 	for _, term := range words.Terms {
 		for _, part := range term {
 			for _, form := range part {
+				if !s.caseOnlyText {
+					form = textmatch.Fold(form)
+				}
 				if len(form) >= 2048 || !nativeWord.MatchString(form) {
 					return false, nil
 				}
@@ -127,7 +150,7 @@ func (s *Store) wordIndexReady(ctx context.Context, words db.ContentWords) (bool
 	err := s.pg.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_index i
 		JOIN pg_class c ON c.oid = i.indexrelid JOIN pg_am a ON a.oid = c.relam
 		WHERE i.indrelid = 'messages'::regclass AND i.indisvalid AND a.amname = 'gin'
-		AND c.relname = $1) AND NOT row_security_active('messages'::regclass)`, wordIndex).Scan(&ready)
+		AND c.relname = $1) AND NOT row_security_active('messages'::regclass)`, name).Scan(&ready)
 	if ready {
 		trace.SpanFromContext(ctx).SetAttributes(attribute.String("search.index", "gin"))
 	}
@@ -141,6 +164,9 @@ func keywordCandidates(b *db.QueryBuilder, column string, words db.ContentWords,
 		for _, part := range term {
 			var forms []string
 			for _, form := range part {
+				if b.FoldsText() {
+					form = textmatch.Fold(form)
+				}
 				forms = append(forms, "plainto_tsquery('simple', "+b.Add(form)+")")
 			}
 			parts = append(parts, "("+strings.Join(forms, " || ")+")")
@@ -151,7 +177,7 @@ func keywordCandidates(b *db.QueryBuilder, column string, words db.ContentWords,
 	if all {
 		op = " && "
 	}
-	return wordVector(column) + " @@ ((" + strings.Join(clauses, op) + ") || 'oversizekeyworddocument'::tsquery)"
+	return wordVector(b.FoldText(column)) + " @@ ((" + strings.Join(clauses, op) + ") || 'oversizekeyworddocument'::tsquery)"
 }
 
 // Keep the PGroonga lookup outside the session loop. Otherwise a BitmapAnd

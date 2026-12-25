@@ -268,6 +268,21 @@ describe("CommandPalette", () => {
     },
   );
 
+  it("filters recent sessions ignoring accents", async () => {
+    mockSessions.sessions = [
+      { ...makeSession("s1", "cursor"), project: "Müller" },
+      makeSession("s2", "unknown"),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("mu");
+
+    const names = Array.from(document.querySelectorAll(".item-agent"), (el) => el.textContent);
+    expect(names).toEqual(["Cursor"]);
+
+    unmount(component);
+  });
+
   it("names each recent session's agent in its agent ink, including fallback", async () => {
     const component = mount(CommandPalette, {
       target: document.body,

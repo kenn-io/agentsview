@@ -595,7 +595,7 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 			contentLowerCalls := 0
 			require.NoError(t, conn.Raw(func(driverConn any) error {
 				register := driverConn.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc
-				if err := register("lower", func(value string) string {
+				if err := register("agentsview_fold_text", func(value string) string {
 					if value == index.content {
 						contentLowerCalls++
 					}

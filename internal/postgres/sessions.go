@@ -28,6 +28,8 @@ type Store struct {
 	hostedRelations bool
 	cockroach       bool
 	serverEncoding  string
+	// caseOnlyText is set where the server can't run the ordinary-text fold.
+	caseOnlyText    bool
 	pg              storeExecutor
 	ownedDB         *sql.DB
 	readTx          *sql.Tx
@@ -1313,8 +1315,7 @@ func (s *Store) SearchBranchNames(
 		q += " AND project NOT IN " + pgInPlaceholders(query.ExcludeProjects, pb)
 	}
 	if query.Search != "" {
-		q += ` AND git_branch ILIKE ` + pb.add(
-			"%"+db.EscapeLikePattern(query.Search)+"%") + ` ESCAPE '\'`
+		q += ` AND ` + textMatch(s.textDialect(), "git_branch", pb, db.EscapeLikePattern(query.Search))
 	}
 	limitPlaceholder := pb.add(query.Limit + 1)
 	q += ` GROUP BY git_branch

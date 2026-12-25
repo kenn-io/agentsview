@@ -18,7 +18,6 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
-	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // DefaultContentSearchLimit and MaxContentSearchLimit bound result pages.
@@ -498,6 +497,19 @@ func (f ContentSearchFilter) MessageRowPredicate() string {
 	return ""
 }
 
+// MessageMatch matches a row MessageRowPredicate selects: dialogue by ordinary,
+// standalone tool output by output, which ignores letter case only. Each is
+// called where its SQL lands, so placeholders stay in order.
+func (f ContentSearchFilter) MessageMatch(output, ordinary func() string) string {
+	switch {
+	case !f.SearchToolOutput():
+		return ordinary()
+	case !hasSource(f, "messages"):
+		return output()
+	}
+	return "CASE WHEN " + ToolOutputPredicate + " THEN " + output() + " ELSE " + ordinary() + " END"
+}
+
 // FileOperationCategories maps a file operation to the stored tool call
 // categories it covers.
 func FileOperationCategories(operation string) ([]string, error) {
@@ -674,7 +686,15 @@ func substringUnion(
 
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	contains := func(column string) string {
+		return b.ContainsPredicate(column, f.Pattern)
+	}
+	containsTool := func(column string) string {
 		return substringContainsPredicate(b, column, f.Pattern)
+	}
+	containsMessage := func(column string) string {
+		return f.MessageMatch(
+			func() string { return containsTool(column) },
+			func() string { return contains(column) })
 	}
 	callSQL, callArgs := toolCallFilterSQL(f)
 	eventSQL, eventArgs := toolEventFilterSQL(f)
@@ -704,7 +724,7 @@ func substringUnion(
 			JOIN sessions s ON s.id = m.session_id
 			WHERE m.%s AND %s%s AND %s`,
 			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()),
-			contains("COALESCE(m.dialogue_text, m.content)"), candidates.message.sql, rows+" AND "+sysPred))
+			containsMessage("COALESCE(m.dialogue_text, m.content)"), candidates.message.sql, rows+" AND "+sysPred))
 		b.args = append(b.args, candidates.message.args...)
 	}
 	if hasSource(f, "thinking") && !candidates.thinking.empty {
@@ -738,7 +758,7 @@ func substringUnion(
 			JOIN messages mm ON mm.id = tc.message_id
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND %s%s`,
-			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql, contains("tc.input_json"), callSQL))
+			scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolInput.sql, containsTool("tc.input_json"), callSQL))
 		b.args = append(b.args, callArgs...)
 	}
 	if hasSource(f, "tool_result") {
@@ -758,7 +778,7 @@ func substringUnion(
 			JOIN sessions s ON s.id = tc.session_id
 			WHERE tc.%s%s AND %s
 			  AND `+noToolResultEventsSQL+`%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql, contains("tc.result_content"), callSQL))
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "mm", SQLiteQueryDialect()), candidates.toolResult.sql, containsTool("tc.result_content"), callSQL))
 			b.args = append(b.args, callArgs...)
 		}
 		if !candidates.toolEvent.empty {
@@ -777,12 +797,12 @@ func substringUnion(
 			JOIN sessions s ON s.id = tre.session_id
 			`+eventAnchorJoin+`
 			WHERE tre.%s%s AND %s%s`,
-				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql, contains("tre.content"), eventSQL))
+				scope+" AND "+LexicalAnchorScopeSQL(f, "s", "m", SQLiteQueryDialect()), candidates.toolEvent.sql, containsTool("tre.content"), eventSQL))
 			b.args = append(b.args, eventArgs...)
 		}
 	}
 	if f.MessageRowPredicate() != "" && (f.Mode == "" || f.Mode == "substring") {
-		branches = append(branches, promptImageSearchBranch(f, scope, contains("c.text"), false))
+		branches = append(branches, promptImageSearchBranch(f, scope, containsMessage("c.text"), false))
 		b.args = append(b.args, scopeArgs...)
 	}
 	if hasSource(f, "tool_result") && f.imageTextBranches() {
@@ -809,7 +829,7 @@ func substringUnion(
 // ranges and lineage to the page in O(page).
 func (db *DB) scanContentMatches(
 	ctx context.Context, query string, args []any, limit, cursor int,
-	makeSnippet func(body, termHits string) string,
+	makeSnippet func(location, body, termHits string) string,
 ) (ContentSearchPage, error) {
 	out, err := scanContentRows(ctx, db.getReader(), query, args, makeSnippet)
 	if err != nil {
@@ -824,7 +844,7 @@ func (db *DB) scanContentMatches(
 // row's values.
 func scanContentRows(
 	ctx context.Context, reader messageRowsQuerier, query string, args []any,
-	makeSnippet func(body, termHits string) string, extra ...any,
+	makeSnippet func(location, body, termHits string) string, extra ...any,
 ) ([]ContentMatch, error) {
 	rows, err := reader.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -843,7 +863,7 @@ func scanContentRows(
 		}, extra...)...); err != nil {
 			return nil, fmt.Errorf("scan match: %w", err)
 		}
-		m.Snippet = makeSnippet(body, termHits)
+		m.Snippet = makeSnippet(m.Location, body, termHits)
 		out = append(out, m)
 	}
 	if err := rows.Err(); err != nil {
@@ -1617,11 +1637,11 @@ func ContentSearchModeSupportsScope(mode string) bool {
 const ContentSearchScopeUnsupportedMsg = "scope is only supported for substring, regex, literal, terms, semantic, and hybrid search modes"
 
 // substringSnippet builds the snippet for a substring match: it locates the
-// case-insensitive pattern in body (the predicate already matched, so it is present;
-// fall back to the start of the body if case-folding cannot locate it) and
-// windows it.
-func (f ContentSearchFilter) substringSnippet(body string) string {
-	start, end, _ := stringutil.CaseInsensitiveSpan(body, f.Pattern)
+// pattern in body by the location's matching rule (the predicate already
+// matched, so it is present; fall back to the start of the body if it cannot be
+// located) and windows it.
+func (f ContentSearchFilter) substringSnippet(location, body string) string {
+	start, end, _ := SourceSpan(location, body, f.Pattern)
 	return f.BuildSnippet(body, start, end)
 }
 
@@ -1955,7 +1975,7 @@ func (db *DB) searchContentFTS(
 	args = append(args, matchArgs...)
 	args = append(args, scopeArgs...)
 	args = append(args, f.Limit+1, f.Cursor)
-	page, err := db.scanContentMatches(ctx, query, args, f.Limit, f.Cursor, func(body, hits string) string {
+	page, err := db.scanContentMatches(ctx, query, args, f.Limit, f.Cursor, func(_, body, hits string) string {
 		if expr != nil {
 			start, end := sqliteFTSSnippetRange(f.Pattern, body, expr, hits)
 			return f.BuildSnippet(body, start, end)
@@ -1978,7 +1998,7 @@ func (db *DB) searchContentFTS(
 func (f ContentSearchFilter) ftsSnippet(body, segmentedTerm string) string {
 	start, end := FTSSnippetRange(f.Pattern, body)
 	if start == end && segmentedTerm != "" {
-		start, end, _ = stringutil.CaseInsensitiveSpan(body, segmentedTerm)
+		start, end, _ = TextSpan(body, segmentedTerm)
 	}
 	return f.BuildSnippet(body, start, end)
 }
@@ -2009,7 +2029,7 @@ func FTSSnippetRange(pattern, body string) (int, int) {
 		return 0, 0
 	}
 	matched := expr.matchedTerms(func(t *FTSExpr) bool {
-		_, _, ok := stringutil.CaseInsensitiveSpan(body, t.Term)
+		_, _, ok := TextSpan(body, t.Term)
 		return ok
 	})
 	if start, end, ok := firstFTSTermSpan(body, matched); ok {
@@ -2047,7 +2067,7 @@ func sqliteFTSTermHitsSQL(expr *FTSExpr) (string, []any) {
 	for _, t := range expr.terms() {
 		parts = append(parts, "EXISTS (SELECT 1 FROM messages_fts AS term_fts "+
 			"WHERE term_fts.content MATCH ? AND term_fts.rowid = m.id)")
-		args = append(args, t.Raw)
+		args = append(args, foldFTSQuery(t.Raw))
 	}
 	return strings.Join(parts, " || "), args
 }
@@ -2055,7 +2075,7 @@ func sqliteFTSTermHitsSQL(expr *FTSExpr) (string, []any) {
 // ftsPhraseSpan locates the de-quoted raw pattern in body.
 func ftsPhraseSpan(pattern, body string) (int, int, bool) {
 	if phrase := strings.Trim(pattern, "\""); phrase != "" {
-		return stringutil.CaseInsensitiveSpan(body, phrase)
+		return TextSpan(body, phrase)
 	}
 	return 0, 0, false
 }
@@ -2087,11 +2107,11 @@ func firstFTSTermSpan(body string, terms []*FTSExpr) (int, int, bool) {
 // ftsTermSpan locates term in body, falling back to its first word so a phrase
 // the engine matched across punctuation still centers near the match.
 func ftsTermSpan(body, term string) (int, int, bool) {
-	if start, end, ok := stringutil.CaseInsensitiveSpan(body, term); ok {
+	if start, end, ok := TextSpan(body, term); ok {
 		return start, end, true
 	}
 	if word := firstField(term); word != "" && word != term {
-		return stringutil.CaseInsensitiveSpan(body, word)
+		return TextSpan(body, word)
 	}
 	return 0, 0, false
 }
@@ -2106,7 +2126,7 @@ func ftsTokenStartSpan(body, word string) (int, int, bool) {
 	isWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 	found, foundStart, foundEnd := false, 0, 0
 	for off := 0; off < len(body); {
-		start, end, ok := stringutil.CaseInsensitiveSpan(body[off:], word)
+		start, end, ok := TextSpan(body[off:], word)
 		if !ok {
 			break
 		}

@@ -138,6 +138,15 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}, true); err != nil {
 		return err
 	}
+	// The search indexes hold this fold, so every writer needs it.
+	if err := conn.RegisterFunc("agentsview_fold_text", foldStored, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_text_contains", func(text, folded string) bool {
+		return strings.Contains(foldStored(text), folded)
+	}, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
 		return err
 	}
@@ -196,9 +205,6 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 
 func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	if err := configureSQLiteConnection(conn); err != nil {
-		return err
-	}
-	if err := conn.RegisterFunc("agentsview_fold_path", foldFilePath, true); err != nil {
 		return err
 	}
 	if err := conn.RegisterFunc(

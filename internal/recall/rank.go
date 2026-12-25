@@ -6,10 +6,20 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
+const unspacedScripts = `\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}\p{Bopomofo}` +
+	`\p{Thai}\p{Lao}\p{Khmer}\p{Myanmar}\p{Tibetan}`
+
 var (
-	tokenPattern           = regexp.MustCompile(`[A-Za-z0-9_]+`)
+	// Tokens are words of any spaced script, taken from text folded by
+	// textmatch.Fold. Scripts written without spaces between words are left to
+	// the substring search.
+	tokenPattern           = regexp.MustCompile(`(?:[^\P{L}` + unspacedScripts + `\x{30FC}\x{FF70}]|[^\P{M}` + unspacedScripts + `]|[\p{N}_])+`)
 	technicalPhrasePattern = regexp.MustCompile(
 		`(?i)\b(?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\b|\b[A-Za-z0-9_.-]+\.(?:go|py|js|jsx|ts|tsx|rs|java|c|cc|cpp|h|hpp|sql|json|ya?ml|toml|md|txt|sh)\b`,
 	)
@@ -595,7 +605,7 @@ func isIdentifierToken(token string) bool {
 		switch {
 		case r >= '0' && r <= '9':
 			hasDigit = true
-		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+		case unicode.IsLetter(r):
 			hasLetter = true
 		}
 	}
@@ -629,19 +639,19 @@ func structuredEntityBoost(m Entry, queryText string) float64 {
 	if normalizedQuery == "" {
 		return 0
 	}
-	lowerQuery := strings.ToLower(queryText)
+	foldedQuery := textmatch.Fold(queryText)
 	seen := make(map[string]struct{})
 	var boost float64
 	for _, entity := range structuredEntityValues(m) {
 		var key string
 		var matched bool
 		if entity.exact {
-			value := strings.ToLower(strings.TrimSpace(entity.value))
+			value := textmatch.Fold(strings.TrimSpace(entity.value))
 			if len(value) < 3 {
 				continue
 			}
 			key = "x:" + value
-			matched = queryContainsExactEntity(lowerQuery, value)
+			matched = queryContainsExactEntity(foldedQuery, value)
 		} else {
 			normalizedEntity := normalizeEntityText(entity.value)
 			if len(normalizedEntity) < 3 {
@@ -661,19 +671,21 @@ func structuredEntityBoost(m Entry, queryText string) float64 {
 	return boost
 }
 
-// queryContainsExactEntity reports whether entity appears in lowerQuery as a
+// queryContainsExactEntity reports whether entity appears in foldedQuery as a
 // whole token run (bounded by non-identifier characters), so punctuation in the
 // entity must be present in the query.
-func queryContainsExactEntity(lowerQuery, entity string) bool {
-	for from := 0; from < len(lowerQuery); {
-		i := strings.Index(lowerQuery[from:], entity)
+func queryContainsExactEntity(foldedQuery, entity string) bool {
+	for from := 0; from < len(foldedQuery); {
+		i := strings.Index(foldedQuery[from:], entity)
 		if i < 0 {
 			return false
 		}
 		start := from + i
 		end := start + len(entity)
-		leftOK := start == 0 || !isWordByte(lowerQuery[start-1])
-		rightOK := end == len(lowerQuery) || !isWordByte(lowerQuery[end])
+		before, _ := utf8.DecodeLastRuneInString(foldedQuery[:start])
+		after, _ := utf8.DecodeRuneInString(foldedQuery[end:])
+		leftOK := start == 0 || !isWordRune(before)
+		rightOK := end == len(foldedQuery) || !isWordRune(after)
 		if leftOK && rightOK {
 			return true
 		}
@@ -682,11 +694,8 @@ func queryContainsExactEntity(lowerQuery, entity string) bool {
 	return false
 }
 
-func isWordByte(b byte) bool {
-	return b == '_' ||
-		(b >= 'a' && b <= 'z') ||
-		(b >= 'A' && b <= 'Z') ||
-		(b >= '0' && b <= '9')
+func isWordRune(r rune) bool {
+	return r == '_' || unicode.IsLetter(r) || unicode.IsMark(r) || unicode.IsNumber(r)
 }
 
 func exactPhraseBoost(m Entry, queryText string) float64 {
@@ -713,7 +722,7 @@ type queryPhrase struct {
 }
 
 func queryPhrases(queryText string) []queryPhrase {
-	tokens := tokenPattern.FindAllString(strings.ToLower(queryText), -1)
+	tokens := tokenPattern.FindAllString(textmatch.Fold(queryText), -1)
 	var meaningful []string
 	for _, token := range tokens {
 		if rankPhraseStopwords[token] || lexicalRankStopwords[token] {
@@ -850,7 +859,7 @@ func firstNonEmpty(values []string) string {
 }
 
 func isCommandPhrase(phrase string) bool {
-	tokens := tokenPattern.FindAllString(strings.ToLower(phrase), -1)
+	tokens := tokenPattern.FindAllString(textmatch.Fold(phrase), -1)
 	if len(tokens) < 2 {
 		return false
 	}
@@ -874,7 +883,7 @@ func containsNormalizedPhrase(normalizedQuery, normalizedEntity string) bool {
 }
 
 func normalizeEntityText(value string) string {
-	parts := tokenPattern.FindAllString(strings.ToLower(value), -1)
+	parts := tokenPattern.FindAllString(textmatch.Fold(value), -1)
 	return strings.Join(parts, " ")
 }
 
@@ -1088,7 +1097,7 @@ func queryAgoNumber(orderedTokens []string) (int, bool) {
 }
 
 func orderedQueryTokens(text string) []string {
-	return tokenPattern.FindAllString(strings.ToLower(text), -1)
+	return tokenPattern.FindAllString(textmatch.Fold(text), -1)
 }
 
 func newestRecallTime(entries []Entry) (time.Time, bool) {
@@ -1200,7 +1209,7 @@ func parseRecallTime(value string) (time.Time, bool) {
 
 func tokenize(s string) map[string]struct{} {
 	tokens := make(map[string]struct{})
-	for _, token := range tokenPattern.FindAllString(strings.ToLower(s), -1) {
+	for _, token := range tokenPattern.FindAllString(textmatch.Fold(s), -1) {
 		tokens[token] = struct{}{}
 	}
 	return tokens

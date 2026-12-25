@@ -10,7 +10,8 @@ import (
 	"strings"
 	"unicode"
 
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/search/textmatch"
+	"golang.org/x/text/unicode/norm"
 )
 
 // contentWords is a natural-language query: the words a message can hold,
@@ -41,18 +42,19 @@ type ContentWords struct {
 // WordSnippetRange finds the exact pattern or the first whole word matching a
 // query form, falling back to the start of body.
 func WordSnippetRange(body, pattern string, words ContentWords) (int, int) {
-	if start, end, ok := stringutil.CaseInsensitiveSpan(body, pattern); ok {
+	if start, end, ok := TextSpan(body, pattern); ok {
 		return start, end
 	}
 	offset := 0
-	for word := range strings.FieldsFuncSeq(body, isSeparator) {
+	for word := range strings.FieldsFuncSeq(body, isWordBreak) {
 		offset += strings.Index(body[offset:], word)
+		folded := textmatch.Fold(word)
 		for _, term := range words.Terms {
 			// A form spanning punctuation centers on its first word, as
 			// ftsTermSpan does for phrases matched across punctuation.
 			if slices.ContainsFunc(term[0], func(form string) bool {
-				parts := strings.FieldsFunc(form, isSeparator)
-				return len(parts) > 0 && strings.EqualFold(word, parts[0])
+				parts := strings.FieldsFunc(form, isWordBreak)
+				return len(parts) > 0 && folded == textmatch.Fold(parts[0])
 			}) {
 				return offset, offset + len(word)
 			}
@@ -130,17 +132,17 @@ func contentWordsQuery(pattern string) (contentWords, bool) {
 	if containsCJK(pattern) {
 		return contentWords{}, false
 	}
-	natural, err := literalFTSAnalyzer.PrepareNatural(pattern)
+	natural, err := literalFTSAnalyzer.PrepareNatural(norm.NFC.String(pattern))
 	var q contentWords
 	if err != nil || len(natural.CountTerms) == 0 {
 		return contentWords{}, false
 	}
 	if len(natural.Phrases) > 0 {
-		q.match = natural.Match
+		q.match = foldFTSQuery(natural.Match)
 		q.phrases = append(q.phrases, natural.Phrases...)
 	}
 	for _, term := range natural.CountTerms {
-		q.terms = append(q.terms, term.Match)
+		q.terms = append(q.terms, foldFTSQuery(term.Match))
 		q.forms = append(q.forms, term.Forms)
 	}
 	return q, true
@@ -150,12 +152,12 @@ func contentWordsQuery(pattern string) (contentWords, bool) {
 func (q contentWords) snippetTerm() string { return strings.Join(q.terms, " OR ") }
 
 // phraseMatch reports whether body holds the words of phrase adjacent and in
-// order, ignoring case, with only punctuation or space between them.
+// order under textmatch's rule, with only punctuation or space between them.
 func phraseMatch(body, phrase string) bool {
-	want := strings.FieldsFunc(phrase, isSeparator)
-	have := strings.FieldsFunc(body, isSeparator)
+	want := strings.FieldsFunc(textmatch.Fold(phrase), isSeparator)
+	have := strings.FieldsFunc(foldStored(body), isSeparator)
 	for i := 0; i+len(want) <= len(have); i++ {
-		if slices.EqualFunc(have[i:i+len(want)], want, strings.EqualFold) {
+		if slices.Equal(have[i:i+len(want)], want) {
 			return true
 		}
 	}
@@ -163,6 +165,9 @@ func phraseMatch(body, phrase string) bool {
 }
 
 func isSeparator(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsNumber(r) }
+
+// isWordBreak splits text as stored, where an accent may be a mark of its own.
+func isWordBreak(r rune) bool { return isSeparator(r) && !unicode.IsMark(r) }
 
 // unquoteContentSearch returns the text inside a single fully quoted query.
 func unquoteContentSearch(pattern string) (string, bool) {
@@ -1893,35 +1898,33 @@ func wordSnippetTargets(q contentWords) []string {
 	seen := make(map[string]struct{})
 	for _, forms := range q.forms {
 		for _, form := range forms {
-			parts := strings.FieldsFunc(form, isSeparator)
+			parts := strings.FieldsFunc(form, isWordBreak)
 			if len(parts) == 0 {
 				continue
 			}
-			w := strings.ToLower(parts[0])
+			w := textmatch.Fold(parts[0])
 			if _, ok := seen[w]; ok {
 				continue
 			}
 			seen[w] = struct{}{}
-			targets = append(targets, parts[0])
+			targets = append(targets, w)
 		}
 	}
 	return targets
 }
 
 // wordSnippetSpan locates the exact pattern or the first whole word matching a
-// query form in body. It reports false only when FTS5 matched via stemming or
-// diacritic folding outside the regular forms list.
+// query form in body. It reports false only when FTS5 matched via stemming
+// outside the regular forms list.
 func wordSnippetSpan(body, pattern string, targets []string) (int, int, bool) {
-	if start, end, ok := stringutil.CaseInsensitiveSpan(body, pattern); ok {
+	if start, end, ok := TextSpan(body, pattern); ok {
 		return start, end, true
 	}
 	offset := 0
-	for word := range strings.FieldsFuncSeq(body, isSeparator) {
+	for word := range strings.FieldsFuncSeq(body, isWordBreak) {
 		offset += strings.Index(body[offset:], word)
-		for _, target := range targets {
-			if strings.EqualFold(word, target) {
-				return offset, offset + len(word), true
-			}
+		if slices.Contains(targets, textmatch.Fold(word)) {
+			return offset, offset + len(word), true
 		}
 		offset += len(word)
 	}
@@ -2109,7 +2112,7 @@ func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 	err := walkContentSessions(ctx, tx, substringCandidateFilters{sessions: sessions}, func(scope string, scopeArgs []any) (bool, error) {
 		batchArgs := args
 		batchArgs = append(batchArgs, scopeArgs...)
-		rows, err := scanContentRows(ctx, tx, fmt.Sprintf(query, predicate, filter.where, scope), append(batchArgs, offset+need-len(out)), func(body, _ string) string {
+		rows, err := scanContentRows(ctx, tx, fmt.Sprintf(query, predicate, filter.where, scope), append(batchArgs, offset+need-len(out)), func(_, body, _ string) string {
 			return f.ftsSnippet(body, q.terms[0])
 		})
 		out = append(out, rows...)
@@ -2176,8 +2179,8 @@ func substringBatchRows(
 	args = append([]any{skip, skip + need, words}, args...)
 	args = append(args, skip, skip+need)
 	total := 0
-	rows, err := scanContentRows(ctx, tx, query, args, func(body, _ string) string {
-		return f.substringSnippet(body)
+	rows, err := scanContentRows(ctx, tx, query, args, func(location, body, _ string) string {
+		return f.substringSnippet(location, body)
 	}, &total)
 	if err != nil {
 		return nil, 0, err

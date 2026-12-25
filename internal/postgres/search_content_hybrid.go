@@ -186,7 +186,7 @@ func (s *Store) fetchHybridKeywordBatchPG(
 		}
 		for _, all := range []bool{true, false} {
 			pb := &paramBuilder{n: len(scopeArgs), args: append([]any{}, scopeArgs...)}
-			matches := pgWordMatches(kf, words, all, from, pb, indexed)
+			matches := pgWordMatches(s.textDialect(), kf, words, all, from, pb, indexed)
 			query := pgSelectedWordsSQL(scopeWhere, matches, pb, k, offset, all) + `
 				SELECT selected.session_id, selected.ordinal, selected.n
 				FROM selected JOIN messages m ON m.session_id = selected.session_id AND m.ordinal = selected.ordinal
@@ -201,7 +201,7 @@ func (s *Store) fetchHybridKeywordBatchPG(
 	if err != nil {
 		return nil, err
 	}
-	contentPred, err := pgContentSearchPredicate(dialogueColumn, kf, escapeLike(f.Pattern), pb, op)
+	contentPred, err := pgContentSearchPredicate(s.textDialect(), dialogueColumn, kf, escapeLike(f.Pattern), pb, op)
 	if err != nil {
 		return nil, err
 	}

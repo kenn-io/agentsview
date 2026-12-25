@@ -89,7 +89,7 @@ func TestPGSubstringSnippetFTSModeCentersOnFirstTerm(t *testing.T) {
 	got := pgSubstringSnippet(db.ContentSearchFilter{
 		Pattern: "quick fox",
 		Mode:    "fts",
-	}, body)
+	}, "message", body)
 
 	assert.Contains(t, got, "quick")
 	assert.Contains(t, got, "fox")

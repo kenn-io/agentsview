@@ -94,7 +94,11 @@ func (s *Sync) restoreContentSearchIndexes(ctx context.Context) error {
 		return nil
 	}
 	missing := false
-	for _, index := range contentSearchIndexesPG {
+	indexes, err := searchIndexesPG(ctx, s.pg)
+	if err != nil {
+		return err
+	}
+	for _, index := range indexes {
 		exists, valid, err := pgServeIndexState(ctx, s.pg, s.schema, index.name)
 		if err != nil {
 			return err

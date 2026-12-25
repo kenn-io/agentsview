@@ -2632,7 +2632,7 @@ func TestRecallListHumanShowsCursor(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
-	raw, err := sql.Open("sqlite3", filepath.Join(dataDir, "sessions.db"))
+	raw, err := sql.Open("agentsview_archive_sqlite3", filepath.Join(dataDir, "sessions.db"))
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `UPDATE recall_entries
 		SET created_at = CASE id

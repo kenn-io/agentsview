@@ -178,11 +178,11 @@ calls. Because the token is scoped to both project and branch, `app-a/main` and
 `GET /api/v1/branch-names` is the bounded name-search contract used by filter
 pickers. It deduplicates same-named branches after applying project scope and
 orders names by the most recent matching session activity, then branch name.
-Search is case-insensitive and matches branch-name substrings.
+Search ignores case and accents and matches branch-name substrings.
 
 | Query parameter | Meaning |
 |-----------------|---------|
-| `search` | Optional case-insensitive branch-name substring |
+| `search` | Optional branch-name substring; case and accents are ignored |
 | `projects` | Optional repeated project filter applied before branch-name deduplication |
 | `project_key` | Optional opaque project key; with `projects`, only projects named by both remain |
 | `exclude_projects` | Optional repeated project names to leave out before deduplication |

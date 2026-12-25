@@ -38,7 +38,7 @@ const maxHybridKeywordBatches = 4
 // to k, the vector leg filtered to sessions passing the metadata scope,
 // keyword message hits resolved to their containing units, and the two legs
 // fused at unit granularity with db.RRFMerge. The keyword leg is the mirror's
-// recency-ordered term-AND ILIKE ranking, the same substitution the
+// recency-ordered term-AND substring ranking, the same substitution the
 // PostgreSQL store makes for BM25. The caller has already validated the
 // filter before selecting either hybrid leg.
 func (s *Store) searchContentHybrid(
@@ -106,7 +106,7 @@ func (s *Store) hybridVectorLeg(
 	return leg, nil
 }
 
-// hybridKeywordLeg runs a recency-ordered term-AND ILIKE query over the
+// hybridKeywordLeg runs a recency-ordered term-AND query over the
 // embeddable message universe scoped to sessions passing the filter,
 // resolves each hit to its containing unit, drops units outside f.Scope,
 // and returns up to k hits as a fusion leg. Rows are fetched in batches of
@@ -141,8 +141,8 @@ func (s *Store) fetchHybridKeywordBatch(
 	scopeWhere, scopeArgs = db.AppendExcludeSessionIDs(scopeWhere, scopeArgs, "id", f.ExcludeSessionIDs)
 	f.Mode, f.Sources, f.Cursor, f.Limit = "fts", []string{"messages"}, offset, k-1
 	return newestMatches(ctx, s, f, scopeWhere, scopeArgs, contentLookup(f), words,
-		func(ctx context.Context, f db.ContentSearchFilter, lookup, matched string) ([]hybridDisplay, error) {
-			return s.queryHybridKeywords(ctx, f, scopeWhere, scopeArgs, words, lookup, matched)
+		func(ctx context.Context, f db.ContentSearchFilter, lookups contentLookups, matched string) ([]hybridDisplay, error) {
+			return s.queryHybridKeywords(ctx, f, scopeWhere, scopeArgs, words, lookups.text, matched)
 		})
 }
 
@@ -153,7 +153,7 @@ func (s *Store) queryHybridKeywords(
 ) ([]hybridDisplay, error) {
 	k, offset := kf.Limit+1, kf.Cursor
 	var args []any
-	contentPred := couldHold(lookup, "COALESCE(m.dialogue_text, m.content)") + " AND " + contentSearchPredicate("COALESCE(m.dialogue_text, m.content)", kf, &args)
+	contentPred := couldHold(lookup, "COALESCE(m.dialogue_text, m.content)") + " AND " + contentSearchPredicate("COALESCE(m.dialogue_text, m.content)", kf, true, &args)
 	args = append(args, scopeArgs...)
 	args = append(args, k, offset)
 	query := `

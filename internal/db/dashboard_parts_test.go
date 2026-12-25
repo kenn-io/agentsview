@@ -297,7 +297,7 @@ func TestDashboardPartsRawMessageEdits(t *testing.T) {
 			require.Equal(t, 1, before.Series[0].ToolCalls)
 			_, err = d.GetAnalyticsVelocity(ctx, f)
 			require.NoError(t, err)
-			other, err := sql.Open("sqlite3", makeDSN(d.Path(), false))
+			other, err := sql.Open(sqliteArchiveDriverName, makeDSN(d.Path(), false))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, other.Close()) })
 			_, err = other.ExecContext(ctx, tc.query)

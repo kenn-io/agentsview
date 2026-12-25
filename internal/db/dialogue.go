@@ -11,7 +11,7 @@ import (
 
 // The same corpus version invalidates ordinary FTS and the CJK fingerprint.
 const (
-	searchCorpusVersion         = "2"
+	searchCorpusVersion         = "3"
 	searchCorpusVersionStatsKey = "message_search_corpus_version"
 )
 
@@ -51,7 +51,7 @@ func rebuildMessageFTS(ctx context.Context, w *writerHandle, progress OpenProgre
 	}
 	defer func() { _ = tx.Rollback() }()
 	progress.report("Updating full-text search")
-	for _, query := range slices.Concat(messageFTSDrops, []string{"DROP VIEW IF EXISTS message_search_content", schemaFTS, "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')"}) {
+	for _, query := range slices.Concat(messageFTSDrops, []string{"DROP VIEW IF EXISTS message_search_content", schemaFTS, rebuildFoldedFTSSQL("messages_fts")}) {
 		if _, err := tx.ExecContext(ctx, query); err != nil {
 			return fmt.Errorf("refreshing dialogue FTS: %w", err)
 		}
@@ -66,6 +66,13 @@ func rebuildMessageFTS(ctx context.Context, w *writerHandle, progress OpenProgre
 		return fmt.Errorf("storing search corpus version: %w", err)
 	}
 	return tx.Commit()
+}
+
+// rebuildFoldedFTSSQL fills a message index with folded text. FTS5's 'rebuild'
+// would index the content view, which keeps the text snippets show.
+func rebuildFoldedFTSSQL(table string) string {
+	return "INSERT INTO " + table + "(rowid, content, rendered) " +
+		"SELECT id, agentsview_fold_text(content), agentsview_fold_text(rendered) FROM message_search_content"
 }
 
 var messageFTSDrops = []string{

@@ -43,7 +43,7 @@ func (tr *searchQueryTracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d
 	if strings.HasPrefix(data.SQL, "WITH page AS (SELECT * FROM unnest(") {
 		tr.hydrate.Add(1)
 		// pgx/stdlib prepends result formats before the SQL arguments.
-		if ids, ok := data.Args[3].([]string); ok {
+		if ids, ok := data.Args[2].([]string); ok {
 			tr.hydrateIDs.Store(int32(len(ids)))
 		}
 	}

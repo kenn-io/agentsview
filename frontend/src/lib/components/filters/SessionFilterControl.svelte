@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
-  import { overlayScrollbars, TextInput, isComposingKey } from "@kenn-io/kit-ui";
+  import { foldText, overlayScrollbars, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { formatCount } from "../../utils/format.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -68,9 +68,9 @@
       (a, b) => b.session_count - a.session_count,
     );
     if (!agentSearch) return agents;
-    const q = agentSearch.toLowerCase();
+    const q = foldText(agentSearch);
     return agents.filter((a) =>
-      agentLabel(a.name).toLowerCase().includes(q),
+      foldText(agentLabel(a.name)).includes(q),
     );
   });
 
@@ -79,9 +79,9 @@
       sessions.machineLabel(a).localeCompare(sessions.machineLabel(b)),
     );
     if (!machineSearch) return machines;
-    const q = machineSearch.toLowerCase();
+    const q = foldText(machineSearch);
     return machines.filter((machine) =>
-      sessions.machineLabel(machine).toLowerCase().includes(q),
+      foldText(sessions.machineLabel(machine)).includes(q),
     );
   });
 

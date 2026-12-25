@@ -602,25 +602,54 @@ type recallFTSSpec struct {
 	table    string
 	ftsTable string
 	ddl      string
+	// backfill fills the index with folded text. FTS5's 'rebuild' would
+	// index the content table as typed.
+	backfill string
 }
+
+const (
+	recallFTSVersionStatsKey = "recall_fts_version"
+	recallFTSVersion         = 2
+)
+
+const recallEntriesBackfill = `INSERT INTO recall_entries_fts(rowid, title, body, trigger)
+	SELECT rowid, agentsview_fold_text(title), agentsview_fold_text(body),
+		agentsview_fold_text(trigger) FROM recall_entries`
+
+const recallEvidenceBackfill = `INSERT INTO recall_evidence_fts(rowid, snippet)
+	SELECT id, agentsview_fold_text(snippet) FROM recall_evidence`
 
 func ensureRecallFTSLocked(ctx context.Context, w *writerHandle, deferRepair bool) (deferred bool, err error) {
 	specs := []recallFTSSpec{
-		{"recall entries", "recall_entries", "recall_entries_fts", recallEntriesFTS},
-		{"recall evidence", "recall_evidence", "recall_evidence_fts", recallEvidenceFTS},
+		{"recall entries", "recall_entries", "recall_entries_fts", recallEntriesFTS, recallEntriesBackfill},
+		{"recall evidence", "recall_evidence", "recall_evidence_fts", recallEvidenceFTS, recallEvidenceBackfill},
+	}
+	var current bool
+	if err := w.QueryRowContext(ctx,
+		"SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS INTEGER)>=?)",
+		recallFTSVersionStatsKey, recallFTSVersion,
+	).Scan(&current); err != nil {
+		return false, fmt.Errorf("checking recall FTS version: %w", err)
 	}
 	for _, spec := range specs {
-		specDeferred, err := ensureRecallFTSSpecLocked(ctx, w, spec, deferRepair)
+		specDeferred, err := ensureRecallFTSSpecLocked(ctx, w, spec, deferRepair, !current)
 		if err != nil {
 			return false, err
 		}
 		deferred = deferred || specDeferred
 	}
+	if !current && !deferred {
+		if _, err := w.Exec(ctx, "INSERT OR REPLACE INTO stats(key,value) VALUES(?, ?)",
+			recallFTSVersionStatsKey, recallFTSVersion,
+		); err != nil {
+			return false, fmt.Errorf("recording recall FTS version: %w", err)
+		}
+	}
 	return deferred, nil
 }
 
 func ensureRecallFTSSpecLocked(
-	ctx context.Context, w *writerHandle, spec recallFTSSpec, deferRepair bool,
+	ctx context.Context, w *writerHandle, spec recallFTSSpec, deferRepair, stale bool,
 ) (deferred bool, err error) {
 	populated := false
 	if deferRepair {
@@ -649,8 +678,12 @@ func ensureRecallFTSSpecLocked(
 		)).Scan(&complete); err != nil {
 			return false, fmt.Errorf("checking %s FTS coverage: %w", spec.label, err)
 		}
-		if !complete {
-			if _, err := tx.ExecContext(ctx, "DROP TABLE "+spec.ftsTable); err != nil {
+		if !complete || stale {
+			// The triggers go too: an older version's would index text as typed.
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(
+				"DROP TRIGGER IF EXISTS %[1]s_ai; DROP TRIGGER IF EXISTS %[1]s_ad; DROP TRIGGER IF EXISTS %[1]s_au; DROP TABLE %[2]s",
+				spec.table, spec.ftsTable,
+			)); err != nil {
 				return false, fmt.Errorf("dropping incomplete %s FTS table: %w", spec.label, err)
 			}
 			hadFTS = false
@@ -669,9 +702,7 @@ func ensureRecallFTSSpecLocked(
 			return false, fmt.Errorf("initializing %s FTS5 (build with -tags fts5): %w", spec.label, err)
 		}
 		if !hadFTS && !deferRepair {
-			if _, err := tx.ExecContext(ctx,
-				fmt.Sprintf("INSERT INTO %s(%s) VALUES('rebuild')", spec.ftsTable, spec.ftsTable),
-			); err != nil {
+			if _, err := tx.ExecContext(ctx, spec.backfill); err != nil {
 				return false, fmt.Errorf("backfilling %s FTS: %w", spec.label, err)
 			}
 		}

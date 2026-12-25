@@ -2,7 +2,13 @@
   import { formatDateTime, m } from "../../i18n/index.js";
   import { formatCount } from "../../utils/format.js";
   import type { DbProjectInventory, DbProjectInventoryRow } from "../../api/generated/index";
-  import { Button, overlayScrollbars, TableHeaderCell, TextInput } from "@kenn-io/kit-ui";
+  import {
+    Button,
+    foldText,
+    overlayScrollbars,
+    TableHeaderCell,
+    TextInput,
+  } from "@kenn-io/kit-ui";
   import { displayProjectLabel } from "./project-label.js";
 
   interface Props {
@@ -70,9 +76,9 @@
   }
 
   const filteredRows = $derived.by(() => {
-    const needle = filterText.trim().toLowerCase();
+    const needle = foldText(filterText.trim());
     if (!needle) return allRows;
-    return allRows.filter((row) => displayLabel(row).toLowerCase().includes(needle));
+    return allRows.filter((row) => foldText(displayLabel(row)).includes(needle));
   });
 
   const sortedRows = $derived.by(() => {

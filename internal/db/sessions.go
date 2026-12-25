@@ -7002,8 +7002,9 @@ func (db *DB) SearchBranchNames(
 		args = append(args, projectArgs...)
 	}
 	if query.Search != "" {
-		q += ` AND git_branch LIKE ? ESCAPE '\'`
-		args = append(args, "%"+EscapeLikePattern(query.Search)+"%")
+		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		q += " AND " + b.ContainsPredicate("git_branch", query.Search)
+		args = append(args, b.Args()...)
 	}
 	q += ` GROUP BY git_branch
 		ORDER BY MAX(` + activityCoalesceSQLite + `) DESC,

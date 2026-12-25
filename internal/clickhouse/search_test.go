@@ -15,7 +15,7 @@ import (
 func TestContentScopeExactSessionAndBranch(t *testing.T) {
 	where, args := contentScope(db.ContentSearchFilter{
 		SessionID: "target-session", GitBranchExact: "feature/memory",
-	}, "")
+	}, contentLookups{})
 
 	assert.Contains(t, where, "id = ?")
 	assert.Contains(t, where, "git_branch = ?")
@@ -46,7 +46,7 @@ func TestBoundRegexFilterArguments(t *testing.T) {
 			bytes := 0
 			for range 4 {
 				b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
-				b.RegexLiteralFilter("body", literals)
+				b.RegexLiteralFilter("body", literals, true)
 				for _, arg := range b.Args() {
 					bytes += len(arg.(string))
 				}

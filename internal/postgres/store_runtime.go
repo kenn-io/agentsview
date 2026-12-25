@@ -60,7 +60,7 @@ func (s *Store) beginTx(ctx context.Context, options *sql.TxOptions) (*sql.Tx, e
 
 func (s *Store) readView(tx *sql.Tx) *Store {
 	return &Store{
-		pg: tx, readTx: tx, hostedRelations: s.hostedRelations, cockroach: s.cockroach, serverEncoding: s.serverEncoding,
+		pg: tx, readTx: tx, hostedRelations: s.hostedRelations, cockroach: s.cockroach, serverEncoding: s.serverEncoding, caseOnlyText: s.caseOnlyText,
 		runtime: s.runtimeState(), pricingSnapshot: &pricingSnapshot{},
 	}
 }

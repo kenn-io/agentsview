@@ -145,10 +145,10 @@ func migrateRecallReviewStateConstraintLocked(
 // existing FTS5 indexes keep their contents and preserved rowid associations.
 func migrateRecallSearchIndexesTx(ctx context.Context, tx *sql.Tx) error {
 	for _, index := range []struct {
-		table, triggerPrefix, schema string
+		table, triggerPrefix, schema, backfill string
 	}{
-		{"recall_entries_fts", "recall_entries", recallEntriesFTS},
-		{"recall_evidence_fts", "recall_evidence", recallEvidenceFTS},
+		{"recall_entries_fts", "recall_entries", recallEntriesFTS, recallEntriesBackfill},
+		{"recall_evidence_fts", "recall_evidence", recallEvidenceFTS, recallEvidenceBackfill},
 	} {
 		var ddl string
 		err := tx.QueryRowContext(ctx,
@@ -176,9 +176,7 @@ func migrateRecallSearchIndexesTx(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, index.schema); err != nil {
 			return fmt.Errorf("creating %s with FTS5 (build with -tags fts5): %w", index.table, err)
 		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(
-			"INSERT INTO %s(%s) VALUES('rebuild')", index.table, index.table,
-		)); err != nil {
+		if _, err := tx.ExecContext(ctx, index.backfill); err != nil {
 			return fmt.Errorf("rebuilding %s: %w", index.table, err)
 		}
 	}

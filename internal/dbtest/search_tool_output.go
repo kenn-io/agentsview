@@ -85,6 +85,8 @@ func AssertToolOutput(t *testing.T, store db.Store) {
 					assert.Equal(t, role, matches[i].Role)
 					assert.Equal(t, "tool_result", matches[i].Location)
 				}
+				f.Pattern = "víolet"
+				assert.Empty(t, search(f), "tool output ignores letter case only")
 			}
 			f.FailedOnly = true
 			assert.Empty(t, search(f))

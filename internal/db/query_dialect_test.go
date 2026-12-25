@@ -402,7 +402,7 @@ func TestQueryDialectPredicatesKeepUserValuesParameterized(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			b := NewQueryBuilder(tt.dialect, 0)
-			like := b.ContainsPredicate("body", userPattern)
+			like := b.CaseContainsPredicate("body", userPattern)
 			regex := b.RegexPredicate("body", userRegex)
 
 			assert.Equal(t, normalizeSQL(tt.wantLike), normalizeSQL(like))

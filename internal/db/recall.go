@@ -1621,15 +1621,20 @@ func buildRecallEntryWhere(q RecallQuery, includeText bool) (string, []any) {
 		preds = append(preds, "provenance_ok = 1")
 	}
 	if includeText && q.Text != "" {
-		preds = append(preds, `(agentsview_terms_contains(title, ?)
-			OR agentsview_terms_contains(body, ?)
-			OR agentsview_terms_contains(trigger, ?)
+		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		title := b.ContainsPredicate("title", q.Text)
+		body := b.ContainsPredicate("body", q.Text)
+		trigger := b.ContainsPredicate("trigger", q.Text)
+		snippet := b.ContainsPredicate("recall_evidence.snippet", q.Text)
+		preds = append(preds, "("+title+`
+			OR `+body+`
+			OR `+trigger+`
 			OR EXISTS (
 				SELECT 1 FROM recall_evidence
 				WHERE recall_evidence.entry_id = recall_entries.id
-					AND agentsview_terms_contains(recall_evidence.snippet, ?)
+					AND `+snippet+`
 			))`)
-		args = append(args, q.Text, q.Text, q.Text, q.Text)
+		args = append(args, b.Args()...)
 	}
 	return strings.Join(preds, " AND "), args
 }
@@ -1640,18 +1645,15 @@ func buildRecallEntryTextWhere(terms []string) (string, []any) {
 
 func buildRecallMetadataWhere(terms []string) (string, []any) {
 	preds := make([]string, 0, len(terms))
-	var args []any
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	for _, term := range terms {
-		like := "%" + escapeLike(term) + "%"
-		preds = append(preds, `(
-			project LIKE ? ESCAPE '\'
-			OR cwd LIKE ? ESCAPE '\'
-			OR git_branch LIKE ? ESCAPE '\'
-			OR agent LIKE ? ESCAPE '\'
-		)`)
-		args = append(args, like, like, like, like)
+		var columns []string
+		for _, col := range []string{"project", "cwd", "git_branch", "agent"} {
+			columns = append(columns, b.ContainsPredicate(col, term))
+		}
+		preds = append(preds, "("+strings.Join(columns, " OR ")+")")
 	}
-	return strings.Join(preds, " OR "), args
+	return strings.Join(preds, " OR "), b.Args()
 }
 
 func mergeRecallEntryCandidateSets(sets ...[]RecallEntry) []RecallEntry {

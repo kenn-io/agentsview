@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/kept"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 const (
@@ -529,7 +530,7 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	if cjk {
 		fingerprint = simpleFTSRuntimeConfig.fingerprint
 	}
-	return fmt.Sprintf("rank-v3|%s|%s|%s", id, token, fingerprint)
+	return fmt.Sprintf("rank-v4|%s|%s|%s", id, token, fingerprint)
 }
 
 // Private FTS delimiters have the same byte lengths as their rendered tags.
@@ -585,11 +586,17 @@ func (db *DB) search(ctx context.Context, f SearchFilter, cjk bool) (SearchPage,
 // searchNameSelect is one UNION ALL select of display_name, session_name, and
 // first_message matches that the FTS branch didn't return.
 func searchNameSelect(
-	from, where, tier, filterClause, excludeSQL, likePattern string,
+	from, where, tier, filterClause, excludeSQL, plainQuery string,
 	filterArgs []any,
 ) (string, []any) {
-	// Two LIKEs for the snippet CASE, two for the WHERE.
-	args := append([]any{likePattern, likePattern, likePattern, likePattern}, filterArgs...)
+	// The snippet CASE and the WHERE each match the name and opening message.
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	name := func() string {
+		return b.ContainsPredicate("COALESCE(s.display_name, s.session_name)", plainQuery)
+	}
+	opening := func() string { return b.ContainsPredicate("s.first_message", plainQuery) }
+	nameCase, openingCase, nameMatch, openingMatch := name(), opening(), name(), opening()
+	args := append(b.Args(), filterArgs...)
 	return fmt.Sprintf(`
 			UNION ALL
 
@@ -599,9 +606,9 @@ func searchNameSelect(
 				COALESCE(s.ended_at, s.started_at, '') AS session_ended_at,
 				-1 AS ordinal, NULL AS best_rowid, NULL AS image_rowid,
 				CASE
-					WHEN COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
+					WHEN %s
 						THEN COALESCE(s.display_name, s.session_name, '')
-					WHEN s.first_message LIKE ? ESCAPE '\'
+					WHEN %s
 						THEN COALESCE(s.first_message, '')
 					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '')
 				END AS snippet,
@@ -609,8 +616,8 @@ func searchNameSelect(
 				0 AS match_pos,
 				%s AS tier
 			FROM %s
-			WHERE %s (COALESCE(s.display_name, s.session_name) LIKE ? ESCAPE '\'
-				OR s.first_message LIKE ? ESCAPE '\')
+			WHERE %s (%s
+				OR %s)
 				AND s.deleted_at IS NULL
 				AND EXISTS (
 					SELECT 1 FROM messages mx
@@ -621,7 +628,8 @@ func searchNameSelect(
 				%s
 				AND s.id NOT IN (
 					%s
-				)`, tier, from, where, filterClause, excludeSQL), args
+				)`, nameCase, openingCase, tier, from, where, nameMatch, openingMatch,
+		filterClause, excludeSQL), args
 }
 
 // searchAttempt reads one page. A newest-first attempt with a shortlist
@@ -655,11 +663,8 @@ func (db *DB) searchAttempt(
 	// (e.g. "…T12:00:00Z" vs "…T12:00:00.123Z"). SQLite NULLs sort smaller
 	// than any value, so julianday(NULL) DESC naturally places NULLs last.
 	orderBy := "rank ASC, (match_pos = 0) ASC, match_pos ASC, julianday(session_ended_at) DESC, session_id ASC"
-	matchPosSQL := "CASE WHEN agentsview_terms_contains(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query) THEN max(instr(LOWER(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), LOWER(best.best_query)), 1) ELSE 0 END"
-	if len(ftsQuery.literals) == 1 && uncasedUnspacedTerm(ftsQuery.plain) {
-		// Every candidate already contains this term.
-		matchPosSQL = "max(instr(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, best.best_query), 1)"
-	}
+	// best_query is folded, so positions are read from folded content.
+	matchPosSQL := "instr(agentsview_fold_text(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END), best.best_query)"
 	if f.Sort == "recency" {
 		orderBy = "julianday(session_ended_at) DESC, session_id ASC"
 		matchPosSQL = "0"
@@ -701,7 +706,7 @@ func (db *DB) searchAttempt(
 	if plainQuery == "" {
 		return SearchPage{}, false, false, nil
 	}
-	likePattern := "%" + escapeLike(plainQuery) + "%"
+	foldedQuery := textmatch.Fold(plainQuery)
 
 	// Relevance pages come from a walk over the matches in rank order when
 	// it can stop early; see walkSearchRanks. Recency pages rank every match
@@ -849,8 +854,8 @@ func (db *DB) searchAttempt(
 	}
 	bestPhraseOrder := "0"
 	if f.Sort != "recency" && len(ftsQuery.literals) != 1 {
-		bestPhraseOrder = "(agentsview_terms_contains(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END, ?) = 0)"
-		args = append(args, plainQuery)
+		bestPhraseOrder = "(agentsview_text_contains(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END, ?) = 0)"
+		args = append(args, foldedQuery)
 	}
 	withSQL := `WITH ` + recentPageCTE + `ranked_rows AS MATERIALIZED (
 				SELECT m2.session_id, m2.id AS best_rowid, m2.ordinal AS best_ordinal,
@@ -865,7 +870,7 @@ func (db *DB) searchAttempt(
 					WHERE r.rank_order = 1
 				) WHERE rn = 1), `
 	bestSQL := "SELECT session_id, best_rowid, best_ordinal, best_rank, ? AS best_query FROM best_rows"
-	bestArgs := []any{plainQuery}
+	bestArgs := []any{foldedQuery}
 	ftsSessionsSQL := "SELECT session_id FROM best_rows"
 	var ftsSessionsArgs []any
 	includeNames := !tierOnly
@@ -978,7 +983,7 @@ func (db *DB) searchAttempt(
 				}
 			}
 			part, selectArgs := searchNameSelect(from, where, nameTier,
-				nameClause, ftsSessionsSQL, likePattern, filterArgs)
+				nameClause, ftsSessionsSQL, plainQuery, filterArgs)
 			nameBranchSQL += part
 			args = append(args, selectArgs...)
 		}
@@ -1105,14 +1110,16 @@ func (db *DB) SearchSession(
 	if query == "" {
 		return nil, nil
 	}
-	// Use LIKE for substring semantics consistent with browser find-bar UX.
-	// SQLite LIKE is case-insensitive for ASCII by default.
+	// Match as the browser find bar does: message text by textmatch's rule,
+	// tool text by case.
 	// LEFT JOIN tool_calls so that a hit in result_content also surfaces
 	// the parent message ordinal; DISTINCT collapses multiple tool calls
 	// on the same message into a single result. tool_result_events joins in
 	// alongside it because a summary its single event repeats is not stored
 	// on the call, and the frontend renders the event content either way.
 	like := "%" + escapeLike(query) + "%"
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	text := b.ContainsPredicate("(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END)", query)
 	rows, err := db.getReader().QueryContext(ctx,
 		`SELECT DISTINCT m.ordinal
 		 FROM messages m
@@ -1124,11 +1131,11 @@ func (db *DB) SearchSession(
 		 WHERE m.session_id = ?
 		   AND m.is_system = 0
 		   AND `+SystemPrefixSQL("m.content", "m.role")+`
-		   AND ((CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END) LIKE ? ESCAPE '\'
+		   AND (`+text+`
 		        OR tc.result_content LIKE ? ESCAPE '\'
 		        OR tre.content LIKE ? ESCAPE '\')
 		 ORDER BY m.ordinal ASC`,
-		sessionID, like, like, like,
+		append(append([]any{sessionID}, b.Args()...), like, like)...,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("session search: %w", err)
@@ -1219,7 +1226,7 @@ var literalFTSAnalyzer = lexical.Literal()
 // multi-term AND query like `"error" "401"` yields ["error", "401"], a single
 // quoted operator token `"error-401"` yields ["error-401"], and an explicit
 // exact phrase `"fix bug"` yields a single ["fix bug"] term. This lets the
-// substring backends (SQLite name-branch LIKE/instr, PostgreSQL ILIKE)
+// substring backends (SQLite and PostgreSQL name and content matching)
 // reconstruct the same AND-of-terms vs. exact-phrase semantics the FTS engine
 // applies, keeping behavior identical across backends.
 func FTSTerms(v string) []string {

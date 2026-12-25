@@ -38,7 +38,7 @@ func (q ContentWords) CandidatePrefixes() []string {
 func WordRegexSQL(b *QueryBuilder, raw string, q ContentWords, all bool) string {
 	parts := []string{"1=1"}
 	add := func(pattern string) {
-		parts = append(parts, wordPredicate(b, raw, pattern))
+		parts = append(parts, wordPredicate(b, b.FoldText(raw), pattern))
 	}
 	if all {
 		for _, term := range q.Terms {
@@ -46,7 +46,7 @@ func WordRegexSQL(b *QueryBuilder, raw string, q ContentWords, all bool) string 
 		}
 	}
 	for _, phrase := range q.Phrases {
-		words := strings.FieldsFunc(phrase, isSeparator)
+		words := strings.FieldsFunc(b.foldWord(phrase), isSeparator)
 		for i := range words {
 			words[i] = regexp.QuoteMeta(words[i])
 		}
@@ -62,7 +62,7 @@ func WordCountSQL(b *QueryBuilder, raw string, q ContentWords) string {
 	parts := make([]string, len(q.Terms))
 	for i, term := range q.Terms {
 		parts[i] = "CASE WHEN " + b.ContainsPredicate(raw, wordCandidatePrefix(term[0])) +
-			" AND " + wordPredicate(b, raw, wordTermPattern(b, term)) + " THEN 1 ELSE 0 END"
+			" AND " + wordPredicate(b, b.FoldText(raw), wordTermPattern(b, term)) + " THEN 1 ELSE 0 END"
 	}
 	return "(" + strings.Join(parts, " + ") + ")"
 }
@@ -70,7 +70,11 @@ func WordCountSQL(b *QueryBuilder, raw string, q ContentWords) string {
 func wordTermPattern(b *QueryBuilder, term [][]string) string {
 	parts := make([]string, len(term))
 	for i, forms := range term {
-		parts[i] = compactForms(b, forms)
+		folded := make([]string, len(forms))
+		for j, form := range forms {
+			folded[j] = b.foldWord(form)
+		}
+		parts[i] = compactForms(b, folded)
 	}
 	return boundedPattern(b, parts...)
 }

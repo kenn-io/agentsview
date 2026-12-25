@@ -1537,7 +1537,7 @@ func TestPGKeywordIndexes(t *testing.T) {
 		FROM generate_series(1,40000) i`)
 	require.NoError(t, err)
 	check("tailkeyword", 5)
-	_, err = pg.ExecContext(ctx, "DROP INDEX idx_messages_keyword_fts")
+	_, err = pg.ExecContext(ctx, "DROP INDEX idx_messages_keyword_folded_fts")
 	require.NoError(t, err)
 	check("tailkeyword", 5)
 	syncer := newCacheTestSync(t, testPGURL(t), contentSearchSchema, openResumeArchive(t))

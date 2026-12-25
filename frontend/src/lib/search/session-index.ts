@@ -2,7 +2,12 @@
 import type { MarkdownRenderOptions } from "../utils/markdown.js";
 import type { DbMessage as Message } from "../api/generated/index.js";
 import { collectSearchBlocks, type SearchBlock } from "./block-text.js";
-import { createOccurrenceMatcher, prepareSearchText, type PreparedSearchText } from "./dom-text.js";
+import {
+  createOccurrenceMatcher,
+  foldsBlock,
+  prepareSearchText,
+  type PreparedSearchText,
+} from "./dom-text.js";
 
 // Weak ownership releases folded text when a message version is discarded.
 // Retain the source too so accidental in-place block updates cannot use stale text.
@@ -11,7 +16,7 @@ const preparedBlocks = new WeakMap<SearchBlock, { source: string; text: Prepared
 function preparedText(block: SearchBlock): PreparedSearchText {
   const cached = preparedBlocks.get(block);
   if (cached?.source === block.text) return cached.text;
-  const text = prepareSearchText(block.text);
+  const text = prepareSearchText(block.text, foldsBlock(block.kind));
   preparedBlocks.set(block, { source: block.text, text });
   return text;
 }

@@ -62,7 +62,7 @@ func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {
 func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
 	t.Parallel()
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
-	assert.Equal(t, "content ILIKE ? ", b.ContainsPredicate("content", "a_b%"))
+	assert.Equal(t, "content ILIKE ?", b.CaseContainsPredicate("content", "a_b%"))
 	assert.Equal(t, "match(content, concat('(?i)', ?))", b.RegexPredicate("content", "he+llo"))
 	assert.Equal(t, []any{`%a\_b\%%`, "he+llo"}, b.Args())
 
@@ -82,8 +82,8 @@ func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
 func TestRegexLiteralFilter(t *testing.T) {
 	t.Parallel()
 	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
-	assert.Empty(t, b.RegexLiteralFilter("body", nil))
-	assert.Equal(t, "AND body ILIKE ? AND body ILIKE ?", normalizeSQL(b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}})))
+	assert.Empty(t, b.RegexLiteralFilter("body", nil, false))
+	assert.Equal(t, "AND body ILIKE ? AND body ILIKE ?", normalizeSQL(b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}}, false)))
 	assert.Equal(t, []any{`%a\%\_\\b%`, "%fold%"}, b.Args())
 }
 
