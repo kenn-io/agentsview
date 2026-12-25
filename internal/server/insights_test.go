@@ -530,6 +530,45 @@ func TestGenerateInsight_SingleSessionUsesSessionPrompt(t *testing.T) {
 	assert.Equal(t, "my-app", *saved.Project)
 }
 
+func TestGenerateInsight_SingleSessionDefaultDateUsesTimezone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, timezone, startedAt, want string
+	}{
+		{"west of UTC", "America/Los_Angeles", "2025-01-16T03:00:00Z", "2025-01-15"},
+		{"east of UTC", "Asia/Tokyo", "2025-01-15T20:00:00Z", "2025-01-16"},
+		{"no timezone", "", "2025-01-16T03:00:00Z", "2025-01-16"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			te := setupWithServerOpts(t, []server.Option{
+				server.WithGenerateFunc(func(
+					context.Context, string, string,
+				) (insight.Result, error) {
+					return insight.Result{Agent: "claude", Content: "analysis"}, nil
+				}),
+			})
+			te.seedSession(t, "session-1", "my-app", 2, func(s *db.Session) {
+				s.StartedAt = new(tc.startedAt)
+				s.EndedAt = new(tc.startedAt)
+			})
+
+			w := te.post(t, "/api/v1/insights/generate",
+				`{"type":"agent_analysis","session_id":"session-1","date_from":"","date_to":"","timezone":"`+
+					tc.timezone+`"}`)
+			assertStatus(t, w, http.StatusOK)
+			events := parseSSE(w.Body.String())
+			require.NotEmpty(t, events)
+			require.Equal(t, "done", events[len(events)-1].Event, w.Body.String())
+
+			var saved db.Insight
+			require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &saved))
+			assert.Equal(t, tc.want, saved.DateFrom)
+			assert.Equal(t, tc.want, saved.DateTo)
+		})
+	}
+}
+
 func TestGenerateInsight_SingleSessionMissingSession(t *testing.T) {
 	t.Parallel()
 	te := setup(t)

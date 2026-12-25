@@ -416,6 +416,24 @@ describe("generate (multi-task)", () => {
     expect(insights.selectedTaskId).toBe(insights.tasks[0]?.clientId);
   });
 
+  it("dates a session report by the session's local day", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    api.generateInsight.mockReturnValueOnce({ abort: vi.fn(), done: new Promise(() => {}) });
+
+    try {
+      // 7 pm on July 5 in Los Angeles.
+      insights.generateForSession(makeSession({ started_at: "2026-07-06T02:00:00Z" }));
+
+      expect(api.generateInsight).toHaveBeenCalledWith(
+        expect.objectContaining({ date_from: "2026-07-05", date_to: "2026-07-05" }),
+        expect.any(Function),
+        expect.any(Function),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("generates and retries a tool-effectiveness report for a single session", async () => {
     vi.mocked(api.generateInsight)
       .mockReturnValueOnce({
