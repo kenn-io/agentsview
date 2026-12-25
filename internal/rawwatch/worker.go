@@ -152,6 +152,12 @@ func (w *Worker) HandleBatch(
 		rejected := false
 		seen := make(map[string]struct{})
 		for _, path := range batch.Paths {
+			// Our own read-only SQLite backup creates or touches -shm and an
+			// empty -wal; real commits reach the database file or a -wal with
+			// frames.
+			if sqliteReaderEvent(path) {
+				continue
+			}
 			for _, root := range plan.Roots {
 				if !rawWatchPathWithin(root.Path, path) {
 					continue
@@ -306,4 +312,19 @@ func rawWatchPathWithin(root, path string) bool {
 	relative, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
 	return err == nil && relative != ".." &&
 		!strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+func sqliteReaderEvent(path string) bool {
+	cleaned := filepath.Clean(path)
+	dbPath, ok := strings.CutSuffix(cleaned, "-shm")
+	if !ok {
+		dbPath, ok = strings.CutSuffix(cleaned, "-wal")
+	}
+	if !ok || !parser.IsRegularFile(dbPath) {
+		return false
+	}
+	_, match := parser.SQLiteContainerPathForEvent(
+		filepath.Dir(dbPath), cleaned, filepath.Base(dbPath), true,
+	)
+	return !match
 }
