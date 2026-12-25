@@ -978,8 +978,8 @@ func compareSyncedPrefix(
 
 // Older ChatGPT imports kept tool requests as assistant text without a call.
 func missingChatGPTRequest(a, b db.Message) bool {
-	return strings.HasPrefix(b.SessionID, "chatgpt:") && len(b.ToolCalls) > len(a.ToolCalls) &&
-		db.CompletesStoredText(a.Content, b)
+	return strings.HasPrefix(b.SessionID, "chatgpt:") && (b.Content == "" || strings.HasSuffix(b.PriorContent, "\n\n"+b.Content)) &&
+		len(b.ToolCalls) > len(a.ToolCalls) && db.CompletesStoredText(a.Content, b)
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {

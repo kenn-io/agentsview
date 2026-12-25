@@ -3447,3 +3447,18 @@ func TestImportChatGPTArchivedImageRequestRestoresImage(t *testing.T) {
 	require.Len(t, rows[1].ToolCalls, 1)
 	assert.Equal(t, "dalle", rows[1].ToolCalls[0].ToolName)
 }
+
+// A reply that was never a tool request gets no calls from an export re-import.
+func TestImportChatGPTGrownReplyGainsNoCall(t *testing.T) {
+	t.Parallel()
+	nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "text", "Looking"}}
+	f := newChatGPTReplaceFixture(t, chatGPTChainConvID(chatGPTSyncID, nodes...))
+	nodes[1] = chatGPTNodeSpec{"assistant", "text", "Looking now"}
+	nodes = append(nodes, chatGPTNodeSpec{"tool", "tether_quote", "quote"})
+	f.write(t, chatGPTChainConvID(chatGPTSyncID, nodes...))
+	require.Zero(t, f.importWith(t, f.d).Errors)
+	rows, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"Cats", "Looking now"}, messageContents(rows))
+	assert.Empty(t, rows[1].ToolCalls)
+}
