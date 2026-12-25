@@ -16,7 +16,14 @@ import (
 )
 
 func runServeLoop(ctx context.Context, cfg config.Config, opts serveOptions, port int, run func(context.Context, config.Config, serveOptions, int) error) error {
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// Closing the terminal sends SIGHUP to serve but not to insight agents,
+	// which run in their own process groups. Catching an ignored SIGHUP would
+	// break nohup.
+	if !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	}
+	ctx, stop := signal.NotifyContext(ctx, signals...)
 	defer stop()
 	exe := os.Args[0]
 	var release func()
