@@ -650,7 +650,7 @@ func TestHandleImportChatGPTReportsRefusalReasons(t *testing.T) {
 			wire := postChatGPTExport(t, srv, tc.data)
 			assert.InDelta(t, float64(1), wire["errors"], 0)
 			assert.Equal(t, []any{
-				map[string]any{"session_id": "chatgpt:cg-1", "title": "Test", "reason": tc.reason, "detail": tc.detail},
+				map[string]any{"session_id": "chatgpt:cg-1", "title": "Test", "reason": tc.reason, "replaceable": true, "detail": tc.detail},
 			}, wire["refusals"])
 		})
 	}
@@ -713,7 +713,7 @@ func TestHandleImportClaudeAIStreamsRefusalsOnlyWhenDone(t *testing.T) {
 	require.NotNil(t, done, "body: %s", rec.Body.String())
 	assert.Equal(t, 1, done.Errors)
 	assert.Equal(t, []importer.ImportRefusal{
-		{SessionID: "claude-ai:refusal-sse-001", Title: "Refusal SSE", Reason: importer.RefusalShorterExport, Detail: "export has 1 messages, archive has 2"},
+		{SessionID: "claude-ai:refusal-sse-001", Title: "Refusal SSE", Reason: importer.RefusalShorterExport, Replaceable: true, Detail: "export has 1 messages, archive has 2"},
 	}, done.Refusals)
 }
 

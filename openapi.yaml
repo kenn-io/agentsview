@@ -6369,6 +6369,8 @@ components:
             - trashed
             - transient
           type: string
+        replaceable:
+          type: boolean
         session_id:
           type: string
         title:

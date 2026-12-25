@@ -89,7 +89,8 @@
   ]);
   // A file import blocks the dialog; a running Sync does not.
   const busy = $derived(importing || browserSync.running);
-  const shownResult = $derived(result ?? browserSync.result);
+  // The last result stays during a Replace, so a failed one keeps its refused list.
+  const shownResult = $derived(importing ? null : (result ?? browserSync.result));
   const shownProgress = $derived(browserSync.running ? browserSync.progress : progressStats);
   const chromeState = $derived(
     browserSync.running ? "connected" :
@@ -404,16 +405,10 @@
     transient: m.import_refusal_transient,
   };
 
-  // The server replaces archived messages only for these two reasons.
-  function replaceable(refusal: ImportRefusal) {
-    return refusal.reason === "diverged" || refusal.reason === "shorter_export";
-  }
-
   async function handleImport(replace?: string[]) {
     if (busy || !selectedFile) return;
     importing = true;
     error = null;
-    result = null;
     phase = "importing";
     progressStats = null;
 
@@ -555,22 +550,27 @@
 
         {#if shownResult.refusals?.length}
           <!-- Only a file import keeps the upload to send again; a Sync result can't replace. -->
-          {#if result?.refusals?.some(replaceable)}
+          {#if result?.refusals?.some((r) => r.replaceable)}
             <p class="hint refusal-note">{m.import_replace_note()}</p>
           {/if}
           <ul class="refusals">
             {#each shownResult.refusals as refusal, i (i)}
               {@const title = refusal.title || refusal.session_id}
+              <!-- Two chats can share a title, so the ID tells them apart. -->
+              {@const name = refusal.title ? `${refusal.title} (${refusal.session_id})` : title}
               <li>
                 <div class="refusal-text">
                   <span class="refusal-title" {title}>{title}</span>
+                  {#if refusal.title}
+                    <span class="refusal-id">{refusal.session_id}</span>
+                  {/if}
                   <span class="refusal-reason">{refusalLabels[refusal.reason]()}</span>
                 </div>
-                {#if result && replaceable(refusal)}
+                {#if result && refusal.replaceable}
                   <Button
                     size="sm"
                     label={m.import_replace()}
-                    ariaLabel={m.import_replace_aria({ title })}
+                    ariaLabel={m.import_replace_aria({ title: name })}
                     tone="neutral"
                     surface="outline"
                     disabled={busy}
@@ -830,13 +830,13 @@
         onchange={handleFileChange}
         class="kit-sr-only"
       />
+    {/if}
 
-      {#if error}
-        <div class="import-error">
-          <TriangleAlertIcon size="14" strokeWidth="1.8" aria-hidden="true" />
-          <span>{error}</span>
-        </div>
-      {/if}
+    {#if error}
+      <div class="import-error">
+        <TriangleAlertIcon size="14" strokeWidth="1.8" aria-hidden="true" />
+        <span>{error}</span>
+      </div>
     {/if}
   </Modal>
 {/if}
@@ -1276,6 +1276,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .refusal-id {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
   }
 
   .refusal-reason {

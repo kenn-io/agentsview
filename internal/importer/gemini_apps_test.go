@@ -544,7 +544,7 @@ func TestImportGeminiAppsDeletedOccurrenceBeyondLimitKeepsFirstAnswer(t *testing
 	require.NoError(t, err)
 	firstID := parser.GeminiAppsTakeoutID(at, 0)
 	assert.Equal(t, []ImportRefusal{{
-		SessionID: firstID, Title: "same", Reason: RefusalDiverged,
+		SessionID: firstID, Title: "same", Reason: RefusalDiverged, Replaceable: true,
 		Detail: "content changed for an ambiguous Gemini activity",
 	}}, reimport.Refusals)
 	messages, err := d.GetAllMessages(ctx, firstID)

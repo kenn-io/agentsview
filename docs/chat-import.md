@@ -624,7 +624,9 @@ You can safely re-import the same export file:
 Claude.ai and ChatGPT import results list each conversation that could not be
 imported under `refusals`, with its AgentsView session ID
 (`chatgpt:<conversation id>` or `claude-ai:<conversation uuid>`, the export ID
-with the provider prefix), its title when the import read one, and a reason:
+with the provider prefix), the name AgentsView shows for it (else the export's
+title), a reason, and `replaceable` when `replace=<id>` can override it. The
+reasons are:
 
 - `diverged`: the export changes archived messages.
 - `shorter_export`: the export has fewer messages than the archive.

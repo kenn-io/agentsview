@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -40,8 +41,10 @@ const (
 type ImportRefusal struct {
 	Detail    string        `json:"detail,omitempty"`
 	SessionID string        `json:"session_id"`
-	Title     string        `json:"title,omitempty"` // the conversation's name, when the import read one
+	Title     string        `json:"title,omitempty"` // the name AgentsView shows for the chat, else the export's title
 	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,transient"`
+	// Replaceable reports a reason an explicit replace may override; only Claude.ai and ChatGPT file imports accept one (see ImportOptions).
+	Replaceable bool `json:"replaceable,omitempty"`
 }
 
 // ImportCallbacks provides optional progress reporting.
@@ -184,6 +187,7 @@ func ImportClaudeAIWithOptions(
 		return nil
 	})
 
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
 }
@@ -223,15 +227,16 @@ func refusalReason(err error) RefusalReason {
 	return RefusalTransient
 }
 
-// record counts one conversation's outcome and lists it, under its title when known, if the write failed.
-func (s *ImportStats) record(sessionID string, status importStatus, err error, title ...string) {
+// record counts one conversation's outcome and lists it under the export's title if the write failed.
+func (s *ImportStats) record(sessionID string, status importStatus, err error, title string) {
 	if err != nil {
 		s.Errors++
 		s.Refusals = append(s.Refusals, ImportRefusal{
-			SessionID: sessionID,
-			Title:     strings.ToValidUTF8(strings.Join(title, ""), "\uFFFD"),
-			Reason:    refusalReason(err),
-			Detail:    err.Error(),
+			SessionID:   sessionID,
+			Title:       title,
+			Reason:      refusalReason(err),
+			Replaceable: replaceable(err),
+			Detail:      err.Error(),
 		})
 		log.Printf("import: skipping %s: %v", sessionID, err)
 		return
@@ -243,6 +248,24 @@ func (s *ImportStats) record(sessionID string, status importStatus, err error, t
 		s.Updated++
 	case importSkipped:
 		s.Skipped++
+	}
+}
+
+// nameRefusals renames each refused chat to the name AgentsView shows for its archived copy, which the user may have changed.
+func nameRefusals(ctx context.Context, store db.Store, refusals []ImportRefusal) {
+	for i := range refusals {
+		archived, err := store.GetSessionFull(ctx, refusals[i].SessionID)
+		if err != nil || archived == nil {
+			continue
+		}
+		var renamed, imported string
+		if archived.DisplayName != nil {
+			renamed = *archived.DisplayName
+		}
+		if archived.SessionName != nil {
+			imported = *archived.SessionName
+		}
+		refusals[i].Title = cmp.Or(renamed, imported, refusals[i].Title)
 	}
 }
 
@@ -447,6 +470,7 @@ func ImportChatGPTWithOptions(
 		},
 	)
 
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
 }

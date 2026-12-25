@@ -55,6 +55,7 @@ func importGeminiApps(ctx context.Context, store db.Store, root string, zone *ti
 	)
 	stats.Skipped += parseSummary.Skipped
 	stats.Errors += parseSummary.Errors
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
 }

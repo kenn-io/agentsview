@@ -986,7 +986,7 @@ it("lists refused chats by title and replaces one by sending the file again", as
       skipped: 0,
       errors: 2,
       refusals: [
-        { session_id: "chatgpt:a", title: "Trip plan", reason: "diverged" },
+        { session_id: "chatgpt:a", title: "Trip plan", reason: "diverged", replaceable: true },
         { session_id: "chatgpt:b", reason: "trashed" },
       ],
     })
@@ -1000,13 +1000,16 @@ it("lists refused chats by title and replaces one by sending the file again", as
   });
   await fireEvent.click(screen.getByRole("button", { name: m.import_import() }));
   await waitFor(() => expect(screen.getByText("Trip plan")).toBeTruthy());
+  expect(screen.getByText("chatgpt:a")).toBeTruthy();
   expect(screen.getByText(m.import_refusal_diverged())).toBeTruthy();
   // A chat without a title is listed by its ID; a trashed one can't be replaced.
   expect(screen.getByText("chatgpt:b")).toBeTruthy();
   expect(screen.getByText(m.import_refusal_trashed())).toBeTruthy();
   expect(screen.getAllByRole("button", { name: /^Replace/ })).toHaveLength(1);
   await fireEvent.click(
-    screen.getByRole("button", { name: m.import_replace_aria({ title: "Trip plan" }) }),
+    screen.getByRole("button", {
+      name: m.import_replace_aria({ title: "Trip plan (chatgpt:a)" }),
+    }),
   );
   await waitFor(() => expect(screen.getByText("1 conversations processed")).toBeTruthy());
   expect(importChatGPT).toHaveBeenLastCalledWith(file, expect.anything(), ["chatgpt:a"]);
@@ -1018,10 +1021,43 @@ it("lists chats a Sync refused without offering Replace", async () => {
   syncBrowser.mockResolvedValueOnce({
     ...stats,
     errors: 1,
-    refusals: [{ session_id: "claude-ai:a", title: "Trip plan", reason: "diverged" }],
+    refusals: [
+      { session_id: "claude-ai:a", title: "Trip plan", reason: "diverged", replaceable: true },
+    ],
   });
   render(ImportModal, props());
   await clickSync();
   await waitFor(() => expect(screen.getByText("Trip plan")).toBeTruthy());
   expect(screen.queryByRole("button", { name: /^Replace/ })).toBeNull();
+});
+
+it("keeps the refused list and shows the error when a Replace fails", async () => {
+  vi.mocked(importChatGPT)
+    .mockResolvedValueOnce({
+      ...stats,
+      errors: 2,
+      refusals: ["chatgpt:a", "chatgpt:b"].map((session_id) => ({
+        session_id,
+        title: "Trip plan",
+        reason: "diverged" as const,
+        replaceable: true,
+      })),
+    })
+    .mockRejectedValueOnce(new Error("upload failed"));
+  render(ImportModal, props());
+  await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+  await fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["zip"], "export.zip")] },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: m.import_import() }));
+  // Two chats with one title still get buttons a screen reader can tell apart.
+  const replace = () =>
+    screen.getByRole("button", {
+      name: m.import_replace_aria({ title: "Trip plan (chatgpt:b)" }),
+    });
+  await waitFor(() => expect(replace()).toBeTruthy());
+  await fireEvent.click(replace());
+  await waitFor(() => expect(screen.getByText("upload failed")).toBeTruthy());
+  expect(screen.getAllByText("Trip plan")).toHaveLength(2);
+  expect(replace()).toBeTruthy();
 });

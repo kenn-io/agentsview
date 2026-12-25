@@ -6,6 +6,7 @@ import type { ImporterImportRefusalReason } from "./importerImportRefusalReason.
 export interface ImporterImportRefusal {
   detail?: string;
   reason: ImporterImportRefusalReason;
+  replaceable?: boolean;
   session_id: string;
   title?: string;
 }
