@@ -136,6 +136,7 @@ func TestCLIRecoveryGroupedCommandAdvice(t *testing.T) {
 
 	sourceSync, _, err := root.Find([]string{"source", "sync"})
 	require.NoError(t, err)
+	assert.NotContains(t, commandRecoveryHint(sourceSync), "--host")
 	failure := errors.New("sync failed")
 	var diagnostic *cliDiagnosticError
 	require.ErrorAs(t, contextualizeCLIError(sourceSync, failure, false), &diagnostic)

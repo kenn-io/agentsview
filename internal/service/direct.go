@@ -1639,19 +1639,16 @@ func (b *directBackend) enrichContentContext(
 		}
 		group.Go(func() error {
 			anchor := m.Ordinal
-			revision := ""
+			var revision string
 			msgs, err := b.db.GetMessagesWindow(groupCtx, m.SessionID, db.MessageWindow{
-				Around: &anchor, Before: n, After: n, ObservedRevision: &revision,
+				Around: &anchor, Before: n, After: n, ExcludeSystem: excludeSystem, ObservedRevision: &revision,
 			})
 			if err != nil {
 				return fmt.Errorf("content search context: %w", err)
 			}
 			stale[i] = revision != m.TranscriptRevision
 			for _, msg := range msgs {
-				// The search's system filter covers its context too, so a
-				// caller that excluded hook output does not get it back as
-				// a neighbouring message.
-				if msg.SourceSubtype == parser.SourceSubtypeWithdrawn || excludeSystem && (msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role)) {
+				if msg.SourceSubtype == parser.SourceSubtypeWithdrawn {
 					continue
 				}
 				if !reveal {

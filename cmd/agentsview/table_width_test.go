@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -163,6 +164,35 @@ func TestCLITablesAlignWideNames(t *testing.T) {
 			},
 			skip:       1,
 			lastValues: []string{"COST", "$0.00", "$0.00"},
+		},
+		{
+			name: "parse diff changed",
+			print: func(w io.Writer) {
+				renderParseDiffChanged(w, []sync.SessionDiff{
+					{Class: sync.DiffChanged, Agent: wideName, Fields: []sync.FieldDiff{{Field: "first"}}},
+					{Class: sync.DiffChanged, Agent: "plain", Fields: []sync.FieldDiff{{Field: "second"}}},
+				}, false)
+			},
+			skip:       1,
+			lastValues: []string{"first", "second"},
+		},
+		{
+			name: "parse diff field counts",
+			print: func(w io.Writer) {
+				renderParseDiffFieldCounts(w, map[string]int{wideName: 2, "plain": 1})
+			},
+			skip:       1,
+			lastValues: []string{"2", "1"},
+		},
+		{
+			name: "stats tool mix",
+			print: func(w io.Writer) {
+				printToolMix(w, &service.SessionStats{
+					ToolMix: db.StatsToolMix{ByCategory: map[string]int{wideName: 2, "plain": 1}, TotalCalls: 3},
+				})
+			},
+			skip:       1,
+			lastValues: []string{"2", "1"},
 		},
 		{
 			name: "daily usage by model",

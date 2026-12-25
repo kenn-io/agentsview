@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/readbase"
 	"go.kenn.io/agentsview/internal/readbase/readbasetest"
 )
@@ -715,4 +716,26 @@ func TestListSessions_RecentMessageCursor(t *testing.T) {
 		f.Cursor = page.NextCursor
 	}
 	require.Empty(t, f.Cursor)
+}
+
+func TestStoreMessageWindowExcludeSystem(t *testing.T) {
+	t.Parallel()
+	store, syncer, local := newPushedStore(t)
+	ctx := t.Context()
+	const ts = "2026-01-10T00:06:00.000Z"
+	var messages []db.Message
+	for i := range 10 {
+		msg := fixtureMessage("visible", i, "user", "msg", ts)
+		msg.IsSystem = i == 2 || i == 4 || i == 6
+		if i == 3 || i == 7 {
+			msg.Content = "<system-reminder>Notes saved</system-reminder>"
+		}
+		messages = append(messages, msg)
+	}
+	_, err := local.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: fixtureSession("visible", "project", "first", ts, len(messages)), Messages: messages, DataVersion: 1, ReplaceMessages: true}})
+	require.NoError(t, err)
+	_, err = syncer.Push(ctx, false, nil)
+	require.NoError(t, err)
+
+	dbtest.AssertWindowExcludeSystem(t, store.GetMessagesWindow)
 }

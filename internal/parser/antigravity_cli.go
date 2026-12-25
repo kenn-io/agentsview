@@ -349,18 +349,8 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		messages[i].Ordinal = i
 		for j := range messages[i].ToolCalls {
 			call := &messages[i].ToolCalls[j]
-			if (call.Category != "Edit" && call.Category != "Write") || !gjson.Valid(call.InputJSON) {
-				continue
-			}
-			input := gjson.Parse(call.InputJSON)
-			call.FilePath = resolveFilePath(input)
-			if call.FilePath != "" {
-				continue
-			}
-			call.FilePath = firstNonEmptyJSONLString(input.Get("Path").Str, input.Get("TargetFile").Str)
-			var path string
-			if strings.HasPrefix(call.FilePath, `"`) && json.Unmarshal([]byte(call.FilePath), &path) == nil {
-				call.FilePath = path
+			if call.FilePath == "" && (call.Category == "Edit" || call.Category == "Write") && gjson.Valid(call.InputJSON) {
+				call.FilePath = agyUnquotePath(gjson.Get(call.InputJSON, "TargetFile").Str)
 			}
 		}
 	}
@@ -1951,7 +1941,36 @@ func parseTrajectoryTime(ts string) time.Time {
 	return time.Time{}
 }
 
-func agyToolDetail(name, inputJSON string) string {
+// Antigravity can encode a path as a JSON string inside a string.
+func agyUnquotePath(path string) string {
+	if decoded, ok := decodeJSONString(path); ok {
+		return decoded
+	}
+	return path
+}
+
+// ResolveReadPath removes extra JSON quoting from Antigravity tool paths.
+// A file_path argument is recorded as-is, so its quotes belong to the name.
+func ResolveReadPath(agent, input string) string {
+	path := ResolveFilePathFromJSON(input)
+	antigravity := AgentType(agent) == AgentAntigravity || AgentType(agent) == AgentAntigravityCLI
+	if antigravity && gjson.Get(input, "file_path").Str == "" {
+		return agyUnquotePath(path)
+	}
+	return path
+}
+
+func antigravityToolCall(id, name, input string) ParsedToolCall {
+	call := ParsedToolCall{ToolUseID: id, ToolName: name, Category: NormalizeToolCategory(name), InputJSON: input}
+	call.FilePath = ResolveReadPath(string(AgentAntigravity), input)
+	return call
+}
+
+func agyToolDetail(call ParsedToolCall) string {
+	name, inputJSON := call.ToolName, call.InputJSON
+	if name == "read_file" && call.FilePath != "" {
+		return piPersistedPathBase(call.FilePath)
+	}
 	if !strings.HasPrefix(strings.TrimSpace(inputJSON), "{") {
 		return name
 	}
@@ -2161,17 +2180,9 @@ func parseAntigravityCLITrajectory(
 			var toolHeaders []string
 
 			for _, tc := range pr.ToolCalls {
-				cat := NormalizeToolCategory(tc.Name)
-				detail := agyToolDetail(tc.Name, tc.ArgumentsJSON)
-				header := formatToolHeader(cat, detail)
-				toolHeaders = append(toolHeaders, header)
-
-				toolCalls = append(toolCalls, ParsedToolCall{
-					ToolUseID: tc.ID,
-					ToolName:  tc.Name,
-					Category:  cat,
-					InputJSON: tc.ArgumentsJSON,
-				})
+				call := antigravityToolCall(tc.ID, tc.Name, tc.ArgumentsJSON)
+				toolCalls = append(toolCalls, call)
+				toolHeaders = append(toolHeaders, formatToolHeader(call.Category, agyToolDetail(call)))
 			}
 
 			content := pr.Response

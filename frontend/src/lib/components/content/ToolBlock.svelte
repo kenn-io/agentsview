@@ -8,7 +8,7 @@
   import SubagentInline from "./SubagentInline.svelte";
   import ToolResultImages from "./ToolResultImages.svelte";
   import { bashCommandText, toolCopyText } from "../../utils/tool-params.js";
-  import { parseToolInput, resolveToolInput, toolMetaTags } from "../../search/tool-input.js";
+  import { resolveToolInput, toolMetaTags, toolParams } from "../../search/tool-input.js";
   import { searchBlock } from "../../search/session-block.svelte.js";
   import { searchCollapsed, toolSearchKey, type ToolSearchScope } from "../../search/component-state.js";
   import { inSessionSearch } from "../../stores/inSessionSearch.svelte.js";
@@ -133,7 +133,7 @@
     const stored = toolCall?.result_events?.[last.rawIndex]?.content ?? "";
     return truncate(`${last.status}: ${previewResult(stored).split("\n")[0]}`, 100);
   });
-  let inputParams = $derived(parseToolInput(toolCall?.input_json).params);
+  let inputParams = $derived(toolParams(toolCall));
   let imageAlt = $derived.by(() => {
     const prompt = inputParams?.revisedPrompt ?? inputParams?.revised_prompt;
     return typeof prompt === "string" && prompt.trim() ? prompt : m.tool_block_image_alt();

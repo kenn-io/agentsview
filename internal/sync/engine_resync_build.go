@@ -394,6 +394,10 @@ func (e *Engine) resyncBuildLocked(
 		}
 		stats.parserExcludedFiles = len(stats.rebuildExcludedSources)
 		stats.Synced += first.Synced
+		stats.S3ListingErrors = append(stats.S3ListingErrors, first.S3ListingErrors...)
+		for _, warning := range first.S3ListingErrors {
+			stats.addUniqueWarning(warning)
+		}
 		stats.Tombstoned += first.Tombstoned
 		stats.LinksUpdated += first.LinksUpdated
 		stats.parserExcludedIDs = append(stats.parserExcludedIDs, first.parserExcludedIDs...)

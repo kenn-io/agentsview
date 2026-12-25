@@ -14,6 +14,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -47,8 +48,7 @@ var (
 //	                   An "http://" prefix selects insecure transport for
 //	                   loopback endpoints, or with explicit unsafe opt-in.
 //
-// Returning an error here means an s3:// source simply yields nothing,
-// so a misconfigured store never aborts the local sync.
+// A misconfigured store produces a warning while other roots still sync.
 func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	endpoint, secure, err := s3EndpointConfig(os.Getenv("AWS_S3_ENDPOINT"))
 	if err != nil {
@@ -61,7 +61,7 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	u, err := url.Parse(scheme + endpoint)
 	if err != nil || u.Hostname() == "" || u.User != nil ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("invalid S3 endpoint: %q", endpoint)
+		return nil, errors.New("invalid S3 endpoint")
 	}
 	region := os.Getenv("AWS_REGION")
 	if region == "" {
@@ -138,15 +138,14 @@ func s3EndpointConfig(raw string) (endpoint string, secure bool, err error) {
 	case strings.HasPrefix(endpoint, "https://"):
 		endpoint = strings.TrimPrefix(endpoint, "https://")
 	case strings.Contains(endpoint, "://"):
-		return "", false, fmt.Errorf("unsupported S3 endpoint scheme: %q", raw)
+		return "", false, errors.New("unsupported S3 endpoint scheme")
 	}
 
 	if !secure && !isLoopbackS3Endpoint(endpoint) &&
 		!allowUnsafeS3Endpoint() {
-		return "", false, fmt.Errorf(
-			"insecure S3 endpoint %q is only allowed for loopback hosts; "+
+		return "", false, errors.New(
+			"insecure S3 endpoint is only allowed for loopback hosts; " +
 				"set AGENTSVIEW_ALLOW_INSECURE_S3_ENDPOINT=true to override",
-			raw,
 		)
 	}
 	return endpoint, secure, nil
@@ -463,13 +462,39 @@ type S3SessionScanner struct {
 	Sidecars func(all []S3Object) func(uri string) []S3Object
 }
 
+type s3ListingErrorsKey struct{}
+
+type s3ListingErrors struct {
+	mu       sync.Mutex
+	messages []string
+}
+
+// WithS3ListingErrors collects listing warnings across concurrent providers.
+func WithS3ListingErrors(ctx context.Context) (context.Context, func() []string) {
+	c := &s3ListingErrors{}
+	return context.WithValue(ctx, s3ListingErrorsKey{}, c), func() []string {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return slices.Clone(c.messages)
+	}
+}
+
+// RecordS3ListingErrors carries warnings with discovery results that outlive a pass.
+func RecordS3ListingErrors(ctx context.Context, messages ...string) {
+	if c, ok := ctx.Value(s3ListingErrorsKey{}).(*s3ListingErrors); ok {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.messages = append(c.messages, messages...)
+	}
+}
+
 // s3PrefixScan is the shared S3 discovery body for the
 // .../<machine>/raw/<provider> layout. Providers reuse it by supplying an
 // S3SessionScanner with their own Keep/Project predicates.
-func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
+func s3PrefixScan(root string, scan S3SessionScanner) ([]DiscoveredFile, error) {
 	objects, err := listS3Objects(root)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("list %s: %w", root, err)
 	}
 	machine := s3MachineFromRoot(root, string(scan.Agent))
 	var sidecars func(string) []S3Object
@@ -508,7 +533,7 @@ func s3PrefixScan(root string, scan S3SessionScanner) []DiscoveredFile {
 			TranscriptMtime:   obj.LastModified.UnixNano(),
 		})
 	}
-	return out
+	return out, nil
 }
 
 func s3URIWithLast(parts []string, last string) string {

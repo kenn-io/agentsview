@@ -1,4 +1,4 @@
-package db_test
+package dbtest_test
 
 import (
 	"database/sql"
@@ -13,8 +13,8 @@ import (
 
 func TestFoldedSearchCompatibilityVersion(t *testing.T) {
 	t.Parallel()
-	// Version 283 keeps older binaries out and reparses nothing.
-	providers := db.ScopedDataVersionProviders(282, 283)
+	// Version 284 keeps older binaries out and reparses nothing.
+	providers := db.ScopedDataVersionProviders(283, 284)
 	require.NotNil(t, providers)
 	require.Empty(t, providers)
 }

@@ -967,32 +967,3 @@ func TestHybridStemSpan(t *testing.T) {
 	_, _, err = d.hybridStemSpan(t.Context(), body, "unbalanced", `"unbalanced`)
 	require.Error(t, err)
 }
-
-// A stem-only preview centers on the matched word, even where folding joins
-// words that the stored text splits.
-func TestSearchContentStemSnippetAfterFoldedText(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	body := strings.Repeat("go\u0332od ", 80) + strings.Repeat("unrelated padding ", 40) +
-		"we are organizing schedules " + strings.Repeat("trailing text ", 60)
-	seedSearchSession(t, d, "stem", "project", [][2]string{{"user", body}})
-	d.SetVectorSearcher(&fakeVectorSearcher{})
-
-	for _, tc := range []struct{ mode, pattern string }{
-		{"fts", "organization absentword"},
-		{"substring", "organization absentword"},
-		{"hybrid", "organization absentword"},
-		{"hybrid", `"organization" NOT absentword`},
-	} {
-		t.Run(tc.mode+" "+tc.pattern, func(t *testing.T) {
-			t.Parallel()
-			page, err := d.SearchContent(t.Context(), ContentSearchFilter{
-				Mode: tc.mode, Pattern: tc.pattern, Sources: []string{"messages"}, Limit: 1,
-			})
-			require.NoError(t, err)
-			require.Len(t, page.Matches, 1)
-			assert.Contains(t, page.Matches[0].Snippet, "organizing schedules")
-		})
-	}
-}

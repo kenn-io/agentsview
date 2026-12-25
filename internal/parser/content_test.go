@@ -17,6 +17,13 @@ func TestResolveFilePathFromJSON(t *testing.T) {
 		{"filePath key", `{"filePath":"app.ts"}`, "app.ts"},
 		{"file key", `{"file":"new.go"}`, "new.go"},
 		{"notebook", `{"notebook_path":"notes.ipynb"}`, "notes.ipynb"},
+		{"notebook_path beats Path", `{"notebook_path":"n","Path":"p"}`, "n"},
+		{"absolute_path beats AbsolutePath", `{"absolute_path":"a","AbsolutePath":"b"}`, "a"},
+		{"AbsolutePath beats Path", `{"AbsolutePath":"b","Path":"p"}`, "b"},
+		{"file URI", `{"AbsolutePathURI":"file:///w/a%20b.go"}`, "/w/a b.go"},
+		{"iFlow", `{"absolute_path":"a","dir_path":"src"}`, "a"},
+		{"Antigravity view", `{"AbsolutePath":"a","dir_path":"src"}`, "a"},
+		{"Antigravity read", `{"Path":"a","dir_path":"src"}`, "a"},
 		{"directory", `{"dir_path":"src"}`, "src"},
 		{"file_path beats directory", `{"file_path":"a","dir_path":"src"}`, "a"},
 		{"path beats directory", `{"path":"b","dir_path":"src"}`, "b"},
@@ -122,7 +129,7 @@ func TestRedactToolUseRenderingHandlesProviderRenderers(t *testing.T) {
 		{
 			name: "antigravity header", category: "Bash", tool: "run_command",
 			input: `{"CommandLine":"env | grep TOKEN"}`,
-			full:  formatToolHeader("Bash", agyToolDetail("run_command", `{"CommandLine":"env | grep TOKEN"}`)),
+			full:  formatToolHeader("Bash", agyToolDetail(antigravityToolCall("", "run_command", `{"CommandLine":"env | grep TOKEN"}`))),
 			want:  "[Bash: run_command]",
 		},
 		{
@@ -174,6 +181,8 @@ func TestRedactToolUseRenderingHandlesProviderRenderers(t *testing.T) {
 func TestReduceToolInputToPathsStable(t *testing.T) {
 	t.Parallel()
 	const input = `{"path":"src/main.go","file_path":"src/other.go","dir_path":"src","notebook_path":"notes.ipynb","content":"discard"}`
+	const aliases = `{"AbsolutePath":"a","Path":"b","absolute_path":"c"}`
+	assert.Equal(t, aliases, reduceToolInputToPaths(aliases))
 	for range 20 {
 		assert.Equal(t, `{"dir_path":"src","file_path":"src/other.go","notebook_path":"notes.ipynb","path":"src/main.go"}`, reduceToolInputToPaths(input))
 	}

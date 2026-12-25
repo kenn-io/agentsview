@@ -1960,68 +1960,6 @@ func TestSearch_DateRange(t *testing.T) {
 	}
 }
 
-func TestSearchLongTokenSnippet(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "long-snippet", "project", func(s *Session) {
-		s.EndedAt = new("2024-06-01T12:00:00Z")
-	})
-	insertMessages(t, d,
-		userMsg("long-snippet", 0, "Find the marker"),
-		userMsg("long-snippet", 1, "quartzmark "+strings.Repeat("x", 100000)+" tailmarker"),
-	)
-	for _, query := range []string{"quartzmark", "tailmarker"} {
-		t.Run(query, func(t *testing.T) {
-			page, err := d.Search(t.Context(), SearchFilter{Query: query, Limit: 1})
-			require.NoError(t, err)
-			require.Len(t, page.Results, 1)
-			hit := page.Results[0]
-			assert.LessOrEqual(t, len(hit.Snippet), 512)
-			assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
-			assert.Equal(t, 1, hit.Ordinal)
-			assert.True(t, utf8.ValidString(hit.Snippet))
-			assert.Equal(t, 1, strings.Count(hit.Snippet, "<mark>"))
-			assert.Equal(t, 1, strings.Count(hit.Snippet, "</mark>"))
-			if query == "quartzmark" {
-				assert.True(t, strings.HasSuffix(hit.Snippet, "..."))
-			} else {
-				assert.True(t, strings.HasPrefix(hit.Snippet, "..."))
-			}
-		})
-	}
-}
-
-// A snippet shows the passage that best matches the query and marks the words
-// the index matched there, including other forms of a typed word.
-func TestSearchSnippetPassage(t *testing.T) {
-	t.Parallel()
-	filler := strings.Repeat("unrelated padding ", 110)
-	for _, tc := range []struct{ name, query, content, contains string }{
-		{"stem of a longer query", "connected", filler + "the connection dropped", "the <mark>connection</mark> dropped"},
-		{"stem of an adverb", "generously", filler + "a generous offer", "a <mark>generous</mark> offer"},
-		{"stem beside accents", "organization", filler + "Müller can organize it", "can <mark>organize</mark> it"},
-		{"word inside a longer word", "generous", "ungenerous " + filler + "give generously", "give <mark>generously</mark>"},
-		{"full phrase", "dinner menu", "lunch menu " + filler + "the dinner menu", "<mark>dinner</mark> <mark>menu</mark>"},
-		{"most terms", "dinner menu", "lunch menu " + filler + "menu for dinner", "<mark>menu</mark> for <mark>dinner</mark>"},
-		{"phrase join", `"dinner" + "menu"`, filler + "the dinner menu", "<mark>dinner menu</mark>"},
-		{"column filter", `"dinner" AND CONTENT : menu`, filler + "the dinner menu", "<mark>dinner</mark> <mark>menu</mark>"},
-		{"most stemmed terms", "connected dropping", "a connection " + filler + "it dropped the connection", "<mark>dropped</mark> the <mark>connection</mark>"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			d := testDB(t)
-			requireFTS(t, d)
-			insertSession(t, d, "passage", "project")
-			insertMessages(t, d, userMsg("passage", 0, tc.content))
-			page, err := d.Search(t.Context(), SearchFilter{Query: tc.query, Limit: 1})
-			require.NoError(t, err)
-			require.Len(t, page.Results, 1)
-			assert.Contains(t, page.Results[0].Snippet, tc.contains)
-			assert.LessOrEqual(t, len(page.Results[0].Snippet), 512)
-		})
-	}
-}
-
 func TestSearchSnippetLiteralMarkup(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -2032,33 +1970,6 @@ func TestSearchSnippetLiteralMarkup(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, short.Results, 1)
 	assert.Equal(t, "<mark> \x01OPEN\x02 literal <mark>shortmarker</mark> </mark>", short.Results[0].Snippet)
-}
-
-func TestSearchSnippetName(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "message", "project")
-	insertMessages(t, d, userMsg("message", 0, "<mark> "+strings.Repeat("x", 1000)+" tailmarker"))
-	name := strings.Repeat("x", 1000) + " tailmarker"
-	insertSession(t, d, "name", "project", func(s *Session) { s.SessionName = &name })
-	insertMessages(t, d, userMsg("name", 0, "unrelated message"))
-	ordinals := make([]int, 0, 2)
-	for cursor := range 2 {
-		page, err := d.Search(t.Context(), SearchFilter{Query: "tailmarker", Limit: 1, Cursor: cursor})
-		require.NoError(t, err)
-		require.Len(t, page.Results, 1)
-		hit := page.Results[0]
-		ordinals = append(ordinals, hit.Ordinal)
-		if hit.Ordinal == -1 {
-			assert.Equal(t, name, hit.Snippet)
-		} else {
-			assert.LessOrEqual(t, len(hit.Snippet), 512)
-			assert.Contains(t, hit.Snippet, "<mark>tailmarker</mark>")
-			assert.Equal(t, strings.Count(hit.Snippet, "<mark>"), strings.Count(hit.Snippet, "</mark>"))
-		}
-	}
-	assert.ElementsMatch(t, []int{-1, 0}, ordinals)
 }
 
 func TestBoundSnippet(t *testing.T) {

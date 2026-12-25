@@ -2599,12 +2599,11 @@ func resyncCoversSignals(
 }
 
 func printSyncSummary(stats sync.SyncStats, t time.Time) {
-	summary := fmt.Sprintf(
-		"Sync complete: %d sessions synced",
-		stats.Synced,
-	)
+	summary := fmt.Sprintf("Sync complete: %d sessions synced", stats.Synced)
 	if stats.RebuildRefused != "" {
 		summary = fmt.Sprintf("Full rebuild refused; ran an incremental sync instead: %d sessions synced", stats.Synced)
+	} else if len(stats.S3ListingErrors) > 0 {
+		summary = fmt.Sprintf("Sync incomplete: %d sessions synced", stats.Synced)
 	} else if stats.ChangesOnly {
 		summary = "Sync complete: applied the changes the daemon's file watchers collected"
 	}

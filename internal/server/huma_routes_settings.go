@@ -361,7 +361,7 @@ func (s *Server) humaUpdateSettings(
 		}
 		s.mu.Unlock()
 		if err != nil {
-			return nil, internalError("save settings", err)
+			return nil, configSaveError("save settings", err)
 		}
 		if err := s.applyIngestionSettings(ctx, rollback); err != nil {
 			return nil, err

@@ -193,7 +193,11 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	280: {parser.AgentQwen},
 	281: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	282: {parser.AgentCrush, parser.AgentDeepSeekHarness},
-	283: {}, // Older binaries cannot write through the folded search triggers; nothing to reparse.
+	283: {
+		parser.AgentIflow, parser.AgentAntigravity, parser.AgentAntigravityCLI, parser.AgentGemini,
+		parser.AgentOmnigent, parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate, parser.AgentOpenClaude,
+	},
+	284: {}, // Older binaries cannot write through the folded search triggers; nothing to reparse.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -215,6 +219,7 @@ var dataVersionSessionScopes = map[int]string{
 	269: transcriptContains("<user_shell_command>"),
 	275: transcriptContains("bashExecution"),
 	281: transcriptContains("history_base"),
+	283: "agent <> 'claude' OR " + transcriptContains("PowerShell"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

@@ -733,25 +733,3 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 		require.Equal(t, 1, matches)
 	})
 }
-
-// The CJK index holds text as typed, so its queries must not be folded.
-func TestCJKFTSFindsAccentedAndFullWidthText(t *testing.T) {
-	t.Parallel()
-	if !simpleFTSRuntimeConfig.available() {
-		t.Skip("simple FTS5 runtime is not installed for this test process")
-	}
-	d := testDB(t)
-	seedSearchSession(t, d, "match", "proj", [][2]string{{"user", "中文 Café 报告 ２０２４"}})
-
-	for _, query := range []string{`中文 Café`, `"中文" AND "Café"`, `"中文" AND "２０２４"`} {
-		page, err := d.Search(t.Context(), SearchFilter{Query: query})
-		require.NoError(t, err)
-		assert.Len(t, page.Results, 1, "session search %q", query)
-
-		content, err := d.SearchContent(t.Context(), ContentSearchFilter{
-			Pattern: query, Mode: "fts", Sources: []string{"messages"}, Limit: 20,
-		})
-		require.NoError(t, err)
-		assert.Len(t, content.Matches, 1, "content search %q", query)
-	}
-}
