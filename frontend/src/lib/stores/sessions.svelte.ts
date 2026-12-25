@@ -408,6 +408,9 @@ class SessionsStore {
     this.filters.date = "";
     this.filters.dateFrom = from;
     this.filters.dateTo = to;
+    if (this.listDay !== null && (this.listDay < from || this.listDay > to)) {
+      this.listDay = null;
+    }
   }
 
   async load(options: LoadOptions = {}) {
@@ -462,8 +465,16 @@ class SessionsStore {
     const version = ++this.loadVersion;
     const indexVersion = this.sidebarIndexVersion + 1;
     const renamedDuringLoad = new Map<string, string | undefined>();
-    // active_since follows the clock, so only whether it is set names the list.
-    const filters = JSON.stringify({ ...params, active_since: !!params.active_since });
+    // active_since and rolling dates follow the clock, so only whether
+    // active_since is set and the rolling window length name the list.
+    const rolling = this.dateFiltersWindowDays !== null && this.listDay === null;
+    const filters = JSON.stringify({
+      ...params,
+      active_since: !!params.active_since,
+      ...(rolling
+        ? { date_from: undefined, date_to: undefined, window_days: this.dateFiltersWindowDays }
+        : {}),
+    });
     const depth =
       filters === this.listedFilters ? Math.max(this.listedPages, this.requestedPages) : 1;
     // Keep the existing list visible during reloads, but mark
