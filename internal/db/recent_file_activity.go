@@ -80,8 +80,11 @@ func (db *DB) RecentFileActivity(
 	}
 	defer release()
 	dialect := SQLiteQueryDialect()
-	if err := db.getReader().QueryRowContext(ctx, "SELECT "+toolCallFilesReady).Scan(&dialect.fileActivityCopy); err != nil {
-		return RecentFileActivityResult{}, fmt.Errorf("checking file activity copy: %w", err)
+	// Project filters can narrow sessions before scanning their calls.
+	if p.Project == "" {
+		if err := db.getReader().QueryRowContext(ctx, "SELECT "+toolCallFilesReady).Scan(&dialect.fileActivityCopy); err != nil {
+			return RecentFileActivityResult{}, fmt.Errorf("checking file activity copy: %w", err)
+		}
 	}
 	b := NewQueryBuilder(dialect, 0)
 	var pairs [][5]string
@@ -257,7 +260,7 @@ func matchesActivityPath(display, recorded, search string) bool {
 	return strings.Contains(foldFilePath(display), search)
 }
 
-// Keep the category scan outside the session and path lookups even for a single project.
+// Keep the category scan outside the session and path lookups.
 const fileActivityCopyFrom = `tool_call_files tc CROSS JOIN sessions s INDEXED BY idx_sessions_file_activity ON s.id = tc.session_id`
 
 // ResolveActivityPaths includes unchanged paths so the ranking join excludes
@@ -332,7 +335,7 @@ func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, p
 	if b.dialect.name == "sqlite" {
 		// Use unary + to prevent SQLite from probing tool_calls by filename alone.
 		prefix = `WITH paths(project, cwd, recorded, resolved, display) AS MATERIALIZED (
-  SELECT value ->> 0, value ->> 1, CAST(value ->> 2 AS TEXT), value ->> 3, value ->> 4 FROM json_each(` + paths + `)
+  SELECT CAST(value ->> 0 AS TEXT), value ->> 1, CAST(value ->> 2 AS TEXT), value ->> 3, value ->> 4 FROM json_each(` + paths + `)
 ), `
 		paths, filePath = "paths", "+tc.file_path"
 		if b.dialect.fileActivityCopy {

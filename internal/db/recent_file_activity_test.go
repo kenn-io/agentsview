@@ -39,8 +39,18 @@ func TestRecentFileActivityCoveringIndex(t *testing.T) {
 			}, nil)
 			require.NoError(t, err)
 			b := NewQueryBuilder(dialect, 0)
-			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a"]]`))
-			assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*recorded=\?`, check(query, b.Args()...))
+			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
+			plan := check(query, b.Args()...)
+			for _, column := range []string{"project", "cwd", "recorded"} {
+				assert.Regexp(t, `SEARCH paths USING AUTOMATIC .*INDEX .*`+column+`=\?`, plan)
+			}
+
+			dialect.fileActivityCopy = false
+			b = NewQueryBuilder(dialect, 0)
+			query = BuildRecentFileActivityQuery(p, b, b.Add(`[["","a","a","a","a"]]`))
+			plan = queryPlanOf(t, d, query, b.Args()...)
+			assert.Contains(t, plan, "USING COVERING INDEX idx_tool_calls_category_file_path")
+			assert.Regexp(t, `(?s)SEARCH paths .*SEARCH m USING COVERING INDEX idx_messages_analytics_metadata`, plan)
 		})
 	}
 }
@@ -296,6 +306,10 @@ func TestRecentFileActivityProjectFilter(t *testing.T) {
 
 	seedEdit(t, d, "alpha", "sAlpha", 1, 0, "a.go", "2026-06-24T10:00:00Z")
 	seedEdit(t, d, "beta", "sBeta", 1, 0, "b.go", "2026-06-24T10:00:00Z")
+
+	// Project filters should read the original calls even when the copy is ready.
+	_, err := d.getWriter().Exec(ctx, "DELETE FROM tool_call_files")
+	require.NoError(t, err)
 
 	res, err := d.RecentFileActivity(ctx, RecentFileActivityParams{Project: "alpha"})
 	require.NoError(t, err)
