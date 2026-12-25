@@ -59,6 +59,15 @@ describe("GeneratedInsightsPanel untouched date", () => {
     expect(shownRange()).toContain("Dec 23");
   });
 
+  it("catches up after the clock jumps, as on waking from sleep", async () => {
+    await open();
+
+    vi.setSystemTime(new Date(2026, 11, 25, 12, 0));
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(shownRange()).toContain("Dec 25");
+  });
+
   it("shows today when the panel is reopened days later", async () => {
     await open();
     await close();
