@@ -382,9 +382,9 @@ const sessionNameWidth = 44
 // humanized AGE since last activity, AGENT, PROJECT, BRANCH, MSGS, NAME,
 // and a ~-collapsed CWD. now and home are passed in so output is
 // deterministic under test. A trailing hint is printed when another page is
-// available. Prints "(no sessions)" for empty lists. Every session-derived
-// string is run through sanitizeTerminal so untrusted DB rows cannot drive
-// terminal escape sequences.
+// available. Prints "(no sessions)" for empty lists. WriteTable and the hint
+// sanitize session-derived strings so untrusted DB rows cannot drive terminal
+// escape sequences.
 func printSessionListHuman(
 	w io.Writer, list *service.SessionList, now time.Time, home string,
 ) error {
@@ -398,18 +398,18 @@ func printSessionListHuman(
 		if isSessionRecentlyActive(s, now) {
 			marker = activeMarker
 		}
-		name := truncName(sessionDisplayName(s), sessionNameWidth)
+		name := truncName(sanitizeTerminal(sessionDisplayName(s)), sessionNameWidth)
 		rows = append(rows, []string{
 			marker,
-			sanitizeTerminal(s.ID),
+			s.ID,
 			humanizeSessionAge(s, now),
-			sanitizeTerminal(orEmDash(s.Agent)),
-			sanitizeTerminal(orEmDash(s.Project)),
-			sanitizeTerminal(orEmDash(s.GitBranch)),
+			orEmDash(s.Agent),
+			orEmDash(s.Project),
+			orEmDash(s.GitBranch),
 			strconv.Itoa(s.MessageCount),
-			sanitizeTerminal(sessionModelsCell(s.Models, !list.ModelsAvailable)),
-			sanitizeTerminal(name),
-			sanitizeTerminal(collapseHome(s.Cwd, home)),
+			sessionModelsCell(s.Models, !list.ModelsAvailable),
+			name,
+			collapseHome(s.Cwd, home),
 		})
 	}
 	if err := termtext.WriteTable(w, rows); err != nil {

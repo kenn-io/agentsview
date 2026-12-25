@@ -54,7 +54,7 @@ func newSessionCommitsCommand() *cobra.Command {
 						turn += " (estimated)"
 					}
 				}
-				rows = append(rows, []string{sanitizeTerminal(l.SessionID), strconv.Itoa(l.MessageOrdinal), sanitizeTerminal(l.CommittedAt), sanitizeTerminal(source), sanitizeTerminal(l.SHA), sanitizeTerminal(l.Branch), sanitizeTerminal(subject), turn})
+				rows = append(rows, []string{l.SessionID, strconv.Itoa(l.MessageOrdinal), l.CommittedAt, source, l.SHA, l.Branch, subject, turn})
 			}
 			return termtext.WriteTable(cmd.OutOrStdout(), rows)
 		},

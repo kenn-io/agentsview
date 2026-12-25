@@ -664,8 +664,8 @@ func printFrictionPatterns(w io.Writer, page *service.FrictionPatternPage) error
 		}
 		rows = append(rows, []string{
 			strconv.Itoa(p.OccurrenceCount), strconv.Itoa(p.SessionCount),
-			sanitizeTerminal(p.LastSeenDate), sanitizeTerminal(p.Kind),
-			sanitizeTerminal(p.Fingerprint), sanitizeTerminal(issue), sanitizeTerminal(p.Title),
+			p.LastSeenDate, p.Kind,
+			p.Fingerprint, issue, p.Title,
 		})
 	}
 	if err := termtext.WriteTable(w, rows); err != nil {

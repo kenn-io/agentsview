@@ -484,11 +484,11 @@ func printInsightList(w io.Writer, insights []db.Insight) error {
 		rangeText := insight.DateFrom + ".." + insight.DateTo
 		rows = append(rows, []string{
 			strconv.FormatInt(insight.ID, 10),
-			sanitizeTerminal(insight.Type),
-			sanitizeTerminal(rangeText),
-			sanitizeTerminal(project),
-			sanitizeTerminal(insight.Agent),
-			sanitizeTerminal(insight.CreatedAt),
+			insight.Type,
+			rangeText,
+			project,
+			insight.Agent,
+			insight.CreatedAt,
 		})
 	}
 	return termtext.WriteTable(w, rows)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/vector"
@@ -45,6 +47,45 @@ func TestProjectsTableAlignsWideNames(t *testing.T) {
 		}, false)
 	})
 	assertColumnAligned(t, out, "SESSIONS", "7", "8")
+}
+
+func TestSessionCommitsTableAlignsWideNames(t *testing.T) {
+	dataDir := newAgentDataDir(t)
+	seedSession(t, dataDir, "s-commit", "project-a")
+	d, err := db.Open(t.Context(), filepath.Join(dataDir, "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = d.Close() })
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "s-commit", Ordinal: 0, Role: "user", Content: "question", Timestamp: "2026-10-30T10:09:00Z"},
+	}))
+	_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", "https://github.com/example/repo.git", []gitlog.TrailerCommit{
+		{SHA: strings.Repeat("a", 40), Subject: wideName, CommittedAt: "2026-10-30T10:09:30Z", Sessions: []string{"claude:s-commit"}},
+		{SHA: strings.Repeat("e", 40), Subject: "plain", CommittedAt: "2026-10-30T10:10:00Z", Sessions: []string{"claude:s-commit"}},
+	})
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	out, err := executeCommand(newRootCommand(), "session", "commits", "s-commit")
+	require.NoError(t, err)
+	assertColumnAligned(t, out, "USER TURN", "0: question", "0: question")
+}
+
+func TestDBAdoptMachineListAlignsWideNames(t *testing.T) {
+	isolateDirectCLISources(t)
+	dir := testDataDir(t)
+	database, err := db.Open(t.Context(), filepath.Join(dir, "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	for id, machine := range map[string]string{"s1": wideName, "s2": "plain"} {
+		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+			ID: id, Machine: machine, Project: "project", Agent: "claude",
+		}))
+	}
+	require.NoError(t, database.Close())
+
+	out, err := executeCommand(newRootCommand(), "db", "adopt-machine", "--list")
+	require.NoError(t, err)
+	assertColumnAligned(t, out, "Worktree rules", "0", "0")
 }
 
 func TestCLITablesAlignWideNames(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 // resumeActiveWindow flags a session as in-flight when its last activity
@@ -152,12 +153,12 @@ func collapseHome(cwd, home string) string {
 	return cwd
 }
 
-// truncName collapses internal whitespace and trims to max runes, adding
-// an ellipsis when it cut anything.
+// truncName collapses internal whitespace and trims to max terminal cells,
+// adding an ellipsis when it cut anything.
 func truncName(s string, maximum int) string {
-	t, cut := truncateRunes(collapseWhitespace(s), maximum)
-	if cut {
-		return t + "…"
+	t := collapseWhitespace(s)
+	if cut := termtext.Truncate(t, maximum, ""); len(cut) < len(t) {
+		return cut + "…"
 	}
 	return t
 }

@@ -326,9 +326,8 @@ const contentProjectMaxWidth = 32
 
 // truncCell collapses whitespace and truncates s to at most max terminal
 // display cells, ellipsizing when it cut anything. A max of 0 disables
-// truncation (non-TTY output keeps full values). The display-cell
-// counterpart of truncName for the search table, where full-width runes
-// must not break column alignment.
+// truncation (non-TTY output keeps full values). Unlike truncName, the
+// ellipsis counts toward max.
 func truncCell(s string, maximum int) string {
 	s = collapseWhitespace(s)
 	if maximum <= 0 || termtext.DisplayWidth(s) <= maximum {

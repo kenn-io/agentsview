@@ -232,7 +232,7 @@ func printHealthList(w io.Writer, sessions []db.Session) {
 			strconv.Itoa(s.MessageCount),
 			strconv.Itoa(s.ToolFailureSignalCount),
 			truncate(sanitizeTerminal(s.Project), 30),
-			sanitizeTerminal(s.ID),
+			s.ID,
 		})
 	}
 	_ = termtext.WriteTable(w, rows)

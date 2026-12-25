@@ -58,9 +58,9 @@ func printToolCallsHuman(w io.Writer, list *service.ToolCallList) error {
 		}
 		rows = append(rows, []string{
 			strconv.Itoa(tc.Ordinal),
-			sanitizeTerminal(ts),
-			sanitizeTerminal(tc.ToolName),
-			sanitizeTerminal(tc.Category),
+			ts,
+			tc.ToolName,
+			tc.Category,
 		})
 	}
 	return termtext.WriteTable(w, rows)

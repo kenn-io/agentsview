@@ -659,7 +659,7 @@ func printKeyMinutes(writer io.Writer, label string, rows []activity.KeyMinutes)
 	var table [][]string
 	for _, row := range firstN(rows, 5) {
 		table = append(table, []string{
-			"  " + sanitizeTerminal(row.Key), fmt.Sprintf("%.1f min", row.AgentMinutes),
+			"  " + row.Key, fmt.Sprintf("%.1f min", row.AgentMinutes),
 		})
 	}
 	_ = termtext.WriteTable(writer, table)
@@ -686,7 +686,7 @@ func printBranchKeyMinutes(
 			key = row.Project + "/" + branch
 		}
 		table = append(table, []string{
-			"  " + sanitizeTerminal(key), fmt.Sprintf("%.1f min", row.AgentMinutes),
+			"  " + key, fmt.Sprintf("%.1f min", row.AgentMinutes),
 		})
 	}
 	_ = termtext.WriteTable(writer, table)
@@ -703,8 +703,8 @@ func printActivitySessions(writer io.Writer, rows []activity.SessionRow) {
 	table := [][]string{{"  TITLE", "PROJECT", "AGENT", "MINUTES", "COST"}}
 	for _, s := range firstN(rows, 5) {
 		table = append(table, []string{
-			"  " + sanitizeTerminal(cmp.Or(s.Title, s.SessionID)), sanitizeTerminal(s.Project),
-			sanitizeTerminal(s.Agent),
+			"  " + cmp.Or(s.Title, s.SessionID), s.Project,
+			s.Agent,
 			fmtMinutes(s.AgentMinutes), fmtCost(s.Cost),
 		})
 	}
