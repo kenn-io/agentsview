@@ -302,10 +302,9 @@ describe("ActivityInsight", () => {
 
   it("shows a failed run's error while the list read is still pending", async () => {
     const run = pendingRun();
-    render(ActivityInsight, range);
-    await settle();
     mocks.getInsights.mockReturnValue(new Promise(() => {}));
-    await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+    insights.generateForRange(range.dateFrom, range.dateTo);
+    render(ActivityInsight, range);
 
     run.reject(new Error("agent unavailable"));
     await vi.waitFor(() => expect(document.body.textContent).toContain("agent unavailable"));
