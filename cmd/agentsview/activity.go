@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 // ActivityReportConfig holds the flags for `agentsview activity report`.
@@ -655,12 +656,13 @@ func printKeyMinutes(writer io.Writer, label string, rows []activity.KeyMinutes)
 		fmt.Fprintln(writer)
 		return
 	}
-	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
+	var table [][]string
 	for _, row := range firstN(rows, 5) {
-		fmt.Fprintf(w, "  %s\t%.1f min\n",
-			sanitizeTerminal(row.Key), row.AgentMinutes)
+		table = append(table, []string{
+			"  " + row.Key, fmt.Sprintf("%.1f min", row.AgentMinutes),
+		})
 	}
-	w.Flush()
+	_ = termtext.WriteTable(writer, table)
 	fmt.Fprintln(writer)
 }
 
@@ -673,7 +675,7 @@ func printBranchKeyMinutes(
 		fmt.Fprintln(writer)
 		return
 	}
-	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
+	var table [][]string
 	for _, row := range firstN(rows, 5) {
 		branch := row.Branch
 		if branch == "" {
@@ -683,9 +685,11 @@ func printBranchKeyMinutes(
 		if row.Project != "" {
 			key = row.Project + "/" + branch
 		}
-		fmt.Fprintf(w, "  %s\t%.1f min\n", sanitizeTerminal(key), row.AgentMinutes)
+		table = append(table, []string{
+			"  " + key, fmt.Sprintf("%.1f min", row.AgentMinutes),
+		})
 	}
-	w.Flush()
+	_ = termtext.WriteTable(writer, table)
 	fmt.Fprintln(writer)
 }
 
@@ -696,16 +700,15 @@ func printActivitySessions(writer io.Writer, rows []activity.SessionRow) {
 		fmt.Fprintln(writer, "  (none)")
 		return
 	}
-	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "  TITLE\tPROJECT\tAGENT\tMINUTES\tCOST")
+	table := [][]string{{"  TITLE", "PROJECT", "AGENT", "MINUTES", "COST"}}
 	for _, s := range firstN(rows, 5) {
-		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n",
-			sanitizeTerminal(cmp.Or(s.Title, s.SessionID)), sanitizeTerminal(s.Project),
-			sanitizeTerminal(s.Agent),
+		table = append(table, []string{
+			"  " + cmp.Or(s.Title, s.SessionID), s.Project,
+			s.Agent,
 			fmtMinutes(s.AgentMinutes), fmtCost(s.Cost),
-		)
+		})
 	}
-	w.Flush()
+	_ = termtext.WriteTable(writer, table)
 }
 
 func firstN[T any](rows []T, n int) []T {

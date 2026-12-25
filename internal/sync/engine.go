@@ -4712,31 +4712,18 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
 	_, incomplete := errors.AsType[*incompleteReconciliationError](err)
-	if len(stats.vanishedSources) > 0 && stats.Failed > 0 {
-		stats.Aborted = true
-		if incomplete {
-			// Discard the narrow retry scope because pages remain unprocessed.
-			err = errors.New("watch root reconciliation stopped after a source vanished with failed files: " + err.Error())
-		} else if err == nil {
-			err = errors.New("watch root reconciliation stopped after a source vanished with failed files")
-		}
-	}
-	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
+	if len(stats.vanishedSources) > 0 && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
 		accumulated := new(SyncStats)
 		*accumulated = stats
+		e.forgetFileFailures(ctx, accumulated)
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
 		mergeReconciliationSyncStats(accumulated, retry)
 		stats = *accumulated
 		stats.providerFailures = retry.providerFailures
 		tombstoned += retryTombstoned
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr
-		if len(retry.vanishedSources) > 0 {
-			// Unwrapped, so the retry covers every root, not only deferred paths.
-			stats.Aborted = true
-			err = errors.New("watch root reconciliation stopped after another source vanished")
-		}
 	}
 	if len(wakePaths) > 0 && ctx.Err() == nil && !stats.Aborted {
 		wakeStats, wakeTombstoned, wakeErr := e.syncChangedPathsLocked(ctx, wakePaths)
@@ -4770,6 +4757,20 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		e.operationDiagnostics.active.Load().recordStats(titleStats)
 	}
 	return stats, tombstoned, eligibility, err
+}
+
+// forgetFileFailures drops a scan's failed files and their cached failures, so
+// the rescan reads them again and its result alone says which still fail. Past
+// the retry path limit the names are gone, so the earlier count stays.
+func (e *Engine) forgetFileFailures(ctx context.Context, stats *SyncStats) {
+	if stats.fileRetryOverflow {
+		return
+	}
+	for _, path := range stats.fileRetryPaths {
+		e.clearSkip(ctx, path)
+	}
+	stats.Failed -= stats.fileFailures
+	stats.fileFailures, stats.FileFailure, stats.fileRetryPaths = 0, "", nil
 }
 
 // ReconcileWatchRootsAfterLostEvents is the watcher-overflow entrypoint. It is
@@ -5084,18 +5085,15 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			break
 		}
 		op.setPhase("rehydration")
-		files, err := e.rehydrateReconciliationPage(
+		baselineTracker := newReconciliationBaselineTracker()
+		files, vanished, err := e.rehydrateReconciliationPage(
 			ctx, page, providers, force,
 		)
+		stats.vanishedSources = append(stats.vanishedSources, vanished...)
+		for _, source := range vanished {
+			baselineTracker.addFailedPath(source.FilePath)
+		}
 		if err != nil {
-			if missing, ok := errors.AsType[*vanishedReconciliationSourceError](err); ok {
-				for _, candidate := range page {
-					if candidate.Path == missing.path {
-						stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
-					}
-				}
-				break
-			}
 			stats.Aborted = ctx.Err() != nil
 			stats.providerFailures++
 			retErr = err
@@ -5108,7 +5106,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		if verifiedPass != 0 {
 			e.markVerifiedDiscoveredSources(files)
 		}
-		baselineTracker := newReconciliationBaselineTracker()
 		pageCtx := context.WithValue(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
@@ -5140,14 +5137,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 				),
 				cleanupErr,
 			)
-			break
-		}
-		if len(stats.vanishedSources) > 0 {
-			if err := e.revokeRejectedReconciliationBaselines(ctx, baselineTracker.listRejected(), baselineTracker.listRejectedExactOwnerships()); err != nil {
-				stats.RecordFailed()
-				stats.Aborted = true
-				retErr = err
-			}
 			break
 		}
 		authority := newReconciliationAuthority(authoritativeProviders, providers, completedScopes, spool)
@@ -5283,7 +5272,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		}
 	}
 	canTombstoneCompletedScopes :=
-		retErr == nil && len(stats.vanishedSources) == 0 &&
+		retErr == nil &&
 			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
@@ -6365,24 +6354,21 @@ func (e *Engine) markVanishedSourcesMissing(ctx context.Context, agent string, r
 	return errors.Join(err, e.revokeRejectedReconciliationBaselines(ctx, nil, rejected))
 }
 
-type vanishedReconciliationSourceError struct{ path string }
-
-func (e *vanishedReconciliationSourceError) Error() string {
-	return "reconciliation source vanished: " + e.path
-}
-
+// rehydrateReconciliationPage returns the page's loaded files and the
+// candidates whose files are gone.
 func (e *Engine) rehydrateReconciliationPage(
 	ctx context.Context, page []reconciliationCandidate,
 	providers map[parser.AgentType]parser.Provider,
 	force bool,
-) ([]parser.DiscoveredFile, error) {
+) ([]parser.DiscoveredFile, []db.SessionSourcePath, error) {
 	e.refreshReconciliationPageContainerCaptures(page)
 	files := make([]parser.DiscoveredFile, 0, len(page))
+	var vanished []db.SessionSourcePath
 	for _, candidate := range page {
 		forceCandidate := force
 		provider := providers[candidate.Provider]
 		if provider == nil {
-			return nil, fmt.Errorf("rehydrate %s source: provider unavailable", candidate.Provider)
+			return nil, nil, fmt.Errorf("rehydrate %s source: provider unavailable", candidate.Provider)
 		}
 		if resolver, ok := provider.(parser.ReconciliationSourceResolver); ok {
 			var source parser.SourceRef
@@ -6399,7 +6385,7 @@ func (e *Engine) rehydrateReconciliationPage(
 				)
 			}
 			if err != nil {
-				return nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
+				return nil, nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
 			}
 			if found && reconciliationSourceIdentity(candidate.Provider, source) == candidate.Identity {
 				if e.applyReconciliationSourceStateIfValid(ctx,
@@ -6430,7 +6416,7 @@ func (e *Engine) rehydrateReconciliationPage(
 			Path: candidate.Path, EventKind: "write", WatchRoot: candidate.WatchRoot,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
+			return nil, nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
 		}
 		var matched *parser.SourceRef
 		for i := range sources {
@@ -6442,9 +6428,10 @@ func (e *Engine) rehydrateReconciliationPage(
 		}
 		if matched == nil {
 			if e.sourcePathMissing(parser.DiscoveredFile{Path: candidate.Path}) {
-				return nil, &vanishedReconciliationSourceError{path: candidate.Path}
+				vanished = append(vanished, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
+				continue
 			}
-			return nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
+			return nil, nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
 		}
 		source := *matched
 		_ = e.applyReconciliationSourceStateIfValid(ctx,
@@ -6471,7 +6458,7 @@ func (e *Engine) rehydrateReconciliationPage(
 		e.noteSQLiteContainerDiscovery(membershipFile)
 		files = append(files, file)
 	}
-	return files, nil
+	return files, vanished, nil
 }
 
 // refreshReconciliationPageContainerCaptures invalidates SQLite container
@@ -7233,7 +7220,7 @@ func (e *Engine) syncAllLocked(
 		(pendingUpgrade || (since.IsZero() && scope == nil && e.soleArchiveWriter.Load())) {
 		writeMode = syncWriteBatched
 	}
-	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true}
+	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true || pendingUpgrade}
 	if writeTurnFrom(ctx) != nil {
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}
@@ -7556,14 +7543,7 @@ func (e *Engine) recoverVanishedAgent(ctx context.Context, agent parser.AgentTyp
 	ctx = context.WithValue(ctx, recoveryAttemptKey{}, true)
 	ctx = context.WithValue(ctx, recoveryMissingSourcesKey{}, &recoveryMissingSources{agent: string(agent), roots: roots, stats: stats})
 	recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, agent, roots, false, false, nil)
-	if len(recovered.vanishedSources) > 0 {
-		recovered.Aborted = true
-		err = errors.New("watch root reconciliation stopped after another source vanished")
-		if e.onRebuildDeferred != nil && ctx.Err() == nil {
-			e.onRebuildDeferred(WatchBatch{FullSync: true})
-		}
-	}
-	if recovered.Failed > 0 {
+	if recovered.Failed > 0 && (!recovered.OnlyFileFailures() || ctx.Value(startupReconciliationKey{}) == true) {
 		recovered.Aborted = true
 	}
 	incomplete, deferredOnly := err.(*incompleteReconciliationError) //nolint:errorlint // Only a direct deferred error is retryable here.
@@ -9567,6 +9547,9 @@ func (e *Engine) collectAndBatchWithOptions(
 			if options.skipVanishedSources && errors.Is(r.err, os.ErrNotExist) && e.sourcePathMissing(parser.DiscoveredFile{Path: r.path}) {
 				stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(r.agent), FilePath: r.path})
 				stats.RecordSkip()
+				if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
+					tracker.addFailedPath(r.path)
+				}
 				e.noteSQLiteContainerResult(r.containerResultPath(), false)
 				r.releaseAll()
 				maybeLogProgress(i + 1)
@@ -9584,10 +9567,7 @@ func (e *Engine) collectAndBatchWithOptions(
 				stats.retainFailedPath(r.path)
 			}
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
-				if tracker.failedPaths == nil {
-					tracker.failedPaths = make(map[string]struct{})
-				}
-				tracker.failedPaths[r.path] = struct{}{}
+				tracker.addFailedPath(r.path)
 			}
 			if r.sourceCwdChanged && e.deferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)

@@ -19,8 +19,9 @@ import (
 // complete message set to store, the computed signal values,
 // and the data version to stamp after messages are written.
 type SessionBatchWrite struct {
-	artifactImport bool
-	CodexForkState *CodexForkState
+	artifactImport          bool
+	ExternalParentSessionID *string
+	CodexForkState          *CodexForkState
 	// StagedToolKeys maps final occurrence keys back to the parsed scratch keys.
 	StagedToolKeys    map[string]string
 	ArchiveProvenance *ArchiveSessionProvenance
