@@ -425,12 +425,13 @@ func dropEmptyChatGPTReplies(msgs []ParsedMessage) ([]ParsedMessage, []ParsedMes
 }
 
 func chatGPTRequest(msg *chatGPTMessage, content string) ParsedToolCall {
-	if msg.Content.ContentType == "code" {
+	switch msg.Content.ContentType {
+	case "code":
 		if msg.Recipient == "python" || msg.Recipient == "python_user_visible" {
 			return chatGPTProgram(msg.Content.Text)
 		}
 		content = msg.Content.Text
-	} else if msg.Content.ContentType == "text" {
+	case "text":
 		// Prose normalization can turn curly quotes into unescaped JSON quotes.
 		if raw := assembleFallbackParts(msg.Content.Parts); raw != "" {
 			content = raw

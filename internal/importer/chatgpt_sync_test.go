@@ -54,6 +54,7 @@ func TestChatGPTRecoverToolRequests(t *testing.T) {
 	detail = strings.Replace(detail, `"content":{"content_type":"text","parts":["User`, `"recipient":"bio","content":{"content_type":"text","parts":["User`, 1)
 	for _, mode := range []string{"import", "sync"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newChatGPTReplaceFixture(t, old)
 			ctx := t.Context()
 			if mode == "import" {

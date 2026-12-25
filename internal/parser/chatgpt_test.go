@@ -132,6 +132,7 @@ func TestParseChatGPTConversation_AssistantCodeRecipient(t *testing.T) {
 	t.Parallel()
 	for _, recipient := range []string{"python", "python_user_visible", "python_other", "all", ""} {
 		t.Run(recipient, func(t *testing.T) {
+			t.Parallel()
 			data := `{"conversation_id":"run","current_node":"out","mapping":{
 				"code":{"id":"code","children":["out"],"message":{"author":{"role":"assistant"},
 					"recipient":"` + recipient + `","content":{"content_type":"code","text":"print(42)"}}},
