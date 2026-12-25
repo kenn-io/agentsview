@@ -341,7 +341,7 @@ describe("UsageSummaryCards", () => {
   );
 
   it.each(["a free project is selected", "the selected days lack the unpriced model"])(
-    "keeps the range's partial credits note when %s",
+    "keeps the Copilot credits card without a partial note when %s",
     async (situation) => {
       const range = summary();
       range.to = "2026-07-03";
@@ -361,11 +361,14 @@ describe("UsageSummaryCards", () => {
       await tick();
 
       expect(cardValue("Copilot AI Credits")).toBe("0");
-      expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview");
+      expect(cardSub("Copilot AI Credits")).toBeUndefined();
+      expect(cardFor("Copilot AI Credits")?.closest(".stat-card")?.classList).not.toContain(
+        "sub-two-lines",
+      );
     },
   );
 
-  it("names each unpriced model once when the selection and range share one", async () => {
+  it("notes only the selection's unpriced Copilot models", async () => {
     const range = summary();
     range.totals.copilotUnpricedModels = ["demo-preview", "demo-mini"];
     const selection = summary();
@@ -376,7 +379,7 @@ describe("UsageSummaryCards", () => {
     component = mount(UsageSummaryCards, { target: document.body });
     await tick();
 
-    expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview, demo-mini");
+    expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-mini");
   });
 
   it("labels uncached input and adds total input", async () => {
