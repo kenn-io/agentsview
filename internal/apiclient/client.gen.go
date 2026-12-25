@@ -37215,22 +37215,23 @@ func (s SyncStatusResponse) Validate() error {
 }
 
 type SyncSyncStats struct {
-	Aborted        *bool                   `json:"aborted,omitempty"`
-	Anomalies      *SyncAnomalyStats       `json:"anomalies,omitempty"`
-	ChangesOnly    *bool                   `json:"changes_only,omitempty"`
-	CwdUpdated     *int64                  `json:"cwd_updated,omitempty"`
-	Failed         int64                   `json:"failed"`
-	LinksPending   *bool                   `json:"links_pending,omitempty"`
-	LinksUpdated   *int64                  `json:"links_updated,omitempty"`
-	OrphanedCopied *int64                  `json:"orphaned_copied,omitempty"`
-	RebuildPhases  []SyncRebuildPhaseStats `json:"rebuild_phases,omitempty"`
-	RebuildRefused *string                 `json:"rebuild_refused,omitempty"`
-	Skipped        int64                   `json:"skipped"`
-	Synced         int64                   `json:"synced"`
-	TitlesUpdated  *int64                  `json:"titles_updated,omitempty"`
-	Tombstoned     *int64                  `json:"tombstoned,omitempty"`
-	TotalSessions  int64                   `json:"total_sessions"`
-	Warnings       []string                `json:"warnings,omitempty"`
+	Aborted          *bool                   `json:"aborted,omitempty"`
+	Anomalies        *SyncAnomalyStats       `json:"anomalies,omitempty"`
+	ChangesOnly      *bool                   `json:"changes_only,omitempty"`
+	CwdUpdated       *int64                  `json:"cwd_updated,omitempty"`
+	Failed           int64                   `json:"failed"`
+	LinksPending     *bool                   `json:"links_pending,omitempty"`
+	LinksUpdated     *int64                  `json:"links_updated,omitempty"`
+	OrphanedCopied   *int64                  `json:"orphaned_copied,omitempty"`
+	RebuildPhases    []SyncRebuildPhaseStats `json:"rebuild_phases,omitempty"`
+	RebuildRefused   *string                 `json:"rebuild_refused,omitempty"`
+	RescanLostSource *bool                   `json:"rescan_lost_source,omitempty"`
+	Skipped          int64                   `json:"skipped"`
+	Synced           int64                   `json:"synced"`
+	TitlesUpdated    *int64                  `json:"titles_updated,omitempty"`
+	Tombstoned       *int64                  `json:"tombstoned,omitempty"`
+	TotalSessions    int64                   `json:"total_sessions"`
+	Warnings         []string                `json:"warnings,omitempty"`
 }
 
 func (s SyncSyncStats) Validate() error {

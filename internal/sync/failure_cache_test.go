@@ -1256,6 +1256,43 @@ func TestReconcileVanishedSourceKeepsSurvivingCopyRecoverable(t *testing.T) {
 	}
 }
 
+func TestResyncLostRescanQueuesFullSync(t *testing.T) {
+	t.Parallel()
+	for _, accept := range []bool{true, false} {
+		t.Run(fmt.Sprintf("accept=%t", accept), func(t *testing.T) {
+			t.Parallel()
+			fixture := newStartupRebuildFixture(t, parser.AgentClaude)
+			var copies []string
+			for i, project := range []string{"project-a", "project-b", "project-c"} {
+				path := writeClaudeProjectSession(t, fixture.root, project, "session")
+				modified := time.Unix(int64(300-100*i), 0)
+				require.NoError(t, os.Chtimes(path, modified, modified))
+				copies = append(copies, path)
+			}
+			writeClaudeProjectSession(t, fixture.root, "project-d", "other")
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			vanishing := &rebuildVanishingFactory{ProviderFactory: factory, first: copies[0], second: copies[1]}
+			fixture.config.ProviderFactories = []parser.ProviderFactory{vanishing}
+			var queued []WatchBatch
+			fixture.config.OnRebuildDeferred = func(batch WatchBatch) bool {
+				queued = append(queued, batch)
+				return accept
+			}
+			engine := fixture.start(t)
+
+			stats := engine.ResyncAll(WithStartupReconciliation(t.Context()), nil)
+
+			require.Equal(t, int32(2), vanishing.passes.Load())
+			require.NoFileExists(t, copies[1])
+			require.FileExists(t, copies[2])
+			assert.True(t, stats.ArchiveRebuilt, "%+v", stats)
+			assert.Equal(t, !accept, stats.Aborted, "%+v", stats)
+			assert.Equal(t, []WatchBatch{{FullSync: true}}, queued)
+		})
+	}
+}
+
 type rebuildVanishingFactory struct {
 	parser.ProviderFactory
 	first, second string

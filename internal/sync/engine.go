@@ -3149,14 +3149,14 @@ func (e *Engine) resyncAllWithOptionsLocked(
 	if err := e.ResetCachesAfterSwap(ctx); err != nil {
 		log.Printf("resync: reset caches after swap: %v", err)
 	}
-	e.NotifyRebuildDeferred(stats)
+	e.NotifyRebuildDeferred(&stats)
 	e.setLastSyncStats(stats)
 	return stats, nil
 }
 
 // NotifyRebuildDeferred hands installed rebuild retry work to the watcher.
-func (e *Engine) NotifyRebuildDeferred(stats SyncStats) {
-	if stats.ArchiveRebuilt && stats.Deferred > 0 && e.onRebuildDeferred != nil {
+func (e *Engine) NotifyRebuildDeferred(stats *SyncStats) {
+	if stats.ArchiveRebuilt && e.QueueLostRescan(stats) && stats.Deferred > 0 && e.onRebuildDeferred != nil {
 		e.onRebuildDeferred(stats.DeferredRetryBatch())
 	}
 }
@@ -4759,21 +4759,35 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	return stats, tombstoned, eligibility, err
 }
 
+// QueueLostRescan queues the full sync a rescan asked for. A refused queue
+// aborts the pass. A process without a queue keeps the request in stats for its
+// parent.
+func (e *Engine) QueueLostRescan(stats *SyncStats) bool {
+	if !stats.RescanLostSource || e.onRebuildDeferred == nil {
+		return true
+	}
+	if !e.onRebuildDeferred(WatchBatch{FullSync: true}) {
+		stats.Aborted = true
+		return false
+	}
+	stats.RescanLostSource = false
+	return true
+}
+
 // reconcileScanLocked runs one scan. When the rescan after a deletion loses a
-// file too, another copy of that session may be unread, so it queues a full
-// sync. A refused queue fails the pass. A process without a queue has nowhere
-// to send it, so its pass still completes.
+// file too, another copy of that session may be unread, so it asks for a full
+// sync.
 func (e *Engine) reconcileScanLocked(
 	ctx context.Context, plans []providerReconciliationPlan, fullCoverage, force bool,
 	onProgress ProgressFunc,
 ) (SyncStats, ReconciliationMetrics, int, passEpilogueEligibility, []string, error) {
 	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
-	if ctx.Value(recoveryAttemptKey{}) != nil && len(stats.vanishedSources) > 0 &&
-		e.onRebuildDeferred != nil && !e.onRebuildDeferred(WatchBatch{FullSync: true}) {
-		stats.Aborted = true
+	scanned := new(stats) // A pointer to stats itself trips nilaway.
+	scanned.RescanLostSource = ctx.Value(recoveryAttemptKey{}) != nil && len(stats.vanishedSources) > 0
+	if !e.QueueLostRescan(scanned) {
 		err = errors.Join(err, errors.New("watch root reconciliation could not queue a full sync after a rescan lost a source"))
 	}
-	return stats, metrics, tombstoned, eligibility, wakePaths, err
+	return *scanned, metrics, tombstoned, eligibility, wakePaths, err
 }
 
 // forgetFileFailures drops a scan's failed files and their cached failures, so
@@ -6825,7 +6839,7 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.TitlesUpdated += src.TitlesUpdated
 	dst.LinksUpdated += src.LinksUpdated
 	dst.placeholdersDeleted += src.placeholdersDeleted
-	dst.Aborted = dst.Aborted || src.Aborted
+	dst.Aborted, dst.RescanLostSource = dst.Aborted || src.Aborted, dst.RescanLostSource || src.RescanLostSource
 	dst.mergeCauses(src)
 	mergeDeferredPathCounts(dst, src)
 	if !dst.deferredRetryOverflow {
