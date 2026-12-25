@@ -1042,27 +1042,42 @@ func redactCopiedToolUseRenderingsTx(
 	return nil
 }
 
+// copiedRendering is text a copied message may keep. A complete one can be
+// followed by further lines.
+type copiedRendering struct {
+	full     string
+	complete bool
+}
+
+func copiedCallRenderings(content string, call ToolCall) []copiedRendering {
+	var known []copiedRendering
+	// A header naming only the tool holds no arguments, even after an earlier
+	// rebuild dropped the input. Codex puts a private summary or query under
+	// its "Tool" headers, so those do not count.
+	header := parser.CortexRedactedToolUseRendering(call.Category, call.ToolName)
+	if call.ToolName != "" && !strings.HasPrefix(header, "[Tool:") {
+		known = append(known, copiedRendering{full: header, complete: true})
+	}
+	if full, redacted := toolUseRenderingToReplace(content, call); full != "" {
+		path := parser.ResolveFilePathFromJSON(call.InputJSON)
+		known = append(known, copiedRendering{
+			full:     full,
+			complete: full != redacted || path != "" && strings.Contains(full, path),
+		})
+	}
+	return known
+}
+
 // Copied rows lack exact rendering boundaries. Event summaries (for example
 // Codex and OpenHands) are not part of input_json and cannot be regenerated.
 // Keep exact renderings on the normal replacement path; for an unrecognized
 // rendering, retain preceding prose and the tool label, discarding the tail
 // because arguments and subsequent prose cannot be separated reliably.
 func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) string {
-	type knownRendering struct {
-		full     string
-		complete bool
-	}
-	var known []knownRendering
+	var known []copiedRendering
 	labels := make(map[string]bool)
 	for _, call := range calls {
-		full, redacted := toolUseRenderingToReplace(content, call)
-		if full != "" {
-			path := parser.ResolveFilePathFromJSON(call.InputJSON)
-			known = append(known, knownRendering{
-				full:     full,
-				complete: full != redacted || path != "" && strings.Contains(full, path),
-			})
-		}
+		known = append(known, copiedCallRenderings(content, call)...)
 		labels[call.Category], labels[call.ToolName] = true, true
 		for _, pair := range parser.ToolUseRenderingCandidates("", call.Category, call.ToolName, "{}") {
 			if inside, ok := strings.CutPrefix(pair.Full, "["); ok {
@@ -1072,7 +1087,7 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 			}
 		}
 	}
-	slices.SortFunc(known, func(a, b knownRendering) int {
+	slices.SortFunc(known, func(a, b copiedRendering) int {
 		return cmp.Compare(len(b.full), len(a.full))
 	})
 	for offset := 0; offset < len(content); {

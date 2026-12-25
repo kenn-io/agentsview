@@ -763,6 +763,16 @@ func TestCopiedTranscriptsDropUnrecoverableToolText(t *testing.T) {
 			want: "Reading.\n[Read: read_file]\nThe file is fine.",
 		},
 		{
+			// An earlier rebuild already dropped the input.
+			name: "antigravity-nameless-read-again", agent: "antigravity-cli", version: 105,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content:   "Reading.\n[Read: read_file]\nThe file is fine.",
+				ToolCalls: []ToolCall{{ToolName: "read_file", Category: "Read"}},
+			},
+			want: "Reading.\n[Read: read_file]\nThe file is fine.",
+		},
+		{
 			name: "legacy-codex", agent: "codex", version: 104,
 			message: Message{Role: "user", Model: "model-a", Content: "unpaired agent result"},
 		},
