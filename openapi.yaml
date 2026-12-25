@@ -13798,12 +13798,12 @@ paths:
           schema:
             description: Comma-separated opaque project keys to leave out
             type: string
-        - description: Part of a branch name; ignores letter case and accents
+        - description: Part of a branch name; ignores letter case and, except on PostgreSQL and CockroachDB, accents
           explode: false
           in: query
           name: search
           schema:
-            description: Part of a branch name; ignores letter case and accents
+            description: Part of a branch name; ignores letter case and, except on PostgreSQL and CockroachDB, accents
             type: string
         - description: Maximum number of branch names
           explode: false

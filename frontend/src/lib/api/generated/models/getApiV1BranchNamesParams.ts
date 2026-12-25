@@ -33,7 +33,7 @@ export type GetApiV1BranchNamesParams = {
    */
   exclude_project_key?: string;
   /**
-   * Part of a branch name; ignores letter case and accents
+   * Part of a branch name; ignores letter case and, except on PostgreSQL and CockroachDB, accents
    */
   search?: string;
   /**
