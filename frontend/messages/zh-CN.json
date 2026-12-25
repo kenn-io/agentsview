@@ -1792,7 +1792,7 @@
   "import_refusal_transient": "无法导入。请重试。",
   "import_replace": "替换",
   "import_replace_aria": "替换 {title}",
-  "import_replace_note": "“替换”会导入文件中的版本，并将存档中的版本移至回收站。",
+  "import_replace_note": "存档中的版本将移至回收站。",
   "insights_page_all_agents": "全部代理",
   "insights_page_template_prompt_maturity": "提示词成熟度",
   "insights_page_template_context_setup": "上下文配置",

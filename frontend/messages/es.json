@@ -1884,7 +1884,7 @@
   "import_refusal_transient": "No se pudo importar. Vuelve a intentarlo.",
   "import_replace": "Reemplazar",
   "import_replace_aria": "Reemplazar {title}",
-  "import_replace_note": "Reemplazar importa la copia del archivo subido y mueve la archivada a la papelera.",
+  "import_replace_note": "La copia archivada se mueve a la papelera.",
   "insights_page_all_agents": "Todos los agentes",
   "insights_page_template_prompt_maturity": "Madurez de los prompts",
   "insights_page_template_context_setup": "Preparación del contexto",

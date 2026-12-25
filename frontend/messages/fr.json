@@ -1902,7 +1902,7 @@
   "import_refusal_transient": "Import impossible. Réessayez.",
   "import_replace": "Remplacer",
   "import_replace_aria": "Remplacer {title}",
-  "import_replace_note": "Remplacer importe la copie du fichier et déplace la copie archivée vers la corbeille.",
+  "import_replace_note": "La copie archivée est déplacée vers la corbeille.",
   "insights_page_all_agents": "Tous les agents",
   "insights_page_template_prompt_maturity": "Maturité des prompts",
   "insights_page_template_context_setup": "Mise en place du contexte",
