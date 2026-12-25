@@ -209,6 +209,16 @@ func runServeStatus(ctx context.Context, cfg config.Config) {
 		return
 	}
 	fmt.Println("No agentsview server is running.")
+	writeStoppedServeLog(os.Stdout, cfg.DataDir)
+}
+
+// writeStoppedServeLog names serve.log when a background start has left one, so
+// someone whose service has since died can find out why.
+func writeStoppedServeLog(w io.Writer, dataDir string) {
+	path := serveLogPath(dataDir)
+	if _, err := os.Stat(path); err == nil {
+		fmt.Fprintf(w, "Logs: %s\n", path)
+	}
 }
 
 // codexCloudStatusTimeout bounds the codex-cloud status request.

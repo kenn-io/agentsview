@@ -135,9 +135,9 @@ agentsview replica clickhouse service install
 agentsview replica clickhouse serve
 ```
 
-This command opens the read-only web UI at `http://127.0.0.1:8080`, backed
-entirely by ClickHouse. It does not use local SQLite or file watching, and its
-session UI and APIs do not accept session uploads.
+Open the URL it prints, usually `http://127.0.0.1:8080`, to use the read-only
+web UI, backed entirely by ClickHouse. The server does not use local SQLite or
+file watching, and its session UI and APIs do not accept session uploads.
 
 ______________________________________________________________________
 
@@ -398,7 +398,7 @@ To set it up from the CLI instead, follow these steps:
    because `serve` embeds queries at search time.
 
     ```bash
-    agentsview replica clickhouse serve --no-browser
+    agentsview replica clickhouse serve
     ```
 
     The startup log contains

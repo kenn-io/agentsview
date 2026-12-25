@@ -399,7 +399,7 @@ func TestFrictionRunRouteReportsBuiltDaysWithStaleDay(t *testing.T) {
 		dbtest.SeedSession(t, te.db, id, "proj", func(s *db.Session) { s.EndedAt = &ended })
 	}
 	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "newer", db.SessionSignalUpdate{
-		Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v10", Hash: "h"},
+		Friction: &db.SessionFrictionUpdate{RulesVersion: "friction-v100", Hash: "h"},
 	}))
 
 	w := te.post(t, "/api/v1/friction/run", `{}`)

@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/friction"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // FrictionFinding is one persisted friction detection. Rows
@@ -385,7 +385,7 @@ func (db *DB) MarkFrictionBackfill(
 ) error {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	lastErr = stringutil.SafeTruncate(lastErr, 1024)
+	lastErr = textcut.PrefixBytes(lastErr, 1024)
 	_, err := db.getWriter().Exec(ctx, `
 		INSERT INTO background_migrations (
 			name, state, total_items, completed_items, last_error,

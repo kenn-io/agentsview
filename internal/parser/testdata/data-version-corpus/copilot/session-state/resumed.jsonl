@@ -1,0 +1,5 @@
+{"type":"session.start","timestamp":"2026-09-01T10:00:00Z","data":{"sessionId":"resumed"}}
+{"type":"user.message","timestamp":"2026-09-01T10:00:01Z","data":{"content":"Hello"}}
+{"type":"assistant.message","timestamp":"2026-09-01T10:00:02Z","data":{"content":"First","model":"claude-sonnet-4.6"}}
+{"type":"session.shutdown","timestamp":"2026-09-01T10:00:03Z","data":{"totalNanoAiu":150000000,"modelMetrics":{"claude-sonnet-4.6":{"usage":{"outputTokens":100}}}}}
+{"type":"assistant.message","timestamp":"2026-09-02T10:00:01Z","data":{"content":"Later","model":"claude-sonnet-4.6","outputTokens":10000}}

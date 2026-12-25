@@ -112,10 +112,18 @@ The installer detects your OS and architecture, downloads the latest release
 from GitHub Releases, verifies the SHA-256 checksum, and installs the binary.
 
 On macOS and Linux, it installs to `/usr/local/bin` when that directory is
-writable, or `~/.local/bin` otherwise. Follow the installer's `PATH`
-instructions and run `command -v agentsview` to check which binary your shell
-uses. If the standalone CLI and bundled CLI live in different directories, put
-the standalone install directory first in `PATH` to select it.
+writable, or `~/.local/bin` otherwise. If the install directory isn't in `PATH`, the installer adds it
+to your bash, zsh, or fish startup files. To leave those files alone, set
+`AGENTSVIEW_NO_MODIFY_PATH=1`:
+
+```bash
+curl -fsSL https://agentsview.io/install.sh | AGENTSVIEW_NO_MODIFY_PATH=1 bash
+```
+
+For the current terminal, or another shell, follow the installer's `PATH`
+instructions. Run `command -v agentsview` to check which binary your shell uses.
+If the standalone CLI and bundled CLI live in different directories, put the
+standalone install directory first in `PATH` to select it.
 
 !!! note
 
@@ -249,11 +257,10 @@ Running `agentsview serve`:
 1. Discovers and syncs sessions from all
    [supported agents](/docs/configuration/#session-discovery).
 1. Starts watching session directories for changes.
-1. Launches the web UI at `http://127.0.0.1:8080`.
+1. Serves the web UI and prints its URL, usually `http://127.0.0.1:8080`.
 
-Open `http://127.0.0.1:8080` in your browser. Pass `--no-browser` to disable
-automatic browser launch. Alternatively, start the same server in the background
-so it can keep running after your shell exits:
+Open the printed URL in your browser. Alternatively, start the same
+server in the background so it can keep running after your shell exits:
 
 ```bash
 agentsview daemon start
@@ -306,7 +313,6 @@ Override the default port or host with flags:
 ```bash
 agentsview serve --port 9090
 agentsview serve --host 0.0.0.0 --port 3000
-agentsview serve --no-browser  # Disable browser auto-open
 agentsview serve --background --no-sync  # One-off flag-driven background run
 ```
 

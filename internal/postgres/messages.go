@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const attachToolCallBatchSize = 500
@@ -139,6 +140,9 @@ func (s *Store) getMessagesAroundAnchor(
 ) ([]db.Message, error) {
 	anchor := *w.Around
 	roleClause, roleArgs := pgRoleFilterClause(w.Roles, 4)
+	if w.ExcludeSystem {
+		roleClause += " AND is_system = FALSE AND " + db.PostgresSystemPrefixSQL("content", "role")
+	}
 	query := fmt.Sprintf(`
 		SELECT %s, w.*
 		FROM (
@@ -159,7 +163,7 @@ func (s *Store) getMessagesAroundAnchor(
 		pgMessageCols, roleClause, len(roleArgs)+4)
 	args := append([]any{sessionID, anchor, max(w.Before, 0)}, roleArgs...)
 	args = append(args, max(w.After, 0))
-	msgs, err := db.QueryMessagesWithRevision(ctx, s.pg.QueryContext, scanPGMessages, w.ObservedRevision, query, args...)
+	msgs, err := db.QueryMessagesWithRevision(ctx, s.pg.QueryContext, scanPGMessages, w.ObservedRevision, s.latin1SearchSQL(query), args...)
 	if err != nil {
 		return nil, fmt.Errorf("querying around-window messages: %w", err)
 	}
@@ -523,12 +527,13 @@ func searchRowsTail(orderBy string) string {
 					WHEN s.first_message ILIKE '%' || $1 || '%' ESCAPE E'\\'
 					THEN COALESCE(s.first_message, '')
 					ELSE COALESCE(s.display_name, s.session_name, s.first_message, '') END
-			ELSE CASE WHEN POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) > 100
-				THEN '...' || SUBSTRING(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text)
-					FROM GREATEST(1, POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) - 50) FOR 200) || '...'
-				ELSE SUBSTRING(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text) FROM 1 FOR 200)
-					|| CASE WHEN LENGTH(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text)) > 200 THEN '...' ELSE '' END
-			END END AS snippet, 1.0 AS rank, p.match_pos
+			ELSE SUBSTRING(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text)
+				FROM CASE WHEN POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) > 100
+					THEN POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) - 82
+					ELSE 1 END
+				FOR 233)
+			END AS snippet, 1.0 AS rank, p.match_pos,
+			CASE WHEN POSITION(LOWER($2) IN LOWER(COALESCE(CASE WHEN m.role = 'user' THEN COALESCE(m.dialogue_text, m.content) ELSE m.content END, it.text))) > 100 THEN 32 ELSE 0 END AS snippet_lead
 		FROM page p
 		JOIN sessions s ON s.id = p.session_id
 		LEFT JOIN messages m ON p.kind = 'message' AND m.session_id = p.session_id AND m.ordinal = p.ordinal
@@ -559,11 +564,11 @@ func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (db.SearchPage, error) {
 	for rows.Next() {
 		var r db.SearchResult
 		var endedAt *time.Time
-		var matchPos int
+		var matchPos, lead int
 		if err := rows.Scan(
 			&r.SessionID, &r.Project, &r.Agent, &r.Machine, &r.Name,
 			&endedAt, &r.Ordinal,
-			&r.Snippet, &r.Rank, &matchPos,
+			&r.Snippet, &r.Rank, &matchPos, &lead,
 		); err != nil {
 			return db.SearchPage{},
 				fmt.Errorf(
@@ -572,6 +577,15 @@ func scanSearchRows(rows *sql.Rows, f db.SearchFilter) (db.SearchPage, error) {
 		}
 		if endedAt != nil {
 			r.SessionEndedAt = FormatISO8601(*endedAt)
+		}
+		if r.Ordinal >= 0 { // name matches stay whole
+			window := stringutil.RuneWindow(r.Snippet, lead, 200)
+			if lead > 0 {
+				window = "..." + window + "..."
+			} else if len(window) < len(r.Snippet) {
+				window += "..."
+			}
+			r.Snippet = window
 		}
 		results = append(results, r)
 	}

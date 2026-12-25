@@ -2451,12 +2451,13 @@ func TestRunDaemonRemoteSyncJSONReturnsTopLevelErrorWithEarlierFailures(t *testi
 }
 
 func TestRunDaemonRemoteSyncJSONRejectsAbortedUnifiedRebuild(t *testing.T) {
+	message := agentsync.ErrUnifiedRebuildAborted.Error() + ": list s3://archive/claude: ExpiredToken"
 	ts := remoteSyncRouteTestServer(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, err := io.WriteString(w, `{
 			"local_stats":{"aborted":true},
 			"failures":[],
-			"error":"`+agentsync.ErrUnifiedRebuildAborted.Error()+`"
+			"error":"`+message+`"
 		}`)
 		if !assert.NoError(t, err) {
 			return
@@ -2469,6 +2470,7 @@ func TestRunDaemonRemoteSyncJSONRejectsAbortedUnifiedRebuild(t *testing.T) {
 	)
 
 	require.ErrorIs(t, err, agentsync.ErrUnifiedRebuildAborted)
+	require.EqualError(t, err, message)
 	assert.Empty(t, failures)
 }
 
@@ -2525,21 +2527,24 @@ func TestRunDaemonRemoteSyncSSERejectsAbortedUnifiedRebuild(t *testing.T) {
 func TestRunDaemonRemoteSyncReportsWhyUnifiedRebuildAborted(t *testing.T) {
 	t.Parallel()
 	const reason = `sync source "alpha" did not finish: the rebuild found no session files`
+	const s3Suffix = `; S3 listing failed: list s3://bucket/claude: 403`
 	base := agentsync.ErrUnifiedRebuildAborted.Error()
 	for _, tc := range []struct {
 		name     string
+		errText  string
 		warnings []string
 		want     string
 	}{
-		{"rebuild reason", []string{"an earlier warning", "resync aborted: " + reason}, base + ": " + reason},
-		{"unrelated warning", []string{"skipping claude: permission denied"}, base},
+		{"rebuild reason", base, []string{"an earlier warning", "resync aborted: " + reason}, base + ": " + reason},
+		{"rebuild reason with s3 listing failure", base + s3Suffix, []string{"list s3://bucket/claude: 403", "resync aborted: " + reason}, base + ": " + reason + s3Suffix},
+		{"unrelated warning", base, []string{"skipping claude: permission denied"}, base},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			body, err := json.Marshal(map[string]any{
 				"local_stats": map[string]any{"aborted": true, "warnings": tc.warnings},
 				"failures":    []any{},
-				"error":       base,
+				"error":       tc.errText,
 				"error_code":  "unified_rebuild_aborted",
 			})
 			require.NoError(t, err)

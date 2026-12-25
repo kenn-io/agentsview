@@ -219,10 +219,11 @@ agentsview replica pg service install
 agentsview replica pg serve
 ```
 
-This opens the read-only web UI at `http://127.0.0.1:8080`, backed entirely by
-PostgreSQL. Source sessions stay in PostgreSQL, and Usage keeps a disposable
-local cache. The server does no file watching, and its session UI and APIs do
-not accept session uploads. A writable deployment can also expose the separate
+Open the URL it prints, usually `http://127.0.0.1:8080`, to use the read-only
+web UI, backed entirely by PostgreSQL. Source sessions stay in PostgreSQL, and
+Usage keeps a disposable local cache. The server does no file watching, and its
+session UI and APIs do not accept session uploads. A writable deployment can
+also expose the separate
 [hosted raw-sync control plane](/docs/hosted-raw-sync/#http-control-plane).
 
 ______________________________________________________________________
@@ -930,10 +931,12 @@ ______________________________________________________________________
 
 - **One-way sync.** Sessions flow from SQLite to PostgreSQL only. Changes in
   PostgreSQL do not propagate back to local machines.
-- **Permanent deletes not propagated.** Sessions you remove with
-  `agentsview session prune` are not deleted from PostgreSQL because the local
-  rows no longer exist at push time. Use a direct SQL DELETE to clean up
-  PostgreSQL if needed. Soft-deleted sessions (trash) sync normally.
+- **Permanent deletes reach PostgreSQL on the next push.** A push removes
+  sessions you deleted forever (Delete Forever, Empty Trash, or
+  `agentsview session prune`) from PostgreSQL, if this machine's archive pushed
+  them and they match the project filter. Another machine holding the same
+  session can still publish its own copy. Database backups are not erased.
+  Soft-deleted sessions (trash) sync normally.
 - **Schema compatibility.** Legacy `pg serve` applies pending schema migrations
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the

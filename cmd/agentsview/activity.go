@@ -13,7 +13,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
@@ -23,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 // ActivityReportConfig holds the flags for `agentsview activity report`.
@@ -627,18 +627,18 @@ func printActivityReportTo(w io.Writer, r activity.Report) {
 	printActivitySessions(w, r.BySession)
 }
 
-// printActivityTotals prints the totals block via a tabwriter.
+// printActivityTotals prints the totals block as a table.
 func printActivityTotals(writer io.Writer, t activity.Totals) {
-	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(w, "Active minutes\t%.1f\n", t.ActiveMinutes)
-	fmt.Fprintf(w, "Idle minutes\t%.1f\n", t.IdleMinutes)
-	fmt.Fprintf(w, "Agent minutes\t%.1f\n", t.AgentMinutes)
-	fmt.Fprintf(w, "Sessions\t%d (%d untimed)\n", t.Sessions, t.UntimedSessions)
-	fmt.Fprintf(w, "Distinct projects\t%d\n", t.DistinctProjects)
-	fmt.Fprintf(w, "Distinct models\t%d\n", t.DistinctModels)
-	fmt.Fprintf(w, "Output tokens\t%d\n", t.OutputTokens)
-	fmt.Fprintf(w, "Cost\t%s\n", fmtCost(t.Cost))
-	w.Flush()
+	_ = termtext.WriteTable(writer, [][]string{
+		{"Active minutes", fmt.Sprintf("%.1f", t.ActiveMinutes)},
+		{"Idle minutes", fmt.Sprintf("%.1f", t.IdleMinutes)},
+		{"Agent minutes", fmt.Sprintf("%.1f", t.AgentMinutes)},
+		{"Sessions", fmt.Sprintf("%d (%d untimed)", t.Sessions, t.UntimedSessions)},
+		{"Distinct projects", strconv.Itoa(t.DistinctProjects)},
+		{"Distinct models", strconv.Itoa(t.DistinctModels)},
+		{"Output tokens", strconv.Itoa(t.OutputTokens)},
+		{"Cost", fmtCost(t.Cost)},
+	})
 }
 
 // printActivityPeak prints peak concurrency and when it occurred, in loc.
@@ -655,12 +655,13 @@ func printKeyMinutes(writer io.Writer, label string, rows []activity.KeyMinutes)
 		fmt.Fprintln(writer)
 		return
 	}
-	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
+	var table [][]string
 	for _, row := range firstN(rows, 5) {
-		fmt.Fprintf(w, "  %s\t%.1f min\n",
-			sanitizeTerminal(row.Key), row.AgentMinutes)
+		table = append(table, []string{
+			"  " + row.Key, fmt.Sprintf("%.1f min", row.AgentMinutes),
+		})
 	}
-	w.Flush()
+	_ = termtext.WriteTable(writer, table)
 	fmt.Fprintln(writer)
 }
 
@@ -673,7 +674,7 @@ func printBranchKeyMinutes(
 		fmt.Fprintln(writer)
 		return
 	}
-	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
+	var table [][]string
 	for _, row := range firstN(rows, 5) {
 		branch := row.Branch
 		if branch == "" {
@@ -683,9 +684,11 @@ func printBranchKeyMinutes(
 		if row.Project != "" {
 			key = row.Project + "/" + branch
 		}
-		fmt.Fprintf(w, "  %s\t%.1f min\n", sanitizeTerminal(key), row.AgentMinutes)
+		table = append(table, []string{
+			"  " + key, fmt.Sprintf("%.1f min", row.AgentMinutes),
+		})
 	}
-	w.Flush()
+	_ = termtext.WriteTable(writer, table)
 	fmt.Fprintln(writer)
 }
 
@@ -696,16 +699,15 @@ func printActivitySessions(writer io.Writer, rows []activity.SessionRow) {
 		fmt.Fprintln(writer, "  (none)")
 		return
 	}
-	w := tabwriter.NewWriter(writer, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "  TITLE\tPROJECT\tAGENT\tMINUTES\tCOST")
+	table := [][]string{{"  TITLE", "PROJECT", "AGENT", "MINUTES", "COST"}}
 	for _, s := range firstN(rows, 5) {
-		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n",
-			sanitizeTerminal(cmp.Or(s.Title, s.SessionID)), sanitizeTerminal(s.Project),
-			sanitizeTerminal(s.Agent),
+		table = append(table, []string{
+			"  " + cmp.Or(s.Title, s.SessionID), s.Project,
+			s.Agent,
 			fmtMinutes(s.AgentMinutes), fmtCost(s.Cost),
-		)
+		})
 	}
-	w.Flush()
+	_ = termtext.WriteTable(writer, table)
 }
 
 func firstN[T any](rows []T, n int) []T {

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -341,6 +342,7 @@ func TestGenerateInsight_Validation(t *testing.T) {
 		wantBody string
 	}{
 		{"InvalidType", `{"type":"bad","date_from":"2025-01-15","date_to":"2025-01-15"}`, ""},
+		{"OmittedDates", `{"type":"daily_activity"}`, "invalid date_from"},
 		{"InvalidDateFrom", `{"type":"daily_activity","date_from":"bad","date_to":"2025-01-15"}`, "date_from"},
 		{"InvalidDateTo", `{"type":"daily_activity","date_from":"2025-01-15","date_to":"bad"}`, "date_to"},
 		{"DateToBeforeDateFrom", `{"type":"daily_activity","date_from":"2025-01-16","date_to":"2025-01-15"}`, "date_to must be"},
@@ -528,6 +530,45 @@ func TestGenerateInsight_SingleSessionUsesSessionPrompt(t *testing.T) {
 	assert.Equal(t, "2025-01-15", saved.DateFrom)
 	assert.Equal(t, "2025-01-15", saved.DateTo)
 	assert.Equal(t, "my-app", *saved.Project)
+}
+
+func TestGenerateInsight_SingleSessionDefaultDateUsesTimezone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, timezone, startedAt, want string
+	}{
+		{"west of UTC", "America/Los_Angeles", "2025-01-16T03:00:00Z", "2025-01-15"},
+		{"east of UTC", "Asia/Tokyo", "2025-01-15T20:00:00Z", "2025-01-16"},
+		{"no timezone", "", "2025-01-16T03:00:00Z", "2025-01-16"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			te := setupWithServerOpts(t, []server.Option{
+				server.WithGenerateFunc(func(
+					context.Context, string, string,
+				) (insight.Result, error) {
+					return insight.Result{Agent: "claude", Content: "analysis"}, nil
+				}),
+			})
+			te.seedSession(t, "session-1", "my-app", 2, func(s *db.Session) {
+				s.StartedAt = new(tc.startedAt)
+				s.EndedAt = new(tc.startedAt)
+			})
+
+			w := te.post(t, "/api/v1/insights/generate",
+				`{"type":"agent_analysis","session_id":"session-1","timezone":"`+
+					tc.timezone+`"}`)
+			assertStatus(t, w, http.StatusOK)
+			events := parseSSE(w.Body.String())
+			require.NotEmpty(t, events)
+			require.Equal(t, "done", events[len(events)-1].Event, w.Body.String())
+
+			var saved db.Insight
+			require.NoError(t, json.Unmarshal([]byte(events[len(events)-1].Data), &saved))
+			assert.Equal(t, tc.want, saved.DateFrom)
+			assert.Equal(t, tc.want, saved.DateTo)
+		})
+	}
 }
 
 func TestGenerateInsight_SingleSessionMissingSession(t *testing.T) {
@@ -1395,24 +1436,147 @@ func TestGenerateCannedInsight_NormalizesFocusBeforeCaching(t *testing.T) {
 	assertBodyContains(t, w, "cache_hit")
 }
 
-func TestGenerateInsight_ErrorMessageStripsStderr(t *testing.T) {
+func TestGenerateInsight_ErrorMessageStderr(t *testing.T) {
 	t.Parallel()
-	stubGen := func(
-		_ context.Context, _, _ string,
-	) (insight.Result, error) {
-		return insight.Result{}, errors.New("claude CLI failed: exit status 1\nstderr: some debug output")
+	// The odd length of the last line makes the cut split an "é".
+	long := "head\n" + strings.Repeat("é", 1000) + "\nError: not signed in."
+	tests := []struct {
+		name, err     string
+		want, notWant string
+	}{
+		{
+			name: "exit status keeps the reason",
+			err:  "copilot CLI failed: exit status 1\nstderr: Error: not signed in\nSign in with /login.",
+			want: `copilot CLI failed: exit status 1\nError: not signed in\nSign in with /login.`,
+		},
+		{
+			name:    "long stderr keeps only its end",
+			err:     "gemini failed: exit status 41\nstderr: " + long,
+			want:    `é\nError: not signed in.`,
+			notWant: "head",
+		},
+		{
+			name: "invalid UTF-8 is removed",
+			err:  "kiro-cli failed: exit status 1\nstderr: caf\xe9 not signed in",
+			want: `kiro-cli failed: exit status 1\ncaf not signed in`,
+		},
+		{
+			name:    "own reason drops stderr",
+			err:     "codex failed: exit status 1 (parse: codex: quota exceeded)\nstderr: some debug output",
+			want:    "quota exceeded",
+			notWant: "some debug output",
+		},
 	}
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithGenerateFunc(stubGen),
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			stubGen := func(
+				_ context.Context, _, _ string,
+			) (insight.Result, error) {
+				return insight.Result{}, errors.New(tt.err)
+			}
+			te := setupWithServerOpts(t, []server.Option{
+				server.WithGenerateFunc(stubGen),
+			})
 
-	w := te.post(t, "/api/v1/insights/generate",
-		`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`)
-	assertStatus(t, w, http.StatusOK)
-	body := w.Body.String()
-	require.Contains(t, body, "claude CLI failed: exit status 1")
-	require.NotContains(t, body, "some debug output",
-		"expected stderr to be stripped from client message")
+			w := te.post(t, "/api/v1/insights/generate",
+				`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`)
+			assertStatus(t, w, http.StatusOK)
+			body := w.Body.String()
+			require.Contains(t, body, tt.want)
+			if tt.notWant != "" {
+				require.NotContains(t, body, tt.notWant)
+			}
+		})
+	}
+}
+
+func TestGenerateInsight_ErrorMessageFromCLI(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake CLIs are shell scripts")
+	}
+	tests := []struct {
+		name, agent, script, want string
+	}{
+		{
+			name:   "color codes are dropped",
+			agent:  "kiro",
+			script: `printf '\033[31merror:\033[0m not signed in\n' >&2; exit 1`,
+			want:   `kiro-cli failed: exit status 1\nerror: not signed in`,
+		},
+		{
+			name:   "a raw line in stderr keeps what follows",
+			agent:  "kiro",
+			script: `printf 'request failed\nraw: {}\nquota exceeded\n' >&2; exit 1`,
+			want:   `kiro-cli failed: exit status 1\nrequest failed\nraw: {}\nquota exceeded`,
+		},
+		{
+			name:  "an empty Claude error result shows stderr",
+			agent: "claude",
+			script: `printf '[{"type":"result","is_error":true,"result":""}]'
+printf 'not signed in\n' >&2`,
+			want: `claude CLI failed with empty result\nnot signed in`,
+		},
+		{
+			name:   "an invalid byte leaves no color codes",
+			agent:  "kiro",
+			script: `printf 'caf\351\033[31m not signed in\n' >&2; exit 1`,
+			want:   `kiro-cli failed: exit status 1\ncaf not signed in`,
+		},
+		{
+			name:  "an unexplained Gemini stream error shows stderr",
+			agent: "gemini",
+			script: `printf '{"type":"error"}\n'
+printf 'not signed in\n' >&2; exit 1`,
+			want: `gemini failed: exit status 1 (parse: stream: stream error)\nnot signed in`,
+		},
+		{
+			name:  "an unexplained Codex failed turn shows stderr",
+			agent: "codex",
+			script: `printf '{"type":"turn.failed"}\n'
+printf 'not signed in\n' >&2; exit 1`,
+			want: `codex failed: exit status 1 (parse: codex: codex stream error)\nnot signed in`,
+		},
+		{
+			name:  "an unexplained Gemini error with exit 0 shows stderr",
+			agent: "gemini",
+			script: `printf '{"type":"error"}\n'
+printf 'not signed in\n' >&2`,
+			want: `parse gemini stream: stream: stream error\nnot signed in`,
+		},
+		{
+			name:  "an unexplained Codex error with exit 0 shows stderr",
+			agent: "codex",
+			script: `printf '{"type":"error"}\n'
+printf 'not signed in\n' >&2`,
+			want: `parse codex stream: codex: codex stream error\nnot signed in`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			bin := filepath.Join(t.TempDir(), tt.agent)
+			require.NoError(t, os.WriteFile(bin,
+				[]byte("#!/bin/sh\ncat >/dev/null\n"+tt.script+"\n"), 0o755))
+			stubGen := func(
+				ctx context.Context, _, prompt string, onLog insight.LogFunc,
+			) (insight.Result, error) {
+				return insight.GenerateStreamWithOptions(ctx, tt.agent, prompt, onLog,
+					insight.GenerateOptions{Agents: map[string]insight.AgentConfig{
+						tt.agent: {Binary: bin, AllowUnsafe: true},
+					}})
+			}
+			te := setupWithServerOpts(t, []server.Option{
+				server.WithGenerateStreamFunc(stubGen),
+			})
+
+			w := te.post(t, "/api/v1/insights/generate",
+				`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`)
+			assertStatus(t, w, http.StatusOK)
+			require.Contains(t, w.Body.String(), `"message":"`+tt.want+`"`)
+		})
+	}
 }
 
 func TestGenerateInsight_ErrorMessageStripsRaw(t *testing.T) {

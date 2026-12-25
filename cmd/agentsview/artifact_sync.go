@@ -24,8 +24,6 @@ import (
 
 var runArtifactSyncCLI = artifact.Sync
 
-const daemonArtifactExchangeResponseLimit = 1 << 20
-
 var daemonArtifactExchangeHTTPClient = newDaemonArtifactExchangeHTTPClient()
 
 func newDaemonArtifactExchangeHTTPClient() *http.Client {
@@ -190,7 +188,7 @@ func runDaemonArtifactExchange(
 
 	var result artifact.SyncResult
 	if err := json.UnmarshalRead(
-		io.LimitReader(response.Body, daemonArtifactExchangeResponseLimit+1),
+		response.Body,
 		&result,
 		json.RejectUnknownMembers(true),
 	); err != nil {
@@ -241,13 +239,16 @@ func runLocalAndArtifactFolderSync(
 		cfg.Full,
 	)
 	if err != nil {
-		return artifact.SyncResult{}, fmt.Errorf("local sync before artifact exchange: %w", errors.Join(stats.RebuildError(), err))
+		return artifact.SyncResult{}, errors.Join(
+			fmt.Errorf("local sync before artifact exchange: %w", errors.Join(stats.RebuildError(), err)),
+			stats.S3ListingError(),
+		)
 	}
 	result, err := runArtifactFolderSync(ctx, appCfg, database, cfg)
 	if err == nil {
 		printArtifactSyncSummary(os.Stdout, result)
 	}
-	return result, errors.Join(err, stats.RebuildError())
+	return result, errors.Join(err, stats.RebuildError(), stats.S3ListingError())
 }
 
 func artifactSyncForbiddenRoots(appCfg config.Config) []string {
@@ -331,6 +332,13 @@ func printArtifactSyncSummary(w io.Writer, result artifact.SyncResult) {
 		)
 	}
 	fmt.Fprintln(w)
+	for _, omission := range result.Omitted {
+		reason := omission.Reason
+		if omission.SessionID != "" {
+			reason = omission.SessionID + ": " + reason
+		}
+		fmt.Fprintf(w, "  Skipped %s\n", sanitizeTerminal(reason))
+	}
 	if result.More {
 		fmt.Fprintln(
 			w,

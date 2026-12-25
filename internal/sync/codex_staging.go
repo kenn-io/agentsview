@@ -887,6 +887,11 @@ func (s *codexStagingSink) stageForkCall(ctx context.Context, key string, call *
 			imagePolicy = config.ToolResultImagesDrop
 		}
 	}
+	// Source results were already dropped when they were staged; what
+	// reconciliation restores from the archive keeps its images.
+	if s.toolResultImages == config.ToolResultImagesDrop {
+		imagePolicy = config.ToolResultImagesKeep
+	}
 	for i := range call.ResultEvents {
 		event := &call.ResultEvents[i]
 		participates := strings.TrimSpace(event.Content) != ""

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatCount } from "../../utils/format.js";
+  import { formatCount, truncate } from "../../utils/format.js";
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import type { DbProjectAnalytics as ProjectAnalytics } from "../../api/generated/index.js";
@@ -44,11 +44,6 @@
 
   function barWidth(messages: number): number {
     return (messages / maxMessages) * 100;
-  }
-
-  function truncateName(name: string, max: number): string {
-    if (name.length <= max) return name;
-    return name.slice(0, max - 1) + "\u2026";
   }
 
   function handleClick(project: ProjectAnalytics) {
@@ -103,7 +98,7 @@
 
 {#snippet rowContent(project: ProjectAnalytics)}
   <span class="project-name" title={project.name} aria-hidden="true">
-    {truncateName(project.name, 24)}
+    {truncate(project.name, 24)}
   </span>
   <span class="bar-track" aria-hidden="true">
     <span

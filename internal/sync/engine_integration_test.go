@@ -17949,8 +17949,8 @@ func TestSyncSingleSessionWriteFailureStillRepairsFormerChild(t *testing.T) {
 	syncErr := env.engine.SyncSingleSession("agent-orcha")
 
 	require.ErrorContains(t, syncErr, "injected post-replacement failure")
-	assert.Equal(t, "agent-orchb", parentSessionIDOf(t, env, "agent-kid"),
-		"a later write failure must not skip repair after removing an edge")
+	assert.Equal(t, "agent-orcha", parentSessionIDOf(t, env, "agent-kid"),
+		"rolling back the Claude write must preserve the original spawn edge")
 }
 
 func TestSyncSingleSessionRepairFailurePersistsFormerChildForRetry(t *testing.T) {
@@ -18958,6 +18958,41 @@ func TestImageTextSurvivesFullResync(t *testing.T) {
 	}
 }
 
+func TestFullResyncKeepsSavedImagesUnderDrop(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+	ctx := t.Context()
+	env.writeClaudeSession(t, "test-proj", "present.jsonl", testjsonl.NewSessionBuilder().AddClaudeUser(tsEarly, "hello").AddClaudeAssistant(tsEarlyS5, "answer").String())
+	require.Equal(t, 1, env.engine.SyncAll(ctx, nil).Synced)
+
+	const key = "AKIA" + "7QHWN2DKR4FYPLJM"
+	prompt := "![image](data:image/png;base64,AAEC)\n\nmy key is " + key
+	require.NoError(t, env.db.UpsertSession(ctx, db.Session{ID: "orphan-image", Project: "demo", Agent: "claude", MessageCount: 1}))
+	require.NoError(t, env.db.InsertMessages(ctx, []db.Message{{SessionID: "orphan-image", Role: "user", Content: prompt}}))
+
+	env.engine.Close()
+	env.db.SetToolResultImages(config.ToolResultImagesDrop)
+	engine := sync.NewEngine(ctx, env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {env.claudeDir}},
+		Machine:   "local", ToolResultImages: config.ToolResultImagesDrop,
+	})
+	t.Cleanup(engine.Close)
+	stats := engine.ResyncAll(ctx, nil)
+	require.False(t, stats.Aborted, "%v", stats.Warnings)
+
+	messages, err := env.db.GetAllMessages(ctx, "orphan-image")
+	require.NoError(t, err)
+	require.Len(t, messages, 1)
+	assert.Equal(t, prompt, messages[0].Content)
+
+	// A later signal recompute must locate findings in the saved text.
+	require.NoError(t, engine.BackfillSignalComputer()(ctx, "orphan-image"))
+	findings, err := env.db.SessionSecretFindings(ctx, "orphan-image")
+	require.NoError(t, err)
+	require.Len(t, findings, 1)
+	assert.Equal(t, key, prompt[findings[0].MatchStart:findings[0].MatchEnd])
+}
+
 func TestIncrementalAppendRetentionUnderHeldLease(t *testing.T) {
 	t.Parallel()
 	smallStart := testjsonl.ClaudeUserJSON("start", tsZero)
@@ -19136,4 +19171,111 @@ func TestIncrementalSync_CodexImportedTurnSurvivesRestart(t *testing.T) {
 			assert.Equal(t, 2, after.UserMessageCount)
 		})
 	}
+}
+
+func TestClaudeRewindPins(t *testing.T) {
+	t.Parallel()
+
+	for _, mode := range []string{"all", "single", "rebuild", "retained only"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			env := setupSingleAgentTestEnv(t, parser.AgentClaude)
+			base := testjsonl.NewSessionBuilder().
+				AddClaudeUserWithUUID("2024-01-01T00:00:00Z", "start", "u1", "").
+				AddClaudeAssistantWithUUID("2024-01-01T00:00:01Z", "early reply", "a1", "u1").
+				AddClaudeUserWithUUID("2024-01-01T00:00:02Z", "go left", "u2", "a1").
+				AddRaw(`{"type":"assistant","timestamp":"2024-01-01T00:00:03Z","uuid":"a2","parentUuid":"u2","message":{"content":[{"type":"tool_use","id":"task","name":"Task","input":{"prompt":"inspect"}}]}}`).
+				AddRaw(`{"type":"user","timestamp":"2024-01-01T00:00:03Z","uuid":"r2","parentUuid":"a2","message":{"content":[{"type":"tool_result","tool_use_id":"task","content":"done"}]},"toolUseResult":{"status":"completed","agentId":"child"}}`)
+			env.writeSession(t, env.claudeDir, filepath.Join("proj", "s1", "subagents", "agent-child.jsonl"), testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID(tsEarly, "inspect", "s1").AddClaudeAssistant(tsEarlyS5, "done").String())
+			env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
+			require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+			old := fetchMessages(t, env.db, "s1")
+			require.Len(t, old, 4)
+			require.Len(t, old[3].ToolCalls, 1)
+			require.Equal(t, "agent-child", old[3].ToolCalls[0].SubagentSessionID)
+			_, err := env.db.PinMessage(ctx, "s1", old[1].ID, new("keep"))
+			require.NoError(t, err)
+			if mode != "retained only" {
+				_, err = env.db.PinMessage(ctx, "s1", old[3].ID, new("my note"))
+				require.NoError(t, err)
+			}
+			base.AddClaudeUserWithUUID("2024-01-01T00:00:04Z", "go right", "u3", "a1").
+				AddClaudeAssistantWithUUID("2024-01-01T00:00:05Z", "other reply", "a3", "u3")
+			syncFile := func() {
+				t.Helper()
+				env.writeClaudeSession(t, "proj", "s1.jsonl", base.String())
+				switch mode {
+				case "rebuild":
+					stats := env.engine.ResyncAll(ctx, nil)
+					require.False(t, stats.Aborted, "%+v", stats)
+				case "single":
+					require.NoError(t, env.engine.SyncSingleSession("s1"))
+				default:
+					require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
+				}
+			}
+			syncFile()
+			live := fetchMessages(t, env.db, "s1")
+			trash, err := env.db.ListTrashedSessions(ctx)
+			require.NoError(t, err)
+			pins, err := env.db.ListPinnedMessages(ctx, "s1", "")
+			require.NoError(t, err)
+			require.Len(t, live, 4)
+			assert.Equal(t, "other reply", live[3].Content)
+			require.Len(t, pins, 1)
+			assert.Equal(t, 1, pins[0].Ordinal)
+			assert.Equal(t, new("keep"), pins[0].Note)
+			if mode == "retained only" {
+				assert.Empty(t, trash)
+				return
+			}
+			require.Len(t, trash, 1)
+			saved := fetchMessages(t, env.db, trash[0].ID)
+			require.Len(t, saved, len(old))
+			require.Len(t, saved[3].ToolCalls, 1)
+			assert.Empty(t, saved[3].ToolCalls[0].SubagentSessionID)
+			child, err := env.db.GetSession(ctx, "agent-child")
+			require.NoError(t, err)
+			require.NotNil(t, child)
+			assert.NotEqual(t, &trash[0].ID, child.ParentSessionID)
+			for i, m := range old {
+				assert.Equal(t, m.Content, saved[i].Content)
+			}
+			pins, err = env.db.ListPinnedMessages(ctx, trash[0].ID, "")
+			require.NoError(t, err)
+			require.Len(t, pins, 2)
+			notes := map[int]string{}
+			for _, pin := range pins {
+				require.NotNil(t, pin.Note)
+				notes[pin.Ordinal] = *pin.Note
+			}
+			assert.Equal(t, map[int]string{1: "keep", 3: "my note"}, notes)
+			if mode == "rebuild" {
+				base.AddClaudeUserWithUUID("2024-01-01T00:00:06Z", "continue", "u4", "a3")
+				syncFile()
+				assert.Len(t, fetchMessages(t, env.db, "s1"), 5)
+				after, err := env.db.ListTrashedSessions(ctx)
+				require.NoError(t, err)
+				require.Len(t, after, 1)
+				assert.Equal(t, trash[0].ID, after[0].ID)
+			}
+		})
+	}
+}
+
+func TestIncrementalSync_ClaudeRewindMarker(t *testing.T) {
+	t.Parallel()
+	env := setupTestEnv(t)
+	initial := testjsonl.JoinJSONL(
+		`{"type":"user","uuid":"first","parentUuid":null,"timestamp":"2026-06-01T00:00:00Z","message":{"content":"discard"}}`,
+		`{"type":"user","uuid":"next","parentUuid":null,"timestamp":"2026-06-01T00:00:01Z","message":{"content":"replacement"}}`,
+	)
+	const marker = `{"type":"last-prompt","leafUuid":"00000000-0000-0000-0000-000000000000","explicit":true}`
+	path := env.writeClaudeSession(t, "proj", "rewind.jsonl", initial)
+	env.engine.SyncAll(t.Context(), nil)
+	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 2, s.UserMessageCount) })
+	appendClaudeSplitLines(t, path, marker)
+	env.engine.SyncPaths([]string{path})
+	assertSessionState(t, env.db, "rewind", func(s *db.Session) { assert.Equal(t, 1, s.UserMessageCount) })
 }

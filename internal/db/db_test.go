@@ -6935,6 +6935,8 @@ func TestCopyOrphanedDataFrom_LegacyNoIsSystem(t *testing.T) {
 		DROP VIEW IF EXISTS message_trigram_source;
 		DROP TRIGGER IF EXISTS conversation_usage_key_insert;
 		DROP TRIGGER IF EXISTS conversation_usage_key_move;
+		DROP TRIGGER IF EXISTS tool_call_files_insert;
+		DROP TRIGGER IF EXISTS tool_call_files_update;
 		CREATE TABLE messages_new (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,
@@ -10553,11 +10555,18 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	path := d.Path()
 	seedSessionWithMessage(t, d, "archive")
 	seedSessionWithMessage(t, d, "unchanged")
+	seedSessionWithMessage(t, d, "literal")
+	const literal = `{"Path":"\"a.go\""}`
+	_, updateErr := d.getWriter().Exec(ctx, "UPDATE sessions SET agent='antigravity' WHERE id='archive'")
+	require.NoError(t, updateErr)
 	cases := []struct {
 		category             string
 		input, initial, want any
 	}{
 		{"Read", `{"dir_path":"src"}`, nil, "src"},
+		{"Read", `{"Path":"\"/w/a.go\"","dir_path":"d"}`, nil, "/w/a.go"},
+		{"Read", `{"Path":"\"a.go\" "}`, nil, `"a.go" `},
+		{"Read", literal, nil, `"a.go"`},
 		{"Read", `{"dir_path":"lib"}`, "", "lib"},
 		{"Read", `{"dir_path":"d","file":"f","filePath":"c","path":"p","file_path":"a"}`, nil, "a"},
 		{"Read", `{"file_path":"","path":"p","filePath":"c","file":"f","dir_path":"d"}`, nil, "p"},
@@ -10577,7 +10586,9 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	w := d.getWriter()
 	for i, tc := range cases {
 		session := "archive"
-		if tc.initial == tc.want {
+		if tc.input == literal {
+			session = "literal"
+		} else if tc.initial == tc.want {
 			session = "unchanged"
 		}
 		_, err := w.Exec(ctx, `INSERT INTO tool_calls
@@ -10592,7 +10603,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	require.NoError(t, err)
 	_, err = w.Exec(ctx, `UPDATE sessions SET sync_marker = ?`, watermark)
 	require.NoError(t, err)
-	_, err = w.Exec(ctx, `DELETE FROM stats WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
+	_, err = w.Exec(ctx, `UPDATE stats SET key = 'tool_call_read_file_path_backfill_v1' WHERE key = ?`, toolCallReadFilePathBackfillStatsKey)
 	require.NoError(t, err)
 	checkMarker := func(d *DB, key string) {
 		t.Helper()
@@ -10601,6 +10612,7 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 		require.Equal(t, 1, value)
 	}
 	checkMarker(d, toolCallFieldBackfillStatsKey)
+	checkMarker(d, "tool_call_read_file_path_backfill_v1")
 	reopen := func(d *DB) *DB {
 		t.Helper()
 		require.NoError(t, d.Close())
@@ -10611,11 +10623,11 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	d = reopen(d)
 	checkMarker(d, toolCallReadFilePathBackfillStatsKey)
-	for _, id := range []string{"archive", "unchanged"} {
+	for _, id := range []string{"archive", "literal", "unchanged"} {
 		var local, marker string
 		require.NoError(t, d.getReader().QueryRowContext(ctx,
 			`SELECT local_modified_at, sync_marker FROM sessions WHERE id = ?`, id).Scan(&local, &marker))
-		if id == "archive" {
+		if id != "unchanged" {
 			assert.Greater(t, local, modified)
 			assert.Greater(t, marker, watermark)
 		} else {
@@ -10625,8 +10637,8 @@ func TestBackfillToolCallReadFilePaths(t *testing.T) {
 	}
 	selected, err := d.ListSessionsForMirrorWindow(ctx, "2099-01-01T00:00:01.000Z", nil, nil)
 	require.NoError(t, err)
-	require.Len(t, selected, 1)
-	assert.Equal(t, "archive", selected[0].ID)
+	require.Len(t, selected, 2)
+	assert.ElementsMatch(t, []string{"archive", "literal"}, []string{selected[0].ID, selected[1].ID})
 	for i, tc := range cases {
 		var got any
 		require.NoError(t, d.getReader().QueryRowContext(ctx,

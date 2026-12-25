@@ -25,17 +25,15 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
-// geminiAppsCLIHTML is one Prompted record in the cell layout Google Takeout
-// writes.
-const geminiAppsCLIHTML = `<html><head><title>My Activity History</title></head><body><div class="mdl-grid"><div class="outer-cell mdl-cell mdl-cell--12-col mdl-shadow--2dp"><div class="mdl-grid"><div class="header-cell mdl-cell mdl-cell--12-col"><p class="mdl-typography--title">Gemini Apps<br></p></div><div class="content-cell mdl-cell mdl-cell--6-col mdl-typography--body-1">Prompted&nbsp;cli prompt<br>Jan 2, 2025, 3:04:05 PM EDT<br><p>cli answer</p></div><div class="content-cell mdl-cell mdl-cell--12-col mdl-typography--caption"><b>Products:</b><br>&emsp;Gemini Apps<br></div></div></div></div></body></html>`
+var geminiAppsCLIHTML = dbtest.GeminiAppsHTML("EDT")
 
 func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	direct := filepath.Join(t.TempDir(), "activity.html")
 	require.NoError(t, os.WriteFile(direct, []byte(geminiAppsCLIHTML), 0o644))
 
-	stats, err := runImportDispatch(
-		t.Context(), database, "gemini-apps", direct, t.TempDir(), "test-machine",
+	stats, err := importer.ImportPath(
+		t.Context(), database, "gemini-apps", direct, t.TempDir(), "test-machine", time.UTC, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Imported)
@@ -51,21 +49,11 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 	require.NoError(t, zipWriter.Close())
 	require.NoError(t, archiveFile.Close())
 
-	source, cleanup, err := resolveImportSource(archivePath)
-	require.NoError(t, err)
-	require.NotNil(t, cleanup)
-	defer cleanup()
-	stats, err = runImportDispatch(
-		t.Context(), database, "gemini-apps", source, t.TempDir(), "test-machine",
+	stats, err = importer.ImportPath(
+		t.Context(), database, "gemini-apps", archivePath, t.TempDir(), "test-machine", time.UTC, nil,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Skipped)
-
-	_, err = runImportDispatch(
-		t.Context(), database, "gemini-apps",
-		filepath.Join(t.TempDir(), "missing.html"), t.TempDir(), "test-machine",
-	)
-	require.ErrorContains(t, err, "stat import source")
 
 	nonPrompt := filepath.Join(t.TempDir(), "non-prompt.html")
 	require.NoError(t, os.WriteFile(
@@ -73,8 +61,8 @@ func TestGeminiAppsImportDispatchesDirectAndZipSources(t *testing.T) {
 		[]byte(strings.Replace(geminiAppsCLIHTML, "Prompted&nbsp;cli prompt", "Gave feedback: Good response", 1)),
 		0o644,
 	))
-	stats, err = runImportDispatch(
-		t.Context(), database, "gemini-apps", nonPrompt, t.TempDir(), "test-machine",
+	stats, err = importer.ImportPath(
+		t.Context(), database, "gemini-apps", nonPrompt, t.TempDir(), "test-machine", time.UTC, nil,
 	)
 	require.ErrorContains(t, err, "no admissible Prompted records")
 	assert.Equal(t, 1, stats.Skipped)
@@ -97,6 +85,7 @@ func claudeAIExportFile(t *testing.T, n int) string {
 }
 
 func TestImportSessionsReplace(t *testing.T) {
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	testDataDir(t)
 	require.NoError(t, importSessions(t.Context(), ImportConfig{Type: "claude-ai", Path: claudeAIExportFile(t, 2)}))
 	require.NoError(t, importSessions(t.Context(), ImportConfig{

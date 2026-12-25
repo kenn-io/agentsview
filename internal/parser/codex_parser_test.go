@@ -353,7 +353,7 @@ func TestParseCodexSession_InboundAgentMessagesAreUserTurns(t *testing.T) {
 		followUp    = "Also identify the safest regression test."
 	)
 	initialContext := fmt.Sprintf(
-		`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<recommended_plugins>\nplugin list\n</recommended_plugins>"},{"type":"input_text","text":"# AGENTS.md\n<INSTRUCTIONS>\nRepository rules\n</INSTRUCTIONS>"},{"type":"input_text","text":"<environment_context>\n<cwd>/tmp/project</cwd>\n</environment_context>"}]}}`,
+		`{"timestamp":%q,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<recommended_plugins>\nplugin list\n</recommended_plugins>"},{"type":"input_text","text":"# AGENTS.md instructions\n<INSTRUCTIONS>\nRepository rules\n</INSTRUCTIONS>"},{"type":"input_text","text":"<environment_context>\n<cwd>/tmp/project</cwd>\n</environment_context>"}]}}`,
 		tsEarlyS1,
 	)
 	content := testjsonl.JoinJSONL(
@@ -2621,7 +2621,7 @@ func TestParseCodexSession_EdgeCases(t *testing.T) {
 	t.Run("skips system messages", func(t *testing.T) {
 		content := testjsonl.JoinJSONL(
 			testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly),
-			testjsonl.CodexMsgJSON("user", "# AGENTS.md\nsome instructions", tsEarlyS1),
+			testjsonl.CodexMsgJSON("user", "# AGENTS.md instructions\n<INSTRUCTIONS>some instructions</INSTRUCTIONS>", tsEarlyS1),
 			testjsonl.CodexMsgJSON("user", "<environment_context>stuff</environment_context>", "2024-01-01T10:00:02Z"),
 			testjsonl.CodexMsgJSON("user", "<INSTRUCTIONS>ignore</INSTRUCTIONS>", "2024-01-01T10:00:03Z"),
 			testjsonl.CodexMsgJSON("user", "Actual user message", "2024-01-01T10:00:04Z"),
@@ -3831,7 +3831,7 @@ func TestParseCodexSessionFrom_SystemMessageDoesNotRequireFullParse(t *testing.T
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)
 	_, err = f.WriteString(testjsonl.JoinJSONL(
-		testjsonl.CodexMsgJSON("user", "# AGENTS.md\nsome instructions", tsLate),
+		testjsonl.CodexMsgJSON("user", "# AGENTS.md instructions\n<INSTRUCTIONS>some instructions</INSTRUCTIONS>", tsLate),
 	))
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
@@ -4274,8 +4274,8 @@ func TestCodexServiceTierMessages(t *testing.T) {
 		}, []string{"openai-priority"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			b := newCodexSessionBuilder(AgentCodex, false, func(string) (map[string]struct{}, bool) {
-				return map[string]struct{}{"parent-turn": {}}, true
+			b := newCodexSessionBuilder(AgentCodex, false, func(string, bool) (codexParentHistory, bool) {
+				return codexParentHistory{turnIDs: map[string]struct{}{"parent-turn": {}}}, true
 			}, NewCodexCollectingSink(0))
 			for _, line := range tc.lines {
 				_, err := b.processLine(t.Context(), line)
@@ -4845,6 +4845,8 @@ func TestCodexRewindTurns(t *testing.T) {
 func codexRewindItems(user func(string) string, event, completed string) map[string]string {
 	return map[string]string{
 		"missing":   user("second"),
+		"cleanup":   testjsonl.JoinJSONL(user("second"), user("# AGENTS.md instructions cleanup\n<INSTRUCTIONS>old rules</INSTRUCTIONS>")),
+		"rules":     testjsonl.JoinJSONL(user("second"), user("# AGENTS.md instructions for /project\n\n<INSTRUCTIONS>rules</INSTRUCTIONS>")),
 		"warning":   testjsonl.JoinJSONL(user("second"), user("Warning: The maximum number of unified exec processes you can keep open is 60")),
 		"internal":  testjsonl.JoinJSONL(user("second"), user(`<codex_internal_context source="hook">hint</codex_internal_context>`)),
 		"ide":       testjsonl.JoinJSONL(user("second"), user("<external_ide>hint</external_ide>")),
@@ -4902,4 +4904,26 @@ func TestCodexInterruptedTurn(t *testing.T) {
 	_, msgs = runCodexParserTest(t, "late-usage.jsonl", lateUsage, false)
 	require.Len(t, msgs, 3)
 	assert.NotEmpty(t, msgs[1].TokenUsage)
+}
+
+func TestCodexImportedAgentsHeading(t *testing.T) {
+	lines := []string{testjsonl.CodexSessionMetaJSON("abc", "/tmp", "user", tsEarly)}
+	for i, turn := range [][2]string{
+		{"List the docs.", "README.md and AGENTS.md."},
+		{"# AGENTS.md cleanup\nKeep both files and update the setup steps.", "I will keep both files."},
+	} {
+		lines = append(lines,
+			fmt.Sprintf(`{"type":"event_msg","payload":{"type":"task_started","turn_id":"external-import-turn-%d"}}`, i+1),
+			fmt.Sprintf(`{"type":"event_msg","payload":{"type":"user_message","message":%q}}`, turn[0]),
+			testjsonl.CodexMsgJSON("user", turn[0], tsEarlyS1),
+			fmt.Sprintf(`{"type":"event_msg","payload":{"type":"agent_message","message":%q}}`, turn[1]),
+			testjsonl.CodexMsgJSON("assistant", turn[1], tsLate),
+			fmt.Sprintf(`{"type":"event_msg","payload":{"type":"task_complete","turn_id":"external-import-turn-%d"}}`, i+1),
+		)
+	}
+	sess, msgs := runCodexParserTest(t, "test.jsonl", testjsonl.JoinJSONL(lines...), false)
+	require.NotNil(t, sess)
+	assert.Equal(t, 2, sess.UserMessageCount)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "# AGENTS.md cleanup\nKeep both files and update the setup steps.", msgs[2].Content)
 }

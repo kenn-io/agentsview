@@ -158,3 +158,17 @@ func TestHostedVectorSearchUsesOneConnection(t *testing.T) {
 	}
 	assert.Contains(t, snippets, "single connection words")
 }
+
+func TestHostedVectorDropsLegacyToolOutput(t *testing.T) {
+	ctx := t.Context()
+	f, writer, gen, id, encode := hostedVectorTestSetup(t, false)
+	_, err := f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent,provenance_kind,raw_content_revision) VALUES('session','p','m','codex','raw','rev'); INSERT INTO messages(session_id,ordinal,role,content) VALUES('session',0,'user','tool output')`)
+	require.NoError(t, err)
+	require.NoError(t, EmbedBatch(ctx, writer, gen, encode, 128, 1, false))
+	_, err = f.runtime.ExecContext(ctx, `UPDATE messages SET source_subtype='tool_result' WHERE session_id='session'; UPDATE vector_push_state SET doc_agg_hash='rev|false' WHERE session_id='session'`)
+	require.NoError(t, err)
+	require.NoError(t, EmbedBatch(ctx, writer, gen, encode, 128, 1, false))
+	var count int
+	require.NoError(t, writer.QueryRowContext(ctx, `SELECT count(*) FROM `+vectorChunkTable(id)).Scan(&count))
+	assert.Zero(t, count)
+}

@@ -53,14 +53,18 @@
       : usage.pairwiseModelOptions;
   }
 
+  function valueLabel(dimension: UsagePairwiseDimension, value: string): string {
+    return dimension === "project"
+      ? usage.pairwiseProjectLabel(value)
+      : value;
+  }
+
   function typeaheadOptionsFor(
     dimension: UsagePairwiseDimension,
   ): TypeaheadOption[] {
     return optionsFor(dimension).map((option) => ({
       name: option,
-      label: dimension === "project"
-        ? usage.pairwiseProjectLabel(option)
-        : option,
+      label: valueLabel(dimension, option),
     }));
   }
 
@@ -95,6 +99,12 @@
     !!usage.pairwiseSelection.left.value &&
       !!usage.pairwiseSelection.right.value,
   );
+
+  // Zero cost with a missing price is unknown, not free.
+  function unpricedSide(side: "left" | "right"): boolean {
+    const result = usage.pairwiseComparison?.[side];
+    return result?.totalCost.microdollars === 0 && !!result.unpriced;
+  }
 
   const rows = $derived.by((): MetricRow[] => {
     const comparison = usage.pairwiseComparison;
@@ -167,13 +177,18 @@
       ];
     }
 
+    const leftUnpriced = unpricedSide("left");
+    const rightUnpriced = unpricedSide("right");
+    // A cost delta needs both sides' costs.
+    const noCostDelta = leftUnpriced || rightUnpriced;
+
     return [
       {
         label: m.usage_total_cost(),
-        left: formatMoney(comparison.left.totalCost),
-        right: formatMoney(comparison.right.totalCost),
-        delta: formatSignedMoney(comparison.deltas.totalCostDelta),
-        ratio: fmtRatio(comparison.deltas.totalCostDeltaRatio),
+        left: leftUnpriced ? m.usage_unpriced() : formatMoney(comparison.left.totalCost),
+        right: rightUnpriced ? m.usage_unpriced() : formatMoney(comparison.right.totalCost),
+        delta: noCostDelta ? m.shared_none() : formatSignedMoney(comparison.deltas.totalCostDelta),
+        ratio: fmtRatio(noCostDelta ? null : comparison.deltas.totalCostDeltaRatio),
       },
       {
         label: m.analytics_col_sessions(),
@@ -184,10 +199,10 @@
       },
       {
         label: m.usage_pairwise_cost_per_session(),
-        left: fmtMaybeCost(comparison.left.costPerSession),
-        right: fmtMaybeCost(comparison.right.costPerSession),
-        delta: fmtMaybeSignedCost(comparison.deltas.costPerSessionDelta),
-        ratio: fmtRatio(comparison.deltas.costPerSessionRatio),
+        left: leftUnpriced ? m.usage_unpriced() : fmtMaybeCost(comparison.left.costPerSession),
+        right: rightUnpriced ? m.usage_unpriced() : fmtMaybeCost(comparison.right.costPerSession),
+        delta: fmtMaybeSignedCost(noCostDelta ? null : comparison.deltas.costPerSessionDelta),
+        ratio: fmtRatio(noCostDelta ? null : comparison.deltas.costPerSessionRatio),
       },
       {
         label: m.usage_pairwise_total_tokens(),
@@ -341,13 +356,19 @@
             <th>
               {m.usage_pairwise_side_heading({
                 dimension: dimensionLabel(usage.pairwiseSelection.left.dimension),
-                value: usage.pairwiseSelection.left.value,
+                value: valueLabel(
+                  usage.pairwiseSelection.left.dimension,
+                  usage.pairwiseSelection.left.value,
+                ),
               })}
             </th>
             <th>
               {m.usage_pairwise_side_heading({
                 dimension: dimensionLabel(usage.pairwiseSelection.right.dimension),
-                value: usage.pairwiseSelection.right.value,
+                value: valueLabel(
+                  usage.pairwiseSelection.right.dimension,
+                  usage.pairwiseSelection.right.value,
+                ),
               })}
             </th>
             <th>{m.usage_pairwise_delta()}</th>

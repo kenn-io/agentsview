@@ -76,27 +76,6 @@ func (db *DB) StripToolImages(
 	return report, db.removeUnreferencedAssets(ctx)
 }
 
-// StripToolImagesForSessions projects only the supplied copied sessions during
-// resync. The caller owns the archive write lock; an empty list does no work.
-func (db *DB) StripToolImagesForSessions(ctx context.Context, sessionIDs []string) error {
-	if err := db.requireWritable(); err != nil {
-		return err
-	}
-	for _, id := range sessionIDs {
-		stats, err := db.toolImageStats(ctx, id, countStrippable, true)
-		if err != nil {
-			return err
-		}
-		if stats.Payloads == 0 {
-			continue
-		}
-		if _, err := db.stripStoredToolResultRows(ctx, id); err != nil {
-			return fmt.Errorf("stripping copied tool results for %s: %w", id, err)
-		}
-	}
-	return nil
-}
-
 // storedToolResultProjection transforms one stored result-content string.
 // A returned error aborts the session transaction.
 type storedToolResultProjection func(string) (string, error)
@@ -571,27 +550,21 @@ func countStrippable(content string) ToolImageStats {
 	return stats
 }
 
-// ProjectToolImagesForSessions rewrites copied sessions before replacement publication.
+// ProjectToolImagesForSessions offloads images in copied sessions before
+// replacement publication. Drop leaves them as saved: their source files may be
+// gone, so removed images could not be recovered.
 func (db *DB) ProjectToolImagesForSessions(ctx context.Context, sessionIDs []string) error {
-	if db.ToolResultImages() == config.ToolResultImagesDrop {
-		return db.StripToolImagesForSessions(ctx, sessionIDs)
-	}
-	if db.ArchiveContent().OmitsToolContent() {
+	if db.ToolResultImages() != config.ToolResultImagesOffload || db.ArchiveContent().OmitsToolContent() {
 		return nil
 	}
-	switch db.ToolResultImages() {
-	case config.ToolResultImagesKeep, config.ToolResultImagesDrop:
-		return nil
-	case config.ToolResultImagesOffload:
-		if err := db.requireWritable(); err != nil {
+	if err := db.requireWritable(); err != nil {
+		return err
+	}
+	for _, id := range sessionIDs {
+		if _, err := db.rewriteStoredToolResultRows(ctx, id, func(content string) (string, error) {
+			return ProjectToolResultImageContent(content, db.ToolResultImages(), db.AssetsDir()), nil
+		}, false); err != nil {
 			return err
-		}
-		for _, id := range sessionIDs {
-			if _, err := db.rewriteStoredToolResultRows(ctx, id, func(content string) (string, error) {
-				return ProjectToolResultImageContent(content, db.ToolResultImages(), db.AssetsDir()), nil
-			}, false); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

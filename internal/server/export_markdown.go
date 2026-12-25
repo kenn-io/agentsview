@@ -12,7 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 type exportMarkdownOptions struct {
@@ -673,7 +673,7 @@ func truncateMarkdownFallback(s string, maximum int) string {
 	if len(s) <= maximum {
 		return s
 	}
-	return stringutil.SafeTruncate(s, maximum) + "…"
+	return textcut.PrefixBytes(s, maximum) + "…"
 }
 
 func capLines(text string, maximum int) string {
