@@ -21,6 +21,10 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(marker, []byte("invoked"), 0o600)
 		os.Exit(0)
 	}
+	if role := os.Getenv(fakeAgentRoleEnv); role != "" {
+		runFakeAgent(role)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
