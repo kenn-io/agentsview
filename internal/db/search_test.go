@@ -1703,6 +1703,19 @@ func TestSearchSession(t *testing.T) {
 	// BOM (U+FEFF) prefix — exercises BOM stripping in LTRIM.
 	bomMsg := userMsg("s1", 10, "\uFEFF This session is being continued bomtrimterm")
 
+	mullerMsg := asstMsg("s1", 11, "ran it")
+	mullerMsg.HasToolUse = true
+	mullerMsg.ToolCalls = []ToolCall{{
+		SessionID: "s1", ToolName: "Bash", Category: "Bash",
+		ToolUseID: "t1", ResultContent: "мюллер",
+	}}
+	reportMsg := asstMsg("s1", 12, "ran it again")
+	reportMsg.HasToolUse = true
+	reportMsg.ToolCalls = []ToolCall{{
+		SessionID: "s1", ToolName: "Bash", Category: "Bash",
+		ToolUseID: "t2", ResultEvents: []ToolResultEvent{{Content: "отчет"}},
+	}}
+
 	insertMessages(t, d,
 		userMsg("s1", 0, "Hello world, this is a test message"),
 		asstMsg("s1", 1, "Here is some Python code: import os; print(os.getcwd())"),
@@ -1716,6 +1729,8 @@ func TestSearchSession(t *testing.T) {
 		vfMsg,
 		nbspMsg,
 		bomMsg,
+		mullerMsg,
+		reportMsg,
 	)
 
 	tests := []struct {
@@ -1735,6 +1750,18 @@ func TestSearchSession(t *testing.T) {
 			sessionID: "s1",
 			query:     "HELLO",
 			want:      []int{0},
+		},
+		{
+			name:      "tool result ignores case",
+			sessionID: "s1",
+			query:     "МЮЛЛЕР",
+			want:      []int{11},
+		},
+		{
+			name:      "tool result event ignores case",
+			sessionID: "s1",
+			query:     "ОТЧЕТ",
+			want:      []int{12},
 		},
 		{
 			name:      "matches multiple messages",

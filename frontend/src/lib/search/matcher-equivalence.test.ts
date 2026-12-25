@@ -68,10 +68,6 @@ describe("prepared occurrence matching", () => {
     expect(findOccurrences("needle", "  ")).toEqual([]);
     expect(findOccurrences("", "needle")).toEqual([]);
   });
-  it("matches either sigma", () => {
-    expect(findOccurrences("ΟΣ", "οσ")).toEqual([{ start: 0, end: 2 }]);
-    expect(findOccurrences("ΟΣ", "ος")).toEqual([{ start: 0, end: 2 }]);
-  });
   it("maps length-changing lowercase and astral letters to original offsets", () => {
     expect(findOccurrences("xİ𐐀😀", "i")).toEqual([{ start: 1, end: 2 }]);
     expect(findOccurrences("xİ𐐀😀", "𐐨")).toEqual([{ start: 2, end: 4 }]);

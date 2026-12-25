@@ -62,6 +62,7 @@ func TestClickHouseSearchFollowsTextMatchExamples(t *testing.T) {
 	for _, ddl := range []string{
 		"ALTER TABLE messages DROP INDEX dialogue_fold_pieces, DROP INDEX thinking_fold_pieces",
 		"ALTER TABLE messages ADD INDEX dialogue_pieces lowerUTF8(COALESCE(dialogue_text, content)) TYPE text(tokenizer = ngrams(3))",
+		"ALTER TABLE messages MATERIALIZE INDEX dialogue_pieces",
 		"ALTER TABLE image_text DROP INDEX text_fold_pieces",
 	} {
 		_, err = store.DB().ExecContext(t.Context(), ddl+" SETTINGS mutations_sync=2")
@@ -79,7 +80,7 @@ func TestClickHouseSearchFollowsTextMatchExamples(t *testing.T) {
 func TestClickHouseSearchAcceptsLongQueries(t *testing.T) {
 	t.Parallel()
 	store, _, _ := newPushedStore(t)
-	words := make([]string, 12)
+	words := make([]string, 50) // enough to pass the default max_query_size
 	for i := range words {
 		words[i] = fmt.Sprintf("отсутствует%02d", i)
 	}

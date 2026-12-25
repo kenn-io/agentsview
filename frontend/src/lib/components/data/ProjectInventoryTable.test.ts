@@ -112,7 +112,10 @@ describe("ProjectInventoryTable", () => {
   });
 
   it("filters rows by label substring, case-insensitively", async () => {
-    const inventory = makeInventory(fixtureRows());
+    const inventory = makeInventory([
+      ...fixtureRows(),
+      makeRow({ project_key: "muller", label: "Müller" }),
+    ]);
     component = mount(ProjectInventoryTable, {
       target: document.body,
       props: { inventory, selectedKeys: [], onSelect: () => {}, onClear: () => {} },
@@ -125,29 +128,16 @@ describe("ProjectInventoryTable", () => {
 
     expect(rowOrder()).toEqual(["alpha"]);
 
+    await fireEvent.input(filterInput, { target: { value: "muller" } });
+    await tick();
+
+    expect(rowOrder()).toEqual(["muller"]);
+
     await fireEvent.input(filterInput, { target: { value: "nonexistent" } });
     await tick();
 
     expect(rowOrder()).toEqual([]);
     expect(document.body.textContent).toContain(m.data_no_matches());
-  });
-
-  it("filters rows ignoring accents", async () => {
-    const inventory = makeInventory([
-      makeRow({ project_key: "muller", label: "Müller" }),
-      makeRow({ project_key: "beta", label: "Beta" }),
-    ]);
-    component = mount(ProjectInventoryTable, {
-      target: document.body,
-      props: { inventory, selectedKeys: [], onSelect: () => {}, onClear: () => {} },
-    });
-    await tick();
-
-    const filterInput = screen.getByRole("textbox", { name: m.data_filter_projects() });
-    await fireEvent.input(filterInput, { target: { value: "muller" } });
-    await tick();
-
-    expect(rowOrder()).toEqual(["muller"]);
   });
 
   it("renders an em dash for missing last activity", async () => {

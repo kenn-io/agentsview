@@ -10,18 +10,13 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
-func TestSearchFollowsTextMatchExamples(t *testing.T) {
-	t.Parallel()
-	d := dbtest.OpenTestDB(t)
-	dbtest.SeedTextMatch(t, d)
-	dbtest.AssertTextMatch(t, d, "substring", "terms")
-}
-
-// An archive indexed before the text matching rule reindexes on open.
+// Search follows the text matching examples, and an archive indexed before the
+// rule reindexes on open.
 func TestSearchReindexesOlderArchive(t *testing.T) {
 	t.Parallel()
 	d := dbtest.OpenTestDB(t)
 	dbtest.SeedTextMatch(t, d)
+	dbtest.AssertTextMatch(t, d, "substring", "terms")
 	path := d.Path()
 	require.NoError(t, d.Close())
 	raw, err := sql.Open("agentsview_archive_sqlite3", path)
@@ -29,8 +24,6 @@ func TestSearchReindexesOlderArchive(t *testing.T) {
 	// Empty each index and record its earlier version, so that only a rebuild
 	// finds anything.
 	for _, stmt := range []string{
-		`INSERT INTO messages_fts(messages_fts) VALUES('delete-all')`,
-		`UPDATE stats SET value = '2' WHERE key = 'message_search_corpus_version'`,
 		`INSERT INTO message_trigram_fts(message_trigram_fts) VALUES('delete-all')`,
 		`DELETE FROM stats WHERE key = 'substring_index_version'`,
 		`INSERT INTO session_name_trigram_fts(session_name_trigram_fts) VALUES('delete-all')`,

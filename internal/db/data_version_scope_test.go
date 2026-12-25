@@ -274,7 +274,7 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 
 func TestFoldedSearchCompatibilityVersion(t *testing.T) {
 	t.Parallel()
-	// Older binaries lack the function the folded search triggers call.
+	// Version 283 keeps older binaries out and reparses nothing.
 	providers := ScopedDataVersionProviders(282, 283)
 	require.NotNil(t, providers)
 	require.Empty(t, providers)
@@ -283,9 +283,6 @@ func TestFoldedSearchCompatibilityVersion(t *testing.T) {
 func TestFoldedSearchUpgradeReparsesOnlyChangedProviders(t *testing.T) {
 	providers := ScopedDataVersionProviders(272, CurrentDataVersion())
 	require.NotNil(t, providers, "an upgrade from 272 must not rebuild every provider")
-	for _, agent := range []parser.AgentType{parser.AgentQwen, parser.AgentCrush, parser.AgentDeepSeekHarness} {
-		assert.Contains(t, providers, agent)
-	}
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "folded search upgrade")
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {

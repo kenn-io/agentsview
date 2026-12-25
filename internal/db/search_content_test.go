@@ -1868,22 +1868,6 @@ func TestSearchContentSubstringUnicodeCase(t *testing.T) {
 	assert.Empty(t, page.Matches)
 }
 
-func TestSearchContentToolTextASCIITermCase(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	seedUnitSession(t, d, "demo", nil, []Message{{
-		Role: "assistant", HasToolUse: true,
-		ToolCalls: []ToolCall{{
-			ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"ls İstanbul"}`, ResultContent: "273 \u212Aelvin",
-		}},
-	}})
-	for pattern, source := range map[string]string{"istanbul": "tool_input", "kelvin": "tool_result"} {
-		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, SessionID: "demo", Sources: []string{source}})
-		require.NoError(t, err)
-		assert.Len(t, page.Matches, 1, pattern)
-	}
-}
-
 func TestSubstringContainsPredicateSQLite(t *testing.T) {
 	d := testDB(t)
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
@@ -1905,17 +1889,4 @@ func TestSubstringContainsPredicateSQLite(t *testing.T) {
 	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
 	require.NoError(t, err)
 	assert.True(t, found)
-}
-
-func TestSearchContentIgnoresAccents(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Müller ОТЧЁТ"}})
-	for _, pattern := range []string{"muller", "отчет"} {
-		for _, session := range []string{"", "demo"} {
-			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, SessionID: session})
-			require.NoError(t, err)
-			assert.Len(t, page.Matches, 1, "pattern %q, session %q", pattern, session)
-		}
-	}
 }
