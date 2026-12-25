@@ -986,7 +986,7 @@ it("lists refused chats by title and replaces one by sending the file again", as
       skipped: 0,
       errors: 2,
       refusals: [
-        { session_id: "chatgpt:a", title: "Trip plan", reason: "diverged", replaceable: true },
+        { session_id: "chatgpt:a", title: "Trip plan", reason: "diverged" },
         { session_id: "chatgpt:b", reason: "trashed" },
       ],
     })
@@ -1022,7 +1022,7 @@ it("lists chats a Sync refused without offering Replace", async () => {
     ...stats,
     errors: 1,
     refusals: [
-      { session_id: "claude-ai:a", title: "Trip plan", reason: "diverged", replaceable: true },
+      { session_id: "claude-ai:a", title: "Trip plan", reason: "diverged" },
     ],
   });
   render(ImportModal, props());
@@ -1040,7 +1040,6 @@ it("keeps the refused list and shows the error when a Replace fails", async () =
         session_id,
         title: "Trip plan",
         reason: "diverged" as const,
-        replaceable: true,
       })),
     })
     .mockRejectedValueOnce(new Error("upload failed"));

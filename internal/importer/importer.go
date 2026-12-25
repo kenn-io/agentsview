@@ -43,8 +43,6 @@ type ImportRefusal struct {
 	SessionID string        `json:"session_id"`
 	Title     string        `json:"title,omitempty"` // the name AgentsView shows for the chat, else the export's title
 	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,transient"`
-	// Replaceable reports a reason an explicit replace may override; only Claude.ai and ChatGPT file imports accept one (see ImportOptions).
-	Replaceable bool `json:"replaceable,omitempty"`
 }
 
 // ImportCallbacks provides optional progress reporting.
@@ -231,13 +229,7 @@ func refusalReason(err error) RefusalReason {
 func (s *ImportStats) record(sessionID string, status importStatus, err error, title string) {
 	if err != nil {
 		s.Errors++
-		s.Refusals = append(s.Refusals, ImportRefusal{
-			SessionID:   sessionID,
-			Title:       title,
-			Reason:      refusalReason(err),
-			Replaceable: replaceable(err),
-			Detail:      err.Error(),
-		})
+		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Title: title, Reason: refusalReason(err), Detail: err.Error()})
 		log.Printf("import: skipping %s: %v", sessionID, err)
 		return
 	}
@@ -258,14 +250,9 @@ func nameRefusals(ctx context.Context, store db.Store, refusals []ImportRefusal)
 		if err != nil || archived == nil {
 			continue
 		}
-		var renamed, imported string
-		if archived.DisplayName != nil {
-			renamed = *archived.DisplayName
+		if name := cmp.Or(archived.DisplayName, archived.SessionName, archived.FirstMessage); name != nil {
+			refusals[i].Title = cmp.Or(*name, refusals[i].Title)
 		}
-		if archived.SessionName != nil {
-			imported = *archived.SessionName
-		}
-		refusals[i].Title = cmp.Or(renamed, imported, refusals[i].Title)
 	}
 }
 

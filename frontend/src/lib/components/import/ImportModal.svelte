@@ -405,6 +405,9 @@
     transient: m.import_refusal_transient,
   };
 
+  const replaceable = (refusal: ImportRefusal) =>
+    refusal.reason === "diverged" || refusal.reason === "shorter_export";
+
   async function handleImport(replace?: string[]) {
     if (busy || !selectedFile) return;
     importing = true;
@@ -550,7 +553,7 @@
 
         {#if shownResult.refusals?.length}
           <!-- Only a file import keeps the upload to send again; a Sync result can't replace. -->
-          {#if result?.refusals?.some((r) => r.replaceable)}
+          {#if result?.refusals?.some(replaceable)}
             <p class="hint refusal-note">{m.import_replace_note()}</p>
           {/if}
           <ul class="refusals">
@@ -566,7 +569,7 @@
                   {/if}
                   <span class="refusal-reason">{refusalLabels[refusal.reason]()}</span>
                 </div>
-                {#if result && refusal.replaceable}
+                {#if result && replaceable(refusal)}
                   <Button
                     size="sm"
                     label={m.import_replace()}
