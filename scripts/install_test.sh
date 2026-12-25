@@ -14,8 +14,15 @@ curl() {
         printf '%s' "$redirect"
         return 0
     fi
+    if [[ "$url" == */download/"$tag"/SHA256SUMS ]]; then
+        [[ -z ${no_sums:-} ]] || return 22
+        while [[ $1 != -o ]]; do shift; done
+        cp "$HOME/sums" "$2"
+        return
+    fi
     [[ "$url" == */download/"$tag"/agentsview_"${tag#v}"_*.tar.gz ]] || return 1
     while [[ $1 != -o ]]; do shift; done
+    printf 'wrong  %s\n' "${url##*/}" > "$HOME/sums"
     tar -czf "$2" -C "$HOME" agentsview
 }
 export -f curl
@@ -29,5 +36,17 @@ for shell in bash zsh fish; do
     SHELL="$shell_path" bash < "$scripts/install.sh"
     [[ $(PATH="$work/empty" "$shell_path" -ic 'agentsview') == installed ]]
 done
+
+# A refused download leaves the installed program in place.
+refused() {
+    local output
+    if output=$(bash < "$scripts/install.sh" 2>&1); then exit 1; fi
+    [[ "$output" == *"$1"* && $("$work/bin/agentsview") == installed ]] ||
+        { echo "$output" >&2; exit 1; }
+}
+AGENTSVIEW_SKIP_CHECKSUM=0 refused "Checksum mismatch"
+AGENTSVIEW_SKIP_CHECKSUM=0 no_sums=1 refused "Could not download SHA256SUMS"
+printf '#!/bin/sh\nexit 1\n' > "$work/agentsview"
+refused "cannot run on this computer"
 
 bash "$scripts/make_install_test.sh"

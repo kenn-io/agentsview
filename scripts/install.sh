@@ -112,14 +112,14 @@ install_release() {
     verify_checksum || return 1
     program="$tmpdir/$binary"
         entries=$(tar -tzf "$archive") || return 1
-    layout=$(printf '%s\n' "$entries" | LC_ALL=C sort)
-    if [ "$layout" != "$binary" ]; then
+    expected=$binary
+    if [ "$entries" != "$expected" ]; then
         printf '%s must contain only %s\n' "$filename" "$binary" >&2
         return 1
     fi
-        tar -xzf "$archive" -C "$tmpdir" "$binary" || return 1
+        tar -xzf "$archive" -C "$tmpdir" "$binary" || { return 1; }
     [ -f "$program" ] || return 1
-    chmod +x "$program" || return 1
+    chmod +x "$program" || { return 1; }
     if ! mkdir -p "$install_dir" 2>/dev/null; then
         echo "Cannot create $install_dir" >&2
         return 1
@@ -130,6 +130,11 @@ install_release() {
     $sudo chmod 755 "$staged" || return 1
     if [ "$os" = darwin ] && command -v codesign >/dev/null 2>&1; then
         $sudo codesign -s - "$staged" >/dev/null 2>&1 || true
+    fi
+    # Run as the caller from the install directory: temporary storage may be noexec.
+    if [ ! -s "$staged" ] || ! "$staged" --help </dev/null >/dev/null; then
+        echo "The downloaded agentsview cannot run on this computer, so it was not installed." >&2
+        return 1
     fi
     $sudo mv -f "$staged" "$dest" || return 1
     staged=
