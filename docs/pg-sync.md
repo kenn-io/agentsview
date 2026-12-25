@@ -934,8 +934,9 @@ ______________________________________________________________________
 - **Permanent deletes reach PostgreSQL on the next push.** A push removes
   sessions you deleted forever (Delete Forever, Empty Trash, or
   `agentsview session prune`) from PostgreSQL, if this machine's archive pushed
-  them and they match the project filter. Database backups and other copies are
-  not erased. Soft-deleted sessions (trash) sync normally.
+  them and they match the project filter. Another machine holding the same
+  session can still publish its own copy. Database backups are not erased.
+  Soft-deleted sessions (trash) sync normally.
 - **Schema compatibility.** Legacy `pg serve` applies pending schema migrations
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the

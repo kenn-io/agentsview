@@ -1593,11 +1593,20 @@ const sessionExcludedQuery = `SELECT EXISTS (
 // IsSessionExcluded returns true if the session ID was
 // permanently deleted by the user.
 func (db *DB) IsSessionExcluded(ctx context.Context, id string) bool {
+	excluded, _ := db.SessionExcluded(ctx, id)
+	return excluded
+}
+
+// SessionExcluded is IsSessionExcluded for callers that must not treat a
+// failed read as "not deleted".
+func (db *DB) SessionExcluded(ctx context.Context, id string) (bool, error) {
 	var n int
-	_ = db.getReader().QueryRow(ctx,
+	if err := db.getReader().QueryRow(ctx,
 		sessionExcludedQuery, id,
-	).Scan(&n)
-	return n == 1
+	).Scan(&n); err != nil {
+		return false, fmt.Errorf("reading session exclusion %s: %w", id, err)
+	}
+	return n == 1, nil
 }
 
 const sessionTrashedQuery = `SELECT EXISTS (

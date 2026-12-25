@@ -630,7 +630,7 @@ func (s *Sync) pushWithOptions(
 			return result, scopeErr
 		}
 	}
-	if err := s.deletePGPermanentlyDeletedSessions(ctx, state, markerID); err != nil {
+	if err := s.deletePGPermanentlyDeletedSessions(ctx, state, markerID, &result); err != nil {
 		return result, err
 	}
 	if err := s.syncMachineMetadata(ctx); err != nil {
@@ -2498,7 +2498,9 @@ func purgePGExcludedPushSessions(
 func (s *Sync) reconcilePGMissingSessions(
 	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
 ) error {
-	where, args := s.removablePGSessionsWhere(ownerMarker)
+	where, args := s.ownedPGSessionsWhere(ownerMarker)
+	// Empty Codex thread anchors still own remote restore/purge scope.
+	where += " AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT id, agent, COALESCE(file_path, '') FROM sessions WHERE "+where, args...)
 	if err != nil {
@@ -2609,11 +2611,10 @@ func (s *Sync) reconcilePGMissingSessions(
 	return nil
 }
 
-// removablePGSessionsWhere selects the rows this push may delete: those this
-// archive owns, within the project filter.
-func (s *Sync) removablePGSessionsWhere(ownerMarker string) (string, []any) {
-	// Empty Codex thread anchors still own remote restore/purge scope.
-	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
+// ownedPGSessionsWhere selects the rows this archive owns, within the project
+// filter.
+func (s *Sync) ownedPGSessionsWhere(ownerMarker string) (string, []any) {
+	where := "owner_marker = $1"
 	args := []any{ownerMarker}
 	if len(s.projects) > 0 {
 		args = append(args, s.projects)
@@ -2663,11 +2664,13 @@ func deletePGSessionsWhere(
 	return deleted, nil
 }
 
-// deletePGPermanentlyDeletedSessions removes the PostgreSQL copies of sessions
-// the user deleted forever and records them as excluded. Such a session has no
-// local row for a push to list, so this reads the local deletion journal.
+// deletePGPermanentlyDeletedSessions removes this archive's PostgreSQL copies
+// of sessions the user deleted forever. Such a session has no local row for a
+// push to list, so this reads the local deletion journal. It records no
+// PostgreSQL exclusion: another archive may still publish its own copy.
 func (s *Sync) deletePGPermanentlyDeletedSessions(
 	ctx context.Context, state syncStateStore, ownerMarker string,
+	result *storage.PushResult,
 ) error {
 	revision, err := s.local.SessionDeletionPublicationRevision(ctx)
 	if err != nil {
@@ -2692,13 +2695,18 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 	}
 	var ids []string
 	for _, tombstone := range tombstones {
-		// The journal also records rows the parser dropped, which a later
-		// sync may import again.
-		if s.local.IsSessionExcluded(ctx, tombstone.SessionID) {
+		// The journal also records rows the parser dropped or replaced.
+		// A full push removes those, moving their pins and stars first.
+		excluded, err := s.local.SessionExcluded(ctx, tombstone.SessionID)
+		if err != nil {
+			return err
+		}
+		if excluded {
 			ids = append(ids, tombstone.SessionID)
 		}
 	}
-	where, args := s.removablePGSessionsWhere(ownerMarker)
+	// A deleted thread anchor goes too, even one holding legacy trash scope.
+	where, args := s.ownedPGSessionsWhere(ownerMarker)
 	err = db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
 		tx, err := s.pg.BeginTx(ctx, nil)
 		if err != nil {
@@ -2709,10 +2717,11 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 		if err != nil {
 			return err
 		}
-		if err := insertPGExcludedSessionIDs(ctx, tx, deleted); err != nil {
+		if err := tx.Commit(); err != nil {
 			return err
 		}
-		return tx.Commit()
+		result.DeletedStale += len(deleted)
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("deleting permanently deleted pg sessions: %w", err)
