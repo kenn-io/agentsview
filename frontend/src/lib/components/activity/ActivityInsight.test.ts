@@ -248,6 +248,33 @@ describe("ActivityInsight", () => {
     expect(document.body.textContent).not.toContain("Generating");
   });
 
+  it("does not reload the range when another range's run starts and finishes", async () => {
+    render(ActivityInsight, range);
+    await settle();
+    const reads = mocks.getInsights.mock.calls.length;
+
+    const other = pendingRun();
+    insights.generateForRange("2026-06-08", "2026-06-14");
+    await settle();
+    other.resolve(makeInsight({ date_from: "2026-06-08", date_to: "2026-06-14" }));
+    await vi.waitFor(() => expect(insights.tasks).toHaveLength(0));
+    await settle();
+
+    expect(mocks.getInsights).toHaveBeenCalledTimes(reads);
+  });
+
+  it("shows a failed run's error while the list read is still pending", async () => {
+    const run = pendingRun();
+    render(ActivityInsight, range);
+    await settle();
+    mocks.getInsights.mockReturnValue(new Promise(() => {}));
+    await fireEvent.click(screen.getByRole("button", { name: /generate/i }));
+
+    run.reject(new Error("agent unavailable"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("agent unavailable"));
+    expect(screen.getByRole("button", { name: /retry/i })).toBeTruthy();
+  });
+
   it("does not show another range's run after the range changes", async () => {
     const run = pendingRun();
     const { rerender } = render(ActivityInsight, range);

@@ -24,7 +24,6 @@
   // The store owns the run, so it survives leaving this page or range.
   const task = $derived(insights.rangeTask(dateFrom, dateTo));
   const generating = $derived(task?.status === "generating");
-  const taskCount = $derived(insights.tasks.length);
 
   // Guards stale fetch responses when the range changes mid-flight.
   let fetchVersion = 0;
@@ -75,7 +74,7 @@
     const from = dateFrom;
     const to = dateTo;
     // A run that finishes leaves the store, so read its saved report.
-    void taskCount;
+    void generating;
     if (`${from}/${to}` !== readRange) {
       readRange = `${from}/${to}`;
       insight = null;
@@ -173,8 +172,6 @@
       <span aria-hidden="true"><Spinner size={12} /></span>
       <span>{m.activity_insight_generating_phase({ phase: task?.phase ?? "" })}</span>
     </div>
-  {:else if loading}
-    <div class="state muted">{m.activity_insight_loading()}</div>
   {:else if task?.status === "error"}
     <div class="state error" {@attach errorTelemetry("insight", task.clientId)}>
       <span>{task.error}</span>
@@ -190,6 +187,8 @@
         </button>
       </div>
     </div>
+  {:else if loading}
+    <div class="state muted">{m.activity_insight_loading()}</div>
   {:else}
     <EmptyState title={m.activity_insight_empty_text()}>
       {@render agentPicker()}
