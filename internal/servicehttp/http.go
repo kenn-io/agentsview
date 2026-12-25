@@ -1220,6 +1220,7 @@ func (b *httpBackend) UsageSummary(
 		UnsupportedUsage: wire.UnsupportedUsage,
 		ModelAliases:     wire.ModelAliases,
 	}
+	out.UnpricedModels = wire.UnpricedModels
 	if wire.PlanOnlySessions != nil {
 		out.PlanOnlySessions = int(*wire.PlanOnlySessions)
 	}

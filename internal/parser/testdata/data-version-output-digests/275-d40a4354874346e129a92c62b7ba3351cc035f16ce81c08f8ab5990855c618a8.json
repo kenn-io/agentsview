@@ -1,7 +1,7 @@
 {
-  "version": 273,
+  "version": 275,
   "bump": true,
-  "digest": "423f9b79c7f64096e137a6bf67239587957c657c7c1fc9275fc157ef482f3ad2",
+  "digest": "d40a4354874346e129a92c62b7ba3351cc035f16ce81c08f8ab5990855c618a8",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -381,7 +381,7 @@
       "db/db.sqlite#session-tools": "6df72e79b1b4ebf4d66008dafeb4da448b9a39eec745393725293ad983cf37ca"
     },
     "zed": {
-      "threads/threads.db": "a7f331a68dcf7fa59a2ec4fee77dc57749052830610840dfaaff11840474ca8d"
+      "threads/threads.db": "d44760eb88240cb506231b01d24be0ae4a3f8b272170f362de56a00921316b85"
     },
     "zencoder": {
       "abc-123-def.jsonl": "598c1e5975e7a33800f03e599ec90fffdfa4e8dcdefac22ca1380df258d74322",

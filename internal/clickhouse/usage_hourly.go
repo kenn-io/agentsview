@@ -57,7 +57,7 @@ func (s *Store) hourlyUsageForCatalog(ctx context.Context, f db.UsageFilter, sna
 		if err != nil {
 			return fmt.Errorf("parsing clickhouse hourly usage timestamp %q: %w", r.TS, err)
 		}
-		cost, savings, err := chUsageGroupCost(r, priceContexts, catalog.digest, rateResolver)
+		cost, savings, _, err := chUsageGroupCost(r, priceContexts, catalog.digest, rateResolver)
 		if err != nil {
 			return err
 		}

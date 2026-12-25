@@ -114,11 +114,8 @@ func (db *DB) applyArtifactImportedSession(
 	}
 
 	var pendingRecallRevocations recallEvidenceRevocationEvents
-	ctxTx := contextTransaction{ctx: ctx, tx: tx}
-	messagesWritten, err := db.writeOneSessionBatchTx(
-		ctx, tx, ctxTx, write, &pendingRecallRevocations,
-		db.usageOnlyStorage(), nil,
-	)
+	write.KeepTrashedCopyOnlyOnPinLoss = true
+	messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
 	switch {
 	case err == nil:
 		result.Written = true
@@ -151,6 +148,9 @@ func (db *DB) applyArtifactImportedSession(
 	if err := tx.Commit(); err != nil {
 		return ArtifactImportedSessionResult{},
 			fmt.Errorf("committing artifact imported session: %w", err)
+	}
+	if copyID != "" {
+		db.notifyUsageSessions([]string{copyID})
 	}
 	pendingRecallRevocations.flush()
 	return result, nil

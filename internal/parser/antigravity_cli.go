@@ -347,6 +347,22 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 
 	for i := range messages {
 		messages[i].Ordinal = i
+		for j := range messages[i].ToolCalls {
+			call := &messages[i].ToolCalls[j]
+			if (call.Category != "Edit" && call.Category != "Write") || !gjson.Valid(call.InputJSON) {
+				continue
+			}
+			input := gjson.Parse(call.InputJSON)
+			call.FilePath = resolveFilePath(input)
+			if call.FilePath != "" {
+				continue
+			}
+			call.FilePath = firstNonEmptyJSONLString(input.Get("Path").Str, input.Get("TargetFile").Str)
+			var path string
+			if strings.HasPrefix(call.FilePath, `"`) && json.Unmarshal([]byte(call.FilePath), &path) == nil {
+				call.FilePath = path
+			}
+		}
 	}
 	sort.SliceStable(messages, func(i, j int) bool {
 		return messages[i].Timestamp.Before(messages[j].Timestamp)

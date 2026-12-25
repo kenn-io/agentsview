@@ -167,7 +167,7 @@ export function summarizeToolCall(toolCall: ToolCall): string | null {
     return desc ? firstLine(desc) : null;
   }
 
-  const key = cat || name;
+  const key = cat === "Read" && name === "find" && asString(p.pattern) ? "Glob" : cat || name;
 
   if (key === "Bash") {
     const cmd = asString(p.command) ?? asString(p.cmd);

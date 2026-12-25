@@ -1864,6 +1864,7 @@ func (s *Server) humaUploadSession(
 			return nil, err
 		}
 		writes[i].RejectMessageCountDecrease = !in.AllowShorter
+		writes[i].KeepTrashedCopyOnlyOnPinLoss = true
 	}
 	var commitErr error
 	var uploadCommit committedUpload

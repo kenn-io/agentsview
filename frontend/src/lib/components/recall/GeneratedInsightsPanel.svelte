@@ -135,6 +135,8 @@
 
   function handleGenerate() {
     if (generationUnavailable) return;
+    // A linked report not on screen yet must not replace the run's result.
+    if (selectedInsightFromRoute() !== insights.selectedId) setRouteInsight(null);
     insights.setType("llm_canned");
     insights.generate(sessions.filters.includeOneShot);
   }
@@ -145,16 +147,21 @@
     return { ...router.params, tab: "generated", ...extra };
   }
 
+  function setRouteInsight(id: number | null) {
+    const params = generatedParams();
+    if (id === null) delete params.insight;
+    else params.insight = String(id);
+    router.replaceParams(params);
+  }
+
   function selectGeneratedInsight(id: number) {
     insights.select(id);
-    router.replaceParams(generatedParams({ insight: String(id) }));
+    setRouteInsight(id);
   }
 
   function selectGeneratedTask(clientId: string) {
     insights.selectTask(clientId);
-    const params = generatedParams();
-    delete params.insight;
-    router.replaceParams(params);
+    setRouteInsight(null);
   }
 
   function insightLinkPath(id: number): string {
@@ -196,9 +203,7 @@
   function deleteSelectedInsight() {
     if (!insights.selectedItem) return;
     void insights.deleteItem(insights.selectedItem.id);
-    const params = generatedParams();
-    delete params.insight;
-    router.replaceParams(params);
+    setRouteInsight(null);
   }
 
   function selectedInsightFromRoute(): number | null {
@@ -280,10 +285,21 @@
     clearTimeout(copiedInsightLinkTimer);
   });
 
+  let routeInsightId: number | null = null;
+
+  // The URL picks a report when it changes. When the selection moves off that
+  // report by itself (a finished or failed generation), the URL follows it.
   $effect(() => {
     const id = selectedInsightFromRoute();
-    if (id === null || insights.selectedId === id) return;
-    if (insights.items.some((item) => item.id === id)) insights.select(id);
+    if (id !== null && id === routeInsightId) {
+      if (insights.selectedId !== id) setRouteInsight(insights.selectedId);
+      return;
+    }
+    if (id !== null && insights.selectedId !== id) {
+      if (!insights.items.some((item) => item.id === id)) return;
+      insights.select(id);
+    }
+    routeInsightId = id;
   });
 
 </script>

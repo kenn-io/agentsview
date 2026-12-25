@@ -38,6 +38,7 @@ const (
 
 // ImportRefusal identifies one conversation the import did not write.
 type ImportRefusal struct {
+	Detail    string        `json:"detail,omitempty"`
 	SessionID string        `json:"session_id"`
 	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,transient"`
 }
@@ -225,7 +226,7 @@ func refusalReason(err error) RefusalReason {
 func (s *ImportStats) record(sessionID string, status importStatus, err error) {
 	if err != nil {
 		s.Errors++
-		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Reason: refusalReason(err)})
+		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Reason: refusalReason(err), Detail: err.Error()})
 		log.Printf("import: skipping %s: %v", sessionID, err)
 		return
 	}

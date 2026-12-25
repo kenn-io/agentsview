@@ -16,10 +16,11 @@ func TestRecordUsageFactsPricingSeparatesReportedAndBilledProvenance(t *testing.
 		ModelPattern: "model",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1_000_000}},
 	}})
-	require.NoError(t, recordUsageFactsPricing(resolver, usageFactsGroup{
+	_, err := recordUsageFactsPricing(resolver, usageFactsGroup{
 		Agent: "posit-assistant", ProviderID: "positai", Model: "model", PricedModel: "model",
 		ReportedCount: 1, ComputedAggregateCount: 1,
-	}))
+	})
+	require.NoError(t, err)
 	block, err := resolver.BuildBlock()
 	require.NoError(t, err)
 	resolutions := block.Models["model"].Resolutions
@@ -39,10 +40,11 @@ func TestRecordUsageFactsPricingSkipsUnusedOverflowingReportedRate(t *testing.T)
 		ModelPattern: "model",
 		Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: math.MaxInt64}},
 	}})
-	require.NoError(t, recordUsageFactsPricing(resolver, usageFactsGroup{
+	_, err := recordUsageFactsPricing(resolver, usageFactsGroup{
 		Agent: "posit-assistant", ProviderID: "positai", Model: "model", PricedModel: "model",
 		ReportedCount: 1,
-	}))
+	})
+	require.NoError(t, err)
 	block, err := resolver.BuildBlock()
 	require.NoError(t, err)
 	require.Contains(t, block.Models, "model")
@@ -160,8 +162,10 @@ func TestRecordUsageFactsPricingBulkCounts(t *testing.T) {
 			Bands:        []export.PricingBand{{AboveInputTokens: 100, InputPerMTok: money.Money{Microdollars: 2_000_000}}},
 		},
 	}})
-	require.NoError(t, recordUsageFactsPricing(resolver, usageFactsGroup{Model: "model", PricedModel: "model", ComputedRequestCount: 7, BaseRequestCount: 7, ComputedAggregateCount: 3, ReportedCount: 2}))
-	require.NoError(t, recordUsageFactsPricing(resolver, usageFactsGroup{Model: "model", PricedModel: "model", ComputedRequestCount: 5, BandThreshold: new(100)}))
+	_, err := recordUsageFactsPricing(resolver, usageFactsGroup{Model: "model", PricedModel: "model", ComputedRequestCount: 7, BaseRequestCount: 7, ComputedAggregateCount: 3, ReportedCount: 2})
+	require.NoError(t, err)
+	_, err = recordUsageFactsPricing(resolver, usageFactsGroup{Model: "model", PricedModel: "model", ComputedRequestCount: 5, BandThreshold: new(100)})
+	require.NoError(t, err)
 	block, err := resolver.BuildBlock()
 	require.NoError(t, err)
 	rate := block.Models["model"].Resolutions[0]

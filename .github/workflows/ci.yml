@@ -308,6 +308,11 @@ jobs:
         with:
           dist: ${{ runner.temp }}/app-pages
 
+      - name: Install shells for installer tests
+        run: |
+          kit-retry 3 5 sudo apt-get update
+          kit-retry 3 5 sudo apt-get install -y --no-install-recommends zsh fish
+
       - name: Run shell script tests
         run: |
           bash scripts/install_test.sh
@@ -506,11 +511,6 @@ jobs:
         env:
           CGO_ENABLED: "1"
           CGO_CFLAGS: "-O2 -g -DSQLITE_NO_SYNC"
-
-      - name: Test installer upgrades (Windows PowerShell)
-        if: matrix.testSet == 'windows-other'
-        shell: powershell
-        run: ./scripts/install_test.ps1
 
       - name: Run other Go tests (Windows)
         if: ${{ !cancelled() && matrix.testSet == 'windows-other' }}

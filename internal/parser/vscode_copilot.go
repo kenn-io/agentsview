@@ -96,7 +96,7 @@ type vscodeCopilotTimings struct {
 type vscodeCopilotResponseItem struct {
 	Name              jsontext.Value `json:"name,omitempty"`
 	Kind              string         `json:"kind,omitempty"`
-	Value             string         `json:"value,omitempty"`
+	Value             jsontext.Value `json:"value,omitempty"`
 	ToolID            string         `json:"toolId,omitempty"`
 	ToolCallID        string         `json:"toolCallId,omitempty"`
 	Presentation      string         `json:"presentation,omitempty"`
@@ -254,7 +254,7 @@ func parseVSCodeCopilotData(
 		}
 
 		// Assistant response: parse response items
-		respText, toolCalls := parseVSCodeCopilotResponse(
+		respText, thinking, toolCalls := parseVSCodeCopilotResponse(
 			req.Response,
 		)
 
@@ -269,6 +269,15 @@ func parseVSCodeCopilotData(
 			}
 		}
 
+		var dialogue *string
+		if thinking != "" {
+			dialogue = &respText
+			block := "[Thinking]\n" + thinking + "\n[/Thinking]"
+			if displayContent != "" {
+				block += "\n\n" + displayContent
+			}
+			displayContent = block
+		}
 		if displayContent == "" && !hasToolUse {
 			continue
 		}
@@ -283,6 +292,9 @@ func parseVSCodeCopilotData(
 			Role:          RoleAssistant,
 			SourceUUID:    assistantUUID,
 			Content:       displayContent,
+			ThinkingText:  thinking,
+			DialogueText:  dialogue,
+			HasThinking:   thinking != "",
 			Timestamp:     req.Timestamp.Time(),
 			HasToolUse:    hasToolUse,
 			ContentLength: len(displayContent),
@@ -413,11 +425,12 @@ func vscodeCopilotModel(
 	return normalizeCopilotModel(model)
 }
 
-// parseVSCodeCopilotResponse extracts text and tool calls
+// parseVSCodeCopilotResponse extracts text, thinking, and tool calls
 // from the response items array.
 func parseVSCodeCopilotResponse(
 	raw []jsontext.Value,
-) (string, []ParsedToolCall) {
+) (string, string, []ParsedToolCall) {
+	var thinkingParts []string
 	var response strings.Builder
 	var refs []text.Index
 	var toolCalls []ParsedToolCall
@@ -479,13 +492,30 @@ func parseVSCodeCopilotResponse(
 			}
 		case "undoStop", "codeblockUri", "textEditGroup":
 			// Skip non-text items.
+		case "thinking":
+			var thinking string
+			if item.Value.Kind() == '[' {
+				var chunks []string
+				if err := json.Unmarshal(item.Value, &chunks); err != nil {
+					continue
+				}
+				thinking = strings.Join(chunks, "")
+			} else if err := json.Unmarshal(item.Value, &thinking); err != nil {
+				continue
+			}
+			if strings.TrimSpace(thinking) != "" {
+				thinkingParts = append(thinkingParts, thinking)
+			}
 		default:
-			// Markdown and unknown items both carry text in value.
-			response.WriteString(item.Value)
+			// Markdown has no kind. Keep string values from unknown kinds too.
+			var value string
+			if json.Unmarshal(item.Value, &value) == nil && value != "" {
+				response.WriteString(value)
+			}
 		}
 	}
 
-	return strings.TrimSpace(formatVSCodeReferences(response.String(), refs)), toolCalls
+	return strings.TrimSpace(formatVSCodeReferences(response.String(), refs)), strings.Join(thinkingParts, "\n\n"), toolCalls
 }
 
 // formatVSCodeReferences puts backticks around linked names, except those
