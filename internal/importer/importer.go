@@ -40,6 +40,7 @@ const (
 type ImportRefusal struct {
 	Detail    string        `json:"detail,omitempty"`
 	SessionID string        `json:"session_id"`
+	Title     string        `json:"title,omitempty"` // the conversation's name, when the import read one
 	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,transient"`
 }
 
@@ -178,7 +179,7 @@ func ImportClaudeAIWithOptions(
 		status, err := claudeAIImport.importConversation(
 			ctx, store, result, fts, opts,
 		)
-		stats.record(result.Session.ID, status, err)
+		stats.record(result.Session.ID, status, err, result.Session.SessionName)
 		cb.progress(stats)
 		return nil
 	})
@@ -222,11 +223,16 @@ func refusalReason(err error) RefusalReason {
 	return RefusalTransient
 }
 
-// record counts one conversation's outcome and lists it when the write failed.
-func (s *ImportStats) record(sessionID string, status importStatus, err error) {
+// record counts one conversation's outcome and lists it, under its title when known, if the write failed.
+func (s *ImportStats) record(sessionID string, status importStatus, err error, title ...string) {
 	if err != nil {
 		s.Errors++
-		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Reason: refusalReason(err), Detail: err.Error()})
+		s.Refusals = append(s.Refusals, ImportRefusal{
+			SessionID: sessionID,
+			Title:     strings.ToValidUTF8(strings.Join(title, ""), "\uFFFD"),
+			Reason:    refusalReason(err),
+			Detail:    err.Error(),
+		})
 		log.Printf("import: skipping %s: %v", sessionID, err)
 		return
 	}
@@ -435,7 +441,7 @@ func ImportChatGPTWithOptions(
 			status, err := chatGPTImport.importConversation(
 				ctx, store, result, fts, opts,
 			)
-			stats.record(result.Session.ID, status, err)
+			stats.record(result.Session.ID, status, err, result.Session.SessionName)
 			cb.progress(stats)
 			return nil
 		},

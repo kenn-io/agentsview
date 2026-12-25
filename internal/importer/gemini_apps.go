@@ -48,7 +48,7 @@ func importGeminiApps(ctx context.Context, store db.Store, root string, zone *ti
 			if err == nil {
 				status, err = upsertConversation(ctx, store, result, fts, claudeAIMessages, sameMessages)
 			}
-			stats.record(result.Session.ID, status, err)
+			stats.record(result.Session.ID, status, err, result.Session.SessionName)
 			cb.progress(stats)
 			return nil
 		},

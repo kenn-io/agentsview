@@ -10,6 +10,7 @@ import ImportModal from "./ImportModal.svelte";
 import { m } from "../../i18n/index.js";
 import { setLocale } from "../../paraglide/runtime.js";
 import { ApiError } from "../../api/runtime.js";
+import { importChatGPT } from "../../api/client.js";
 import { sync as syncState } from "../../stores/sync.svelte.js";
 import { browserSync } from "../../stores/browserSync.svelte.js";
 
@@ -975,4 +976,52 @@ it("rolls back selection and shows an error when saving ChatGPT scopes fails", a
       .getAttribute("aria-selected"),
   ).toBe("true");
   expect(syncButton().disabled).toBe(false);
+});
+
+it("lists refused chats by title and replaces one by sending the file again", async () => {
+  vi.mocked(importChatGPT)
+    .mockResolvedValueOnce({
+      imported: 0,
+      updated: 0,
+      skipped: 0,
+      errors: 2,
+      refusals: [
+        { session_id: "chatgpt:a", title: "Trip plan", reason: "diverged" },
+        { session_id: "chatgpt:b", reason: "trashed" },
+      ],
+    })
+    .mockResolvedValueOnce({ imported: 0, updated: 1, skipped: 0, errors: 0 });
+  const p = props();
+  render(ImportModal, p);
+  await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+  const file = new File(["zip"], "export.zip");
+  await fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files: [file] },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: m.import_import() }));
+  await waitFor(() => expect(screen.getByText("Trip plan")).toBeTruthy());
+  expect(screen.getByText(m.import_refusal_diverged())).toBeTruthy();
+  // A chat without a title is listed by its ID; a trashed one can't be replaced.
+  expect(screen.getByText("chatgpt:b")).toBeTruthy();
+  expect(screen.getByText(m.import_refusal_trashed())).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /^Replace/ })).toHaveLength(1);
+  await fireEvent.click(
+    screen.getByRole("button", { name: m.import_replace_aria({ title: "Trip plan" }) }),
+  );
+  await waitFor(() => expect(screen.getByText("1 conversations processed")).toBeTruthy());
+  expect(importChatGPT).toHaveBeenLastCalledWith(file, expect.anything(), ["chatgpt:a"]);
+  expect(screen.queryByText("Trip plan")).toBeNull();
+  expect(p.onimported).toHaveBeenCalledTimes(2);
+});
+
+it("lists chats a Sync refused without offering Replace", async () => {
+  syncBrowser.mockResolvedValueOnce({
+    ...stats,
+    errors: 1,
+    refusals: [{ session_id: "claude-ai:a", title: "Trip plan", reason: "diverged" }],
+  });
+  render(ImportModal, props());
+  await clickSync();
+  await waitFor(() => expect(screen.getByText("Trip plan")).toBeTruthy());
+  expect(screen.queryByRole("button", { name: /^Replace/ })).toBeNull();
 });

@@ -75,6 +75,11 @@ processed", with separate counts for new and updated conversations below it,
 plus unchanged and error counts when they are nonzero. The session list
 refreshes automatically.
 
+Chats that weren't imported are listed below the counts with the reason. When an
+export rewrites or shortens a chat you imported from a file, click **Replace** to
+take the export's version. The archived version moves to Trash. See
+[Replacing archived history](#replacing-archived-history).
+
 ## Sync Claude.ai chats
 
 Chrome Sync registers Google Chrome only; Chromium, Edge, and Brave are not
@@ -618,7 +623,7 @@ You can safely re-import the same export file:
 Claude.ai and ChatGPT import results list each conversation that could not be
 imported under `refusals`, with its AgentsView session ID
 (`chatgpt:<conversation id>` or `claude-ai:<conversation uuid>`, the export ID
-with the provider prefix) and a reason:
+with the provider prefix), its title when the import read one, and a reason:
 
 - `diverged`: the export changes archived messages.
 - `shorter_export`: the export has fewer messages than the archive.

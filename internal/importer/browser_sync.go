@@ -308,6 +308,10 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 	if err != nil {
 		return err
 	}
+	var storedName string
+	if before != nil && before.SessionName != nil {
+		storedName = *before.SessionName
+	}
 	storedHash, fresh, err := s.store.GetProviderStatHash(ctx, s.agent, id)
 	if err != nil {
 		return err
@@ -324,7 +328,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 		}
 		if stops(err) {
 			if httpErr, ok := errors.AsType[*browserHTTPError](err); ok && httpErr.rateLimited {
-				s.stats.record(id, importSkipped, err)
+				s.stats.record(id, importSkipped, err, storedName)
 			}
 			return err
 		}
@@ -333,7 +337,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 			s.stats.record(id, importSkipped, nil)
 			return nil
 		}
-		s.stats.record(id, importSkipped, err)
+		s.stats.record(id, importSkipped, err, storedName)
 		if errors.Is(err, ErrBrowserFormat) {
 			s.formatErr = err
 		}
@@ -351,7 +355,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 			s.formatErr = err
 		}
 		if err != nil {
-			s.stats.record(id, importSkipped, err)
+			s.stats.record(id, importSkipped, err, storedName)
 			detailErr = err
 			return nil
 		}
@@ -375,7 +379,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 		// archive import changed during the fetch still counts as an update.
 		before, err := s.store.GetSessionFull(ctx, id)
 		if err != nil {
-			s.stats.record(id, importSkipped, err)
+			s.stats.record(id, importSkipped, err, result.Session.SessionName)
 			detailErr = err
 			return nil
 		}
@@ -385,7 +389,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 			return nil
 		}
 		// The write has committed. Keep its count even if bookkeeping fails.
-		s.stats.record(id, status, err)
+		s.stats.record(id, status, err, result.Session.SessionName)
 		if err == nil {
 			stored, readErr := s.store.GetSessionFull(ctx, id)
 			err = readErr
@@ -402,7 +406,7 @@ func (s *browserSync) conversation(ctx context.Context, id string, chat browserC
 				}
 			}
 			if err != nil {
-				s.stats.record(id, importSkipped, err)
+				s.stats.record(id, importSkipped, err, result.Session.SessionName)
 			}
 		}
 		detailErr = err

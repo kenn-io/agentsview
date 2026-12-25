@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { ImportService, type ChromeStatusOutputBody, type ImporterImportStats as ImportStats } from "../../api/generated/index.js";
+  import {
+    ImportService,
+    type ChromeStatusOutputBody,
+    type ImporterImportRefusal as ImportRefusal,
+    type ImporterImportStats as ImportStats,
+  } from "../../api/generated/index.js";
   import { Button, Card, Chip, CopyCommand, IconButton, Modal, Notice, Spinner, TextInput, Typeahead } from "@kenn-io/kit-ui";
   import { LatestRead } from "../../utils/latest-read.js";
   import { XIcon } from "../../icons.js";
@@ -392,7 +397,19 @@
     if (fileInput) fileInput.value = "";
   }
 
-  async function handleImport() {
+  const refusalLabels: Record<ImportRefusal["reason"], () => string> = {
+    diverged: m.import_refusal_diverged,
+    shorter_export: m.import_refusal_shorter_export,
+    trashed: m.import_refusal_trashed,
+    transient: m.import_refusal_transient,
+  };
+
+  // The server replaces archived messages only for these two reasons.
+  function replaceable(refusal: ImportRefusal) {
+    return refusal.reason === "diverged" || refusal.reason === "shorter_export";
+  }
+
+  async function handleImport(replace?: string[]) {
     if (busy || !selectedFile) return;
     importing = true;
     error = null;
@@ -411,9 +428,9 @@
 
     try {
       if (provider === "chatgpt") {
-        result = await importChatGPT(selectedFile, cb);
+        result = await importChatGPT(selectedFile, cb, replace);
       } else {
-        result = await importClaudeAI(selectedFile, cb);
+        result = await importClaudeAI(selectedFile, cb, replace);
       }
       onimported();
     } catch (e) {
@@ -474,7 +491,7 @@
       tone="info"
       surface="solid"
       disabled={!selectedFile || busy}
-      onclick={handleImport}
+      onclick={() => handleImport()}
     />
   {/if}
 {/snippet}
@@ -535,6 +552,35 @@
         </p>
 
         {@render counts(shownResult)}
+
+        {#if shownResult.refusals?.length}
+          <!-- Only a file import keeps the upload to send again; a Sync result can't replace. -->
+          {#if result?.refusals?.some(replaceable)}
+            <p class="hint refusal-note">{m.import_replace_note()}</p>
+          {/if}
+          <ul class="refusals">
+            {#each shownResult.refusals as refusal, i (i)}
+              {@const title = refusal.title || refusal.session_id}
+              <li>
+                <div class="refusal-text">
+                  <span class="refusal-title" {title}>{title}</span>
+                  <span class="refusal-reason">{refusalLabels[refusal.reason]()}</span>
+                </div>
+                {#if result && replaceable(refusal)}
+                  <Button
+                    size="sm"
+                    label={m.import_replace()}
+                    ariaLabel={m.import_replace_aria({ title })}
+                    tone="neutral"
+                    surface="outline"
+                    disabled={busy}
+                    onclick={() => handleImport([refusal.session_id])}
+                  />
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        {/if}
       </div>
     {:else}
       <!-- ── Provider selector ── -->
@@ -1157,6 +1203,49 @@
     display: flex;
     gap: 12px;
     margin: 8px 0 4px;
+  }
+
+  .refusal-note {
+    align-self: stretch;
+    margin: var(--space-2) 0 0;
+  }
+
+  .refusals {
+    align-self: stretch;
+    max-height: 240px;
+    overflow-y: auto;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .refusals li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-4) 0;
+    border-top: 1px solid var(--border-muted);
+  }
+
+  .refusal-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .refusal-title {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .refusal-reason {
+    font-size: 11px;
+    color: var(--text-muted);
   }
 
   .stat {
