@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // SearchContent implements content search for the PostgreSQL read-only store.
@@ -184,11 +185,8 @@ func appendExcludeSessionIDsPG(
 func (s *Store) searchContentSubstringPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {
-	var words db.ContentWords
-	var ranked bool
-	if !s.cockroach {
-		f, words, ranked = db.RouteContentWords(f)
-	}
+	f, words, ranked := db.RouteContentWords(f)
+	ranked = ranked && !s.cockroach
 	if ranked && s.readTx == nil {
 		tx, err := s.beginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
@@ -211,7 +209,7 @@ func (s *Store) searchContentSubstringPG(
 	}
 
 	var branches []string
-	if pgHasSource(f, "messages") {
+	if f.MessageRowPredicate() != "" {
 		var op string
 		if f.Mode == "fts" {
 			var err error
@@ -324,11 +322,16 @@ func pgMessagesBranch(
 
 	sysPred += " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 
+	location := db.MessageLocationSQL
+	if f.Mode == "fts" {
+		location = "'message'"
+	}
+
 	// Select the full content; the snippet is windowed and redacted in Go.
 	return fmt.Sprintf(`
 		SELECT m.session_id, s.project, s.agent,
 			s.transcript_revision,
-			'message' AS location,
+			`+location+` AS location,
 			m.role AS role, '' AS tool_name, m.ordinal,
 			m.timestamp AS ts,
 			COALESCE(m.dialogue_text, m.content) AS snippet, 0 AS src, 0::bigint AS row_id,
@@ -338,7 +341,7 @@ func pgMessagesBranch(
 		JOIN scoped sc ON sc.id = m.session_id
 		WHERE %s
 		  AND %s`,
-		source, contentPred, sysPred), nil
+		source, contentPred, f.MessageRowPredicate()+" AND "+sysPred), nil
 }
 
 func pgContentSearchPredicate(
@@ -628,7 +631,7 @@ func (s *Store) pgRegexCandidateRows(
 	}
 
 	var branches []string
-	if pgHasSource(f, "messages") {
+	if f.MessageRowPredicate() != "" {
 		branches = append(branches, pgMessagesCandidateBranch(f, lit, pb))
 		branches = append(branches, pgPromptImageBranch(f, pgPrefilterClause("it.text", lit, pb), "body", ", FALSE AS legacy_thinking"))
 	}
@@ -675,7 +678,7 @@ func pgPrefilterClause(col string, lit []db.RegexText, pb *paramBuilder) string 
 	for _, text := range lit {
 		var b strings.Builder
 		if text.Fold {
-			t := stringutil.SafeTruncate(text.Text, pgFoldedMaxBytes)
+			t := textcut.PrefixBytes(text.Text, pgFoldedMaxBytes)
 			b.WriteString(col + " ~ " + pb.add(pgFoldedPattern(t)))
 		} else {
 			fmt.Fprintf(&b, "%s ILIKE '%%'||%s||'%%' ESCAPE E'\\\\'", col, pb.add(escapeLike(text.Text)))
@@ -727,7 +730,7 @@ func pgMessagesCandidateBranch(
 	return fmt.Sprintf(`
 		SELECT m.session_id, s.project, s.agent,
 			s.transcript_revision,
-			'message' AS location,
+			`+db.MessageLocationSQL+` AS location,
 			m.role AS role, '' AS tool_name, m.ordinal,
 			m.timestamp AS ts,
 			COALESCE(m.dialogue_text, m.content) AS body, 0 AS src, 0::bigint AS row_id, FALSE AS legacy_thinking,
@@ -736,7 +739,7 @@ func pgMessagesCandidateBranch(
 		JOIN sessions s ON s.id = m.session_id
 		JOIN scoped sc ON sc.id = m.session_id
 		WHERE %s AND %s`,
-		prefilter, sysPred)
+		prefilter, f.MessageRowPredicate()+" AND "+sysPred)
 }
 
 // pgToolInputCandidateBranch: candidate rows for regex from tool_input.
@@ -747,7 +750,7 @@ func pgToolInputCandidateBranch(
 	for _, text := range lit {
 		literal := text.Text
 		if text.Fold {
-			literal = stringutil.SafeTruncate(literal, pgFoldedMaxBytes)
+			literal = textcut.PrefixBytes(literal, pgFoldedMaxBytes)
 		}
 		if pgTrigramText(literal) {
 			selective = true
@@ -927,7 +930,7 @@ func (s *Store) searchContentWordsPG(
 		sysPred = "m.is_system = FALSE AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
 	}
 	from := "FROM messages m JOIN scoped s ON s.id = m.session_id WHERE " +
-		sysPred + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
+		db.DialoguePredicate("m") + " AND " + sysPred + " AND " + db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect())
 	indexed, err := s.wordIndexReady(ctx, words)
 	if err != nil {
 		return db.ContentSearchPage{}, err
@@ -1032,7 +1035,7 @@ func pgPromptImageBranch(f db.ContentSearchFilter, predicate, body, extra string
 	if f.ExcludeSystem {
 		system = "m.is_system = FALSE AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
 	}
-	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,'message' AS location,'user' AS role,'' AS tool_name,m.ordinal,m.timestamp AS ts,it.text AS %s,7 AS src,0::bigint AS row_id%s,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts
+	return fmt.Sprintf(`SELECT DISTINCT m.session_id,s.project,s.agent,s.transcript_revision,`+db.MessageLocationSQL+` AS location,'user' AS role,'' AS tool_name,m.ordinal,m.timestamp AS ts,it.text AS %s,7 AS src,0::bigint AS row_id%s,COALESCE(s.ended_at,s.started_at,s.created_at) AS sort_ts
  FROM image_text it JOIN messages m ON m.session_id=it.session_id AND m.ordinal=it.message_ordinal JOIN sessions s ON s.id=m.session_id JOIN scoped sc ON sc.id=m.session_id
- WHERE it.source_kind='message' AND %s AND %s AND %s`, body, extra, predicate, system, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
+ WHERE `+f.MessageRowPredicate()+` AND it.source_kind='message' AND %s AND %s AND %s`, body, extra, predicate, system, db.LexicalAnchorScopeSQL(f, "s", "m", db.PostgresQueryDialect()))
 }

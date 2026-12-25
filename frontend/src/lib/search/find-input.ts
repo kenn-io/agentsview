@@ -1,11 +1,8 @@
+import { isComposingKey } from "@kenn-io/kit-ui";
+
 /** Keep IME composition separate from search navigation and global shortcuts. */
 export interface FindCompositionState {
   composing: boolean;
-}
-
-export function isComposingKey(event: KeyboardEvent): boolean {
-  // WebKit can report isComposing=false on the Enter that confirms a candidate.
-  return event.isComposing || event.keyCode === 229;
 }
 
 export function ignoreShortcut(event: KeyboardEvent): boolean {

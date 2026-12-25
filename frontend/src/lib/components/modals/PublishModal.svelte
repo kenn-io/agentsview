@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorTelemetry } from "../../utils/error-telemetry.js";
   import { onDestroy } from "svelte";
-  import { Button, CopyValue, Modal, Spinner } from "@kenn-io/kit-ui";
+  import { Button, CopyValue, Modal, Spinner, isComposingKey } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -218,7 +218,7 @@
       placeholder="ghp_..."
       bind:value={tokenInput}
       onkeydown={(e) => {
-        if (e.key === "Enter") handleSaveToken();
+        if (e.key === "Enter" && !isComposingKey(e)) handleSaveToken();
       }}
     />
 

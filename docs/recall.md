@@ -207,7 +207,8 @@ while read-only archives stay queryable without recording.
 
 To review an accepted `unreviewed_auto` entry, expand it in the Corpus table and
 choose **Approve** or **Archive**. **Approve** immediately marks the entry
-`human_reviewed`, and is disabled if its source evidence has been revoked.
+`human_reviewed` and transferable, so trusted-only reads and `recall brief`
+include it. It is disabled if the entry's source evidence has been revoked.
 **Archive** asks for confirmation, then marks the entry `human_rejected` and
 removes it from the served Recall corpus.
 

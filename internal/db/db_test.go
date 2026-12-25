@@ -6935,6 +6935,8 @@ func TestCopyOrphanedDataFrom_LegacyNoIsSystem(t *testing.T) {
 		DROP VIEW IF EXISTS message_trigram_source;
 		DROP TRIGGER IF EXISTS conversation_usage_key_insert;
 		DROP TRIGGER IF EXISTS conversation_usage_key_move;
+		DROP TRIGGER IF EXISTS tool_call_files_insert;
+		DROP TRIGGER IF EXISTS tool_call_files_update;
 		CREATE TABLE messages_new (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,

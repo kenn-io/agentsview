@@ -123,9 +123,12 @@ export function collectSearchBlocks(
       add("tool-meta", `${index}.${tagIndex}`, tag.value, name);
     });
     add("tool-input", index, resolveToolInputText(call, content), name);
-    add("tool-output", index, displayToolResult(call?.result_content ?? ""), name);
+    const output = displayToolResult(call?.result_content ?? "");
+    add("tool-output", index, output, name);
     call?.result_events?.forEach((event, eventIndex) => {
-      add("tool-history", `${index}.${eventIndex}`, displayToolResult(event.content), name);
+      const text = displayToolResult(event.content);
+      // The API also returns a call's result as its result event; count it once.
+      if (text !== output) add("tool-history", `${index}.${eventIndex}`, text, name);
     });
   };
   if (message.tool_calls?.length) {

@@ -33,7 +33,8 @@ const CorpusFingerprintParam = "corpus_fingerprint"
 
 const corpusFingerprintMetaKey = "corpus_fingerprint"
 
-const runMaxRunesMetaKey = "run_max_runes"
+// The old key covered runs that included standalone tool output. Rescan those mirrors once.
+const runMaxRunesMetaKey = "run_max_runes_v2"
 
 const completedCorpusRevisionMetaKey = "completed_corpus_revision:"
 

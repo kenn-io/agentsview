@@ -867,18 +867,6 @@ func copyArtifactImportState(ctx context.Context, tx *sql.Tx) error {
 				attempt_generation, `+quarantinePending+`, enqueued_at
 			FROM old_db.artifact_import_queue WHERE true
 			ON CONFLICT(origin, kind, name) DO UPDATE SET
-				required_checkpoint_version = max(
-					artifact_import_queue.required_checkpoint_version,
-					excluded.required_checkpoint_version
-				),
-				required_manifest_version = max(
-					artifact_import_queue.required_manifest_version,
-					excluded.required_manifest_version
-				),
-				required_segment_version = max(
-					artifact_import_queue.required_segment_version,
-					excluded.required_segment_version
-				),
 				attempt_generation = max(
 					artifact_import_queue.attempt_generation,
 					excluded.attempt_generation
@@ -1691,6 +1679,11 @@ func (d *DB) CopySessionMetadataFrom(
 
 	if err := d.copyRebuiltPinsTx(ctx, tx, sourcePath); err != nil {
 		return err
+	}
+	if oldDBHasTable(ctx, tx, "pinned_messages") {
+		if err := d.preserveRebuiltPinsTx(ctx, tx, sourcePath); err != nil {
+			return err
+		}
 	}
 
 	if oldDBHasTable(ctx, tx, "cursor_usage_events") {
@@ -3931,3 +3924,39 @@ const sourceRootKeepsArchivedCwdSQL = `
 	AND NOT excluded.path_exact
 	AND trim(session_project_identity_snapshots.root_path) != ''
 	AND agentsview_stored_root_within(excluded.root_path, session_project_identity_snapshots.root_path)`
+
+// Preserve only Claude Code sessions present on both sides, unless the live row or one
+// Trash copy made since old_db still holds the pins. Older copies are carried over separately.
+func (d *DB) preserveRebuiltPinsTx(ctx context.Context, tx *sql.Tx, path string) error {
+	rows, err := tx.QueryContext(ctx, `
+		WITH prior AS (
+			SELECT p.session_id, p.note, p.created_at,
+				COUNT(*) OVER (PARTITION BY s.id, p.note, p.created_at) AS expected
+			FROM old_db.pinned_messages p
+			JOIN old_db.messages m ON m.id = p.message_id AND m.session_id = p.session_id
+			JOIN main.sessions s ON s.id = p.session_id
+			WHERE s.deleted_at IS NULL AND s.agent = 'claude'
+		)
+		SELECT DISTINCT session_id FROM prior WHERE NOT EXISTS (
+			SELECT 1 FROM main.pinned_messages n WHERE n.note IS prior.note AND n.created_at = prior.created_at AND (n.session_id = prior.session_id OR
+			instr(n.session_id, prior.session_id || ':replaced:') = 1 AND n.session_id NOT IN (SELECT id FROM old_db.sessions)) GROUP BY n.session_id HAVING COUNT(*) >= prior.expected)`)
+	if err != nil {
+		return err
+	}
+	ids, err := scanStrings(rows)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	source, err := OpenReadOnly(ctx, path)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+	var pending recallEvidenceRevocationEvents
+	for _, id := range ids {
+		if _, err := d.copyPriorSessionTx(ctx, tx, source, id, &pending); err != nil {
+			return fmt.Errorf("preserving pins for %s: %w", id, err)
+		}
+	}
+	return nil
+}

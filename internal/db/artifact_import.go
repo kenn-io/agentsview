@@ -14,28 +14,17 @@ import (
 // artifact-import authority.
 var ErrArtifactImportConflict = errors.New("artifact import conflict")
 
-// ArtifactImportVersions are the independently understood wire versions used
-// to select eligible import work.
-type ArtifactImportVersions struct {
-	Checkpoint int
-	Manifest   int
-	Segment    int
-}
-
 // ArtifactImportWork binds one pending checkpoint reference to its exact
-// catalog identity and the minimum decoder versions needed to consume it.
+// catalog identity.
 type ArtifactImportWork struct {
-	Origin                    string
-	Kind                      string
-	Name                      string
-	SHA256                    string
-	Size                      int64
-	RequiredCheckpointVersion int
-	RequiredManifestVersion   int
-	RequiredSegmentVersion    int
-	AttemptGeneration         int64
-	QuarantinePending         bool
-	EnqueuedAt                string
+	Origin            string
+	Kind              string
+	Name              string
+	SHA256            string
+	Size              int64
+	AttemptGeneration int64
+	QuarantinePending bool
+	EnqueuedAt        string
 }
 
 // ArtifactPeerCheckpointHead is the highest exact checkpoint identity observed
@@ -125,6 +114,8 @@ func (db *DB) EnqueueArtifactImport(
 		}
 	}
 
+	// The original schema requires three non-null version columns. Retry
+	// every generation so sync can report files that still need an upgrade.
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO artifact_import_queue (
 			origin, kind, name, sha256, size,
@@ -132,27 +123,14 @@ func (db *DB) EnqueueArtifactImport(
 			required_manifest_version,
 			required_segment_version,
 			attempt_generation
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		) VALUES (?, ?, ?, ?, ?, 1, 1, 1, ?)
 		ON CONFLICT(origin, kind, name) DO UPDATE SET
-			required_checkpoint_version = max(
-				artifact_import_queue.required_checkpoint_version,
-				excluded.required_checkpoint_version
-			),
-			required_manifest_version = max(
-				artifact_import_queue.required_manifest_version,
-				excluded.required_manifest_version
-			),
-			required_segment_version = max(
-				artifact_import_queue.required_segment_version,
-				excluded.required_segment_version
-			),
 			attempt_generation = max(
 				artifact_import_queue.attempt_generation,
 				excluded.attempt_generation
 			)`,
 		work.Origin, work.Kind, work.Name, work.SHA256, work.Size,
-		work.RequiredCheckpointVersion, work.RequiredManifestVersion,
-		work.RequiredSegmentVersion, work.AttemptGeneration,
+		work.AttemptGeneration,
 	)
 	if err != nil {
 		return fmt.Errorf("enqueueing artifact import: %w", err)
@@ -171,17 +149,12 @@ func (db *DB) EnqueueArtifactImport(
 	return nil
 }
 
-// PendingArtifactImports returns one bounded FIFO page understood by the
-// caller and not yet attempted in the active generation.
+// PendingArtifactImports returns one bounded FIFO page of work not yet attempted in the active generation.
 func (db *DB) PendingArtifactImports(
 	ctx context.Context,
-	versions ArtifactImportVersions,
 	attemptGeneration int64,
 	limit int,
 ) ([]ArtifactImportWork, error) {
-	if err := validateArtifactImportVersions(versions); err != nil {
-		return nil, err
-	}
 	if attemptGeneration < 1 {
 		return nil, errors.New("artifact import attempt generation must be positive")
 	}
@@ -191,18 +164,11 @@ func (db *DB) PendingArtifactImports(
 	rows, err := db.getReader().QueryContext(ctx, `
 		SELECT
 			origin, kind, name, sha256, size,
-			required_checkpoint_version,
-			required_manifest_version,
-			required_segment_version,
 			attempt_generation, quarantine_pending, enqueued_at
 		FROM artifact_import_queue
-		WHERE required_checkpoint_version <= ?
-		  AND required_manifest_version <= ?
-		  AND required_segment_version <= ?
-		  AND attempt_generation < ?
+		WHERE attempt_generation < ?
 		ORDER BY enqueued_at, origin, kind, name
 		LIMIT ?`,
-		versions.Checkpoint, versions.Manifest, versions.Segment,
 		attemptGeneration, limit,
 	)
 	if err != nil {
@@ -214,9 +180,6 @@ func (db *DB) PendingArtifactImports(
 		var item ArtifactImportWork
 		if err := rows.Scan(
 			&item.Origin, &item.Kind, &item.Name, &item.SHA256, &item.Size,
-			&item.RequiredCheckpointVersion,
-			&item.RequiredManifestVersion,
-			&item.RequiredSegmentVersion,
 			&item.AttemptGeneration, &item.QuarantinePending, &item.EnqueuedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scanning artifact import queue: %w", err)
@@ -305,14 +268,10 @@ func (db *DB) MarkArtifactImportAttempted(
 		SET attempt_generation = ?
 		WHERE origin = ? AND kind = ? AND name = ?
 		  AND sha256 = ? AND size = ?
-		  AND required_checkpoint_version = ?
-		  AND required_manifest_version = ?
-		  AND required_segment_version = ?
 		  AND attempt_generation = ? AND enqueued_at = ?`,
 		attemptGeneration,
 		work.Origin, work.Kind, work.Name, work.SHA256, work.Size,
-		work.RequiredCheckpointVersion, work.RequiredManifestVersion,
-		work.RequiredSegmentVersion, work.AttemptGeneration, work.EnqueuedAt,
+		work.AttemptGeneration, work.EnqueuedAt,
 	)
 	if err != nil {
 		return false, fmt.Errorf("marking artifact import attempted: %w", err)
@@ -335,13 +294,9 @@ func (db *DB) AcknowledgeArtifactImport(
 		DELETE FROM artifact_import_queue
 		WHERE origin = ? AND kind = ? AND name = ?
 		  AND sha256 = ? AND size = ?
-		  AND required_checkpoint_version = ?
-		  AND required_manifest_version = ?
-		  AND required_segment_version = ?
 		  AND attempt_generation = ? AND enqueued_at = ?`,
 		work.Origin, work.Kind, work.Name, work.SHA256, work.Size,
-		work.RequiredCheckpointVersion, work.RequiredManifestVersion,
-		work.RequiredSegmentVersion, work.AttemptGeneration, work.EnqueuedAt,
+		work.AttemptGeneration, work.EnqueuedAt,
 	)
 	if err != nil {
 		return false, fmt.Errorf("acknowledging artifact import: %w", err)
@@ -384,15 +339,11 @@ func (db *DB) AcknowledgeArtifactImportAndDiscardStage(
 			SELECT 1 FROM artifact_import_queue
 			WHERE origin = ? AND kind = ? AND name = ?
 			  AND sha256 = ? AND size = ?
-			  AND required_checkpoint_version = ?
-			  AND required_manifest_version = ?
-			  AND required_segment_version = ?
 			  AND attempt_generation = ? AND quarantine_pending = 1
 			  AND enqueued_at = ?
 		)`,
 		work.Origin, work.Kind, work.Name, work.SHA256, work.Size,
-		work.RequiredCheckpointVersion, work.RequiredManifestVersion,
-		work.RequiredSegmentVersion, work.AttemptGeneration, work.EnqueuedAt,
+		work.AttemptGeneration, work.EnqueuedAt,
 	).Scan(&claimExists); err != nil {
 		return false, fmt.Errorf(
 			"validating artifact import quarantine claim: %w", err,
@@ -437,14 +388,10 @@ func (db *DB) AcknowledgeArtifactImportAndDiscardStage(
 		DELETE FROM artifact_import_queue
 		WHERE origin = ? AND kind = ? AND name = ?
 		  AND sha256 = ? AND size = ?
-		  AND required_checkpoint_version = ?
-		  AND required_manifest_version = ?
-		  AND required_segment_version = ?
 		  AND attempt_generation = ? AND quarantine_pending = 1
 		  AND enqueued_at = ?`,
 		work.Origin, work.Kind, work.Name, work.SHA256, work.Size,
-		work.RequiredCheckpointVersion, work.RequiredManifestVersion,
-		work.RequiredSegmentVersion, work.AttemptGeneration, work.EnqueuedAt,
+		work.AttemptGeneration, work.EnqueuedAt,
 	)
 	if err != nil {
 		return false, fmt.Errorf(
@@ -471,8 +418,7 @@ func (db *DB) AcknowledgeArtifactImportAndDiscardStage(
 	return true, nil
 }
 
-// ArtifactImportQueueStats reports all retained work, including rows deferred
-// behind future-version gates.
+// ArtifactImportQueueStats reports all retained work.
 func (db *DB) ArtifactImportQueueStats(
 	ctx context.Context,
 ) (int, string, error) {
@@ -838,25 +784,11 @@ func validateArtifactImportWork(
 	if err := validateLowerHex(work.SHA256); err != nil {
 		return err
 	}
-	if err := validateArtifactImportVersions(ArtifactImportVersions{
-		Checkpoint: work.RequiredCheckpointVersion,
-		Manifest:   work.RequiredManifestVersion,
-		Segment:    work.RequiredSegmentVersion,
-	}); err != nil {
-		return err
-	}
 	if work.AttemptGeneration < 0 {
 		return errors.New("artifact import attempt generation must not be negative")
 	}
 	if requireClaim && strings.TrimSpace(work.EnqueuedAt) == "" {
 		return errors.New("artifact import enqueue time is required")
-	}
-	return nil
-}
-
-func validateArtifactImportVersions(versions ArtifactImportVersions) error {
-	if versions.Checkpoint < 1 || versions.Manifest < 1 || versions.Segment < 1 {
-		return errors.New("artifact import versions must be positive")
 	}
 	return nil
 }

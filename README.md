@@ -82,8 +82,8 @@ agentsview report usage daily     # print daily cost summary
 ```
 
 On first run, agentsview discovers sessions from every supported agent on your
-machine, syncs them into a local SQLite database, and serves a web UI at
-`http://127.0.0.1:8080`.
+machine, syncs them into a local SQLite database, and serves a web UI. Open the
+URL that `serve` prints, usually `http://127.0.0.1:8080`.
 
 The daemon is the server: the web UI, API, session sync, and file watchers share
 one process. Choose `serve` for a foreground process or `daemon start` for a
@@ -139,11 +139,10 @@ agentsview serve --public-url http://127.0.0.1:18080
 agentsview serve --public-url https://your-workspace.exe.dev
 ```
 
-`--public-url` also selects the URL opened on startup; it does not configure a
-listener or external proxy. Use `--no-browser` on a headless server, or use
-`--public-origin` (repeatable or comma-separated) on its own for trust-only
-configuration. If you expose the UI beyond loopback, also enable
-`--require-auth`. See
+`--public-url` also sets the browser URL printed on startup; it does not
+configure a listener or external proxy. Use `--public-origin` (repeatable or
+comma-separated) on its own for trust-only configuration. If you expose the UI
+beyond loopback, also enable `--require-auth`. See
 [Remote Access](https://agentsview.io/remote-access/#public-url-and-trusted-origins)
 for the listener, browser URL, and managed Caddy port rules.
 
@@ -153,10 +152,10 @@ The image runs the `agentsview` binary directly. With no command it starts
 `agentsview serve`; set `AGENTSVIEW_MODE=pg-serve` (or pass `pg serve`) to read
 PostgreSQL instead. The older `PG_SERVE=1` selector still works.
 
-The image listens on `0.0.0.0` inside the container, does not open a browser,
-and requires bearer-token authentication. Those defaults come from environment
-variables, so flags you pass, such as `--port 9000`, keep them. On first start
-the image generates a token and stores it in `/data/config.toml`; read it with
+The image listens on `0.0.0.0` inside the container and requires bearer-token
+authentication. Those defaults come from environment variables, so flags you
+pass, such as `--port 9000`, keep them. On first start the image generates a
+token and stores it in `/data/config.toml`; read it with
 `docker exec <container> grep auth_token /data/config.toml`, or supply your own
 through a mounted secret file named by `AGENTSVIEW_AUTH_TOKEN_FILE`. See the
 [container deployment guide](https://agentsview.io/docs/configuration/#container-deployment)

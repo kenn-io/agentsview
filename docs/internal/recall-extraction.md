@@ -456,7 +456,7 @@ with: title and body from the model (entity lists folded into the body as an
 agent), the source session id, the generation fingerprint as `source_run_id`,
 the segmenter name as `extractor_method`, and one evidence row spanning the
 unit's message-ordinal range. Generated entries remain outside trusted Recall
-until a separate promotion decision.
+until a person approves them, which also marks them transferable.
 
 ## CLI and ownership
 

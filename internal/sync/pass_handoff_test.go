@@ -325,7 +325,7 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 	}
 	candidate, ok := engine.reconciliationCandidate(ctx, provider, sources[0], roots, nil)
 	require.True(t, ok)
-	files, err := engine.rehydrateReconciliationPage(ctx, []reconciliationCandidate{candidate}, map[parser.AgentType]parser.Provider{parser.AgentKiro: provider}, false)
+	files, _, err := engine.rehydrateReconciliationPage(ctx, []reconciliationCandidate{candidate}, map[parser.AgentType]parser.Provider{parser.AgentKiro: provider}, false)
 	require.NoError(t, err)
 	require.Len(t, files, 1)
 	dbSources, err := provider.SourcesForChangedPath(ctx, parser.ChangedPathRequest{Path: oldPath, EventKind: "write"})

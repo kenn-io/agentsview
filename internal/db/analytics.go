@@ -19,7 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // maxSQLVars is the maximum bind variables per IN clause to stay
@@ -5056,9 +5056,9 @@ func truncateExcerpt(s string, maximum int) string {
 		return s
 	}
 	if maximum <= 3 {
-		return stringutil.SafeTruncate(s, maximum)
+		return textcut.PrefixBytes(s, maximum)
 	}
-	return stringutil.SafeTruncate(s, maximum-3) + "..."
+	return textcut.PrefixBytes(s, maximum-3) + "..."
 }
 
 func spaceReplacer(s string) string {

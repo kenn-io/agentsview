@@ -1293,12 +1293,17 @@ func TestSnippetWindowRuneBoundaries(t *testing.T) {
 		return text[lo:hi]
 	}
 	// radius 3 lands mid-rune on both sides, so the partial padding runes are
-	// trimmed back to a boundary, leaving one whole rune of padding each side.
+	// trimmed back to a boundary.
 	got := window(3)
 	assert.Equal(t, "éMATCHü", got, "mid-rune radius")
 	// radius 4 lands exactly on rune boundaries, so aligned padding is kept.
 	assert.Equal(t, "ééMATCHüü", window(4), "boundary-aligned radius")
 	assert.True(t, utf8.ValidString(got), "snippet not valid UTF-8: %q", got)
+
+	// A trailing edge between a letter and its accent takes the letter out too.
+	text = "MATCHe\u0301"
+	lo, hi := SnippetBounds(text, 0, 5, 2)
+	assert.Equal(t, "MATCH", text[lo:hi])
 }
 
 func TestFTSSnippetCentersOnPhrase(t *testing.T) {
@@ -1811,4 +1816,82 @@ func TestTermsAcrossAttachedText(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got.Matches, 1)
 	assert.Equal(t, [2]int{0, 2}, got.Matches[0].OrdinalRange)
+}
+
+func TestSearchStandaloneSources(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "attached", "proj")
+	insertMessages(t, d,
+		Message{SessionID: "attached", Role: "tool", Content: "quartz file", SourceSubtype: "tool_result"},
+		Message{SessionID: "attached", Ordinal: 1, Role: "assistant", Content: "quartz output", SourceSubtype: "tool_result"})
+	for _, mode := range []string{"substring", "regex", "literal"} {
+		for _, tc := range []struct{ source, location, snippet string }{
+			{"messages", "message", "file"},
+			{"tool_result", "tool_result", "output"},
+		} {
+			t.Run(mode+"/"+tc.source, func(t *testing.T) {
+				got, err := d.SearchContent(t.Context(), ContentSearchFilter{
+					Pattern: "quartz", Mode: mode, Sources: []string{tc.source}, IncludeOneShot: true,
+				})
+				require.NoError(t, err)
+				require.Len(t, got.Matches, 1)
+				assert.Equal(t, tc.location, got.Matches[0].Location)
+				assert.Contains(t, got.Matches[0].Snippet, tc.snippet)
+			})
+		}
+	}
+}
+
+func TestStandaloneOutputPlan(t *testing.T) {
+	f := ContentSearchFilter{Mode: "substring", Sources: []string{"tool_result"}}
+	plan := explainQueryPlan(t, testDB(t), "SELECT m.content FROM messages m WHERE "+f.MessageRowPredicate()+" AND instr(m.content, ?)>0", "quartz")
+	assert.Contains(t, strings.Join(plan, " "), "idx_messages_tool_result")
+}
+
+func TestSearchContentSubstringFoldCycle(t *testing.T) {
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "ΦΩΣ STRASSE"}})
+	for _, session := range []string{"", "demo"} {
+		for _, pattern := range []string{"ϕως", "ſtrasse"} {
+			page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern, SessionID: session})
+			require.NoError(t, err)
+			assert.Len(t, page.Matches, 1, "pattern %q, session %q", pattern, session)
+		}
+	}
+}
+
+func TestSearchContentSubstringUnicodeCase(t *testing.T) {
+	d := testDB(t)
+	seedUnitSession(t, d, "demo", nil, []Message{{Role: "user", Content: "Привет Ärger HELLO ΚΟΣΜΟΣ ΛΌΓΟΣ IŞIK"}})
+	for _, pattern := range []string{"привет", "ärger", "hello", "κοσμος", "λόγος"} {
+		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: pattern})
+		require.NoError(t, err)
+		assert.Len(t, page.Matches, 1, pattern)
+	}
+	page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "ışık", SessionID: "demo"})
+	require.NoError(t, err)
+	assert.Empty(t, page.Matches)
+}
+
+func TestSubstringContainsPredicateSQLite(t *testing.T) {
+	d := testDB(t)
+	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+	positive := substringContainsPredicate(b, "input", "CAFÉ")
+	negative := substringContainsPredicate(b, "result", "CAFÉ")
+	var found, absent bool
+	err := d.getReader().QueryRowContext(t.Context(), "SELECT "+positive+", NOT "+negative+" FROM (SELECT NULL AS input, NULL AS result)", b.Args()...).Scan(&found, &absent)
+	require.NoError(t, err)
+	assert.False(t, found)
+	assert.True(t, absent)
+
+	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
+	predicate := substringContainsPredicate(b, "body", "数据istanbul")
+	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	require.NoError(t, err)
+	assert.False(t, found)
+	b = NewQueryBuilder(SQLiteQueryDialect(), 0)
+	predicate = termsContainsPredicate(b, "body", "数据istanbul")
+	err = d.getReader().QueryRowContext(t.Context(), "SELECT "+predicate+" FROM (SELECT '数据İstanbul' AS body)", b.Args()...).Scan(&found)
+	require.NoError(t, err)
+	assert.True(t, found)
 }

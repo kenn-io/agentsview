@@ -629,6 +629,9 @@ func (s *Sync) pushWithOptions(
 			return result, scopeErr
 		}
 	}
+	if err := s.deletePGPermanentlyDeletedSessions(ctx, markerID, legacyMarkerMachines, &result); err != nil {
+		return result, fmt.Errorf("deleting permanently deleted pg sessions: %w", err)
+	}
 	if err := s.syncMachineMetadata(ctx); err != nil {
 		return result, err
 	}
@@ -2494,17 +2497,9 @@ func purgePGExcludedPushSessions(
 func (s *Sync) reconcilePGMissingSessions(
 	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
 ) error {
+	where, args := s.ownedPGSessionsWhere(ownerMarker)
 	// Empty Codex thread anchors still own remote restore/purge scope.
-	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
-	args := []any{ownerMarker}
-	if len(s.projects) > 0 {
-		args = append(args, s.projects)
-		where += fmt.Sprintf(" AND project = ANY($%d)", len(args))
-	}
-	if len(s.excludeProjects) > 0 {
-		args = append(args, s.excludeProjects)
-		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
-	}
+	where += " AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT id, agent, COALESCE(file_path, '') FROM sessions WHERE "+where, args...)
 	if err != nil {
@@ -2604,35 +2599,8 @@ func (s *Sync) reconcilePGMissingSessions(
 			log.Printf("postgres push: kept %d older Codex thread(s) that still hold pins, stars, or titles", len(kept))
 			missing = slices.DeleteFunc(missing, func(id string) bool { return slices.Contains(kept, id) })
 		}
-		// Recheck ownership and scope, and clear vectors only for deleted rows.
-		rows, err := tx.QueryContext(ctx,
-			"DELETE FROM sessions WHERE "+where+fmt.Sprintf(" AND id = ANY($%d) RETURNING id", len(args)+1),
-			append(slices.Clone(args), missing)...)
-		if err != nil {
+		if _, err := deletePGSessionsWhere(ctx, tx, where, args, missing); err != nil {
 			return fmt.Errorf("deleting pg sessions absent from the archive: %w", err)
-		}
-		defer rows.Close()
-		var deleted []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			deleted = append(deleted, id)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
-			return err
-		}
-		for _, id := range deleted {
-			if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
-				return err
-			}
 		}
 		return tx.Commit()
 	})
@@ -2640,6 +2608,103 @@ func (s *Sync) reconcilePGMissingSessions(
 		return err
 	}
 	return nil
+}
+
+// ownedPGSessionsWhere selects the rows this archive owns, within the project
+// filter.
+func (s *Sync) ownedPGSessionsWhere(ownerMarker string) (string, []any) {
+	where := "owner_marker = $1"
+	args := []any{ownerMarker}
+	if len(s.projects) > 0 {
+		args = append(args, s.projects)
+		where += fmt.Sprintf(" AND project = ANY($%d)", len(args))
+	}
+	if len(s.excludeProjects) > 0 {
+		args = append(args, s.excludeProjects)
+		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
+	}
+	return where, args
+}
+
+// claimablePGSessionsWhere is ownedPGSessionsWhere plus the unmarked rows,
+// published before ownership tracking, that a push from here would claim.
+func (s *Sync) claimablePGSessionsWhere(ownerMarker string, legacyMarkerMachines []string) (string, []any) {
+	where, args := s.appendPGProjectScope("sessions", []string{pgOwnerMatchSQL("sessions", "$1", "$2", "$3")},
+		[]any{ownerMarker, s.machine, normalizeLegacyMachinesArg(legacyMarkerMachines)})
+	return strings.Join(where, " AND "), args
+}
+
+// deletePGSessionsWhere deletes the given sessions that match where, along
+// with their commit links and vectors, and returns the IDs it deleted.
+func deletePGSessionsWhere(
+	ctx context.Context, tx *sql.Tx, where string, args []any, ids []string,
+) ([]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		"DELETE FROM sessions WHERE "+where+fmt.Sprintf(" AND id = ANY($%d) RETURNING id", len(args)+1),
+		append(slices.Clone(args), ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var deleted []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		deleted = append(deleted, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
+		return nil, err
+	}
+	for _, id := range deleted {
+		if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
+	return deleted, nil
+}
+
+// deletePGPermanentlyDeletedSessions removes this archive's PostgreSQL copies
+// of sessions the user deleted forever. Such a session has no local row for a
+// push to list, so every push reads the local exclusions, which survive an
+// archive rebuild. It records no PostgreSQL exclusion: another archive may
+// still publish its own copy.
+func (s *Sync) deletePGPermanentlyDeletedSessions(
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, result *storage.PushResult,
+) error {
+	ids, err := s.local.ExcludedSessionIDs(ctx)
+	if err != nil {
+		return err
+	}
+	// A deleted thread anchor goes too, even one holding legacy trash scope.
+	where, args := s.claimablePGSessionsWhere(ownerMarker, legacyMarkerMachines)
+	return db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
+		tx, err := s.pg.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		aliased, err := queryStrings(ctx, tx, `SELECT session_id FROM session_aliases WHERE alias_id = ANY($1)`, chunk)
+		if err != nil {
+			return err
+		}
+		deleted, err := deletePGSessionsWhere(ctx, tx, where, args, append(aliased, chunk...))
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		result.DeletedStale += len(deleted)
+		return nil
+	})
 }
 
 func (s *Sync) reconcilePGProjectScopeMoves(

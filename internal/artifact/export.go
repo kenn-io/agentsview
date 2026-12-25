@@ -68,10 +68,15 @@ type ExportOptions struct {
 
 // ExportResult summarizes one canonical store export.
 type ExportResult struct {
+	Omitted            []SessionOmission
 	ExportedSessions   int
 	RejectedSessions   int
 	CheckpointCreated  bool
 	CheckpointSequence int
+}
+
+func (r *ExportResult) addOmission(id, reason string) {
+	r.Omitted = append(r.Omitted, SessionOmission{id, reason})
 }
 
 // ExportToStore publishes generation-guarded work into the canonical artifact
@@ -524,13 +529,12 @@ func exportLoadedSessionToStore(
 	store artifactCreator,
 	origin string,
 	sess *db.Session,
-	messages []db.Message,
-	usageEvents []db.UsageEvent,
-	planUsage *db.SessionPlanUsage,
-	storedCodexCloudAccount string,
+	graph db.ArtifactExportData,
 	limits artifactLimits,
 	allowQualifiedID bool,
 ) (string, bool, error) {
+	messages := graph.Messages
+	usageEvents := graph.UsageEvents
 	if sess.ID == "" || (!allowQualifiedID && strings.Contains(sess.ID, "~")) {
 		return "", false, rejectArtifactExportf(
 			"native session ID %q is invalid: must be non-empty and exclude '~'",
@@ -549,7 +553,7 @@ func exportLoadedSessionToStore(
 			sess.ID, len(usageEvents), limits.manifestUsageEvents,
 		)
 	}
-	wirePlanUsage, wireCoverage := manifestPlanUsageFromDB(planUsage)
+	wirePlanUsage, wireCoverage := manifestPlanUsageFromDB(graph.PlanUsage)
 	if wirePlanUsage != nil && len(wirePlanUsage.Groups) > limits.planUsageGroups {
 		return "", false, rejectArtifactExportf(
 			"manifest plan usage group limit exceeded for %s: got %d, limit %d",
@@ -572,7 +576,7 @@ func exportLoadedSessionToStore(
 		if sess.FilePath != nil {
 			codexCloudAccount = parser.CodexCloudAccountFromPath(*sess.FilePath)
 		}
-		codexCloudAccount = cmp.Or(codexCloudAccount, storedCodexCloudAccount)
+		codexCloudAccount = cmp.Or(codexCloudAccount, graph.CodexCloudAccount)
 	}
 	wireSession := manifestSessionFromDB(*sess)
 	wireSession.Machine = origin
@@ -591,7 +595,9 @@ func exportLoadedSessionToStore(
 		version = manifestFormatVersion
 	}
 	m := manifest{
-		Version: version, Origin: origin, NativeSessionID: sess.ID,
+		ExternalParentSessionID: graph.ExternalParentSessionID,
+		SessionTotal:            graph.SessionTotal,
+		Version:                 version, Origin: origin, NativeSessionID: sess.ID,
 		Session: wireSession, SessionName: sess.SessionName,
 		Segments: segmentHashes, UsageEvents: canonicalUsageEvents(usageEvents),
 		DataVersion: sess.DataVersion, Generation: 1,
@@ -650,8 +656,7 @@ func exportClaimedSessionToStore(
 		)
 	}
 	return exportLoadedSessionToStore(
-		ctx, store, origin, sess, data.Messages, data.UsageEvents,
-		data.PlanUsage, "", limits, false,
+		ctx, store, origin, sess, data, limits, false,
 	)
 }
 

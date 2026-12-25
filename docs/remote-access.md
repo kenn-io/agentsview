@@ -706,8 +706,8 @@ or private.
 
 Opening that URL locally helps when you want the same HTTPS hostname and proxy
 route as other clients. Direct backend access uses a different browser origin,
-with separate browser storage. On a headless server, pass `--no-browser`. The
-URL still contributes to origin validation and managed Caddy configuration.
+with separate browser storage. The URL also contributes to origin
+validation and managed Caddy configuration.
 
 Use a concrete hostname or IP in `--public-url`. Wildcard addresses such as
 `0.0.0.0` and `::` select listening interfaces, so put them in `--host` or
@@ -913,7 +913,7 @@ directly in `--public-url`. `--public-port` has no effect in that mode. For
 example, if an existing proxy listens on 443 and forwards to backend port 8080:
 
 ```bash
-agentsview serve --port 8080 --public-url https://agents.example.com --no-browser
+agentsview serve --port 8080 --public-url https://agents.example.com
 ```
 
 ### Subnet allowlists

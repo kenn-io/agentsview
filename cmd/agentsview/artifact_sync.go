@@ -24,8 +24,6 @@ import (
 
 var runArtifactSyncCLI = artifact.Sync
 
-const daemonArtifactExchangeResponseLimit = 1 << 20
-
 var daemonArtifactExchangeHTTPClient = newDaemonArtifactExchangeHTTPClient()
 
 func newDaemonArtifactExchangeHTTPClient() *http.Client {
@@ -190,7 +188,7 @@ func runDaemonArtifactExchange(
 
 	var result artifact.SyncResult
 	if err := json.UnmarshalRead(
-		io.LimitReader(response.Body, daemonArtifactExchangeResponseLimit+1),
+		response.Body,
 		&result,
 		json.RejectUnknownMembers(true),
 	); err != nil {
@@ -334,6 +332,13 @@ func printArtifactSyncSummary(w io.Writer, result artifact.SyncResult) {
 		)
 	}
 	fmt.Fprintln(w)
+	for _, omission := range result.Omitted {
+		reason := omission.Reason
+		if omission.SessionID != "" {
+			reason = omission.SessionID + ": " + reason
+		}
+		fmt.Fprintf(w, "  Skipped %s\n", sanitizeTerminal(reason))
+	}
 	if result.More {
 		fmt.Fprintln(
 			w,
