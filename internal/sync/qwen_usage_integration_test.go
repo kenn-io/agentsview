@@ -3,6 +3,7 @@ package sync_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,11 +43,15 @@ func TestQwenUsageAcrossMidnight(t *testing.T) {
 
 	// A shortened transcript keeps the archived reply, so it must keep
 	// the bill for every request in that reply.
-	require.NoError(t, os.WriteFile(path, []byte(first), 0o644))
-	require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
-	messages, err := d.GetAllMessages(ctx, "qwen:turn")
-	require.NoError(t, err)
-	require.Len(t, messages, 2)
-	assert.Equal(t, "Done.", messages[1].Content)
-	assertCosts()
+	// The second cut leaves no request with usage.
+	prompt, _, _ := strings.Cut(first, "\n")
+	for _, shortened := range []string{first, prompt + "\n"} {
+		require.NoError(t, os.WriteFile(path, []byte(shortened), 0o644))
+		require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
+		messages, err := d.GetAllMessages(ctx, "qwen:turn")
+		require.NoError(t, err)
+		require.Len(t, messages, 2)
+		assert.Equal(t, "Done.", messages[1].Content)
+		assertCosts()
+	}
 }
