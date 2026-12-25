@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/kit/cliflag"
 	"golang.org/x/term"
 )
 
@@ -39,6 +40,32 @@ func projectBranchFilter(project, projectKey, branch string) (string, error) {
 		return branch, nil
 	}
 	return branchFilterToken(project, branch)
+}
+
+// rejectBlankFilters refuses a filter set to a blank value, such as one from an
+// unset shell variable, which would otherwise widen the command.
+func rejectBlankFilters(cmd *cobra.Command, names ...string) error {
+	if err := cliflag.RejectBlank(cmd, names...); err != nil {
+		return cliValidationError(err, commandHelpHint(cmd))
+	}
+	return nil
+}
+
+// rejectBlankLists is rejectBlankFilters for options the command splits on
+// commas, where a value of only commas and whitespace names nothing either.
+func rejectBlankLists(cmd *cobra.Command, names ...string) error {
+	if err := rejectBlankFilters(cmd, names...); err != nil {
+		return err
+	}
+	for _, name := range names {
+		flag := cmd.Flags().Lookup(name)
+		if flag.Changed && len(splitProjectList(flag.Value.String())) == 0 {
+			return cliValidationError(
+				fmt.Errorf("invalid --%s: blank value", name), commandHelpHint(cmd),
+			)
+		}
+	}
+	return nil
 }
 
 func branchFilterToken(project, branch string) (string, error) {
@@ -462,6 +489,9 @@ func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Comm
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "host"); err != nil {
+				return err
+			}
 			if err := validateArtifactSyncConfig(cfg); err != nil {
 				return err
 			}

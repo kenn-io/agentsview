@@ -253,6 +253,27 @@ describe("UsagePairwiseComparisonPanel", () => {
     unmount(component);
   });
 
+  it.each([
+    ["the project name", "beta", "Project: beta"],
+    ["the project key without totals", null, "Project: pl1:sha256:beta"],
+    // The server sends an empty name for a folder such as "notes:v2".
+    ["the project key for a blank name", "", "Project: pl1:sha256:beta"],
+  ])("heads a project column with %s", async (_name, project, heading) => {
+    if (project === null) usage.summary = null;
+    else usage.summary!.projectTotals[1]!.project = project;
+    const component = mount(UsagePairwiseComparisonPanel, {
+      target: document.body,
+    });
+    await tick();
+
+    const headings = [...document.querySelectorAll("thead th")].map((cell) =>
+      cell.textContent!.trim(),
+    );
+    expect(headings).toEqual(["Metric", "Model: claude-sonnet-4-20250514", heading, "Delta"]);
+
+    unmount(component);
+  });
+
   it("renders null backend ratios as the empty-state marker", async () => {
     usage.pairwiseComparison = {
       ...pairwiseComparison(),

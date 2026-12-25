@@ -196,7 +196,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentGemini, parser.AgentQwen}, ScopedDataVersionProviders(271, 272))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, ScopedDataVersionProviders(272, 273))
 	assert.Equal(t, []parser.AgentType{parser.AgentQwenPaw}, ScopedDataVersionProviders(277, 278))
-	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCrush, parser.AgentDeepSeekHarness}, ScopedDataVersionProviders(280, 281))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCrush, parser.AgentDeepSeekHarness}, ScopedDataVersionProviders(281, 282))
 	assert.ElementsMatch(t, []parser.AgentType{
 		parser.AgentQwen, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentGemini, parser.AgentGptme, parser.AgentKiro, parser.AgentOpenHands,

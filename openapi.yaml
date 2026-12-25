@@ -6348,8 +6348,6 @@ components:
           type: string
       required:
         - type
-        - date_from
-        - date_to
       type: object
     GithubConfigResponse:
       additionalProperties: false

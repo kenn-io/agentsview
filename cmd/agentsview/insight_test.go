@@ -284,6 +284,42 @@ func TestInsightGenerateCommand_StreamsAndSaves(t *testing.T) {
 	assert.NotContains(t, stdout, "agent started")
 }
 
+func TestInsightGenerateCommand_DefaultTimezone(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"session", []string{"--type", "agent_analysis", "--session-id", "session-1"}, localTimezone()},
+		{"session with blank zone", []string{"--type", "agent_analysis", "--session-id", "session-1", "--timezone", "   "}, localTimezone()},
+		{"date range", []string{"--date-from", "2026-09-01", "--date-to", "2026-09-15"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ts := httptest.NewServer(http.HandlerFunc(func(
+				w http.ResponseWriter, r *http.Request,
+			) {
+				var body insightGenerateRequest
+				if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
+					return
+				}
+				assert.Equal(t, tc.want, body.Timezone)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, err := io.WriteString(w, insightSSEEvent(t, "done", testInsight(99)))
+				assert.NoError(t, err)
+			}))
+			t.Cleanup(ts.Close)
+
+			_, _, err := runInsightCommand(t, append(
+				[]string{"insight", "generate", "--server", ts.URL, "--json"},
+				tc.args...,
+			)...)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestInsightGenerateCommand_ErrorEvent(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(
 		w http.ResponseWriter, r *http.Request,

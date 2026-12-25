@@ -191,7 +191,8 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	278: {parser.AgentQwenPaw},
 	279: {parser.AgentCline, parser.AgentGoose, parser.AgentForge, parser.AgentRooCode, parser.AgentZCode, parser.AgentKiloLegacy, parser.AgentQwen, parser.AgentCopilot},
 	280: {parser.AgentQwen},
-	281: {parser.AgentCrush, parser.AgentDeepSeekHarness},
+	281: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
+	282: {parser.AgentCrush, parser.AgentDeepSeekHarness},
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
@@ -212,6 +213,7 @@ var dataVersionSessionScopes = map[int]string{
 	263: "CASE agent WHEN 'gemini' THEN " + transcriptContains("$rewindTo") + " WHEN 'qwen' THEN 1 ELSE " + transcriptContains("thread_rolled_back") + " END",
 	269: transcriptContains("<user_shell_command>"),
 	275: transcriptContains("bashExecution"),
+	281: transcriptContains("history_base"),
 }
 
 // dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.

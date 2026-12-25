@@ -35,11 +35,11 @@ func TestCodexForkParentTurnsCombinesPages(t *testing.T) {
 	)
 	factory, cfg, source := codexParentTurnsFixture(t, pages, turns)
 	p := factory.NewProvider(cfg).(*codexProvider)
-	ids, ok := p.parentTurnResolver(t.Context(), source.Opaque.(codexSource).Path)(revertThread)
+	ids, ok := p.parentTurnResolver(t.Context(), source.Opaque.(codexSource).Path)(revertThread, false)
 	require.True(t, ok)
-	require.Len(t, ids, pages*turns+1)
-	_, hasHead := ids["head-turn"]
-	_, hasPage := ids["page-0-turn-0"]
+	require.Len(t, ids.turnIDs, pages*turns+1)
+	_, hasHead := ids.turnIDs["head-turn"]
+	_, hasPage := ids.turnIDs["page-0-turn-0"]
 	assert.True(t, hasHead)
 	assert.True(t, hasPage)
 }
@@ -75,14 +75,14 @@ func TestCodexParentTurnCache(t *testing.T) {
 	turns := map[string]struct{}{"opaque-turn": {}}
 
 	cache := newCodexParentTurnCache(1)
-	cache.Put([]codexParentTurnCacheKey{key}, turns)
+	cache.Put([]codexParentTurnCacheKey{key}, codexParentHistory{turnIDs: turns})
 	got, ok := cache.Get([]codexParentTurnCacheKey{key})
 	require.True(t, ok)
-	assert.Equal(t, turns, got)
+	assert.Equal(t, turns, got.turnIDs)
 
 	other := key
 	other.path = filepath.Join(filepath.Dir(path), "other.jsonl")
-	cache.Put([]codexParentTurnCacheKey{other}, map[string]struct{}{"other": {}})
+	cache.Put([]codexParentTurnCacheKey{other}, codexParentHistory{turnIDs: map[string]struct{}{"other": {}}})
 	_, kept := cache.Get([]codexParentTurnCacheKey{key})
 	assert.False(t, kept)
 }
@@ -156,9 +156,9 @@ func TestCodexParentTurnCacheClonesKeysAndMetadata(t *testing.T) {
 	require.True(t, ok)
 	p := factory.NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
 
-	ids, resolved := p.parentTurnResolver(t.Context(), childPath)(parentID)
+	ids, resolved := p.parentTurnResolver(t.Context(), childPath)(parentID, true)
 	require.True(t, resolved)
-	require.Len(t, ids, turns)
+	require.Len(t, ids.turnIDs, turns)
 
 	// Verify parsed message metadata reuses constant strings rather than slicing lines.
 	childRef, found, err := p.FindSource(t.Context(), FindSourceRequest{StoredFilePath: childPath})
@@ -187,8 +187,36 @@ func BenchmarkCodexParentTurnResolver(b *testing.B) {
 	for b.Loop() {
 		// New provider per iteration exercises the cold parent-turn scan rather than hitting the cache.
 		p := newCodexProviderFactory(factory.Definition()).NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
-		ids, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID)
+		ids, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID, true)
 		require.True(b, resolved)
-		require.Len(b, ids, turns)
+		require.Len(b, ids.turnIDs, turns)
+	}
+}
+
+func BenchmarkCodexParentTokenCountResolver(b *testing.B) {
+	for _, counts := range []int{1000, 5000, 50000} {
+		b.Run(strconv.Itoa(counts), func(b *testing.B) {
+			root, childPath, parentID := writeCodexTurnContextFixture(b, 0, 0)
+			parentPath := filepath.Join(filepath.Dir(childPath), "rollout-2026-11-01T00-00-00-"+parentID+".jsonl")
+			f, err := os.OpenFile(parentPath, os.O_APPEND|os.O_WRONLY, 0o600)
+			require.NoError(b, err)
+			var records strings.Builder
+			for i := range counts {
+				fmt.Fprintf(&records, `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":%d,"output_tokens":%d,"total_tokens":%d},"last_token_usage":{"input_tokens":80,"output_tokens":20,"total_tokens":100},"model_context_window":272000}}}`+"\n", (i+1)*80, (i+1)*20, (i+1)*100)
+			}
+			_, err = f.WriteString(records.String())
+			require.NoError(b, err)
+			require.NoError(b, f.Close())
+			factory, ok := ProviderFactoryByType(AgentCodex)
+			require.True(b, ok)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				p := newCodexProviderFactory(factory.Definition()).NewProvider(ProviderConfig{Roots: []string{root}}).(*codexProvider)
+				history, resolved := p.parentTurnResolver(b.Context(), childPath)(parentID, true)
+				require.True(b, resolved)
+				require.Len(b, history.tokenCounts, counts)
+			}
+		})
 	}
 }

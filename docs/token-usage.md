@@ -1524,6 +1524,9 @@ agentsview source cursor sync-usage [flags]
 | `--email`     | config        | Filter by Cursor team member email                       |
 | `--user-id`   | config        | Filter by Cursor team member user ID                     |
 
+A blank `--email ""` or `--user-id ""` clears both configured member filters and
+fetches the whole organization, unless the other flag names a member.
+
 An API key is required. Set `cursor_admin_api_key` in
 `~/.agentsview/config.toml` or export `AGENTSVIEW_CURSOR_ADMIN_API_KEY`. You
 can also set optional default member filters with `cursor_admin_email` and

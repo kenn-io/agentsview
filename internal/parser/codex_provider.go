@@ -517,7 +517,7 @@ func (p *codexProvider) PlanRawCapture(
 		}
 		entries = append(entries, RawCaptureEntry{Path: filepath.ToSlash(metadataRel), LocalPath: metadataPath})
 	}
-	if parentID, needed := codexReplayParentIDContext(ctx, src.Path); needed {
+	if parentID, usageBase := CodexForkReplay(ctx, src.Path); parentID != "" {
 		resolvedSource, err := filepath.EvalSymlinks(src.Path)
 		if err != nil {
 			return RawCapturePlan{}, invalidRawCapturePlan(
@@ -525,48 +525,57 @@ func (p *codexProvider) PlanRawCapture(
 			)
 		}
 		seen := map[string]bool{resolvedSource: true}
-		for _, root := range p.parentRoots(src.Path) {
-			if err := ctx.Err(); err != nil {
-				return RawCapturePlan{}, err
-			}
-			// Match parentTurnResolver: a fork can replay turns from the
-			// original rollout and any page in any configured root.
-			parentPaths, err := p.sources.findThreadSourceFiles(ctx, root, parentID)
-			if err != nil {
-				return RawCapturePlan{}, invalidRawCapturePlan(
-					"find Codex replay parent: %s", rawCaptureFilesystemError(err),
-				)
-			}
-			for _, parentPath := range parentPaths {
-				parentPath = filepath.Clean(parentPath)
-				// Match the file identity used by raw-capture validation.
-				resolvedParent, err := filepath.EvalSymlinks(parentPath)
+		// Ancestors above the parent are captured only until one holds the
+		// fork's usage base, matching the parser's walk.
+		threads := map[string]bool{}
+		for thread := parentID; thread != "" && !threads[thread]; {
+			threads[thread] = true
+			var threadPaths []string
+			for _, root := range p.parentRoots(src.Path) {
+				if err := ctx.Err(); err != nil {
+					return RawCapturePlan{}, err
+				}
+				// Match parentTurnResolver: a fork can replay turns from the
+				// original rollout and any page in any configured root.
+				parentPaths, err := p.sources.findThreadSourceFiles(ctx, root, thread)
 				if err != nil {
 					return RawCapturePlan{}, invalidRawCapturePlan(
-						"resolve Codex replay parent: %s", rawCaptureFilesystemError(err),
+						"find Codex replay parent: %s", rawCaptureFilesystemError(err),
 					)
 				}
-				if seen[resolvedParent] {
-					continue
-				}
-				seen[resolvedParent] = true
-				// Separate flat roots preserve even same-named external
-				// rollouts and let hosted discovery find every captured file.
-				parentRel := filepath.Join(fmt.Sprintf("replay-parent-%d", len(entries)), filepath.Base(parentPath))
-				if rawCapturePathWithin(captureRoot, parentPath) {
-					parentRel, err = filepath.Rel(pathRoot, parentPath)
+				threadPaths = append(threadPaths, parentPaths...)
+				for _, parentPath := range parentPaths {
+					parentPath = filepath.Clean(parentPath)
+					// Match the file identity used by raw-capture validation.
+					resolvedParent, err := filepath.EvalSymlinks(parentPath)
 					if err != nil {
 						return RawCapturePlan{}, invalidRawCapturePlan(
 							"resolve Codex replay parent: %s", rawCaptureFilesystemError(err),
 						)
 					}
-				} else {
-					sidecarRoots = append(sidecarRoots, filepath.Dir(parentPath))
+					if seen[resolvedParent] {
+						continue
+					}
+					seen[resolvedParent] = true
+					// Separate flat roots preserve even same-named external
+					// rollouts and let hosted discovery find every captured file.
+					parentRel := filepath.Join(fmt.Sprintf("replay-parent-%d", len(entries)), filepath.Base(parentPath))
+					if rawCapturePathWithin(captureRoot, parentPath) {
+						parentRel, err = filepath.Rel(pathRoot, parentPath)
+						if err != nil {
+							return RawCapturePlan{}, invalidRawCapturePlan(
+								"resolve Codex replay parent: %s", rawCaptureFilesystemError(err),
+							)
+						}
+					} else {
+						sidecarRoots = append(sidecarRoots, filepath.Dir(parentPath))
+					}
+					entries = append(entries, RawCaptureEntry{
+						Path: filepath.ToSlash(parentRel), LocalPath: parentPath,
+					})
 				}
-				entries = append(entries, RawCaptureEntry{
-					Path: filepath.ToSlash(parentRel), LocalPath: parentPath,
-				})
 			}
+			thread = CodexForkUsageNextAncestor(ctx, usageBase, thread, threadPaths)
 		}
 	}
 	for i, candidate := range p.sources.metadata.IndexPaths(src.Path) {

@@ -53,6 +53,48 @@ Second`,
 			wantError: "rate limit",
 		},
 		{
+			name: "error without turn end",
+			input: `{"type":"turn.started"}
+{"type":"error","message":"usage limit reached"}
+`,
+			wantError: "usage limit reached",
+		},
+		{
+			name: "empty turn failure keeps earlier reason",
+			input: `{"type":"error","message":"usage limit reached"}
+{"type":"turn.failed","error":{"message":""}}
+`,
+			wantError: "usage limit reached",
+		},
+		{
+			name: "empty turn failure without reason",
+			input: `{"type":"turn.failed","error":{"message":""}}
+`,
+			wantError: "codex stream error",
+		},
+		{
+			name: "empty error keeps earlier reason",
+			input: `{"type":"error","message":"usage limit reached"}
+{"type":"error","message":""}
+`,
+			wantError: "usage limit reached",
+		},
+		{
+			name: "empty error without turn end",
+			input: `{"type":"error","message":""}
+`,
+			wantError: "codex stream error",
+		},
+		{
+			name: "reconnect then success",
+			input: `{"type":"turn.started"}
+{"type":"error","message":"Reconnecting... 1/5"}
+{"type":"item.completed","item":{"id":"m1","type":"agent_message","text":"OK"}}
+{"type":"turn.completed"}
+`,
+			want: "OK",
+		},
+		{
 			name: "deduplicates by id",
 			input: `{"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"v1"}}
 {"type":"item.updated","item":{"id":"m1","type":"agent_message","text":"v2"}}
