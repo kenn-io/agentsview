@@ -104,12 +104,7 @@ func (db *DB) RecentFileActivity(
 	}
 	paths := b.Add(string(data))
 	query := BuildRecentFileActivityQuery(p, b, paths)
-	var rows *sql.Rows
-	if dialect.fileActivityCopy {
-		rows, err = db.getReader().QueryContext(ctx, query, b.Args()...)
-	} else {
-		rows, err = db.queryFileActivity(ctx, query, b.Args())
-	}
+	rows, err := db.queryFileActivity(ctx, query, b.Args())
 	if err != nil {
 		return RecentFileActivityResult{}, fmt.Errorf("querying recent file activity: %w", err)
 	}
