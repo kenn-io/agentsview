@@ -67,7 +67,7 @@ func (s *Store) readDirectHourlyUsage(ctx context.Context, f db.UsageFilter) (db
 			}
 			seen[token] = struct{}{}
 		}
-		in, out, cc, cr, cost, savings, err := pgDailyUsageAmounts(r, rateResolver)
+		in, out, cc, cr, cost, savings, _, err := pgDailyUsageAmounts(r, rateResolver)
 		if err != nil {
 			return db.HourlyUsageResult{}, err
 		}

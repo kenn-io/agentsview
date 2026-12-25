@@ -394,6 +394,26 @@ func TestParseClaudeAIExport_EmptyArray(t *testing.T) {
 	assert.Empty(t, results)
 }
 
+// A wrong-typed field ahead of the UUID and name must not hide either.
+func TestParseClaudeAIExport_UnreadableKeepsIDAndName(t *testing.T) {
+	p, ok := NewProvider(AgentClaudeAI, ProviderConfig{})
+	require.True(t, ok)
+	exporter, ok := p.(ClaudeAIExportParser)
+	require.True(t, ok)
+	calls := 0
+	require.NoError(t, exporter.ParseClaudeAIExport(
+		strings.NewReader(`[{"created_at":1,"uuid":"late","name":"Trip plan"}]`),
+		func(r ParseResult, err error) error {
+			calls++
+			require.Error(t, err)
+			assert.Equal(t, "claude-ai:late", r.Session.ID)
+			assert.Equal(t, "Trip plan", r.Session.SessionName)
+			return nil
+		},
+	))
+	assert.Equal(t, 1, calls)
+}
+
 func TestParseClaudeAIExport_InvalidJSON(t *testing.T) {
 	t.Parallel()
 	err := parseClaudeAIExport(

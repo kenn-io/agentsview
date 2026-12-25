@@ -1779,36 +1779,37 @@ func chPricedUsageGroupCost(
 	contexts map[string]chUsagePriceContext,
 	pricingDigest string,
 	pricing *export.PricingResolver,
-) (money.Money, money.Money, error) {
+) (money.Money, money.Money, bool, error) {
 	if r.PriceError != "" {
-		return money.Money{}, money.Money{}, decodeUsagePriceError(r.PriceError)
+		return money.Money{}, money.Money{}, false, decodeUsagePriceError(r.PriceError)
 	}
 	if r.Overflow {
-		return money.Money{}, money.Money{}, fmt.Errorf(
+		return money.Money{}, money.Money{}, false, fmt.Errorf(
 			"summing clickhouse usage for model %q: %w", r.Model, money.ErrOverflow)
 	}
 	priceContext, ok := contexts[r.ContextID]
 	if !ok {
-		return money.Money{}, money.Money{}, fmt.Errorf(
+		return money.Money{}, money.Money{}, false, fmt.Errorf(
 			"%w: missing context %q for model %q under pricing digest %s",
 			errUsagePriceContextChanged, r.ContextID, r.Model, pricingDigest)
 	}
 	if err := priceContext.record(pricing, r.Kind, r.BandAbove, r.Events); err != nil {
-		return money.Money{}, money.Money{}, err
+		return money.Money{}, money.Money{}, false, err
 	}
 	cost, err := money.Add(
 		money.Money{Microdollars: r.ExplicitCost},
 		money.Money{Microdollars: r.TokenCost})
 	if err != nil {
-		return money.Money{}, money.Money{},
+		return money.Money{}, money.Money{}, false,
 			fmt.Errorf("summing clickhouse usage for model %q: %w", r.Model, err)
 	}
 	cost, err = export.AddWebSearchFee(cost, r.BillableWebSearch)
 	if err != nil {
-		return money.Money{}, money.Money{},
+		return money.Money{}, money.Money{}, false,
 			fmt.Errorf("pricing clickhouse usage for model %q: %w", r.Model, err)
 	}
-	return cost, money.Money{Microdollars: r.Savings}, nil
+	computed := r.Kind == chUsagePriceKindRequest || r.Kind == chUsagePriceKindAggregate
+	return cost, money.Money{Microdollars: r.Savings}, computed && !priceContext.OK && db.HasUsageTokens(r.InputTok, r.OutputTok, r.BillableOutput, r.CacheCr, r.CacheRd), nil
 }
 
 func chUsageGroupCost(
@@ -1816,12 +1817,12 @@ func chUsageGroupCost(
 	contexts map[string]chUsagePriceContext,
 	pricingDigest string,
 	pricing *export.PricingResolver,
-) (money.Money, money.Money, error) {
+) (money.Money, money.Money, bool, error) {
 	if !r.Explicit {
 		return chPricedUsageGroupCost(r, contexts, pricingDigest, pricing)
 	}
 	r.applyRecordedCost(pricing)
-	cost, savings, _, _, err := chUsageAggregateResolvedCost(
+	cost, savings, priced, _, err := chUsageAggregateResolvedCost(
 		r.Model, r.PriceModel, r.ProviderID, chUsagePricingTimestamp(r.PricingTS),
 		r.InputTok, r.OutputTok, r.CacheCr, r.CacheCr1h, r.CacheRd,
 		r.BillableInput, r.BillableOutput, r.BillableReason,
@@ -1832,7 +1833,7 @@ func chUsageGroupCost(
 		db.UsageSourceIsRequestScoped(r.Source) || r.MessageOrdinal.Valid,
 		pricing,
 	)
-	return cost, savings, err
+	return cost, savings, !priced && db.HasUsageTokens(r.BillableInput, r.BillableOutput, r.BillableReason, r.BillableCacheCr, r.BillableCacheRd), err
 }
 
 // chCustomPricedModels returns the (model, price_model) pairs of contexts the
@@ -1962,6 +1963,7 @@ func (s *Store) dailyUsageForCatalog(
 		estimated     map[usageAccumKey]money.Money
 		authoritative *money.Money
 	}
+	unpriced := db.UnpricedUsage{}
 	sessionCosts := map[string]sessionCost{}
 	useAuthoritativeCost := !f.HasModelFilter()
 	projectLabels := map[string]bool{}
@@ -2005,9 +2007,7 @@ func (s *Store) dailyUsageForCatalog(
 			b = &chUsageBucket{}
 			accum[key] = b
 		}
-		var cost, savings money.Money
-		var priceErr error
-		cost, savings, priceErr = chUsageGroupCost(
+		cost, savings, missing, priceErr := chUsageGroupCost(
 			r, priceContexts, catalog.digest, rateResolver)
 		if priceErr != nil {
 			return priceErr
@@ -2021,6 +2021,9 @@ func (s *Store) dailyUsageForCatalog(
 		b.outputTok += r.OutputTok
 		b.cacheCr += r.CacheCr
 		b.cacheRd += r.CacheRd
+		if missing {
+			sides.AddUnpriced(unpriced, r.SessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
+		}
 		sc := sessionCosts[r.SessionID]
 		if sc.estimated == nil {
 			sc.estimated = map[usageAccumKey]money.Money{}
@@ -2056,6 +2059,7 @@ func (s *Store) dailyUsageForCatalog(
 			}
 		}
 		if sc.authoritative != nil {
+			delete(unpriced, sessionID)
 			keys := make([]usageAccumKey, 0, len(sc.estimated))
 			for key := range sc.estimated {
 				keys = append(keys, key)
@@ -2271,6 +2275,7 @@ func (s *Store) dailyUsageForCatalog(
 		result.Totals.CopilotAICredits = aiCredits
 	}
 
+	result.UnpricedModels = unpriced.Mark(result.Daily)
 	if result.Daily == nil {
 		result.Daily = []db.DailyUsageEntry{}
 	}
@@ -2634,13 +2639,12 @@ func (s *Store) topSessionsForCatalog(
 				}}
 				bySession[r.SessionID] = a
 			}
-			var cost money.Money
-			var priceErr error
-			cost, _, priceErr = chUsageGroupCost(
+			cost, _, missing, priceErr := chUsageGroupCost(
 				r, priceContexts, catalog.digest, rateResolver)
 			if priceErr != nil {
 				return priceErr
 			}
+			a.row.Unpriced = a.row.Unpriced || missing
 			a.row.InputTokens += r.InputTok
 			a.row.OutputTokens += r.OutputTok
 			a.row.CacheCreationTokens += r.CacheCr
@@ -2663,6 +2667,7 @@ func (s *Store) topSessionsForCatalog(
 	for _, a := range bySession {
 		a.row.TotalTokens = a.tokens
 		if a.authoritativeCost != nil {
+			a.row.Unpriced = false
 			a.row.Cost = *a.authoritativeCost
 		} else {
 			a.row.Cost = a.cost

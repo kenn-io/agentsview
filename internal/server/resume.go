@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathenv"
 )
 
 // resumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
@@ -410,6 +411,10 @@ func resumeLaunchCwd(agent, openerID, goos, cwd string) string {
 func detectTerminal(
 	cmd string, cwd string, tc config.TerminalConfig,
 ) (bin string, args []string, name string, err error) {
+	// The new terminal inherits this process's PATH, so pick up agents
+	// installed since start. A failed read leaves PATH as it was.
+	_ = pathenv.RefreshPath()
+
 	// Custom terminal mode — use the user-configured binary + args.
 	if tc.Mode == "custom" && tc.CustomBin != "" {
 		path, lookErr := exec.LookPath(tc.CustomBin)

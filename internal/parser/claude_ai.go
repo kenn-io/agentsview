@@ -56,7 +56,8 @@ type claudeAIBlock struct {
 type ClaudeAIExportParser interface {
 	// ParseClaudeAIExport streams a Claude.ai conversations.json export and
 	// calls onConversation for each non-empty conversation. A conversation
-	// that cannot be converted supplies only its session ID and the error.
+	// that cannot be converted supplies only its session ID, its name if
+	// readable, and the error.
 	ParseClaudeAIExport(
 		r io.Reader,
 		onConversation func(ParseResult, error) error,
@@ -100,17 +101,18 @@ func (p *claudeAIImportOnlyProvider) ParseClaudeAIExport(
 				continue
 			}
 			result, err = convertClaudeAIConversation(conv)
-		} else if conv.UUID == "" {
-			// The invalid field may precede the UUID.
-			var id struct {
-				UUID string `json:"uuid"`
-			}
-			if json.Unmarshal(raw, &id) == nil {
-				conv.UUID = id.UUID
+		} else {
+			// The invalid field may precede the UUID or name. A field
+			// that is itself invalid stays empty.
+			var fields map[string]jsontext.Value
+			if json.Unmarshal(raw, &fields) == nil {
+				_ = json.Unmarshal(fields["uuid"], &conv.UUID)
+				_ = json.Unmarshal(fields["name"], &conv.Name)
 			}
 		}
 		if err != nil {
 			result.Session.ID = claudeAISessionID(conv.UUID)
+			result.Session.SessionName = conv.Name
 		}
 		if err := onConversation(result, err); err != nil {
 			return err

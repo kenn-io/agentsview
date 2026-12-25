@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { flushSync, mount, unmount } from "svelte";
 import { fireEvent, screen } from "@testing-library/svelte";
@@ -282,6 +283,17 @@ describe("SessionFilterControl label and pull request filters", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "ticket=example" }));
     expect(sessions.filters.labels).toEqual(["role=reviewer"]);
+  });
+
+  it("waits for the word before applying a label or pull request filter", async () => {
+    await openControl();
+    for (const name of ["Filter by label", "Filter by pull request"]) {
+      const input = screen.getByRole("textbox", { name });
+      await fireEvent.input(input, { target: { value: "acme/widgets#42" } });
+      for (const event of composingKeydowns("Enter")) await fireEvent(input, event);
+    }
+    expect(sessions.filters.labels).toEqual([]);
+    expect(sessions.filters.pr).toBe("");
   });
 
   it("applies a pull request filter and clears it from its row", async () => {

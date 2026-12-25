@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CopyValue, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { CopyValue, overlayScrollbars, isComposingKey } from "@kenn-io/kit-ui";
   import DocbankStatus from "../content/DocbankStatus.svelte";
   import {
     ChartColumnIcon,
@@ -193,6 +193,7 @@
   }
 
   function handleKeydown(e: KeyboardEvent) {
+    if (isComposingKey(e)) return;
     if (e.key === "Escape") {
       if (renaming) {
         cancelRename();
@@ -391,6 +392,7 @@
       bind:value={renameValue}
       bind:this={renameInput}
       onkeydown={(e) => {
+        if (isComposingKey(e)) return;
         if (e.key === "Enter") submitRename();
         if (e.key === "Escape") cancelRename();
       }}
