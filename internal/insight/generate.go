@@ -2,6 +2,7 @@ package insight
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -437,6 +438,9 @@ type codexEvent struct {
 	} `json:"item,omitempty"`
 }
 
+// codexStreamError stands in for a failure with no message.
+const codexStreamError = "codex stream error"
+
 // parseCodexStream reads codex JSONL and extracts
 // agent_message text from item.completed/item.updated events.
 func parseCodexStream(
@@ -465,10 +469,15 @@ func parseCodexStream(
 				switch ev.Type {
 				case "turn.failed":
 					return "", fmt.Errorf(
-						"codex: %s", ev.Error.Message,
+						"codex: %s", cmp.Or(
+							ev.Error.Message, streamErr,
+							codexStreamError,
+						),
 					)
 				case "error":
-					streamErr = ev.Message
+					streamErr = cmp.Or(
+						ev.Message, streamErr, codexStreamError,
+					)
 				case "turn.completed":
 					streamErr = ""
 				}

@@ -55,6 +55,32 @@ Second`,
 			wantError: "usage limit reached",
 		},
 		{
+			name: "empty turn failure keeps earlier reason",
+			input: `{"type":"error","message":"usage limit reached"}
+{"type":"turn.failed","error":{"message":""}}
+`,
+			wantError: "usage limit reached",
+		},
+		{
+			name: "empty turn failure without reason",
+			input: `{"type":"turn.failed","error":{"message":""}}
+`,
+			wantError: "codex stream error",
+		},
+		{
+			name: "empty error keeps earlier reason",
+			input: `{"type":"error","message":"usage limit reached"}
+{"type":"error","message":""}
+`,
+			wantError: "usage limit reached",
+		},
+		{
+			name: "empty error without turn end",
+			input: `{"type":"error","message":""}
+`,
+			wantError: "codex stream error",
+		},
+		{
 			name: "reconnect then success",
 			input: `{"type":"turn.started"}
 {"type":"error","message":"Reconnecting... 1/5"}
