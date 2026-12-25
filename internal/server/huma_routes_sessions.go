@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -1924,6 +1925,17 @@ type resumeSessionInput struct {
 	Body resumeRequest
 }
 
+var claudeSubagentID = regexp.MustCompile(`(^|~)(claude:)?agent-[^~]*(~[0-9a-f]{64})?$`)
+
+// isClaudeSubagent reports whether id, the one the provider knows the session
+// by, names a subagent transcript. A listed ID can't say: a hosted listing
+// renames sessions.
+func isClaudeSubagent(session *db.Session, id string) bool {
+	return session.Agent == "claude" &&
+		(session.RelationshipType == "subagent" || session.RelationshipType == "fork") &&
+		claudeSubagentID.MatchString(id)
+}
+
 func (s *Server) humaResumeSession(
 	ctx context.Context,
 	in *resumeSessionInput,
@@ -2079,6 +2091,10 @@ func (s *Server) humaResumeSession(
 		if err != nil {
 			return nil, internalError("resume identity", err)
 		}
+	}
+	if isClaudeSubagent(session, rawID) {
+		return nil, apiError(http.StatusBadRequest,
+			"Claude Code cannot resume a subagent; resume the session that started it")
 	}
 	if err := antigravityResumeError(session, host, rawID, req.CommandOnly && s.db.ReadOnly()); err != nil {
 		return nil, err
@@ -2296,7 +2312,7 @@ func (s *Server) humaResumeWithOpener(ctx context.Context,
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		proc := launchClaudeDesktop(context.WithoutCancel(ctx), rawID, launchDir)
+		proc := launchClaudeDesktop(context.WithoutCancel(ctx), resumeCLISessionID(session.Agent, rawID), launchDir)
 		if err := proc.Start(); err != nil {
 			log.Printf("resume: Claude Desktop launch failed: %v", err)
 			return &jsonOutput[resumeResponse]{
