@@ -329,6 +329,22 @@ describe("CommandPalette", () => {
     },
   );
 
+  it.each([
+    ["Müller_GmbH", "Müller_GmbH"],
+    ["clients_archive_2024_Müller_GmbH", "…Müller_GmbH"],
+  ])("marks why the project %s matched", async (project, shown) => {
+    mockSessions.sessions = [{ ...makeSession("s1", "cursor"), project }];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("muller");
+
+    const name = document.querySelector(".item-project")!;
+    expect(name.textContent?.trim()).toBe(shown);
+    expect(name.querySelector("mark")?.textContent).toBe("Müller");
+
+    unmount(component);
+  });
+
   it("offers the session ID copy cell on project-name results", async () => {
     mockSessions.sessions = [{ ...makeSession("codex:abc123def456", "codex"), project: "Müller" }];
     const component = mount(CommandPalette, { target: document.body });

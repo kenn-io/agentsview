@@ -30,6 +30,7 @@
     sanitizeSnippet, highlightTerms,
     shortenLeadIn,
   } from "../../utils/format.js";
+  import { createOccurrenceMatcher, prepareSearchText } from "../../search/dom-text.js";
   import { agentInk, agentLabel } from "../../utils/agents.js";
   import { stripIdPrefix } from "../../utils/resume.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
@@ -423,6 +424,22 @@
   {/if}
 {/snippet}
 
+<!-- Marks why a project name matched. A match past the usual cut moves to the
+     front so it stays visible. -->
+{#snippet matchedProject(name: string)}
+  {@const match = createOccurrenceMatcher(inputValue)(prepareSearchText(name))[0]}
+  {#if match}
+    {@const from = match.end < 20 ? 0 : match.start}
+    {@const lead = from ? "…" : ""}
+    {@const start = lead.length + match.start - from}
+    {@const end = lead.length + match.end - from}
+    {@const shown = truncate(lead + name.slice(from), Math.max(20, end + 1))}
+    {shown.slice(0, start)}<mark>{shown.slice(start, end)}</mark>{shown.slice(end)}
+  {:else}
+    {truncate(name, 20)}
+  {/if}
+{/snippet}
+
 <!-- Shows the eight characters after any agent prefix and copies the canonical
      ID; the indent scrolls the prefix out of view. -->
 {#snippet copyCell(sessionId: string, agent: string, row: number)}
@@ -477,7 +494,7 @@
       <span class="item-agent" style:--agent-ink={agentInk(session.agent)}>{agentLabel(session.agent, session.agent_label)}</span>
       {#if inSearch}
         <span class="item-meta search-meta">
-          <span class="item-project">{truncate(session.project, 20)}</span>
+          <span class="item-project">{@render matchedProject(session.project)}</span>
           <span class="item-date">{'\u00a0· '}{formatRelativeTime(session.ended_at ?? session.started_at, ui.alwaysShowYear)}</span>
         </span>
       {:else}
@@ -914,7 +931,8 @@
     color: var(--text-secondary);
   }
 
-:global(:root.dark) .item-snippet :global(mark) {
+:global(:root.dark) .item-snippet :global(mark),
+  :global(:root.dark) .item-project mark {
     background: color-mix(in srgb, var(--accent-amber) 35%, transparent);
     color: var(--text-primary);
   }
@@ -1127,7 +1145,8 @@
     font-weight: var(--selected-strong-weight);
   }
 
-  .item-snippet :global(mark) {
+  .item-snippet :global(mark),
+  .item-project mark {
     padding: 0 1px;
     border-radius: 2px;
     background: color-mix(in srgb, var(--accent-amber) 26%, transparent);
