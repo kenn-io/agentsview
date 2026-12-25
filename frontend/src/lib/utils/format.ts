@@ -119,18 +119,13 @@ export interface HighlightSegment {
 
 /** The browser's copy of LeadingPhraseQuotes in internal/stringutil/quotes.go. */
 function leadingPhraseQuotes(query: string): string {
-  const straight = query.replace(/"[^"]*"?|[^"]+/g, (part) => {
-    if (part.startsWith('"')) return part;
-    return (
-      part
-        .replace(/«\s*([^«»"“”„]*[^«»"“”„\s])\s*»/g, "«$1»")
-        .replace(/[“”„]/g, '"')
-        // As in kit's StraightQuotes, a pair inside a quoted phrase stays.
-        .replace(/"[^"]*"?|«([^«»"]*)»/g, (match, inner?: string) =>
-          inner === undefined ? match : `"${inner}"`,
-        )
-    );
-  });
+  const straight = query.replace(
+    /"[^"]*"?|[“”„][^“”„"]*[“”„]?|«\s*([^«»"]*[^«»"\s])\s*»/g,
+    (part, inner?: string) => {
+      if (inner !== undefined) return `"${inner}"`;
+      return part.startsWith('"') ? part : part.replace(/[“”„]/g, '"');
+    },
+  );
   return /^"[\s"]*[^"\s]/.test(straight) ? straight : query;
 }
 

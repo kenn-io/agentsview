@@ -242,6 +242,12 @@ describe("highlightTerms", () => {
       { text: ", ", match: false },
       { text: "final report", match: true },
     ]);
+    for (const query of ['"他说“你好”"', "«他说“你好”»"]) {
+      expect(highlightTerms("他说“你好” 修复", query)).toEqual([
+        { text: "他说“你好”", match: true },
+        { text: " 修复", match: false },
+      ]);
+    }
     expect(highlightTerms("fix «bug» now", "fix «bug»")).toEqual([
       { text: "fix", match: true },
       { text: " ", match: false },

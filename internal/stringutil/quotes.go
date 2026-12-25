@@ -3,17 +3,15 @@ package stringutil
 import (
 	"regexp"
 	"strings"
-
-	"go.kenn.io/kit/search/lexical"
 )
 
-// guillemetPadding matches the spaces French puts just inside « » around text.
-var guillemetPadding = regexp.MustCompile(
-	`«[\s\p{Z}]*([^«»"“”„]*[^«»"“”„\s\p{Z}])[\s\p{Z}]*»`)
+// quoteParts matches text in straight quotes, which keeps its marks, text from a
+// curly mark to the next one, and a « » pair without the spaces French puts just
+// inside it. Curly marks inside a « » pair are part of its phrase.
+var quoteParts = regexp.MustCompile(
+	`"[^"]*"?|[“”„][^“”„"]*[“”„]?|«[\s\p{Z}]*([^«»"]*[^«»"\s\p{Z}])[\s\p{Z}]*»`)
 
-// quoteParts splits text into phrases already in straight quotes, including all
-// text after an unclosed one, and the text between them.
-var quoteParts = regexp.MustCompile(`"[^"]*"?|[^"]+`)
+var curlyQuotes = strings.NewReplacer("“", `"`, "”", `"`, "„", `"`)
 
 // LeadingPhraseQuotes rewrites a query that opens with a quoted phrase so that
 // every phrase in « », “ ” or „ “ uses straight quotes and parses like one typed
@@ -23,10 +21,13 @@ var quoteParts = regexp.MustCompile(`"[^"]*"?|[^"]+`)
 func LeadingPhraseQuotes(query string) string {
 	trimmed := strings.TrimSpace(query)
 	straight := quoteParts.ReplaceAllStringFunc(trimmed, func(part string) string {
+		if inner, ok := strings.CutPrefix(part, "«"); ok {
+			return `"` + strings.TrimSpace(strings.TrimSuffix(inner, "»")) + `"`
+		}
 		if strings.HasPrefix(part, `"`) {
 			return part
 		}
-		return lexical.StraightQuotes(guillemetPadding.ReplaceAllString(part, "«$1»"))
+		return curlyQuotes.Replace(part)
 	})
 	phrase, quoted := strings.CutPrefix(straight, `"`)
 	// A doubled quote is literal text, so only quotes and spaces mean no phrase.
