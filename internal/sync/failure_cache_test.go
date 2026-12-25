@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	gosync "sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1101,6 +1102,97 @@ func TestReconcileVanishedSource(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, unrelated)
 			assert.Nil(t, unrelated.SourceMissingAt)
+		})
+	}
+}
+
+type faultClaudeFactory struct {
+	parser.ProviderFactory
+	hooks faultHooks
+}
+
+func (f faultClaudeFactory) NewProvider(cfg parser.ProviderConfig) parser.Provider {
+	return withSourceFaults(f.ProviderFactory.NewProvider(cfg), f.hooks)
+}
+
+func TestReconcileVanishedSourceRetryMergesFileFailures(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                  string
+		fixFirst, breakSecond bool
+	}{
+		{name: "cached failure"},
+		{name: "another file fails in retry", breakSecond: true},
+		{name: "first file fixed before retry", fixFirst: true, breakSecond: true},
+		{name: "only failure fixed before retry", fixFirst: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			vanishing := writeClaudeProjectSession(t, root, "project-a", "vanishing")
+			second := filepath.Join(root, "project-b", "second.jsonl")
+			factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+			require.True(t, ok)
+			cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{factory}}
+			database := openTestDB(t)
+			initial := NewEngine(t.Context(), database, cfg)
+			initialStats := initial.SyncAll(t.Context(), nil)
+			require.True(t, initialStats.ProcessingComplete())
+			initial.Close()
+			first := writeClaudeProjectSession(t, root, "project-c", "first")
+			valid, err := os.ReadFile(first)
+			require.NoError(t, err)
+			require.NoError(t, os.Chtimes(vanishing, time.Unix(300, 0), time.Unix(300, 0)))
+			var mu gosync.Mutex
+			reads := make(map[string]int)
+			cfg.ProviderFactories[0] = faultClaudeFactory{factory, faultHooks{
+				fingerprint: func(source parser.SourceRef) error {
+					mu.Lock()
+					defer mu.Unlock()
+					reads[source.DisplayPath]++
+					switch {
+					case source.DisplayPath == vanishing:
+						// Arrives after the first scan has listed its files.
+						if tc.breakSecond {
+							writeClaudeProjectSession(t, root, "project-b", "second")
+						}
+						return os.Remove(vanishing)
+					case source.DisplayPath == first && tc.fixFirst && reads[first] == 2:
+						return os.WriteFile(first, append(valid, '\n'), 0o644)
+					}
+					return nil
+				},
+				parse: func(req parser.ParseRequest) error {
+					mu.Lock()
+					defer mu.Unlock()
+					if req.Source.DisplayPath == second || req.Source.DisplayPath == first && (!tc.fixFirst || reads[first] == 1) {
+						return errors.New("malformed transcript")
+					}
+					return nil
+				},
+			}}
+			engine := NewEngine(t.Context(), database, cfg)
+			t.Cleanup(engine.Close)
+
+			stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+
+			var failed []string
+			if !tc.fixFirst {
+				failed = append(failed, first)
+			}
+			if tc.breakSecond {
+				failed = append(failed, second)
+			}
+			assert.Equal(t, len(failed), stats.Failed, "%+v", stats)
+			assert.ElementsMatch(t, failed, stats.fileRetryPaths)
+			if len(failed) == 0 {
+				require.NoError(t, err)
+				return
+			}
+			var incomplete *incompleteReconciliationError
+			require.ErrorAs(t, err, &incomplete)
+			assert.True(t, incomplete.ReconciliationRetryFileOnly())
+			assert.ElementsMatch(t, failed, incomplete.ReconciliationRetryPaths())
 		})
 	}
 }

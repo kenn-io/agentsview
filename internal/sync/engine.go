@@ -4715,10 +4715,8 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 	if len(stats.vanishedSources) > 0 && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
+		e.forgetFileFailures(ctx, &stats)
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
-		// Count a file both passes failed once; the retry skips cached failures.
-		again := min(stats.fileFailures, retry.fileFailures)
-		stats.Failed, stats.fileFailures = stats.Failed-again, stats.fileFailures-again
 		mergeReconciliationSyncStats(&stats, retry)
 		stats.providerFailures = retry.providerFailures
 		tombstoned += retryTombstoned
@@ -4756,6 +4754,20 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		e.operationDiagnostics.active.Load().recordStats(titleStats)
 	}
 	return stats, tombstoned, eligibility, err
+}
+
+// forgetFileFailures drops a scan's failed files and their cached failures, so
+// the rescan reads them again and its result alone says which still fail. Past
+// the retry path limit the names are gone, so the earlier count stays.
+func (e *Engine) forgetFileFailures(ctx context.Context, stats *SyncStats) {
+	if stats.fileRetryOverflow {
+		return
+	}
+	for _, path := range stats.fileRetryPaths {
+		e.clearSkip(ctx, path)
+	}
+	stats.Failed -= stats.fileFailures
+	stats.fileFailures, stats.FileFailure, stats.fileRetryPaths = 0, "", nil
 }
 
 // ReconcileWatchRootsAfterLostEvents is the watcher-overflow entrypoint. It is
