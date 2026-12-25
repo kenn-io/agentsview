@@ -1687,6 +1687,17 @@ func (provider *manyStreamingProvider) SourceForReconciliation(
 	return parser.SourceRef{}, false, nil
 }
 
+func (provider *manyStreamingProvider) SourcesForChangedPath(
+	_ context.Context, req parser.ChangedPathRequest,
+) ([]parser.SourceRef, error) {
+	for _, source := range provider.sources {
+		if source.DisplayPath == req.Path {
+			return []parser.SourceRef{source}, nil
+		}
+	}
+	return nil, nil
+}
+
 func (*manyStreamingProvider) WatchPlan(context.Context) (parser.WatchPlan, error) {
 	return parser.WatchPlan{}, nil
 }

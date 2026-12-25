@@ -666,6 +666,8 @@ func TestReconcileFailedFileAndLaterVanishedSourceRetriesFailedFile(t *testing.T
 		if err != nil {
 			return nil, err
 		}
+		// Only the first pass's spool deletes the file.
+		fixture.engine.reconciliationSpoolFactory = factory
 		return &removeOnSecondPageSpool{reconciliationSpoolStore: spool, path: vanished, provider: fixture.provider}, nil
 	}
 	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}}, nil, nil)
@@ -678,6 +680,8 @@ func TestReconcileFailedFileAndLaterVanishedSourceRetriesFailedFile(t *testing.T
 	later, err := fixture.database.GetSession(t.Context(), lastID)
 	require.NoError(t, err)
 	assert.NotNil(t, later, "the first pass must process the remaining pages")
+	_, err = fixture.engine.SyncWatchBatchThenRun(t.Context(), retry.WatchRetryBatch(), nil, nil)
+	require.Error(t, err, "the original file still fails")
 }
 
 func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {

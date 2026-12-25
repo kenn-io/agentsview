@@ -4712,14 +4712,14 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
 	_, incomplete := errors.AsType[*incompleteReconciliationError](err)
-	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
+	if len(stats.vanishedSources) > 0 && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
-		accumulated := new(SyncStats)
-		*accumulated = stats
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
-		mergeReconciliationSyncStats(accumulated, retry)
-		stats = *accumulated
+		// Count a file both passes failed once; the retry skips cached failures.
+		again := min(stats.fileFailures, retry.fileFailures)
+		stats.Failed, stats.fileFailures = stats.Failed-again, stats.fileFailures-again
+		mergeReconciliationSyncStats(&stats, retry)
 		stats.providerFailures = retry.providerFailures
 		tombstoned += retryTombstoned
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr
@@ -7205,7 +7205,7 @@ func (e *Engine) syncAllLocked(
 		(pendingUpgrade || (since.IsZero() && scope == nil && e.soleArchiveWriter.Load())) {
 		writeMode = syncWriteBatched
 	}
-	options := collectAndBatchOptions{skipVanishedSources: true}
+	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true || pendingUpgrade}
 	if writeTurnFrom(ctx) != nil {
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}

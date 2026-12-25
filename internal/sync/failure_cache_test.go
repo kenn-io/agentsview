@@ -938,12 +938,18 @@ func (f vanishedSourceFactory) NewProvider(cfg parser.ProviderConfig) parser.Pro
 	}
 	return withSourceFaults(provider, faultHooks{
 		fingerprint: func(source parser.SourceRef) error {
+			if f.stage == "unreadable" && source.DisplayPath == f.path {
+				return os.ErrPermission
+			}
 			if f.stage == "fingerprint" && source.DisplayPath == f.path {
 				return os.Remove(f.path)
 			}
 			return nil
 		},
 		parse: func(req parser.ParseRequest) error {
+			if f.stage == "unparseable" && req.Source.DisplayPath == f.path {
+				return errors.New("malformed transcript")
+			}
 			if f.stage == "companion" && req.Source.DisplayPath == f.path {
 				return &os.PathError{Op: "open", Path: filepath.Join(filepath.Dir(f.path), "missing-companion"), Err: os.ErrNotExist}
 			}
@@ -957,10 +963,15 @@ func TestReconcileVanishedSource(t *testing.T) {
 	for _, tc := range []struct {
 		name, entry                       string
 		duplicate, filtered, cleanupFails bool
+		pendingUpgrade                    bool
+		badStage                          string
 	}{
 		{name: "startup/sole", entry: "startup"},
 		{name: "watch/sole", entry: "watch"},
+		{name: "watch/duplicate beside unreadable", entry: "watch", duplicate: true, badStage: "unreadable"},
+		{name: "watch/duplicate beside unparseable", entry: "watch", duplicate: true, badStage: "unparseable"},
 		{name: "sync/sole", entry: "sync"},
+		{name: "sync/pending upgrade", entry: "sync", pendingUpgrade: true},
 		{name: "startup sync/duplicate", entry: "startup sync", duplicate: true},
 		{name: "startup sync/companion", entry: "companion"},
 		{name: "startup sync/accepted", entry: "startup sync"},
@@ -1018,6 +1029,17 @@ func TestReconcileVanishedSource(t *testing.T) {
 			}
 			require.NoError(t, os.Chtimes(path, time.Unix(300, 0), time.Unix(300, 0)))
 			cfg.ProviderFactories[0] = vanishedSourceFactory{factory, t, path, "fingerprint"}
+			var bad string
+			if tc.badStage != "" {
+				bad = writeClaudeProjectSession(t, root, "project-d", "bad")
+				cfg.ProviderFactories[0] = vanishedSourceFactory{cfg.ProviderFactories[0], t, bad, tc.badStage}
+			}
+			if tc.pendingUpgrade {
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+					return err
+				}))
+			}
 			engine := NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			switch tc.entry {
@@ -1025,15 +1047,23 @@ func TestReconcileVanishedSource(t *testing.T) {
 				require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
 			case "watch":
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
-				require.NoError(t, err)
-				assert.Zero(t, stats.Failed)
+				if bad == "" {
+					require.NoError(t, err)
+					assert.Zero(t, stats.Failed)
+					break
+				}
+				require.Error(t, err)
+				assert.Equal(t, []string{bad}, stats.fileRetryPaths)
+				assert.Equal(t, 1, stats.Failed, "%+v", stats)
 			default:
 				ctx := t.Context()
 				if tc.entry == "startup sync" {
 					ctx = WithStartupReconciliation(ctx)
 				}
 				stats := engine.SyncAll(ctx, nil)
-				if tc.cleanupFails {
+				if tc.entry == "sync" && !tc.pendingUpgrade {
+					assert.Positive(t, stats.Failed, "%+v", stats)
+				} else if tc.cleanupFails {
 					assert.False(t, stats.ProcessingComplete())
 					assert.Zero(t, stats.Failed)
 					assert.Positive(t, stats.providerFailures)
@@ -1047,7 +1077,12 @@ func TestReconcileVanishedSource(t *testing.T) {
 			session, err := database.GetSessionFull(t.Context(), "session")
 			require.NoError(t, err)
 			require.NotNil(t, session)
-			if tc.filtered {
+			if tc.pendingUpgrade {
+				pending, err := database.ScopedUpgradePending(t.Context())
+				require.NoError(t, err)
+				assert.False(t, pending)
+			}
+			if (tc.entry == "sync" && !tc.pendingUpgrade) || tc.filtered {
 				assert.Nil(t, session.SourceMissingAt)
 			} else if tc.duplicate {
 				assert.Nil(t, session.SourceMissingAt)
