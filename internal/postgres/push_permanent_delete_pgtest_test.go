@@ -23,6 +23,7 @@ func TestIncrementalPushRemovesPermanentlyDeletedSessions(t *testing.T) {
 	local := testDB(t)
 	for id, project := range map[string]string{
 		"deleted": "alpha", "other-project": "beta", "parser-dropped": "alpha", "kept": "alpha",
+		"foreign": "alpha",
 	} {
 		require.NoError(t, local.UpsertSession(ctx, db.Session{
 			ID: id, Project: project, Machine: "laptop", Agent: "claude",
@@ -57,18 +58,23 @@ func TestIncrementalPushRemovesPermanentlyDeletedSessions(t *testing.T) {
 	}
 	push(all)
 	push(alpha)
+	_, err := all.pg.ExecContext(ctx,
+		"UPDATE sessions SET owner_marker = 'another-archive' WHERE id = 'foreign'")
+	require.NoError(t, err)
 
+	require.NoError(t, local.DeleteSession(ctx, "foreign"))
 	require.NoError(t, local.DeleteSession(ctx, "deleted"))
 	require.NoError(t, local.DeleteSession(ctx, "other-project"))
 	// A parser drop is not a user deletion.
-	_, err := local.DeleteParserExcludedSessions(ctx, []string{"parser-dropped"})
+	_, err = local.DeleteParserExcludedSessions(ctx, []string{"parser-dropped"})
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, push(alpha))
-	assert.Equal(t, []string{"kept", "other-project", "parser-dropped"}, published(),
+	assert.Equal(t, []string{"foreign", "kept", "other-project", "parser-dropped"}, published(),
 		"a filtered push removes only deletions in its projects")
 	assert.Equal(t, 1, push(all))
-	assert.Equal(t, []string{"kept", "parser-dropped"}, published())
+	assert.Equal(t, []string{"foreign", "kept", "parser-dropped"}, published(),
+		"another archive's row survives this archive's deletion")
 
 	// Another machine holding the same session can still publish its copy.
 	other := testDB(t)
@@ -79,7 +85,7 @@ func TestIncrementalPushRemovesPermanentlyDeletedSessions(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, desktop.Close()) })
 	push(desktop)
-	assert.Equal(t, []string{"deleted", "kept", "parser-dropped"}, published())
+	assert.Equal(t, []string{"deleted", "foreign", "kept", "parser-dropped"}, published())
 }
 
 func TestIncrementalPushRemovesDeletedLegacyCodexThread(t *testing.T) {
