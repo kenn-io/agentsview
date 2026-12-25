@@ -75,10 +75,11 @@ processed", with separate counts for new and updated conversations below it,
 plus unchanged and error counts when they are nonzero. The session list
 refreshes automatically.
 
-Chats that weren't imported are listed below the counts with the reason. When an
-export rewrites or shortens a chat you imported from a file, click **Replace** to
-take the export's version. The archived version moves to Trash. See
-[Replacing archived history](#replacing-archived-history).
+Below the counts, the dialog lists each chat it couldn't import and why. If the
+file changes messages in the archived copy or has fewer of them, click
+**Replace** to import the file's copy and move the archived one to Trash. See
+[Replacing archived history](#replacing-archived-history). If a chat is in
+Trash, restore it, then import the file again.
 
 ## Sync Claude.ai chats
 
