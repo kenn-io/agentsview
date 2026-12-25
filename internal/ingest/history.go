@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
@@ -668,6 +669,10 @@ func shouldPreserveTruncatedClaudeArchive(
 			policySession, prev, options.ArchiveContent,
 		)
 	}
+	// The candidate's prompt images were already dropped when it was read.
+	if options.ToolResultImages == config.ToolResultImagesDrop {
+		prev = db.StripUserMessageImages(prev)
+	}
 	if len(prev) == 0 || len(cur) > len(prev) {
 		return false, nil
 	}
@@ -723,16 +728,8 @@ func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	if usageOnly {
 		return true
 	}
-	return claudePrefixContent(cur) == claudePrefixContent(prev) &&
+	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
 		db.SanitizeUTF8(cur.ThinkingText) == db.SanitizeUTF8(prev.ThinkingText)
-}
-
-// claudePrefixContent ignores whether a leading prompt image was saved or is
-// unavailable: a prompt read under the drop image policy loses what the
-// archived copy still has.
-func claudePrefixContent(m db.Message) string {
-	content, _ := parser.StripUserImageLines(m.Content)
-	return db.SanitizeUTF8(content)
 }
 
 // claudeSameAssistantResponse reports whether cur and prev belong to the same
