@@ -14,6 +14,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
@@ -31,10 +32,18 @@ func newAgentCommand() *cobra.Command {
 			return setupItems(agent, force, true)
 		},
 	})
+	agentFlag := cmd.Flags().Lookup("agent")
+	agentList := &blankRepeatList{listValue: agentFlag.Value.(listValue)}
+	agentFlag.Value = agentList
 	run := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if err := rejectBlankFilters(cmd, "agent"); err != nil {
 			return err
+		}
+		if agentList.blankRepeat {
+			return cliValidationError(
+				errors.New("invalid --agent: blank value"), commandHelpHint(cmd),
+			)
 		}
 		if mcp {
 			return run(cmd, args)
@@ -71,6 +80,23 @@ func newAgentCommand() *cobra.Command {
 		"Overwrite edited skills and a different MCP entry")
 	group.AddCommand(cmd)
 	return group
+}
+
+type listValue interface {
+	pflag.Value
+	pflag.SliceValue
+}
+
+// blankRepeatList notes an empty repeat of a list option, which a StringSlice
+// drops before rejectBlankFilters can see it.
+type blankRepeatList struct {
+	listValue
+	blankRepeat bool
+}
+
+func (l *blankRepeatList) Set(value string) error {
+	l.blankRepeat = l.blankRepeat || value == ""
+	return l.listValue.Set(value)
 }
 
 func setupItems(agent string, force, withMCP bool) ([]agentsetup.Item, error) {
