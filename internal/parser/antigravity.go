@@ -1456,11 +1456,7 @@ func decodeAntigravityParsedStep(
 ) (ParsedMessage, bool) {
 	fields := step.fields
 	if input, ok := agProtoFind(fields, agStepUserInputField); ok {
-		text := antigravityUserInputText(fields)
-		typed := text != ""
-		if !typed {
-			text = strings.TrimSpace(agProtoNestedString(input, agUserInputResponseField))
-		}
+		text, typed := antigravityUserInputText(input)
 		if text == "" {
 			return ParsedMessage{}, false
 		}
@@ -1653,27 +1649,40 @@ func agProtoNestedString(msg agProtoField, number int) string {
 	return strings.ReplaceAll(s, "\x00", "\uFFFD")
 }
 
-// antigravityUserInputText prefixes the first text item with its slash commands.
-// Later items can contain harness metadata.
-func antigravityUserInputText(fields []agProtoField) string {
-	input, ok := agProtoFind(fields, agStepUserInputField)
-	if !ok {
-		return ""
-	}
-	var prefix strings.Builder
+// antigravityT3BlockStart opens the text item that T3 Code appends to a prompt.
+const antigravityT3BlockStart = "<runtime_info>In case you're asked: you are running in T3 Code"
+
+// antigravityUserInputText returns the prompt, and whether an item holds text.
+// user_response joins all items, with a slash command as /name and a quote as
+// @[Quote], so it also holds the text after them. Without a user_response, the
+// prompt is the first text item and the slash commands before it.
+func antigravityUserInputText(input agProtoField) (string, bool) {
+	var first strings.Builder
+	var last string
+	hasText := false
 	for _, item := range input.Nested {
 		if item.Number != agUserInputItemsField {
 			continue
 		}
-		if name := antigravitySlashCommandName(item); name != "" {
-			prefix.WriteString("/" + name)
+		last = agProtoNestedString(item, agTextOrScopeItemTextField)
+		if hasText {
 			continue
 		}
-		if text := agProtoNestedString(item, agTextOrScopeItemTextField); strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(prefix.String() + text)
+		if name := antigravitySlashCommandName(item); name != "" {
+			first.WriteString("/" + name)
+			continue
 		}
+		first.WriteString(last)
+		hasText = strings.TrimSpace(last) != ""
 	}
-	return ""
+	prompt := agProtoNestedString(input, agUserInputResponseField)
+	if strings.HasPrefix(last, antigravityT3BlockStart) {
+		prompt = strings.TrimSuffix(prompt, last)
+	}
+	if prompt = strings.TrimSpace(prompt); prompt == "" {
+		prompt = strings.TrimSpace(first.String())
+	}
+	return prompt, hasText
 }
 
 // antigravitySlashCommandName returns the slash command a TextOrScopeItem

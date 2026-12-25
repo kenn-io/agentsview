@@ -6699,6 +6699,19 @@ schemas keep their existing ordering behavior.
   `metadata.tool_call`. None of the 35 error-message steps in these
   conversations carries a tool call. Agentsview reads the fields by number.
 
+- **Mentions in prompts (checked 2026-12-23):** a passage the user quotes in the
+  desktop app is an `items` entry of its own (`item` 2 → `text_block` 11), and
+  the typed text continues in the next text item. `user_response` holds the
+  whole prompt and shows the quote as `@[Quote]`. In 400 prompts from 363 local
+  desktop and CLI conversations, `user_response` matched the text items in all
+  370 text-only prompts, in 11 with a slash command written as `/name`, and in 18
+  with quotes written as `@[Quote]`. In the remaining prompt it also held a
+  mentioned conversation (`conversation` 23) as `@[conversation:"title"]`. The
+  instructions of a slash command stay in its item. Prompts sent to `agy acp`
+  1.6.4 in the shape T3 Code uses (checked 2026-12-24) were saved the same way,
+  with a linked file as `@[path]` and T3 Code's block last. Data version 281
+  reparses `antigravity` and `antigravity-cli` sources in place.
+
 - **Cleared steps (rechecked 2026-12-02):** Antigravity clears old steps'
   content from the database (status `CLEARED`) while the brain transcript
   keeps it. In one local conversation it cleared the output of 531 tool steps,
@@ -6724,17 +6737,22 @@ schemas keep their existing ordering behavior.
   fallback. [agentsview#3135](https://github.com/kenn-io/agentsview/issues/3135)
   reports `USER_INPUT` field 19 → 3 → 1 as typed text and 19 → 3 → 2 → 27 →
   1 → 2 as the skill expansion; the schema names these `items[].text` and a
-  scope item, and the parser takes the first text item with any slash commands
-  before it. In the 133 local prompts with two text items, the second was
-  always T3 Code's `<runtime_info>` wrapper. The brain transcript needs no
-  protobuf decoding: it is line-delimited JSON with named fields, verified
-  2026-09-26 against transcripts two Antigravity builds wrote, and it is read
-  as untrusted structured input. Rechecked 2026-09-29 with synthetic
+  scope item. The parser stores `user_response`, or without one the first text
+  item with any slash commands before it. In the 133 local prompts with two text
+  items, the second was always T3 Code's `<runtime_info>` wrapper, which T3 Code
+  [appends as a block of its
+  own](https://github.com/pingdotgg/t3code/blob/ba148309d809c967c8050bbec9b152bcfac0a32c/packages/provider-acp/src/server/adapter.ts#L11411-L11413);
+  [every version up to 2026-12-24 starts it with the same
+  sentence](https://github.com/pingdotgg/t3code/blob/ba148309d809c967c8050bbec9b152bcfac0a32c/packages/provider-core/src/server/runtimeInstructions.ts#L38),
+  so the parser cuts only a last item that starts that way. The brain transcript
+  needs no protobuf decoding: it is line-delimited JSON with named fields,
+  verified 2026-09-26 against transcripts two Antigravity builds wrote, and it
+  is read as untrusted structured input. Rechecked 2026-09-29 with synthetic
   transcripts through the parser and SQLite sync: read failures preserve
-  archived messages, and database creation/removal keeps one conversation ID
-  and selects the surviving source. Copies with the same conversation UUID
-  across configured roots share that ID. An unreadable database still reports
-  an error instead of replacing archived content with a potentially incomplete
+  archived messages, and database creation/removal keeps one conversation ID and
+  selects the surviving source. Copies with the same conversation UUID across
+  configured roots share that ID. An unreadable database still reports an error
+  instead of replacing archived content with a potentially incomplete
   transcript.
 
 - **Title evidence:**
