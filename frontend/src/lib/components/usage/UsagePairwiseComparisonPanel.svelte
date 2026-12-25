@@ -53,14 +53,18 @@
       : usage.pairwiseModelOptions;
   }
 
+  function valueLabel(dimension: UsagePairwiseDimension, value: string): string {
+    return dimension === "project"
+      ? usage.pairwiseProjectLabel(value)
+      : value;
+  }
+
   function typeaheadOptionsFor(
     dimension: UsagePairwiseDimension,
   ): TypeaheadOption[] {
     return optionsFor(dimension).map((option) => ({
       name: option,
-      label: dimension === "project"
-        ? usage.pairwiseProjectLabel(option)
-        : option,
+      label: valueLabel(dimension, option),
     }));
   }
 
@@ -352,13 +356,19 @@
             <th>
               {m.usage_pairwise_side_heading({
                 dimension: dimensionLabel(usage.pairwiseSelection.left.dimension),
-                value: usage.pairwiseSelection.left.value,
+                value: valueLabel(
+                  usage.pairwiseSelection.left.dimension,
+                  usage.pairwiseSelection.left.value,
+                ),
               })}
             </th>
             <th>
               {m.usage_pairwise_side_heading({
                 dimension: dimensionLabel(usage.pairwiseSelection.right.dimension),
-                value: usage.pairwiseSelection.right.value,
+                value: valueLabel(
+                  usage.pairwiseSelection.right.dimension,
+                  usage.pairwiseSelection.right.value,
+                ),
               })}
             </th>
             <th>{m.usage_pairwise_delta()}</th>
