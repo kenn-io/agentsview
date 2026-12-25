@@ -533,19 +533,25 @@ describe("SessionsStore", () => {
     });
 
     it("persists rolling bounds as windowDays intent, not dates", async () => {
-      sessions.filters.project = "myproj";
-      sessions.applyPanelDateFilters({ date_from: "2025-07-07", date_to: "2026-07-06" }, 365);
-      await sessions.load();
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 6, 6, 12, 0));
+        sessions.filters.project = "myproj";
+        sessions.applyPanelDateFilters({ date_from: "2025-07-07", date_to: "2026-07-06" }, 365);
+        await sessions.load();
 
-      const saved = JSON.parse(localStorage.getItem("session-filters") ?? "{}");
-      expect(saved.dateFrom).toBe("");
-      expect(saved.dateTo).toBe("");
-      expect(saved.date).toBe("");
-      expect(saved.windowDays).toBe(365);
-      expect(saved.project).toBe("myproj");
-      // The current tab still queries with the materialized bounds.
-      expect(sessions.filters.dateFrom).toBe("2025-07-07");
-      expect(sessions.filters.dateTo).toBe("2026-07-06");
+        const saved = JSON.parse(localStorage.getItem("session-filters") ?? "{}");
+        expect(saved.dateFrom).toBe("");
+        expect(saved.dateTo).toBe("");
+        expect(saved.date).toBe("");
+        expect(saved.windowDays).toBe(365);
+        expect(saved.project).toBe("myproj");
+        // The current tab still queries with the materialized bounds.
+        expect(sessions.filters.dateFrom).toBe("2025-07-07");
+        expect(sessions.filters.dateTo).toBe("2026-07-06");
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("rematerializes a persisted rolling window on load", () => {
@@ -579,18 +585,173 @@ describe("SessionsStore", () => {
     });
 
     it("treats deep-linked window_days date bounds as rolling intent", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 6, 6, 12, 0));
+        sessions.initFromParams({
+          window_days: "365",
+          date_from: "2025-07-07",
+          date_to: "2026-07-06",
+        });
+        await sessions.load();
+
+        const saved = JSON.parse(localStorage.getItem("session-filters") ?? "{}");
+        expect(saved.dateFrom).toBe("");
+        expect(saved.dateTo).toBe("");
+        expect(saved.windowDays).toBe(365);
+        expect(sessions.filters.dateFrom).toBe("2025-07-07");
+        expect(sessions.filters.dateTo).toBe("2026-07-06");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("advances rolling date bounds past midnight on load", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
+        const day1 = rollingRange(7);
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, 7);
+        await sessions.load();
+
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-04", date_to: "2026-06-10" }),
+          expect.anything(),
+        );
+
+        vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
+        await sessions.load();
+
+        expect(sessions.filters.dateFrom).toBe("2026-06-05");
+        expect(sessions.filters.dateTo).toBe("2026-06-11");
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-05", date_to: "2026-06-11" }),
+          expect.anything(),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps explicit fixed date bounds unchanged past midnight on load", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
+        sessions.applyPanelDateFilters({ date_from: "2026-06-04", date_to: "2026-06-10" }, null);
+        await sessions.load();
+
+        vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
+        await sessions.load();
+
+        expect(sessions.filters.dateFrom).toBe("2026-06-04");
+        expect(sessions.filters.dateTo).toBe("2026-06-10");
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-04", date_to: "2026-06-10" }),
+          expect.anything(),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps a selected heatmap day past midnight and catches up once deselected", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
+        const day1 = rollingRange(7); // 2026-06-04..2026-06-10
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, 7);
+        await sessions.load();
+
+        // After midnight, clicking the oldest heatmap day from the prior range
+        // keeps that day selected without advancing the underlying range.
+        vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
+        sessions.listDay = "2026-06-04";
+        await sessions.load();
+        expect(sessions.listDay).toBe("2026-06-04");
+        expect(sessions.filters.dateFrom).toBe("2026-06-04");
+        expect(sessions.filters.dateTo).toBe("2026-06-10");
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-04", date_to: "2026-06-04" }),
+          expect.anything(),
+        );
+
+        // Once the selected day is cleared, the rolling range catches up.
+        sessions.listDay = null;
+        await sessions.load();
+        expect(sessions.filters.dateFrom).toBe("2026-06-05");
+        expect(sessions.filters.dateTo).toBe("2026-06-11");
+        expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+          expect.objectContaining({ date_from: "2026-06-05", date_to: "2026-06-11" }),
+          expect.anything(),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("rejects an unrepresentable deep-linked window_days and preserves explicit dates", async () => {
       sessions.initFromParams({
-        window_days: "365",
-        date_from: "2025-07-07",
-        date_to: "2026-07-06",
+        window_days: "1000000000",
+        date_from: "2026-01-01",
+        date_to: "2026-01-31",
       });
+      expect(sessions.dateFiltersWindowDays).toBe(null);
       await sessions.load();
 
-      const saved = JSON.parse(localStorage.getItem("session-filters") ?? "{}");
-      expect(saved.dateFrom).toBe("");
-      expect(saved.dateTo).toBe("");
-      expect(saved.windowDays).toBe(365);
-      expect(sessions.filters.dateFrom).toBe("2025-07-07");
+      expect(sessions.filters.dateFrom).toBe("2026-01-01");
+      expect(sessions.filters.dateTo).toBe("2026-01-31");
+      expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ date_from: "2026-01-01", date_to: "2026-01-31" }),
+        expect.anything(),
+      );
+    });
+
+    it("keeps loaded pages when switching from rolling to identical custom dates", async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
+        const day1 = rollingRange(7);
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, 7);
+
+        vi.mocked(api.getSidebarSessionIndex)
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p1" })],
+            total: 2,
+            next_cursor: "c2",
+          })
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p2" })],
+            total: 2,
+            next_cursor: null,
+          });
+
+        await sessions.load();
+        await sessions.loadMore();
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["p1", "p2"]);
+
+        // Pinning the same date bounds updates intent without reloading.
+        sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, null);
+
+        vi.mocked(api.getSidebarSessionIndex).mockClear();
+        vi.mocked(api.getSidebarSessionIndex)
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p1" })],
+            total: 2,
+            next_cursor: "c2",
+          })
+          .mockResolvedValueOnce({
+            sessions: [makeSkinnyRow({ id: "p2" })],
+            total: 2,
+            next_cursor: null,
+          });
+
+        await sessions.load();
+
+        expect(sessions.sessions.map((s) => s.id)).toEqual(["p1", "p2"]);
+        expect(vi.mocked(api.getSidebarSessionIndex).mock.calls).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("treats an invalid deep-linked window_days as explicit bounds", async () => {

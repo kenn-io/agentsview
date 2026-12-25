@@ -561,6 +561,13 @@ func (s *Sync) ensureSchemaLocked(ctx context.Context) error {
 			optional = false
 			log.Printf("pg schema: preparation indexes unavailable, insufficient privilege: %v", err)
 		}
+		if err := widenTokenColumnsPG(ctx, s.pg); err != nil {
+			if !isInsufficientPrivilege(err) {
+				return err
+			}
+			optional = false
+			log.Printf("pg schema: token counters stay 32-bit, insufficient privilege: %v", err)
+		}
 		// Skip general index and column maintenance, and run correctness
 		// repairs so is_automated and token-coverage flags stay current.
 		// The one-time automation tracking installation still takes an

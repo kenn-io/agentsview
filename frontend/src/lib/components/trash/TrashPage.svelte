@@ -72,8 +72,29 @@
   }
 
   async function emptyAll() {
+    if (emptying) return;
     emptying = true;
     try {
+      const shown = new Set(trashedSessions.map((s) => s.id));
+      const signal = trashRead.begin();
+      let latest: Session[];
+      try {
+        const res = await SessionsService.getApiV1Trash({ signal });
+        // A newer reload, or leaving the page, voids this press.
+        if (!trashRead.isCurrent(signal)) return;
+        latest = res.sessions ?? [];
+      } catch (e) {
+        if (isAbortError(e) || !trashRead.isCurrent(signal)) return;
+        throw e;
+      } finally {
+        // begin() may have cancelled a reload that would have cleared this.
+        if (trashRead.finish(signal)) loading = false;
+      }
+      loadError = null;
+      if (latest.some((s) => !shown.has(s.id))) {
+        trashedSessions = latest;
+        return;
+      }
       await SessionsService.deleteApiV1Trash();
       trashedSessions = [];
       sessions.clearRecentlyDeleted();
@@ -104,7 +125,7 @@
       {#if !loading && trashedSessions.length > 0}
         <button
           class="empty-all-btn"
-          onclick={emptyAll}
+          onclick={(event) => { if (event.detail < 2) emptyAll(); }}
           disabled={emptying}
         >
           {emptying ? m.trash_emptying() : m.trash_empty_trash()}

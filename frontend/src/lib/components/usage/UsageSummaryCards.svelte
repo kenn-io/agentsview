@@ -170,12 +170,7 @@
 
   // Names the models whose requests the credit total leaves out.
   function partialCreditsNote(): string {
-    const models = [
-      ...new Set([
-        ...(usage.colorSummary?.totals.copilotUnpricedModels ?? []),
-        ...(usage.summary?.totals.copilotUnpricedModels ?? []),
-      ]),
-    ];
+    const models = usage.summary?.totals.copilotUnpricedModels ?? [];
     return models.length
       ? m.usage_summary_copilot_ai_credits_partial({ models: models.join(", ") })
       : "";
@@ -183,7 +178,11 @@
 
   // True when the range has credits, or it or the selection lacks a model rate.
   function showsCredits(): boolean {
-    return !!(usage.colorSummary?.totals.copilotAICredits || partialCreditsNote());
+    return !!(
+      usage.colorSummary?.totals.copilotAICredits ||
+      usage.colorSummary?.totals.copilotUnpricedModels?.length ||
+      partialCreditsNote()
+    );
   }
 
   function hiddenNote() {
