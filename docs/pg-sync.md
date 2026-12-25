@@ -739,6 +739,10 @@ analytics and usage queries to perform well on CockroachDB (filter pushdown
 into the source tables, SQL-side tool-call aggregation, and batched pricing
 writes) without changing any report semantics on PostgreSQL or SQLite.
 
+Ordinary search on CockroachDB, and on PostgreSQL older than 13 or without ICU
+or UTF-8, ignores letter case only. Type accents as they are stored: `müller`
+finds "Müller", but `muller` does not.
+
 In a multi-tenant deployment behind PostgreSQL row-level security, slow
 analytics or usage panels usually point to the policy shape rather than to
 AgentsView itself. Because the read-side queries are already session-id-shaped,
