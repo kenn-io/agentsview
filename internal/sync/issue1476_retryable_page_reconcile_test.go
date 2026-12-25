@@ -648,7 +648,7 @@ func (s *removeOnSecondPageSpool) Page(ctx context.Context, cursor reconciliatio
 	return page, err
 }
 
-func TestReconcileFailedFileAndLaterVanishedSourceRetriesRoots(t *testing.T) {
+func TestReconcileFailedFileAndLaterVanishedSourceRetriesFailedFile(t *testing.T) {
 	t.Parallel()
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
 	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
@@ -672,14 +672,12 @@ func TestReconcileFailedFileAndLaterVanishedSourceRetriesRoots(t *testing.T) {
 	require.Error(t, err)
 	var retry interface{ WatchRetryBatch() WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, []string{fixture.root}, retry.WatchRetryBatch().ReconcileRoots)
+	assert.Equal(t, []string{failed}, retry.WatchRetryBatch().Paths)
+	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
 	assert.False(t, fixture.engine.LastReconciliationResult().Complete)
-	fixture.engine.reconciliationSpoolFactory = factory
-	_, err = fixture.engine.SyncWatchBatchThenRun(t.Context(), retry.WatchRetryBatch(), nil, nil)
-	require.Error(t, err, "the original file still fails")
 	later, err := fixture.database.GetSession(t.Context(), lastID)
 	require.NoError(t, err)
-	assert.NotNil(t, later, "the root retry must process the remaining pages")
+	assert.NotNil(t, later, "the first pass must process the remaining pages")
 }
 
 func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {

@@ -1947,19 +1947,21 @@ func TestStartupVanishedSourceDiscoveryFailure(t *testing.T) {
 func TestStartupVanishedSourceRetrySecondVanish(t *testing.T) {
 	t.Parallel()
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 10)
-	root, sources, provider, engine := fixture.root, fixture.sources, fixture.provider, fixture.engine
-	provider.faults = map[string]*streamingFault{sources[7].Key: {action: "vanish"}, sources[9].Key: {pass: 2, action: "vanish"}}
-	err := engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false)
-	require.True(t, provider.faults[sources[7].Key].fired.Load())
-	require.True(t, provider.faults[sources[9].Key].fired.Load())
-	require.Error(t, err)
-	assert.False(t, engine.LastReconciliationResult().Complete)
-	assert.True(t, engine.LastReconciliationResult().Aborted)
-	_, scoped := errors.AsType[interface {
-		error
-		ReconciliationRetryPaths() []string
-	}](err)
-	assert.False(t, scoped)
+	database, root, sources, provider, engine := fixture.database, fixture.root, fixture.sources, fixture.provider, fixture.engine
+	deferred := provider.parseOutcomes[fixture.deferredPath]
+	deferred.Results[0].DataVersion = parser.DataVersionCurrent
+	deferred.Results[0].Result.Session.ParentSessionID = ""
+	deferred.Results[0].Result.Session.ID = "session-008"
+	provider.parseOutcomes[fixture.deferredPath] = deferred
+	engine.reconcilePageSize = 2
+	provider.faults = map[string]*streamingFault{sources[1].Key: {action: "vanish"}, sources[3].Key: {pass: 2, action: "vanish"}}
+	require.NoError(t, engine.ReconcileStartupWatchRoots(t.Context(), []string{root}, false))
+	require.True(t, provider.faults[sources[1].Key].fired.Load())
+	require.True(t, provider.faults[sources[3].Key].fired.Load())
+	assert.True(t, engine.LastReconciliationResult().Complete)
+	last, err := database.GetSession(t.Context(), "session-009")
+	require.NoError(t, err)
+	assert.NotNil(t, last)
 }
 
 type manyStreamingFactory struct{ provider *manyStreamingProvider }
@@ -12835,6 +12837,10 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				}))
 				provider.faults[deferredPath] = &streamingFault{pass: 1, action: "recover"}
 			case "second vanish":
+				require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
+					_, err := tx.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())
+					return err
+				}))
 				engine.onRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
 				provider.faults[sources[8].Key] = &streamingFault{pass: 1, action: "vanish", refresh: true}
 			case "recovery page":
@@ -12865,6 +12871,13 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				require.NoError(t, err)
 				assert.Contains(t, retry.Paths, deferredPath)
 				assert.True(t, engine.StartupReconciled())
+			case "second vanish":
+				require.NoError(t, err)
+				assert.True(t, engine.StartupReconciled(), "stats=%+v", stats)
+				pending, pendingErr := database.ScopedUpgradePending(t.Context())
+				require.NoError(t, pendingErr)
+				assert.False(t, pending)
+				assert.False(t, retry.FullSync)
 			default:
 				assert.False(t, engine.StartupReconciled(), "stats=%+v err=%v", stats, err)
 				switch fault {
@@ -12874,10 +12887,6 @@ func TestStartupFallbackRecovery(t *testing.T) {
 				case "recovery page":
 					assert.True(t, stats.Aborted)
 					assert.Equal(t, 1, stats.Failed)
-				case "second vanish":
-					assert.True(t, stats.Aborted)
-					assert.True(t, retry.FullSync)
-					assert.Equal(t, int32(1), provider.streamCalls.Load())
 				}
 			}
 		})

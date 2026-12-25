@@ -1278,12 +1278,13 @@ func TestStartupRebuildRetry(t *testing.T) {
 				require.ErrorIs(t, err, os.ErrNotExist)
 				_, err = os.Stat(second)
 				require.ErrorIs(t, err, os.ErrNotExist)
-				require.True(t, stats.Aborted, "%+v", stats)
+				require.False(t, stats.Aborted, "%+v", stats)
 				require.Zero(t, stats.Failed, "%+v", stats)
+				assert.True(t, stats.ArchiveRebuilt)
 				archived, err := database.GetSessionFull(t.Context(), "second")
 				require.NoError(t, err)
 				require.NotNil(t, archived)
-				assert.Nil(t, archived.SourceMissingAt)
+				assertSourceMissingState(t, archived)
 				return
 			}
 			require.False(t, stats.Aborted, "%+v", stats)
