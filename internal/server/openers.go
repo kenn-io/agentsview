@@ -170,6 +170,10 @@ func codexDesktopApp(dirs []string) string {
 }
 
 func detectOpeners() []Opener {
+	// Launched openers inherit this process's PATH, so refresh it even when
+	// the list is cached. A failed read leaves PATH as it was.
+	_ = pathenv.RefreshPath()
+
 	openerCacheMu.Lock()
 	defer openerCacheMu.Unlock()
 
@@ -250,7 +254,7 @@ func findOpeners(candidates []openerCandidate) []Opener {
 			if isAppBundle(bin) {
 				_, err = os.Stat(bin)
 			} else {
-				path, err = pathenv.LookPath(bin)
+				path, err = exec.LookPath(bin)
 			}
 			if err != nil {
 				continue

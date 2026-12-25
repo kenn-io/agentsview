@@ -417,7 +417,7 @@ func detectTerminal(
 
 	// Custom terminal mode — use the user-configured binary + args.
 	if tc.Mode == "custom" && tc.CustomBin != "" {
-		path, lookErr := pathenv.LookPath(tc.CustomBin)
+		path, lookErr := exec.LookPath(tc.CustomBin)
 		if lookErr != nil {
 			return "", nil, "", fmt.Errorf(
 				"custom terminal %q not found: %w",
