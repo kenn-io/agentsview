@@ -371,7 +371,7 @@ func buildChatGPTMessages(
 				ContentLength: len(content),
 				Model:         msg.Metadata.ModelSlug,
 			}
-			if msg.Recipient != "" && msg.Recipient != "all" {
+			if content != "" && msg.Recipient != "" && msg.Recipient != "all" {
 				pm.PriorContent = content
 				pm.Content, pm.ContentLength = "", 0
 				pm.HasToolUse = true
@@ -430,6 +430,11 @@ func chatGPTRequest(msg *chatGPTMessage, content string) ParsedToolCall {
 			return chatGPTProgram(msg.Content.Text)
 		}
 		content = msg.Content.Text
+	} else if msg.Content.ContentType == "text" {
+		// Prose normalization can turn curly quotes into unescaped JSON quotes.
+		if raw := assembleFallbackParts(msg.Content.Parts); raw != "" {
+			content = raw
+		}
 	}
 	if !jsontext.Value(content).IsValid() {
 		input, _ := json.Marshal(map[string]string{"text": content})
@@ -481,7 +486,12 @@ func attachToolToAssistant(
 		}
 
 	case "tether_quote", "tether_browsing_display":
-		asst.ToolCalls = append(asst.ToolCalls, ParsedToolCall{
+		// Keep archived search results in their original positions before the new request.
+		at := len(asst.ToolCalls)
+		if at > 0 && asst.ToolCalls[at-1].ToolName != "code_interpreter" && asst.ToolCalls[at-1].InputJSON != "" {
+			at--
+		}
+		asst.ToolCalls = slices.Insert(asst.ToolCalls, at, ParsedToolCall{
 			ToolName: "web_search",
 			Category: NormalizeToolCategory("web_search"),
 		})

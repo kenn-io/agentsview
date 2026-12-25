@@ -3103,7 +3103,9 @@ func TestImportChatGPTBrowserCode(t *testing.T) {
 	rows, err := d.GetAllMessages(t.Context(), "chatgpt:cg-tool")
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
-	assert.Empty(t, rows[2].ToolCalls)
+	require.Len(t, rows[2].ToolCalls, 1)
+	assert.Equal(t, "browser.search", rows[2].ToolCalls[0].ToolName)
+	assert.Empty(t, rows[2].Content)
 }
 
 func TestImportChatGPTReimportFencedQuotes(t *testing.T) {
@@ -3343,4 +3345,51 @@ func TestImportChatGPTReimportPartialImagesWithDocument(t *testing.T) {
 	page, err := f.d.Search(t.Context(), db.SearchFilter{Query: "report"})
 	require.NoError(t, err)
 	assert.Len(t, page.Results, 1)
+}
+
+func TestImportChatGPTArchivedRequests(t *testing.T) {
+	for _, tc := range []struct {
+		name, recipient, stored, input, reply string
+		results                               []chatGPTNodeSpec
+	}{
+		{"image", "dalle", "Draw a cat", "Draw a cat", "[image unavailable]", []chatGPTNodeSpec{{"tool", "multimodal_text", "image"}}},
+		{"browser", "browser", "Find cats", "Find cats", "", []chatGPTNodeSpec{{"tool", "tether_quote", "quote"}, {"tool", "tether_browsing_display", "display"}}},
+		{"partial", "bio", "User likes", "User likes cats", "", nil},
+		{"quotes", "web", `{\"query\":\"“cats”\"}`, `{\"query\":\"“cats”\"}`, "", nil},
+		{"empty", "bio", "", "", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "text", tc.stored}}
+			nodes = append(nodes, tc.results...)
+			nodes = append(nodes, chatGPTNodeSpec{"assistant", "text", "Done"})
+			old := strings.Replace(chatGPTChainConvID(chatGPTSyncID, nodes...), `"text":"image"`, `"parts":[{"content_type":"image_asset_pointer","asset_pointer":"file-service://cat"}]`, 1)
+			f := newChatGPTReplaceFixture(t, old)
+			detail := strings.Replace(old, `"role":"assistant"}`, `"role":"assistant"},"recipient":"`+tc.recipient+`"`, 1)
+			if tc.input != tc.stored {
+				detail = strings.Replace(detail, tc.stored, tc.input, 1)
+			}
+			f.write(t, detail)
+			stats := f.importWith(t, f.d)
+			require.Zero(t, stats.Errors)
+			rows, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
+			require.NoError(t, err)
+			if tc.input == "" {
+				require.Equal(t, []string{"Cats", "Done"}, messageContents(rows))
+				return
+			}
+			require.Equal(t, []string{"Cats", tc.reply, "Done"}, messageContents(rows))
+			calls := rows[1].ToolCalls
+			if tc.recipient == "browser" {
+				require.Len(t, calls, 3)
+				assert.Equal(t, "web_search", calls[0].ToolName)
+				assert.Equal(t, "web_search", calls[1].ToolName)
+				calls = calls[2:]
+			}
+			require.Len(t, calls, 1)
+			assert.Equal(t, tc.recipient, calls[0].ToolName)
+			if tc.name == "quotes" {
+				assert.JSONEq(t, `{"query":"“cats”"}`, calls[0].InputJSON)
+			}
+		})
+	}
 }
