@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	gosync "sync"
 	"sync/atomic"
@@ -1193,6 +1194,65 @@ func TestReconcileVanishedSourceRetryMergesFileFailures(t *testing.T) {
 			assert.True(t, incomplete.ReconciliationRetryFileOnly())
 			assert.ElementsMatch(t, failed, incomplete.ReconciliationRetryPaths())
 		})
+	}
+}
+
+func TestReconcileVanishedSourceKeepsSurvivingCopyRecoverable(t *testing.T) {
+	t.Parallel()
+	for _, entry := range []string{"watch", "startup sync"} {
+		for _, accept := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/accept=%t", entry, accept), func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				var copies []string
+				for i, project := range []string{"project-a", "project-b", "project-c"} {
+					path := writeClaudeProjectSession(t, root, project, "session")
+					modified := time.Unix(int64(300-100*i), 0)
+					require.NoError(t, os.Chtimes(path, modified, modified))
+					copies = append(copies, path)
+				}
+				factory, ok := parser.ProviderFactoryByType(parser.AgentClaude)
+				require.True(t, ok)
+				cfg := EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{faultClaudeFactory{factory, faultHooks{
+					fingerprint: func(source parser.SourceRef) error {
+						if source.DisplayPath == copies[0] || source.DisplayPath == copies[1] {
+							return os.Remove(source.DisplayPath)
+						}
+						return nil
+					},
+				}}}}
+				database := openTestDB(t)
+				engine := NewEngine(t.Context(), database, cfg)
+				t.Cleanup(engine.Close)
+				var queued []WatchBatch
+				engine.onRebuildDeferred = func(batch WatchBatch) bool {
+					queued = append(queued, batch)
+					return accept
+				}
+
+				var complete bool
+				if entry == "watch" {
+					_, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), []string{root}, false, nil)
+					complete = err == nil
+				} else {
+					stats := engine.SyncAll(WithStartupReconciliation(t.Context()), nil)
+					complete = stats.ProcessingComplete()
+				}
+
+				for _, path := range copies[:2] {
+					require.NoFileExists(t, path)
+				}
+				require.FileExists(t, copies[2])
+				session, err := database.GetSessionFull(t.Context(), "session")
+				require.NoError(t, err)
+				if session != nil || !complete {
+					return
+				}
+				assert.True(t, accept, "completed without the surviving copy or an accepted retry")
+				assert.True(t, slices.ContainsFunc(queued, func(batch WatchBatch) bool { return batch.FullSync }),
+					"completed without the surviving copy or a queued full sync: %+v", queued)
+			})
+		}
 	}
 }
 

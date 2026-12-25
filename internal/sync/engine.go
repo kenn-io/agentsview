@@ -4708,7 +4708,7 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		return SyncStats{}, 0, passEpilogueEligibility{}, nil
 	}
 	ctx = withHandoffPass(ctx)
-	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileWatchRootsStreamedLocked(
+	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileScanLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
 	_, incomplete := errors.AsType[*incompleteReconciliationError](err)
@@ -4718,7 +4718,7 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		accumulated := new(SyncStats)
 		*accumulated = stats
 		e.forgetFileFailures(ctx, accumulated)
-		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
+		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileScanLocked(context.WithValue(ctx, recoveryAttemptKey{}, true), plans, fullCoverage, force, onProgress)
 		mergeReconciliationSyncStats(accumulated, retry)
 		stats = *accumulated
 		stats.providerFailures = retry.providerFailures
@@ -4757,6 +4757,23 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		e.operationDiagnostics.active.Load().recordStats(titleStats)
 	}
 	return stats, tombstoned, eligibility, err
+}
+
+// reconcileScanLocked runs one scan. When the rescan after a deletion loses a
+// file too, another copy of that session may be unread, so it queues a full
+// sync. A refused queue fails the pass. A process without a queue has nowhere
+// to send it, so its pass still completes.
+func (e *Engine) reconcileScanLocked(
+	ctx context.Context, plans []providerReconciliationPlan, fullCoverage, force bool,
+	onProgress ProgressFunc,
+) (SyncStats, ReconciliationMetrics, int, passEpilogueEligibility, []string, error) {
+	stats, metrics, tombstoned, eligibility, wakePaths, err := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
+	if ctx.Value(recoveryAttemptKey{}) != nil && len(stats.vanishedSources) > 0 &&
+		e.onRebuildDeferred != nil && !e.onRebuildDeferred(WatchBatch{FullSync: true}) {
+		stats.Aborted = true
+		err = errors.Join(err, errors.New("watch root reconciliation could not queue a full sync after a rescan lost a source"))
+	}
+	return stats, metrics, tombstoned, eligibility, wakePaths, err
 }
 
 // forgetFileFailures drops a scan's failed files and their cached failures, so
