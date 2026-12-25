@@ -241,12 +241,6 @@ describe("highlightTerms", () => {
         { text: " 修复", match: false },
       ]);
     }
-    expect(highlightTerms("fix «bug» now", "fix «bug»")).toEqual([
-      { text: "fix", match: true },
-      { text: " ", match: false },
-      { text: "«bug»", match: true },
-      { text: " now", match: false },
-    ]);
   });
 
   it("uses phrase syntax only when the query starts with a quote, like the backend", () => {
@@ -258,6 +252,12 @@ describe("highlightTerms", () => {
       { text: " here; ", match: false },
       { text: "fix", match: true },
       { text: " bug", match: false },
+    ]);
+    expect(highlightTerms("fix «bug» now", "fix «bug»")).toEqual([
+      { text: "fix", match: true },
+      { text: " ", match: false },
+      { text: "«bug»", match: true },
+      { text: " now", match: false },
     ]);
     // Leading: a doubled quote inside a phrase is one literal quote.
     expect(highlightTerms('she said "hi" twice', '"said ""hi"""')).toEqual([

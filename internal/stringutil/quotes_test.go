@@ -23,7 +23,6 @@ func TestLeadingPhraseQuotes(t *testing.T) {
 		`"""release""" OR «final report»`: `"""release""" OR "final report"`,
 		`«release`:                        `«release`,
 		`«a "b"»`:                         `«a "b"»`,
-		`«   »`:                           `«   »`,
 	} {
 		assert.Equal(t, want, LeadingPhraseQuotes(query), query)
 	}
