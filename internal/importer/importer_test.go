@@ -877,6 +877,17 @@ func TestImportChatGPTRejectsShorterOrDivergentHistory(t *testing.T) {
 // placeholders; importing it again once they can restores the images in
 // place instead of refusing the session as diverged.
 func TestImportChatGPTReimportRestoresImages(t *testing.T) {
+	t.Parallel()
+	for _, document := range []string{"", "report.pdf"} {
+		t.Run("image/"+document, func(t *testing.T) {
+			t.Parallel()
+			checkChatGPTImageRestore(t, document)
+		})
+	}
+}
+
+func checkChatGPTImageRestore(t *testing.T, document string) {
+	t.Helper()
 	d := testDB(t)
 	ctx := t.Context()
 	dir := t.TempDir()
@@ -902,6 +913,12 @@ func TestImportChatGPTReimportRestoresImages(t *testing.T) {
 		filepath.Join(dir, "file_0000000000000000000000000000abcd.dat"),
 		[]byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), 0o644,
 	))
+	suffix := ""
+	if document != "" {
+		conv = strings.Replace(conv, `"status":"finished_successfully","metadata":{}`, `"status":"finished_successfully","metadata":{"attachments":[{"name":"`+document+`"}]}`, 1)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "conversations-000.json"), []byte(conv), 0o644))
+		suffix = "\n[Attachment: " + document + "]"
+	}
 	stats, err := ImportChatGPT(ctx, d, dir, assetsDir, nil)
 	require.NoError(t, err)
 	assert.Zero(t, stats.Errors)
@@ -913,7 +930,8 @@ func TestImportChatGPTReimportRestoresImages(t *testing.T) {
 	require.Len(t, after, 1)
 	assert.Equal(t, before[0].ID, after[0].ID)
 	assert.NotContains(t, after[0].Content, parser.ImageUnavailable)
-	assert.Regexp(t, `^Hello\s*!\[image\]\(asset://[0-9a-f]{64}\.png\)$`, after[0].Content)
+	assert.Regexp(t, `^Hello\s*!\[image\]\(asset://[0-9a-f]{64}\.png\)$`, strings.TrimSuffix(after[0].Content, suffix))
+	assert.True(t, strings.HasSuffix(after[0].Content, suffix))
 	assert.Equal(t, len(after[0].Content), after[0].ContentLength)
 
 	pins, err := d.ListPinnedMessages(ctx, "chatgpt:cg-1", "")
@@ -3266,4 +3284,72 @@ func assertImportRefusal(t *testing.T, stats ImportStats, id string, reason Refu
 	assert.Equal(t, id, refusal.SessionID)
 	assert.Equal(t, reason, refusal.Reason)
 	assert.NotEmpty(t, refusal.Detail)
+}
+
+func TestImportChatGPTReimportMissingImageWithDocument(t *testing.T) {
+	ctx := t.Context()
+	d := testDB(t)
+	dir, assets := t.TempDir(), t.TempDir()
+	export := testjsonl.ChatGPTImageExport()
+	for name, data := range export {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644))
+	}
+	_, err := ImportChatGPT(ctx, d, dir, assets, nil)
+	require.NoError(t, err)
+	before, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	require.Contains(t, before[0].Content, "asset://")
+
+	next := strings.Replace(export["conversations-000.json"], `"status":"finished_successfully","metadata":{}`, `"status":"finished_successfully","metadata":{"attachments":[{"name":"report.pdf"}]}`, 1)
+	f := chatGPTReplaceFixture{d: d, dir: t.TempDir(), assetsDir: assets}
+	f.write(t, next)
+	stats := f.importWith(t, d)
+	require.Empty(t, stats.Refusals)
+	after, err := d.GetAllMessages(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, before[0].Content+"\n[Attachment: report.pdf]", after[0].Content)
+	session, err := d.GetSession(ctx, "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.NotNil(t, session.FirstMessage)
+	assert.Equal(t, after[0].Content, *session.FirstMessage)
+}
+
+func TestImportChatGPTReimportHiddenEmptyAttachment(t *testing.T) {
+	old := strings.Replace(chatGPTMarkupConv(`"Reply"`), `"Hello"`, `""`, 1)
+	f := newChatGPTReplaceFixture(t, old)
+	f.write(t, strings.Replace(old, `"status":"finished_successfully","metadata":{}`, `"status":"finished_successfully","metadata":{"is_visually_hidden_from_conversation":true,"attachments":[{"name":"report.pdf"}]}`, 1))
+	stats := f.importWith(t, f.d)
+	require.Empty(t, stats.Refusals)
+	assert.Equal(t, 1, stats.Skipped)
+}
+
+func TestImportChatGPTReimportPartialImagesWithDocument(t *testing.T) {
+	t.Parallel()
+	export := testjsonl.ChatGPTImageExport()
+	const first = `{"content_type":"image_asset_pointer","asset_pointer":"file-service://file-img1"}`
+	body := strings.Replace(export["conversations-000.json"], first, first+","+strings.Replace(first, "img1", "img2", 1), 1)
+	f := newChatGPTReplaceFixture(t, "[]")
+	f.d.SetToolResultImages(config.ToolResultImagesKeep)
+	f.write(t, body)
+	for _, name := range []string{"file-img1", "file-img2"} {
+		require.NoError(t, os.WriteFile(filepath.Join(f.dir, name+".png"), []byte("\x89PNG\r\n\x1a\n"+name), 0o644))
+	}
+	require.Equal(t, 1, f.importWith(t, f.d).Imported)
+	before, err := f.d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	require.Len(t, chatGPTImageLink.FindAllString(before[0].Content, -1), 2)
+
+	require.NoError(t, os.Remove(filepath.Join(f.dir, "file-img1.png")))
+	f.write(t, strings.Replace(body, `"status":"finished_successfully","metadata":{}`, `"status":"finished_successfully","metadata":{"attachments":[{"name":"report.pdf"}]}`, 1))
+	require.Empty(t, f.importWith(t, f.d).Refusals)
+	after, err := f.d.GetAllMessages(t.Context(), "chatgpt:cg-1")
+	require.NoError(t, err)
+	require.Len(t, after, 1)
+	assert.Equal(t, before[0].Content+"\n[Attachment: report.pdf]", after[0].Content)
+	page, err := f.d.Search(t.Context(), db.SearchFilter{Query: "report"})
+	require.NoError(t, err)
+	assert.Len(t, page.Results, 1)
 }

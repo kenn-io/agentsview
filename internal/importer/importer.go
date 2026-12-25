@@ -493,10 +493,8 @@ func upsertChatGPTConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("loading existing messages: %w", err)
 	}
-	if result.ChatGPTUnvoiced != nil {
-		// Recovering voice replies replaces the stored rows, so carry over
-		// images this export no longer includes.
-		keepChatGPTResultImages(result, archived)
+	if !sync { // Sync has already restored the archived images.
+		keepChatGPTResultImages(&result, archived)
 	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
@@ -946,7 +944,8 @@ func compareSyncedPrefix(
 		if !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
 			return nil, false
 		}
-		replaceText := db.CompletesStoredText(a.Content, b)
+		replaceText := db.CompletesStoredText(a.Content, b) ||
+			a.Content == "" && b.Role == "user" && strings.HasPrefix(b.SessionID, "chatgpt:") && strings.HasPrefix(b.Content, "[Attachment: ")
 		if !replaceText && (sync || !db.RestoresImages(b.Content, a.Content) && !db.RestoresImages(parser.NormalizeUnicode(b.Content), a.Content)) &&
 			(a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false

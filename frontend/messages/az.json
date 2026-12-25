@@ -396,11 +396,11 @@
   "subagent_inline_label": "Alt agent sessiyası",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} mesaj",
-        "countPlural=other": "{count} mesaj"
+        "countPlural=one": "{countLabel} mesaj",
+        "countPlural=other": "{countLabel} mesaj"
       }
     }
   ],
@@ -410,6 +410,8 @@
   "shared_failed_to_load": "Yükləmə uğursuz oldu",
   "subagent_inline_loading": "Yüklənir...",
   "subagent_inline_no_messages": "Mesaj yoxdur",
+  "subagent_inline_first_messages": "{total} mesajdan ilk {shown} mesaj",
+  "subagent_inline_first_messages_no_total": "İlk {shown} mesaj",
   "skill_block_label": "Bacarıq: {name}",
   "tool_block_copy_input": "Girişi kopyala",
   "tool_block_copied_input": "Giriş kopyalandı",
@@ -673,9 +675,6 @@
   "analytics_summary_messages_per_session": "Mesaj/sessiya",
   "analytics_summary_median_p90": "Median {median} / p90 {p90}",
   "analytics_summary_concentration": "Cəmləşmə",
-  "analytics_status_active": "Aktiv",
-  "analytics_status_stale": "Passiv",
-  "analytics_status_unclean": "Yarımçıq",
   "analytics_filters_clear_date": "Tarix süzgəcini təmizlə",
   "analytics_filters_remove_status": "Vəziyyət süzgəcindən {status} vəziyyətini çıxar",
   "analytics_filters_status": "Vəziyyət: {status}",
