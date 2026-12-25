@@ -148,9 +148,9 @@ func TestCopilotTerminalAndTitleUpgrade(t *testing.T) {
 	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM tool_result_events;
  UPDATE tool_calls SET result_content='', result_content_length=0;
- UPDATE sessions SET data_version=274,tool_failure_signal_count=0;
+ UPDATE sessions SET data_version=275,tool_failure_signal_count=0;
  UPDATE sessions SET session_name='"Fix: the login bug"' WHERE agent='copilot';
- PRAGMA user_version=274`)
+ PRAGMA user_version=275`)
 		return err
 	}))
 	path := database.Path()

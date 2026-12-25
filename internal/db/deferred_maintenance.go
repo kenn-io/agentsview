@@ -69,6 +69,11 @@ var deferredPartialIndexSpecs = []struct {
 		 ON sessions(project, git_branch) WHERE git_branch != ''`,
 	},
 	{
+		"idx_messages_tool_result",
+		`CREATE INDEX IF NOT EXISTS idx_messages_tool_result
+		 ON messages(session_id, ordinal) WHERE source_subtype = 'tool_result'`,
+	},
+	{
 		"idx_messages_compact_boundary",
 		`CREATE INDEX IF NOT EXISTS idx_messages_compact_boundary
 		 ON messages(session_id, ordinal) WHERE is_compact_boundary = 1`,

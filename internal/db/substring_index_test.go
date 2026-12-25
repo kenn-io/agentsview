@@ -1836,7 +1836,7 @@ func TestSubstringCandidatesLookUpOnce(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, matches)
 	// SQLite authorizes MATCH twice while preparing each virtual-table query.
-	assert.EqualValues(t, 6, count.Load())
+	assert.EqualValues(t, 8, count.Load())
 }
 
 func TestSubstringCandidatesShareSearchSnapshot(t *testing.T) {

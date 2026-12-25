@@ -1,7 +1,7 @@
 {
   "version": 275,
   "bump": true,
-  "digest": "682ea09693e2829d32ec4e8283761fa5bf862da910a64cbf6c60b5c9a324c5b3",
+  "digest": "c2d001961c3bb190a651fd5956e0992665b2ccd269fc078a8dd6153f394b20a8",
   "providers": {
     "aider": {
       "myrepo/.aider.chat.history.md": "1a3b13db6b81ec6945d4f0fcad8d8e31b047eeee77b36211446d7c98a34f9e3f",
@@ -111,7 +111,6 @@
       "session-state/compact.jsonl": "2807892e42a90634b986f5d2f908b1f7256b300675f76c63628523ebf7403ae0",
       "session-state/cwd.jsonl": "b6396f3d6c9f04044e17370d33f8688303b023fbc95ddf3a307063cf3e4d3aca",
       "session-state/delegated.jsonl": "bd73695f314bd5ecdbcd95c333a845fa8c91d999382d331f4272ebbc46096aaf",
-      "session-state/named/events.jsonl": "8eb905778bd8fd3001be2ce167d233ff61c387180fc873e4df5c23027559bd83",
       "session-state/receipt-reply.jsonl": "1a3a47a20a172cf7456ebc3c8a48104dbe2154702b3937b11cf6509f77e63ad4",
       "session-state/session.jsonl": "e3e8dc226216e342c4163955ae5c759cc6f4cc0ce9d56b568ed5654efe9d67ff",
       "session-state/skills.jsonl": "2cb5d4b3e9348b86da6c8a6ed054b1d29fe994984c6bfda8d8feba26b23be8b0",
@@ -286,7 +285,7 @@
     "pi": {
       "encoded-cwd/fork.jsonl": "1b6e384ec14aaf1311e0f9f09700a9b076750aa1f71ed52bf54d2e03af64f0b9",
       "encoded-cwd/session-123.jsonl": "36db7f940b59461d792bf4a7567da7dc02369b0a5a12f942d28bfc8b700623e4",
-      "encoded-cwd/session-bash.jsonl": "4cd64377fda018b1e5e2d61c7c7de90f5bcdc434072dcc5cb890f72990cc5b8b",
+      "encoded-cwd/session-bash.jsonl": "00065cb1b40c813b9424c8d0709911c9c03e95e6945d803aabe34bf417f768d1",
       "encoded-cwd/session-cache-warm.jsonl": "223b11c443dcde0f510c067be34c57406d3837ec2797e35d24c293899d8255f1",
       "encoded-cwd/session-image.jsonl": "ba0a61c1474187f3b8b92db565c025f4d84b8c68c2d9013b7aff774a90f4300c",
       "encoded-cwd/session-provider-error.jsonl": "b911be1c186181e44d17befaec7f5ccf5fe249706de5d06b217e113d4ea30337",
@@ -365,7 +364,6 @@
       "workspaceStorage/workspace-hash/chatSessions/links.json": "110aa368cd5882e569e1e73a7a12e0137af55d3371fdc36f0044a3e5c860a7a9",
       "workspaceStorage/workspace-hash/chatSessions/rewind.jsonl": "b22e6325e92fe021f153c22532315a2b84f79572334e8327bae5d3b205dcdb0b",
       "workspaceStorage/workspace-hash/chatSessions/session.json": "6c2c13bcbb31072dab3a0f6409304a886090153704df64b016e2047844e22f52",
-      "workspaceStorage/workspace-hash/chatSessions/terminal.json": "2cdfa2107820230c6036933e8da3673f9948dec0ba071baac8aeb52aa262a155",
       "workspaceStorage/workspace-hash/chatSessions/typed.json": "aa8fc6158e7b98df3c97c6d1c10acb27bf8889793b73760853fb562d6ec0b018"
     },
     "warp": {

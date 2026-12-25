@@ -10,6 +10,7 @@ import ImportModal from "./ImportModal.svelte";
 import { m } from "../../i18n/index.js";
 import { setLocale } from "../../paraglide/runtime.js";
 import { ApiError } from "../../api/runtime.js";
+import { importChatGPT } from "../../api/client.js";
 import { sync as syncState } from "../../stores/sync.svelte.js";
 import { browserSync } from "../../stores/browserSync.svelte.js";
 
@@ -975,4 +976,105 @@ it("rolls back selection and shows an error when saving ChatGPT scopes fails", a
       .getAttribute("aria-selected"),
   ).toBe("true");
   expect(syncButton().disabled).toBe(false);
+});
+
+it("lists refused chats by title and replaces one by sending the file again", async () => {
+  vi.mocked(importChatGPT)
+    .mockResolvedValueOnce({
+      imported: 0,
+      updated: 0,
+      skipped: 0,
+      errors: 2,
+      refusals: [
+        { session_id: "chatgpt:a", title: "Trip plan", reason: "diverged" },
+        { session_id: "chatgpt:b", reason: "trashed" },
+      ],
+    })
+    .mockResolvedValueOnce({ imported: 0, updated: 1, skipped: 0, errors: 0 });
+  const p = props();
+  render(ImportModal, p);
+  await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+  const file = new File(["zip"], "export.zip");
+  await fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files: [file] },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: m.import_import() }));
+  await waitFor(() => expect(screen.getByText("Trip plan")).toBeTruthy());
+  expect(screen.getByText("chatgpt:a")).toBeTruthy();
+  expect(screen.getByText(m.import_refusal_diverged())).toBeTruthy();
+  // A chat without a title is listed by its ID; a trashed one can't be replaced.
+  expect(screen.getByText("chatgpt:b")).toBeTruthy();
+  expect(screen.getByText(m.import_refusal_trashed())).toBeTruthy();
+  expect(screen.getAllByRole("button", { name: /^Replace/ })).toHaveLength(1);
+  await fireEvent.click(
+    screen.getByRole("button", {
+      name: m.import_replace_aria({ title: "Trip plan (chatgpt:a)" }),
+    }),
+  );
+  await waitFor(() => expect(screen.getByText("1 conversations processed")).toBeTruthy());
+  expect(importChatGPT).toHaveBeenLastCalledWith(file, expect.anything(), ["chatgpt:a"]);
+  expect(screen.queryByText("Trip plan")).toBeNull();
+  expect(p.onimported).toHaveBeenCalledTimes(2);
+});
+
+it("lists chats a Sync refused without offering Replace", async () => {
+  syncBrowser.mockResolvedValueOnce({
+    ...stats,
+    errors: 1,
+    refusals: [{ session_id: "claude-ai:a", title: "Trip plan", reason: "diverged" }],
+  });
+  render(ImportModal, props());
+  await clickSync();
+  await waitFor(() => expect(screen.getByText("Trip plan")).toBeTruthy());
+  expect(screen.queryByRole("button", { name: /^Replace/ })).toBeNull();
+});
+
+it("keeps the refused list and shows the error when a Replace fails", async () => {
+  vi.mocked(importChatGPT)
+    .mockResolvedValueOnce({
+      ...stats,
+      errors: 2,
+      refusals: ["chatgpt:a", "chatgpt:b"].map((session_id) => ({
+        session_id,
+        title: "Trip plan",
+        reason: "diverged" as const,
+      })),
+    })
+    .mockRejectedValueOnce(new Error("upload failed"));
+  render(ImportModal, props());
+  await fireEvent.click(screen.getByRole("button", { name: "ChatGPT" }));
+  await fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["zip"], "export.zip")] },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: m.import_import() }));
+  // Two chats with one title still get buttons a screen reader can tell apart.
+  const replace = () =>
+    screen.getByRole("button", {
+      name: m.import_replace_aria({ title: "Trip plan (chatgpt:b)" }),
+    });
+  await waitFor(() => expect(replace()).toBeTruthy());
+  await fireEvent.click(replace());
+  await waitFor(() => expect(screen.getByText("upload failed")).toBeTruthy());
+  expect(screen.getAllByText("Trip plan")).toHaveLength(2);
+  expect(replace()).toBeTruthy();
+});
+
+it("names an untitled refused chat by its first message without the image markup", async () => {
+  // An untitled chat arrives named by its stored first message.
+  const image = `![image](asset://${"a".repeat(64)}.png)`;
+  syncBrowser.mockResolvedValueOnce({
+    ...stats,
+    errors: 2,
+    refusals: [
+      { session_id: "chatgpt:a", title: `${image}\nWhat is this plant?`, reason: "diverged" },
+      { session_id: "chatgpt:b", title: image, reason: "diverged" },
+    ],
+  });
+  render(ImportModal, props());
+  await clickSync();
+  await waitFor(() => expect(screen.getByText("chatgpt:b")).toBeTruthy());
+  expect(screen.getByText("What is this plant?").title).toBe("What is this plant?");
+  // A chat with only an image has no preview, so it is listed once, by its ID.
+  expect(screen.getAllByText("chatgpt:b")).toHaveLength(1);
+  expect(screen.queryByText(/asset:/)).toBeNull();
 });
