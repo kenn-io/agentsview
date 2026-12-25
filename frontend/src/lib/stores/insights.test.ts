@@ -691,6 +691,24 @@ describe("generate (multi-task)", () => {
     expect(insights.selectedId).toBe(10);
   });
 
+  it.each([
+    ["older than the saved list reaches", []],
+    ["stored as fresh", [makeInsight({ id: 3, cache_status: "fresh" })]],
+  ])("keeps a cached result that is %s", async (_, listed) => {
+    const cached = makeInsight({ id: 3, cache_status: "hit" });
+    vi.mocked(api.listInsights).mockResolvedValue({ insights: listed });
+    vi.mocked(api.generateInsight).mockReturnValueOnce({
+      abort: vi.fn(),
+      done: Promise.resolve(cached),
+    });
+
+    insights.generate();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(insights.selectedItem).toEqual(cached);
+    expect(insights.items).toHaveLength(1);
+  });
+
   it("calls load instead of prepend when filters changed", async () => {
     const newInsight = makeInsight({ id: 20 });
     let resolveDone!: (s: Insight) => void;

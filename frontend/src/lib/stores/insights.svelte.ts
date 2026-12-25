@@ -102,14 +102,18 @@ class InsightsStore {
     return this.tasks.filter((t) => t.status === "generating").length;
   }
 
-  async load() {
+  /** `result` is the report a generation just returned. It replaces the stored
+   *  copy, and stays when the list, which is capped, does not reach it. */
+  async load(result?: DbInsight) {
     const v = ++this.#version;
     const signal = this.#listRead.begin();
     this.loading = true;
     try {
       const res = await InsightsService.getApiV1Insights({}, { signal });
       if (this.#version === v && this.#listRead.isCurrent(signal)) {
-        this.items = res.insights;
+        this.items = result
+          ? [result, ...res.insights.filter((s) => s.id !== result.id)]
+          : res.insights;
         this.error = null;
         if (this.selectedId !== null && !this.items.some((s) => s.id === this.selectedId)) {
           this.selectedId = null;
@@ -338,7 +342,7 @@ class InsightsStore {
           this.select(insight.id);
         }
         // Replaces any older list read, which would drop the new report.
-        void this.load();
+        void this.load(insight);
       })
       .catch((e) => {
         this.#handles.delete(clientId);
