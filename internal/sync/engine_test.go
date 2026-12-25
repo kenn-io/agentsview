@@ -13268,3 +13268,48 @@ func TestQwenPawToolOutputGrows(t *testing.T) {
 		assert.Equal(t, output, msgs[0].ToolCalls[0].ResultContent)
 	}
 }
+
+func TestQwenPawResyncRestoresHiddenToolContent(t *testing.T) {
+	t.Parallel()
+	for name, first := range map[string]EngineConfig{
+		"unblocked tool":      {BlockedResultCategories: []string{"Read"}},
+		"transcripts to full": {ArchiveContent: config.ArchiveContentTranscripts},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			root := t.TempDir()
+			dbtest.WriteTestFile(t, filepath.Join(root, "default", "sessions", "chat.json"), []byte(`{"agent":{"state":{"context":[
+				{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{\"path\":\"a\"}"}]},
+				{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"full output"}]}
+			]}}}`))
+			sync := func(cfg EngineConfig, run func(*Engine)) db.ToolCall {
+				t.Helper()
+				cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentQwenPaw: {root}}
+				cfg.Machine = "local"
+				// A new handle per run, as after a restart with changed settings.
+				database, err := db.Open(ctx, path)
+				require.NoError(t, err)
+				defer database.Close()
+				e := NewEngine(ctx, database, cfg)
+				defer e.Close()
+				run(e)
+				msgs, err := database.GetAllMessages(ctx, "qwenpaw:default:chat")
+				require.NoError(t, err)
+				require.NotEmpty(t, msgs)
+				require.Len(t, msgs[0].ToolCalls, 1)
+				return msgs[0].ToolCalls[0]
+			}
+			hidden := sync(first, func(e *Engine) { e.SyncAll(ctx, nil) })
+			require.Empty(t, hidden.ResultContent)
+			require.Equal(t, len("full output"), hidden.ResultContentLength)
+
+			call := sync(EngineConfig{}, func(e *Engine) {
+				require.False(t, e.ResyncAll(ctx, nil).Aborted)
+			})
+			assert.Equal(t, "full output", call.ResultContent)
+			assert.JSONEq(t, `{"path":"a"}`, call.InputJSON)
+		})
+	}
+}
