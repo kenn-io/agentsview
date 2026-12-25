@@ -11,10 +11,10 @@ The underlined `ab` control enables **Match whole word**. Substring matching is
 the default. Whole words are delimited by characters other than Unicode letters,
 combining marks, numbers, and connector punctuation (including underscores). For
 example, `cat` matches `(cat)` and `cat-dog`, but not `scatter`, `cat2`, or
-`cat_name`. Both modes ignore letter case and accents, except in tool input and
-output, where only case is ignored, and use the same matching rules for counts,
-result snippets, and transcript highlights. The selected mode is retained when
-the find bar is closed and reopened.
+`cat_name`. Both modes ignore letter case and accents, but tool input and output
+ignore letter case only. Counts, result snippets, and transcript highlights
+follow the same rules. Closing and reopening the find bar keeps the selected
+mode.
 
 ## Navigation
 
@@ -63,14 +63,14 @@ copying a tool result still preserves its original stored representation.
 
 ## Matching cost
 
-Each stable content block weakly owns prepared folded text, lowercased only for
-tool blocks. Queries compile once per scan, so subsequent queries do not refold
-every character. ASCII runs use native string conversion; each other letter
-folds with its marks through kit-ui's `foldText`. Only length-changing folds
-need packed expansion boundaries, rather than dense offset arrays for the whole
-block. Offsets remain original UTF-16 positions and matches stay
-non-overlapping. Replacement blocks invalidate the cache, and an in-place text
-change cannot reuse a stale prepared value.
+Each content block's searchable text is prepared once and cached until the block
+is discarded or its text changes. Tool blocks are lowercased. Other blocks are
+folded with kit-ui's `foldText`, one letter and its accents at a time; ASCII
+runs are only lowercased. Each query is prepared once per scan.
+
+Matches don't overlap, and their offsets are UTF-16 positions in the original
+text. Folding can change a letter's length (`ß` becomes `ss`), so the cache
+records where that happens to map offsets back.
 
 Indexing remains synchronous. Initial content parsing and rendering still have a
 cost; cached matching does not replace pagination, virtual rendering, or the
