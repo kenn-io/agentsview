@@ -142,7 +142,6 @@
     loadError = null;
     if (reset) {
       files = [];
-      nextOffset = 0;
     }
     try {
       const res = (await RecentFileActivityService.getApiV1RecentEdits({

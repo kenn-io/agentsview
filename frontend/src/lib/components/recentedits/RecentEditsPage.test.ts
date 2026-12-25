@@ -102,6 +102,19 @@ function responseForPath(filePath: string) {
   };
 }
 
+function fileAt(path: string) {
+  return {
+    project: "p",
+    file_path: path,
+    call_count: 1,
+    session_count: 1,
+    last_activity_at: "2026-06-24T12:00:00Z",
+    last_session_id: "s1",
+    calls_truncated: false,
+    calls: [],
+  };
+}
+
 describe("RecentEditsPage", () => {
   let component: ReturnType<typeof mount> | undefined;
 
@@ -459,26 +472,16 @@ describe("RecentEditsPage", () => {
   });
 
   it("starts the next page after the rows already returned", async () => {
-    const fileAt = (path: string, ts: string, sid: string) => ({
-      project: "p",
-      file_path: path,
-      call_count: 1,
-      session_count: 1,
-      last_activity_at: ts,
-      last_session_id: sid,
-      calls_truncated: false,
-      calls: [],
-    });
     mocks.getApiV1RecentEdits
       .mockResolvedValueOnce({
         files: [
-          fileAt("/x/a.go", "2026-06-24T12:00:00Z", "s1"),
-          fileAt("/x/b.go", "2026-06-24T11:00:00Z", "s2"),
+          fileAt("/x/a.go"),
+          fileAt("/x/b.go"),
         ],
         has_more: true,
       })
       .mockResolvedValueOnce({
-        files: [fileAt("/x/c.go", "2026-06-24T10:00:00Z", "s3")],
+        files: [fileAt("/x/c.go")],
         has_more: false,
       });
 
@@ -501,16 +504,6 @@ describe("RecentEditsPage", () => {
   });
 
   it("lists each file once when new edits shift rows into the next page", async () => {
-    const fileAt = (path: string) => ({
-      project: "p",
-      file_path: path,
-      call_count: 1,
-      session_count: 1,
-      last_activity_at: "2026-06-24T12:00:00Z",
-      last_session_id: "s1",
-      calls_truncated: false,
-      calls: [],
-    });
     mocks.getApiV1RecentEdits
       .mockResolvedValueOnce({ files: [fileAt("/x/a.go"), fileAt("/x/b.go")], has_more: true })
       // Two newer files push both loaded rows onto the second page.
@@ -551,16 +544,6 @@ describe("RecentEditsPage", () => {
   });
 
   it("keeps loaded rows and retries the next page after it fails", async () => {
-    const fileAt = (path: string) => ({
-      project: "p",
-      file_path: path,
-      call_count: 1,
-      session_count: 1,
-      last_activity_at: "2026-06-24T12:00:00Z",
-      last_session_id: "s1",
-      calls_truncated: false,
-      calls: [],
-    });
     mocks.getApiV1RecentEdits
       .mockResolvedValueOnce({ files: [fileAt("/x/a.go")], has_more: true })
       .mockRejectedValueOnce(new Error("connection reset"))
