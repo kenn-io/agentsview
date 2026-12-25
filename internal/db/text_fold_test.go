@@ -50,7 +50,7 @@ func TestSearchContentMatchingRules(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	seedUnitSession(t, d, "demo", nil, []Message{
-		{Role: "user", Content: "the word мюллер, and Зайка typed apart: За" + "и\u0306ка"},
+		{Role: "user", Content: "the word мюллер, and Зайка typed apart: За" + "и\u0306ка and كتب\u0651\u064e"},
 		{Ordinal: 1, Role: "assistant", Content: "ran it", ToolCalls: []ToolCall{{
 			ToolName: "Bash", Category: "Bash", ToolUseID: "t1", ResultContent: "Müller",
 		}}},
@@ -63,6 +63,8 @@ func TestSearchContentMatchingRules(t *testing.T) {
 		{"tool output folds case", "MÜLLER", "substring", "tool_result", 1},
 		{"message folds case", "МЮЛЛЕР", "substring", "messages", 1},
 		{"regex edge finds a decomposed letter", "и", "regex", "messages", 1},
+		{"regex ending in a mark another mark follows", "كتب\u0651", "regex", "messages", 1},
+		{"literal ending in a mark another mark follows", "كتب\u0651", "literal", "messages", 1},
 		{"regex matches as typed", "muller|мюллер|Muller", "regex", "tool_result", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

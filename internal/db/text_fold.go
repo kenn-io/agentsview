@@ -70,7 +70,9 @@ func TrimmedLiteral(literal string) string {
 				break
 			}
 		}
-		if !plain(literal[i]) && !norm.NFC.PropertiesString(literal[i:]).BoundaryAfter() {
+		// The last character decides: a mark after it can reorder ahead of it.
+		r, _ := utf8.DecodeLastRuneInString(literal)
+		if !plain(literal[len(literal)-1]) && !norm.NFC.PropertiesString(string(r)).BoundaryAfter() {
 			literal = literal[:i]
 		}
 	}
