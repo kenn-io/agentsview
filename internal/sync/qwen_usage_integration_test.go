@@ -17,9 +17,11 @@ import (
 const qwenFirstRequest = `{"uuid":"u1","sessionId":"turn","timestamp":"2026-12-15T23:59:50Z","type":"user","message":{"role":"user","parts":[{"text":"Read a.go"}]}}
 {"uuid":"u2","sessionId":"turn","timestamp":"2026-12-15T23:59:52Z","type":"assistant","model":"openrouter/qwen/qwen3.7-flash","message":{"role":"model","parts":[{"functionCall":{"id":"c1","name":"read_file","args":{"path":"a.go"}}}]},"usageMetadata":{"promptTokenCount":19000,"candidatesTokenCount":200}}
 `
+
 const qwenSecondRequest = `{"uuid":"u3","sessionId":"turn","timestamp":"2026-12-16T00:00:01Z","type":"user","message":{"role":"user","parts":[{"functionResponse":{"id":"c1","name":"read_file","response":{"output":"package main"}}}]}}
 {"uuid":"u4","sessionId":"turn","timestamp":"2026-12-16T00:00:04Z","type":"assistant","model":"openrouter/qwen/qwen3.7-flash","message":{"role":"model","parts":[{"text":"Done."}]},"usageMetadata":{"promptTokenCount":21000,"cachedContentTokenCount":16000,"candidatesTokenCount":400}}
 `
+
 const qwenThirdRequest = `{"uuid":"u5","sessionId":"turn","timestamp":"2026-12-17T00:00:01Z","type":"user","message":{"role":"user","parts":[{"text":"Now b.go"}]}}
 {"uuid":"u6","sessionId":"turn","timestamp":"2026-12-17T00:00:04Z","type":"assistant","model":"openrouter/qwen/qwen3.7-flash","message":{"role":"model","parts":[{"text":"Read it."}]},"usageMetadata":{"promptTokenCount":21000,"cachedContentTokenCount":16000,"candidatesTokenCount":400}}
 `
