@@ -352,9 +352,12 @@ cache write, with cache reads noted beneath it. The remaining cards show output
 tokens, daily burn, peak day, cache hit rate, project and model counts, and
 active days. **Daily Burn** divides the total cost, or total tokens in **Tokens**
 mode, by every calendar day in the selected range, including days without usage.
-A range that ends in the future counts only the days through today. When
-Copilot-family sessions have priced usage, an extra **Copilot AI Credits** card
-shows the same spend converted at 100 credits per dollar.
+A range that ends in the future counts only the days through today.
+
+When Copilot-family usage in the date range has a cost or a model
+with no known rate, an extra **Copilot AI Credits** card shows Copilot-family
+spend converted at 100 credits per dollar. The card says when that number is
+[missing models with no known rate](#copilot-ai-credits).
 
 ![Usage summary cards](/docs/assets/generated/screenshots/usage-summary-cards.png)
 
@@ -584,7 +587,8 @@ as current as your installed version. For up-to-the-minute rates, leave
 Both fetched and embedded catalogs preserve LiteLLM's standard whole-request
 200K and 272K token rates. Processing variants such as Batch, Flex, regional,
 Ultrafast, and one-hour cache pricing are not inferred when stored usage does
-not identify that service tier. Codex Fast is the exception, described below.
+not identify that service tier. [Claude fast mode](#claude-fast-mode-billing)
+and [Codex Fast](#codex-fast-billing) have their own rates.
 
 ### Costs the agent records itself
 
@@ -801,6 +805,18 @@ bring-your-own-provider rows in the same session, use base rates.
 Custom pricing overrides are not adjusted. Explicit reported costs stay
 authoritative, and fixed web-search fees stay at their published face value.
 
+### Claude fast mode billing
+
+When a request records `usage.speed: "fast"`, AgentsView applies LiteLLM's
+current fast multiplier to the input, output, and cache rates in effect on
+the request date. A custom price applies unchanged to fast and standard requests.
+
+If LiteLLM has no fast multiplier for a model, its fast requests use standard
+rates, so the estimate can be too low. `agentsview report usage daily` lists
+those models below the total, and JSON output sets
+`standard_rate_estimate: true` on their
+[pricing resolutions](#pricing-provenance).
+
 ### Codex Fast billing
 
 Codex messages whose latest `thread_settings_applied` event records provider
@@ -941,6 +957,19 @@ otherwise they derive from the catalog estimate. The Usage dashboard displays
 this as an optional summary card, `agentsview session usage` prints an
 `AI Credits` line for priced Copilot-family sessions, and usage report totals
 expose the `copilotAICredits` field.
+
+When a selected Copilot model has no known rate, the credit total leaves out its
+usage. The dashboard card then names the model, for example `Partial: no rate
+for demo-preview`, and usage report totals list every such model in
+`copilotUnpricedModels`. To include that usage, add a [custom
+model price](#custom-model-pricing). A model priced at zero counts as priced,
+and a session is never partial when its Copilot-reported total sets the cost.
+Model-filtered reports, and date ranges that end before the reported total, use
+catalog prices instead, so they can be partial for that session. The card
+appears when Copilot usage in the date range costs more than zero, or when the
+date range or current selection has a Copilot model with no known rate. If the
+selected Copilot usage has no known rate and nothing else selected has a cost,
+the card shows `0` with the note.
 
 ### Claude streaming & Codex token events
 
@@ -1269,7 +1298,8 @@ every row in the pricing table. Each reported-model entry has an aggregate
 `cost_source` and a `resolutions` array. A resolution reports `priced_model`,
 `matched_pattern`, `input_cost_per_mtok`, `output_cost_per_mtok`,
 `cache_write_cost_per_mtok`, `cache_write_1h_cost_per_mtok`,
-`cache_read_cost_per_mtok`, `cost_source`, `bands`, and `application`.
+`cache_read_cost_per_mtok`, `cost_source`, `bands`, and `application`, plus
+`standard_rate_estimate` when Claude fast requests used standard rates.
 `cache_write_1h_cost_per_mtok` is the 1-hour-TTL cache-write rate; zero means
 the catalog publishes no separate 1h rate and 1h writes bill at
 `cache_write_cost_per_mtok`. Resolutions are sorted by `priced_model` and then

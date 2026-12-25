@@ -1403,3 +1403,17 @@ func TestCopilotReceiptReplyBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestCopilotWorkspaceNameYAML(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{
+		{`"Fix: the login bug"`, "Fix: the login bug"},
+		{`'It''s fixed'`, "It's fixed"},
+		{"|-\n  Fix login\n  and retry", "Fix login and retry"},
+		{"Plain title # comment", "Plain title"},
+		{`"  "`, ""},
+		{`"unclosed`, ""},
+	} {
+		path := writeDirSession(t, "named", nil, "name: "+tc.value+"\n")
+		assert.Equal(t, tc.want, readCopilotWorkspaceName(path))
+	}
+}

@@ -34777,6 +34777,7 @@ type ExportEffectiveModelRate struct {
 	MatchedPattern          *string                  `json:"matched_pattern" validate:"required"`
 	OutputCostPerMtok       MoneyMoney               `json:"output_cost_per_mtok"`
 	PricedModel             string                   `json:"priced_model" validate:"required"`
+	StandardRateEstimate    *bool                    `json:"standard_rate_estimate,omitempty"`
 }
 
 func (e ExportEffectiveModelRate) Validate() error {

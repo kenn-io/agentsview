@@ -80,7 +80,7 @@ func TestImportOnlyProviderContentCapabilitiesMatchParsedExports(t *testing.T) {
 		},
 		AgentClaudeAI: func(p Provider, fn func(ParseResult) error) error {
 			return p.(ClaudeAIExportParser).ParseClaudeAIExport(
-				strings.NewReader(claudeAIExport), fn)
+				strings.NewReader(claudeAIExport), failOnClaudeAIError(fn))
 		},
 		AgentGeminiApps: func(p Provider, fn func(ParseResult) error) error {
 			_, err := p.(GeminiAppsExportParser).ParseGeminiAppsExport(geminiPath, time.UTC, fn)

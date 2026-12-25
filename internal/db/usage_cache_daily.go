@@ -184,6 +184,7 @@ func (db *DB) assembleDailyUsageFacts(
 	if err != nil {
 		return DailyUsageResult{}, err
 	}
+	totals.CopilotUnpricedModels = unpriced.CreditModels()
 	totals.CacheSavings = totalSavings
 	for key, bucket := range accum {
 		totals.CopilotAICredits += AICreditsFromCost(key.agent, bucket.cost)

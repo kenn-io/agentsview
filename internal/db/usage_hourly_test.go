@@ -152,6 +152,7 @@ func seedHourlyUsageArchive(t *testing.T, database *DB) {
 
 func assertHourlyMatchesDaily(t *testing.T, daily DailyUsageResult, hourly HourlyUsageResult) {
 	t.Helper()
+	assert.Equal(t, daily.Totals.CopilotUnpricedModels, hourly.Totals.CopilotUnpricedModels)
 	assert.Equal(t, daily.Totals.InputTokens, hourly.Totals.InputTokens)
 	assert.Equal(t, daily.Totals.OutputTokens, hourly.Totals.OutputTokens)
 	assert.Equal(t, daily.Totals.CacheCreationTokens, hourly.Totals.CacheCreationTokens)
