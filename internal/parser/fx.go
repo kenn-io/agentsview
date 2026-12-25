@@ -21,7 +21,6 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
-	"go.kenn.io/kit/textcut"
 )
 
 type fxMetadata struct {
@@ -457,10 +456,14 @@ func fxFullToolOutput(dir, name string, storedBytes int64, previewLen int) (stri
 	}
 	b, ok := fxReadRegularFile(dir, name, maxPersistedToolResultSize+utf8.UTFMax-1)
 	text := string(b)
-	if !ok || !utf8.ValidString(textcut.PrefixBytes(text, maxPersistedToolResultSize)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
+	if !ok || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
 		return "", false
 	}
-	return markTruncatedPersistedToolResult(text), true
+	marked := markTruncatedPersistedToolResult(text)
+	if !utf8.ValidString(marked) {
+		return "", false
+	}
+	return marked, true
 }
 
 // fxCertChange is one id's certification state before an event changed it.

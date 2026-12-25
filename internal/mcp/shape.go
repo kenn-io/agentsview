@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -121,11 +122,22 @@ func fitPrefix(n int, build func(int) bool) int {
 	return k
 }
 
-// fitText returns the longest rune prefix whose encoded item fits its budget.
+// fitText returns the longest prefix of whole characters whose encoded item
+// fits its budget.
 func fitText(text string, budget int, encode func(string) any) string {
 	runes := []rune(text)
 	n := sort.Search(len(runes), func(i int) bool {
 		return responseSize(encode(string(runes[:i+1]))) > budget
 	})
-	return string(runes[:n])
+	return wholePrefix(text, n)
+}
+
+// wholePrefix keeps the whole characters of s that fit in n runes. It splits a
+// single character longer than n, so that paging still advances.
+func wholePrefix(s string, n int) string {
+	if prefix := textcut.PrefixRunes(s, n); prefix != "" {
+		return prefix
+	}
+	runes := []rune(s)
+	return string(runes[:min(n, len(runes))])
 }

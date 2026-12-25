@@ -363,7 +363,7 @@ func continueToolResult(ctx context.Context, cursor toolResultCursor, tc db.Tool
 		out.ResultEvents = []toolResultEventOut{ev}
 		return out
 	}
-	window := string(runes[cursor.Offset:min(cursor.Offset+maxChars, len(runes))])
+	window := wholePrefix(string(runes[cursor.Offset:]), maxChars)
 	chunk := fitText(window, responseBudget(ctx), func(s string) any { return toolCallsOut{ToolCalls: []toolCallOut{page(s)}} })
 	return page(chunk), nil
 }

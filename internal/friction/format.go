@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/stringutil"
 )
@@ -23,18 +22,15 @@ func TruncateWithMarker(s string, n int) string {
 	return stringutil.TruncateRunes(s, n, TruncatedMarker)
 }
 
-// CutByDetector reports whether a detector of kind k shortened text to its
+// CutByDetector reports whether a detector of kind k marked text as cut to its
 // length limit. It returns text without the truncation marker; a caller
 // that changes the text appends TruncatedMarker again.
 func CutByDetector(k Kind, text string) (string, bool) {
-	switch {
-	case k == KindError && strings.HasSuffix(text, TruncatedMarker):
-		return strings.TrimSuffix(text, TruncatedMarker), true
-	// A cut keeps whole characters, so it can end an emoji short of the limit.
-	case k == KindWorkaround && utf8.RuneCountInString(text) > workaroundContextRunes-10:
-		return text, true
+	if k != KindError && k != KindWorkaround {
+		return text, false
 	}
-	return text, false
+	head := strings.TrimSuffix(text, TruncatedMarker)
+	return head, head != text
 }
 
 // PythonRepr approximates Python repr() for a string: single quotes;

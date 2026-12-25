@@ -16,8 +16,7 @@ export type TitleRun =
   | { kind: "skill"; token: string };
 
 /** Parsers cut first-message previews to 300 runes and append "..."
- * (`truncate` in internal/parser/claude.go). They keep whole characters, so a
- * cut preview can end an emoji short of 300. */
+ * (`truncate` in internal/parser/claude.go). */
 const PREVIEW_LIMIT_RUNES = 300;
 const CUT_SUFFIX = "...";
 const ELLIPSIS = "…";
@@ -25,8 +24,7 @@ const ELLIPSIS = "…";
 /** Reports whether a stored first message was cut at the server's length limit. */
 export function isCutPreview(raw: string | null | undefined): boolean {
   if (!raw?.endsWith(CUT_SUFFIX)) return false;
-  const kept = Array.from(raw).length - CUT_SUFFIX.length;
-  return kept > PREVIEW_LIMIT_RUNES - 10 && kept <= PREVIEW_LIMIT_RUNES;
+  return Array.from(raw).length === PREVIEW_LIMIT_RUNES + CUT_SUFFIX.length;
 }
 
 /** The title as plain text, for hover titles and screen readers. */
