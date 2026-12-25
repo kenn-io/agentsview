@@ -1,4 +1,4 @@
-import { rollingRange } from "../utils/dates.js";
+import { parseLocalDate, rollingRange } from "../utils/dates.js";
 
 export const SESSION_ANALYTICS_WINDOW_PARAM = "window_days";
 export const SESSION_LABEL_PARAM = "label";
@@ -110,11 +110,17 @@ export function sessionDateIntentCleared(
   return hasSessionDateIntent(currentParams) && !hasSessionDateIntent(nextParams);
 }
 
-/** Parses a window_days param; null unless a canonical positive integer. */
+/** True when `value` is a positive integer whose rolling range start date is representable. */
+export function isValidWindowDays(value: unknown): value is number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) return false;
+  return parseLocalDate(rollingRange(value).from) !== null;
+}
+
+/** Parses a window_days param; null unless a canonical representable positive integer. */
 export function parseWindowDaysParam(raw: string | undefined): number | null {
   if (!raw) return null;
   const n = Number.parseInt(raw, 10);
-  if (!Number.isInteger(n) || n <= 0 || String(n) !== raw) return null;
+  if (String(n) !== raw || !isValidWindowDays(n)) return null;
   return n;
 }
 

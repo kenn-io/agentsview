@@ -654,35 +654,56 @@ describe("SessionsStore", () => {
       }
     });
 
-    it("clears listDay when it falls outside an advanced rolling range, but keeps an in-range day", async () => {
+    it("keeps a selected heatmap day past midnight and catches up once deselected", async () => {
       vi.useFakeTimers();
       try {
         vi.setSystemTime(new Date(2026, 5, 10, 23, 55));
         const day1 = rollingRange(7); // 2026-06-04..2026-06-10
         sessions.applyPanelDateFilters({ date_from: day1.from, date_to: day1.to }, 7);
-        sessions.listDay = "2026-06-05";
         await sessions.load();
 
-        // Advance one day (2026-06-05..2026-06-11): selected day is still in range.
+        // After midnight, clicking the oldest heatmap day from the prior range
+        // keeps that day selected without advancing the underlying range.
         vi.setSystemTime(new Date(2026, 5, 11, 0, 5));
+        sessions.listDay = "2026-06-04";
         await sessions.load();
-        expect(sessions.listDay).toBe("2026-06-05");
+        expect(sessions.listDay).toBe("2026-06-04");
+        expect(sessions.filters.dateFrom).toBe("2026-06-04");
+        expect(sessions.filters.dateTo).toBe("2026-06-10");
         expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
-          expect.objectContaining({ date_from: "2026-06-05", date_to: "2026-06-05" }),
+          expect.objectContaining({ date_from: "2026-06-04", date_to: "2026-06-04" }),
           expect.anything(),
         );
 
-        // Advance another day (2026-06-06..2026-06-12): selected day is now out of range.
-        vi.setSystemTime(new Date(2026, 5, 12, 0, 5));
+        // Once the selected day is cleared, the rolling range catches up.
+        sessions.listDay = null;
         await sessions.load();
-        expect(sessions.listDay).toBeNull();
+        expect(sessions.filters.dateFrom).toBe("2026-06-05");
+        expect(sessions.filters.dateTo).toBe("2026-06-11");
         expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
-          expect.objectContaining({ date_from: "2026-06-06", date_to: "2026-06-12" }),
+          expect.objectContaining({ date_from: "2026-06-05", date_to: "2026-06-11" }),
           expect.anything(),
         );
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("rejects an unrepresentable deep-linked window_days and preserves explicit dates", async () => {
+      sessions.initFromParams({
+        window_days: "1000000000",
+        date_from: "2026-01-01",
+        date_to: "2026-01-31",
+      });
+      expect(sessions.dateFiltersWindowDays).toBe(null);
+      await sessions.load();
+
+      expect(sessions.filters.dateFrom).toBe("2026-01-01");
+      expect(sessions.filters.dateTo).toBe("2026-01-31");
+      expect(SessionsService.getApiV1SessionsSidebarIndex).toHaveBeenLastCalledWith(
+        expect.objectContaining({ date_from: "2026-01-01", date_to: "2026-01-31" }),
+        expect.anything(),
+      );
     });
 
     it("preserves all loaded pages when rolling date bounds advance past midnight", async () => {

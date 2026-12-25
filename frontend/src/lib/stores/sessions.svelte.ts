@@ -403,14 +403,11 @@ class SessionsStore {
   }
 
   private rollDateFilters(): void {
-    if (this.dateFiltersWindowDays === null) return;
+    if (this.dateFiltersWindowDays === null || this.listDay !== null) return;
     const { from, to } = rollingRange(this.dateFiltersWindowDays);
     this.filters.date = "";
     this.filters.dateFrom = from;
     this.filters.dateTo = to;
-    if (this.listDay !== null && (this.listDay < from || this.listDay > to)) {
-      this.listDay = null;
-    }
   }
 
   async load(options: LoadOptions = {}) {
