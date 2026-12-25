@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"math"
@@ -692,7 +693,7 @@ func matchingProjects(ctx context.Context, tx *sql.Tx, query string) (string, er
 	if len(names) == 0 {
 		return "", nil
 	}
-	list, err := json.Marshal(names)
+	list, err := json.Marshal(names, jsontext.AllowInvalidUTF8(true))
 	return string(list), err
 }
 
