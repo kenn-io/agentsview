@@ -134,11 +134,7 @@ const metadataIndexHasOrdinalSQL = `SELECT EXISTS (
 	SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata') WHERE name = 'ordinal')`
 
 // queryFileActivity forces the metadata index only when it covers the query.
-func (db *DB) queryFileActivity(ctx context.Context, q string, args []any) (*sql.Rows, error) {
-	return queryFileActivity(ctx, db.getReader(), q, args)
-}
-
-func queryFileActivity(ctx context.Context, querier analyticsToolQuerier, q string, args []any) (*sql.Rows, error) {
+func queryFileActivity(ctx context.Context, querier sessionExportQuerier, q string, args []any) (*sql.Rows, error) {
 	var covered bool
 	if err := querier.QueryRowContext(ctx, metadataIndexHasOrdinalSQL).Scan(&covered); err != nil {
 		return nil, err
@@ -297,10 +293,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	var pairs []pair
 	type fileKey struct{ project, path string }
 	matched := make(map[fileKey]bool)
-	var fileNewest map[fileKey]string
-	if dialect.fileActivityCopy {
-		fileNewest = make(map[fileKey]string)
-	}
+	fileNewest := make(map[fileKey]string)
 	search := foldFilePath(p.Search)
 	for rows.Next() {
 		var project, cwd, recorded, newest string
@@ -315,7 +308,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		key, display := recordedPathKey(recorded, cwd)
 		fk := fileKey{project, key}
 		pairs = append(pairs, pair{project, cwd, recorded, key, display})
-		if dialect.fileActivityCopy && newest > fileNewest[fk] {
+		if newest > fileNewest[fk] {
 			fileNewest[fk] = newest
 		}
 		if matchesActivityPath(display, recorded, search) {
@@ -326,7 +319,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		return err
 	}
 	cutoff := ""
-	if dialect.fileActivityCopy && len(matched) > p.Limit && p.Offset < len(matched)-p.Limit {
+	if dialect.fileActivityCopy && p.Offset < len(matched)-p.Limit {
 		times := make([]string, 0, len(matched))
 		for fk := range matched {
 			times = append(times, fileNewest[fk])
@@ -337,7 +330,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	// Include every spelling of a matching file in counts and expanded calls.
 	for _, path := range pairs {
 		fk := fileKey{path.project, path.key}
-		if matched[fk] && (!dialect.fileActivityCopy || fileNewest[fk] >= cutoff) {
+		if matched[fk] && fileNewest[fk] >= cutoff {
 			if err := add(path.project, path.cwd, path.recorded, path.key, path.display); err != nil {
 				return err
 			}

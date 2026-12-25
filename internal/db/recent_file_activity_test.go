@@ -92,7 +92,7 @@ func TestRecentFileActivityOlderMetadataIndex(t *testing.T) {
 			p := NormalizeRecentFileActivityParams(RecentFileActivityParams{})
 			b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 			query := BuildRecentFileActivityQuery(p, b, b.Add(`[["proj","","config.go","config.go","config.go"]]`))
-			rows, err := d.queryFileActivity(ctx, "EXPLAIN QUERY PLAN "+query, b.Args())
+			rows, err := queryFileActivity(ctx, d.getReader(), "EXPLAIN QUERY PLAN "+query, b.Args())
 			require.NoError(t, err)
 			defer rows.Close()
 			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")

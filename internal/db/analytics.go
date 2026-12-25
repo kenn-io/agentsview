@@ -1609,17 +1609,12 @@ const (
 	analyticsMetadataHint    = " INDEXED BY idx_messages_analytics_metadata"
 )
 
-type analyticsToolQuerier interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
 // Read-only archives and bulk imports can lack the metadata index.
 func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*sql.Rows, error) {
 	return queryAnalyticsTools(ctx, db.getReader(), q, args)
 }
 
-func queryAnalyticsTools(ctx context.Context, querier analyticsToolQuerier, q string, args []any) (*sql.Rows, error) {
+func queryAnalyticsTools(ctx context.Context, querier sessionExportQuerier, q string, args []any) (*sql.Rows, error) {
 	rows, err := querier.QueryContext(ctx, q, args...)
 	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
 	if !ok || sqliteErr.Code != sqlite3.ErrError {
