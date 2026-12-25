@@ -272,6 +272,14 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 	assert.Equal(t, 171, d.GetSessionDataVersion(t.Context(), "retry"))
 }
 
+func TestFoldedSearchCompatibilityVersion(t *testing.T) {
+	t.Parallel()
+	// Older binaries lack the function the folded search triggers call.
+	providers := ScopedDataVersionProviders(279, 280)
+	require.NotNil(t, providers)
+	require.Empty(t, providers)
+}
+
 func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	const legacyVersion = 204
 	// Later scoped versions reparse nothing, so no scope entry decides the result.

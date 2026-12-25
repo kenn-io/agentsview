@@ -193,6 +193,7 @@ var dataVersionScopes = map[int][]parser.AgentType{
 	280: {parser.AgentQwen},
 	281: {parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter},
 	282: {parser.AgentCrush, parser.AgentDeepSeekHarness},
+	283: {}, // Older binaries cannot write through the folded search triggers; nothing to reparse.
 }
 
 // dataVersionSessionScopes optionally narrows a scoped version to sessions
