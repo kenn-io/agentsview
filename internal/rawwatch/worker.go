@@ -319,13 +319,12 @@ func rawWatchPathWithin(root, path string) bool {
 }
 
 func sqliteReaderEvent(path string) bool {
-	cleaned := filepath.Clean(path)
-	if dbPath, ok := strings.CutSuffix(cleaned, "-shm"); ok {
+	if dbPath, ok := strings.CutSuffix(path, "-shm"); ok {
 		return parser.IsRegularFile(dbPath)
 	}
-	if dbPath, ok := strings.CutSuffix(cleaned, "-wal"); ok {
+	if dbPath, ok := strings.CutSuffix(path, "-wal"); ok {
 		_, match := parser.SQLiteContainerPathForEvent(
-			filepath.Dir(dbPath), cleaned, filepath.Base(dbPath), true,
+			filepath.Dir(dbPath), path, filepath.Base(dbPath), true,
 		)
 		return !match
 	}
