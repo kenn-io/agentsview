@@ -120,9 +120,13 @@ func TestImportViaDaemonSendsTimeZone(t *testing.T) {
 	t.Setenv("TZ", "Asia/Kolkata")
 	var body map[string]any
 	url := importEventServer(t, &body, "event: done\ndata: {}\n\n")
-	_, err := importViaDaemon(t.Context(), url, "", ImportConfig{Type: "gemini-apps", Path: t.TempDir()}, func(importer.ImportStats) {})
+	t.Chdir(t.TempDir())
+	_, err := importViaDaemon(t.Context(), url, "", ImportConfig{Type: "gemini-apps", Path: "."}, func(importer.ImportStats) {})
 	require.NoError(t, err)
 	assert.Equal(t, "Asia/Kolkata", body["time_zone"])
+	sent, ok := body["path"].(string)
+	require.True(t, ok)
+	assert.True(t, filepath.IsAbs(sent), "path %q", sent)
 }
 
 func TestImportViaDaemonFailureListsRefusals(t *testing.T) {
