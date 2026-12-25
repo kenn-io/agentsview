@@ -140,6 +140,8 @@
       return JSON.stringify({
         mode: state.mode,
         windowDays: state.windowDays ?? null,
+        from: state.from,
+        to: state.to,
       });
     }
     if (state) {

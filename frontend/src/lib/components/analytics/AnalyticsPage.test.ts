@@ -761,10 +761,10 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(yokedDates.range).toBeNull();
   });
 
-  it("keeps a picked hour-of-week cell when rolling dates advance past midnight", async () => {
+  it("updates analytics dates and re-fetches when rolling dates advance past midnight", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-10T23:55:00"));
-    vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    const fetchAll = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
 
     window.history.replaceState(
@@ -788,9 +788,7 @@ describe("AnalyticsPage refresh behavior", () => {
 
     component = mount(AnalyticsPage, { target: document.body });
     await flushEffects();
-
-    analytics.selectedDow = 2;
-    analytics.selectedHour = 14;
+    fetchAll.mockClear();
 
     vi.setSystemTime(new Date("2026-06-11T00:05:00"));
     router.params = {
@@ -800,8 +798,9 @@ describe("AnalyticsPage refresh behavior", () => {
     };
     await flushEffects();
 
-    expect(analytics.selectedDow).toBe(2);
-    expect(analytics.selectedHour).toBe(14);
+    expect(analytics.from).toBe("2026-06-05");
+    expect(analytics.to).toBe("2026-06-11");
+    expect(fetchAll).toHaveBeenCalledTimes(1);
   });
 
   it("advances a restored rolling seed to the current day", async () => {
