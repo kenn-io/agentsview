@@ -60,11 +60,6 @@ interface GenerationSnapshot {
   sessionFilters?: InsightGenerationFilters;
 }
 
-/** Puts a just-generated report first, in place of any stored copy. */
-function withResult(items: DbInsight[], result?: DbInsight): DbInsight[] {
-  return result ? [result, ...items.filter((s) => s.id !== result.id)] : items;
-}
-
 class InsightsStore {
   dateFrom: string = $state(localDateStr(new Date()));
   dateTo: string = $state(localDateStr(new Date()));
@@ -80,9 +75,6 @@ class InsightsStore {
   items: DbInsight[] = $state([]);
   selectedId: number | null = $state(null);
   selectedTaskId: string | null = $state(null);
-  /** The report the URL last picked. Kept here so a rebuilt panel does not
-   *  pick it again over a newer result. */
-  routeInsightId: number | null = null;
   loading = $state(false);
   /** Why the last list load failed; null after a load succeeds. */
   error: string | null = $state(null);
@@ -107,16 +99,14 @@ class InsightsStore {
     return this.tasks.filter((t) => t.status === "generating").length;
   }
 
-  /** `result` is the report a generation just returned. It replaces the stored
-   *  copy, and stays when the list, which is capped, does not reach it. */
-  async load(result?: DbInsight) {
+  async load() {
     const v = ++this.#version;
     const signal = this.#listRead.begin();
     this.loading = true;
     try {
       const res = await InsightsService.getApiV1Insights({}, { signal });
       if (this.#version === v && this.#listRead.isCurrent(signal)) {
-        this.items = withResult(res.insights, result);
+        this.items = res.insights;
         this.error = null;
         if (this.selectedId !== null && !this.items.some((s) => s.id === this.selectedId)) {
           this.selectedId = null;
@@ -341,11 +331,11 @@ class InsightsStore {
         this.tasks = this.tasks.filter((t) => t.clientId !== clientId);
 
         if (this.project === snap.project) {
-          this.items = withResult(this.items, insight);
+          this.items = [insight, ...this.items.filter((s) => s.id !== insight.id)];
           this.select(insight.id);
+        } else {
+          void this.load();
         }
-        // Replaces any older list read, which would drop the new report.
-        void this.load(insight);
       })
       .catch((e) => {
         this.#handles.delete(clientId);

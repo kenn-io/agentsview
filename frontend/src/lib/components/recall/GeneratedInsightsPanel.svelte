@@ -285,11 +285,13 @@
     clearTimeout(copiedInsightLinkTimer);
   });
 
+  let routeInsightId: number | null = null;
+
   // The URL picks a report when it changes. When the selection moves off that
   // report by itself (a finished or failed generation), the URL follows it.
   $effect(() => {
     const id = selectedInsightFromRoute();
-    if (id !== null && id === insights.routeInsightId) {
+    if (id !== null && id === routeInsightId) {
       if (insights.selectedId !== id) setRouteInsight(insights.selectedId);
       return;
     }
@@ -297,7 +299,7 @@
       if (!insights.items.some((item) => item.id === id)) return;
       insights.select(id);
     }
-    insights.routeInsightId = id;
+    routeInsightId = id;
   });
 
 </script>

@@ -54,7 +54,6 @@ const state = vi.hoisted(() => {
       error: null as string | null,
       selectedId: 42 as number | null,
       selectedTaskId: null as string | null,
-      routeInsightId: null as number | null,
       selectedItem: selectedItem as typeof selectedItem | undefined,
       selectedTask: undefined as InsightTask | undefined,
       cancelInFlightReads: mocks.cancelInFlightReads,
@@ -127,7 +126,6 @@ describe("GeneratedInsightsPanel", () => {
     state.store.items = [savedInsight];
     state.store.selectedTask = undefined;
     state.store.selectedId = 42;
-    state.store.routeInsightId = null;
     state.store.selectedItem = state.store.items[0]!;
     state.sessions.agents = [];
     state.sessions.filters.includeOneShot = true;
@@ -348,7 +346,7 @@ describe("GeneratedInsightsPanel", () => {
     expect(mocks.select).not.toHaveBeenCalled();
   });
 
-  it("keeps a newer report when a rebuilt panel sees the old link", async () => {
+  it("opens the linked report when a panel is rebuilt after a newer one was selected", async () => {
     router.params = { tab: "generated", insight: "42" };
     component = mount(GeneratedInsightsPanel, { target: document.body });
     await tick();
@@ -358,8 +356,8 @@ describe("GeneratedInsightsPanel", () => {
     component = mount(GeneratedInsightsPanel, { target: document.body });
     await tick();
 
-    expect(router.params).toEqual({ tab: "generated", insight: "43" });
-    expect(mocks.select).not.toHaveBeenCalled();
+    expect(router.params).toEqual({ tab: "generated", insight: "42" });
+    expect(mocks.select).toHaveBeenCalledWith(42);
   });
 
   it("keeps export, publish, and delete actions available for saved reports", async () => {

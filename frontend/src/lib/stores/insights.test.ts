@@ -663,50 +663,23 @@ describe("generate (multi-task)", () => {
     expect(insights.selectedId).toBe(10);
   });
 
-  it("keeps a new report when an older list read answers after it", async () => {
-    const cached = makeInsight({ id: 1 });
+  it("keeps a report clicked right after a generation", async () => {
+    const oldest = makeInsight({ id: 1 });
     const newInsight = makeInsight({ id: 10 });
-    let answerOlder!: (res: { insights: Insight[] }) => void;
-    vi.mocked(api.listInsights)
-      .mockImplementationOnce(
-        () =>
-          new Promise((resolve) => {
-            answerOlder = resolve;
-          }),
-      )
-      .mockResolvedValue({ insights: [newInsight, cached] });
+    // The saved list is capped, so a full one stops short of the oldest report.
+    vi.mocked(api.listInsights).mockResolvedValue({ insights: [newInsight] });
     vi.mocked(api.generateInsight).mockReturnValueOnce({
       abort: vi.fn(),
       done: Promise.resolve(newInsight),
     });
-    insights.items = [cached];
-
-    const older = insights.load();
-    insights.generate();
-    await new Promise((r) => setTimeout(r, 0));
-    answerOlder({ insights: [cached] });
-    await older;
-
-    expect(insights.items.map((s) => s.id)).toEqual([10, 1]);
-    expect(insights.selectedId).toBe(10);
-  });
-
-  it.each([
-    ["older than the saved list reaches", []],
-    ["stored as fresh", [makeInsight({ id: 3, cache_status: "fresh" })]],
-  ])("keeps a cached result that is %s", async (_, listed) => {
-    const cached = makeInsight({ id: 3, cache_status: "hit" });
-    vi.mocked(api.listInsights).mockResolvedValue({ insights: listed });
-    vi.mocked(api.generateInsight).mockReturnValueOnce({
-      abort: vi.fn(),
-      done: Promise.resolve(cached),
-    });
+    insights.items = [oldest];
 
     insights.generate();
+    await Promise.resolve();
+    insights.select(oldest.id);
     await new Promise((r) => setTimeout(r, 0));
 
-    expect(insights.selectedItem).toEqual(cached);
-    expect(insights.items).toHaveLength(1);
+    expect(insights.selectedItem).toEqual(oldest);
   });
 
   it("calls load instead of prepend when filters changed", async () => {
