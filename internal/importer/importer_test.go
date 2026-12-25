@@ -3355,7 +3355,6 @@ func TestImportChatGPTArchivedRequests(t *testing.T) {
 		{"image", "dalle", "Draw a cat", "Draw a cat", "[image unavailable]", []chatGPTNodeSpec{{"tool", "multimodal_text", "image"}}},
 		{"browser", "browser", "Find cats", "Find cats", "", []chatGPTNodeSpec{{"tool", "tether_quote", "quote"}, {"tool", "tether_browsing_display", "display"}}},
 		{"partial", "bio", "User likes", "User likes cats", "", nil},
-		{"quotes", "web", `{\"query\":\"“cats”\"}`, `{\"query\":\"“cats”\"}`, "", nil},
 		{"empty", "bio", "", "", "", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3387,31 +3386,6 @@ func TestImportChatGPTArchivedRequests(t *testing.T) {
 			}
 			require.Len(t, calls, 1)
 			assert.Equal(t, tc.recipient, calls[0].ToolName)
-			if tc.name == "quotes" {
-				assert.JSONEq(t, `{"query":"“cats”"}`, calls[0].InputJSON)
-			}
 		})
 	}
-}
-
-func TestImportChatGPTMoreBrowserResults(t *testing.T) {
-	nodes := []chatGPTNodeSpec{{"user", "text", "Cats"}, {"assistant", "text", "Find cats"}, {"tool", "tether_quote", "quote"}}
-	f := newChatGPTReplaceFixture(t, chatGPTChainConvID(chatGPTSyncID, nodes...))
-	nodes = append(nodes, chatGPTNodeSpec{"tool", "tether_browsing_display", "display"})
-	f.write(t, strings.Replace(chatGPTChainConvID(chatGPTSyncID, nodes...), `"role":"assistant"}`, `"role":"assistant"},"recipient":"browser"`, 1))
-	stats := f.importWith(t, f.d)
-	require.Zero(t, stats.Errors)
-	rows, err := f.d.GetAllMessages(t.Context(), "chatgpt:"+chatGPTSyncID)
-	require.NoError(t, err)
-	require.Len(t, rows[1].ToolCalls, 3)
-	assert.Equal(t, "browser", rows[1].ToolCalls[2].ToolName)
-}
-
-func TestImportChatGPTChangedRequest(t *testing.T) {
-	old := chatGPTChainConvID(chatGPTSyncID, chatGPTNodeSpec{"user", "text", "Remember"}, chatGPTNodeSpec{"assistant", "text", "User likes"})
-	old = strings.Replace(old, `"role":"assistant"}`, `"role":"assistant"},"recipient":"bio"`, 1)
-	f := newChatGPTReplaceFixture(t, old)
-	f.write(t, strings.Replace(old, "User likes", "User likes cats", 1))
-	stats := f.importWith(t, f.d)
-	assert.Equal(t, []ImportRefusal{{SessionID: "chatgpt:" + chatGPTSyncID, Reason: RefusalDiverged}}, stats.Refusals)
 }

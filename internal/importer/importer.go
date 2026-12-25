@@ -958,7 +958,7 @@ func compareSyncedPrefix(
 			if tc.ToolName != in.ToolName || tc.Category != in.Category {
 				return nil, false
 			}
-			if (tc.ToolName == "code_interpreter" || strings.HasPrefix(b.SessionID, "chatgpt:")) && in.InputJSON != "" && tc.InputJSON != in.InputJSON {
+			if tc.ToolName == "code_interpreter" && in.InputJSON != "" && tc.InputJSON != in.InputJSON {
 				if tc.InputJSON != "" {
 					return nil, false
 				}
@@ -978,7 +978,7 @@ func compareSyncedPrefix(
 // Older ChatGPT imports kept tool requests as assistant text without a call.
 func missingChatGPTRequest(a, b db.Message) bool {
 	return strings.HasPrefix(b.SessionID, "chatgpt:") && len(b.ToolCalls) > len(a.ToolCalls) &&
-		(a.Content == "" || db.CompletesStoredText(a.Content, b))
+		db.CompletesStoredText(a.Content, b)
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {

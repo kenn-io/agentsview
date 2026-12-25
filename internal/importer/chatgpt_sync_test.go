@@ -1810,7 +1810,12 @@ func TestChatGPTRepairsArchivedPrograms(t *testing.T) {
 					if role == "assistant" {
 						query = "DELETE FROM tool_calls WHERE session_id = ?"
 					}
-					_, err := tx.ExecContext(ctx, query, id)
+					if _, err := tx.ExecContext(ctx, query, id); err != nil || role != "assistant" {
+						return err
+					}
+					program := "```\nprint(42)\n```"
+					_, err := tx.ExecContext(ctx, "UPDATE messages SET content = ?, content_length = ? WHERE id = ?",
+						program, len(program), before.ID)
 					return err
 				}))
 				if source == "browser" {
