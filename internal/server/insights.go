@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/money"
+	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -119,6 +121,12 @@ func normalizeCannedSessionFilters(
 	return filters, "", true
 }
 
+// insightStderrMaxBytes bounds the stderr shown in a generation error.
+const insightStderrMaxBytes = 1000
+
+// exitStatusOnlyRE matches a CLI failure that names no reason of its own.
+var exitStatusOnlyRE = regexp.MustCompile(`failed: exit status \S+$`)
+
 func insightGenerateClientMessage(
 	agent string, err error,
 ) string {
@@ -126,13 +134,18 @@ func insightGenerateClientMessage(
 		return agent + " generation failed"
 	}
 	msg := err.Error()
-	// Strip stderr dump after newline for the short client message; full details
-	// are in the log stream.
-	if idx := strings.Index(msg, "\nstderr:"); idx > 0 {
-		msg = msg[:idx]
-	}
+	// Strip raw output and stderr dumps from the client message. When that
+	// would leave only an exit status, the CLI's reason is in stderr, so keep
+	// its start.
 	if idx := strings.Index(msg, "\nraw:"); idx > 0 {
 		msg = msg[:idx]
+	}
+	if idx := strings.Index(msg, "\nstderr:"); idx > 0 {
+		stderr := strings.TrimSpace(msg[idx+len("\nstderr:"):])
+		msg = msg[:idx]
+		if stderr != "" && exitStatusOnlyRE.MatchString(msg) {
+			msg += "\n" + stringutil.SafeTruncate(stderr, insightStderrMaxBytes)
+		}
 	}
 	return msg
 }

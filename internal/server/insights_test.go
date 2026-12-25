@@ -1435,24 +1435,53 @@ func TestGenerateCannedInsight_NormalizesFocusBeforeCaching(t *testing.T) {
 	assertBodyContains(t, w, "cache_hit")
 }
 
-func TestGenerateInsight_ErrorMessageStripsStderr(t *testing.T) {
+func TestGenerateInsight_ErrorMessageStderr(t *testing.T) {
 	t.Parallel()
-	stubGen := func(
-		_ context.Context, _, _ string,
-	) (insight.Result, error) {
-		return insight.Result{}, errors.New("claude CLI failed: exit status 1\nstderr: some debug output")
+	long := "Error: not signed in\n" + strings.Repeat("x", 2000) + "tail"
+	tests := []struct {
+		name, err     string
+		want, notWant string
+	}{
+		{
+			name: "exit status keeps the reason",
+			err:  "copilot CLI failed: exit status 1\nstderr: Error: not signed in",
+			want: `copilot CLI failed: exit status 1\nError: not signed in`,
+		},
+		{
+			name:    "long stderr keeps only its start",
+			err:     "gemini failed: exit status 41\nstderr: " + long,
+			want:    "Error: not signed in",
+			notWant: "tail",
+		},
+		{
+			name:    "own reason drops stderr",
+			err:     "codex failed: exit status 1 (parse: codex: quota exceeded)\nstderr: some debug output",
+			want:    "quota exceeded",
+			notWant: "some debug output",
+		},
 	}
-	te := setupWithServerOpts(t, []server.Option{
-		server.WithGenerateFunc(stubGen),
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			stubGen := func(
+				_ context.Context, _, _ string,
+			) (insight.Result, error) {
+				return insight.Result{}, errors.New(tt.err)
+			}
+			te := setupWithServerOpts(t, []server.Option{
+				server.WithGenerateFunc(stubGen),
+			})
 
-	w := te.post(t, "/api/v1/insights/generate",
-		`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`)
-	assertStatus(t, w, http.StatusOK)
-	body := w.Body.String()
-	require.Contains(t, body, "claude CLI failed: exit status 1")
-	require.NotContains(t, body, "some debug output",
-		"expected stderr to be stripped from client message")
+			w := te.post(t, "/api/v1/insights/generate",
+				`{"type":"daily_activity","date_from":"2025-01-15","date_to":"2025-01-15"}`)
+			assertStatus(t, w, http.StatusOK)
+			body := w.Body.String()
+			require.Contains(t, body, tt.want)
+			if tt.notWant != "" {
+				require.NotContains(t, body, tt.notWant)
+			}
+		})
+	}
 }
 
 func TestGenerateInsight_ErrorMessageStripsRaw(t *testing.T) {
