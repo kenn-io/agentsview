@@ -382,10 +382,10 @@
   "subagent_inline_label": "Subagent 会话",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=other": "{count} 条消息"
+        "countPlural=other": "{countLabel} 条消息"
       }
     }
   ],
@@ -395,6 +395,8 @@
   "shared_failed_to_load": "加载失败",
   "subagent_inline_loading": "正在加载...",
   "subagent_inline_no_messages": "无消息",
+  "subagent_inline_first_messages": "前 {shown} 条消息（共 {total} 条）",
+  "subagent_inline_first_messages_no_total": "前 {shown} 条消息",
   "skill_block_label": "技能：{name}",
   "tool_block_copy_input": "复制输入",
   "tool_block_copied_input": "已复制输入",

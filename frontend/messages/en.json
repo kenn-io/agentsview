@@ -394,11 +394,11 @@
   "subagent_inline_label": "Subagent session",
   "subagent_inline_message_count": [
     {
-      "declarations": ["input count", "local countPlural = count: plural"],
+      "declarations": ["input count", "input countLabel", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} message",
-        "countPlural=other": "{count} messages"
+        "countPlural=one": "{countLabel} message",
+        "countPlural=other": "{countLabel} messages"
       }
     }
   ],
@@ -408,6 +408,8 @@
   "shared_failed_to_load": "Failed to load",
   "subagent_inline_loading": "Loading...",
   "subagent_inline_no_messages": "No messages",
+  "subagent_inline_first_messages": "First {shown} of {total} messages",
+  "subagent_inline_first_messages_no_total": "First {shown} messages",
   "skill_block_label": "Skill: {name}",
   "tool_block_copy_input": "Copy input",
   "tool_block_copied_input": "Copied input",
