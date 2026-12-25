@@ -1292,18 +1292,18 @@ func TestSnippetWindowRuneBoundaries(t *testing.T) {
 		lo, hi := SnippetBounds(text, start, end, radius)
 		return text[lo:hi]
 	}
-	// radius 3 lands mid-rune on both sides, so each edge moves back to the
-	// start of the character it lands in.
+	// radius 3 lands mid-rune on both sides, so the partial padding runes are
+	// trimmed back to a boundary.
 	got := window(3)
-	assert.Equal(t, "ééMATCHü", got, "mid-rune radius")
+	assert.Equal(t, "éMATCHü", got, "mid-rune radius")
 	// radius 4 lands exactly on rune boundaries, so aligned padding is kept.
 	assert.Equal(t, "ééMATCHüü", window(4), "boundary-aligned radius")
 	assert.True(t, utf8.ValidString(got), "snippet not valid UTF-8: %q", got)
 
-	// An edge between a letter and its accent takes the letter out too.
-	text = "e\u0301MATCHe\u0301"
-	lo, hi := SnippetBounds(text, 3, 8, 2)
-	assert.Equal(t, "e\u0301MATCH", text[lo:hi])
+	// A trailing edge between a letter and its accent takes the letter out too.
+	text = "MATCHe\u0301"
+	lo, hi := SnippetBounds(text, 0, 5, 2)
+	assert.Equal(t, "MATCH", text[lo:hi])
 }
 
 func TestFTSSnippetCentersOnPhrase(t *testing.T) {

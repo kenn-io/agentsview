@@ -1560,11 +1560,14 @@ func regexCandidateRows(
 }
 
 // SnippetBounds returns the byte window [lo,hi) = [start-radius, end+radius)
-// with the padding edges snapped to whole characters. It never cuts into the
-// matched span.
+// with lo snapped to a rune boundary and hi to a whole character. It never
+// cuts into the matched span.
 func SnippetBounds(text string, start, end, radius int) (int, int) {
-	lo := len(textcut.PrefixBytes(text, max(start-radius, 0)))
-	hi := max(len(textcut.PrefixBytes(text, end+radius)), end)
+	lo := max(start-radius, 0)
+	for lo < start && !utf8.RuneStart(text[lo]) {
+		lo++
+	}
+	hi := max(lo+len(textcut.PrefixBytes(text[lo:], end+radius-lo)), end)
 	return lo, hi
 }
 
