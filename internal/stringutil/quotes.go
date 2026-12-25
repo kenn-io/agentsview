@@ -3,6 +3,7 @@ package stringutil
 import (
 	"regexp"
 	"strings"
+	"unicode"
 
 	"go.kenn.io/kit/search/lexical"
 )
@@ -13,6 +14,9 @@ import (
 var quoteParts = regexp.MustCompile(
 	`"[^"]*"?|[“”„][^“”„"]*[“”„]?|«[\s\p{Z}]*([^«»"]*[^«»"\s\p{Z}])[\s\p{Z}]*»`)
 
+// isSpace matches what \s does in the browser's copy of this rule.
+func isSpace(r rune) bool { return unicode.IsSpace(r) || r == '\ufeff' }
+
 // LeadingPhraseQuotes rewrites a query that opens with a quoted phrase so that
 // every phrase in « », “ ” or „ “ uses straight quotes and parses like one typed
 // with them. Text already in straight quotes keeps its marks, and any other
@@ -22,7 +26,7 @@ func LeadingPhraseQuotes(query string) string {
 	trimmed := strings.TrimSpace(query)
 	straight := quoteParts.ReplaceAllStringFunc(trimmed, func(part string) string {
 		if inner, ok := strings.CutPrefix(part, "«"); ok {
-			return `"` + strings.TrimSpace(strings.TrimSuffix(inner, "»")) + `"`
+			return `"` + strings.TrimFunc(strings.TrimSuffix(inner, "»"), isSpace) + `"`
 		}
 		if strings.HasPrefix(part, `"`) {
 			return part
@@ -31,7 +35,7 @@ func LeadingPhraseQuotes(query string) string {
 	})
 	phrase, quoted := strings.CutPrefix(straight, `"`)
 	// A doubled quote is literal text, so only quotes and spaces mean no phrase.
-	if straight == trimmed || !quoted || strings.Trim(phrase, "\" \t\r\n") == "" {
+	if straight == trimmed || !quoted || strings.TrimLeftFunc(phrase, func(r rune) bool { return r == '"' || isSpace(r) }) == "" {
 		return query
 	}
 	return straight

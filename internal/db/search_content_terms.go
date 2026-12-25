@@ -27,7 +27,7 @@ func parseContentSearchTerms(pattern string, preferNonASCII bool) []string {
 	return uniqueContentTerms(strings.Fields(pattern), preferNonASCII)
 }
 
-var cjkQuotedPhrase = regexp.MustCompile(`"((?:[^"]|"")*)"|[“„]([^“”„]*)[”“]|«([^«»"]*)»`)
+var cjkQuotedPhrase = regexp.MustCompile(`"((?:[^"]|"")*)"|[“”„]([^“”„]*)[”“]|«([^«»"]*)»`)
 
 func cjkPhraseText(pattern string, span []int) string {
 	if span[2] >= 0 {

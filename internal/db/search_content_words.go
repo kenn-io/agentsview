@@ -133,7 +133,7 @@ func contentWordsQuery(pattern string, fold func(string) string) (contentWords, 
 	if containsCJK(pattern) {
 		return contentWords{}, false
 	}
-	natural, err := literalFTSAnalyzer.PrepareNatural(norm.NFC.String(pattern))
+	natural, err := literalFTSAnalyzer.PrepareNatural(norm.NFC.String(stringutil.LeadingPhraseQuotes(pattern)))
 	var q contentWords
 	if err != nil || len(natural.CountTerms) == 0 {
 		return contentWords{}, false
@@ -173,7 +173,7 @@ func isWordBreak(r rune) bool { return isSeparator(r) && !unicode.IsMark(r) }
 // unquoteContentSearch returns the text inside a single fully quoted query.
 func unquoteContentSearch(pattern string) (string, bool) {
 	trimmed := strings.TrimSpace(pattern)
-	if strings.HasPrefix(trimmed, "«") || strings.HasPrefix(trimmed, "”") {
+	if strings.HasPrefix(trimmed, "«") {
 		trimmed = stringutil.LeadingPhraseQuotes(trimmed)
 	}
 	runes := []rune(trimmed)
@@ -182,7 +182,7 @@ func unquoteContentSearch(pattern string) (string, bool) {
 	}
 	inner := string(runes[1 : len(runes)-1])
 	ascii := runes[0] == '"' && runes[len(runes)-1] == '"' && !strings.ContainsRune(inner, '"')
-	curly := (runes[0] == '“' || runes[0] == '„') && (runes[len(runes)-1] == '”' || runes[len(runes)-1] == '“') && !strings.ContainsAny(inner, `“”„`)
+	curly := strings.ContainsRune("“”„", runes[0]) && (runes[len(runes)-1] == '”' || runes[len(runes)-1] == '“') && !strings.ContainsAny(inner, `“”„`)
 	if (ascii || curly) && strings.TrimSpace(inner) != "" {
 		return inner, true
 	}
