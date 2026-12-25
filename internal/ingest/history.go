@@ -723,8 +723,16 @@ func claudePrefixMessageMatches(cur, prev db.Message, usageOnly bool) bool {
 	if usageOnly {
 		return true
 	}
-	return db.SanitizeUTF8(cur.Content) == db.SanitizeUTF8(prev.Content) &&
+	return claudePrefixContent(cur) == claudePrefixContent(prev) &&
 		db.SanitizeUTF8(cur.ThinkingText) == db.SanitizeUTF8(prev.ThinkingText)
+}
+
+// claudePrefixContent ignores whether a leading prompt image was saved or is
+// unavailable: a prompt read under the drop image policy loses what the
+// archived copy still has.
+func claudePrefixContent(m db.Message) string {
+	content, _ := parser.StripUserImageLines(m.Content)
+	return db.SanitizeUTF8(content)
 }
 
 // claudeSameAssistantResponse reports whether cur and prev belong to the same

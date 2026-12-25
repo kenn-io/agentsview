@@ -59,6 +59,13 @@ func (e *Engine) codexForkProvenanceKey(session db.Session, message db.Message) 
 	return db.CodexForkMessageKey(message)
 }
 
+// codexForkSavedForComparison applies the image policy of the new read to a
+// saved message, so a prompt with a saved image matches itself read under drop.
+func (e *Engine) codexForkSavedForComparison(m db.Message) []db.Message {
+	messages, _ := e.projectToolResultImagesForPrepare([]db.Message{m})
+	return messages
+}
+
 // reconcileCodexFork keeps available content while the replay parent is absent.
 // Source origins and replay evidence commit with the resulting transcript. A
 // restart therefore never mistakes a fallback for previously resolved history.
@@ -241,7 +248,7 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 			inheritedPrior[i] = true
 			continue
 		}
-		_, projected := e.db.ProjectSessionForStorage(c.Session, []db.Message{m})
+		_, projected := e.db.ProjectSessionForStorage(c.Session, e.codexForkSavedForComparison(m))
 		if len(projected) > 0 {
 			key, err = e.codexForkComparisonKey(projected[0])
 			if err != nil {
