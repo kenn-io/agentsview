@@ -1106,7 +1106,8 @@ fixtures retain this field; missing identities remain source-local.
   (such as a fresh session, fork, or revert page), the record's
   `thread_token_usage.total_tokens` bounds the mirror
   (`total_token_usage <= thread_token_usage`). A larger total means a separate
-  response, so both count. The parser does not read `history_base` ancestors,
+  response, so both count. The parser does not seed the mirror baseline from
+  `history_base` ancestors,
   so on a revert page or referenced fork that starts after a compaction, a
   separate count-only response whose counters equal an unmirrored record's
   before the page's first `token_count` counts once. Checking the
@@ -1421,6 +1422,22 @@ fixtures retain this field; missing identities remain source-local.
   reserve the full parse memory budget. Stored fingerprints retain the
   original compressed file's size, modification time, identity and hash. A
   decoding error prevents partial results from replacing the archive.
+
+- **Fork usage boundaries (checked 2026-12-20):** The `HistoryPosition` in
+  [protocol.rs](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/protocol/src/protocol.rs#L3018-L3032)
+  requires `end_byte_offset`. AgentsView compares a fork's first unattached
+  cumulative count with counts ending inside its named base file and cutoff.
+  Original rollouts also accept ordinal-only boundaries. Ordinal-only pages
+  and missing parents retain their usage when the parser cannot establish
+  that they were inherited. A base naming an older ancestor's rollout follows
+  `forked_from_id` until that rollout is found, and raw capture and S3 imports
+  fetch the same ancestors. Only a missing or unreadable direct parent triggers
+  a retry. If an older ancestor is unreadable, the chain ends or loops without
+  the base, or a revert page names its own thread, the fork keeps its usage.
+  A count dropped as inherited after a missing parent returns also removes
+  the usage-only row an earlier parse kept for it. Forks with recorded
+  boundaries reparse in full until their first count is classified; later
+  counts resume from stored cursor state.
 
 - **Revert rollouts (checked 2026-09-29 at rust-v0.154.0):** Only
   `thread/revert` writes a rollout named

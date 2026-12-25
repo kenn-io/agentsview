@@ -82,7 +82,12 @@ type codexSessionBuilder struct {
 	// batches into a scratch store.
 	sink               CodexSessionSink
 	resolveParentTurns codexParentTurnResolver
-	parentTurnIDs      map[string]struct{}
+	parentHistory      codexParentHistory
+	usageHistory       codexParentHistory
+	usageThread        string
+	inheritedUsage     *ParsedMessage
+	historyEndByte     int64
+	historyEndOrdinal  int
 	firstMessage       string
 	previewOrdinal     int
 	turnStarts         []int
@@ -98,6 +103,7 @@ type codexSessionBuilder struct {
 	metaSessionID               string
 	forkedFromID                string
 	forkBaseInherited           bool
+	forkBaseOwn                 bool
 	sessionKind                 string
 	project                     string
 	gitBranch                   string
@@ -164,7 +170,7 @@ func (g *codexForkGate) retryReason() string {
 	return "could not read the Codex session it was forked from (" + g.parentSessionID + ")"
 }
 
-type codexParentTurnResolver func(string) (map[string]struct{}, bool)
+type codexParentTurnResolver func(parentID string, counts bool) (codexParentHistory, bool)
 
 // armFromMeta records explicit lineage and activates replay filtering only
 // when the referenced parent transcript was resolved. Missing parents fail
@@ -284,21 +290,23 @@ func (b *codexSessionBuilder) armForkGate(payload gjson.Result) {
 	}
 	resolved := false
 	if parentID != "" && b.resolveParentTurns != nil {
-		b.parentTurnIDs, resolved = b.resolveParentTurns(parentID)
+		b.parentHistory, resolved = b.resolveParentTurns(parentID, b.historyBase != "")
 	}
 	b.forkGate.armFromMeta(payload, resolved)
+	b.resolveForkUsageHistory()
 }
 
 func (b *codexSessionBuilder) suppresses(
 	lineType string,
 	payload gjson.Result,
 ) bool {
-	if b.forkGate.active && b.parentTurnIDs == nil &&
+	if b.forkGate.active && b.parentHistory.turnIDs == nil &&
 		b.resolveParentTurns != nil {
-		b.parentTurnIDs, _ = b.resolveParentTurns(b.forkGate.parentSessionID)
+		b.parentHistory, _ = b.resolveParentTurns(b.forkGate.parentSessionID, b.historyBase != "")
+		b.resolveForkUsageHistory()
 	}
 	wasActive := b.forkGate.active
-	suppressed := b.forkGate.suppresses(lineType, payload, b.parentTurnIDs)
+	suppressed := b.forkGate.suppresses(lineType, payload, b.parentHistory.turnIDs)
 	if wasActive && !b.forkGate.active {
 		b.clearUsageDedupKeys()
 	}
@@ -535,8 +543,11 @@ func (b *codexSessionBuilder) handleSessionMeta(
 	}
 	b.metaSessionID = strings.Clone(payload.Get("session_id").Str)
 	b.historyBase = strings.Clone(strings.TrimSpace(payload.Get("history_base.thread_id").Str))
+	b.historyEndByte = payload.Get("history_base.end_byte_offset").Int()
+	b.historyEndOrdinal = int(payload.Get("history_base.end_ordinal_exclusive").Int())
 	b.forkedFromID = strings.Clone(strings.TrimSpace(payload.Get("forked_from_id").Str))
 	b.forkBaseInherited = codexForkBaseInherited(payload, b.historyBase, b.forkedFromID)
+	b.forkBaseOwn = codexForkBaseOwn(payload, b.sessionID, b.historyBase, b.forkedFromID)
 	b.agentPath = strings.Clone(strings.TrimSpace(payload.Get("agent_path").Str))
 	if b.agentPath == "" {
 		b.agentPath = strings.Clone(strings.TrimSpace(
@@ -1101,7 +1112,7 @@ func (b *codexSessionBuilder) handleTokenUsageRecord(
 	payload gjson.Result,
 ) {
 	if raw, ok := b.observeTokenUsageRecordPayload(payload); ok {
-		b.attachTokenUsage(raw)
+		b.attachTokenUsage(raw, "")
 	}
 }
 
@@ -1127,14 +1138,19 @@ func (b *codexSessionBuilder) markFirstUserReplayPossible() {
 func (b *codexSessionBuilder) handleTokenCountEvent(
 	payload gjson.Result,
 ) {
+	first := !b.lastTokenCountSeen
 	if raw, ok := b.observeTokenCountPayload(payload); ok {
-		b.attachTokenUsage(raw)
+		info := ""
+		if first {
+			info = payload.Get("info").Raw
+		}
+		b.attachTokenUsage(raw, info)
 	}
 }
 
 // handleTokenUsageRecord and handleTokenCountEvent dedupe first, then
 // attachTokenUsage attaches one call's usage.
-func (b *codexSessionBuilder) attachTokenUsage(raw string) {
+func (b *codexSessionBuilder) attachTokenUsage(raw, info string) {
 	// Attach usage to the last assistant message without usage in the
 	// current turn; the sink stops at the user boundary so turns are
 	// never crossed.
@@ -1153,10 +1169,14 @@ func (b *codexSessionBuilder) attachTokenUsage(raw string) {
 			b.unattachedTokenUsage = true
 			return
 		}
-		// No row in this turn can take the usage, for example after
-		// encrypted-only reasoning or a compaction request. Keep it as a
-		// hidden usage-only row instead of dropping it.
-		b.appendUsageOnlyMessage(raw)
+		// Keep unattached child usage on a hidden row.
+		if info != "" && b.inheritedTokenCount(info) {
+			b.inheritedUsage = b.unattachedUsage(raw)
+			return
+		}
+		if msg, ok := usageOnlyMessage(*b.unattachedUsage(raw)); ok {
+			b.sink.AppendMessage(msg)
+		}
 		return
 	}
 	msg := ParsedMessage{}
@@ -1179,9 +1199,69 @@ func (b *codexSessionBuilder) attachTokenUsage(raw string) {
 	b.committedReasoningTarget = nil
 }
 
-// appendUsageOnlyMessage appends the hidden row that carries token usage no
-// assistant message in the current turn can take.
-func (b *codexSessionBuilder) appendUsageOnlyMessage(raw string) {
+// resolveForkUsageHistory finds the thread whose files hold the recorded
+// base. A fork can inherit history from an ancestor above its direct parent,
+// so the base may name that ancestor's rollout. Replay turn membership stays
+// tied to the direct parent; each ancestor inventory is cached on its own.
+// Bases in the thread's own history (revert pages) aren't inherited and are
+// not looked up. Only the direct parent can trigger a retry.
+func (b *codexSessionBuilder) resolveForkUsageHistory() {
+	b.usageThread = ""
+	b.usageHistory = codexParentHistory{}
+	if b.historyBase == "" || b.forkedFromID == "" || b.forkBaseOwn || b.parentHistory.rollouts == nil {
+		return
+	}
+	history, thread := b.parentHistory, b.forkedFromID
+	seen := map[string]bool{thread: true}
+	for {
+		for _, key := range history.rollouts {
+			if codexRolloutMatchesBase(key, thread, b.historyBase) {
+				b.usageHistory, b.usageThread = history, thread
+				return
+			}
+		}
+		parent := history.parentID
+		if parent == "" || seen[parent] || b.resolveParentTurns == nil {
+			return
+		}
+		seen[parent] = true
+		var ok bool
+		history, ok = b.resolveParentTurns(parent, true)
+		if !ok {
+			return
+		}
+		thread = parent
+	}
+}
+
+func codexRolloutMatchesBase(key, thread, base string) bool {
+	return key == base || key == thread+"_"+base
+}
+
+func (b *codexSessionBuilder) inheritedTokenCount(info string) bool {
+	if b.historyBase == "" || b.usageThread == "" {
+		return false
+	}
+	digest := codexTokenCountDigest(info)
+	for _, count := range b.usageHistory.tokenCounts {
+		key := b.usageHistory.rollouts[count.rollout]
+		if count.digest != [8]byte(digest[:8]) || !codexRolloutMatchesBase(key, b.usageThread, b.historyBase) {
+			continue
+		}
+		if b.historyEndByte > 0 {
+			if count.endByte <= b.historyEndByte {
+				return true
+			}
+			continue
+		}
+		if count.line > 0 && int64(count.line) <= int64(b.historyEndOrdinal) {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *codexSessionBuilder) unattachedUsage(raw string) *ParsedMessage {
 	msg := ParsedMessage{
 		CodexOrigin:     CodexMessageOrigin{Line: b.sourceLine, TurnID: b.sourceTurnID, InTurn: b.sourceInTurn, TurnContext: len(b.sourceTurnContexts)},
 		Timestamp:       b.sourceTimestamp,
@@ -1190,9 +1270,7 @@ func (b *codexSessionBuilder) appendUsageOnlyMessage(raw string) {
 		ProviderID:      b.serviceTierProviderID,
 	}
 	applyCodexTokenUsage(&msg, raw)
-	if msg, ok := usageOnlyMessage(msg); ok {
-		b.sink.AppendMessage(msg)
-	}
+	return &msg
 }
 
 func (b *codexSessionBuilder) handleCollabAgentSpawnEnd(
@@ -2589,16 +2667,16 @@ func (p *codexProvider) parentTurnResolver(
 ) codexParentTurnResolver {
 	ctx = p.parentInventoryContext(ctx)
 	roots := p.parentRoots(childPath)
-	return func(parentID string) (map[string]struct{}, bool) {
+	return func(parentID string, counts bool) (codexParentHistory, bool) {
 		var paths []string
 		hasOriginal := false
 		for _, root := range roots {
 			if ctx.Err() != nil {
-				return nil, false
+				return codexParentHistory{}, false
 			}
 			parentPaths, err := p.sources.findThreadSourceFiles(ctx, root, parentID)
 			if err != nil {
-				return nil, false
+				return codexParentHistory{}, false
 			}
 			p.sources.threadFiles.recordParent(ctx, root, parentID, parentPaths, CodexParentInventorySource{Agent: p.spec.agent, Path: childPath})
 			for _, path := range parentPaths {
@@ -2616,36 +2694,72 @@ func (p *codexProvider) parentTurnResolver(
 			// The original can return within the same filesystem timestamp
 			// tick. Let the next parse rediscover it instead of caching absence.
 			p.sources.threadFiles.invalidate(roots)
-			return nil, false
+			return codexParentHistory{}, false
 		}
 		files := make([]codexParentTurnCacheKey, 0, len(paths))
 		for _, path := range paths {
 			if ctx.Err() != nil {
-				return nil, false
+				return codexParentHistory{}, false
 			}
 			info, err := os.Stat(path)
 			if err != nil || info.IsDir() {
-				return nil, false
+				return codexParentHistory{}, false
 			}
 			files = append(files, codexParentTurnCacheKeyFor(path, info))
 		}
-		if turnIDs, ok := p.parentTurnCache.Get(files); ok {
-			return turnIDs, true
+		if history, ok := p.parentTurnCache.Get(files); ok && (history.counts || !counts) {
+			return history, true
 		}
-		turnIDs := make(map[string]struct{})
-		for _, path := range paths {
-			_, err := readCodexJSONLFromContext(ctx, path, 0, func(line string) {
-				if turnID, ok := codexTurnContextID(line); ok {
-					turnIDs[turnID] = struct{}{}
-				}
-			})
-			if err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
-				return nil, false
-			}
+		history, ok := scanCodexParentHistory(ctx, paths, parentID, counts)
+		if !ok {
+			return codexParentHistory{}, false
 		}
-		p.parentTurnCache.Put(files, turnIDs)
-		return turnIDs, true
+		p.parentTurnCache.Put(files, history)
+		return history, true
 	}
+}
+
+// scanCodexParentHistory reads the parent's rollouts for turn ids and, when
+// counts is set, the token count digests a based fork matches against.
+func scanCodexParentHistory(
+	ctx context.Context, paths []string, parentID string, counts bool,
+) (codexParentHistory, bool) {
+	history := codexParentHistory{turnIDs: make(map[string]struct{}), counts: counts}
+	for _, path := range paths {
+		record := 0
+		inherited := false
+		key := CodexSessionUUIDFromFilename(filepath.Base(path))
+		rollout := len(history.rollouts)
+		history.rollouts = append(history.rollouts, key)
+		_, err := readCodexJSONLFromPositionContext(ctx, path, 0, func(line string, end int64) {
+			record++
+			if record == 1 {
+				inherited = gjson.Get(line, "payload.history_base").Exists()
+				if key == parentID {
+					history.parentID = strings.Clone(strings.TrimSpace(gjson.Get(line, "payload.forked_from_id").Str))
+				}
+			}
+			if counts && strings.Contains(line, `"token_count"`) && gjson.Get(line, "type").Str == "event_msg" && gjson.Get(line, "payload.type").Str == "token_count" {
+				info := gjson.Get(line, "payload.info")
+				if info.Get("total_token_usage.total_tokens").Exists() {
+					ordinal := record
+					// Page ordinals include inherited records, not just local lines.
+					if inherited || strings.Contains(key, "_") {
+						ordinal = 0
+					}
+					digest := codexTokenCountDigest(info.Raw)
+					history.tokenCounts = append(history.tokenCounts, codexParentTokenCount{digest: [8]byte(digest[:8]), rollout: uint32(rollout), endByte: end, line: uint32(ordinal)})
+				}
+			}
+			if turnID, ok := codexTurnContextID(line); ok {
+				history.turnIDs[turnID] = struct{}{}
+			}
+		})
+		if err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
+			return codexParentHistory{}, false
+		}
+	}
+	return history, true
 }
 
 func codexTurnContextID(line string) (string, bool) {
@@ -2675,15 +2789,38 @@ func CodexReplayParentID(childPath string) (string, bool) {
 func codexReplayParentIDContext(
 	ctx context.Context, childPath string,
 ) (string, bool) {
+	l := codexScanForkLineage(ctx, childPath)
+	return l.parentID, l.parentID != ""
+}
+
+// CodexForkReplay returns a rollout's replay parent and the inherited
+// history_base its usage matching must find in the parent's ancestors' files
+// ("" when it needs none), from a single read of the rollout.
+func CodexForkReplay(ctx context.Context, childPath string) (parentID, usageBase string) {
+	l := codexScanForkLineage(ctx, childPath)
+	return l.parentID, l.usageBase
+}
+
+// codexForkLineage is what one pass over a rollout's session_meta records
+// learns: the replay parent, the first record's explicit fork parent, and the
+// history_base its usage matching must find in ancestors' files.
+type codexForkLineage struct {
+	parentID   string
+	forkedFrom string
+	usageBase  string
+}
+
+func codexScanForkLineage(ctx context.Context, childPath string) codexForkLineage {
 	if ctx.Err() != nil {
-		return "", false
+		return codexForkLineage{}
 	}
 	f, err := openCodexRolloutLines(childPath)
 	if err != nil {
-		return "", false
+		return codexForkLineage{}
 	}
 	defer f.Close()
 
+	var lineage codexForkLineage
 	sessionID := ""
 	parentID := ""
 	resolutionNeeded := false
@@ -2691,7 +2828,7 @@ func codexReplayParentIDContext(
 	scanner.Buffer(make([]byte, 0, 64*1024), maxLineSize)
 	for scanner.Scan() {
 		if ctx.Err() != nil {
-			return "", false
+			return codexForkLineage{}
 		}
 		line := strings.TrimSpace(scanner.Text())
 		if !gjson.Valid(line) {
@@ -2702,6 +2839,7 @@ func codexReplayParentIDContext(
 		}
 		payload := gjson.Get(line, "payload")
 		id := payload.Get("id").Str
+		first := sessionID == ""
 		if !codexAcceptSessionMetaID(&sessionID, id) {
 			// Copied parent metadata proves replay only when the owning
 			// header already declared that parent. Its lineage is foreign.
@@ -2711,6 +2849,13 @@ func codexReplayParentIDContext(
 			continue
 		}
 		forkedFromID := strings.TrimSpace(payload.Get("forked_from_id").Str)
+		if first {
+			lineage.forkedFrom = strings.Clone(forkedFromID)
+			base := strings.TrimSpace(payload.Get("history_base.thread_id").Str)
+			if forkedFromID != "" && !codexForkBaseOwn(payload, id, base, forkedFromID) {
+				lineage.usageBase = strings.Clone(base)
+			}
+		}
 		if forkedFromID != "" {
 			parentID = forkedFromID
 			resolutionNeeded = true
@@ -2721,10 +2866,33 @@ func codexReplayParentIDContext(
 			continue
 		}
 	}
-	if scanner.Err() != nil || parentID == "" || !resolutionNeeded {
-		return "", false
+	if scanner.Err() != nil {
+		return codexForkLineage{}
 	}
-	return strings.Clone(parentID), true
+	if parentID != "" && resolutionNeeded {
+		lineage.parentID = strings.Clone(parentID)
+	}
+	return lineage
+}
+
+// CodexForkUsageNextAncestor returns the thread whose files must be read
+// next to reach base, given every file of thread, mirroring the parser's
+// ancestor walk. It returns "" once a file holds base or the chain ends.
+func CodexForkUsageNextAncestor(ctx context.Context, base, thread string, threadPaths []string) string {
+	if base == "" {
+		return ""
+	}
+	next := ""
+	for _, path := range threadPaths {
+		key := CodexSessionUUIDFromFilename(filepath.Base(path))
+		if codexRolloutMatchesBase(key, thread, base) {
+			return ""
+		}
+		if key == thread {
+			next = codexScanForkLineage(ctx, path).forkedFrom
+		}
+	}
+	return next
 }
 
 // parseSessionSnapshot parses exactly the raw-size snapshot captured from f.
@@ -2781,6 +2949,22 @@ func codexForkBaseInherited(payload gjson.Result, base, forkedFromID string) boo
 	cutoff := payload.Get("forked_from_ordinal_exclusive")
 	end := payload.Get("history_base.end_ordinal_exclusive")
 	return cutoff.Exists() && end.Exists() && cutoff.Int() == end.Int()
+}
+
+// codexForkBaseOwn reports whether a fork's history_base is known to name
+// the thread's own rollout: its original file, or an earlier page whose end
+// lies past the recorded fork cutoff. Unlike codexForkBaseInherited, a base
+// without a recorded cutoff isn't classed as own history.
+func codexForkBaseOwn(payload gjson.Result, sessionID, base, forkedFromID string) bool {
+	if base == "" || base == forkedFromID {
+		return false
+	}
+	if base == sessionID {
+		return true
+	}
+	cutoff := payload.Get("forked_from_ordinal_exclusive")
+	end := payload.Get("history_base.end_ordinal_exclusive")
+	return cutoff.Exists() && end.Exists() && cutoff.Int() != end.Int()
 }
 
 // codexRevertPageThreadID resolves the thread a revert page belongs to. Codex
@@ -2885,15 +3069,10 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	inode, device := sourceFileIdentityForFile(f, info)
 	changeTime, _ := codexIndexChangeTimeForFile(f, info)
 	safe := false
-	// A snapshot that ends while the fork replay gate is still active
-	// contains only replayed parent history so far. Persisting a cursor
-	// here would resume past session_meta with the gate dropped, and the
-	// remaining replayed parent records would be imported as child
-	// content. Refuse the checkpoint until a genuine child turn opens the
-	// gate; the file then reparses authoritatively and earns its cursor.
-	// A compressed rollout never earns one: its stored size is the
-	// compressed file's, which is no offset into the plain bytes.
-	if !snapshot.Compressed && !b.forkGate.active && !b.pendingCallsOverflow && !b.checkpointUnsafe {
+	// Fork usage boundaries and parent history are needed until the first
+	// count is classified. An active replay gate also needs a prefix rescan.
+	// Compressed source sizes are not offsets into decoded bytes either.
+	if !snapshot.Compressed && !b.forkGate.active && (b.historyBase == "" || b.forkedFromID == "" || b.lastTokenCountSeen) && !b.pendingCallsOverflow && !b.checkpointUnsafe {
 		if safeCheck, safeErr := codexSafeResumeOffsetFile(
 			f, info.Size(),
 		); safeErr == nil && safeCheck {
@@ -3007,7 +3186,7 @@ func (p *codexProvider) parseCodexSessionSnapshotStreaming(
 	}
 
 	if b.forkGate.lineagePositive {
-		sess.CodexFork = &CodexForkInfo{ParentID: b.forkGate.parentSessionID, Resolved: b.forkGate.resolvedOnce, ParentTurns: b.parentTurnIDs, TurnContexts: b.sourceTurnContexts}
+		sess.CodexFork = &CodexForkInfo{ParentID: b.forkGate.parentSessionID, Resolved: b.forkGate.resolvedOnce, ParentTurns: b.parentHistory.turnIDs, TurnContexts: b.sourceTurnContexts, InheritedUsage: b.inheritedUsage}
 	}
 	if err := accumulateMessageTokenUsageContext(ctx, sess, msgs); err != nil {
 		return nil, nil, codexCursorState{}, false, nil, "", "", err
@@ -3314,6 +3493,11 @@ func seedCodexIncrementalStateFromReader(ctx context.Context, agent AgentType,
 	if b.checkpointUnsafe {
 		return codexIncrementalSeed{}, needsFullParse(errCodexIncrementalNeedsFullParse, "unsafe checkpoint")
 	}
+	// Recorded boundaries and parent history are needed for the first child
+	// count. Counts seen during replay are cleared when the gate opens.
+	if b.historyBase != "" && b.forkedFromID != "" && (!b.lastTokenCountSeen || b.forkGate.active) {
+		return codexIncrementalSeed{}, needsFullParse(errCodexIncrementalNeedsFullParse, "Codex fork source")
+	}
 	if sink.hadReservation {
 		// ReserveOrdinal may later be claimed without materializing a message,
 		// so a constant-memory prefix scan cannot prove final coordinates.
@@ -3360,6 +3544,15 @@ func readCodexJSONLFromContext(
 	offset int64,
 	fn func(line string),
 ) (consumed int64, err error) {
+	return readCodexJSONLFromPositionContext(ctx, path, offset, func(line string, _ int64) { fn(line) })
+}
+
+func readCodexJSONLFromPositionContext(
+	ctx context.Context,
+	path string,
+	offset int64,
+	fn func(line string, end int64),
+) (consumed int64, err error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
@@ -3372,7 +3565,7 @@ func readCodexJSONLFromContext(
 		return 0, fmt.Errorf("read %s: a compressed rollout has no byte offset %d", path, offset)
 	}
 	if snapshot.Compressed {
-		consumed, err = readCodexJSONLReaderContext(ctx, snapshot.Reader, fn)
+		consumed, err = readCodexJSONLReaderPositionContext(ctx, snapshot.Reader, fn)
 		if err != nil && !errors.Is(err, errCodexIncrementalNeedsFullParse) {
 			return consumed, err
 		}
@@ -3383,7 +3576,10 @@ func readCodexJSONLFromContext(
 		}
 		return consumed, err
 	}
-	return readCodexJSONLSectionContext(ctx, snapshot.File, offset, snapshot.Source.Size(), fn)
+	if offset < 0 || snapshot.Source.Size() < offset {
+		return 0, fmt.Errorf("invalid codex JSONL section [%d,%d)", offset, snapshot.Source.Size())
+	}
+	return readCodexJSONLReaderPositionContext(ctx, io.NewSectionReader(snapshot.File, offset, snapshot.Source.Size()-offset), fn)
 }
 
 // readCodexJSONLSectionContext applies the conservative Codex JSONL rules to
@@ -3419,6 +3615,14 @@ func readCodexJSONLReaderContext(
 	r io.Reader,
 	fn func(line string),
 ) (consumed int64, err error) {
+	return readCodexJSONLReaderPositionContext(ctx, r, func(line string, _ int64) { fn(line) })
+}
+
+func readCodexJSONLReaderPositionContext(
+	ctx context.Context,
+	r io.Reader,
+	fn func(line string, end int64),
+) (consumed int64, err error) {
 	lr := newLineReaderContext(ctx, r, maxLineSize)
 	defer releaseLineReader(lr)
 	for {
@@ -3436,7 +3640,7 @@ func readCodexJSONLReaderContext(
 			break
 		}
 		if gjson.Valid(line) {
-			fn(line)
+			fn(line, lr.bytesRead)
 			consumed = lr.bytesRead
 		}
 	}

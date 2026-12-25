@@ -257,11 +257,10 @@ Running `agentsview serve`:
 1. Discovers and syncs sessions from all
    [supported agents](/docs/configuration/#session-discovery).
 1. Starts watching session directories for changes.
-1. Launches the web UI at `http://127.0.0.1:8080`.
+1. Serves the web UI and prints its URL, usually `http://127.0.0.1:8080`.
 
-Open `http://127.0.0.1:8080` in your browser. Pass `--no-browser` to disable
-automatic browser launch. Alternatively, start the same server in the background
-so it can keep running after your shell exits:
+Open the printed URL in your browser. Alternatively, start the same
+server in the background so it can keep running after your shell exits:
 
 ```bash
 agentsview daemon start
@@ -314,7 +313,6 @@ Override the default port or host with flags:
 ```bash
 agentsview serve --port 9090
 agentsview serve --host 0.0.0.0 --port 3000
-agentsview serve --no-browser  # Disable browser auto-open
 agentsview serve --background --no-sync  # One-off flag-driven background run
 ```
 

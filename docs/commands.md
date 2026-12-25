@@ -621,10 +621,10 @@ ______________________________________________________________________
 
 Manage the writable SQLite server, which runs the web UI, API, session sync,
 and file watchers in a single process. `daemon start` launches the same server
-as `serve --background`, using your saved configuration and without opening a
-browser. You do not need a separate `serve` command. Unlike
-`serve --background`, which exits after `daemon_idle_timeout` when idle,
-`daemon start` stays running until you run `daemon stop`.
+as `serve --background`, using your saved configuration. You do not need a
+separate `serve` command. Unlike `serve --background`, which exits after
+`daemon_idle_timeout` when idle, `daemon start` stays running until you run
+`daemon stop`.
 
 ```bash
 agentsview daemon start
@@ -704,8 +704,9 @@ ______________________________________________________________________
 
 Start the HTTP server with the embedded web UI, session sync, and file watchers
 in the foreground. Unless you pass `--background`, the server stays attached to
-your terminal until you press `Ctrl+C`. This is the same writable server that
-`agentsview daemon` manages; the web UI and sync share one lifecycle.
+your terminal until you press `Ctrl+C`. Open the URL it prints to
+use the web UI. This is the same writable server that `agentsview daemon`
+manages; the web UI and sync share one lifecycle.
 
 Foreground `serve` first replaces a same-version nonpersistent background daemon.
 `serve` reuses or replaces an existing local writable daemon according to the
@@ -731,7 +732,7 @@ Running plain `agentsview` prints help instead of launching the web UI.
 | ------------------- | ------------------ | -------------------------------------------------------- |
 | `--host`            | `127.0.0.1`        | Host to bind to                                          |
 | `--port`            | `8080`             | Explicit nonzero port must be free; `0` selects any      |
-| `--no-browser`      | `false`            | Don't open browser on startup                            |
+| `--no-browser`      | `false`            | No effect; `serve` never opens a browser                 |
 | `--no-sync`         | `false`            | Disable initial, watched, and periodic sync              |
 | `--no-update-check` | `false`            | Disable automatic update checks                          |
 | `--require-auth`    | `false`            | Require a bearer token for API requests                  |
@@ -770,7 +771,6 @@ proxy flags, see [Remote Access](/docs/remote-access/).
 ```bash
 agentsview serve                                # defaults
 agentsview serve --port 9090                    # custom port
-agentsview serve --no-browser                   # disable browser auto-open
 agentsview serve --background                   # start managed background server
 agentsview serve --replace                      # replace an existing daemon
 agentsview serve --public-url https://agents.example.com
@@ -1710,6 +1710,9 @@ agentsview source cursor sync-usage [flags]
 | `--page-size` | `100`         | Events requested per Cursor API page |
 | `--email`     | config        | Filter by Cursor team member email   |
 | `--user-id`   | config        | Filter by Cursor team member user ID |
+
+A blank `--email ""` or `--user-id ""` clears both configured member filters and
+fetches the whole organization, unless the other flag names a member.
 
 Cursor allows 60 requests per minute to this API per team, shared across every
 tool using the team's admin keys. The command spaces requests, including
@@ -3539,7 +3542,7 @@ agentsview help
 | `AGENTSVIEW_MODE`                     |                                                                                 | `serve` or `pg-serve`; turns on the [container deployment](/docs/configuration/#container-deployment) variables |
 | `AGENTSVIEW_HOST`                     |                                                                                 | Listener address under `AGENTSVIEW_MODE`; non-loopback needs authentication                                     |
 | `AGENTSVIEW_REQUIRE_AUTH`             |                                                                                 | Require bearer authentication under `AGENTSVIEW_MODE`                                                           |
-| `AGENTSVIEW_NO_BROWSER`               |                                                                                 | Do not open a browser under `AGENTSVIEW_MODE`                                                                   |
+| `AGENTSVIEW_NO_BROWSER`               |                                                                                 | No effect; the server never opens a browser. Must be a boolean when `AGENTSVIEW_MODE` is set                    |
 | `AGENTSVIEW_AUTH_TOKEN_FILE`          |                                                                                 | Bearer token file under `AGENTSVIEW_MODE`; overrides `auth_token` in `config.toml`                              |
 | `AGENTSVIEW_SKILLS_SERVER`            |                                                                                 | Remote daemon URL baked into `skills install` examples; not a default for `session` commands                    |
 | `AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE` |                                                                                 | Token file path baked into `skills install` examples with `AGENTSVIEW_SKILLS_SERVER`                            |
