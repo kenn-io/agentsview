@@ -236,7 +236,6 @@
                   {@html renderMarkdown(pin.content, {
                     renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
                     fileLinksAsText: true,
-                    alerts: true,
                   })}
                 </div>
               {:else}
@@ -421,9 +420,6 @@
   .pin-content-full :global(p:last-child),
   .pin-content-full :global(p:has(+ .kit-scrollbar)) {
     margin-bottom: 0;
-  }
-  .pin-content-full :global(.kit-markdown-alert__title + p) {
-    margin-top: 0;
   }
   .pin-content-full :global(code) {
     font-family: var(--font-mono);

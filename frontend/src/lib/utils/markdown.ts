@@ -1049,10 +1049,11 @@ function escapeCustomXmlTags(text: string, markdownParser: Marked): MarkdownToke
 
 export interface MarkdownRenderOptions {
   renderUnknownXmlBlocksAsPreformatted?: boolean;
-  /** Show links that name files as plain code instead of links. */
+  /**
+   * Show links that name files as plain code instead of links, and GitHub alert
+   * quotes such as `> [!NOTE]` as callouts.
+   */
   fileLinksAsText?: boolean;
-  /** Show GitHub alert quotes such as `> [!NOTE]` as callouts. */
-  alerts?: boolean;
 }
 
 function showFileLinksAsText(html: string): string {
@@ -1070,16 +1071,14 @@ export function renderMarkdown(text: string, options: MarkdownRenderOptions = {}
   const renderUnknownXmlBlocksAsPreformatted =
     options.renderUnknownXmlBlocksAsPreformatted === true;
   const fileLinksAsText = options.fileLinksAsText === true;
-  const alerts = options.alerts === true;
-  const modeIndex =
-    (renderUnknownXmlBlocksAsPreformatted ? 1 : 0) + (fileLinksAsText ? 2 : 0) + (alerts ? 4 : 0);
+  const modeIndex = (renderUnknownXmlBlocksAsPreformatted ? 1 : 0) + (fileLinksAsText ? 2 : 0);
   const cached = cache.get(text)?.[modeIndex];
   if (cached !== undefined) return cached;
 
   const resolvedText = resolveAssetURLs(text);
   const markdownParser = renderUnknownXmlBlocksAsPreformatted ? preformattedParser : parser;
   const resolved = escapeCustomXmlTags(resolvedText, markdownParser);
-  if (alerts) applyMarkdownAlerts(resolved);
+  if (fileLinksAsText) applyMarkdownAlerts(resolved);
   const html = markdownParser.parser(resolved) as string;
   const safe = DOMPurify.sanitize(fileLinksAsText ? showFileLinksAsText(html) : html);
 

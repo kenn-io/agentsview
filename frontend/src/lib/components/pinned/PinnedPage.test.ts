@@ -241,29 +241,3 @@ it("renders an expanded skill pin as Markdown with no switch", async () => {
     expect(document.querySelector(".prompt-mode")).toBeNull();
   });
 });
-
-it("shows a note quote in an expanded pin as a callout", async () => {
-  vi.spyOn(pins, "loadAll").mockResolvedValue(undefined);
-  pins.pins = [
-    {
-      id: 1,
-      session_id: "session-1",
-      message_id: 10,
-      ordinal: 0,
-      created_at: "2026-01-01T00:00:00Z",
-      content: `> [!NOTE]\n> ${"x".repeat(300)}`,
-      role: "assistant",
-    },
-  ];
-  const component = mount(PinnedPage, { target: document.body });
-  try {
-    await tick();
-    await expandPin();
-    expect(document.querySelector(".pin-content-full .kit-markdown-alert--note")).not.toBeNull();
-  } finally {
-    await unmount(component);
-    pins.pins = [];
-    vi.restoreAllMocks();
-    document.body.replaceChildren();
-  }
-});

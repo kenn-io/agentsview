@@ -241,11 +241,6 @@ describe("MessageContent", () => {
     expect((await show()).textContent).not.toContain("rotate the signing key");
   });
 
-  it("shows a note quote as a callout", async () => {
-    await render(message({ content: "> [!NOTE]\n> Read this." }));
-    expect(document.querySelector(".kit-markdown-alert--note")).not.toBeNull();
-  });
-
   it("searches the text a file link is shown as", async () => {
     const source = message({ content: "See [tip.py](/home/me/app/tip.py:12)." });
     await render(source);

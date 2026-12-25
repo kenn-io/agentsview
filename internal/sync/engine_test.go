@@ -24,6 +24,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
@@ -13055,4 +13056,319 @@ func TestClaudeLocalCommandOutcome(t *testing.T) {
 			assert.Equal(t, 100, *s.HealthScore)
 		})
 	}
+}
+
+func qwenPawHistoryFixture(t *testing.T, blocked ...string) (*db.DB, func(string) []db.Message) {
+	t.Helper()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "default", "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	e := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {root}}, Machine: "local",
+		BlockedResultCategories: blocked,
+	})
+	const id = "qwenpaw:default:chat"
+	save := func(data string) []db.Message {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "chat.json"), []byte(data), 0o600))
+		e.SyncAll(ctx, nil)
+		msgs, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		return msgs
+	}
+	t.Cleanup(e.Close)
+
+	return database, save
+}
+
+func TestQwenPawConvertedHistory(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, save := qwenPawHistoryFixture(t)
+	const id = "qwenpaw:default:chat"
+	msgs := save(`{"agent":{"memory":{"content":[
+		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"continue"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"a","name":"read_file"}]},[]],
+		[{"role":"user","timestamp":"2026-05-04 10:00:01","content":[{"type":"file","filename":"a.pdf","source":{"type":"url","url":"/a.pdf"}},{"type":"text","text":"continue"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"b","name":"read_file"}]},[]],
+		[{"role":"user","timestamp":"2026-05-04 10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"first"}]},[]],
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:03","content":[{"type":"text","text":"sec\u0000ond"}]},[]]
+	]}}}`)
+	require.Len(t, msgs, 7)
+	_, err := database.PinMessage(ctx, id, msgs[2].ID, nil)
+	require.NoError(t, err)
+	_, err = database.PinMessage(ctx, id, msgs[3].ID, nil)
+	require.NoError(t, err)
+	const window = `{"agent":{"state":{"context":[
+		{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:01","content":[{"type":"text","text":"File 'a.pdf' is available at: /a.pdf"},{"type":"text","text":"continue"}]},
+		{"id":"call","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{}"}]},
+		{"id":"result","name":"user","role":"assistant","created_at":"2026-05-04T10:00:02","content":[{"type":"text","text":"done"},{"type":"tool_result","id":"b","output":"full output"}]},
+		{"id":"next","role":"assistant","content":[{"type":"tool_call","id":"c","name":"read_file"}]},
+		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:03","content":[{"type":"text","text":"sec\u0000ond"}]}
+	]}}}`
+	for _, data := range []string{window, strings.Replace(window, "full output", "[scroll folded] old tool result content cleared", 1), `{"agent":{"state":{"context":[]}}}`} {
+		msgs = save(data)
+		require.Len(t, msgs, 8)
+		assert.Equal(t, "call", msgs[3].SourceUUID)
+		assert.Equal(t, "prompt", msgs[2].SourceUUID)
+	}
+	msgs = save(`{"agent":{"state":{"context":[{"id":"again","role":"user","created_at":"2026-05-04T10:00:04","content":[{"type":"text","text":"continue"}]}]}}}`)
+	require.Len(t, msgs, 9)
+	for i, content := range []string{"continue", "", "File 'a.pdf' is available at: /a.pdf\ncontinue", "", "done", "first", "", "second", "continue"} {
+		assert.Equal(t, i, msgs[i].Ordinal)
+		assert.Equal(t, content, msgs[i].Content)
+	}
+	require.Len(t, msgs[1].ToolCalls, 1)
+	require.Len(t, msgs[3].ToolCalls, 1)
+	assert.Equal(t, "a", msgs[1].ToolCalls[0].ToolUseID)
+	assert.Equal(t, "b", msgs[3].ToolCalls[0].ToolUseID)
+	assert.Equal(t, "full output", msgs[3].ToolCalls[0].ResultContent)
+	assert.Equal(t, "next", msgs[6].SourceUUID)
+	assert.Equal(t, "reply", msgs[7].SourceUUID)
+	pins, err := database.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 2)
+	assert.ElementsMatch(t, []int64{msgs[2].ID, msgs[3].ID}, []int64{pins[0].MessageID, pins[1].MessageID})
+}
+
+func TestQwenPawConvertedHistoryUsageOnly(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database := openTestDB(t)
+	root := t.TempDir()
+	dir := filepath.Join(root, "default", "sessions")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	e := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {root}},
+		Machine:   "local", ArchiveContent: config.ArchiveContentUsage,
+	})
+	t.Cleanup(e.Close)
+	const id = "qwenpaw:default:chat"
+	for _, data := range []string{
+		`{"agent":{"memory":{"content":[
+			[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"read"}]},[]],
+			[{"role":"assistant","timestamp":"2026-05-04 10:00:01","content":[{"type":"tool_use","id":"a","name":"read_file"}]},[]]
+		]}}}`,
+		`{"agent":{"state":{"context":[
+			{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"read"}]},
+			{"id":"call","role":"assistant","created_at":"2026-05-04T10:00:01","content":[{"type":"tool_call","id":"a","name":"read_file","input":"{}"}]}
+		]}}}`,
+		`{"agent":{"state":{"context":[]}}}`,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "chat.json"), []byte(data), 0o600))
+		e.SyncAll(ctx, nil)
+		session, err := database.GetSession(ctx, id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, 2, session.MessageCount)
+		assert.Equal(t, 1, session.UserMessageCount)
+		msgs, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, msgs, 1)
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "chat.json"), []byte(`{"agent":{"state":{"context":[
+		{"id":"again","role":"user","created_at":"2026-05-04T10:00:02","content":[{"type":"text","text":"again"}]},
+		{"id":"auto","role":"user","metadata":{"qwenpaw_tag":"auto_continue"},"created_at":"2026-05-04T10:00:03","content":[]}
+	]}}}`), 0o600))
+	e.SyncAll(ctx, nil)
+	session, err := database.GetSession(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, session)
+	assert.Equal(t, 4, session.MessageCount)
+	assert.Equal(t, 2, session.UserMessageCount)
+}
+
+func TestQwenPawConvertedHistoryPrefersExactMatch(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	database, save := qwenPawHistoryFixture(t)
+	const id = "qwenpaw:default:chat"
+	msgs := save(`{"agent":{"memory":{"content":[
+		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"yes"}]},[]],
+		[{"role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"yes\nplease"}]},[]]
+	]}}}`)
+	require.Len(t, msgs, 2)
+	_, err := database.PinMessage(ctx, id, msgs[1].ID, nil)
+	require.NoError(t, err)
+	msgs = save(`{"agent":{"state":{"context":[
+		{"id":"prompt","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"yes\nplease"}]}
+	]}}}`)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "yes", msgs[0].Content)
+	assert.Equal(t, "prompt", msgs[1].SourceUUID)
+	pins, err := database.ListPinnedMessages(ctx, id, "")
+	require.NoError(t, err)
+	require.Len(t, pins, 1)
+	assert.Equal(t, msgs[1].ID, pins[0].MessageID)
+}
+
+func TestQwenPawDistinctIDsAfterClear(t *testing.T) {
+	t.Parallel()
+	for name, id := range map[string]string{"with ID": "old", "without ID": ""} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, save := qwenPawHistoryFixture(t)
+			require.Len(t, save(`{"agent":{"memory":{"content":[
+				[{"id":"`+id+`","role":"user","timestamp":"2026-05-04 10:00:00","content":[{"type":"text","text":"hello"}]},[]]
+			]}}}`), 1)
+			save(`{"agent":{"state":{"context":[]}}}`)
+			msgs := save(`{"agent":{"state":{"context":[
+				{"id":"new","role":"user","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"hello\nnew"}]}
+			]}}}`)
+			require.Len(t, msgs, 2)
+			assert.Equal(t, id, msgs[0].SourceUUID)
+			assert.Equal(t, "new", msgs[1].SourceUUID)
+		})
+	}
+}
+
+func TestQwenPawConvertedHistoryKeepsThinkingWithoutID(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t)
+	require.Len(t, save(`{"agent":{"memory":{"content":[
+		[{"role":"assistant","timestamp":"2026-05-04 10:00:00","content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":"done"}]},[]]
+	]}}}`), 1)
+	msgs := save(`{"agent":{"state":{"context":[
+		{"id":"reply","role":"assistant","created_at":"2026-05-04T10:00:00","content":[{"type":"text","text":"done"}]}
+	]}}}`)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "reply", msgs[0].SourceUUID)
+	assert.Equal(t, "plan", msgs[0].ThinkingText)
+	assert.True(t, msgs[0].HasThinking)
+}
+
+func TestQwenPawBlockedToolOutputCompletesLater(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t, "Read")
+	const call = `{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file"}]}`
+	require.Len(t, save(`{"agent":{"state":{"context":[`+call+`]}}}`), 1)
+	msgs := save(`{"agent":{"state":{"context":[` + call + `,
+		{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"full output"}]}
+	]}}}`)
+	require.NotEmpty(t, msgs)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	assert.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("full output"), msgs[0].ToolCalls[0].ResultContentLength)
+
+	msgs = save(`{"agent":{"state":{"context":[` + call + `,
+		{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"[scroll folded] old tool result content cleared"}]}
+	]}}}`)
+	require.Len(t, msgs[0].ToolCalls, 1)
+	assert.Empty(t, msgs[0].ToolCalls[0].ResultContent)
+	assert.Equal(t, len("full output"), msgs[0].ToolCalls[0].ResultContentLength)
+}
+
+func TestQwenPawToolOutputGrows(t *testing.T) {
+	t.Parallel()
+	_, save := qwenPawHistoryFixture(t)
+	const window = `{"agent":{"state":{"context":[
+		{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file"}]},
+		{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"first"}]}
+	]}}}`
+	for _, output := range []string{"[scroll folded] old tool result content cleared", "first", "first line and more"} {
+		msgs := save(strings.Replace(window, "first", output, 1))
+		require.NotEmpty(t, msgs)
+		require.Len(t, msgs[0].ToolCalls, 1)
+		assert.Equal(t, output, msgs[0].ToolCalls[0].ResultContent)
+	}
+}
+
+func TestQwenPawResyncRestoresHiddenToolContent(t *testing.T) {
+	t.Parallel()
+	transcripts := EngineConfig{ArchiveContent: config.ArchiveContentTranscripts}
+	for name, tc := range map[string]struct {
+		first EngineConfig
+		// compacted is the output the source holds at the resync.
+		compacted string
+	}{
+		"unblocked tool":                    {first: EngineConfig{BlockedResultCategories: []string{"Read"}}},
+		"transcripts to full":               {first: transcripts},
+		"transcripts to full after folding": {first: transcripts, compacted: "[scroll folded]"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			path := filepath.Join(t.TempDir(), "sessions.db")
+			root := t.TempDir()
+			write := func(output string) {
+				dbtest.WriteTestFile(t, filepath.Join(root, "default", "sessions", "chat.json"), []byte(`{"agent":{"state":{"context":[
+					{"id":"call","role":"assistant","content":[{"type":"tool_call","id":"b","name":"read_file","input":"{\"path\":\"a\"}"}]},
+					{"id":"result","role":"assistant","content":[{"type":"tool_result","id":"b","output":"`+output+`"}]}
+				]}}}`))
+			}
+			write("full output")
+			sync := func(cfg EngineConfig, run func(*Engine)) db.ToolCall {
+				t.Helper()
+				cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentQwenPaw: {root}}
+				cfg.Machine = "local"
+				// A new handle per run, as after a restart with changed settings.
+				database, err := db.Open(ctx, path)
+				require.NoError(t, err)
+				defer database.Close()
+				e := NewEngine(ctx, database, cfg)
+				defer e.Close()
+				run(e)
+				msgs, err := database.GetAllMessages(ctx, "qwenpaw:default:chat")
+				require.NoError(t, err)
+				require.NotEmpty(t, msgs)
+				require.Len(t, msgs[0].ToolCalls, 1)
+				return msgs[0].ToolCalls[0]
+			}
+			hidden := sync(tc.first, func(e *Engine) { e.SyncAll(ctx, nil) })
+			require.Empty(t, hidden.ResultContent)
+			require.Equal(t, len("full output"), hidden.ResultContentLength)
+
+			want := "full output"
+			if tc.compacted != "" {
+				write(tc.compacted)
+				// Transcript-only storage kept the length but not the output.
+				want = ""
+			}
+			call := sync(EngineConfig{}, func(e *Engine) {
+				require.False(t, e.ResyncAll(ctx, nil).Aborted)
+			})
+			assert.Equal(t, want, call.ResultContent)
+			assert.Equal(t, len("full output"), call.ResultContentLength)
+			assert.JSONEq(t, `{"path":"a"}`, call.InputJSON)
+		})
+	}
+}
+
+func TestQwenPawResyncPreparesSavedHistoriesAlone(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	chats := []string{"one", "two", "three"}
+	write := func(context string) {
+		for _, chat := range chats {
+			dbtest.WriteTestFile(t, filepath.Join(root, "default", "sessions", chat+".json"),
+				[]byte(`{"agent":{"state":{"context":[`+context+`]}}}`))
+		}
+	}
+	database, err := db.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { database.Close() })
+	e := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentQwenPaw: {root}},
+		Machine:   "local",
+	})
+	t.Cleanup(e.Close)
+
+	older := `{"id":"old","role":"user","content":[{"type":"text","text":"older"}]},`
+	newer := `{"id":"new","role":"user","content":[{"type":"text","text":"newer"}]}`
+	write(older + newer)
+	e.SyncAll(ctx, nil)
+	write(newer)
+	require.False(t, e.ResyncAll(ctx, nil).Aborted)
+
+	for _, chat := range chats {
+		msgs, err := database.GetAllMessages(ctx, "qwenpaw:default:"+chat)
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+	}
+	// A session prepared alone is written before the next one loads its history.
+	assert.EqualValues(t, len(chats), e.phaseStats.Batches.Load())
 }

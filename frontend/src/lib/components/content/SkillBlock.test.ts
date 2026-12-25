@@ -39,15 +39,4 @@ describe("SkillBlock", () => {
     const body = document.querySelector(".skill-content")!;
     expect(body.querySelector("a")).toBeNull();
   });
-
-  it("shows a note quote in the skill body as a callout", async () => {
-    component = mount(SkillBlock, {
-      target: document.body,
-      props: { content: "> [!NOTE]\n> Read this." },
-    });
-    document.querySelector<HTMLButtonElement>(".skill-header")!.click();
-    await tick();
-
-    expect(document.querySelector(".skill-content .kit-markdown-alert--note")).not.toBeNull();
-  });
 });

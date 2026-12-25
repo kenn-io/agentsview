@@ -54,8 +54,8 @@ function renderedText(content: string, options: MarkdownRenderOptions): string {
   const cache = markdownText[options.renderUnknownXmlBlocksAsPreformatted ? 1 : 0]!;
   const cached = cache.get(content);
   if (cached !== undefined) return cached;
-  // Text and skill blocks show file links as text and alerts as callouts, so index the same output.
-  const html = renderMarkdown(content, { ...options, fileLinksAsText: true, alerts: true });
+  // Text and skill blocks render file links as text, so index the same output.
+  const html = renderMarkdown(content, { ...options, fileLinksAsText: true });
   const root = new DOMParser().parseFromString(html, "text/html");
   const text = domText(root.body);
   cache.set(content, text);

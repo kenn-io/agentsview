@@ -389,7 +389,6 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
             {@html renderMarkdown(segment.content, {
               renderUnknownXmlBlocksAsPreformatted: ui.renderUnknownXmlBlocksAsPreformatted,
               fileLinksAsText: true,
-              alerts: true,
             })}
           </div>
         {/if}
@@ -515,7 +514,6 @@ import type { DbMessage as Message } from "../../api/generated/index.js";
   .markdown :global(p) { margin: 0.5em 0; }
   .markdown :global(p:first-child) { margin-top: 0; }
   .markdown :global(p:last-child) { margin-bottom: 0; }
-  .markdown :global(.kit-markdown-alert__title + p) { margin-top: 0; }
   .markdown :global(h1), .markdown :global(h2), .markdown :global(h3),
   .markdown :global(h4), .markdown :global(h5), .markdown :global(h6) { margin: 0.8em 0 0.4em; line-height: 1.3; font-weight: 600; }
   .markdown :global(h1) { font-size: 1.35em; }

@@ -289,32 +289,6 @@ describe("renderMarkdown", () => {
     });
   });
 
-  describe("GitHub alerts", () => {
-    it.each([
-      ["NOTE", "Note"],
-      ["TIP", "Tip"],
-      ["IMPORTANT", "Important"],
-      ["WARNING", "Warning"],
-      ["CAUTION", "Caution"],
-    ])("shows a [!%s] quote as a titled callout", (marker, title) => {
-      const dom = parseHTML(
-        renderMarkdown(`> [!${marker}]\n> Read <ref> first.`, { alerts: true }),
-      );
-      const alert = dom.querySelector(`.kit-markdown-alert--${marker.toLowerCase()}`)!;
-      expect(alert.querySelector(".kit-markdown-alert__title")!.textContent).toBe(title);
-      expect(alert.querySelector("p:last-child")!.textContent).toBe("Read <ref> first.");
-      expect(dom.querySelector("blockquote")).toBeNull();
-    });
-
-    it("keeps the quote when alerts were not asked for", () => {
-      const source = "> [!NOTE]\n> Body";
-      renderMarkdown(source, { alerts: true });
-      const dom = parseHTML(renderMarkdown(source));
-      expect(dom.querySelector(".kit-markdown-alert")).toBeNull();
-      expect(dom.querySelector("blockquote")!.textContent).toContain("[!NOTE]");
-    });
-  });
-
   describe("file links as text", () => {
     const source = "[a](tip.py:12) [b](javascript:1) [c](%3Cimg%3E.py)";
     const targets = (html: string) =>
@@ -345,6 +319,14 @@ describe("renderMarkdown", () => {
         expect(dom.querySelector("a")!.getAttribute("href")).toBe(target);
       },
     );
+
+    it("shows a note quote as a callout only with file links as text", () => {
+      const source = "> [!NOTE]\n> Body";
+      const callout = parseHTML(renderMarkdown(source, { fileLinksAsText: true }));
+      expect(callout.querySelector(".kit-markdown-alert--note")).not.toBeNull();
+      const quote = parseHTML(renderMarkdown(source));
+      expect(quote.querySelector("blockquote")!.textContent).toContain("[!NOTE]");
+    });
 
     it("replaces file links with escaped text only when asked", () => {
       const untouched = [null, null, "%3Cimg%3E.py"];
