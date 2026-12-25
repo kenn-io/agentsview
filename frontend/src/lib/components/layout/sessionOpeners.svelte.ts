@@ -54,11 +54,7 @@ export class SessionOpeners {
 
   constructor(getSession: () => Session | undefined) {
     this.getSession = getSession;
-    $effect(() => {
-      // Opening the menu re-reads the list, so a newly installed tool appears.
-      void this.menuOpen;
-      this.readOpeners();
-    });
+    $effect(() => this.readOpeners());
     $effect(() => this.readDirectory());
     $effect(() => () => {
       this.openersRead.cancel();
@@ -109,6 +105,12 @@ export class SessionOpeners {
             (this.sessionDir !== null && !!this.session?.file_path)))),
   );
 
+  // Opening the menu re-reads the list, so a newly installed tool appears.
+  toggleMenu() {
+    this.menuOpen = !this.menuOpen;
+    if (this.menuOpen) this.readOpeners();
+  }
+
   private readOpeners() {
     const signal = this.openersRead.begin();
     OpenersService.getApiV1Openers({ signal })
@@ -116,9 +118,7 @@ export class SessionOpeners {
         if (!this.openersRead.isCurrent(signal)) return;
         this.openers = res.openers;
       })
-      .catch((e) => {
-        if (!isAbortError(e)) this.openers = [];
-      })
+      .catch(() => {}) // A failed read keeps the last list.
       .finally(() => this.openersRead.finish(signal));
   }
 
