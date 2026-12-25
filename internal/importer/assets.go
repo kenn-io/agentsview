@@ -22,24 +22,24 @@ func BuildAssetIndex(exportDir string) AssetIndex {
 
 	// DALL-E generated images.
 	dalleDir := filepath.Join(exportDir, "dalle-generations")
-	scanAssetDir(dalleDir, idx.entries, false)
+	scanAssetDir(dalleDir, idx.entries)
 
 	// User uploads in user-*/ subdirectories.
 	matches, _ := fs.Glob(os.DirFS(filepath.Clean(exportDir)), "user-*")
 	for _, name := range matches {
 		path := filepath.Join(exportDir, name)
 		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			scanAssetDir(path, idx.entries, false)
+			scanAssetDir(path, idx.entries)
 		}
 	}
 
 	// User uploads as loose file-* in the root directory.
-	scanAssetDir(filepath.Clean(exportDir), idx.entries, true)
+	scanAssetFiles(filepath.Clean(exportDir), idx.entries)
 
 	return idx
 }
 
-func scanAssetDir(dir string, entries map[string]string, uploadsOnly bool) {
+func scanAssetDir(dir string, entries map[string]string) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -49,15 +49,31 @@ func scanAssetDir(dir string, entries map[string]string, uploadsOnly bool) {
 			continue
 		}
 		name := f.Name()
-		upload := strings.HasPrefix(name, "file-") || strings.HasPrefix(name, "file_")
-		if uploadsOnly && !upload {
-			continue
-		}
-		indexAsset(entries, dir, name, upload)
+		indexAsset(entries, dir, name)
 	}
 }
 
-func indexAsset(entries map[string]string, dir, name string, upload bool) {
+// scanAssetFiles indexes only file-* and file_* entries in a
+// directory. Used for the root dir where non-asset files exist.
+func scanAssetFiles(dir string, entries map[string]string) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, f := range files {
+		if f.IsDir() {
+			continue
+		}
+		name := f.Name()
+		if !strings.HasPrefix(name, "file-") &&
+			!strings.HasPrefix(name, "file_") {
+			continue
+		}
+		indexAsset(entries, dir, name)
+	}
+}
+
+func indexAsset(entries map[string]string, dir, name string) {
 	prefix := extractAssetPrefix(name)
 	if prefix == "" {
 		return
@@ -65,16 +81,13 @@ func indexAsset(entries map[string]string, dir, name string, upload bool) {
 	path := filepath.Join(dir, name)
 	entries[prefix] = path
 
-	// Uploads append the original filename or "-sanitized" to the ID.
-	// Keep exact matches ahead of these aliases.
-	if !upload {
-		return
-	}
-	const start = len("file-")
-	if i := strings.IndexByte(name[start:], '-'); i > 0 {
-		id := name[:start+i]
-		if _, exists := entries[id]; !exists {
-			entries[id] = path
+	// Uploads can append the original filename or "-sanitized" to the ID.
+	if strings.HasPrefix(name, "file-") || strings.HasPrefix(name, "file_") {
+		if i := strings.IndexByte(name[5:], '-'); i > 0 {
+			id := name[:5+i]
+			if _, exists := entries[id]; !exists {
+				entries[id] = path
+			}
 		}
 	}
 }

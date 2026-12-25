@@ -36,9 +36,15 @@ func TestBuildAssetIndex(t *testing.T) {
 	require.NoError(t, os.WriteFile(family, []byte("family"), 0o644))
 	require.NoError(t, os.WriteFile(photo, []byte("photo"), 0o644))
 
+	// The root is scanned last, so its alias must preserve the exact match.
+	exact := filepath.Join(userDir, "file-X.png")
+	require.NoError(t, os.WriteFile(exact, []byte("exact"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "file-X-name.png"), []byte("alias"), 0o644))
+
 	idx := BuildAssetIndex(dir)
 
 	for pointer, want := range map[string]string{
+		"file-service://file-X":                      exact,
 		"file-service://file-AbC123":                 screenshot,
 		"file-service://file-UmjVvHK3vSEEqHPMWzLzRo": family,
 		"sediment://file_123abc":                     photo,
