@@ -80,7 +80,7 @@ const savedInsight = state.store.items[0]!;
 vi.mock("../../stores/insights.svelte.js", async () => {
   const { SvelteMap } = await import("svelte/reactivity");
   const selected = new SvelteMap<string, unknown>();
-  for (const key of ["selectedTask", "selectedTaskId"]) {
+  for (const key of ["selectedId", "selectedTask", "selectedTaskId"]) {
     Object.defineProperty(state.store, key, {
       get: () => selected.get(key),
       set: (value: unknown) => {
@@ -287,6 +287,7 @@ describe("GeneratedInsightsPanel", () => {
   });
 
   it("generates from the scope retained in the insights store", async () => {
+    router.params = { tab: "generated", insight: "3" };
     component = mount(GeneratedInsightsPanel, { target: document.body });
     await tick();
 
@@ -298,6 +299,21 @@ describe("GeneratedInsightsPanel", () => {
 
     expect(state.store.setType).toHaveBeenCalledWith("llm_canned");
     expect(mocks.generate).toHaveBeenCalledOnce();
+    // A linked report still loading must not replace the run's result.
+    expect(router.params).toEqual({ tab: "generated" });
+  });
+
+  it("keeps the link to the report on screen while generating", async () => {
+    router.params = { tab: "generated", insight: "42" };
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button"))
+      .find((button) => button.textContent?.trim() === "Generate")!
+      .click();
+
+    expect(mocks.generate).toHaveBeenCalledOnce();
+    expect(router.params).toEqual({ tab: "generated", insight: "42" });
   });
 
   it("writes selected reports to the Generated insights deep link", async () => {
@@ -313,6 +329,35 @@ describe("GeneratedInsightsPanel", () => {
 
     expect(mocks.select).toHaveBeenCalledWith(42);
     expect(router.params).toEqual({ tab: "generated", insight: "42" });
+  });
+
+  it.each([
+    ["a new report", 43, { tab: "generated", insight: "43" }],
+    ["a failed generation", null, { tab: "generated" }],
+  ])("moves the link along to %s", async (_, selectedId, params) => {
+    router.params = { tab: "generated", insight: "42" };
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    state.store.selectedId = selectedId;
+    await tick();
+
+    expect(router.params).toEqual(params);
+    expect(mocks.select).not.toHaveBeenCalled();
+  });
+
+  it("opens the linked report when a panel is rebuilt after a newer one was selected", async () => {
+    router.params = { tab: "generated", insight: "42" };
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+    await unmount(component);
+
+    state.store.selectedId = 43;
+    component = mount(GeneratedInsightsPanel, { target: document.body });
+    await tick();
+
+    expect(router.params).toEqual({ tab: "generated", insight: "42" });
+    expect(mocks.select).toHaveBeenCalledWith(42);
   });
 
   it("keeps export, publish, and delete actions available for saved reports", async () => {
