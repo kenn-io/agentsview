@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     Button,
+    foldText,
     overlayScrollbars,
     SearchInput,
     SettingsLayout,
@@ -37,20 +38,13 @@
   let pageElement: HTMLElement;
   const panels = $derived(settingsPanels());
 
-  function normalizeSearchText(value: string): string {
-    return value
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .toLowerCase();
-  }
-
   const categories: SettingsCategory[] = $derived.by(() => {
-    const query = normalizeSearchText(searchQuery.trim());
+    const query = foldText(searchQuery.trim());
     return panels
       .filter(
         (panel) =>
           query === "" ||
-          normalizeSearchText(
+          foldText(
             `${panel.label} ${panel.title} ${panel.group} ${panel.description} ${panel.keywords}`,
           ).includes(query),
       )
