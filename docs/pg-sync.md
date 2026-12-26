@@ -436,6 +436,14 @@ watermark. Later pushes with the same filter set use the scoped watermark.
 When a session moves to a project outside the filter, the next filtered push
 deletes it from PostgreSQL together with its vectors.
 
+A push with `--exclude-projects` or `exclude_projects` also deletes the sessions
+of those projects that you pushed earlier, together with stars, pins, and notes
+added on the dashboard. Sessions from other archives stay. To share a project
+again, push without excluding it; that push sends every session again.
+
+`--projects` does not delete sessions of other projects, so you can push several
+project sets to one target. To stop sharing a project, exclude it.
+
 If the push role has no rights on the vector tables, a push that deletes a
 session leaves its vectors behind and prints a warning. To remove the vectors of
 the active embedding model, repeat the push with `--full` and the same project

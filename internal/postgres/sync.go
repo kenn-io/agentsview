@@ -262,6 +262,8 @@ type Sync struct {
 	// databaseGeneration identifies the exact local database generation that
 	// produced each pushed session and its identity snapshot.
 	databaseGeneration string
+	// removals is the count under removalsPrefix that this push knows of.
+	removals string
 	// fullVectorSessions holds PushOptions.FullVectorSessions for the push
 	// in progress.
 	fullVectorSessions map[string]struct{}

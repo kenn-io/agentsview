@@ -1545,7 +1545,7 @@ func (s *Sync) clearOwnedSessionVectors(ctx context.Context, owner vectorOwnerId
 
 // clearSessionVectorsTx removes every generation's content for an owned
 // session in the same transaction that applies its usage-only projection.
-func clearSessionVectorsTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+func clearSessionVectorsTx(ctx context.Context, tx *sql.Tx, sessionIDs ...string) error {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('vector_documents') IS NOT NULL`).Scan(&exists); err != nil {
 		return err
@@ -1558,12 +1558,12 @@ func clearSessionVectorsTx(ctx context.Context, tx *sql.Tx, sessionID string) er
 		return err
 	}
 	for _, id := range generations {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+vectorChunkTable(id)+` WHERE doc_key IN (SELECT doc_key FROM vector_documents WHERE session_id = $1)`, sessionID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+vectorChunkTable(id)+` WHERE doc_key IN (SELECT doc_key FROM vector_documents WHERE session_id = ANY($1))`, sessionIDs); err != nil {
 			return fmt.Errorf("clearing usage-only vector chunks: %w", err)
 		}
 	}
 	for _, table := range []string{"vector_documents", "vector_push_state"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE session_id = $1`, sessionID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE session_id = ANY($1)`, sessionIDs); err != nil {
 			return fmt.Errorf("clearing usage-only vector content: %w", err)
 		}
 	}
