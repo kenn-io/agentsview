@@ -383,6 +383,8 @@ func New(
 	); err != nil {
 		return nil, err
 	}
+	projects := db.ProjectFilterNames(opts.Projects)
+	excludeProjects := db.ProjectFilterNames(opts.ExcludeProjects)
 
 	pg, err := Open(ctx, pgURL, schema, allowInsecure)
 	if err != nil {
@@ -401,12 +403,12 @@ func New(
 	}
 	syncStateScope := pushSyncStateScope(
 		opts.SyncStateTarget,
-		opts.Projects,
-		opts.ExcludeProjects,
+		projects,
+		excludeProjects,
 	)
 	aliasBackfillStateScope := opts.SyncStateTarget
 	migrateLegacySyncState := opts.MigrateLegacySyncState &&
-		!hasProjectFilter(opts.Projects, opts.ExcludeProjects)
+		!hasProjectFilter(projects, excludeProjects)
 
 	return &Sync{
 		pg:    pg,
@@ -426,8 +428,8 @@ func New(
 		targetFingerprint:      targetFingerprint,
 		syncStateTarget:        syncStateScope,
 		migrateLegacySyncState: migrateLegacySyncState,
-		projects:               opts.Projects,
-		excludeProjects:        opts.ExcludeProjects,
+		projects:               projects,
+		excludeProjects:        excludeProjects,
 		vectorSource:           opts.VectorSource,
 	}, nil
 }
@@ -468,7 +470,7 @@ func pushSyncStateScope(
 }
 
 func normalizeProjectFilterValues(values []string) []string {
-	out := append([]string{}, values...)
+	out := append([]string{}, db.ProjectFilterNames(values)...)
 	sort.Strings(out)
 	return slicesCompact(out)
 }

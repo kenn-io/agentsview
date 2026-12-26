@@ -312,8 +312,13 @@ projects = ["alpha", "beta"]
 # or: exclude_projects = ["scratch"]
 ```
 
-CLI flags override config values. To list available project names, run
+CLI flags override config values. A name with a hyphen, such as `my-app`, also
+matches the label `my_app` that import gives that folder. To list available
+project names, run
 [`agentsview project list`](/docs/commands/#agentsview-projects).
+
+The next push after a filter changes checks every session. It deletes this
+archive's sessions that the new filter leaves out from ClickHouse.
 
 #### Push batch size
 
