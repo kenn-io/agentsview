@@ -1174,7 +1174,7 @@ func TestMarkdownMessageText(t *testing.T) {
 func TestGenerateExportMarkdown_TableBeforeReply(t *testing.T) {
 	t.Parallel()
 	out := generateExportMarkdown(testSession(), []db.Message{
-		{Role: "user", Content: "| A | B |\n|---|---|\n| `x | <style>` |"},
+		{Role: "user", Content: "| A | B |\n|---|\x00---|\n| `x | <style>` |"},
 		{Role: "assistant", Content: "Reply.", Ordinal: 1},
 	}, MarkdownOptions{})
 	assert.Contains(t, out, "| `x | &lt;style>` |\n\n</message>\n<message role=\"assistant\"")

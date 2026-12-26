@@ -271,31 +271,30 @@ func renderMarkdownMessage(
 	for _, seg := range segments {
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
-			b.WriteString(markdownMessageText(sanitizeXMLText(seg.Content)))
-			b.WriteString("\n")
-			if mdTableRe.MatchString(seg.Content) {
+			text := sanitizeXMLText(seg.Content)
+			b.WriteString(markdownMessageText(text))
+			if mdTableRe.MatchString(text) {
 				b.WriteString("\n") // A table would take the next tag as a row.
 			}
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
-			b.WriteString("\n")
 		case markdownSegmentCode:
 			codeAttrs := map[string]string{}
 			if seg.Label != "" {
 				codeAttrs["language"] = seg.Label
 			}
 			b.WriteString(renderXMLBodyTag("code_block", codeAttrs, seg.Content))
-			b.WriteString("\n")
 		case markdownSegmentSkill:
 			skillAttrs := map[string]string{}
 			if seg.Label != "" {
 				skillAttrs["name"] = seg.Label
 			}
 			b.WriteString(renderXMLBodyTag("skill", skillAttrs, seg.Content))
-			b.WriteString("\n")
 		case markdownSegmentTool:
 			renderMarkdownToolSegment(b, tree, seg, opts, renderedAnchors)
+			continue
 		}
+		b.WriteString("\n")
 	}
 	b.WriteString(closeTag("message"))
 	b.WriteString("\n")
@@ -1264,8 +1263,8 @@ func sanitizeXMLText(s string) string {
 }
 
 // markdownMessageText keeps text as written but escapes a < that can start HTML,
-// except in inline code sure to render as code. A code fence left in the text
-// never closed, so all are escaped and no blank line lets the fence open.
+// except in inline code sure to render as code. If a fence marker remains,
+// escape HTML throughout and omit the leading blank line.
 func markdownMessageText(s string) string {
 	if strings.Contains(s, "```") || strings.Contains(s, "~~~") {
 		return mdHTMLRe.ReplaceAllString(s, "&lt;$1")
