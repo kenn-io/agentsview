@@ -27,7 +27,7 @@ func WithEmbeddingsRuntime(runtime EmbeddingsRuntime) Option {
 
 type embeddingsSetupInput struct {
 	Body struct {
-		ApprovedBytes int64 `json:"approved_bytes,omitempty" minimum:"0" doc:"Download size the user saw; a larger download is declined"`
+		ApprovedBytes int64 `json:"approved_bytes,omitempty" minimum:"0" doc:"Estimated download size shown to the user; ignored by the server"`
 	}
 }
 

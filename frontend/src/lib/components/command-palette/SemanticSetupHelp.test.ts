@@ -255,6 +255,22 @@ describe("SemanticSetupHelp", () => {
     unmount(component);
   });
 
+  it("reruns the search when the download it was watching finishes", async () => {
+    const downloading = idleStatus();
+    downloading.setup!.installing = true;
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(downloading);
+    const { component, onResolved } = mountHelp();
+    await settle();
+    expect(onResolved).not.toHaveBeenCalled();
+
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(idleStatus());
+    await settle(2000);
+    expect(onResolved).toHaveBeenCalledOnce();
+    expect(text()).not.toContain("Build embeddings");
+
+    unmount(component);
+  });
+
   it("shows a specific unavailable reason verbatim instead of the walkthrough", async () => {
     const reason =
       "vector serving is disabled for this daemon run: another process held " +

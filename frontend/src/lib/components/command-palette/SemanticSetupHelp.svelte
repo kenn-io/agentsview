@@ -65,6 +65,8 @@ enabled = true`;
   // by starting a new build; re-probing would just re-read the same persisted
   // last_error. Transport/API failures from the status calls retry by probing.
   let retryAction = $state<"probe" | "build">("probe");
+  // A download was in progress while this panel was open.
+  let watchedDownload = false;
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
@@ -82,6 +84,7 @@ enabled = true`;
       const status = await EmbeddingsService.getApiV1EmbeddingsStatus({});
       if (disposed) return;
       setupStatus = status;
+      if (status.setup?.busy || status.setup?.installing) watchedDownload = true;
       if (!status.running && status.setup && (status.setup.action === "turn-on" || !status.setup.enabled || status.setup.busy || status.setup.installing || status.setup.error)) {
         phase = "unconfigured";
         if (status.setup.busy || status.setup.installing) schedulePoll();
@@ -92,6 +95,10 @@ enabled = true`;
         detail = status.last_error;
         retryAction = "build";
         phase = "failed";
+      } else if (watchedDownload) {
+        // The download the search was waiting for finished; the daemon
+        // builds on its own, so there is nothing to offer.
+        onResolved();
       } else if (status.last_result) {
         const buildKey = resolvedBuildKey(status);
         if (resolvedBuildIds.has(buildKey)) {

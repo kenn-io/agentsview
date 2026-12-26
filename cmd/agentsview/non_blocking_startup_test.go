@@ -30,12 +30,23 @@ import (
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
 )
+
+// Without a downloadable bundle, startup must check the installed files
+// before it can enable a shared choice. These tests hold that check open.
+func recordChoiceWithoutBundle(t *testing.T) {
+	t.Helper()
+	require.NoError(t, embedlocal.RecordChoice())
+	old := currentEmbeddingBundle
+	t.Cleanup(func() { currentEmbeddingBundle = old })
+	currentEmbeddingBundle = func() (embedassets.Bundle, error) { return embedassets.Bundle{}, errors.New("unsupported platform") }
+}
 
 func TestDeferredLiveVectorServingDoesNotBlockStartup(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dir := testDataDir(t)
-	require.NoError(t, embedlocal.RecordChoice())
+	recordChoiceWithoutBundle(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -362,7 +373,7 @@ func TestStartupSessionRefreshCatchupGate(t *testing.T) {
 func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dir := testDataDir(t)
-	require.NoError(t, embedlocal.RecordChoice())
+	recordChoiceWithoutBundle(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -438,7 +449,7 @@ func TestDeferredLiveVectorServingSerializesPauseAndSetupWithStartup(t *testing.
 func TestDeferredLiveVectorServingSetupSucceedsWhenStartupEnablesSearch(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dir := testDataDir(t)
-	require.NoError(t, embedlocal.RecordChoice())
+	recordChoiceWithoutBundle(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -707,7 +718,7 @@ func TestDeferredWatcherInstallCatchesFilesWrittenAfterStartupSync(t *testing.T)
 func TestDeferredStartupHoldsIdleTrackerUntilInitCompletes(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dir := testDataDir(t)
-	require.NoError(t, embedlocal.RecordChoice())
+	recordChoiceWithoutBundle(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	geminiDir := filepath.Join(dir, "gemini")

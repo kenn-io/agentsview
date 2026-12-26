@@ -47,8 +47,11 @@
 
   let paletteEl = $state<HTMLDivElement>();
   let hintStatus = $state<VectorBuildStatus | null>(null);
+  // The Turn on hint sits under keyword results: Full text's, or Hybrid's
+  // when search by meaning couldn't serve.
+  const keywordResults = $derived(searchStore.mode === "fulltext" || !!searchStore.note);
   $effect(() => {
-    if (searchStore.mode !== "fulltext") return;
+    if (!keywordResults) return;
     hintStatus = null;
     const controller = new AbortController();
     void EmbeddingsService.getApiV1EmbeddingsStatus({}, { signal: controller.signal })
@@ -521,8 +524,14 @@
     </div>
 
     {#if utcDateFilter}
-      <div class="palette-date-note">
+      <div class="palette-note">
         <StateNotice role="status" description={m.command_palette_local_date_unsupported()} />
+      </div>
+    {/if}
+
+    {#if showSearchResults && !searchStore.isSearching && searchStore.note}
+      <div class="palette-note">
+        <StateNotice role="status" description={searchStore.note} />
       </div>
     {/if}
 
@@ -720,7 +729,7 @@
           </div>
         {/if}
       {/if}
-      {#if showSearchResults && !searchStore.isSearching && !searchStore.error && searchStore.mode === "fulltext"}
+      {#if showSearchResults && !searchStore.isSearching && !searchStore.error && keywordResults && hintStatus?.setup?.action === "turn-on"}
         <div class="meaning-hint"><SearchByMeaningControl status={hintStatus} hint onchange={() => { hintStatus = null; searchStore.setMode("semantic"); }} /></div>
       {/if}
     </div>
@@ -728,13 +737,15 @@
 </div>
 
 <style>
-  .meaning-hint { padding: 8px 16px; }
-  .palette-date-note {
+  /* Shares the result rows' left edge. */
+  .meaning-hint { padding: 8px 14px; }
+  .palette-note {
     padding: 6px 14px;
     border-bottom: 1px solid var(--border-default);
     font-size: 12px;
   }
-  .palette-date-note :global(.state-notice__body) { font-size: 12px; }
+  /* A download failure's reason can carry a long URL or file path. */
+  .palette-note :global(.state-notice__body) { font-size: 12px; overflow-wrap: anywhere; }
   .palette-overlay {
     position: fixed;
     /* kit-ui-check-ignore: top-aligned command-palette overlay with palette-owned focus handling; kit-ui Modal's centered dialog chrome does not apply — adopting kit-ui CommandPalette wholesale is tracked as a follow-up */

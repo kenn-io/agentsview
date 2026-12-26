@@ -14,7 +14,10 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/postgres"
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/storage"
+	"go.kenn.io/kit/embedlocal"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 // Preserve deployment recipe adoption at the PG service boundary, while a
@@ -219,4 +222,31 @@ func TestWireReplicaReadVectorSearchIgnoresNonReplicaStore(t *testing.T) {
 	require.NotPanics(t, func() {
 		wireReplicaReadVectorSearch(t.Context(), cfg, pgReplica{}, fakeStore, nil)
 	})
+}
+
+func TestReplicaHybridSearchMissingLocalModel(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	writeTestConfig(t, testDataDir(t), "[vector]\nenabled=true\n")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	oldEndpoint, oldInstall := localEmbeddingEndpoint, installLocalEmbeddings
+	t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings = oldEndpoint, oldInstall })
+	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
+	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		_, err := opts.Confirm(ctx, 100)
+		return embedlocal.Installation{}, err
+	}
+	encoder, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
+	require.NoError(t, err)
+	database := dbtest.OpenTestDB(t)
+	dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "reuse database connections")})
+	// PostgreSQL wraps query errors before it ever needs a database connection.
+	database.SetVectorSearcher(postgres.NewVectorSearcher(nil, 1, 384, 4000, func(ctx context.Context, text string) ([]float32, error) {
+		return kitvec.EncodeOne(ctx, encoder.Encode, text)
+	}))
+	result, err := service.NewDirectBackend(database, nil).SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "connections", Mode: "hybrid", KeywordFallback: true, IncludeOneShot: true})
+	require.NoError(t, err)
+	assert.Equal(t, "hybrid_keyword", result.EffectiveMode)
+	assert.Contains(t, result.Note, "the local model is missing")
+	assert.NotEmpty(t, result.Matches)
 }

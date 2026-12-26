@@ -1,30 +1,48 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 var (
 	localEmbeddingEndpoint   = embedlocal.Endpoint
 	installLocalEmbeddings   = embedlocal.Install
-	errLocalApprovalRequired = errors.New("local embedding download requires approval")
-	// errLocalDownloadNotApproved means the local model is missing and only an
-	// interactive build can approve its download. Retrying cannot clear it.
-	errLocalDownloadNotApproved = errors.New("local embeddings: run agentsview index embeddings build to approve the first download")
+	errLocalModelMissing     = db.NewSemanticUnavailableError("the local model is missing; the AgentsView daemon downloads it")
+	errLocalModelBusy        = db.NewSemanticUnavailableError("the local model is still being downloaded or checked")
+	localQueryInstallTimeout = 5 * time.Second
 )
 
-func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
+// A declined optional upgrade can still return a usable installation.
+func checkLocalInstallation(ctx context.Context, model string, query bool) (embedlocal.Installation, error) {
+	dir, err := embedlocal.DefaultDir()
+	if err != nil {
+		return embedlocal.Installation{}, err
+	}
+	if query {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, localQueryInstallTimeout, errLocalModelBusy)
+		defer cancel()
+	}
+	installation, err := installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model, Confirm: func(context.Context, int64) (bool, error) { return false, errLocalModelMissing }})
+	if err != nil && context.Cause(ctx) == errLocalModelBusy {
+		return embedlocal.Installation{}, errLocalModelBusy
+	}
+	return installation, err
+}
+
+func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, role embedconfig.Role, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
 	if server.Endpoint != "" {
 		return server.Endpoint, nil
 	}
@@ -33,37 +51,36 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return endpoint, err
 	}
-	opts.DataDir, err = embedlocal.DefaultDir()
-	if err != nil {
-		return "", err
-	}
+	var installation embedlocal.Installation
 	if approve == nil {
-		approve = func(context.Context, int64) (bool, error) { return false, errLocalApprovalRequired }
-	}
-	installOpts := embedlocal.InstallOptions{DataDir: opts.DataDir, Model: model, Confirm: approve, Progress: progress}
-	installation, err := installLocalEmbeddings(ctx, installOpts)
-	if err != nil {
-		if errors.Is(err, errLocalApprovalRequired) {
-			return "", errLocalDownloadNotApproved
+		installation, err = checkLocalInstallation(ctx, model, role == embedconfig.RoleQuery)
+	} else {
+		dir, dirErr := embedlocal.DefaultDir()
+		if dirErr != nil {
+			return "", dirErr
 		}
+		installation, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model, Confirm: approve, Progress: progress})
+	}
+	if err != nil {
 		return "", err
 	}
 	opts.DataDir, opts.Executable = installation.DataDir, installation.Executable
 	return localEmbeddingEndpoint(ctx, opts)
 }
 
-// prepareLocalEmbeddings asks before downloading the local model. When the
-// daemon reports setup it can finish, it skips the download so the build's
-// setup fallback asks once and the daemon downloads the model itself.
-func prepareLocalEmbeddings(ctx context.Context, cfg config.Config, name string, in *bufio.Scanner, out io.Writer) error {
+// Let a daemon with pending setup own the download and activation.
+func prepareLocalEmbeddings(ctx context.Context, cfg config.Config, name string, out io.Writer) error {
 	_, server, err := cfg.Vector.Embeddings.Server(name)
 	if err != nil {
 		return err
 	}
 	setupPending := false
-	_, err = resolveLocalEmbeddings(ctx, cfg.Vector.Embeddings.BuiltinModel(), server, func(ctx context.Context, size int64) (bool, error) {
+	_, err = resolveLocalEmbeddings(ctx, cfg.Vector.Embeddings.BuiltinModel(), server, embedconfig.RoleDocument, func(ctx context.Context, size int64) (bool, error) {
 		_, setupPending = daemonSetupClient(ctx, cfg)
-		return !setupPending && confirmScanned(in, out, fmt.Sprintf("Download approximately %d MB for local semantic search?", downloadMegabytes(size))), nil
+		if !setupPending {
+			fmt.Fprintf(out, "Downloading approximately %d MB for local semantic search.\n", downloadMegabytes(size))
+		}
+		return !setupPending, nil
 	}, nil)
 	if setupPending {
 		return nil
@@ -97,7 +114,7 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		if current != nil {
 			return current, nil
 		}
-		endpoint, err := resolveLocalEmbeddings(ctx, c.BuiltinModel(), server, nil, nil)
+		endpoint, err := resolveLocalEmbeddings(ctx, c.BuiltinModel(), server, role, nil, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -128,12 +145,17 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 				cached = nil
 			}
 			mu.Unlock()
+			if ctx.Err() == nil {
+				if _, retryErr := checkLocalInstallation(ctx, c.BuiltinModel(), role == embedconfig.RoleQuery); errors.Is(retryErr, db.ErrSemanticUnavailable) {
+					return nil, retryErr
+				}
+			}
 		}
 		return vectors, err
 	}, Prepare: func(ctx context.Context) error {
 		// Installed files need no server until a batch encodes, so a build
 		// with nothing to embed does not start one. Missing files resolve
-		// now, which fails without approval before the build scans.
+		// now so repair can start before the build scans.
 		mu.Lock()
 		current := cached
 		mu.Unlock()

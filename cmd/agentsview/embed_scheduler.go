@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	stdsync "sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -93,9 +94,10 @@ type embedManager interface {
 // periodically forces a full mirror reconciliation regardless of sync
 // activity.
 type embedScheduler struct {
-	mgr      embedManager
-	debounce time.Duration
-	backstop time.Duration
+	skippedModel atomic.Bool
+	mgr          embedManager
+	debounce     time.Duration
+	backstop     time.Duration
 	// idle keeps queued debounce work and active builds alive in detached
 	// daemon mode. Nil is a no-op tracker for foreground mode.
 	idle *server.IdleTracker
@@ -199,19 +201,16 @@ func (s *embedScheduler) run(
 	}
 	var pendingRelease func()
 	var buildErrorRetries int
-	// approvalLogged keeps an unapproved local model download to one log
-	// line until a build succeeds.
-	var approvalLogged bool
-	// awaitApproval reports whether err is an unapproved local model
-	// download. Only an interactive build can approve it, so retrying cannot
-	// help; the next notification or backstop checks again before scanning.
-	awaitApproval := func(err error) bool {
-		if !errors.Is(err, errLocalDownloadNotApproved) {
+	// Log once until a build succeeds. Repair will replay the skipped work.
+	var missingLogged bool
+	awaitModel := func(err error) bool {
+		if !errors.Is(err, errLocalModelMissing) {
 			return false
 		}
-		if !approvalLogged {
+		s.skippedModel.Store(true)
+		if !missingLogged {
 			log.Printf("embed scheduler: build skipped: %v", err)
-			approvalLogged = true
+			missingLogged = true
 		}
 		return true
 	}
@@ -308,7 +307,7 @@ func (s *embedScheduler) run(
 			}
 			req := vector.BuildRequest{Backstop: pendingBackstop, IncludeAutomated: s.includeAutomated}
 			started, err := s.mgr.TryBuild(ctx, req)
-			if awaitApproval(err) {
+			if awaitModel(err) {
 				if pendingRelease != nil {
 					pendingRelease()
 					pendingRelease = nil
@@ -348,7 +347,7 @@ func (s *embedScheduler) run(
 			}
 			pendingBackstop = false
 			buildErrorRetries = 0
-			approvalLogged = false
+			missingLogged = false
 			followUp()
 		case <-backstopC:
 			if buildErrorRetries > 0 {
@@ -381,7 +380,7 @@ func (s *embedScheduler) run(
 			}
 			started, err := s.mgr.TryBuild(ctx,
 				vector.BuildRequest{Backstop: true, IncludeAutomated: s.includeAutomated})
-			if awaitApproval(err) {
+			if awaitModel(err) {
 				release()
 				pendingBackstop = true
 				continue
@@ -410,7 +409,7 @@ func (s *embedScheduler) run(
 			s.setBatteryDeferred(false)
 			release()
 			pendingBackstop = false
-			approvalLogged = false
+			missingLogged = false
 			if pendingRelease != nil {
 				// This successful full reconciliation also satisfies work
 				// that was already pending before the backstop began. A
@@ -717,6 +716,10 @@ func translateSearchError(err error) error {
 		return db.NewSemanticUnavailableError(err.Error())
 	case errors.Is(err, vector.ErrNoActiveGeneration):
 		return db.ErrSemanticUnavailable
+	case errors.Is(err, errLocalModelMissing):
+		return errLocalModelMissing
+	case errors.Is(err, errLocalModelBusy):
+		return errLocalModelBusy
 	case hasQueryEncErr:
 		// Double-wrap so callers can still match the underlying cause —
 		// notably context.Canceled/DeadlineExceeded from a dead client —
@@ -780,9 +783,9 @@ type vectorServing struct {
 	Close                  func() error
 }
 
-// installGranite30M downloads and verifies the Granite 30M model under an idle
+// installLocalModel downloads and verifies the model under an idle
 // lease, so waiting between retries never keeps the daemon awake.
-func installGranite30M(ctx context.Context, idle *server.IdleTracker) error {
+func installLocalModel(ctx context.Context, idle *server.IdleTracker, model string, skipGPUPacks bool) error {
 	release, ok := idle.BeginWork()
 	if !ok {
 		return errors.New("daemon is draining")
@@ -792,7 +795,7 @@ func installGranite30M(ctx context.Context, idle *server.IdleTracker) error {
 	if err != nil {
 		return err
 	}
-	_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.Granite30MModel, Confirm: func(context.Context, int64) (bool, error) { return true, nil }})
+	_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model, SkipGPUPacks: skipGPUPacks, Confirm: func(context.Context, int64) (bool, error) { return true, nil }})
 	return err
 }
 
@@ -811,7 +814,7 @@ func needsLocalMigration(ctx context.Context, indexes ...*vector.Index) (bool, e
 		}
 		granite = granite || found
 	}
-	return !granite && localModelUsable(ctx, embedlocal.TextModel), nil
+	return !granite && localModelUsable(ctx, embedlocal.TextModel) == nil, nil
 }
 
 func migrateLocalModel(ctx context.Context, idle *server.IdleTracker, notify func(), retryInterval time.Duration, indexes ...*vector.Index) {
@@ -823,7 +826,7 @@ func migrateLocalModel(ctx context.Context, idle *server.IdleTracker, notify fun
 	if !need {
 		return
 	}
-	for err := installGranite30M(ctx, idle); err != nil; err = installGranite30M(ctx, idle) {
+	for err := installLocalModel(ctx, idle, embedlocal.Granite30MModel, false); err != nil; err = installLocalModel(ctx, idle, embedlocal.Granite30MModel, false) {
 		if ctx.Err() != nil {
 			return
 		}

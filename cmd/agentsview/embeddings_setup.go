@@ -17,7 +17,9 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedclient"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 // sharedServerApp is the name a shared embedding server lists to let
@@ -26,6 +28,7 @@ const sharedServerApp = "agentsview"
 
 var (
 	inspectLocalEmbeddings = embedlocal.Inspect
+	currentEmbeddingBundle = embedassets.CurrentBundle
 	onBattery              = power.OnBattery
 )
 
@@ -51,6 +54,8 @@ type liveVectorServing struct {
 	reload              func() (config.Config, error)
 	push                *vectorPushSource
 	shared              sharedChoice
+	repairDone          chan struct{}
+	repairError         string
 }
 
 // sharedChoice records what the shared embeddings choice decided at startup.
@@ -81,8 +86,9 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 				// A Nomic recipe can't run on Granite 30M files.
 				models = models[1:]
 			}
+			_, bundleErr := currentEmbeddingBundle()
 			for _, model := range models {
-				if localModelUsable(ctx, model) {
+				if bundleErr == nil || localModelUsable(ctx, model) == nil {
 					cfg, shared.automatic = sharedVectorSetup(cfg, nil)
 					break
 				}
@@ -93,18 +99,11 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 }
 
 // localModelUsable checks files and a usable cached bundle without downloading.
-func localModelUsable(ctx context.Context, model string) bool {
+func localModelUsable(ctx context.Context, model string) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	dir, err := embedlocal.DefaultDir()
-	if err == nil {
-		_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model})
-	}
-	if err != nil {
-		log.Printf("search by meaning: check local model %s: %v", model, err)
-		return false
-	}
-	return true
+	_, err := checkLocalInstallation(ctx, model, false)
+	return err
 }
 
 // sharedDimensionsField reports whether requests to a shared server carry the
@@ -157,7 +156,7 @@ func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.D
 		push: &vectorPushSource{cfg: cfg}, shared: shared,
 	}
 	v.startSchedulers()
-	if shared.automatic && serving.Scheduler != nil {
+	if shared.automatic && v.repairDone == nil && serving.Scheduler != nil {
 		serving.Scheduler.Notify()
 	}
 	return v, nil
@@ -287,7 +286,7 @@ func (v *liveVectorServing) Start() {
 		pendingRecall := v.pendingRecallNotify
 		v.pendingSyncNotify = false
 		v.pendingRecallNotify = false
-		if serving.Scheduler != nil && (shared.automatic || (pendingSync && resolvedCfg.Vector.Embed.RunAfterSyncEnabled())) {
+		if serving.Scheduler != nil && ((shared.automatic && v.repairDone == nil) || (pendingSync && resolvedCfg.Vector.Embed.RunAfterSyncEnabled())) {
 			serving.Scheduler.Notify()
 		}
 		if pendingRecall && serving.RecallMutationNotify != nil {
@@ -326,6 +325,68 @@ func (v *liveVectorServing) startSchedulers() {
 	v.serving.RecallScheduler.onBattery = onBattery
 	go v.serving.Scheduler.Run(v.ctx)
 	go v.serving.RecallScheduler.Run(v.ctx)
+	embeddings := v.cfg.Vector.Embeddings
+	_, deployment, err := embeddings.Server("")
+	if err != nil || deployment.Endpoint != "" {
+		return
+	}
+	if _, err := currentEmbeddingBundle(); err != nil {
+		return
+	}
+	v.repairDone = make(chan struct{})
+	go v.repairLocalModel(embedlocal.Options{Model: embeddings.BuiltinModel(), SkipOllama: deployment.Local})
+}
+
+// Check the disk even when automatic indexing is off. Another app can
+// restore the files between a skipped build and our next check.
+func (v *liveVectorServing) repairLocalModel(opts embedlocal.Options) {
+	defer close(v.repairDone)
+	messages, recall := v.serving.Scheduler, v.serving.RecallScheduler
+	messageAuto := v.cfg.Vector.Embed.RunAfterSyncEnabled() || messages.backstop > 0 || v.shared.automatic
+	recallAuto := v.cfg.Vector.Embed.Recall
+	initialBuild := v.shared.automatic
+	missing := false
+	for first := true; v.ctx.Err() == nil; first = false {
+		if !first {
+			select {
+			case <-v.ctx.Done():
+				return
+			case <-time.After(time.Minute):
+			}
+		}
+		status, err := inspectLocalEmbeddings(v.ctx, opts)
+		if err == nil && status.DownloadBytes > 0 && !status.OllamaAvailable {
+			err = localModelUsable(v.ctx, opts.Model)
+			if errors.Is(err, context.DeadlineExceeded) {
+				// An installer may still hold the lock. Check again next minute.
+				continue
+			}
+			if errors.Is(err, errLocalModelMissing) {
+				missing = true
+				err = installLocalModel(v.ctx, v.idle, opts.Model, true)
+			}
+		}
+		if v.ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			log.Printf("search by meaning: check or download model: %v", err)
+			v.mu.Lock()
+			v.repairError = err.Error()
+			v.mu.Unlock()
+		} else {
+			v.mu.Lock()
+			v.repairError = ""
+			v.mu.Unlock()
+			if messages.skippedModel.Swap(false) || initialBuild || (missing && messageAuto) {
+				messages.Notify()
+			}
+			if recall.skippedModel.Swap(false) || (missing && recallAuto) {
+				recall.Notify()
+			}
+			initialBuild, missing = false, false
+		}
+	}
 }
 
 func (v *liveVectorServing) stopBuilders() {
@@ -356,6 +417,9 @@ func (v *liveVectorServing) Close() error {
 	}
 	if setupDone != nil {
 		<-setupDone
+	}
+	if v.repairDone != nil {
+		<-v.repairDone
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -428,6 +492,7 @@ func (v *liveVectorServing) IncludeAutomated() bool {
 
 func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsSetupStatus, error) {
 	v.mu.Lock()
+	repairError := v.repairError
 	status, cfg, missingManager, startupPending, shared := v.setup, v.cfg, v.serving.manager == nil, v.startupPending, v.shared
 	v.mu.Unlock()
 	status.RecallAutoEnabled = cfg.Vector.Embed.Recall
@@ -452,7 +517,7 @@ func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsS
 	}
 	status, err := embeddingsSetupStatus(ctx, status, cfg)
 	if status.Action == "" {
-		status.Error = ""
+		status.Error = repairError
 	}
 	if shared.server {
 		status.Provider, status.Server = "configured", sharedServerHost(cfg.Vector.Embeddings)
@@ -551,7 +616,7 @@ func (v *liveVectorServing) Setup(approvedBytes int64) error {
 	return v.setupWithWait(approvedBytes, nil)
 }
 
-func (v *liveVectorServing) setupWithWait(approvedBytes int64, onWait func()) error {
+func (v *liveVectorServing) setupWithWait(_ int64, onWait func()) error {
 	waitedForStartup, err := v.waitStartupBeforeOp(v.ctx, onWait)
 	if err != nil {
 		return err
@@ -594,7 +659,7 @@ func (v *liveVectorServing) setupWithWait(approvedBytes int64, onWait func()) er
 	v.done = done
 	go func() {
 		defer release()
-		err := v.activate(deployment, approvedBytes, status.Provider == "built-in")
+		err := v.activate(deployment, status.Provider == "built-in")
 		v.mu.Lock()
 		v.setup.Busy = false
 		if err != nil {
@@ -685,18 +750,10 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 	}
 }
 
-func (v *liveVectorServing) activate(deployment config.VectorEmbeddingsServerConfig, approvedBytes int64, builtin bool) error {
+func (v *liveVectorServing) activate(deployment config.VectorEmbeddingsServerConfig, builtin bool) error {
 	cfg := v.cfg
-	_, err := resolveLocalEmbeddings(v.ctx, cfg.Vector.Embeddings.BuiltinModel(), deployment,
-		func(_ context.Context, size int64) (bool, error) {
-			if size > approvedBytes {
-				v.mu.Lock()
-				v.setup.MissingBytes = size
-				v.mu.Unlock()
-				return false, nil
-			}
-			return true, nil
-		},
+	_, err := resolveLocalEmbeddings(v.ctx, cfg.Vector.Embeddings.BuiltinModel(), deployment, embedconfig.RoleDocument,
+		func(context.Context, int64) (bool, error) { return true, nil },
 		func(done, total int64) {
 			v.mu.Lock()
 			v.setup.DownloadedBytes, v.setup.TotalBytes = done, total

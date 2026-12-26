@@ -39,6 +39,7 @@ import (
 	"go.kenn.io/kit/configedit"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
 	"go.kenn.io/kit/fsname"
 )
 
@@ -502,7 +503,7 @@ func normalizedEmbeddingsServers(
 		}
 		s.cpuFill = !batchSet && !concurrencySet && !s.OllamaCPUFallback &&
 			meta.IsDefined("vector", "embeddings", "servers", name) &&
-			isLoopbackOllamaEndpoint(s.Endpoint)
+			IsLoopbackOllamaEndpoint(s.Endpoint)
 		if s.Timeout == "" {
 			s.Timeout = timeout
 		}
@@ -520,10 +521,10 @@ func IsOllamaDefaultPort(endpoint string) bool {
 	return err == nil && u.Port() == "11434"
 }
 
-// isLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
+// IsLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
 // Ollama's default port. Hosts match case-insensitively with one optional
 // trailing dot.
-func isLoopbackOllamaEndpoint(endpoint string) bool {
+func IsLoopbackOllamaEndpoint(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil || !IsOllamaDefaultPort(endpoint) {
 		return false
@@ -3512,7 +3513,66 @@ func finalize(cfg *Config) error {
 	if err := cfg.resolveSessionSources(); err != nil {
 		return err
 	}
+	cfg.migrateStockOllama()
 	return cfg.validateSections()
+}
+
+func (c *Config) pushesVectors() (bool, error) {
+	pg, err := c.ResolvePGTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range pg {
+		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+			return true, nil
+		}
+	}
+	ch, err := c.ResolveClickHouseTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range ch {
+		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// Keep explicit server choices, including the single "default" server
+// written by embeddings switch. A manual index can't rebuild on its own.
+func (c *Config) migrateStockOllama() {
+	e := c.Vector.Embeddings
+	if !c.Vector.Enabled || c.DeploymentEmbeddings != nil || !isNomicModel(e.Model) || len(e.Servers) != 1 {
+		return
+	}
+	name, server, err := e.Server("")
+	if err != nil || (name == "default" && e.DefaultServer == "") || server.API != "" || server.APIKeyFile != "" || server.APIKeyEnv != "" || server.validate(name, e.ModelContextTokens) != nil || server.OllamaCPUFallback || !IsLoopbackOllamaEndpoint(server.Endpoint) {
+		return
+	}
+	u, err := url.Parse(server.Endpoint)
+	if err != nil || u.Scheme != "http" || strings.TrimSuffix(u.Path, "/") != "/v1" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return
+	}
+	if (e.Dimension != 0 && e.Dimension != 768) || e.RequestDimensions || e.InputSuffix != "" ||
+		(e.QueryPrefix != "" && e.QueryPrefix != nomicQueryPrefix) || (e.DocumentPrefix != "" && e.DocumentPrefix != nomicDocumentPrefix) ||
+		(e.MaxInputChars != 8192 && e.MaxInputChars != nomicMaxInputChars) ||
+		(e.ModelContextTokens != 0 && e.ModelContextTokens != nomicModelContextTokens && e.ModelContextTokens != 32000) {
+		return
+	}
+	auto := c.Vector.Embed
+	backstop, err := ParseBackstopInterval(auto.BackstopInterval)
+	if err != nil || (!auto.RunAfterSyncEnabled() && backstop == 0) {
+		return
+	}
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		return
+	}
+	if pushes, err := c.pushesVectors(); err != nil || pushes {
+		return
+	}
+	info, _ := embedlocal.TextInfoFor(defaultModel)
+	c.Vector.Embeddings = VectorEmbeddingsConfig{Model: defaultModel, Dimension: info.Dimensions, MaxInputChars: graniteMaxInputChars, ModelContextTokens: info.MaxTokens, QueryPrefix: info.QueryPrefix, DocumentPrefix: info.DocumentPrefix}
 }
 
 func (c *Config) resolveSessionSources() error {
@@ -5129,23 +5189,8 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if _, ok := embeddings["default_server"]; ok {
 			return nil
 		}
-		pg, err := c.ResolvePGTargets()
-		if err != nil {
+		if pushes, err := c.pushesVectors(); err != nil || pushes {
 			return err
-		}
-		for _, target := range pg {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
-		}
-		ch, err := c.ResolveClickHouseTargets()
-		if err != nil {
-			return err
-		}
-		for _, target := range ch {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
 		}
 		if named != nil {
 			_, candidate, err = c.vectorEmbeddingsServerCandidate(named.URL, named.Model, named.Dimensions, "", "", false)

@@ -18,7 +18,7 @@
     if (setup.provider === "ollama") return { kind: "ollama" };
     return { kind: "on" };
   });
-  // Turn on approves only the download the row or hint shows; the server declines a larger one.
+  // Send the displayed size for older servers that still check it.
   const shownBytes = $derived(setup?.provider === "built-in" ? (setup.missing_bytes ?? 0) : 0);
   const downloadLabel = $derived(m.meaning_download({ size: formatSize(setup?.missing_bytes ?? 0, getLocale()) }));
   const labels = $derived({
