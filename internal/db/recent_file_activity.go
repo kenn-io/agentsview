@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -72,31 +73,40 @@ func NormalizeRecentFileActivityParams(p RecentFileActivityParams) RecentFileAct
 
 // RecentFileActivity groups matching calls by project and path, newest call
 // first. It excludes trashed sessions and inlines up to MaxCallsPerFile calls.
-func (db *DB) RecentFileActivity(
-	ctx context.Context, p RecentFileActivityParams,
-) (RecentFileActivityResult, error) {
+func (db *DB) RecentFileActivity(ctx context.Context, p RecentFileActivityParams) (RecentFileActivityResult, error) {
+	return db.recentFileActivity(ctx, p, nil)
+}
+
+func (db *DB) recentFileActivity(ctx context.Context, p RecentFileActivityParams, afterDiscover func()) (RecentFileActivityResult, error) {
 	p = NormalizeRecentFileActivityParams(p)
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
 		return RecentFileActivityResult{}, err
 	}
 	defer release()
+	tx, err := db.BeginReadTx(ctx)
+	if err != nil {
+		return RecentFileActivityResult{}, fmt.Errorf("starting file activity read tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	dialect := SQLiteQueryDialect()
 	readySQL := toolCallFilesReady
 	if strings.TrimSpace(p.Project) != "" {
 		readySQL = toolCallFilesProjectReady
 	}
-	if err := db.getReader().QueryRowContext(ctx, "SELECT "+readySQL).Scan(&dialect.fileActivityCopy); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT "+readySQL).Scan(&dialect.fileActivityCopy); err != nil {
 		return RecentFileActivityResult{}, fmt.Errorf("checking file activity copy: %w", err)
 	}
 	b := NewQueryBuilder(dialect, 0)
 	var pairs [][5]string
-	err = ResolveActivityPaths(ctx, p, dialect, db.getReader().QueryContext, func(project, cwd, recorded, key, display string) error {
+	if err = ResolveActivityPaths(ctx, p, dialect, tx.QueryContext, func(project, cwd, recorded, key, display string) error {
 		pairs = append(pairs, [5]string{project, cwd, recorded, key, display})
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return RecentFileActivityResult{}, err
+	}
+	if afterDiscover != nil {
+		afterDiscover()
 	}
 	if len(pairs) == 0 {
 		return RecentFileActivityResult{Files: []FileActivity{}}, nil
@@ -107,7 +117,7 @@ func (db *DB) RecentFileActivity(
 	}
 	paths := b.Add(string(data))
 	query := BuildRecentFileActivityQuery(p, b, paths)
-	rows, err := db.queryFileActivity(ctx, query, b.Args())
+	rows, err := queryFileActivity(ctx, tx, query, b.Args())
 	if err != nil {
 		return RecentFileActivityResult{}, fmt.Errorf("querying recent file activity: %w", err)
 	}
@@ -121,15 +131,15 @@ const metadataIndexHasOrdinalSQL = `SELECT EXISTS (
 	SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata') WHERE name = 'ordinal')`
 
 // queryFileActivity forces the metadata index only when it covers the query.
-func (db *DB) queryFileActivity(ctx context.Context, q string, args []any) (*sql.Rows, error) {
+func queryFileActivity(ctx context.Context, querier sessionExportQuerier, q string, args []any) (*sql.Rows, error) {
 	var covered bool
-	if err := db.getReader().QueryRowContext(ctx, metadataIndexHasOrdinalSQL).Scan(&covered); err != nil {
+	if err := querier.QueryRowContext(ctx, metadataIndexHasOrdinalSQL).Scan(&covered); err != nil {
 		return nil, err
 	}
 	if !covered {
 		q = strings.Replace(q, analyticsMetadataHint, "", 1)
 	}
-	return db.queryAnalyticsTools(ctx, q, args)
+	return queryAnalyticsTools(ctx, querier, q, args)
 }
 
 // ScanRecentFileActivity groups the matching tool calls into files,
@@ -279,8 +289,8 @@ func fileActivityCopyFromAndFilters(p RecentFileActivityParams, b *QueryBuilder)
 	return fileActivityCopyFrom, fileActivityFilters(p, b)
 }
 
-// ResolveActivityPaths includes unchanged paths so the ranking join excludes
-// new path pairs that arrived after discovery.
+// ResolveActivityPaths emits all spellings of each matching file that can
+// appear on the requested page, so the ranking join excludes later arrivals.
 func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
 	query func(context.Context, string, ...any) (*sql.Rows, error),
 	add func(project, cwd, recorded, resolved, display string) error,
@@ -288,14 +298,15 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	b := NewQueryBuilder(dialect, 0)
 	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
 	var filters string
+	selectClause, groupBy := "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path", ""
 	if dialect.fileActivityCopy {
 		from, filters = fileActivityCopyFromAndFilters(p, b)
+		selectClause = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, COALESCE(MAX(" + dialect.instant("tc.timestamp") + "), '')"
+		groupBy = "\n\t  GROUP BY 1, 2, 3"
 	} else {
 		filters = fileActivityFilters(p, b)
 	}
-	rows, err := query(ctx, `SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path
-	  FROM `+from+`
-	  `+filters, b.Args()...)
+	rows, err := query(ctx, selectClause+" FROM "+from+" "+filters+groupBy, b.Args()...)
 	if err != nil {
 		return fmt.Errorf("querying recorded paths: %w", err)
 	}
@@ -303,7 +314,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	type pair struct{ project, cwd, recorded, key, display string }
 	var pairs []pair
 	type fileKey struct{ project, path string }
-	matched := make(map[fileKey]bool)
+	matched, fileNewest := make(map[fileKey]bool), make(map[fileKey]string)
 	// Local archives follow textmatch's rule; the mirrors ignore letter case only.
 	fold := foldFilePath
 	if dialect.name == "sqlite" {
@@ -311,22 +322,38 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	}
 	search := fold(p.Search)
 	for rows.Next() {
-		var project, cwd, recorded string
-		if err := rows.Scan(&project, &cwd, &recorded); err != nil {
+		var project, cwd, recorded, newest string
+		if dialect.fileActivityCopy {
+			err = rows.Scan(&project, &cwd, &recorded, &newest)
+		} else {
+			err = rows.Scan(&project, &cwd, &recorded)
+		}
+		if err != nil {
 			return err
 		}
 		key, display := recordedPathKey(recorded, cwd)
+		fk := fileKey{project, key}
 		pairs = append(pairs, pair{project, cwd, recorded, key, display})
+		fileNewest[fk] = max(fileNewest[fk], newest)
 		if matchesActivityPath(display, recorded, search, fold) {
-			matched[fileKey{project, key}] = true
+			matched[fk] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
 		return err
 	}
+	cutoff := ""
+	if dialect.fileActivityCopy && p.Offset < len(matched)-p.Limit {
+		times := make([]string, 0, len(matched))
+		for fk := range matched {
+			times = append(times, fileNewest[fk])
+		}
+		slices.Sort(times)
+		cutoff = times[len(times)-(p.Offset+p.Limit+1)]
+	}
 	// Include every spelling of a matching file in counts and expanded calls.
 	for _, path := range pairs {
-		if matched[fileKey{path.project, path.key}] {
+		if fk := (fileKey{path.project, path.key}); matched[fk] && fileNewest[fk] >= cutoff {
 			if err := add(path.project, path.cwd, path.recorded, path.key, path.display); err != nil {
 				return err
 			}
