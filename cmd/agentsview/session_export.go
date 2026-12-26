@@ -59,8 +59,8 @@ func newSessionExportCommand() *cobra.Command {
 		Short: "Export provider-specific source content for a local session",
 		Long: "Export provider-specific source content for one locally archived session. " +
 			"Aider emits the selected run as Markdown; Windsurf and Trae reconstruct session JSON; supported shared or database sources emit only the selected session as JSONL. " +
-			"Other file sources are copied as bytes. " +
-			"Detected secrets are masked by default; --reveal writes the source unchanged. " +
+			"Other file sources are written as text, with compressed files decompressed. " +
+			"Detected secrets are masked by default. --reveal writes the source unchanged and is required for binary files, such as SQLite databases. " +
 			"Local source access is required, and usage-only archives cannot export it. " +
 			"--server, --pg, --json, and --format are rejected. " +
 			"Use the top-level export group for normalized archive reports.",
