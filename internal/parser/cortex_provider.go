@@ -110,6 +110,9 @@ func (p *cortexProvider) Parse(
 	if req.Fingerprint.Hash != "" {
 		sess.File.Hash = req.Fingerprint.Hash
 	}
+	if req.Fingerprint.MTimeNS > 0 {
+		sess.File.Mtime = req.Fingerprint.MTimeNS
+	}
 	return ParseOutcome{
 		Results: []ParseResultOutcome{{
 			Result: ParseResult{

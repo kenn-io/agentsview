@@ -262,6 +262,57 @@ func TestPrunerRemovesConversationFilesBesideTheStoredPath(t *testing.T) {
 	}
 }
 
+func TestPrunerKeepsSessionWithANewerCompanion(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		agent, stored, companion string
+		keeps                    bool
+	}{
+		{"codebuddy", "history/ws/s1/index.json", "history/ws/s1/messages/m1.json", true},
+		{"cortex", "conversations/s1.json", "conversations/s1.history.jsonl", true},
+		{"roocode", "tasks/t1/history_item.json", "tasks/t1/ui_messages.json", true},
+		{"grok", "sessions/s1/meta.json", "sessions/s1/session.sqlite-wal", true},
+		// Sync does not read these, so its time says nothing about them.
+		{"roocode", "tasks/t1/history_item.json", "tasks/t1/api_conversation_history.json", false},
+		{"grok", "sessions/s1/meta.json", "sessions/s1/session.sqlite-shm", false},
+	} {
+		for _, stage := range []string{"before", "prompt"} {
+			t.Run(tt.agent+" "+filepath.Base(tt.companion)+" "+stage, func(t *testing.T) {
+				t.Parallel()
+				root := t.TempDir()
+				stored, companion := filepath.Join(root, filepath.FromSlash(tt.stored)), filepath.Join(root, filepath.FromSlash(tt.companion))
+				synced := time.Now().Add(-time.Hour)
+				for _, path := range []string{stored, companion} {
+					dbtest.WriteTestFile(t, path, bytes.Repeat([]byte("x"), 64)) // more than an empty WAL
+					require.NoError(t, os.Chtimes(path, synced, synced))
+				}
+				d := dbtest.OpenTestDB(t)
+				dbtest.SeedSession(t, d, "s1", "test", func(s *db.Session) {
+					s.Agent, s.FilePath, s.FileMtime = tt.agent, new(stored), new(synced.UnixNano())
+				})
+				change := func() { require.NoError(t, os.Chtimes(companion, time.Now(), time.Now())) }
+				p, out := newTestPruner(t, d, "")
+				if stage == "prompt" {
+					p.In = pruneConfirmation(change)
+				} else {
+					change()
+					p.In = strings.NewReader("yes\n")
+				}
+				require.NoError(t, p.Prune(t.Context(), PruneConfig{Filter: db.PruneFilter{Project: "test"}}))
+				s, err := d.GetSessionFull(t.Context(), "s1")
+				require.NoError(t, err)
+				assert.Equal(t, tt.keeps, s != nil)
+				if tt.keeps {
+					assert.FileExists(t, companion)
+					assert.Contains(t, out.String(), companion)
+				} else {
+					assert.NoFileExists(t, companion)
+				}
+			})
+		}
+	}
+}
+
 func TestPrunerKeepsSessionWhenItsFilesCannotBeListed(t *testing.T) {
 	t.Parallel()
 	index := filepath.Join(t.TempDir(), "history", "ws", "s1", "index.json")

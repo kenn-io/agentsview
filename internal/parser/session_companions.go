@@ -47,6 +47,38 @@ func SessionCompanionFiles(agent AgentType, storedPath string) ([]string, error)
 	return nil, nil
 }
 
+// CompanionChangedSince reports the first file of SessionCompanionFiles that
+// changed after mtime, the time that sync stored for the session. That time is
+// the newest of all files that sync reads, so the copies that it does not read
+// are left out here.
+func CompanionChangedSince(agent AgentType, storedPath string, mtime int64) (string, error) {
+	files, err := SessionCompanionFiles(agent, storedPath)
+	if err != nil {
+		return "", err
+	}
+	for _, path := range files {
+		name := filepath.Base(path)
+		if filepath.Ext(name) == ".sqlite-shm" || filepath.Base(filepath.Dir(path)) == "compaction_checkpoints" ||
+			(agent == AgentRooCode && name == "api_conversation_history.json") {
+			continue
+		}
+		info, err := os.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if filepath.Ext(name) == ".sqlite-wal" && !SQLiteWALInfoHasFrames(info) {
+			continue
+		}
+		if info.ModTime().UnixNano() > mtime {
+			return path, nil
+		}
+	}
+	return "", nil
+}
+
 func jsonFilesIn(dir string) ([]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

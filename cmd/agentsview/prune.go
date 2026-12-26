@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -305,6 +306,10 @@ func transcriptChanged(s *db.Session, info os.FileInfo, err error) (bool, string
 	}
 	if s.FileMtime == nil || (info != nil && info.ModTime().UnixNano() > *s.FileMtime) {
 		return s.FileMtime != nil, *s.FilePath
+	}
+	companion, err := parser.CompanionChangedSince(parser.AgentType(s.Agent), *s.FilePath, *s.FileMtime)
+	if err != nil || companion != "" {
+		return true, cmp.Or(companion, fmt.Sprint(err))
 	}
 	wal, err := os.Stat(*s.FilePath + "-wal")
 	if err != nil {
