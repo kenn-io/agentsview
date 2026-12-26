@@ -327,6 +327,60 @@ func isAssetReferencePath(text string, m Match) bool {
 // first translate offsets to be slice-relative (see RedactWindow); this avoids
 // re-scanning the slice, which would drop grouped-rule secrets whose anchoring
 // context lies outside the slice.
+// RedactTagged is Redact for text into which another program put tags, such as
+// search highlights. tags holds the byte ranges of the tags, in order. It finds
+// secrets that a tag splits as well as those that end at a tag, which the text
+// can also contain itself. When a tag stands inside a secret, all tags are left
+// out of the result.
+func RedactTagged(text string, tags [][]int) string {
+	var plain strings.Builder
+	cuts := []int{0} // where each piece between tags starts in the plain text
+	prev := 0
+	for _, tag := range tags {
+		plain.WriteString(text[prev:tag[0]])
+		cuts = append(cuts, plain.Len())
+		prev = tag[1]
+	}
+	plain.WriteString(text[prev:])
+	all := plain.String()
+	spans := maskableSpans(all, false)
+	for i, start := range cuts {
+		end := len(all)
+		if i+1 < len(cuts) {
+			end = cuts[i+1]
+		}
+		for _, m := range maskableSpans(all[start:end], false) {
+			m.Start, m.End = m.Start+start, m.End+start
+			spans = append(spans, m)
+		}
+	}
+	sortMatches(spans)
+	for _, m := range spans {
+		if slices.ContainsFunc(cuts, func(cut int) bool { return m.Start < cut && cut < m.End }) {
+			return redactSpans(all, spans)
+		}
+	}
+	var out strings.Builder
+	for i, start := range cuts {
+		end := len(all)
+		if i+1 < len(cuts) {
+			end = cuts[i+1]
+		}
+		var inside []Match
+		for _, m := range spans {
+			if m.Start >= start && m.End <= end {
+				m.Start, m.End = m.Start-start, m.End-start
+				inside = append(inside, m)
+			}
+		}
+		out.WriteString(redactSpans(all[start:end], inside))
+		if i < len(tags) {
+			out.WriteString(text[tags[i][0]:tags[i][1]])
+		}
+	}
+	return out.String()
+}
+
 func redactSpans(text string, raw []Match) string {
 	if len(raw) == 0 {
 		return text

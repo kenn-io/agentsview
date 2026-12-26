@@ -1170,28 +1170,10 @@ func (b *directBackend) Search(
 
 var snippetTag = regexp.MustCompile(`</?mark>`)
 
-// maskSnippet masks detected secrets in a search snippet. It masks the text
-// between the highlight tags piece by piece, which also covers messages that
-// contain such a tag themselves. A highlight can split a secret, so the text is
-// scanned again without tags; if that finds more, the highlights are dropped.
+// maskSnippet masks detected secrets in a search snippet and keeps its
+// highlights, unless one stands inside a secret.
 func maskSnippet(snippet string) string {
-	var out strings.Builder
-	start := 0
-	for _, tag := range snippetTag.FindAllStringIndex(snippet, -1) {
-		out.WriteString(secrets.Redact(snippet[start:tag[0]]))
-		out.WriteString(snippet[tag[0]:tag[1]])
-		start = tag[1]
-	}
-	out.WriteString(secrets.Redact(snippet[start:]))
-	marked := out.String()
-	if start == 0 {
-		return marked
-	}
-	plain := snippetTag.ReplaceAllLiteralString(marked, "")
-	if masked := secrets.Redact(plain); masked != plain {
-		return masked
-	}
-	return marked
+	return secrets.RedactTagged(snippet, snippetTag.FindAllStringIndex(snippet, -1))
 }
 
 // UsageSummary validates the request, runs the daily-usage query

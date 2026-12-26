@@ -85,7 +85,7 @@ func TestDirectBackend_Search_MasksSecrets(t *testing.T) {
 		assert.Equal(t, "use AKIA…PLJM", res.Results[0].Name)
 	}
 
-	page, err := d.Search(t.Context(), db.SearchFilter{Query: "deploy", Limit: 10})
+	page, err := d.Search(t.Context(), db.SearchFilter{Query: "deploy", Limit: 10, Timezone: "UTC"})
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
 	assert.Equal(t, "use "+awsKey, page.Results[0].Name, "the page that the store keeps is unchanged")
@@ -98,9 +98,13 @@ func TestDirectBackend_Search_MasksAroundHighlights(t *testing.T) {
 		t.Skip("FTS not available in this build")
 	}
 	const awsKey = "AKIA" + "7QHWN2DKR4FYPLJM"
+	// The first part alone also has the shape of a key.
+	const projectKeyEnd = "Hf1YpQ7zWs5T"
+	const projectKey = "sk-proj-" + "Xa9Kd03Lm5Qp7Rt2Vw8Zb4Nc6Jy" + "-" + projectKeyEnd
 	be := service.NewDirectBackend(d, nil)
 	for _, tt := range []struct{ id, content, name, query, want string }{
 		{"tag", "literal x<mark>" + awsKey + " here", "", "literal", "<mark>literal</mark> x<mark>AKIA…PLJM here"},
+		{"split", "token " + projectKey + " end", "", projectKeyEnd, "token sk-proj-…Ws5T end"},
 		{"many", "alpha " + awsKey + " alpha", "", "alpha", "<mark>alpha</mark> AKIA…PLJM <mark>alpha</mark>"},
 		{"name", "nothing", "customname " + awsKey, "customname", "customname AKIA…PLJM"},
 	} {

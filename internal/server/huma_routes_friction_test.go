@@ -285,7 +285,8 @@ func TestFrictionRoutesMaskSecrets(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, te.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
 		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion, Revision: 1, SnapshotJSON: raw,
-		SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot), Markdown: friction.RenderMarkdown(snap.DigestSnapshot),
+		// Saved before rendering masked secrets.
+		SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot), Markdown: []byte("- " + text + "\n- " + text + "\n"),
 		MarkdownSHA256: "stored", RunID: "run",
 	}, nil, frictionTestPatterns(snap.Signals, date)))
 	dbtest.SeedSession(t, te.db, "claude:s1", "project-a", func(s *db.Session) { s.FirstMessage = &text })
