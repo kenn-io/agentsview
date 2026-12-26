@@ -262,6 +262,8 @@ type Sync struct {
 	// databaseGeneration identifies the exact local database generation that
 	// produced each pushed session and its identity snapshot.
 	databaseGeneration string
+	// excludedRemovals is this push's value of excludedRemovalsKey.
+	excludedRemovals string
 	// fullVectorSessions holds PushOptions.FullVectorSessions for the push
 	// in progress.
 	fullVectorSessions map[string]struct{}

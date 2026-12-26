@@ -58,7 +58,7 @@ func TestPushAfterArchiveRebuildRemovesMissingSessions(t *testing.T) {
 		{name: "empty archive", empty: true, want: []string{"foreign", "legacy"}},
 		{name: "resumed push", interrupt: true, want: []string{"foreign", "legacy", "new"}},
 		{name: "included projects", projects: []string{"proj"}, want: []string{"foreign", "legacy", "new", "outside"}},
-		{name: "excluded projects", excludeProjects: []string{"outside"}, want: []string{"foreign", "legacy", "new", "outside"}},
+		{name: "excluded projects", excludeProjects: []string{"outside"}, want: []string{"foreign", "legacy", "new"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newResumeFixture(t)

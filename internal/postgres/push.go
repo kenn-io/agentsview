@@ -45,6 +45,13 @@ const (
 	// with this key and no watermark has lost its push state. A scope that
 	// never saved one, like a new project filter, lacks the key.
 	pushStateSavedKey = "pg_push_state_saved_v1"
+	// excludedRemovalsKey counts, per target, how often a push removed
+	// sessions of excluded projects. Pushes with other filters still have
+	// those sessions on record as sent, so each filter keeps the count it saw
+	// last under excludedRemovalsSeenKey, and a different count makes its next
+	// push full.
+	excludedRemovalsKey     = "pg_push_excluded_removals_v1"
+	excludedRemovalsSeenKey = "pg_push_excluded_removals_seen_v1"
 )
 
 // pushMarkerIDStateKey names the local sync-state entry holding this DB's
@@ -332,6 +339,24 @@ func (s *Sync) pushWithOptions(
 		boundaryState = ""
 		full = true
 		noteFull("source archive identity changed")
+		pushStateCleared = true
+	}
+	s.excludedRemovals, err = aliasBackfillState.GetSyncState(ctx, excludedRemovalsKey)
+	if err != nil {
+		return result, fmt.Errorf("reading %s: %w", excludedRemovalsKey, err)
+	}
+	seenRemovals, err := state.GetSyncState(ctx, excludedRemovalsSeenKey)
+	if err != nil {
+		return result, fmt.Errorf("reading %s: %w", excludedRemovalsSeenKey, err)
+	}
+	if (lastPush != "" || boundaryState != "") && seenRemovals != s.excludedRemovals {
+		if err := clearPushState(ctx, state); err != nil {
+			return result, err
+		}
+		lastPush = ""
+		boundaryState = ""
+		full = true
+		noteFull("a push with other project filters removed sessions of excluded projects")
 		pushStateCleared = true
 	}
 	databaseGeneration, err := s.local.GetDatabaseID(ctx)
@@ -813,6 +838,11 @@ func (s *Sync) pushWithOptions(
 				return result, err
 			}
 		}
+		excludedIDs, err := s.deletePGExcludedProjectSessions(ctx, markerID, &result)
+		if err != nil {
+			return result, err
+		}
+		identityRefreshSessionIDs = append(identityRefreshSessionIDs, excludedIDs...)
 		if err := s.writePushMarker(
 			ctx, markerID, markerMachine, markerMachineAliases,
 		); err != nil {
@@ -994,6 +1024,11 @@ func (s *Sync) pushWithOptions(
 			return result, err
 		}
 	}
+	excludedIDs, err := s.deletePGExcludedProjectSessions(ctx, markerID, &result)
+	if err != nil {
+		return result, err
+	}
+	identityRefreshSessionIDs = append(identityRefreshSessionIDs, excludedIDs...)
 	// Write the push marker only after the push and local finalization
 	// succeed. A reset-recovery push that fails before this point leaves
 	// the marker absent, so the next push re-detects the reset and retries
@@ -2262,6 +2297,9 @@ func (s *Sync) savePushState(ctx context.Context,
 	if err := batch.SetSyncState(ctx, pushStateSavedKey, "1"); err != nil {
 		return err
 	}
+	if err := batch.SetSyncState(ctx, excludedRemovalsSeenKey, s.excludedRemovals); err != nil {
+		return err
+	}
 	if err := batch.SetSyncState(ctx, incrementalPushRunStateKey, ""); err != nil {
 		return err
 	}
@@ -2743,6 +2781,85 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 		result.Vectors.SessionsUncleared += uncleared
 		return nil
 	})
+}
+
+// deletePGExcludedProjectSessions removes this archive's PostgreSQL sessions in
+// the projects that the filter excludes, such as those pushed before the project
+// was excluded, and returns their IDs. An allow list does not remove other
+// projects: another push may send them. It runs after publication, so that a
+// session which left an excluded project is updated instead, and so that pins of
+// an old Codex thread have moved to its page.
+func (s *Sync) deletePGExcludedProjectSessions(
+	ctx context.Context, ownerMarker string, result *storage.PushResult,
+) ([]string, error) {
+	if len(s.excludeProjects) == 0 || result.Errors > 0 {
+		return nil, nil
+	}
+	// An empty trashed Codex thread holds the trash state of its pages, which
+	// can be in other projects.
+	where := `owner_marker = $1 AND project = ANY($2) AND NOT (deleted_at IS NOT NULL AND (
+		trash_includes_codex_pages OR NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id)))`
+	args := []any{ownerMarker, s.excludeProjects}
+	ids, err := queryStrings(ctx, s.pg, `SELECT id FROM sessions WHERE `+where, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing pg sessions of excluded projects: %w", err)
+	}
+	projects, err := s.local.SessionProjectsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	ids = slices.DeleteFunc(ids, func(id string) bool {
+		project, exists := projects[id]
+		return exists && !projectFailsFilter(project, s.projects, s.excludeProjects)
+	})
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	// Count before the delete: a count without a delete only costs other
+	// filters one full push.
+	count, _ := strconv.Atoi(s.excludedRemovals)
+	s.excludedRemovals = strconv.Itoa(count + 1)
+	if err := s.aliasBackfillSyncStateOrDefault().SetSyncState(ctx, excludedRemovalsKey, s.excludedRemovals); err != nil {
+		return nil, fmt.Errorf("recording removed sessions of excluded projects: %w", err)
+	}
+	var removed []string
+	err = db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
+		tx, err := s.pg.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		deleted, uncleared, err := deletePGSessionsWhere(ctx, tx, where, args, chunk)
+		if err != nil {
+			return err
+		}
+		if err := deleteSessionProjectIdentitySnapshotsBySessionID(ctx, tx, s.archiveID, deleted); err != nil {
+			return err
+		}
+		// These name the project and its folders. A push that includes the
+		// project again is full and publishes them again.
+		for _, table := range []string{"source_project_identity_observations", "source_worktree_project_mappings"} {
+			if _, err := tx.ExecContext(ctx,
+				`DELETE FROM `+table+` WHERE source_archive_id = $1 AND project = ANY($2)`,
+				s.archiveID, s.excludeProjects); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		removed = append(removed, deleted...)
+		result.DeletedStale += len(deleted)
+		result.Vectors.SessionsUncleared += uncleared
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("deleting pg sessions of excluded projects: %w", err)
+	}
+	if err := s.effectiveSyncState().SetSyncState(ctx, excludedRemovalsSeenKey, s.excludedRemovals); err != nil {
+		return nil, fmt.Errorf("recording removed sessions of excluded projects: %w", err)
+	}
+	return removed, nil
 }
 
 // reconcilePGProjectScopeMoves deletes this archive's PostgreSQL sessions that
