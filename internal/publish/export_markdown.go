@@ -1260,7 +1260,7 @@ func sanitizeXMLText(s string) string {
 
 var (
 	mdExportTagRe = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|arguments|tool_body|tool_result)(?:[\s>]|/>|$))`)
-	mdHTMLRe      = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)|[!?])`)
+	mdHTMLRe      = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9-]*(?:[\s>]|/>|$)|[!?])`)
 	mdMarkupRe    = regexp.MustCompile("<|```|~~~")
 	mdLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 	mdParser      = goldparser.New(goldparser.WithExtensions(extension.NewTableParser(), extension.NewLinkifyParser()))
@@ -1276,7 +1276,7 @@ func markdownMessageText(s string) string {
 	}
 	// Parse with each such < as the & its escape starts with, so code is where
 	// a viewer finds it after escaping. Only an open fence takes in "end".
-	doc := mdParser.ParseStringSource(mdHTMLRe.ReplaceAllString(s, "&$1") + "\n\nend")
+	doc := mdParser.ParseStringSource(strings.ReplaceAll(mdHTMLRe.ReplaceAllString(s, "&$1"), `\|`, `\.`) + "\n\nend")
 	var out strings.Builder
 	start := 0
 	keep := func(from, to int) {

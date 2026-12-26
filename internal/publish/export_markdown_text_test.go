@@ -29,6 +29,8 @@ func TestMarkdownMessageText(t *testing.T) {
 		{"> \t<!--", "> \t&lt;!--"},
 		{"www.a.io`<b>`", "www.a.io`&lt;b>`"},
 		{"Run `cat\n<style> <b>`", "Run `cat\n&lt;style> &lt;b>`"},
+		{"| a |\n|---|\n| `cat <file> \\| wc` |", "| a |\n|---|\n| `cat <file> \\| wc` |"},
+		{"[spec](</home/u/my docs/spec.md>)", "[spec](</home/u/my docs/spec.md>)"},
 	} {
 		assert.Equal(t, tc.want, markdownMessageText(tc.input), "input: %q", tc.input)
 	}
