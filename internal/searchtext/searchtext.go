@@ -240,8 +240,8 @@ func indexSnippetBody(ctx context.Context, tx *sql.Tx, body string) error {
 			return fmt.Errorf("preparing snippet index: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO snippet_fts(content, rendered) VALUES(?1, ?2)`,
-		textmatch.Fold(body), body); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO snippet_fts(content, rendered) VALUES(?1, ?1)`,
+		textmatch.Fold(body)); err != nil {
 		return fmt.Errorf("indexing snippet body: %w", err)
 	}
 	return nil
@@ -252,7 +252,7 @@ func porterMatches(ctx context.Context, tx *sql.Tx, operand, before, after strin
 	// A column filter highlights only its own column, so read both.
 	err := tx.QueryRowContext(ctx, `SELECT highlight(snippet_fts, 0, ?1, ?2) || highlight(snippet_fts, 1, ?1, ?2)
 		FROM snippet_fts WHERE snippet_fts MATCH ?3`,
-		before, after, operand).Scan(&marked)
+		before, after, FoldFTSQuery(operand)).Scan(&marked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
