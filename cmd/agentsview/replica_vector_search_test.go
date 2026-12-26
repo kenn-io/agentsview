@@ -224,29 +224,8 @@ func TestWireReplicaReadVectorSearchIgnoresNonReplicaStore(t *testing.T) {
 	})
 }
 
-func TestReplicaHybridSearchMissingLocalModel(t *testing.T) {
+func TestReplicaHybridSearchLocalModelUnavailable(t *testing.T) {
 	setTestHome(t, t.TempDir())
-	oldEndpoint, oldInstall := localEmbeddingEndpoint, installLocalEmbeddings
-	t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings = oldEndpoint, oldInstall })
-	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
-	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		_, err := opts.Confirm(ctx, 100)
-		return embedlocal.Installation{}, err
-	}
-	checkReplicaKeywordFallback(t, "the local model is missing")
-}
-
-func TestHybridSearchBlockedModelFolder(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir, err := embedlocal.DefaultDir()
-	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o700))
-	require.NoError(t, os.WriteFile(dir, []byte("blocked"), 0o600))
-	checkReplicaKeywordFallback(t, dir)
-}
-
-func checkReplicaKeywordFallback(t *testing.T, reason string) {
-	t.Helper()
 	writeTestConfig(t, testDataDir(t), "[vector]\nenabled=true\n")
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -258,9 +237,29 @@ func checkReplicaKeywordFallback(t *testing.T, reason string) {
 	database.SetVectorSearcher(postgres.NewVectorSearcher(nil, 1, 384, 4000, func(ctx context.Context, text string) ([]float32, error) {
 		return kitvec.EncodeOne(ctx, encoder.Encode, text)
 	}))
-	result, err := service.NewDirectBackend(database, nil).SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "connections", Mode: "hybrid", KeywordFallback: true, IncludeOneShot: true})
-	require.NoError(t, err)
-	assert.Equal(t, "hybrid_keyword", result.EffectiveMode)
-	assert.Contains(t, result.Note, reason)
-	assert.NotEmpty(t, result.Matches)
+	check := func(t *testing.T, reason string) {
+		t.Helper()
+		result, err := service.NewDirectBackend(database, nil).SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "connections", Mode: "hybrid", KeywordFallback: true, IncludeOneShot: true})
+		require.NoError(t, err)
+		assert.Equal(t, "hybrid_keyword", result.EffectiveMode)
+		assert.Contains(t, result.Note, reason)
+		assert.NotEmpty(t, result.Matches)
+	}
+	t.Run("missing", func(t *testing.T) {
+		oldEndpoint, oldInstall := localEmbeddingEndpoint, installLocalEmbeddings
+		t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings = oldEndpoint, oldInstall })
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
+		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			_, err := opts.Confirm(ctx, 100)
+			return embedlocal.Installation{}, err
+		}
+		check(t, "the local model is missing")
+	})
+	t.Run("blocked folder", func(t *testing.T) {
+		dir, err := embedlocal.DefaultDir()
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(filepath.Dir(dir), 0o700))
+		require.NoError(t, os.WriteFile(dir, []byte("blocked"), 0o600))
+		check(t, dir)
+	})
 }

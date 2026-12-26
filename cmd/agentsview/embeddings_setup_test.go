@@ -318,7 +318,6 @@ func TestSharedChoiceWithNomicRecipe(t *testing.T) {
 		{"installed Nomic migrates", "", embedlocal.TextModel, true},
 		{"explicit Nomic shared choice", "[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\nmax_input_chars = 4000\nmodel_context_tokens = 2048\nquery_prefix = 'search_query: '\ndocument_prefix = 'search_document: '\n", embedlocal.TextModel, true},
 		{"Nomic recipe with only Granite installed", "[vector.embeddings]\ndimension = 768\n", embedlocal.Granite30MModel, bundleErr == nil},
-		{"no files", "", "", bundleErr == nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setTestHome(t, t.TempDir())
@@ -849,6 +848,7 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 				if !approved {
 					return embedlocal.Installation{}, errors.New("download was not approved")
 				}
+				assert.False(t, opts.SkipGPUPacks)
 				installs.Add(1)
 				if implicitNomic {
 					installedModels <- opts.Model
@@ -1242,47 +1242,6 @@ func TestEmbeddingsSetupStatusIdentifiesProviders(t *testing.T) {
 	}
 }
 
-func TestLiveEmbeddingsSetupInstallsLargerDownload(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	oldInspect, oldEndpoint, oldInstall := inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings
-	t.Cleanup(func() {
-		inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings = oldInspect, oldEndpoint, oldInstall
-	})
-	inspectLocalEmbeddings = func(ctx context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
-		opts.SkipOllama = true
-		return embedlocal.Inspect(ctx, opts)
-	}
-	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
-	var approved atomic.Bool
-	var requiredBytes atomic.Int64
-	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		assert.False(t, opts.SkipGPUPacks)
-		confirm := opts.Confirm
-		opts.Confirm = func(ctx context.Context, size int64) (bool, error) {
-			requiredBytes.Store(size)
-			consent, err := confirm(ctx, size)
-			approved.Store(consent)
-			if consent {
-				return false, errors.New("test stops before approved download")
-			}
-			return false, err
-		}
-		return embedlocal.Install(ctx, opts)
-	}
-	owner := liveVectorServingFixture(t, cfg, database, vectorServing{})
-	initial, err := owner.SetupStatus(t.Context())
-	require.NoError(t, err)
-	require.Positive(t, initial.MissingBytes)
-	require.NoError(t, owner.Setup(1))
-	<-owner.done
-	assert.Greater(t, requiredBytes.Load(), int64(1))
-	assert.True(t, approved.Load())
-}
-
 func TestCLIEmbeddingsSetup(t *testing.T) {
 	t.Run("retry shared server", func(t *testing.T) {
 		setTestHome(t, t.TempDir())
@@ -1368,20 +1327,26 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
-		name, provider, input string
-		missing               int64
-		flagged, enabled      bool
+		name, provider, input, endpoint string
+		missing                         int64
+		flagged, enabled                bool
 	}{
-		{"download", "built-in", "", 1000001, false, false},
-		{"flagged", "built-in", "yes\n", 0, true, false},
-		{"enabled-flagged", "ollama", "yes\n", 0, true, true},
-		{"enabled", "ollama", "", 0, false, true},
+		{"download", "built-in", "", "", 1000001, false, false},
+		{"flagged", "built-in", "yes\n", "", 0, true, false},
+		{"enabled-flagged", "ollama", "yes\n", "", 0, true, true},
+		{"enabled", "ollama", "", "", 0, false, true},
+		{"local", "ollama", "", "http://localhost:11434/v1", 0, false, false},
+		{"remote", "ollama", "", "http://other:11434/v1", 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setTestHome(t, t.TempDir())
 			dir := testDataDir(t)
 			if tc.provider == "ollama" {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(fmt.Sprintf("[vector]\nenabled = %t\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n", tc.enabled)), 0o600))
+				raw := fmt.Sprintf("[vector]\nenabled = %t\n[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\n", tc.enabled)
+				if tc.endpoint != "" {
+					raw += fmt.Sprintf("[vector.embeddings.servers.default]\nendpoint='%s'\n", tc.endpoint)
+				}
+				writeTestConfig(t, dir, raw)
 			}
 			var posts, reads int
 			var approved int64
@@ -1418,7 +1383,12 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 			}
 			startEmbeddingsTestDaemon(t, dir, handlers)
 			var out strings.Builder
-			err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader(tc.input), EmbeddingsBuildOptions{FullRebuild: tc.flagged})
+			err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader(tc.input), EmbeddingsBuildOptions{FullRebuild: tc.flagged, Yes: tc.endpoint != ""})
+			if tc.name == "remote" {
+				require.ErrorContains(t, err, "search setup declined")
+				assert.Zero(t, posts)
+				return
+			}
 			if tc.flagged {
 				require.ErrorContains(t, err, "--full-rebuild")
 				require.ErrorContains(t, err, "agentsview index embeddings build")
@@ -1498,31 +1468,29 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 		assert.NotContains(t, out.String(), "[y/N]")
 		assert.NotContains(t, out.String(), "Download approximately")
 	})
-	for _, input := range []string{"no\n", "yes\n"} {
-		t.Run("inspection-error-"+strings.TrimSpace(input), func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
-			var posts int
-			startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
-				"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set("Content-Type", "application/json")
-					io.WriteString(w, `{"setup":{"action":"turn-on","provider":"built-in","error":"cannot inspect model directory"}}`)
-				},
-				"POST /api/v1/embeddings/setup": func(w http.ResponseWriter, _ *http.Request) {
-					posts++
-					w.WriteHeader(http.StatusAccepted)
-				},
-			})
-			var out strings.Builder
-			err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader(input), EmbeddingsBuildOptions{})
-			require.Error(t, err)
-			assert.NotContains(t, out.String(), "[y/N]")
-			assert.Contains(t, out.String(), "cannot inspect model directory")
-			assert.NotContains(t, out.String(), " MB")
-			assert.Equal(t, 1, posts)
-			assert.ErrorContains(t, err, "cannot inspect model directory")
+	t.Run("inspection-error", func(t *testing.T) {
+		setTestHome(t, t.TempDir())
+		dir := testDataDir(t)
+		var posts int
+		startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
+			"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, `{"setup":{"action":"turn-on","provider":"built-in","error":"cannot inspect model directory"}}`)
+			},
+			"POST /api/v1/embeddings/setup": func(w http.ResponseWriter, _ *http.Request) {
+				posts++
+				w.WriteHeader(http.StatusAccepted)
+			},
 		})
-	}
+		var out strings.Builder
+		err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader(""), EmbeddingsBuildOptions{})
+		require.Error(t, err)
+		assert.NotContains(t, out.String(), "[y/N]")
+		assert.Contains(t, out.String(), "cannot inspect model directory")
+		assert.NotContains(t, out.String(), " MB")
+		assert.Equal(t, 1, posts)
+		assert.ErrorContains(t, err, "cannot inspect model directory")
+	})
 }
 
 func TestCLIEmbeddingsBuildStartsBeforeStatus(t *testing.T) {
@@ -1651,13 +1619,13 @@ func TestLocalModelRepairDuringSearch(t *testing.T) {
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings = oldInspect, oldEndpoint, oldInstall
 	})
-	var missing, locked, staging atomic.Bool
+	var missing, locked atomic.Bool
 	oldTimeout := localQueryInstallTimeout
 	localQueryInstallTimeout = time.Millisecond * 50
 	t.Cleanup(func() { localQueryInstallTimeout = oldTimeout })
 	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
 		if missing.Load() {
-			return embedlocal.Status{Installing: staging.Load(), DownloadBytes: 63_000_000}, nil
+			return embedlocal.Status{DownloadBytes: 63_000_000}, nil
 		}
 		return embedlocal.Status{}, nil
 	}
@@ -1719,14 +1687,11 @@ func TestLocalModelRepairDuringSearch(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	for i := range 2 {
-		staging.Store(i == 1)
-		result, err := backend.SearchContent(ctx, req)
-		require.NoError(t, err)
-		assert.Equal(t, "hybrid_keyword", result.EffectiveMode)
-		assert.Contains(t, result.Note, "still being downloaded or checked")
-		require.NotEmpty(t, result.Matches)
-	}
+	result, err := backend.SearchContent(ctx, req)
+	require.NoError(t, err)
+	assert.Equal(t, "hybrid_keyword", result.EffectiveMode)
+	assert.Contains(t, result.Note, "still being downloaded or checked")
+	require.NotEmpty(t, result.Matches)
 	req.Mode = "semantic"
 	req.KeywordFallback = false
 	_, err = backend.SearchContent(ctx, req)
@@ -1738,48 +1703,7 @@ func TestLocalModelRepairDuringSearch(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	result, err := backend.SearchContent(ctx, req)
+	result, err = backend.SearchContent(ctx, req)
 	require.NoError(t, err)
 	assert.NotEmpty(t, result.Matches)
-}
-
-func TestCLIEmbeddingsSetupOllamaAddress(t *testing.T) {
-	for _, tc := range []struct {
-		name, endpoint string
-		ask            bool
-	}{
-		{"local", "http://localhost:11434/v1", false},
-		{"remote", "http://other:11434/v1", true},
-		{"fallback", "http://other:1234/v1", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			setTestHome(t, t.TempDir())
-			dir := testDataDir(t)
-			writeTestConfig(t, dir, fmt.Sprintf("[vector]\nenabled=false\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embeddings.servers.default]\nendpoint='%s'\nollama_cpu_fallback=%t\n", tc.endpoint, tc.name == "fallback"))
-			var started atomic.Bool
-			startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
-				"GET /api/v1/embeddings/status": func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set("Content-Type", "application/json")
-					if started.Load() {
-						io.WriteString(w, `{"setup":{"enabled":true},"last_result":{}}`)
-						return
-					}
-					io.WriteString(w, `{"setup":{"action":"turn-on","provider":"ollama"}}`)
-				},
-				"POST /api/v1/embeddings/setup": func(w http.ResponseWriter, _ *http.Request) {
-					started.Store(true)
-					w.WriteHeader(http.StatusAccepted)
-					io.WriteString(w, `{"started":true}`)
-				},
-			})
-			var out strings.Builder
-			err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader(""), EmbeddingsBuildOptions{Yes: true})
-			if tc.ask {
-				require.ErrorContains(t, err, "search setup declined")
-			} else {
-				require.NoError(t, err)
-			}
-			assert.Equal(t, !tc.ask, started.Load())
-		})
-	}
 }

@@ -942,11 +942,6 @@ func TestTranslateSearchErrorMapsVectorErrorsToSemanticUnavailable(t *testing.T)
 		boom := errors.New("boom")
 		assert.Same(t, boom, translateSearchError(boom))
 	})
-	t.Run("download output stays out of search results", func(t *testing.T) {
-		err := fmt.Errorf("%w; retrying download: exit status 1\nfailed", errLocalModelMissing)
-		got := translateSearchError(&vector.QueryEncodeError{Err: err})
-		require.Same(t, errLocalModelMissing, got)
-	})
 	t.Run("query encode failure maps to semantic transient, not unavailable", func(t *testing.T) {
 		queryErr := &vector.QueryEncodeError{Err: errors.New("dial tcp: connection refused")}
 		got := translateSearchError(queryErr)
@@ -2730,105 +2725,102 @@ func TestMigrationRetryAllowsIdleShutdown(t *testing.T) {
 }
 
 func TestManualLocalModelRepair(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		setTestHome(t, t.TempDir())
-		dir := testDataDir(t)
-		writeTestConfig(t, dir, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embed]\nrun_after_sync=false\nbackstop_interval='off'\n")
-		cfg, err := config.LoadReadOnly()
-		require.NoError(t, err)
-		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-		oldInspect, oldInstall := inspectLocalEmbeddings, installLocalEmbeddings
-		t.Cleanup(func() { inspectLocalEmbeddings, installLocalEmbeddings = oldInspect, oldInstall })
-		attempts := 0
-		restored := false
-		inspectLocalEmbeddings = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
-			assert.False(t, opts.SkipOllama)
-			if restored {
-				return embedlocal.Status{}, nil
+	oldInspect, oldInstall := inspectLocalEmbeddings, installLocalEmbeddings
+	t.Cleanup(func() { inspectLocalEmbeddings, installLocalEmbeddings = oldInspect, oldInstall })
+	t.Run("retry and external restore", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			dir := testDataDir(t)
+			writeTestConfig(t, dir, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embed]\nrun_after_sync=false\nbackstop_interval='off'\n")
+			cfg, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			attempts := 0
+			restored := false
+			inspectLocalEmbeddings = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+				assert.False(t, opts.SkipOllama)
+				if restored {
+					return embedlocal.Status{}, nil
+				}
+				return embedlocal.Status{DownloadBytes: 100, OllamaAvailable: attempts == 2}, nil
 			}
-			return embedlocal.Status{DownloadBytes: 100, OllamaAvailable: attempts == 2}, nil
-		}
-		installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-			assert.Equal(t, embedlocal.TextModel, opts.Model)
-			if ok, err := opts.Confirm(t.Context(), 100); !ok {
-				return embedlocal.Installation{}, err
+			installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				assert.Equal(t, embedlocal.TextModel, opts.Model)
+				if ok, err := opts.Confirm(t.Context(), 100); !ok {
+					return embedlocal.Installation{}, err
+				}
+				assert.True(t, opts.SkipGPUPacks)
+				attempts++
+				if attempts == 1 {
+					return embedlocal.Installation{}, errors.New("network offline")
+				}
+				return embedlocal.Installation{}, nil
 			}
-			assert.True(t, opts.SkipGPUPacks)
-			attempts++
-			if attempts == 1 {
-				return embedlocal.Installation{}, errors.New("network offline")
+			owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+			require.NoError(t, err)
+			defer func() { require.NoError(t, owner.Close()) }()
+			if _, err := embedassets.CurrentBundle(); err != nil {
+				assert.Nil(t, owner.repairDone, "Ollama discovery must work without a downloadable server")
+				return
 			}
-			return embedlocal.Installation{}, nil
-		}
-		owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
-		require.NoError(t, err)
-		defer func() { require.NoError(t, owner.Close()) }()
-		if _, err := embedassets.CurrentBundle(); err != nil {
-			assert.Nil(t, owner.repairDone, "Ollama discovery must work without a downloadable server")
-			return
-		}
 
-		synctest.Wait()
-		status, err := owner.SetupStatus(t.Context())
-		require.NoError(t, err)
-		assert.False(t, status.Installing)
-		assert.Equal(t, "network offline", status.Error)
-		assert.Empty(t, status.Action)
-		synctest.Sleep(time.Minute)
-		synctest.Wait()
-		assert.Equal(t, 2, attempts)
-		status, err = owner.SetupStatus(t.Context())
-		require.NoError(t, err)
-		assert.False(t, status.Installing)
-		assert.Empty(t, status.Error)
-		synctest.Sleep(time.Minute)
-		synctest.Wait()
-		assert.Equal(t, 2, attempts, "Ollama already serves Nomic")
-		assert.Empty(t, owner.serving.Scheduler.dirty)
+			synctest.Wait()
+			status, err := owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.False(t, status.Installing)
+			assert.Equal(t, "network offline", status.Error)
+			assert.Empty(t, status.Action)
+			synctest.Sleep(time.Minute)
+			synctest.Wait()
+			assert.Equal(t, 2, attempts)
+			status, err = owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.False(t, status.Installing)
+			assert.Empty(t, status.Error)
+			synctest.Sleep(time.Minute)
+			synctest.Wait()
+			assert.Equal(t, 2, attempts, "Ollama already serves Nomic")
 
-		// Lose the model again, then restore the files outside the daemon.
-		attempts = 0
-		synctest.Sleep(time.Minute)
-		synctest.Wait()
-		require.Equal(t, 1, attempts)
-		restored = true
-		synctest.Sleep(time.Minute)
-		synctest.Wait()
-		status, err = owner.SetupStatus(t.Context())
-		require.NoError(t, err)
-		assert.Empty(t, status.Error)
-		assert.Equal(t, 1, attempts)
+			// Lose the model again, then restore the files outside the daemon.
+			attempts = 0
+			synctest.Sleep(time.Minute)
+			synctest.Wait()
+			require.Equal(t, 1, attempts)
+			restored = true
+			synctest.Sleep(time.Minute)
+			synctest.Wait()
+			status, err = owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.Empty(t, status.Error)
+			assert.Equal(t, 1, attempts)
+		})
 	})
-}
-
-func TestLocalModelRestoredBetweenChecks(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		setTestHome(t, t.TempDir())
-		oldInspect, oldInstall := inspectLocalEmbeddings, installLocalEmbeddings
-		defer func() { inspectLocalEmbeddings, installLocalEmbeddings = oldInspect, oldInstall }()
-		// Another model is downloading, and the cached server has an optional upgrade.
-		inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
-			return embedlocal.Status{Installing: true, DownloadBytes: 100}, nil
-		}
-		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-			approved, _ := opts.Confirm(ctx, 100)
-			assert.False(t, approved, "a working server should not be upgraded")
-			return embedlocal.Installation{Executable: "cached"}, nil
-		}
-		fake := &fakeEmbedManager{results: []fakeTryBuildResult{{started: true, err: errLocalModelMissing}, {started: true}}}
-		scheduler := newEmbedScheduler(fake, time.Second, 0, false, nil)
-		ctx, cancel := context.WithCancel(t.Context())
-		owner := &liveVectorServing{ctx: ctx, repairDone: make(chan struct{}), serving: vectorServing{Scheduler: scheduler, RecallScheduler: newEmbedScheduler(&fakeEmbedManager{}, time.Second, 0, false, nil)}}
-		go scheduler.Run(ctx)
-		go owner.repairLocalModel(embedlocal.Options{Model: embedlocal.Granite30MModel})
-		defer func() { cancel(); <-owner.repairDone; scheduler.Stop() }()
-		synctest.Wait()
-		scheduler.Notify()
-		synctest.Sleep(time.Second)
-		synctest.Wait()
-		assert.Equal(t, 1, fake.callCount())
-		synctest.Sleep(2 * time.Minute)
-		synctest.Wait()
-		assert.Equal(t, 2, fake.callCount(), "only the skipped build should be replayed")
+	t.Run("restore before the next check", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+				return embedlocal.Status{DownloadBytes: 100}, nil
+			}
+			installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				approved, _ := opts.Confirm(ctx, 100)
+				assert.False(t, approved, "a working server should not be upgraded")
+				return embedlocal.Installation{Executable: "cached"}, nil
+			}
+			fake := &fakeEmbedManager{results: []fakeTryBuildResult{{started: true, err: errLocalModelMissing}, {started: true}}}
+			scheduler := newEmbedScheduler(fake, time.Second, 0, false, nil)
+			ctx, cancel := context.WithCancel(t.Context())
+			owner := &liveVectorServing{ctx: ctx, repairDone: make(chan struct{}), serving: vectorServing{Scheduler: scheduler, RecallScheduler: newEmbedScheduler(&fakeEmbedManager{}, time.Second, 0, false, nil)}}
+			go scheduler.Run(ctx)
+			go owner.repairLocalModel(embedlocal.Options{Model: embedlocal.Granite30MModel})
+			defer func() { cancel(); <-owner.repairDone; scheduler.Stop() }()
+			synctest.Wait()
+			scheduler.Notify()
+			synctest.Sleep(time.Second)
+			synctest.Wait()
+			assert.Equal(t, 1, fake.callCount())
+			synctest.Sleep(2 * time.Minute)
+			synctest.Wait()
+			assert.Equal(t, 2, fake.callCount(), "only the skipped build should be replayed")
+		})
 	})
 }

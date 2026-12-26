@@ -164,8 +164,8 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 		return vectors, err
 	}, Prepare: func(ctx context.Context) error {
 		// Installed files need no server until a batch encodes, so a build
-		// with nothing to embed does not start one. Missing files resolve
-		// now so repair can start before the build scans.
+		// with nothing to embed does not start one. Check for a usable
+		// installation before scanning if files appear to be missing.
 		mu.Lock()
 		current := cached
 		mu.Unlock()

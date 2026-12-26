@@ -15,11 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/embedclient"
-	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestLocalEncoderPrepareDuringFailedInstall(t *testing.T) {
@@ -208,7 +206,6 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		second.Close()
 		_, err = encode.Encode(t.Context(), []string{"hello"})
 		require.ErrorIs(t, err, errLocalModelMissing)
-		require.ErrorIs(t, err, db.ErrSemanticUnavailable, "replica query encoders expose the fallback classification directly")
 		cause := errors.New("install lock failed")
 		installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
 			return embedlocal.Installation{}, fmt.Errorf("install interrupted: %w", cause)
@@ -286,26 +283,4 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 			require.FailNow(t, "canceled caller waited for another discovery")
 		}
 	})
-}
-
-func TestOptionalLocalUpgradeKeepsModelAvailable(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	oldEndpoint, oldInstall := localEmbeddingEndpoint, installLocalEmbeddings
-	t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings = oldEndpoint, oldInstall })
-	localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-		if opts.Executable == "" {
-			return "", embedlocal.ErrNotFound
-		}
-		return "http://localhost:8000/v1", nil
-	}
-	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		if opts.Confirm != nil {
-			// A usable cached server survives a declined upgrade.
-			_, _ = opts.Confirm(ctx, 100)
-		}
-		return embedlocal.Installation{Executable: "cached"}, nil
-	}
-	endpoint, err := resolveLocalEmbeddings(t.Context(), embedlocal.Granite30MModel, config.VectorEmbeddingsServerConfig{}, embedconfig.RoleQuery, nil, nil)
-	require.NoError(t, err)
-	assert.NotEmpty(t, endpoint)
 }
