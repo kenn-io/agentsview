@@ -439,8 +439,9 @@ deletes it from PostgreSQL together with its vectors.
 If the push role has no rights on the vector tables, a push that deletes a
 session leaves its vectors behind and prints a warning. To remove the vectors of
 the active embedding model, repeat the push with `--full` and the same project
-filters, using a role that can write the vector tables. A push without those
-filters would publish the projects they exclude.
+filters, using a role that can write the vector tables. Leave out `--no-vectors`,
+and do not set `push_vectors = false` for that run. A push without the filters
+would publish the projects they exclude.
 
 Vectors of an older model stay until you remove that model's whole generation
 with `pg vectors drop <id>`; `pg vectors list` shows the IDs. After a push to a
