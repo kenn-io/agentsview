@@ -212,16 +212,16 @@ func termSpans(body, term string) ([][2]int, bool) {
 	return all, false
 }
 
-// PorterMatcher returns a lookup of the folded text SQLite's word index matches
+// PorterMatcher returns a lookup of the text SQLite's word index matches
 // in body for an operand, using before and after, which body must not contain,
 // to read highlight(). It indexes body alone, on the first lookup: highlight()
 // on messages_fts would apply the folded index's token positions to the stored
 // text. A lookup is valid until another matcher of tx is used.
-func PorterMatcher(ctx context.Context, tx *sql.Tx, body, before, after string) func(operand string) ([]string, error) {
+func PorterMatcher(ctx context.Context, tx *sql.Tx, fold func(string) string, body, before, after string) func(operand string) ([]string, error) {
 	indexed := false
 	return func(operand string) ([]string, error) {
 		if !indexed {
-			if err := indexSnippetBody(ctx, tx, body); err != nil {
+			if err := indexSnippetBody(ctx, tx, fold(body)); err != nil {
 				return nil, err
 			}
 			indexed = true
@@ -241,7 +241,7 @@ func indexSnippetBody(ctx context.Context, tx *sql.Tx, body string) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO snippet_fts(content, rendered) VALUES(?1, ?1)`,
-		textmatch.Fold(body)); err != nil {
+		body); err != nil {
 		return fmt.Errorf("indexing snippet body: %w", err)
 	}
 	return nil
@@ -252,7 +252,7 @@ func porterMatches(ctx context.Context, tx *sql.Tx, operand, before, after strin
 	// A column filter highlights only its own column, so read both.
 	err := tx.QueryRowContext(ctx, `SELECT highlight(snippet_fts, 0, ?1, ?2) || highlight(snippet_fts, 1, ?1, ?2)
 		FROM snippet_fts WHERE snippet_fts MATCH ?3`,
-		before, after, FoldFTSQuery(operand)).Scan(&marked)
+		before, after, operand).Scan(&marked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

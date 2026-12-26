@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"unicode"
@@ -29,7 +30,7 @@ func (db *DB) prepareMessageFTSQuery(
 func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk bool) (messageFTSQuery, error) {
 	trimmed := strings.TrimSpace(raw)
 	typed := PrepareFTSQuery(trimmed)
-	prepared := db.messageFTSFold(ctx)(typed)
+	prepared := messageFTSFold(ctx, db.getReader().QueryRowContext)(typed)
 	// plain and literals are matched against stored text, so they stay as typed.
 	query := messageFTSQuery{
 		table: "messages_fts",
@@ -101,10 +102,10 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 
 // messageFTSFold returns how to prepare a messages_fts query: as typed until a
 // writable open has rebuilt the index with folded text.
-func (db *DB) messageFTSFold(ctx context.Context) func(string) string {
+func messageFTSFold(ctx context.Context, row func(context.Context, string, ...any) *sql.Row) func(string) string {
 	return func(query string) string {
 		var folded bool
-		err := db.getReader().QueryRowContext(ctx,
+		err := row(ctx,
 			"SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS INTEGER)>=CAST(? AS INTEGER))",
 			searchCorpusVersionStatsKey, searchCorpusVersion,
 		).Scan(&folded)

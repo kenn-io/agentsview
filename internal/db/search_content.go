@@ -620,7 +620,7 @@ func toolEventFilterSQL(f ContentSearchFilter) (string, []any) {
 func (db *DB) searchContentSubstring(
 	ctx context.Context, f ContentSearchFilter,
 ) (ContentSearchPage, error) {
-	f, q, words := routeContentWords(f, true, db.messageFTSFold(ctx))
+	f, q, words := routeContentWords(f, true, messageFTSFold(ctx, db.getReader().QueryRowContext))
 	if f.SessionID == "" {
 		release, err := db.acquireContentScanLane(ctx)
 		if err != nil {
@@ -1914,7 +1914,7 @@ func (db *DB) searchContentFTS(
 		}
 		defer release()
 	}
-	if _, q, words := routeContentWords(f, false, db.messageFTSFold(ctx)); words {
+	if _, q, words := routeContentWords(f, false, messageFTSFold(ctx, db.getReader().QueryRowContext)); words {
 		return db.searchContentWords(ctx, f, q, false)
 	}
 	ftsQuery, err := db.prepareMessageFTSQuery(ctx, f.Pattern)
@@ -1934,7 +1934,7 @@ func (db *DB) searchContentFTS(
 	termHits, args := "''", []any{}
 	expr, _ := ParseFTSExpression(f.Pattern)
 	if expr != nil && expr.hasOrNot() && expr.sqliteProbeable() {
-		termHits, args = sqliteFTSTermHitsSQL(expr, db.messageFTSFold(ctx))
+		termHits, args = sqliteFTSTermHitsSQL(expr, messageFTSFold(ctx, db.getReader().QueryRowContext))
 	} else {
 		expr = nil
 	}
@@ -2696,7 +2696,7 @@ func (db *DB) hybridFTSLeg(
 	ctx context.Context, f ContentSearchFilter, searcher VectorSearcher, k int,
 ) (hybridLeg, error) {
 	leg := hybridLeg{display: make(map[string]hybridDisplay, k)}
-	q, words := contentWordsQuery(f.Pattern, db.messageFTSFold(ctx))
+	q, words := contentWordsQuery(f.Pattern, messageFTSFold(ctx, db.getReader().QueryRowContext))
 	words = words && !explicitFTSExpression(f.Pattern)
 	var ranked []hybridDisplay
 	if words {
@@ -2905,7 +2905,7 @@ func (db *DB) enrichHybridMatches(
 		return nil, err
 	}
 
-	q, _ := contentWordsQuery(f.Pattern, db.messageFTSFold(ctx))
+	q, _ := contentWordsQuery(f.Pattern, messageFTSFold(ctx, db.getReader().QueryRowContext))
 	targets := searchtext.Targets(q.forms)
 	previewFilter := f
 	previewFilter.RevealSecrets = true
@@ -2967,7 +2967,7 @@ func (db *DB) enrichHybridMatches(
 // query starts, preferring the one near pattern's words. FTS5's snippet() can't
 // say: it applies the folded index's token positions to the stored text.
 func stemSpan(ctx context.Context, tx *sql.Tx, body, pattern, query string) (int, bool, error) {
-	matches, err := searchtext.PorterMatcher(ctx, tx, body, snippetOpen, snippetClose)(query)
+	matches, err := searchtext.PorterMatcher(ctx, tx, messageFTSFold(ctx, tx.QueryRowContext), body, snippetOpen, snippetClose)(query)
 	if err != nil {
 		return 0, false, err
 	}

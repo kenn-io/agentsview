@@ -548,24 +548,23 @@ const snippetPassage = snippetMaxBytes - 2*ContentSnippetRadius
 // delimiters and returns the offset of the mark to center on. indexed returns
 // the text FTS5 matches in body for one operand.
 func markSnippet(body, phrase, query string, indexed func(operand string) []string) (string, int) {
-	var terms, operands []string
-	if expr, err := parsePreparedFTS(query); err == nil && expr != nil && expr.sqliteProbeable() {
-		for _, t := range expr.positiveTerms() {
-			terms = append(terms, t.Term)
-			operands = append(operands, t.Raw)
-		}
-	} else {
-		// Parts of `"a" + "b"` or `content:"a"` are not queries on their own,
-		// so mark what the whole query matches.
-		if terms = indexed(query); len(terms) == 0 {
-			terms = strings.Fields(phrase)
-		}
-		// These are marked where they occur, with nothing more to look up.
-		operands, indexed = terms, func(string) []string { return nil }
+	expr, err := parsePreparedFTS(query)
+	probeable := err == nil && expr != nil && expr.sqliteProbeable()
+	var terms []string
+	if !probeable || expr.hasOrNot() {
+		terms = indexed(query)
 	}
-	return searchtext.Mark(body, phrase, terms, func(i int) []string {
-		return indexed(operands[i])
-	}, snippetPassage, snippetOpen, snippetClose)
+	if len(terms) == 0 && probeable {
+		operands := expr.positiveTerms()
+		for _, t := range operands {
+			terms = append(terms, t.Term)
+		}
+		return searchtext.Mark(body, phrase, terms, func(i int) []string { return indexed(operands[i].Raw) }, snippetPassage, snippetOpen, snippetClose)
+	}
+	if len(terms) == 0 {
+		terms = strings.Fields(phrase)
+	}
+	return searchtext.Mark(body, phrase, terms, func(int) []string { return nil }, snippetPassage, snippetOpen, snippetClose)
 }
 
 // boundSnippet preserves the highlight at offset mark while bounding the complete
@@ -1156,7 +1155,7 @@ func (db *DB) searchAttempt(
 			continue
 		}
 		var matchErr error
-		lookup := searchtext.PorterMatcher(ctx, tx, r.Snippet, snippetOpen, snippetClose)
+		lookup := searchtext.PorterMatcher(ctx, tx, messageFTSFold(ctx, tx.QueryRowContext), r.Snippet, snippetOpen, snippetClose)
 		marked, mark := markSnippet(r.Snippet, plainQuery, ftsQuery.match, func(operand string) []string {
 			if !stems || matchErr != nil {
 				return nil
