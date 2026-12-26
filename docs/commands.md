@@ -1196,7 +1196,9 @@ agentsview session prune --first-message "test" --yes
 agentsview session prune --project "old-project" --max-messages 5 --before 2025-06-01
 ```
 
-Prune removes transcript files that belong only to the deleted sessions. Shared
+Prune removes transcript files that belong only to the deleted sessions. For Roo
+Code, Kilo (legacy), CodeBuddy, Cline CLI, Cortex, and Grok Build, that includes
+the separate files that hold the session's messages. Shared
 files, such as Aider history and the `state.db` used by Hermes and Augure
 Desktop, stay in place. The summary reports how many sessions and files were
 deleted and how much disk space was reclaimed. Run with `--dry-run` first to

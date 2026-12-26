@@ -67,7 +67,10 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 	if err != nil {
 		return fmt.Errorf("checking source files: %w", err)
 	}
-	removable := pruneFilePaths(candidates, shared)
+	removable, err := pruneFilePaths(candidates, shared)
+	if err != nil {
+		return fmt.Errorf("listing transcript files: %w", err)
+	}
 	writeSummary(p.Out, candidates, shared)
 	if len(cfg.Filter.IDs) > 0 {
 		fmt.Fprintln(p.Out, "\nSession IDs:")
@@ -112,8 +115,8 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		for _, s := range candidates {
 			selected[s.ID] = true
 		}
-		removable = slices.DeleteFunc(removable, func(s *db.Session) bool {
-			return !selected[s.ID] || keepSourceFile(*s, shared)
+		removable = slices.DeleteFunc(removable, func(f pruneFile) bool {
+			return !selected[f.session.ID] || keepSourceFile(*f.session, shared)
 		})
 	}
 	return p.deleteCandidates(ctx, candidates, removable, shared)
@@ -139,7 +142,7 @@ func checkPruneIDs(ids []string, candidates []db.Session) error {
 	return nil
 }
 
-func (p *Pruner) deleteCandidates(ctx context.Context, candidates []db.Session, removable []*db.Session, shared map[string]bool) error {
+func (p *Pruner) deleteCandidates(ctx context.Context, candidates []db.Session, removable []pruneFile, shared map[string]bool) error {
 	ids := make([]string, len(candidates))
 	for i, s := range candidates {
 		ids[i] = s.ID
@@ -310,8 +313,15 @@ func transcriptChanged(s *db.Session, info os.FileInfo, err error) (bool, string
 	return parser.SQLiteWALInfoHasFrames(wal) && wal.ModTime().UnixNano() > *s.FileMtime, *s.FilePath
 }
 
-func pruneFilePaths(sessions []db.Session, shared map[string]bool) []*db.Session {
-	var paths []*db.Session
+// pruneFile is a file to delete with a session: the stored transcript or a file
+// beside it that holds part of the same conversation.
+type pruneFile struct {
+	session *db.Session
+	path    string
+}
+
+func pruneFilePaths(sessions []db.Session, shared map[string]bool) ([]pruneFile, error) {
+	var files []pruneFile
 	seen := map[string]bool{}
 	for i := range sessions {
 		s := &sessions[i]
@@ -323,29 +333,42 @@ func pruneFilePaths(sessions []db.Session, shared map[string]bool) []*db.Session
 			continue
 		}
 		seen[path] = true
-		info, err := os.Stat(path)
+		companions, err := parser.SessionCompanionFiles(parser.AgentType(s.Agent), path)
 		if err != nil {
-			if !os.IsNotExist(err) {
-				log.Printf("warning: inspecting %s: %v", path, err)
+			return nil, err
+		}
+		// The stored path goes last, so the session directory is empty and
+		// can be removed with it.
+		for _, file := range append(companions, path) {
+			info, err := os.Stat(file)
+			if err != nil {
+				if !os.IsNotExist(err) {
+					log.Printf("warning: inspecting %s: %v", file, err)
+				}
+				continue
 			}
-			continue
+			if info.Mode().IsRegular() {
+				files = append(files, pruneFile{session: s, path: file})
+			}
 		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		paths = append(paths, s)
 	}
-	return paths
+	return files, nil
 }
 
-func deleteFiles(paths []*db.Session) (int, int64) {
+func deleteFiles(files []pruneFile) (int, int64) {
 	var removed int
 	var reclaimed int64
 
-	for _, s := range paths {
-		path := *s.FilePath
+	// A changed transcript keeps every file of its session.
+	changed := map[*db.Session]bool{}
+	for _, file := range files {
+		s, path := file.session, file.path
+		if _, checked := changed[s]; !checked {
+			info, err := os.Stat(*s.FilePath)
+			changed[s], _ = transcriptChanged(s, info, err)
+		}
 		info, err := os.Stat(path)
-		if changed, _ := transcriptChanged(s, info, err); err != nil || !info.Mode().IsRegular() || changed {
+		if err != nil || !info.Mode().IsRegular() || changed[s] {
 			log.Printf("warning: did not delete %s: it changed or became unavailable during pruning", path)
 			continue
 		}
