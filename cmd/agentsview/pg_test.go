@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -527,7 +528,7 @@ func TestWriteUnclearedVectorsWarningNamesThePushedTarget(t *testing.T) {
 
 	writeUnclearedVectorsWarning(&out, "work", 2)
 	assert.Contains(t, out.String(), "vectors of 2 session(s)")
-	assert.Contains(t, out.String(), "with `--full` and the same project filters")
+	assert.Contains(t, out.String(), "with `--full`, vectors on, and the same project filters")
 	assert.NotContains(t, out.String(), "pg push",
 		"a push command without the filters would publish excluded projects")
 	assert.Contains(t, out.String(), "`agentsview replica pg vectors drop <id> --target work`")
@@ -536,6 +537,23 @@ func TestWriteUnclearedVectorsWarningNamesThePushedTarget(t *testing.T) {
 	writeUnclearedVectorsWarning(&out, "", 1)
 	assert.NotContains(t, out.String(), "pg push")
 	assert.Contains(t, out.String(), "`agentsview replica pg vectors drop <id>`")
+}
+
+// The daemon runs the push of a delegated watch, so only the watch itself can
+// tell its user.
+func TestWatchPushReportsUnclearedVectors(t *testing.T) {
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	require.NoError(t, completeReplicaWatchPush("pg watch", "PostgreSQL", storage.PushResult{}, reasonChange))
+	assert.NotContains(t, output.String(), "no permission")
+
+	require.NoError(t, completeReplicaWatchPush("pg watch", "PostgreSQL", storage.PushResult{
+		Vectors: storage.VectorPushResult{SessionsUncleared: 2},
+	}, reasonChange))
+	assert.Contains(t, output.String(), "pg watch: no permission to clear vectors of 2 session(s)")
 }
 
 func TestWritePGPushSummaryReportsErrorCount(t *testing.T) {

@@ -429,7 +429,7 @@ func writeUnclearedVectorsWarning(w io.Writer, target string, sessions int) {
 	}
 	fmt.Fprintf(
 		w,
-		"Warning: no permission to clear vectors of %d session(s) deleted from the replica. To remove those of the active embedding model, repeat this push with `--full` and the same project filters, using a role that can write the vector tables. `%s` removes an older model's\n",
+		"Warning: no permission to clear vectors of %d session(s) deleted from the replica. To remove those of the active embedding model, repeat this push with `--full`, vectors on, and the same project filters, using a role that can write the vector tables. `%s` removes an older model's\n",
 		sessions, drop,
 	)
 }
