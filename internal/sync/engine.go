@@ -14183,6 +14183,8 @@ func revisesEarlierMessages(agent parser.AgentType) bool {
 		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
 		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
 		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp,
+		parser.AgentQClaw, parser.AgentHermes, parser.AgentDeepSeekTUI,
+		parser.AgentPositAssistant, parser.AgentOpenHands,
 	}, agent)
 }
 
