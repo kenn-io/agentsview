@@ -537,7 +537,7 @@ func parsePiBashExecution(line string, ordinal int, id, parent string) []ParsedM
 
 // piFencedBlock keeps body literal in the transcript, whatever it holds.
 func piFencedBlock(lang, body string) string {
-	fence := codeFenceFor(body)
+	fence := CodeFenceFor(body)
 	return fence + lang + "\n" + body + "\n" + fence
 }
 

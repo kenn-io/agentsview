@@ -10,6 +10,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	goldparser "github.com/yuin/goldmark/v2/parser"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/kit/textcut"
@@ -267,8 +271,7 @@ func renderMarkdownMessage(
 	for _, seg := range segments {
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
-			b.WriteString(escapeXMLText(seg.Content))
-			b.WriteString("\n")
+			b.WriteString("\n" + markdownMessageText(sanitizeXMLText(seg.Content)) + "\n\n")
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
 			b.WriteString("\n")
@@ -1179,12 +1182,11 @@ func sortedExportChildren(children []*SessionTree) []*SessionTree {
 	return out
 }
 
+// Keep raw HTML and unfinished fences in the body from hiding later replies.
 func renderXMLBodyTag(tag string, attrs map[string]string, body string) string {
-	body = sanitizeXMLText(body)
-	if strings.Contains(body, "]]>") {
-		return openTag(tag, attrs) + escapeXMLText(body) + closeTag(tag)
-	}
-	return openTag(tag, attrs) + "<![CDATA[\n" + body + "\n]]>" + closeTag(tag)
+	text := openTag(tag, attrs) + "<![CDATA[\n" + strings.ReplaceAll(sanitizeXMLText(body), "]]>", "]]&gt;") + "\n]]>" + closeTag(tag)
+	fence := parser.CodeFenceFor(text)
+	return "\n" + fence + "\n" + text + "\n" + fence + "\n"
 }
 
 func openTag(tag string, attrs map[string]string) string {
@@ -1254,6 +1256,66 @@ func sanitizeXMLText(s string) string {
 		}
 		return r
 	}, s)
+}
+
+var (
+	mdExportTagRe = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|arguments|tool_body|tool_result)(?:[\s>]|/>|$))`)
+	mdHTMLRe      = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9-]*(?:[\s>]|/>|$)|[!?])`)
+	mdMarkupRe    = regexp.MustCompile("<|```|~~~")
+	mdLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+	mdParser      = goldparser.New(goldparser.WithExtensions(extension.NewTableParser(), extension.NewLinkifyParser()))
+)
+
+// mdEndsParagraph reports whether line, after paragraph text, starts an HTML block.
+func mdEndsParagraph(line string) bool {
+	_, ok := mdParser.ParseStringSource("a\n" + line).LastChild().(*ast.HTMLBlock)
+	return ok
+}
+
+// markdownMessageText keeps message text as written, except that a < that can
+// start HTML outside code is escaped and an open code fence is closed, so
+// nothing in it reaches the next message.
+func markdownMessageText(s string) string {
+	s = mdExportTagRe.ReplaceAllString(mdLineEndings.Replace(s), "&lt;$1")
+	if !mdMarkupRe.MatchString(s) {
+		return s
+	}
+	// Parse with each such < as the & its escape starts with, so code is where
+	// a viewer finds it after escaping. Only an open fence takes in "end".
+	doc := mdParser.ParseStringSource(strings.ReplaceAll(mdHTMLRe.ReplaceAllString(s, "&$1"), `\|`, `\.`) + "\n\nend")
+	var out strings.Builder
+	start := 0
+	keep := func(from, to int) {
+		if to = min(to, len(s)); from < to {
+			out.WriteString(mdHTMLRe.ReplaceAllString(s[start:from], "&lt;$1") + s[from:to])
+			start = to
+		}
+	}
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.CodeSpan:
+			for i, line := range n.Value.Indices() {
+				// A line that starts an HTML block ends the paragraph, and the code with it.
+				if i == 0 || !mdEndsParagraph(s[line.Start:line.Stop]) {
+					keep(line.Start, line.Stop)
+				}
+			}
+		case *ast.CodeBlock:
+			for _, line := range n.Value.Segments() {
+				keep(line.Start, line.Stop)
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	out.WriteString(mdHTMLRe.ReplaceAllString(s[start:], "&lt;$1"))
+	if block, ok := doc.LastChild().(*ast.CodeBlock); ok {
+		opener := s[block.Pos():]
+		out.WriteString("\n" + opener[:len(opener)-len(strings.TrimLeft(opener, opener[:1]))])
+	}
+	return out.String()
 }
 
 func escapeXMLText(s string) string {
