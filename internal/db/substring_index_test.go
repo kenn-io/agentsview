@@ -1397,7 +1397,7 @@ func TestToolSubstringUnknownVersionsRemainUntouched(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, pending)
 
-			require.NoError(t, d.DropToolIndex(ctx))
+			require.NoError(t, d.SuspendImportIndexes(ctx))
 			var got string
 			require.NoError(t, d.getReader().QueryRow(ctx, "SELECT value FROM stats WHERE key=?", toolSubstringStateKey).Scan(&got))
 			assert.Equal(t, state, got)
