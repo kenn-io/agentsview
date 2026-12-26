@@ -116,6 +116,15 @@ func messageFTSFold(ctx context.Context, row func(context.Context, string, ...an
 	}
 }
 
+// messageFTSSpan returns how to locate the text a messages_fts highlight
+// returns: a folded index returns folded text, an older one the text as stored.
+func messageFTSSpan(fold func(string) string) func(string, string) (int, int, bool) {
+	if fold("A") == "A" {
+		return searchtext.ExactSpan
+	}
+	return searchtext.Span
+}
+
 // cjkScripts routes text containing Han, Hangul, Hiragana, or Katakana to the
 // CJK index. Only its script detection is used here; query preparation stays
 // with the simple tokenizer's jieba_query.

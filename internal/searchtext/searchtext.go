@@ -54,6 +54,12 @@ func IsWordBreak(r rune) bool {
 	return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
 }
 
+// ExactSpan is Span for text that must appear as written.
+func ExactSpan(text, pattern string) (int, int, bool) {
+	start := strings.Index(text, pattern)
+	return start, start + len(pattern), start >= 0 && pattern != ""
+}
+
 // Targets returns the folded first word of every query form, for Words.
 func Targets(forms [][]string) []string {
 	var targets []string
@@ -123,28 +129,28 @@ func ContainsPredicate(b SQLiteBuilder, col, pattern string) string {
 // matching the query: the whole phrase, or else the most distinct terms within
 // width bytes. It returns -1 when nothing matches. FTS5 matches other forms of
 // a word, and a phrase across punctuation, so a term marks the text indexed
-// returns for it. Terms mark where they occur only when that finds no match.
-func Mark(body, phrase string, terms []string, indexed func(term int) []string, width int, before, after string) (string, int) {
+// returns for it, located by find. Terms mark where they occur only when that finds no match.
+func Mark(body, phrase string, terms []string, indexed func(term int) []string, find func(text, pattern string) (int, int, bool), width int, before, after string) (string, int) {
 	type hit struct{ start, end, term int }
 	var hits []hit
-	collect := func(texts func(int) []string) {
+	collect := func(find func(string, string) (int, int, bool), texts func(int) []string) {
 		for i := range terms {
 			for _, text := range texts(i) {
-				spans, _ := termSpans(body, text)
+				spans, _ := termSpans(body, text, find)
 				for _, span := range spans {
 					hits = append(hits, hit{span[0], span[1], i})
 				}
 			}
 		}
 	}
-	if collect(indexed); len(hits) == 0 {
-		collect(func(i int) []string { return []string{strings.TrimRight(terms[i], "*")} })
+	if collect(find, indexed); len(hits) == 0 {
+		collect(Span, func(i int) []string { return []string{strings.TrimRight(terms[i], "*")} })
 	}
 	slices.SortFunc(hits, func(a, b hit) int { return cmp.Compare(a.start, b.start) })
 	anchor := -1
 	// The phrase anchors only where it begins and ends in marked text: "files"
 	// also starts "fileserver", which the index doesn't match.
-	spans, atWord := termSpans(body, phrase)
+	spans, atWord := termSpans(body, phrase, Span)
 	at := slices.IndexFunc(spans, func(span [2]int) bool {
 		return slices.ContainsFunc(hits, func(h hit) bool { return h.start == span[0] }) &&
 			slices.ContainsFunc(hits, func(h hit) bool { return h.start < span[1] && span[1] <= h.end })
@@ -184,10 +190,10 @@ func Mark(body, phrase string, terms []string, indexed func(term int) []string, 
 // termSpans returns the matches of term in body. FTS5 matches words, so it
 // prefers whole words, then word starts, and reports whether it found either.
 // Text written without spaces has neither, so any match counts there.
-func termSpans(body, term string) ([][2]int, bool) {
+func termSpans(body, term string, find func(string, string) (int, int, bool)) ([][2]int, bool) {
 	var whole, starts, all [][2]int
 	for off := 0; off < len(body); {
-		start, end, ok := Span(body[off:], term)
+		start, end, ok := find(body[off:], term)
 		if !ok {
 			break
 		}

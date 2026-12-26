@@ -686,6 +686,34 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 	}
 }
 
+func TestSearchReadOnlyUnfoldedSnippet(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "legacy", "project")
+	insertMessages(t, d, userMsg("legacy", 0, "strasse "+strings.Repeat("padding ", 100)+"Straße"))
+	_, err := d.getWriter().Exec(t.Context(), `
+		INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+		UPDATE stats SET value = 0 WHERE key = ?`, searchCorpusVersionStatsKey)
+	require.NoError(t, err)
+	ro, err := OpenReadOnly(t.Context(), d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ro.Close()) })
+
+	for _, query := range []string{"Straße", `"Straße" OR absent`} {
+		page, err := ro.Search(t.Context(), SearchFilter{Query: query})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Contains(t, page.Results[0].Snippet, "<mark>Straße</mark>", query)
+	}
+	content, err := ro.SearchContent(t.Context(), ContentSearchFilter{
+		Pattern: "Straße", Mode: "fts", Sources: []string{"messages"}, IncludeOneShot: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, content.Matches, 1)
+	assert.Contains(t, content.Matches[0].Snippet, "Straße")
+}
+
 func TestSearchPagedSnippetOutput(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)

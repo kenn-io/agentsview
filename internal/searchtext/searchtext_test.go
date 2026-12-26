@@ -50,7 +50,7 @@ func TestMarkUsesStoredText(t *testing.T) {
 				return []string{"run"}
 			}
 			return nil
-		}, 100, "[", "]")
+		}, Span, 100, "[", "]")
 		assert.Equal(t, tc.want, got, "%+q", tc.body)
 	}
 }

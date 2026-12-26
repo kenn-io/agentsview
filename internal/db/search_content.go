@@ -2972,7 +2972,7 @@ func stemSpan(ctx context.Context, tx *sql.Tx, body, pattern, query string) (int
 		return 0, false, err
 	}
 	// Without delimiters, the offset in the marked text is the offset in body.
-	_, at := searchtext.Mark(body, pattern, matches, func(int) []string { return nil }, snippetPassage, "", "")
+	_, at := searchtext.Mark(body, pattern, matches, func(i int) []string { return matches[i : i+1] }, messageFTSSpan(messageFTSFold(ctx, tx.QueryRowContext)), snippetPassage, "", "")
 	return at, at >= 0, nil
 }
 
