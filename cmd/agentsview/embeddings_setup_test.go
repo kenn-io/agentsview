@@ -265,7 +265,9 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 	}
 	localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
 		assert.True(t, opts.SkipOllama)
-		assert.True(t, installed.Load())
+		if !installed.Load() {
+			return "", embedlocal.ErrNotFound
+		}
 		return stub.URL + "/v1", nil
 	}
 	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {

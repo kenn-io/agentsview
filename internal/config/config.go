@@ -3551,7 +3551,7 @@ func (c *Config) migrateStockOllama() {
 		return
 	}
 	u, err := url.Parse(server.Endpoint)
-	if err != nil || u.Scheme != "http" || strings.TrimSuffix(u.Path, "/") != "/v1" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.Scheme != "http" || strings.TrimSuffix(u.Path, "/") != "/v1" {
 		return
 	}
 	if (e.Dimension != 0 && e.Dimension != 768) || e.RequestDimensions || e.InputSuffix != "" ||

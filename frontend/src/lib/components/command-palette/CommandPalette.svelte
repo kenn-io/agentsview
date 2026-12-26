@@ -737,8 +737,7 @@
 </div>
 
 <style>
-  /* Shares the result rows' left edge. */
-  .meaning-hint { padding: 8px 14px; }
+  .meaning-hint { padding: 8px 16px; }
   .palette-note {
     padding: 6px 14px;
     border-bottom: 1px solid var(--border-default);

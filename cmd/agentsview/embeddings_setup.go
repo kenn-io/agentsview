@@ -156,7 +156,7 @@ func newLiveVectorServing(ctx context.Context, cfg config.Config, database *db.D
 		push: &vectorPushSource{cfg: cfg}, shared: shared,
 	}
 	v.startSchedulers()
-	if shared.automatic && v.repairDone == nil && serving.Scheduler != nil {
+	if shared.automatic && serving.Scheduler != nil {
 		serving.Scheduler.Notify()
 	}
 	return v, nil
@@ -286,7 +286,7 @@ func (v *liveVectorServing) Start() {
 		pendingRecall := v.pendingRecallNotify
 		v.pendingSyncNotify = false
 		v.pendingRecallNotify = false
-		if serving.Scheduler != nil && ((shared.automatic && v.repairDone == nil) || (pendingSync && resolvedCfg.Vector.Embed.RunAfterSyncEnabled())) {
+		if serving.Scheduler != nil && (shared.automatic || (pendingSync && resolvedCfg.Vector.Embed.RunAfterSyncEnabled())) {
 			serving.Scheduler.Notify()
 		}
 		if pendingRecall && serving.RecallMutationNotify != nil {
@@ -344,7 +344,6 @@ func (v *liveVectorServing) repairLocalModel(opts embedlocal.Options) {
 	messages, recall := v.serving.Scheduler, v.serving.RecallScheduler
 	messageAuto := v.cfg.Vector.Embed.RunAfterSyncEnabled() || messages.backstop > 0 || v.shared.automatic
 	recallAuto := v.cfg.Vector.Embed.Recall
-	initialBuild := v.shared.automatic
 	missing := false
 	for first := true; v.ctx.Err() == nil; first = false {
 		if !first {
@@ -378,13 +377,13 @@ func (v *liveVectorServing) repairLocalModel(opts embedlocal.Options) {
 			v.mu.Lock()
 			v.repairError = ""
 			v.mu.Unlock()
-			if messages.skippedModel.Swap(false) || initialBuild || (missing && messageAuto) {
+			if messages.skippedModel.Swap(false) || (missing && messageAuto) {
 				messages.Notify()
 			}
 			if recall.skippedModel.Swap(false) || (missing && recallAuto) {
 				recall.Notify()
 			}
-			initialBuild, missing = false, false
+			missing = false
 		}
 	}
 }
