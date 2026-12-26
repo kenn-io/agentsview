@@ -69,7 +69,7 @@ func TestPushLeavesOutIdentitiesItCannotStore(t *testing.T) {
 	assert.ElementsMatch(t, []string{"/work/ab", "/work/a\x01b"}, roots)
 }
 
-func TestPushRemovesSnapshotThatCannotBeStoredAnyMore(t *testing.T) {
+func TestPushRemovesIdentityThatCannotBeStoredAnyMore(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	const schema = "agentsview_identity_snapshot_test"
@@ -88,11 +88,16 @@ func TestPushRemovesSnapshotThatCannotBeStoredAnyMore(t *testing.T) {
 	require.NoError(t, syncer.syncProjectIdentityObservations(ctx, true, nil))
 	const count = `SELECT COUNT(*) FROM source_session_project_identity_snapshots`
 	require.Equal(t, 1, countRows(t, pg, count))
+	require.Len(t, readIdentityRows(t, ctx, pg), 1)
 
 	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE session_project_identity_snapshots SET root_path = ? WHERE session_id = 's1'`, "/work/\xff")
 		return err
 	}))
+	require.NoError(t, local.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID: "s1", Project: "app", Machine: "laptop", RootPath: "/work/app", RepositoryPath: "/work/repo\xff",
+	}))
 	require.NoError(t, syncer.syncProjectIdentityObservations(ctx, false, nil))
 	assert.Zero(t, countRows(t, pg, count))
+	assert.Empty(t, readIdentityRows(t, ctx, pg))
 }

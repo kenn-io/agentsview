@@ -40,11 +40,18 @@ func storablePGIdentities(identities []export.ProjectIdentityObservation) []expo
 }
 
 func preparePGIdentityDeletes(delta *db.ProjectIdentityPublicationDelta) {
-	// A snapshot that can no longer be stored must not leave its old row behind.
+	// An identity that can no longer be stored must not leave its old row behind.
 	for _, obs := range delta.Snapshots {
 		if len(storablePGIdentities([]export.ProjectIdentityObservation{obs})) == 0 {
 			delta.SnapshotDeletes = append(delta.SnapshotDeletes,
 				db.SessionProjectIdentitySnapshotKey{SessionID: obs.SessionID, Project: obs.Project})
+		}
+	}
+	for _, obs := range delta.Observations {
+		if len(storablePGIdentities([]export.ProjectIdentityObservation{obs})) == 0 {
+			delta.ObservationDeletes = append(delta.ObservationDeletes, db.ProjectIdentityObservationKey{
+				Project: obs.Project, Machine: obs.Machine, RootPath: obs.RootPath, GitRemote: obs.GitRemote,
+			})
 		}
 	}
 	delta.ObservationDeletes = slices.DeleteFunc(delta.ObservationDeletes, func(key db.ProjectIdentityObservationKey) bool {
