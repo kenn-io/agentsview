@@ -1954,7 +1954,7 @@ func (db *DB) searchContentFTS(
 	args = append(args, matchArgs...)
 	args = append(args, scopeArgs...)
 	args = append(args, f.Limit+1, f.Cursor)
-	span := messageFTSSpan(messageFTSFold(ctx, db.getReader().QueryRowContext))
+	span := messageFTSPreviewSpan(messageFTSFold(ctx, db.getReader().QueryRowContext))
 	page, err := db.scanContentMatches(ctx, query, args, f.Limit, f.Cursor, f.ftsPreview(span, expr, ftsQuery.snippetTerm))
 	if err != nil {
 		return ContentSearchPage{}, classifyFTSError(err)

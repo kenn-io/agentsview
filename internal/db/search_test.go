@@ -716,6 +716,30 @@ func TestSearchReadOnlyUnfoldedSnippet(t *testing.T) {
 	}
 }
 
+func TestSearchReadOnlyUnfoldedAccentSnippet(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "legacy", "project")
+	insertMessages(t, d, userMsg("legacy", 0, strings.Repeat("padding ", 100)+"Müller runs"))
+	_, err := d.getWriter().Exec(t.Context(), `
+		INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+		UPDATE stats SET value = 0 WHERE key = ?`, searchCorpusVersionStatsKey)
+	require.NoError(t, err)
+	ro, err := OpenReadOnly(t.Context(), d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ro.Close()) })
+
+	for _, pattern := range []string{`"muller"`, `"muller runs"`, `"muller" OR absent`, `"muller" NOT absent`} {
+		content, err := ro.SearchContent(t.Context(), ContentSearchFilter{
+			Pattern: pattern, Mode: "fts", Sources: []string{"messages"}, IncludeOneShot: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, content.Matches, 1, pattern)
+		assert.Contains(t, content.Matches[0].Snippet, "Müller", pattern)
+	}
+}
+
 func TestSearchPagedSnippetOutput(t *testing.T) {
 	d := testDB(t)
 	requireFTS(t, d)
