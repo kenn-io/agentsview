@@ -46,6 +46,15 @@ type Source struct {
 	ensureErr     error
 }
 
+// SQLiteRsyncOrigin names remotePath on this host as a sqlite3_rsync origin.
+func (s *Source) SQLiteRsyncOrigin(remotePath string) string {
+	return s.provisioner.Runner.Destination + ":" + remotePath
+}
+
+// SQLiteRsyncSSH returns the ssh command, with the connection safeguards of
+// every other remote sync call, for sqlite3_rsync to run.
+func (s *Source) SQLiteRsyncSSH() []string { return s.provisioner.Runner.sshCommand() }
+
 // NewSource returns a Source for one sync run.
 func NewSource(p Provisioner) *Source { return &Source{provisioner: p} }
 
