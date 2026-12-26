@@ -2049,7 +2049,7 @@ func TestCopilotShutdownIncludesChildOutput(t *testing.T) {
 		cost                           int64
 	}{
 		{`"session.usage_record"`, "", 1, 12, 12, 1000},
-		{`"session.usage_record"`, resumed, 1, 15, 15, 1000},
+		{`"session.usage_record"`, resumed, 1, 15, 15, 1006},
 		{childReceipt, "", 1, 7, 12, 1000},
 		{childReceipt, later, 2, 7, 17, 1010},
 	} {
@@ -3955,6 +3955,16 @@ func TestPiUpgradeReparsesOnlyAffectedSessions(t *testing.T) {
 				assert.Equal(t, 15997+16030, cacheRead, "the cache warm's tokens count toward usage")
 				assert.Equal(t, 30+1+8, output)
 			case "shell":
+				session, err := reopened.GetSession(ctx, tc.id)
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.Equal(t, 1, session.UserMessageCount)
+				for _, mode := range []string{"", "fts"} {
+					command, err := reopened.SearchContent(ctx, db.ContentSearchFilter{Pattern: "releasecheck", Sources: []string{"messages"}, Mode: mode, IncludeOneShot: true, Limit: 10})
+					require.NoError(t, err)
+					require.Len(t, command.Matches, 1, "mode %q", mode)
+					assert.Equal(t, tc.id, command.Matches[0].SessionID)
+				}
 				page, err := reopened.Search(ctx, db.SearchFilter{Query: "blockedviolet", Limit: 10})
 				require.NoError(t, err)
 				require.Len(t, page.Results, 1)
@@ -4024,7 +4034,9 @@ func TestCodeModePatchUpgradeAddsRecentEdits(t *testing.T) {
 	files := make(map[string]string)
 	for _, file := range edits.Files {
 		require.NotEmpty(t, file.Calls)
-		files[file.FilePath] = file.Calls[0].SessionID
+		rel, err := filepath.Rel(root, filepath.FromSlash(file.FilePath))
+		require.NoError(t, err)
+		files[rel] = file.Calls[0].SessionID
 	}
 	assert.Equal(t, map[string]string{"a.go": "codex:" + patched, "b.go": "codex:" + patched, "c.go": "codex:" + splitItem, "d.go": "codex:" + splitLegacy}, files)
 }
@@ -4229,6 +4241,50 @@ func TestReadManyFilesUpgradeRemovesArchivedFileContents(t *testing.T) {
 	}
 }
 
+func TestToolCallFactsUpgrade(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(283))
+	ctx := t.Context()
+	root, codex := t.TempDir(), t.TempDir()
+	const plain = "c0000000-0000-4000-8000-000000000259"
+	dbtest.WriteTestFile(t, filepath.Join(root, "project", plain+".jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-10-08T12:00:00Z", "Hello", plain).String()))
+	const id = "c0000000-0000-4000-8000-000000000258"
+	source := filepath.Join(root, "project", id+".jsonl")
+	body := testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-10-08T12:00:00Z", "Read and review", id).String()
+	dbtest.WriteTestFile(t, source, []byte(body+"\n"+`{"type":"assistant","timestamp":"2026-10-08T12:00:01Z","message":{"content":[{"type":"tool_use","name":"Read","id":"read","input":{"absolute_path":"/work/a.go"}},{"type":"tool_use","name":"PowerShell","id":"shell","input":{"command":"gh pr view 42 -R example/repo"}}]}}`+"\n"))
+	meta := testjsonl.CodexSessionMetaWithFieldsJSON(id, codex, "codex_cli_rs", "2026-10-08T12:00:00Z", nil)
+	dbtest.WriteTestFile(t, filepath.Join(codex, "rollout-"+id+".jsonl"), []byte(meta+"\n"+testjsonl.CodexMsgJSON("user", "unaffected", "2026-10-08T12:00:01Z")+"\n"))
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, parser.AgentCodex: {codex}}}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 3, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+	var session string
+	require.NoError(t, database.Reader().QueryRow(ctx, "SELECT id FROM sessions WHERE file_path=?", source).Scan(&session))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE tool_calls SET file_path='' WHERE tool_name='Read';
+			UPDATE tool_calls SET category='Other' WHERE tool_name='PowerShell';
+			UPDATE sessions SET data_version=282; PRAGMA user_version=282`)
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+	assert.Equal(t, 284, database.GetSessionDataVersion(ctx, "codex:"+id))
+	assert.Equal(t, 284, database.GetSessionDataVersion(ctx, plain))
+	assert.Equal(t, 282, database.GetSessionDataVersion(ctx, session))
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+	assert.Equal(t, source, database.GetSessionFilePath(ctx, session))
+	var pathRead, group string
+	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT file_path FROM tool_calls WHERE session_id=? AND tool_name='Read'`, session).Scan(&pathRead))
+	require.NoError(t, database.Reader().QueryRow(ctx, `SELECT category FROM tool_calls WHERE session_id=? AND tool_name='PowerShell'`, session).Scan(&group))
+	assert.Equal(t, "/work/a.go", pathRead)
+	assert.Equal(t, "Bash", group)
+}
+
 func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(248))
 	ctx := t.Context()
@@ -4265,6 +4321,7 @@ func TestEditPathUpgradeRestoresNotebookHistory(t *testing.T) {
 }
 
 func TestCodexShellCommandUpgradeCompletesSession(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(269))
 	ctx := t.Context()
 	root := t.TempDir()
 	const shell, plain = "a0000000-0000-4000-8000-000000000269", "b0000000-0000-4000-8000-000000000269"
@@ -4652,4 +4709,18 @@ func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
 	check("errored", 2)
 	dbtest.WriteTestFile(t, source, bytes.Join(lines[:4], nil))
 	check("completed", 3)
+}
+
+func TestUpgradeFrom137AcrossAllParserScopes(t *testing.T) {
+	ctx := t.Context()
+	database := dbtest.OpenTestDB(t)
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "PRAGMA user_version=137")
+		return err
+	}))
+	path := database.Path()
+	require.NoError(t, database.Close())
+	upgraded, err := db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, upgraded.Close())
 }

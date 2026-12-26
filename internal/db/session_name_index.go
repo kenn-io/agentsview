@@ -5,16 +5,18 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // The session title index lists, for each three-character sequence, the
 // sessions whose shown name or opening message contains it, by sessions.rowid.
-// Like the substring index it only has to return a superset: search still
-// applies its LIKE to each candidate.
+// It holds folded text and, like the substring index, only has to return a
+// superset: search still matches each candidate.
 const (
 	sessionNameIndexTable    = "session_name_trigram_fts"
 	sessionNameIndexStateKey = "session_name_index_ready"
-	sessionNameIndexVersion  = "1"
+	sessionNameIndexVersion  = "2"
 	sessionNameIndexReady    = sessionNameIndexVersion + ":ready"
 )
 
@@ -26,7 +28,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS session_name_trigram_fts USING fts5(
 );
 CREATE TRIGGER IF NOT EXISTS session_name_trigram_fts_ai AFTER INSERT ON sessions BEGIN
     INSERT INTO session_name_trigram_fts(rowid, name, first_message)
-        VALUES (new.rowid, COALESCE(new.display_name, new.session_name), new.first_message);
+        VALUES (new.rowid, agentsview_fold_text(COALESCE(new.display_name, new.session_name, '')), agentsview_fold_text(COALESCE(new.first_message, '')));
 END;
 CREATE TRIGGER IF NOT EXISTS session_name_trigram_fts_ad AFTER DELETE ON sessions BEGIN
     DELETE FROM session_name_trigram_fts WHERE rowid = old.rowid;
@@ -37,11 +39,26 @@ WHEN COALESCE(old.display_name, old.session_name) IS NOT COALESCE(new.display_na
     OR old.first_message IS NOT new.first_message BEGIN
     DELETE FROM session_name_trigram_fts WHERE rowid = old.rowid;
     INSERT INTO session_name_trigram_fts(rowid, name, first_message)
-        VALUES (new.rowid, COALESCE(new.display_name, new.session_name), new.first_message);
+        VALUES (new.rowid, agentsview_fold_text(COALESCE(new.display_name, new.session_name, '')), agentsview_fold_text(COALESCE(new.first_message, '')));
 END;
 `
 
-// prepareSessionNameIndexTx creates a missing title index and reports whether
+// dropSessionNameIndexTx removes the title index and its triggers.
+func dropSessionNameIndexTx(ctx context.Context, tx *sql.Tx) error {
+	for _, stmt := range []string{
+		"DROP TRIGGER IF EXISTS session_name_trigram_fts_ai",
+		"DROP TRIGGER IF EXISTS session_name_trigram_fts_ad",
+		"DROP TRIGGER IF EXISTS session_name_trigram_fts_au",
+		"DROP TABLE IF EXISTS " + sessionNameIndexTable,
+	} {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("dropping session title index: %w", err)
+		}
+	}
+	return nil
+}
+
+// prepareSessionNameIndexTx creates a missing or outdated title index and reports whether
 // a build is owed. The caller holds the write lock.
 func prepareSessionNameIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 	var exists, hasSessions bool
@@ -54,10 +71,16 @@ func prepareSessionNameIndexTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 	).Scan(&exists, &hasSessions, &state); err != nil {
 		return false, err
 	}
-	if state.Valid && !strings.HasPrefix(state.String, sessionNameIndexVersion+":") {
+	version, _, _ := strings.Cut(state.String, ":")
+	older := state.Valid && version == "1"
+	if state.Valid && !older && version != sessionNameIndexVersion {
 		return false, nil
 	}
-	if exists && state.Valid {
+	if older {
+		if err := dropSessionNameIndexTx(ctx, tx); err != nil {
+			return false, err
+		}
+	} else if exists && state.Valid {
 		return state.String != sessionNameIndexReady, nil
 	}
 	value := sessionNameIndexReady
@@ -108,7 +131,8 @@ func buildSessionNameBatchTx(ctx context.Context, tx *sql.Tx) (bool, error) {
 		}
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO "+sessionNameIndexTable+`(rowid, name, first_message)
-			SELECT rowid, COALESCE(display_name, session_name), first_message
+			SELECT rowid, agentsview_fold_text(COALESCE(display_name, session_name, '')),
+				agentsview_fold_text(COALESCE(first_message, ''))
 			FROM sessions WHERE rowid > ? AND rowid <= ?`, after, last.Int64,
 		); err != nil {
 			return false, err
@@ -128,7 +152,7 @@ func hasSessionNameIndex(ctx context.Context, q recallQueryRower) bool {
 // search should read every session: the index is not ready, the literal has no
 // trigram, or it lists more than a substringIndexMaxShare share of sessions.
 func (db *DB) sessionNameCandidates(ctx context.Context, tx *sql.Tx, literal string) (string, error) {
-	query, ok := substringIndexQuery(literal)
+	query, ok := substringIndexQuery(textmatch.Fold(literal))
 	if !ok || !hasSessionNameIndex(ctx, tx) {
 		return "", nil
 	}

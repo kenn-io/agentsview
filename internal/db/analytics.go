@@ -19,7 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/signals"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 // maxSQLVars is the maximum bind variables per IN clause to stay
@@ -105,6 +105,7 @@ type AnalyticsFilter struct {
 	To             string // ISO date YYYY-MM-DD, inclusive
 	Machine        string // optional machine filter
 	Project        string // optional project filter
+	ExcludeProject string
 	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch        string
 	Agent            string // optional agent filter
@@ -441,6 +442,7 @@ func (db *DB) queryAnalyticsModels(
 	query string,
 	args []any,
 ) ([]string, error) {
+	observeAnalyticsQuery(query)
 	rows, err := db.getReader().QueryContext(ctx, `
 		`+query, args...)
 	if err != nil {
@@ -462,44 +464,6 @@ func (db *DB) queryAnalyticsModels(
 	return models, nil
 }
 
-func (db *DB) getAnalyticsModelsSQLiteSummary(
-	ctx context.Context,
-	f AnalyticsFilter,
-	dateCol string,
-) ([]string, error) {
-	if f.HasTimeFilter() {
-		ids, err := db.filteredSessionIDs(ctx, f)
-		if err != nil {
-			return nil, err
-		}
-		sessionIDs := make([]string, 0, len(ids))
-		for id := range ids {
-			sessionIDs = append(sessionIDs, id)
-		}
-		return db.getAnalyticsModelsForSessionIDsFiltered(
-			ctx, sessionIDs, f,
-		)
-	}
-
-	where, args := sqliteAnalyticsWhereSQL(f, dateCol, "s.id", true)
-	return db.queryAnalyticsModels(ctx, analyticsModelsQuery(where), args)
-}
-
-// analyticsModelsQuery lists the distinct models of the sessions matching
-// where. It reads messages through idx_messages_analytics_metadata.
-func analyticsModelsQuery(where string) string {
-	// The unary plus keeps idx_messages_model_session, the partial index
-	// behind the session model filter, out of this query: it would scan every
-	// message in the archive instead of only the filtered sessions' rows.
-	return `
-		SELECT DISTINCT m.model
-		FROM sessions s
-		JOIN messages m ON m.session_id = s.id
-		WHERE ` + where + `
-		AND +m.model <> ''
-		ORDER BY m.model`
-}
-
 func (db *DB) getAnalyticsModelsForSessionIDs(
 	ctx context.Context,
 	sessionIDs []string,
@@ -513,11 +477,15 @@ func (db *DB) getAnalyticsModelsForSessionIDs(
 	models := make([]string, 0)
 	if err := queryChunked(unique, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
+		// The unary plus keeps idx_messages_model_session, the partial index
+		// behind the session model filter, out of this query: at larger chunk
+		// sizes SQLite otherwise skip-scans that index instead of reading
+		// idx_messages_analytics_metadata.
 		found, err := db.queryAnalyticsModels(ctx, `
 			SELECT DISTINCT model
 			FROM messages
 			WHERE session_id IN `+ph+`
-			AND model <> ''
+			AND +model <> ''
 			ORDER BY model`,
 			args,
 		)
@@ -935,153 +903,7 @@ func (db *DB) GetAnalyticsSummary(
 	// The summary is a token/session aggregate, so subagent sessions
 	// (including workflow subagents) are counted here.
 	f.IncludeSubagents = true
-	if !f.canUseSQLiteTimeSQL() || strings.TrimSpace(f.Model) != "" {
-		return db.getAnalyticsSummaryGo(ctx, f)
-	}
-	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
-	where, args := sqliteAnalyticsWhereSQL(f, dateCol, "sessions.id", true)
-	modifier, _ := f.sqliteTimeModifier()
-	dateExpr := sqliteDateExpr(dateCol, modifier)
-
-	query := `
-		WITH filtered AS (
-			SELECT id, project, agent, message_count,
-				total_output_tokens, has_total_output_tokens,
-				` + dateExpr + ` AS local_date
-			FROM sessions
-			WHERE ` + where + `
-		),
-		ranked AS (
-			SELECT message_count,
-				ROW_NUMBER() OVER (ORDER BY message_count ASC) AS rn,
-				COUNT(*) OVER () AS n
-			FROM filtered
-		),
-		project_totals AS (
-			SELECT project, SUM(message_count) AS messages
-			FROM filtered
-			GROUP BY project
-		)
-		SELECT
-			COUNT(*) AS total_sessions,
-			COALESCE(SUM(message_count), 0) AS total_messages,
-			COALESCE(SUM(CASE WHEN has_total_output_tokens
-				THEN total_output_tokens ELSE 0 END), 0) AS total_output_tokens,
-			COALESCE(SUM(CASE WHEN has_total_output_tokens
-				THEN 1 ELSE 0 END), 0) AS token_reporting_sessions,
-			COUNT(DISTINCT project) AS active_projects,
-			COUNT(DISTINCT local_date) AS active_days,
-			COALESCE(ROUND(AVG(message_count), 1), 0) AS avg_messages,
-			COALESCE((
-				SELECT CAST(AVG(message_count) AS INTEGER)
-				FROM ranked
-				WHERE rn IN (
-					(n + 1) / 2,
-					(n + 2) / 2
-				)
-			), 0) AS median_messages,
-			COALESCE((
-				SELECT message_count
-				FROM ranked
-				WHERE rn = MIN(CAST(n * 0.9 AS INTEGER) + 1, n)
-				LIMIT 1
-			), 0) AS p90_messages,
-			COALESCE((
-				SELECT project
-				FROM project_totals
-				ORDER BY messages DESC, project ASC
-				LIMIT 1
-			), '') AS most_active,
-			COALESCE(ROUND((
-				SELECT SUM(messages)
-				FROM (
-					SELECT messages
-					FROM project_totals
-					ORDER BY messages DESC
-					LIMIT 3
-				)
-			) * 1.0 / NULLIF(SUM(message_count), 0), 3), 0) AS concentration
-		FROM filtered`
-
-	rows, err := db.getReader().QueryContext(ctx, query, args...)
-	if err != nil {
-		return AnalyticsSummary{},
-			fmt.Errorf("querying analytics summary: %w", err)
-	}
-	defer rows.Close()
-	s := AnalyticsSummary{
-		Agents: make(map[string]*AgentSummary),
-		Models: []string{},
-	}
-	if !rows.Next() {
-		rows.Close()
-		return s, rows.Err()
-	}
-	if err := rows.Scan(
-		&s.TotalSessions,
-		&s.TotalMessages,
-		&s.TotalOutputTokens,
-		&s.TokenReportingSessions,
-		&s.ActiveProjects,
-		&s.ActiveDays,
-		&s.AvgMessages,
-		&s.MedianMessages,
-		&s.P90Messages,
-		&s.MostActive,
-		&s.Concentration,
-	); err != nil {
-		rows.Close()
-		return AnalyticsSummary{},
-			fmt.Errorf("scanning summary row: %w", err)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return AnalyticsSummary{},
-			fmt.Errorf("iterating summary rows: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return AnalyticsSummary{},
-			fmt.Errorf("closing summary rows: %w", err)
-	}
-
-	models, err := db.getAnalyticsModelsSQLiteSummary(ctx, f, dateCol)
-	if err != nil {
-		return AnalyticsSummary{}, err
-	}
-	s.Models = models
-
-	agentRows, err := db.getReader().QueryContext(ctx, `
-		WITH filtered AS (
-			SELECT agent, message_count
-			FROM sessions
-			WHERE `+where+`
-		)
-		SELECT agent, COUNT(*), SUM(message_count)
-		FROM filtered
-		GROUP BY agent`,
-		args...,
-	)
-	if err != nil {
-		return AnalyticsSummary{},
-			fmt.Errorf("querying analytics summary agents: %w", err)
-	}
-	defer agentRows.Close()
-	for agentRows.Next() {
-		var agent string
-		var summary AgentSummary
-		if err := agentRows.Scan(
-			&agent, &summary.Sessions, &summary.Messages,
-		); err != nil {
-			return AnalyticsSummary{},
-				fmt.Errorf("scanning summary agent: %w", err)
-		}
-		s.Agents[agent] = &summary
-	}
-	if err := agentRows.Err(); err != nil {
-		return AnalyticsSummary{},
-			fmt.Errorf("iterating summary agents: %w", err)
-	}
-	return s, nil
+	return db.getAnalyticsSummaryGo(ctx, f)
 }
 
 func (db *DB) getAnalyticsSummaryGo(
@@ -1168,7 +990,7 @@ func (db *DB) getAnalyticsSummaryGo(
 		return s, nil
 	}
 
-	if f.Model != "" {
+	if strings.TrimSpace(f.Model) != "" {
 		ids := make([]string, 0, len(all))
 		for _, r := range all {
 			ids = append(ids, r.id)
@@ -1197,7 +1019,9 @@ func (db *DB) getAnalyticsSummaryGo(
 			s.TotalOutputTokens += r.outputTokens
 			s.TokenReportingSessions++
 		}
-		days[r.date] = true
+		if r.date != "" {
+			days[r.date] = true
+		}
 		projects[r.project] += r.messages
 		msgCounts = append(msgCounts, r.messages)
 		sessionIDs = append(sessionIDs, r.id)
@@ -1253,20 +1077,9 @@ func (db *DB) getAnalyticsSummaryGo(
 		}
 	}
 
-	// Concentration: fraction of messages in top 3 projects
 	if s.TotalMessages > 0 {
-		counts := make([]int, 0, len(projects))
-		for _, c := range projects {
-			counts = append(counts, c)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(counts)))
-		top := min(3, len(counts))
-		topSum := 0
-		for _, c := range counts[:top] {
-			topSum += c
-		}
 		s.Concentration = math.Round(
-			float64(topSum)/float64(s.TotalMessages)*1000,
+			float64(maxMsgs)/float64(s.TotalMessages)*1000,
 		) / 1000
 	}
 
@@ -1627,16 +1440,20 @@ const (
 
 // Read-only archives and bulk imports can lack the metadata index.
 func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*sql.Rows, error) {
-	rows, err := db.getReader().QueryContext(ctx, q, args...)
+	return queryAnalyticsTools(ctx, db.getReader(), q, args)
+}
+
+func queryAnalyticsTools(ctx context.Context, querier sessionExportQuerier, q string, args []any) (*sql.Rows, error) {
+	rows, err := querier.QueryContext(ctx, q, args...)
 	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
 	if !ok || sqliteErr.Code != sqlite3.ErrError {
 		return rows, err
 	}
 	var exists bool
-	if checkErr := db.getReader().QueryRowContext(ctx, `SELECT EXISTS (
+	if checkErr := querier.QueryRowContext(ctx, `SELECT EXISTS (
 		SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_messages_analytics_metadata'
 	)`).Scan(&exists); checkErr == nil && !exists {
-		return db.getReader().QueryContext(ctx, strings.Replace(q, analyticsMetadataHint, "", 1), args...)
+		return querier.QueryContext(ctx, strings.Replace(q, analyticsMetadataHint, "", 1), args...)
 	}
 	return rows, err
 }
@@ -5072,9 +4889,9 @@ func truncateExcerpt(s string, maximum int) string {
 		return s
 	}
 	if maximum <= 3 {
-		return stringutil.SafeTruncate(s, maximum)
+		return textcut.PrefixBytes(s, maximum)
 	}
-	return stringutil.SafeTruncate(s, maximum-3) + "..."
+	return textcut.PrefixBytes(s, maximum-3) + "..."
 }
 
 func spaceReplacer(s string) string {

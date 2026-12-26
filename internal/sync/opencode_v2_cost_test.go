@@ -155,7 +155,7 @@ func TestOpenCodeV2CostUpgradeReparsesUnchangedSource(t *testing.T) {
 
 	// Model the rows version 214 wrote, without touching the source: no
 	// recorded costs and no compaction usage row.
-	conn, err := sql.Open("sqlite3", archivePath)
+	conn, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), `DELETE FROM messages WHERE session_id = ? AND ordinal = 3`, openCodeV2CostSession)
 	require.NoError(t, err)

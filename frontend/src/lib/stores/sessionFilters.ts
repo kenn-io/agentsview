@@ -4,6 +4,7 @@ import { parseLocalDate, rollingRange } from "../utils/dates.js";
 import {
   SESSION_LABEL_PARAM,
   SESSION_PR_PARAM,
+  isValidWindowDays,
   joinLabelFilterParam,
   normalizeLabelFilters,
   splitLabelFilterParam,
@@ -33,6 +34,12 @@ export interface Filters {
   labels: string[];
   /** Pull request reference: owner/repo or owner/repo#123. */
   pr: string;
+}
+
+export function shouldExcludeUnknownProject(
+  filters: Pick<Filters, "hideUnknownProject" | "project">,
+): boolean {
+  return filters.hideUnknownProject && filters.project !== "unknown";
 }
 
 export function defaultFilters(): Filters {
@@ -71,11 +78,6 @@ interface SavedFilters {
   windowDays: number | null;
 }
 
-function validWindowDays(value: unknown): value is number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) return false;
-  return parseLocalDate(rollingRange(value).from) !== null;
-}
-
 let legacyLoaded = false;
 const filtersCodec: SettingCodec<SavedFilters> = {
   parse(raw) {
@@ -105,7 +107,7 @@ const filtersCodec: SettingCodec<SavedFilters> = {
         legacyLoaded = true;
         return { filters, windowDays: null };
       }
-      if (validWindowDays(windowDays)) {
+      if (isValidWindowDays(windowDays)) {
         const range = rollingRange(windowDays);
         filters.date = "";
         filters.dateFrom = range.from;

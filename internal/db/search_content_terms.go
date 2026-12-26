@@ -78,6 +78,17 @@ func termsContainsPredicate(b *QueryBuilder, col, term string) string {
 	return b.ContainsPredicate(col, term)
 }
 
+// substringContainsPredicate keeps LIKE for terms without cased non-ASCII letters.
+func substringContainsPredicate(b *QueryBuilder, col, term string) string {
+	if b.dialect.name == "sqlite" && strings.IndexFunc(term, func(r rune) bool {
+		// Dotted I lowercases to i but has no SimpleFold partner.
+		return r > unicode.MaxASCII && (unicode.SimpleFold(r) != r || unicode.ToLower(r) != r)
+	}) >= 0 {
+		return "agentsview_terms_contains(COALESCE(" + col + ", ''), " + b.Add(term) + ")"
+	}
+	return b.ContainsPredicate(col, term)
+}
+
 // sqliteFoldsLikeGo reports whether SQLite's trigram tokenizer folds r to the
 // token of its Go lower-case form. SQLite's fold table is older than Go's: it
 // leaves the pairs from U+0528 and U+037F on unfolded and keeps dotted I,
@@ -295,7 +306,7 @@ func buildTermsSearchSQL(
 		ORDER BY subordinate ASC, %s, session_id ASC, start_ordinal ASC
 		LIMIT %s OFFSET %s`,
 		where, strings.Join(hitFlags, ""),
-		dialect.falseLiteral, frag.systemPrefix("m.content", "m.role"),
+		dialect.falseLiteral, DialoguePredicate("m")+" AND "+frag.systemPrefix("m.content", "m.role"),
 		prefilter.String(), strings.Join(exchangeHits, ""),
 		frag.timestamp, frag.messageText, frag.sessionSort,
 		dialect.trueLiteral, SubordinateSessionSQL("s"),

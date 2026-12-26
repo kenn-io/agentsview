@@ -154,7 +154,9 @@ Keep these limits in mind when you use the narrower policies:
     boundaries. The semantic search mirror keeps previously embedded text until
     the next embedding pass refreshes it. With `[vector.embed] run_after_sync`
     enabled (the default), that pass starts right after the rebuild; otherwise
-    let the scheduled pass run before you push vectors to PostgreSQL.
+    let the scheduled pass run before you push vectors to PostgreSQL. A rebuild
+    also copies saved insights and Friction Log digests unchanged, so ones made
+    under `"full"` can still quote tool input or output.
 - **What `"usage"` disables.** `"usage"` supports usage reports such as
     `agentsview report usage daily`, while session search, transcript viewing,
     tool analytics, and content-derived quality metrics require a fuller
@@ -345,7 +347,7 @@ syncing while idle, set `sync_idle_after` to `"0"` and restart the server.
 | `disable_commit_trailer_scan` | Skip periodic `git log` commit-trailer scans across local repositories (default `false`). Previously recorded commit links remain available in `agentsview why`, `agentsview session commits`, and the commit-link API. Takes effect after a daemon restart. See [Git trailer links](/docs/session-api/#git-trailer-links). |
 | `github_token`                      | Optional saved GitHub token for Gist publishing                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `result_content_blocked_categories` | Tool categories whose result content is not stored (default: `["Read", "Glob"]`). Changes apply to new ingestion and full rebuilds; see [storage maintenance](/docs/data/#storage-maintenance) for existing source-backed sessions.                                                                                                                                                                                                                                              |
-| `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders and drop pasted prompt images with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and full resyncs; move existing images, remove them, or compact the archive in **Settings > Privacy & storage** (or use `db migrate --images`, `db strip --images`, and `db compact`). Image removal also deletes unused asset files. Policy changes require a daemon restart. |
+| `tool_result_images`                | Retain supported inline tool-result image blocks with `"keep"` (default), or store readable `agentsview_image` placeholders and drop pasted prompt images with `"drop"`, or move supported images to the local asset store with `"offload"`. The setting affects future ingestion and sessions that a full resync reads again from source files; under `"drop"`, content taken from the archive keeps its images; move existing images, remove them, or compact the archive in **Settings > Privacy & storage** (or use `db migrate --images`, `db strip --images`, and `db compact`). Image removal also deletes unused asset files. Policy changes require a daemon restart. |
 | `archive_content`                   | How much of each session the archive stores: `"full"` (default), `"transcripts"`, or `"usage"`; changes require a daemon restart — see [Archive content](#archive-content)                                                                                                                                                                                                                                                                                                       |
 | `host`                              | Interface the server binds to (default `127.0.0.1`); non-loopback values require `require_auth = true`                                                                                                                                                                                                                                                                                                                                                                           |
 | `require_auth`                      | Require bearer-token authentication for API access                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -495,7 +497,7 @@ with the invalid mode error instead.
 | `AGENTSVIEW_HOST`                    | Listener address. A non-loopback value needs `AGENTSVIEW_REQUIRE_AUTH=true` or `require_auth = true`                                                                                                |
 | `AGENTSVIEW_REQUIRE_AUTH`            | Require bearer authentication for API access                                                                                                                                                        |
 | `AGENTSVIEW_ACCEPT_SESSION_PUSH`     | Accept single-session ingest on writable SQLite (default `false`); requires bearer authentication. Applies only in deployment mode.                                                                 |
-| `AGENTSVIEW_NO_BROWSER`              | Do not open a browser on start                                                                                                                                                                      |
+| `AGENTSVIEW_NO_BROWSER`              | No effect; the server never opens a browser. Must be a boolean if set                                                                                                                               |
 | `AGENTSVIEW_AUTH_TOKEN_FILE`         | File holding the bearer token; overrides `auth_token` in `config.toml`. `~/` expands to the home directory. Cannot be combined with `AGENTSVIEW_AUTH_TOKEN`                                         |
 | `AGENTSVIEW_PG_ALLOW_INSECURE`       | Sets `allow_insecure` for the default PostgreSQL target, for a database on a private network without TLS                                                                                            |
 | `AGENTSVIEW_EMBEDDINGS_ENDPOINT`     | OpenAI-compatible embeddings endpoint for recipe adoption in `pg push --embed` and `pg serve`; local `serve` ignores it. See [semantic search on PostgreSQL](/docs/semantic-search/)                |
@@ -685,6 +687,9 @@ transport = "ssh"
 destination = "user@devbox.example.com" # optional; defaults to host
 interval = "15m" # optional; zero or omitted means manual sync only
 ```
+
+Both transports skip some agents. See
+[Unsupported agents](/docs/remote-access/#unsupported-agents).
 
 An archive-owning PostgreSQL push watcher collects positive-interval hosts at
 startup and on their intervals. Each scheduled remote pull (in both the daemon
@@ -902,7 +907,7 @@ keeps the default directories.
 | QClaw                 | `~/.qclaw/agents/`                                                                                                                                               | JSONL per session                                                                                                                                             |
 | Qoder                 | Legacy export roots, Qoder CLI CN, plus platform-specific `SharedClientCache` (see below)                                                                        | JSONL project transcripts plus sidecar metadata                                                                                                               |
 | Qwen Code             | `~/.qwen/projects/`                                                                                                                                              | JSONL per session                                                                                                                                             |
-| QwenPaw               | `~/.copaw/workspaces/`                                                                                                                                           | JSON session files                                                                                                                                            |
+| QwenPaw               | `~/.copaw/workspaces/` if `~/.copaw/` exists, otherwise `~/.qwenpaw/workspaces/`                                                                                 | JSON session files                                                                                                                                            |
 | Reasonix              | `~/.reasonix/` and `~/AppData/Roaming/reasonix/`                                                                                                                 | JSONL sessions plus `.jsonl.meta` sidecars                                                                                                                    |
 | RooCode               | (platform-specific, see below)                                                                                                                                   | `history_item.json` + `ui_messages.json` per task                                                                                                             |
 | Shelley               | `~/.config/shelley/`                                                                                                                                             | SQLite database (`shelley.db`)                                                                                                                                |
@@ -2449,6 +2454,7 @@ the scripts in your query:
 - A leading double quote switches to explicit FTS5 expressions, including
     phrases and operators, in any language. For example, `"검색 기능"` requires
     the two terms together, while `검색 기능` allows text between them.
+    If SQLite can't read such a query, the other words are searched as text; quoted phrases, `AND`, `OR`, and `NOT` keep their meaning.
 
 Japanese and Korean matching is character-based: it does not analyze grammatical
 word forms or expand readings, romanizations, or spelling variants. Chinese word
@@ -2574,15 +2580,24 @@ directory = "/mnt/archives/restored"
 machine_name = "Previous workstation" # Optional; defaults to the captured name.
 ```
 
-That directory can be an original AgentsView archive, the output of
-`agentsview archive restore`, or a Docbank-restored vault that still has its
-`application/sessions.db`. A vault with only blobs is not enough because the
-application database records accepted sources and their machine identities. Stop
-the source archive's AgentsView or Docbank process before attaching it. The
-directory must be writable for Docbank's catalog, locks, and maintenance, and
-AgentsView holds it exclusively during each import pass (opening it may apply
-Docbank catalog upgrades). AgentsView opens the source `sessions.db` read-only
-and writes parsed results to the receiving installation.
+You can't attach an ordinary data directory, such as a copied `.agentsview`
+folder, because it doesn't hold the original session files. Those files are
+required: if they're gone, `sessions.db` alone can't replace them. On the
+machine that has them, run `archive capture`, then `archive import --seed` with
+`AGENTSVIEW_DATA_DIR` set to a new directory, as
+[`agentsview archive`](/docs/commands/#agentsview-archive) shows, and set
+`directory` to that new directory. AgentsView reads only the Claude and Codex
+sessions whose original files were captured.
+
+You can also attach the output of `agentsview archive restore` or a
+Docbank-restored vault that still has its `application/sessions.db`. A vault
+with only blobs is not enough because the application database records accepted
+sources and their machine identities. Stop the source archive's AgentsView or
+Docbank process before attaching it. The directory must be writable for
+Docbank's catalog, locks, and maintenance, and AgentsView holds it exclusively
+during each import pass (opening it may apply Docbank catalog upgrades).
+AgentsView opens the source `sessions.db` read-only and writes parsed results to
+the receiving installation.
 
 After editing `config.toml`, restart any running daemon and run
 `agentsview source sync`. The first sync reads the supported sources and reports

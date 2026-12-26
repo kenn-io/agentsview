@@ -524,7 +524,7 @@ type claudeLayoutSpec struct {
 	dirLabel      string
 	debounceScope string
 	watchGlobs    []string
-	listFiles     func(string) []DiscoveredFile
+	s3Scanner     func() S3SessionScanner
 	// sidecarSources includes persisted tool-result companions in source
 	// fingerprints and, for sync, maps a root session's companion to its
 	// subagent transcripts too. The Claude provider keeps this off: its
@@ -543,7 +543,7 @@ func claudeLayoutSpecClaude() claudeLayoutSpec {
 		dirLabel:      "Claude project directory",
 		debounceScope: "projects",
 		watchGlobs:    []string{"*.jsonl", "agent-*.meta.json"},
-		listFiles:     ClaudeProjectSessionFiles,
+		s3Scanner:     claudeS3Scanner,
 	}
 }
 
@@ -566,15 +566,17 @@ func (s claudeSourceSet) Discover(ctx context.Context) ([]SourceRef, error) {
 	var sources []SourceRef
 	seen := make(map[string]struct{})
 	subagentIdx := claudeSubagentIndexFrom(ctx)
+	if s.spec.agent != AgentClaude {
+		subagentIdx = nil
+	}
 	for _, root := range s.roots {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var files []DiscoveredFile
-		if s.spec.agent == AgentClaude && subagentIdx != nil {
-			files = projectJSONLSessionFiles(root, AgentClaude, claudeS3Scanner, nil, subagentIdx)
-		} else {
-			files = s.spec.listFiles(root)
+		files, err := projectJSONLSessionFiles(root, s.spec.agent, s.spec.s3Scanner, nil, subagentIdx)
+		if err != nil {
+			RecordS3ListingErrors(ctx, err.Error())
+			continue
 		}
 		for _, file := range files {
 			source, ok := s.discoveredSourceRef(root, file)
@@ -673,7 +675,12 @@ func (s claudeSourceSet) discoverEachRoot(
 	yield func(SourceRef) error,
 ) error {
 	if strings.HasPrefix(root, "s3://") {
-		for _, file := range s.spec.listFiles(root) {
+		files, err := projectJSONLSessionFiles(root, s.spec.agent, s.spec.s3Scanner, nil, nil)
+		if err != nil {
+			RecordS3ListingErrors(ctx, err.Error())
+			return nil
+		}
+		for _, file := range files {
 			source, ok := s.discoveredSourceRef(root, file)
 			if ok {
 				if err := yield(source); err != nil {
@@ -757,7 +764,7 @@ func (s claudeSourceSet) streamLocalSubtree(ctx context.Context, root, path stri
 
 // discoveredSourceRef builds the SourceRef for one enumerated session file.
 // Local files resolve through the regular file-backed source ref; s3://
-// objects (which spec.listFiles enumerates via the agent's S3 scanner) carry
+// objects (which projectJSONLSessionFiles enumerates via the agent's S3 scanner) carry
 // their durable object metadata in the Opaque payload, because the
 // IsRegularFile gate that sourceRef applies to a local path would otherwise drop
 // every remote object.
@@ -917,7 +924,7 @@ func (s claudeSourceSet) Fingerprint(
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return SourceFingerprint{}, fmt.Errorf("stat %s: %w", path, err)
+		return SourceFingerprint{}, err
 	}
 	if info.IsDir() {
 		return SourceFingerprint{}, fmt.Errorf("stat %s: source is a directory", path)

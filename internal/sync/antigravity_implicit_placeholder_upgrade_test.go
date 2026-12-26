@@ -131,7 +131,7 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeDeletesEmptyRowsInPlace(t *test
 
 	// Reproduce a v211 archive holding a 0-message empty-project implicit
 	// placeholder row alongside real Antigravity CLI and Codex rows.
-	archive, err := sql.Open("sqlite3", archivePath)
+	archive, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = archive.ExecContext(t.Context(), `
 		INSERT INTO sessions(id, project, machine, agent, message_count, started_at, ended_at, file_path, data_version)
@@ -243,7 +243,7 @@ func TestSyncAntigravityCLIImplicitPreservesPopulatedAndCuratedSessionsWhenCompa
 
 	// Seed two legacy empty implicit rows: one curated (renamed + starred) and
 	// one uncurated placeholder.
-	raw, err := sql.Open("sqlite3", archivePath)
+	raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		INSERT INTO sessions(id, project, machine, agent, display_name, message_count, started_at, ended_at, file_path, data_version)
@@ -357,7 +357,7 @@ func TestAntigravityCLIImplicitPlaceholderRemoteUpgradeDeletesEmptyRowsInPlace(t
 
 	// Reproduce a v211 archive holding remotely imported empty implicit rows
 	// alongside a real remote implicit session.
-	archive, err := sql.Open("sqlite3", archivePath)
+	archive, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = archive.ExecContext(t.Context(), `
 		INSERT INTO sessions(id, project, machine, agent, display_name, message_count, started_at, ended_at, file_path, data_version)
@@ -435,7 +435,7 @@ func TestSyncAntigravityCLIImplicitPreservesRecallReferencedSessions(t *testing.
 	entrySessionID := "antigravity-cli:implicit-" + recallEntryID
 	emptySessionID := "antigravity-cli:implicit-" + emptyID
 
-	raw, err := sql.Open("sqlite3", archivePath)
+	raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		INSERT INTO sessions(id, project, machine, agent, message_count, started_at, ended_at, file_path, data_version)
@@ -516,7 +516,7 @@ func TestResyncAllAntigravityCLIImplicitPlaceholderCleanupAndZeroWriteGuard(t *t
 	recallSessionID := "antigravity-cli:implicit-" + recallID
 	populatedSessionID := "antigravity-cli:implicit-" + populatedID
 
-	raw, err := sql.Open("sqlite3", archivePath)
+	raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		INSERT INTO sessions(id, project, machine, agent, display_name, message_count, started_at, ended_at, file_path, data_version)
@@ -603,7 +603,7 @@ func TestParseDiffAntigravityCLIImplicitPlaceholders(t *testing.T) {
 	curatedSessionID := "antigravity-cli:implicit-" + curatedID
 	populatedSessionID := "antigravity-cli:implicit-" + populatedID
 
-	raw, err := sql.Open("sqlite3", archivePath)
+	raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		INSERT INTO sessions(id, project, machine, agent, display_name, message_count, started_at, ended_at, file_path, data_version)
@@ -647,7 +647,7 @@ func TestSyncAntigravityCLIImplicitCleanupOnlyEmitsSyncNotification(t *testing.T
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
 	emptySessionID := "antigravity-cli:implicit-" + emptyID
-	raw, err := sql.Open("sqlite3", archivePath)
+	raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		INSERT INTO sessions(id, project, machine, agent, message_count, started_at, ended_at, file_path, data_version)
@@ -708,7 +708,7 @@ func TestSyncAntigravityCLIImplicitPlaceholderPreservesExternalParentLinks(t *te
 	parentLinkSessionID := "antigravity-cli:implicit-" + parentLinkID
 	emptySessionID := "antigravity-cli:implicit-" + emptyID
 
-	raw, err := sql.Open("sqlite3", archivePath)
+	raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		INSERT INTO sessions(id, project, machine, agent, message_count, started_at, ended_at, file_path, data_version)

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-15
+last_edited: 2026-12-24
 title: CLI Reference
 description: All AgentsView commands, flags, and environment variables
 ---
@@ -597,6 +597,10 @@ without a Git checkout or access to the file:
 agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
 ```
 
+Some agents don't record a time for each call. AgentsView sorts those calls,
+and applies `--since` to them, by when their session ended, or when it started
+if no end was recorded.
+
 Each call shows its archived diff with secrets redacted, plus an outcome:
 `errored` when the tool failed, was cancelled, or was denied, `content` when
 it returned output, `empty` when it finished with no output, and `unknown`
@@ -621,10 +625,10 @@ ______________________________________________________________________
 
 Manage the writable SQLite server, which runs the web UI, API, session sync,
 and file watchers in a single process. `daemon start` launches the same server
-as `serve --background`, using your saved configuration and without opening a
-browser. You do not need a separate `serve` command. Unlike
-`serve --background`, which exits after `daemon_idle_timeout` when idle,
-`daemon start` stays running until you run `daemon stop`.
+as `serve --background`, using your saved configuration. You do not need a
+separate `serve` command. Unlike `serve --background`, which exits after
+`daemon_idle_timeout` when idle, `daemon start` stays running until you run
+`daemon stop`.
 
 ```bash
 agentsview daemon start
@@ -704,8 +708,9 @@ ______________________________________________________________________
 
 Start the HTTP server with the embedded web UI, session sync, and file watchers
 in the foreground. Unless you pass `--background`, the server stays attached to
-your terminal until you press `Ctrl+C`. This is the same writable server that
-`agentsview daemon` manages; the web UI and sync share one lifecycle.
+your terminal until you press `Ctrl+C`. Open the URL it prints to
+use the web UI. This is the same writable server that `agentsview daemon`
+manages; the web UI and sync share one lifecycle.
 
 Foreground `serve` first replaces a same-version nonpersistent background daemon.
 `serve` reuses or replaces an existing local writable daemon according to the
@@ -731,7 +736,7 @@ Running plain `agentsview` prints help instead of launching the web UI.
 | ------------------- | ------------------ | -------------------------------------------------------- |
 | `--host`            | `127.0.0.1`        | Host to bind to                                          |
 | `--port`            | `8080`             | Explicit nonzero port must be free; `0` selects any      |
-| `--no-browser`      | `false`            | Don't open browser on startup                            |
+| `--no-browser`      | `false`            | No effect; `serve` never opens a browser                 |
 | `--no-sync`         | `false`            | Disable initial, watched, and periodic sync              |
 | `--no-update-check` | `false`            | Disable automatic update checks                          |
 | `--require-auth`    | `false`            | Require a bearer token for API requests                  |
@@ -770,7 +775,6 @@ proxy flags, see [Remote Access](/docs/remote-access/).
 ```bash
 agentsview serve                                # defaults
 agentsview serve --port 9090                    # custom port
-agentsview serve --no-browser                   # disable browser auto-open
 agentsview serve --background                   # start managed background server
 agentsview serve --replace                      # replace an existing daemon
 agentsview serve --public-url https://agents.example.com
@@ -949,10 +953,10 @@ changes its file watchers collected, including earlier failures waiting for a
 retry, and retries unfinished archive imports. Because it skips rescanning
 every session source, it stays quick on large archives. The daemon runs a full
 discovery pass instead before its startup sync finishes, when started with
-`--no-sync`, when the archive needs a rebuild, and after a **Settings** change
-to session sources until a full pass completes. Roots that no watcher covers
-follow the daemon's polling schedule. To rescan every source now, pass
-`--rescan`.
+`--no-sync`, when an enabled source is an `s3://` root, when the archive needs a
+rebuild, and after a **Settings** change to session sources until a full pass
+completes. Roots that no watcher covers follow the daemon's polling schedule. To
+rescan every source now, pass `--rescan`.
 
 An incremental local-only sync through the default daemon waits if another sync
 or maintenance pass is active, then runs its pass. It prints a waiting status,
@@ -981,7 +985,7 @@ agentsview source sync [flags]
 | Flag       | Default | Description                                                  |
 | ---------- | ------- | ------------------------------------------------------------ |
 | `--full`   | `false` | Force a full resync regardless of data version               |
-| `--rescan` | `false` | Rescan every session source instead of the collected changes |
+| `--rescan` | `false` | Rescan every source, not just changes; automatic with S3     |
 | `--target` |         | Exchange normalized artifacts with a trusted folder          |
 | `--host`   |         | Configured remote host name                                  |
 
@@ -1001,6 +1005,18 @@ you pass `--target`, AgentsView also runs one bounded normalized-artifact
 exchange; see [Artifact Folder Sync](/docs/artifact-sync/) for the trust model,
 first-use requirements, and exclusions. You cannot combine `--target` with
 `--host`.
+
+If AgentsView refuses a `--full` rebuild, for example because the session files
+are gone, it keeps the existing archive, prints the reason, and exits non-zero.
+A local-only rebuild falls back to an incremental sync. With remote hosts
+configured, the combined rebuild stops without an incremental sync.
+Without a daemon, `agentsview source sync` also
+exits non-zero if AgentsView refuses an automatic rebuild after a data version
+change. After a refusal, `--target` exchanges artifacts with the folder only
+if the fallback sync succeeds.
+
+If a sync can't read a session file, the error names the first one that failed,
+and `GET /api/v1/sync/status` lists it under `stats.warnings`.
 
 When you pass `--host`, AgentsView syncs only the matching `[[remote_hosts]]`
 entry from your config and fails fast on error. That works in offline mode with
@@ -1116,6 +1132,9 @@ agentsview session prune [flags]
 Prune refuses an empty `--agent`, `--project`, or `--first-message`, such as one
 from an unset shell variable.
 
+Prune keeps starred sessions and sessions with pinned messages, along with their
+ancestors and subagents, unless you name them with `--id`.
+
 Filters combine with AND, and a single prune removes matching parents along with
 their descendants. Any descendant that fails a filter keeps all of its
 ancestors. A session that prune keeps also keeps its subagents, even when they
@@ -1128,6 +1147,28 @@ With `--id`, each ID must exist and match the other filters, and so must all of
 its descendants. If any ID fails, prune names it and changes nothing.
 Otherwise the summary lists every session ID it will delete. Prune keeps a
 source file that a session outside the prune still uses.
+
+If a chat has its own transcript file, prune skips and names it when that file,
+or the `-wal` file beside it, is newer than the last sync recorded, such as
+after you resume the chat with the daemon stopped. If prune can't check either
+file, it skips the chat and reports the error. Prune also keeps that
+session's ancestors and subagents. With `--id`, a changed session stops the
+whole prune with an error. To prune a skipped session, restore it first if it's
+in the trash, because sync doesn't add new turns to trashed sessions. Then run
+`AGENTSVIEW_NO_DAEMON=1 agentsview source sync --full` and prune again. The updated
+session must still match your filters.
+
+For chats split across several files (Cline, Roo Code, Kilo legacy, CodeBuddy,
+and Grok), prune checks only the main file, so it can miss new turns saved in the
+others. Run the same sync command before pruning them.
+
+For chats stored together in one file or database, such as Aider history, prune
+leaves the file in place and doesn't check for new turns. Run the same sync
+command before pruning them.
+
+Prune deletes archive records before transcript files. If a file changes between
+those steps, prune logs a warning and leaves the file, but its session is
+already gone from the archive.
 
 Prune keeps deleted sessions out of later syncs. To stop new sessions from that
 agent from entering the archive, add it to
@@ -1155,11 +1196,11 @@ agentsview session prune --first-message "test" --yes
 agentsview session prune --project "old-project" --max-messages 5 --before 2025-06-01
 ```
 
-Prune deletes each matching session's source file, except the shared `state.db`
-used by apps such as Hermes and Augure Desktop, which stays in place. The
-summary reports how many sessions were deleted, how much disk space was
-reclaimed, and how many source files stayed in place. Run with `--dry-run`
-first to preview the matches.
+Prune removes transcript files that belong only to the deleted sessions. Shared
+files, such as Aider history and the `state.db` used by Hermes and Augure
+Desktop, stay in place. The summary reports how many sessions and files were
+deleted and how much disk space was reclaimed. Run with `--dry-run` first to
+preview the matches.
 
 ______________________________________________________________________
 
@@ -1383,8 +1424,9 @@ chat-imported images already have.
 Migration updates images already in the archive. To store future supported
 images in the same asset directory, set `tool_result_images = "offload"` and
 restart the daemon. With `keep`, a later reparse or full resync can restore
-inline images from provider source files; with `drop`, ingestion and full
-resync replace images with text descriptions. `db strip --images` also removes
+inline images from provider source files; with `drop`, reading a source file
+replaces its images with text descriptions, but content that a reparse or resync
+takes from the archive keeps its images. `db strip --images` also removes
 offloaded references and prompt images from selected sessions, then deletes unused
 asset files across the archive. You must pass `--images`, and the command never modifies provider
 source files. A separate serving host needs the matching `{dataDir}/assets`
@@ -1590,6 +1632,13 @@ usage, not priced, are left out of these totals." Sessions whose turns were
 captured only in part add a second note that their token counts are low. With
 `--json`, the counts are `planOnlySessions` and `partlyCapturedSessions`.
 
+When the totals leave out
+[models without a price](/docs/token-usage/#models-without-a-price), the `TOTAL`
+row names them. A day shows `n/a` for cost when none of its models has a price,
+and so does a `--breakdown` model row with no known cost. With `--json`,
+`unpricedModels` lists the names, and affected model rows have `unpriced: true`,
+as do project and agent rows with `--breakdown`.
+
 **Examples:**
 
 ```bash
@@ -1638,6 +1687,10 @@ $ agentsview report usage statusline --json
 }
 ```
 
+When the total leaves out
+[models without a price](/docs/token-usage/#models-without-a-price), the line
+names them, and the JSON includes `unpricedModels`.
+
 See [Token Usage & Costs](/docs/token-usage/#agentsview-usage-statusline) for
 Starship and tmux integration examples.
 
@@ -1662,6 +1715,9 @@ agentsview source cursor sync-usage [flags]
 | `--page-size` | `100`         | Events requested per Cursor API page |
 | `--email`     | config        | Filter by Cursor team member email   |
 | `--user-id`   | config        | Filter by Cursor team member user ID |
+
+A blank `--email ""` or `--user-id ""` clears both configured member filters and
+fetches the whole organization, unless the other flag names a member.
 
 Cursor allows 60 requests per minute to this API per team, shared across every
 tool using the team's admin keys. The command spaces requests, including
@@ -2440,9 +2496,9 @@ user and assistant messages in bounded chunks. For identity, content,
 checkpoint, and coverage rules, see
 [Conversation Export](/docs/conversation-export/).
 These exports can read an initialized index during a scoped parser upgrade.
-The daemon initializes a cold index before handing the archive to the upgrade
-worker; a large archive can delay the reparse. A first export without a daemon
-still needs writable access.
+If the daemon is running that upgrade, an archive's first export fails with a
+message to retry after it finishes. A first export without a daemon still needs
+writable access.
 
 ```bash
 agentsview export conversations changes
@@ -3472,7 +3528,7 @@ agentsview help
 | `QCLAW_DIR`                           | `~/.qclaw/agents`                                                               | QClaw agents directory                                                                                          |
 | `QODER_PROJECTS_DIR`                  | Legacy and platform-specific roots                                              | Qoder projects directory; see [Session Discovery](/docs/configuration/#session-discovery)                       |
 | `QWEN_PROJECTS_DIR`                   | `~/.qwen/projects`                                                              | Qwen Code projects directory                                                                                    |
-| `QWENPAW_DIR`                         | `~/.copaw/workspaces`                                                           | QwenPaw workspaces directory                                                                                    |
+| `QWENPAW_DIR`                         | `~/.copaw/workspaces` if `~/.copaw` exists, else `~/.qwenpaw/workspaces`        | QwenPaw workspaces directory                                                                                    |
 | `REASONIX_DIR`                        | `~/.reasonix` and `~/AppData/Roaming/reasonix`                                  | Reasonix data directory                                                                                         |
 | `ROOCODE_DIR`                         | (platform-specific)                                                             | RooCode VS Code extension data directory                                                                        |
 | `SHELLEY_DIR`                         | `~/.config/shelley`                                                             | Shelley data directory                                                                                          |
@@ -3491,7 +3547,7 @@ agentsview help
 | `AGENTSVIEW_MODE`                     |                                                                                 | `serve` or `pg-serve`; turns on the [container deployment](/docs/configuration/#container-deployment) variables |
 | `AGENTSVIEW_HOST`                     |                                                                                 | Listener address under `AGENTSVIEW_MODE`; non-loopback needs authentication                                     |
 | `AGENTSVIEW_REQUIRE_AUTH`             |                                                                                 | Require bearer authentication under `AGENTSVIEW_MODE`                                                           |
-| `AGENTSVIEW_NO_BROWSER`               |                                                                                 | Do not open a browser under `AGENTSVIEW_MODE`                                                                   |
+| `AGENTSVIEW_NO_BROWSER`               |                                                                                 | No effect; the server never opens a browser. Must be a boolean when `AGENTSVIEW_MODE` is set                    |
 | `AGENTSVIEW_AUTH_TOKEN_FILE`          |                                                                                 | Bearer token file under `AGENTSVIEW_MODE`; overrides `auth_token` in `config.toml`                              |
 | `AGENTSVIEW_SKILLS_SERVER`            |                                                                                 | Remote daemon URL baked into `skills install` examples; not a default for `session` commands                    |
 | `AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE` |                                                                                 | Token file path baked into `skills install` examples with `AGENTSVIEW_SKILLS_SERVER`                            |

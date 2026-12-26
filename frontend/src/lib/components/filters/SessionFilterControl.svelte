@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
-  import { overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
+  import { foldText, overlayScrollbars, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { formatCount } from "../../utils/format.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -79,9 +79,9 @@
       sessions.machineLabel(a).localeCompare(sessions.machineLabel(b)),
     );
     if (!machineSearch) return machines;
-    const q = machineSearch.toLowerCase();
+    const q = foldText(machineSearch);
     return machines.filter((machine) =>
-      sessions.machineLabel(machine).toLowerCase().includes(q),
+      foldText(sessions.machineLabel(machine)).includes(q),
     );
   });
 
@@ -96,7 +96,7 @@
   });
 
   function onLabelKeydown(event: KeyboardEvent) {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.key !== "Enter" || isComposingKey(event)) return;
     event.preventDefault();
     if (!labelDraft.trim()) return;
     sessions.addLabelFilter(labelDraft);
@@ -104,7 +104,7 @@
   }
 
   function onPRKeydown(event: KeyboardEvent) {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.key !== "Enter" || isComposingKey(event)) return;
     event.preventDefault();
     if (!prDraft.trim()) return;
     sessions.setPRFilter(prDraft);

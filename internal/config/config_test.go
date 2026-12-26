@@ -3557,3 +3557,17 @@ func TestAssetsMaxMB(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveDirs_QwenPawDefaults(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	t.Setenv("QWENPAW_DIR", "")
+	def, ok := parser.AgentByType(parser.AgentQwenPaw)
+	require.True(t, ok)
+	for _, folder := range []string{".qwenpaw", ".copaw"} {
+		require.NoError(t, os.Mkdir(filepath.Join(home, folder), 0o755))
+		cfg, err := Default()
+		require.NoError(t, err)
+		assert.Equal(t, []string{filepath.Join(home, folder, "workspaces")}, cfg.ResolveDirs(def.Type))
+	}
+}

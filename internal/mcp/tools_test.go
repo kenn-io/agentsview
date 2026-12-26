@@ -1020,7 +1020,7 @@ func TestGetMessages_VisibleBodyCursorRejectsDialogueOnlyChanges(t *testing.T) {
 				assert.Equal(t, "visible_text_unavailable", first.Messages[0].Gap)
 			}
 			// Update only the projection; the ordinary transcript revision is unchanged.
-			raw, err := sql.Open("sqlite3", d.Path())
+			raw, err := sql.Open("agentsview_archive_sqlite3", d.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, raw.Close()) })
 			_, err = raw.ExecContext(t.Context(), `UPDATE messages SET dialogue_text=? WHERE session_id=? AND ordinal=0`, tc.updated, id)
@@ -3649,4 +3649,28 @@ func TestServerSearchLongTokenSnippet(t *testing.T) {
 	}
 	require.NoError(t, ct.Close())
 	require.NoError(t, st.Wait())
+}
+
+func TestSearchContentContextTruncated(t *testing.T) {
+	for _, suffix := range []string{"", " Correction: two checks failed."} {
+		ts, d := newTestToolset(t)
+		prefix := strings.Repeat("x", 481) + " All checks passed."
+		dbtest.SeedSessionWithMessages(t, d, "demo", "proj", []db.Message{
+			dbtest.UserMsg("demo", 0, prefix+suffix),
+			dbtest.UserMsg("demo", 1, "BUILD123"),
+			dbtest.AsstMsg("demo", 2, prefix+suffix),
+		})
+		_, out, err := ts.searchContent(t.Context(), nil, searchContentIn{
+			SessionID: "demo", Pattern: new("BUILD123"), Context: 1, IncludeActive: true, IncludeOneShot: true, IncludeAutomated: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, out.Matches, 1)
+		for _, window := range [][]contextMessage{out.Matches[0].ContextBefore, out.Matches[0].ContextAfter} {
+			require.Len(t, window, 1)
+			assert.Equal(t, prefix, window[0].Content)
+			data, err := json.Marshal(window[0])
+			require.NoError(t, err)
+			assert.Equal(t, suffix != "", strings.Contains(string(data), `"truncated":true`))
+		}
+	}
 }

@@ -145,7 +145,7 @@ func TestSettledDaemonAuditsChangedSessions(t *testing.T) {
 	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "a", Project: "p", Machine: "m", Agent: "claude", FirstMessage: &firstMessage, UserMessageCount: 1}))
 	require.NoError(t, d.Close())
 
-	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	conn, err := sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	_, err = conn.ExecContext(ctx, `UPDATE sessions SET first_message = ? WHERE id = 'a'`, "You are a code reviewer. Review the code.")
@@ -195,7 +195,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
 			require.Contains(t, db.ScopedDataVersionProviders(scopedUpgradeFixtureVersion, db.CurrentDataVersion()),
 				parser.AgentClaude, "fixture must exercise a scoped upgrade that reparses Claude")
-			conn, err := sql.Open("sqlite3", cfg.DBPath)
+			conn, err := sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
 			require.NoError(t, err)
 			_, err = conn.ExecContext(t.Context(), `UPDATE messages SET content='old transcript' WHERE session_id IN (SELECT id FROM sessions WHERE agent='claude') AND content LIKE 'visible-seed-%'`)
 			require.NoError(t, err)
@@ -340,7 +340,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 			require.Contains(t, status, `"startup_pending":false`)
 			require.Contains(t, status, `"writes_paused":false`)
 			waitRestartEvent(t, repairReturned, exited, "search index repair")
-			conn, err = sql.Open("sqlite3", cfg.DBPath)
+			conn, err = sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
 			require.NoError(t, err)
 			defer conn.Close()
 			var state string
@@ -362,7 +362,7 @@ func TestServeStartupWorkerWithoutChangesDoesNotEmitSessions(t *testing.T) {
 	writeRestartSession(t, cfg, "visible-seed")
 	var seed bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "startup"}, &seed))
-	conn, err := sql.Open("sqlite3", cfg.DBPath)
+	conn, err := sql.Open("agentsview_archive_sqlite3", cfg.DBPath)
 	require.NoError(t, err)
 	// Only the pending key is needed to exercise a worker that reports no changes.
 	_, err = conn.ExecContext(t.Context(), `INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', ?)`, db.CurrentDataVersion())

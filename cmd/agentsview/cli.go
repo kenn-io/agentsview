@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/kit/cliflag"
 	"golang.org/x/term"
 )
 
@@ -39,6 +40,32 @@ func projectBranchFilter(project, projectKey, branch string) (string, error) {
 		return branch, nil
 	}
 	return branchFilterToken(project, branch)
+}
+
+// rejectBlankFilters refuses a filter set to a blank value, such as one from an
+// unset shell variable, which would otherwise widen the command.
+func rejectBlankFilters(cmd *cobra.Command, names ...string) error {
+	if err := cliflag.RejectBlank(cmd, names...); err != nil {
+		return cliValidationError(err, commandHelpHint(cmd))
+	}
+	return nil
+}
+
+// rejectBlankLists is rejectBlankFilters for options the command splits on
+// commas, where a value of only commas and whitespace names nothing either.
+func rejectBlankLists(cmd *cobra.Command, names ...string) error {
+	if err := rejectBlankFilters(cmd, names...); err != nil {
+		return err
+	}
+	for _, name := range names {
+		flag := cmd.Flags().Lookup(name)
+		if flag.Changed && len(splitProjectList(flag.Value.String())) == 0 {
+			return cliValidationError(
+				fmt.Errorf("invalid --%s: blank value", name), commandHelpHint(cmd),
+			)
+		}
+	}
+	return nil
 }
 
 func branchFilterToken(project, branch string) (string, error) {
@@ -204,7 +231,8 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Start the web UI and sync server",
-		Long: "Start the web UI, API, and session sync in one server process.\n\n" +
+		Long: "Start the web UI, API, and session sync in one server process.\n" +
+			"Open the URL it prints to use the web UI.\n\n" +
 			"Runs in the foreground unless --background is set. `agentsview daemon\n" +
 			"start` starts this same server in the background using saved configuration.\n" +
 			"Foreground serve replaces a same-version temporary background server.\n" +
@@ -212,7 +240,7 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 			"foreground serve is running, serve reports its URL and exits with\n" +
 			"status 1 so a service manager retries; --background exits with status 0.\n" +
 			"Stopping the server also stops its background sync and file watchers.",
-		Example: "  agentsview serve --no-browser\n" +
+		Example: "  agentsview serve\n" +
 			"  agentsview serve --background",
 		GroupID:      groupCore,
 		SilenceUsage: true,
@@ -444,8 +472,8 @@ func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Comm
 			"background if needed. The server includes the web UI and continues\n" +
 			"running after this command exits. Stop it with `agentsview daemon stop`.\n\n" +
 			"A daemon that is already running applies only the changes its file\n" +
-			"watchers collected, without rescanning every session source. Pass\n" +
-			"--rescan to rescan them all.\n\n" +
+			"watchers collected, without rescanning every session source, unless\n" +
+			"an enabled source is on S3. Pass --rescan to rescan them all.\n\n" +
 			"Incremental local-only sync waits if the default daemon is busy, with\n" +
 			"status and Ctrl+C cancellation. For a one-shot offline run,\n" +
 			"stop the daemon first, then use `AGENTSVIEW_NO_DAEMON=1 agentsview source sync`.\n\n" +
@@ -462,6 +490,9 @@ func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Comm
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
+			if err := rejectBlankFilters(cmd, "host"); err != nil {
+				return err
+			}
 			if err := validateArtifactSyncConfig(cfg); err != nil {
 				return err
 			}
@@ -478,7 +509,7 @@ func newSyncCommandWithRunner(run func(context.Context, SyncConfig)) *cobra.Comm
 	cmd.Flags().BoolVar(
 		&cfg.Rescan, "rescan", false,
 		"Rescan every session source instead of syncing only the changes "+
-			"a running daemon's file watchers collected",
+			"a running daemon's file watchers collected (automatic with S3 sources)",
 	)
 	cmd.Flags().StringVar(
 		&cfg.Host, "host", "",
@@ -523,7 +554,8 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 		Use:   "prune",
 		Short: "Delete sessions matching filters",
 		Long: "Prune sessions from the local archive using the selected filters.\n" +
-			"Sessions it keeps also keep their subagents, unless you name them with --id.\n" +
+			"Unless you name sessions with --id, prune keeps starred sessions, sessions with\n" +
+			"pinned messages, and the parent sessions and subagents of any session it keeps.\n" +
 			"Pruning also deletes the agents' original transcript files from disk. It keeps\n" +
 			"files still used by sessions you aren't pruning, and databases where an app\n" +
 			"stores many sessions. Use --dry-run to see how many files it would delete.",
@@ -986,7 +1018,7 @@ func writeRootHelp(w io.Writer, root *cobra.Command) {
 	fmt.Fprintln(w, "  AGENTSVIEW_MODE         Deployment default: serve or pg-serve")
 	fmt.Fprintln(w, "  AGENTSVIEW_AUTH_TOKEN_FILE")
 	fmt.Fprintln(w, "                          Daemon token file in deployment mode")
-	fmt.Fprintln(w, "  AGENTSVIEW_HOST, AGENTSVIEW_REQUIRE_AUTH, AGENTSVIEW_NO_BROWSER")
+	fmt.Fprintln(w, "  AGENTSVIEW_HOST, AGENTSVIEW_REQUIRE_AUTH")
 	fmt.Fprintln(w, "                          Listener defaults when AGENTSVIEW_MODE is set")
 	fmt.Fprintln(w, "  AGENTSVIEW_PG_URL       PostgreSQL connection URL for sync")
 	fmt.Fprintln(w, "  AGENTSVIEW_PG_MACHINE   Machine name for PG sync")

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 const forgeSchema = `
@@ -302,6 +303,13 @@ func TestForgeDBPath(t *testing.T) {
 // Priority 2 — Token/metrics fallback tests
 // ---------------------------------------------------------------------------
 
+func TestForgeBedrockUsage(t *testing.T) {
+	usage := gjson.Parse(`{"prompt_tokens":{"actual":50000},"cached_tokens":{"actual":30000},"completion_tokens":{"actual":100},"total_tokens":{"actual":80100}}`)
+	raw, contextTokens, _, _, _ := forgeUsageJSON(usage)
+	assert.Equal(t, 80000, contextTokens)
+	assert.JSONEq(t, `{"input_tokens":50000,"cache_read_input_tokens":30000,"output_tokens":100}`, string(raw))
+}
+
 func TestForgeTokenFallbacks(t *testing.T) {
 	// Case 1: no metrics column but per-message usage populated.
 	// accumulateMessageTokenUsage should aggregate from messages.
@@ -355,9 +363,8 @@ func TestForgeTokenFallbacks(t *testing.T) {
 		assertEq(t, "HasTotalOutputTokens", s.HasTotalOutputTokens, true)
 		assertEq(t, "TotalOutputTokens", s.TotalOutputTokens, 25) // 10+15
 		assertEq(t, "HasPeakContextTokens", s.HasPeakContextTokens, true)
-		// Peak is max(50+20=70, 80+30=110) = 110
-		assert.Contains(t, []int{110, 70}, s.PeakContextTokens,
-			"PeakContextTokens = %d, want 110", s.PeakContextTokens)
+		assert.Equal(t, 80, s.PeakContextTokens)
+		assert.JSONEq(t, `{"input_tokens":50,"output_tokens":15,"cache_read_input_tokens":30}`, string(sessions[0].Messages[1].TokenUsage))
 	})
 
 	// Case 2: metrics has only output_tokens (no input, no cached).

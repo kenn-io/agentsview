@@ -493,7 +493,7 @@ func TestImportAcceptedRecallEntriesJSONLNeverCommitsStaleEvidenceSnapshot(
 	messages[1].SourceUUID = "source-4"
 	insertMessages(t, d, messages...)
 
-	external, err := sql.Open("sqlite3", makeDSN(d.Path(), false))
+	external, err := sql.Open(sqliteArchiveDriverName, makeDSN(d.Path(), false))
 	require.NoError(t, err)
 	defer external.Close()
 	_, err = external.ExecContext(t.Context(), `PRAGMA busy_timeout = 5000`)

@@ -178,11 +178,12 @@ calls. Because the token is scoped to both project and branch, `app-a/main` and
 `GET /api/v1/branch-names` is the bounded name-search contract used by filter
 pickers. It deduplicates same-named branches after applying project scope and
 orders names by the most recent matching session activity, then branch name.
-Search is case-insensitive and matches branch-name substrings.
+Search is case-insensitive and matches branch-name substrings. In a local archive
+it also ignores accents.
 
 | Query parameter | Meaning |
 |-----------------|---------|
-| `search` | Optional case-insensitive branch-name substring |
+| `search` | Optional case-insensitive branch-name substring; a local archive also ignores accents |
 | `projects` | Optional repeated project filter applied before branch-name deduplication |
 | `project_key` | Optional opaque project key; with `projects`, only projects named by both remain |
 | `exclude_projects` | Optional repeated project names to leave out before deduplication |
@@ -780,6 +781,9 @@ directory, but it must contain a path separator: `./session.jsonl` is a path,
 while `session.jsonl` is treated as a session ID. Any argument that isn't a path
 to an existing file is also treated as a session ID.
 
+If AgentsView lacks permission to open a file, `session sync <path>` reports
+the path and the permission error.
+
 `session sync <id>` refuses the ID of a session collected over SSH or HTTP. To
 refresh that session, run `agentsview source sync --host <host>`.
 
@@ -1058,7 +1062,8 @@ agentsview session search <pattern> [flags]
 Every content match includes `machine` and `display_name` across all supported
 search modes and sources. `display_name` uses the user title, falls back to the
 provider session name, and is `null` when neither exists. Session search at
-`GET /api/v1/search` also includes `machine` alongside its existing `name`.
+`GET /api/v1/search` also includes `machine` alongside its existing `name`. It
+matches message text, session titles, opening messages, and project names.
 
 The content-search response includes `active_filter_applied`, which is `true`
 when `exclude_active_since` ran before pagination. All current stores support
@@ -1150,10 +1155,22 @@ filters and exempts child sessions from the one-shot exclusion.
 
 You cannot combine `--regex`, `--fts`, `--semantic`, and `--hybrid`. `--fts`
 is the fastest mode on large archives, though it searches message bodies only.
-Substring (the default) and regex modes also scan `tool_calls.input_json`,
-`tool_calls.result_content`, and `tool_result_events` rows. `--failed`
-(`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
-ClickHouse in substring and regex modes only; passing them with other modes or
+Substring (the default), literal, and regex modes also scan `tool_calls.input_json`,
+`tool_calls.result_content`, and `tool_result_events` rows.
+
+Some agents, including Aider, gptme, and Pi, record tool output as separate user
+or assistant messages with no tool name or status. Substring, literal, and regex
+searches return that output as `tool_result`, so `--in tool_result` finds it and
+`--in messages` does not. `--failed`, `--tool`, `--operation`, `--fts`,
+`--semantic`, `--hybrid`, and HTTP `mode=terms` skip it. A command typed with
+`!` in Pi stays searchable as a message and doesn’t count as a prompt.
+
+Attached files, and shell output that some agents save under the `tool` role,
+count as messages. Substring, literal, regex, `--fts`, and `mode=terms` searches
+find them; `--semantic` and `--hybrid` do not.
+
+`--failed` (`failed_only`) and `--tool` (`tool`) work on SQLite, PostgreSQL, and
+ClickHouse in substring, literal, and regex modes only; passing them with other modes or
 incompatible `--in` sources returns HTTP 400, and remote `--server` queries
 require API version 55 or later. `--semantic` and
 `--hybrid` require an embedding index and return a single ranked page (passing
@@ -1584,10 +1601,13 @@ answers at once and is not marked stale. A required parser rebuild sets the
 stale header independently. API 44 adds `collection_off` to sync status and
 `X-Agentsview-Not-Collecting: true` when local session collection is off. The
 header marks GET requests to `/sessions`, `/sessions/*`, `/session-stats`,
-`/session-ids/resolve`, `/recent-edits`, `/search`, and `/search/*`, and POST
-requests to `/commits/sessions` (all under `/api/v1`). Newer sessions may be
-missing from those results. An older explicit `--server` target may omit the
-header even when collection is off.
+`/session-ids/resolve`, `/recent-edits`, `/search`, `/search/*`,
+`/usage/summary`, `/usage/summary/stream`, `/usage/pairwise-comparison`,
+`/activity/report`, and `/activity/report/{report_id}/sessions`, and POST
+requests to `/commits/sessions` and `/sessions/{id}/messages/changes` (all under
+`/api/v1`). Newer sessions may be missing from those results, including usage
+totals, activity reports, and model comparisons. An older explicit `--server`
+target may omit the header even when collection is off.
 
 With HTTP `--own-only`, the CLI reads usage from the archive and, if you pass
 `--wait`, can start deferred ingestion. HTTP `--no-sync` reads the archive

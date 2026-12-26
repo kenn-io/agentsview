@@ -753,6 +753,42 @@ func TestCopiedTranscriptsDropUnrecoverableToolText(t *testing.T) {
 			want: "Inspecting files.\n[Bash]",
 		},
 		{
+			// Pre-upgrade iFlow read_file calls with absolute_path rendered an empty Read header.
+			name: "iflow-legacy-empty-read", agent: "iflow", version: 105,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content:   "Reading.\n[Read: ]\nThe file is fine.",
+				ToolCalls: []ToolCall{{ToolName: "read_file", Category: "Read", InputJSON: `{"absolute_path":"/w/a.go"}`}},
+			},
+			want: "Reading.\n[Read]\nThe file is fine.",
+		},
+		{
+			// Pre-upgrade Antigravity view_file headers used the raw URI basename.
+			name: "antigravity-legacy-uri-view-file", agent: "antigravity-cli", version: 282,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content: "[Read: a%20b.go]\n[Read: c%20d.go]",
+				ToolCalls: []ToolCall{
+					{ToolName: "view_file", Category: "Read", InputJSON: `{"AbsolutePathURI":"file:///w/a%20b.go"}`},
+					{ToolName: "view_file", Category: "Read", InputJSON: `{"AbsolutePathURI":"file:///w/c%20d.go"}`},
+				},
+			},
+			want: "[Read: view_file]\n[Read: view_file]",
+		},
+		{
+			// Pre-upgrade Antigravity view_file headers used host filepath.Base on AbsolutePath.
+			name: "antigravity-legacy-windows-path-view-file", agent: "antigravity-cli", version: 282,
+			message: Message{
+				Role: "assistant", HasToolUse: true,
+				Content: "[Read: " + filepath.Base(`C:\w\a.go`) + "]\n[Read: " + filepath.Base(`C:\w\b.go`) + "]",
+				ToolCalls: []ToolCall{
+					{ToolName: "view_file", Category: "Read", InputJSON: `{"AbsolutePath":"C:\\w\\a.go"}`},
+					{ToolName: "view_file", Category: "Read", InputJSON: `{"AbsolutePath":"C:\\w\\b.go"}`},
+				},
+			},
+			want: "[Read: view_file]\n[Read: view_file]",
+		},
+		{
 			name: "legacy-codex", agent: "codex", version: 104,
 			message: Message{Role: "user", Model: "model-a", Content: "unpaired agent result"},
 		},

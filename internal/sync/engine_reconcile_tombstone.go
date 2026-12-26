@@ -227,7 +227,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 							"list %s watch source ownership: %w", agent, err,
 						)
 					}
-					if state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0 && e.handoffLive(ctx) {
+					if canHandoffLive(ctx, state) && e.handoffLive(ctx) {
 						replacementIndex = nil
 					}
 					if len(page) == 0 {

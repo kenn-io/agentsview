@@ -138,37 +138,43 @@ func localCodexSessionIndexPath(sessionPath string) string {
 
 // hydrateS3CodexParent downloads every rollout of a fork's replay parent (the
 // thread's own rollout and its revert pages) next to the child, so the parser
-// can recognize replayed turns. A partial set would end the replay early, so
-// any failed download removes the files already written and leaves the parent
-// unresolved. When ctx carries a pass-scoped parent cache, children of the same
-// parent reuse one download.
+// can recognize replayed turns. Follow ancestors to the fork's usage base.
+// If a listed object fails to download, remove the whole chain so the parser
+// retries the unresolved fork. An unlisted ancestor just ends the walk.
+// Children of the same parent share downloads through the pass-scoped cache.
 func hydrateS3CodexParent(
 	ctx context.Context,
 	tempDir, childPath, configuredRoot, childURI string,
 	p parser.S3Provider,
 ) bool {
-	parentID, resolutionNeeded := parser.CodexReplayParentID(childPath)
-	if !resolutionNeeded {
+	parentID, usageBase := parser.CodexForkReplay(ctx, childPath)
+	if parentID == "" {
 		return false
 	}
 	cache := s3CodexParentCacheFor(ctx)
-	var written []string
-	for _, parent := range findCodexS3ParentSessionObjects(
-		configuredRoot, childURI, parentID,
-	) {
-		if parent.URI == childURI {
-			continue
-		}
-		parentPath, ok := hydrateS3CodexParentObject(
-			ctx, cache, tempDir, parent, p,
-		)
-		if !ok {
-			for _, path := range written {
-				_ = os.Remove(path)
+	seen := map[string]bool{}
+	written := []string{}
+	for thread := parentID; thread != "" && !seen[thread]; {
+		seen[thread] = true
+		start := len(written)
+		for _, parent := range findCodexS3ParentSessionObjects(
+			configuredRoot, childURI, thread,
+		) {
+			if parent.URI == childURI {
+				continue
 			}
-			return false
+			parentPath, ok := hydrateS3CodexParentObject(
+				ctx, cache, tempDir, parent, p,
+			)
+			if !ok {
+				for _, path := range written {
+					_ = os.Remove(path)
+				}
+				return false
+			}
+			written = append(written, parentPath)
 		}
-		written = append(written, parentPath)
+		thread = parser.CodexForkUsageNextAncestor(ctx, usageBase, thread, written[start:])
 	}
 	return len(written) > 0
 }

@@ -505,13 +505,13 @@ multi-agent workflows easier to navigate without leaving the session list.
 
 ### Forks and subagent sessions
 
-When you rewind a Gemini CLI, Qwen Code, or Codex session to an earlier point, AgentsView hides the turns you took back. They no longer appear in the conversation or in the app's search, and the session's preview and prompt count reflect only the turns you kept. Usage and cost still include the replies you took back, because the model had already produced them. Pins and notes stay on hidden messages, but sending the same prompt again can cause a pin and its note to be lost.
+When you rewind a Claude Code, Gemini CLI, Qwen Code, or Codex session to an earlier point, AgentsView hides the turns you took back. For Claude Code, this applies to recorded rewinds in sessions that don’t split into branches. Hidden turns no longer appear in the conversation or in the app's search, and the session's preview and prompt count reflect only the turns you kept. After you rewind to the very first prompt, the title Claude Code generated can still describe the discarded prompt; renaming the session replaces it. Usage and cost still include the replies you took back, because the model had already produced them. Pins and notes stay on hidden messages, but sending the same prompt again can cause a pin and its note to be lost.
 
-AgentsView keeps tool calls and results in the archive with their hidden turns. Search, including `agentsview session search`, leaves them out. HTML export, gist publishing, and Markdown export leave them out too.
+AgentsView keeps tool calls and results in the archive with their hidden turns. Search, including `agentsview session search`, leaves them out. HTML export, gist publishing, and Markdown export leave them out too. So do the session's tool list, tool sequences, the Friction Log, the repeated calls and large results in `agentsview session diagnose`, and counts of skills run by tool calls in `agentsview export conversations` tool summaries. A failed call in a hidden turn doesn't lower the session's health score. Recent Edits still lists file edits from hidden turns, because a rewind in the conversation doesn't always undo them on disk.
 
-AgentsView automatically detects conversation forks in Claude Code sessions, for
-example when you use "retry from here" to branch a conversation. Large forks
-(more than 3 user turns) appear as separate session entries grouped with their
+In other Claude Code sessions, AgentsView detects conversation forks, for
+example when you use "retry from here" to branch a conversation. Forks and rewinds
+of more than three user turns appear as separate session entries grouped with their
 parent, while small retries fold into the main session.
 
 Subagent sessions spawned by the Task tool appear under their parent in the
@@ -581,8 +581,8 @@ As of 0.27.0, the sidebar shares its filter store with the analytics dashboard
 and the Usage page. Agent, machine, branch, project, minimum user-message
 threshold, hide-single-turn, and include-automated selections carry across to
 the dashboard panels and the Usage page header, which mounts the same filter
-widget. The **Status** filter applies only to the sidebar and dashboard; the
-Usage page does not currently filter by termination status. AgentsView persists
+widget. The **Status** filter applies to all three, and the Usage page shows a
+removable `Status: <name>` chip for each selected status. AgentsView persists
 filter state in localStorage and serializes it into the URL.
 
 ### Direct session links
@@ -647,7 +647,7 @@ Available URL filters:
 | `min_user_messages`            | numeric user-message threshold                                                                                            |
 | `include_one_shot`             | `false` to hide single-turn sessions; when omitted, they are shown                                                        |
 | `include_automated`            | `true` to include automated sessions                                                                                      |
-| `exclude_project`              | comma-separated projects to hide from the session list (e.g. `unknown`); the dashboard ignores it                         |
+| `exclude_project`              | comma-separated projects to hide from the session list; dashboard and Quality hide only `unknown`, unless it's selected   |
 
 Unknown or ambiguous machine selectors, including stale saved filters, return
 HTTP 400 with the known choices. The full selector stays active until you edit
@@ -1227,10 +1227,12 @@ sessions are hidden from all listings and analytics.
 
 Click **Trash** in the header navigation to view trashed sessions. From the
 trash page, you can restore individual sessions or delete them permanently.
-Click **Empty Trash** to permanently delete every trashed session at once.
-After restoring a Claude session in a watched local root, ordinary sync picks
-up changes made while it was in Trash. For polled roots, the next fallback poll
-picks up those changes. If the source is gone, the saved copy remains.
+Click **Empty Trash** to permanently delete every trashed session at once. If
+Trash has gained sessions since the page listed them, the first click shows them
+and deletes nothing. After restoring a Claude session in a watched local root,
+ordinary sync picks up changes made while it was in Trash. For polled roots, the
+next fallback poll picks up those changes. If the source is gone, the saved copy
+remains.
 
 ### Batch selection
 
@@ -1251,6 +1253,14 @@ The pinned page lays out your pinned messages in a gallery-style grid. Each card
 shows the message content (expandable for long messages), its session and
 project, and actions to copy the content, unpin it, or jump back to the source
 message in its session.
+
+If a Claude Code rewind removes a pinned message from a session, the previous
+version of the session stays in [Trash](#trash) with its pins and notes. Pins on
+messages that survive the rewind stay on the current session. Pins on the trashed
+copy don't appear on the Pinned page, and emptying Trash permanently deletes them
+and their notes. When AgentsView instead
+[hides the turns you took back](#forks-and-subagent-sessions), their pins stay on
+the hidden messages in the current session.
 
 ### Session resume menu
 
@@ -1504,7 +1514,7 @@ ______________________________________________________________________
 
 ## Session upload
 
-Upload session JSONL files from other machines through the API:
+Upload Claude Code session JSONL files from other machines through the API:
 
 ```bash
 curl -F "file=@session.jsonl" \
@@ -1514,6 +1524,9 @@ curl -F "file=@session.jsonl" \
 AgentsView stores each uploaded JSONL file as sent in `~/.agentsview/uploads/`,
 including any content your archive settings exclude. Resync doesn't read these
 files. Database rows follow the selected archive content policy.
+
+Uploading a file with no Claude Code messages, such as an empty file or a Codex
+session, returns `400 Bad Request` and saves nothing.
 
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add

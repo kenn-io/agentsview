@@ -890,18 +890,8 @@ func (s *Store) GetAnalyticsSummary(
 	}
 
 	if summary.TotalMessages > 0 {
-		counts := make([]int, 0, len(projects))
-		for _, c := range projects {
-			counts = append(counts, c)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(counts)))
-		top := min(3, len(counts))
-		topSum := 0
-		for _, c := range counts[:top] {
-			topSum += c
-		}
 		summary.Concentration = math.Round(
-			float64(topSum)/
+			float64(maxMsgs)/
 				float64(summary.TotalMessages)*1000,
 		) / 1000
 	}

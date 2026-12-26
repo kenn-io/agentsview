@@ -346,7 +346,7 @@ func TestCodexReconciliationPrefersRestoredPlain(t *testing.T) {
 	candidate, ok := e.reconciliationCandidate(t.Context(), provider, sources[0], []string{root}, nil)
 	require.True(t, ok)
 	plain := writeCodexRollout(t, root, "01", compressedRolloutPlain, content)
-	files, err := e.rehydrateReconciliationPage(
+	files, _, err := e.rehydrateReconciliationPage(
 		t.Context(), []reconciliationCandidate{candidate},
 		map[parser.AgentType]parser.Provider{parser.AgentCodex: provider}, false,
 	)

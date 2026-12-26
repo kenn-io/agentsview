@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -11,6 +12,13 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 )
+
+func configSaveError(operation string, err error) error {
+	if errors.Is(err, config.ErrConfigEdit) {
+		return apiError(http.StatusConflict, err.Error())
+	}
+	return internalError(operation, err)
+}
 
 func (s *Server) registerConfigRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1/config")
@@ -101,7 +109,7 @@ func (s *Server) humaSetGithubConfig(
 	err = s.cfg.SaveGithubToken(token)
 	s.mu.Unlock()
 	if err != nil {
-		return nil, apiError(http.StatusInternalServerError, "failed to save token")
+		return nil, configSaveError("save GitHub token", err)
 	}
 	return &jsonOutput[setGithubConfigResponse]{
 		Body: setGithubConfigResponse{Success: true, Username: username},
@@ -153,7 +161,7 @@ func (s *Server) humaSetTerminalConfig(
 	tc = s.cfg.Terminal
 	s.mu.Unlock()
 	if err != nil {
-		return nil, internalError("save terminal config", err)
+		return nil, configSaveError("save terminal config", err)
 	}
 	return &jsonOutput[terminalConfigBody]{
 		Body: terminalConfigBodyFromConfig(tc),
