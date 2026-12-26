@@ -1733,6 +1733,9 @@ func dedupeStoredDialoguePG(ctx context.Context, pg pgSessionExecer) error {
 	return nil
 }
 
+// codexThreadIDPattern matches the ID of a Codex thread, but not of its pages.
+const codexThreadIDPattern = `(^|~)(codex|traex|augure-code):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
+
 // Backfill only thread deletion decisions present before per-file identities.
 // The marker and updates share one statement so retries cannot widen subsequent
 // per-file actions. Hosted raw curation uses separate tables and identities.
@@ -1751,8 +1754,7 @@ func backfillCodexThreadScopePG(ctx context.Context, pg pgSessionExecer) error {
 		WHERE id ~ $2 AND agent IN ('codex', 'traex', 'augure-code')
 		  AND provenance_kind = 'legacy' AND deleted_at IS NOT NULL
 		  AND deletion_cause IS DISTINCT FROM 'source_missing'
-		  AND EXISTS (SELECT 1 FROM migration)`, codexThreadScopeMetadataKey,
-		`(^|~)(codex|traex|augure-code):[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+		  AND EXISTS (SELECT 1 FROM migration)`, codexThreadScopeMetadataKey, codexThreadIDPattern)
 	if err != nil {
 		return fmt.Errorf("preserving legacy Codex deletion scope: %w", err)
 	}
