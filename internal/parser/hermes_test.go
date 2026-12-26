@@ -2766,3 +2766,344 @@ func TestHermesDisplayMetadataChangeUpdatesFingerprintAndParse(t *testing.T) {
 	require.Len(t, afterOut.Results, 1)
 	assert.Len(t, afterOut.Results[0].Result.Messages, beforeCount-1)
 }
+
+func TestHermesCompactedStateDBKeepsCompactedHidesRolledBackAndFiltersRestatement(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	sessionsDir := filepath.Join(root, "sessions")
+	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+
+	stateDB := filepath.Join(root, "state.db")
+	conn, err := sql.Open("sqlite3", stateDB)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	_, err = conn.ExecContext(t.Context(), `
+		CREATE TABLE sessions (
+			id TEXT PRIMARY KEY,
+			source TEXT NOT NULL,
+			model TEXT,
+			parent_session_id TEXT,
+			started_at REAL NOT NULL,
+			ended_at REAL,
+			message_count INTEGER DEFAULT 0,
+			input_tokens INTEGER DEFAULT 0,
+			output_tokens INTEGER DEFAULT 0,
+			cache_read_tokens INTEGER DEFAULT 0,
+			cache_write_tokens INTEGER DEFAULT 0,
+			reasoning_tokens INTEGER DEFAULT 0,
+			estimated_cost_usd REAL,
+			actual_cost_usd REAL,
+			cost_status TEXT,
+			cost_source TEXT,
+			title TEXT,
+			api_call_count INTEGER DEFAULT 0
+		);
+		CREATE TABLE messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			role TEXT NOT NULL,
+			content TEXT,
+			tool_call_id TEXT,
+			tool_calls TEXT,
+			tool_name TEXT,
+			timestamp REAL NOT NULL,
+			token_count INTEGER,
+			finish_reason TEXT,
+			reasoning TEXT,
+			reasoning_content TEXT,
+			reasoning_details TEXT,
+			codex_reasoning_items TEXT,
+			codex_message_items TEXT,
+			active INTEGER NOT NULL DEFAULT 1,
+			compacted INTEGER NOT NULL DEFAULT 0,
+			display_order INTEGER,
+			display_metadata TEXT
+		);
+		INSERT INTO sessions (
+			id, source, model, started_at, ended_at, message_count,
+			input_tokens, output_tokens, cache_read_tokens,
+			cache_write_tokens, reasoning_tokens, estimated_cost_usd,
+			cost_status, cost_source, title, api_call_count
+		) VALUES (
+			'compacted', 'cli', 'gpt-5.4', 1778767200.0, NULL, 3,
+			500, 120, 40, 10, 5, 0.25, 'estimated', 'catalog', 'Compacted Session', 6
+		);
+
+		INSERT INTO messages (session_id, role, content, tool_call_id, tool_calls, timestamp, active, compacted, display_order, display_metadata) VALUES
+			('compacted', 'user', 'initial pre-compaction prompt', NULL, NULL, 1778767201.0, 0, 1, 1, NULL),
+			('compacted', 'assistant', 'pre-compaction reply', NULL, '[{"id":"tc1","function":{"name":"read_file","arguments":"{\"path\":\"a.go\"}"}}]', 1778767202.0, 0, 1, 2, NULL),
+			('compacted', 'tool', 'package a', 'tc1', NULL, 1778767202.5, 0, 1, 3, NULL),
+			('compacted', 'user', 'rolled back prompt', NULL, NULL, 1778767203.0, 0, 0, 4, NULL),
+			('compacted', 'assistant', 'superseded duplicate copy', NULL, NULL, 1778767203.5, 0, 0, 5, NULL),
+			('compacted', 'user', '[STILL IN PROGRESS — compacted scaffold]', NULL, NULL, 1778767204.0, 0, 1, 6, '{"display_kind":"compaction_inflight_task_restatement"}'),
+			('compacted', 'user', '[CONTEXT COMPACTION — REFERENCE ONLY] Summary of prior turns', NULL, NULL, 1778767205.0, 1, 0, 7, NULL),
+			('compacted', 'user', '[STILL IN PROGRESS — active scaffold]', NULL, NULL, 1778767206.0, 1, 0, 8, '{"compaction_inflight_task_restatement":true}'),
+			('compacted', 'assistant', 'final assistant reply', NULL, NULL, 1778767210.003, 1, 0, 10, NULL),
+			('compacted', 'user', 'post-compaction steer', NULL, NULL, 1778767210.005, 1, 0, 9, NULL);
+	`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	verifyResult := func(t *testing.T, res ParseResult) {
+		t.Helper()
+		sess := res.Session
+		msgs := res.Messages
+		require.Len(t, msgs, 6)
+
+		assert.Equal(t, RoleUser, msgs[0].Role)
+		assert.Equal(t, "initial pre-compaction prompt", msgs[0].Content)
+
+		assert.Equal(t, RoleAssistant, msgs[1].Role)
+		assert.Equal(t, "pre-compaction reply", msgs[1].Content)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.Equal(t, "read_file", msgs[1].ToolCalls[0].ToolName)
+
+		assert.Equal(t, RoleUser, msgs[2].Role)
+		require.Len(t, msgs[2].ToolResults, 1)
+		assert.Equal(t, "tc1", msgs[2].ToolResults[0].ToolUseID)
+
+		assert.True(t, msgs[3].IsCompactBoundary)
+		assert.True(t, msgs[3].IsSystem)
+		assert.Equal(t, "compact_boundary", msgs[3].SourceSubtype)
+
+		assert.Equal(t, RoleUser, msgs[4].Role)
+		assert.Equal(t, "post-compaction steer", msgs[4].Content)
+
+		assert.Equal(t, RoleAssistant, msgs[5].Role)
+		assert.Equal(t, "final assistant reply", msgs[5].Content)
+
+		assert.Equal(t, 2, sess.UserMessageCount)
+		assert.Equal(t, "initial pre-compaction prompt", sess.FirstMessage)
+		assert.Equal(t, hermesUnixTime(1778767210.003), sess.EndedAt)
+		assert.Equal(t, 120, sess.TotalOutputTokens)
+		assert.Equal(t, 540, sess.PeakContextTokens)
+
+		require.Len(t, res.UsageEvents, 1)
+		assert.Equal(t, 500, res.UsageEvents[0].InputTokens)
+		assert.Equal(t, 120, res.UsageEvents[0].OutputTokens)
+		assert.Equal(t, 40, res.UsageEvents[0].CacheReadInputTokens)
+		assert.Equal(t, 10, res.UsageEvents[0].CacheCreationInputTokens)
+		assert.Equal(t, 5, res.UsageEvents[0].ReasoningTokens)
+	}
+
+	results, err := parseHermesTestArchive(t, root, "", "local")
+	require.NoError(t, err)
+	require.Len(t, results, 1)
+	verifyResult(t, results[0])
+
+	provider := newHermesTestProvider(t, root)
+	outcome, err := provider.parseStateMember(
+		t.Context(),
+		hermesSource{
+			Root:      root,
+			StateDB:   stateDB,
+			SessionID: "compacted",
+			Path:      VirtualSourcePath(stateDB, "compacted"),
+		},
+		"",
+		"local",
+		SourceFingerprint{},
+	)
+	require.NoError(t, err)
+	require.Len(t, outcome.Results, 1)
+	verifyResult(t, outcome.Results[0].Result)
+
+	var exported strings.Builder
+	require.NoError(t, WriteHermesSessionJSONL(t.Context(), &exported, stateDB, []string{sessionsDir}, "compacted"))
+	out := exported.String()
+	assert.Contains(t, out, "initial pre-compaction prompt")
+	assert.Contains(t, out, "post-compaction steer")
+	assert.NotContains(t, out, "rolled back prompt")
+	assert.NotContains(t, out, "superseded duplicate copy")
+}
+
+func TestHermesCompactedStateDBWithCompactedColumnCompanionSuppression(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name         string
+		insertSQL    string
+		wantContents []string
+	}{
+		{
+			name: "compacted kept and rolled-back stays hidden despite fuller companion",
+			insertSQL: `
+				('compacted', 'user', 'compacted turn', 1778767201.0, 0, 1, 1),
+				('compacted', 'user', 'rolled back turn', 1778767202.0, 0, 0, 2),
+				('compacted', 'user', 'null compacted hidden', 1778767202.5, 0, NULL, 3),
+				('compacted', 'user', 'active turn', 1778767203.0, 1, 0, 4)
+			`,
+			wantContents: []string{"compacted turn", "active turn"},
+		},
+		{
+			name: "all rows rolled back does not fall back to companion",
+			insertSQL: `
+				('compacted', 'user', 'rolled back turn', 1778767201.0, 0, 0, NULL),
+				('compacted', 'assistant', 'rolled back reply', 1778767202.0, 0, 0, NULL)
+			`,
+			wantContents: nil,
+		},
+		{
+			name: "compacted rows without display_order still suppress stale companion",
+			insertSQL: `
+				('compacted', 'user', 'compacted turn', 1778767201.0, 0, 1, NULL),
+				('compacted', 'user', 'active turn', 1778767203.0, 1, 0, NULL)
+			`,
+			wantContents: []string{"compacted turn", "active turn"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			sessionsDir := filepath.Join(root, "sessions")
+			require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+
+			companionJSONL := strings.Join([]string{
+				`{"role":"session_meta","platform":"cli","timestamp":"2026-05-14T10:00:00Z"}`,
+				`{"role":"user","content":"compacted turn","timestamp":"2026-05-14T10:00:01Z"}`,
+				`{"role":"user","content":"rolled back turn","timestamp":"2026-05-14T10:00:02Z"}`,
+				`{"role":"assistant","content":"stale companion extra","timestamp":"2026-05-14T10:00:04Z"}`,
+				`{"role":"user","content":"active turn","timestamp":"2026-05-14T10:00:05Z"}`,
+			}, "\n")
+			require.NoError(t, os.WriteFile(filepath.Join(sessionsDir, "compacted.jsonl"), []byte(companionJSONL), 0o644))
+
+			stateDB := filepath.Join(root, "state.db")
+			conn, err := sql.Open("sqlite3", stateDB)
+			require.NoError(t, err)
+			_, err = conn.ExecContext(t.Context(), `
+				CREATE TABLE sessions (
+					id TEXT PRIMARY KEY,
+					source TEXT NOT NULL,
+					model TEXT,
+					parent_session_id TEXT,
+					started_at REAL NOT NULL,
+					ended_at REAL,
+					message_count INTEGER DEFAULT 0,
+					input_tokens INTEGER DEFAULT 0,
+					output_tokens INTEGER DEFAULT 0,
+					cache_read_tokens INTEGER DEFAULT 0,
+					cache_write_tokens INTEGER DEFAULT 0,
+					reasoning_tokens INTEGER DEFAULT 0,
+					estimated_cost_usd REAL,
+					actual_cost_usd REAL,
+					cost_status TEXT,
+					cost_source TEXT,
+					title TEXT,
+					api_call_count INTEGER DEFAULT 0
+				);
+				CREATE TABLE messages (
+					id INTEGER PRIMARY KEY AUTOINCREMENT,
+					session_id TEXT NOT NULL,
+					role TEXT NOT NULL,
+					content TEXT,
+					tool_call_id TEXT,
+					tool_calls TEXT,
+					timestamp REAL NOT NULL,
+					finish_reason TEXT,
+					reasoning TEXT,
+					reasoning_content TEXT,
+					reasoning_details TEXT,
+					codex_reasoning_items TEXT,
+					codex_message_items TEXT,
+					active INTEGER DEFAULT 1,
+					compacted INTEGER DEFAULT 0,
+					display_order INTEGER,
+					display_metadata TEXT
+				);
+				INSERT INTO sessions (id, source, model, started_at, ended_at, message_count)
+				VALUES ('compacted', 'cli', 'gpt-5.4', 1778767200.0, 1778767205.0, 2);
+				INSERT INTO messages (session_id, role, content, timestamp, active, compacted, display_order) VALUES `+tc.insertSQL)
+			require.NoError(t, err)
+			require.NoError(t, conn.Close())
+
+			checkMsgs := func(t *testing.T, msgs []ParsedMessage) {
+				t.Helper()
+				require.Len(t, msgs, len(tc.wantContents))
+				for i, want := range tc.wantContents {
+					assert.Equal(t, want, msgs[i].Content)
+				}
+			}
+
+			results, err := parseHermesTestArchive(t, root, "", "local")
+			require.NoError(t, err)
+			require.Len(t, results, 1)
+			checkMsgs(t, results[0].Messages)
+
+			provider := newHermesTestProvider(t, root)
+			outcome, err := provider.parseStateMember(
+				t.Context(),
+				hermesSource{
+					Root:      root,
+					StateDB:   stateDB,
+					SessionID: "compacted",
+					Path:      VirtualSourcePath(stateDB, "compacted"),
+				},
+				"",
+				"local",
+				SourceFingerprint{},
+			)
+			require.NoError(t, err)
+			require.Len(t, outcome.Results, 1)
+			checkMsgs(t, outcome.Results[0].Result.Messages)
+		})
+	}
+}
+
+func TestHermesStateDBHasReadableSessionCompactedVisibility(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name         string
+		insertSQL    string
+		wantReadable bool
+	}{
+		{
+			name: "malformed timestamp on visible compacted row makes session unreadable",
+			insertSQL: `
+				('child', 'user', 'compacted', 'not-a-timestamp', 0, 1, 1),
+				('child', 'user', 'active', 1778767205.0, 1, 0, 2)
+			`,
+			wantReadable: false,
+		},
+		{
+			name: "malformed display_order on visible compacted row makes session unreadable",
+			insertSQL: `
+				('child', 'user', 'compacted', 1778767201.0, 0, 1, 'bad-order'),
+				('child', 'user', 'active', 1778767205.0, 1, 0, 2)
+			`,
+			wantReadable: false,
+		},
+		{
+			name: "malformed timestamp on hidden rolled-back row keeps session readable",
+			insertSQL: `
+				('child', 'user', 'rolled back', 'not-a-timestamp', 0, 0, 1),
+				('child', 'user', 'active', 1778767205.0, 1, 0, 2)
+			`,
+			wantReadable: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			createHermesStateDB(t, root)
+			stateDB := filepath.Join(root, "state.db")
+			conn, err := sql.Open("sqlite3", stateDB)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, conn.Close()) })
+			_, err = conn.ExecContext(t.Context(), `
+				ALTER TABLE messages ADD COLUMN active INTEGER DEFAULT 1;
+				ALTER TABLE messages ADD COLUMN compacted INTEGER DEFAULT 0;
+				ALTER TABLE messages ADD COLUMN display_order INTEGER;
+				DELETE FROM messages WHERE session_id = 'child';
+				INSERT INTO messages (session_id, role, content, timestamp, active, compacted, display_order) VALUES `+tc.insertSQL)
+			require.NoError(t, err)
+
+			readable, err := hermesStateDBHasReadableSession(t.Context(), conn, "child")
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantReadable, readable)
+		})
+	}
+}

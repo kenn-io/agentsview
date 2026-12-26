@@ -722,7 +722,7 @@ func (p *hermesProvider) parseStateDB(ctx context.Context,
 			seen[ss.id] = struct{}{}
 		} else if hermesStateMessagesAuthoritative(ss.hasArchivedMessages, messages[ss.id]) {
 			// Keep unfiltered companion transcripts from resurrecting a state.db
-			// session whose rows were all archived or hidden by compaction.
+			// session whose rows were all hidden or archived.
 			seen[ss.id] = struct{}{}
 		}
 	}
@@ -839,8 +839,24 @@ func readHermesStateMessages(ctx context.Context,
 
 type hermesMessageColumns struct {
 	hasActive          bool
+	hasCompacted       bool
 	hasDisplayOrder    bool
 	hasDisplayMetadata bool
+}
+
+// visibleWhereClause returns the SQL visibility filter for Hermes state.db
+// messages. Upstream Hermes (messages.py archive_and_compact and _schema_ddl.py
+// idx_messages_display_page) marks summarized pre-compaction turns active=0,
+// compacted=1 (still displayed and searchable via active = 1 OR compacted = 1)
+// and rolled-back or superseded copies active=0, compacted=0.
+func (c hermesMessageColumns) visibleWhereClause() string {
+	if !c.hasActive {
+		return ""
+	}
+	if c.hasCompacted {
+		return "(COALESCE(active, 1) = 1 OR COALESCE(compacted, 0) = 1)"
+	}
+	return "COALESCE(active, 1) = 1"
 }
 
 func readHermesMessageColumns(ctx context.Context, conn *sql.DB) (hermesMessageColumns, error) {
@@ -863,6 +879,8 @@ func readHermesMessageColumns(ctx context.Context, conn *sql.DB) (hermesMessageC
 		switch name {
 		case "active":
 			cols.hasActive = true
+		case "compacted":
+			cols.hasCompacted = true
 		case "display_order":
 			cols.hasDisplayOrder = true
 		case "display_metadata":
@@ -886,8 +904,8 @@ func hermesStateMessagesQueryString(cols hermesMessageColumns, singleSession boo
 	if singleSession {
 		whereParts = append(whereParts, "session_id = ?")
 	}
-	if cols.hasActive {
-		whereParts = append(whereParts, "COALESCE(active, 1) = 1")
+	if visible := cols.visibleWhereClause(); visible != "" {
+		whereParts = append(whereParts, visible)
 	}
 	whereClause := ""
 	if len(whereParts) > 0 {
@@ -990,10 +1008,10 @@ func hermesStateMessageTimestampsQueryString(cols hermesMessageColumns) string {
 	if cols.hasDisplayOrder {
 		displayOrderCol = "display_order"
 	}
-	if cols.hasActive {
+	if visible := cols.visibleWhereClause(); visible != "" {
 		return fmt.Sprintf(
-			`SELECT timestamp, %s FROM messages WHERE session_id = ? AND COALESCE(active, 1) = 1`,
-			displayOrderCol,
+			`SELECT timestamp, %s FROM messages WHERE session_id = ? AND %s`,
+			displayOrderCol, visible,
 		)
 	}
 	return fmt.Sprintf(`SELECT timestamp, %s FROM messages WHERE session_id = ?`, displayOrderCol)

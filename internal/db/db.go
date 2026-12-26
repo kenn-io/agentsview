@@ -876,9 +876,12 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (283: resolve iFlow and Antigravity read paths and classify shell and agent calls.)
 //
 // (284: older binaries cannot write through the folded search triggers; no reparse.)
+// (285: retain compacted Hermes state.db messages where compacted = 1 alongside
+// active rows while keeping rolled-back/superseded rows hidden. Re-parse Hermes
+// and Augure Desktop sources in place; source and session identities are unchanged.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 284
+	dataVersion                         = 285
 )
 
 const archiveOnlyVersionBase = 1 << 20

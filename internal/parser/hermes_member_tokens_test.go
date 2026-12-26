@@ -346,15 +346,16 @@ func TestHermesMemberCompactionColumnsSchemaGateAndTokens(t *testing.T) {
 	c, path := hermesTokenFixture(t)
 	_, err := c.ExecContext(t.Context(), `
 		ALTER TABLE messages ADD COLUMN active INTEGER DEFAULT 1;
+		ALTER TABLE messages ADD COLUMN compacted INTEGER DEFAULT 0;
 		ALTER TABLE messages ADD COLUMN display_order INTEGER;
 		ALTER TABLE messages ADD COLUMN display_metadata TEXT;
-		INSERT INTO messages(session_id, role, content, timestamp, active, display_order, display_metadata)
-		VALUES ('child', 'user', 'compaction target', 1778767225.0, 1, 5, NULL);
+		INSERT INTO messages(session_id, role, content, timestamp, active, compacted, display_order, display_metadata)
+		VALUES ('child', 'user', 'compaction target', 1778767225.0, 1, 0, 5, NULL);
 	`)
 	require.NoError(t, err)
 
-	// No trigger covers active or display_order. The member token hashes
-	// those columns, so the store still qualifies for token-based freshness.
+	// No trigger covers active, compacted, or display_order. The member token
+	// hashes those columns, so the store still qualifies for token-based freshness.
 	tracks, err := hermesStoreTracksRewrites(t.Context(), c)
 	require.NoError(t, err)
 	assert.True(t, tracks)
@@ -365,12 +366,14 @@ func TestHermesMemberCompactionColumnsSchemaGateAndTokens(t *testing.T) {
 	require.NoError(t, err)
 	stored := []StoredMemberFreshness{{Path: VirtualSourcePath(path, "child"), FingerprintHash: fp.Hash}}
 
-	// Mutating active, display_order, or display_metadata without bumping
-	// transcript_revision must still change the token and select the member.
+	// Mutating active, compacted, display_order, or display_metadata without
+	// bumping transcript_revision must still change the token and select the member.
 	mutations := []string{
 		`UPDATE messages SET display_metadata = '{"compaction_inflight_task_restatement":true}' WHERE session_id = 'child' AND timestamp = 1778767225.0`,
 		`UPDATE messages SET display_order = 1 WHERE session_id = 'child' AND timestamp = 1778767225.0`,
 		`UPDATE messages SET active = 0 WHERE session_id = 'child' AND timestamp = 1778767225.0`,
+		`UPDATE messages SET compacted = 1 WHERE session_id = 'child' AND timestamp = 1778767225.0`,
+		`UPDATE messages SET compacted = 0 WHERE session_id = 'child' AND timestamp = 1778767225.0`,
 	}
 	for _, stmt := range mutations {
 		beforeToken := tokenMap(t, c)["child"]

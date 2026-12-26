@@ -52,6 +52,10 @@ func listHermesMemberTokens(ctx context.Context, conn *sql.DB, id string, yield 
 	if cols.hasActive {
 		activeExpr = "active"
 	}
+	compactedExpr := "0"
+	if cols.hasCompacted {
+		compactedExpr = "compacted"
+	}
 	displayOrderExpr := "NULL"
 	if cols.hasDisplayOrder {
 		displayOrderExpr = "display_order"
@@ -61,8 +65,8 @@ func listHermesMemberTokens(ctx context.Context, conn *sql.DB, id string, yield 
 		displayMetadataExpr = "COALESCE(display_metadata, '')"
 	}
 	query := fmt.Sprintf(
-		`SELECT session_id, id, timestamp, COALESCE(finish_reason, ''), %s, %s, %s FROM messages`,
-		activeExpr, displayOrderExpr, displayMetadataExpr,
+		`SELECT session_id, id, timestamp, COALESCE(finish_reason, ''), %s, %s, %s, %s FROM messages`,
+		activeExpr, compactedExpr, displayOrderExpr, displayMetadataExpr,
 	)
 	var messageArgs []any
 	if id != "" {
@@ -77,10 +81,10 @@ func listHermesMemberTokens(ctx context.Context, conn *sql.DB, id string, yield 
 	defer messageRows.Close()
 	for messageRows.Next() {
 		var sid string
-		var messageID, timestamp, finish, active, displayOrder, displayMetadata any
+		var messageID, timestamp, finish, active, compacted, displayOrder, displayMetadata any
 		if err := messageRows.Scan(
 			&sid, &messageID, &timestamp, &finish,
-			&active, &displayOrder, &displayMetadata,
+			&active, &compacted, &displayOrder, &displayMetadata,
 		); err != nil {
 			return err
 		}
@@ -90,11 +94,12 @@ func listHermesMemberTokens(ctx context.Context, conn *sql.DB, id string, yield 
 			checksums[sid] = h
 		}
 		fmt.Fprintf(
-			h, "%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00",
+			h, "%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00%T:%q\x00",
 			messageID, fmt.Sprint(messageID),
 			timestamp, fmt.Sprint(timestamp),
 			finish, fmt.Sprint(finish),
 			active, fmt.Sprint(active),
+			compacted, fmt.Sprint(compacted),
 			displayOrder, fmt.Sprint(displayOrder),
 			displayMetadata, fmt.Sprint(displayMetadata),
 		)
@@ -213,7 +218,7 @@ func hermesStoreTracksRewrites(ctx context.Context, conn *sql.DB) (bool, error) 
 	if err := rows.Err(); err != nil {
 		return false, err
 	}
-	// Member tokens hash active, display_order, and display_metadata directly,
+	// Member tokens hash active, compacted, display_order, and display_metadata directly,
 	// so only columns the token cannot see need a revision trigger.
 	for _, column := range []string{"role", "content", "tool_call_id", "tool_calls", "reasoning", "reasoning_content", "reasoning_details", "codex_reasoning_items", "codex_message_items"} {
 		if !covered[column] {
