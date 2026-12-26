@@ -423,7 +423,17 @@ func (p *kiroProvider) parseCurrentSessionContext(
 				continue
 			}
 			raw := payload.Get("content").Raw
-			messages = append(messages, ParsedMessage{Ordinal: ordinal, Role: RoleUser, Timestamp: timestamp, ToolResults: []ParsedToolResult{{ToolUseID: id, ContentRaw: raw, ContentLength: len(raw)}}})
+			messages = append(messages, ParsedMessage{
+				Ordinal:   ordinal,
+				Role:      RoleUser,
+				Timestamp: timestamp,
+				ToolResults: []ParsedToolResult{{
+					ToolUseID:     id,
+					Status:        kiroToolResultStatus(payload),
+					ContentRaw:    raw,
+					ContentLength: len(raw),
+				}},
+			})
 			accepted = true
 			ordinal++
 		case "sub_agent_start":
@@ -613,12 +623,34 @@ func kiroExtractToolResults(
 		contentRaw := tr.Get("content").Raw
 		results = append(results, ParsedToolResult{
 			ToolUseID:     toolUseID,
+			Status:        kiroToolResultStatus(tr),
 			ContentLength: len(contentRaw),
 			ContentRaw:    contentRaw,
 		})
 		return true
 	})
 	return results
+}
+
+func kiroToolResultStatus(res gjson.Result) string {
+	if success := res.Get("success"); success.Exists() {
+		if success.Type == gjson.False {
+			return "errored"
+		}
+		if success.Type == gjson.True {
+			return "completed"
+		}
+	}
+	if res.Get("isError").Type == gjson.True {
+		return "errored"
+	}
+	switch res.Get("status").Str {
+	case "error":
+		return "errored"
+	case "success":
+		return "completed"
+	}
+	return ""
 }
 
 // kiroFormatToolCalls formats tool calls for display when there

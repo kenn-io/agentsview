@@ -13,6 +13,7 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/tidwall/gjson"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -1350,4 +1351,26 @@ func denyKiroRootDir(t *testing.T, root string) string {
 	t.Helper()
 	writeSourceFile(t, filepath.Join(root, kiroSQLiteDBName), "unreachable")
 	return root
+}
+
+func TestKiroToolResultStatus(t *testing.T) {
+	t.Parallel()
+	data := gjson.Parse(`{
+		"content": [
+			{"kind": "toolResult", "data": {"toolUseId": "t1", "success": false, "content": [{"text": "boom"}]}},
+			{"kind": "toolResult", "data": {"toolUseId": "t2", "success": true, "content": [{"text": "ok"}]}},
+			{"kind": "toolResult", "data": {"toolUseId": "t3", "content": [{"text": "plain"}]}}
+		]
+	}`)
+	results := kiroExtractToolResults(data)
+	require.Len(t, results, 3)
+	assert.Equal(t, "errored", results[0].Status)
+	assert.Equal(t, "completed", results[1].Status)
+	assert.Equal(t, "", results[2].Status)
+
+	assert.Equal(t, "errored", kiroToolResultStatus(gjson.Parse(`{"success": false}`)))
+	assert.Equal(t, "completed", kiroToolResultStatus(gjson.Parse(`{"success": true}`)))
+	assert.Equal(t, "errored", kiroToolResultStatus(gjson.Parse(`{"isError": true}`)))
+	assert.Equal(t, "errored", kiroToolResultStatus(gjson.Parse(`{"status": "error"}`)))
+	assert.Equal(t, "completed", kiroToolResultStatus(gjson.Parse(`{"status": "success"}`)))
 }
