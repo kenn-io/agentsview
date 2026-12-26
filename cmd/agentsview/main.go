@@ -101,9 +101,9 @@ func main() {
 	// production scans would suppress) can assert positive rule paths;
 	// the binary always wants the filter on.
 	secrets.EnableFixtureDeny()
-	ensureUsableTempDir(os.Stderr)
+	config.EnsureUsableTempDir(os.Stderr)
 
-	stopOpenTelemetry := startOpenTelemetry(context.Background(), os.Stderr)
+	stopOpenTelemetry := telemetry.StartOpenTelemetry(context.Background(), os.Stderr)
 	err := executeCLI()
 	stopOpenTelemetry()
 	if err != nil {

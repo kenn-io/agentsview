@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"testing"
@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 )
 
@@ -15,24 +16,24 @@ func TestParseUsageTokenTypes(t *testing.T) {
 	tests := []struct {
 		name string
 		raw  string
-		want UsageTokenTypes
+		want db.UsageTokenTypes
 	}{
-		{name: "default all", want: UsageTokenTypesAll},
+		{name: "default all", want: db.UsageTokenTypesAll},
 		{
 			name: "output only",
 			raw:  "output",
-			want: UsageTokenTypeOutput,
+			want: db.UsageTokenTypeOutput,
 		},
 		{
 			name: "canonical combination",
 			raw:  "output,input,output",
-			want: UsageTokenTypeInput | UsageTokenTypeOutput,
+			want: db.UsageTokenTypeInput | db.UsageTokenTypeOutput,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := ParseUsageTokenTypes(tt.raw)
+			got, err := db.ParseUsageTokenTypes(tt.raw)
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, got)
 		})
@@ -41,7 +42,7 @@ func TestParseUsageTokenTypes(t *testing.T) {
 	for _, raw := range []string{"unknown", "input,unknown", ","} {
 		t.Run("reject "+raw, func(t *testing.T) {
 			t.Parallel()
-			_, err := ParseUsageTokenTypes(raw)
+			_, err := db.ParseUsageTokenTypes(raw)
 			require.Error(t, err)
 		})
 	}
@@ -50,19 +51,19 @@ func TestParseUsageTokenTypes(t *testing.T) {
 func TestUsageTokenTypesTotal(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, 25, UsageTokenTypeOutput.Total(100, 25, 40, 800))
+	assert.Equal(t, 25, db.UsageTokenTypeOutput.Total(100, 25, 40, 800))
 	assert.Equal(t, 825,
-		(UsageTokenTypeCacheRead|UsageTokenTypeOutput).
+		(db.UsageTokenTypeCacheRead|db.UsageTokenTypeOutput).
 			Total(100, 25, 40, 800))
 	assert.Equal(t, 965,
-		UsageTokenTypes(0).Total(100, 25, 40, 800),
+		db.UsageTokenTypes(0).Total(100, 25, 40, 800),
 		"zero-value selection defaults to all token types")
 }
 
 func TestSortAndLimitTopSessionsUsesSelectedTokenTypes(t *testing.T) {
 	t.Parallel()
 
-	in := []TopSessionEntry{
+	in := []db.TopSessionEntry{
 		{
 			SessionID: "input-heavy", InputTokens: 1000,
 			OutputTokens: 1, TotalTokens: 1001,
@@ -75,8 +76,8 @@ func TestSortAndLimitTopSessionsUsesSelectedTokenTypes(t *testing.T) {
 		},
 	}
 
-	got := SortAndLimitTopSessions(
-		in, 1, TopSessionsSortTokens, UsageTokenTypeOutput,
+	got := db.SortAndLimitTopSessions(
+		in, 1, db.TopSessionsSortTokens, db.UsageTokenTypeOutput,
 	)
 	require.Len(t, got, 1)
 	assert.Equal(t, "output-heavy", got[0].SessionID)

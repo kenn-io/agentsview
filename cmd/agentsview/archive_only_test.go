@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestArchiveOnlyRefusesReceivingHostOnRestart(t *testing.T) {
@@ -157,7 +158,7 @@ func TestArchiveOnlyConfigOnlyBackgroundStart(t *testing.T) {
 		t.Setenv("AGENTSVIEW_STALE_SERVE_SOURCES", childCfg.AgentDirs[parser.AgentClaude][0])
 		// The daemon is killed in cleanup, so its own t.TempDir cleanup never
 		// runs. Put its temp files under this test's temp dir.
-		setTempDirEnv(t, t.TempDir())
+		testutil.SetTempDirEnv(t, t.TempDir())
 		return startServeBackgroundProcess(ctx, childCfg, []string{"-test.run=^TestServeStaleArchiveHelperProcess$"})
 	}
 	result, err := startServeBackground(t.Context(), cfg, []string{"serve"}, serveReplacementOptions{}, backgroundLaunchPolicy{ConfigOnly: true})

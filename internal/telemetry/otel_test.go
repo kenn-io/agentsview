@@ -1,4 +1,4 @@
-package main
+package telemetry
 
 import (
 	"bytes"
@@ -46,7 +46,7 @@ func otlpCollector(t *testing.T) (string, func() []string) {
 	}
 }
 
-// keepOTelGlobals restores the providers startOpenTelemetry replaces.
+// keepOTelGlobals restores the providers StartOpenTelemetry replaces.
 func keepOTelGlobals(t *testing.T) {
 	t.Helper()
 	tracer, meter, propagator := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetTextMapPropagator()
@@ -93,7 +93,7 @@ func TestStartOpenTelemetry(t *testing.T) {
 			t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "")
 			var stderr bytes.Buffer
 
-			stop := startOpenTelemetry(t.Context(), &stderr)
+			stop := StartOpenTelemetry(t.Context(), &stderr)
 			_, span := otel.Tracer("otel-test").Start(t.Context(), "probe-span")
 			span.End()
 			stop()
