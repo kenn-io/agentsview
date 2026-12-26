@@ -1151,6 +1151,7 @@ func TestMarkdownMessageText(t *testing.T) {
 		{"not HTML", "p99 <5ms, x <y, <https://example.com>, Vec\\<T>", "\np99 <5ms, x <y, <https://example.com>, Vec\\<T>"},
 		{"placeholder", "Run `git checkout <branch>`, then ``cat <file>``, for <name>", "\nRun `git checkout <branch>`, then ``cat <file>``, for &lt;name>"},
 		{"code in a table", "`a`:\n| b |\n|---|\n| `cat <file>` | <5ms |\n---", "\n`a`:\n| b |\n|---|\n| `cat <file>` | <5ms |\n---"},
+		{"thematic break", "---\n`cat <file> | wc`", "\n---\n`cat <file> | wc`"},
 		{"unfinished HTML", "> <!-- draft\n<style>\n</message>", "\n> &lt;!-- draft\n&lt;style>\n&lt;/message>"},
 		{"open backtick", "Press ` here\n`<style>`\n\n`<b>`", "\nPress ` here\n`&lt;style>`\n\n`<b>`"},
 		{"uneven backticks", "``a` <b>``", "\n``a` &lt;b>``"},
@@ -1169,6 +1170,15 @@ func TestMarkdownMessageText(t *testing.T) {
 			assert.Equal(t, tc.want, markdownMessageText(tc.input))
 		})
 	}
+}
+
+func TestGenerateExportMarkdown_QuoteBeforeReply(t *testing.T) {
+	t.Parallel()
+	out := generateExportMarkdown(testSession(), []db.Message{
+		{Role: "user", Content: "> Warning"},
+		{Role: "assistant", Content: "~~~\nReply.\n~~~", Ordinal: 1},
+	}, MarkdownOptions{})
+	assert.Contains(t, out, "> Warning\n\n</message>\n<message role=\"assistant\"")
 }
 
 func TestGenerateExportMarkdown_TableBeforeReply(t *testing.T) {
@@ -2113,7 +2123,7 @@ func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
 			}}}}
 			out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
 			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+tc.cmd+"\n]]></tool_body>")
-			assert.Contains(t, out, "\n"+tc.text+"\n</message>")
+			assert.Contains(t, out, "\n"+tc.text+"\n\n</message>")
 			if tc.text != "done" {
 				assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
 				assert.Equal(t, 1, strings.Count(out, tc.text))
@@ -2136,6 +2146,7 @@ Review changes.
 ]]></skill>
 
 Remember the deadline.
+
 <skill name="check"><![CDATA[
 Check results.
 ]]></skill>`)

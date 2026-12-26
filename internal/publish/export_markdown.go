@@ -118,7 +118,7 @@ var (
 	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
 	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)(:[^\n]*|[^\]]*)\](?m:$)`)
 	mdHTMLRe       = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9_-]*(?:[\s/>]|$)|[!?])`)
-	mdTableRe      = regexp.MustCompile(`(?m)(^|\r)[ \t>]*[|:-][ \t|:-]*(\r|$)`)
+	mdTableRe      = regexp.MustCompile(`(?m)(^|\r)[ \t>]*([:-][ \t:-]*)?\|[ \t|:-]*(\r|$)`)
 	// Escapes, blank lines, URLs, link targets, autolinks, backtick runs, and HTML starts.
 	mdTextRe = regexp.MustCompile("\\\\[\\\\`<]|\n[ \t\r]*\n|(?:[a-z]+://|www\\.)\\S*|\\]\\([^)\r\n]*\\S*|<[^\\s<>]*[:@][^\\s<>]*>|`+[^`\r\n]*`*|" + mdHTMLRe.String())
 )
@@ -271,11 +271,8 @@ func renderMarkdownMessage(
 	for _, seg := range segments {
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
-			text := sanitizeXMLText(seg.Content)
-			b.WriteString(markdownMessageText(text))
-			if mdTableRe.MatchString(text) {
-				b.WriteString("\n") // A table would take the next tag as a row.
-			}
+			b.WriteString(markdownMessageText(sanitizeXMLText(seg.Content)))
+			b.WriteString("\n") // End quotes, lists, and tables before the next tag.
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
 		case markdownSegmentCode:
