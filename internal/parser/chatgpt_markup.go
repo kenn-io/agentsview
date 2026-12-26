@@ -563,7 +563,7 @@ func (c *chatGPTMarkupCleaner) writeVerbatimElement(s string, start int, tag cha
 		if c.out.Len() > 0 && !strings.HasSuffix(c.out.String(), "\n") {
 			c.out.WriteByte('\n')
 		}
-		fence := codeFenceFor(body)
+		fence := CodeFenceFor(body)
 		c.out.WriteString(fence + tag.attrs["language"] + "\n")
 		c.out.WriteString(strings.Trim(body, "\n"))
 		c.out.WriteString("\n" + fence + "\n")
@@ -572,9 +572,9 @@ func (c *chatGPTMarkupCleaner) writeVerbatimElement(s string, start int, tag cha
 	return next
 }
 
-// codeFenceFor returns a backtick fence longer than every backtick run in
+// CodeFenceFor returns a backtick fence longer than every backtick run in
 // body, so no line of body can close it.
-func codeFenceFor(body string) string {
+func CodeFenceFor(body string) string {
 	longest := 0
 	for run := range strings.FieldsFuncSeq(body, func(r rune) bool { return r != '`' }) {
 		longest = max(longest, len(run))

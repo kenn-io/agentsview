@@ -1182,20 +1182,8 @@ func sortedExportChildren(children []*SessionTree) []*SessionTree {
 // Keep raw HTML and unfinished fences in the body from hiding later replies.
 func renderXMLBodyTag(tag string, attrs map[string]string, body string) string {
 	text := openTag(tag, attrs) + "<![CDATA[\n" + strings.ReplaceAll(sanitizeXMLText(body), "]]>", "]]&gt;") + "\n]]>" + closeTag(tag)
-	fence := markdownFence(text)
+	fence := parser.CodeFenceFor(text)
 	return "\n" + fence + "\n" + text + "\n" + fence + "\n"
-}
-
-func markdownFence(text string) string {
-	width := 3
-	for i := 0; i < len(text); i++ {
-		if text[i] == '`' {
-			run := backtickRun(text, i)
-			width = max(width, run+1)
-			i += run - 1
-		}
-	}
-	return strings.Repeat("`", width)
 }
 
 func openTag(tag string, attrs map[string]string) string {
