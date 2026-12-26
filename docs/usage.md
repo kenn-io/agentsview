@@ -1453,7 +1453,8 @@ AgentsView UI.
 HTML and Markdown exports mask detected secrets such as API keys, tokens, and
 private keys. They use the same detector and masked format as search results,
 for example `AKIA…PLJM` for an AWS access key. Message text, thinking text, and
-tool input and output are all masked. Detection is best-effort; see
+tool input and output are all masked, and so is the text of an exported insight.
+Detection is best-effort; see
 [SECURITY.md](https://github.com/kenn-io/agentsview/blob/main/SECURITY.md#secrets-subsystem)
 for its limits.
 
