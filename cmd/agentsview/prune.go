@@ -307,7 +307,7 @@ func transcriptChanged(s *db.Session, info os.FileInfo, err error) (bool, string
 	if s.FileMtime == nil || (info != nil && info.ModTime().UnixNano() > *s.FileMtime) {
 		return s.FileMtime != nil, *s.FilePath
 	}
-	companion, err := parser.CompanionChangedSince(parser.AgentType(s.Agent), *s.FilePath, *s.FileMtime)
+	companion, err := companionChangedSince(parser.AgentType(s.Agent), *s.FilePath, *s.FileMtime)
 	if err != nil || companion != "" {
 		return true, cmp.Or(companion, fmt.Sprint(err))
 	}
@@ -316,6 +316,38 @@ func transcriptChanged(s *db.Session, info os.FileInfo, err error) (bool, string
 		return !os.IsNotExist(err), err.Error()
 	}
 	return parser.SQLiteWALInfoHasFrames(wal) && wal.ModTime().UnixNano() > *s.FileMtime, *s.FilePath
+}
+
+// companionChangedSince reports the first file of parser.SessionCompanionFiles that
+// changed after mtime, the time that sync stored for the session. That time is
+// the newest of all files that sync reads, so the copies that it does not read
+// are left out here.
+func companionChangedSince(agent parser.AgentType, storedPath string, mtime int64) (string, error) {
+	files, err := parser.SessionCompanionFiles(agent, storedPath)
+	if err != nil {
+		return "", err
+	}
+	for _, path := range files {
+		name := filepath.Base(path)
+		if filepath.Ext(name) == ".sqlite-shm" || filepath.Base(filepath.Dir(path)) == "compaction_checkpoints" ||
+			(agent == parser.AgentRooCode && name == "api_conversation_history.json") {
+			continue
+		}
+		info, err := os.Stat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if filepath.Ext(name) == ".sqlite-wal" && !parser.SQLiteWALInfoHasFrames(info) {
+			continue
+		}
+		if info.ModTime().UnixNano() > mtime {
+			return path, nil
+		}
+	}
+	return "", nil
 }
 
 // pruneFile is a file to delete with a session: the stored transcript or a file
