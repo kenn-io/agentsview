@@ -273,26 +273,27 @@ func renderMarkdownMessage(
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
 			b.WriteString(markdownMessageText(sanitizeXMLText(seg.Content)))
-			b.WriteString("\n") // End quotes, lists, and tables before the next tag.
+			b.WriteString("\n\n") // End quotes, lists, and tables before the next tag.
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
+			b.WriteString("\n")
 		case markdownSegmentCode:
 			codeAttrs := map[string]string{}
 			if seg.Label != "" {
 				codeAttrs["language"] = seg.Label
 			}
 			b.WriteString(renderXMLBodyTag("code_block", codeAttrs, seg.Content))
+			b.WriteString("\n")
 		case markdownSegmentSkill:
 			skillAttrs := map[string]string{}
 			if seg.Label != "" {
 				skillAttrs["name"] = seg.Label
 			}
 			b.WriteString(renderXMLBodyTag("skill", skillAttrs, seg.Content))
+			b.WriteString("\n")
 		case markdownSegmentTool:
 			renderMarkdownToolSegment(b, tree, seg, opts, renderedAnchors)
-			continue
 		}
-		b.WriteString("\n")
 	}
 	b.WriteString(closeTag("message"))
 	b.WriteString("\n")
