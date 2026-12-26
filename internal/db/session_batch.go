@@ -728,6 +728,9 @@ func (db *DB) writeOneSessionBatchTx(
 			return 0, err
 		}
 		if active {
+			if err := withdrawConversationRowsTx(ctx, tx, "session_id = ?", write.Session.ID); err != nil {
+				return 0, err
+			}
 			if err := refreshConversationMessagesFromArchiveTx(
 				ctx, tx, "session_id = ?", write.Session.ID,
 			); err != nil {

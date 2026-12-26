@@ -315,6 +315,11 @@ floor before deleting. The churn path raises it with each batch's delete.
 Deletes run in rowid batches, so the writer is held only briefly, the WAL stays
 small, and tombstones written meanwhile survive.
 
+A rewind marks archived messages as withdrawn instead of deleting them. A write
+that does so must also turn their export rows into tombstones
+(`withdrawConversationRowsTx`), because an archive refresh reads only messages
+that are still part of the conversation.
+
 Every change-stream cursor and export position records the floor it was issued
 under. A position restarts (`reset` or `ErrConversationReconciliationRequired`)
 only when the floor has risen since it was issued and the position has not read

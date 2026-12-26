@@ -302,7 +302,8 @@ Record details:
   `header`.
 - Each `text` record has `message_id`, `offset`, and a UTF-8-safe chunk of at
   most `--max-bytes` bytes. The default limit is 65,536 bytes.
-- A deleted message appears as a tombstone record with no text.
+- A deleted message appears as a tombstone record with no text. So does a
+  message that you took back with a rewind.
 
 The stream contains the same session and message changes for this session that a
 full `changes` walk would list at the header's `revision`. Every session and
