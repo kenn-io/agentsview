@@ -58,7 +58,7 @@ func CannedFrictionPatternRef(rank int) string {
 
 // CannedFrictionOccurrence is one finding frozen in a digest snapshot.
 type CannedFrictionOccurrence struct {
-	SubjectID, Kind, Title, Fingerprint string
+	SubjectID, Kind, Title, ToolName, Fingerprint string
 }
 
 // RankCannedFrictionPatterns folds a digest's findings by fingerprint and
@@ -66,7 +66,8 @@ type CannedFrictionOccurrence struct {
 // then fingerprint. firstSeen maps fingerprint to friction_patterns
 // first_seen_date; a missing entry means first seen on date. limit <= 0
 // keeps every pattern. Frustration titles are dropped because they quote the
-// user; every other kind keeps its title.
+// user, and error titles keep only the tool name because the rest is tool
+// output; every other kind keeps its title.
 func RankCannedFrictionPatterns(
 	date string,
 	findings []CannedFrictionOccurrence,
@@ -83,8 +84,11 @@ func RankCannedFrictionPatterns(
 		a, ok := byFingerprint[f.Fingerprint]
 		if !ok {
 			title := f.Title
-			if f.Kind == string(friction.KindFrustration) {
+			switch friction.Kind(f.Kind) {
+			case friction.KindFrustration:
 				title = ""
+			case friction.KindError:
+				title = "[friction/error] " + f.ToolName
 			}
 			a = &accum{kind: f.Kind, title: title, sessions: make(map[string]struct{})}
 			byFingerprint[f.Fingerprint] = a
