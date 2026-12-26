@@ -12,7 +12,7 @@ import (
 )
 
 // serveBaseResult records which newly added snapshot materialized columns and
-// derived-table backfills need asynchronous completion in RunServeMaintenanceOn.
+// derived-table backfills need asynchronous completion in runServeMaintenanceOnWithHooks.
 type serveBaseResult struct {
 	materializePreparesUsage bool
 	materializeRecordedCosts bool
@@ -25,7 +25,7 @@ type serveBaseResult struct {
 // Heavy mutations, LowCardinality conversions, skipping index materializations,
 // snapshot table rebuilds (EXCHANGE TABLES), usage/terminal backfills,
 // prepared-usage view waits, and dialogue deduplication run asynchronously in
-// RunServeMaintenanceOn after HTTP readiness.
+// runServeMaintenanceOnWithHooks after HTTP readiness.
 func EnsureServeBaseSchema(ctx context.Context, t Target) (serveBaseResult, error) {
 	database, err := t.DatabaseName()
 	if err != nil {
@@ -128,7 +128,7 @@ func ensureUsageMessagesBase(ctx context.Context, conn *sql.DB) (bool, error) {
 	}
 	// Mark empty fresh mirrors complete immediately without a full-table scan.
 	// Populated legacy mirrors missing this marker finish the backfill in
-	// RunServeMaintenanceOn after HTTP readiness (while read-only serve roles
+	// runServeMaintenanceOnWithHooks after HTTP readiness (while read-only serve roles
 	// still reject incomplete mirrors in CheckSchemaCompat).
 	var hasMessages uint8
 	if err := conn.QueryRowContext(ctx, "SELECT count() > 0 FROM (SELECT 1 FROM messages LIMIT 1)").Scan(&hasMessages); err != nil {
@@ -193,7 +193,7 @@ func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) (serveBa
 		}
 	}
 	// Add materialized columns without blocking on MATERIALIZE COLUMN;
-	// RunServeMaintenanceOn schedules MATERIALIZE COLUMN after HTTP readiness.
+	// runServeMaintenanceOnWithHooks schedules MATERIALIZE COLUMN after HTTP readiness.
 	if _, has := existing[spec.name][chSnapshotPreparesUsage]; !has {
 		if _, err := conn.ExecContext(ctx, "ALTER TABLE "+usageSessionSnapshotTable+" ADD COLUMN IF NOT EXISTS "+chSnapshotPreparesUsageColumn); err != nil {
 			return result, fmt.Errorf("adding %s.%s: %w", usageSessionSnapshotTable, chSnapshotPreparesUsage, err)
@@ -209,15 +209,11 @@ func ensureUsageSessionSnapshotsBase(ctx context.Context, conn *sql.DB) (serveBa
 	return result, nil
 }
 
-// RunServeMaintenanceOn executes deferred ClickHouse schema maintenance
-// (pending usage/terminal backfills, LowCardinality conversions, skipping
-// indexes, snapshot column materialization and table rebuilds, prepared-usage
-// refresh/projections, rollup checks, and dialogue deduplication)
-// asynchronously after clickhouse serve is ready.
-func RunServeMaintenanceOn(ctx context.Context, conn *sql.DB, base serveBaseResult) error {
-	return runServeMaintenanceOnWithHooks(ctx, conn, base, nil, nil)
-}
-
+// runServeMaintenanceOnWithHooks executes deferred ClickHouse schema
+// maintenance (pending usage/terminal backfills, LowCardinality conversions,
+// skipping indexes, snapshot column materialization and table rebuilds,
+// prepared-usage refresh/projections, rollup checks, and dialogue
+// deduplication) asynchronously after clickhouse serve is ready.
 func runServeMaintenanceOnWithHooks(
 	ctx context.Context, conn *sql.DB, base serveBaseResult,
 	onUsageReady, onTerminalReady func(),
