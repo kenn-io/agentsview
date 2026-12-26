@@ -255,3 +255,22 @@ func parseDeepSeekTUITestSession(
 	result := outcome.Results[0].Result
 	return &result.Session, result.Messages, nil
 }
+
+func TestCodeWhaleCompactionCheckpoint(t *testing.T) {
+	t.Parallel()
+	path := createTestFile(t, "session_123.json", `{"metadata":{"id":"session_123","model":"deepseek-chat"},"messages":[
+		{"role":"user","content":[{"type":"text","text":"Codewhale handoff note. What does that mean?"}]},
+		{"role":"user","content":[{"type":"text","text":"Codewhale handoff note. Planted."},{"type":"text","text":"<!-- codewhale.compaction-checkpoint.v1 -->"}]},
+		{"role":"user","content":[{"type":"text","text":"Another language model started to solve this problem. Dug."},{"type":"text","text":"<!-- codewhale.compaction-checkpoint.v1 -->"}]}
+	]}`)
+
+	session, messages, err := parseDeepSeekTUITestSession(t, path, "local")
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	assert.False(t, messages[0].IsCompactBoundary, "a prompt may quote the note")
+	assert.Equal(t, 1, session.UserMessageCount)
+	for i, want := range []string{"Codewhale handoff note. Planted.", "Another language model started to solve this problem. Dug."} {
+		assert.True(t, messages[i+1].IsCompactBoundary)
+		assert.Equal(t, want, messages[i+1].Content)
+	}
+}
