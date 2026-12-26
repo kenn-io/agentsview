@@ -57,7 +57,7 @@ func newFrictionFileCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if format != "human" && format != "json" {
-				return errors.New("--format must be human or json")
+				return cliValidationError(errors.New("--format must be human or json"), "")
 			}
 			target, err := resolveFrictionIssueTarget(cmd)
 			if err != nil {

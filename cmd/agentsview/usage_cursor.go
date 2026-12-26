@@ -49,6 +49,11 @@ func newUsageCursorCommand() *cobra.Command {
 			if err := rejectBlankFilters(cmd, "since", "until"); err != nil {
 				return err
 			}
+			for _, f := range []struct{ flag, value string }{{"since", cfg.Since}, {"until", cfg.Until}} {
+				if value := strings.TrimSpace(f.value); value != "" && !timeutil.IsValidDate(value) {
+					return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use a valid calendar date as YYYY-MM-DD")
+				}
+			}
 			cfg.EmailChanged = cmd.Flags().Changed("email")
 			cfg.UserIDChanged = cmd.Flags().Changed("user-id")
 			return runUsageCursor(cmd.Context(), cfg)
