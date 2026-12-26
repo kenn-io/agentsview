@@ -140,11 +140,13 @@ separately as `writes_paused`. A failed pass can reopen the writer and clear
 writer receive HTTP 503 with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
-for the bulk load; the live writer keeps SQLite's 1,000-page default. The
-threshold only triggers a passive checkpoint after a commit, so a large
-transaction or a pinned reader can push the WAL past it (249 MiB was observed).
-Before closing the replacement, the build runs a checked truncate checkpoint.
-The swap installs only the main file, so a failed checkpoint or close aborts it.
+for the bulk load. The daemon's first import raises the live writer to the same
+size and its page cache to 64 MiB until the import ends; otherwise the live
+writer keeps SQLite's 1,000-page default. The threshold only triggers a passive
+checkpoint after a commit, so a large transaction or a pinned reader can push
+the WAL past it (249 MiB was observed). Before closing the replacement, the
+build runs a checked truncate checkpoint. The swap installs only the main file,
+so a failed checkpoint or close aborts it.
 
 Codex forks keep accepting available messages when their replay parent is
 unavailable. Each full fork write records parent turn membership and per-message
@@ -1585,14 +1587,14 @@ statistics.
 
 In a local SQLite archive, the web UI's searches ignore letter case and accents:
 session search, session titles and project names, and the branch and Recent
-Edits path filters.
-They compare `textmatch.Fold` of the query and of the text. Only
-Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
+Edits path filters. They compare `textmatch.Fold` of the query and of the text.
+Only Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
 match `и`.
 
-The message, CJK message, and session title indexes store folded text. Content search
-folds the query words it looks up there. Its snippets for session search come
-from the text as stored, since FTS5's token positions belong to the folded text.
+The message, CJK message, and session title indexes store folded text. Content
+search folds the query words it looks up there. Its snippets for session search
+come from the text as stored, since FTS5's token positions belong to the folded
+text.
 
 When kit changes the fold, `TestTextFoldRuleMatchesIndexVersions` in
 `internal/searchtext` fails. Bump the index versions in the same change as the
@@ -1677,6 +1679,19 @@ so a search that chose index filters before the drop gets a missing-table error;
 it reruns once and scans.
 
 The first writable open builds missing message indexes for an existing archive.
+The daemon builds them in the background instead, in short transactions, so
+other writes wait for one batch. It fills tables under temporary names and
+renames them at the end, so a search sees no index or a complete one. The
+triggers on the temporary tables skip messages after the saved position, and a
+stopped build continues from there. Every message needs a row, even without
+text, because FTS5 reports corruption once more rows are deleted than were
+added.
+
+The daemon's first import drops the tool index and, while the archive has no
+sessions, the message and thinking indexes, and queues their build when it ends.
+Substring, terms, and regex searches scan until then. Word search uses
+`messages_fts`, which stays current. A killed import needs no other repair.
+
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse keeps an existing
 index and its triggers, and defers building a missing index until the reparse
