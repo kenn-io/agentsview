@@ -1000,11 +1000,14 @@ func TestUploadedInto(t *testing.T) {
 	uploads := filepath.Join(root, "data", "uploads")
 	other := filepath.Join(root, "other", "uploads")
 	for _, dir := range []string{uploads, other} {
-		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "project"), 0o755))
 	}
+	require.NoError(t, os.WriteFile(filepath.Join(uploads, "project", "s.jsonl"), nil, 0o600))
 	for path, want := range map[string]bool{
 		filepath.Join(uploads, "project", "s.jsonl"):                  true,
 		filepath.Join(root, "moved", "uploads", "project", "s.jsonl"): true,
+		filepath.Join(root, "gone", "uploads", "project", "t.jsonl"):  false,
+		"s3://bucket/uploads/project/s.jsonl":                         false,
 		filepath.Join(other, "project", "s.jsonl"):                    false,
 		filepath.Join(root, "agent", "projects", "app", "s.jsonl"):    false,
 		"": false,

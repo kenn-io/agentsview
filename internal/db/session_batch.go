@@ -180,18 +180,19 @@ func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWr
 
 // uploadedInto reports whether file is <dir>/<project>/<name>. The archive keeps
 // absolute paths, so dir can have another spelling, or its former place when the
-// data folder was moved.
+// data folder was moved. A moved folder still has the uploaded file in it.
 func uploadedInto(dir, file string) bool {
 	if rel, err := filepath.Rel(dir, file); err == nil && filepath.IsLocal(rel) {
 		return true
 	}
 	storedDir := filepath.Dir(filepath.Dir(file))
-	if filepath.Base(storedDir) != filepath.Base(dir) {
+	if !filepath.IsAbs(file) || filepath.Base(storedDir) != filepath.Base(dir) {
 		return false
 	}
 	stored, err := os.Stat(storedDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return true
+		_, err := os.Stat(filepath.Join(dir, filepath.Base(filepath.Dir(file)), filepath.Base(file)))
+		return err == nil
 	}
 	current, currentErr := os.Stat(dir)
 	return err == nil && currentErr == nil && os.SameFile(stored, current)
