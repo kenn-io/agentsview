@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 )
 
 type reconciliationCache struct {
-	index *discoveryDiskMap
-	onces sync.Map
+	index  *discoveryDiskMap
+	onces  sync.Map
+	writes atomic.Int64
 }
 
 type reconciliationOnceCell struct {
@@ -46,11 +48,23 @@ func ResetReconciliationCache(ctx context.Context) {
 	cache.onces.Clear()
 }
 
+// ReconciliationCacheWrites reports how many writes the reconciliation cache
+// has received, or 0 when ctx has none. ResetReconciliationCache does not
+// reset the count.
+func ReconciliationCacheWrites(ctx context.Context) int64 {
+	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
+	if cache == nil {
+		return 0
+	}
+	return cache.writes.Load()
+}
+
 func reconciliationCachePut(ctx context.Context, key, value string) error {
 	cache, _ := ctx.Value(reconciliationCacheContextKey{}).(*reconciliationCache)
 	if cache == nil {
 		return nil
 	}
+	cache.writes.Add(1)
 	return cache.index.put(ctx, key, value, true)
 }
 
@@ -89,6 +103,7 @@ func reconciliationCacheAppend(ctx context.Context, key, value string) error {
 	if cache == nil {
 		return nil
 	}
+	cache.writes.Add(1)
 	return cache.index.append(ctx, key, value)
 }
 
@@ -97,6 +112,7 @@ func reconciliationCacheAddInt(ctx context.Context, key string) (int, error) {
 	if cache == nil {
 		return 0, errors.New("reconciliation cache unavailable")
 	}
+	cache.writes.Add(1)
 	var next int
 	err := cache.index.db.QueryRowContext(ctx, `
 		INSERT INTO entries (key, ordinal, value) VALUES (?, 0, '1')
