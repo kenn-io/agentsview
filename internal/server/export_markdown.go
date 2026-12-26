@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -134,7 +135,7 @@ func markdownAnchoredChildIDs(msgs []db.Message) map[string]bool {
 }
 
 var (
-	mdThinkingMarkedRe  = regexp.MustCompile(`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
+	mdThinkingMarkedRe  = regexp.MustCompile(`(?ms)^\[Thinking\]\n(.*?)\n?\[/Thinking\]$`)
 	mdSkillInvocationRe = regexp.MustCompile(`(?s)^\[Skill: ([^\n]*?)\]\n(.*)\n\[/Skill\]$`)
 	mdSkillRe           = regexp.MustCompile(`(?s)\[Skill: (.+?)\]\n?(.*?)\n?\[/Skill\]`)
 )
@@ -279,7 +280,7 @@ func renderMarkdownMessage(
 	if msg.SourceSubtype == parser.SourceSubtypeWithdrawn || opts.filtering() && markdownHiddenRow(*msg) {
 		return
 	}
-	segments := parseMarkdownSegments(*msg, opts.filtering())
+	segments := parseMarkdownSegments(*msg, tree.Session.Agent, opts.filtering())
 	visible := segments[:0]
 	for _, seg := range segments {
 		if markdownBlockVisible(*msg, seg, opts.Hide) {
@@ -470,6 +471,9 @@ func markdownToolBody(seg markdownSegment) string {
 		return seg.Content
 	}
 	if seg.ToolCall != nil {
+		if seg.ToolCall.InputJSON == "" {
+			return seg.ToolCall.FilePath
+		}
 		return markdownToolFallback(seg.ToolCall)
 	}
 	return ""
@@ -743,7 +747,7 @@ func markdownAgentDisplay(agent string) string {
 	return agent
 }
 
-func parseMarkdownSegments(msg db.Message, filtering bool) []markdownSegment {
+func parseMarkdownSegments(msg db.Message, agent string, filtering bool) []markdownSegment {
 	msg.Content = exportMessageContent(msg)
 	if exportHookLabel(msg) != "" {
 		return []markdownSegment{{Type: markdownSegmentText, Content: msg.Content}}
@@ -753,17 +757,23 @@ func parseMarkdownSegments(msg db.Message, filtering bool) []markdownSegment {
 			return []markdownSegment{{Type: markdownSegmentSkill, Label: m[1], Content: m[2]}}
 		}
 	}
-	return enrichMarkdownSegments(parseMarkdownText(msg.Content, msg.HasToolUse, filtering, filtering && msg.Role == "user"), msg.ToolCalls)
+	saved, missing := savedToolMatches(msg.Content, agent, msg.ToolCalls)
+	guess := msg.HasToolUse && (len(msg.ToolCalls) == 0 || len(missing) > 0)
+	if len(saved) == 0 {
+		return enrichMarkdownSegments(parseMarkdownText(msg.Content, guess, filtering, filtering && msg.Role == "user"), missing)
+	}
+	segments := buildMarkdownSegments(msg.Content, extractMarkdownMatches(msg.Content, saved, guess, filtering))
+	return enrichMarkdownSegments(mergeThinkingSegments(segments), missing)
 }
 
-func extractMarkdownMatches(text string, parseTools, filtering bool) []markdownMatch {
+func extractMarkdownMatches(text string, saved []markdownMatch, parseTools, filtering bool) []markdownMatch {
 	codeBlockSpans := scanCodeBlockSpans(text)
 	spans := scanInlineCodeSpans(text, codeBlockSpans)
-	matches := []markdownMatch{}
+	matches := slices.Clone(saved)
 
 	for _, m := range mdThinkingMarkedRe.FindAllStringSubmatchIndex(text, -1) {
 		start, end := m[0], m[1]
-		if insideInlineCodeSpan(start, spans) || insideCodeBlockSpan(start, codeBlockSpans) {
+		if insideInlineCodeSpan(start, spans) || insideCodeBlockSpan(start, codeBlockSpans) || overlapsMarkdownMatch(start, end, matches) {
 			continue
 		}
 		matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentThinking, Content: strings.TrimSpace(text[m[2]:m[3]])}})
@@ -777,7 +787,7 @@ func extractMarkdownMatches(text string, parseTools, filtering bool) []markdownM
 		matches = append(matches, markdownMatch{Start: start, End: end, Segment: markdownSegment{Type: markdownSegmentSkill, Label: text[m[2]:m[3]], Content: strings.TrimSpace(text[m[4]:m[5]])}})
 	}
 	if parseTools {
-		matches = append(matches, extractLegacyToolMatches(text, spans, codeBlockSpans, filtering)...)
+		matches = append(matches, extractLegacyToolMatches(text, spans, codeBlockSpans, matches, filtering)...)
 	}
 	for _, m := range markdownCodeBlockIndexes(text) {
 		start, end := m[0], m[1]
@@ -794,6 +804,88 @@ func extractMarkdownMatches(text string, parseTools, filtering bool) []markdownM
 	return resolveMarkdownMatches(matches)
 }
 
+// savedToolMatches finds the exact text a parser wrote for each saved call.
+// Calls follow the prose they answer, so the search runs from the end.
+func savedToolMatches(text, agent string, calls []db.ToolCall) ([]markdownMatch, []db.ToolCall) {
+	if len(calls) == 0 {
+		return nil, nil
+	}
+	excluded := scanCodeBlockSpans(text)
+	for _, m := range mdThinkingMarkedRe.FindAllStringIndex(text, -1) {
+		excluded = append(excluded, [2]int{m[0], m[1]})
+	}
+	var matches []markdownMatch
+	var missing []db.ToolCall
+	for i := len(calls) - 1; i >= 0; i-- {
+		// A patch over several files has one header and a row per file.
+		last := i
+		tc := &calls[i]
+		for i > 0 && tc.ToolUseID != "" && calls[i-1].ToolUseID == tc.ToolUseID && calls[i-1].InputJSON == tc.InputJSON {
+			i--
+		}
+		tc = &calls[i]
+		at, form, exact := savedToolText(text, agent, tc, excluded)
+		if at < 0 {
+			for j := last; j >= i; j-- {
+				missing = append(missing, calls[j])
+			}
+			continue
+		}
+		end, body := at+len(form), ""
+		if exact {
+			body = savedToolBody(form)
+		} else if end < len(text) && !strings.HasPrefix(text[end:], "\n\n") {
+			// Without the full input, only the header is certain.
+			start := end + 1
+			end = findLegacyBlockEnd(text, start, true)
+			body = strings.TrimSpace(text[start:end])
+		}
+		text = text[:at]
+		for j := i; j <= last; j++ {
+			name := normalizeMarkdownToolName(calls[j].ToolName)
+			matches = append(matches, markdownMatch{Start: at, End: end, Segment: markdownSegment{
+				Type: markdownSegmentTool, Label: name, ToolName: name, ToolCall: &calls[j], Content: body,
+			}})
+			at, body = end, ""
+		}
+	}
+	slices.Reverse(missing)
+	return matches, missing
+}
+
+func savedToolText(text, agent string, tc *db.ToolCall, excluded [][2]int) (int, string, bool) {
+	input := tc.InputJSON
+	if input == "" && tc.FilePath != "" {
+		raw, _ := json.Marshal(map[string]string{"file_path": tc.FilePath, "path": tc.FilePath})
+		input = string(raw)
+	}
+	at, longest, exact := -1, "", false
+	for _, pair := range parser.ToolUseRenderingCandidates(parser.AgentType(agent), tc.Category, tc.ToolName, input) {
+		for _, form := range []string{pair.Full, pair.Redacted} {
+			form = strings.TrimRight(form, "\n")
+			if len(form) <= len(longest) {
+				continue
+			}
+			if i := lastExportLines(text, form, excluded, true); i >= 0 {
+				at, longest, exact = i, form, tc.InputJSON != "" && form == strings.TrimRight(pair.Full, "\n")
+			}
+		}
+	}
+	return at, longest, exact
+}
+
+// savedToolBody drops the header, which can span lines for a prompt or pattern.
+func savedToolBody(full string) string {
+	if _, cmd, ok := strings.Cut(full, "]\n$ "); ok && strings.HasPrefix(full, "[Bash") {
+		return "$ " + cmd
+	}
+	header, body, _ := strings.Cut(full, "\n")
+	if strings.HasPrefix(header, "[Question: ") || header == "[Todo List]" || !strings.HasSuffix(full, "]") {
+		return strings.TrimSpace(body)
+	}
+	return ""
+}
+
 func extractLegacyThinkingMatches(
 	text string,
 	inlineSpans [][2]int,
@@ -802,19 +894,16 @@ func extractLegacyThinkingMatches(
 ) []markdownMatch {
 	matches := []markdownMatch{}
 	for search := 0; search < len(text); {
-		idx := strings.Index(text[search:], "[Thinking]")
+		idx := strings.Index(text[search:], "[Thinking]\n")
 		if idx < 0 {
 			break
 		}
 		start := search + idx
-		if insideInlineCodeSpan(start, inlineSpans) || insideCodeBlockSpan(start, codeBlockSpans) {
+		if (start > 0 && text[start-1] != '\n') || insideInlineCodeSpan(start, inlineSpans) || insideCodeBlockSpan(start, codeBlockSpans) {
 			search = start + len("[Thinking]")
 			continue
 		}
-		contentStart := start + len("[Thinking]")
-		if contentStart < len(text) && text[contentStart] == '\n' {
-			contentStart++
-		}
+		contentStart := start + len("[Thinking]\n")
 		end := findLegacyBlockEnd(text, contentStart, false)
 		if overlapsMarkdownMatch(start, end, existing) || overlapsMarkdownMatch(start, end, matches) {
 			search = start + len("[Thinking]")
@@ -836,6 +925,7 @@ func extractLegacyThinkingMatches(
 func extractLegacyToolMatches(
 	text string,
 	inlineSpans, codeBlockSpans [][2]int,
+	existing []markdownMatch,
 	filtering bool,
 ) []markdownMatch {
 	matches := []markdownMatch{}
@@ -845,12 +935,12 @@ func extractLegacyToolMatches(
 			break
 		}
 		start := search + next
-		if insideInlineCodeSpan(start, inlineSpans) || insideCodeBlockSpan(start, codeBlockSpans) {
+		if (start > 0 && text[start-1] != '\n') || insideInlineCodeSpan(start, inlineSpans) || insideCodeBlockSpan(start, codeBlockSpans) {
 			search = start + 1
 			continue
 		}
 		match := mdToolStartRe.FindStringSubmatch(text[start:])
-		headerOnly := match == nil && (start == 0 || text[start-1] == '\n')
+		headerOnly := match == nil
 		if headerOnly {
 			match = mdHeaderOnlyRe.FindStringSubmatch(text[start:])
 		}
@@ -861,6 +951,10 @@ func extractLegacyToolMatches(
 		name := match[1]
 		args := strings.TrimSpace(match[2])
 		contentStart := start + len(match[0])
+		if contentStart < len(text) && (text[contentStart] == '(' || text[contentStart] == '[') {
+			search = contentStart
+			continue
+		}
 		if contentStart < len(text) && text[contentStart] == '\n' {
 			contentStart++
 		}
@@ -868,7 +962,7 @@ func extractLegacyToolMatches(
 		if !headerOnly {
 			end = findLegacyBlockEnd(text, contentStart, filtering)
 		}
-		if overlapsMarkdownMatch(start, end, matches) {
+		if overlapsMarkdownMatch(start, end, matches) || overlapsMarkdownMatch(start, end, existing) {
 			search = start + 1
 			continue
 		}
@@ -924,7 +1018,7 @@ func overlapsMarkdownMatch(start, end int, matches []markdownMatch) bool {
 }
 
 func resolveMarkdownMatches(matches []markdownMatch) []markdownMatch {
-	sort.Slice(matches, func(i, j int) bool { return matches[i].Start < matches[j].Start })
+	sort.SliceStable(matches, func(i, j int) bool { return matches[i].Start < matches[j].Start })
 	out := make([]markdownMatch, 0, len(matches))
 	lastEnd := 0
 	for _, m := range matches {
@@ -986,7 +1080,7 @@ func enrichMarkdownSegments(segments []markdownSegment, calls []db.ToolCall) []m
 	tcIdx := 0
 	for i := 0; i < len(segments); i++ {
 		seg := segments[i]
-		if seg.Type == markdownSegmentTool && tcIdx < len(calls) {
+		if seg.Type == markdownSegmentTool && seg.ToolCall == nil && tcIdx < len(calls) {
 			tc := calls[tcIdx]
 			tcIdx++
 			seg.ToolCall = &tc

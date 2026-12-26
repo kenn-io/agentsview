@@ -926,7 +926,10 @@ func exportLabelExclusions(content string) [][2]int {
 
 // lastExportLabel returns where label last stands on its own lines, or -1.
 func lastExportLabel(content, label string) int {
-	excluded := exportLabelExclusions(content)
+	return lastExportLines(content, label, exportLabelExclusions(content), false)
+}
+
+func lastExportLines(content, label string, excluded [][2]int, allowCommand bool) int {
 	for end := len(content); ; {
 		start := strings.LastIndex(content[:end], label)
 		if start < 0 {
@@ -936,7 +939,7 @@ func lastExportLabel(content, label string) int {
 		if (start == 0 || content[start-1] == '\n') &&
 			(after == "" || after[0] == '\n') &&
 			// A command line below means this is only a longer label's header.
-			!strings.HasPrefix(after, "\n$ ") &&
+			(allowCommand || !strings.HasPrefix(after, "\n$ ")) &&
 			!insideCodeBlockSpan(start, excluded) {
 			return start
 		}
@@ -1175,7 +1178,7 @@ func focusedExportOrdinals(
 			continue
 		}
 
-		if isExportToolOnly(m) {
+		if isExportToolOnly(m, agent) {
 			if hasPendingAssistant && !keepAnswerBeforeTrailingTools {
 				toolAfterPendingAssistant = true
 			}
@@ -1199,11 +1202,11 @@ func focusedExportOrdinals(
 	return visible
 }
 
-func isExportToolOnly(m db.Message) bool {
+func isExportToolOnly(m db.Message, agent string) bool {
 	if m.Role != "assistant" || !m.HasToolUse {
 		return false
 	}
-	for _, segment := range parseMarkdownSegments(m, false) {
+	for _, segment := range parseMarkdownSegments(m, agent, false) {
 		switch segment.Type {
 		case markdownSegmentThinking, markdownSegmentTool:
 			continue
