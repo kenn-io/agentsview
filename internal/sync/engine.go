@@ -13458,7 +13458,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentGrok, parser.AgentQwenPaw:
+		case parser.AgentGrok, parser.AgentQwenPaw, parser.AgentForge:
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -13971,10 +13971,15 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
+		compacted := func() bool {
+			return slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })
+		}
+		if agent == parser.AgentForge {
+			return compacted()
+		}
 		return agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
-			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
-				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary }))
+			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary || compacted())
 	}
 
 	prepWorkers := 1
