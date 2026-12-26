@@ -587,10 +587,38 @@ func TestWorkerSkipsUnusableSources(t *testing.T) {
 	}
 }
 
+// A source can consist of more files than the one that names it.
+func TestAuditSkipsAHermesHomeWithAnUnreadableTranscript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("chmod 0 does not make a file unreadable on Windows")
+	}
+	base, root := t.TempDir(), filepath.Join(t.TempDir(), ".hermes")
+	for _, profile := range []string{"alpha", "beta"} {
+		dir := filepath.Join(root, "profiles", profile, "sessions")
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "one.jsonl"), []byte(`{"role":"user","content":"hello"}`+"\n"), 0o600))
+	}
+	require.NoError(t, os.Chmod(filepath.Join(root, "profiles", "alpha", "sessions", "one.jsonl"), 0))
+	store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	provider, ok := parser.NewProvider(parser.AgentHermes, parser.ProviderConfig{
+		Roots: []string{filepath.Join(root, "profiles", "alpha", "sessions"), filepath.Join(root, "profiles", "beta", "sessions")}, Machine: "local",
+	})
+	require.True(t, ok)
+	capturer := rawcapture.New(store)
+	worker := NewWorker([]parser.Provider{provider}, capturer, NewAuditor(store, capturer, 16), nil)
+
+	require.NoError(t, worker.AuditAll(t.Context()))
+
+	assert.Equal(t, "capture skipped rejected sources", worker.CaptureWarning())
+}
+
 func TestWorkerReportsFailuresThatStopEverySource(t *testing.T) {
 	for name, planError := range map[string]error{
 		"no permission for the spool": &fs.PathError{Op: "open", Path: "spool", Err: fs.ErrPermission},
-		"failed cleanup":              errors.Join(parser.ErrInvalidRawCapturePlan, errors.New("checkpoint store failed")),
+		"failed cleanup":              errors.Join(fmt.Errorf("%w: %w", parser.ErrInvalidRawCapturePlan, rawsync.ErrInvalid), errors.New("checkpoint store failed")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			base, root := t.TempDir(), t.TempDir()

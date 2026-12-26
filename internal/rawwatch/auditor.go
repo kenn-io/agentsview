@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"reflect"
+	"slices"
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcapture"
@@ -118,7 +120,7 @@ func (a *Auditor) skipUnusableSource(source parser.SourceRef, identified bool, e
 		return false
 	}
 	switch {
-	case errors.Is(err, parser.ErrInvalidRawCapturePlan), errors.Is(err, rawsync.ErrInvalid):
+	case slices.ContainsFunc(sourceErrors, func(kind error) bool { return errors.Is(err, kind) }):
 	case errors.Is(err, fs.ErrPermission) && unreadable(source.DisplayPath):
 		// The spool folder can lack permission too, and that stops every source.
 	default:
@@ -132,6 +134,12 @@ func (a *Auditor) skipUnusableSource(source parser.SourceRef, identified bool, e
 	return true
 }
 
+// sourceErrors are the kinds of error that belong to one source.
+var sourceErrors = []error{parser.ErrInvalidRawCapturePlan, rawsync.ErrInvalid, rawcapture.ErrSourceUnreadable}
+
+// joinedErrors is the type that errors.Join returns, whose members have equal rank.
+var joinedErrors = reflect.TypeOf(errors.Join(fs.ErrInvalid))
+
 func severalErrors(err error) bool {
 	for {
 		joined, ok := errors.AsType[interface {
@@ -142,6 +150,10 @@ func severalErrors(err error) bool {
 			return false
 		}
 		members := joined.Unwrap()
+		if reflect.TypeOf(joined) != joinedErrors && slices.Contains(sourceErrors, members[0]) {
+			// fmt.Errorf("%w: %w") put the kind before its cause. That is one error.
+			members = members[len(members)-1:]
+		}
 		if len(members) != 1 {
 			return len(members) > 1
 		}

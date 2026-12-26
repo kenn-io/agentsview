@@ -354,7 +354,7 @@ func (p *hermesProvider) RawCaptureSourcesForChangedPath(ctx context.Context, re
 		}
 		seen[home] = true
 		plan, err := hermesRawCapturePlan(ctx, raw, p.Config.RawCaptureMaxEntries)
-		if errors.Is(err, ErrInvalidRawCapturePlan) {
+		if errors.Is(err, ErrInvalidRawCapturePlan) || errors.Is(err, fs.ErrPermission) {
 			// No source sends the event to the audit, which reports the
 			// rejected home as incomplete discovery.
 			return nil
