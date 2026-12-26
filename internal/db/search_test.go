@@ -706,12 +706,14 @@ func TestSearchReadOnlyUnfoldedSnippet(t *testing.T) {
 		require.Len(t, page.Results, 1)
 		assert.Contains(t, page.Results[0].Snippet, "<mark>Straße</mark>", query)
 	}
-	content, err := ro.SearchContent(t.Context(), ContentSearchFilter{
-		Pattern: "Straße", Mode: "fts", Sources: []string{"messages"}, IncludeOneShot: true,
-	})
-	require.NoError(t, err)
-	require.Len(t, content.Matches, 1)
-	assert.Contains(t, content.Matches[0].Snippet, "Straße")
+	for _, pattern := range []string{"Straße", "missing Straße", `"Straße"`, `"Straße" OR absent`} {
+		content, err := ro.SearchContent(t.Context(), ContentSearchFilter{
+			Pattern: pattern, Mode: "fts", Sources: []string{"messages"}, IncludeOneShot: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, content.Matches, 1)
+		assert.Contains(t, content.Matches[0].Snippet, "Straße", pattern)
+	}
 }
 
 func TestSearchPagedSnippetOutput(t *testing.T) {

@@ -54,12 +54,6 @@ func IsWordBreak(r rune) bool {
 	return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
 }
 
-// ExactSpan is Span for text that must appear as written.
-func ExactSpan(text, pattern string) (int, int, bool) {
-	start := strings.Index(text, pattern)
-	return start, start + len(pattern), start >= 0 && pattern != ""
-}
-
 // Targets returns the folded first word of every query form, for Words.
 func Targets(forms [][]string) []string {
 	var targets []string

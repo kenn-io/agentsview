@@ -1959,7 +1959,7 @@ func hydrateContentWordPage(
 		return nil, fmt.Errorf("closing word matches: %w", err)
 	}
 
-	targets := searchtext.Targets(q.forms)
+	targets := messageFTSTargets(messageFTSFold(ctx, tx.QueryRowContext), q.forms)
 	out := make([]ContentMatch, 0, len(picked))
 	for _, c := range picked {
 		fr, ok := byID[c.id]
@@ -2071,7 +2071,7 @@ func (db *DB) literalWordRows(ctx context.Context, tx *sql.Tx, f ContentSearchFi
 		batchArgs := args
 		batchArgs = append(batchArgs, scopeArgs...)
 		rows, err := scanContentRows(ctx, tx, fmt.Sprintf(query, predicate, filter.where, scope), append(batchArgs, offset+need-len(out)), func(body, _ string) string {
-			return f.ftsSnippet(body, q.terms[0])
+			return f.ftsSnippet(body, q.terms[0], searchtext.Span)
 		})
 		out = append(out, rows...)
 		return len(out) >= offset+need, err

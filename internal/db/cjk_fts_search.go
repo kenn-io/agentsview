@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kit/search/textmatch"
 
 	"go.kenn.io/agentsview/internal/searchtext"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type messageFTSQuery struct {
@@ -117,12 +118,22 @@ func messageFTSFold(ctx context.Context, row func(context.Context, string, ...an
 }
 
 // messageFTSSpan returns how to locate the text a messages_fts highlight
-// returns: a folded index returns folded text, an older one the text as stored.
+// returns: a folded index returns folded text, an older one the text as stored,
+// whose spellings only case folding may join.
 func messageFTSSpan(fold func(string) string) func(string, string) (int, int, bool) {
 	if fold("A") == "A" {
-		return searchtext.ExactSpan
+		return stringutil.CaseInsensitiveSpan
 	}
 	return searchtext.Span
+}
+
+// messageFTSTargets returns the folded first words of forms, or none for an older
+// index, which tells apart spellings folding joins, so stemSpan places its previews.
+func messageFTSTargets(fold func(string) string, forms [][]string) []string {
+	if fold("A") == "A" {
+		return nil
+	}
+	return searchtext.Targets(forms)
 }
 
 // cjkScripts routes text containing Han, Hangul, Hiragana, or Katakana to the

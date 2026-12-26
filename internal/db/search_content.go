@@ -1954,17 +1954,25 @@ func (db *DB) searchContentFTS(
 	args = append(args, matchArgs...)
 	args = append(args, scopeArgs...)
 	args = append(args, f.Limit+1, f.Cursor)
-	page, err := db.scanContentMatches(ctx, query, args, f.Limit, f.Cursor, func(body, hits string) string {
-		if expr != nil {
-			start, end := sqliteFTSSnippetRange(f.Pattern, body, expr, hits)
-			return f.BuildSnippet(body, start, end)
-		}
-		return f.ftsSnippet(body, ftsQuery.snippetTerm)
-	})
+	span := messageFTSSpan(messageFTSFold(ctx, db.getReader().QueryRowContext))
+	page, err := db.scanContentMatches(ctx, query, args, f.Limit, f.Cursor, f.ftsPreview(span, expr, ftsQuery.snippetTerm))
 	if err != nil {
 		return ContentSearchPage{}, classifyFTSError(err)
 	}
 	return page, nil
+}
+
+// ftsPreview builds each full-text row's snippet, locating operands with span.
+func (f ContentSearchFilter) ftsPreview(
+	span func(string, string) (int, int, bool), expr *FTSExpr, segmentedTerm string,
+) func(body, hits string) string {
+	return func(body, hits string) string {
+		if expr != nil {
+			start, end := sqliteFTSSnippetRange(f.Pattern, body, expr, hits, span)
+			return f.BuildSnippet(body, start, end)
+		}
+		return f.ftsSnippet(body, segmentedTerm, span)
+	}
 }
 
 // ftsSnippet builds the snippet for an FTS match. FTS matching is tokenized, so
@@ -1974,10 +1982,10 @@ func (db *DB) searchContentFTS(
 // phrase first keeps a phrase query ("foo bar") centered on the phrase rather
 // than on a stray earlier "foo". The approximation only affects snippet
 // centering, not redaction, which scans the full body.
-func (f ContentSearchFilter) ftsSnippet(body, segmentedTerm string) string {
-	start, end := ftsSnippetRange(f.Pattern, body, searchtext.Span)
+func (f ContentSearchFilter) ftsSnippet(body, segmentedTerm string, span func(string, string) (int, int, bool)) string {
+	start, end := ftsSnippetRange(f.Pattern, body, span)
 	if start == end && segmentedTerm != "" {
-		start, end, _ = searchtext.Span(body, segmentedTerm)
+		start, end, _ = span(body, segmentedTerm)
 	}
 	return f.BuildSnippet(body, start, end)
 }
@@ -2027,8 +2035,8 @@ func ftsSnippetRange(pattern, body string, span func(string, string) (int, int, 
 // in query order. SQLite matches stemmed tokens, so `"foo bar"` matches
 // "foo-bar" and "run" matches "running"; substring evaluation would then
 // follow a branch the row did not match.
-func sqliteFTSSnippetRange(pattern, body string, expr *FTSExpr, hits string) (int, int) {
-	if start, end, ok := ftsPhraseSpan(pattern, body, searchtext.Span); ok {
+func sqliteFTSSnippetRange(pattern, body string, expr *FTSExpr, hits string, span func(string, string) (int, int, bool)) (int, int) {
+	if start, end, ok := ftsPhraseSpan(pattern, body, span); ok {
 		return start, end
 	}
 	held := make(map[*FTSExpr]bool)
@@ -2036,7 +2044,7 @@ func sqliteFTSSnippetRange(pattern, body string, expr *FTSExpr, hits string) (in
 		held[t] = i < len(hits) && hits[i] == '1'
 	}
 	matched := expr.matchedTerms(func(t *FTSExpr) bool { return held[t] })
-	start, end, _ := firstFTSTermSpan(body, matched, searchtext.Span)
+	start, end, _ := firstFTSTermSpan(body, matched, span)
 	return start, end
 }
 
@@ -2906,7 +2914,7 @@ func (db *DB) enrichHybridMatches(
 	}
 
 	q, _ := contentWordsQuery(f.Pattern, messageFTSFold(ctx, db.getReader().QueryRowContext))
-	targets := searchtext.Targets(q.forms)
+	targets := messageFTSTargets(messageFTSFold(ctx, db.getReader().QueryRowContext), q.forms)
 	previewFilter := f
 	previewFilter.RevealSecrets = true
 	out := make([]ContentMatch, 0, len(merged))
