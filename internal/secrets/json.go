@@ -35,11 +35,49 @@ func RedactJSON(text string) string {
 	return redactJSON(text, false)
 }
 
+// jsonMember follows a decoder and holds the name of the object member whose
+// value was read last, or "" when that token was not a member's value.
+type jsonMember struct{ next, name string }
+
+func (m *jsonMember) read(dec *jsontext.Decoder, tok jsontext.Token) {
+	m.name, m.next = m.next, ""
+	if tok.Kind() != jsontext.KindString {
+		return
+	}
+	if kind, length := dec.StackIndex(dec.StackDepth()); kind == '{' && length%2 == 1 {
+		m.next = tok.String()
+	}
+}
+
+// credentialPrefix goes before a JSON value whose name says it is a credential,
+// so that rules that need a name read the value as they do in plain text. It
+// stands in for the real name, which can hold text that a rule matches.
+const credentialPrefix = `"secret":"`
+
+func namePrefix(name string) string {
+	if namesCredential(name) {
+		return credentialPrefix
+	}
+	return ""
+}
+
+// shiftMatches moves matches back by the n bytes of a prefix. No rule matches
+// credentialPrefix, so none starts inside it.
+func shiftMatches(matches []Match, n int) []Match {
+	for i := range matches {
+		matches[i].Start -= n
+		matches[i].End -= n
+	}
+	return matches
+}
+
 type jsonSecretStack struct {
 	inherited, keys []bool
+	member          jsonMember
 }
 
 func (s *jsonSecretStack) context(dec *jsontext.Decoder, tok jsontext.Token, secretKey bool) bool {
+	s.member.read(dec, tok)
 	depth := dec.StackDepth()
 	switch tok.Kind() {
 	case jsontext.KindBeginObject, jsontext.KindBeginArray:
@@ -109,7 +147,7 @@ func redactJSONBounded(text string, secretKey bool, bound int) (string, bool) {
 		context := stack.context(dec, tok, secretKey)
 		if tok.Kind() == '"' {
 			value := tok.String()
-			masked := redactJSONString(value, context)
+			masked := redactJSONString(stack.member.name, value, context)
 			if masked != value {
 				start := checked + strings.IndexByte(text[checked:end], '"')
 				quoted, err := jsontext.AppendQuote(nil, masked)
@@ -219,14 +257,15 @@ func decodedStringOffset(raw string, pos int) int {
 // holds a JSON object or array is masked as JSON, so escapes left after the
 // first decode cannot hide a key.
 func RedactJSONString(value string) string {
-	return redactJSONString(value, false)
+	return redactJSONString("", value, false)
 }
 
-func redactJSONString(value string, secretKey bool) string {
+func redactJSONString(name, value string, secretKey bool) string {
 	if looksLikeJSON(value) {
 		return redactJSON(value, secretKey)
 	}
-	return redactWithContext(value, secretKey)
+	prefix := namePrefix(name)
+	return redactSpans(value, shiftMatches(maskableSpans(prefix+value, secretKey), len(prefix)))
 }
 
 // looksLikeJSON reports whether a decoded string holds a JSON object or array.
@@ -291,6 +330,7 @@ func ScanField(location, text string, scan func(string) []Match) []Match {
 	}
 	dec := jsontext.NewDecoder(strings.NewReader(text), JSONScanOptions()...)
 	var matches []Match
+	var member jsonMember
 	for {
 		prev := int(dec.InputOffset())
 		tok, err := dec.ReadToken()
@@ -306,6 +346,7 @@ func ScanField(location, text string, scan func(string) []Match) []Match {
 			}
 			return matches
 		}
+		member.read(dec, tok)
 		if tok.Kind() != '"' {
 			continue
 		}
@@ -316,7 +357,8 @@ func ScanField(location, text string, scan func(string) []Match) []Match {
 		if looksLikeJSON(value) {
 			found = ScanField(location, value, scan)
 		} else {
-			found = scan(value)
+			prefix := namePrefix(member.name)
+			found = shiftMatches(scan(prefix+value), len(prefix))
 		}
 		// Matches are sorted by start but may overlap.
 		rawPos, decodedPos := 0, 0

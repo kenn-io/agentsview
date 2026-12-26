@@ -51,9 +51,14 @@ func Scan(text string) []Match {
 	}
 	kept := make([]Match, 0, len(raw))
 	denyFixtures := fixtureDenyEnabled.Load()
+	var reach span // of the candidates so far, the longest that ends last
 	for _, m := range raw {
 		if m.Confidence == ConfidenceCandidate {
-			if overlapsAny(m, defs) || containedInLongerCandidate(m, raw) {
+			contained := containsShorter(reach, m)
+			if m.End > reach.end {
+				reach = span{m.Start, m.End}
+			}
+			if contained || overlapsAny(m, defs) {
 				continue
 			}
 		}
@@ -136,26 +141,35 @@ func appendRuleMatches(out []Match, text string, r *rule) []Match {
 	if !hasPrefilter(text, r.prefilters) {
 		return out
 	}
-	for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
-		s, e := loc[0], loc[1]
-		if r.group > 0 {
-			gs, ge := loc[2*r.group], loc[2*r.group+1]
-			if gs < 0 {
-				continue
-			}
-			s, e = gs, ge
-		}
-		span := text[s:e]
-		if r.validate != nil && !r.validate(span) {
-			continue
-		}
+	find := r.find
+	if find == nil {
+		find = r.findAll
+	}
+	for _, sp := range find(text) {
 		out = append(out, Match{
 			Rule:       r.name,
 			Confidence: r.confidence,
-			Start:      s,
-			End:        e,
-			Redacted:   r.mask(span),
+			Start:      sp.start,
+			End:        sp.end,
+			Redacted:   r.mask(text[sp.start:sp.end]),
 		})
+	}
+	return out
+}
+
+// span is a byte range within a scanned text.
+type span struct{ start, end int }
+
+// findAll returns the spans of the non-overlapping matches of r.re in text
+// that pass r.validate.
+func (r *rule) findAll(text string) []span {
+	var out []span
+	for _, loc := range r.re.FindAllStringSubmatchIndex(text, -1) {
+		s, e := loc[2*r.group], loc[2*r.group+1]
+		if s < 0 || (r.validate != nil && !r.validate(text[s:e])) {
+			continue
+		}
+		out = append(out, span{s, e})
 	}
 	return out
 }
@@ -181,20 +195,13 @@ func overlapsAny(m Match, others []Match) bool {
 	return false
 }
 
-// containedInLongerCandidate reports whether m's span is fully contained in
-// another candidate with a strictly larger span. This drops a sub-span
-// finding (e.g. a JWT header segment matched as high-entropy) in favor of
-// the longer, more specific candidate.
-func containedInLongerCandidate(m Match, raw []Match) bool {
-	for _, o := range raw {
-		if o.Confidence != ConfidenceCandidate {
-			continue
-		}
-		if o.Start <= m.Start && o.End >= m.End && (o.Start < m.Start || o.End > m.End) {
-			return true
-		}
-	}
-	return false
+// containsShorter reports whether m lies within reach, the candidate before m
+// that ends last, and is shorter. This drops a sub-span finding (e.g. a JWT
+// header segment matched as high-entropy) in favor of the longer, more
+// specific candidate. Matches are sorted by Start and then longest first, so
+// every candidate that can contain m comes before it, and one pass finds it.
+func containsShorter(reach span, m Match) bool {
+	return reach.end > m.End || (reach.end == m.End && reach.start < m.Start)
 }
 
 // Redact returns text with every secret-shaped span replaced by a masked
@@ -233,19 +240,19 @@ func maskableSpans(text string, secretKey bool) []Match {
 	if escaped {
 		shadowMatches = scanMaskable(shadow)
 	}
-	type span struct{ start, end int }
 	rawSpans := make(map[span]bool, len(raw))
 	for _, m := range raw {
 		rawSpans[span{m.Start, m.End}] = true
 	}
+	shadowSpans := make(map[span]Match, len(shadowMatches))
+	for _, sm := range slices.Backward(shadowMatches) {
+		shadowSpans[span{sm.Start, sm.End}] = sm // the first match of a span wins
+	}
 	kept := raw[:0]
 	for _, m := range raw {
 		benign := benignReference(text, m, secretKey)
-		for _, sm := range shadowMatches {
-			if m.Start == sm.Start && m.End == sm.End {
-				benign = benign && benignReference(shadow, sm, secretKey)
-				break
-			}
+		if sm, ok := shadowSpans[span{m.Start, m.End}]; ok {
+			benign = benign && benignReference(shadow, sm, secretKey)
 		}
 		if !benign {
 			kept = append(kept, m)
@@ -331,11 +338,11 @@ func redactSpans(text string, raw []Match) string {
 	if len(raw) == 0 {
 		return text
 	}
-	type span struct {
+	type masked struct {
 		start, end int
 		rep        string
 	}
-	spans := make([]span, 0, len(raw))
+	spans := make([]masked, 0, len(raw))
 	for _, m := range raw {
 		n := len(spans)
 		if n > 0 && m.Start < spans[n-1].end {
@@ -347,7 +354,7 @@ func redactSpans(text string, raw []Match) string {
 			// Span contained within existing: keep existing rep intact.
 			continue
 		}
-		spans = append(spans, span{m.Start, m.End, m.Redacted})
+		spans = append(spans, masked{m.Start, m.End, m.Redacted})
 	}
 	var b strings.Builder
 	prev := 0
