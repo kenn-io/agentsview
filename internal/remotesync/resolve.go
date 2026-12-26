@@ -1625,12 +1625,32 @@ func isAbsRemotePath(p string) bool {
 	return len(p) >= 3 && p[1] == ':' && (p[2] == '/' || p[2] == '\\')
 }
 
-// Match paths without stat: a listed WAL can disappear before the delta request.
+// homeSessionEntries lists what remote sync takes from an agent home that holds
+// more than sessions. A name in dirs stands for its whole tree, and database is
+// taken with its companions.
+type homeSessionEntries struct {
+	dirs     []string
+	database string
+}
+
+var sessionEntriesByAgent = map[parser.AgentType]homeSessionEntries{
+	parser.AgentCopilot:  {dirs: []string{"session-state"}, database: "session-store.db"},
+	parser.AgentReasonix: {dirs: []string{"sessions", "archive", "projects"}},
+	parser.AgentShelley:  {database: "shelley.db"},
+}
+
+// sessionEntry reports whether remote sync takes the entry at path. It matches
+// names without stat: a listed WAL can disappear before the delta request.
 func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
-	switch agent {
-	case parser.AgentGemini, parser.AgentOpenCode, parser.AgentAntigravity, parser.AgentAntigravityCLI:
-	default:
-		return true
+	entries, isHome := sessionEntriesByAgent[agent]
+	if !isHome {
+		switch agent {
+		case parser.AgentGemini, parser.AgentAntigravity, parser.AgentAntigravityCLI,
+			parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate,
+			parser.AgentOpenClaw, parser.AgentQClaw, parser.AgentPositron:
+		default:
+			return true
+		}
 	}
 	rel, err := filepath.Rel(root, path)
 	if err != nil {
@@ -1640,15 +1660,28 @@ func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 		return dir
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
+	inside := dir || len(parts) > 1
 	switch agent {
 	case parser.AgentGemini:
 		return parser.GeminiSessionEntry(parts, dir)
-	case parser.AgentOpenCode:
+	case parser.AgentAntigravity, parser.AgentAntigravityCLI:
+		return parser.AntigravitySessionEntry(agent, parts[0], inside)
+	case parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate:
 		if parts[0] == "storage" {
-			return dir || len(parts) > 1
+			return inside
 		}
-		return len(parts) == 1 && !dir && parser.OpenCodeDatabaseEntry(parts[0])
+		if len(parts) == 1 && !dir && parser.OpenCodeFormatDatabaseEntry(agent, parts[0]) {
+			return true
+		}
+		return agent == parser.AgentIcodemate && parser.IcodemateCLISessionEntry(parts, dir)
+	case parser.AgentOpenClaw, parser.AgentQClaw:
+		return parser.ClawSessionEntry(agent, parts, dir)
+	case parser.AgentPositron:
+		return parser.PositronSessionEntry(parts, dir)
 	default:
-		return parser.AntigravitySessionEntry(agent, parts[0], dir || len(parts) > 1)
+		if slices.Contains(entries.dirs, parts[0]) {
+			return inside
+		}
+		return len(parts) == 1 && !dir && entries.database != "" && parser.SQLiteMainName(parts[0]) == entries.database
 	}
 }

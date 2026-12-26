@@ -200,6 +200,30 @@ func openClawSQLiteDBPath(root, agentID string) string {
 	return filepath.Join(root, agentID, "agent", openClawSQLiteDBName)
 }
 
+// ClawSessionEntry reports whether an entry below the agents folder of OpenClaw or
+// QClaw holds sessions: a transcript in <agent>/sessions/ or, for OpenClaw, the
+// session database in <agent>/agent/.
+func ClawSessionEntry(agent AgentType, parts []string, dir bool) bool {
+	if len(parts) > 3 || !IsValidSessionID(parts[0]) {
+		return false
+	}
+	if len(parts) < 3 {
+		return dir && (len(parts) == 1 || parts[1] == "sessions" || parts[1] == "agent" && agent == AgentOpenClaw)
+	}
+	if dir {
+		return false
+	}
+	name := parts[2]
+	switch {
+	case parts[1] == "sessions" && agent == AgentQClaw:
+		return IsQClawSessionFile(name) && IsValidSessionID(QClawSessionID(name))
+	case parts[1] == "sessions":
+		return IsOpenClawSessionFile(name) && IsValidSessionID(OpenClawSessionID(name))
+	default:
+		return parts[1] == "agent" && agent == AgentOpenClaw && SQLiteMainName(name) == openClawSQLiteDBName
+	}
+}
+
 func openClawSQLiteClassifyPath(
 	root, path string, allowMissing bool,
 ) (multiSessionMatch, bool) {
