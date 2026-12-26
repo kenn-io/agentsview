@@ -2,8 +2,10 @@ package server_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -266,6 +268,54 @@ func TestFrictionListRoutes(t *testing.T) {
 			assert.Equal(t, tt.next, body["next_cursor"])
 		})
 	}
+}
+
+func TestFrictionRoutesMaskSecrets(t *testing.T) {
+	te := setup(t)
+	const date = "2026-09-14"
+	text := "denied for " + exportFakeAWSKey
+	snap := review.Snapshot{Timezone: "UTC", RulesVersion: friction.RulesVersion, Date: date, Signals: []friction.Signal{{
+		Kind: friction.KindError, SubjectID: "claude:s1", SubjectKind: friction.SubjectSession,
+		Detector: "error", ToolName: "Bash", Text: text, Evidence: text, Ordinal: new(0),
+	}, {
+		Kind: friction.KindDiagnostic, SubjectID: "diagnostic:1", SubjectKind: friction.SubjectDiagnostic,
+		Label: "worker", Text: text,
+	}}}
+	raw, err := review.EncodeSnapshot(snap)
+	require.NoError(t, err)
+	require.NoError(t, te.db.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+		Date: date, Timezone: "UTC", RulesVersion: friction.RulesVersion, Revision: 1, SnapshotJSON: raw,
+		SummaryJSON: friction.RenderSummaryJSON(snap.DigestSnapshot), Markdown: friction.RenderMarkdown(snap.DigestSnapshot),
+		MarkdownSHA256: "stored", RunID: "run",
+	}, nil, frictionTestPatterns(snap.Signals, date)))
+	dbtest.SeedSession(t, te.db, "claude:s1", "project-a", func(s *db.Session) { s.FirstMessage = &text })
+	require.NoError(t, te.db.RenameSession(t.Context(), "claude:s1", &text))
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "claude:s1", Role: "assistant", HasToolUse: true,
+		ToolCalls: []db.ToolCall{{SessionID: "claude:s1", ToolName: "Bash", Category: "Bash"}},
+	}}))
+	require.NoError(t, te.db.UpdateSessionSignals(t.Context(), "claude:s1", db.SessionSignalUpdate{Friction: &db.SessionFrictionUpdate{
+		RulesVersion: friction.RulesVersion, Hash: "h", Findings: []db.FrictionFinding{{
+			SessionID: "claude:s1", Kind: "error", Detector: "error", ToolName: "Bash", Fingerprint: "fl1:x",
+			MessageOrdinal: new(0), CallIndex: new(0),
+			Text: text, Evidence: text, Title: text, RulesVersion: friction.RulesVersion,
+		}},
+	}}))
+
+	for path, places := range map[string]int{
+		"digests/" + date:         8, // error text, evidence, title, and pattern; session name and preview; diagnostic, twice
+		"digests/" + date + "/md": 2, "findings": 3, "groups": 1, "patterns": 1,
+	} {
+		w := te.get(t, "/api/v1/friction/"+path)
+		assertStatus(t, w, http.StatusOK)
+		assert.NotContains(t, w.Body.String(), exportFakeAWSKey, path)
+		assert.Equal(t, places, strings.Count(w.Body.String(), "AKIA…PLJM"), path)
+	}
+	digest := decode[struct {
+		MarkdownSHA256 string `json:"markdown_sha256"`
+	}](t, te.get(t, "/api/v1/friction/digests/"+date))
+	md := te.get(t, "/api/v1/friction/digests/"+date+"/md").Body.Bytes()
+	assert.Equal(t, fmt.Sprintf("%x", sha256.Sum256(md)), digest.MarkdownSHA256)
 }
 
 func TestFrictionRunRoute(t *testing.T) {

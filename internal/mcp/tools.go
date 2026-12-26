@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/servicehttp"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -515,7 +516,7 @@ func toSessionRow(s db.Session) sessionRow {
 	if name == "" {
 		name = strval(s.FirstMessage)
 	}
-	name, _ = truncate(name, nameMaxChars)
+	name, _ = truncate(secrets.Redact(name), nameMaxChars)
 	return sessionRow{
 		SessionID:        s.ID,
 		WebURL:           s.WebURL,

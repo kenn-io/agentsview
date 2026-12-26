@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/kit/textcut"
 )
@@ -316,8 +318,8 @@ func frictionSignalItems(sigs []friction.Signal, base string) []frictionSignal {
 		item := frictionSignal{
 			Kind: string(sig.Kind), Detector: sig.Detector, SubjectID: sig.SubjectID,
 			SubjectKind: cmp.Or(sig.SubjectKind, friction.SubjectSession),
-			Title:       sig.Title(), Fingerprint: sig.Fingerprint(), Text: sig.Text,
-			ToolName: sig.ToolName, Label: sig.Label, Evidence: sig.Evidence,
+			Title:       secrets.Redact(sig.Title()), Fingerprint: sig.Fingerprint(), Text: secrets.Redact(sig.Text),
+			ToolName: sig.ToolName, Label: secrets.Redact(sig.Label), Evidence: secrets.Redact(sig.Evidence),
 			MessageOrdinal: sig.Ordinal, CallIndex: sig.CallIndex,
 			Seat: sig.Dims.Seat, Agent: sig.Dims.Agent, Machine: sig.Dims.Machine,
 			Persona: sig.Dims.Persona, Channel: sig.Dims.Channel,
@@ -364,10 +366,10 @@ func (s *Server) frictionSessions(
 		}
 		info := frictionSession{Agent: sess.Agent, Project: sess.Project}
 		if sess.DisplayName != nil {
-			info.DisplayName = *sess.DisplayName
+			info.DisplayName = secrets.Redact(*sess.DisplayName)
 		}
 		if sess.FirstMessage != nil {
-			info.FirstMessage = textcut.PrefixBytes(*sess.FirstMessage, frictionSessionPreviewBytes)
+			info.FirstMessage = textcut.PrefixBytes(secrets.Redact(*sess.FirstMessage), frictionSessionPreviewBytes)
 		}
 		out[id] = info
 	}
@@ -414,7 +416,7 @@ func frictionPatternItems(rows []db.FrictionPattern) []frictionPatternItem {
 	out := make([]frictionPatternItem, 0, len(rows))
 	for _, p := range rows {
 		out = append(out, frictionPatternItem{
-			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: p.Title,
+			Fingerprint: p.Fingerprint, Kind: p.Kind, Title: secrets.Redact(p.Title),
 			FirstSeenDate: p.FirstSeenDate, LastSeenDate: p.LastSeenDate,
 			OccurrenceCount: p.OccurrenceCount, SessionCount: p.SessionCount,
 			LastSubjectID: p.LastSubjectID, LastOrdinal: p.LastOrdinal,
@@ -503,11 +505,15 @@ func (s *Server) humaGetFrictionDigest(
 		Date: d.Date, Timezone: d.Timezone, RulesVersion: d.RulesVersion,
 		BuiltAt: d.BuiltAt.UTC(), Revision: d.Revision, SessionsScanned: d.SessionsScanned,
 		SessionsSkipped: snap.SessionsSkipped,
-		MarkdownSHA256:  d.MarkdownSHA256, Summary: summary,
+		MarkdownSHA256:  fmt.Sprintf("%x", sha256.Sum256(maskedFrictionMarkdown(d))), Summary: summary,
 		Signals:     frictionSignalItems(snap.Signals, s.frictionPublicURL()),
 		P0Alerts:    frictionP0AlertItems(snap.P0Alerts),
 		Patterns:    frictionPatternItems(patterns),
 		Diagnostics: friction.GroupDiagnostics(snap.Signals),
+	}
+	for i := range resp.Diagnostics {
+		resp.Diagnostics[i].Source = secrets.Redact(resp.Diagnostics[i].Source)
+		resp.Diagnostics[i].Message = secrets.Redact(resp.Diagnostics[i].Message)
 	}
 	resp.Sessions, err = s.frictionSessions(ctx, snap.DigestSnapshot)
 	if err != nil {
@@ -517,6 +523,12 @@ func (s *Server) humaGetFrictionDigest(
 		resp.WebURL = friction.DigestURL(base, d.Date)
 	}
 	return &jsonOutput[frictionDigestResponse]{Body: resp}, nil
+}
+
+// maskedFrictionMarkdown is the digest text that readers get. Rendering masks
+// each text; this also covers digests saved before it did.
+func maskedFrictionMarkdown(d *db.FrictionDigest) []byte {
+	return []byte(secrets.Redact(string(d.Markdown)))
 }
 
 func (s *Server) humaFrictionDigestMarkdown(
@@ -530,7 +542,7 @@ func (s *Server) humaFrictionDigestMarkdown(
 		ContentType:        "text/markdown; charset=utf-8",
 		ContentDisposition: fmt.Sprintf(`inline; filename="friction-log-%s.md"`, d.Date),
 		NoSniff:            "nosniff",
-		Body:               d.Markdown,
+		Body:               maskedFrictionMarkdown(d),
 	}, nil
 }
 
@@ -559,6 +571,7 @@ func (s *Server) humaListFrictionFindings(
 	}
 	out := make([]frictionFindingItem, 0, len(rows))
 	for _, r := range rows {
+		r = r.Masked()
 		out = append(out, frictionFindingItem{
 			SessionID: r.SessionID, Kind: r.Kind, Detector: r.Detector,
 			MessageOrdinal: r.MessageOrdinal, CallIndex: r.CallIndex,
@@ -591,6 +604,9 @@ func (s *Server) humaListFrictionErrorGroups(
 	}
 	if err != nil {
 		return nil, frictionStoreError("list friction error groups", err)
+	}
+	for i := range groups {
+		groups[i].Title = secrets.Redact(groups[i].Title)
 	}
 	return &jsonOutput[frictionErrorGroupsResponse]{Body: frictionErrorGroupsResponse{Groups: groups}}, nil
 }
