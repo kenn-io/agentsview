@@ -1528,6 +1528,10 @@ files. Database rows follow the selected archive content policy.
 Uploading a file with no Claude Code messages, such as an empty file or a Codex
 session, returns `400 Bad Request` and saves nothing.
 
+An upload can replace an earlier upload of the same session. When the archive
+already has the session from another source, such as this machine's own agent
+folder, the upload returns `409 Conflict` and changes nothing.
+
 Replacing an existing session with fewer messages returns `409 Conflict` without
 changing the stored transcript. To allow an intentional shorter rewrite, add
 `allow_shorter=true` to the upload query.

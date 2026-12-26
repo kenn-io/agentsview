@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -61,8 +63,13 @@ type SessionBatchWrite struct {
 	CompleteStoredRows bool
 	// RejectMessageCountDecrease prevents full replacement with fewer messages.
 	RejectMessageCountDecrease bool
-	Checkpoint                 *ParserCheckpoint
-	CheckpointBlobs            *ParserCheckpointBlobs
+	// ReplaceOnlyUnder, when set, keeps a stored session whose source file is not
+	// in this folder. An upload names its folder here, so it replaces an earlier
+	// upload but never a session that comes from another source.
+	// WriteSessionBatchAtomic checks it.
+	ReplaceOnlyUnder string
+	Checkpoint       *ParserCheckpoint
+	CheckpointBlobs  *ParserCheckpointBlobs
 	// ClaudeSubagentSources changes local provenance with the message write.
 	// Nil leaves provenance unchanged; appends retain earlier contributors.
 	ClaudeSubagentSources []string
@@ -144,6 +151,50 @@ func (e *SessionWouldShortenError) Error() string {
 		"session %q would shrink from %d to %d messages",
 		e.SessionID, e.ExistingMessages, e.IncomingMessages,
 	)
+}
+
+// SessionFromOtherSourceError reports a stored session that ReplaceOnlyUnder kept.
+type SessionFromOtherSourceError struct{ SessionID string }
+
+func (e *SessionFromOtherSourceError) Error() string {
+	return fmt.Sprintf("session %q comes from another source", e.SessionID)
+}
+
+func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWrite) error {
+	if write.ReplaceOnlyUnder == "" {
+		return nil
+	}
+	var stored sql.NullString
+	err := tx.QueryRowContext(ctx, "SELECT file_path FROM sessions WHERE id = ? AND deleted_at IS NULL", write.Session.ID).Scan(&stored)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading source of session %s: %w", write.Session.ID, err)
+	}
+	if !uploadedInto(write.ReplaceOnlyUnder, stored.String) {
+		return &SessionFromOtherSourceError{SessionID: write.Session.ID}
+	}
+	return nil
+}
+
+// uploadedInto reports whether file is <dir>/<project>/<name>. The archive keeps
+// absolute paths, so dir can have another spelling, or its former place when the
+// data folder was moved.
+func uploadedInto(dir, file string) bool {
+	if rel, err := filepath.Rel(dir, file); err == nil && filepath.IsLocal(rel) {
+		return true
+	}
+	storedDir := filepath.Dir(filepath.Dir(file))
+	if filepath.Base(storedDir) != filepath.Base(dir) {
+		return false
+	}
+	stored, err := os.Stat(storedDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	current, currentErr := os.Stat(dir)
+	return err == nil && currentErr == nil && os.SameFile(stored, current)
 }
 
 // SessionBatchResult summarizes a WriteSessionBatch call.
@@ -361,6 +412,15 @@ func (db *DB) WriteSessionBatchAtomic(ctx context.Context,
 	var pendingRecallRevocations recallEvidenceRevocationEvents
 	var writtenUsageIDs []string
 
+	// First for all sessions, because a write also saves images to disk, which a
+	// rollback does not remove.
+	for _, write := range writes {
+		if err := checkReplaceOnlyUnder(ctx, tx, write); err != nil {
+			result.FailedSessions++
+			result.Errors = append(result.Errors, err)
+			return result, err
+		}
+	}
 	for i, write := range writes {
 		sanitized, err := sanitizeSessionBatchWriteContext(ctx, write)
 		var messagesWritten int
