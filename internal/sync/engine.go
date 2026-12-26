@@ -13530,14 +13530,17 @@ func (e *Engine) reconcileProviderHistoryContext(
 				}
 			}
 		case parser.AgentVSCopilot:
-			stored, err := e.db.GetSessionFull(
-				ctx, candidate.Session.ID,
-			)
-			if err == nil && stored != nil {
-				messages, messagesErr := e.db.GetAllMessages(
-					ctx, candidate.Session.ID,
-				)
-				if messagesErr == nil && len(messages) > 0 {
+			store := e.historyStore()
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil {
+				messages, err := store.GetAllMessages(ctx, candidate.Session.ID)
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if len(messages) > 0 {
 					prior = &ingest.PriorSession{
 						Session: *stored, Messages: messages,
 					}
