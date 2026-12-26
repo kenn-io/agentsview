@@ -147,3 +147,67 @@ func TestCodexForkMatchedContextSurvivesResolvedRefreshes(t *testing.T) {
 		}
 	}
 }
+
+// A child can name another parent after its file was rewritten. The archived
+// messages then carry turn numbers of the former parent.
+func TestCodexForkChangedParentKeepsMessages(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []int64{1, 1 << 30} {
+		t.Run(fmt.Sprintf("stage=%d", stage), func(t *testing.T) {
+			t.Parallel()
+			e, d, cp, _, meta := forkReviewEngine(t, stage, parser.AgentCodex)
+			id := "codex:" + forkReviewChild
+			body := testjsonl.JoinJSONL(
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "turn-1", forkReviewTime),
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "turn-2", forkReviewTime),
+				testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime),
+				testjsonl.CodexMsgJSON("assistant", "first answer", forkReviewTime),
+			)
+			require.NoError(t, os.WriteFile(cp, []byte(meta+body), 0o600))
+			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+
+			const other = "33333333-3333-4333-8333-333333333333"
+			changed := testjsonl.JoinJSONL(
+				testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, other, "/work/project", "user", forkReviewTime),
+				testjsonl.CodexTurnContextJSON("gpt-5", forkReviewTime),
+				testjsonl.CodexMsgJSON("assistant", "second answer", forkReviewTime),
+			)
+			require.NoError(t, os.WriteFile(cp, []byte(changed), 0o600))
+			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+			assert.ElementsMatch(t, []string{"first answer", "second answer"}, messageContents(t, d, id))
+		})
+	}
+}
+
+func TestCodexForkChangedParentCountsUsageOnce(t *testing.T) {
+	t.Parallel()
+	for _, stage := range []int64{1, 1 << 30} {
+		t.Run(fmt.Sprintf("stage=%d", stage), func(t *testing.T) {
+			t.Parallel()
+			e, d, cp, pp, _ := forkReviewEngine(t, stage, parser.AgentCodex)
+			id := "codex:" + forkReviewChild
+			body := testjsonl.JoinJSONL(
+				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "child-turn", forkReviewTime),
+				testjsonl.CodexMsgJSON("assistant", "child answer", forkReviewTime),
+				testjsonl.CodexTokenCountJSON(forkReviewTime, 20, 5, 0),
+			)
+			write := func(path, content string) {
+				t.Helper()
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			}
+			const missing = "33333333-3333-4333-8333-333333333333"
+			write(cp, testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, missing, "/work/project", "user", forkReviewTime))+body)
+			require.Equal(t, 1, e.SyncAll(t.Context(), nil).Deferred)
+
+			write(pp, testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(forkReviewParent, "/work/project", "user", forkReviewTime)))
+			write(cp, testjsonl.JoinJSONL(testjsonl.CodexForkedSessionMetaJSON(forkReviewChild, forkReviewParent, "/work/project", "user", forkReviewTime))+body)
+			require.NoError(t, e.TrySyncSessionWithSubagentsContext(t.Context(), id))
+
+			assert.Equal(t, []string{"child answer"}, messageContents(t, d, id))
+			usage, err := d.GetSessionUsage(t.Context(), id, true)
+			require.NoError(t, err)
+			require.NotNil(t, usage)
+			assert.Equal(t, 5, usage.TotalOutputTokens)
+		})
+	}
+}
