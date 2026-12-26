@@ -129,6 +129,11 @@ func PatchToolCallRowsWithContentFailures(
 				rows[index].ContentFailure = verdict.Failure
 				rows[index].ContentFailureKnown = true
 				rows[index].ContentOutcome = signals.ToolOutcome(verdict.Outcome)
+				// Staged rows carry placeholder content, so only the verdict
+				// knows that a completed Codex patch result reports a failure.
+				if rows[index].EventStatus == "completed" && rows[index].ContentOutcome == signals.ToolOutcomeErrored {
+					rows[index].EventStatus = "errored"
+				}
 			}
 			index++
 		}

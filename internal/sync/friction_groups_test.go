@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,19 +83,18 @@ func TestFrictionGroupsBackfillFromSavedTranscript(t *testing.T) {
 func TestFrictionGroupsFromCodexPatchWallTime(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	day := filepath.Join(root, "2026", "07", "08")
+	day := filepath.Join(root, "2024", "01", "01")
 	require.NoError(t, os.MkdirAll(day, 0o755))
-	const start = "2026-07-08T03:20:43Z"
-	const call = `{"timestamp":"2026-07-08T03:20:43.339Z","type":"response_item","payload":{"type":"custom_tool_call","status":"completed","call_id":"call_abc","name":"apply_patch","input":"*** Begin Patch\n*** Update File: sample.txt\n@@\n-original\n+changed\n*** End Patch"}}`
-	const output = `{"timestamp":"2026-07-08T03:20:43.376Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_abc","output":%q}}`
-	const failed = "Exit code: 1\nWall time: %s seconds\nOutput:\nFailed to write file /workspace/sample.txt\n"
-	const succeeded = "Exit code: 0\nWall time: 0 seconds\nOutput:\nSuccess. Updated the following files:\nM sample.txt\n"
+	const start = "2024-01-01T10:00:00Z"
+	failed := func(seconds string) string {
+		return strings.Replace(codexPatchWriteFailed, "0.1 seconds", seconds+" seconds", 1)
+	}
 	var ids, paths []string
-	for i, text := range []string{fmt.Sprintf(failed, "0"), fmt.Sprintf(failed, "0.03"), succeeded} {
+	for i, text := range []string{failed("0"), failed("0.03"), codexPatchWriteOK} {
 		id := fmt.Sprintf("a0000000-0000-7000-8000-00000000000%d", i)
-		name := filepath.Join(day, "rollout-2026-07-08T03-20-43-"+id+".jsonl")
+		name := filepath.Join(day, "rollout-2024-01-01T10-00-00-"+id+".jsonl")
 		lines := testjsonl.JoinJSONL(testjsonl.CodexSessionMetaJSON(id, "/workspace", "user", start),
-			testjsonl.CodexMsgJSON("user", "apply the patch", start), call, fmt.Sprintf(output, text))
+			testjsonl.CodexMsgJSON("user", "apply the patch", start), codexPatchCallLine(0), codexPatchOutputLine(0, text))
 		require.NoError(t, os.WriteFile(name, []byte(lines), 0o600))
 		ids = append(ids, "codex:"+id)
 		paths = append(paths, name)

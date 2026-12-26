@@ -63,7 +63,7 @@ func ComputeSessionFriction(
 					}
 				}
 			}
-			groupKey = frictionErrorGroupKey(s.Agent, sig, toolCalls)
+			groupKey = frictionErrorGroupKey(sig, toolCalls)
 			sig.Text = friction.TruncateWithMarker(
 				sig.Text, friction.MaxErrorMessageLength,
 			)
@@ -98,7 +98,7 @@ func ComputeSessionFriction(
 // frictionErrorGroupKey checks the same projected call the detector selected.
 // In particular, a result event without text can make the detector fall back
 // to a display summary; that summary may belong to an earlier update.
-func frictionErrorGroupKey(agent string, sig friction.Signal, calls map[int][]db.ToolCall) *string {
+func frictionErrorGroupKey(sig friction.Signal, calls map[int][]db.ToolCall) *string {
 	if sig.Ordinal == nil || sig.CallIndex == nil {
 		return nil
 	}
@@ -125,7 +125,7 @@ func frictionErrorGroupKey(agent string, sig friction.Signal, calls map[int][]db
 	if text != sig.Text || length > len(text) {
 		return nil
 	}
-	if key := friction.ErrorGroupKey(agent, call.ToolName, source, text); key != "" {
+	if key := friction.ErrorGroupKey(call.ToolName, source, text); key != "" {
 		return new(key)
 	}
 	return nil

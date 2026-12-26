@@ -523,8 +523,9 @@ func TestStaleFrictionSessions(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.replaceSessionFriction(ctx, "b", nil,
 		friction.RulesVersion, FrictionHash(nil, friction.RulesVersion)))
+	// Text order puts friction-v9 above friction-v10; older rules are still stale.
 	require.NoError(t, d.replaceSessionFriction(ctx, "c", nil,
-		"friction-v1", FrictionHash(nil, "friction-v1")))
+		"friction-v9", FrictionHash(nil, "friction-v9")))
 	require.NoError(t, d.replaceSessionFriction(ctx, "c-skipped", nil,
 		"friction-v1:skipped", FrictionHash(nil, "friction-v1:skipped")))
 	insertSession(t, d, "skipped", "proj")
@@ -535,8 +536,7 @@ func TestStaleFrictionSessions(t *testing.T) {
 	current, err := strconv.Atoi(strings.TrimPrefix(friction.RulesVersion, "friction-v"))
 	require.NoError(t, err)
 	next := "friction-v" + strconv.Itoa(current+1)
-	// Text order puts friction-v10 below friction-v7; newer rules still win.
-	for _, newer := range []string{"friction-v10", "friction-v10:skipped", next} {
+	for _, newer := range []string{"friction-v100", "friction-v100:skipped", next} {
 		insertSession(t, d, newer, "proj")
 		require.NoError(t, d.replaceSessionFriction(ctx, newer, nil,
 			newer, FrictionHash(nil, newer)))
