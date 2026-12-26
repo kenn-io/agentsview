@@ -2,6 +2,7 @@ package parser
 
 import (
 	"io"
+	"path/filepath"
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
@@ -27,6 +28,20 @@ func newZstdStreamDecoder(src io.Reader) (*zstd.Decoder, error) {
 		zstd.WithDecoderMaxMemory(zstdDecoderMaxMemory),
 		zstd.WithDecoderMaxWindow(zstdDecoderMaxWindow),
 	)
+}
+
+// DecodeSource returns the text of a provider source file: decoded when path
+// names a zstd file, as Codex (.zst) and DeepSeek Harness (.zstd) write, and src
+// itself otherwise. Closing the result does not close src.
+func DecodeSource(path string, src io.Reader) (io.ReadCloser, error) {
+	if ext := filepath.Ext(path); ext != ".zst" && ext != ".zstd" {
+		return io.NopCloser(src), nil
+	}
+	decoder, err := newZstdStreamDecoder(src)
+	if err != nil {
+		return nil, err
+	}
+	return decoder.IOReadCloser(), nil
 }
 
 // zstdBlobDecoder is shared by in-memory DecodeAll callers. Its default
