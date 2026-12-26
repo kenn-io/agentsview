@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -36,6 +37,13 @@ func newDBImageCommand(
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !images {
 				return fmt.Errorf("db %s requires --images", name)
+			}
+			// An unset script variable must not widen the selection to everything.
+			if cmd.Flags().Changed("project") && project == "" {
+				return errors.New("--project must not be empty")
+			}
+			if cmd.Flags().Changed("before") && before == "" {
+				return errors.New("--before must not be empty")
 			}
 			jsonOutput := outputFormat(cmd) == "json"
 			if jsonOutput && !yes && !dryRun {

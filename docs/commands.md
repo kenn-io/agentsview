@@ -1392,6 +1392,9 @@ agentsview db strip --images [flags]
 | `--yes`     | `false` | Skip confirmation                                                                                                    |
 | `--format`  | `human` | Use `json` for machine-readable output                                                                               |
 
+Strip refuses an empty `--project` or `--before`, such as one from an unset
+shell variable.
+
 Applying in JSON mode requires `--yes`. Both `--dry-run` and a declined
 confirmation leave the archive unchanged. The reported stored-content bytes and
 decoded image bytes measure content size, not reclaimed disk space.
