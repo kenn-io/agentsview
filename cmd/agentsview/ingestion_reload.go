@@ -57,6 +57,8 @@ type daemonIngestion struct {
 	syncInterval agentsync.IntervalOverride
 	// attached drains configured archive sources after an idle pause.
 	attached *archivesource.Manager
+	// rawSync uploads from the same session folders. Nil when it is off.
+	rawSync *daemonRawSync
 	// scheduled runs the periodic reconciliation pass. A pause that skipped
 	// one runs it when the pause ends.
 	scheduled func(context.Context)
@@ -857,6 +859,11 @@ func (d *daemonIngestion) applySaved() {
 				oldLive.stop()
 			}
 		})
+	}
+
+	if sourcesChanged {
+		// Last, because it waits for a running capture to stop.
+		d.rawSync.Reload(next)
 	}
 
 	log.Printf("applied session provider settings: disabled=%v",
