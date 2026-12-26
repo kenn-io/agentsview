@@ -319,9 +319,9 @@ automated, secret-bearing, and project-excluded sessions.
    that can't extract, such as an embedding model, fails here. Recall turns on
    only after this check passes.
 1. Turn on **Turn on Recall**. AgentsView saves `[recall.extract]`, restarts
-   itself, and the Recall page then shows extraction progress. Select **Refresh**
-   to update it. Where AgentsView can't restart itself,
-   Settings says to restart it the way you started it.
+   itself, and the Recall page then shows extraction progress. Select
+   **Refresh** to update it. Where AgentsView can't restart itself, Settings
+   says to restart it the way you started it.
 
 While Recall is on, change a field, check the model with **Test**, and select
 **Save** to apply it. Changing the model later builds a new generation of
@@ -419,8 +419,9 @@ Set `projects` to include only the listed projects, or set `exclude_projects` to
 skip the listed projects. Use at most one nonempty list under
 `[recall.extract]`. With both lists empty or omitted, every project can be
 considered. As with `[pg]` in `config.toml`, names match the session's current
-project exactly, including case and whitespace. Run `agentsview project list` to
-check the labels.
+project exactly, including case and whitespace. A name with a hyphen also
+matches the label with an underscore that import gives it, so `private-notes`
+covers `private_notes`. Run `agentsview project list` to check the labels.
 
 ```toml
 [recall.extract]

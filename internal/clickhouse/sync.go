@@ -148,8 +148,8 @@ func New(
 		target:          target,
 		local:           local,
 		machine:         machine,
-		projects:        append([]string(nil), opts.Projects...),
-		excludeProjects: append([]string(nil), opts.ExcludeProjects...),
+		projects:        db.ProjectFilterNames(opts.Projects),
+		excludeProjects: db.ProjectFilterNames(opts.ExcludeProjects),
 		vectorSource:    opts.VectorSource,
 		conn:            conn,
 		archiveID:       archiveID,
@@ -294,7 +294,9 @@ func ReadStatus(
 	sessionSQL := `SELECT COUNT(*) FROM sessions`
 	messageSQL := `SELECT COUNT(*) FROM messages`
 	var sessionArgs, messageArgs []any
-	if pred, args := statusProjectPredicate(projects, exclude); pred != "" {
+	if pred, args := statusProjectPredicate(
+		db.ProjectFilterNames(projects), db.ProjectFilterNames(exclude),
+	); pred != "" {
 		sessionSQL += " WHERE " + pred
 		messageSQL += " WHERE session_id IN (SELECT id FROM sessions WHERE " + pred + ")"
 		sessionArgs = args

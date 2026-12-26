@@ -326,7 +326,8 @@ func fullSecretScan(
 	return func(ctx context.Context) (bool, error) {
 		sum, err := engine.ScanSecrets(ctx, sync.SecretScanInput{
 			Backfill: true, EndedBefore: time.Now().Add(-quiet),
-			Projects: cfg.Projects, ExcludeProjects: cfg.ExcludeProjects,
+			Projects:         db.ProjectFilterNames(cfg.Projects),
+			ExcludeProjects:  db.ProjectFilterNames(cfg.ExcludeProjects),
 			ExcludeAutomated: true, Limit: page, NewestEndedFirst: true,
 			ReplaceableVersions: secrets.ReplaceableRulesVersions(),
 		}, nil)

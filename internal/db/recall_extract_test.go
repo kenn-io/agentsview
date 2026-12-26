@@ -1736,6 +1736,32 @@ func TestExtractCandidatesProjectFilter(t *testing.T) {
 	}
 }
 
+func TestExtractProjectFilterMatchesFolderSpelling(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	// Import stores the folder private-notes as private_notes. A label from
+	// another source can keep its hyphen.
+	for id, project := range map[string]string{
+		"imported": "private_notes", "labeled": "private-notes", "other": "alpha",
+	} {
+		seedExtractCandidate(t, d, id, time.Hour, func(s *Session) { s.Project = project })
+	}
+	q := ExtractCandidateQuery{
+		Fingerprint: "fp-a", QuietCutoff: time.Now(), ScanVersions: []string{"rules-v1"},
+	}
+
+	d.SetExtractProjectFilter(nil, []string{"private-notes"})
+	ids, err := d.ExtractCandidates(t.Context(), q)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"other"}, ids)
+	assert.False(t, d.ExtractProjectAllowed("private_notes"))
+
+	d.SetExtractProjectFilter([]string{"private-notes"}, nil)
+	ids, err = d.ExtractCandidates(t.Context(), q)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"imported", "labeled"}, ids)
+}
+
 func TestExtractCandidatesExcludeSessionsWithAnyFinding(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

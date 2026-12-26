@@ -1464,6 +1464,51 @@ func TestPushExcludeProject(t *testing.T) {
 	assert.Equal(t, "alpha", pgProject)
 }
 
+func TestPushProjectFilterMatchesFolderSpelling(t *testing.T) {
+	t.Parallel()
+	pgURL := testPGSchemaURL(t, "agentsview")
+	local := testDB(t)
+	// Import stores the folder my-app as my_app.
+	for id, project := range map[string]string{"s-app": "my_app", "s-other": "other"} {
+		require.NoError(t, local.UpsertSession(t.Context(), db.Session{
+			ID: id, Project: project, Machine: "local", Agent: "claude", MessageCount: 1,
+		}))
+		require.NoError(t, local.InsertMessages(t.Context(), []db.Message{
+			{SessionID: id, Ordinal: 0, Role: "user", Content: "msg"},
+		}))
+	}
+
+	for _, tt := range []struct {
+		name string
+		opts storage.PusherOptions
+		want string
+	}{
+		{"exclude", storage.PusherOptions{ExcludeProjects: []string{"my-app"}}, "s-other"},
+		{"include", storage.PusherOptions{Projects: []string{"my-app"}}, "s-app"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cleanNamedPGSchema(t, pgURL, "agentsview")
+			syncer, err := New(t.Context(), pgURL, "agentsview", local, "test-machine", true, tt.opts)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, syncer.Close()) })
+			require.NoError(t, syncer.EnsureSchema(t.Context()))
+			_, err = syncer.Push(t.Context(), false, nil)
+			require.NoError(t, err)
+
+			var pushed string
+			require.NoError(t, syncer.DB().QueryRowContext(t.Context(),
+				"SELECT string_agg(id, ',') FROM sessions",
+			).Scan(&pushed))
+			assert.Equal(t, tt.want, pushed)
+			last, err := ReadLastPushAt(
+				t.Context(), local, "", tt.opts.Projects, tt.opts.ExcludeProjects, false,
+			)
+			require.NoError(t, err)
+			assert.NotEmpty(t, last, "status must find the push of the same filter")
+		})
+	}
+}
+
 func TestPushFilteredFullIsIncremental(t *testing.T) {
 	t.Parallel()
 	pgURL := testPGSchemaURL(t, "agentsview")
