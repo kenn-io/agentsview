@@ -35,9 +35,11 @@ export redirect="https://github.com/kenn-io/agentsview/releases/tag/$tag"
     export -f pgrep
     export AGENTSVIEW_NO_MODIFY_PATH=1
     output=$(running=yes bash < "$scripts/install.sh")
-    [[ "$output" == *"Stop AgentsView and start it again to use the installed version."* ]]
+    [[ "$output" == *"Installed agentsview in $AGENTSVIEW_INSTALL_DIR"*"start it again from the folder named above"* ]]
+    [[ "$output" == *"background server: agentsview serve stop"* ]]
+    [[ "$output" == *"desktop app updates separately"* ]]
     output=$(running=no bash < "$scripts/install.sh")
-    [[ "$output" != *"Stop AgentsView"* ]]
+    [[ "$output" != *"stop AgentsView"* ]]
 )
 
 mkdir "$work/empty"
