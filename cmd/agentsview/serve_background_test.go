@@ -2202,6 +2202,59 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 	}
 }
 
+func TestEnsureBackgroundServeKeepsRequireAuthWhenReplacingOlderDaemon(t *testing.T) {
+	const token = "test-token"
+	for _, tt := range []struct {
+		name       string
+		liveAuth   bool   // what the running daemon asks for
+		recorded   string // require_auth in its runtime record; empty means not recorded
+		configFile string
+		want       []string
+	}{
+		{"launch flag", true, "true", "", []string{"serve", "--require-auth"}},
+		{"version that did not record it", true, "", "", []string{"serve", "--require-auth"}},
+		{"config file", true, "true", "require_auth = true\n", []string{"serve"}},
+		{"turned off in Settings", false, "true", "", []string{"serve"}},
+		{"never on", false, "false", "", []string{"serve"}},
+		{"never on and not recorded", false, "", "", []string{"serve"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := runtimeTestDir(t)
+			writeTestConfig(t, dir, "auth_token = \""+token+"\"\n"+tt.configFile)
+			endpoint := newPingDaemon(t)
+			if tt.liveAuth {
+				endpoint = newAuthenticatedPingDaemon(t, token)
+			}
+			writeRuntimeRecordFixture(t, dir, runtimeRecordForEndpoint(endpoint, func(rec *daemon.RuntimeRecord) {
+				rec.Version = "1.0.0"
+				delete(rec.Metadata, runtimeRequireAuth)
+				if tt.recorded != "" {
+					rec.Metadata[runtimeRequireAuth] = tt.recorded
+				}
+			}))
+			setTestVersion(t, "1.1.0")
+			stubStopDaemonRuntimeForUpgrade(t, func(context.Context, config.Config, *DaemonRuntime) error {
+				RemoveDaemonRuntime(dir)
+				return nil
+			})
+
+			errStarted := errors.New("replacement child started")
+			oldStart := startServeBackgroundProcessForEnsure
+			var gotArgs []string
+			startServeBackgroundProcessForEnsure = func(_ context.Context, _ config.Config, args []string) (*exec.Cmd, string, error) {
+				gotArgs = append([]string(nil), args...)
+				return nil, "test.log", errStarted
+			}
+			t.Cleanup(func() { startServeBackgroundProcessForEnsure = oldStart })
+
+			cfg := config.Config{DataDir: dir, AuthToken: token}
+			_, err := ensureBackgroundServe(t.Context(), &cfg, time.Second, true)
+			require.ErrorIs(t, err, errStarted)
+			assert.Equal(t, tt.want, gotArgs)
+		})
+	}
+}
+
 func TestRunServeBackgroundAdoptsPersistenceWithoutNoSyncWhenReplacingOlderDaemon(t *testing.T) {
 	for _, persistent := range []bool{false, true} {
 		t.Run(strconv.FormatBool(persistent), func(t *testing.T) { testRunServeBackgroundAdoptsPersistenceWithoutNoSync(t, persistent) })

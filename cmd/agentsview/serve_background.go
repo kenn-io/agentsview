@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/daemon"
 )
 
 const (
@@ -438,10 +439,19 @@ func prepareBackgroundReplacement(ctx context.Context,
 
 // Implicit launches re-exec serve with cfg.DataDir and no server config flags.
 // Validate what that child will load before stopping a healthy incumbent.
-func prepareAutoStartReplacement(ctx context.Context, cfg *config.Config, rt *DaemonRuntime) error {
+//
+// The child reads require_auth from config.toml and the environment. When only
+// the incumbent's --require-auth flag turned it on, childArgs carries that flag.
+func prepareAutoStartReplacement(
+	ctx context.Context, cfg *config.Config, rt *DaemonRuntime,
+) (childArgs []string, err error) {
 	effective, err := config.LoadReadOnlyAt(cfg.DataDir)
 	if err != nil {
-		return fmt.Errorf("loading replacement config: %w", err)
+		return nil, fmt.Errorf("loading replacement config: %w", err)
+	}
+	if !effective.RequireAuth && incumbentRequiresAuth(ctx, rt) {
+		effective.RequireAuth = true
+		childArgs = []string{"--require-auth"}
 	}
 	// Preserve the caller's archive check and discovery credentials. Runtime
 	// NoSync adoption must reach the child arguments after validation.
@@ -450,11 +460,27 @@ func prepareAutoStartReplacement(ctx context.Context, cfg *config.Config, rt *Da
 	effective.NoSync = cfg.NoSync || (rt.NoSync && !rt.temporary())
 	effective.PersistentDaemon = cfg.PersistentDaemon
 	if err := prepareBackgroundReplacement(ctx, &effective, rt, true); err != nil {
-		return err
+		return nil, err
 	}
 	cfg.NoSync = effective.NoSync
 	cfg.PersistentDaemon = effective.PersistentDaemon
-	return nil
+	return childArgs, nil
+}
+
+// incumbentRequiresAuth reports whether the running daemon asks for a token now.
+// Its runtime record holds the value from startup, so a later change in Settings
+// is missing, and older versions did not record it. The daemon is asked in both
+// cases, and only a clear answer without a token means that it needs none.
+func incumbentRequiresAuth(ctx context.Context, rt *DaemonRuntime) bool {
+	if rt.RequireAuthKnown && !rt.RequireAuth {
+		// Turning it on in Settings also saves it in config.toml.
+		return false
+	}
+	info, err := probeRuntime(ctx, rt.Record, "", daemon.ProbeOptions{
+		ExpectedService: daemonService,
+		Timeout:         runtimeProbeTimeout(),
+	})
+	return err != nil || info.PID != rt.Record.PID
 }
 
 func ensureBackgroundServe(
@@ -477,6 +503,7 @@ func ensureBackgroundServe(
 	}
 
 	var launchLock *flock.Flock
+	var replacementArgs []string
 	for {
 		var ok bool
 		launchLock, ok = acquireBackgroundLaunchLock(cfg.DataDir)
@@ -546,9 +573,11 @@ probeDaemon:
 			if serveReplacementTargetChanged(ctx, *cfg, rt) {
 				goto probeDaemon
 			}
-			if err := prepareAutoStartReplacement(ctx, cfg, rt); err != nil {
+			childArgs, err := prepareAutoStartReplacement(ctx, cfg, rt)
+			if err != nil {
 				return nil, err
 			}
+			replacementArgs = childArgs
 			if err := stopDaemonRuntimeForUpgrade(ctx, *cfg, rt); err != nil {
 				return nil, fmt.Errorf(
 					"stopping daemon with different version before restart: %w",
@@ -581,9 +610,11 @@ probeDaemon:
 			if serveReplacementTargetChanged(ctx, *cfg, rt) {
 				goto probeDaemon
 			}
-			if err := prepareAutoStartReplacement(ctx, cfg, rt); err != nil {
+			childArgs, err := prepareAutoStartReplacement(ctx, cfg, rt)
+			if err != nil {
 				return nil, err
 			}
+			replacementArgs = childArgs
 			if stopErr := stopDaemonRuntimeForUpgrade(ctx, *cfg, rt); stopErr != nil {
 				return nil, fmt.Errorf(
 					"stopping daemon with different version before restart: %w",
@@ -628,9 +659,11 @@ probeDaemon:
 				if serveReplacementTargetChanged(ctx, *cfg, rt) {
 					goto probeDaemon
 				}
-				if err := prepareAutoStartReplacement(ctx, cfg, rt); err != nil {
+				childArgs, err := prepareAutoStartReplacement(ctx, cfg, rt)
+				if err != nil {
 					return nil, err
 				}
+				replacementArgs = childArgs
 				if stopErr := stopDaemonRuntimeForUpgrade(ctx, *cfg, rt); stopErr != nil {
 					return nil, fmt.Errorf(
 						"stopping daemon with different version before restart: %w",
@@ -664,7 +697,7 @@ probeDaemon:
 		return nil, err
 	}
 
-	args := []string{"serve"}
+	args := append([]string{"serve"}, replacementArgs...)
 	args = serveBackgroundArgsWithNoSync(args, cfg.NoSync)
 	args = serveBackgroundArgsWithSkipInitialSync(args, cfg.SkipInitialSync)
 	logOffset := backgroundServeLogSize(cfg.DataDir)
