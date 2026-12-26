@@ -6,6 +6,7 @@ import {
   formatTimestamp,
   sanitizeSnippet,
   highlightTerms,
+  shortenLeadIn,
   _resetNonceCounter,
   formatCost,
   formatCount,
@@ -269,5 +270,15 @@ describe("highlightTerms", () => {
     expect(highlightTerms("nothing here", "goldmark")).toEqual([
       { text: "nothing here", match: false },
     ]);
+  });
+});
+
+describe("shortenLeadIn", () => {
+  it("keeps grapheme clusters intact when cutting at the lead-in boundary", () => {
+    const combining = "a".repeat(30) + "e\u0301" + "b".repeat(23);
+    expect(shortenLeadIn(combining)).toBe("...e\u0301" + "b".repeat(23));
+
+    const zwj = "a".repeat(30) + "👨‍👩‍👧‍👦" + "b".repeat(23);
+    expect(shortenLeadIn(zwj)).toBe("...👨‍👩‍👧‍👦" + "b".repeat(23));
   });
 });

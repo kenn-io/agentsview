@@ -389,6 +389,78 @@ it("keeps the first analytics range for a window_days=90 deep link", async () =>
   expect(analytics.windowDays).toBe(90);
 });
 
+it("preserves msg and deep-link params on an open session across midnight refresh", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-06-10T23:55:00"));
+  stubAppDependencies();
+  vi.spyOn(SessionsService, "getApiV1SessionsSidebarIndex").mockResolvedValue({
+    sessions: [],
+    total: 0,
+  });
+  const initialParams = {
+    window_days: "7",
+    date_from: "2026-06-04",
+    date_to: "2026-06-10",
+    msg: "12",
+    call: "1",
+    tool_use_id: "tu_1",
+    rev: "2",
+    fp: "abc",
+  };
+  window.history.replaceState(
+    null,
+    "",
+    "/sessions/session-1?window_days=7&date_from=2026-06-04&date_to=2026-06-10&msg=12&call=1&tool_use_id=tu_1&rev=2&fp=abc",
+  );
+  router.route = "sessions";
+  router.sessionId = "session-1";
+  router.params = { ...initialParams };
+  router.isRootPath = false;
+  sessions.activeSessionId = "session-1";
+  sessions.applyPanelDateFilters({ date_from: "2026-06-04", date_to: "2026-06-10" }, 7);
+
+  component = mount(App, { target: document.body });
+  await flushEffects();
+
+  vi.setSystemTime(new Date("2026-06-11T00:05:00"));
+  await sessions.load();
+  await flushEffects();
+
+  expect(router.params).toMatchObject({
+    window_days: "7",
+    date_from: "2026-06-05",
+    date_to: "2026-06-11",
+    msg: "12",
+    call: "1",
+    tool_use_id: "tu_1",
+    rev: "2",
+    fp: "abc",
+  });
+  const qs = new URLSearchParams(window.location.search);
+  expect(qs.get("msg")).toBe("12");
+  expect(qs.get("call")).toBe("1");
+  expect(qs.get("tool_use_id")).toBe("tu_1");
+  expect(qs.get("rev")).toBe("2");
+  expect(qs.get("fp")).toBe("abc");
+  expect(qs.get("date_from")).toBe("2026-06-05");
+  expect(qs.get("date_to")).toBe("2026-06-11");
+});
+
+function mockAnalyticsPanels() {
+  for (const panel of [
+    "Summary",
+    "Projects",
+    "SessionShape",
+    "Velocity",
+    "Tools",
+    "Skills",
+    "TopSessions",
+    "Signals",
+  ] as const) {
+    vi.spyOn(analytics, `fetch${panel}`).mockResolvedValue("ok");
+  }
+}
+
 describe("App Recall availability", () => {
   it("opens Generated insights without querying the corpus on a read-only backend", async () => {
     vi.stubGlobal(
@@ -1635,6 +1707,98 @@ describe("App root Sessions landing", () => {
       },
     ]);
     expect(yokedDates.range).toEqual(preservedYoke);
+  });
+
+  it.each(["/", "/sessions?window_days=30"])(
+    "keeps a heatmap day out of the URL and saved dates from %s",
+    async (url) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-04-25T12:00:00"));
+      stubAppDependencies();
+      vi.spyOn(sessions, "load").mockResolvedValue();
+      mockAnalyticsPanels();
+      if (url === "/") setRootUrl();
+      else {
+        window.history.replaceState(null, "", url);
+        router.route = "sessions";
+        router.params = { window_days: "30" };
+        router.isRootPath = false;
+      }
+      component = mount(App, { target: document.body });
+      await flushEffects();
+      const range = [analytics.from, analytics.to];
+      const location = window.location.pathname + window.location.search;
+      const shared = yokedDates.range;
+
+      analytics.selectDate("2026-04-10");
+      await flushEffects();
+
+      expect(window.location.pathname + window.location.search).toBe(location);
+      expect(yokedDates.range).toEqual(shared);
+      expect([analytics.from, analytics.to]).toEqual(range);
+      expect(analytics.selectedDate).toBe("2026-04-10");
+      expect(sessions.listDay).toBe("2026-04-10");
+
+      sessions.activeSessionId = "session-1";
+      await flushEffects();
+      expect(router.sessionId).toBe("session-1");
+      sessions.activeSessionId = null;
+      await flushEffects();
+
+      expect(analytics.selectedDate).toBe("2026-04-10");
+      expect(sessions.listDay).toBe("2026-04-10");
+    },
+  );
+
+  it("loads the session list once when the range changes with a heatmap day selected", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-04-25T12:00:00"));
+    stubAppDependencies();
+    mockAnalyticsPanels();
+    const index = { sessions: [], total: 1 };
+    const list = vi.spyOn(SessionsService, "getApiV1SessionsSidebarIndex").mockResolvedValue(index);
+    window.history.replaceState(null, "", "/sessions?window_days=30");
+    router.route = "sessions";
+    router.params = { window_days: "30" };
+    router.isRootPath = false;
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    analytics.selectDate("2026-04-10");
+    await vi.waitFor(() => expect(sessions.loading).toBe(false));
+    expect(list.mock.lastCall?.[0]).toEqual(expect.objectContaining({ date_from: "2026-04-10" }));
+    let release!: () => void;
+    list.mockClear();
+    list.mockReturnValue(
+      new Promise((resolve) => {
+        release = () => resolve(index);
+      }),
+    );
+
+    await selectRelativeRange(7);
+
+    expect(list.mock.calls.map(([params]) => [params?.date_from, params?.date_to])).toEqual([
+      ["2026-04-19", "2026-04-25"],
+    ]);
+    release();
+    await vi.waitFor(() => expect(sessions.loading).toBe(false));
+  });
+
+  it("shows no filter bar on Usage after a heatmap day is selected", async () => {
+    stubAppDependencies();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    mockAnalyticsPanels();
+    setRootUrl();
+    component = mount(App, { target: document.body });
+    await flushEffects();
+    analytics.selectDate("2026-04-10");
+    await flushEffects();
+
+    router.navigate("usage");
+    await flushEffects();
+
+    expect(sessions.listDay).toBe("2026-04-10");
+    expect(document.querySelector(".usage-page")).not.toBeNull();
+    expect(document.querySelector(".active-filters")).toBeNull();
   });
 
   it("restores shared dates after Back returns a root detail to the landing", async () => {

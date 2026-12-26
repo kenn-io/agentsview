@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vite-plus/test";
 import { mount, tick, unmount } from "svelte";
+import { m } from "../i18n/index.js";
 import * as kit from "@kenn-io/kit-ui";
 import { ui } from "../stores/ui.svelte.js";
 import { sessions } from "../stores/sessions.svelte.js";
@@ -105,13 +106,14 @@ describe("registerShortcuts", () => {
     expect(copyToClipboard).not.toHaveBeenCalled();
   });
 
-  it("does not build a resume command when the transcript is gone", async () => {
+  it.each([
+    new runtime.ApiError(409, "original transcript is gone", "transcript_missing"),
+    new runtime.ApiError(400, "Claude Code cannot resume a subagent"),
+  ])("does not build a resume command after %s", async (error) => {
     const flash = vi.spyOn(kit, "showFlash");
     sessions.sessions = [{ id: "gone", agent: "claude" } as (typeof sessions.sessions)[number]];
     sessions.activeSessionId = "gone";
-    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(
-      new runtime.ApiError(409, "original transcript is gone", "transcript_missing"),
-    );
+    vi.spyOn(SessionsService, "postApiV1SessionsByIdResume").mockRejectedValue(error);
     fireKey("c");
     await vi.waitFor(() => expect(flash).toHaveBeenCalledOnce());
     expect(copyToClipboard).not.toHaveBeenCalled();
@@ -1280,8 +1282,12 @@ describe("export shortcut", () => {
     );
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const flash = vi.spyOn(kit, "showFlash").mockReturnValue(1);
     fireKey("e");
-    await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
+    await vi.waitFor(() =>
+      expect(flash).toHaveBeenCalledExactlyOnceWith(m.export_html_includes_output()),
+    );
+    expect(click).toHaveBeenCalledOnce();
     expect(request).toHaveBeenCalledExactlyOnceWith(
       "/api/v1/sessions/deepseek-harness%3Achild%257E%2F%2525%3F%23/export",
       expect.anything(),

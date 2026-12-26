@@ -380,7 +380,7 @@ func TestSyncClaudeAIDetailFailures(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, 1, later)
 				assert.Equal(t, 1, stats.Errors)
-				assert.Equal(t, []ImportRefusal{{SessionID: "claude-ai:22222222-2222-4222-8222-222222222222", Reason: RefusalTransient}}, stats.Refusals)
+				assertImportRefusal(t, stats, "claude-ai:22222222-2222-4222-8222-222222222222", RefusalTransient)
 				assert.Equal(t, 1, stats.Imported)
 			})
 		})

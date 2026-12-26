@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -844,4 +849,113 @@ func TestBuildServiceSpec_PreservesStableHomebrewPathAcrossUpgrade(t *testing.T)
 	resolvedAfterUpgrade, err := filepath.EvalSymlinks(recordedBin)
 	require.NoError(t, err)
 	assert.Equal(t, newCellar, resolvedAfterUpgrade)
+}
+
+// refusingServiceManager stands in for launchctl and systemctl. It refuses to
+// stop a loaded service, and like the real commands it also fails for a
+// service it does not know.
+func refusingServiceManager(loaded bool) cmdRunner {
+	return func(_ context.Context, _ string, args ...string) (string, error) {
+		switch {
+		case !loaded:
+			return "no such service", &exec.ExitError{}
+		case slices.Contains(args, "bootout"), slices.Contains(args, "disable"):
+			return "operation not permitted", &exec.ExitError{}
+		}
+		return "", nil
+	}
+}
+
+func TestServiceStopAndUninstallReportRefusal(t *testing.T) {
+	t.Parallel()
+	launchd := &launchdManager{kind: pgServiceKind, uid: 501, home: t.TempDir()}
+	systemd := &systemdManager{kind: pgServiceKind, user: "me", home: t.TempDir()}
+	for _, tt := range []struct {
+		name   string
+		mgr    serviceManager
+		setRun func(cmdRunner)
+	}{
+		{"launchd", launchd, func(run cmdRunner) { launchd.run = run }},
+		{"systemd", systemd, func(run cmdRunner) { systemd.run = run }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			unit := tt.mgr.unitPath()
+			require.NoError(t, os.MkdirAll(filepath.Dir(unit), 0o755))
+			require.NoError(t, os.WriteFile(unit, nil, 0o600))
+
+			tt.setRun(refusingServiceManager(true))
+			require.ErrorContains(t, tt.mgr.uninstall(t.Context()), "operation not permitted")
+			assert.FileExists(t, unit, "a service that still runs keeps its file")
+			if tt.name == "launchd" {
+				require.ErrorContains(t, tt.mgr.stop(t.Context()), "operation not permitted")
+
+				tt.setRun(func(context.Context, string, ...string) (string, error) {
+					return "", exec.ErrNotFound
+				})
+				require.ErrorIs(t, tt.mgr.uninstall(t.Context()), exec.ErrNotFound)
+				assert.FileExists(t, unit, "the job's state is unknown")
+
+				// A plist that was never loaded can be removed.
+				tt.setRun(refusingServiceManager(false))
+				require.NoError(t, tt.mgr.stop(t.Context()))
+				require.NoError(t, tt.mgr.uninstall(t.Context()))
+				assert.NoFileExists(t, unit)
+				return
+			}
+			// Uninstalling twice stays fine: systemctl fails without a unit file.
+			require.NoError(t, os.Remove(unit))
+			tt.setRun(refusingServiceManager(false))
+			require.NoError(t, tt.mgr.uninstall(t.Context()))
+		})
+	}
+}
+
+type exitStatusError int
+
+func (s exitStatusError) Error() string { return fmt.Sprintf("exit status %d", int(s)) }
+func (s exitStatusError) ExitCode() int { return int(s) }
+
+func TestLaunchdStopWaitsForAJobThatIsShuttingDown(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name     string
+		bootout  exitStatusError
+		stopsIn  time.Duration
+		wantErr  bool
+		wantWait time.Duration
+	}{
+		{"last push still running", launchctlInProgress, 20 * time.Second, false, 20 * time.Second},
+		{"never stops", launchctlInProgress, time.Hour, true, launchdStopLimit},
+		{"refused", 1, time.Hour, true, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				m := &launchdManager{kind: pgServiceKind, uid: 501, home: t.TempDir()}
+				m.run = func(_ context.Context, _ string, args ...string) (string, error) {
+					switch {
+					case args[0] == "bootout":
+						return "", tt.bootout
+					case time.Since(start) >= tt.stopsIn:
+						return "", exitStatusError(113)
+					}
+					return "", nil
+				}
+				require.NoError(t, os.MkdirAll(filepath.Dir(m.unitPath()), 0o755))
+				require.NoError(t, os.WriteFile(m.unitPath(), nil, 0o600))
+
+				err := m.uninstall(t.Context())
+				assert.Equal(t, tt.wantWait, time.Since(start))
+				if tt.wantErr {
+					require.Error(t, err)
+					assert.FileExists(t, m.unitPath())
+					return
+				}
+				require.NoError(t, err)
+				assert.NoFileExists(t, m.unitPath(), "a stopped service must not start at the next login")
+			})
+		})
+	}
 }

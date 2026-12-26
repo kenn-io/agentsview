@@ -100,6 +100,7 @@ type clineMetrics struct {
 }
 
 type clineRawBlock struct {
+	Path      string         `json:"path,omitempty"`
 	Type      string         `json:"type"` // "text", "thinking", "tool_use", "tool_result"
 	Text      string         `json:"text,omitempty"`
 	Thinking  string         `json:"thinking,omitempty"`
@@ -394,9 +395,12 @@ func parseClineSessionWithTeammates(
 			DedupKey: "session:" + sessionID,
 			Cost:     parsedCost,
 		}
+		if hasMessageUsage {
+			event.CostSource = copilotReportedCostSource
+		}
 		if !hasMessageUsage && usage != nil {
 			if usage.InputTokens > 0 {
-				event.InputTokens = usage.InputTokens
+				event.InputTokens = uncachedInput(usage.InputTokens, usage.CacheReadTokens, usage.CacheWriteTokens)
 			}
 			if usage.OutputTokens > 0 {
 				event.OutputTokens = usage.OutputTokens
@@ -494,13 +498,17 @@ func parseClineRawMessages(
 			}
 		}
 
-		var textParts []string
+		var textParts, attachments []string
 		var thinkingParts []string
 		var toolCalls []ParsedToolCall
 		var toolResults []ParsedToolResult
 
 		for _, block := range rawMsg.Content {
 			switch block.Type {
+			case "image":
+				attachments = append(attachments, imageMarker)
+			case "file":
+				attachments = append(attachments, "[Attachment: "+piPersistedPathBase(block.Path)+"]")
 			case "text":
 				t := strings.TrimSpace(block.Text)
 				if t != "" {
@@ -571,6 +579,12 @@ func parseClineRawMessages(
 			textContent = cleanClinePrompt(textContent)
 		}
 
+		if rawMsg.Role == "user" && len(attachments) > 0 && (textContent != "" || len(toolResults) == 0) {
+			if textContent != "" {
+				textContent += "\n"
+			}
+			textContent += strings.Join(attachments, "\n")
+		}
 		// Skip empty messages with no content, thinking, or tool calls/results.
 		// An empty assistant message with metrics stays as a hidden usage row.
 		empty := textContent == "" && thinking == "" && len(toolCalls) == 0 && len(toolResults) == 0
@@ -648,7 +662,7 @@ func parseClineRawMessages(
 				rawMsg.Metrics.CacheReadTokens > 0 ||
 				rawMsg.Metrics.CacheWriteTokens > 0
 
-			ctx := rawMsg.Metrics.InputTokens + rawMsg.Metrics.CacheReadTokens + rawMsg.Metrics.CacheWriteTokens
+			ctx := rawMsg.Metrics.InputTokens
 			if ctx > 0 {
 				msg.ContextTokens = ctx
 				msg.HasContextTokens = true
@@ -663,7 +677,7 @@ func parseClineRawMessages(
 
 			if hasTokens {
 				normalized := map[string]int{
-					"input_tokens":                rawMsg.Metrics.InputTokens,
+					"input_tokens":                uncachedInput(ctx, rawMsg.Metrics.CacheReadTokens, rawMsg.Metrics.CacheWriteTokens),
 					"output_tokens":               rawMsg.Metrics.OutputTokens,
 					"cache_read_input_tokens":     rawMsg.Metrics.CacheReadTokens,
 					"cache_creation_input_tokens": rawMsg.Metrics.CacheWriteTokens,

@@ -425,6 +425,28 @@ func TestHostedReadKeepsOneIdentitySnapshot(t *testing.T) {
 	assert.Greater(t, content.Corpus, after.Corpus)
 }
 
+func TestHostedActivityUntitledSession(t *testing.T) {
+	t.Parallel()
+	f := newHostedFixture(t, "tenant-activity")
+	ctx := t.Context()
+	_, err := f.runtime.ExecContext(ctx, `INSERT INTO raw_session_groups(group_id,provider,logical_key,base_alias)
+		VALUES('fixture-group','codex','portable','codex:portable')`)
+	require.NoError(t, err)
+	_, err = f.runtime.ExecContext(ctx, `INSERT INTO sessions(id,project,machine,agent,raw_group_id,provenance_kind,message_count,started_at)
+		VALUES('raw-internal','orbit','device','codex','fixture-group','raw',2,'2026-01-01T12:00:00Z')`)
+	require.NoError(t, err)
+	h, err := newHostedAdapter(ctx, f.runtime, f.tenant)
+	require.NoError(t, err)
+	query, err := activity.ResolveQuery(activity.QueryInput{Date: "2026-01-01", Preset: "day", Timezone: "UTC"},
+		time.Date(2026, 1, 3, 0, 0, 0, 0, time.UTC))
+	require.NoError(t, err)
+	artifacts, err := h.BuildActivityReportArtifacts(ctx, db.AnalyticsFilter{}, query, nil)
+	require.NoError(t, err)
+	require.Len(t, artifacts.Sessions, 1)
+	assert.Equal(t, "codex:portable", artifacts.Sessions[0].SessionID)
+	assert.Empty(t, artifacts.Sessions[0].Title)
+}
+
 func TestHostedUsageAndActivityReferences(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)

@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,16 +25,16 @@ func BuildAssetIndex(exportDir string) AssetIndex {
 	scanAssetDir(dalleDir, idx.entries)
 
 	// User uploads in user-*/ subdirectories.
-	matches, _ := filepath.Glob(filepath.Join(exportDir, "user-*"))
-	for _, m := range matches {
-		info, err := os.Stat(m)
-		if err == nil && info.IsDir() {
-			scanAssetDir(m, idx.entries)
+	matches, _ := fs.Glob(os.DirFS(filepath.Clean(exportDir)), "user-*")
+	for _, name := range matches {
+		path := filepath.Join(exportDir, name)
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			scanAssetDir(path, idx.entries)
 		}
 	}
 
 	// User uploads as loose file-* in the root directory.
-	scanAssetFiles(exportDir, idx.entries)
+	scanAssetFiles(filepath.Clean(exportDir), idx.entries)
 
 	return idx
 }
@@ -48,10 +49,7 @@ func scanAssetDir(dir string, entries map[string]string) {
 			continue
 		}
 		name := f.Name()
-		prefix := extractAssetPrefix(name)
-		if prefix != "" {
-			entries[prefix] = filepath.Join(dir, name)
-		}
+		indexAsset(entries, dir, name)
 	}
 }
 
@@ -71,9 +69,25 @@ func scanAssetFiles(dir string, entries map[string]string) {
 			!strings.HasPrefix(name, "file_") {
 			continue
 		}
-		prefix := extractAssetPrefix(name)
-		if prefix != "" {
-			entries[prefix] = filepath.Join(dir, name)
+		indexAsset(entries, dir, name)
+	}
+}
+
+func indexAsset(entries map[string]string, dir, name string) {
+	prefix := extractAssetPrefix(name)
+	if prefix == "" {
+		return
+	}
+	path := filepath.Join(dir, name)
+	entries[prefix] = path
+
+	// Uploads can append the original filename or "-sanitized" to the ID.
+	if strings.HasPrefix(name, "file-") || strings.HasPrefix(name, "file_") {
+		if i := strings.IndexByte(name[5:], '-'); i > 0 {
+			id := name[:5+i]
+			if _, exists := entries[id]; !exists {
+				entries[id] = path
+			}
 		}
 	}
 }

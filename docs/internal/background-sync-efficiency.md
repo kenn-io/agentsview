@@ -42,6 +42,11 @@ Startup signal backfill holds the sync lock for one session at a time.
   interval. The floor still applies, so with nobody watching the retry waits
   for the background interval, and with a client connected it runs at that
   client's pace without a new file event.
+- A local session watch stream stats the session's main source path every 500 ms
+  and syncs it on the first check and when its modification time changes. This
+  check misses replies written to a sibling file, as Cline and Roo Code do,
+  and does nothing for database-backed sessions, whose `db#id` paths can't be
+  statted. The 1.5 s database poll covers both.
 - An archive read flushes the pending set through `Watcher.FlushPending` before
   it is served, so a reader never waits out the background interval. It also
   runs one live-activity poll, unless one ran in the last 30 seconds, because
@@ -63,10 +68,11 @@ Startup signal backfill holds the sync lock for one session at a time.
   `finishLocalSync`, after any remote hosts, as it does after a manual full
   pass, so their retry delay does not apply. It runs the full pass instead
   before startup opens watcher delivery, without daemon ingestion
-  (`--no-sync`), for an archive that needs a rebuild, and after a settings
-  reload changes the session sources until a full pass that started later
-  completes. A replacement watcher sees only later changes, so only that pass
-  reads history already under a new root. `--rescan` asks for the full pass.
+  (`--no-sync`), when an enabled source is an `s3://` root, for an archive that
+  needs a rebuild, and after a settings reload changes the session sources until
+  a full pass that started later completes. A replacement watcher sees only
+  later changes, so only that pass reads history already under a new root.
+  `--rescan` asks for the full pass.
 - The live-activity poller and the unwatched-root poller follow the same pace
   through the daemon's collection gap: their own interval while a hold is
   active, the background interval otherwise, and no polling during an idle

@@ -445,3 +445,24 @@ func TestPGRecentFileActivityFingerprint(t *testing.T) {
 	assert.Equal(t, (signals.ToolCallRow{ToolName: "Edit", InputJSON: `{"text":"one"}`}).Fingerprint(), calls[2].CallFingerprint)
 	assert.NotEqual(t, calls[0].CallFingerprint, calls[1].CallFingerprint)
 }
+
+func TestPGRecentFileActivityRecordedDirectories(t *testing.T) {
+	t.Parallel()
+	url := testPGSchemaURL(t, reTestSchema)
+	pg := reEnsureSchema(t, url)
+	defer pg.Close()
+	reSeedEdit(t, pg, "proj", "one", 1, 0, "a.go", "2026-06-24T10:00:00Z")
+	reSeedEdit(t, pg, "proj", "two", 1, 0, "a.go", "2026-06-24T11:00:00Z")
+	reSeedEdit(t, pg, "proj", "absolute", 1, 0, "/proj/one/a.go", "2026-06-24T12:00:00Z")
+	_, err := pg.ExecContext(t.Context(), "UPDATE sessions SET cwd = '/proj/' || id")
+	require.NoError(t, err)
+	store := reNewStore(t, url)
+	defer store.Close()
+	res, err := store.RecentFileActivity(t.Context(), db.RecentFileActivityParams{Search: "/proj/", Project: "proj"})
+	require.NoError(t, err)
+	require.Len(t, res.Files, 2)
+	assert.Equal(t, "/proj/one/a.go", res.Files[0].FilePath)
+	assert.Equal(t, 2, res.Files[0].SessionCount)
+	assert.Len(t, res.Files[0].Calls, 2)
+	assert.Equal(t, "/proj/two/a.go", res.Files[1].FilePath)
+}

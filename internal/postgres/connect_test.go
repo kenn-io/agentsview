@@ -117,12 +117,46 @@ func TestCheckSSL(t *testing.T) {
 			"postgres:///db?host=remote&sslmode=require",
 			false,
 		},
+		{
+			"loopback then remote disable",
+			"postgres://u:p@localhost:5432,remote:5432/db?sslmode=disable",
+			true,
+		},
+		{
+			"loopback then remote prefer",
+			"postgres://u:p@localhost:5432,remote:5432/db",
+			true,
+		},
+		{
+			"loopback then remote require",
+			"postgres://u:p@localhost:5432,remote:5432/db?sslmode=require",
+			false,
+		},
+		{
+			"several loopback hosts",
+			"postgres://u:p@localhost:5432,127.0.0.1:5433/db?sslmode=disable",
+			false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := CheckSSL(tt.dsn)
 			assert.Equal(t, tt.wantErr, err != nil, "err = %v", err)
 		})
+	}
+}
+
+func TestInvalidURLErrorLeavesOutPassword(t *testing.T) {
+	for _, dsn := range []string{
+		"postgres://user:hunter2%zz@localhost:5432/db",
+		"postgres://user:hunter2/x@localhost:5432/db",
+	} {
+		_, err := appendConnParams(dsn, map[string]string{"search_path": "agentsview"})
+		require.ErrorContains(t, err, "percent-encode special characters")
+		assert.NotContains(t, err.Error(), "hunter2")
+		err = CheckSSL(dsn)
+		require.ErrorContains(t, err, "percent-encode special characters")
+		assert.NotContains(t, err.Error(), "hunter2")
 	}
 }
 

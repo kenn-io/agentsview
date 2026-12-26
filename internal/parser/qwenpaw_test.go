@@ -759,3 +759,72 @@ func TestQwenPawFixtures(t *testing.T) {
 	assert.Equal(t, "call_aaaaaaaaaaaa", resultMsg.ToolResults[0].ToolUseID)
 	assert.Positive(t, resultMsg.ToolResults[0].ContentLength)
 }
+
+func TestParseQwenPawSessionV2(t *testing.T) {
+	t.Parallel()
+	path := "testdata/data-version-corpus/qwenpaw/default/sessions/v2.json"
+	sess, messages, err := parseQwenPawTestSession(t, path, "default", "local")
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, RoleUser, messages[0].Role)
+	assert.Equal(t, "Read the note.", messages[0].Content)
+	assert.Equal(t, messages[0].Content, sess.FirstMessage)
+	assert.Equal(t, time.Date(2026, 5, 4, 10, 0, 0, 123456000, time.Local), sess.StartedAt) //nolint:forbidigo // QwenPaw records local wall-clock time.
+	assert.Equal(t, time.Date(2026, 5, 4, 10, 0, 1, 654321000, time.Local), sess.EndedAt)   //nolint:forbidigo // QwenPaw records local wall-clock time.
+
+	reply := messages[1]
+	assert.Equal(t, RoleAssistant, reply.Role)
+	assert.Equal(t, "It says Hello.", reply.Content)
+	assert.True(t, reply.HasThinking)
+	assert.Equal(t, "Check the file.", reply.ThinkingText)
+	require.Len(t, reply.ToolCalls, 1)
+	call := reply.ToolCalls[0]
+	assert.Equal(t, "read-1", call.ToolUseID)
+	assert.Equal(t, "read_file", call.ToolName)
+	assert.JSONEq(t, `{"path":"note.txt"}`, call.InputJSON)
+	require.Len(t, reply.ToolResults, 1)
+	assert.Equal(t, call.ToolUseID, reply.ToolResults[0].ToolUseID)
+	assert.Equal(t, len("Hello"), reply.ToolResults[0].ContentLength)
+}
+
+func TestParseQwenPawSessionInvalidState(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "invalid.json")
+	for _, state := range []string{`{}`, `{"context":{}}`} {
+		data := `{"agent":{"state":` + state + `,"memory":{"content":[]}}}`
+		require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+		_, _, err := parseQwenPawTestSession(t, path, "default", "local")
+		require.ErrorContains(t, err, "agent.state.context")
+	}
+}
+
+func TestQwenPawRuntimeMessages(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "runtime.json")
+	data := `{"agent":{"state":{"context":[
+		{"role":"user","name":"memory","content":[{"type":"text","text":"History index"}]},
+		{"role":"assistant","name":"system","created_at":"2026-05-04 10:00:00.123",
+		 "content":[{"type":"tool_result","id":"old","output":"done"}]},
+		{"role":"user","metadata":{"qwenpaw_tag":"loop_continuation"},"content":[{"type":"text","text":"Continue"}]},
+		{"role":"user","metadata":{"qwenpaw_tag":"auto_continue"},"content":[{"type":"text","text":"Continue"}]},
+		{"role":"user","content":[{"type":"text","text":"Read the note."}]},
+		{"role":"assistant","content":[{"type":"hint","hint":"Notice"},{"type":"hint","hint":[{"type":"text","text":"Ready"}]}]}
+	]}}}`
+	require.NoError(t, os.WriteFile(path, []byte(data), 0o600))
+	sess, msgs, err := parseQwenPawTestSession(t, path, "default", "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 5)
+	assert.Zero(t, sess.MalformedLines)
+	msg := msgs[0]
+	assert.Zero(t, msg.Ordinal)
+	assert.Equal(t, RoleUser, msg.Role)
+	assert.True(t, msg.IsSystem)
+	require.Len(t, msg.ToolResults, 1)
+	assert.Equal(t, "old", msg.ToolResults[0].ToolUseID)
+	assert.Equal(t, time.Date(2026, 5, 4, 10, 0, 0, 123000000, time.Local), msg.Timestamp) //nolint:forbidigo // QwenPaw records local wall-clock time.
+	assert.True(t, msgs[1].IsSystem)
+	assert.True(t, msgs[2].IsSystem)
+	assert.Equal(t, 1, sess.UserMessageCount)
+	assert.Equal(t, "Read the note.", sess.FirstMessage)
+	assert.Equal(t, "Notice\nReady", msgs[4].Content)
+}

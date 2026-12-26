@@ -280,6 +280,8 @@ func TestOpenCodeV2PatchFiles(t *testing.T) {
 
 func TestOpenCodeV2ToolStates(t *testing.T) {
 	for _, tc := range []struct{ name, tool, state, status, text string }{
+		{"task", "task", `{"status":"completed","metadata":{"sessionId":"ses_child"},"content":[]}`, "completed", ""},
+		{"subagent", "subagent", `{"status":"completed","metadata":{"sessionID":"ses_child"},"content":[]}`, "completed", ""},
 		{"structured", "custom", `{"status":"completed","input":{},"structured":{"content":[1,2],"exit":"other"},"content":[{"type":"text","text":"Done"}]}`, "completed", "Done"},
 		{"pending", "bash", `{"status":"pending","input":"{\"command\":"}`, "", ""},
 		{"streaming", "shell", `{"status":"streaming","input":"{\"command\":"}`, "", ""},
@@ -301,6 +303,9 @@ func TestOpenCodeV2ToolStates(t *testing.T) {
 			require.Len(t, msgs, 1)
 			require.Len(t, msgs[0].ToolCalls, 1)
 			call := msgs[0].ToolCalls[0]
+			if tc.tool == "subagent" || tc.tool == "task" {
+				assert.Equal(t, "opencode:ses_child", call.SubagentSessionID)
+			}
 			if tc.status == "" {
 				assert.Empty(t, call.ResultEvents)
 			} else {
@@ -376,7 +381,8 @@ func TestOpenCodeV2MessageKinds(t *testing.T) {
 		{kind: "compaction", data: `{"status":"completed","summary":"Earlier work summary","recent":"recent context","reason":"auto"}`, content: "Earlier work summary", system: true, compact: true},
 		{kind: "compaction", data: `{"status":"running","summary":"Partial summary","recent":"","reason":"manual"}`, content: "Partial summary", system: true},
 		{kind: "user", data: `{"text":"","files":[{"name":"input.txt","mime":"text/plain","data":"YWxwaGEK","source":{"type":"inline"}}]}`, content: "[Attachment: input.txt]", attachment: "[Attachment: input.txt]\nalpha\n"},
-		{kind: "user", data: `{"text":"Inspect this","files":[{"name":"plot.png","mime":"image/png","data":"","source":{"type":"inline"}}]}`, content: "Inspect this\n[Attachment: plot.png]"},
+		{kind: "user", data: `{"text":"","files":[{"mime":"image/png"}]}`, content: "[image]"},
+		{kind: "user", data: `{"text":"Inspect this","files":[{"name":"plot.png","mime":"image/png","data":"","source":{"type":"inline"}}]}`, content: "Inspect this\n[image]\n[Attachment: plot.png]"},
 		{kind: "user", data: `{"text":"","files":[{"name":"input.txt","mime":"text/plain","uri":"file:///workspace/project-a/input.txt"}]}`, content: "[Attachment: input.txt]"},
 		{kind: "shell", data: `{"command":"echo hello","callID":"call_shell","output":"hello\n","time":{"created":1700000000000,"completed":1700000001000}}`, content: "echo hello", tool: true},
 		{kind: "shell", data: `{"command":"echo hello","shellID":"shell_a","status":"exited","exit":0,"output":{"output":"hello\n","cursor":6,"size":6,"truncated":false},"time":{"created":1700000000000,"completed":1700000001000}}`, content: "echo hello", tool: true},

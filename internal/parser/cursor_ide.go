@@ -275,7 +275,7 @@ func loadCursorIDEComposerMeta(
 		return cursorIDEComposerMeta{}, false, nil
 	}
 	var doc cursorIDEComposerDoc
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := json.Unmarshal(raw, &doc, jsontext.AllowInvalidUTF8(true)); err != nil {
 		// Malformed is not missing: a row that exists but no longer decodes
 		// must fail loudly instead of fingerprinting as a vanished composer,
 		// which would let a complete container parse replace the archived
@@ -383,7 +383,7 @@ func cursorIDEToolResultText(v jsontext.Value) string {
 	}
 	if v.Kind() == '"' {
 		var text string
-		if err := json.Unmarshal(v, &text); err != nil {
+		if err := json.Unmarshal(v, &text, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return ""
 		}
 		return text
@@ -418,7 +418,7 @@ func loadCursorIDEBubble(
 		return nil, nil
 	}
 	var bubble cursorIDEBubble
-	if err := json.Unmarshal(raw, &bubble); err != nil {
+	if err := json.Unmarshal(raw, &bubble, jsontext.AllowInvalidUTF8(true)); err != nil {
 		// Malformed is not missing: silently skipping a stored bubble that
 		// no longer decodes would emit a truncated transcript that
 		// force-replaces the archived full one.
@@ -466,7 +466,7 @@ func cursorIDEMessageFromBubble(ordinal int, bubble cursorIDEBubble) (ParsedMess
 			InputJSON: tfd.RawArgs,
 		}}
 		if text := cursorIDEToolResultText(tfd.Result); text != "" {
-			quoted, err := json.Marshal(text)
+			quoted, err := json.Marshal(text, jsontext.AllowInvalidUTF8(true))
 			if err == nil {
 				msg.ToolResults = []ParsedToolResult{{
 					ToolUseID:     tfd.ToolCallID,
@@ -541,7 +541,7 @@ func loadCursorIDEHeaderChunks(
 		var part []cursorIDEComposerHeader
 		if len(raw) == 0 {
 			incomplete = true
-		} else if err := json.Unmarshal(raw, &part); err != nil {
+		} else if err := json.Unmarshal(raw, &part, jsontext.AllowInvalidUTF8(true)); err != nil {
 			return nil, false, fmt.Errorf("decoding cursor IDE headers %s: %w", key, err)
 		} else if len(part) == 0 {
 			incomplete = true
@@ -592,7 +592,7 @@ func parseCursorIDEComposer(
 	}
 	cursorIDEComposerParses.Add(1)
 	var doc cursorIDEComposerDoc
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err := json.Unmarshal(raw, &doc, jsontext.AllowInvalidUTF8(true)); err != nil {
 		// Malformed is not missing: a nil result would read as a clean
 		// no-session and retire the archived transcript.
 		return nil, fmt.Errorf(

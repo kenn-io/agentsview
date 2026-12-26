@@ -1,4 +1,4 @@
-package parser
+package parser_test
 
 import (
 	"fmt"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 var formatSourceHeadingRE = regexp.MustCompile(
@@ -37,16 +38,16 @@ func TestSessionFormatSourcesCoverRegistry(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, validateFormatSourceInventory(raw))
 
-	documented := make(map[AgentType]bool)
+	documented := make(map[parser.AgentType]bool)
 	for _, match := range formatSourceHeadingRE.FindAllSubmatch(raw, -1) {
-		agent := AgentType(match[1])
+		agent := parser.AgentType(match[1])
 		assert.Falsef(t, documented[agent],
 			"provider %q documented more than once", agent)
 		documented[agent] = true
 	}
 
-	expected := make(map[AgentType]bool, len(Registry))
-	for _, def := range Registry {
+	expected := make(map[parser.AgentType]bool, len(parser.Registry))
+	for _, def := range parser.Registry {
 		expected[def.Type] = true
 	}
 

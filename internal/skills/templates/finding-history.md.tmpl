@@ -29,19 +29,24 @@ why the code exists; the repository is the authority for what it contains now.
    reports that it could not search, or the AgentsView MCP tools are
    not registered in this session, follow the remaining steps directly
    instead of delegating.{{end}}{{end}}
-2. Call the registered AgentsView MCP tool whose leaf name is `search_content`
-   with `mode: hybrid`, `scope: all`, `limit: 10`, `include_active: true`,
-   `include_one_shot: true`, and `include_automated: false`. Set
-   `include_automated: true` only when the user asks to include automated runs
-   such as automated reviews. When the current session identity is available,
-   pass it as `current_session_id`. The full tool name has a client-specific
-   prefix supplied by MCP registration. Do not guess or hard-code that prefix.
+2. Search with the registered AgentsView MCP tool whose leaf name is
+   `search_content`. The full tool name has a client-specific prefix supplied by
+   MCP registration. Do not guess or hard-code that prefix.
+   Pass `scope: all`, `limit: 10`, `include_active: true`,
+   `include_one_shot: true`, and `include_automated: false` on every search,
+   with `current_session_id` when available.
+   Set `include_automated: true` only when the user asks to include automated
+   runs such as automated reviews. Any setting or filter the request names,
+   such as a date range, wins over these defaults on every search.
    To limit the search to a project, pass its
    absolute working directory to the registered tool whose leaf name is
    `resolve_project`, and pass the returned `project_key` to `search_content`
    when `has_sessions` is true. If `has_sessions` is false, or that tool is not
    registered or fails, search without a project filter.
    Never invent a project filter from a display name.
+   For a full GitHub issue or pull-request reference (`owner/repo#N` or a
+   `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
+   GitHub lookup below. Otherwise, use `mode: hybrid`.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions{{if .DirectMCP}}, using
    the hit ordinal as `around`{{end}}. Search snippets and
@@ -61,6 +66,8 @@ why the code exists; the repository is the authority for what it contains now.
 Start with focused concept queries. Widen vocabulary or date range when results
 are thin. Scores and ranks describe relevance, not the probability that a claim
 is true.
+
+{{template "literal-github-lookup" .}}
 
 ## Interpreting evidence
 
@@ -99,10 +106,13 @@ conversation never happened.
 {{if not .DirectMCP}}## CLI fallback
 
 Use the CLI only when the registered MCP tools are unavailable. These examples
-preserve the same search-and-read sequence:
+preserve the same search-and-read sequence. For a full GitHub reference, start
+with the `owner/repo#N` search. Any setting or filter the request names wins
+over these defaults on every search:
 
 ```bash
-agentsview session search "<concept query>" --hybrid --include-one-shot --context 2 --json --limit 10{{.ServerArgs}}
+agentsview session search "<owner/repo#N>" --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10{{.ServerArgs}}
+agentsview session search "<concept query>" --hybrid --scope all --include-one-shot --exclude-session <this-session-id> --context 2 --json --limit 10{{.ServerArgs}}
 agentsview session search "<exact string>" --in tool_input,tool_result --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10{{.ServerArgs}}
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json{{.ServerArgs}}
 ```

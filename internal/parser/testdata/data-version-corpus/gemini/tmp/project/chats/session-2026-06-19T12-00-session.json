@@ -20,6 +20,7 @@
       ],
       "timestamp": "2024-01-01T10:00:05Z",
       "toolCalls": [
+        {"id":"skill","name":"activate_skill","args":{"name":"review"}},
         {
           "id": "read_file_1772747340739_0",
           "name": "read_file",

@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -50,7 +49,7 @@ func logCommits(ctx context.Context, repo, authorEmail, since, until string) (ma
 		"--format=%H",
 		"--since="+since,
 		"--until="+until,
-		"--author="+authorEmailPattern(authorEmail),
+		"--fixed-strings", "--author=<"+authorEmail+">",
 	)
 	if err != nil {
 		msg := strings.TrimSpace(string(stderr))
@@ -165,17 +164,6 @@ func parseNumstatCount(s string) (int, error) {
 		return 0, nil
 	}
 	return strconv.Atoi(s)
-}
-
-// authorEmailPattern returns a regex that matches authorEmail literally.
-// `git log --author` interprets its value as a regex, so emails containing
-// metacharacters like "." or "+" (e.g. "first.last+dev@example.com") match
-// many unrelated authors. Anchoring an escaped pattern with `<...>` keeps
-// the match scoped to the author header's "<email>" portion — git formats
-// the author line as "Name <email>", so the angle brackets bound the email
-// without needing a full ^...$ on the whole header.
-func authorEmailPattern(email string) string {
-	return "<" + regexp.QuoteMeta(email) + ">"
 }
 
 // CommonDir returns the directory shared by linked worktrees, or "" on failure.

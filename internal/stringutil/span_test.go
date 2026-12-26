@@ -41,6 +41,7 @@ func TestCaseInsensitiveSpanEndTracksMatchedBytes(t *testing.T) {
 		{"body rune longer than pattern", "a\u212Ab", "k", "\u212A"},
 		{"body rune shorter than pattern", "akb", "\u212A", "k"},
 		{"multi rune phrase", "the Key word", "key", "Key"},
+		{"final sigma", "aΚΟΣΜΟΣb", "κοσμος", "ΚΟΣΜΟΣ"},
 		{"ascii unaffected", "the key word", "KEY", "key"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

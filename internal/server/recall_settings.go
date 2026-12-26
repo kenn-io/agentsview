@@ -118,7 +118,7 @@ func (s *Server) saveRecallExtract(in recallExtractUpdate) error {
 	case errors.Is(err, config.ErrInvalidRecallSetup):
 		return apiError(http.StatusBadRequest, err.Error())
 	case err != nil:
-		return internalError("save recall settings", err)
+		return configSaveError("save recall settings", err)
 	}
 	return nil
 }

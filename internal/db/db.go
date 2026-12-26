@@ -843,9 +843,42 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (255: recover OpenCode and Copilot CLI tool output and errors, Copilot CLI file creation, and links in VS Code chat replies.)
 // (256: protect inherited project assignments from older writers.)
 // (257: record context compactions and their summaries.)
+// (258: reparse Claude background forks in place to restore their shared opening.)
+// (259: count Kimi input and cache tokens from StatusUpdate.)
+// (260: count Cline session costs instead of adding message estimates.)
+// (261: retain shell exit codes, typed skills, and prompt attachments.)
+// (262: interpret offset-free gptme timestamps as local time.)
+// (263: hide withdrawn Gemini, Qwen, and Codex turns while retaining usage.)
+// (264: retain Pi provider errors ahead of partial replies.)
+// (265: link OpenCode task calls and include delegated sessions in usage.)
+// (266: record directly invoked Codex skills.)
+// (267: retain Aider, Copilot, and Gemini working directories.)
+// (268: discard rewound turns in VS Code Copilot and Positron chats.)
+// (269: distinguish Codex shell commands from unanswered prompts.)
+// (270: record interrupted Codex turns as system messages.)
+// (271: interpret Aider history headers as local time.)
+// (272: record Gemini and Qwen skill names.)
+// (273: hide recorded Claude rewinds while retaining usage.)
+// (274: recover Antigravity edit paths, Codex prompts, Zed mentions, and Copilot thinking.)
+// (275: distinguish Pi shell commands from their output.)
+// (276: retain Copilot terminal results and decode CLI workspace titles.)
+// (277: recover Claude fast billing from archived usage.)
+// (278: retain QwenPaw message IDs across context clears.)
+// (279: separate cached tokens from inclusive prompt counts;
+//
+//	price Qwen requests individually within a turn;
+//	price resumed Copilot replies and count shutdown output.)
+//
+// (280: count separately reported Qwen thinking tokens as output.)
+//
+// (281: omit inherited Codex fork usage-only counts.)
+// (282: count stored Crush and DeepSeek harness messages after tool pairing.)
+// (283: resolve iFlow and Antigravity read paths and classify shell and agent calls.)
+//
+// (284: older binaries cannot write through the folded search triggers; no reparse.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 257
+	dataVersion                         = 284
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -854,7 +887,7 @@ const tokenCoverageRepairStatsKey = "token_coverage_repair_v1"
 
 const toolCallFieldBackfillStatsKey = "tool_call_field_backfill_v1"
 
-const toolCallReadFilePathBackfillStatsKey = "tool_call_read_file_path_backfill_v1"
+const toolCallReadFilePathBackfillStatsKey = "tool_call_read_file_path_backfill_v2"
 
 const sessionGitBranchBackfillStatsKey = "session_git_branch_backfill_v1"
 
@@ -923,7 +956,7 @@ var schemaSQL string
 const messagesADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
 END;
 `
 
@@ -932,8 +965,8 @@ CREATE TRIGGER IF NOT EXISTS messages_au
 AFTER UPDATE OF role, content, dialogue_text ON messages
 WHEN old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
 END;
 `
 
@@ -948,7 +981,7 @@ CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ad
 AFTER DELETE ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
 END;
 `
 
@@ -969,18 +1002,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 );
 
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
 END;
 ` + messagesADTriggerDDL + messagesAUTriggerDDL + `
 CREATE TRIGGER IF NOT EXISTS image_text_ai AFTER INSERT ON image_text_cache BEGIN
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
 END;
 CREATE TRIGGER IF NOT EXISTS image_text_ad AFTER DELETE ON image_text_cache BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
+    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
 END;
 CREATE TRIGGER IF NOT EXISTS image_text_au AFTER UPDATE ON image_text_cache BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
 END;
 `
 
@@ -996,21 +1029,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_cjk_fts USING fts5(
 const schemaCJKFTSTriggers = `
 CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_ai AFTER INSERT ON main.image_text_cache
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_ad AFTER DELETE ON main.image_text_cache
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_au AFTER UPDATE ON main.image_text_cache
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ai
 AFTER INSERT ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
 END;
 ` + messagesCJKADTriggerDDL + `
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_au
@@ -1018,8 +1051,8 @@ AFTER UPDATE OF role, content, dialogue_text ON main.messages
 WHEN (old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text)
  AND ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
 END;
 
 -- The persistent BEFORE triggers mark a session pending without consulting
@@ -3747,6 +3780,107 @@ func schemaColumnMigrations() []schemaColumnMigration {
 	}
 }
 
+// CROSS JOIN keeps tool_calls outermost, so a batch reads only its id range.
+const toolCallFilesSelect = `
+SELECT tc.id, tc.category, tc.file_path, tc.session_id, tc.call_index, tc.tool_name, tc.tool_use_id, m.ordinal, m.timestamp
+FROM tool_calls tc CROSS JOIN messages m ON m.id = tc.message_id AND m.session_id = tc.session_id
+WHERE tc.file_path IS NOT NULL AND tc.file_path <> ''`
+
+const toolCallFilesSchemaSQL = `
+CREATE TABLE IF NOT EXISTS tool_call_files (
+    tool_call_id INTEGER PRIMARY KEY,
+    category TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    call_index INTEGER,
+    tool_name TEXT NOT NULL,
+    tool_use_id TEXT,
+    ordinal INTEGER NOT NULL,
+    timestamp TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tool_call_files_activity
+    ON tool_call_files(category, file_path, session_id, ordinal, call_index, tool_name, tool_use_id, timestamp);
+CREATE TRIGGER IF NOT EXISTS tool_call_files_insert AFTER INSERT ON tool_calls
+WHEN NEW.file_path IS NOT NULL AND NEW.file_path <> '' BEGIN
+    INSERT INTO tool_call_files ` + toolCallFilesSelect + ` AND tc.id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_call_files_delete AFTER DELETE ON tool_calls BEGIN
+    DELETE FROM tool_call_files WHERE tool_call_id = OLD.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_call_files_update AFTER UPDATE OF
+    id, category, file_path, session_id, call_index, tool_name, tool_use_id, message_id ON tool_calls BEGIN
+    DELETE FROM tool_call_files WHERE tool_call_id = OLD.id;
+    INSERT INTO tool_call_files ` + toolCallFilesSelect + ` AND tc.id = NEW.id;
+END;
+CREATE TRIGGER IF NOT EXISTS tool_call_files_message AFTER UPDATE OF ordinal, timestamp ON messages
+WHEN OLD.ordinal IS NOT NEW.ordinal OR OLD.timestamp IS NOT NEW.timestamp BEGIN
+    UPDATE tool_call_files SET ordinal = NEW.ordinal, timestamp = NEW.timestamp
+    WHERE tool_call_id IN (SELECT id FROM tool_calls WHERE message_id = NEW.id);
+END;`
+
+const toolCallFilesReady = `(EXISTS (SELECT 1 FROM stats WHERE key = 'tool_call_files_v1' AND value = 1)
+    AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_file_activity'))`
+
+const toolCallFilesCursorKey = "tool_call_files_cursor"
+
+var toolCallFilesBatchSize = 5000
+
+func backfillToolCallFilesLocked(ctx context.Context, w *writerHandle) error {
+	for done := false; !done; {
+		var err error
+		if done, err = backfillToolCallFilesBatchLocked(ctx, w); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// backfillToolCallFilesBatchLocked copies one bounded id range of tool calls
+// and saves its position, so a stopped copy resumes and other writers can run
+// between batches.
+func backfillToolCallFilesBatchLocked(ctx context.Context, w *writerHandle) (bool, error) {
+	var done bool
+	if err := w.QueryRow(ctx, "SELECT "+toolCallFilesReady).Scan(&done); err != nil {
+		return false, fmt.Errorf("checking file activity copy: %w", err)
+	}
+	if done {
+		return true, nil
+	}
+	var cursor, maxID int64
+	var count int
+	if err := w.QueryRow(ctx, "SELECT COALESCE((SELECT value FROM stats WHERE key = ?), 0)",
+		toolCallFilesCursorKey).Scan(&cursor); err != nil {
+		return false, fmt.Errorf("reading file activity copy position: %w", err)
+	}
+	if err := w.QueryRow(ctx, `SELECT COALESCE(MAX(id), 0), COUNT(*) FROM (
+		SELECT id FROM tool_calls WHERE id > ? ORDER BY id LIMIT ?
+	)`, cursor, toolCallFilesBatchSize).Scan(&maxID, &count); err != nil {
+		return false, fmt.Errorf("scanning file activity batch: %w", err)
+	}
+	tx, err := w.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO tool_call_files "+toolCallFilesSelect+
+		" AND tc.id > ? AND tc.id <= ?", cursor, maxID); err != nil {
+		return false, fmt.Errorf("copying file activity: %w", err)
+	}
+	key, value := toolCallFilesCursorKey, maxID
+	done = count < toolCallFilesBatchSize
+	if done {
+		key, value = "tool_call_files_v1", 1
+		if _, err := tx.ExecContext(ctx, "DELETE FROM stats WHERE key = ?", toolCallFilesCursorKey); err != nil {
+			return false, fmt.Errorf("clearing file activity copy position: %w", err)
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO stats(key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value); err != nil {
+		return false, fmt.Errorf("saving file activity copy progress: %w", err)
+	}
+	return done, tx.Commit()
+}
+
 // A random generation distinguishes transcript histories after restoring a backup.
 const trendsGenerationSchemaSQL = `
 CREATE TRIGGER IF NOT EXISTS sessions_trends_generation_insert AFTER INSERT ON sessions BEGIN
@@ -4281,6 +4415,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if _, err := w.ExecContext(ctx, toolCallFilesSchemaSQL); err != nil {
+		return fmt.Errorf("creating file activity copy: %w", err)
+	}
 	if !deferWork {
 		progress.report("Backfilling database metadata")
 		if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
@@ -4311,6 +4448,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
 		return err
 	}
+	if err := restoreClaudeFastPricingLocked(ctx, w); err != nil {
+		return err
+	}
 	if err := scopeLegacyPiSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
@@ -4320,6 +4460,9 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 			if _, err := w.ExecContext(ctx, spec.ddl); err != nil {
 				return fmt.Errorf("creating %s: %w", spec.name, err)
 			}
+		}
+		if err := backfillToolCallFilesLocked(ctx, w); err != nil {
+			return err
 		}
 	}
 
@@ -5287,25 +5430,18 @@ func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) err
 	if tempIDsTable != "" {
 		scope = " AND session_id IN (SELECT id FROM " + tempIDsTable + ")"
 	}
-	// Match parser.ResolveFilePathFromJSON. Keep the exact repair set for
-	// both updates, excluding calls without a usable path.
+	// Keep the exact repair set for both updates, excluding calls without a
+	// usable path.
 	if _, err := tx.ExecContext(ctx, `
 		CREATE TEMP TABLE read_path_repairs AS
 		WITH paths AS MATERIALIZED (
-			SELECT id, session_id, (
-				SELECT value FROM json_each(input_json)
-				WHERE type = 'text' AND value <> ''
-				  AND key IN ('file_path','path','filePath','file','dir_path')
-				ORDER BY CASE key WHEN 'file_path' THEN 1 WHEN 'path' THEN 2
-					WHEN 'filePath' THEN 3 WHEN 'file' THEN 4 ELSE 5 END
-				LIMIT 1
-			) AS path
+			SELECT id, session_id, agentsview_read_path((SELECT agent FROM sessions WHERE id = tool_calls.session_id), input_json) AS path
 			FROM tool_calls
 			WHERE category = 'Read' AND (file_path IS NULL OR file_path = '')
-			  AND input_json IS NOT NULL
-			  AND CASE WHEN json_valid(input_json) THEN json_type(input_json) = 'object' END`+scope+`
+			  AND input_json IS NOT NULL`+scope+`
 		)
-		SELECT id, session_id, path FROM paths WHERE path IS NOT NULL;
+		SELECT id, session_id, path
+		FROM paths WHERE path <> '';
 		UPDATE tool_calls SET file_path = r.path FROM read_path_repairs r
 		WHERE tool_calls.id = r.id`); err != nil {
 		return fmt.Errorf("backfilling read paths: %w", err)
@@ -5618,6 +5754,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
+		OR NOT `+toolCallFilesReady+`
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {

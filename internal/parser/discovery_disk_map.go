@@ -303,15 +303,11 @@ func (m *discoveryDiskMap) forEach(
 func (m *discoveryDiskMap) addGeminiPath(
 	ctx context.Context, absolutePath, name string, replace bool,
 ) error {
-	project := ExtractProjectFromCwdWithBranchContext(ctx, absolutePath, "")
-	if project == "" {
-		project = "unknown"
-	}
-	if err := m.put(ctx, geminiPathHash(absolutePath), project, replace); err != nil {
+	if err := m.put(ctx, geminiPathHash(absolutePath), absolutePath, replace); err != nil {
 		return err
 	}
 	if name != "" {
-		return m.put(ctx, name, project, replace)
+		return m.put(ctx, name, absolutePath, replace)
 	}
 	return nil
 }

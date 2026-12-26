@@ -100,6 +100,8 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 	claudeDir := filepath.Join(root, "claude")
 	missingDir := filepath.Join(root, "missing")
 	codexDir := filepath.Join(root, ".codex", "sessions")
+	crushDB := filepath.Join(root, "crush.db")
+	require.NoError(t, os.WriteFile(crushDB, nil, 0o600))
 	devinDir := filepath.Join(root, "devin")
 	warpDir := filepath.Join(root, "warp")
 	aiderRoot := filepath.Join(root, "code")
@@ -131,7 +133,9 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {claudeDir, missingDir},
 			parser.AgentCodex:  {codexDir},
-			parser.AgentDevin:  {devinDir},
+			parser.AgentCrush:  {crushDB},
+			parser.AgentDevin:  {devinDir, t.TempDir()},
+			parser.AgentGoose:  {missingDir},
 			parser.AgentWarp:   {warpDir},
 			parser.AgentAider:  {aiderRoot},
 			parser.AgentZed:    {filepath.Join(root, "zed")},
@@ -143,6 +147,7 @@ func TestResolveTargetsFiltersAndIncludesSpecialFiles(t *testing.T) {
 
 	assert.Equal(t, []string{claudeDir}, targets.Dirs[parser.AgentClaude])
 	assert.Equal(t, []string{codexDir}, targets.Dirs[parser.AgentCodex])
+	assert.ElementsMatch(t, []string{"Charm Crush", "Devin", "Warp"}, targets.UnsupportedAgents)
 	assert.NotContains(t, targets.Dirs, parser.AgentDevin)
 	assert.NotContains(t, targets.Dirs, parser.AgentWarp)
 	assert.Equal(t, []string{aiderHistory}, targets.Dirs[parser.AgentAider])
@@ -1737,8 +1742,8 @@ func TestRemoteSyncOverlappingHomes(t *testing.T) {
 	ide := filepath.Join(root, "antigravity")
 	cli := filepath.Join(root, "antigravity-cli")
 	cfg := config.Config{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}, parser.AgentAntigravity: {ide}, parser.AgentAntigravityCLI: {cli}}}
-	inputs := []string{"projects.json", "trustedFolders.json", "tmp/project/chats/session-a.jsonl", "antigravity/conversations/a.pb", "antigravity-cli/history.jsonl"}
-	excluded := []string{"oauth_creds.json", "antigravity/mcp_oauth_tokens.json", "antigravity-cli/antigravity-oauth-token", "antigravity/old/brain/unrelated.txt"}
+	inputs := []string{"projects.json", "trustedFolders.json", "tmp/project/chats/session-a.jsonl", "tmp/project/chats/parent/worker.jsonl", "antigravity/conversations/a.pb", "antigravity-cli/history.jsonl"}
+	excluded := []string{"tmp/project/chats/parent/notes.json", "oauth_creds.json", "antigravity/mcp_oauth_tokens.json", "antigravity-cli/antigravity-oauth-token", "antigravity/old/brain/unrelated.txt"}
 	for _, names := range [][]string{inputs, excluded} {
 		for i, name := range names {
 			path := filepath.Join(root, name)
