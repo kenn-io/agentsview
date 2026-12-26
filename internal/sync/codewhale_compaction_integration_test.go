@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -93,7 +94,7 @@ func TestCodeWhaleCompactionKeepsArchivedMessages(t *testing.T) {
 	writeCodeWhaleSession(t, dir, first, codeWhaleText("user", "Now the roses."), codeWhaleText("assistant", "Pruned."),
 		codeWhaleCheckpoint(summaryTwo), codeWhaleText("user", "And the lawn?"), codeWhaleText("assistant", "Mowed."))
 	syncAll()
-	afterTwo := append(afterOne[:len(afterOne):len(afterOne)], "Pruned.", summaryTwo, "And the lawn?", "Mowed.")
+	afterTwo := slices.Concat(afterOne, []string{"Pruned.", summaryTwo, "And the lawn?", "Mowed."})
 	check(5, afterTwo...)
 	resync()
 	check(5, afterTwo...)
@@ -102,5 +103,5 @@ func TestCodeWhaleCompactionKeepsArchivedMessages(t *testing.T) {
 	writeCodeWhaleSession(t, dir, first, codeWhaleText("user", "Now the roses."), codeWhaleText("assistant", "Pruned."),
 		codeWhaleCheckpoint(summaryTwo), codeWhaleText("user", "And the pond?"))
 	syncAll()
-	check(5, append(afterOne[:len(afterOne):len(afterOne)], "Pruned.", summaryTwo, "And the pond?")...)
+	check(5, slices.Concat(afterOne, []string{"Pruned.", summaryTwo, "And the pond?"})...)
 }

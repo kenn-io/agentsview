@@ -38,7 +38,8 @@ func reconcileCodeWhaleArchive(
 		return result, ctx.Err()
 	}
 	archived := prior.Messages
-	_, match := db.ProjectSessionForStoragePolicy(candidate.Session, fresh, options.ArchiveContent)
+	_, copies := db.ProjectSessionForStoragePolicy(candidate.Session, fresh[:checkpoint], options.ArchiveContent)
+	_, added := db.ProjectSessionForStoragePolicy(candidate.Session, fresh[checkpoint+1:], options.ArchiveContent)
 
 	var merged []db.Message
 	known := slices.IndexFunc(archived, func(m db.Message) bool {
@@ -49,9 +50,9 @@ func reconcileCodeWhaleArchive(
 	if known >= 0 {
 		merged = append(merged, archived[:known]...)
 	} else {
-		archived = withoutAppendedRows(archived, match[checkpoint+1:])
+		archived = withoutAppendedRows(archived, added)
 		merged = append(merged, fillCodeWhaleResults(archived, fresh[:checkpoint])...)
-		merged = append(merged, fresh[unsyncedCopies(archived, match[:checkpoint]):checkpoint]...)
+		merged = append(merged, fresh[unsyncedCopies(archived, copies):checkpoint]...)
 	}
 	merged = append(merged, fresh[checkpoint:]...)
 
@@ -103,11 +104,18 @@ func unsyncedCopies(archived, copies []db.Message) int {
 // before checkpoints were recognized. Sync appended the rows of a compacted
 // source by position, so some of them follow the older ones.
 func withoutAppendedRows(archived, added []db.Message) []db.Message {
-	same := func(a, b db.Message) bool { return codeWhaleRowKey(a) == codeWhaleRowKey(b) }
-	for start := max(0, len(archived)-len(added)); start < len(archived); start++ {
-		tail := archived[start:]
-		for at := range len(added) - len(tail) + 1 {
-			if slices.EqualFunc(tail, added[at:at+len(tail)], same) {
+	keys := func(rows []db.Message) []string {
+		keys := make([]string, len(rows))
+		for i, m := range rows {
+			keys[i] = codeWhaleRowKey(m)
+		}
+		return keys
+	}
+	old, next := keys(archived), keys(added)
+	for start := max(0, len(old)-len(next)); start < len(old); start++ {
+		tail := old[start:]
+		for at := range len(next) - len(tail) + 1 {
+			if slices.Equal(tail, next[at:at+len(tail)]) {
 				return archived[:start]
 			}
 		}
