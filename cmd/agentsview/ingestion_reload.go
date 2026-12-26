@@ -257,20 +257,23 @@ func (d *daemonIngestion) OpenWatcherDispatch() {
 	}
 }
 
-// QueueRestoredSession feeds a restored local Claude source through the watcher.
+// QueueRestoredSession feeds the source file of a restored local session
+// through the watcher, because a sync that ran while the session was in Trash
+// can have counted the file's current state as seen. Sessions without a file of
+// their own, such as rows of a shared database, are left to ordinary sync.
 func (d *daemonIngestion) QueueRestoredSession(ctx context.Context, id string) {
 	if host, _ := parser.StripHostPrefix(id); host != "" {
 		return
 	}
 	def, ok := parser.AgentByPrefix(id)
-	if !ok || def.Type != parser.AgentClaude {
+	if !ok {
 		return
 	}
 	path := d.database.GetSessionFilePath(ctx, id)
 	if !filepath.IsAbs(path) || path != filepath.Clean(path) {
 		return
 	}
-	for _, root := range d.engine.ReconciliationRootsForAgent(string(parser.AgentClaude)) {
+	for _, root := range d.engine.ReconciliationRootsForAgent(string(def.Type)) {
 		if !filepath.IsAbs(root) || !pathWithinRoot(path, filepath.Clean(root)) {
 			continue
 		}
