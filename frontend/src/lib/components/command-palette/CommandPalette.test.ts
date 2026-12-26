@@ -268,6 +268,56 @@ describe("CommandPalette", () => {
     },
   );
 
+  it("filters recent sessions ignoring accents", async () => {
+    mockSessions.sessions = [
+      { ...makeSession("s1", "cursor"), project: "Müller" },
+      makeSession("s2", "unknown"),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("mu");
+
+    const names = Array.from(document.querySelectorAll(".item-agent"), (el) => el.textContent);
+    expect(names).toEqual(["Cursor"]);
+
+    unmount(component);
+  });
+
+  it.each(["plain-text", "highlighted-html"])(
+    "starts a %s snippet near a match deep in the message",
+    async (snippetFormat) => {
+      const lead = "The cart loader reads every image first. The slowest account is ";
+      const word = snippetFormat === "plain-text" ? "Müller" : "<mark>Müller</mark>";
+      mockSearchStore.results = [
+        makeSearchResult({ snippet: `${lead}${word}, with 400 lines.`, snippetFormat }),
+      ];
+      const component = mount(CommandPalette, { target: document.body });
+      await tick();
+      await enterSearchQuery("muller");
+
+      const text = document.querySelector(".item-snippet")?.textContent?.trim();
+      expect(text).toBe("...The slowest account is Müller, with 400 lines.");
+
+      unmount(component);
+    },
+  );
+
+  it.each([
+    ["Müller_GmbH", "Müller_GmbH"],
+    ["clients_archive_2024_Müller_GmbH", "…Müller_GmbH"],
+  ])("marks why the project %s matched", async (project, shown) => {
+    mockSearchStore.results = [makeSearchResult({ project })];
+    const component = mount(CommandPalette, { target: document.body });
+    await tick();
+    await enterSearchQuery("muller");
+
+    const name = document.querySelector(".item-project")!;
+    expect(name.textContent?.trim()).toBe(shown);
+    expect(name.querySelector("mark")?.textContent).toBe("Müller");
+
+    unmount(component);
+  });
+
   it("names each recent session's agent in its agent ink, including fallback", async () => {
     const component = mount(CommandPalette, {
       target: document.body,
@@ -1592,6 +1642,24 @@ describe("CommandPalette", () => {
 
     const mark = document.querySelector(".item-snippet mark");
     expect(mark?.textContent).toBe("needle");
+
+    unmount(component);
+  });
+
+  it("highlights matched project names when the query has outer whitespace or FTS quotes", async () => {
+    mockSearchStore.results = [
+      makeSearchResult({
+        project: "Müller_GmbH",
+        snippet: "matching content",
+      }),
+    ];
+    const component = mount(CommandPalette, { target: document.body });
+
+    for (const query of ["  muller  ", '"muller"']) {
+      await enterSearchQuery(query);
+      const mark = document.querySelector(".item-project mark");
+      expect(mark?.textContent, query).toBe("Müller");
+    }
 
     unmount(component);
   });

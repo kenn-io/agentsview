@@ -452,9 +452,10 @@ jobs:
             [ "$attempt" -lt 3 ] || exit 1
             sleep 5
           done
-          # Build as the runner user so the shared module cache stays writable.
-          setpriv --reuid="${IDS%:*}" --regid="${IDS#*:}" --clear-groups \
-            "$GOROOT/bin/go" build -buildvcs=false -tags fts5 -o /tmp/agentsview ./cmd/agentsview
+          # Only the package install needs root. The runner user's shell reads the
+          # rest of this script, so the shared module cache stays writable.
+          exec setpriv --reuid="${IDS%:*}" --regid="${IDS#*:}" --clear-groups bash -euo pipefail
+          "$GOROOT/bin/go" build -buildvcs=false -tags fts5 -o /tmp/agentsview ./cmd/agentsview
           export HOME=/tmp/nehalem-home AGENTSVIEW_DATA_DIR=/tmp/nehalem-data
           mkdir -p "$HOME" "$AGENTSVIEW_DATA_DIR"
           qemu-x86_64 -cpu Nehalem /tmp/agentsview version
@@ -971,8 +972,8 @@ jobs:
           kit-retry 3 5 docker pull "$image"
           # PG18 stores data under /var/lib/postgresql/18/docker. Keep the
           # disposable cluster in memory while tests rebuild its schemas.
-          docker run -d --name integration-postgres \
-            -p 5433:5432 --tmpfs /var/lib/postgresql:rw,size=4g \
+          docker run -d --name integration-postgres --user postgres \
+            -p 5433:5432 --tmpfs /var/lib/postgresql:rw,size=4g,uid=999,gid=999,mode=0700 \
             -e POSTGRES_USER=agentsview_test -e POSTGRES_PASSWORD=agentsview_test_password \
             -e POSTGRES_DB=agentsview_test -e POSTGRES_INITDB_ARGS='-c max_locks_per_transaction=256' \
             --health-cmd 'pg_isready -h 127.0.0.1 -U agentsview_test -d agentsview_test' \
@@ -980,8 +981,8 @@ jobs:
           # renovate: datasource=docker
           image="clickhouse/clickhouse-server:26.8"
           kit-retry 3 5 docker pull "$image"
-          docker run -d --name integration-clickhouse \
-            -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse \
+          docker run -d --name integration-clickhouse --user clickhouse \
+            -p 18123:8123 -p 19000:9000 --tmpfs /var/lib/clickhouse:uid=101,gid=101,mode=0700 \
             -e CLICKHOUSE_SKIP_USER_SETUP=1 --health-cmd "clickhouse-client --query 'SELECT 1'" \
             --health-interval 2s --health-timeout 5s --health-retries 15 "$image"
           # Share the server that simulates NFS across testpool workers.
@@ -1068,7 +1069,7 @@ jobs:
           # renovate: datasource=docker
           image="cockroachdb/cockroach:v25.4.6"
           kit-retry 3 5 docker pull "$image"
-          docker run -d --name cockroach-schema -p 127.0.0.1:26257:26257 --entrypoint /cockroach/cockroach "$image" start-single-node --insecure --listen-addr=0.0.0.0:26257 --store=type=mem,size=4GiB
+          docker run -d --name cockroach-schema --user "$(id -u):$(id -g)" -p 127.0.0.1:26257:26257 --entrypoint /cockroach/cockroach "$image" start-single-node --insecure --listen-addr=0.0.0.0:26257 --store=type=mem,size=4GiB
           for i in {1..60}; do
             if docker exec cockroach-schema /cockroach/cockroach sql --insecure --host=127.0.0.1:26257 -e 'SELECT 1'; then break; fi
             sleep 1
@@ -1282,6 +1283,7 @@ jobs:
             exit 1
           fi
           cid=$(docker run -d --name playwright-browser-server --init --ipc=host --network host \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -v "$PWD:$PWD:ro" -w "$PWD" \
             "$image" \
             node node_modules/@playwright/test/cli.js run-server \

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/insight"
+	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -129,8 +130,8 @@ func (s *Server) humaExportInsight(
 	}
 	return &bytesOutput{
 		ContentType:        "text/html; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, insightExportHTMLFilename(insight)),
-		Body:               []byte(generateInsightExportHTML(insight)),
+		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, publish.InsightHTMLFilename(insight)),
+		Body:               []byte(publish.InsightHTML(insight)),
 	}, nil
 }
 
@@ -144,7 +145,7 @@ func (s *Server) humaMarkdownInsight(
 	}
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, insightExportMarkdownFilename(insight)),
+		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, publish.InsightMarkdownFilename(insight)),
 		Body:               []byte(insight.Content),
 	}, nil
 }
@@ -152,8 +153,8 @@ func (s *Server) humaMarkdownInsight(
 func (s *Server) humaPublishInsight(
 	ctx context.Context,
 	in *publishInsightInput,
-) (*jsonOutput[publishResponse], error) {
-	token := s.githubToken(ctx)
+) (*jsonOutput[publish.PublishResponse], error) {
+	token := s.githubToken(ctx, "github.com")
 	if token == "" {
 		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
 	}
@@ -161,18 +162,18 @@ func (s *Server) humaPublishInsight(
 	if err != nil {
 		return nil, err
 	}
-	resp, err := publishExportHTML(
+	resp, err := publish.HTMLGist(
 		ctx,
 		token,
-		insightExportHTMLFilename(insight),
-		insightPublishDescription(insight),
-		generateInsightExportHTML(insight),
+		publish.InsightHTMLFilename(insight),
+		publish.InsightDescription(insight),
+		publish.InsightHTML(insight),
 		!in.Secret,
 	)
 	if err != nil {
 		return nil, apiError(http.StatusBadGateway, err.Error())
 	}
-	return &jsonOutput[publishResponse]{Body: *resp}, nil
+	return &jsonOutput[publish.PublishResponse]{Body: *resp}, nil
 }
 
 func (s *Server) humaDeleteInsight(

@@ -184,7 +184,9 @@ function Install-agentsview {
         $source = Join-Path $temporaryDirectory $binaryName
 
 
-        $staged = Join-Path $installDirectory ".agentsview-install-$([guid]::NewGuid()).exe"
+        # Windows asks for administrator rights to run some programs with "install",
+        # "setup", or "update" in their file name, so keep those words out.
+        $staged = Join-Path $installDirectory ".agentsview-$([guid]::NewGuid()).exe"
         Copy-Item -LiteralPath $source -Destination $staged
         # Launch directly because short staging names have no .exe suffix.
         $probe = [Diagnostics.ProcessStartInfo]::new($staged, '--help')
@@ -221,7 +223,7 @@ function Install-agentsview {
         $staged = $null
         # Delete old copies. Windows locks one that is still running, so a later install deletes it.
         $backups = Get-ChildItem -LiteralPath $installDirectory -Filter '.agentsview-*.old' -File -Force -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -cmatch '^\.agentsview-(?:install-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.exe)\.old$' }
+            Where-Object { $_.Name -cmatch '^\.agentsview-(?:(?:install-)?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.exe)\.old$' }
         $restart = $false
         foreach ($backup in $backups) {
             Remove-Item -LiteralPath $backup.FullName -Force -ErrorAction SilentlyContinue
@@ -240,7 +242,7 @@ function Install-agentsview {
         Write-Info 'Get started:'
         Write-Info '  agentsview serve    # Start the server; open the URL it prints'
         Write-Info '  agentsview update   # Check for and install updates'
-        Write-Info '  To enable search by meaning, choose Settings -> Embeddings -> Turn on.'
+        Write-Info '  To enable search by meaning, choose Settings -> Search by meaning -> Turn on.'
     } finally {
         if ($staged -and (Test-Path -LiteralPath $staged)) {
             Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue

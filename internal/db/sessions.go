@@ -18,10 +18,13 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/searchtext"
+
+	"golang.org/x/sync/errgroup"
+
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
-	"golang.org/x/sync/errgroup"
 )
 
 // ErrInvalidCursor is returned when a cursor cannot be decoded or verified.
@@ -7013,8 +7016,9 @@ func (db *DB) SearchBranchNames(
 		args = append(args, projectArgs...)
 	}
 	if query.Search != "" {
-		q += ` AND git_branch LIKE ? ESCAPE '\'`
-		args = append(args, "%"+EscapeLikePattern(query.Search)+"%")
+		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		q += " AND " + searchtext.ContainsPredicate(b, "git_branch", query.Search)
+		args = append(args, b.Args()...)
 	}
 	q += ` GROUP BY git_branch
 		ORDER BY MAX(` + activityCoalesceSQLite + `) DESC,

@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+
+	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 // The same corpus version invalidates ordinary FTS and the CJK fingerprint.
 const (
-	searchCorpusVersion         = "2"
+	searchCorpusVersion         = "3"
 	searchCorpusVersionStatsKey = "message_search_corpus_version"
 )
 
@@ -51,7 +53,7 @@ func rebuildMessageFTS(ctx context.Context, w *writerHandle, progress OpenProgre
 	}
 	defer func() { _ = tx.Rollback() }()
 	progress.report("Updating full-text search")
-	for _, query := range slices.Concat(messageFTSDrops, []string{"DROP VIEW IF EXISTS message_search_content", schemaFTS, "INSERT INTO messages_fts(messages_fts) VALUES('rebuild')"}) {
+	for _, query := range slices.Concat(messageFTSDrops, []string{"DROP VIEW IF EXISTS message_search_content", schemaFTS, searchtext.RebuildMessageFTSSQL("messages_fts")}) {
 		if _, err := tx.ExecContext(ctx, query); err != nil {
 			return fmt.Errorf("refreshing dialogue FTS: %w", err)
 		}

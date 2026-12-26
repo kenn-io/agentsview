@@ -120,6 +120,32 @@ func TestFileCreatesTheIssueOnceAndLinksIt(t *testing.T) {
 	assert.Len(t, s.RequestsMatching(http.MethodPost, "/issues"), 1, "a linked pattern is never filed twice")
 }
 
+func TestFileShortensWindowsHomeDirectories(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, text, want string }{
+		{"one word", `no, open C:\Users\Quinta\app\cfg.yml`, `no, open ~\app\cfg.yml`},
+		{"space", `no, open C:\Users\Quinta Vexford\app\cfg.yml`, `no, open ~\app\cfg.yml`},
+		{"apostrophe", `no, open C:\Users\Quinta O'Vex\app\cfg.yml`, `no, open ~\app\cfg.yml`},
+		{"JSON string", `no, open "C:\\Users\\Quinta Vexford\\app"`, `no, open "~\\app"`},
+		{"forward slashes", `no, open C:/Users/Quinta Vexford/app`, `no, open ~/app`},
+		{"no separator after the name", `no, use C:\Users\Quinta and /srv/app`, `no, use ~ and /srv/app`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := katatest.New(t)
+			sig := correction
+			sig.Text = tt.text
+			f, _ := newFiler(t, s, katatest.DefaultProjectName, sig)
+			res, err := f.File(t.Context(), sig.Fingerprint())
+			require.NoError(t, err)
+			is := mustIssue(t, s, res.Link.IssueUID)
+			assert.Contains(t, is.Body, tt.want)
+			assert.NotContains(t, is.Title+is.Body, "Quinta")
+			assert.NotContains(t, is.Title+is.Body, "Vex")
+		})
+	}
+}
+
 func TestFileLinksTheIssueKataAlreadyHolds(t *testing.T) {
 	s := katatest.New(t)
 	f, d := newFiler(t, s, katatest.DefaultProjectName, correction)

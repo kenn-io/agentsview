@@ -92,6 +92,11 @@ Declare it in `dataVersionScopes` in `internal/db/data_version_scope.go`:
 - To reparse only some sessions, add a SQL condition over stored rows to
   `dataVersionSessionScopes`. Add a regression test proving sessions outside
   the condition cannot change.
+- A version that lists Claude or Codex needs such a condition. These two usually
+  hold most of an archive, so without one, installing the update rereads
+  nearly every transcript. If any of their sessions can change, leave the
+  condition out and give the reason in the pull request description. Reviewers
+  ask for one or the other.
 - Use `transcriptContains(text)` only when the text must appear in the session's
   own transcript file. Sources the scanner cannot cover remain eligible for
   reparse. Codex transcripts naming a parent remain eligible because their
@@ -1562,8 +1567,9 @@ Edits and Recent Reads from one covering index. Triggers on `tool_calls` and
 `messages` keep it current. The one-time copy of existing calls commits in
 batches and saves its position, so it releases the writer between batches and
 resumes after a stop. Both views use the older query described above until it
-finishes and `idx_sessions_file_activity` exists. Requests with a project filter always use the older query so SQLite
-can narrow the sessions before reading their calls.
+finishes and `idx_sessions_file_activity` exists; project-filtered requests
+narrow sessions first and join `tool_call_files` through
+`idx_tool_calls_session_category` when that index also exists.
 
 Writable opens and completed bulk index builds run `PRAGMA optimize = 0x10012`.
 This considers all archive tables and limits the statistics samples. Statistics
@@ -1574,6 +1580,23 @@ FTS5 segment deletes keep using rowid searches as an empty archive grows. Full
 resync defers this index during import and rebuilds it before the replacement
 archive is installed. Read-only opens do not create indexes or collect
 statistics.
+
+### Text matching rule
+
+In a local SQLite archive, the web UI's searches ignore letter case and accents:
+session search, session titles and project names, and the branch and Recent
+Edits path filters.
+They compare `textmatch.Fold` of the query and of the text. Only
+Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
+match `и`.
+
+The message, CJK message, and session title indexes store folded text. Content search
+folds the query words it looks up there. Its snippets for session search come
+from the text as stored, since FTS5's token positions belong to the folded text.
+
+When kit changes the fold, `TestTextFoldRuleMatchesIndexVersions` in
+`internal/searchtext` fails. Bump the index versions in the same change as the
+test's hash.
 
 ### Substring search index
 
@@ -1597,23 +1620,22 @@ narrows candidates. A search intersects the listed IDs for the pattern's
 sequences, up to 32 of them. Substring search uses `LIKE` to check each row.
 Regex search intersects index lists for required literals and filters every
 source with NUL-safe `instr`; Go's regex engine decides the final match. The
-filter folds case only for case-insensitive literals. A regex with
-alternatives (`foo|bar`) uses the index only when every alternative requires
-literal text of at least three characters; otherwise the search scans. Each
-alternative uses up to 32 of its trigrams. The filter keeps at most eight
-literal combinations. A part that would push past eight is left out, while
-earlier parts still narrow: in `(foo|bar)(baz|qux|quux)(one|two)`, the first
-two groups make six combinations and the third group is dropped. The tokenizer
-folds case for every script while `LIKE` and `lower()` fold only ASCII, so the
-index returns a superset and results stay identical to a scan. Patterns shorter
-than three characters and single-session searches keep the scan. Message and
-thinking branches also scan when their index lists more than a quarter of the
-messages in the scope's sessions. A capped count of the listed IDs makes that
-choice; it stops as soon as the share is passed. Substring search also indexes
-tool input, call result, and result-event text in separate contentless-delete
-trigram tables. Each field scans when its global candidate count exceeds 4
-million or a quarter of the source rows in scope. Regex search continues to scan
-tool text.
+filter folds case only for case-insensitive literals. A regex with alternatives
+(`foo|bar`) uses the index only when every alternative requires literal text of
+at least three characters; otherwise the search scans. Each alternative uses up
+to 32 of its trigrams. The filter keeps at most eight literal combinations. A
+part that would push past eight is left out, while earlier parts still narrow:
+in `(foo|bar)(baz|qux|quux)(one|two)`, the first two groups make six
+combinations and the third group is dropped. The tokenizer folds case for every
+script while `LIKE` and `lower()` fold only ASCII, so the index returns a
+superset and results stay identical to a scan. Patterns shorter than three
+characters and single-session searches keep the scan. Message and thinking
+branches also scan when their index lists more than a quarter of the messages in
+the scope's sessions. A capped count of the listed IDs makes that choice; it
+stops as soon as the share is passed. Substring search also indexes tool input,
+call result, and result-event text in separate contentless-delete trigram
+tables. Each field scans when its global candidate count exceeds 4 million or a
+quarter of the source rows in scope. Regex search continues to scan tool text.
 
 Substring, word, and regex search read the scope's sessions in batches, newest
 first in the result order, and stop after the batch that fills the page and its
@@ -1989,10 +2011,10 @@ own metadata, which is why the docs below call the database a mirror.
   by primary key. Keep the lookup's expression identical to the index's, keep
   every filter it applies looser than the exact search, and keep the scan as
   the fallback for text the index cannot look up and for parts without it. A
-  lookup on a table without its index misses matches.
-  Do not pass `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole
-  column. PostgreSQL has its trigram indexes and SQLite has FTS5, so neither
-  needs this.
+  lookup on a table without its index misses matches. Do not pass
+  `hasAllTokens` a tokenizer: ClickHouse 26.8 then reads the whole column.
+  PostgreSQL has its trigram indexes and SQLite has FTS5, so neither needs
+  this.
 - Read rows named by a CTE or external table with `WHERE key IN (SELECT ...)`
   inside a subquery. Joining a session-keyed table directly loads all of it,
   because the join's keys do not reach that read.

@@ -1653,10 +1653,11 @@ func (j *syncJob) containerResultPath() string {
 	return j.path
 }
 
-const (
-	reconciliationRetryPathLimit     = 256
-	reconciliationRetryPathByteLimit = 64 * 1024
-)
+const reconciliationRetryPathLimit = 256
+
+// reconciliationRetryPathByteLimit is a variable so tests can cross it with a
+// short path.
+var reconciliationRetryPathByteLimit = 64 * 1024
 
 func reconciliationRetryPathBytes(paths []string) int {
 	bytes := 0
@@ -5649,7 +5650,9 @@ func (e *Engine) streamReconciliationCandidates(
 	containerListsWatermarkOnly := e.sqliteContainerListsWatermarkOnly(
 		preContainerStates,
 	)
+	state := handoffPassFrom(ctx)
 	for _, plan := range plans {
+		writes := parser.ReconciliationCacheWrites(ctx)
 		agent := plan.agent
 		if plan.err != nil {
 			failures++
@@ -5755,6 +5758,13 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 			}
 			err = discover(ctx, func(source parser.SourceRef) error {
+				// A handoff empties the pass cache. Aider, Visual Studio
+				// Copilot, and other providers fill it while listing and read
+				// it back before they finish, so emptying it mid-listing loses
+				// conversations or renumbers them.
+				if canHandoffLive(ctx, state) && parser.ReconciliationCacheWrites(ctx) == writes && e.handoffLive(ctx) {
+					writes = parser.ReconciliationCacheWrites(ctx)
+				}
 				emitted = true
 				candidate, ok := e.reconciliationCandidate(ctx,
 					provider, source, rankingRoots, watchRoots,
@@ -14174,6 +14184,8 @@ func revisesEarlierMessages(agent parser.AgentType) bool {
 		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
 		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
 		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp,
+		parser.AgentQClaw, parser.AgentHermes, parser.AgentDeepSeekTUI,
+		parser.AgentPositAssistant, parser.AgentOpenHands,
 	}, agent)
 }
 

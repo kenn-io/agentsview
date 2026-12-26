@@ -11,14 +11,13 @@ PORT=8090
 PG_PORT=8091
 mkdir -p /state/home /state/sqlite /state/pg /work/tests
 # Step timings for the job's trace: span <TAB> name <TAB> start ns <TAB> end ns <TAB> attributes.
-install -m 600 -o "$CAPTURE_UID" -g "$CAPTURE_GID" /dev/null /result/spans.tsv
 span() {
   printf 'span\t%s\t%s\t%s\t%s\n' "$1" "$2" "$(date +%s%N)" "${3:-"{}"}" >> /result/spans.tsv
 }
 # Record the machine this capture ran on, so step timings can be compared
-# across workers: CPUs, memory, and disk flush latency where state lives.
+# across workers: CPUs, memory, and flush latency of the state and result disks.
 t=$(date +%s%N)
-span environment "$t" "$(python3 /capture/probe.py /state /var/lib/postgresql)"
+span environment "$t" "$(python3 /capture/probe.py /state /result)"
 printf '%s\n' '11111111111141118111111111111111' > /state/sqlite/telemetry-install-id
 printf '%s\n' 'local_machine_name = "dev-laptop"' > /state/sqlite/config.toml
 # package.json marks the tests as ES modules. Without it, Playwright loads them
@@ -38,7 +37,6 @@ cleanup() {
 trap cleanup EXIT
 cmp /capture/bun.lock /opt/playwright/bun.lock
 bun -e 'const p = require("playwright"); const c = require("child_process"); console.log(JSON.stringify({bun: Bun.version, playwright: require("playwright/package.json").version, browser: c.execFileSync(p.chromium.executablePath(), ["--version"], {encoding:"utf8"}).trim()}));' > /result/runtime.json
-chown "$CAPTURE_UID:$CAPTURE_GID" /result/runtime.json
 
 wait_ready() {
   local port="$1"
@@ -68,9 +66,7 @@ span "discover providers" "$t"
 python3 /capture/fixture.py configure /corpus/manifest.json /state/sqlite/config.toml \
   --settings /state/providers.json
 t=$(date +%s%N)
-# CPU time against wall time shows whether sync computes or waits. The worker
-# owns the file from the start, so it stays readable if sync fails.
-install -m 600 -o "$CAPTURE_UID" -g "$CAPTURE_GID" /dev/null /result/sync-cpu.pprof
+# CPU time against wall time shows whether sync computes or waits.
 "$APP" sync --cpuprofile /result/sync-cpu.pprof
 span sync "$t"
 t=$(date +%s%N)
@@ -103,11 +99,11 @@ PG_FAILED=/work/pg-setup-failed
   # setup failed, or the PostgreSQL server stopped.
   trap 'touch "$PG_FAILED"' EXIT
   t=$(date +%s%N)
-  PG_VER=$(pg_lsclusters -h | awk 'NR == 1 {print $1}')
-  [[ -n "$PG_VER" ]] || { echo 'No PostgreSQL cluster found' >&2; exit 1; }
-  pg_ctlcluster "$PG_VER" main start
-  su postgres -c 'createuser agentsview'
-  su postgres -c 'createdb -O agentsview agentsview'
+  cp -R /opt/postgresql /state/postgresql
+  chmod -R go= /state/postgresql
+  /opt/postgresql-bin/pg_ctl -D /state/postgresql -l /state/postgresql.log -o '-k /state' start
+  createuser -h 127.0.0.1 -U postgres agentsview
+  createdb -h 127.0.0.1 -U postgres -O agentsview agentsview
   span "start postgresql" "$t"
   t=$(date +%s%N)
   AGENTSVIEW_DATA_DIR=/state/pg-source "$APP" pg push
@@ -136,15 +132,12 @@ fi
 "$APP" usage daily --no-sync > /dev/null
 span "start servers" "$t"
 
-# Write browser artifacts as the worker, including when a container is killed.
 mkdir -p /work/home
-chown -R "$CAPTURE_UID:$CAPTURE_GID" /work
 t=$(date +%s%N)
 status=0
 PG_BASE_URL="http://127.0.0.1:$PG_PORT" PG_SETUP_FAILED="$PG_FAILED" \
   PLAYWRIGHT_JSON_OUTPUT_NAME=/result/playwright.json \
-  setpriv --reuid="$CAPTURE_UID" --regid="$CAPTURE_GID" --clear-groups \
-    env HOME=/work/home bun /opt/playwright/node_modules/@playwright/test/cli.js test \
+  HOME=/work/home bun /opt/playwright/node_modules/@playwright/test/cli.js test \
     --reporter=list,json || status=$?
 span playwright "$t" "{\"status\": \"$([[ $status == 0 ]] && echo ok || echo failed)\", \"exit_code\": $status}"
 exit "$status"

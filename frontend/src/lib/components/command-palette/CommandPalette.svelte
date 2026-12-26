@@ -4,6 +4,7 @@
     Button,
     CopyValue,
     EmptyState,
+    foldText,
     IconButton,
     KbdBadge,
     overlayScrollbars,
@@ -25,7 +26,10 @@
     formatRelativeTime,
     truncate,
     sanitizeSnippet, highlightTerms,
+    searchTerms,
+    shortenLeadIn,
   } from "../../utils/format.js";
+  import { createOccurrenceMatcher, prepareSearchText } from "../../search/dom-text.js";
   import { agentInk, agentLabel } from "../../utils/agents.js";
   import { stripIdPrefix } from "../../utils/resume.js";
   import { normalizeMessagePreview } from "../../utils/messages.js";
@@ -110,13 +114,13 @@
   // Filtered recent sessions (client-side filter)
   let recentSessions = $derived.by(() => {
     if (inputValue.length > 0 && !isServerSearchQuery(inputValue)) {
-      const q = inputValue.toLowerCase();
+      const q = foldText(inputValue);
       return sessions.sessions
         .filter(
           (s) =>
-            s.project.toLowerCase().includes(q) ||
-            (s.display_name?.toLowerCase().includes(q) ?? false) ||
-            (sessions.view(s).first_message?.toLowerCase().includes(q) ?? false),
+            foldText(s.project).includes(q) ||
+            foldText(s.display_name ?? "").includes(q) ||
+            foldText(sessions.view(s).first_message ?? "").includes(q),
         )
         .slice(0, 10);
     }
@@ -381,6 +385,34 @@
 
 <svelte:window onkeydown={handleEscape} />
 
+<!-- A snippet is one line, so it starts near its first match to keep it in view. -->
+{#snippet snippetText(result: PaletteSearchResult)}
+  {#if result.snippetFormat !== "plain-text" && /<mark>/i.test(result.snippet)}
+    {@const mark = result.snippet.search(/<mark>/i)}
+    {@html sanitizeSnippet(shortenLeadIn(result.snippet.slice(0, mark)) + result.snippet.slice(mark))}
+  {:else}
+    <!-- Backends without match markers get the query words emphasized here. -->
+    {@const segments = highlightTerms(result.snippet, inputValue)}
+    {#each segments as segment, i}{#if segment.match}<mark>{segment.text}</mark>{:else}{i === 0 && segments.length > 1 ? shortenLeadIn(segment.text) : segment.text}{/if}{/each}
+  {/if}
+{/snippet}
+
+<!-- Marks why a project name matched. A match past the usual cut moves to the
+     front so it stays visible. -->
+{#snippet matchedProject(name: string)}
+  {@const match = createOccurrenceMatcher(searchTerms(inputValue).join(" "))(prepareSearchText(name))[0]}
+  {#if match}
+    {@const from = match.end < 20 ? 0 : match.start}
+    {@const lead = from ? "…" : ""}
+    {@const start = lead.length + match.start - from}
+    {@const end = lead.length + match.end - from}
+    {@const shown = truncate(lead + name.slice(from), Math.max(20, end + 1))}
+    {shown.slice(0, start)}<mark>{shown.slice(start, end)}</mark>{shown.slice(end)}
+  {:else}
+    {truncate(name, 20)}
+  {/if}
+{/snippet}
+
 <!-- The backdrop: a press that starts and ends on it closes the palette;
      keyboard users close it with Escape (handled on the window). -->
 <div
@@ -588,18 +620,13 @@
                     {/if}
                     {#if result.snippet && result.snippet.replace(/<\/?mark>/g, '') !== result.name}
                       <span class="item-snippet">
-                        {#if result.snippetFormat !== "plain-text" && /<mark>/i.test(result.snippet)}
-                          {@html sanitizeSnippet(result.snippet)}
-                        {:else}
-                          <!-- Backends without match markers get the query words emphasized here. -->
-                          {#each highlightTerms(result.snippet, inputValue) as segment}{#if segment.match}<mark>{segment.text}</mark>{:else}{segment.text}{/if}{/each}
-                        {/if}
+                        {@render snippetText(result)}
                       </span>
                     {/if}
                   </span>
                   <span class="item-agent" style:--agent-ink={agentInk(result.agent)}>{agentLabel(result.agent)}</span>
                   <span class="item-meta search-meta">
-                    <span class="item-project">{truncate(result.project, 20)}</span>
+                    <span class="item-project">{@render matchedProject(result.project)}</span>
                     {#if result.timestamp}<span class="item-date">{'\u00a0· '}{formatRelativeTime(result.timestamp, ui.alwaysShowYear)}</span>{/if}
                   </span>
                 </button>
@@ -854,7 +881,8 @@
     color: var(--text-secondary);
   }
 
-:global(:root.dark) .item-snippet :global(mark) {
+:global(:root.dark) .item-snippet :global(mark),
+  :global(:root.dark) .item-project mark {
     background: color-mix(in srgb, var(--accent-amber) 35%, transparent);
     color: var(--text-primary);
   }
@@ -1067,7 +1095,8 @@
     font-weight: var(--selected-strong-weight);
   }
 
-  .item-snippet :global(mark) {
+  .item-snippet :global(mark),
+  .item-project mark {
     padding: 0 1px;
     border-radius: 2px;
     background: color-mix(in srgb, var(--accent-amber) 26%, transparent);

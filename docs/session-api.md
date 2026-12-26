@@ -178,11 +178,12 @@ calls. Because the token is scoped to both project and branch, `app-a/main` and
 `GET /api/v1/branch-names` is the bounded name-search contract used by filter
 pickers. It deduplicates same-named branches after applying project scope and
 orders names by the most recent matching session activity, then branch name.
-Search is case-insensitive and matches branch-name substrings.
+Search is case-insensitive and matches branch-name substrings. In a local archive
+it also ignores accents.
 
 | Query parameter | Meaning |
 |-----------------|---------|
-| `search` | Optional case-insensitive branch-name substring |
+| `search` | Optional case-insensitive branch-name substring; a local archive also ignores accents |
 | `projects` | Optional repeated project filter applied before branch-name deduplication |
 | `project_key` | Optional opaque project key; with `projects`, only projects named by both remain |
 | `exclude_projects` | Optional repeated project names to leave out before deduplication |
@@ -1061,7 +1062,8 @@ agentsview session search <pattern> [flags]
 Every content match includes `machine` and `display_name` across all supported
 search modes and sources. `display_name` uses the user title, falls back to the
 provider session name, and is `null` when neither exists. Session search at
-`GET /api/v1/search` also includes `machine` alongside its existing `name`.
+`GET /api/v1/search` also includes `machine` alongside its existing `name`. It
+matches message text, session titles, opening messages, and project names.
 
 The content-search response includes `active_filter_applied`, which is `true`
 when `exclude_active_since` ran before pagination. All current stores support
