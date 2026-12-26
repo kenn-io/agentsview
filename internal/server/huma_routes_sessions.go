@@ -11,7 +11,6 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -29,6 +28,7 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/sessionwatch"
@@ -1081,13 +1081,6 @@ type publishSessionInput struct {
 	Reveal bool   `query:"reveal" doc:"Publish unredacted secret values; localhost callers only"`
 }
 
-type publishResponse struct {
-	GistID  string `json:"gist_id"`
-	GistURL string `json:"gist_url"`
-	ViewURL string `json:"view_url"`
-	RawURL  string `json:"raw_url"`
-}
-
 type renameSessionInput struct {
 	ID   string `path:"id" required:"true" doc:"Session ID"`
 	Body renameRequest
@@ -1260,7 +1253,7 @@ func cutAtPrivateKeyHeader(text string) string {
 func (s *Server) humaPublishSession(
 	ctx context.Context,
 	in *publishSessionInput,
-) (*jsonOutput[publishResponse], error) {
+) (*jsonOutput[publish.PublishResponse], error) {
 	if err := requireLocalReveal(ctx, in.Reveal); err != nil {
 		return nil, err
 	}
@@ -1272,33 +1265,14 @@ func (s *Server) humaPublishSession(
 	if err != nil {
 		return nil, err
 	}
-	htmlContent := generateExportHTML(session, msgs)
-	filename := session.Project + "-" + formatDateShort(session.StartedAt) + ".html"
+	htmlContent := publish.SessionHTML(session, msgs)
+	filename := session.Project + "-" + publish.FormatDateShort(session.StartedAt) + ".html"
 	description := gistDescription(session.Project, session.FirstMessage, in.Reveal)
-	gist, err := createGist(ctx, token, filename, description, htmlContent, !in.Secret)
+	resp, err := publish.HTMLGist(ctx, token, filename, description, htmlContent, !in.Secret)
 	if err != nil {
 		return nil, apiError(http.StatusBadGateway, err.Error())
 	}
-	if gist.ID == "" || gist.HTMLURL == "" {
-		return nil, apiError(http.StatusBadGateway, "GitHub API returned incomplete gist data")
-	}
-	encoded := urlPathEscape(filename)
-	rawURL := fmt.Sprintf(
-		"https://gist.githubusercontent.com/%s/%s/raw/%s",
-		gist.Owner.Login, gist.ID, encoded,
-	)
-	return &jsonOutput[publishResponse]{
-		Body: publishResponse{
-			GistID:  gist.ID,
-			GistURL: gist.HTMLURL,
-			ViewURL: "https://htmlpreview.github.io/?" + rawURL,
-			RawURL:  rawURL,
-		},
-	}, nil
-}
-
-func urlPathEscape(s string) string {
-	return url.PathEscape(s)
+	return &jsonOutput[publish.PublishResponse]{Body: *resp}, nil
 }
 
 func (s *Server) humaRenameSession(
@@ -1517,7 +1491,7 @@ func (s *Server) sessionWithMessages(
 	if err != nil {
 		return nil, nil, apiError(http.StatusInternalServerError, err.Error())
 	}
-	return session, exportMessages(msgs, reveal), nil
+	return session, publish.Messages(msgs, reveal), nil
 }
 
 // requireLocalReveal rejects a request to reveal secrets from a caller that
@@ -1527,27 +1501,6 @@ func requireLocalReveal(ctx context.Context, reveal bool) error {
 		return apiError(http.StatusForbidden, "reveal is only permitted from localhost")
 	}
 	return nil
-}
-
-// exportMessages masks detected secrets in messages that leave the archive
-// through a session export, unless the caller asked to reveal them. It also
-// drops a result summary that repeats its sole result event.
-func exportMessages(msgs []db.Message, reveal bool) []db.Message {
-	// The caller owns msgs; compare before secrets are masked.
-	for i := range msgs {
-		for j := range msgs[i].ToolCalls {
-			tc := &msgs[i].ToolCalls[j]
-			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
-		}
-	}
-	if reveal {
-		return msgs
-	}
-	masked := make([]db.Message, len(msgs))
-	for i, m := range msgs {
-		masked[i] = service.RedactMessageSecrets(m)
-	}
-	return masked
 }
 
 func (s *Server) humaExportSession(
@@ -1561,8 +1514,8 @@ func (s *Server) humaExportSession(
 	if err != nil {
 		return nil, err
 	}
-	htmlContent := generateExportHTML(session, msgs)
-	filename := pathutil.SanitizeFilename(session.Project + "-" + formatDateShort(session.StartedAt) + ".html")
+	htmlContent := publish.SessionHTML(session, msgs)
+	filename := pathutil.SanitizeFilename(session.Project + "-" + publish.FormatDateShort(session.StartedAt) + ".html")
 	return &bytesOutput{
 		ContentType:        "text/html; charset=utf-8",
 		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, filename),
@@ -1578,7 +1531,7 @@ func (s *Server) humaMarkdownSession(
 		return nil, err
 	}
 	depth := string(in.Depth)
-	tree, err := s.loadExportSessionTree(ctx, in.ID, depth, in.Reveal, map[string]bool{}, 0)
+	tree, err := publish.LoadSessionTree(ctx, s.db, in.ID, depth, in.Reveal, map[string]bool{}, 0)
 	if err != nil {
 		return nil, serverError(err)
 	}
@@ -1589,8 +1542,8 @@ func (s *Server) humaMarkdownSession(
 	for _, block := range in.Hide {
 		hide[string(block)] = true
 	}
-	md := generateExportMarkdownTree(tree, exportMarkdownOptions{Depth: depth, Hide: hide, Visible: in.Visible})
-	filename := pathutil.SanitizeFilename(tree.Session.Project + "-" + formatDateShort(tree.Session.StartedAt) + ".md")
+	md := publish.SessionMarkdown(tree, publish.MarkdownOptions{Depth: depth, Hide: hide, Visible: in.Visible})
+	filename := pathutil.SanitizeFilename(tree.Session.Project + "-" + publish.FormatDateShort(tree.Session.StartedAt) + ".md")
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
 		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, filename),

@@ -39,6 +39,7 @@ import (
 	"go.kenn.io/agentsview/internal/launch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
+	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -1037,7 +1038,7 @@ func (s *Server) SetGithubToken(token string) {
 func (s *Server) githubToken(ctx context.Context, host string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return resolveGitHubToken(ctx, s.cfg.GithubToken, host)
+	return publish.ResolveGitHubToken(ctx, s.cfg.GithubToken, host, isLocalhostContext(ctx))
 }
 
 // Handler returns the http.Handler with middleware applied.

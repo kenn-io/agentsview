@@ -1,4 +1,4 @@
-package server
+package publish
 
 import (
 	"cmp"
@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -23,10 +24,10 @@ import (
 	goldparser "github.com/yuin/goldmark/v2/parser"
 	goldtext "github.com/yuin/goldmark/v2/text"
 	"github.com/yuin/goldmark/v2/util"
-
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/kit/consolewindow"
 )
@@ -124,14 +125,15 @@ func createGistWithURL(
 	return &result, nil
 }
 
-// resolveGitHubToken returns the saved token, or one from the environment or the
-// GitHub CLI. Name the host for a token that goes to its API. Without a host, the
-// CLI picks one, which can be a GitHub Enterprise server.
-func resolveGitHubToken(ctx context.Context, configured, host string) string {
+// ResolveGitHubToken returns the saved token, or one from the environment or the
+// GitHub CLI, which only a local caller may use. Name the host for a token that
+// goes to its API. Without a host, the CLI picks one, which can be a GitHub
+// Enterprise server.
+func ResolveGitHubToken(ctx context.Context, configured, host string, local bool) string {
 	if token := strings.TrimSpace(configured); token != "" {
 		return token
 	}
-	if !isLocalhostContext(ctx) {
+	if !local {
 		return ""
 	}
 	if token := strings.TrimSpace(os.Getenv("AGENTSVIEW_GITHUB_TOKEN")); token != "" {
@@ -147,7 +149,7 @@ func resolveGitHubToken(ctx context.Context, configured, host string) string {
 	return strings.TrimSpace(string(out))
 }
 
-func validateGithubToken(ctx context.Context, token string) (string, error) {
+func ValidateGitHubToken(ctx context.Context, token string) (string, error) {
 	return validateGithubTokenWithURL(
 		ctx, "https://api.github.com/user", token,
 	)
@@ -650,7 +652,7 @@ footer a {
 </body>
 </html>`
 
-func generateExportHTML(
+func SessionHTML(
 	session *db.Session, msgs []db.Message,
 ) string {
 	msgs = filterExportHTMLMessages(msgs)
@@ -753,7 +755,7 @@ func filterExportHTMLMessages(msgs []db.Message) []db.Message {
 	return filtered
 }
 
-func generateInsightExportHTML(insight *db.Insight) string {
+func InsightHTML(insight *db.Insight) string {
 	data := insightExportData{
 		Title:       insightExportTitle(insight),
 		Type:        insightTypeLabel(insight.Type),
@@ -1253,7 +1255,7 @@ func formatTimestamp(ts string) string {
 	return t.Format("2006-01-02 15:04:05 -07:00")
 }
 
-func formatDateShort(ts *string) string {
+func FormatDateShort(ts *string) string {
 	if ts == nil || *ts == "" {
 		return "unknown"
 	}
@@ -1277,11 +1279,11 @@ func insightExportStem(insight *db.Insight) string {
 	))
 }
 
-func insightExportHTMLFilename(insight *db.Insight) string {
+func InsightHTMLFilename(insight *db.Insight) string {
 	return insightExportStem(insight) + ".html"
 }
 
-func insightExportMarkdownFilename(insight *db.Insight) string {
+func InsightMarkdownFilename(insight *db.Insight) string {
 	return insightExportStem(insight) + ".md"
 }
 
@@ -1289,7 +1291,7 @@ func insightExportTitle(insight *db.Insight) string {
 	return insightTypeLabel(insight.Type) + " Insight"
 }
 
-func insightPublishDescription(insight *db.Insight) string {
+func InsightDescription(insight *db.Insight) string {
 	return fmt.Sprintf(
 		"Insight: %s - %s - %s",
 		insightTypeLabel(insight.Type),
@@ -1326,11 +1328,11 @@ func insightDateRangeLabel(dateFrom, dateTo string) string {
 	return dateFrom + " to " + dateTo
 }
 
-func publishExportHTML(
+func HTMLGist(
 	ctx context.Context,
 	token, filename, description, htmlContent string,
 	public bool,
-) (*publishResponse, error) {
+) (*PublishResponse, error) {
 	gist, err := createGist(ctx, token, filename, description, htmlContent, public)
 	if err != nil {
 		return nil, err
@@ -1338,12 +1340,12 @@ func publishExportHTML(
 	if gist.ID == "" || gist.HTMLURL == "" {
 		return nil, errors.New("GitHub API returned incomplete gist data")
 	}
-	encoded := urlPathEscape(filename)
+	encoded := url.PathEscape(filename)
 	rawURL := fmt.Sprintf(
 		"https://gist.githubusercontent.com/%s/%s/raw/%s",
 		gist.Owner.Login, gist.ID, encoded,
 	)
-	return &publishResponse{
+	return &PublishResponse{
 		GistID:  gist.ID,
 		GistURL: gist.HTMLURL,
 		ViewURL: "https://htmlpreview.github.io/?" + rawURL,
@@ -1356,4 +1358,32 @@ func derefString(value *string) string {
 		return ""
 	}
 	return *value
+}
+
+type PublishResponse struct {
+	GistID  string `json:"gist_id"`
+	GistURL string `json:"gist_url"`
+	ViewURL string `json:"view_url"`
+	RawURL  string `json:"raw_url"`
+}
+
+// Messages masks detected secrets in messages that leave the archive
+// through a session export, unless the caller asked to reveal them. It also
+// drops a result summary that repeats its sole result event.
+func Messages(msgs []db.Message, reveal bool) []db.Message {
+	// The caller owns msgs; compare before secrets are masked.
+	for i := range msgs {
+		for j := range msgs[i].ToolCalls {
+			tc := &msgs[i].ToolCalls[j]
+			tc.ResultContent = db.DedupToolCallResultSummary(tc.ResultContent, tc.ResultEvents)
+		}
+	}
+	if reveal {
+		return msgs
+	}
+	masked := make([]db.Message, len(msgs))
+	for i, m := range msgs {
+		masked[i] = service.RedactMessageSecrets(m)
+	}
+	return masked
 }
