@@ -811,7 +811,6 @@ func savedToolMatches(text, agent string, calls []db.ToolCall) ([]markdownMatch,
 		return nil, nil
 	}
 	excluded := scanCodeBlockSpans(text)
-	excluded = append(excluded, scanInlineCodeSpans(text, excluded)...)
 	for _, m := range mdThinkingMarkedRe.FindAllStringIndex(text, -1) {
 		excluded = append(excluded, [2]int{m[0], m[1]})
 	}
@@ -834,7 +833,7 @@ func savedToolMatches(text, agent string, calls []db.ToolCall) ([]markdownMatch,
 		}
 		end, body := at+len(form), ""
 		if exact {
-			body = savedToolBody(form)
+			body = savedToolBody(form, tc)
 		} else if tc.InputJSON != "" && end < len(text) && !strings.HasPrefix(text[end:], "\n\n") {
 			start := end + 1
 			end = findLegacyBlockEnd(text, start, true)
@@ -875,15 +874,23 @@ func savedToolText(text, agent string, tc *db.ToolCall, excluded [][2]int) (int,
 }
 
 // savedToolBody drops the header, which can span lines for a prompt or pattern.
-func savedToolBody(full string) string {
+func savedToolBody(full string, tc *db.ToolCall) string {
 	if _, cmd, ok := strings.Cut(full, "]\n$ "); ok && strings.HasPrefix(full, "[Bash") {
-		return "$ " + cmd
+		return savedBashBody(tc, "$ "+cmd)
 	}
 	header, body, _ := strings.Cut(full, "\n")
 	if strings.HasSuffix(header, "]") {
 		return strings.TrimSpace(body)
 	}
 	return ""
+}
+
+// Codex writes only the first line of a multiline command into the message.
+func savedBashBody(tc *db.ToolCall, preview string) string {
+	if command := markdownToolFallback(tc); strings.HasPrefix(command, preview+"\n") {
+		return command
+	}
+	return preview
 }
 
 func extractLegacyThinkingMatches(

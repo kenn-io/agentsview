@@ -185,21 +185,25 @@ func TestMarkdownExportInlineThinkingProse(t *testing.T) {
 	assert.Contains(t, hiddenBody, "Visible answer.")
 }
 
+func markdownPatchCalls(id string) []db.ToolCall {
+	var calls []db.ToolCall
+	for _, path := range []string{"a.go", "b.go"} {
+		calls = append(calls, db.ToolCall{
+			ToolName: "apply_patch", Category: "Edit", ToolUseID: id, FilePath: path,
+			InputJSON:     `{"patchText":"*** Begin Patch\n*** Update File: a.go\n*** Update File: b.go\n*** End Patch"}`,
+			ResultContent: id + " " + path,
+		})
+	}
+	return calls
+}
+
 func TestMarkdownExportSavedToolCalls(t *testing.T) {
 	t.Parallel()
-	patch := func(id string) []db.ToolCall {
-		var calls []db.ToolCall
-		for _, path := range []string{"a.go", "b.go"} {
-			calls = append(calls, db.ToolCall{
-				ToolName: "apply_patch", Category: "Edit", ToolUseID: id, FilePath: path,
-				InputJSON:     `{"patchText":"*** Begin Patch\n*** Update File: a.go\n*** Update File: b.go\n*** End Patch"}`,
-				ResultContent: id + " " + path,
-			})
-		}
-		return calls
-	}
 	const link = "[Read: docs](doc.md)"
-	const quoted = "Example: `call\n[Read: main.go]\nend`"
+	const input = `{"cmd":"echo first\necho second"}`
+	preview := parser.ToolUseRenderingCandidates(parser.AgentCodex, "Bash", "exec_command", input)[0].Full
+	require.Equal(t, "[Bash]\n$ echo first", preview)
+	const bash, read = "{\"command\":\"echo `date`\"}", `{"file_path":"main.go"}`
 	const stdin = `{"session_id":3,"chars":"ls arr[0]"}`
 	for _, tt := range []struct {
 		name, agent, content, prose string
@@ -222,9 +226,17 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 			"$ echo hello",
 		},
 		{
-			"inline code", "kiro", quoted, quoted,
-			[]db.ToolCall{{ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"main.go"}`}},
-			"",
+			"Codex multiline command", "codex", preview + "\nDone.", "Done.",
+			[]db.ToolCall{{ToolName: "exec_command", Category: "Bash", InputJSON: input}},
+			"$ echo first\necho second",
+		},
+		{
+			"stray backtick", "claude", "A stray ` here.\n" + parser.ToolUseRendering("Bash", bash) + "\n" + parser.ToolUseRendering("Read", read), "A stray ` here.",
+			[]db.ToolCall{
+				{ToolName: "Bash", Category: "Bash", InputJSON: bash, ResultContent: "date result"},
+				{ToolName: "Read", Category: "Read", InputJSON: read, ResultContent: "file contents"},
+			},
+			"$ echo `date`",
 		},
 		{
 			"stdin ending in bracket", "codex", "[Bash: stdin -> 3]\nls arr[0]\nDone.", "Done.",
@@ -236,7 +248,7 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 			[]db.ToolCall{{ToolName: "read_file", Category: "Read", InputJSON: `{"message":"Reading a.go"}`}},
 			"Reading a.go",
 		},
-		{"two patches", "opencode", link + "\n[Patch]\n[Patch]", link, append(patch("one"), patch("two")...), ""},
+		{"two patches", "opencode", link + "\n[Patch]\n[Patch]", link, append(markdownPatchCalls("one"), markdownPatchCalls("two")...), ""},
 		{
 			"quoted call", "claude", "[Thinking]\n[Read: /a]\n[/Thinking]\nDone.", "Done.",
 			[]db.ToolCall{{ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"/a"}`}},
@@ -265,7 +277,7 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 				for _, call := range tt.calls {
 					var found bool
 					_, body, found = strings.Cut(body, call.ResultContent)
-					require.True(t, found, "missing or out of order: %s", call.ResultContent)
+					assert.True(t, found, "missing or out of order: %s", call.ResultContent)
 				}
 			}
 			hidden := te.get(t, url+"?hide=tool")
