@@ -726,16 +726,15 @@ func (s *Sync) pushWithOptions(
 		delete(priorFingerprints, id)
 	}
 	// Another push can have stored a session under a project that this push
-	// excludes and that the session has left since. This filter's fingerprint
-	// does not show that, so compare such a session with PostgreSQL again.
-	if len(priorFingerprints) > 0 {
-		_, left, err := s.pgSessionsInExcludedProjects(ctx, markerID, legacyMarkerMachines)
-		if err != nil {
-			return result, err
-		}
-		for _, id := range left {
-			delete(priorFingerprints, id)
-		}
+	// excludes and that the session has left since. This filter's fingerprints,
+	// including those of an interrupted push, do not show that, so compare such
+	// a session with PostgreSQL again.
+	_, leftExcluded, err := s.pgSessionsInExcludedProjects(ctx, markerID, legacyMarkerMachines)
+	if err != nil {
+		return result, err
+	}
+	for _, id := range leftExcluded {
+		delete(priorFingerprints, id)
 	}
 	// Carry forward only the fingerprints of sessions in this push's
 	// window. The next window starts at this push's cutoff, which is never
@@ -826,6 +825,9 @@ func (s *Sync) pushWithOptions(
 	// state this push records, since PG holds them at these fingerprints.
 	var runCommitted []db.Session
 	for id, sess := range sessionByID {
+		if slices.Contains(leftExcluded, id) {
+			continue
+		}
 		if run.sessionDone(id, sessionFingerprints[id]) || incRun.sessionDone(id, sessionFingerprints[id]) {
 			delete(sessionByID, id)
 			runCommitted = append(runCommitted, sess)
@@ -2812,48 +2814,36 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 // the trash state of its pages, which can be in other projects.
 func (s *Sync) excludedPGSessionsWhere(ownerMarker string, legacyMarkerMachines []string) (string, []any) {
 	return pgOwnerMatchSQL("sessions", "$1", "$2", "$3") + ` AND project = ANY($4) AND NOT (
-			deleted_at IS NOT NULL AND agent = ANY($5)
+			deleted_at IS NOT NULL AND id ~ $5
 			AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id))`,
-		[]any{ownerMarker, s.machine, normalizeLegacyMachinesArg(legacyMarkerMachines), s.excludeProjects, codexFormatAgentNames()}
+		[]any{ownerMarker, s.machine, normalizeLegacyMachinesArg(legacyMarkerMachines), s.excludeProjects, codexThreadIDPattern}
 }
-
-func codexFormatAgentNames() []string {
-	var names []string
-	for _, agent := range parser.CodexFormatAgents() {
-		names = append(names, string(agent))
-	}
-	return names
-}
-
-type excludedPGSession struct{ id, agent string }
 
 // pgSessionsInExcludedProjects lists this archive's PostgreSQL sessions in the
 // excluded projects. left holds those that are in another project here by now.
 func (s *Sync) pgSessionsInExcludedProjects(
 	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
-) (excluded []excludedPGSession, left []string, err error) {
+) (excluded, left []string, err error) {
 	if len(s.excludeProjects) == 0 {
 		return nil, nil, nil
 	}
 	where, args := s.excludedPGSessionsWhere(ownerMarker, legacyMarkerMachines)
-	rows, err := s.pg.QueryContext(ctx, `SELECT id, agent, owner_marker = '' FROM sessions WHERE `+where, args...)
+	rows, err := s.pg.QueryContext(ctx, `SELECT id, owner_marker = '' FROM sessions WHERE `+where, args...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("listing pg sessions of excluded projects: %w", err)
 	}
 	defer rows.Close()
 	var ids []string
-	var found []excludedPGSession
 	unowned := make(map[string]bool)
 	for rows.Next() {
-		var session excludedPGSession
+		var id string
 		var noOwner bool
-		if err := rows.Scan(&session.id, &session.agent, &noOwner); err != nil {
+		if err := rows.Scan(&id, &noOwner); err != nil {
 			return nil, nil, fmt.Errorf("scanning pg session of an excluded project: %w", err)
 		}
-		ids = append(ids, session.id)
-		found = append(found, session)
+		ids = append(ids, id)
 		if noOwner {
-			unowned[session.id] = true
+			unowned[id] = true
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -2863,15 +2853,15 @@ func (s *Sync) pgSessionsInExcludedProjects(
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, session := range found {
-		project, exists := projects[session.id]
+	for _, id := range ids {
+		project, exists := projects[id]
 		switch {
 		case exists && !projectFailsFilter(project, s.projects, s.excludeProjects):
-			left = append(left, session.id)
-		case !exists && unowned[session.id]:
+			left = append(left, id)
+		case !exists && unowned[id]:
 			// Another archive can have written this row.
 		default:
-			excluded = append(excluded, session)
+			excluded = append(excluded, id)
 		}
 	}
 	return excluded, left, nil
@@ -2888,17 +2878,9 @@ func (s *Sync) deletePGExcludedProjects(
 	if len(s.excludeProjects) == 0 {
 		return nil, nil
 	}
-	sessions, _, err := s.pgSessionsInExcludedProjects(ctx, ownerMarker, legacyMarkerMachines)
+	ids, _, err := s.pgSessionsInExcludedProjects(ctx, ownerMarker, legacyMarkerMachines)
 	if err != nil {
 		return nil, err
-	}
-	var ids []string
-	for _, session := range sessions {
-		// After an error, a thread can still hold the pins of a page.
-		if result.Errors > 0 && parser.IsCodexFormatAgent(parser.AgentType(session.agent)) {
-			continue
-		}
-		ids = append(ids, session.id)
 	}
 	where, args := s.excludedPGSessionsWhere(ownerMarker, legacyMarkerMachines)
 	var removed []string
@@ -2906,6 +2888,10 @@ func (s *Sync) deletePGExcludedProjects(
 		return s.withRemovalCount(ctx, ownerMarker, func(tx *sql.Tx) (bool, error) {
 			deleted, uncleared, err := deletePGSessionsWhere(ctx, tx, where, args, chunk)
 			if err != nil {
+				return false, err
+			}
+			// A snapshot can name the project that the session was in before.
+			if err := deleteSessionProjectIdentitySnapshotsBySessionID(ctx, tx, s.archiveID, deleted); err != nil {
 				return false, err
 			}
 			removed = append(removed, deleted...)
@@ -3055,6 +3041,9 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 		deleted, uncleared, err = deletePGSessionsWhere(ctx, tx, "owner_marker = $1", []any{ownerMarker}, staleIDs)
 		if err != nil {
 			return false, fmt.Errorf("deleting pg sessions that moved out of scope: %w", err)
+		}
+		if err := deleteSessionProjectIdentitySnapshotsBySessionID(ctx, tx, s.archiveID, deleted); err != nil {
+			return false, err
 		}
 		result.Vectors.SessionsUncleared += uncleared
 		return len(deleted) > 0, nil
