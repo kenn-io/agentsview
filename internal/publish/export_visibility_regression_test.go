@@ -139,5 +139,5 @@ func TestExportDefaultKeepsHarnessEnvelopeVerbatim(t *testing.T) {
 	message := db.Message{Role: "user", Content: content}
 
 	out := generateExportMarkdown(session, []db.Message{message}, MarkdownOptions{})
-	assert.Contains(t, out, "<message role=\"user\" ordinal=\"0\">\n"+escapeXMLText(content)+"\n</message>")
+	assert.Contains(t, out, "<message role=\"user\" ordinal=\"0\">\n\n"+content+"\n\n</message>")
 }

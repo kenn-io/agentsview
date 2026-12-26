@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -14,6 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+	goldparser "github.com/yuin/goldmark/v2/parser"
+	goldhtml "github.com/yuin/goldmark/v2/renderer/html"
+	"golang.org/x/net/html"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -1135,13 +1140,83 @@ func TestGenerateExportMarkdown_Structure(t *testing.T) {
 		"# Session: my-project",
 		`<session id="test-id" project="my-project" agent="Claude"`,
 		`<message role="user" ordinal="0"`,
-		"Hello &lt;agent&gt;",
+		"Hello &lt;agent>",
 		`<thinking><![CDATA[` + "\nNeed inspect.\n" + `]]></thinking>`,
 		`<tool_call id="toolu_1" name="Task" category="Task">`,
 		`<arguments><![CDATA[` + "\n{\"prompt\":\"inspect repo\"}\n" + `]]></arguments>`,
 		`<tool_body><![CDATA[` + "\ninspect repo\n" + `]]></tool_body>`,
 		`<tool_result><![CDATA[` + "\ndone\n" + `]]></tool_result>`,
 	})
+}
+
+func TestGenerateExportMarkdown_PreservesLiteralMessageText(t *testing.T) {
+	t.Parallel()
+	const text = "> [!WARNING]\n> Don't run `grep \"error\" < app.log > out.txt && cat <session/input.txt`"
+	out := generateExportMarkdown(testSession(), []db.Message{{Role: "user", Content: text}}, MarkdownOptions{})
+	assert.Contains(t, out, "\n\n"+text+"\n\n</message>")
+	assert.Contains(t, renderExportHTML(t, out), "<blockquote>")
+}
+
+func renderExportHTML(t *testing.T, markdown string) string {
+	t.Helper()
+	var rendered bytes.Buffer
+	doc := goldparser.New().ParseStringSource(markdown)
+	require.NoError(t, goldhtml.New(goldhtml.WithUnsafe()).Render(&rendered, []byte(markdown), doc))
+	return rendered.String()
+}
+
+func TestGenerateExportMarkdown_NextReplyAfterHTML(t *testing.T) {
+	t.Parallel()
+	out := generateExportMarkdown(testSession(), []db.Message{
+		{Role: "assistant", Content: "> <style>"},
+		{Role: "user", Ordinal: 1, Content: "**next reply**"},
+	}, MarkdownOptions{})
+	assertNextReply(t, out)
+}
+
+func TestMarkdownReplyAfterRawBody(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		messages []db.Message
+	}{
+		{"code", []db.Message{{Role: "assistant", Content: "Example:\n```html\n<style>\n```"}}},
+		{"tool result", []db.Message{
+			{Role: "assistant", Content: "[Bash]\npwd", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", ResultContent: "output\n\n```"}}},
+			{Role: "user", Content: "```\n<!--"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msgs := append(tc.messages, db.Message{Role: "assistant", Content: "**next reply**"})
+			out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
+			assertNextReply(t, out)
+		})
+	}
+}
+
+func assertNextReply(t *testing.T, out string) {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(renderExportHTML(t, out)))
+	require.NoError(t, err)
+	for node := range doc.Descendants() {
+		if node.Type == html.ElementNode && node.Data == "strong" && node.FirstChild != nil && node.FirstChild.Data == "next reply" {
+			return
+		}
+	}
+	assert.Fail(t, "next reply did not render as bold text")
+}
+
+func TestGenerateExportMarkdown_UnclosedFenceBeforeSubagent(t *testing.T) {
+	t.Parallel()
+	child := &SessionTree{Session: &db.Session{ID: "child-a", Agent: "claude", RelationshipType: "subagent"}, Messages: []db.Message{{Role: "assistant", Content: "> child response"}}}
+	tree := &SessionTree{Session: testSession(), AnchoredChildren: map[string]*SessionTree{"child-a": child}, Messages: []db.Message{{
+		Role: "assistant", HasToolUse: true, Content: "```go\nfunc main() {\n\n[Task]\nreview",
+		ToolCalls: []db.ToolCall{{ToolName: "Task", Category: "Task", ToolUseID: "toolu_1", SubagentSessionID: "child-a", InputJSON: `{"prompt":"review"}`}},
+	}}}
+	out := SessionMarkdown(tree, MarkdownOptions{Depth: "1"})
+	rendered := renderExportHTML(t, out)
+	assert.Contains(t, rendered, "</code></pre>\n<p>&lt;tool_call")
+	assert.Contains(t, rendered, "<blockquote>\n<p>child response</p>")
 }
 
 func TestGenerateExportMarkdown_HookRows(t *testing.T) {
@@ -1153,7 +1228,7 @@ func TestGenerateExportMarkdown_HookRows(t *testing.T) {
 	}
 	out := generateExportMarkdown(session, []db.Message{msg}, MarkdownOptions{})
 	assert.Contains(t, out, `label="Hook output"`)
-	assert.Contains(t, out, "[Thinking]literal &lt;output&gt;[/Thinking]\n[Bash]\necho hook")
+	assert.Contains(t, out, "[Thinking]literal &lt;output>[/Thinking]\n[Bash]\necho hook")
 	assert.NotContains(t, out, "<thinking>")
 }
 
@@ -2077,7 +2152,7 @@ func TestGenerateExportMarkdown_BashExplanation(t *testing.T) {
 			}}}}
 			out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
 			assert.Contains(t, out, "<tool_body><![CDATA[\n$ "+tc.cmd+"\n]]></tool_body>")
-			assert.Contains(t, out, "\n"+tc.text+"\n</message>")
+			assert.Contains(t, out, "\n\n"+tc.text+"\n\n</message>")
 			if tc.text != "done" {
 				assert.Equal(t, 1, strings.Count(out, "\npwd\n"))
 				assert.Equal(t, 1, strings.Count(out, tc.text))
@@ -2098,7 +2173,9 @@ func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
 	assert.Contains(t, out, `<skill name="review"><![CDATA[
 Review changes.
 ]]></skill>
+
 Remember the deadline.
+
 <skill name="check"><![CDATA[
 Check results.
 ]]></skill>`)

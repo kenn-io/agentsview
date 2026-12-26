@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/kit/textcut"
 )
@@ -267,8 +268,7 @@ func renderMarkdownMessage(
 	for _, seg := range segments {
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
-			b.WriteString(escapeXMLText(seg.Content))
-			b.WriteString("\n")
+			b.WriteString("\n" + export.MarkdownMessage(sanitizeXMLText(seg.Content)) + "\n\n")
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
 			b.WriteString("\n")
@@ -277,7 +277,7 @@ func renderMarkdownMessage(
 			if seg.Label != "" {
 				codeAttrs["language"] = seg.Label
 			}
-			b.WriteString(renderXMLBodyTag("code_block", codeAttrs, seg.Content))
+			b.WriteString(renderFencedBodyTag("code_block", codeAttrs, seg.Content))
 			b.WriteString("\n")
 		case markdownSegmentSkill:
 			skillAttrs := map[string]string{}
@@ -331,7 +331,7 @@ func renderMarkdownToolSegment(
 		b.WriteString("\n")
 	}
 	if seg.ToolCall != nil && seg.ToolCall.ResultContent != "" {
-		b.WriteString(renderXMLBodyTag("tool_result", nil, seg.ToolCall.ResultContent))
+		b.WriteString(renderFencedBodyTag("tool_result", nil, seg.ToolCall.ResultContent))
 		b.WriteString("\n")
 	}
 	if seg.ToolCall != nil {
@@ -355,7 +355,7 @@ func renderMarkdownToolSegment(
 			if ev.Timestamp != "" {
 				evAttrs["timestamp"] = ev.Timestamp
 			}
-			b.WriteString(renderXMLBodyTag("tool_result", evAttrs, ev.Content))
+			b.WriteString(renderFencedBodyTag("tool_result", evAttrs, ev.Content))
 			b.WriteString("\n")
 		}
 	}
@@ -1177,6 +1177,21 @@ func sortedExportChildren(children []*SessionTree) []*SessionTree {
 		return ai.Session.ID < aj.Session.ID
 	})
 	return out
+}
+
+// Keep raw HTML and unfinished fences in the body from hiding later replies.
+func renderFencedBodyTag(tag string, attrs map[string]string, body string) string {
+	text := renderXMLBodyTag(tag, attrs, body)
+	width := 3
+	for i := 0; i < len(text); i++ {
+		if text[i] == '`' {
+			run := backtickRun(text, i)
+			width = max(width, run+1)
+			i += run - 1
+		}
+	}
+	fence := strings.Repeat("`", width)
+	return "\n" + fence + "\n" + text + "\n" + fence + "\n"
 }
 
 func renderXMLBodyTag(tag string, attrs map[string]string, body string) string {
