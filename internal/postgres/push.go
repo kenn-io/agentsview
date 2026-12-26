@@ -2661,13 +2661,9 @@ func (s *Sync) reconcilePGMissingSessions(
 		// Migration retires a thread once its curation is on the page. A
 		// thread it skipped, such as a legacy thread restored remotely, still
 		// holds that curation, so keep the thread rather than delete it.
-		kept, err := lockCuratedCodexThreads(ctx, tx, paged)
+		missing, err = keepCuratedCodexThreads(ctx, tx, missing, paged)
 		if err != nil {
 			return err
-		}
-		if len(kept) > 0 {
-			log.Printf("postgres push: kept %d older Codex thread(s) that still hold pins, stars, or titles", len(kept))
-			missing = slices.DeleteFunc(missing, func(id string) bool { return slices.Contains(kept, id) })
 		}
 		_, uncleared, err := deletePGSessionsWhere(ctx, tx, where, args, missing)
 		if err != nil {
@@ -2886,6 +2882,15 @@ func (s *Sync) deletePGExcludedProjects(
 	var removed []string
 	err = db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
 		return s.withRemovalCount(ctx, ownerMarker, func(tx *sql.Tx) (bool, error) {
+			// The page still shares the conversation of these threads.
+			paged, err := s.codexThreadsWithSharedPage(ctx, tx, chunk)
+			if err != nil {
+				return false, err
+			}
+			chunk, err = keepCuratedCodexThreads(ctx, tx, chunk, paged)
+			if err != nil {
+				return false, err
+			}
 			deleted, uncleared, err := deletePGSessionsWhere(ctx, tx, where, args, chunk)
 			if err != nil {
 				return false, err
@@ -2934,6 +2939,58 @@ func (s *Sync) deletePGExcludedProjects(
 		return nil, fmt.Errorf("recording %s: %w", removalsSeenKey, err)
 	}
 	return removed, nil
+}
+
+// codexThreadsWithSharedPage returns the older Codex threads among ids that a
+// page replaced here, when this push shares that page.
+func (s *Sync) codexThreadsWithSharedPage(ctx context.Context, tx *sql.Tx, ids []string) ([]string, error) {
+	present, err := s.local.SessionProjectsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, agent, file_path FROM sessions WHERE id = ANY($1) AND file_path IS NOT NULL`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("listing older Codex threads: %w", err)
+	}
+	defer rows.Close()
+	pages := make(map[string]string)
+	for rows.Next() {
+		var id, agent, path string
+		if err := rows.Scan(&id, &agent, &path); err != nil {
+			return nil, fmt.Errorf("scanning older Codex thread: %w", err)
+		}
+		_, exists := present[id]
+		key := parser.CodexSessionUUIDFromPath(path)
+		if !exists && key != "" && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
+			pages[id] = id[:strings.LastIndex(id, ":")+1] + key
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("listing older Codex threads: %w", err)
+	}
+	projects, err := s.local.SessionProjectsByIDs(ctx, slices.Collect(maps.Values(pages)))
+	if err != nil {
+		return nil, err
+	}
+	var threads []string
+	for id, page := range pages {
+		if project, ok := projects[page]; ok && !projectFailsFilter(project, s.projects, s.excludeProjects) {
+			threads = append(threads, id)
+		}
+	}
+	return threads, nil
+}
+
+// keepCuratedCodexThreads returns ids without the threads that still hold pins,
+// stars, or titles, and locks those rows until the transaction ends.
+func keepCuratedCodexThreads(ctx context.Context, tx *sql.Tx, ids, threads []string) ([]string, error) {
+	kept, err := lockCuratedCodexThreads(ctx, tx, threads)
+	if err != nil || len(kept) == 0 {
+		return ids, err
+	}
+	log.Printf("postgres push: kept %d older Codex thread(s) that still hold pins, stars, or titles", len(kept))
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(kept, id) }), nil
 }
 
 // withRemovalCount runs remove in a transaction and raises the count under
