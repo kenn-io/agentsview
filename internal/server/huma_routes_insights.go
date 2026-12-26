@@ -153,7 +153,7 @@ func (s *Server) humaPublishInsight(
 	ctx context.Context,
 	in *publishInsightInput,
 ) (*jsonOutput[publishResponse], error) {
-	token := s.githubToken(ctx)
+	token := s.githubToken(ctx, "github.com")
 	if token == "" {
 		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
 	}

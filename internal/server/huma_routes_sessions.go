@@ -1240,7 +1240,7 @@ func (s *Server) humaPublishSession(
 	if err := requireLocalReveal(ctx, in.Reveal); err != nil {
 		return nil, err
 	}
-	token := s.githubToken(ctx)
+	token := s.githubToken(ctx, "github.com")
 	if token == "" {
 		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
 	}

@@ -133,7 +133,8 @@ func (s *Server) humaGetSessionStats(
 ) (*jsonOutput[*service.SessionStats], error) {
 	githubToken := ""
 	if in.IncludeGitHubOutcomes {
-		githubToken = s.githubToken(ctx)
+		// The repositories can be on any host, so gh picks the login.
+		githubToken = s.githubToken(ctx, "")
 	}
 	stats, err := s.sessions.Stats(ctx, service.StatsFilter{
 		ApplyDefaultVisibility: true,

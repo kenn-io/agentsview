@@ -89,7 +89,7 @@ func (s *Server) humaGetGithubConfig(
 	_ *emptyInput,
 ) (*jsonOutput[githubConfigResponse], error) {
 	return &jsonOutput[githubConfigResponse]{
-		Body: githubConfigResponse{Configured: s.githubToken(ctx) != ""},
+		Body: githubConfigResponse{Configured: s.githubToken(ctx, "github.com") != ""},
 	}, nil
 }
 
