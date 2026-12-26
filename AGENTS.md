@@ -81,7 +81,11 @@ handle their own toolchain setup.
   before every cleanup.
 - **Lint, hooks, and docs**: `make lint` (`golangci-lint`, `kennlint`,
   `nilaway`), `make docs-check`, `prek run` (pre-commit: lint config/SQL
-  checks and `mdformat`), and `prek run --stage pre-push`.
+  checks, `mdformat`, and frontmatter), and `prek run --stage pre-push`.
+- Follow
+  [Kit's OKF profile](https://github.com/kenn-io/kit/blob/main/docs/adopting-docs.md)
+  for Markdown. Stage new files, then run `make docs-frontmatter` to compare
+  the working tree with HEAD. Set `DOCS_BASE` to compare with a PR base SHA.
 - **Frontend**: `make test-frontend` (Node.js), `bun run --cwd frontend check`,
   and `bun run --cwd frontend check:vp`.
 - Run relevant checks before committing when practical; state in handoff any
