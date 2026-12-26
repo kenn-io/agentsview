@@ -104,70 +104,7 @@ func (s analyticsSQL) ActivityBucketsSQL(f db.AnalyticsFilter, granularity strin
 	bucketExpr := chAnalyticsBucketExpr("local_date", granularity)
 	queryArgs := append([]any{}, localDateArgs...)
 	queryArgs = append(queryArgs, args...)
-	modelPred, modelArgs := readbase.AnalyticsCSVPredicate("m.model", f.Model, db.ClickHouseQueryDialect())
-	if modelPred == "" {
-		return chActivityBucketsFromFactsSQL(where, localDate, bucketExpr), queryArgs
-	}
-	queryArgs = append(queryArgs, modelArgs...)
-	queryArgs = append(queryArgs, modelArgs...)
-	return `
-		WITH filtered_sessions AS (
-			SELECT s.id, s.message_count, ` + localDate + ` AS local_date
-			FROM sessions s
-			WHERE ` + where + `
-		),
-		session_rows AS (
-			SELECT ` + bucketExpr + ` AS bucket,
-				toInt64(COUNT(*)) AS sessions
-			FROM filtered_sessions
-			GROUP BY bucket
-		),
-		message_rows AS (
-			SELECT ` + bucketExpr + ` AS bucket,
-				toInt64(COUNT(*)) AS messages,
-				toInt64(countIf(m.role = 'user' AND m.is_system = false
-					AND m.source_subtype != 'tool_result')) AS user_messages,
-				toInt64(countIf(m.role = 'assistant')) AS assistant_messages,
-				toInt64(countIf(m.has_thinking = true)) AS thinking_messages
-			FROM filtered_sessions fs
-			JOIN messages m ON m.session_id = fs.id
-			` + readbase.AnalyticsMessageFilterClause("m.model", f.Model, db.ClickHouseQueryDialect()) + `
-			GROUP BY bucket
-		),
-		tool_rows AS (
-			SELECT ` + bucketExpr + ` AS bucket, toInt64(` + chActivityToolCallCount + `) AS tool_calls
-			FROM filtered_sessions fs
-			JOIN tool_calls tc ON tc.session_id = fs.id
-			` + chAnalyticsToolMessageJoin("tc", f.Model) + `
-			` + readbase.AnalyticsMessageFilterClause("m.model", f.Model, db.ClickHouseQueryDialect()) + `
-			GROUP BY bucket
-		)
-		SELECT bucket,
-			sum(sessions) AS sessions,
-			sum(messages) AS messages,
-			sum(user_messages) AS user_messages,
-			sum(assistant_messages) AS assistant_messages,
-			sum(thinking_messages) AS thinking_messages,
-			sum(tool_calls) AS tool_calls
-		FROM (
-			SELECT bucket, sessions,
-				0 AS messages, 0 AS user_messages,
-				0 AS assistant_messages, 0 AS thinking_messages,
-				0 AS tool_calls
-			FROM session_rows
-			UNION ALL
-			SELECT bucket, 0 AS sessions, messages, user_messages,
-				assistant_messages, thinking_messages, 0 AS tool_calls
-			FROM message_rows
-			UNION ALL
-			SELECT bucket, 0 AS sessions, 0 AS messages,
-				0 AS user_messages, 0 AS assistant_messages,
-				0 AS thinking_messages, tool_calls
-			FROM tool_rows
-		) combined
-		GROUP BY bucket
-		ORDER BY bucket`,
-		queryArgs
+	return chActivityBucketsFromFactsSQL(where, localDate, bucketExpr), queryArgs
 }
 
 var chToolCallCount = chCountCalls("toString(tc.message_ordinal)")
@@ -264,12 +201,10 @@ func (s analyticsSQL) ActivityAgentsSQL(f db.AnalyticsFilter, granularity string
 	localDate, localDateArgs := chAnalyticsLocalDateExpr(
 		"COALESCE(s.started_at, s.created_at)", f)
 	bucketExpr := chAnalyticsBucketExpr("local_date", granularity)
-	modelPred, modelArgs := readbase.AnalyticsCSVPredicate("m.model", f.Model, db.ClickHouseQueryDialect())
-	if modelPred == "" {
-		// Sessions with current facts count their stored messages; the
-		// rest join messages. HAVING drops the zero rows stored counts
-		// add, which the join never produces.
-		return `
+	// Sessions with current facts count their stored messages; the
+	// rest join messages. HAVING drops the zero rows stored counts
+	// add, which the join never produces.
+	return `
 		WITH filtered_sessions AS (
 			SELECT s.id, s.agent, ` + localDate + ` AS local_date,
 				s.` + chFactsKnown + ` AS facts_known,
@@ -295,8 +230,6 @@ func (s analyticsSQL) ActivityAgentsSQL(f db.AnalyticsFilter, granularity string
 		GROUP BY bucket, agent
 		HAVING messages > 0
 		ORDER BY bucket, agent`, slices.Concat(localDateArgs, args)
-	}
-	return readbase.AnalyticsActivityAgentsSQL(where, args, localDate, localDateArgs, bucketExpr, readbase.AnalyticsMessageFilterClause("m.model", f.Model, db.ClickHouseQueryDialect()), modelArgs, db.ClickHouseQueryDialect())
 }
 
 func (s analyticsSQL) HeatmapSQL(f db.AnalyticsFilter, metric string) (string, []any) {
