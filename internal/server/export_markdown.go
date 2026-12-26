@@ -171,7 +171,7 @@ var (
 		"find":          "Read",
 	}
 	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
-	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)([^\]]*)\]`)
+	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)(:[^\n]*|[^\]]*)\](?m:$)`)
 )
 
 func generateExportMarkdown(
@@ -811,6 +811,7 @@ func savedToolMatches(text, agent string, calls []db.ToolCall) ([]markdownMatch,
 		return nil, nil
 	}
 	excluded := scanCodeBlockSpans(text)
+	excluded = append(excluded, scanInlineCodeSpans(text, excluded)...)
 	for _, m := range mdThinkingMarkedRe.FindAllStringIndex(text, -1) {
 		excluded = append(excluded, [2]int{m[0], m[1]})
 	}
@@ -834,8 +835,7 @@ func savedToolMatches(text, agent string, calls []db.ToolCall) ([]markdownMatch,
 		end, body := at+len(form), ""
 		if exact {
 			body = savedToolBody(form)
-		} else if end < len(text) && !strings.HasPrefix(text[end:], "\n\n") {
-			// Without the full input, only the header is certain.
+		} else if tc.InputJSON != "" && end < len(text) && !strings.HasPrefix(text[end:], "\n\n") {
 			start := end + 1
 			end = findLegacyBlockEnd(text, start, true)
 			body = strings.TrimSpace(text[start:end])
@@ -880,7 +880,7 @@ func savedToolBody(full string) string {
 		return "$ " + cmd
 	}
 	header, body, _ := strings.Cut(full, "\n")
-	if strings.HasPrefix(header, "[Question: ") || header == "[Todo List]" || !strings.HasSuffix(full, "]") {
+	if strings.HasSuffix(header, "]") {
 		return strings.TrimSpace(body)
 	}
 	return ""
@@ -951,7 +951,7 @@ func extractLegacyToolMatches(
 		name := match[1]
 		args := strings.TrimSpace(match[2])
 		contentStart := start + len(match[0])
-		if contentStart < len(text) && (text[contentStart] == '(' || text[contentStart] == '[') {
+		if strings.Contains(args, "](") || strings.Contains(args, "][") {
 			search = contentStart
 			continue
 		}

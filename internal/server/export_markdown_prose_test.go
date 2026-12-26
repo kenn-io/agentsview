@@ -232,6 +232,9 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 	}
 	const task = `{"prompt":"Audit the repo:\n- [ ] first\n- [ ] second"}`
 	const link = "[Read: docs](doc.md)"
+	const quoted = "Example: `call\n[Read: main.go]\nend`"
+	const delegation = "[Task] delegation is next."
+	const stdin = `{"session_id":3,"chars":"ls arr[0]"}`
 	for _, tt := range []struct {
 		name, agent, content, prose string
 		calls                       []db.ToolCall
@@ -243,14 +246,29 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 			"app/[id]/page.ts",
 		},
 		{
-			"plain path", "claude", "[Read: main.go]\n\nDone.", "Done.",
+			"path without saved input", "claude", "[Read: main.go]\nDone.", "Done.",
 			[]db.ToolCall{{ToolName: "Read", Category: "Read", FilePath: "main.go"}},
 			"main.go",
 		},
 		{
-			"command without saved input", "claude", "[Bash]\n$ echo hello\n\nDone.", "Done.",
+			"command without saved input", "claude", "[Bash]\nDone.", "Done.",
 			[]db.ToolCall{{ToolName: "Bash", Category: "Bash"}},
-			"$ echo hello",
+			"",
+		},
+		{
+			"inline code", "kiro", quoted, quoted,
+			[]db.ToolCall{{ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"main.go"}`}},
+			"",
+		},
+		{
+			"line starting with task", "kiro", delegation, delegation,
+			[]db.ToolCall{{ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"main.go"}`}},
+			"",
+		},
+		{
+			"stdin ending in bracket", "codex", "[Bash: stdin -> 3]\nls arr[0]\nDone.", "Done.",
+			[]db.ToolCall{{ToolName: "write_stdin", Category: "Bash", InputJSON: stdin}},
+			"ls arr[0]",
 		},
 		{
 			"VS Code answer", "vscode-copilot", "[Read: read_file]\nReading a.go\n\nThe answer.", "The answer.",
@@ -302,7 +320,7 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 			if tt.body != "" {
 				assert.NotContains(t, hidden.Body.String(), tt.body)
 			}
-			if tt.agent == "kiro" {
+			if strings.HasPrefix(tt.content, "[Thinking]") {
 				assert.Contains(t, hidden.Body.String(), "[Read: /a]")
 				withoutThought := te.get(t, url+"?hide=thinking")
 				require.Equal(t, http.StatusOK, withoutThought.Code)
