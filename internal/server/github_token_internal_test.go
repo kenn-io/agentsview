@@ -17,6 +17,6 @@ func TestGitHubTokenFromEnvironmentIsLocalOnly(t *testing.T) {
 	forwarded := context.WithValue(t.Context(), ctxKeyHumaRequestInfo,
 		requestInfo{RemoteAddr: "127.0.0.1:1234", Forwarded: true})
 
-	assert.Equal(t, "env-token", s.githubToken(local), "github.com")
-	assert.Empty(t, s.githubToken(forwarded), "github.com")
+	assert.Equal(t, "env-token", s.githubToken(local, "github.com"))
+	assert.Empty(t, s.githubToken(forwarded, "github.com"))
 }
