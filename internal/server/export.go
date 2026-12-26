@@ -930,6 +930,9 @@ func lastExportLabel(content, label string) int {
 }
 
 func lastExportLines(content, label string, excluded [][2]int) int {
+	if !strings.Contains(content, label) {
+		return -1
+	}
 	for end := len(content); ; {
 		start := strings.LastIndex(content[:end], label)
 		if start < 0 {
