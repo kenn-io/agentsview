@@ -2135,3 +2135,15 @@ Remember the deadline.
 Check results.
 ]]></skill>`)
 }
+
+func TestMarkdownExportCodexLocalShell(t *testing.T) {
+	t.Parallel()
+	session := testSession()
+	session.Agent = "codex"
+	msgs := []db.Message{{
+		Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ echo first\nDone.",
+		ToolCalls: []db.ToolCall{{ToolName: "local_shell", Category: "Bash", InputJSON: `{"command":"echo first\necho second"}`}},
+	}}
+	out := generateExportMarkdown(session, msgs, exportMarkdownOptions{})
+	assert.Contains(t, out, "<tool_body><![CDATA[\n$ echo first\necho second\n]]></tool_body>")
+}

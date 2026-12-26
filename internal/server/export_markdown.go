@@ -495,12 +495,20 @@ func markdownToolPrompt(tc *db.ToolCall) string {
 	return ""
 }
 
-func markdownToolFallback(tc *db.ToolCall) string {
+func markdownToolParams(tc *db.ToolCall) map[string]any {
 	if tc == nil || tc.InputJSON == "" {
-		return ""
+		return nil
 	}
 	var params map[string]any
 	if json.Unmarshal([]byte(tc.InputJSON), &params) != nil {
+		return nil
+	}
+	return params
+}
+
+func markdownToolFallback(tc *db.ToolCall) string {
+	params := markdownToolParams(tc)
+	if params == nil {
 		return ""
 	}
 	toolName := normalizeMarkdownToolName(tc.ToolName)
@@ -887,7 +895,7 @@ func savedToolBody(full string, tc *db.ToolCall) string {
 
 // Codex writes only the first line of a multiline command into the message.
 func savedBashBody(tc *db.ToolCall, preview string) string {
-	if command := markdownToolFallback(tc); strings.HasPrefix(command, preview+"\n") {
+	if command := "$ " + firstString(markdownToolParams(tc), "command", "cmd"); strings.HasPrefix(command, preview+"\n") {
 		return command
 	}
 	return preview
