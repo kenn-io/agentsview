@@ -1522,7 +1522,10 @@ func TestStockOllamaMigration(t *testing.T) {
 			cfg := f.LoadMinimal(t)
 			if tc.move && bundleErr == nil {
 				assert.Equal(t, defaultModel, cfg.Vector.Embeddings.Model)
-				assert.Nil(t, cfg.Vector.Embeddings.Servers)
+				name, server, err := cfg.Vector.Embeddings.Server(tc.server)
+				require.NoError(t, err)
+				assert.Equal(t, name, cfg.Vector.Embeddings.ResolvedDefaultServer())
+				assert.Empty(t, server.Endpoint)
 				assert.Equal(t, 384, cfg.Vector.Embeddings.Dimension)
 			} else {
 				assert.Equal(t, tc.model, cfg.Vector.Embeddings.Model)

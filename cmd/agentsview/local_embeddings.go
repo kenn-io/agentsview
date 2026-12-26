@@ -42,12 +42,22 @@ func checkLocalInstallation(ctx context.Context, model string, query bool) (embe
 	return installation, err
 }
 
+// Discovery can fail before Kit checks for a model, for example when
+// the model directory is inaccessible. Let hybrid searches use keywords.
+func discoverLocalEmbeddings(ctx context.Context, opts embedlocal.Options) (string, error) {
+	endpoint, err := localEmbeddingEndpoint(ctx, opts)
+	if err != nil && !errors.Is(err, embedlocal.ErrNotFound) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		return "", db.NewSemanticUnavailableError(err.Error())
+	}
+	return endpoint, err
+}
+
 func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, role embedconfig.Role, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
 	if server.Endpoint != "" {
 		return server.Endpoint, nil
 	}
 	opts := embedlocal.Options{Model: model, SkipOllama: server.Local}
-	endpoint, err := localEmbeddingEndpoint(ctx, opts)
+	endpoint, err := discoverLocalEmbeddings(ctx, opts)
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return endpoint, err
 	}
@@ -65,7 +75,7 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 		return "", err
 	}
 	opts.DataDir, opts.Executable = installation.DataDir, installation.Executable
-	return localEmbeddingEndpoint(ctx, opts)
+	return discoverLocalEmbeddings(ctx, opts)
 }
 
 // Let a daemon with pending setup own the download and activation.

@@ -247,6 +247,18 @@ func (s *Server) humaSearchContent(
 		}
 		return nil, apiError(http.StatusInternalServerError, err.Error())
 	}
+	return s.contentSearchOutput(ctx, res), nil
+}
+
+func (s *Server) contentSearchOutput(ctx context.Context, res *service.ContentSearchResult) *contentSearchOutput {
+	if res.EffectiveMode == "hybrid_keyword" && s.embeddingsRuntime != nil {
+		status, _ := s.embeddingsRuntime.SetupStatus(ctx)
+		// Keep multiline installer output out of search results.
+		reason, _, _ := strings.Cut(status.Error, "\n")
+		if reason = strings.TrimSpace(reason); reason != "" {
+			res.Note += " " + reason
+		}
+	}
 	if res.Matches == nil {
 		res.Matches = []db.ContentMatch{}
 	}
@@ -254,7 +266,7 @@ func (s *Server) humaSearchContent(
 	if deadline := db.ContentScanDeadline(ctx); !deadline.IsZero() {
 		out.Deadline = deadline.UTC().Format(time.RFC3339Nano)
 	}
-	return out, nil
+	return out
 }
 
 func requiresSemanticSearchIntent(mode contentSearchMode) bool {

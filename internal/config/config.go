@@ -3572,7 +3572,7 @@ func (c *Config) migrateStockOllama() {
 		return
 	}
 	info, _ := embedlocal.TextInfoFor(defaultModel)
-	c.Vector.Embeddings = VectorEmbeddingsConfig{Model: defaultModel, Dimension: info.Dimensions, MaxInputChars: graniteMaxInputChars, ModelContextTokens: info.MaxTokens, QueryPrefix: info.QueryPrefix, DocumentPrefix: info.DocumentPrefix}
+	c.Vector.Embeddings = VectorEmbeddingsConfig{Model: defaultModel, Dimension: info.Dimensions, MaxInputChars: graniteMaxInputChars, ModelContextTokens: info.MaxTokens, QueryPrefix: info.QueryPrefix, DocumentPrefix: info.DocumentPrefix, DefaultServer: e.DefaultServer, Servers: normalizedEmbeddingsServers(map[string]VectorEmbeddingsServerConfig{name: {Local: true}}, toml.MetaData{})}
 }
 
 func (c *Config) resolveSessionSources() error {

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -524,4 +525,20 @@ func TestEmbeddingsStatusPreservesBuildDuringSetup(t *testing.T) {
 	assert.True(t, status.LastResult.Activated)
 	require.NotNil(t, status.Setup)
 	assert.True(t, status.Setup.Busy)
+}
+
+type failedDownloadRuntime struct{ fakeEmbeddingsRuntime }
+
+func (failedDownloadRuntime) SetupStatus(context.Context) (EmbeddingsSetupStatus, error) {
+	return EmbeddingsSetupStatus{Enabled: true, Error: "disk full\ninstaller output"}, nil
+}
+
+func TestHybridSearchDownloadFailureNote(t *testing.T) {
+	t.Parallel()
+	s := testServer(t, 0, WithEmbeddingsRuntime(failedDownloadRuntime{}))
+	out, err := s.humaSearchContent(t.Context(), &contentSearchInput{Pattern: "connections", Mode: "hybrid", KeywordFallback: true, SearchIntent: service.SemanticSearchIntentValue})
+	require.NoError(t, err)
+	require.Equal(t, "hybrid_keyword", out.Body.EffectiveMode)
+	assert.Contains(t, out.Body.Note, "disk full")
+	assert.NotContains(t, out.Body.Note, "installer output")
 }
