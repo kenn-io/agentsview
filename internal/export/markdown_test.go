@@ -13,6 +13,8 @@ func TestMarkdownMessage(t *testing.T) {
 		{"Vec<T> <img>", "Vec&lt;T> &lt;img>"},
 		{"text <!-- note\n<img> --> `cat < in.txt`", "text &lt;!-- note\n&lt;img> --> `cat < in.txt`"},
 		{"<system-reminder>\nRun `cat < in.txt`\n</system-reminder>", "&lt;system-reminder>\nRun `cat < in.txt`\n&lt;/system-reminder>"},
+		{"<details>\n~~~html\n<div>\n\n<p>hi</p>\n~~~\n</details>", "&lt;details>\n~~~html\n<div>\n\n<p>hi</p>\n~~~\n&lt;/details>"},
+		{"| a | b |\n|---|---|\n| `cat <file> | wc` |", "| a | b |\n|---|---|\n| `cat &lt;file> | wc` |"},
 		{"<template>", "&lt;template>"},
 		{"<style data-end=\"</style>\">", "&lt;style data-end=\"&lt;/style>\">"},
 		{"<plaintext>", "&lt;plaintext>"},
@@ -39,6 +41,6 @@ func TestMarkdownMessage(t *testing.T) {
 
 func TestEscapeMarkdownHTMLConsecutiveTags(t *testing.T) {
 	t.Parallel()
-	got, _ := escapeMarkdownHTML("<div>\n<div>\n</div>\nRun `cat < in.txt`")
-	assert.Equal(t, "&lt;div>\n&lt;div>\n&lt;/div>\nRun `cat < in.txt`", got)
+	got, _ := escapeMarkdownHTML("<div>\n<li>item</li>\n</div>\nRun `cat < in.txt`")
+	assert.Equal(t, "&lt;div>\n&lt;li>item&lt;/li>\n&lt;/div>\nRun `cat < in.txt`", got)
 }

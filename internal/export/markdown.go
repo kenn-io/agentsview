@@ -5,15 +5,16 @@ import (
 	"strings"
 
 	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
 	"github.com/yuin/goldmark/v2/parser"
 )
 
 var (
 	mdExportTagRe = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|arguments|tool_body|tool_result)(?:[\s>]|/>|$))`)
-	mdTagLinesRe  = regexp.MustCompile(`^(?: {0,3}</?[A-Za-z][A-Za-z0-9-]*(?:[ \t][^<>\x60\n]*)?/?>[ \t]*(?:\n|$))+`)
+	mdHTMLLinesRe = regexp.MustCompile(`^(?:[^\x60~\n]*[^ \t\x60~\n][^\x60~\n]*(?:\n|$))+`)
 	mdMarkupRe    = regexp.MustCompile("<|```|~~~")
 	mdLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
-	mdParser      = parser.New()
+	mdParser      = parser.New(parser.WithExtensions(extension.NewTableParser()))
 )
 
 // MarkdownMessage returns message text for a Markdown export as written, except
@@ -46,26 +47,30 @@ func escapeMarkdownHTML(s string) (string, ast.Node) {
 	var out strings.Builder
 	start := 0
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
-		var end int
-		switch n := n.(type) {
-		case *ast.HTMLBlock:
-			end = markdownBlockEscapeEnd(s, n)
-		case *ast.RawHTML:
-			indices := n.Value.Indices()
-			end = indices[len(indices)-1].Stop
-		}
+		end, status := markdownHTMLEnd(s, n)
 		if entering && end > start {
 			out.WriteString(s[start:n.Pos()] + strings.ReplaceAll(s[n.Pos():end], "<", "&lt;"))
 			start = end
 		}
-		return ast.WalkContinue, nil
+		return status, nil
 	})
 	return out.String() + s[start:], doc
 }
 
-// Escape consecutive tag lines together. Reparse before touching possible code.
-func markdownBlockEscapeEnd(s string, block *ast.HTMLBlock) int {
-	lines := block.Value.Segments()
-	text := s[block.Pos():min(len(s), lines[len(lines)-1].Stop)]
-	return block.Pos() + max(len(mdTagLinesRe.FindString(text)), strings.IndexByte(text, '<')+1)
+// Stop before possible code: removing an HTML opener can change how later blocks parse.
+func markdownHTMLEnd(s string, n ast.Node) (int, ast.WalkStatus) {
+	switch n := n.(type) {
+	case *ast.HTMLBlock:
+		lines := n.Value.Segments()
+		text := s[n.Pos():min(len(s), lines[len(lines)-1].Stop)]
+		end := max(len(mdHTMLLinesRe.FindString(text)), strings.IndexByte(text, '<')+1)
+		if end < len(text) {
+			return n.Pos() + end, ast.WalkStop
+		}
+		return n.Pos() + end, ast.WalkContinue
+	case *ast.RawHTML:
+		indices := n.Value.Indices()
+		return indices[len(indices)-1].Stop, ast.WalkContinue
+	}
+	return 0, ast.WalkContinue
 }

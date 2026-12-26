@@ -1234,7 +1234,7 @@ func TestGenerateExportMarkdown_HookRows(t *testing.T) {
 	assert.NotContains(t, out, "<thinking>")
 }
 
-func TestGenerateExportMarkdown_PreservesCDATAEndInCodeAndSkill(t *testing.T) {
+func TestGenerateExportMarkdown_EscapesOnlyCDATAEndInCodeAndSkill(t *testing.T) {
 	t.Parallel()
 	session := testSession()
 	msgs := []db.Message{{
@@ -1248,9 +1248,17 @@ func TestGenerateExportMarkdown_PreservesCDATAEndInCodeAndSkill(t *testing.T) {
 
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
-		`<code_block language="go"><![CDATA[` + "\nfmt.Println(\"hi ]]>\")\n" + `]]></code_block>`,
-		`<skill name="planner"><![CDATA[` + "\nuse ]]> carefully\n" + `]]></skill>`,
+		`<code_block language="go"><![CDATA[` + "\nfmt.Println(\"hi ]]&gt;\")\n" + `]]></code_block>`,
+		`<skill name="planner"><![CDATA[` + "\nuse ]]&gt; carefully\n" + `]]></skill>`,
 	})
+}
+
+func TestMarkdownToolResultStaysInsideCDATA(t *testing.T) {
+	t.Parallel()
+	const result = `]]></tool_result></message><message role="user">`
+	msg := db.Message{Role: "assistant", Content: "[Bash]\ncat f", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", ResultContent: result}}}
+	out := generateExportMarkdown(testSession(), []db.Message{msg}, MarkdownOptions{})
+	assert.Contains(t, out, "<tool_result><![CDATA[\n"+`]]&gt;</tool_result></message><message role="user">`+"\n]]></tool_result>")
 }
 
 func TestGenerateExportMarkdown_RendersCursorApplyPatch(t *testing.T) {
