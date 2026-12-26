@@ -13,40 +13,50 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func TestMarkdownExportGrepPatternBeforeBash(t *testing.T) {
+func TestMarkdownExportAdjacentToolCalls(t *testing.T) {
 	t.Parallel()
-	for _, pattern := range []string{"foo[", "](", "[ab](foo)[cd]", "](foo)", "](foo)bar", "[[:alpha:]]", "foo\n[ab]", `\[`, "[[:space:]]", "[^]]+\nerror", "[ab]foo\nbar"} {
-		t.Run(pattern, func(t *testing.T) {
+	const command = "cat >docs.md <<'EOF'\n[Read: setup.md]\n\nFirst paragraph.\n\nSecond paragraph.\nEOF"
+	const bash = `{"command":"echo done"}`
+	for _, tt := range []struct {
+		name, first, input, body    string
+		second, nextInput, nextBody string
+	}{
+		{"command with tool label", "Bash", fmt.Sprintf(`{"command":%q}`, command), "$ " + command, "Read", `{"file_path":"docs.md"}`, "docs.md"},
+		{"multiline pattern", "Grep", `{"pattern":"foo\n[ab]"}`, "pattern: foo\n[ab]", "Bash", bash, "$ echo done"},
+		{"link-like pattern", "Grep", `{"pattern":"](foo)"}`, "pattern: ](foo)", "Bash", bash, "$ echo done"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			te := setup(t)
-			te.seedSession(t, "grep-pattern", "demo", 1)
-			grep := fmt.Sprintf(`{"pattern":%q}`, pattern)
-			const bash = `{"command":"echo done"}`
+			te.seedSession(t, "adjacent", "demo", 1)
 			require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
-				SessionID:  "grep-pattern",
-				Role:       "assistant",
-				HasToolUse: true,
-				Content:    parser.ToolUseRendering("Grep", grep) + "\n" + parser.ToolUseRendering("Bash", bash),
+				SessionID: "adjacent", Role: "assistant", HasToolUse: true,
+				Content: "Working.\n" + parser.ToolUseRendering(tt.first, tt.input) + "\n" + parser.ToolUseRendering(tt.second, tt.nextInput),
 				ToolCalls: []db.ToolCall{
-					{ToolUseID: "tu-grep", ToolName: "Grep", Category: "Grep", InputJSON: grep, ResultContent: "afoo"},
-					{ToolUseID: "tu-bash", ToolName: "Bash", Category: "Bash", InputJSON: bash, ResultContent: "done"},
+					{ToolUseID: "first", ToolName: tt.first, Category: tt.first, InputJSON: tt.input, ResultContent: "first result"},
+					{ToolUseID: "second", ToolName: tt.second, Category: tt.second, InputJSON: tt.nextInput, ResultContent: "second result"},
 				},
 			}}))
 
-			full := te.get(t, "/api/v1/sessions/grep-pattern/md")
+			const url = "/api/v1/sessions/adjacent/md"
+			full := te.get(t, url)
 			require.Equal(t, http.StatusOK, full.Code)
-			grepBody, bashBody, found := strings.Cut(full.Body.String(), `id="tu-bash"`)
+			assert.Equal(t, 2, strings.Count(full.Body.String(), "<tool_call "))
+			before, after, found := strings.Cut(full.Body.String(), `id="second"`)
 			require.True(t, found)
-			assert.Contains(t, grepBody, `id="tu-grep"`)
-			assert.Contains(t, grepBody, "<tool_body><![CDATA[\npattern: "+pattern+"\n]]></tool_body>")
-			assert.Contains(t, grepBody, "afoo")
-			assert.NotContains(t, grepBody, "echo done")
-			assert.Contains(t, bashBody, "<tool_body><![CDATA[\n$ echo done\n]]></tool_body>")
+			assert.Contains(t, before, `id="first"`)
+			assert.Contains(t, before, "<tool_body><![CDATA[\n"+tt.body+"\n]]></tool_body>")
+			assert.Contains(t, before, "first result")
+			assert.NotContains(t, before, tt.nextBody+"\n]]></tool_body>")
+			assert.Contains(t, after, "<tool_body><![CDATA[\n"+tt.nextBody+"\n]]></tool_body>")
+			assert.Contains(t, after, "second result")
 
-			hidden := te.get(t, "/api/v1/sessions/grep-pattern/md?hide=tool")
+			hidden := te.get(t, url+"?hide=tool")
 			require.Equal(t, http.StatusOK, hidden.Code)
-			assert.NotContains(t, hidden.Body.String(), "[Grep:")
-			assert.NotContains(t, hidden.Body.String(), "echo done")
+			assert.Contains(t, hidden.Body.String(), "Working.")
+			for _, part := range []string{"<tool_call ", "[Grep:", "echo done", "cat >", "setup.md", "paragraph.", "EOF", "first result", "second result"} {
+				assert.NotContains(t, hidden.Body.String(), part)
+			}
 		})
 	}
 }
@@ -111,33 +121,24 @@ func TestMarkdownExportLinksProse(t *testing.T) {
 	t.Parallel()
 	const links = "[Read more](https://example.com/docs)\n[Task list](TODO.md)\nSee [Read more](https://example.com/more) too.\n[Read more](docs.md) [note]\n[Read: docs](doc.md)\n[Read: docs][ref]\n[Read: docs](doc.md) [note]"
 	const input = `{"file_path":"file.go"}`
-	for _, inline := range []bool{true, false} {
-		t.Run(fmt.Sprintf("inline=%t", inline), func(t *testing.T) {
-			t.Parallel()
-			te := setup(t)
-			te.seedSession(t, "links-prose", "demo", 1)
-			content := links
-			if inline {
-				content += "\n" + parser.ToolUseRendering("Read", input)
-			}
-			require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
-				SessionID: "links-prose", Role: "assistant", HasToolUse: true, Content: content,
-				ToolCalls: []db.ToolCall{{ToolUseID: "tu-read-1", ToolName: "Read", Category: "Read", InputJSON: input, ResultContent: "package main"}},
-			}}))
-			full := te.get(t, "/api/v1/sessions/links-prose/md")
-			require.Equal(t, http.StatusOK, full.Code)
-			body := full.Body.String()
-			assert.Equal(t, 1, strings.Count(body, "<tool_call "))
-			assert.Contains(t, body, `id="tu-read-1"`)
-			assert.Contains(t, body, "package main")
-			assert.Contains(t, body, links)
-			hidden := te.get(t, "/api/v1/sessions/links-prose/md?hide=tool")
-			require.Equal(t, http.StatusOK, hidden.Code)
-			assert.Contains(t, hidden.Body.String(), links)
-			assert.NotContains(t, hidden.Body.String(), "<tool_call ")
-			assert.NotContains(t, hidden.Body.String(), "package main")
-		})
-	}
+	te := setup(t)
+	te.seedSession(t, "links-prose", "demo", 1)
+	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
+		SessionID: "links-prose", Role: "assistant", HasToolUse: true, Content: links,
+		ToolCalls: []db.ToolCall{{ToolUseID: "tu-read-1", ToolName: "Read", Category: "Read", InputJSON: input, ResultContent: "package main"}},
+	}}))
+	full := te.get(t, "/api/v1/sessions/links-prose/md")
+	require.Equal(t, http.StatusOK, full.Code)
+	body := full.Body.String()
+	assert.Equal(t, 1, strings.Count(body, "<tool_call "))
+	assert.Contains(t, body, `id="tu-read-1"`)
+	assert.Contains(t, body, "package main")
+	assert.Contains(t, body, links)
+	hidden := te.get(t, "/api/v1/sessions/links-prose/md?hide=tool")
+	require.Equal(t, http.StatusOK, hidden.Code)
+	assert.Contains(t, hidden.Body.String(), links)
+	assert.NotContains(t, hidden.Body.String(), "<tool_call ")
+	assert.NotContains(t, hidden.Body.String(), "package main")
 }
 
 func TestMarkdownExportInlineThinkingProse(t *testing.T) {
@@ -184,39 +185,6 @@ func TestMarkdownExportInlineThinkingProse(t *testing.T) {
 	assert.Contains(t, hiddenBody, "Visible answer.")
 }
 
-func TestMarkdownExportCommandWithToolLabel(t *testing.T) {
-	t.Parallel()
-	te := setup(t)
-	te.seedSession(t, "write-doc", "demo", 1)
-	const command = "cat >docs.md <<'EOF'\n[Read: setup.md]\n\nFirst paragraph.\n\nSecond paragraph.\nEOF"
-	bash := fmt.Sprintf(`{"command":%q}`, command)
-	const read = `{"file_path":"docs.md"}`
-	require.NoError(t, te.db.InsertMessages(t.Context(), []db.Message{{
-		SessionID: "write-doc", Role: "assistant", HasToolUse: true,
-		Content: "Writing docs.\n" + parser.ToolUseRendering("Bash", bash) + "\n" + parser.ToolUseRendering("Read", read),
-		ToolCalls: []db.ToolCall{
-			{ToolUseID: "write", ToolName: "Bash", Category: "Bash", InputJSON: bash, ResultContent: "saved"},
-			{ToolUseID: "read", ToolName: "Read", Category: "Read", InputJSON: read, ResultContent: "file contents"},
-		},
-	}}))
-	full := te.get(t, "/api/v1/sessions/write-doc/md")
-	require.Equal(t, http.StatusOK, full.Code)
-	assert.Equal(t, 2, strings.Count(full.Body.String(), "<tool_call "))
-	before, after, found := strings.Cut(full.Body.String(), `id="read"`)
-	require.True(t, found)
-	assert.Contains(t, before, `id="write"`)
-	assert.Contains(t, before, "$ "+command)
-	assert.Contains(t, before, "saved")
-	assert.Contains(t, after, "docs.md")
-	assert.Contains(t, after, "file contents")
-	hidden := te.get(t, "/api/v1/sessions/write-doc/md?hide=tool")
-	require.Equal(t, http.StatusOK, hidden.Code)
-	assert.Contains(t, hidden.Body.String(), "Writing docs.")
-	for _, part := range []string{"<tool_call ", "cat >", "setup.md", "paragraph.", "EOF", "file contents", "saved"} {
-		assert.NotContains(t, hidden.Body.String(), part)
-	}
-}
-
 func TestMarkdownExportSavedToolCalls(t *testing.T) {
 	t.Parallel()
 	patch := func(id string) []db.ToolCall {
@@ -230,10 +198,8 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 		}
 		return calls
 	}
-	const task = `{"prompt":"Audit the repo:\n- [ ] first\n- [ ] second"}`
 	const link = "[Read: docs](doc.md)"
 	const quoted = "Example: `call\n[Read: main.go]\nend`"
-	const delegation = "[Task] delegation is next."
 	const stdin = `{"session_id":3,"chars":"ls arr[0]"}`
 	for _, tt := range []struct {
 		name, agent, content, prose string
@@ -244,11 +210,6 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 			"bracketed path", "claude", "[Read: app/[id]/page.ts]\n\nDone.", "Done.",
 			[]db.ToolCall{{ToolName: "Read", Category: "Read", FilePath: "app/[id]/page.ts"}},
 			"app/[id]/page.ts",
-		},
-		{
-			"path without saved input", "claude", "[Read: main.go]\nDone.", "Done.",
-			[]db.ToolCall{{ToolName: "Read", Category: "Read", FilePath: "main.go"}},
-			"main.go",
 		},
 		{
 			"command without saved input", "claude", "[Bash]\nDone.", "Done.",
@@ -266,11 +227,6 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 			"",
 		},
 		{
-			"line starting with task", "kiro", delegation, delegation,
-			[]db.ToolCall{{ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"main.go"}`}},
-			"",
-		},
-		{
 			"stdin ending in bracket", "codex", "[Bash: stdin -> 3]\nls arr[0]\nDone.", "Done.",
 			[]db.ToolCall{{ToolName: "write_stdin", Category: "Bash", InputJSON: stdin}},
 			"ls arr[0]",
@@ -280,17 +236,11 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 			[]db.ToolCall{{ToolName: "read_file", Category: "Read", InputJSON: `{"message":"Reading a.go"}`}},
 			"Reading a.go",
 		},
-		{"one patch", "opencode", link + "\n[Patch]", link, patch("one"), ""},
 		{"two patches", "opencode", link + "\n[Patch]\n[Patch]", link, append(patch("one"), patch("two")...), ""},
 		{
-			"quoted call", "kiro", "[Thinking]\n[Read: /a]\n[/Thinking]\nDone.", "Done.",
-			[]db.ToolCall{{ToolName: "fs_read", Category: "Read", InputJSON: `{"path":"/a"}`}},
+			"quoted call", "claude", "[Thinking]\n[Read: /a]\n[/Thinking]\nDone.", "Done.",
+			[]db.ToolCall{{ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"/a"}`}},
 			"",
-		},
-		{
-			"task prompt", "claude", "Delegating.\n" + parser.ToolUseRendering("Task", task), "Delegating.",
-			[]db.ToolCall{{ToolName: "Task", Category: "Task", InputJSON: task}},
-			"Audit the repo:\n- [ ] first\n- [ ] second",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

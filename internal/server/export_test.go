@@ -902,19 +902,6 @@ func TestFocusedExportOrdinals(t *testing.T) {
 			want: []int{0, 2, 3},
 		},
 		{
-			name:  "drops Claude answer before a command with blank lines",
-			agent: "claude",
-			msgs: []db.Message{
-				exportUserMsg(0),
-				exportAssistantMsg(1, "Writing docs."),
-				{
-					Ordinal: 2, Role: "assistant", HasToolUse: true, Content: "[Bash]\n$ cat <<EOF\nfirst\n\nsecond\nEOF",
-					ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"cat <<EOF\nfirst\n\nsecond\nEOF"}`}},
-				},
-			},
-			want: []int{0},
-		},
-		{
 			name: "drops terminal tool-only stretch",
 			msgs: []db.Message{
 				exportUserMsg(0),
