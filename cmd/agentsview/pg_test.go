@@ -554,6 +554,7 @@ func TestWatchPushReportsUnclearedVectors(t *testing.T) {
 		Vectors: storage.VectorPushResult{SessionsUncleared: 2},
 	}, reasonChange))
 	assert.Contains(t, output.String(), "pg watch: no permission to clear vectors of 2 session(s)")
+	assert.Contains(t, output.String(), "`agentsview replica pg vectors drop <id>` for the same target removes an older model's")
 }
 
 func TestWritePGPushSummaryReportsErrorCount(t *testing.T) {

@@ -423,13 +423,16 @@ func writeUnclearedVectorsWarning(w io.Writer, target string, sessions int) {
 	if sessions == 0 {
 		return
 	}
-	drop := "agentsview replica pg vectors drop <id>"
+	drop := "`agentsview replica pg vectors drop <id>`"
 	if target != "" {
-		drop += " --target " + target
+		drop = "`agentsview replica pg vectors drop <id> --target " + target + "`"
 	}
-	fmt.Fprintf(
-		w,
-		"Warning: no permission to clear vectors of %d session(s) deleted from the replica. To remove those of the active embedding model, repeat this push with `--full`, vectors on, and the same project filters, using a role that can write the vector tables. `%s` removes an older model's\n",
+	fmt.Fprintf(w, "Warning: %s\n", unclearedVectorsMessage(sessions, drop))
+}
+
+func unclearedVectorsMessage(sessions int, drop string) string {
+	return fmt.Sprintf(
+		"no permission to clear vectors of %d session(s) deleted from the replica. To remove those of the active embedding model, repeat this push once with `--full`, vectors on, and the same project filters, using a role that can write the vector tables. %s removes an older model's",
 		sessions, drop,
 	)
 }
