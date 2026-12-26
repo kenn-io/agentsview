@@ -20,7 +20,7 @@ import {
 import { sync } from "./sync.svelte.js";
 import { events } from "./events.svelte.js";
 import { router } from "./router.svelte.js";
-import { localDateStr, rollingRange } from "../utils/dates.js";
+import { localDateStr, parseLocalDate, rollingRange } from "../utils/dates.js";
 import { LatestRead } from "../utils/latest-read.js";
 import type { DataChangedEvent } from "../api/client.js";
 
@@ -536,9 +536,11 @@ class ActivityStore {
       this.rollingWindowDays = windowDays;
     } else {
       this.preset = PRESETS.has(params.preset ?? "") ? (params.preset as Preset) : "day";
-      this.date = params.date || localDateStr(new Date());
-      this.from = params.from ?? "";
-      this.to = params.to ?? "";
+      // A hand-edited or broken link must not leave an unreadable date behind.
+      const validDate = (value = "") => (parseLocalDate(value) ? value : "");
+      this.date = validDate(params.date) || localDateStr(new Date());
+      this.from = validDate(params.from);
+      this.to = validDate(params.to);
       this.rollingWindowDays = null;
     }
     this.bucket = params.bucket ?? "";
