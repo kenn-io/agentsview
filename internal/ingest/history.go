@@ -141,6 +141,8 @@ func ReconcileProviderHistory(
 	}
 
 	switch agent {
+	case parser.AgentDeepSeekTUI:
+		return reconcileCodeWhaleArchive(ctx, candidate, *prior, options, result)
 	case parser.AgentOpenClaw:
 		return reconcileOpenClawSQLiteArchive(
 			ctx, candidate, *prior, options, result,
