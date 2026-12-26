@@ -118,5 +118,21 @@ class ContainerTest(unittest.TestCase):
         self.assertIn("[run 1] run 1 failed\n", result.stderr)
         self.assertEqual(removed, ["0" * 63 + "1", "0" * 63 + "2"])
 
+    def test_the_caller_is_root_only_in_a_rootless_engine(self):
+        for options, expected in [
+            ("[name=seccomp,profile=builtin name=rootless name=cgroupns]", "0:0"),
+            ("[name=seccomp,profile=builtin name=cgroupns]", f"{os.getuid()}:{os.getgid()}"),
+        ]:
+            with self.subTest(options), tempfile.TemporaryDirectory() as temp:
+                docker = Path(temp) / "docker"
+                docker.write_text(f"#!/bin/sh\necho '{options}'\n")
+                docker.chmod(0o755)
+                script = "import sys; sys.path.insert(0, sys.argv[1]); from container import caller; print(*caller(), sep=':')"
+                found = subprocess.check_output(
+                    [sys.executable, "-c", script, str(HERE)], text=True,
+                    env={**os.environ, "PATH": f"{temp}:{os.environ['PATH']}"})
+                self.assertEqual(found, expected + "\n")
+
+
 if __name__ == "__main__":
     unittest.main()

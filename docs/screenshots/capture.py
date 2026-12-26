@@ -12,7 +12,7 @@ import subprocess
 import sys
 
 from corpus import canonical, digest, verify
-from container import run as run_container
+from container import caller, run as run_container
 import timing
 
 
@@ -86,7 +86,7 @@ def run(args):
     # memory avoids a disk flush per synced session; nothing reads it afterwards.
     # The worker's own user runs everything, so it owns every artifact, including
     # when a container is killed.
-    user, group = os.getuid(), os.getgid()
+    user, group = caller()
     owner = f"uid={user},gid={group},mode=0700"
     command = ["docker", "run", "--rm", "--network=none", "--platform=linux/amd64",
                "--hostname=docs-capture", "--shm-size=1g", "--user", f"{user}:{group}",
