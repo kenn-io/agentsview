@@ -2214,6 +2214,7 @@ func TestEnsureBackgroundServeKeepsRequireAuthWhenReplacingOlderDaemon(t *testin
 		{"launch flag", true, "true", "", []string{"serve", "--require-auth"}},
 		{"version that did not record it", true, "", "", []string{"serve", "--require-auth"}},
 		{"config file", true, "true", "require_auth = true\n", []string{"serve"}},
+		{"turned on in Settings, off in the environment", true, "false", "", []string{"serve", "--require-auth"}},
 		{"turned off in Settings", false, "true", "", []string{"serve"}},
 		{"never on", false, "false", "", []string{"serve"}},
 		{"never on and not recorded", false, "", "", []string{"serve"}},

@@ -468,14 +468,9 @@ func prepareAutoStartReplacement(
 }
 
 // incumbentRequiresAuth reports whether the running daemon asks for a token now.
-// Its runtime record holds the value from startup, so a later change in Settings
-// is missing, and older versions did not record it. The daemon is asked in both
-// cases, and only a clear answer without a token means that it needs none.
+// Its runtime record can be out of date, because Settings changes this while the
+// daemon runs. Only a clear answer without a token means that it needs none.
 func incumbentRequiresAuth(ctx context.Context, rt *DaemonRuntime) bool {
-	if rt.RequireAuthKnown && !rt.RequireAuth {
-		// Turning it on in Settings also saves it in config.toml.
-		return false
-	}
 	info, err := probeRuntime(ctx, rt.Record, "", daemon.ProbeOptions{
 		ExpectedService: daemonService,
 		Timeout:         runtimeProbeTimeout(),
