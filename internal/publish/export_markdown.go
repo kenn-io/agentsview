@@ -119,6 +119,7 @@ var (
 	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)(:[^\n]*|[^\]]*)\](?m:$)`)
 	mdHTMLRe       = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9_-]*(?:[\s/>]|$)|[!?])`)
 	mdTableRe      = regexp.MustCompile(`(?m)(^|\r)[ \t>]*([:-][ \t:-]*)?\|[ \t|:-]*(\r|$)`)
+	mdFenceEscaper = strings.NewReplacer("```", "&#96;&#96;&#96;", "~~~", "&#126;&#126;&#126;")
 	// Escapes, blank lines, URLs, link targets, autolinks, backtick runs, and HTML starts.
 	mdTextRe = regexp.MustCompile("\\\\[\\\\`<]|\n[ \t\r]*\n|(?i:[a-z]+://|www\\.)\\S*|\\]\\([^)\r\n]*\\S*|<[^\\s<>]*[:@][^\\s<>]*>|`+[^`\r\n]*`*|" + mdHTMLRe.String())
 )
@@ -1185,7 +1186,7 @@ func sortedExportChildren(children []*SessionTree) []*SessionTree {
 func renderXMLBodyTag(tag string, attrs map[string]string, body string) string {
 	body = sanitizeXMLText(body)
 	if strings.Contains(body, "]]>") {
-		return openTag(tag, attrs) + escapeXMLText(body) + closeTag(tag)
+		return openTag(tag, attrs) + mdFenceEscaper.Replace(escapeXMLText(body)) + closeTag(tag)
 	}
 	return openTag(tag, attrs) + "\n\n<![CDATA[\n" + body + "\n]]>" + closeTag(tag)
 }

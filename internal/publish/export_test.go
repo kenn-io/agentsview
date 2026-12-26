@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"html"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -1177,13 +1178,15 @@ func TestMarkdownMessageText(t *testing.T) {
 
 func TestGenerateExportMarkdown_FenceInToolResult(t *testing.T) {
 	t.Parallel()
-	out := generateExportMarkdown(testSession(), []db.Message{
-		{Role: "assistant", Content: "Reading.\n\n[Read]\nfile", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: "output\n\n~~~"}}},
-		{Role: "user", Content: "Reply.", Ordinal: 1},
-	}, MarkdownOptions{})
-	require.Contains(t, out, "output\n\n~~~")
-	for node := range goldparser.New().ParseStringSource(out).Children() {
-		assert.NotEqual(t, ast.KindCodeBlock, node.Kind())
+	for _, result := range []string{"output\n\n~~~", "output ]]>\n~~~\nmore", "output ]]>\n```\nmore"} {
+		out := generateExportMarkdown(testSession(), []db.Message{
+			{Role: "assistant", Content: "Reading.\n\n[Read]\nfile", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: result}}},
+			{Role: "user", Content: "Reply.", Ordinal: 1},
+		}, MarkdownOptions{})
+		require.Contains(t, html.UnescapeString(out), result)
+		for node := range goldparser.New().ParseStringSource(out).Children() {
+			assert.NotEqual(t, ast.KindCodeBlock, node.Kind(), result)
+		}
 	}
 }
 
