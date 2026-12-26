@@ -120,7 +120,7 @@ var (
 	mdHTMLRe       = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9_-]*(?:[\s/>]|$)|[!?])`)
 	mdTableRe      = regexp.MustCompile(`(?m)(^|\r)[ \t>]*([:-][ \t:-]*)?\|[ \t|:-]*(\r|$)`)
 	// Escapes, blank lines, URLs, link targets, autolinks, backtick runs, and HTML starts.
-	mdTextRe = regexp.MustCompile("\\\\[\\\\`<]|\n[ \t\r]*\n|(?:[a-z]+://|www\\.)\\S*|\\]\\([^)\r\n]*\\S*|<[^\\s<>]*[:@][^\\s<>]*>|`+[^`\r\n]*`*|" + mdHTMLRe.String())
+	mdTextRe = regexp.MustCompile("\\\\[\\\\`<]|\n[ \t\r]*\n|(?i:[a-z]+://|www\\.)\\S*|\\]\\([^)\r\n]*\\S*|<[^\\s<>]*[:@][^\\s<>]*>|`+[^`\r\n]*`*|" + mdHTMLRe.String())
 )
 
 func generateExportMarkdown(

@@ -1158,6 +1158,7 @@ func TestMarkdownMessageText(t *testing.T) {
 		{"code ends at a carriage return", "`a\r<!-- b`", "\n`a\r&lt;!-- b`"},
 		{"escaped backtick", "\\`<style>`", "\n\\`&lt;style>`"},
 		{"link swallows a backtick", "https://example.com/`<style>`", "\nhttps://example.com/`&lt;style>`"},
+		{"uppercase URL scheme", "HTTPS://example.com/`<style>`", "\nHTTPS://example.com/`&lt;style>`"},
 		{"backtick in a link target", "[a](`) <style>`", "\n[a](`) &lt;style>`"},
 		{"backtick in an autolink", "<mailto:`> <style>`", "\n<mailto:`> &lt;style>`"},
 		{"URL after a link target", "](https://a.b/)`<style>](`", "\n](https://a.b/)`&lt;style>](`"},
