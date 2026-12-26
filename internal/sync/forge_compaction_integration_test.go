@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"encoding/json/v2"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,6 +70,7 @@ func forgeOutputTokens(t *testing.T, database *db.DB) int {
 }
 
 func TestForgeCompactionKeepsArchivedMessages(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
 		t.Run(string(policy), func(t *testing.T) {
 			t.Parallel()
@@ -147,7 +149,7 @@ func TestForgeCompactionKeepsArchivedMessages(t *testing.T) {
 			// The second summary also covers a reply of 7 tokens that no sync saw.
 			forge.saveContext(t, "2026-05-02 10:02:00",
 				first, summaryOne, third, forgeSummary(forgeSummaryTwo, 750, 77), forgePrompt("And the lawn?"), forgeReply("Mowed.", 50, 5))
-			afterTwo := append(afterOne[:len(afterOne):len(afterOne)], forgeSummaryTwo, "And the lawn?", "Mowed.")
+			afterTwo := slices.Concat(afterOne, []string{forgeSummaryTwo, "And the lawn?", "Mowed."})
 			require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
 			check(112, 5, 2, afterTwo...)
 			require.False(t, env.engine.ResyncAll(t.Context(), nil).Aborted)

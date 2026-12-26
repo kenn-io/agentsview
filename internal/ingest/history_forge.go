@@ -33,13 +33,10 @@ func reconcileForgeArchive(
 	}
 	usageOnly := options.ArchiveContent.UsageOnly()
 	rest := prior.Messages
-	match := fresh
 	if usageOnly {
 		// Usage archives hold summaries without their text. Take them, and the
 		// tokens that belong to them, from the source again.
 		rest = slices.DeleteFunc(slices.Clone(rest), func(m db.Message) bool { return m.Role != "assistant" })
-	} else {
-		_, match = db.ProjectSessionForStoragePolicy(candidate.Session, fresh, options.ArchiveContent)
 	}
 
 	merged := make([]db.Message, 0, len(rest)+len(fresh))
@@ -82,7 +79,11 @@ func reconcileForgeArchive(
 
 	// Each new summary replaced archived rows up to the tail Forge kept.
 	if last := lastCompactBoundary(fresh); last >= next {
-		rest = rest[:forgeTailStart(rest, match[last+1:], usageOnly)]
+		tail := fresh[last+1:]
+		if !usageOnly {
+			_, tail = db.ProjectSessionForStoragePolicy(candidate.Session, tail, options.ArchiveContent)
+		}
+		rest = rest[:forgeTailStart(rest, tail, usageOnly)]
 		for ; next <= last; next++ {
 			if err := ctx.Err(); err != nil {
 				return HistoryResult{}, err
@@ -91,7 +92,7 @@ func reconcileForgeArchive(
 				// Only prompts stand between the previous summary and the first
 				// reply, and Forge keeps them.
 				for at := 0; at < len(rest) && rest[at].Role != "assistant"; at++ {
-					if sameForgeRow(rest[at], match[next], usageOnly) {
+					if sameForgeRow(rest[at], fresh[next], usageOnly) {
 						keep(rest[:at])
 						rest = rest[at+1:]
 						break
@@ -102,7 +103,7 @@ func reconcileForgeArchive(
 			}
 			evicted := len(rest)
 			if next < last && !fresh[next+1].IsCompactBoundary {
-				if at := slices.IndexFunc(rest, func(m db.Message) bool { return sameForgeRow(m, match[next+1], usageOnly) }); at >= 0 {
+				if at := slices.IndexFunc(rest, func(m db.Message) bool { return sameForgeRow(m, fresh[next+1], usageOnly) }); at >= 0 {
 					evicted = at
 				}
 			}
