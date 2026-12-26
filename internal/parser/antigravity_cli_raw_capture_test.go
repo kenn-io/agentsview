@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -124,6 +125,48 @@ func TestAntigravityCLIRawCaptureEntryLimitAndProgress(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRawCaptureDiscoverySkipsUnreadableCompanions(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a folder that this user cannot read")
+	}
+	lock := func(t *testing.T, dir string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+		require.NoError(t, os.Chmod(dir, 0))
+		t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0o700)) })
+	}
+	t.Run("Antigravity conversation", func(t *testing.T) {
+		root := t.TempDir()
+		const locked, healthy = "11111111-2222-3333-4444-555555555551", "11111111-2222-3333-4444-555555555552"
+		writeAntigravityCLIProviderFixture(t, root, locked)
+		lock(t, filepath.Join(root, "brain", locked))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "conversations", healthy+".pb"), []byte("synthetic"), 0o600))
+		provider, ok := NewProvider(AgentAntigravityCLI, ProviderConfig{Roots: []string{root}})
+		require.True(t, ok)
+		discovery, err := DiscoverRawCaptureSources(t.Context(), provider)
+		assert.True(t, OnlyRawCaptureOmissions(err), "%v", err)
+		assert.False(t, discovery.Complete)
+		var names []string
+		for _, source := range discovery.Sources {
+			names = append(names, filepath.Base(source.Key))
+		}
+		assert.Contains(t, names, healthy+".pb")
+		assert.NotContains(t, strings.Join(names, " "), locked)
+	})
+	t.Run("Hermes home", func(t *testing.T) {
+		base := canonicalRawCaptureTestPath(t, t.TempDir())
+		locked, healthy := filepath.Join(base, "locked"), filepath.Join(base, "healthy")
+		writeHermesRawTranscript(t, healthy, "healthy.jsonl")
+		writeHermesRawTranscript(t, locked, "locked.jsonl")
+		lock(t, filepath.Join(locked, "sessions"))
+		discovery, err := DiscoverRawCaptureSources(t.Context(), hermesRawFixtureProvider(t, locked, healthy))
+		assert.True(t, OnlyRawCaptureOmissions(err), "%v", err)
+		assert.False(t, discovery.Complete)
+		require.Len(t, discovery.Sources, 1)
+		assert.Equal(t, filepath.Join(healthy, "state.db"), discovery.Sources[0].Key)
+	})
 }
 
 func TestAntigravityCLIRawCaptureIncludesLegacy(t *testing.T) {

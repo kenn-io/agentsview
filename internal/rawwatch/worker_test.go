@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -513,6 +515,135 @@ func TestWorkerCapturesChangedPathAndAuditsDeletionWithoutParsing(t *testing.T) 
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, rawsync.ManifestTombstone, deleted.Kind)
+}
+
+// unusableAuditProvider cannot capture the sources in planErrors.
+type unusableAuditProvider struct {
+	*auditProvider
+	planErrors map[string]error
+}
+
+func (p *unusableAuditProvider) PlanRawCapture(ctx context.Context, source parser.SourceRef) (parser.RawCapturePlan, error) {
+	if err := p.planErrors[source.Key]; err != nil {
+		return parser.RawCapturePlan{}, err
+	}
+	return p.auditProvider.PlanRawCapture(ctx, source)
+}
+
+func TestWorkerSkipsUnusableSources(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a file that this user cannot read")
+	}
+	for _, tt := range []struct {
+		name string
+		run  func(ctx context.Context, w *Worker, bad string) error
+		want error
+	}{
+		{"periodic audit", func(ctx context.Context, w *Worker, _ string) error { return w.AuditAll(ctx) }, nil},
+		{"full sync", func(ctx context.Context, w *Worker, _ string) error {
+			return w.HandleBatch(ctx, syncpkg.WatchBatch{FullSync: true})
+		}, ErrFullSyncIncomplete},
+		{"changed file", func(ctx context.Context, w *Worker, bad string) error {
+			dir := filepath.Dir(bad)
+			return w.HandleBatch(ctx, syncpkg.WatchBatch{Paths: []string{bad, filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "z.jsonl")}})
+		}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base, root := t.TempDir(), t.TempDir()
+			store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"),
+				rawcheckpoint.Options{SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			for _, name := range []string{"a.jsonl", "bad.jsonl", "unreadable.jsonl", "z.jsonl"} {
+				require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(name), 0o600))
+			}
+			provider := &unusableAuditProvider{auditProvider: newAuditProvider(root)}
+			capturer := rawcapture.New(store)
+			// Known from an earlier capture, so the audit could take it for removed.
+			_, err = capturer.Capture(t.Context(), provider, parser.SourceRef{
+				Provider: parser.AgentClaude, Key: "bad.jsonl", DisplayPath: filepath.Join(root, "bad.jsonl"),
+			})
+			require.NoError(t, err)
+			provider.planErrors = map[string]error{"bad.jsonl": fmt.Errorf("%w: file name", parser.ErrInvalidRawCapturePlan)}
+			require.NoError(t, os.Chmod(filepath.Join(root, "unreadable.jsonl"), 0))
+			worker := NewWorker([]parser.Provider{provider}, capturer, NewAuditor(store, capturer, 16), nil)
+
+			require.ErrorIs(t, tt.run(t.Context(), worker, filepath.Join(root, "bad.jsonl")), tt.want)
+
+			configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, root)
+			require.NoError(t, err)
+			for name, wantFound := range map[string]bool{"a.jsonl": true, "z.jsonl": true, "bad.jsonl": true, "unreadable.jsonl": false} {
+				latest, found, err := store.CaptureBase(t.Context(), rawcheckpoint.SourceIdentity{
+					Provider: parser.AgentClaude, ConfiguredRootID: configured.ID, SourceKey: name,
+				})
+				require.NoError(t, err)
+				assert.Equal(t, wantFound, found, name)
+				if found {
+					assert.Equal(t, rawsync.ManifestSnapshot, latest.Kind, "%s must not count as removed", name)
+				}
+			}
+			assert.Equal(t, "capture skipped rejected sources", worker.CaptureWarning())
+		})
+	}
+}
+
+func TestWorkerReportsFailuresThatStopEverySource(t *testing.T) {
+	for name, planError := range map[string]error{
+		"no permission for the spool": &fs.PathError{Op: "open", Path: "spool", Err: fs.ErrPermission},
+		"failed cleanup":              errors.Join(parser.ErrInvalidRawCapturePlan, errors.New("checkpoint store failed")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, root := t.TempDir(), t.TempDir()
+			store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"),
+				rawcheckpoint.Options{SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, store.Close()) })
+			require.NoError(t, os.WriteFile(filepath.Join(root, "a.jsonl"), []byte("a"), 0o600))
+			provider := &unusableAuditProvider{auditProvider: newAuditProvider(root), planErrors: map[string]error{"a.jsonl": planError}}
+			capturer := rawcapture.New(store)
+			worker := NewWorker([]parser.Provider{provider}, capturer, NewAuditor(store, capturer, 16), nil)
+			require.ErrorIs(t, worker.AuditAll(t.Context()), planError)
+		})
+	}
+}
+
+// A file can come back, unusable, while a scan that has already passed it is
+// paused.
+func TestWorkerKeepsRestoredUnusableSource(t *testing.T) {
+	base, root := t.TempDir(), t.TempDir()
+	store, err := rawcheckpoint.OpenWithOptions(t.Context(), filepath.Join(base, "checkpoint.db"),
+		rawcheckpoint.Options{SpoolDir: filepath.Join(base, "spool"), MaxOutboxBytes: 1 << 20})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	badPath := filepath.Join(root, "bad.jsonl")
+	require.NoError(t, os.WriteFile(badPath, []byte("bad"), 0o600))
+	provider := &unusableAuditProvider{auditProvider: newAuditProvider(root)}
+	capturer := rawcapture.New(store)
+	_, err = capturer.Capture(t.Context(), provider, parser.SourceRef{Provider: parser.AgentClaude, Key: "bad.jsonl", DisplayPath: badPath})
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(badPath))
+	for _, name := range []string{"a.jsonl", "z.jsonl"} {
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(name), 0o600))
+	}
+	auditor := NewAuditor(store, capturer, 1)
+	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, nil)
+	for provider.streamedSources < 2 {
+		result, err := auditor.AuditProvider(t.Context(), provider)
+		require.NoError(t, err)
+		require.False(t, result.PassFinished)
+	}
+
+	require.NoError(t, os.WriteFile(badPath, []byte("bad"), 0o600))
+	provider.planErrors = map[string]error{"bad.jsonl": parser.ErrInvalidRawCapturePlan}
+	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{badPath}}))
+	for {
+		result, err := auditor.AuditProvider(t.Context(), provider)
+		require.NoError(t, err)
+		require.Zero(t, result.Tombstoned)
+		if result.PassFinished {
+			break
+		}
+	}
 }
 
 func TestWorkerAuditSkipsMissingProviderRootAndContinues(t *testing.T) {

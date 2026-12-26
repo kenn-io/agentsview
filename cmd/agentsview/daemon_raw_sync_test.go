@@ -422,9 +422,10 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 	assert.Empty(t, snap.LastError)
 	assert.NotNil(t, snap.LastAcceptedAt)
 
-	// Capture failures persist across empty upload retries and unrelated watch
-	// batches until a completed audit pass succeeds, while missing default
-	// roots (codex here) produce no warning.
+	// A file that cannot be read does not fail the audit, but its warning
+	// persists across empty upload retries and unrelated watch batches until a
+	// completed audit pass can read it, while missing default roots (codex here)
+	// produce no warning.
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		blocked := filepath.Join(projDir, "sess-blocked.jsonl")
 		require.NoError(t, os.WriteFile(
@@ -434,19 +435,19 @@ func TestDaemonRawSyncStepSurfacesFailureAndClearsOnRecovery(t *testing.T) {
 		))
 		t.Cleanup(func() { _ = os.Chmod(blocked, 0o600) })
 
-		require.Error(t, worker.AuditAll(t.Context()))
-		assert.Equal(t, "permission denied", board.Snapshot().LastError)
+		require.NoError(t, worker.AuditAll(t.Context()))
+		assert.Equal(t, "capture skipped rejected sources", board.Snapshot().LastError)
 
 		// Empty upload retry and an unrelated healthy watcher batch must not
-		// clear the active capture error.
+		// clear the active capture warning.
 		require.NoError(t, worker.Drain(t.Context()))
-		assert.Equal(t, "permission denied", board.Snapshot().LastError)
+		assert.Equal(t, "capture skipped rejected sources", board.Snapshot().LastError)
 
 		healthy := filepath.Join(projDir, "sess-retry-2.jsonl")
 		require.NoError(t, worker.runStep(t.Context(), "watch batch", func(workCtx context.Context) error {
 			return rt.worker.HandleBatch(workCtx, syncpkg.WatchBatch{Paths: []string{healthy}})
 		}))
-		assert.Equal(t, "permission denied", board.Snapshot().LastError)
+		assert.Equal(t, "capture skipped rejected sources", board.Snapshot().LastError)
 
 		// Restoring permissions lets the next audit capture, upload, and clear.
 		require.NoError(t, os.Chmod(blocked, 0o600))

@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"log"
 	"os"
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
+	"go.kenn.io/agentsview/internal/rawsync"
 )
 
 // AuditResult summarizes bounded work for one provider pass.
@@ -99,6 +102,59 @@ type auditDiscoveryScan struct {
 	known         []rawcheckpoint.SourceCheckpoint
 	presentKnown  map[string]bool
 	knownRoot     *parser.WatchRoot
+	// unidentified means that a source could not be matched to a known one, so
+	// a known source that was not seen may still exist.
+	unidentified bool
+}
+
+// skipUnusableSource reports whether err belongs to one source, such as a file
+// name that the format cannot hold or a file that cannot be read. The audit skips
+// such a source, so it does not stop the others. Unless the source is identified,
+// a scan under way no longer takes a missing source for a removed one, because
+// this one may be it.
+func (a *Auditor) skipUnusableSource(source parser.SourceRef, identified bool, err error) bool {
+	// More errors mean that the cleanup failed too, which is not the source's fault.
+	if severalErrors(err) {
+		return false
+	}
+	switch {
+	case errors.Is(err, parser.ErrInvalidRawCapturePlan), errors.Is(err, rawsync.ErrInvalid):
+	case errors.Is(err, fs.ErrPermission) && unreadable(source.DisplayPath):
+		// The spool folder can lack permission too, and that stops every source.
+	default:
+		return false
+	}
+	log.Printf("raw capture skipped %s source %q: %v", source.Provider, source.Key, err)
+	if scan := a.scans[source.Provider]; scan != nil {
+		scan.failed, scan.rejected = true, true
+		scan.unidentified = scan.unidentified || !identified
+	}
+	return true
+}
+
+func severalErrors(err error) bool {
+	for {
+		joined, ok := errors.AsType[interface {
+			error
+			Unwrap() []error
+		}](err)
+		if !ok {
+			return false
+		}
+		members := joined.Unwrap()
+		if len(members) != 1 {
+			return len(members) > 1
+		}
+		err = members[0]
+	}
+}
+
+func unreadable(path string) bool {
+	f, err := os.Open(path)
+	if err == nil {
+		_ = f.Close()
+	}
+	return errors.Is(err, fs.ErrPermission)
 }
 
 func (a *Auditor) auditProviderBounded(
@@ -176,6 +232,13 @@ func (a *Auditor) auditProviderBounded(
 			remaining--
 		}
 		identity, supported, err := a.rawCaptureSourceIdentity(ctx, provider, event.source)
+		if err != nil && a.skipUnusableSource(event.source, false, err) {
+			result.countCapture(rawcapture.StatusRejected, scan)
+			if a.runID != "" && remaining == 0 {
+				return result, nil
+			}
+			continue
+		}
 		if err != nil {
 			a.stopDiscoveryScan(providerType)
 			return result, err
@@ -228,6 +291,9 @@ func (a *Auditor) auditProviderBounded(
 				return result, nil
 			}
 			continue
+		}
+		if err != nil && a.skipUnusableSource(event.source, true, err) {
+			capture.Status, err = rawcapture.StatusRejected, nil
 		}
 		if err != nil {
 			a.stopDiscoveryScan(providerType)
@@ -391,7 +457,7 @@ func (a *Auditor) finishDiscoveryScan(
 		a.stopDiscoveryScan(providerType)
 		return result, event.err
 	}
-	discoveryComplete := event.complete
+	discoveryComplete := event.complete && !scan.unidentified
 	if _, ok := errors.AsType[parser.DiscoveryIncompleteError](event.err); ok {
 		discoveryComplete = false
 	} else if errors.Is(event.err, os.ErrNotExist) {
@@ -549,8 +615,15 @@ func (a *Auditor) auditProviderFull(
 	}
 	discovered := make([]discoveredSource, 0, len(sources))
 	present := make(map[string]map[string]struct{})
+	var rejected bool
 	for _, source := range sources {
 		plan, supported, err := parser.ResolveRawCapturePlan(ctx, provider, source)
+		if err != nil && a.skipUnusableSource(source, false, err) {
+			rejected = true
+			discovery.Complete = false
+			result.Degraded++
+			continue
+		}
 		if err != nil {
 			return AuditResult{}, err
 		}
@@ -619,7 +692,6 @@ func (a *Auditor) auditProviderFull(
 			result.Tombstoned++
 		}
 	}
-	var rejected bool
 	for _, item := range discovered {
 		capture, err := a.capturer.Capture(ctx, provider, item.source)
 		result.Visited++
@@ -627,6 +699,9 @@ func (a *Auditor) auditProviderFull(
 			result.Degraded++
 			degradedRootIDs[item.rootID] = struct{}{}
 			continue
+		}
+		if err != nil && a.skipUnusableSource(item.source, true, err) {
+			capture.Status, err = rawcapture.StatusRejected, nil
 		}
 		if err != nil {
 			return result, err
