@@ -33,6 +33,9 @@ func newAgentCommand() *cobra.Command {
 	})
 	run := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		if err := rejectBlankFilters(cmd, "agent"); err != nil {
+			return err
+		}
 		if mcp {
 			return run(cmd, args)
 		}
@@ -214,8 +217,9 @@ func sessionStartHookOptions() agenthook.InstallOptions {
 		ReplaceMoved:           true,
 		AdoptMatchingArguments: true,
 		Hooks: []agenthook.Hook{{
-			Event:   agenthook.EventSessionStart,
-			Timeout: 10 * time.Second,
+			Event:         agenthook.EventSessionStart,
+			Timeout:       10 * time.Second,
+			StatusMessage: "AgentsView memory",
 		}},
 	}
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
-  import { overlayScrollbars, TextInput } from "@kenn-io/kit-ui";
+  import { foldText, overlayScrollbars, TextInput, isComposingKey } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { formatCount } from "../../utils/format.js";
   import { sessions } from "../../stores/sessions.svelte.js";
@@ -28,7 +28,7 @@
     showDisplay?: boolean;
     showStarred?: boolean;
     /** Show label and pull request filters. Pages whose data ignores
-     *  them (usage, analytics) turn this off. */
+     *  session-list-only filters (usage, analytics) turn this off. */
     showLabelFilters?: boolean;
     align?: "left" | "right";
     onToggleGroupByAgent?: () => void;
@@ -79,9 +79,9 @@
       sessions.machineLabel(a).localeCompare(sessions.machineLabel(b)),
     );
     if (!machineSearch) return machines;
-    const q = machineSearch.toLowerCase();
+    const q = foldText(machineSearch);
     return machines.filter((machine) =>
-      sessions.machineLabel(machine).toLowerCase().includes(q),
+      foldText(sessions.machineLabel(machine)).includes(q),
     );
   });
 
@@ -96,7 +96,7 @@
   });
 
   function onLabelKeydown(event: KeyboardEvent) {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.key !== "Enter" || isComposingKey(event)) return;
     event.preventDefault();
     if (!labelDraft.trim()) return;
     sessions.addLabelFilter(labelDraft);
@@ -104,7 +104,7 @@
   }
 
   function onPRKeydown(event: KeyboardEvent) {
-    if (event.key !== "Enter" || event.isComposing) return;
+    if (event.key !== "Enter" || isComposingKey(event)) return;
     event.preventDefault();
     if (!prDraft.trim()) return;
     sessions.setPRFilter(prDraft);
@@ -172,9 +172,6 @@
     sessions.load();
   }
 
-  const branchProjects = $derived(
-    sessions.filters.project ? [sessions.filters.project] : [],
-  );
   const selectedBranchNames = $derived(
     branchPickerValues(sessions.selectedBranches),
   );
@@ -342,6 +339,18 @@
         ></span>
         <span class="toggle-label" title={m.sidebar_filters_hide_unknown()}>{m.sidebar_filters_hide_unknown()}</span>
       </button>
+      {#if showLabelFilters}
+        {#each sessions.filters.excludeProjects as project (project)}
+          <button
+            class="filter-toggle active"
+            title={m.sidebar_filters_hide_project({ project })}
+            onclick={() => sessions.removeExcludedProject(project)}
+          >
+            <span class="toggle-check on"></span>
+            <span class="filter-value">{m.sidebar_filters_hide_project({ project })}</span>
+          </button>
+        {/each}
+      {/if}
     </div>
     <div class="filter-section">
       <div class="filter-section-label">{m.sidebar_filters_agent()}</div>
@@ -465,7 +474,7 @@
       <BranchPicker
         mode="multi"
         selected={selectedBranchNames}
-        projects={branchProjects}
+        projects={sessions.selectedProjects}
         search={searchSessionBranches}
         label={m.sidebar_filters_branch()}
         allLabel={m.activity_all_branches()}

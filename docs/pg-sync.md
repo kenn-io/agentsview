@@ -187,6 +187,12 @@ The next push using the schema-owner connection installs
 keep pushing before owner installation; their version and repair checks use the
 existing queries until the indexes are available.
 
+Session token counters are 64-bit, because a long session can pass 2.1 billion
+cached tokens. The next push using the schema-owner connection widens them on an
+existing archive. It rewrites `usage_events` and `sessions` once and blocks reads
+and writes of each table meanwhile. Until then, a session with a larger count
+fails to push, and the push reports the error.
+
 To speed up searches of tool inputs and results, run this command with the
 schema-owner connection after pushing or provisioning a hosted tenant:
 
@@ -219,10 +225,11 @@ agentsview replica pg service install
 agentsview replica pg serve
 ```
 
-This opens the read-only web UI at `http://127.0.0.1:8080`, backed entirely by
-PostgreSQL. Source sessions stay in PostgreSQL, and Usage keeps a disposable
-local cache. The server does no file watching, and its session UI and APIs do
-not accept session uploads. A writable deployment can also expose the separate
+Open the URL it prints, usually `http://127.0.0.1:8080`, to use the read-only
+web UI, backed entirely by PostgreSQL. Source sessions stay in PostgreSQL, and
+Usage keeps a disposable local cache. The server does no file watching, and its
+session UI and APIs do not accept session uploads. A writable deployment can
+also expose the separate
 [hosted raw-sync control plane](/docs/hosted-raw-sync/#http-control-plane).
 
 ______________________________________________________________________
@@ -267,9 +274,10 @@ push to every configured target in sequence. `--all --watch` is rejected.
 1. Runs a local sync to pick up any new or modified session files.
 1. Compares local sessions against the PostgreSQL watermark to find what changed
    since the last push.
-1. Upserts sessions, messages, tool calls, and (as of 0.30.0)
-   [curation metadata](#curation-metadata) in batches of 50.
+1. Upserts sessions, messages, and tool calls in batches of 50.
 1. Advances the watermark timestamp on success.
+1. Adds local stars and pins it hasn't added before, even when no transcript
+   changed. See [Curation Metadata](#curation-metadata).
 
 Incremental pushes use a two-layer fingerprint to skip unchanged sessions.
 First, session metadata and local dependency fingerprints identify candidates.
@@ -427,15 +435,25 @@ watermark. Later pushes with the same filter set use the scoped watermark.
 
 #### Curation Metadata
 
-As of 0.30.0, `pg push` also syncs two pieces of per-user curation state
-alongside session content:
+After sending sessions, `pg push` adds each local star and pin, including the
+pin's note, to PostgreSQL once. It does this even when no transcript changed, but
+only for sessions this archive owns there. They are stored in two tables:
 
 | PostgreSQL table   | What it holds                                                                                     |
 | ------------------ | ------------------------------------------------------------------------------------------------- |
 | `starred_sessions` | One row per starred session: `session_id`, `created_at`                                           |
 | `pinned_messages`  | One row per pin: `id`, `session_id`, `message_id`, `ordinal`, `source_uuid`, `note`, `created_at` |
 
-Stars are keyed by session ID and overwrite cleanly across machines. Pins are
+Adding stars and pins never edits or removes ones already on the dashboard:
+
+- A star or pin you remove on the dashboard stays removed, and a note you edit
+  there stays edited, even after `--full`. If the session is deleted from
+  PostgreSQL, including when a filtered push no longer covers it, publishing it
+  again restores your local stars, pins, and notes.
+- Removing a star or pin locally, or changing its note, after it was pushed isn't
+  sent. Make the same change on the dashboard.
+
+Stars are keyed by session ID. When a push rewrites a transcript, pins are
 reconciled by `source_uuid`, a stable identifier derived from the underlying
 message, so a pin survives a re-parse that shifts message ordinals. Without
 this, pins would silently drift to the wrong message after any session resync.
@@ -446,10 +464,10 @@ message's role, text, and occurrence rank still match. If the message cannot be
 matched, the push drops the pin and note. SQLite's Trash copy does not hold
 them.
 
-The same `pg push` run populates curation tables; no separate command or flag is
-required. [`agentsview secrets`](/docs/commands/#agentsview-secrets) findings
-also push through this codepath with the same parity guarantees as session
-content (`secret_findings` table, per-session `secret_leak_count`, and the
+No separate command or flag is required.
+[`agentsview secrets`](/docs/commands/#agentsview-secrets) findings also push
+with the same parity guarantees as session content (`secret_findings` table,
+per-session `secret_leak_count`, and the
 [`has-secret`](/docs/session-api/#agentsview-session-list) list filter).
 
 #### Vector push
@@ -919,10 +937,12 @@ ______________________________________________________________________
 
 - **One-way sync.** Sessions flow from SQLite to PostgreSQL only. Changes in
   PostgreSQL do not propagate back to local machines.
-- **Permanent deletes not propagated.** Sessions you remove with
-  `agentsview session prune` are not deleted from PostgreSQL because the local
-  rows no longer exist at push time. Use a direct SQL DELETE to clean up
-  PostgreSQL if needed. Soft-deleted sessions (trash) sync normally.
+- **Permanent deletes reach PostgreSQL on the next push.** A push removes
+  sessions you deleted forever (Delete Forever, Empty Trash, or
+  `agentsview session prune`) from PostgreSQL, if this machine's archive pushed
+  them and they match the project filter. Another machine holding the same
+  session can still publish its own copy. Database backups are not erased.
+  Soft-deleted sessions (trash) sync normally.
 - **Schema compatibility.** Legacy `pg serve` applies pending schema migrations
   automatically on startup. If the PostgreSQL role lacks DDL permissions, run
   `agentsview replica pg push` from a machine with write access to update the

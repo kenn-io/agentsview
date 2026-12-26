@@ -229,3 +229,30 @@ func TestResolveBilledSortsEqualRateRecordsByAdjustment(t *testing.T) {
 		require.FailNowf(t, "test failed", "unexpected resolution order: %#v", resolutions)
 	}
 }
+
+func TestResolveClaudeFast(t *testing.T) {
+	resolver := NewPricingResolver([]EffectivePricingRow{
+		{ModelPattern: "opus", Rates: ModelRates{InputPerMTok: money.MustParseDollars("4")}},
+		{ModelPattern: "opus@priority", Rates: ModelRates{InputPerMTok: money.MustParseDollars("8")}},
+		{ModelPattern: "standard", Rates: ModelRates{InputPerMTok: money.MustParseDollars("5")}},
+	})
+	for _, tc := range []struct{ model, rate, adjustment string }{
+		{"opus", "8", "anthropic-fast"}, {"standard", "5", anthropicStandardEstimate},
+	} {
+		_, lookup, err := resolver.ResolveBilled(pricingpkg.AnthropicFastProviderID, tc.model, tc.model)
+		require.NoError(t, err)
+		assert.Equal(t, money.MustParseDollars(tc.rate), lookup.Rates.InputPerMTok)
+		assert.Equal(t, tc.adjustment, lookup.Adjustment)
+	}
+
+	historical := PricingLookup{OK: true, Rates: ModelRates{
+		InputPerMTok: money.MustParseDollars("5"),
+		Bands:        []PricingBand{{OutputPerMTok: money.MustParseDollars("30")}},
+	}}
+	got, err := resolver.withPriorityTier(historical, "opus", pricingpkg.AnthropicFastProviderID)
+	require.NoError(t, err)
+	assert.Equal(t, money.MustParseDollars("10"), got.Rates.InputPerMTok)
+	require.Len(t, got.Rates.Bands, 1)
+	assert.Equal(t, money.MustParseDollars("60"), got.Rates.Bands[0].OutputPerMTok)
+	assert.Equal(t, money.MustParseDollars("30"), historical.Rates.Bands[0].OutputPerMTok)
+}

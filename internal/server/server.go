@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/kept"
@@ -76,10 +77,9 @@ type VersionInfo struct {
 }
 
 // APIVersion is shared by HTTP version reporting and local daemon discovery.
-// Bump it when a client-visible contract cannot be decoded safely by an older
-// CLI or daemon.
+// See docs/internal/huma-api-routes.md for when to bump it.
 const (
-	APIVersion = 88
+	APIVersion = 93
 	// SyncPendingAPIVersion reports catch-up in sync status.
 	SyncPendingAPIVersion = 15
 	// UsageWaitAPIVersion supports bounded usage waits and safe refresh retries.
@@ -1060,7 +1060,7 @@ func (s *Server) Handler() http.Handler {
 				s.protectedPath,
 				corsMiddleware(
 					allowedOrigins, bindAll, s.cfg.Port, bindAllIPs,
-					gzipMiddleware(logMiddleware(s.archiveStaleMiddleware(s.mux))),
+					httputil.GzipMiddleware(logMiddleware(s.archiveStaleMiddleware(s.mux))),
 				),
 			),
 		),
@@ -1115,10 +1115,20 @@ func archiveFreshnessExempt(r *http.Request) bool {
 }
 
 func archiveSessionRead(r *http.Request) bool {
-	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/commits/sessions" {
+	if r.Method == http.MethodPost {
+		return r.URL.Path == "/api/v1/commits/sessions" ||
+			strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") && strings.HasSuffix(r.URL.Path, "/messages/changes")
+	}
+	if r.Method != http.MethodGet {
+		return false
+	}
+	switch r.URL.Path {
+	case "/api/v1/recent-edits", "/api/v1/session-ids/resolve", "/api/v1/session-stats", "/api/v1/sessions", "/api/v1/search",
+		"/api/v1/usage/summary", "/api/v1/usage/summary/stream", "/api/v1/usage/pairwise-comparison", "/api/v1/activity/report":
 		return true
 	}
-	return r.Method == http.MethodGet && (r.URL.Path == "/api/v1/recent-edits" || r.URL.Path == "/api/v1/session-ids/resolve" || r.URL.Path == "/api/v1/session-stats" || r.URL.Path == "/api/v1/sessions" || strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || r.URL.Path == "/api/v1/search" || strings.HasPrefix(r.URL.Path, "/api/v1/search/"))
+	return strings.HasPrefix(r.URL.Path, "/api/v1/sessions/") || strings.HasPrefix(r.URL.Path, "/api/v1/search/") ||
+		strings.HasPrefix(r.URL.Path, "/api/v1/activity/report/") && strings.HasSuffix(r.URL.Path, "/sessions")
 }
 
 // CollectionOff reports whether a writable local archive has no collector.
@@ -1169,6 +1179,9 @@ func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {
 
 // Read-style POSTs and writes outside SQLite remain available during a rebuild.
 func archiveWriteRequest(r *http.Request) bool {
+	if archiveSessionRead(r) {
+		return false
+	}
 	switch r.Method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:
@@ -1184,7 +1197,7 @@ func archiveWriteRequest(r *http.Request) bool {
 		return !startupOnly
 	case "/api/v1/recall/import":
 		return r.URL.Query().Get("dry_run") != "true"
-	case "/api/v1/daemon/persist", "/api/v1/daemon/restart", "/api/v1/settings", "/api/v1/recall/query", "/api/v1/commits/sessions", "/api/v1/settings/worktree-mappings/preview", "/api/v1/data/strip-images/preview", "/api/v1/memory/refresh", "/api/v1/raw-sync/tokens":
+	case "/api/v1/daemon/persist", "/api/v1/daemon/restart", "/api/v1/settings", "/api/v1/recall/query", "/api/v1/settings/worktree-mappings/preview", "/api/v1/data/strip-images/preview", "/api/v1/memory/refresh", "/api/v1/raw-sync/tokens":
 		return false
 	}
 	for _, prefix := range []string{"/api/v1/config/", "/api/v1/telemetry/", "/api/v1/remote-sync/", "/api/v1/embeddings/", "/api/v1/raw-sync/uploads", "/api/v1/import/claude-ai/sync/results/"} {

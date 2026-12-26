@@ -62,8 +62,8 @@ func canCacheChatGPTDetail(listUpdatedAt, detailUpdatedAt, syncStartedAt time.Ti
 
 func chatGPTFreshness(updatedAt time.Time, session *db.Session) uint64 {
 	marker := strconv.FormatInt(updatedAt.UnixMilli(), 10)
-	// Refetch chats cached before voice transcripts were readable.
-	return browserFreshness(marker+":voice", session)
+	// Refetch chats cached before tool requests were separated from replies.
+	return browserFreshness(marker+":tool-requests", session)
 }
 
 // chatGPTDetailGap spaces detail request starts by 3 s with jitter.
@@ -317,16 +317,10 @@ func syncChatGPTConversation(ctx context.Context, store db.Store, result parser.
 		return importSkipped, err
 	}
 	result = alignChatGPTLegacyReplies(store, result, archived)
-	keepChatGPTResultImages(result, archived)
-	for _, message := range result.Messages {
-		if message.Role == parser.RoleUser && !message.IsSystem && message.Content != "" {
-			result.Session.FirstMessage = message.Content
-			break
-		}
-	}
-	msgs := identityMessages(result.Session.ID, result.Messages)
+	keepChatGPTResultImages(&result, archived)
+	msgs := identityMessages(result.Session.ID, keepChatGPTArchivedRequests(store, result.Messages, archived))
 	keepArchivedChatGPTModels(msgs, archived)
-	canonical := canonicalChatGPTMessages(store, importedSession(result.Session), msgs, storeArchiveContent(store))
+	_, canonical := canonicalChatGPTConversation(store, importedSession(result.Session), msgs, storeArchiveContent(store))
 	if chatGPTToolsChanged(archived, canonical) {
 		status, err := replaceSyncedConversation(ctx, store, result, msgs, true)
 		if errors.Is(err, db.ErrReplaceUnchanged) {
@@ -404,7 +398,7 @@ func chatGPTToolsChanged(archived, incoming []db.Message) bool {
 		return false
 	}
 	for i := range min(len(archived), len(incoming)) {
-		if missingCodeCall(archived[i], incoming[i]) {
+		if missingChatGPTRequest(archived[i], incoming[i]) {
 			continue
 		}
 		if !slices.EqualFunc(archived[i].ToolCalls, incoming[i].ToolCalls, func(a, b db.ToolCall) bool {
@@ -436,30 +430,90 @@ func keepChatGPTImages(incoming []parser.ParsedMessage, archived []db.Message) {
 			!strings.Contains(message.Content, "[image unavailable]") {
 			continue
 		}
-		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, "[image unavailable]")
-		content := message.Content
+		comparison := chatGPTImageLink.ReplaceAllString(stored.Content, parser.ImageUnavailable)
+		if comparison == stored.Content {
+			continue
+		}
+		content := chatGPTImageLink.ReplaceAllString(message.Content, parser.ImageUnavailable)
 		if comparison != content && !db.IsTextExtension(comparison, content) {
-			if comparison == stored.Content {
-				continue
-			}
 			content = parser.NormalizeUnicode(content)
 			if comparison != content && !db.IsTextExtension(comparison, content) {
 				continue
 			}
+			message.Content = parser.NormalizeUnicode(message.Content)
 		}
-		message.Content = stored.Content + content[len(comparison):]
-		message.ContentLength = len(message.Content)
+		fillChatGPTImages(message, chatGPTImage.FindAllString(stored.Content, -1))
 	}
 }
 
 // keepChatGPTResultImages carries over archived images, also finding messages
-// that were archived before voice transcripts were read.
-func keepChatGPTResultImages(result parser.ParseResult, archived []db.Message) {
+// that were archived before voice transcripts were read, and updates the
+// session's first message to match.
+func keepChatGPTResultImages(result *parser.ParseResult, archived []db.Message) {
 	keepChatGPTImages(result.Messages, archived)
 	if result.ChatGPTUnvoiced != nil {
 		keepChatGPTImages(result.ChatGPTUnvoiced.Messages, archived)
 		copyChatGPTImages(result.Messages, result.ChatGPTUnvoiced.Messages)
 	}
+	for _, message := range result.Messages {
+		if message.Role == parser.RoleUser && !message.IsSystem && message.Content != "" {
+			result.Session.FirstMessage = message.Content
+			break
+		}
+	}
+}
+
+// keepChatGPTPromptImages restores archived images on tool requests whose
+// stored text still holds the prompt, so an export without the image files can
+// move the prompt into the call.
+func keepChatGPTPromptImages(incoming []parser.ParsedMessage, archived []db.Message) {
+	find := archivedChatGPTTurns(archived)
+	for i := range incoming {
+		message := &incoming[i]
+		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
+		if !ok || len(message.ToolCalls) == 0 ||
+			!db.RestoresImages(message.PriorContent, stored.Content) &&
+				!db.RestoresImages(parser.NormalizeUnicode(message.PriorContent), stored.Content) {
+			continue
+		}
+		fillChatGPTImages(message, chatGPTImage.FindAllString(stored.Content, -1))
+		message.PriorContent = stored.Content
+	}
+}
+
+// keepChatGPTArchivedRequests leaves an archived tool request as text under the
+// transcripts policy, which would drop the input of the call replacing it.
+func keepChatGPTArchivedRequests(store db.Store, incoming []parser.ParsedMessage, archived []db.Message) []parser.ParsedMessage {
+	if storeArchiveContent(store) != config.ArchiveContentTranscripts {
+		return incoming
+	}
+	find := archivedChatGPTTurns(archived)
+	for i := range incoming {
+		message := &incoming[i]
+		stored, ok := find(message.Ordinal, string(message.Role), message.Timestamp.UTC().Format(time.RFC3339Nano))
+		if !ok || len(message.ToolCalls) == 0 || !chatGPTTextMoved(message.Content, message.PriorContent) ||
+			stored.Content == "" || db.CompletesText(stored.Content, message.Content) {
+			continue
+		}
+		// The request is the first call with an input. Delete it only if it is new.
+		at := slices.IndexFunc(message.ToolCalls, func(call parser.ParsedToolCall) bool { return call.InputJSON != "" })
+		if at < 0 {
+			continue
+		}
+		message.ToolCalls = slices.Delete(message.ToolCalls, at, at+min(1, max(0, len(message.ToolCalls)-len(stored.ToolCalls))))
+		message.HasToolUse = len(message.ToolCalls) > 0
+		keepChatGPTArchivedText(message, stored)
+	}
+	return incoming
+}
+
+// keepChatGPTArchivedText gives a request its stored text, or the export's
+// when that extends it or restores the stored images.
+func keepChatGPTArchivedText(message *parser.ParsedMessage, stored db.Message) {
+	if db.CompletesText(stored.Content, message.PriorContent) {
+		stored.Content, stored.ContentLength = message.PriorContent, len(message.PriorContent)
+	}
+	message.Content, message.ContentLength, message.PriorContent = stored.Content, stored.ContentLength, ""
 }
 
 var chatGPTImage = regexp.MustCompile(`\[image unavailable\]|` + chatGPTImageLink.String())
@@ -481,16 +535,20 @@ func copyChatGPTImages(voiced, unvoiced []parser.ParsedMessage) {
 			len(chatGPTImage.FindAllString(message.Content, -1)) != len(kept) {
 			continue
 		}
-		next := 0
-		message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(image string) string {
-			next++
-			if image != "[image unavailable]" {
-				return image
-			}
-			return kept[next-1]
-		})
-		message.ContentLength = len(message.Content)
+		fillChatGPTImages(message, kept)
 	}
+}
+
+func fillChatGPTImages(message *parser.ParsedMessage, kept []string) {
+	next := 0
+	message.Content = chatGPTImage.ReplaceAllStringFunc(message.Content, func(image string) string {
+		next++
+		if image != parser.ImageUnavailable || next > len(kept) {
+			return image
+		}
+		return kept[next-1]
+	})
+	message.ContentLength = len(message.Content)
 }
 
 func chatGPTUpdateTime(raw jsontext.Value) (time.Time, bool) {

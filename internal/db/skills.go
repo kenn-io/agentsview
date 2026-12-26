@@ -115,7 +115,7 @@ func DirectSkillAnalytics(ctx context.Context, q messageRowsQuerier, f Analytics
 	}
 	query := `SELECT m.session_id, m.direct_skills, m.timestamp, s.ts, s.agent, s.project
    FROM messages m JOIN (` + sessions + `) s ON s.id = m.session_id
-   WHERE m.direct_skills <> ''`
+   WHERE m.direct_skills <> '' AND ` + NotWithdrawnSQL("m")
 	observeAnalyticsQuery(query)
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {

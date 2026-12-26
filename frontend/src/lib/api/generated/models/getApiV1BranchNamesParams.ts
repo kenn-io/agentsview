@@ -33,7 +33,7 @@ export type GetApiV1BranchNamesParams = {
    */
   exclude_project_key?: string;
   /**
-   * Case-insensitive branch name substring
+   * Case-insensitive branch name substring; a local archive also ignores accents
    */
   search?: string;
   /**

@@ -400,6 +400,8 @@ func (s *Store) filteredSessionIDsModel(
 	return ids, nil
 }
 
+var pgToolCallCount = fmt.Sprintf(db.ToolCallCountSQL, "tc", "tc.message_ordinal", "regexp_replace(tc.tool_use_id, '#[0-9]+$', '')", "tc.call_index")
+
 func (s *Store) getModelScopedToolCallCounts(
 	ctx context.Context,
 	sessionIDs []string,
@@ -419,12 +421,12 @@ func (s *Store) getModelScopedToolCallCounts(
 			SELECT tc.session_id, m.model,
 				COALESCE(TO_CHAR(m.timestamp AT TIME ZONE 'UTC',
 					'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
-				COUNT(*)
+				`+pgToolCallCount+`
 			FROM tool_calls tc
 			JOIN messages m
 				ON m.session_id = tc.session_id
 				AND m.ordinal = tc.message_ordinal
-			WHERE tc.session_id IN `+placeholders+`
+			WHERE `+db.NotWithdrawnSQL("m")+` AND tc.session_id IN `+placeholders+`
 			GROUP BY tc.session_id, m.model,
 				COALESCE(TO_CHAR(m.timestamp AT TIME ZONE 'UTC',
 					'YYYY-MM-DD"T"HH24:MI:SS"Z"'), '')`,
@@ -888,18 +890,8 @@ func (s *Store) GetAnalyticsSummary(
 	}
 
 	if summary.TotalMessages > 0 {
-		counts := make([]int, 0, len(projects))
-		for _, c := range projects {
-			counts = append(counts, c)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(counts)))
-		top := min(3, len(counts))
-		topSum := 0
-		for _, c := range counts[:top] {
-			topSum += c
-		}
 		summary.Concentration = math.Round(
-			float64(topSum)/
+			float64(maxMsgs)/
 				float64(summary.TotalMessages)*1000,
 		) / 1000
 	}
@@ -1055,6 +1047,8 @@ func (s *Store) GetAnalyticsActivity(
 	}, nil
 }
 
+const analyticsToolMessageJoin = ` LEFT JOIN messages m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal`
+
 // mergeActivityToolCalls queries tool_calls for a chunk of
 // session IDs and adds counts to the matching activity
 // buckets.
@@ -1067,19 +1061,12 @@ func (s *Store) mergeActivityToolCalls(
 ) error {
 	pb := &paramBuilder{}
 	ph := pgInPlaceholders(chunk, pb)
-	preds := []string{"tc.session_id IN " + ph}
+	preds := []string{"tc.session_id IN " + ph, db.NotWithdrawnSQL("m")}
 	preds = appendPGAnalyticsCSVFilter(
 		preds, "m.model", model, pb,
 	)
-	q := `SELECT tc.session_id, COUNT(*)
-		FROM tool_calls tc`
-	if model != "" {
-		q += `
-		JOIN messages m
-			ON m.session_id = tc.session_id
-			AND m.ordinal = tc.message_ordinal`
-	}
-	q += `
+	q := `SELECT tc.session_id, ` + pgToolCallCount + `
+		FROM tool_calls tc` + analyticsToolMessageJoin + `
 		WHERE ` + strings.Join(preds, " AND ") + `
 		GROUP BY tc.session_id`
 	rows, err := s.pg.QueryContext(ctx, q, pb.args...)
@@ -1777,10 +1764,7 @@ func pgAnalyticsCallsSQL(
 	if pred := pgAnalyticsMessageWindow(f, "m.timestamp", pb); pred != "" {
 		preds = append(preds, pred)
 	}
-	callWhere := ""
-	if len(preds) > 0 {
-		callWhere = "\n\t\tWHERE " + strings.Join(preds, " AND ")
-	}
+	callWhere := "\n\t\tWHERE " + strings.Join(append(preds, db.NotWithdrawnSQL("m")), " AND ")
 	return `WITH analytics_sessions AS MATERIALIZED (
 		SELECT id, ` + pgDateCol + ` AS session_at` + sessionCols + `
 		FROM sessions WHERE ` + where + `
@@ -1791,10 +1775,7 @@ func pgAnalyticsCallsSQL(
 			COALESCE(m.timestamp, s.session_at)
 				AT TIME ZONE ` + pb.add(pgAnalyticsZone(f)) + `::text AS local_at
 		FROM tool_calls tc
-		JOIN analytics_sessions s ON s.id = tc.session_id
-		LEFT JOIN messages m
-			ON m.session_id = tc.session_id
-			AND m.ordinal = tc.message_ordinal` + callWhere + `
+		JOIN analytics_sessions s ON s.id = tc.session_id` + analyticsToolMessageJoin + callWhere + `
 	)`
 }
 
@@ -1840,6 +1821,7 @@ func pgScanLocalDate(t *time.Time) string {
 // category, tool name, and local date; BuildToolsAnalytics forms the
 // weekly trend from those dates.
 func (s *Store) GetAnalyticsTools(ctx context.Context, f db.AnalyticsFilter) (db.ToolsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	return keptAnalytics(ctx, s, "tools", f, s.loadAnalyticsTools)
 }
 
@@ -1915,6 +1897,7 @@ func pgSkillsTrendGranularity(granularity string) string {
 func (s *Store) GetAnalyticsSkills(
 	ctx context.Context, f db.AnalyticsFilter, granularity string,
 ) (db.SkillsAnalyticsResponse, error) {
+	f.IncludeSubagents = true
 	direct := &paramBuilder{}
 	where := buildAnalyticsWhereWithoutDate(f, direct, s.sessionDialect())
 	skillRows, err := db.DirectSkillAnalytics(ctx, s.pg, f, "SELECT id, "+pgDateCol+" AS ts, agent, project FROM sessions WHERE "+where, direct.args)
@@ -2223,10 +2206,10 @@ func (s *Store) loadAnalyticsVelocity(
 			func(chunk []string) error {
 				chunkPB := &paramBuilder{}
 				ph := pgInPlaceholders(chunk, chunkPB)
-				q := `SELECT session_id, COUNT(*)
-					FROM tool_calls
-					WHERE session_id IN ` + ph + `
-					GROUP BY session_id`
+				q := `SELECT tc.session_id, ` + pgToolCallCount + `
+					FROM tool_calls tc` + analyticsToolMessageJoin + `
+					WHERE ` + db.NotWithdrawnSQL("m") + ` AND tc.session_id IN ` + ph + `
+					GROUP BY tc.session_id`
 				rows, qErr := s.pg.QueryContext(
 					ctx, q, chunkPB.args...,
 				)
@@ -2647,6 +2630,7 @@ func (s *Store) GetAnalyticsSignalSessions(
 	limit int,
 ) (db.SignalSessionsResponse, error) {
 	if db.IsToolMetric(signal) {
+		f.IncludeSubagents = true
 		f.ToolMetric = signal
 		rows, err := s.analyticsToolRows(ctx, f)
 		if err != nil {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -57,6 +58,22 @@ func parseAntigravitySources(
 		}
 	}
 	return results
+}
+
+func TestAntigravityBrainQuotedChangePaths(t *testing.T) {
+	calls := antigravityBrainToolCalls(gjson.Parse(`[
+		{"name":"edit_file","args":{"Path":"\"/w/a.go\""}},
+		{"name":"write_file","args":{"Path":"\"/w/b.go\""}}
+	]`))
+	require.Len(t, calls, 2)
+	assert.Equal(t, "/w/a.go", calls[0].FilePath)
+	assert.Equal(t, "/w/b.go", calls[1].FilePath)
+}
+
+func TestAntigravityBrainReadPath(t *testing.T) {
+	calls := antigravityBrainToolCalls(gjson.Parse(`[{"name":"read_file","args":{"Path":"/w/a.go"}}]`))
+	require.Len(t, calls, 1)
+	assert.Equal(t, "/w/a.go", calls[0].FilePath)
 }
 
 // TestAntigravityBrainTranscriptIsItsOwnSession pins the recovery this change

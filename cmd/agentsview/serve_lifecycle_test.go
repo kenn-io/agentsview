@@ -860,3 +860,23 @@ func TestServeStatusCollectionOff(t *testing.T) {
 		assert.Equal(t, tc.want, strings.Contains(strings.Join(serveStatusLines(rt), "\n"), "  sync:    off"))
 	}
 }
+
+func TestRunServeStatusNamesServeLogWhenStopped(t *testing.T) {
+	dir := runtimeTestDir(t)
+	status := func() string {
+		return captureStdout(t, func() {
+			runServeStatus(t.Context(), config.Config{DataDir: dir})
+		})
+	}
+
+	assert.Equal(t, "No agentsview server is running.\n", status())
+
+	// A background service that died after its launcher returned leaves
+	// only serve.log behind.
+	require.NoError(t, os.WriteFile(
+		serveLogPath(dir), []byte("fatal: boom\n"), 0o600,
+	))
+	assert.Equal(t,
+		"No agentsview server is running.\nLogs: "+serveLogPath(dir)+"\n",
+		status())
+}

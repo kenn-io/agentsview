@@ -503,23 +503,8 @@ func ResolveCodexShallowWatchRoots(root string) []string {
 // expansion. The name carries no legacy entrypoint verb so the
 // provider can call it without shimming a Discover* free function.
 func ClaudeProjectSessionFiles(projectsDir string) []DiscoveredFile {
-	return projectJSONLSessionFiles(projectsDir, AgentClaude, claudeS3Scanner, nil, nil)
-}
-
-// IcodemateCLIProjectSessionFiles enumerates a terminal CLI projects root in
-// the same Claude-layout terms as ClaudeProjectSessionFiles, labeling every
-// discovered transcript with AgentIcodemate and scanning s3:// roots against
-// the icodemate provider segment (.../raw/icodemate) so machine metadata and
-// source labeling match the owning agent instead of Claude's.
-func IcodemateCLIProjectSessionFiles(projectsDir string) []DiscoveredFile {
-	return projectJSONLSessionFiles(projectsDir, AgentIcodemate, icodemateCLIS3Scanner, nil, nil)
-}
-
-// CodeBuddyCBCProjectSessionFiles enumerates a CodeBuddy CLI / IDE 5.x
-// projects root in the same Claude-layout terms as ClaudeProjectSessionFiles,
-// labeling every discovered transcript with AgentCodeBuddy.
-func CodeBuddyCBCProjectSessionFiles(projectsDir string) []DiscoveredFile {
-	return projectJSONLSessionFiles(projectsDir, AgentCodeBuddy, nil, nil, nil)
+	files, _ := projectJSONLSessionFiles(projectsDir, AgentClaude, claudeS3Scanner, nil, nil)
+	return files
 }
 
 // ProjectJSONLSessionCandidates finds only the requested Claude-layout filename
@@ -532,7 +517,8 @@ func ProjectJSONLSessionCandidates(
 	if agent == AgentIcodemate {
 		scanner = icodemateCLIS3Scanner
 	}
-	return projectJSONLSessionFiles(root, agent, scanner, ids, nil)
+	files, _ := projectJSONLSessionFiles(root, agent, scanner, ids, nil)
+	return files
 }
 
 // projectJSONLSessionFiles walks one Claude-layout projects root
@@ -551,16 +537,16 @@ func projectJSONLSessionFiles(
 	scanner func() S3SessionScanner,
 	wanted map[string]struct{},
 	subagentIdx *ClaudeSubagentIndex,
-) []DiscoveredFile {
+) ([]DiscoveredFile, error) {
 	if strings.HasPrefix(projectsDir, "s3://") {
 		if scanner == nil {
-			return nil
+			return nil, nil
 		}
 		return s3PrefixScan(projectsDir, scanner())
 	}
 	entries, err := os.ReadDir(projectsDir)
 	if err != nil {
-		return nil
+		return nil, nil //nolint:nilerr // Local discovery skips unreadable roots; only S3 listing errors propagate.
 	}
 
 	nested := wanted == nil
@@ -682,7 +668,7 @@ func projectJSONLSessionFiles(
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Path < files[j].Path
 	})
-	return files
+	return files, nil
 }
 
 // ClaudeSubagentTranscriptPaths returns candidate subagent transcripts to
@@ -1130,15 +1116,24 @@ type geminiTrustedFoldersFile struct {
 	TrustedFolders []string `json:"trustedFolders"`
 }
 
-// buildGeminiProjectMap reads ~/.gemini/projects.json and
-// ~/.gemini/trustedFolders.json to build a map from directory
-// name to resolved project name.
-// BuildGeminiProjectMap reads Gemini config files and returns
-// a map from directory name to resolved project name.
+type GeminiProject struct {
+	Project string
+	Cwd     string
+}
+
+func mappedGeminiProject(ctx context.Context, cwd string) GeminiProject {
+	project := ExtractProjectFromCwdWithBranchContext(ctx, cwd, "")
+	if project == "" {
+		project = "unknown"
+	}
+	return GeminiProject{Project: project, Cwd: cwd}
+}
+
+// BuildGeminiProjectMap maps Gemini directory names and hashes to their original folders and project names.
 func BuildGeminiProjectMap(
 	geminiDir string,
-) map[string]string {
-	result := make(map[string]string)
+) map[string]GeminiProject {
+	result := make(map[string]GeminiProject)
 	// Deleted project paths that share an existing ancestor resolve through
 	// the same sibling scan, so one memo keeps a long, stale project list
 	// from rescanning that ancestor for every path.
@@ -1177,7 +1172,7 @@ func BuildGeminiProjectMap(
 // absolute paths.
 func addProjectPaths(
 	ctx context.Context,
-	result map[string]string,
+	result map[string]GeminiProject,
 	paths map[string]string,
 ) {
 	sorted := make([]string, 0, len(paths))
@@ -1188,10 +1183,7 @@ func addProjectPaths(
 
 	for _, absPath := range sorted {
 		name := paths[absPath]
-		project := ExtractProjectFromCwdWithBranchContext(ctx, absPath, "")
-		if project == "" {
-			project = "unknown"
-		}
+		project := mappedGeminiProject(ctx, absPath)
 		hash := geminiPathHash(absPath)
 		if _, exists := result[hash]; !exists {
 			result[hash] = project
@@ -1221,21 +1213,15 @@ func isHexHash(s string) bool {
 	return err == nil
 }
 
-// resolveGeminiProject maps a tmp/ subdirectory name to a
-// project name.
-// ResolveGeminiProject maps a tmp/ subdirectory name to a
-// project name using the project map.
-func ResolveGeminiProject(
-	dirName string,
-	projectMap map[string]string,
-) string {
-	if p := projectMap[dirName]; p != "" {
+// ResolveGeminiProject looks up a Gemini tmp directory, falling back to its name.
+func ResolveGeminiProject(dirName string, projectMap map[string]GeminiProject) GeminiProject {
+	if p, ok := projectMap[dirName]; ok {
 		return p
 	}
 	if isHexHash(dirName) {
-		return "unknown"
+		return GeminiProject{Project: "unknown"}
 	}
-	return NormalizeName(dirName)
+	return GeminiProject{Project: NormalizeName(dirName)}
 }
 
 // IsPiSessionFile reads the first non-blank line of path and returns true

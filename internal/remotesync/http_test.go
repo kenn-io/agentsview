@@ -450,6 +450,22 @@ func TestHTTPSyncFullArchiveExtractsOnlyManifestFetchSet(t *testing.T) {
 		"a full transfer must not mutate paths absent from the manifest delta")
 }
 
+func TestRemoteSyncReportsUnsupportedAgents(t *testing.T) {
+	remote := newMirrorTestRemote(t)
+	remote.targets.UnsupportedAgents = []string{"Goose", "Trae"}
+	_, hs := newMirrorSync(t, remote, t.TempDir())
+	var skipped []string
+	hs.Progress = func(p syncpkg.Progress) {
+		if strings.HasPrefix(p.Detail, "Skipped ") {
+			skipped = append(skipped, p.Detail)
+		}
+	}
+	prepared, err := hs.Prepare(t.Context())
+	require.NoError(t, err)
+	require.NoError(t, prepared.Close())
+	assert.Equal(t, []string{"Skipped Goose, Trae on devbox: not supported by remote sync"}, skipped)
+}
+
 func TestPrepareHTTPSyncReportsManifestComparisonBeforeTransfer(t *testing.T) {
 	remote := newMirrorTestRemote(t)
 	remote.writeSession(t, "a.jsonl",
@@ -1997,7 +2013,7 @@ func TestHTTPExplicitFullReparsesEarlierRowsOfAppendedClaudeSession(t *testing.T
 	_, err := hs.Run(t.Context())
 	require.NoError(t, err)
 
-	raw, err := sql.Open("sqlite3", database.Path())
+	raw, err := sql.Open("agentsview_archive_sqlite3", database.Path())
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		UPDATE messages
@@ -2862,7 +2878,7 @@ func TestHTTPLegacyExplicitFullReplacesAppendedSession(t *testing.T) {
 	_, err := hs.Run(t.Context())
 	require.NoError(t, err)
 
-	raw, err := sql.Open("sqlite3", database.Path())
+	raw, err := sql.Open("agentsview_archive_sqlite3", database.Path())
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		UPDATE messages

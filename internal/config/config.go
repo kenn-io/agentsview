@@ -36,8 +36,10 @@ import (
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/worktree"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/configedit"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/fsname"
 )
 
 // TerminalConfig holds terminal launch preferences.
@@ -1544,6 +1546,21 @@ func (c Config) AgentDisabled(agent parser.AgentType) bool {
 	return slices.Contains(c.DisabledAgents, agent)
 }
 
+// HasEnabledS3Root reports whether any enabled agent scans an S3 root.
+func (c Config) HasEnabledS3Root() bool {
+	for agent, roots := range c.AgentDirs {
+		if c.AgentDisabled(agent) {
+			continue
+		}
+		for _, root := range roots {
+			if strings.HasPrefix(root, "s3://") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c Config) ConfiguredDirs(agent parser.AgentType) []string {
 	return append([]string(nil), c.AgentDirs[agent]...)
 }
@@ -1744,7 +1761,7 @@ func (l Loader) Default() (Config, error) {
 		if def.DefaultRootEnvVar != "" {
 			root = l.env.Get(def.DefaultRootEnvVar)
 		}
-		for _, rel := range def.DefaultDirs {
+		for _, rel := range DefaultDirsForHome(def, home) {
 			if root != "" {
 				dirs = append(dirs, reRootDefaultDir(root, rel, def.DefaultRootDir))
 				continue
@@ -1880,6 +1897,18 @@ func dedupeTrimmedStrings(values []string) []string {
 	return out
 }
 
+// DefaultDirsForHome returns the relative session directories selected for this home.
+func DefaultDirsForHome(def parser.AgentDef, home string) []string {
+	if def.Type != parser.AgentQwenPaw {
+		return def.DefaultDirs
+	}
+	// QwenPaw keeps using an existing CoPaw installation after the rename.
+	if _, err := os.Stat(filepath.Join(home, ".copaw")); err == nil {
+		return def.DefaultDirs[:1]
+	}
+	return def.DefaultDirs[1:]
+}
+
 // AgentHomeDirs derives the native session roots that an agent keeps under
 // an alternate home directory, mirroring how DefaultRootEnvVar re-roots the
 // agent's default directories. It returns nil for agents without defaults.
@@ -1888,7 +1917,7 @@ func AgentHomeDirs(def parser.AgentDef, home string) []string {
 		return nil
 	}
 	dirs := make([]string, 0, len(def.DefaultDirs))
-	for _, rel := range def.DefaultDirs {
+	for _, rel := range DefaultDirsForHome(def, home) {
 		dirs = append(dirs, reRootDefaultDir(home, rel, def.DefaultRootDir))
 	}
 	return dirs
@@ -2850,7 +2879,7 @@ func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.Agen
 		}
 		cleaned := make([]string, 0, len(dirs))
 		for _, raw := range dirs {
-			dir := canonicalS3Scheme(strings.TrimSpace(raw))
+			dir := canonicalS3Scheme(fsname.UnquoteWindowsPath(strings.TrimSpace(raw)))
 			if dir == "" {
 				continue
 			}
@@ -2943,7 +2972,7 @@ func NormalizeAgentHomes(
 		seen := make(map[string]struct{}, len(homes))
 		cleaned := make([]string, 0, len(homes))
 		for i, raw := range homes {
-			home := strings.TrimSpace(raw)
+			home := fsname.UnquoteWindowsPath(strings.TrimSpace(raw))
 			if _, err := normalizeAgentHomeDir(env, home); err != nil {
 				return nil, fmt.Errorf(
 					"agent_homes: agents.%s.homes: entry %d: %w", def.Type, i+1, err)
@@ -2979,8 +3008,7 @@ func (c *Config) ensureCursorSecret() error {
 			return fmt.Errorf("generating secret: %w", err)
 		}
 		secret := base64.StdEncoding.EncodeToString(b)
-		existing["cursor_secret"] = secret
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeGeneratedSecret(existing, "cursor_secret", secret); err != nil {
 			return err
 		}
 		c.CursorSecret = secret
@@ -2998,23 +3026,76 @@ func (c *Config) readConfigMap() (map[string]any, error) {
 	}
 	if err == nil {
 		if _, err := toml.Decode(string(data), &existing); err != nil {
-			return nil, fmt.Errorf("existing config invalid: %w", err)
+			return nil, fmt.Errorf("%w: existing config invalid: %w", ErrConfigEdit, err)
 		}
 	}
 	return existing, nil
 }
 
-// writeConfigMap encodes a map as TOML and writes it to the
-// config file.
-func (c *Config) writeConfigMap(m map[string]any) error {
-	var buf bytes.Buffer
-	if err := toml.NewEncoder(&buf).Encode(m); err != nil {
-		return fmt.Errorf("marshaling config: %w", err)
+func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string) error {
+	if _, present := existing[key]; present {
+		return c.writeConfigValue(key, value)
 	}
-	if err := writeConfigFileAtomically(c.configPath(), buf.Bytes()); err != nil {
+
+	data, err := readSharedFile(c.configPath())
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading config: %w", err)
+	}
+	var buf bytes.Buffer
+	for _, mark := range []string{"\uFEFF", "\xff\xfe", "\xfe\xff"} {
+		if rest, ok := bytes.CutPrefix(data, []byte(mark)); ok {
+			buf.WriteString(mark)
+			data = rest
+			break
+		}
+	}
+
+	// Insert before any table, keeping the original TOML and its comments intact.
+	fmt.Fprintf(&buf, "%s = %q\n", key, value)
+	buf.Write(data)
+	return writeConfigFileAtomically(c.configPath(), buf.Bytes())
+}
+
+func (c *Config) writeConfigValue(key string, value any) error {
+	return c.editConfig(func(doc map[string]any) error {
+		doc[key] = value
+		return nil
+	})
+}
+
+// editConfig runs under the caller's config lock.
+func (c *Config) editConfig(change func(map[string]any) error) error {
+	data, err := readSharedFile(c.configPath())
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading config file: %w", err)
+	}
+	edited, err := editConfigTOML(data, change)
+	if err != nil {
+		return err
+	}
+	if err := writeConfigFileAtomically(c.configPath(), edited); err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
+}
+
+// ErrConfigEdit marks refusals to parse or safely edit config.toml.
+var ErrConfigEdit = errors.New("cannot edit config.toml")
+
+func editConfigTOML(data []byte, change func(map[string]any) error) ([]byte, error) {
+	var changeErr error
+	rules := configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}
+	edited, err := configedit.Edit(data, rules, func(doc map[string]any) error {
+		changeErr = change(doc)
+		return changeErr
+	})
+	if changeErr != nil {
+		return nil, changeErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
+	}
+	return edited, nil
 }
 
 // writeConfigFileAtomically replaces the config so a failed write leaves the
@@ -3212,7 +3293,7 @@ func RegisterServeFlags(fs *flag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,
@@ -3280,7 +3361,7 @@ func RegisterServePFlags(fs *pflag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,
@@ -4519,6 +4600,15 @@ func expandBracedEnv(env environ.Env, s string) (string, error) {
 	return result, nil
 }
 
+func setConfigKey(table map[string]any, name string, value any) {
+	for key := range table {
+		if key != name && strings.EqualFold(key, name) {
+			delete(table, key)
+		}
+	}
+	table[name] = value
+}
+
 // SaveTerminalConfig persists terminal settings to the config file.
 func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 	live := tc
@@ -4529,13 +4619,16 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 	live.CustomBin = expanded
 
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		existing["terminal"] = tc
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.editConfig(func(doc map[string]any) error {
+			terminal, err := configTable(doc, "terminal")
+			if err != nil {
+				return err
+			}
+			setConfigKey(terminal, "mode", tc.Mode)
+			setConfigKey(terminal, "custom_bin", tc.CustomBin)
+			setConfigKey(terminal, "custom_args", tc.CustomArgs)
+			return nil
+		}); err != nil {
 			return err
 		}
 		c.Terminal = live
@@ -4623,43 +4716,41 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		return err
 	}
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		if _, err := convertAgentTableMap(existing); err != nil {
-			return err
-		}
-		if err := setAgentList(existing, "homes", agentHomes); err != nil {
-			return err
-		}
-
-		if err := setAgentList(existing, "dirs", agentDirs); err != nil {
-			return err
-		}
-		if hasFriction {
-			table, err := configTable(existing, "friction")
-			if err != nil {
+		if err := c.editConfig(func(existing map[string]any) error {
+			if _, err := convertAgentTableMap(existing); err != nil {
 				return err
 			}
-			table["enabled"] = frictionEnabled
-		}
-		for key, value := range patch {
-			if value == nil {
-				delete(existing, key)
-				continue
+			if err := setAgentList(existing, "homes", agentHomes); err != nil {
+				return err
 			}
-			existing[key] = value
-		}
 
-		// When require_auth is written, remove the legacy
-		// remote_access key so it cannot override on next load.
-		if _, ok := patch["require_auth"]; ok {
-			delete(existing, "remote_access")
-		}
+			if err := setAgentList(existing, "dirs", agentDirs); err != nil {
+				return err
+			}
+			if hasFriction {
+				table, err := configTable(existing, "friction")
+				if err != nil {
+					return err
+				}
+				table["enabled"] = frictionEnabled
+			}
+			for key, value := range patch {
+				if value == nil {
+					delete(existing, key)
+					continue
+				}
+				if interval, ok := value.(time.Duration); ok {
+					value = interval.String()
+				}
+				existing[key] = value
+			}
 
-		if err := c.writeConfigMap(existing); err != nil {
+			if auth, ok := patch["require_auth"]; ok {
+				setConfigKey(existing, "require_auth", auth)
+				maps.DeleteFunc(existing, func(key string, _ any) bool { return strings.EqualFold(key, "remote_access") })
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
 
@@ -4818,8 +4909,7 @@ func (c *Config) EnsureAuthToken() error {
 			return fmt.Errorf("generating auth token: %w", err)
 		}
 		token := base64.URLEncoding.WithPadding(base64.NoPadding).EncodeToString(b)
-		existing["auth_token"] = token
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeGeneratedSecret(existing, "auth_token", token); err != nil {
 			return err
 		}
 		c.AuthToken = token
@@ -4856,13 +4946,7 @@ func ValidateArtifactOriginID(origin string) error {
 // SaveGithubToken persists the GitHub token to the config file.
 func (c *Config) SaveGithubToken(token string) error {
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		existing["github_token"] = token
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeConfigValue("github_token", token); err != nil {
 			return fmt.Errorf("writing config: %w", err)
 		}
 		c.GithubToken = token
@@ -4907,7 +4991,7 @@ func (c *Config) SaveVectorEmbeddingsServer(
 		if err != nil {
 			return err
 		}
-		return c.writeConfigMap(existing)
+		return c.writeConfigValue("vector", existing["vector"])
 	})
 }
 
@@ -5098,7 +5182,7 @@ func (c *Config) SaveVectorSetup() error {
 		if err != nil {
 			return err
 		}
-		return c.writeConfigMap(existing)
+		return c.writeConfigValue("vector", existing["vector"])
 	})
 }
 

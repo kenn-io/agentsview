@@ -178,3 +178,15 @@ func CostPerMillion(parts []RatedTokens) (Money, error) {
 	}
 	return Money{Microdollars: int64(quotient)}, nil
 }
+
+// ScaleRates applies the same ratio to each rate in place.
+func ScaleRates(numerator, denominator int64, rates ...*Money) error {
+	for _, rate := range rates {
+		scaled, err := ScaleRatio(*rate, numerator, denominator)
+		if err != nil {
+			return err
+		}
+		*rate = scaled
+	}
+	return nil
+}

@@ -102,9 +102,15 @@ func (m *systemdManager) install(
 }
 
 func (m *systemdManager) uninstall(ctx context.Context) error {
-	_, _ = m.run(
+	if out, err := m.run(
 		ctx, "systemctl", "--user", "disable", "--now", m.kind.UnitName,
-	)
+	); err != nil {
+		// systemctl also refuses a unit without a file, which is already
+		// uninstalled. Otherwise the watcher may still run, so keep its file.
+		if _, statErr := os.Stat(m.unitPath()); !os.IsNotExist(statErr) {
+			return fmt.Errorf("systemctl disable: %w: %s", err, out)
+		}
+	}
 	if err := os.Remove(m.unitPath()); err != nil && !os.IsNotExist(err) {
 		return err
 	}

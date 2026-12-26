@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
-	"text/tabwriter"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/kit/tui/termtext"
 	"golang.org/x/term"
 )
 
@@ -402,12 +403,12 @@ func renderParseDiffParseErrors(w io.Writer, sessions []sync.SessionDiff) {
 // prints so an empty archive still renders a summary.
 func renderParseDiffSummary(w io.Writer, t sync.ParseDiffTotals) {
 	fmt.Fprintln(w, "Summary")
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	var rows [][]string
 	line := func(name string, n int, note string) {
 		if n == 0 && name != "Examined" {
 			return
 		}
-		fmt.Fprintf(tw, "  %s\t%d\t%s\n", name, n, note)
+		rows = append(rows, []string{"  " + name, strconv.Itoa(n), note})
 	}
 	line("Examined", t.Examined,
 		"(stored sessions compared against a fresh parse)")
@@ -431,7 +432,7 @@ func renderParseDiffSummary(w io.Writer, t sync.ParseDiffTotals) {
 		"(transient low-fidelity parse; differences expected)")
 	line("Informational only", t.InformationalOnly,
 		"(identical except informational diffs)")
-	tw.Flush()
+	_ = termtext.WriteTable(w, rows)
 	fmt.Fprintln(w)
 }
 
@@ -442,11 +443,11 @@ func renderParseDiffFieldCounts(w io.Writer, counts map[string]int) {
 		return
 	}
 	fmt.Fprintln(w, "Changed fields (sessions affected)")
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	var rows [][]string
 	for _, e := range sortedIntMap(counts) {
-		fmt.Fprintf(tw, "  %s\t%d\n", sanitizeTerminal(e.key), e.val)
+		rows = append(rows, []string{"  " + e.key, strconv.Itoa(e.val)})
 	}
-	tw.Flush()
+	_ = termtext.WriteTable(w, rows)
 	fmt.Fprintln(w)
 }
 
@@ -477,14 +478,7 @@ func renderParseDiffChanged(
 	if len(shown) > parseDiffChangedCap {
 		shown = shown[:parseDiffChangedCap]
 	}
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	for _, s := range shown {
-		fmt.Fprintf(tw, "  %s\t%s\t%s\n",
-			sanitizeTerminal(s.Agent),
-			sanitizeTerminal(shortID(s.SessionID)),
-			sanitizeTerminal(parseDiffFieldSummary(s.Fields)))
-	}
-	tw.Flush()
+	writeParseDiffCompact(w, shown)
 	if extra := len(changed) - len(shown); extra > 0 {
 		fmt.Fprintf(w, "  ... (%d more; use --verbose or --json)\n",
 			extra)
@@ -524,14 +518,7 @@ func renderParseDiffRaced(
 	if len(shown) > parseDiffChangedCap {
 		shown = shown[:parseDiffChangedCap]
 	}
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	for _, s := range shown {
-		fmt.Fprintf(tw, "  %s\t%s\t%s\n",
-			sanitizeTerminal(s.Agent),
-			sanitizeTerminal(shortID(s.SessionID)),
-			sanitizeTerminal(parseDiffFieldSummary(s.Fields)))
-	}
-	tw.Flush()
+	writeParseDiffCompact(w, shown)
 	if extra := len(raced) - len(shown); extra > 0 {
 		fmt.Fprintf(w, "  ... (%d more; use --verbose or --json)\n",
 			extra)
@@ -572,19 +559,24 @@ func renderParseDiffIncrementalSkew(
 	if len(shown) > parseDiffChangedCap {
 		shown = shown[:parseDiffChangedCap]
 	}
-	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	for _, s := range shown {
-		fmt.Fprintf(tw, "  %s\t%s\t%s\n",
-			sanitizeTerminal(s.Agent),
-			sanitizeTerminal(shortID(s.SessionID)),
-			sanitizeTerminal(parseDiffFieldSummary(s.Fields)))
-	}
-	tw.Flush()
+	writeParseDiffCompact(w, shown)
 	if extra := len(skew) - len(shown); extra > 0 {
 		fmt.Fprintf(w, "  ... (%d more; use --verbose or --json)\n",
 			extra)
 	}
 	fmt.Fprintln(w)
+}
+
+// writeParseDiffCompact prints one line per session: agent, short
+// ID, and field summary.
+func writeParseDiffCompact(w io.Writer, sessions []sync.SessionDiff) {
+	var rows [][]string
+	for _, s := range sessions {
+		rows = append(rows, []string{
+			"  " + s.Agent, shortID(s.SessionID), parseDiffFieldSummary(s.Fields),
+		})
+	}
+	_ = termtext.WriteTable(w, rows)
 }
 
 // renderParseDiffSessionVerbose prints one changed session with

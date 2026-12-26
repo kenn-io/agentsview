@@ -629,6 +629,9 @@ func (s *Sync) pushWithOptions(
 			return result, scopeErr
 		}
 	}
+	if err := s.deletePGPermanentlyDeletedSessions(ctx, markerID, legacyMarkerMachines, &result); err != nil {
+		return result, fmt.Errorf("deleting permanently deleted pg sessions: %w", err)
+	}
 	if err := s.syncMachineMetadata(ctx); err != nil {
 		return result, err
 	}
@@ -879,6 +882,9 @@ func (s *Sync) pushWithOptions(
 				}
 			}
 		}
+		if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
+			return result, fmt.Errorf("pushing stars and pins: %w", err)
+		}
 		result.Vectors, err = s.runVectorPushPhase(
 			ctx, full || opts.FullVectors, vectorScope,
 			opts.LastReconciledVectorGeneration, nil, onProgress,
@@ -1065,6 +1071,9 @@ func (s *Sync) pushWithOptions(
 			"pgsync: skipping project identity and mapping publication after %d session push errors",
 			result.Errors,
 		)
+	}
+	if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
+		return result, fmt.Errorf("pushing stars and pins: %w", err)
 	}
 	result.Vectors, err = s.runVectorPushPhase(
 		ctx, full || opts.FullVectors, vectorScope,
@@ -2488,17 +2497,9 @@ func purgePGExcludedPushSessions(
 func (s *Sync) reconcilePGMissingSessions(
 	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
 ) error {
+	where, args := s.ownedPGSessionsWhere(ownerMarker)
 	// Empty Codex thread anchors still own remote restore/purge scope.
-	where := "owner_marker = $1 AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
-	args := []any{ownerMarker}
-	if len(s.projects) > 0 {
-		args = append(args, s.projects)
-		where += fmt.Sprintf(" AND project = ANY($%d)", len(args))
-	}
-	if len(s.excludeProjects) > 0 {
-		args = append(args, s.excludeProjects)
-		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
-	}
+	where += " AND NOT (trash_includes_codex_pages AND deleted_at IS NOT NULL)"
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT id, agent, COALESCE(file_path, '') FROM sessions WHERE "+where, args...)
 	if err != nil {
@@ -2598,35 +2599,8 @@ func (s *Sync) reconcilePGMissingSessions(
 			log.Printf("postgres push: kept %d older Codex thread(s) that still hold pins, stars, or titles", len(kept))
 			missing = slices.DeleteFunc(missing, func(id string) bool { return slices.Contains(kept, id) })
 		}
-		// Recheck ownership and scope, and clear vectors only for deleted rows.
-		rows, err := tx.QueryContext(ctx,
-			"DELETE FROM sessions WHERE "+where+fmt.Sprintf(" AND id = ANY($%d) RETURNING id", len(args)+1),
-			append(slices.Clone(args), missing)...)
-		if err != nil {
+		if _, err := deletePGSessionsWhere(ctx, tx, where, args, missing); err != nil {
 			return fmt.Errorf("deleting pg sessions absent from the archive: %w", err)
-		}
-		defer rows.Close()
-		var deleted []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
-				return err
-			}
-			deleted = append(deleted, id)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if err := rows.Close(); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
-			return err
-		}
-		for _, id := range deleted {
-			if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
-				return err
-			}
 		}
 		return tx.Commit()
 	})
@@ -2634,6 +2608,103 @@ func (s *Sync) reconcilePGMissingSessions(
 		return err
 	}
 	return nil
+}
+
+// ownedPGSessionsWhere selects the rows this archive owns, within the project
+// filter.
+func (s *Sync) ownedPGSessionsWhere(ownerMarker string) (string, []any) {
+	where := "owner_marker = $1"
+	args := []any{ownerMarker}
+	if len(s.projects) > 0 {
+		args = append(args, s.projects)
+		where += fmt.Sprintf(" AND project = ANY($%d)", len(args))
+	}
+	if len(s.excludeProjects) > 0 {
+		args = append(args, s.excludeProjects)
+		where += fmt.Sprintf(" AND project <> ALL($%d)", len(args))
+	}
+	return where, args
+}
+
+// claimablePGSessionsWhere is ownedPGSessionsWhere plus the unmarked rows,
+// published before ownership tracking, that a push from here would claim.
+func (s *Sync) claimablePGSessionsWhere(ownerMarker string, legacyMarkerMachines []string) (string, []any) {
+	where, args := s.appendPGProjectScope("sessions", []string{pgOwnerMatchSQL("sessions", "$1", "$2", "$3")},
+		[]any{ownerMarker, s.machine, normalizeLegacyMachinesArg(legacyMarkerMachines)})
+	return strings.Join(where, " AND "), args
+}
+
+// deletePGSessionsWhere deletes the given sessions that match where, along
+// with their commit links and vectors, and returns the IDs it deleted.
+func deletePGSessionsWhere(
+	ctx context.Context, tx *sql.Tx, where string, args []any, ids []string,
+) ([]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		"DELETE FROM sessions WHERE "+where+fmt.Sprintf(" AND id = ANY($%d) RETURNING id", len(args)+1),
+		append(slices.Clone(args), ids)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var deleted []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		deleted = append(deleted, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
+		return nil, err
+	}
+	for _, id := range deleted {
+		if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
+	return deleted, nil
+}
+
+// deletePGPermanentlyDeletedSessions removes this archive's PostgreSQL copies
+// of sessions the user deleted forever. Such a session has no local row for a
+// push to list, so every push reads the local exclusions, which survive an
+// archive rebuild. It records no PostgreSQL exclusion: another archive may
+// still publish its own copy.
+func (s *Sync) deletePGPermanentlyDeletedSessions(
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, result *storage.PushResult,
+) error {
+	ids, err := s.local.ExcludedSessionIDs(ctx)
+	if err != nil {
+		return err
+	}
+	// A deleted thread anchor goes too, even one holding legacy trash scope.
+	where, args := s.claimablePGSessionsWhere(ownerMarker, legacyMarkerMachines)
+	return db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
+		tx, err := s.pg.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback() }()
+		aliased, err := queryStrings(ctx, tx, `SELECT session_id FROM session_aliases WHERE alias_id = ANY($1)`, chunk)
+		if err != nil {
+			return err
+		}
+		deleted, err := deletePGSessionsWhere(ctx, tx, where, args, append(aliased, chunk...))
+		if err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		result.DeletedStale += len(deleted)
+		return nil
+	})
 }
 
 func (s *Sync) reconcilePGProjectScopeMoves(
@@ -3821,7 +3892,7 @@ const snapshotPinnedMessagesQuery = `
 				WHERE legacy_identity.session_id = p.session_id
 					AND legacy_identity.role = current_message.role
 					AND legacy_identity.content = current_message.content
-					AND NOT legacy_identity.is_system
+					AND (NOT legacy_identity.is_system OR legacy_identity.source_subtype = 'withdrawn')
 			),
 			(
 				SELECT COUNT(*)
@@ -3829,7 +3900,7 @@ const snapshotPinnedMessagesQuery = `
 				WHERE legacy_rank.session_id = p.session_id
 					AND legacy_rank.role = current_message.role
 					AND legacy_rank.content = current_message.content
-					AND NOT legacy_rank.is_system
+					AND (NOT legacy_rank.is_system OR legacy_rank.source_subtype = 'withdrawn')
 					AND legacy_rank.ordinal <= current_message.ordinal
 			)
 		FROM pinned_messages p
@@ -4107,8 +4178,8 @@ func resolvePinnedMessageTarget(
 		return target, sourceUUID, ok, nil
 	}
 
-	// A UUID-less pin re-attaches to the visible row holding its role,
-	// content, and occurrence rank within the visible (role, content)
+	// A UUID-less pin re-attaches to the row holding its role,
+	// content, and occurrence rank within the (role, content)
 	// group, provided the group kept its size. Rank follows the pinned
 	// occurrence across ordinal shifts; matching the saved ordinal
 	// instead could attach the pin to an earlier equal message that
@@ -4120,14 +4191,14 @@ func resolvePinnedMessageTarget(
 			WHERE m.session_id = $1
 				AND m.role = $2
 				AND m.content = $3
-				AND NOT m.is_system
+				AND (NOT m.is_system OR m.source_subtype = 'withdrawn')
 				AND (
 					SELECT COUNT(*)
 					FROM messages legacy_identity
 					WHERE legacy_identity.session_id = m.session_id
 						AND legacy_identity.role = m.role
 						AND legacy_identity.content = m.content
-						AND NOT legacy_identity.is_system
+						AND (NOT legacy_identity.is_system OR legacy_identity.source_subtype = 'withdrawn')
 				) = $4
 				AND (
 					SELECT COUNT(*)
@@ -4135,7 +4206,7 @@ func resolvePinnedMessageTarget(
 					WHERE legacy_rank.session_id = m.session_id
 						AND legacy_rank.role = m.role
 						AND legacy_rank.content = m.content
-						AND NOT legacy_rank.is_system
+						AND (NOT legacy_rank.is_system OR legacy_rank.source_subtype = 'withdrawn')
 						AND legacy_rank.ordinal <= m.ordinal
 				) = $5`,
 			sessionID, pin.role, pin.content,

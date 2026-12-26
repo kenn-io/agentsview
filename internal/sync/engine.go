@@ -1794,7 +1794,7 @@ func (e *Engine) syncChangedPathsLocked(
 	summary := e.beginChangedPathPass(paths)
 	prepared := e.prepareChangedPathSync(ctx, paths)
 	summary.sources = len(prepared.files)
-	defer func() { log.Print(summary.finish(e, stats)) }()
+	defer summary.log(ctx, e, &stats)
 	if len(prepared.missingPaths) > 0 && ctx.Value(pollScanSyncContextKey{}) != nil {
 		return SyncStats{}, 0, errPollScanPathMissing
 	}
@@ -1943,10 +1943,7 @@ func (e *Engine) applyChangedPathSyncLocked(
 		return stats, tombstoned, err
 	}
 	if !complete {
-		incompleteErr := fmt.Errorf(
-			"changed-path sync incomplete: %d source or archive failures",
-			stats.Failed,
-		)
+		incompleteErr := stats.sourceFailureError("changed-path sync incomplete")
 		if stats.Deferred > 0 {
 			incompleteErr = &incompleteReconciliationError{
 				deferred:    stats.Deferred,
@@ -3519,6 +3516,7 @@ func protectedFileSessionCount(ctx context.Context,
 		parser.AgentOpenCode,
 		parser.AgentKilo,
 		parser.AgentMiMoCode,
+		parser.AgentZed,
 	} {
 		count -= countRootSessionsForAgent(ctx,
 			database, agent, machine, idPrefix, scoped,
@@ -3549,7 +3547,7 @@ func protectedFileSessionCount(ctx context.Context,
 		}
 		def, ok := parser.AgentByType(providerAgent)
 		if !ok || (!def.FileBased && agent != parser.AgentDevin) ||
-			isOpenCodeFormatStorageAgent(agent) {
+			isOpenCodeFormatStorageAgent(agent) || agent == parser.AgentZed {
 			continue
 		}
 		count -= countRootSessionsForAgent(ctx,
@@ -3672,10 +3670,9 @@ func (e *Engine) syncThenRunLocked(
 			return stats, resyncErr
 		}
 		if stats.Aborted && ctx.Err() == nil {
-			stats = e.syncAllLocked(
-				ctx, onProgress, time.Time{}, nil,
-				writeMode, true, false,
-			)
+			reason := withFileFailure(stats.FileFailure, passAbortCause(ctx, stats))
+			stats = e.syncAllLocked(ctx, onProgress, time.Time{}, nil, writeMode, true, false)
+			stats.RebuildRefused = reason
 		}
 	} else {
 		stats = e.syncAllLocked(
@@ -4716,31 +4713,18 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		ctx, plans, fullCoverage, force, onProgress,
 	)
 	_, incomplete := errors.AsType[*incompleteReconciliationError](err)
-	if len(stats.vanishedSources) > 0 && stats.Failed > 0 {
-		stats.Aborted = true
-		if incomplete {
-			// Discard the narrow retry scope because pages remain unprocessed.
-			err = errors.New("watch root reconciliation stopped after a source vanished with failed files: " + err.Error())
-		} else if err == nil {
-			err = errors.New("watch root reconciliation stopped after a source vanished with failed files")
-		}
-	}
-	if len(stats.vanishedSources) > 0 && stats.Failed == 0 && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
+	if len(stats.vanishedSources) > 0 && (stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted && (err == nil || incomplete) && ctx.Value(recoveryAttemptKey{}) == nil {
 		// The fresh pass replaces pending work, while earlier writes still count.
 		stats.Deferred = 0
 		accumulated := new(SyncStats)
 		*accumulated = stats
+		e.forgetFileFailures(ctx, accumulated)
 		retry, retryMetrics, retryTombstoned, retryEligibility, retryWakePaths, retryErr := e.reconcileWatchRootsStreamedLocked(ctx, plans, fullCoverage, force, onProgress)
 		mergeReconciliationSyncStats(accumulated, retry)
 		stats = *accumulated
 		stats.providerFailures = retry.providerFailures
 		tombstoned += retryTombstoned
 		metrics, eligibility, wakePaths, err = retryMetrics, retryEligibility, append(wakePaths, retryWakePaths...), retryErr
-		if len(retry.vanishedSources) > 0 {
-			// Unwrapped, so the retry covers every root, not only deferred paths.
-			stats.Aborted = true
-			err = errors.New("watch root reconciliation stopped after another source vanished")
-		}
 	}
 	if len(wakePaths) > 0 && ctx.Err() == nil && !stats.Aborted {
 		wakeStats, wakeTombstoned, wakeErr := e.syncChangedPathsLocked(ctx, wakePaths)
@@ -4774,6 +4758,20 @@ func (e *Engine) reconcileScopedWatchRootsLocked(
 		e.operationDiagnostics.active.Load().recordStats(titleStats)
 	}
 	return stats, tombstoned, eligibility, err
+}
+
+// forgetFileFailures drops a scan's failed files and their cached failures, so
+// the rescan reads them again and its result alone says which still fail. Past
+// the retry path limit the names are gone, so the earlier count stays.
+func (e *Engine) forgetFileFailures(ctx context.Context, stats *SyncStats) {
+	if stats.fileRetryOverflow {
+		return
+	}
+	for _, path := range stats.fileRetryPaths {
+		e.clearSkip(ctx, path)
+	}
+	stats.Failed -= stats.fileFailures
+	stats.fileFailures, stats.FileFailure, stats.fileRetryPaths = 0, "", nil
 }
 
 // ReconcileWatchRootsAfterLostEvents is the watcher-overflow entrypoint. It is
@@ -4933,6 +4931,10 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		return SyncStats{Aborted: true}, metrics, 0, eligibility, nil, err
 	}
 	ctx = e.parsePolicyContext(ctx)
+	if force {
+		// Lost events can hide a rewrite that append-trust would keep stale.
+		defer e.checkpointAudit.Store(e.checkpointAudit.Swap(true))
+	}
 	op := e.operationDiagnostics.active.Load()
 	op.beginReconciliation()
 	defer func() { op.reconciled(stats) }()
@@ -4963,6 +4965,8 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx, listings := parser.WithS3ListingErrors(ctx)
+	defer func() { stats.recordS3ListingErrors(listings()) }()
 	ctx = withSettleUnresolvedCodexForks(ctx)
 	// Share S3 Codex parent downloads across every reconciliation page.
 	ctx, closeS3ParentCache := withS3CodexParentCache(ctx)
@@ -5088,18 +5092,15 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			break
 		}
 		op.setPhase("rehydration")
-		files, err := e.rehydrateReconciliationPage(
+		baselineTracker := newReconciliationBaselineTracker()
+		files, vanished, err := e.rehydrateReconciliationPage(
 			ctx, page, providers, force,
 		)
+		stats.vanishedSources = append(stats.vanishedSources, vanished...)
+		for _, source := range vanished {
+			baselineTracker.addFailedPath(source.FilePath)
+		}
 		if err != nil {
-			if missing, ok := errors.AsType[*vanishedReconciliationSourceError](err); ok {
-				for _, candidate := range page {
-					if candidate.Path == missing.path {
-						stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
-					}
-				}
-				break
-			}
 			stats.Aborted = ctx.Err() != nil
 			stats.providerFailures++
 			retErr = err
@@ -5112,7 +5113,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		if verifiedPass != 0 {
 			e.markVerifiedDiscoveredSources(files)
 		}
-		baselineTracker := newReconciliationBaselineTracker()
 		pageCtx := context.WithValue(
 			ctx, reconciliationBaselineContextKey{}, baselineTracker,
 		)
@@ -5144,14 +5144,6 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 				),
 				cleanupErr,
 			)
-			break
-		}
-		if len(stats.vanishedSources) > 0 {
-			if err := e.revokeRejectedReconciliationBaselines(ctx, baselineTracker.listRejected(), baselineTracker.listRejectedExactOwnerships()); err != nil {
-				stats.RecordFailed()
-				stats.Aborted = true
-				retErr = err
-			}
 			break
 		}
 		authority := newReconciliationAuthority(authoritativeProviders, providers, completedScopes, spool)
@@ -5287,7 +5279,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 		}
 	}
 	canTombstoneCompletedScopes :=
-		retErr == nil && len(stats.vanishedSources) == 0 &&
+		retErr == nil &&
 			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
 			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
@@ -5311,6 +5303,7 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			roots:       retryRoots,
 			paths:       retryPaths,
 			overflow:    overflow,
+			fileFailure: stats.FileFailure,
 			fileOnly:    failures == 0 && retErr == nil && discoveryErr == nil && stats.OnlyFileFailures() && !stats.Aborted,
 			completed:   completedScopes,
 			cause:       discoveryErr,
@@ -5657,7 +5650,9 @@ func (e *Engine) streamReconciliationCandidates(
 	containerListsWatermarkOnly := e.sqliteContainerListsWatermarkOnly(
 		preContainerStates,
 	)
+	state := handoffPassFrom(ctx)
 	for _, plan := range plans {
+		writes := parser.ReconciliationCacheWrites(ctx)
 		agent := plan.agent
 		if plan.err != nil {
 			failures++
@@ -5763,6 +5758,13 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 			}
 			err = discover(ctx, func(source parser.SourceRef) error {
+				// A handoff empties the pass cache. Aider, Visual Studio
+				// Copilot, and other providers fill it while listing and read
+				// it back before they finish, so emptying it mid-listing loses
+				// conversations or renumbers them.
+				if canHandoffLive(ctx, state) && parser.ReconciliationCacheWrites(ctx) == writes && e.handoffLive(ctx) {
+					writes = parser.ReconciliationCacheWrites(ctx)
+				}
 				emitted = true
 				candidate, ok := e.reconciliationCandidate(ctx,
 					provider, source, rankingRoots, watchRoots,
@@ -5997,23 +5999,24 @@ type reconciliationProviderScope struct {
 }
 
 type incompleteReconciliationError struct {
-	failures  int
-	deferred  int
-	roots     []string
-	paths     []string
-	overflow  bool
-	completed []reconciliationProviderScope
-	cause     error
-	deferOnly bool
-	yieldOnly bool
-	fileOnly  bool
+	failures    int
+	deferred    int
+	roots       []string
+	paths       []string
+	overflow    bool
+	completed   []reconciliationProviderScope
+	cause       error
+	deferOnly   bool
+	yieldOnly   bool
+	fileOnly    bool
+	fileFailure string
 	// retryCauses is a bounded sample of why results need retry.
 	retryCauses string
 }
 
 func (e *incompleteReconciliationError) Error() string {
 	if e.fileOnly {
-		return "watch root reconciliation could not read session files"
+		return withFileFailure(e.fileFailure, "watch root reconciliation could not read session files")
 	}
 	if e.failures == 0 {
 		msg := fmt.Sprintf(
@@ -6367,24 +6370,25 @@ func (e *Engine) markVanishedSourcesMissing(ctx context.Context, agent string, r
 	return errors.Join(err, e.revokeRejectedReconciliationBaselines(ctx, nil, rejected))
 }
 
-type vanishedReconciliationSourceError struct{ path string }
-
-func (e *vanishedReconciliationSourceError) Error() string {
-	return "reconciliation source vanished: " + e.path
-}
-
+// rehydrateReconciliationPage returns the page's loaded files and the
+// candidates whose files are gone.
 func (e *Engine) rehydrateReconciliationPage(
 	ctx context.Context, page []reconciliationCandidate,
 	providers map[parser.AgentType]parser.Provider,
 	force bool,
-) ([]parser.DiscoveredFile, error) {
+) ([]parser.DiscoveredFile, []db.SessionSourcePath, error) {
 	e.refreshReconciliationPageContainerCaptures(page)
 	files := make([]parser.DiscoveredFile, 0, len(page))
+	var vanished []db.SessionSourcePath
 	for _, candidate := range page {
-		forceCandidate := force
+		// A forced pass verifies Codex-format content through the checkpoint
+		// audit, so re-parsing is only needed where that finds a change. Other
+		// providers can rewrite a source without moving what their checks
+		// compare.
+		forceCandidate := force && !isCodexFormatAgent(candidate.Provider)
 		provider := providers[candidate.Provider]
 		if provider == nil {
-			return nil, fmt.Errorf("rehydrate %s source: provider unavailable", candidate.Provider)
+			return nil, nil, fmt.Errorf("rehydrate %s source: provider unavailable", candidate.Provider)
 		}
 		if resolver, ok := provider.(parser.ReconciliationSourceResolver); ok {
 			var source parser.SourceRef
@@ -6401,7 +6405,7 @@ func (e *Engine) rehydrateReconciliationPage(
 				)
 			}
 			if err != nil {
-				return nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
+				return nil, nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
 			}
 			if found && reconciliationSourceIdentity(candidate.Provider, source) == candidate.Identity {
 				if e.applyReconciliationSourceStateIfValid(ctx,
@@ -6432,7 +6436,7 @@ func (e *Engine) rehydrateReconciliationPage(
 			Path: candidate.Path, EventKind: "write", WatchRoot: candidate.WatchRoot,
 		})
 		if err != nil {
-			return nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
+			return nil, nil, fmt.Errorf("rehydrate %s source %s: %w", candidate.Provider, candidate.Path, err)
 		}
 		var matched *parser.SourceRef
 		for i := range sources {
@@ -6444,9 +6448,10 @@ func (e *Engine) rehydrateReconciliationPage(
 		}
 		if matched == nil {
 			if e.sourcePathMissing(parser.DiscoveredFile{Path: candidate.Path}) {
-				return nil, &vanishedReconciliationSourceError{path: candidate.Path}
+				vanished = append(vanished, db.SessionSourcePath{Agent: string(candidate.Provider), FilePath: candidate.Path})
+				continue
 			}
-			return nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
+			return nil, nil, fmt.Errorf("rehydrate %s source %s: canonical source not found", candidate.Provider, candidate.Path)
 		}
 		source := *matched
 		_ = e.applyReconciliationSourceStateIfValid(ctx,
@@ -6473,7 +6478,7 @@ func (e *Engine) rehydrateReconciliationPage(
 		e.noteSQLiteContainerDiscovery(membershipFile)
 		files = append(files, file)
 	}
-	return files, nil
+	return files, vanished, nil
 }
 
 // refreshReconciliationPageContainerCaptures invalidates SQLite container
@@ -6790,6 +6795,9 @@ func mergeReconciliationSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Synced += src.Synced
 	dst.Skipped += src.Skipped
 	dst.Failed += src.Failed
+	if dst.FileFailure == "" {
+		dst.FileFailure = src.FileFailure
+	}
 	dst.fileFailures += src.fileFailures
 	if src.fileRetryOverflow {
 		dst.fileRetryOverflow = true
@@ -7018,6 +7026,8 @@ func (e *Engine) syncAllLocked(
 	ctx = parser.WithClaudeSubagentIndex(ctx, parser.NewLazyClaudeSubagentIndex())
 	ctx = parser.WithProjectRootMemo(ctx)
 	ctx = parser.WithCodexParentInventoryBatch(ctx)
+	ctx, listings := parser.WithS3ListingErrors(ctx)
+	defer func() { stats.recordS3ListingErrors(listings()) }()
 	e.refreshSourceIdentities(ctx)
 
 	if recordSyncState {
@@ -7232,7 +7242,7 @@ func (e *Engine) syncAllLocked(
 		(pendingUpgrade || (since.IsZero() && scope == nil && e.soleArchiveWriter.Load())) {
 		writeMode = syncWriteBatched
 	}
-	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true}
+	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true || pendingUpgrade}
 	if writeTurnFrom(ctx) != nil {
 		ctx = context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	}
@@ -7514,6 +7524,7 @@ func (e *Engine) syncAllLocked(
 	if since.IsZero() && scope == nil && e.archiveRebuildIndex == nil {
 		stats.RecordLinksUpdated(e.reconcileCommitTrailersLocked(ctx))
 	}
+	stats.recordS3ListingErrors(listings())
 	// Store the anomaly-folded stats so LastSyncStats (UI) matches the
 	// value returned to the CLI summary. The deferred applyTo only reads
 	// the accumulator, so folding a separate copy here does not
@@ -7555,14 +7566,7 @@ func (e *Engine) recoverVanishedAgent(ctx context.Context, agent parser.AgentTyp
 	ctx = context.WithValue(ctx, recoveryAttemptKey{}, true)
 	ctx = context.WithValue(ctx, recoveryMissingSourcesKey{}, &recoveryMissingSources{agent: string(agent), roots: roots, stats: stats})
 	recovered, _, _, err := e.reconcileScopedWatchRootsLocked(ctx, agent, roots, false, false, nil)
-	if len(recovered.vanishedSources) > 0 {
-		recovered.Aborted = true
-		err = errors.New("watch root reconciliation stopped after another source vanished")
-		if e.onRebuildDeferred != nil && ctx.Err() == nil {
-			e.onRebuildDeferred(WatchBatch{FullSync: true})
-		}
-	}
-	if recovered.Failed > 0 {
+	if recovered.Failed > 0 && (!recovered.OnlyFileFailures() || ctx.Value(startupReconciliationKey{}) == true) {
 		recovered.Aborted = true
 	}
 	incomplete, deferredOnly := err.(*incompleteReconciliationError) //nolint:errorlint // Only a direct deferred error is retryable here.
@@ -9566,6 +9570,9 @@ func (e *Engine) collectAndBatchWithOptions(
 			if options.skipVanishedSources && errors.Is(r.err, os.ErrNotExist) && e.sourcePathMissing(parser.DiscoveredFile{Path: r.path}) {
 				stats.vanishedSources = append(stats.vanishedSources, db.SessionSourcePath{Agent: string(r.agent), FilePath: r.path})
 				stats.RecordSkip()
+				if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
+					tracker.addFailedPath(r.path)
+				}
 				e.noteSQLiteContainerResult(r.containerResultPath(), false)
 				r.releaseAll()
 				maybeLogProgress(i + 1)
@@ -9574,13 +9581,16 @@ func (e *Engine) collectAndBatchWithOptions(
 			stats.RecordFailed()
 			if !isS3SourcePath(r.path) {
 				stats.fileFailures++
+				if stats.FileFailure == "" {
+					stats.FileFailure = r.err.Error()
+					if !strings.Contains(stats.FileFailure, r.path) {
+						stats.FileFailure = r.path + ": " + stats.FileFailure
+					}
+				}
 				stats.retainFailedPath(r.path)
 			}
 			if tracker := reconciliationBaselineTrackerFor(ctx); tracker != nil {
-				if tracker.failedPaths == nil {
-					tracker.failedPaths = make(map[string]struct{})
-				}
-				tracker.failedPaths[r.path] = struct{}{}
+				tracker.addFailedPath(r.path)
 			}
 			if r.sourceCwdChanged && e.deferredSourceCwd == nil {
 				stats.RecordCwdUpdated(1)
@@ -12050,7 +12060,8 @@ func (e *Engine) recomputeSignalsFromDBWithHook(
 			)
 		}
 		projectedSession, msgs := e.db.ProjectSessionForStorage(*sess, msgs)
-		update, findings := e.computeSignalsAndSecretsForStorage(projectedSession, msgs)
+		// Offsets must index the saved text, so no image policy applies here.
+		update, findings := computeSignalsAndSecrets(projectedSession, msgs)
 		heapBytes := recomputeHeapBytes(msgs, findings)
 		var state db.SessionSignalState
 		if isCodexFormatAgent(parser.AgentType(sess.Agent)) {
@@ -12481,7 +12492,7 @@ func (e *Engine) preserveUnavailableSourceProjects(
 		return batch, nil
 	}
 
-	snapshots, err := e.db.ListSessionProjectIdentitySnapshotsByID(
+	snapshots, err := e.historyDB().ListSessionProjectIdentitySnapshotsByID(
 		ctx, ids,
 	)
 	if err != nil {
@@ -12495,17 +12506,21 @@ func (e *Engine) preserveUnavailableSourceProjects(
 		}
 	}
 	for id, snapshot := range snapshots {
-		if snapshot.Project == "" ||
-			snapshot.RemoteResolution != export.ProjectResolutionResolved ||
-			snapshot.GitRemote == "" {
+		hasRemote := snapshot.RemoteResolution == export.ProjectResolutionResolved && snapshot.GitRemote != ""
+		hasCheckout := snapshot.WorktreeRelationship == export.WorktreeMain || snapshot.WorktreeRelationship == export.WorktreeLinked
+		if snapshot.Project == "" {
 			continue
 		}
 		for _, i := range indexes[id] {
 			sess := &batch[i].sess
+			cwd := sourceProjectPreservationCwd(batch[i])
 			if !e.sameLocalMachineAttribution(snapshot.Machine, sess.Machine) ||
-				!e.snapshotRootContainsCwd(
-					snapshot.RootPath, sourceProjectPreservationCwd(batch[i]),
-				) {
+				!e.snapshotRootContainsCwd(snapshot.RootPath, cwd) {
+				continue
+			}
+			if !hasRemote && !hasCheckout && snapshot.Project != parser.ExtractProjectFromCwdWithBranchContext(
+				parser.WithoutFilesystemProjectDiscovery(ctx), cwd, sess.GitBranch,
+			) {
 				continue
 			}
 			sess.Project = snapshot.Project
@@ -12702,8 +12717,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			outcome.failedSessions++
 			return outcome
 		}
-		if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift || revisesEarlierMessages(pw.sess.Agent) {
-			// Keep contributing paths and content in the same transaction.
+		if pw.requiresAtomicWrite(claudeSources) || revisesEarlierMessages(pw.sess.Agent) {
 			version := e.db.GetSessionDataVersion(ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID))
 			stale := version > 0 && version < db.CurrentDataVersion()
 			written := e.writeBatchBulkWithOutcomeContext(ctx, batch[i:i+1], forceReplace || stale)
@@ -12819,11 +12833,11 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				}
 				werr = e.db.ReplaceSessionContentWithCheckpointAndToolResultImages(ctx,
 					s.ID, msgs, update, findings, cp, blobs,
-					e.toolResultImages,
+					prepared.imagePolicy,
 				)
 			} else {
 				werr = e.db.ReplaceSessionContentWithToolResultImages(ctx,
-					s.ID, msgs, update, findings, e.toolResultImages,
+					s.ID, msgs, update, findings, prepared.imagePolicy,
 				)
 			}
 		} else if replaceMessages {
@@ -12831,7 +12845,7 @@ func (e *Engine) writeBatchWithOutcomeContext(
 				msgs = []db.Message{}
 			}
 			werr = e.db.ReplaceSessionMessagesWithToolResultImages(ctx,
-				s.ID, msgs, e.toolResultImages,
+				s.ID, msgs, prepared.imagePolicy,
 			)
 		} else {
 			if !e.disableSignalRecompute && ctx.Err() != nil {
@@ -13102,7 +13116,14 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	candidate.Messages, _ = e.projectToolResultImagesForPrepare(candidate.Messages)
+	// Drop already ran when the transcript was read. What reconciliation took
+	// from the archive keeps its images, so neither project nor write under Drop.
+	imagePolicy := e.toolResultImages
+	if imagePolicy != config.ToolResultImagesDrop {
+		candidate.Messages, _ = e.projectToolResultImagesForPrepare(candidate.Messages)
+	} else if history.PriorContributed || (forkState != nil && forkState.PreserveHistory) {
+		imagePolicy = config.ToolResultImagesKeep
+	}
 	if err := ctx.Err(); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
@@ -13115,7 +13136,10 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	if err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
 	}
-	prepared := preparedSessionWrite{PreparedSession: rows, codexForkState: forkState, stagedToolKeys: stagedToolKeys}
+	prepared := preparedSessionWrite{
+		PreparedSession: rows, codexForkState: forkState,
+		stagedToolKeys: stagedToolKeys, imagePolicy: imagePolicy,
+	}
 	if forkState != nil {
 		// Totals describe the sanitized message and independent event rows that
 		// will be committed. Session-summary events are not additive usage.
@@ -13146,18 +13170,9 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 			e.idPrefix, prepared.PlanUsage.CountedUnder,
 		)
 	}
-	if candidate.Parsed.Session.Agent == parser.AgentFx && filepath.Base(candidate.Parsed.Session.File.Path) == "log.jsonl" {
-		events, err := e.archivedUsageEvents(ctx, prepared.Session.ID)
-		if err != nil {
+	if keepsArchivedUsage(candidate.Parsed.Session) {
+		if err := e.keepArchivedUsage(ctx, &prepared.PreparedSession); err != nil {
 			return preparedSessionWrite{}, sessionWritePreserved, err
-		}
-		for _, event := range events {
-			if strings.HasSuffix(event.DedupKey, "|v2") || slices.ContainsFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }) {
-				continue
-			}
-			prepared.UsageEvents = append(prepared.UsageEvents, event)
-			prepared.Session.TotalOutputTokens += event.OutputTokens
-			prepared.Session.HasTotalOutputTokens = prepared.Session.HasTotalOutputTokens || event.OutputTokens > 0
 		}
 	}
 	if missing := candidate.Parsed.Session.GrokMissingUsage; missing != nil {
@@ -13172,13 +13187,22 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	}
 	if derive && pw.staged == nil && !e.disableSignalRecompute {
 		prepared.Signals, prepared.Findings = e.computeSignalsAndSecretsForStorage(
-			prepared.Session, prepared.Messages,
+			prepared.Session, prepared.Messages, imagePolicy,
 		)
 	}
 	if recordAnomalies {
 		e.recordPreparedSessionAnomalies(pw, prepared)
 	}
 	return prepared, sessionWriteOK, ctx.Err()
+}
+
+// keepsArchivedUsage reports whether archived usage records survive a parse
+// that no longer contains them: Fx logs, and Qwen transcripts, which can be cut
+// short while the archive keeps their replies. Records without a key cannot be
+// matched to the parse, so the parse replaces them.
+func keepsArchivedUsage(s parser.ParsedSession) bool {
+	return s.Agent == parser.AgentQwen ||
+		(s.Agent == parser.AgentFx && filepath.Base(s.File.Path) == "log.jsonl")
 }
 
 func (e *Engine) recordPreparedSessionAnomalies(
@@ -13228,6 +13252,30 @@ func (e *Engine) archivedUsageEvents(ctx context.Context, id string) ([]db.Usage
 		return nil, fmt.Errorf("keep token counts of %s: the archive cannot read usage events", id)
 	}
 	return reader.GetUsageEvents(ctx, id)
+}
+
+// keepArchivedUsage adds back the archived records the parse no longer
+// contains, and restores the model of a parsed record that lost it, such as a
+// Qwen child's after its .meta.json is deleted.
+func (e *Engine) keepArchivedUsage(ctx context.Context, prepared *ingest.PreparedSession) error {
+	s := &prepared.Session
+	events, err := e.archivedUsageEvents(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	for _, event := range events {
+		if event.DedupKey == "" || strings.HasSuffix(event.DedupKey, "|v2") {
+			continue
+		}
+		if i := slices.IndexFunc(prepared.UsageEvents, func(current db.UsageEvent) bool { return current.DedupKey == event.DedupKey }); i >= 0 {
+			prepared.UsageEvents[i].Model = cmp.Or(prepared.UsageEvents[i].Model, event.Model)
+			continue
+		}
+		prepared.UsageEvents = append(prepared.UsageEvents, event)
+		s.TotalOutputTokens += event.OutputTokens
+		s.HasTotalOutputTokens = s.HasTotalOutputTokens || event.OutputTokens > 0
+	}
+	return nil
 }
 
 func (e *Engine) keepGrokUsage(
@@ -13324,6 +13372,13 @@ func (e *Engine) keepCodexCloudUsage(
 	return nil
 }
 
+func (e *Engine) historyDB() *db.DB {
+	if archive, ok := e.archiveStore.(*db.DB); ok {
+		return archive
+	}
+	return e.db
+}
+
 func (e *Engine) historyStore() db.Store {
 	if e.archiveStore != nil {
 		return e.archiveStore
@@ -13404,7 +13459,7 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
 			}
-		case parser.AgentGrok:
+		case parser.AgentGrok, parser.AgentQwenPaw:
 			store := e.historyStore()
 			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 			if err != nil {
@@ -13620,6 +13675,10 @@ func (e *Engine) writeStagedFullParse(
 		}
 		positions = sourcePositions
 	}
+	imagePolicy := e.toolResultImages
+	if write != nil {
+		imagePolicy = *write.ToolResultImages
+	}
 	var closure db.StagedSignalsFunc
 	if !e.disableSignalRecompute {
 		closure = func(verdicts map[string]db.StagedToolVerdict) (
@@ -13634,7 +13693,7 @@ func (e *Engine) writeStagedFullParse(
 				}
 				verdicts = finalVerdicts
 			}
-			update, findings, err := e.computeFullSignalsAndSecretsForStorage(s, msgs, verdicts)
+			update, findings, err := e.computeFullSignalsAndSecretsForStorage(s, msgs, verdicts, imagePolicy)
 			if err != nil {
 				return db.SessionSignalUpdate{}, nil, err
 			}
@@ -13873,7 +13932,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				PlanUsage:           prepared.PlanUsage,
 				SessionTotal:        prepared.SessionTotal,
 				ReplaceSessionTotal: true,
-				ToolResultImages:    &e.toolResultImages,
+				ToolResultImages:    &prepared.imagePolicy,
 				ResultsFiltered:     true,
 				IdentityObservation: identityObservationOrZero(
 					identityObservation, hasIdentityObservation,
@@ -13886,7 +13945,7 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				ReplaceMessages:              replaceMessages,
 				ReplaceIfStale:               true,
 				CompleteStoredRows:           revisesEarlierMessages(pw.sess.Agent),
-				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift,
+				KeepTrashedCopyOnlyOnPinLoss: pw.ordinalDrift || pw.sess.Agent == parser.AgentClaude,
 				Checkpoint:                   checkpoint,
 				CheckpointBlobs:              checkpointBlobs,
 				ClaudeSubagentSources:        claudeSources,
@@ -13906,19 +13965,17 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 			hasUnresolvedPersistedToolResult(pw.msgs) {
 			return true
 		}
-		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) {
+		if agent == parser.AgentVSCopilot || ingest.IsOpenCodeFormatStorageAgent(agent) ||
+			agent == parser.AgentQwenPaw && pw.sess.SourceVersion == "qwenpaw-2" {
 			return true
 		}
 		if len(pw.msgs) == 0 && (agent == parser.AgentRooCode || agent == parser.AgentKiloLegacy || agent == parser.AgentCline) {
 			return true
 		}
-		if agent == parser.AgentGrok &&
+		return agent == parser.AgentGrok &&
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path) &&
 			(pw.sess.TranscriptFidelity == parser.TranscriptFidelitySummary ||
-				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary })) {
-			return true
-		}
-		return false
+				slices.ContainsFunc(pw.msgs, func(m parser.ParsedMessage) bool { return m.IsCompactBoundary }))
 	}
 
 	prepWorkers := 1
@@ -14191,6 +14248,12 @@ func shouldReplaceFullParseMessages(
 			parser.IsGrokAgentHostSourcePath(pw.sess.File.Path))
 }
 
+func (pw pendingWrite) requiresAtomicWrite(claudeSources []string) bool {
+	return claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift ||
+		pw.sess.Agent == parser.AgentClaude ||
+		(pw.sess.Agent == parser.AgentQwen && len(pw.usageEvents) > 0)
+}
+
 // writeSessionFull upserts a session and does a full
 // delete+reinsert of its messages. Used by explicit
 // single-session re-syncs where existing content may have
@@ -14224,7 +14287,7 @@ func (e *Engine) writeSessionFullWithResolver(
 	if err != nil {
 		return err
 	}
-	if claudeSources != nil || pw.sess.CodexFork != nil || pw.ordinalDrift {
+	if pw.requiresAtomicWrite(claudeSources) {
 		outcome := e.writeBatchBulkWithOutcomeContext(ctx, []pendingWrite{pw}, true)
 		if outcome.err != nil {
 			return outcome.err
@@ -14285,7 +14348,7 @@ func (e *Engine) writeSessionFullWithResolver(
 			msgs = []db.Message{}
 		}
 		if err := e.db.ReplaceSessionMessagesWithToolResultImages(ctx,
-			s.ID, msgs, e.toolResultImages,
+			s.ID, msgs, prepared.imagePolicy,
 		); err != nil {
 			log.Printf(
 				"replace messages for %s: %v",
@@ -14315,7 +14378,7 @@ func (e *Engine) writeSessionFullWithResolver(
 		}
 		if err := e.db.ReplaceSessionContentWithCheckpointAndToolResultImages(ctx,
 			s.ID, msgs, update, prepared.Findings, checkpoint, checkpointBlobs,
-			e.toolResultImages,
+			prepared.imagePolicy,
 		); err != nil {
 			log.Printf(
 				"replace messages for %s: %v",
@@ -14976,6 +15039,9 @@ func (e *Engine) SyncSingleSessionContext(
 	return e.syncSingleSessionContext(ctx, sessionID, false, false, true)
 }
 
+// ErrRemoteSessionSync indicates that a remote session cannot be refreshed locally.
+var ErrRemoteSessionSync = errors.New("cannot sync remote session")
+
 // ErrSourceFileNotFound indicates that a session's source could not be found.
 var ErrSourceFileNotFound = errors.New("source file not found")
 
@@ -15017,14 +15083,15 @@ func (e *Engine) syncSingleSessionContext(ctx context.Context, sessionID string,
 	e.resetSourceClaims()
 	e.refreshSourceIdentities(ctx)
 
-	if strings.HasPrefix(e.db.GetSessionFilePath(ctx, sessionID), "archive://") {
+	storedPath := e.db.GetSessionFilePath(ctx, sessionID)
+	if strings.HasPrefix(storedPath, "archive://") {
 		return errors.New("reparse attached archive sessions with agentsview source sync --full")
 	}
-	host, _ := parser.StripHostPrefix(sessionID)
-	if host != "" && !isS3SourcePath(e.db.GetSessionFilePath(ctx, sessionID)) {
-		return fmt.Errorf(
-			"cannot sync remote session %s locally", sessionID,
-		)
+	if host, _ := parser.StripHostPrefix(sessionID); host != "" && !isS3SourcePath(storedPath) {
+		if storedPath == "" {
+			return fmt.Errorf("%w %s locally", ErrRemoteSessionSync, sessionID)
+		}
+		return fmt.Errorf("%w %s locally; run agentsview source sync --host %s", ErrRemoteSessionSync, sessionID, host)
 	}
 
 	def, ok := parser.AgentByPrefix(sessionID)

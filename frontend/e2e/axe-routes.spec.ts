@@ -29,6 +29,10 @@ function isDocumentedException(rule: string, target: string): boolean {
 
 async function seriousViolations(page: Page): Promise<Finding[]> {
   await settle(page);
+  return currentViolations(page);
+}
+
+async function currentViolations(page: Page): Promise<Finding[]> {
   const results = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze();
   return results.violations
     .filter((v) => v.impact === "serious" || v.impact === "critical")
@@ -94,6 +98,18 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.locator(".palette-item").first()).toBeVisible();
       expect(await seriousViolations(page)).toEqual([]);
     });
+
+    for (const route of ["sessions", "usage", "quality"]) {
+      test(`${route} while it refreshes`, async ({ page }) => {
+        await page.goto(`/${route}`);
+        await settle(page);
+        // Never answered, so the page keeps refreshing.
+        await page.route(/\/api\/v1\/(analytics|usage)\//, () => {});
+        await page.locator(".kit-refresh-control__btn").click();
+        await expect(page.locator(".query-progress")).toBeVisible();
+        expect(await currentViolations(page)).toEqual([]);
+      });
+    }
 
     for (const route of ROUTES) {
       test(route, async ({ page }) => {

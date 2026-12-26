@@ -12,16 +12,19 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
 	"github.com/google/shlex"
+	"github.com/google/uuid"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathenv"
 )
 
 // resumeRequest is the JSON body for POST /api/v1/sessions/{id}/resume.
@@ -68,6 +71,10 @@ const syntheticModel = "<synthetic>"
 // resumeCLISessionID returns the session id the agent's CLI knows the
 // session by, which can differ from the id the archive stores it under.
 func resumeCLISessionID(agent, rawID string) string {
+	// Claude appends the fork entry ID to the session UUID in the archive.
+	if agent == "claude" && len(rawID) > 37 && rawID[36] == '-' && uuid.Validate(rawID[:36]) == nil {
+		return rawID[:36]
+	}
 	if agent == "copilot" {
 		rawID, _, _ = strings.Cut(rawID, ":subagent:")
 	}
@@ -320,12 +327,103 @@ func claudeMessagePointPromptPath(sessionID string, ordinal int) (string, error)
 	return f.Name(), nil
 }
 
+// messagesBeforeFork returns the conversation that a session cut from the middle
+// of a Claude transcript shares with the sessions it branched from. Its own rows
+// start after the branch, so they do not hold it. complete is false when the
+// archive cannot show where a session joins its parent, such as for a parent
+// that was deleted.
+func (s *Server) messagesBeforeFork(
+	ctx context.Context, session *db.Session, msgs []db.Message,
+) (before []db.Message, complete bool, err error) {
+	seen := map[string]bool{}
+	for first := true; ; first = false {
+		// A run that another session launched has the launcher as its parent and
+		// names the conversation it continues separately.
+		source := session.ForkedFromSessionID
+		if source == "" && session.ParentSessionID != nil {
+			source = *session.ParentSessionID
+		}
+		var parent *db.Session
+		if source != "" && !seen[source] {
+			seen[source] = true
+			if parent, err = s.db.GetSessionFull(ctx, source); err != nil {
+				return nil, false, err
+			}
+			if parent != nil && parent.DeletedAt != nil {
+				parent = nil
+			}
+		}
+		startsLate := startsAtBranch(session)
+		if first && !startsLate {
+			return nil, true, nil
+		}
+		// A session that continues another one can lack its start too. The
+		// parser drops the history that a background run copied and clears the
+		// link to it.
+		startsLate = startsLate || session.ForkedFromSessionID != "" ||
+			session.RelationshipType == string(parser.RelContinuation)
+		if parent == nil || len(msgs) == 0 {
+			return before, !startsLate, nil
+		}
+		parentMsgs, err := s.db.GetAllMessages(ctx, parent.ID)
+		if err != nil {
+			return nil, false, err
+		}
+		end := forkPointIndex(parentMsgs, msgs[0].SourceParentUUID)
+		if end < 0 {
+			return before, !startsLate, nil
+		}
+		before = append(slices.Clone(parentMsgs[:end]), before...)
+		session, msgs = parent, parentMsgs
+	}
+}
+
+// startsAtBranch reports whether a session was cut from the middle of its
+// transcript file. Claude names a file after its main session, and a branch
+// adds its first entry's ID to that name. The relationship alone does not tell,
+// because a branch inside a run that another session launched is a subagent.
+func startsAtBranch(session *db.Session) bool {
+	if session.RelationshipType == string(parser.RelFork) {
+		return true
+	}
+	if session.FilePath == nil {
+		return false
+	}
+	_, rawID := parser.StripHostPrefix(session.ID)
+	// A hub also serves sessions that were recorded on Windows.
+	name := (*session.FilePath)[strings.LastIndexAny(*session.FilePath, `/\`)+1:]
+	return strings.HasPrefix(rawID, strings.TrimSuffix(name, ".jsonl")+"-")
+}
+
+// forkPointIndex returns how many of the parent's messages come before the
+// branch at the transcript entry branchUUID, or -1 when no message shows it.
+// Claude splits one reply over several entries and the archive keeps the ID of
+// the first, so the branch can also show as the entry that the parent's next
+// message follows.
+func forkPointIndex(parentMsgs []db.Message, branchUUID string) int {
+	if branchUUID == "" {
+		return -1
+	}
+	for i := range parentMsgs {
+		if parentMsgs[i].SourceUUID == branchUUID {
+			return i + 1
+		}
+	}
+	return slices.IndexFunc(parentMsgs, func(m db.Message) bool {
+		return m.SourceParentUUID == branchUUID
+	})
+}
+
 func renderClaudeMessagePointPrompt(
-	session *db.Session, msgs []db.Message, ordinal int,
+	session *db.Session, before, msgs []db.Message, complete bool, ordinal int,
 ) string {
 	var b strings.Builder
 	b.WriteString("You are continuing a Claude Code conversation forked from AgentsView.\n")
-	b.WriteString("Treat the transcript below as the full context through the selected message ordinal.\n")
+	if complete {
+		b.WriteString("Treat the transcript below as the full context through the selected message ordinal.\n")
+	} else {
+		b.WriteString("The transcript below starts partway through the conversation. The messages before it could not be found.\n")
+	}
 	b.WriteString("Continue the conversation from the next turn.\n\n")
 	b.WriteString("Session: ")
 	b.WriteString(session.ID)
@@ -337,8 +435,13 @@ func renderClaudeMessagePointPrompt(
 	}
 	fmt.Fprintf(&b, "Fork point ordinal: %d\n\n", ordinal)
 	b.WriteString("Transcript:\n")
-	for _, msg := range msgs {
-		fmt.Fprintf(&b, "\n## Message %d\n", msg.Ordinal)
+	for i, msg := range slices.Concat(before, msgs) {
+		heading := "Message"
+		if i < len(before) {
+			// These ordinals count from another session's start.
+			heading = "Message before the branch,"
+		}
+		fmt.Fprintf(&b, "\n## %s %d\n", heading, msg.Ordinal)
 		b.WriteString("Role: ")
 		b.WriteString(msg.Role)
 		b.WriteString("\n")
@@ -383,13 +486,13 @@ func renderClaudeMessagePointMessage(msg db.Message) string {
 }
 
 func writeClaudeMessagePointPrompt(
-	session *db.Session, msgs []db.Message, ordinal int,
+	session *db.Session, before, msgs []db.Message, complete bool, ordinal int,
 ) (string, error) {
 	path, err := claudeMessagePointPromptPath(session.ID, ordinal)
 	if err != nil {
 		return "", err
 	}
-	prompt := renderClaudeMessagePointPrompt(session, msgs, ordinal)
+	prompt := renderClaudeMessagePointPrompt(session, before, msgs, complete, ordinal)
 	if err := os.WriteFile(path, []byte(prompt), 0o600); err != nil {
 		return "", err
 	}
@@ -410,6 +513,10 @@ func resumeLaunchCwd(agent, openerID, goos, cwd string) string {
 func detectTerminal(
 	cmd string, cwd string, tc config.TerminalConfig,
 ) (bin string, args []string, name string, err error) {
+	// The new terminal inherits this process's PATH, so pick up agents
+	// installed since start. A failed read leaves PATH as it was.
+	_ = pathenv.RefreshPath()
+
 	// Custom terminal mode — use the user-configured binary + args.
 	if tc.Mode == "custom" && tc.CustomBin != "" {
 		path, lookErr := exec.LookPath(tc.CustomBin)

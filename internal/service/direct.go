@@ -1,13 +1,16 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,8 +18,10 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/sessionwatch"
 	"go.kenn.io/agentsview/internal/signals"
@@ -617,6 +622,9 @@ func (b *directBackend) ToolCalls(
 	}
 	out := []ToolCall{}
 	for _, m := range msgs {
+		if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			continue
+		}
 		for _, tc := range m.ToolCalls {
 			out = append(out, ToolCall{
 				Ordinal:           m.Ordinal,
@@ -687,6 +695,9 @@ func (b *directBackend) Sync(
 	if err := ValidateUsageRefresh(in); err != nil {
 		return nil, err
 	}
+	if in.ID != "" && b.local.IsSessionTrashed(ctx, in.ID) {
+		return nil, syncTrashedError(in.ID)
+	}
 	if in.UsageRefresh {
 		if err := b.engine.TrySyncSessionWithSubagentsContext(ctx, in.ID); err != nil {
 			return nil, err
@@ -732,15 +743,10 @@ func (b *directBackend) Sync(
 		// nothing if the representative trace was deleted while the
 		// conversation lives on in a sibling. The single-session path keeps the
 		// conversation scope and follows it across sibling trace files.
-		if _, _, ok := parser.SplitVisualStudioCopilotVirtualPath(storedPath); ok {
-			if err := b.engine.SyncSingleSessionContext(
-				ctx, in.ID,
-			); err != nil {
-				return nil, err
-			}
-			return b.Get(ctx, in.ID)
-		}
-		if _, _, ok := parser.SplitWindsurfVirtualPath(storedPath); ok || strings.HasPrefix(storedPath, "archive://") {
+		// S3 objects also need the single-session reader: local path discovery skips them.
+		_, _, vsCopilot := parser.SplitVisualStudioCopilotVirtualPath(storedPath)
+		_, _, windsurf := parser.SplitWindsurfVirtualPath(storedPath)
+		if host != "" || strings.HasPrefix(storedPath, "archive://") || strings.HasPrefix(storedPath, "s3://") || vsCopilot || windsurf {
 			if err := b.engine.SyncSingleSessionContext(
 				ctx, in.ID,
 			); err != nil {
@@ -751,18 +757,34 @@ func (b *directBackend) Sync(
 		path = parser.ResolveSourceFilePath(storedPath)
 	}
 
-	_ = b.engine.SyncPathsContext(ctx, []string{path})
-
-	id := in.ID
-	if id == "" {
-		resolved, err := b.resolveSessionIDByPath(ctx, path)
+	sourcePath := path
+	if in.ID == "" {
+		var err error
+		path, sourcePath, err = b.resolveSyncPaths(ctx, path)
 		if err != nil {
 			return nil, err
 		}
-		id = resolved
-		return b.Get(ctx, id)
+		file, err := os.Open(sourcePath)
+		if errors.Is(err, fs.ErrPermission) {
+			return nil, err
+		}
+		if err == nil {
+			_ = file.Close()
+		}
+		syncErr := b.engine.SyncPathsContext(ctx, []string{sourcePath})
+		resolved, err := b.resolveSessionIDByPath(ctx, path)
+		if err != nil {
+			return nil, cmp.Or(syncErr, err)
+		}
+		detail, err := b.Get(ctx, resolved)
+		if err == nil && detail == nil {
+			return nil, syncTrashedError(resolved)
+		}
+		return detail, err
 	}
 
+	_ = b.engine.SyncPathsContext(ctx, []string{sourcePath})
+	id := in.ID
 	detail, err := b.Get(ctx, id)
 	if err != nil || detail != nil {
 		return detail, err
@@ -791,6 +813,25 @@ func (b *directBackend) Sync(
 		return nil, syncSessionNotFoundError(id)
 	}
 	return detail, nil
+}
+
+func (b *directBackend) resolveSyncPaths(ctx context.Context, path string) (sessionPath, sourcePath string, err error) {
+	if !filepath.IsAbs(path) {
+		return "", "", fmt.Errorf("sync: %w: %q is a relative path; use the file's absolute path on the server", ErrSessionNotFound, path)
+	}
+	path, err = pathutil.AbsoluteInputPath(path)
+	if err != nil {
+		return "", "", fmt.Errorf("sync: resolving path: %w", err)
+	}
+	sourcePath = parser.ResolveSourceFilePath(path)
+	plan, err := b.engine.PlanChangedPathsContext(ctx, []string{sourcePath})
+	if err != nil {
+		return "", "", fmt.Errorf("sync: classifying provider for path %q: %w", path, err)
+	}
+	if len(plan.Files) == 0 && len(plan.FallbackProviders) == 0 {
+		return "", "", fmt.Errorf("sync: %w: %q is not a session transcript in a configured agent folder", ErrSessionNotFound, path)
+	}
+	return path, sourcePath, nil
 }
 
 // syncUnindexed indexes a session the archive has never seen, such as one
@@ -822,7 +863,7 @@ func (b *directBackend) syncUnindexed(
 				}
 			}
 		}
-		return nil, syncSessionNotFoundError(candidate)
+		return nil, b.syncMissingError(ctx, candidate)
 	}
 	return nil, noFilePathError(id)
 }
@@ -831,8 +872,20 @@ func noFilePathError(id string) error {
 	return fmt.Errorf("sync: no file_path recorded for session %q: %w", id, ErrSessionNotFound)
 }
 
+func syncTrashedError(id string) error {
+	return fmt.Errorf("sync: %w: restore %q from Trash, then sync again", db.ErrSessionTrashed, id)
+}
+
 func syncSessionNotFoundError(id string) error {
 	return fmt.Errorf("sync: session %q was not found after sync: %w", id, ErrSessionNotFound)
+}
+
+// syncMissingError explains why a session is absent after its sync.
+func (b *directBackend) syncMissingError(ctx context.Context, id string) error {
+	if b.local.IsSessionTrashed(ctx, id) {
+		return syncTrashedError(id)
+	}
+	return syncSessionNotFoundError(id)
 }
 
 func isVibeSessionID(id string) bool {
@@ -917,7 +970,7 @@ func (b *directBackend) resolveCodexSessionIDByPath(
 	ctx context.Context, path string,
 ) (string, error) {
 	noSession := func() (string, error) {
-		return "", fmt.Errorf("sync: no session found for path %q", path)
+		return "", fmt.Errorf("sync: %w for path %q", ErrSessionNotFound, path)
 	}
 	uuid := parser.CodexSessionUUIDFromPath(path)
 	if uuid == "" {
@@ -940,7 +993,7 @@ func (b *directBackend) resolveCodexSessionIDByPath(
 		return noSession()
 	}
 	id := parser.CodexSourceKey(parser.AgentCodex, uuid)
-	session, err := b.db.GetSession(ctx, id)
+	session, err := b.db.GetSessionFull(ctx, id)
 	if err != nil {
 		return "", fmt.Errorf("sync: resolving Codex session for path %q: %w", path, err)
 	}
@@ -1235,7 +1288,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		return nil, err
 	}
 	useDefault := req.LeftDimension == "" && req.LeftValue == "" && req.RightDimension == "" && req.RightValue == ""
-	var sides *db.UsagePairwiseSides
+	var rankingResult db.DailyUsageResult
 	if req.FallbackToDefault && !useDefault {
 		if err := validatePairwiseDimension(req.LeftDimension, req.LeftValue, "left"); err != nil {
 			return nil, err
@@ -1255,11 +1308,10 @@ func (b *directBackend) UsagePairwiseComparison(
 		rankingFilter := base
 		rankingFilter.Breakdowns, rankingFilter.PairwiseSides = true, true
 		rankingFilter.SkipSessionCounts = true
-		rankingResult, err := b.db.GetDailyUsage(ctx, rankingFilter)
+		rankingResult, err = b.db.GetDailyUsage(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
 		}
-		sides = rankingResult.Pairwise
 		rankingPlanUsage, err := b.db.GetPlanUsageSessionCounts(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
@@ -1319,7 +1371,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		if dimension == "project" {
 			values = filter.ProjectFilterLabels()
 		}
-		if result, ok := sides.Side(dimension, values); ok {
+		if result, ok := rankingResult.Pairwise.Side(dimension, values); ok && !usagePairwiseSideUnpriced(rankingResult, dimension, values) && result.Totals.TotalCost.Microdollars != 0 {
 			return result, nil
 		}
 		return b.db.GetDailyUsage(ctx, filter)
@@ -1350,6 +1402,16 @@ func (b *directBackend) UsagePairwiseComparison(
 	out.Left.Dimension, out.Left.Value = req.LeftDimension, req.LeftValue
 	out.Right.Dimension, out.Right.Value = req.RightDimension, req.RightValue
 	return &out, nil
+}
+
+// usagePairwiseSideUnpriced reports whether a selected project has unpriced
+// usage. Ranked sides already mark unpriced models inexact.
+func usagePairwiseSideUnpriced(ranking db.DailyUsageResult, dimension string, values []string) bool {
+	return dimension == "project" && slices.ContainsFunc(ranking.Daily, func(day db.DailyUsageEntry) bool {
+		return slices.ContainsFunc(day.ProjectBreakdowns, func(p db.ProjectBreakdown) bool {
+			return p.Unpriced && slices.ContainsFunc(values, func(v string) bool { return export.SafeProjectDisplayLabel(v) == p.Project })
+		})
+	})
 }
 
 // maxContentSearchContext is the largest --context value SearchContent
@@ -1577,19 +1639,16 @@ func (b *directBackend) enrichContentContext(
 		}
 		group.Go(func() error {
 			anchor := m.Ordinal
-			revision := ""
+			var revision string
 			msgs, err := b.db.GetMessagesWindow(groupCtx, m.SessionID, db.MessageWindow{
-				Around: &anchor, Before: n, After: n, ObservedRevision: &revision,
+				Around: &anchor, Before: n, After: n, ExcludeSystem: excludeSystem, ObservedRevision: &revision,
 			})
 			if err != nil {
 				return fmt.Errorf("content search context: %w", err)
 			}
 			stale[i] = revision != m.TranscriptRevision
 			for _, msg := range msgs {
-				// The search's system filter covers its context too, so a
-				// caller that excluded hook output does not get it back as
-				// a neighbouring message.
-				if excludeSystem && (msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role)) {
+				if msg.SourceSubtype == parser.SourceSubtypeWithdrawn {
 					continue
 				}
 				if !reveal {

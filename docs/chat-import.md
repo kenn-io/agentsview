@@ -73,7 +73,15 @@ header, and select **Import conversations**.
 When the import finishes, the dialog shows a summary such as "5 conversations
 processed", with separate counts for new and updated conversations below it,
 plus unchanged and error counts when they are nonzero. The session list
-refreshes automatically.
+refreshes automatically. A Claude.ai conversation with an unreadable date or
+a field of the wrong type counts as an error, and the rest of the export still
+imports.
+
+Below the counts, the dialog lists each chat it couldn't import and why. If the
+file changes messages in the archived copy or has fewer of them, click
+**Replace** to import the file's copy and move the archived one to Trash. See
+[Replacing archived history](#replacing-archived-history). If a chat is in
+Trash, restore it, then import the file again.
 
 ## Sync Claude.ai chats
 
@@ -514,7 +522,9 @@ fields can change with any web app release.
 
 ## Importing via the CLI
 
-To import from the command line, run `agentsview source import`:
+`agentsview source import` sends the export path to the local service, starting it
+if needed. If you set `AGENTSVIEW_NO_DAEMON=1` and no service is running, the
+command imports directly.
 
 ```bash
 agentsview source import --type claude-ai ~/Downloads/claude-export.zip
@@ -605,16 +615,28 @@ You can safely re-import the same export file:
   and its zero-based occurrence among records sharing that timestamp. Inserting
   or reordering records with other timestamps does not change existing IDs.
   Content changes update the same session, and unchanged records are skipped.
+  AgentsView keeps the archived activity and reports `diverged` if the prompt
+  differs beyond whitespace. If another activity at the same second could be
+  the same one, AgentsView also refuses whitespace-only prompt changes and
+  added or changed answers, including whitespace-only changes. That other
+  activity is either archived with the same prompt or
+  permanently deleted, which leaves no prompt to compare. The `--replace` option
+  doesn't apply to Gemini Apps.
 
 Claude.ai and ChatGPT import results list each conversation that could not be
 imported under `refusals`, with its AgentsView session ID
 (`chatgpt:<conversation id>` or `claude-ai:<conversation uuid>`, the export ID
-with the provider prefix) and a reason:
+with the provider prefix), the name AgentsView shows for it (else the export's
+title), and a reason:
 
 - `diverged`: the export changes archived messages.
 - `shorter_export`: the export has fewer messages than the archive.
 - `trashed`: a Claude.ai or Gemini Apps session is in the trash. Restore it
   first. A trashed ChatGPT conversation stays a skip.
+- `unreadable`: a Claude.ai conversation has a missing or invalid created or
+  updated date, or a field of the wrong type, such as a number where the title
+  should be. Importing the same export again repeats this, even with
+  `--replace`.
 - `transient`: anything else. Importing again may work.
 
 For `diverged` or `shorter_export`, you can explicitly

@@ -25,6 +25,11 @@ shows:
 - How many times the file was edited.
 - When it was last edited, as a relative time.
 
+Some agents, such as Codex, record relative paths; AgentsView resolves these
+against the session's working folder, so a file edited by several agents in a
+project gets one row with its full path. Windows paths that differ only in
+letter case or slash direction also share a row.
+
 Files appear in order of their most recent edit. When two files were last
 touched in the same message, the later tool call ranks first, so the feed
 reflects the true order of changes.
@@ -42,8 +47,8 @@ If the edit changed after the list loaded, a notice appears instead. Select
 ## Filter and page
 
 Enter any part of a directory or filename in **Filter by file path**. The
-filter ignores case, so `CAFÉ` finds `café.md` in a local archive. It treats
-`%` and `_` as literal characters.
+filter ignores case, so `CAFÉ` finds `café.md`. In a local archive it also
+ignores accents. It treats `%` and `_` as literal characters.
 
 The feed honors the header's **project filter**. Pick a project to limit the
 feed to files in that project, or clear the filter to see files across all

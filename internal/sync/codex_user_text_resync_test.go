@@ -52,7 +52,7 @@ func TestCodexUserTextUpgradeReparsesUnchangedSource(t *testing.T) {
 			}}))
 			path := database.Path()
 			require.NoError(t, database.Close())
-			raw, err := sql.Open("sqlite3", path)
+			raw, err := sql.Open("agentsview_archive_sqlite3", path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, raw.Close()) })
 			_, err = raw.ExecContext(t.Context(), `UPDATE sessions SET first_message=?,message_count=1,user_message_count=1,data_version=? WHERE id=?`, stale, version, sessionID)

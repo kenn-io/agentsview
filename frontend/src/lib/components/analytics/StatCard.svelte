@@ -147,7 +147,7 @@
   /* Breakdowns such as "95 interactive / 79 subagents / 683 automated"
      wrap instead of hiding their last part. */
   :global(.stat-card.sub-two-lines) .card-sub {
-    white-space: normal;
+    white-space: pre-line;
   }
 
   .card-label {
