@@ -11,7 +11,8 @@ import (
 
 // rule is one secret detector. group selects a capture group as the
 // reported span (0 = whole match); validate optionally gates a match
-// (nil = always keep); mask renders the persisted/displayed redaction.
+// (nil = always keep); find, when set, replaces the plain search for re and
+// returns the reported spans; mask renders the persisted/displayed redaction.
 type rule struct {
 	name       string
 	confidence string
@@ -19,6 +20,7 @@ type rule struct {
 	re         *regexp.Regexp
 	group      int
 	validate   func(string) bool
+	find       func(string) []span
 	mask       func(string) string
 }
 
@@ -192,11 +194,10 @@ var rules = []rule{
 		name:       "high-entropy-assignment",
 		confidence: ConfidenceCandidate,
 		prefilters: []string{"=", ":"},
-		re: regexp.MustCompile(
-			`(?i)\b[a-z][a-z0-9_]{2,}\s*[=:]\s*['"]?([A-Za-z0-9+/_\-]{20,}={0,2})['"]?`),
-		group:    1,
-		validate: highEntropyValue,
-		mask:     func(s string) string { return maskKeepEnds(s, 0, 4) },
+		re:         assignmentRe,
+		group:      assignmentValueGroup,
+		find:       findAssignments,
+		mask:       func(s string) string { return maskKeepEnds(s, 0, 4) },
 	},
 }
 
@@ -686,7 +687,11 @@ func looksLikePEMHeaderStart(body string) bool {
 // binaries, so they must read as stale by value everywhere; a one-time
 // local migration could not invalidate either case.
 //
-// v8: scan decoded JSON strings in tool inputs.
+// v8: scan decoded JSON strings in tool inputs. The high-entropy-assignment
+// rule later learned to read past a label and to read quoted JSON names. Its
+// new pattern changes RulesVersion by itself. The constant stayed, because it
+// is also part of DefiniteRulesVersion: a bump would mark every inline scan
+// stale and hide its findings, although the definite rules did not change.
 const rulesAlgorithmVersion = 8
 
 // Verify reports whether the named rule still produces a finding at exactly
@@ -753,7 +758,7 @@ func ActiveRulesVersions() []string {
 // at rulesAlgorithmVersion = 5 through 8. A later binary whose rules differ may
 // replace their findings and loses none. A scan backfill skips the stamp this
 // binary writes, so listing it here changes nothing until the rules change.
-// Append the new full and definite hashes whenever the rules change; the
+// Append each hash that changes whenever the rules change; the
 // shipped-stamp test fails until they are listed.
 var supersededRulesVersions = []string{
 	// v5 full, then definite.
@@ -768,6 +773,8 @@ var supersededRulesVersions = []string{
 	// v8 full, then definite.
 	"b4672efd2bc98e33fc67385507c51c8656132262c0ec1da9d94ae7338bd465d7",
 	"68bf10b56b223616017078acbaa6de5944757ebf0e2f5f207efe89abd5b83bae",
+	// v8 full with labels and quoted JSON names in high-entropy-assignment.
+	"5852df43bd5c7cbcbbaa4c5bb693e58618f9ce2a98ceb5c1e912209096452520",
 }
 
 // ReplaceableRulesVersions are the stamps whose findings a full scan may
