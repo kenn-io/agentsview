@@ -434,19 +434,21 @@ func ensureFreshData(
 	log.SetOutput(io.Discard)
 	defer log.SetOutput(origLog)
 
+	engineCfg := sync.EngineConfig{
+		AgentDirs:               appCfg.AgentDirs,
+		SourceMachines:          appCfg.SourceMachines,
+		SourceIdentities:        appCfg.SourceIdentities,
+		ProviderMetadata:        appCfg.ProviderMetadata,
+		DisabledAgents:          appCfg.DisabledAgents,
+		IncludeCwdPrefixes:      appCfg.SyncIncludeCwdPrefixes,
+		ScanProtectedPaths:      appCfg.ScanProtectedPaths,
+		Machine:                 appCfg.LocalSessionMachine(),
+		BlockedResultCategories: appCfg.ResultContentBlockedCategories,
+		ArchiveContent:          appCfg.ArchiveContent,
+		NoTrailerScan:           appCfg.NoTrailerScan,
+	}
 	if database.NeedsResync() {
-		engine := sync.NewEngine(ctx, database, sync.EngineConfig{
-			AgentDirs:          appCfg.AgentDirs,
-			SourceMachines:     appCfg.SourceMachines,
-			SourceIdentities:   appCfg.SourceIdentities,
-			ProviderMetadata:   appCfg.ProviderMetadata,
-			DisabledAgents:     appCfg.DisabledAgents,
-			IncludeCwdPrefixes: appCfg.SyncIncludeCwdPrefixes,
-			ScanProtectedPaths: appCfg.ScanProtectedPaths,
-			Machine:            appCfg.LocalSessionMachine(),
-			ArchiveContent:     appCfg.ArchiveContent,
-			NoTrailerScan:      appCfg.NoTrailerScan,
-		})
+		engine := sync.NewEngine(ctx, database, engineCfg)
 		defer engine.Close()
 		fmt.Fprintln(os.Stderr,
 			"Data version changed, running full resync...")
@@ -476,18 +478,7 @@ func ensureFreshData(
 		return
 	}
 
-	engine := sync.NewEngine(ctx, database, sync.EngineConfig{
-		AgentDirs:          appCfg.AgentDirs,
-		SourceMachines:     appCfg.SourceMachines,
-		SourceIdentities:   appCfg.SourceIdentities,
-		ProviderMetadata:   appCfg.ProviderMetadata,
-		DisabledAgents:     appCfg.DisabledAgents,
-		IncludeCwdPrefixes: appCfg.SyncIncludeCwdPrefixes,
-		ScanProtectedPaths: appCfg.ScanProtectedPaths,
-		Machine:            appCfg.LocalSessionMachine(),
-		ArchiveContent:     appCfg.ArchiveContent,
-		NoTrailerScan:      appCfg.NoTrailerScan,
-	})
+	engine := sync.NewEngine(ctx, database, engineCfg)
 	defer engine.Close()
 
 	since := engine.LastSyncStartedAt(ctx)
