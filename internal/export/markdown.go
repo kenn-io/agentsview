@@ -9,9 +9,17 @@ import (
 	"github.com/yuin/goldmark/v2/parser"
 )
 
+// Batch only lines where no < can fall inside a code span.
+const (
+	mdSimpleSpan = `(?:\x60[^\x60<~\n]+\x60)`
+	mdLineStart  = `(?:[^ \t\x60~\\\n]|\\[^\x60~\n])`
+	mdLineChar   = `(?:[^\x60~\\\n]|\\[^\x60~\n])`
+	mdHTMLLine   = `[ \t]*(?:` + mdLineStart + mdSimpleSpan + `?|` + mdSimpleSpan + `)(?:` + mdLineChar + mdSimpleSpan + `?)*`
+)
+
 var (
 	mdExportTagRe = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|arguments|tool_body|tool_result)(?:[\s>]|/>|$))`)
-	mdHTMLLinesRe = regexp.MustCompile(`^(?:[^\x60~\n]*[^ \t\x60~\n][^\x60~\n]*(?:\n|$))+`)
+	mdHTMLLinesRe = regexp.MustCompile(`^(?:` + mdHTMLLine + `(?:\n|$))+`)
 	mdMarkupRe    = regexp.MustCompile("<|```|~~~")
 	mdLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 	mdParser      = parser.New(parser.WithExtensions(extension.NewTableParser()))

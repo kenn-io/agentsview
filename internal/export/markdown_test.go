@@ -34,3 +34,14 @@ func TestEscapeMarkdownHTMLConsecutiveTags(t *testing.T) {
 	got, _ := escapeMarkdownHTML("<div>\n<li>item</li>\n</div>\nRun `cat < in.txt`")
 	assert.Equal(t, "&lt;div>\n&lt;li>item&lt;/li>\n&lt;/div>\nRun `cat < in.txt`", got)
 }
+
+func TestEscapeMarkdownHTMLConsecutiveTagsWithCode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ input, want string }{
+		{"<li>`x`</li>\n<li>`y`</li>", "&lt;li>`x`&lt;/li>\n&lt;li>`y`&lt;/li>"},
+		{"<p>Run `x`</p>\n\n<p>Run `y`</p>", "&lt;p>Run `x`&lt;/p>\n\n&lt;p>Run `y`&lt;/p>"},
+	} {
+		got, _ := escapeMarkdownHTML(tc.input)
+		assert.Equal(t, tc.want, got, "one pass over %q", tc.input)
+	}
+}
