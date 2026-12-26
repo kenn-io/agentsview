@@ -99,7 +99,8 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 		if !rawSessionTotalGrew(short.SessionTotal, long.SessionTotal) {
 			if rawSessionTotalGrew(long.SessionTotal, short.SessionTotal) ||
 				shortInferred != longInferred ||
-				rawNormalizationBlocks(short.Session, long.Session) {
+				(rawNormalizationBlocks(short.Session, long.Session) &&
+					!rawClaudeOutputCorrection(short, long)) {
 				return false, nil
 			}
 			sameTotalEqualLength = true
@@ -108,6 +109,13 @@ func rawTranscriptPrefix(short, long ingest.PreparedSession) (bool, error) {
 	// An empty transcript cannot prove it is a prefix of a longer capture.
 	if len(short.Messages) == 0 && !sameTotalEqualLength {
 		return false, nil
+	}
+	if sameTotalEqualLength && rawClaudeOutputCorrection(short, long) {
+		// Compare the totals the messages support; the stored aggregate only
+		// records which capture predates the split-response correction.
+		total, _ := retainedClaudeOutputTotal(short.Messages)
+		short.Session.TotalOutputTokens, long.Session.TotalOutputTokens = total, total
+		short.Session.HasTotalOutputTokens, long.Session.HasTotalOutputTokens = true, true
 	}
 	long.Messages = long.Messages[:len(short.Messages)]
 	long.UsageEvents = long.UsageEvents[:len(short.UsageEvents)]
@@ -169,6 +177,26 @@ func rawNormalizationBlocks(short, long db.Session) bool {
 	rank, longRank := rawAutomationNormalizationRank(short), rawAutomationNormalizationRank(long)
 	return rank > longRank || rank == longRank &&
 		short.SourceVersion == long.SourceVersion && short.TranscriptFidelity == long.TranscriptFidelity
+}
+
+// rawClaudeOutputCorrection reports whether short stores an output total its
+// messages do not support while long stores the total those messages derive.
+// A capture kept before db.ClaudeSplitResponseDataVersion is a stale reading
+// of the corrected capture, not a conflicting revision: it extends the
+// corrected one and never the other way round.
+func rawClaudeOutputCorrection(short, long ingest.PreparedSession) bool {
+	s, l := short.Session, long.Session
+	if !isClaudeSplitResponseAgent(s.Agent) || s.Agent != l.Agent ||
+		!s.HasTotalOutputTokens || !l.HasTotalOutputTokens ||
+		s.TotalOutputTokens == l.TotalOutputTokens {
+		return false
+	}
+	shortDerived, hasShort := retainedClaudeOutputTotal(short.Messages)
+	longDerived, hasLong := retainedClaudeOutputTotal(long.Messages)
+	if !hasShort || !hasLong || shortDerived != longDerived {
+		return false
+	}
+	return s.TotalOutputTokens != shortDerived && l.TotalOutputTokens == longDerived
 }
 
 // rawSessionTotalGrew reports whether next is a later cumulative snapshot of

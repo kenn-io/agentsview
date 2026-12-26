@@ -198,6 +198,7 @@ func (h *HostedStore) GetChildSessionsForUsage(
 					`SELECT DISTINCT target.session_id, own_session.id, own_session.relationship_type, own_session.agent,
 						own_session.user_message_count, own_session.total_output_tokens, own_session.peak_context_tokens,
 						own_session.has_total_output_tokens, own_session.has_peak_context_tokens,
+						own_session.data_version,
 						COALESCE(own_session.started_at, own_session.created_at) AS sort_at
 					`+hostedLinkFromSQL+`
 					  AND e.kind = 'parent'
@@ -222,6 +223,7 @@ func (h *HostedStore) GetChildSessionsForUsage(
 						&child.PeakContextTokens,
 						&child.HasTotalOutputTokens,
 						&child.HasPeakContextTokens,
+						&child.DataVersion,
 						&sortAt,
 					); err != nil {
 						return err

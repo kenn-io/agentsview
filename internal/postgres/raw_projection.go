@@ -152,7 +152,7 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 	changed := false
 	derivedChanged := false
 	fresh := make(map[string][]byte)
-	dialogueChanges := make([]string, 0)
+	dialogueChanges := make(map[string]int)
 	for _, group := range ordered {
 		c, ok := candidates[group]
 		if !ok {
@@ -288,13 +288,13 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 			}
 			changed = changed || provChanged
 		}
-		dialogueChanged, err := syncRawDialogue(ctx, tx, sessionID, prepared.Messages)
+		dialogueChanged, priorVersion, err := syncRawDialogue(ctx, tx, sessionID, prepared.Messages)
 		if err != nil {
 			return err
 		}
 		derivedChanged = derivedChanged || dialogueChanged
 		if dialogueChanged {
-			dialogueChanges = append(dialogueChanges, sessionID)
+			dialogueChanges[sessionID] = priorVersion
 		}
 		visibleChange, err := publishRawRecency(ctx, tx, sessionID, prepared.Signals)
 		if err != nil {

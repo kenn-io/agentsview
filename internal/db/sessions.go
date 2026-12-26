@@ -2152,23 +2152,25 @@ func (db *DB) UpsertSession(ctx context.Context, s Session) error {
 }
 
 // UpsertSessionPendingContent inserts or updates the session row without
-// clearing source-missing state. Full content writers call
-// ClearSessionSourceMissing only after every required dependent write lands.
-// The returned bool reports whether the row was source-missing before the
-// upsert, so callers can replace rather than append its retained content.
+// clearing source-missing state or advancing its stored output totals. Full
+// content writers call FinalizeSessionUsageAndDataVersion to publish those
+// totals with the parser data_version, and ClearSessionSourceMissing only
+// after every required dependent write lands. The returned bool reports
+// whether the row was source-missing before the upsert, so callers can
+// replace rather than append its retained content.
 func (db *DB) UpsertSessionPendingContent(ctx context.Context, s Session) (bool, error) {
-	result, err := db.upsertSessionWithOptions(ctx, s, false, true)
+	result, err := db.upsertSessionWithOptions(ctx, s, false, true, true)
 	return result.sourceMissing, err
 }
 
 func (db *DB) upsertSession(ctx context.Context,
 	s Session, reviveSourceMissing bool,
 ) (sessionUpsertResult, error) {
-	return db.upsertSessionWithOptions(ctx, s, reviveSourceMissing, false)
+	return db.upsertSessionWithOptions(ctx, s, reviveSourceMissing, false, false)
 }
 
 func (db *DB) upsertSessionWithOptions(ctx context.Context,
-	s Session, reviveSourceMissing, preserveSnapshotBranch bool,
+	s Session, reviveSourceMissing, preserveSnapshotBranch, preserveUsageTotals bool,
 ) (sessionUpsertResult, error) {
 	s = db.sessionForStorage(s)
 	db.mu.Lock()
@@ -2187,7 +2189,7 @@ func (db *DB) upsertSessionWithOptions(ctx context.Context,
 			return sessionUpsertResult{}, err
 		}
 	}
-	result, err := db.upsertSessionTx(ctx, tx, s, reviveSourceMissing)
+	result, err := db.upsertSessionTx(ctx, tx, s, reviveSourceMissing, preserveUsageTotals)
 	if err != nil {
 		return result, err
 	}
@@ -2197,12 +2199,12 @@ func (db *DB) upsertSessionWithOptions(ctx context.Context,
 	return result, nil
 }
 
-func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, reviveSourceMissing bool) (sessionUpsertResult, error) {
+func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, reviveSourceMissing, preserveUsageTotals bool) (sessionUpsertResult, error) {
 	if err := db.checkArchiveSessionProvenanceTx(ctx, tx, SessionBatchWrite{Session: s}); err != nil {
 		return sessionUpsertResult{}, err
 	}
 
-	result, err := upsertSessionExec(ctx, tx, s, reviveSourceMissing)
+	result, err := upsertSessionExec(ctx, tx, s, reviveSourceMissing, preserveUsageTotals)
 	if err == nil && s.BumpLocalModifiedAt {
 		_, err = tx.ExecContext(ctx, bumpLocalModifiedAtSQL, s.ID)
 	}
@@ -2240,7 +2242,7 @@ func upsertSessionExec(
 	ctx context.Context,
 	tx sessionWriter,
 	s Session,
-	reviveSourceMissing bool,
+	reviveSourceMissing, preserveUsageTotals bool,
 ) (sessionUpsertResult, error) {
 	if _, err := ValidateAndSanitizeContext(ctx, &s, nil, nil); err != nil {
 		return sessionUpsertResult{}, err
@@ -2315,6 +2317,24 @@ func upsertSessionExec(
 	}
 	result.sourceMissing = sourceMissingAt.Valid
 
+	if preserveUsageTotals {
+		// Pending-content writes publish their output totals together with
+		// data_version in FinalizeSessionUsageAndDataVersion. Keep the stored
+		// values here so an interrupted write cannot pair a new total with an
+		// old parser version. A new row starts at zero until that commit.
+		storedTotal, storedHasTotal := 0, false
+		err := tx.QueryRowContext(ctx,
+			`SELECT total_output_tokens, has_total_output_tokens
+			 FROM sessions WHERE id = ?`, s.ID,
+		).Scan(&storedTotal, &storedHasTotal)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return sessionUpsertResult{},
+				fmt.Errorf("reading stored output total for %s: %w", s.ID, err)
+		}
+		s.TotalOutputTokens = storedTotal
+		s.HasTotalOutputTokens = storedHasTotal
+	}
+
 	// data_version is intentionally NOT advanced here. The
 	// caller must call SetSessionDataVersion only after the
 	// associated message rewrite succeeds, so a transient
@@ -2333,6 +2353,21 @@ func upsertSessionExec(
 	if err != nil {
 		return sessionUpsertResult{},
 			fmt.Errorf("upserting session %s: %w", s.ID, err)
+	}
+	if preserveUsageTotals {
+		// Hold the session one version below current until the caller commits
+		// the parsed totals with data_version. The pending row already carries
+		// the new file metadata, so without this an ordinary sync would skip
+		// the changed file and keep the previous totals after a failed write.
+		// Older versions stay as they are (MIN), so a pre-fix session keeps
+		// marking itself stale.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE sessions SET data_version = MIN(data_version, ?) WHERE id = ?`,
+			max(CurrentDataVersion()-1, 0), s.ID,
+		); err != nil {
+			return sessionUpsertResult{},
+				fmt.Errorf("marking pending usage session %s for retry: %w", s.ID, err)
+		}
 	}
 	parentChanged := !nullableStringEqual(previousParent, s.ParentSessionID)
 	var linked int
@@ -2415,7 +2450,7 @@ var childUsageBatchSize = maxSQLVars
 
 const childUsageCols = `id, parent_session_id, relationship_type, agent,
 	user_message_count, total_output_tokens, peak_context_tokens,
-	has_total_output_tokens, has_peak_context_tokens`
+	has_total_output_tokens, has_peak_context_tokens, data_version`
 
 // GetChildSessions returns sessions whose parent_session_id
 // matches the given parentID, ordered by started_at ascending.
@@ -2473,6 +2508,7 @@ func (db *DB) GetChildSessionsForUsage(
 				&child.PeakContextTokens,
 				&child.HasTotalOutputTokens,
 				&child.HasPeakContextTokens,
+				&child.DataVersion,
 			); err != nil {
 				return fmt.Errorf("scanning child session for usage: %w", err)
 			}
@@ -3638,8 +3674,10 @@ func (db *DB) SetSessionDataVersionsContext(
 	return db.setSessionDataVersions(ctx, ids, version, true)
 }
 
-// SetExistingSessionDataVersions atomically stamps every listed session that
-// already exists, ignoring IDs that have not been inserted yet.
+// SetExistingSessionDataVersions atomically caps the data version of every
+// listed session that already exists, ignoring IDs that have not been inserted
+// yet. A session stored below version keeps its version: its stored totals were
+// read under that version until a parse succeeds and promotes it.
 func (db *DB) SetExistingSessionDataVersions(
 	ctx context.Context, ids []string, version int,
 ) error {
@@ -3663,15 +3701,20 @@ func (db *DB) setSessionDataVersions(
 		return fmt.Errorf("beginning data version update: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	for _, id := range ids {
-		result, err := tx.ExecContext(
-			ctx,
-			`UPDATE sessions SET
+	// Staging caps the version at the existing one: a session stored before
+	// the staged version must not be read as parsed by it if the write fails.
+	updateSQL := `UPDATE sessions SET
 				data_version = ?,
 				local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-			 WHERE id = ?`,
-			version, id,
-		)
+			 WHERE id = ?`
+	if !requireAll {
+		updateSQL = `UPDATE sessions SET
+				data_version = MIN(data_version, ?),
+				local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			 WHERE id = ?`
+	}
+	for _, id := range ids {
+		result, err := tx.ExecContext(ctx, updateSQL, version, id)
 		if err != nil {
 			return fmt.Errorf(
 				"setting data_version for %s: %w", id, err,
@@ -4097,16 +4140,23 @@ func updateSessionIncrementalTx(ctx context.Context,
 }
 
 // messageRangeTotals is what the rows at or after one ordinal contribute
-// to a session's message-derived aggregates. The expressions mirror
+// to a session's message-derived aggregates. The plain expressions mirror
 // ingest.ApplySessionMessageDerivedFieldsContext and
-// ingest.MessageTokenTotalsContext; keep them in step.
+// ingest.MessageTokenTotalsContext; Claude output is grouped per response
+// so a response split across the range still counts once.
+type claudeResponseKey struct {
+	messageID string
+	requestID string
+}
+
 type messageRangeTotals struct {
-	count        int
-	userCount    int
-	outputTokens int64
-	hasOutput    bool
-	peakContext  int64
-	hasContext   bool
+	count             int
+	userCount         int
+	plainOutputTokens int64
+	claudeOutput      map[claudeResponseKey]int64
+	hasOutput         bool
+	peakContext       int64
+	hasContext        bool
 }
 
 func messageRangeTotalsTx(ctx context.Context,
@@ -4118,7 +4168,7 @@ func messageRangeTotalsTx(ctx context.Context,
 			COALESCE(SUM(role = 'user' AND is_system = 0
 				AND source_subtype <> 'tool_result'), 0),
 			COALESCE(SUM(CASE WHEN has_output_tokens != 0
-				THEN output_tokens ELSE 0 END), 0),
+				AND claude_message_id = '' THEN output_tokens ELSE 0 END), 0),
 			COALESCE(MAX(has_output_tokens != 0), 0),
 			COALESCE(MAX(CASE WHEN has_context_tokens != 0
 				THEN context_tokens END), 0),
@@ -4126,7 +4176,7 @@ func messageRangeTotalsTx(ctx context.Context,
 		FROM messages
 		WHERE session_id = ? AND ordinal >= ?`,
 		sessionID, fromOrdinal,
-	).Scan(&t.count, &t.userCount, &t.outputTokens,
+	).Scan(&t.count, &t.userCount, &t.plainOutputTokens,
 		&t.hasOutput, &t.peakContext, &t.hasContext)
 	if err != nil {
 		return messageRangeTotals{}, fmt.Errorf(
@@ -4134,14 +4184,153 @@ func messageRangeTotalsTx(ctx context.Context,
 			sessionID, fromOrdinal, err,
 		)
 	}
+	if t.hasOutput {
+		t.claudeOutput, err = messageRangeClaudeOutputTx(ctx, tx, sessionID, fromOrdinal)
+		if err != nil {
+			return messageRangeTotals{}, err
+		}
+	}
 	return t, nil
+}
+
+// messageRangeClaudeOutputTx returns the largest output count for each
+// Claude response wholly or partly inside the replaced range.
+func messageRangeClaudeOutputTx(ctx context.Context,
+	tx *sql.Tx, sessionID string, fromOrdinal int,
+) (map[claudeResponseKey]int64, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT claude_message_id, claude_request_id, MAX(output_tokens)
+		FROM messages
+		WHERE session_id = ? AND ordinal >= ? AND has_output_tokens != 0
+			AND claude_message_id <> ''
+		GROUP BY claude_message_id, claude_request_id`,
+		sessionID, fromOrdinal,
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"totaling Claude responses of %s from ordinal %d: %w",
+			sessionID, fromOrdinal, err,
+		)
+	}
+	defer rows.Close()
+	out := make(map[claudeResponseKey]int64)
+	for rows.Next() {
+		var key claudeResponseKey
+		var output int64
+		if err := rows.Scan(&key.messageID, &key.requestID, &output); err != nil {
+			return nil, fmt.Errorf(
+				"scanning Claude response totals of %s: %w", sessionID, err,
+			)
+		}
+		out[key] = output
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf(
+			"iterating Claude response totals of %s: %w", sessionID, err,
+		)
+	}
+	return out, nil
+}
+
+// claudeOutputBeforeOrdinalSelect and claudeOutputBeforeOrdinalGroup frame
+// the lookup of stored output counts for the affected Claude responses before
+// the replaced range, seeking them through idx_messages_claude_output.
+const claudeOutputBeforeOrdinalSelect = `SELECT claude_message_id, claude_request_id, MAX(output_tokens)
+			FROM messages
+			WHERE session_id = ? AND ordinal < ? AND has_output_tokens != 0
+				AND claude_message_id IN `
+
+const claudeOutputBeforeOrdinalGroup = `
+			GROUP BY claude_message_id, claude_request_id`
+
+// claudeOutputBeforeOrdinalTx returns the largest output count for the
+// affected Claude responses among the rows before the replaced range.
+func claudeOutputBeforeOrdinalTx(ctx context.Context,
+	tx *sql.Tx, sessionID string, beforeOrdinal int,
+	keys map[claudeResponseKey]int64,
+) (map[claudeResponseKey]int64, error) {
+	out := make(map[claudeResponseKey]int64)
+	if len(keys) == 0 {
+		return out, nil
+	}
+	unique := make(map[string]struct{}, len(keys))
+	for key := range keys {
+		unique[key.messageID] = struct{}{}
+	}
+	ids := make([]string, 0, len(unique))
+	for id := range unique {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for start := 0; start < len(ids); start += maxSQLVars / 2 {
+		end := min(start+maxSQLVars/2, len(ids))
+		err := func() error {
+			ph, args := InPlaceholders(ids[start:end])
+			query := claudeOutputBeforeOrdinalSelect + ph + claudeOutputBeforeOrdinalGroup
+			args = append([]any{sessionID, beforeOrdinal}, args...)
+			rows, err := tx.QueryContext(ctx, query, args...)
+			if err != nil {
+				return fmt.Errorf(
+					"reading Claude response totals before %d of %s: %w",
+					beforeOrdinal, sessionID, err,
+				)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var key claudeResponseKey
+				var output int64
+				if err := rows.Scan(&key.messageID, &key.requestID, &output); err != nil {
+					return fmt.Errorf(
+						"scanning Claude response totals before %d of %s: %w",
+						beforeOrdinal, sessionID, err,
+					)
+				}
+				if _, ok := keys[key]; ok {
+					out[key] = output
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf(
+					"iterating Claude response totals before %d of %s: %w",
+					beforeOrdinal, sessionID, err,
+				)
+			}
+			return nil
+		}()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// messageRangeOutputDelta adjusts a session total by the replaced range,
+// counting a Claude response once across the replacement boundary.
+func messageRangeOutputDelta(
+	removed, added messageRangeTotals, before map[claudeResponseKey]int64,
+) int64 {
+	delta := added.plainOutputTokens - removed.plainOutputTokens
+	keys := make(map[claudeResponseKey]struct{}, len(removed.claudeOutput)+len(added.claudeOutput))
+	for key := range removed.claudeOutput {
+		keys[key] = struct{}{}
+	}
+	for key := range added.claudeOutput {
+		keys[key] = struct{}{}
+	}
+	for key := range keys {
+		b := before[key]
+		delta += max(b, added.claudeOutput[key]) - max(b, removed.claudeOutput[key])
+	}
+	return delta
 }
 
 // replaceSessionIncrementalTx advances the file cursor after a ranged
 // replacement and adjusts the session aggregates by the difference
 // between the removed and inserted rows, so the write reads only the
-// replaced range. Counts and output tokens are sums and adjust exactly.
-// The peak and presence flags are maxima: they adjust exactly unless the
+// replaced range. Counts adjust as sums. Output tokens count a Claude
+// response once across the replacement boundary, so the previous total's
+// per-response maximum is compared with the inserted rows' maximum. The
+// peak and presence flags are maxima: they adjust exactly unless the
 // removed rows held a maximum the inserted rows no longer reach, and only
 // then are they recomputed from every stored row.
 func replaceSessionIncrementalTx(ctx context.Context,
@@ -4153,6 +4342,22 @@ func replaceSessionIncrementalTx(ctx context.Context,
 		return err
 	}
 	recomputeOutput := removed.hasOutput && !added.hasOutput
+	var before map[claudeResponseKey]int64
+	if len(removed.claudeOutput)+len(added.claudeOutput) > 0 {
+		affected := make(map[claudeResponseKey]int64, len(removed.claudeOutput)+len(added.claudeOutput))
+		for key := range removed.claudeOutput {
+			affected[key] = 0
+		}
+		for key := range added.claudeOutput {
+			affected[key] = 0
+		}
+		before, err = claudeOutputBeforeOrdinalTx(
+			ctx, tx, id, *update.ReplaceFromOrdinal, affected)
+		if err != nil {
+			return err
+		}
+	}
+	outputDelta := messageRangeOutputDelta(removed, added, before)
 	recomputePeak := removed.hasContext &&
 		(!added.hasContext || added.peakContext < removed.peakContext)
 	var lastEntryUUID any
@@ -4164,7 +4369,7 @@ func replaceSessionIncrementalTx(ctx context.Context,
 			ended_at = COALESCE(?, ended_at),
 			message_count = message_count - ? + ?,
 			user_message_count = user_message_count - ? + ?,
-			total_output_tokens = total_output_tokens - ? + ?,
+			total_output_tokens = total_output_tokens + ?,
 			has_total_output_tokens = CASE WHEN ? THEN (
 				SELECT COALESCE(MAX(has_output_tokens != 0), 0)
 				FROM messages WHERE session_id = ?
@@ -4188,7 +4393,7 @@ func replaceSessionIncrementalTx(ctx context.Context,
 		update.EndedAt,
 		removed.count, added.count,
 		removed.userCount, added.userCount,
-		removed.outputTokens, added.outputTokens,
+		outputDelta,
 		recomputeOutput, id, added.hasOutput,
 		recomputePeak, id, added.peakContext,
 		recomputePeak, id, added.hasContext,
@@ -7380,10 +7585,15 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 		return nil, err
 	}
 	for _, id := range ids {
+		// Cap the version instead of overwriting it. Any version below
+		// CurrentDataVersion marks the row stale for a reparse, but a session
+		// parsed before a counting change (such as Claude split responses at
+		// ClaudeSplitResponseDataVersion) must keep its older version so usage
+		// readers still correct the totals it stored.
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE sessions
 			 SET deleted_at = NULL,
-				 data_version = ?,
+				 data_version = MIN(data_version, ?),
 				 local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 			 WHERE id = ?`,
 			max(CurrentDataVersion()-1, 0), id,

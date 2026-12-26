@@ -1253,6 +1253,39 @@ func TestDeferredConversationUsageKeyRewrites(t *testing.T) {
 	})
 }
 
+func TestClaudeOutputIndexDeferredOnUpgrade(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "sessions.db")
+	d, err := Open(ctx, path)
+	require.NoError(t, err)
+	require.NoError(t, d.UpsertSession(ctx, Session{ID: "a", Project: "p", Machine: "m", Agent: "claude"}))
+	var done int
+	require.NoError(t, d.getWriter().QueryRowContext(ctx,
+		`SELECT value FROM stats WHERE key = ?`, deferredMaintenanceStatsKey).Scan(&done))
+	require.Equal(t, 1, done)
+	_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_messages_claude_output`)
+	require.NoError(t, err)
+	_, err = d.getWriter().ExecContext(ctx, `DROP INDEX idx_messages_claude_snapshot`)
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+
+	daemon, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, daemon.Close()) })
+	var count int
+	indexCount := func(name string) int {
+		require.NoError(t, daemon.getReader().QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, name).Scan(&count))
+		return count
+	}
+	require.Zero(t, indexCount("idx_messages_claude_output"))
+	require.Zero(t, indexCount("idx_messages_claude_snapshot"))
+	require.True(t, daemon.DeferredMaintenancePending())
+	require.NoError(t, daemon.RunDeferredMaintenance(ctx))
+	require.Equal(t, 1, indexCount("idx_messages_claude_output"))
+	require.Equal(t, 1, indexCount("idx_messages_claude_snapshot"))
+	require.False(t, daemon.DeferredMaintenancePending())
+}
+
 func TestSourceFreshnessIndexDeferredOnUpgrade(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

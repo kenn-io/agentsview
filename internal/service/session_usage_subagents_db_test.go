@@ -92,6 +92,7 @@ func seedSubagentSession(
 		s.TotalOutputTokens = outputTokens
 		s.HasTotalOutputTokens = true
 	})
+	require.NoError(t, d.SetSessionDataVersion(t.Context(), id, db.CurrentDataVersion()))
 }
 
 func usageMessage(
@@ -500,9 +501,10 @@ func TestSessionUsageWithSubagentsDeductsStreamingSnapshotsOnce(t *testing.T) {
 	parentID := "claude:streaming-parent"
 	childID := "agent-streaming-child"
 	parent := parentID
-	// The stored total includes the partial 5-token snapshot, the complete
-	// 500-token snapshot, and the 200 output-only tokens.
-	seedSubagentSession(t, d, parentID, nil, "", 705)
+	// The parser stores the response once, keeping the complete 500-token
+	// snapshot over the partial 5-token one, plus the 200 output-only
+	// tokens.
+	seedSubagentSession(t, d, parentID, nil, "", 700)
 	seedSubagentSession(t, d, childID, &parent, "subagent", 100)
 
 	partial := usageMessage(
@@ -753,4 +755,28 @@ func TestSessionUsageWithSubagentsCountsTokenlessChildTurns(t *testing.T) {
 	require.NotNil(t, got.PlanUsage)
 	assert.Equal(t, &db.CaptureCoverageView{LastCaptureAt: "2026-05-20T10:00:00Z", UncapturedTurns: 2},
 		got.PlanUsage.CaptureCoverageView(), "the child's two turns were never captured")
+}
+
+// TestSessionUsageWithSubagentsLegacySplitResponseUsesRawBaseline keeps an
+// older session's stored total from adding its duplicate snapshot back into
+// the combined output. The stored total still contains both cumulative
+// snapshots; only the rowless part above the raw row sum is a residual.
+func TestSessionUsageWithSubagentsLegacySplitResponseUsesRawBaseline(t *testing.T) {
+	d := dbtest.OpenTestDB(t)
+	ctx := t.Context()
+	parentID := "claude:legacy-split-parent"
+	childID := "agent-legacy-split-child"
+	parent := parentID
+	seedSubagentSession(t, d, parentID, nil, "", 925)
+	require.NoError(t, d.SetSessionDataVersion(ctx, parentID, db.ClaudeSplitResponseDataVersion-1))
+	seedSubagentSession(t, d, childID, &parent, "subagent", 10)
+	dbtest.SeedMessages(t, d,
+		usageMessage(parentID, 0, "10:00:00", "m-split", 1000, 460),
+		usageMessage(parentID, 1, "10:01:00", "m-split", 1000, 465),
+		usageMessage(childID, 0, "10:02:00", "m-child", 500, 10),
+	)
+	got, err := service.SessionUsageWithSubagents(ctx, d, parentID, true)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, 475, got.TotalOutputTokens)
 }

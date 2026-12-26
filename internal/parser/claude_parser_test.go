@@ -3478,3 +3478,61 @@ func TestClaudeTypedSkill(t *testing.T) {
 		})
 	}
 }
+
+// A tool result can sit between two assistant records of one response:
+// both records share message.id and requestId and repeat the response's
+// cumulative usage. The session output total counts that response once,
+// keeping the largest record the way the usage queries do.
+func TestParseClaudeSession_ToolResultSplitResponseCountsOutputOnce(
+	t *testing.T,
+) {
+	t.Parallel()
+	for _, requestID := range []string{"req_1", ""} {
+		name := "without requestId"
+		if requestID != "" {
+			name = "with requestId"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			request := ""
+			if requestID != "" {
+				request = `,"requestId":"` + requestID + `"`
+			}
+			toolChunk := func(uuid, parent, ts, toolID string, output int) string {
+				return `{"type":"assistant","timestamp":"` + ts +
+					`","uuid":"` + uuid + `","parentUuid":"` + parent + `"` +
+					request +
+					`,"message":{"id":"msg_split","model":"claude-sonnet-4-6",` +
+					`"content":[{"type":"tool_use","id":"` + toolID +
+					`","name":"Read","input":{"file_path":"a.go"}}],` +
+					`"usage":{"input_tokens":10,"output_tokens":` +
+					strconv.Itoa(output) + `},"stop_reason":"tool_use"}}`
+			}
+			toolResult := func(uuid, parent, ts, toolID string) string {
+				return `{"type":"user","timestamp":"` + ts +
+					`","uuid":"` + uuid + `","parentUuid":"` + parent +
+					`","message":{"content":[{"type":"tool_result","tool_use_id":"` +
+					toolID + `","content":"contents"}]},"cwd":"/tmp"}`
+			}
+			content := testjsonl.JoinJSONL(
+				`{"type":"user","timestamp":"2024-01-01T10:00:00Z","uuid":"u1",`+
+					`"message":{"content":"hello"},"cwd":"/tmp"}`,
+				toolChunk("a1", "u1", "2024-01-01T10:00:01Z", "t1", 329),
+				toolResult("r1", "a1", "2024-01-01T10:00:02Z", "t1"),
+				toolChunk("a2", "r1", "2024-01-01T10:00:03Z", "t2", 460),
+				toolResult("r2", "a2", "2024-01-01T10:00:04Z", "t2"),
+				`{"type":"assistant","timestamp":"2024-01-01T10:00:05Z","uuid":"a3",`+
+					`"parentUuid":"r2","message":{"id":"msg_final","model":"claude-sonnet-4-6",`+
+					`"content":[{"type":"text","text":"done"}],`+
+					`"usage":{"input_tokens":20,"output_tokens":5},"stop_reason":"end_turn"}}`,
+			)
+
+			sess, msgs := runClaudeParserTest(t, "test.jsonl", content)
+			assert.Equal(t, 465, sess.TotalOutputTokens,
+				"the split response's output counts once, keeping the largest record")
+			assert.True(t, sess.HasTotalOutputTokens)
+			assert.Len(t, msgs, 6,
+				"the tool result keeps the response's chunks as separate messages")
+		})
+	}
+}

@@ -25,6 +25,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/pricing"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 // xmlCmdArgsRe and the args branch of xmlCmdStripRe accept any text,
@@ -1931,6 +1932,37 @@ func (m claudeSessionMeta) applyTo(sess *ParsedSession) {
 	sess.IsTruncated = m.isTruncated
 }
 
+// claudeResponseOutputTokens sums the per-message output tokens, counting
+// a Claude response once. A tool result can sit between two assistant
+// records that share a message.id and requestId, and each record repeats
+// the response's cumulative usage, so the usage queries keep only the
+// largest row per response. The session total has to follow the same rule
+// or it counts the split response twice.
+func claudeResponseOutputTokens(messages []ParsedMessage) int {
+	type responseKey struct{ messageID, requestID string }
+	var total int
+	maxByResponse := make(map[responseKey]int)
+	for i := range messages {
+		m := &messages[i]
+		if !m.HasOutputTokens {
+			continue
+		}
+		out := int(usagefacts.ClampPlausibleTokens(int64(m.OutputTokens)))
+		if m.ClaudeMessageID == "" {
+			total += out
+			continue
+		}
+		key := responseKey{m.ClaudeMessageID, m.ClaudeRequestID}
+		if prev, ok := maxByResponse[key]; !ok || out > prev {
+			maxByResponse[key] = out
+		}
+	}
+	for _, out := range maxByResponse {
+		total += out
+	}
+	return total
+}
+
 // parseLinear processes entries sequentially without DAG awareness.
 func parseLinear(
 	ctx context.Context, entries []dagEntry,
@@ -1982,6 +2014,7 @@ func parseLinear(
 	if err := accumulateMessageTokenUsageContext(ctx, &sess, messages); err != nil {
 		return nil, err
 	}
+	sess.TotalOutputTokens = claudeResponseOutputTokens(messages)
 
 	return []ParseResult{{Session: sess, Messages: messages}}, nil
 }
@@ -2205,6 +2238,7 @@ func parseDAG(
 		); err != nil {
 			return nil, nil, err
 		}
+		sess.TotalOutputTokens = claudeResponseOutputTokens(messages)
 
 		results = append(results, ParseResult{
 			Session:  sess,

@@ -4977,10 +4977,15 @@ func TestGetSessionUsage_PricesClaudeKeyVariants(t *testing.T) {
 				s.Agent = "claude-code"
 				s.StartedAt = new("2026-05-20T10:00:00Z")
 				if tc.requestID != "" {
-					s.TotalOutputTokens = 636
+					// The parser stores the response's output once; the
+					// two messages repeat its cumulative usage (5 + 631).
+					s.TotalOutputTokens = 631
 					s.HasTotalOutputTokens = true
 				}
 			})
+			if tc.requestID != "" {
+				require.NoError(t, d.SetSessionDataVersion(ctx, "claude:s6", ClaudeSplitResponseDataVersion))
+			}
 			insertMessages(t, d,
 				Message{
 					SessionID: "claude:s6", Ordinal: 0, Role: "assistant",

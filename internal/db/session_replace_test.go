@@ -86,6 +86,8 @@ func TestReplaceSessionKeepingTrashedCopy(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, full)
 	assert.Equal(t, "Saved title", *full.DisplayName)
+	assert.Equal(t, CurrentDataVersion(), full.DataVersion,
+		"the copy keeps the source data version so readers do not subtract duplicates twice")
 	assert.Nil(t, full.FilePath, "the copy must not share the source file identity")
 	old, err := d.GetAllMessages(ctx, copyID)
 	require.NoError(t, err)

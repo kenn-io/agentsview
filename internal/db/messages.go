@@ -2236,6 +2236,106 @@ func (db *DB) LastClaudeAssistantOrdinal(
 	return int(ordinal.Int64), true
 }
 
+// ClaudeResponseUsageKey identifies one Claude response: the provider
+// message id plus the request id when the transcript records one.
+// Assistant records that share the key repeat the same response's
+// cumulative usage.
+type ClaudeResponseUsageKey struct {
+	MessageID string
+	RequestID string
+}
+
+// ClaudeResponseOutputMaxima returns the largest stored output token
+// count for each of the requested Claude responses in a session. A tool
+// result can split one response across two assistant messages, and the
+// usage queries keep only the largest row per response; the sync engine
+// uses this map to keep appended messages of an already-counted response
+// from adding its usage to the session total a second time. Only the
+// requested message ids are aggregated so an append over a long session
+// does not read its whole response history.
+// claudeResponseOutputMaximaSelect and claudeResponseOutputMaximaGroup frame
+// the query that reads the requested Claude responses directly through
+// idx_messages_claude_output. Every row with stored output counts, including
+// rows stored without usage details or a model.
+const claudeResponseOutputMaximaSelect = `SELECT claude_message_id, claude_request_id,
+        COALESCE(MAX(output_tokens), 0)
+   FROM messages
+  WHERE session_id = ?
+    AND claude_message_id IN (`
+
+const claudeResponseOutputMaximaGroup = `)
+    AND has_output_tokens != 0
+  GROUP BY claude_message_id, claude_request_id`
+
+// claudeResponseOutputMaximaChunk bounds one response lookup to a single
+// bind-variable batch, leaving room for the session id filter. Overridable in
+// tests to exercise the batch boundary with a small fixture.
+var claudeResponseOutputMaximaChunk = maxSQLVars - 1
+
+func (db *DB) ClaudeResponseOutputMaxima(
+	ctx context.Context, sessionID string, keys []ClaudeResponseUsageKey,
+) (map[ClaudeResponseUsageKey]int, error) {
+	maxima := make(map[ClaudeResponseUsageKey]int)
+	if len(keys) == 0 {
+		return maxima, nil
+	}
+	requested := make(map[ClaudeResponseUsageKey]struct{}, len(keys))
+	messageIDs := make([]string, 0, len(keys))
+	seen := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		requested[key] = struct{}{}
+		if key.MessageID == "" {
+			continue
+		}
+		if _, ok := seen[key.MessageID]; ok {
+			continue
+		}
+		seen[key.MessageID] = struct{}{}
+		messageIDs = append(messageIDs, key.MessageID)
+	}
+	if len(messageIDs) == 0 {
+		return maxima, nil
+	}
+	err := QueryChunkedSize(
+		messageIDs, claudeResponseOutputMaximaChunk,
+		func(chunk []string) error {
+			args := make([]any, 0, len(chunk)+1)
+			args = append(args, sessionID)
+			for _, id := range chunk {
+				args = append(args, id)
+			}
+			rows, err := db.getReader().QueryContext(ctx,
+				claudeResponseOutputMaximaSelect+
+					strings.Repeat("?,", len(chunk)-1)+"?"+
+					claudeResponseOutputMaximaGroup,
+				args...,
+			)
+			if err != nil {
+				return fmt.Errorf("claude response output maxima: %w", err)
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var key ClaudeResponseUsageKey
+				var out int
+				if err := rows.Scan(&key.MessageID, &key.RequestID, &out); err != nil {
+					return fmt.Errorf("scanning claude response output maxima: %w", err)
+				}
+				if _, ok := requested[key]; ok && out > maxima[key] {
+					maxima[key] = out
+				}
+			}
+			if err := rows.Err(); err != nil {
+				return fmt.Errorf("iterating claude response output maxima: %w", err)
+			}
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return maxima, nil
+}
+
 // savedPin captures the message identity needed to re-attach a pin
 // after a full message replacement. source_uuid is preferred because
 // it survives ordinal shifts. Role and content, together with the
@@ -2340,7 +2440,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		!transcriptMessagesEqual(stored, msgs)
 
 	if sess != nil {
-		if _, err := db.upsertSessionTx(ctx, tx, *sess, true); err != nil {
+		if _, err := db.upsertSessionTx(ctx, tx, *sess, true, false); err != nil {
 			return err
 		}
 	}

@@ -331,6 +331,7 @@ func (h *HostedStore) GetSessionUsageRows(ctx context.Context, aliases []string)
 		}
 		raw := hostedMapKeys(v.RawOutputTokensBySession, &r)
 		dedup := hostedMapKeys(v.DeduplicatedOutputTokens, &r)
+		counted := hostedMapKeys(v.CountedOutputTokensBySession, &r)
 		discarded := hostedMapKeys(v.DiscardedContributingSessions, &r)
 		coverage := hostedMapKeys(v.CanonicalTokenCoverageBySession, &r)
 		if err = r.mapIDs(ctx, h); err != nil {
@@ -338,6 +339,7 @@ func (h *HostedStore) GetSessionUsageRows(ctx context.Context, aliases []string)
 		}
 		v.RawOutputTokensBySession = raw()
 		v.DeduplicatedOutputTokens = dedup()
+		v.CountedOutputTokensBySession = counted()
 		v.DiscardedContributingSessions = discarded()
 		v.CanonicalTokenCoverageBySession = coverage()
 		return &v, nil
