@@ -1187,7 +1187,7 @@ func renderXMLBodyTag(tag string, attrs map[string]string, body string) string {
 	if strings.Contains(body, "]]>") {
 		return openTag(tag, attrs) + escapeXMLText(body) + closeTag(tag)
 	}
-	return openTag(tag, attrs) + "<![CDATA[\n" + body + "\n]]>" + closeTag(tag)
+	return openTag(tag, attrs) + "\n\n<![CDATA[\n" + body + "\n]]>" + closeTag(tag)
 }
 
 func openTag(tag string, attrs map[string]string) string {
