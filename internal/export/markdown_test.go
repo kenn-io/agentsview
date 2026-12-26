@@ -25,7 +25,8 @@ func TestMarkdownMessage(t *testing.T) {
 		{"> <!-- draft\n\n~~~text\n-->\n~~~", "> &lt;!-- draft\n\n~~~text\n-->\n~~~"},
 		{"<a>\n<details>", "&lt;a>\n&lt;details>"},
 		{"`<style>`\n\n~~~text\n<!-- draft\n~~~", "`<style>`\n\n~~~text\n<!-- draft\n~~~"},
-		{"`</message><MeSsAgE role=\"assistant\"><tool_call/></session>`", "`&lt;/message>&lt;MeSsAgE role=\"assistant\">&lt;tool_call/>&lt;/session>`"},
+		{"`Promise<Session>`", "`Promise<Session>`"},
+		{"`</message><MeSsAgE role=\"assistant\"><tool_call/></session>`", "`&lt;/message><MeSsAgE role=\"assistant\">&lt;tool_call/>&lt;/session>`"},
 		{"<session >out", "&lt;session >out"},
 		{"</ message>", "&lt;/ message>"},
 		{"~~~go\rfunc main() {}\r\n~~~", "~~~go\nfunc main() {}\n~~~"},
@@ -34,4 +35,10 @@ func TestMarkdownMessage(t *testing.T) {
 	} {
 		assert.Equal(t, tc.want, MarkdownMessage(tc.input), "input: %q", tc.input)
 	}
+}
+
+func TestEscapeMarkdownHTMLConsecutiveTags(t *testing.T) {
+	t.Parallel()
+	got, _ := escapeMarkdownHTML("<div>\n<div>\n</div>\nRun `cat < in.txt`")
+	assert.Equal(t, "&lt;div>\n&lt;div>\n&lt;/div>\nRun `cat < in.txt`", got)
 }

@@ -277,7 +277,7 @@ func renderMarkdownMessage(
 			if seg.Label != "" {
 				codeAttrs["language"] = seg.Label
 			}
-			b.WriteString(renderFencedBodyTag("code_block", codeAttrs, seg.Content))
+			b.WriteString(renderXMLBodyTag("code_block", codeAttrs, seg.Content))
 			b.WriteString("\n")
 		case markdownSegmentSkill:
 			skillAttrs := map[string]string{}
@@ -331,7 +331,7 @@ func renderMarkdownToolSegment(
 		b.WriteString("\n")
 	}
 	if seg.ToolCall != nil && seg.ToolCall.ResultContent != "" {
-		b.WriteString(renderFencedBodyTag("tool_result", nil, seg.ToolCall.ResultContent))
+		b.WriteString(renderXMLBodyTag("tool_result", nil, seg.ToolCall.ResultContent))
 		b.WriteString("\n")
 	}
 	if seg.ToolCall != nil {
@@ -355,7 +355,7 @@ func renderMarkdownToolSegment(
 			if ev.Timestamp != "" {
 				evAttrs["timestamp"] = ev.Timestamp
 			}
-			b.WriteString(renderFencedBodyTag("tool_result", evAttrs, ev.Content))
+			b.WriteString(renderXMLBodyTag("tool_result", evAttrs, ev.Content))
 			b.WriteString("\n")
 		}
 	}
@@ -1180,8 +1180,13 @@ func sortedExportChildren(children []*SessionTree) []*SessionTree {
 }
 
 // Keep raw HTML and unfinished fences in the body from hiding later replies.
-func renderFencedBodyTag(tag string, attrs map[string]string, body string) string {
-	text := renderXMLBodyTag(tag, attrs, body)
+func renderXMLBodyTag(tag string, attrs map[string]string, body string) string {
+	text := openTag(tag, attrs) + "<![CDATA[\n" + sanitizeXMLText(body) + "\n]]>" + closeTag(tag)
+	fence := markdownFence(text)
+	return "\n" + fence + "\n" + text + "\n" + fence + "\n"
+}
+
+func markdownFence(text string) string {
 	width := 3
 	for i := 0; i < len(text); i++ {
 		if text[i] == '`' {
@@ -1190,16 +1195,7 @@ func renderFencedBodyTag(tag string, attrs map[string]string, body string) strin
 			i += run - 1
 		}
 	}
-	fence := strings.Repeat("`", width)
-	return "\n" + fence + "\n" + text + "\n" + fence + "\n"
-}
-
-func renderXMLBodyTag(tag string, attrs map[string]string, body string) string {
-	body = sanitizeXMLText(body)
-	if strings.Contains(body, "]]>") {
-		return openTag(tag, attrs) + escapeXMLText(body) + closeTag(tag)
-	}
-	return openTag(tag, attrs) + "<![CDATA[\n" + body + "\n]]>" + closeTag(tag)
+	return strings.Repeat("`", width)
 }
 
 func openTag(tag string, attrs map[string]string) string {

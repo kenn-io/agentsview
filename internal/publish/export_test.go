@@ -1180,6 +1180,8 @@ func TestMarkdownReplyAfterRawBody(t *testing.T) {
 		name     string
 		messages []db.Message
 	}{
+		{"thinking", []db.Message{{Role: "assistant", HasThinking: true, Content: "Example:\n[Thinking]\n<style>\n[/Thinking]"}}},
+		{"skill", []db.Message{{Role: "assistant", Content: "Example:\n[Skill: planner]\n<!--\n[/Skill]"}}},
 		{"code", []db.Message{{Role: "assistant", Content: "Example:\n```html\n<style>\n```"}}},
 		{"tool result", []db.Message{
 			{Role: "assistant", Content: "[Bash]\npwd", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", ResultContent: "output\n\n```"}}},
@@ -1232,22 +1234,22 @@ func TestGenerateExportMarkdown_HookRows(t *testing.T) {
 	assert.NotContains(t, out, "<thinking>")
 }
 
-func TestGenerateExportMarkdown_SerializesCodeSkillAndCDATAFallback(t *testing.T) {
+func TestGenerateExportMarkdown_PreservesCDATAEndInCodeAndSkill(t *testing.T) {
 	t.Parallel()
 	session := testSession()
 	msgs := []db.Message{{
 		SessionID: "test-id",
 		Ordinal:   0,
 		Role:      "assistant",
-		Content: "```go\nfmt.Println(\"hi\")\n```\n\n" +
+		Content: "```go\nfmt.Println(\"hi ]]>\")\n```\n\n" +
 			"[Skill: planner]\nuse ]]> carefully\n[/Skill]",
 		Timestamp: "2025-01-15T10:00:00Z",
 	}}
 
 	out := generateExportMarkdown(session, msgs, MarkdownOptions{})
 	assertContainsAll(t, out, []string{
-		`<code_block language="go"><![CDATA[` + "\nfmt.Println(\"hi\")\n" + `]]></code_block>`,
-		`<skill name="planner">use ]]&gt; carefully</skill>`,
+		`<code_block language="go"><![CDATA[` + "\nfmt.Println(\"hi ]]>\")\n" + `]]></code_block>`,
+		`<skill name="planner"><![CDATA[` + "\nuse ]]> carefully\n" + `]]></skill>`,
 	})
 }
 
@@ -2172,11 +2174,7 @@ func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
 	assert.Contains(t, out, `<skill name="example"><![CDATA[`+"\n"+body+"\n]]></skill>")
 	assert.Contains(t, out, `<skill name="review"><![CDATA[
 Review changes.
-]]></skill>
-
-Remember the deadline.
-
-<skill name="check"><![CDATA[
+]]></skill>`+"\n```\n\n\nRemember the deadline.\n\n\n```\n"+`<skill name="check"><![CDATA[
 Check results.
 ]]></skill>`)
 }

@@ -9,7 +9,8 @@ import (
 )
 
 var (
-	mdExportTagRe = regexp.MustCompile(`(?i)<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|arguments|tool_body|tool_result)(?:[\s>]|/>|$))`)
+	mdExportTagRe = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|arguments|tool_body|tool_result)(?:[\s>]|/>|$))`)
+	mdTagLinesRe  = regexp.MustCompile(`^(?: {0,3}</?[A-Za-z][A-Za-z0-9-]*(?:[ \t][^<>\x60\n]*)?/?>[ \t]*(?:\n|$))+`)
 	mdMarkupRe    = regexp.MustCompile("<|```|~~~")
 	mdLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
 	mdParser      = parser.New()
@@ -48,7 +49,7 @@ func escapeMarkdownHTML(s string) (string, ast.Node) {
 		var end int
 		switch n := n.(type) {
 		case *ast.HTMLBlock:
-			end = n.Pos() + strings.IndexByte(s[n.Pos():], '<') + 1
+			end = markdownBlockEscapeEnd(s, n)
 		case *ast.RawHTML:
 			indices := n.Value.Indices()
 			end = indices[len(indices)-1].Stop
@@ -60,4 +61,11 @@ func escapeMarkdownHTML(s string) (string, ast.Node) {
 		return ast.WalkContinue, nil
 	})
 	return out.String() + s[start:], doc
+}
+
+// Escape consecutive tag lines together. Reparse before touching possible code.
+func markdownBlockEscapeEnd(s string, block *ast.HTMLBlock) int {
+	lines := block.Value.Segments()
+	text := s[block.Pos():min(len(s), lines[len(lines)-1].Stop)]
+	return block.Pos() + max(len(mdTagLinesRe.FindString(text)), strings.IndexByte(text, '<')+1)
 }
