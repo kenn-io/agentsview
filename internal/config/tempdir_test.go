@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"bytes"
@@ -8,16 +8,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-)
 
-// setTempDirEnv points every temp-dir variable os.TempDir reads on any
-// platform at dir, restoring them when the test ends.
-func setTempDirEnv(t *testing.T, dir string) {
-	t.Helper()
-	for _, key := range []string{"TMPDIR", "TMP", "TEMP", "SystemTemp"} {
-		t.Setenv(key, dir)
-	}
-}
+	"go.kenn.io/agentsview/internal/testutil"
+)
 
 func TestEnsureUsableTempDir(t *testing.T) {
 	tests := []struct {
@@ -73,10 +66,10 @@ func TestEnsureUsableTempDir(t *testing.T) {
 			inherited := tt.tempDir(root)
 			dataDir := tt.dataDir(t, root)
 			t.Setenv("AGENTSVIEW_DATA_DIR", dataDir)
-			setTempDirEnv(t, inherited)
+			testutil.SetTempDirEnv(t, inherited)
 
 			var stderr bytes.Buffer
-			ensureUsableTempDir(&stderr)
+			EnsureUsableTempDir(&stderr)
 
 			want := tt.wantTemp(root, inherited, dataDir)
 			// The redirect is what is under test, so read the process temp
@@ -102,10 +95,10 @@ func TestEnsureUsableTempDirResolvesRelativeDataDir(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
 	t.Setenv("AGENTSVIEW_DATA_DIR", "data")
-	setTempDirEnv(t, filepath.Join(root, "missing"))
+	testutil.SetTempDirEnv(t, filepath.Join(root, "missing"))
 
 	var stderr bytes.Buffer
-	ensureUsableTempDir(&stderr)
+	EnsureUsableTempDir(&stderr)
 
 	got := os.TempDir() //nolint:usetesting // asserts the redirect
 	require.True(t, filepath.IsAbs(got), "temp dir %q is relative", got)
