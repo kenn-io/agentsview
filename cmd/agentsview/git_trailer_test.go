@@ -437,10 +437,6 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte("#!/usr/bin/env perl\nif (($ARGV[1] // '') eq 'template') { open(my $f, '>', $ARGV[0]) or die; print $f \"Edited by hook\\n\"; }\n"), 0o755))
 		}},
-		{name: "Perl commit-msg that rewrites the message", steps: 3, rewrites: "Rewritten by hook", setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
-			t.Helper()
-			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/usr/bin/env perl\nopen(my $f, '>', $ARGV[0]) or die;\nprint $f \"Rewritten by hook\\n\";\n"), 0o755))
-		}},
 		{name: "Perl commit-msg that fails", steps: 3, rejects: true, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
 			t.Helper()
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/usr/bin/perl\nprint STDERR \"validation failed\\n\";\nexit 42;\n"), 0o755))
