@@ -523,7 +523,7 @@ func TestUsageSummaryErrorRedaction(t *testing.T) {
 func TestHandleUsageTopSessionsGroupsByProjectKey(t *testing.T) {
 	t.Parallel()
 	te := setup(t)
-	conn, err := sql.Open("sqlite3", te.db.Path())
+	conn, err := sql.Open("agentsview_archive_sqlite3", te.db.Path())
 	require.NoError(t, err)
 	defer conn.Close()
 	dbtest.SeedUsageGroups(t, conn)

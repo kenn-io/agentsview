@@ -1581,6 +1581,23 @@ resync defers this index during import and rebuilds it before the replacement
 archive is installed. Read-only opens do not create indexes or collect
 statistics.
 
+### Text matching rule
+
+In a local SQLite archive, the web UI's searches ignore letter case and accents:
+session search, session titles and project names, and the branch and Recent
+Edits path filters.
+They compare `textmatch.Fold` of the query and of the text. Only
+Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
+match `и`.
+
+The message, CJK message, and session title indexes store folded text. Content search
+folds the query words it looks up there. Its snippets for session search come
+from the text as stored, since FTS5's token positions belong to the folded text.
+
+When kit changes the fold, `TestTextFoldRuleMatchesIndexVersions` in
+`internal/searchtext` fails. Bump the index versions in the same change as the
+test's hash.
+
 ### Substring search index
 
 Substring and regex content search narrow their message and thinking branches

@@ -252,9 +252,12 @@ describe("SessionPromptPicker", () => {
       prompt(0, "Look at the handler\nthe cache key ignores rounding"),
       prompt(1, "Fix the cache"),
       prompt(2, "Write the changelog"),
+      prompt(3, "Prüfe die Straße"),
     ]);
     await open();
 
+    await search("prufe strasse");
+    expect(labels()).toEqual(["Prüfe die Straße"]);
     await search("Rounding  CACHE");
     expect(labels()).toEqual(["Look at the handler"]);
     await search("deploy");

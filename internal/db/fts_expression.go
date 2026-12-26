@@ -21,7 +21,12 @@ type FTSExpr struct {
 // It returns nil when the query has no non-blank operand, and a
 // SearchInputError when the quotes or Boolean expression are malformed.
 func ParseFTSExpression(pattern string) (*FTSExpr, error) {
-	tokens, err := ftsTokens(PrepareFTSQuery(pattern))
+	return parsePreparedFTS(PrepareFTSQuery(pattern))
+}
+
+// parsePreparedFTS is ParseFTSExpression for a query SQLite already accepted.
+func parsePreparedFTS(query string) (*FTSExpr, error) {
+	tokens, err := ftsTokens(query)
 	if err != nil {
 		return nil, err
 	}

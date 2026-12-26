@@ -1020,7 +1020,7 @@ func TestGetMessages_VisibleBodyCursorRejectsDialogueOnlyChanges(t *testing.T) {
 				assert.Equal(t, "visible_text_unavailable", first.Messages[0].Gap)
 			}
 			// Update only the projection; the ordinary transcript revision is unchanged.
-			raw, err := sql.Open("sqlite3", d.Path())
+			raw, err := sql.Open("agentsview_archive_sqlite3", d.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, raw.Close()) })
 			_, err = raw.ExecContext(t.Context(), `UPDATE messages SET dialogue_text=? WHERE session_id=? AND ordinal=0`, tc.updated, id)

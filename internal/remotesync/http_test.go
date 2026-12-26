@@ -2013,7 +2013,7 @@ func TestHTTPExplicitFullReparsesEarlierRowsOfAppendedClaudeSession(t *testing.T
 	_, err := hs.Run(t.Context())
 	require.NoError(t, err)
 
-	raw, err := sql.Open("sqlite3", database.Path())
+	raw, err := sql.Open("agentsview_archive_sqlite3", database.Path())
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		UPDATE messages
@@ -2878,7 +2878,7 @@ func TestHTTPLegacyExplicitFullReplacesAppendedSession(t *testing.T) {
 	_, err := hs.Run(t.Context())
 	require.NoError(t, err)
 
-	raw, err := sql.Open("sqlite3", database.Path())
+	raw, err := sql.Open("agentsview_archive_sqlite3", database.Path())
 	require.NoError(t, err)
 	_, err = raw.ExecContext(t.Context(), `
 		UPDATE messages

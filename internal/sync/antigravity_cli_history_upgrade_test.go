@@ -54,7 +54,7 @@ func TestAntigravityCLIPromptEnvelopeUpgradeReparsesUnchangedSource(t *testing.T
 
 	// Model the wrapped text and title saved by version 158, retaining the
 	// source fingerprint and persisted freshness cache from the first sync.
-	archive, err := sql.Open("sqlite3", archivePath)
+	archive, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = archive.ExecContext(t.Context(), "UPDATE messages SET content = ?, content_length = ? WHERE session_id = ?", envelope, len(envelope), sessionID)
 	require.NoError(t, err)
@@ -130,7 +130,7 @@ func TestAntigravityCLIRepeatedHistoryPromptUpgradeReparsesUnchangedSource(t *te
 
 	// Model an archive version 142 wrote: the repeated prompt collapsed into
 	// the first turn, and the source files are untouched.
-	archive, err := sql.Open("sqlite3", archivePath)
+	archive, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 	require.NoError(t, err)
 	_, err = archive.ExecContext(t.Context(), "DELETE FROM messages WHERE session_id = ? AND ordinal = 2", sessionID)
 	require.NoError(t, err)

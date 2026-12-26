@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/searchtext"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -926,7 +928,7 @@ func TestSelectContentWordPageHybridDefersSnippet(t *testing.T) {
 	requireFTS(t, d)
 	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", strings.Repeat("padding ", 80) + "organizing"}})
 	f := ContentSearchFilter{Mode: "hybrid", Pattern: "organization absentword"}
-	q, ok := contentWordsQuery(f.Pattern)
+	q, ok := contentWordsQuery(f.Pattern, searchtext.FoldFTSQuery)
 	require.True(t, ok)
 	snapshot, err := d.BeginMessageSnapshot(t.Context())
 	require.NoError(t, err)
@@ -942,30 +944,26 @@ func TestSelectContentWordPageHybridDefersSnippet(t *testing.T) {
 	assert.Empty(t, matches[0].Snippet)
 }
 
-func TestHybridWordFragmentErrorsAndEmpty(t *testing.T) {
+func TestHybridStemSpan(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	requireFTS(t, d)
-	seedSearchSession(t, d, "s1", "project", [][2]string{{"user", "organizing schedules"}})
+	const body = "we are organizing schedules"
 
-	fragment, err := d.hybridWordFragment(t.Context(), "s1", 0, "organizing")
+	at, found, err := d.hybridStemSpan(t.Context(), body, "organization", `"organization"`)
 	require.NoError(t, err)
-	assert.Contains(t, fragment, "organizing")
+	require.True(t, found)
+	assert.Equal(t, strings.Index(body, "organizing"), at)
 
-	fragment, err = d.hybridWordFragment(t.Context(), "s1", 7, "organizing")
+	_, found, err = d.hybridStemSpan(t.Context(), body, "absent", `"absent"`)
 	require.NoError(t, err)
-	assert.Empty(t, fragment)
+	assert.False(t, found)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = d.hybridWordFragment(ctx, "s1", 0, "organizing")
+	_, _, err = d.hybridStemSpan(ctx, body, "organizing", `"organizing"`)
 	require.ErrorIs(t, err, context.Canceled)
 
-	ctx, cancel = context.WithTimeout(t.Context(), 0)
-	defer cancel()
-	_, err = d.hybridWordFragment(ctx, "s1", 0, "organizing")
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-
-	_, err = d.hybridWordFragment(t.Context(), "s1", 0, `"unbalanced`)
+	_, _, err = d.hybridStemSpan(t.Context(), body, "unbalanced", `"unbalanced`)
 	require.Error(t, err)
 }

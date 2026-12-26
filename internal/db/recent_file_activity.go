@@ -13,12 +13,13 @@ import (
 
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // RecentFileActivityParams controls the cross-session file activity query.
 type RecentFileActivityParams struct {
 	Project         string // optional project filter ("" = all)
-	Search          string // optional case-insensitive file_path substring ("" = all)
+	Search          string // optional file_path substring ("" = all)
 	Category        string // exact tool category ("" = Edit and Write)
 	Limit           int    // max file groups per page
 	Offset          int    // file groups to skip
@@ -253,14 +254,14 @@ func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
     ` + projectClause
 }
 
-func matchesActivityPath(display, recorded, search string) bool {
-	if strings.Contains(foldFilePath(recorded), search) {
+func matchesActivityPath(display, recorded, search string, fold func(string) string) bool {
+	if strings.Contains(fold(recorded), search) {
 		return true
 	}
 	if IsWindowsAbsolutePath(display) {
 		search = strings.ReplaceAll(search, `\`, "/")
 	}
-	return strings.Contains(foldFilePath(display), search)
+	return strings.Contains(fold(display), search)
 }
 
 // Keep the category scan outside the session and path lookups.
@@ -314,7 +315,12 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 	var pairs []pair
 	type fileKey struct{ project, path string }
 	matched, fileNewest := make(map[fileKey]bool), make(map[fileKey]string)
-	search := foldFilePath(p.Search)
+	// Local archives follow textmatch's rule; the mirrors ignore letter case only.
+	fold := foldFilePath
+	if dialect.name == "sqlite" {
+		fold = textmatch.Fold
+	}
+	search := fold(p.Search)
 	for rows.Next() {
 		var project, cwd, recorded, newest string
 		if dialect.fileActivityCopy {
@@ -329,7 +335,7 @@ func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, diale
 		fk := fileKey{project, key}
 		pairs = append(pairs, pair{project, cwd, recorded, key, display})
 		fileNewest[fk] = max(fileNewest[fk], newest)
-		if matchesActivityPath(display, recorded, search) {
+		if matchesActivityPath(display, recorded, search, fold) {
 			matched[fk] = true
 		}
 	}
