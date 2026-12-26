@@ -432,6 +432,29 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte(custom), 0o755))
 			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/bin/sh\n"+legacyCommitHook+"\n"), 0o755))
 		}},
+		// Perl comes with Git. Shell code in these hooks is a syntax error.
+		{name: "Perl prepare-commit-msg that rewrites the template", steps: 3, editsTemplate: true, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte("#!/usr/bin/env perl\nif (($ARGV[1] // '') eq 'template') { open(my $f, '>', $ARGV[0]) or die; print $f \"Edited by hook\\n\"; }\n"), 0o755))
+		}},
+		{name: "Perl commit-msg that rewrites the message", steps: 3, rewrites: "Rewritten by hook", setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/usr/bin/env perl\nopen(my $f, '>', $ARGV[0]) or die;\nprint $f \"Rewritten by hook\\n\";\n"), 0o755))
+		}},
+		{name: "Perl commit-msg that fails", steps: 3, rejects: true, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/usr/bin/perl\nprint STDERR \"validation failed\\n\";\nexit 42;\n"), 0o755))
+		}},
+		// A hook manager can write its hook over the wrapper from an earlier install.
+		{name: "Perl commit-msg with an earlier original", steps: 3, rewrites: "Rewritten by hook", setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg.original"), []byte("#!/bin/sh\nexit 1\n"), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/usr/bin/env perl\nopen(my $f, '>', $ARGV[0]) or die;\nprint $f \"Rewritten by hook\\n\";\n"), 0o755))
+		}},
+		{name: "non-executable Perl prepare-commit-msg", steps: 4, setup: func(t *testing.T, _ *gitTrailerFixture, hooks string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(hooks, "prepare-commit-msg"), []byte("#!/usr/bin/env perl\nmy $unused = 1;\n"), 0o644))
+		}},
 		// Git checks execute access for the current user, so only the outcome is fixed.
 		{name: "prepare-commit-msg executable only by others", setup: func(t *testing.T, f *gitTrailerFixture, hooks string) {
 			t.Helper()
@@ -460,6 +483,9 @@ func TestGitHookInstallInstructions(t *testing.T) {
 			}
 			for _, step := range steps {
 				switch step.action {
+				case "rename":
+					require.NoFileExists(t, step.text)
+					require.NoError(t, os.Rename(step.path, step.text))
 				case "create":
 					require.NoError(t, os.WriteFile(step.path, []byte(step.text+"\n"), 0o755))
 				case "replace":
@@ -560,9 +586,19 @@ func hookInstructions(t *testing.T, out string) []hookStep {
 			}
 			steps = append(steps, hookStep{action: action, path: path, text: lines[i+1]})
 		}
+		if rest, ok := strings.CutPrefix(line, "rename "); ok {
+			from, to, ok := strings.Cut(strings.TrimSuffix(rest, ", because it is not a shell script"), " to ")
+			require.True(t, ok, out)
+			steps = append(steps, hookStep{action: "rename", path: from, text: to})
+		}
 		if rest, ok := strings.CutPrefix(line, "create executable "); ok {
 			require.Greater(t, len(lines), i+2, out)
-			steps = append(steps, hookStep{action: "create", path: strings.TrimSuffix(rest, " containing:"), text: lines[i+1] + "\n" + lines[i+2]})
+			text := lines[i+1] + "\n" + lines[i+2]
+			if strings.Contains(out, "rename "+strings.TrimSuffix(rest, " containing:")+" to ") {
+				require.Greater(t, len(lines), i+3, out)
+				text += "\n" + lines[i+3]
+			}
+			steps = append(steps, hookStep{action: "create", path: strings.TrimSuffix(rest, " containing:"), text: text})
 		}
 		if rest, ok := strings.CutPrefix(line, "make "); ok {
 			steps = append(steps, hookStep{action: "chmod", path: strings.TrimSuffix(rest, " executable")})
