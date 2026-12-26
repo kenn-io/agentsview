@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -390,11 +391,15 @@ func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error
 // restoreLongerCopies removes the noted sessions from a finished rebuild when
 // the archive still has the longer copy, so that the orphan copy carries that
 // one over. It compares the result, because a rebuild can miss the longer file
-// for many reasons: it is gone, damaged, filtered, or no longer configured.
-func (e *Engine) restoreLongerCopies(ctx context.Context, rebuilt, archive *db.DB) error {
+// for many reasons: it is gone, damaged, filtered, or no longer configured. The
+// orphan copy leaves out the excluded IDs, so those keep the rebuilt session.
+func (e *Engine) restoreLongerCopies(ctx context.Context, rebuilt, archive *db.DB, excluded []string) error {
 	var shorter []string
 	var err error
 	e.longerArchived.Range(func(id, _ any) bool {
+		if slices.Contains(excluded, id.(string)) {
+			return true
+		}
 		var kept, stored *db.Session
 		if kept, err = rebuilt.GetSessionFull(ctx, id.(string)); err != nil {
 			return false

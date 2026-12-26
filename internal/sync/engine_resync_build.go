@@ -662,7 +662,7 @@ func (e *Engine) resyncBuildLocked(
 		return stats, err
 	}
 
-	if err := e.restoreLongerCopies(ctx, newDB, origDB); err != nil {
+	if err := e.restoreLongerCopies(ctx, newDB, origDB, stats.parserExcludedIDs); err != nil {
 		log.Printf("resync: compare with longer archived copies: %v", err)
 		stats.Aborted = true
 		stats.Warnings = append(stats.Warnings,

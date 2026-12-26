@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	gosync "sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -236,6 +238,35 @@ func TestResyncKeepsLongerQwenCopyItMisses(t *testing.T) {
 			assert.Equal(t, 8, session.MessageCount)
 		})
 	}
+}
+
+// The orphan copy leaves out sessions that a parser excluded. Removing the
+// rebuilt one as well would lose the session.
+func TestRestoreLongerCopiesKeepsExcludedSession(t *testing.T) {
+	t.Parallel()
+	rebuilt, archive := openTestDB(t), openTestDB(t)
+	for _, id := range []string{"pi:carried", "pi:excluded"} {
+		for path, database := range map[string]*db.DB{"/backup/a.jsonl": rebuilt, "/live/a.jsonl": archive} {
+			messages := map[*db.DB]int{rebuilt: 2, archive: 8}[database]
+			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
+				ID: id, Agent: "pi", Machine: "local", Project: "app", FilePath: &path, MessageCount: messages,
+			}))
+			require.NoError(t, database.SetSessionDataVersion(t.Context(), id, db.CurrentDataVersion()))
+		}
+	}
+	engine := NewEngine(t.Context(), rebuilt, EngineConfig{Machine: "local"})
+	t.Cleanup(engine.Close)
+	engine.longerArchived = &gosync.Map{}
+	engine.longerArchived.Store("pi:carried", nil)
+	engine.longerArchived.Store("pi:excluded", nil)
+	require.NoError(t, engine.restoreLongerCopies(t.Context(), rebuilt, archive, []string{"pi:excluded"}))
+
+	carried, err := rebuilt.GetSessionFull(t.Context(), "pi:carried")
+	require.NoError(t, err)
+	assert.Nil(t, carried, "removed for the orphan copy")
+	excluded, err := rebuilt.GetSessionFull(t.Context(), "pi:excluded")
+	require.NoError(t, err)
+	assert.NotNil(t, excluded)
 }
 
 // A file that did not change is not parsed again, whether its copy won or lost.
