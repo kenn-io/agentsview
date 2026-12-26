@@ -1266,6 +1266,12 @@ var (
 	mdParser      = goldparser.New(goldparser.WithExtensions(extension.NewTableParser(), extension.NewLinkifyParser()))
 )
 
+// mdEndsParagraph reports whether line, after paragraph text, starts an HTML block.
+func mdEndsParagraph(line string) bool {
+	_, ok := mdParser.ParseStringSource("a\n" + line).LastChild().(*ast.HTMLBlock)
+	return ok
+}
+
 // markdownMessageText keeps message text as written, except that a < that can
 // start HTML outside code is escaped and an open code fence is closed, so
 // nothing in it reaches the next message.
@@ -1292,8 +1298,8 @@ func markdownMessageText(s string) string {
 		switch n := n.(type) {
 		case *ast.CodeSpan:
 			for i, line := range n.Value.Indices() {
-				// A tag that starts a line ends the paragraph, and the code with it.
-				if i == 0 || !strings.HasPrefix(strings.TrimLeft(s[line.Start:line.Stop], " \t"), "<") {
+				// A line that starts an HTML block ends the paragraph, and the code with it.
+				if i == 0 || !mdEndsParagraph(s[line.Start:line.Stop]) {
 					keep(line.Start, line.Stop)
 				}
 			}

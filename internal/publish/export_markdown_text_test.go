@@ -31,6 +31,7 @@ func TestMarkdownMessageText(t *testing.T) {
 		{"Run `cat\n<style> <b>`", "Run `cat\n&lt;style> &lt;b>`"},
 		{"| a |\n|---|\n| `cat <file> \\| wc` |", "| a |\n|---|\n| `cat <file> \\| wc` |"},
 		{"[spec](</home/u/my docs/spec.md>)", "[spec](</home/u/my docs/spec.md>)"},
+		{"Run `cat\n<foo> bar`", "Run `cat\n<foo> bar`"},
 	} {
 		assert.Equal(t, tc.want, markdownMessageText(tc.input), "input: %q", tc.input)
 	}
