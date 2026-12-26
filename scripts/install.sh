@@ -252,7 +252,7 @@ INSTALL_FAILURE
     printf 'Installed agentsview in %s\n' "$install_dir"
     configure_path
     if pgrep -a -x "$binary" >/dev/null 2>&1; then
-        printf '%s\n' 'Restart AgentsView to use the installed version.'
+        printf '%s\n' 'Stop AgentsView and start it again to use the installed version.'
     fi
     printf '%s\n' 'Get started:'
     printf '%s\n' '  agentsview serve    # Start the server; open the URL it prints'
