@@ -200,7 +200,8 @@ func (metrics *reconciliationRuntimeMetrics) snapshot(
 func isIntentionalSessionSkip(err error) bool {
 	return errors.Is(err, db.ErrSessionExcluded) ||
 		errors.Is(err, db.ErrSessionTrashed) ||
-		errors.Is(err, db.ErrSessionPushConflict)
+		errors.Is(err, db.ErrSessionPushConflict) ||
+		errors.Is(err, db.ErrLongerCopyStored)
 }
 
 // Emitter is notified after a sync pass writes data. Implementations
@@ -389,6 +390,9 @@ type Engine struct {
 	// During a resync/rebuild it points at the original DB while
 	// e.db points at the fresh one; nil means e.db is the archive.
 	archiveStore db.Store
+	// longerArchived collects the IDs of sessions that a rebuild wrote from a
+	// shorter copy than the archived one; see restoreLongerCopies.
+	longerArchived *gosync.Map
 	// archiveRebuildIndex snapshots source ownership in the original archive
 	// for one rebuild; nil outside a rebuild, where e.db is queried instead.
 	archiveRebuildIndex *archiveRebuildIndex
@@ -12744,6 +12748,9 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			case sessionWriteOK, sessionWritePreserved:
 			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
+			case sessionWriteLongerCopyKept:
+				outcome.resolved[i] = true
+				e.cacheLongerCopyKept(pw)
 			case sessionWritePreservedNeedsFullReparse:
 				if err := e.markPreservedTruncatedClaudeForFullReparse(
 					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
@@ -12982,6 +12989,7 @@ const (
 	sessionWritePreserved
 	sessionWritePreservedNeedsFullReparse
 	sessionWriteCwdFiltered
+	sessionWriteLongerCopyKept
 )
 
 func (e *Engine) prepareSessionWrite(
@@ -13050,6 +13058,15 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	s, msgs := candidate.Session, candidate.Messages
 	if err := e.applyRemoteRewritesContext(ctx, &s, msgs); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
+	}
+	if appendOnlyTranscripts(pw.sess.Agent) {
+		kept, err := e.keepLongerCopy(ctx, &s)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if kept {
+			return preparedSessionWrite{}, sessionWriteLongerCopyKept, nil
+		}
 	}
 	if e.archiveSessionPolicy != nil {
 		keep, err := e.archiveSessionPolicy(ctx, &s, pw.sess.ID)
@@ -14094,6 +14111,9 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				case sessionWriteOK, sessionWritePreserved:
 				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
+				case sessionWriteLongerCopyKept:
+					outcome.resolved[pendingIndex] = true
+					e.cacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:
 					if err := e.markPreservedTruncatedClaudeForFullReparse(
 						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),

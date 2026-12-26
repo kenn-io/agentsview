@@ -5,7 +5,9 @@ import (
 	"errors"
 	"log"
 	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -349,6 +351,115 @@ func (e *Engine) shouldCacheSkip(
 }
 
 const sourceHashSkipMarker = "?source_hash="
+
+// longerCopySkipMarker keys the entry of a file that lost to a longer copy.
+const longerCopySkipMarker = "?longer_copy"
+
+// appendOnlyTranscripts reports whether an agent only ever adds to a session
+// file, rewinds and compactions included, so that of two copies the one with
+// more messages is the newer one. Other agents can drop messages from a file:
+// VS Code Copilot when a prompt is edited, Oh My Pi when it discards a failed
+// reply (discardEntryDurably in can1357/oh-my-pi at 197d70f47b60), and Codex
+// when a rollout is migrated (rollout_migration.rs in openai/codex at
+// f8cc658d4616).
+//
+// Checked in the producers' sources on 2026-12-25:
+//   - Pi rewrites a file only to upgrade its version, which keeps all messages:
+//     core/session-manager.ts in earendil-works/pi at 0c50accd9388.
+//   - Qwen Code never rewrites a chat, and a rewind is a record:
+//     services/chatRecordingService.ts in QwenLM/qwen-code at eca367e6527f.
+func appendOnlyTranscripts(agent parser.AgentType) bool {
+	return agent == parser.AgentPi || agent == parser.AgentQwen
+}
+
+// keepLongerCopy marks a write of s to yield to a longer copy, and reports
+// whether the archive already holds one. A rebuild first compares the copies it
+// reads with each other, so there it only notes the session.
+func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error) {
+	s.KeepLongerCopy()
+	stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
+	if err != nil || stored == nil || stored.FilePath == nil ||
+		!s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
+		return false, err
+	}
+	if e.longerArchived != nil {
+		e.longerArchived.Store(s.ID, nil)
+	}
+	return e.archiveStore == nil, nil
+}
+
+// restoreLongerCopies removes the noted sessions from a finished rebuild when
+// the archive still has the longer copy, so that the orphan copy carries that
+// one over. It compares the result, because a rebuild can miss the longer file
+// for many reasons: it is gone, damaged, filtered, or no longer configured. The
+// orphan copy leaves out the excluded IDs, so those keep the rebuilt session.
+func (e *Engine) restoreLongerCopies(ctx context.Context, rebuilt, archive *db.DB, excluded []string) error {
+	var shorter []string
+	var err error
+	e.longerArchived.Range(func(id, _ any) bool {
+		if slices.Contains(excluded, id.(string)) {
+			return true
+		}
+		var kept, stored *db.Session
+		if kept, err = rebuilt.GetSessionFull(ctx, id.(string)); err != nil {
+			return false
+		}
+		if stored, err = archive.GetSessionFull(ctx, id.(string)); err != nil {
+			return false
+		}
+		if kept == nil || kept.DeletedAt != nil || stored == nil || stored.DeletedAt != nil || stored.FilePath == nil {
+			return true
+		}
+		kept.KeepLongerCopy()
+		if kept.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
+			shorter = append(shorter, id.(string))
+		}
+		return true
+	})
+	if err != nil {
+		return err
+	}
+	_, err = rebuilt.DeleteParserExcludedSessions(ctx, shorter)
+	return err
+}
+
+// longerCopySkipKey carries the size as a source hash, so an entry for another
+// size of the file is replaced.
+func longerCopySkipKey(path string, agent parser.AgentType, size int64) string {
+	return providerAgentSkipCacheKey(path, agent) + longerCopySkipMarker +
+		sourceHashSkipMarker + strconv.FormatInt(size, 10)
+}
+
+// cacheLongerCopyKept remembers a file whose session has a longer copy in the
+// archive. No stored row has its path, so the checks that compare a file with
+// its row would parse it again on every pass.
+func (e *Engine) cacheLongerCopyKept(pw pendingWrite) {
+	file := pw.sess.File
+	info, err := os.Stat(file.Path)
+	// The parsed time and size also cover the metadata file next to a Qwen Code
+	// subagent's transcript, so they can exceed those of the transcript. Lower
+	// ones mean that the transcript changed after it was read.
+	if err != nil || info.ModTime().UnixNano() > file.Mtime || info.Size() > file.Size {
+		return
+	}
+	e.cacheSkip(longerCopySkipKey(file.Path, pw.sess.Agent, info.Size()), info.ModTime().UnixNano())
+}
+
+// longerCopyKept reports whether file lost to a longer copy before and has not
+// changed since. A rebuild has to compare its copies again.
+func (e *Engine) longerCopyKept(file parser.DiscoveredFile) bool {
+	if !appendOnlyTranscripts(file.Agent) || e.archiveStore != nil || e.forceParseBypassesCache(file) {
+		return false
+	}
+	info, err := os.Stat(file.Path)
+	if err != nil {
+		return false
+	}
+	e.skipMu.RLock()
+	mtime, cached := e.skipCache[longerCopySkipKey(file.Path, file.Agent, info.Size())]
+	e.skipMu.RUnlock()
+	return cached && info.ModTime().UnixNano() == mtime
+}
 
 // normalizeSourceHashSkipCache performs the one archive-sized pass needed to
 // repair legacy duplicate source-hash entries and build the watcher-time
