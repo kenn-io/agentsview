@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"regexp"
@@ -25,6 +26,11 @@ import (
 	"github.com/aws/smithy-go"
 )
 
+// s3ReadTimeout bounds how long a connection may deliver nothing. It does not
+// limit a transfer that keeps making progress. A sync pass holds the sync lock
+// while it reads objects, and the SDK sets no such limit by default.
+const s3ReadTimeout = time.Minute
+
 // S3Object carries the durable source metadata needed for sync skip checks.
 type S3Object struct {
 	URI          string
@@ -39,6 +45,19 @@ var (
 	statS3Object     = statS3ObjectDefault
 	s3EndpointRegion = regexp.MustCompile(`^s3(?:-fips)?(?:\.dualstack)?[.-]([a-z]+(?:-[a-z]+)+-[0-9]+)\.amazonaws\.com(?:\.cn)?$`)
 )
+
+// s3HTTPClient ends a request that receives nothing for s3ReadTimeout. It stays
+// on HTTP/1.1, because the timeout counts any bytes on the connection and an
+// HTTP/2 server can keep a stalled download alive with pings.
+func s3HTTPClient() *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().WithReadTimeout(s3ReadTimeout).
+		WithTransportOptions(func(tr *http.Transport) {
+			tr.Protocols = new(http.Protocols)
+			tr.Protocols.SetHTTP1(true)
+			// Cloning the SDK transport has already added h2 to this list.
+			tr.TLSClientConfig.NextProtos = nil
+		})
+}
 
 // s3Client builds an S3-compatible client from standard env vars:
 //
@@ -76,6 +95,7 @@ func s3Client(ctx context.Context, bucket string) (*s3.Client, error) {
 	// Keep credentials explicit and leave checksum-mode defaults unset.
 	cl := s3.NewFromConfig(aws.Config{
 		Region: region, Credentials: s3Credentials(),
+		HTTPClient: s3HTTPClient(),
 	}, func(opts *s3.Options) {
 		// AWS, Google, and Aliyun use virtual-hosted buckets. Other custom
 		// stores keep path-style addressing.
