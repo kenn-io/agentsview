@@ -1,4 +1,4 @@
-package export
+package publish
 
 import (
 	"testing"
@@ -6,7 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestMarkdownMessage(t *testing.T) {
+func TestMarkdownMessageText(t *testing.T) {
 	t.Parallel()
 	const text = "> [!WARNING]\n> Don't run `grep \"error\" < app.log > out.txt && cat <session/input.txt`"
 	for _, tc := range []struct{ input, want string }{
@@ -24,24 +24,12 @@ func TestMarkdownMessage(t *testing.T) {
 		{"~~~go\rfunc main() {}\r\n~~~", "~~~go\nfunc main() {}\n~~~"},
 		{"````go\nfunc main() {", "````go\nfunc main() {\n````"},
 		{"é<??><div><!A\r<plaintext>", "é&lt;??>&lt;div>&lt;!A\n&lt;plaintext>"},
+		{"<https://example.com> x <y, a <app.log", "<https://example.com> x <y, a <app.log"},
+		{"<div>\n# Title\n    cat <b >c\n</div>", "&lt;div>\n# Title\n    cat <b >c\n&lt;/div>"},
+		{"> \t<!--", "> \t&lt;!--"},
+		{"www.a.io`<b>`", "www.a.io`&lt;b>`"},
+		{"Run `cat\n<style> <b>`", "Run `cat\n&lt;style> &lt;b>`"},
 	} {
-		assert.Equal(t, tc.want, MarkdownMessage(tc.input), "input: %q", tc.input)
-	}
-}
-
-func TestEscapeMarkdownHTMLConsecutiveTags(t *testing.T) {
-	t.Parallel()
-	got, _ := escapeMarkdownHTML("<div>\n<li>item</li>\n</div>\nRun `cat < in.txt`")
-	assert.Equal(t, "&lt;div>\n&lt;li>item&lt;/li>\n&lt;/div>\nRun `cat < in.txt`", got)
-}
-
-func TestEscapeMarkdownHTMLConsecutiveTagsWithCode(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ input, want string }{
-		{"<li>`x`</li>\n<li>`y`</li>", "&lt;li>`x`&lt;/li>\n&lt;li>`y`&lt;/li>"},
-		{"<p>Run `x`</p>\n\n<p>Run `y`</p>", "&lt;p>Run `x`&lt;/p>\n\n&lt;p>Run `y`&lt;/p>"},
-	} {
-		got, _ := escapeMarkdownHTML(tc.input)
-		assert.Equal(t, tc.want, got, "one pass over %q", tc.input)
+		assert.Equal(t, tc.want, markdownMessageText(tc.input), "input: %q", tc.input)
 	}
 }

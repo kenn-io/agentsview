@@ -10,8 +10,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	goldparser "github.com/yuin/goldmark/v2/parser"
+
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/kit/textcut"
 )
@@ -268,7 +271,7 @@ func renderMarkdownMessage(
 	for _, seg := range segments {
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
-			b.WriteString("\n" + export.MarkdownMessage(sanitizeXMLText(seg.Content)) + "\n\n")
+			b.WriteString("\n" + markdownMessageText(sanitizeXMLText(seg.Content)) + "\n\n")
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
 			b.WriteString("\n")
@@ -1253,6 +1256,60 @@ func sanitizeXMLText(s string) string {
 		}
 		return r
 	}, s)
+}
+
+var (
+	mdExportTagRe = regexp.MustCompile(`<(/?(?:session|child_session|subagent_session|subagent_anchor|message|thinking|code_block|skill|tool_call|arguments|tool_body|tool_result)(?:[\s>]|/>|$))`)
+	mdHTMLRe      = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)|[!?])`)
+	mdMarkupRe    = regexp.MustCompile("<|```|~~~")
+	mdLineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+	mdParser      = goldparser.New(goldparser.WithExtensions(extension.NewTableParser(), extension.NewLinkifyParser()))
+)
+
+// markdownMessageText keeps message text as written, except that a < that can
+// start HTML outside code is escaped and an open code fence is closed, so
+// nothing in it reaches the next message.
+func markdownMessageText(s string) string {
+	s = mdExportTagRe.ReplaceAllString(mdLineEndings.Replace(s), "&lt;$1")
+	if !mdMarkupRe.MatchString(s) {
+		return s
+	}
+	// Parse with each such < as the & its escape starts with, so code is where
+	// a viewer finds it after escaping. Only an open fence takes in "end".
+	doc := mdParser.ParseStringSource(mdHTMLRe.ReplaceAllString(s, "&$1") + "\n\nend")
+	var out strings.Builder
+	start := 0
+	keep := func(from, to int) {
+		if to = min(to, len(s)); from < to {
+			out.WriteString(mdHTMLRe.ReplaceAllString(s[start:from], "&lt;$1") + s[from:to])
+			start = to
+		}
+	}
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n := n.(type) {
+		case *ast.CodeSpan:
+			for i, line := range n.Value.Indices() {
+				// A tag that starts a line ends the paragraph, and the code with it.
+				if i == 0 || !strings.HasPrefix(strings.TrimLeft(s[line.Start:line.Stop], " \t"), "<") {
+					keep(line.Start, line.Stop)
+				}
+			}
+		case *ast.CodeBlock:
+			for _, line := range n.Value.Segments() {
+				keep(line.Start, line.Stop)
+			}
+		}
+		return ast.WalkContinue, nil
+	})
+	out.WriteString(mdHTMLRe.ReplaceAllString(s[start:], "&lt;$1"))
+	if block, ok := doc.LastChild().(*ast.CodeBlock); ok {
+		opener := s[block.Pos():]
+		out.WriteString("\n" + opener[:len(opener)-len(strings.TrimLeft(opener, opener[:1]))])
+	}
+	return out.String()
 }
 
 func escapeXMLText(s string) string {
