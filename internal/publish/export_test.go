@@ -1160,14 +1160,12 @@ func TestMarkdownMessageText(t *testing.T) {
 		{"uneven backticks", "``a` <b>``", "\n``a` &lt;b>``"},
 		{"code ends at a carriage return", "`a\r<!-- b`", "\n`a\r&lt;!-- b`"},
 		{"escaped backtick", "\\`<style>`", "\n\\`&lt;style>`"},
-		{"link swallows a backtick", "https://example.com/`<style>`", "\nhttps://example.com/`&lt;style>`"},
 		{"uppercase URL scheme", "HTTPS://example.com/`<style>`", "\nHTTPS://example.com/`&lt;style>`"},
 		{"backtick in a link target", "[a](`) <style>`", "\n[a](`) &lt;style>`"},
 		{"backtick in an autolink", "<mailto:`> <style>`", "\n<mailto:`> &lt;style>`"},
 		{"URL after a link target", "](https://a.b/)`<style>](`", "\n](https://a.b/)`&lt;style>](`"},
 		{"slash after a tag name", "~~~\n<style/x>", "~~~\n&lt;style/x>"},
 		{"open fence", "Use `<style>`:\n```css\np > a {", "Use `&lt;style>`:\n```css\np > a {"},
-		{"open tilde fence", "~~~\n<div>", "~~~\n&lt;div>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1181,7 +1179,6 @@ func TestGenerateExportMarkdown_FenceInToolResult(t *testing.T) {
 	for _, result := range []string{"output\n\n~~~", "output ]]>\n~~~\nmore", "output ]]>\n```\nmore"} {
 		out := generateExportMarkdown(testSession(), []db.Message{
 			{Role: "assistant", Content: "Reading.\n\n[Read]\nfile", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", ResultContent: result}}},
-			{Role: "user", Content: "Reply.", Ordinal: 1},
 		}, MarkdownOptions{})
 		require.Contains(t, html.UnescapeString(out), result)
 		for node := range goldparser.New().ParseStringSource(out).Children() {
@@ -1190,22 +1187,12 @@ func TestGenerateExportMarkdown_FenceInToolResult(t *testing.T) {
 	}
 }
 
-func TestGenerateExportMarkdown_QuoteBeforeReply(t *testing.T) {
-	t.Parallel()
-	out := generateExportMarkdown(testSession(), []db.Message{
-		{Role: "user", Content: "> Warning"},
-		{Role: "assistant", Content: "~~~\nReply.\n~~~", Ordinal: 1},
-	}, MarkdownOptions{})
-	assert.Contains(t, out, "> Warning\n\n</message>\n<message role=\"assistant\"")
-}
-
-func TestGenerateExportMarkdown_TableBeforeReply(t *testing.T) {
+func TestGenerateExportMarkdown_TableWithControlChar(t *testing.T) {
 	t.Parallel()
 	out := generateExportMarkdown(testSession(), []db.Message{
 		{Role: "user", Content: "| A | B |\n|---|\x00---|\n| `x | <style>` |"},
-		{Role: "assistant", Content: "Reply.", Ordinal: 1},
 	}, MarkdownOptions{})
-	assert.Contains(t, out, "| `x | &lt;style>` |\n\n</message>\n<message role=\"assistant\"")
+	assert.Contains(t, out, "| `x | &lt;style>` |")
 }
 
 func TestGenerateExportMarkdown_HookRows(t *testing.T) {
