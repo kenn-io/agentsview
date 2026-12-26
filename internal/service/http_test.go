@@ -762,6 +762,44 @@ func TestHTTPBackend_ToolCalls_Empty(t *testing.T) {
 	assert.Empty(t, list.ToolCalls)
 }
 
+func TestDirectBackend_ToolCalls_DeduplicatesMultiFileToolUseID(t *testing.T) {
+	t.Parallel()
+	env := newHTTPBackendEnv(t)
+	const sid = "tc-multifile"
+	patchInput := `{"patch":"*** Begin Patch\n*** Update File: a.go\n*** Update File: b.go\n*** End Patch"}`
+	msg := db.Message{
+		SessionID:  sid,
+		Ordinal:    1,
+		Role:       "assistant",
+		Timestamp:  "2026-12-24T10:00:00Z",
+		HasToolUse: true,
+		ToolCalls: []db.ToolCall{
+			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "call_patch_1", FilePath: "a.go", InputJSON: patchInput, ResultContentLength: 12},
+			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "call_patch_1", FilePath: "b.go", InputJSON: patchInput, ResultContentLength: 12},
+			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "call_patch_1", FilePath: "c.go", InputJSON: patchInput, ResultContentLength: 12},
+			{ToolName: "Bash", Category: "Bash", ToolUseID: "call_bash_1", InputJSON: `{"command":"go test ./..."}`, ResultContentLength: 40},
+			{ToolName: "Read", Category: "Read", ToolUseID: "", FilePath: "x.go"},
+			{ToolName: "Read", Category: "Read", ToolUseID: "", FilePath: "y.go"},
+		},
+	}
+	dbtest.SeedSessionWithMessages(t, env.DB, sid, "p1",
+		[]db.Message{dbtest.UserMsg(sid, 0, "patch files"), msg},
+		dbtest.WithMessageCount(2))
+
+	direct := service.NewDirectBackend(env.DB, nil)
+	list, err := direct.ToolCalls(t.Context(), sid)
+	require.NoError(t, err)
+	require.NotNil(t, list)
+	assert.Equal(t, 4, list.Count)
+	require.Len(t, list.ToolCalls, 4)
+	assert.Equal(t, "call_patch_1", list.ToolCalls[0].ToolUseID)
+	assert.Equal(t, "apply_patch", list.ToolCalls[0].ToolName)
+	assert.Equal(t, "call_bash_1", list.ToolCalls[1].ToolUseID)
+	assert.Equal(t, "Bash", list.ToolCalls[1].ToolName)
+	assert.Empty(t, list.ToolCalls[2].ToolUseID)
+	assert.Empty(t, list.ToolCalls[3].ToolUseID)
+}
+
 func TestHTTPBackend_Sync_ReadOnly(t *testing.T) {
 	t.Parallel()
 	env := newHTTPBackendEnv(t)

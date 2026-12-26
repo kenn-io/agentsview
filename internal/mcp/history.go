@@ -111,6 +111,9 @@ func (t *toolset) toolCalls(
 	for _, tc := range list.ToolCalls {
 		pos := positions[tc.Ordinal]
 		positions[tc.Ordinal]++
+		if tc.Position != nil {
+			pos = *tc.Position
+		}
 		if in.Category == "" || strings.EqualFold(tc.Category, in.Category) {
 			matching = append(matching, positionedCall{tc, pos})
 		}
@@ -177,7 +180,7 @@ func (t *toolset) toolCalls(
 func resultBoundaries(m db.Message, position int, in toolCallsIn) []int {
 	maxResult := clampLimit(in.MaxResultChars, 1000, 10000)
 	boundaries := []int{1, maxResult + 1}
-	if in.IncludeResults {
+	if in.IncludeResults && position >= 0 && position < len(m.ToolCalls) {
 		stored := m.ToolCalls[position]
 		texts := []string{stored.ResultContent}
 		for _, ev := range stored.ResultEvents {
@@ -276,14 +279,73 @@ func toolCallLimit(in toolCallsIn) int {
 	return clampLimit(in.Limit, def, maxToolCallLimit)
 }
 
+// storedToolCallMatches verifies that stored matches tc, accounting for
+// multi-file rows deduplicated by tool_use_id within the same message.
+func storedToolCallMatches(m db.Message, stored db.ToolCall, tc service.ToolCall) bool {
+	if m.Timestamp != tc.Timestamp || stored.ToolUseID != tc.ToolUseID {
+		return false
+	}
+	if stored.ToolUseID == "" {
+		return stored.ToolName == tc.ToolName &&
+			stored.Category == tc.Category &&
+			stored.InputJSON == tc.InputJSON &&
+			stored.SkillName == tc.SkillName &&
+			stored.SubagentSessionID == tc.SubagentSessionID &&
+			stored.ResultContentLength == tc.ResultLength
+	}
+	var (
+		matched     bool
+		toolName    string
+		category    string
+		inputJSON   string
+		skillName   string
+		subagentID  string
+		resultLen   int
+	)
+	for _, row := range m.ToolCalls {
+		if row.ToolUseID != stored.ToolUseID {
+			continue
+		}
+		if !matched {
+			matched = true
+			toolName = row.ToolName
+			category = row.Category
+			inputJSON = row.InputJSON
+			skillName = row.SkillName
+			subagentID = row.SubagentSessionID
+			resultLen = row.ResultContentLength
+			continue
+		}
+		if inputJSON == "" && row.InputJSON != "" {
+			inputJSON = row.InputJSON
+		}
+		if skillName == "" && row.SkillName != "" {
+			skillName = row.SkillName
+		}
+		if subagentID == "" && row.SubagentSessionID != "" {
+			subagentID = row.SubagentSessionID
+		}
+		if row.ResultContentLength > resultLen {
+			resultLen = row.ResultContentLength
+		}
+	}
+	return matched &&
+		toolName == tc.ToolName &&
+		category == tc.Category &&
+		inputJSON == tc.InputJSON &&
+		skillName == tc.SkillName &&
+		subagentID == tc.SubagentSessionID &&
+		resultLen == tc.ResultLength
+}
+
 // fillToolResult checks that the stored call is the one cited and adds its
 // masked summary and saved events to call.
 func fillToolResult(call *toolCallOut, m db.Message, tc service.ToolCall, position int, in toolCallsIn) error {
-	if position >= len(m.ToolCalls) {
+	if position < 0 || position >= len(m.ToolCalls) {
 		return fmt.Errorf("%w: cited tool call no longer matches", service.ErrSourceChanged)
 	}
 	stored := m.ToolCalls[position]
-	if m.Timestamp != tc.Timestamp || stored.ToolUseID != tc.ToolUseID || stored.ToolName != tc.ToolName || stored.Category != tc.Category || stored.InputJSON != tc.InputJSON || stored.SkillName != tc.SkillName || stored.SubagentSessionID != tc.SubagentSessionID || stored.ResultContentLength != tc.ResultLength {
+	if !storedToolCallMatches(m, stored, tc) {
 		return fmt.Errorf("%w: cited tool call no longer matches", service.ErrSourceChanged)
 	}
 	base := toolResultCursor{Version: toolResultCursorVersion, SessionID: in.SessionID, Ordinal: tc.Ordinal, Position: position}

@@ -625,9 +625,32 @@ func (b *directBackend) ToolCalls(
 		if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
 			continue
 		}
-		for _, tc := range m.ToolCalls {
+		seen := make(map[string]int, len(m.ToolCalls))
+		for pos, tc := range m.ToolCalls {
+			if tc.ToolUseID != "" {
+				if idx, dup := seen[tc.ToolUseID]; dup {
+					if out[idx].InputJSON == "" && tc.InputJSON != "" {
+						out[idx].InputJSON = tc.InputJSON
+					}
+					if out[idx].SkillName == "" && tc.SkillName != "" {
+						out[idx].SkillName = tc.SkillName
+					}
+					if out[idx].SubagentSessionID == "" && tc.SubagentSessionID != "" {
+						out[idx].SubagentSessionID = tc.SubagentSessionID
+					}
+					if tc.ResultContentLength > out[idx].ResultLength {
+						out[idx].ResultLength = tc.ResultContentLength
+						storedPos := pos
+						out[idx].Position = &storedPos
+					}
+					continue
+				}
+				seen[tc.ToolUseID] = len(out)
+			}
+			storedPos := pos
 			out = append(out, ToolCall{
 				Ordinal:           m.Ordinal,
+				Position:          &storedPos,
 				Timestamp:         m.Timestamp,
 				ToolUseID:         tc.ToolUseID,
 				ToolName:          tc.ToolName,
