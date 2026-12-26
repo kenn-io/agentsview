@@ -683,7 +683,7 @@ func generateExportHTML(
 			contentHTML = html.EscapeString(content)
 		} else {
 			content = hideExportToolLabels(content, session.Agent, m.ToolCalls)
-			contentHTML = formatContentForExport(content) +
+			contentHTML = formatExportText(content, m.Role == "assistant") +
 				formatToolCallsForExport(m.ToolCalls)
 		}
 
@@ -776,9 +776,11 @@ var (
 	thinkingMarkedRe = regexp.MustCompile(
 		`(?s)\[Thinking\]\n?(.*?)\n?\[/Thinking\]`)
 	thinkingLegacyRe = regexp.MustCompile(
-		`(?s)\[Thinking\]\n?(.*?)(?:\n\[|\n\n|$)`)
+		`(?s)(?m:^)\[Thinking\]\n?(.*?)(?:\n\[|\n\n|$)`)
+	// A thinking block takes the line break after it, so a label can also
+	// follow its closing tag.
 	toolBlockRe = regexp.MustCompile(
-		`(?s)\[(` + exportToolNames +
+		`(?s)((?m:^)|</div>)\[(` + exportToolNames +
 			`)([^\]]*)\](.*?)(?:\n\[|\n\n|$)`)
 )
 
@@ -853,12 +855,20 @@ func exportCodeBlocks(input string) (string, []string) {
 }
 
 func formatContentForExport(text string) string {
+	return formatExportText(text, true)
+}
+
+// formatExportText turns parser markers into blocks only when parsed is set.
+// In a user prompt or tool output the same characters are ordinary text.
+func formatExportText(text string, parsed bool) string {
 	text, blocks := exportCodeBlocks(text)
 	s := html.EscapeString(text)
 	s = inlineCodeRe.ReplaceAllString(s, "<code>$1</code>")
-	s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
-	s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
-	s = toolBlockRe.ReplaceAllString(s, `<div class="tool-block">[$1$2]$3</div>`)
+	if parsed {
+		s = thinkingMarkedRe.ReplaceAllString(s, thinkingHTML)
+		s = thinkingLegacyRe.ReplaceAllString(s, thinkingHTML)
+		s = toolBlockRe.ReplaceAllString(s, `$1<div class="tool-block">[$2$3]$4</div>`)
+	}
 	for i, block := range blocks {
 		s = strings.ReplaceAll(s, fmt.Sprintf("\x00%d\x00", i), block)
 	}
@@ -1177,7 +1187,7 @@ func focusedExportOrdinals(
 
 		if m.IsSystem || m.Role == "tool" ||
 			db.IsGoalContextPrefixed(m.Content, m.Role) ||
-			isThinkingOnly(m.Content) {
+			(m.Role == "assistant" && isThinkingOnly(m.Content)) {
 			continue
 		}
 
