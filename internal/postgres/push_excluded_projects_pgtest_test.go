@@ -248,19 +248,22 @@ func TestPushWithSessionErrorsRemovesAndRestoresExcludedProjects(t *testing.T) {
 	f := newResumeFixture(t)
 	f.addSession(t, "scratch-1", "scratch")
 	f.addSession(t, "codex:scratch-2", "scratch")
-	f.addSession(t, "bad", "proj")
 	f.addMapping(t, "scratch")
+	f.filteredPush(t, nil, nil)
+	const mapping = `source_worktree_project_mappings WHERE project = 'scratch'`
+	require.Equal(t, 1, f.count(t, mapping))
+	f.addSession(t, "bad", "proj")
 	allow := f.refuseSession(t, "bad")
-	f.targetPush(t, "", nil, nil)
 
 	res := f.targetPush(t, "", nil, []string{"scratch"})
 	require.Equal(t, 1, res.Errors)
 	assert.Equal(t, []string{"mid", "new", "old"}, f.sessionIDs(t), "another session's error must not keep an excluded project shared")
+	assert.Zero(t, f.count(t, mapping))
 
 	res = f.targetPush(t, "", nil, nil)
 	require.Equal(t, 1, res.Errors)
 	allow()
 	f.filteredPush(t, nil, nil)
 	assert.Contains(t, f.sessionIDs(t), "scratch-1")
-	assert.Equal(t, 1, f.count(t, `source_worktree_project_mappings WHERE project = 'scratch'`))
+	assert.Equal(t, 1, f.count(t, mapping))
 }
