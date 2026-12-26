@@ -122,7 +122,8 @@ func (c ToolCall) MarshalJSON() ([]byte, error) {
 	if c.ToolName == "exec" && !jsontext.Value(c.InputJSON).IsValid() {
 		c.Commands = parser.CodeModeCommands(c.InputJSON)
 	}
-	return json.Marshal(toolCallAlias(c))
+	// Transcripts can hold broken characters in names and IDs.
+	return json.Marshal(toolCallAlias(c), jsontext.AllowInvalidUTF8(true))
 }
 
 // ToolResult holds a tool_result content block for pairing.
