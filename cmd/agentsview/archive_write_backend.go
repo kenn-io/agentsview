@@ -159,6 +159,10 @@ func completeReplicaWatchPush(
 	label, displayName string, res storage.PushResult, reason pushReason,
 ) error {
 	logReplicaWatchPushResult(label, displayName, res, reason)
+	if n := res.Vectors.SessionsUncleared; n > 0 {
+		log.Printf("%s: %s", label, unclearedVectorsMessage(n,
+			"`agentsview replica pg vectors drop <id>` for the same target"))
+	}
 	if res.Errors > 0 {
 		log.Printf("%s: %d session(s) failed to push; will retry", label, res.Errors)
 		return fmt.Errorf("%d session(s) failed to push", res.Errors)

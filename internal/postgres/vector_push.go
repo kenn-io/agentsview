@@ -493,14 +493,15 @@ func (s *Sync) skipVectorsOnPrivilegeError(err error, res *storage.VectorPushRes
 }
 
 // applyVectorDeltas pushes changed/new sessions and evicts sessions absent from
-// local, accumulating counters into res. Sessions owned by another machine are
+// local or from PostgreSQL, accumulating counters into res. Sessions owned by another machine are
 // left untouched on both paths and counted in res.Conflicts (ownership
 // conflicts mirror the session push). When a project filter is active, sessions
 // that fail the filter are excluded from both paths entirely: they are neither
 // pushed, counted unchanged, evicted, nor counted as conflicts, mirroring the
 // session push's project scope so a filtered `pg push` never touches vector
-// state for out-of-scope sessions. Local candidates are scoped by their live
-// local project and PG-only eviction candidates by their PG project (see
+// state for out-of-scope sessions that PostgreSQL still has. State whose
+// PostgreSQL session is gone is stale and evicted whatever the filter says.
+// Local candidates are scoped by their live local project and PG-only eviction candidates by their PG project (see
 // vectorSessionsOutOfScope). Changed sessions in failedSessions are deferred
 // rather than pushed: their session-phase push failed, so sending newer
 // vectors would leave pgvector data ahead of the sessions/messages rows.
@@ -554,6 +555,7 @@ func (s *Sync) applyVectorDeltas(
 			VectorChunksPushed:  res.ChunksPushed,
 		})
 	}
+	var evict, foreign []string
 	for sessionID, agg := range local {
 		examined++
 		if _, skip := outOfScope[sessionID]; skip {
@@ -565,7 +567,7 @@ func (s *Sync) applyVectorDeltas(
 			continue
 		}
 		_, repair := s.fullVectorSessions[sessionID]
-		if !repair && hasState && prev.docAggHash == agg &&
+		if !repair && hasState && prev.sessionExists && prev.docAggHash == agg &&
 			(!full || s.fullRun.vectorDone(gen.id, sessionID, agg)) {
 			res.SessionsUnchanged++
 			continue
@@ -584,6 +586,9 @@ func (s *Sync) applyVectorDeltas(
 		if outcome.deferred {
 			res.DeferSession(sessionID)
 		}
+		if hasState && outcome.missing {
+			evict = append(evict, sessionID)
+		}
 		if outcome.pushed {
 			res.SessionsPushed++
 			res.DocsPushed += outcome.docs
@@ -599,12 +604,14 @@ func (s *Sync) applyVectorDeltas(
 	}
 	report()
 
-	var evict, foreign []string
 	for sessionID, st := range pgState {
-		if _, inLocal := local[sessionID]; inLocal {
+		_, skip := outOfScope[sessionID]
+		// A filter protects the vectors of a session that PostgreSQL still
+		// has. Once its row is gone, the vectors are stale.
+		if skip && st.sessionExists {
 			continue
 		}
-		if _, skip := outOfScope[sessionID]; skip {
+		if _, inLocal := local[sessionID]; inLocal && !skip {
 			continue
 		}
 		if _, failed := failedSessions[sessionID]; failed {
@@ -1002,13 +1009,14 @@ func scanVectorPushState(
 // sessions row is owned by another machine (counted in res.Conflicts);
 // deferred marks a skip because the session's export hash no longer matched
 // its delta-scan hash — the local index changed mid-push, so nothing was
-// written and the next push re-derives the delta; a skip with neither flag
-// means the sessions row is gone (the session phase did not push it).
+// written and the next push re-derives the delta; missing marks a skip because
+// the sessions row is gone (the session phase did not push it).
 // docs/chunks/deleted are zero on any skip.
 type vectorSessionOutcome struct {
 	pushed   bool
 	conflict bool
 	deferred bool
+	missing  bool
 	docs     int
 	chunks   int
 	deleted  int
@@ -1044,7 +1052,7 @@ func (s *Sync) pushVectorSession(
 		sessionID,
 	).Scan(&ownerMarker, &machine)
 	if errors.Is(err, sql.ErrNoRows) {
-		return vectorSessionOutcome{}, nil
+		return vectorSessionOutcome{missing: true}, nil
 	}
 	if err != nil {
 		return vectorSessionOutcome{}, fmt.Errorf(
@@ -1306,12 +1314,15 @@ func (s *Sync) evictVectorSessions(
 			res.Conflicts++
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
+		// Someone may have dropped the generation since it was resolved.
+		if slices.Contains(scope.genIDs, scope.gen.id) {
+			if _, err := tx.ExecContext(ctx, fmt.Sprintf(`
 DELETE FROM %s WHERE doc_key IN (
     SELECT doc_key FROM vector_documents WHERE session_id = $1)`, table),
-			sessionID); err != nil {
-			_ = tx.Rollback()
-			return fmt.Errorf("evicting chunks for session %s: %w", sessionID, err)
+				sessionID); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("evicting chunks for session %s: %w", sessionID, err)
+			}
 		}
 		if _, err := tx.ExecContext(ctx, `
 DELETE FROM vector_push_state

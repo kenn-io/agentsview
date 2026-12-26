@@ -170,6 +170,10 @@ type VectorPushResult struct {
 	DocsDeleted        int
 	SessionsEvicted    int
 	Conflicts          int
+	// SessionsUncleared counts sessions this push deleted from the replica
+	// whose vectors its role may not remove. It is set even when the phase
+	// was skipped.
+	SessionsUncleared int
 	// GenerationID is the replica id of the generation this phase
 	// reconciled, zero when the phase was skipped or found no active
 	// generation. The watch orchestrator records it after a clean
