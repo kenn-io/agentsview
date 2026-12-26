@@ -1892,7 +1892,7 @@ func rankAndHydrateTempRows(
 // query form in body. It reports false only when FTS5 matched via stemming
 // outside the regular forms list.
 func wordSnippetSpan(body, pattern string, targets []string) (int, int, bool) {
-	if start, end, ok := searchtext.Span(body, pattern); ok {
+	if start, end, ok := stringutil.CaseInsensitiveSpan(body, pattern); ok {
 		return start, end, true
 	}
 	for start, end := range searchtext.Words(body, targets) {

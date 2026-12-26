@@ -241,7 +241,7 @@ func indexSnippetBody(ctx context.Context, tx *sql.Tx, body string) error {
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO snippet_fts(content, rendered) VALUES(?1, ?2)`,
-		body, textmatch.Fold(body)); err != nil {
+		textmatch.Fold(body), body); err != nil {
 		return fmt.Errorf("indexing snippet body: %w", err)
 	}
 	return nil
