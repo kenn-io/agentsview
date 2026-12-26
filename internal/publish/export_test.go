@@ -1189,8 +1189,9 @@ func TestMarkdownReplyAfterRawBody(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			msgs := append(tc.messages, db.Message{Role: "assistant", Content: "**next reply**"})
-			out := generateExportMarkdown(testSession(), msgs, MarkdownOptions{})
+			t.Parallel()
+			tc.messages = append(tc.messages, db.Message{Role: "assistant", Content: "**next reply**"})
+			out := generateExportMarkdown(testSession(), tc.messages, MarkdownOptions{})
 			assertNextReply(t, out)
 		})
 	}
