@@ -7232,13 +7232,15 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	ctx = e.withStorageGateSnapshot(ctx, all)
-	// Promote pending scoped upgrades (CLI or startup) and sole-writer startup
-	// passes (soleArchiveWriter is only set for startup worker runs) to batched
+	// Promote pending scoped upgrades (CLI or startup), sole-writer startup
+	// passes (soleArchiveWriter is only set for startup worker runs), and forced
+	// full passes, such as the first import from a remote host, to batched
 	// writes. WriteSessionBatchContext isolates per-session SQL errors via
 	// savepoints, and writeBatchBulkWithOutcomeContext isolates per-session
 	// preparation failures.
+	fullPass := since.IsZero() && scope == nil
 	if writeMode == syncWriteDefault &&
-		(pendingUpgrade || (since.IsZero() && scope == nil && e.soleArchiveWriter.Load())) {
+		(pendingUpgrade || (fullPass && (e.soleArchiveWriter.Load() || e.forceFullParse))) {
 		writeMode = syncWriteBatched
 	}
 	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true || pendingUpgrade}
