@@ -3,6 +3,8 @@ repo: kenn-io/agentsview
 url: https://agentsview.io
 unix:
   checksum: skippable
+  after_upgrade: |-
+    To use the installed version, stop AgentsView (background server: agentsview serve stop) and start it again from the folder named above. The desktop app updates separately, from its Check for Updates menu item.
 windows:
   skip_checksum: true
   arm64_emulation: true
