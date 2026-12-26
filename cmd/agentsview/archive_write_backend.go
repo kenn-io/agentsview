@@ -160,8 +160,8 @@ func completeReplicaWatchPush(
 ) error {
 	logReplicaWatchPushResult(label, displayName, res, reason)
 	if n := res.Vectors.SessionsUncleared; n > 0 {
-		log.Printf("%s: no permission to clear vectors of %d session(s) deleted from the replica; to remove them, push once with --full and vectors on, to the same target with the same project filters, using a role that can write the vector tables",
-			label, n)
+		log.Printf("%s: %s", label, unclearedVectorsMessage(n,
+			"`agentsview replica pg vectors drop <id>` for the same target"))
 	}
 	if res.Errors > 0 {
 		log.Printf("%s: %d session(s) failed to push; will retry", label, res.Errors)
