@@ -1135,13 +1135,49 @@ func TestGenerateExportMarkdown_Structure(t *testing.T) {
 		"# Session: my-project",
 		`<session id="test-id" project="my-project" agent="Claude"`,
 		`<message role="user" ordinal="0"`,
-		"Hello &lt;agent&gt;",
+		"Hello &lt;agent>",
 		`<thinking><![CDATA[` + "\nNeed inspect.\n" + `]]></thinking>`,
 		`<tool_call id="toolu_1" name="Task" category="Task">`,
 		`<arguments><![CDATA[` + "\n{\"prompt\":\"inspect repo\"}\n" + `]]></arguments>`,
 		`<tool_body><![CDATA[` + "\ninspect repo\n" + `]]></tool_body>`,
 		`<tool_result><![CDATA[` + "\ndone\n" + `]]></tool_result>`,
 	})
+}
+
+func TestMarkdownMessageText(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, input, want string }{
+		{"punctuation and quote", "> [!WARNING]\n> Don't run `grep \"a\" < app.log > out.txt && echo ok`", "\n> [!WARNING]\n> Don't run `grep \"a\" < app.log > out.txt && echo ok`"},
+		{"not HTML", "p99 <5ms, x <y, <https://example.com>, Vec\\<T>", "\np99 <5ms, x <y, <https://example.com>, Vec\\<T>"},
+		{"placeholder", "Run `git checkout <branch>`, then ``cat <file>``, for <name>", "\nRun `git checkout <branch>`, then ``cat <file>``, for &lt;name>"},
+		{"code in a table", "`a`:\n| b |\n|---|\n| `cat <file>` | <5ms |\n---", "\n`a`:\n| b |\n|---|\n| `cat <file>` | <5ms |\n---"},
+		{"unfinished HTML", "> <!-- draft\n<style>\n</message>", "\n> &lt;!-- draft\n&lt;style>\n&lt;/message>"},
+		{"open backtick", "Press ` here\n`<style>`\n\n`<b>`", "\nPress ` here\n`&lt;style>`\n\n`<b>`"},
+		{"uneven backticks", "``a` <b>``", "\n``a` &lt;b>``"},
+		{"code ends at a carriage return", "`a\r<!-- b`", "\n`a\r&lt;!-- b`"},
+		{"escaped backtick", "\\`<style>`", "\n\\`&lt;style>`"},
+		{"link swallows a backtick", "https://example.com/`<style>`", "\nhttps://example.com/`&lt;style>`"},
+		{"backtick in a link target", "[a](`) <style>`", "\n[a](`) &lt;style>`"},
+		{"backtick in an autolink", "<mailto:`> <style>`", "\n<mailto:`> &lt;style>`"},
+		{"URL after a link target", "](https://a.b/)`<style>](`", "\n](https://a.b/)`&lt;style>](`"},
+		{"slash after a tag name", "~~~\n<style/x>", "~~~\n&lt;style/x>"},
+		{"open fence", "Use `<style>`:\n```css\np > a {", "Use `&lt;style>`:\n```css\np > a {"},
+		{"open tilde fence", "~~~\n<div>", "~~~\n&lt;div>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, markdownMessageText(tc.input))
+		})
+	}
+}
+
+func TestGenerateExportMarkdown_TableBeforeReply(t *testing.T) {
+	t.Parallel()
+	out := generateExportMarkdown(testSession(), []db.Message{
+		{Role: "user", Content: "| A | B |\n|---|---|\n| `x | <style>` |"},
+		{Role: "assistant", Content: "Reply.", Ordinal: 1},
+	}, MarkdownOptions{})
+	assert.Contains(t, out, "| `x | &lt;style>` |\n\n</message>\n<message role=\"assistant\"")
 }
 
 func TestGenerateExportMarkdown_HookRows(t *testing.T) {
@@ -1153,7 +1189,7 @@ func TestGenerateExportMarkdown_HookRows(t *testing.T) {
 	}
 	out := generateExportMarkdown(session, []db.Message{msg}, MarkdownOptions{})
 	assert.Contains(t, out, `label="Hook output"`)
-	assert.Contains(t, out, "[Thinking]literal &lt;output&gt;[/Thinking]\n[Bash]\necho hook")
+	assert.Contains(t, out, "[Thinking]literal &lt;output>[/Thinking]\n[Bash]\necho hook")
 	assert.NotContains(t, out, "<thinking>")
 }
 
@@ -2098,6 +2134,7 @@ func TestGenerateExportMarkdown_SeparateSkills(t *testing.T) {
 	assert.Contains(t, out, `<skill name="review"><![CDATA[
 Review changes.
 ]]></skill>
+
 Remember the deadline.
 <skill name="check"><![CDATA[
 Check results.

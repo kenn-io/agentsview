@@ -117,6 +117,10 @@ var (
 	}
 	mdHeaderOnlyRe = regexp.MustCompile(`^\[(List|Find|Web|Undo)(: [^\n]*)?\](?m:$)`)
 	mdToolStartRe  = regexp.MustCompile(`^\[(` + markdownToolNames + `)(:[^\n]*|[^\]]*)\](?m:$)`)
+	mdHTMLRe       = regexp.MustCompile(`<(/?[A-Za-z][A-Za-z0-9_-]*(?:[\s/>]|$)|[!?])`)
+	mdTableRe      = regexp.MustCompile(`(?m)(^|\r)[ \t>]*[|:-][ \t|:-]*(\r|$)`)
+	// Escapes, blank lines, URLs, link targets, autolinks, backtick runs, and HTML starts.
+	mdTextRe = regexp.MustCompile("\\\\[\\\\`<]|\n[ \t\r]*\n|(?:[a-z]+://|www\\.)\\S*|\\]\\([^)\r\n]*\\S*|<[^\\s<>]*[:@][^\\s<>]*>|`+[^`\r\n]*`*|" + mdHTMLRe.String())
 )
 
 func generateExportMarkdown(
@@ -267,8 +271,11 @@ func renderMarkdownMessage(
 	for _, seg := range segments {
 		switch seg.Type {
 		case markdownSegmentText, markdownSegmentFold:
-			b.WriteString(escapeXMLText(seg.Content))
+			b.WriteString(markdownMessageText(sanitizeXMLText(seg.Content)))
 			b.WriteString("\n")
+			if mdTableRe.MatchString(seg.Content) {
+				b.WriteString("\n") // A table would take the next tag as a row.
+			}
 		case markdownSegmentThinking:
 			b.WriteString(renderXMLBodyTag("thinking", nil, seg.Content))
 			b.WriteString("\n")
@@ -1254,6 +1261,30 @@ func sanitizeXMLText(s string) string {
 		}
 		return r
 	}, s)
+}
+
+// markdownMessageText keeps text as written but escapes a < that can start HTML,
+// except in inline code sure to render as code. A code fence left in the text
+// never closed, so all are escaped and no blank line lets the fence open.
+func markdownMessageText(s string) string {
+	if strings.Contains(s, "```") || strings.Contains(s, "~~~") {
+		return mdHTMLRe.ReplaceAllString(s, "&lt;$1")
+	}
+	open, table := false, mdTableRe.MatchString(s)
+	return "\n" + mdTextRe.ReplaceAllStringFunc(s, func(tok string) string {
+		if tok[0] == '\n' {
+			open = false
+		} else if tok[0] != '\\' && strings.Contains(tok, "`") {
+			// Anything but closed code, within one cell, leaves the paragraph unsure.
+			run := tok[:backtickRun(tok, 0)]
+			open = open || run == "" || strings.TrimLeft(tok, "`") != strings.Trim(tok, "`")+run ||
+				table && strings.Contains(tok, "|")
+			if !open {
+				return tok
+			}
+		}
+		return mdHTMLRe.ReplaceAllString(tok, "&lt;$1")
+	})
 }
 
 func escapeXMLText(s string) string {
