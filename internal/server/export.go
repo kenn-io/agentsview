@@ -926,10 +926,10 @@ func exportLabelExclusions(content string) [][2]int {
 
 // lastExportLabel returns where label last stands on its own lines, or -1.
 func lastExportLabel(content, label string) int {
-	return lastExportLines(content, label, exportLabelExclusions(content), false)
+	return lastExportLines(content, label, exportLabelExclusions(content))
 }
 
-func lastExportLines(content, label string, excluded [][2]int, allowCommand bool) int {
+func lastExportLines(content, label string, excluded [][2]int) int {
 	for end := len(content); ; {
 		start := strings.LastIndex(content[:end], label)
 		if start < 0 {
@@ -939,7 +939,7 @@ func lastExportLines(content, label string, excluded [][2]int, allowCommand bool
 		if (start == 0 || content[start-1] == '\n') &&
 			(after == "" || after[0] == '\n') &&
 			// A command line below means this is only a longer label's header.
-			(allowCommand || !strings.HasPrefix(after, "\n$ ")) &&
+			!strings.HasPrefix(after, "\n$ ") &&
 			!insideCodeBlockSpan(start, excluded) {
 			return start
 		}

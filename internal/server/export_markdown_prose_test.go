@@ -256,6 +256,11 @@ func TestMarkdownExportSavedToolCalls(t *testing.T) {
 			"",
 		},
 		{
+			"rendered command without saved input", "claude", "Prose.\n" + parser.ToolUseRendering("Bash", `{"command":"echo hello"}`), "Prose.",
+			[]db.ToolCall{{ToolName: "Bash", Category: "Bash"}},
+			"$ echo hello",
+		},
+		{
 			"inline code", "kiro", quoted, quoted,
 			[]db.ToolCall{{ToolName: "Read", Category: "Read", InputJSON: `{"file_path":"main.go"}`}},
 			"",

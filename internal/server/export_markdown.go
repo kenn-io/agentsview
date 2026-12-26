@@ -866,7 +866,7 @@ func savedToolText(text, agent string, tc *db.ToolCall, excluded [][2]int) (int,
 			if len(form) <= len(longest) {
 				continue
 			}
-			if i := lastExportLines(text, form, excluded, true); i >= 0 {
+			if i := lastExportLines(text, form, excluded); i >= 0 {
 				at, longest, exact = i, form, tc.InputJSON != "" && form == strings.TrimRight(pair.Full, "\n")
 			}
 		}
