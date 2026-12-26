@@ -1,4 +1,4 @@
-package sync
+package db_test
 
 import (
 	"strings"
@@ -22,7 +22,7 @@ func TestSanitizeMessage(t *testing.T) {
 		wantCtx     int
 		wantOut     int
 		wantTS      string
-		wantStats   validationStats
+		wantStats   db.ValidationStats
 	}{
 		{
 			name: "clean message untouched",
@@ -49,7 +49,7 @@ func TestSanitizeMessage(t *testing.T) {
 			},
 			wantRole:  "assistant",
 			wantModel: "claude-opus",
-			wantStats: validationStats{ControlCharsStripped: 1},
+			wantStats: db.ValidationStats{ControlCharsStripped: 1},
 		},
 		{
 			name: "ESC and BEL terminal escape in content stripped",
@@ -59,7 +59,7 @@ func TestSanitizeMessage(t *testing.T) {
 			},
 			wantRole:    "assistant",
 			wantContent: "before]0;titleafter",
-			wantStats:   validationStats{ControlCharsStripped: 1},
+			wantStats:   db.ValidationStats{ControlCharsStripped: 1},
 		},
 		{
 			name: "tab newline cr preserved in content",
@@ -77,18 +77,18 @@ func TestSanitizeMessage(t *testing.T) {
 				Model: strings.Repeat("a", 5_000_000),
 			},
 			wantRole:  "assistant",
-			wantModel: strings.Repeat("a", maxModelLen),
-			wantStats: validationStats{ModelClamped: 1},
+			wantModel: strings.Repeat("a", db.MaxModelLen),
+			wantStats: db.ValidationStats{ModelClamped: 1},
 		},
 		{
 			name: "dirty model prefix stripped before clamp",
 			in: db.Message{
 				Role:  "assistant",
-				Model: strings.Repeat("\x00", maxModelLen+16) + "claude-opus-4",
+				Model: strings.Repeat("\x00", db.MaxModelLen+16) + "claude-opus-4",
 			},
 			wantRole:  "assistant",
 			wantModel: "claude-opus-4",
-			wantStats: validationStats{ControlCharsStripped: 1},
+			wantStats: db.ValidationStats{ControlCharsStripped: 1},
 		},
 		{
 			name: "out-of-enum role coerced to blank",
@@ -98,7 +98,7 @@ func TestSanitizeMessage(t *testing.T) {
 			},
 			wantRole:    "",
 			wantContent: "x",
-			wantStats:   validationStats{RoleCoerced: 1},
+			wantStats:   db.ValidationStats{RoleCoerced: 1},
 		},
 		{
 			name: "known system and tool roles preserved",
@@ -115,9 +115,9 @@ func TestSanitizeMessage(t *testing.T) {
 				OutputTokens:  3_000_000,
 			},
 			wantRole:  "assistant",
-			wantCtx:   maxPlausibleTokens,
-			wantOut:   maxPlausibleTokens,
-			wantStats: validationStats{TokensClamped: 2},
+			wantCtx:   db.MaxPlausibleTokens,
+			wantOut:   db.MaxPlausibleTokens,
+			wantStats: db.ValidationStats{TokensClamped: 2},
 		},
 		{
 			name: "negative token count floored",
@@ -127,7 +127,7 @@ func TestSanitizeMessage(t *testing.T) {
 			},
 			wantRole:  "assistant",
 			wantOut:   0,
-			wantStats: validationStats{TokensClamped: 1},
+			wantStats: db.ValidationStats{TokensClamped: 1},
 		},
 		{
 			name: "out-of-window timestamp blanked",
@@ -137,7 +137,7 @@ func TestSanitizeMessage(t *testing.T) {
 			},
 			wantRole:  "assistant",
 			wantTS:    "",
-			wantStats: validationStats{TimestampsBlanked: 1},
+			wantStats: db.ValidationStats{TimestampsBlanked: 1},
 		},
 		{
 			name: "far-future timestamp blanked",
@@ -147,7 +147,7 @@ func TestSanitizeMessage(t *testing.T) {
 			},
 			wantRole:  "assistant",
 			wantTS:    "",
-			wantStats: validationStats{TimestampsBlanked: 1},
+			wantStats: db.ValidationStats{TimestampsBlanked: 1},
 		},
 		{
 			name: "unparseable timestamp left as-is",
@@ -173,7 +173,7 @@ func TestSanitizeMessage(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			m := tc.in
-			stats := sanitizeMessage(&m)
+			stats := db.SanitizeMessage(&m)
 			assert.Equal(t, tc.wantRole, m.Role, "role")
 			assert.Equal(t, tc.wantContent, m.Content, "content")
 			assert.Equal(t, tc.wantModel, m.Model, "model")
@@ -200,7 +200,7 @@ func TestSanitizeMessageRecomputesContentLength(t *testing.T) {
 	require.Greater(t, len(raw), len("before]0;titleafter"),
 		"raw must be longer than sanitized for this test to matter")
 
-	stats := sanitizeMessage(&m)
+	stats := db.SanitizeMessage(&m)
 
 	assert.Equal(t, "before]0;titleafter", m.Content)
 	assert.Equal(t, len(m.Content), m.ContentLength,
@@ -211,8 +211,8 @@ func TestSanitizeMessageRecomputesContentLength(t *testing.T) {
 
 	// Idempotent: a second pass strips nothing and leaves length unchanged.
 	wantLen := m.ContentLength
-	second := sanitizeMessage(&m)
-	assert.Equal(t, validationStats{}, second, "second pass must be a no-op")
+	second := db.SanitizeMessage(&m)
+	assert.Equal(t, db.ValidationStats{}, second, "second pass must be a no-op")
 	assert.Equal(t, wantLen, m.ContentLength, "length stable on re-run")
 }
 
@@ -235,7 +235,7 @@ func TestSanitizeMessageContentLengthDelta(t *testing.T) {
 			ContentLength: semantic,
 		}
 
-		stats := sanitizeMessage(&m)
+		stats := db.SanitizeMessage(&m)
 
 		assert.Equal(t, content, m.Content, "clean content untouched")
 		assert.Equal(t, 0, stats.ControlCharsStripped, "nothing should be stripped")
@@ -253,7 +253,7 @@ func TestSanitizeMessageContentLengthDelta(t *testing.T) {
 			ContentLength: 4096,
 		}
 
-		stats := sanitizeMessage(&m)
+		stats := db.SanitizeMessage(&m)
 
 		assert.Empty(t, m.Content)
 		assert.Equal(t, 0, stats.ControlCharsStripped, "nothing should be stripped")
@@ -275,7 +275,7 @@ func TestSanitizeMessageContentLengthDelta(t *testing.T) {
 			ContentLength: semantic,
 		}
 
-		stats := sanitizeMessage(&m)
+		stats := db.SanitizeMessage(&m)
 
 		assert.Equal(t, sanitized, m.Content)
 		assert.Equal(t, 1, stats.ControlCharsStripped)
@@ -299,7 +299,7 @@ func TestSanitizeMessageContentLengthDelta(t *testing.T) {
 			ContentLength: len(content) + len(rawThinking),
 		}
 
-		stats := sanitizeMessage(&m)
+		stats := db.SanitizeMessage(&m)
 
 		assert.Equal(t, content, m.Content)
 		assert.Equal(t, sanitizedThinking, m.ThinkingText)
@@ -337,7 +337,7 @@ func TestSanitizeMessageStripsNULFromResultContent(t *testing.T) {
 		}},
 	}
 
-	stats := sanitizeMessage(&m)
+	stats := db.SanitizeMessage(&m)
 
 	require.Len(t, m.ToolCalls, 1)
 	tc := m.ToolCalls[0]
@@ -349,8 +349,8 @@ func TestSanitizeMessageStripsNULFromResultContent(t *testing.T) {
 	assert.Equal(t, len(eventClean), tc.ResultEvents[0].ContentLength)
 	assert.Equal(t, 3, stats.ControlCharsStripped)
 
-	second := sanitizeMessage(&m)
-	assert.Equal(t, validationStats{}, second, "second pass must be a no-op")
+	second := db.SanitizeMessage(&m)
+	assert.Equal(t, db.ValidationStats{}, second, "second pass must be a no-op")
 }
 
 func TestSanitizeUsageEvent(t *testing.T) {
@@ -362,18 +362,18 @@ func TestSanitizeUsageEvent(t *testing.T) {
 		OutputTokens:             10,
 		CacheCreationInputTokens: -1,
 		CacheReadInputTokens:     0,
-		ReasoningTokens:          maxPlausibleTokens + 1,
+		ReasoningTokens:          db.MaxPlausibleTokens + 1,
 		OccurredAt:               "1700-01-01T00:00:00Z",
 		CostStatus:               "ok",
 	}
-	stats := sanitizeUsageEvent(&ev)
+	stats := db.SanitizeUsageEvent(&ev)
 
 	assert.Equal(t, "apicall", ev.Source)
-	assert.Equal(t, strings.Repeat("m", maxModelLen), ev.Model)
-	assert.Equal(t, maxPlausibleTokens, ev.InputTokens)
+	assert.Equal(t, strings.Repeat("m", db.MaxModelLen), ev.Model)
+	assert.Equal(t, db.MaxPlausibleTokens, ev.InputTokens)
 	assert.Equal(t, 10, ev.OutputTokens)
 	assert.Equal(t, 0, ev.CacheCreationInputTokens)
-	assert.Equal(t, maxPlausibleTokens, ev.ReasoningTokens)
+	assert.Equal(t, db.MaxPlausibleTokens, ev.ReasoningTokens)
 	assert.Empty(t, ev.OccurredAt)
 	assert.Equal(t, "ok", ev.CostStatus)
 
@@ -388,9 +388,9 @@ func TestSanitizeUsageEventStripsDirtyModelPrefixBeforeClamp(t *testing.T) {
 	t.Parallel()
 	ev := db.UsageEvent{
 		Source: "api",
-		Model:  strings.Repeat("\x00", maxModelLen+16) + "claude-opus-4",
+		Model:  strings.Repeat("\x00", db.MaxModelLen+16) + "claude-opus-4",
 	}
-	stats := sanitizeUsageEvent(&ev)
+	stats := db.SanitizeUsageEvent(&ev)
 
 	assert.Equal(t, "claude-opus-4", ev.Model)
 	assert.Equal(t, 1, stats.ControlCharsStripped)
@@ -415,7 +415,7 @@ func TestSanitizeSession(t *testing.T) {
 		StartedAt:    &farPast,
 		EndedAt:      &good,
 	}
-	stats := sanitizeSession(&s)
+	stats := db.SanitizeSession(&s)
 
 	assert.Equal(t, "projx", s.Project)
 	assert.Equal(t, "job-a", s.GroupKey)
@@ -446,7 +446,7 @@ func TestValidateAndSanitizeAggregatesStats(t *testing.T) {
 		{Source: "s", InputTokens: -3},
 	}
 
-	stats := validateAndSanitize(&s, msgs, events)
+	stats := db.ValidateAndSanitize(&s, msgs, events)
 
 	// project + first message content control strips.
 	assert.Equal(t, 2, stats.ControlCharsStripped)
@@ -456,15 +456,15 @@ func TestValidateAndSanitizeAggregatesStats(t *testing.T) {
 
 	assert.Empty(t, msgs[0].Role)
 	assert.Equal(t, "c", msgs[0].Content)
-	assert.Equal(t, strings.Repeat("z", maxModelLen), msgs[1].Model)
+	assert.Equal(t, strings.Repeat("z", db.MaxModelLen), msgs[1].Model)
 	assert.Equal(t, 0, events[0].InputTokens)
 }
 
 func TestValidateAndSanitizeNilArgs(t *testing.T) {
 	t.Parallel()
 	// All-nil call must not panic and must report no fixes.
-	stats := validateAndSanitize(nil, nil, nil)
-	assert.Equal(t, validationStats{}, stats)
+	stats := db.ValidateAndSanitize(nil, nil, nil)
+	assert.Equal(t, db.ValidationStats{}, stats)
 }
 
 // TestValidateAndSanitizeIdempotent verifies the critical invariant:
@@ -520,7 +520,7 @@ func TestValidateAndSanitizeIdempotent(t *testing.T) {
 	}
 
 	// First pass.
-	first := validateAndSanitize(&s, msgs, events)
+	first := db.ValidateAndSanitize(&s, msgs, events)
 	assert.Positive(t, first.ControlCharsStripped)
 	assert.Positive(t, first.ModelClamped)
 	assert.Positive(t, first.TokensClamped)
@@ -533,8 +533,8 @@ func TestValidateAndSanitizeIdempotent(t *testing.T) {
 	eventsAfter := append([]db.UsageEvent(nil), events...)
 
 	// Second pass over the already-clean output: no further fixes.
-	second := validateAndSanitize(&s, msgs, events)
-	assert.Equal(t, validationStats{}, second, "second pass must be a no-op")
+	second := db.ValidateAndSanitize(&s, msgs, events)
+	assert.Equal(t, db.ValidationStats{}, second, "second pass must be a no-op")
 
 	// Values must be byte-identical after the second pass.
 	assert.Equal(t, sAfter, s)
@@ -568,10 +568,10 @@ func TestClampModelRuneBoundary(t *testing.T) {
 	t.Parallel()
 	// A multibyte rune straddling the cap must not be split, so the
 	// result stays valid UTF-8 (and re-sanitizing is a no-op).
-	m := strings.Repeat("a", maxModelLen-1) + "é" + "tail"
-	changed := clampModel(&m)
+	m := strings.Repeat("a", db.MaxModelLen-1) + "é" + "tail"
+	changed := db.ClampModel(&m)
 	assert.True(t, changed)
 	assert.True(t, utf8.ValidString(m), "clamped model must be valid UTF-8")
-	assert.LessOrEqual(t, len(m), maxModelLen)
+	assert.LessOrEqual(t, len(m), db.MaxModelLen)
 	assert.Equal(t, m, db.SanitizeUTF8(m), "clamped model must survive re-sanitization")
 }

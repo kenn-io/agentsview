@@ -1,12 +1,12 @@
-package main
+package pricingrefresh
 
 import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/pricing"
-	"go.kenn.io/agentsview/internal/pricingrefresh"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,13 +35,13 @@ func upsertPricingForTest(
 // supplemental flat K3 aliases without a resync.
 func TestSeedFallbackPricing_UpgradesExistingDBWithSupplementals(t *testing.T) {
 	t.Parallel()
-	database := newTestDB(t)
+	database := dbtest.OpenTestDB(t)
 
 	// Simulate a DB seeded by the pre-supplemental binary: meta holds
 	// the bare snapshot version and the alias rows are absent.
 	require.NoError(t, database.SetPricingMeta("_fallback_version", pricing.FallbackVersion))
 
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	require.NoError(t, SeedFallback(database))
 
 	for _, model := range []string{
 		"k3",
@@ -72,11 +72,11 @@ func TestSeedFallbackPricing_UpgradesExistingDBWithSupplementals(t *testing.T) {
 // gains the step-5-preview row without a resync.
 func TestSeedFallbackPricing_UpgradesExistingDBWithStepFunRow(t *testing.T) {
 	t.Parallel()
-	database := newTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	require.NoError(t, database.SetPricingMeta("_fallback_version",
 		pricing.FallbackVersion+"+supplemental-4"))
 
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	require.NoError(t, SeedFallback(database))
 
 	row, err := database.GetModelPricing("step-5-preview")
 	require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestSeedFallbackPricing_UpgradesExistingDBWithStepFunRow(t *testing.T) {
 // otherwise shadow the date-based CanonicalModelForDate pricing path.
 func TestSeedFallbackPricing_DeletesStaleDateAliasRows(t *testing.T) {
 	t.Parallel()
-	database := newTestDB(t)
+	database := dbtest.OpenTestDB(t)
 
 	// Simulate a DB seeded by the supplemental-v1 binary: meta holds
 	// the v1 seed version and the three ambiguous names carry flat
@@ -124,7 +124,7 @@ func TestSeedFallbackPricing_DeletesStaleDateAliasRows(t *testing.T) {
 	require.NoError(t, database.SetPricingMeta("_fallback_version",
 		pricing.FallbackVersion+"+supplemental-1"))
 
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	require.NoError(t, SeedFallback(database))
 
 	for _, model := range pricing.DateAliasedModels() {
 		row, err := database.GetModelPricing(model)
@@ -153,8 +153,8 @@ func TestSeedFallbackPricing_DeletesStaleDateAliasRows(t *testing.T) {
 // a refresh has since updated.
 func TestSeedFallbackPricing_SkipsWhenSeedVersionCurrent(t *testing.T) {
 	t.Parallel()
-	database := newTestDB(t)
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	database := dbtest.OpenTestDB(t)
+	require.NoError(t, SeedFallback(database))
 
 	// Simulate a LiteLLM refresh overwriting the alias with real rates.
 	upsertPricingForTest(t, database, []pricing.ModelPricing{{
@@ -163,7 +163,7 @@ func TestSeedFallbackPricing_SkipsWhenSeedVersionCurrent(t *testing.T) {
 		OutputPerMTok: money.MustParseDollars("99.9"),
 	}})
 
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	require.NoError(t, SeedFallback(database))
 
 	row, err := database.GetModelPricing("kimi-k3")
 	require.NoError(t, err)
@@ -178,8 +178,8 @@ func TestSeedFallbackPricing_SkipsWhenSeedVersionCurrent(t *testing.T) {
 // them if upstream ever lists the real models.
 func TestSeedFallbackPricing_RefreshOverwritesSupplementals(t *testing.T) {
 	t.Parallel()
-	database := newTestDB(t)
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	database := dbtest.OpenTestDB(t)
+	require.NoError(t, SeedFallback(database))
 
 	upsertPricingForTest(t, database, []pricing.ModelPricing{{
 		ModelPattern:         "kimi-k3",
@@ -203,10 +203,10 @@ func TestSeedFallbackPricing_RefreshOverwritesSupplementals(t *testing.T) {
 // resync.
 func TestSeedFallbackPricing_UpgradesExistingDBWithMuseWonderRow(t *testing.T) {
 	t.Parallel()
-	database := newTestDB(t)
+	database := dbtest.OpenTestDB(t)
 	// Recreate a database seeded by the previous supplemental set: current
 	// storage format, no Muse Wonder row, and the old seed version.
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	require.NoError(t, SeedFallback(database))
 	require.NoError(t, database.DeleteModelPricing([]string{"muse-wonder-1.0"}))
 	require.NoError(t, database.SetPricingMeta("_fallback_version",
 		pricing.FallbackVersion+"+supplemental-6"))
@@ -214,7 +214,7 @@ func TestSeedFallbackPricing_UpgradesExistingDBWithMuseWonderRow(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, row)
 
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	require.NoError(t, SeedFallback(database))
 
 	row, err = database.GetModelPricing("muse-wonder-1.0")
 	require.NoError(t, err)
@@ -229,8 +229,8 @@ func TestSeedFallbackPricing_UpgradesExistingDBWithMuseWonderRow(t *testing.T) {
 // resync.
 func TestSeedFallbackPricing_UpgradesExistingDBWithAmazonErgoRow(t *testing.T) {
 	t.Parallel()
-	database := newTestDB(t)
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	database := dbtest.OpenTestDB(t)
+	require.NoError(t, SeedFallback(database))
 	require.NoError(t, database.DeleteModelPricing([]string{"amazon/ergo-1.0"}))
 	require.NoError(t, database.SetPricingMeta("_fallback_version",
 		pricing.FallbackVersion+"+supplemental-7"))
@@ -238,7 +238,7 @@ func TestSeedFallbackPricing_UpgradesExistingDBWithAmazonErgoRow(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, row)
 
-	require.NoError(t, pricingrefresh.SeedFallback(database))
+	require.NoError(t, SeedFallback(database))
 
 	row, err = database.GetModelPricing("amazon/ergo-1.0")
 	require.NoError(t, err)
