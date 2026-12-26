@@ -3,6 +3,8 @@ repo: kenn-io/agentsview
 url: https://agentsview.io
 unix:
   checksum: skippable
+  after_upgrade: |-
+    Restart AgentsView to use the installed version (background server: agentsview daemon restart).
 windows:
   skip_checksum: true
   arm64_emulation: true

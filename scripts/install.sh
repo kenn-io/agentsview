@@ -251,6 +251,9 @@ INSTALL_FAILURE
     [ -f "$dest" ] && [ -x "$dest" ] || fail "Missing or not executable: $dest"
     printf 'Installed agentsview in %s\n' "$install_dir"
     configure_path
+    if pgrep -a -x "$binary" >/dev/null 2>&1; then
+        printf '%s\n' 'Restart AgentsView to use the installed version (background server: agentsview daemon restart).'
+    fi
     printf '%s\n' 'Get started:'
     printf '%s\n' '  agentsview serve    # Start the server; open the URL it prints'
     printf '%s\n' '  agentsview update   # Check for and install updates'

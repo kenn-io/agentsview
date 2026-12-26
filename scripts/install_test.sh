@@ -29,6 +29,17 @@ export -f curl
 export tag=v0.30.1
 export redirect="https://github.com/kenn-io/agentsview/releases/tag/$tag"
 
+# A running copy can be in a different directory from the new install.
+(
+    pgrep() { [[ ${!#} == agentsview && $running == yes ]]; }
+    export -f pgrep
+    export AGENTSVIEW_NO_MODIFY_PATH=1
+    output=$(running=yes bash < "$scripts/install.sh")
+    [[ "$output" == *"Restart AgentsView"*"agentsview daemon restart"* ]]
+    output=$(running=no bash < "$scripts/install.sh")
+    [[ "$output" != *"Restart AgentsView"* ]]
+)
+
 mkdir "$work/empty"
 for shell in bash zsh fish; do
     shell_path=$(command -v "$shell") || { echo "Required shell missing: $shell" >&2; exit 1; }
