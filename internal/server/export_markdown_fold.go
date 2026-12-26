@@ -28,7 +28,7 @@ func parseMarkdownText(content string, hasToolUse, filtering, foldHarness bool) 
 			return markdownSegmentsAroundFolds(content, folds, hasToolUse)
 		}
 	}
-	return mergeThinkingSegments(buildMarkdownSegments(content, extractMarkdownMatches(content, hasToolUse, filtering)))
+	return mergeThinkingSegments(buildMarkdownSegments(content, extractMarkdownMatches(content, nil, hasToolUse, filtering)))
 }
 
 func markdownSegmentsAroundFolds(text string, folds []markdownMatch, hasToolUse bool) []markdownSegment {
