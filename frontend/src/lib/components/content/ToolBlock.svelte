@@ -1,13 +1,14 @@
 <!-- ABOUTME: Renders a collapsible tool call block with metadata tags and content. -->
 <!-- ABOUTME: Supports Task tool calls with inline subagent conversation expansion. -->
 <script lang="ts">
+  import { truncate } from "../../utils/format.js";
   import { onDestroy, type Snippet } from "svelte";
   import type { DbToolCall as ToolCall } from "../../api/generated/index.js";
   import DocbankMatches from "./DocbankMatches.svelte";
   import SubagentInline from "./SubagentInline.svelte";
   import ToolResultImages from "./ToolResultImages.svelte";
   import { bashCommandText, toolCopyText } from "../../utils/tool-params.js";
-  import { parseToolInput, resolveToolInput, toolMetaTags } from "../../search/tool-input.js";
+  import { resolveToolInput, toolMetaTags, toolParams } from "../../search/tool-input.js";
   import { searchBlock } from "../../search/session-block.svelte.js";
   import { searchCollapsed, toolSearchKey, type ToolSearchScope } from "../../search/component-state.js";
   import { inSessionSearch } from "../../stores/inSessionSearch.svelte.js";
@@ -18,7 +19,8 @@
   import { highlightToHtml } from "../../utils/syntax-highlight.js";
   import { ChevronRightIcon } from "../../icons.js";
   import { summarizeToolCall, summarizeToolCallPath } from "../../utils/tool-summary.js";
-  import { CopyButton, overlayScrollbars, SegmentedControl, type SegmentedControlOption } from "@kenn-io/kit-ui";
+  import { CopyButton, overlayScrollbars, SegmentedControl } from "@kenn-io/kit-ui";
+  import { outputModeOptions, type OutputMode } from "./output-mode-options.js";
   import { loadAssetImages, renderMarkdown } from "../../utils/markdown.js";
   import {
     codeModePrinted,
@@ -60,7 +62,7 @@
   let contentOverrideSeq = $state(-1);
   let inputCopied = $state(false);
   let outputCopied = $state(false);
-  let outputMode: "raw" | "formatted" = $state("raw");
+  let outputMode: OutputMode = $state("raw");
   // The index uses source text. Temporarily expose that same representation
   // during find without overwriting the user's formatted-output preference,
   // and show shortened field values in full.
@@ -123,15 +125,15 @@
     const rc = previewResult(toolCall?.result_content ?? "");
     if (!rc) return "";
     const nl = rc.indexOf("\n");
-    return (nl === -1 ? rc : rc.slice(0, nl)).slice(0, 100);
+    return truncate(nl === -1 ? rc : rc.slice(0, nl), 100);
   });
   let historyPreviewLine = $derived.by(() => {
     const last = resultEvents[resultEvents.length - 1];
     if (!last) return "";
     const stored = toolCall?.result_events?.[last.rawIndex]?.content ?? "";
-    return `${last.status}: ${previewResult(stored).split("\n")[0]}`.slice(0, 100);
+    return truncate(`${last.status}: ${previewResult(stored).split("\n")[0]}`, 100);
   });
-  let inputParams = $derived(parseToolInput(toolCall?.input_json).params);
+  let inputParams = $derived(toolParams(toolCall));
   let imageAlt = $derived.by(() => {
     const prompt = inputParams?.revisedPrompt ?? inputParams?.revised_prompt;
     return typeof prompt === "string" && prompt.trim() ? prompt : m.tool_block_image_alt();
@@ -144,11 +146,7 @@
     return match ? { path: match[1], add: match[2], del: match[3] ?? null } : null;
   });
   let structuredSummaryTitle = $derived(toolCall ? summarizeToolCallPath(toolCall) : null);
-  const outputModeOptions = $derived<SegmentedControlOption[]>([
-    { value: "raw", label: m.tool_block_raw() },
-    { value: "formatted", label: m.tool_block_formatted() },
-  ]);
-  let legacyPreview = $derived(content.split("\n")[0]?.slice(0, 100) ?? "");
+  let legacyPreview = $derived(truncate(content.split("\n")[0] ?? "", 100));
 
   // Display and search share this source; copy retains the complete payload.
   let resolvedInput = $derived(resolveToolInput(toolCall, content));
@@ -168,17 +166,6 @@
       && bashCommandText(inputParams) !== null));
   let commandHtml = $state<string | null>(null);
   let subagentSessionId = $derived(isTask ? toolCall?.subagent_session_id ?? null : null);
-  const CONTENT_PREVIEW_LINES = 20;
-  let displayContent = $derived.by(() => {
-    const raw = scriptCommands ?? resolvedInput.text;
-    if (!raw) return { text: "", isLong: false };
-    const lines = raw.split("\n");
-    const isLong = lines.length > CONTENT_PREVIEW_LINES;
-    return { text: isLong && !contentFullyExpanded ? lines.slice(0, CONTENT_PREVIEW_LINES).join("\n") : raw,
-      isLong, totalLines: lines.length };
-  });
-  let showAllLinesLabel = $derived(displayContent.isLong
-    ? m.tool_block_show_all_lines({ count: displayContent.totalLines ?? 0 }) : "");
   let isDiff = $derived(resolvedInput.text.startsWith("--- a/") || resolvedInput.text.startsWith("@@"));
   let diffLines = $derived(isDiff ? resolvedInput.text.split("\n") : []);
   // The file fields and a leading @@ hunk header share one muted strip.
@@ -189,6 +176,21 @@
       && (diffLines[0]?.startsWith("@@") ?? false),
   );
   let bodyDiffLines = $derived(mergeHunk ? diffLines.slice(1) : diffLines);
+  const CONTENT_PREVIEW_LINES = 20;
+  // A diff scrolls inside its own box, so its preview can run longer.
+  const DIFF_PREVIEW_LINES = 200;
+  let displayContent = $derived.by(() => {
+    const raw = scriptCommands ?? resolvedInput.text;
+    if (!raw) return { text: "", lines: [], isLong: false, totalLines: 0 };
+    const diffBody = !!fallbackContent && isDiff;
+    const lines = diffBody ? bodyDiffLines : raw.split("\n");
+    const limit = diffBody ? DIFF_PREVIEW_LINES : CONTENT_PREVIEW_LINES;
+    const isLong = lines.length > limit;
+    const shown = isLong && !contentFullyExpanded ? lines.slice(0, limit) : lines;
+    return { text: shown.join("\n"), lines: shown, isLong, totalLines: lines.length };
+  });
+  let showAllLinesLabel = $derived(displayContent.isLong
+    ? m.tool_block_show_all_lines({ count: displayContent.totalLines }) : "");
 
   $effect(() => {
     const source = displayContent.text;
@@ -270,20 +272,20 @@
     {#if taskPrompt}
       <pre class="tool-content" {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "x" })}>{taskPrompt}</pre>
     {:else if fallbackContent && isDiff}
-      <pre class="diff-view" class:after-strip={!!metaTags} {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "both" })}>{#each bodyDiffLines as line, index}<span class="diff-line {line.startsWith('@@') ? 'diff-hunk' : line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-del' : 'diff-ctx'}">{line}</span>{index < bodyDiffLines.length - 1 ? "\n" : ""}{/each}</pre>
+      <pre class="diff-view" class:after-strip={!!metaTags} {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "both" })}>{#each displayContent.lines as line, index}<span class="diff-line {line.startsWith('@@') ? 'diff-hunk' : line.startsWith('+') ? 'diff-add' : line.startsWith('-') ? 'diff-del' : 'diff-ctx'}">{line}</span>{index < displayContent.lines.length - 1 ? "\n" : ""}{/each}</pre>
     {:else if displayContent.text}
       {#if isCommand}
         <pre class="tool-content tool-command" {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "x" })}><code>{#if commandHtml !== null}{@html commandHtml}{:else}{displayContent.text}{/if}</code></pre>
       {:else}
         <pre class="tool-content" {@attach searchBlock(inputKey)} {@attach overlayScrollbars({ axis: "x" })}>{displayContent.text}</pre>
       {/if}
-      {#if displayContent.isLong}
-        <button class="show-more-btn" onclick={(e) => {
-          e.stopPropagation();
-          userContentFullyExpanded = !contentFullyExpanded;
-          contentOverrideSeq = inSessionSearch.navigationRevision;
-        }}>{contentFullyExpanded ? m.tool_block_show_less() : showAllLinesLabel}</button>
-      {/if}
+    {/if}
+    {#if !taskPrompt && displayContent.isLong}
+      <button class="show-more-btn" onclick={(e) => {
+        e.stopPropagation();
+        userContentFullyExpanded = !contentFullyExpanded;
+        contentOverrideSeq = inSessionSearch.navigationRevision;
+      }}>{contentFullyExpanded ? m.tool_block_show_less() : showAllLinesLabel}</button>
     {/if}
     {#if toolCall?.result_content}
       <div class="output-header-row" class:with-hint={!outputCollapsed && !!sourceTextForSearch}>
@@ -302,8 +304,8 @@
         {#if !outputCollapsed && sourceTextForSearch}
           <span class="search-output-hint" title={m.session_find_raw_output()}>{m.session_find_raw_output()}</span>
         {:else if !outputCollapsed}
-          <SegmentedControl class="output-mode" options={outputModeOptions} value={outputMode}
-            ariaLabel={m.tool_block_output_mode()} onchange={(next) => (outputMode = next as "raw" | "formatted")} />
+          <SegmentedControl class="output-mode" options={outputModeOptions()} value={outputMode}
+            ariaLabel={m.tool_block_output_mode()} onchange={(next) => (outputMode = next as OutputMode)} />
         {/if}
         <CopyButton class="tool-copy output-copy" revealOnHover copied={outputCopied}
           ariaLabel={m.tool_block_copy_output()} copiedAriaLabel={m.tool_block_copied_output()}

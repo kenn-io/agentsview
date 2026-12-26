@@ -8,9 +8,13 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1066,17 +1070,73 @@ func TestDirectBackend_Sync_CodexPath(t *testing.T) {
 }
 
 func TestDirectBackend_Sync_RemoteCodexID(t *testing.T) {
-	d := dbtest.OpenTestDB(t)
-	path := "remote:/archive/session.jsonl"
-	const id = "remote~codex:cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived", FilePath: &path}))
-	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	detail, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{ID: id})
-	require.NoError(t, err)
-	require.NotNil(t, detail)
-	assert.Equal(t, id, detail.ID)
-	assert.Equal(t, "archived", detail.Project)
+	const uuid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+	const id = "remote~codex:" + uuid
+	const root = "s3://bucket/remote/raw/codex/sessions"
+	const key = "/2026/10/08/rollout-2026-10-08T12-00-00-" + uuid + ".jsonl"
+	setup := func(t *testing.T, path string) service.SessionService {
+		t.Helper()
+		d := dbtest.OpenTestDB(t)
+		cfg := sync.EngineConfig{Machine: "local"}
+		if path != "" {
+			require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived", FilePath: &path}))
+		}
+		if strings.HasPrefix(path, "s3://") {
+			cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentCodex: {root}}
+		}
+		engine := sync.NewEngine(t.Context(), d, cfg)
+		t.Cleanup(engine.Close)
+		return service.NewDirectBackend(d, engine)
+	}
+	t.Run("unknown", func(t *testing.T) {
+		_, err := setup(t, "").Sync(t.Context(), service.SyncInput{ID: id})
+		require.ErrorIs(t, err, service.ErrSessionNotFound)
+	})
+	t.Run("folder import", func(t *testing.T) {
+		d := dbtest.OpenTestDB(t)
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: id, Agent: "codex", Machine: "remote", Project: "archived"}))
+		engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Machine: "local"})
+		t.Cleanup(engine.Close)
+		_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{ID: id, Subagents: true})
+		require.EqualError(t, err, "cannot sync remote session "+id+" locally")
+	})
+	t.Run("SSH", func(t *testing.T) {
+		detail, err := setup(t, "remote:/archive/session.jsonl").Sync(t.Context(), service.SyncInput{ID: id})
+		require.ErrorContains(t, err, "agentsview source sync --host remote")
+		assert.Nil(t, detail)
+	})
+	t.Run("S3", func(t *testing.T) {
+		var content atomic.Value
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/bucket/remote/raw/codex/sessions"+key {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte("<Error><Code>NoSuchKey</Code></Error>"))
+				return
+			}
+			body := content.Load().(string)
+			w.Header().Set("Last-Modified", "Thu, 08 Oct 2026 12:00:00 GMT")
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte(body))
+			}
+		}))
+		defer server.Close()
+		t.Setenv("AWS_S3_ENDPOINT", server.URL)
+		t.Setenv("AWS_REGION", "us-east-1")
+		t.Setenv("AWS_ACCESS_KEY_ID", "fixture")
+		t.Setenv("AWS_SECRET_ACCESS_KEY", "fixture")
+		backend := setup(t, root+key)
+		meta := testjsonl.CodexSessionMetaJSON(uuid, "/work/project", "codex_exec", "2026-10-08T12:00:00Z")
+		for _, msg := range []string{"Hello", "Hello again"} {
+			content.Store(meta + "\n" + testjsonl.CodexMsgJSON("user", msg, "2026-10-08T12:00:01Z") + "\n")
+			detail, err := backend.Sync(t.Context(), service.SyncInput{ID: id})
+			require.NoError(t, err)
+			require.NotNil(t, detail)
+			assert.Equal(t, id, detail.ID)
+			require.NotNil(t, detail.FirstMessage)
+			assert.Equal(t, msg, *detail.FirstMessage)
+		}
+	})
 }
 
 func TestDirectBackend_Sync_VSCopilotIDRefreshesOnlyRequestedConversation(t *testing.T) {
@@ -1988,4 +2048,49 @@ func TestDirectBackendSyncVirtualPath(t *testing.T) {
 		require.NotNil(t, detail.FirstMessage)
 		assert.Equal(t, prompt, *detail.FirstMessage)
 	}
+}
+
+func TestToolCallsOmitWithdrawnTurns(t *testing.T) {
+	t.Parallel()
+	svc, env := newDirectTestSvc(t)
+	dbtest.SeedWithdrawnTurns(t, env.db)
+	list, err := svc.ToolCalls(t.Context(), "withdrawn-turns")
+	require.NoError(t, err)
+	assert.Empty(t, list.ToolCalls)
+	assert.Zero(t, list.Count)
+}
+
+func TestDirectBackendSyncDamagedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-broken.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"messages": invalid}`))
+	d := dbtest.OpenTestDB(t)
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	_, err := service.NewDirectBackend(d, engine).Sync(t.Context(), service.SyncInput{Path: path})
+	require.ErrorContains(t, err, path)
+	assert.Contains(t, err.Error(), "invalid")
+}
+
+func TestDirectBackendSyncUnchangedTranscript(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-imported.json")
+	dbtest.WriteTestFile(t, path, []byte(`{"sessionId":"imported","projectHash":"project","startTime":"2026-01-01T00:00:00Z","messages":[{"id":"m1","timestamp":"2026-01-01T00:00:00Z","type":"user","content":"hello"}]}`))
+	d := dbtest.OpenTestDB(t)
+	emitter := &sessionEmitter{}
+	engine := sync.NewEngine(t.Context(), d, sync.EngineConfig{Emitter: emitter, AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}, Machine: "local"})
+	t.Cleanup(engine.Close)
+	svc := service.NewDirectBackend(d, engine)
+	input := service.SyncInput{Path: path}
+	detail, err := svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, detail)
+
+	require.Equal(t, []string{"sessions"}, emitter.scopes)
+	again, err := svc.Sync(t.Context(), input)
+	require.NoError(t, err)
+	require.NotNil(t, again)
+	assert.Equal(t, []string{"sessions"}, emitter.scopes)
 }

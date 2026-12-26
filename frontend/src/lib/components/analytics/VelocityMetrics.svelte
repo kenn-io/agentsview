@@ -1,18 +1,10 @@
 <script lang="ts">
   import { formatCount } from "../../utils/format.js";
+  import { formatSecondsDuration } from "../../utils/duration.js";
   import { analytics } from "../../stores/analytics.svelte.js";
   import PanelStatus from "./PanelStatus.svelte";
   import type { DbVelocityOverview as VelocityOverview, DbVelocityBreakdown as VelocityBreakdown } from "../../api/generated/index.js";
   import { m } from "../../i18n/index.js";
-
-  function formatDuration(sec: number): string {
-    if (sec <= 0) return "-";
-    if (sec < 1) return `${Math.round(sec * 1000)}ms`;
-    if (sec < 60) return `${sec.toFixed(1)}s`;
-    const m = Math.floor(sec / 60);
-    const s = Math.round(sec % 60);
-    return s > 0 ? `${m}m ${s}s` : `${m}m`;
-  }
 
   function formatRate(val: number): string {
     if (val <= 0) return "-";
@@ -70,25 +62,25 @@
         <div class="metric-card">
           <div class="metric-label">{m.analytics_velocity_turn_cycle_p50()}</div>
           <div class="metric-value">
-            {formatDuration(o.turn_cycle_sec.p50)}
+            {formatSecondsDuration(o.turn_cycle_sec.p50)}
           </div>
         </div>
         <div class="metric-card">
           <div class="metric-label">{m.analytics_velocity_turn_cycle_p90()}</div>
           <div class="metric-value">
-            {formatDuration(o.turn_cycle_sec.p90)}
+            {formatSecondsDuration(o.turn_cycle_sec.p90)}
           </div>
         </div>
         <div class="metric-card">
           <div class="metric-label">{m.analytics_velocity_first_response_p50()}</div>
           <div class="metric-value">
-            {formatDuration(o.first_response_sec.p50)}
+            {formatSecondsDuration(o.first_response_sec.p50)}
           </div>
         </div>
         <div class="metric-card">
           <div class="metric-label">{m.analytics_velocity_first_response_p90()}</div>
           <div class="metric-value">
-            {formatDuration(o.first_response_sec.p90)}
+            {formatSecondsDuration(o.first_response_sec.p90)}
           </div>
         </div>
         <div class="metric-card">
@@ -125,10 +117,10 @@
             <span class="col-label">{bd.label}</span>
             <span class="col-num">{formatCount(bd.sessions)}</span>
             <span class="col-num">
-              {formatDuration(bd.overview.turn_cycle_sec.p50)}
+              {formatSecondsDuration(bd.overview.turn_cycle_sec.p50)}
             </span>
             <span class="col-num">
-              {formatDuration(bd.overview.turn_cycle_sec.p90)}
+              {formatSecondsDuration(bd.overview.turn_cycle_sec.p90)}
             </span>
             <span class="col-num">
               {formatRate(bd.overview.msgs_per_active_min)}

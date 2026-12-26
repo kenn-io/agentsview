@@ -92,6 +92,36 @@ func TestGetMessages_BodyCursorVisibleFallback(t *testing.T) {
 	}, stored, "visible_text_unavailable", new(2))
 }
 
+// A limit smaller than the first character still pages forward, and no later
+// page ends inside a character.
+func TestGetMessages_BodyCursorWholeCharacters(t *testing.T) {
+	ts, d := newTestToolset(t)
+	for _, tc := range []struct {
+		id    string
+		limit int
+		pages []string
+	}{
+		{"over-long", 1, []string{"\U0001F469", "\u200d", "\U0001F4BB", "a"}},
+		{"accent", 4, []string{"abcd", "xyz", "e\u0301ta", "il"}},
+	} {
+		content := strings.Join(tc.pages, "")
+		dbtest.SeedSessionWithMessages(t, d, tc.id, "proj", []db.Message{
+			dbtest.UserMsg(tc.id, 0, content),
+		}, dbtest.WithMessageCounts(1, 1))
+		in := getMessagesIn{SessionID: tc.id, MaxCharsPerMessage: tc.limit}
+		var pages []string
+		for len(pages) < len(tc.pages) {
+			_, out, err := ts.getMessages(t.Context(), nil, in)
+			require.NoError(t, err, tc.id)
+			require.Len(t, out.Messages, 1)
+			pages = append(pages, out.Messages[0].Content)
+			in.BodyCursor = out.Messages[0].BodyCursor
+		}
+		assert.Equal(t, tc.pages, pages, tc.id)
+		assert.Empty(t, in.BodyCursor, tc.id)
+	}
+}
+
 // A cursor repointed at a system row must not surface that
 // row's content: the continuation applies the same visibility contract as
 // the listing path before slicing.

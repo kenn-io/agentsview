@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Session Format Source Inventory
@@ -103,6 +103,13 @@ standard thresholds where LiteLLM has no matching priority band. Data version
 155 reparses Codex, TraeX, and Augure Code sources in place to add the billing
 identity.
 
+[Anthropic fast mode](https://platform.claude.com/docs/en/build-with-claude/fast-mode#pricing)
+requests record `usage.speed: "fast"`. For entries whose `litellm_provider` is
+`anthropic`, Agentsview multiplies every rate, including cache and band rates,
+by `provider_specific_entry.fast` and imports the result as a `<model>@priority`
+row. Data version 277 sets the billing identity from archived usage, without
+reparsing source files.
+
 Claude and Codex session artifacts provide normalized input, output,
 cache-creation, and cache-read token categories, but they do not supply this
 pricing metadata. Agentsview therefore uses their request boundaries and token
@@ -169,6 +176,8 @@ carry no header and count as typed.
 
 ## Claude Code (`claude`)
 
+- **Recorded rewinds (Claude Code 2.1.357):** In an interactive recording, both a rewind to the first prompt and a later-turn rewind wrote a `last-prompt` record with `explicit: true` and an all-zero `leafUuid` after the replacement prompt and its attachments. The replacement shared the discarded prompt’s parent, including a null parent for the first prompt.
+- **Typed skills:** In 11 recorded invocations, a hidden user record beginning with `Base directory for this skill:` had the command’s UUID as `parentUuid` and the same timestamp. Expansions from the Skill tool have `sourceToolUseID` instead of representing another invocation.
 - **Local commands (Claude Code 2.1.301–2.1.354):** A local slash command
   starts with `<command-name>` after a `<local-command-caveat>` record.
   A skill prompt starts with `<command-message>` instead. Data version 253
@@ -852,6 +861,18 @@ fixtures retain this field; missing identities remain source-local.
     `subprocess` entry, and a fresh process that the fork launches records only
     its own `subprocess` entry.
 
+- **PowerShell tool (checked 2026-12-23):** The first-party
+  [tools reference](https://code.claude.com/docs/en/tools-reference#powershell-tool)
+  names the tool `PowerShell` and gives it the same input fields as `Bash`,
+  with the command in `command`. Agentsview puts it in the `Bash` category. No
+  `PowerShell` call was found in local Linux transcripts under 30 MB, so no
+  recorded call was checked.
+- **`absolute_path` on `Read` (checked 2026-12-23):** No evidence was found that
+  Claude Code writes this key: no local `Read` call in transcripts under 30 MB
+  has it as its first input key. Agentsview accepts it because all providers
+  share one path lookup; the evidence for it is in the `gemini`, `qwen`, and
+  `iflow` entries.
+
 ## OpenClaude (`openclaude`)
 
 - **Format:** OpenClaude JSONL with Claude-compatible message content and usage
@@ -870,6 +891,8 @@ fixtures retain this field; missing identities remain source-local.
 
 - **Usage and cost:** Claude-style input, output, cache-creation, and cache-read
   tokens are persisted in each assistant message's API usage object.
+  The [API client](https://github.com/Gitlawb/openclaude/blob/1ddb7d68399a2cd5028d4c5f487676f941879eae/src/services/api/claude.ts#L3266)
+  preserves `usage.speed` for fast mode billing.
   Agentsview derives money from its pricing catalog; no provider-reported cost
   is consumed.
 
@@ -883,6 +906,10 @@ fixtures retain this field; missing identities remain source-local.
   Symlinked project directories are therefore a user-side arrangement, and
   streaming discovery follows them only to match the legacy `Discover` walk
   (`isDirOrSymlink`), not because the producer emits them.
+
+- **PowerShell tool (checked 2026-12-23 at the pinned commit):**
+  [toolName.ts](https://github.com/Gitlawb/openclaude/blob/1ddb7d68399a2cd5028d4c5f487676f941879eae/src/tools/PowerShellTool/toolName.ts)
+  names the tool `PowerShell`. No recorded call was checked.
 
 ## Cowork (`cowork`)
 
@@ -915,7 +942,14 @@ fixtures retain this field; missing identities remain source-local.
   `<org>/<ws>/<8-hex>/.claude/projects/session/<id>.jsonl`, that this provider
   does not read; it was not present on the macOS machine checked.
 
+- **PowerShell tool (checked 2026-12-23):** Whether Cowork writes `PowerShell`
+  calls is unverified: no source or recording was checked. It gets the `Bash`
+  category through the shared Claude parser.
+
 ## Codex (`codex`)
+
+- **Repository instructions:** [Codex UserInstructions](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context/user_instructions.rs) writes `# AGENTS.md instructions`, optionally followed by ` for <directory>`, then a block delimited by `<INSTRUCTIONS>` and `</INSTRUCTIONS>`. Prompt extraction preserves other headings that start with the same words.
+- **Rollbacks:** Codex keeps the old turns in the file and writes a `thread_rolled_back` event. AgentsView drops the last `num_turns` turns from the active conversation. It counts each `agent_message` and each user message unless any input text matches [context Codex injected](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context/contextual_user_message.rs), such as a shell command, a hook prompt, or a warning. Like [Codex rollback replay](https://github.com/openai/codex/blob/eb8a1ed/codex-rs/core/src/context_manager/history.rs), it counts message items even when the corresponding events are missing.
 
 - **Search and shell calls (checked 2026-12-22):** The [Codex response item definitions](https://github.com/openai/codex/blob/main/codex-rs/protocol/src/models.rs) put web searches in `web_search_call.action` (`query`, `queries`, or a page URL and optional pattern), shell arguments in `local_shell_call.action.command` (an array), and tool searches in `tool_search_call.arguments`. The parser prefers `call_id` to `id` and keeps only the command from a shell action, which can also carry environment variables.
 - **Shell commands and review results (checked 2026-12-22):** Codex writes both
@@ -1092,7 +1126,8 @@ fixtures retain this field; missing identities remain source-local.
   (such as a fresh session, fork, or revert page), the record's
   `thread_token_usage.total_tokens` bounds the mirror
   (`total_token_usage <= thread_token_usage`). A larger total means a separate
-  response, so both count. The parser does not read `history_base` ancestors,
+  response, so both count. The parser does not seed the mirror baseline from
+  `history_base` ancestors,
   so on a revert page or referenced fork that starts after a compaction, a
   separate count-only response whose counters equal an unmirrored record's
   before the page's first `token_count` counts once. Checking the
@@ -1407,6 +1442,22 @@ fixtures retain this field; missing identities remain source-local.
   reserve the full parse memory budget. Stored fingerprints retain the
   original compressed file's size, modification time, identity and hash. A
   decoding error prevents partial results from replacing the archive.
+
+- **Fork usage boundaries (checked 2026-12-20):** The `HistoryPosition` in
+  [protocol.rs](https://github.com/openai/codex/blob/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/codex-rs/protocol/src/protocol.rs#L3018-L3032)
+  requires `end_byte_offset`. AgentsView compares a fork's first unattached
+  cumulative count with counts ending inside its named base file and cutoff.
+  Original rollouts also accept ordinal-only boundaries. Ordinal-only pages
+  and missing parents retain their usage when the parser cannot establish
+  that they were inherited. A base naming an older ancestor's rollout follows
+  `forked_from_id` until that rollout is found, and raw capture and S3 imports
+  fetch the same ancestors. Only a missing or unreadable direct parent triggers
+  a retry. If an older ancestor is unreadable, the chain ends or loops without
+  the base, or a revert page names its own thread, the fork keeps its usage.
+  A count dropped as inherited after a missing parent returns also removes
+  the usage-only row an earlier parse kept for it. Forks with recorded
+  boundaries reparse in full until their first count is classified; later
+  counts resume from stored cursor state.
 
 - **Revert rollouts (checked 2026-09-29 at rust-v0.154.0):** Only
   `thread/revert` writes a rollout named
@@ -2269,6 +2320,9 @@ fixtures retain this field; missing identities remain source-local.
   and
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/copilot.ts).
 
+- **Working directory:** `data.context.cwd` on `session.start`; subagent
+  sessions inherit the parent's.
+
 - **Subagents:** Reverified 2026-12-14 against local Copilot CLI 1.0.81-9
   through 1.0.125-2 recordings and the read-only session store. A
   `subagent.started` event precedes the child's messages. Its top-level
@@ -2327,6 +2381,41 @@ fixtures retain this field; missing identities remain source-local.
   that stale cost when receipts supply the per-call usage or the session has
   linked subagents.
 
+- **Resumed charges:** `data.totalNanoAiu` on `session.shutdown` is cumulative
+  and covers work up to that event's position in the file. Without store rows or
+  receipts, and when the latest charge has model rows, a parent reply
+  with output or an uncharged shutdown's token rows after it turn the single
+  `copilot-reported` cost into one `exact` cost per covered token row, with
+  source `copilot-settled`. Each charged shutdown's rows get the increase over
+  the previous charge. Earlier totals are capped at later ones, so the rows add
+  up to the latest total. Each row's estimated cost in the embedded catalog
+  determines its share of the increase. If any row can't be priced,
+  AgentsView weights all rows by input, output, cache-read, and cache-write token
+  counts. If all weights are zero, it splits the increase evenly.
+  Later replies and later uncharged shutdowns keep catalog estimates. A shutdown
+  that repeats the previous charge without model rows keeps its breakdown.
+  If the latest charge has no usable model rows, its total stays as the
+  single `copilot-reported` cost, which suppresses catalog estimates for the
+  whole session, later usage included. A later subagent reply alone leaves the
+  parent's `copilot-reported` cost in place. With store rows or receipts, later
+  replies never settle the charge; the next charged shutdown includes them.
+  Verified 2026-12-22 against the generated types in the published
+  [Copilot SDK 1.0.34 package](https://registry.npmjs.org/@github/copilot-sdk/-/copilot-sdk-1.0.34.tgz)
+  (SHA1 `9ed6badff2f79aeea7c0a8f6c439c1a281070c73`): `ShutdownData`
+  describes its `totalNanoAiu` as "Session-wide accumulated nano-AI units
+  cost", and `ShutdownModelMetric` has an optional, experimental
+  `totalNanoAiu`, "Accumulated nano-AI units cost for this model".
+
+- **Session output totals:** With store rows or receipts, the session total
+  counts the usage rows plus uncovered replies. Without them or subagents, it is
+  the larger of the reply counts (`data.outputTokens`) added up and the shutdown
+  output plus later replies not covered by a shutdown. A shutdown with usable
+  model rows covers all earlier parent and subagent replies. With subagents,
+  those rows belong to the parent, which counts them plus its uncovered replies,
+  and each subagent session counts only its own uncovered replies. Data version
+  279 reparses available Copilot CLI sources in place for these totals and
+  resumed charges.
+
 - **Receipt schema:** Reverified 2026-10-31 against the published
   [Copilot CLI 1.0.105 Linux x64 package](https://registry.npmjs.org/@github/copilot-linux-x64/-/copilot-linux-x64-1.0.105.tgz)
   (SHA1 `43322d0817b8564afcfe00f3929c00b033bca116`). The embedded schema
@@ -2375,7 +2464,12 @@ fixtures retain this field; missing identities remain source-local.
   keys. No local Copilot session was available to check. Agentsview uses the
   name as the session name whether the user chose it or Copilot generated it.
   The first message falls back to the name only when the session has no user
-  message.
+  message. Copilot writes `name` as a YAML scalar, so a name containing a
+  colon is quoted and a multi-line name uses a block scalar such as `|-`
+  ([#4383](https://github.com/kenn-io/agentsview/issues/4383)). Agentsview
+  decodes the file as YAML and turns line breaks in the name into spaces. If
+  the YAML is unreadable or the name is blank, the session has no name. Data
+  version 276 reparses available Copilot CLI sources in place.
 
 - **Store evidence:** Reverified 2026-09-10 against the published Copilot CLI
   1.0.83
@@ -2438,6 +2532,9 @@ fixtures retain this field; missing identities remain source-local.
 
 ## Gemini CLI (`gemini`)
 
+- **Rewinds:** When someone rewinds a session, [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds one with a `$rewindTo` field. That field holds the ID of the first record to drop, and every record after it is dropped too.
+- [File processing](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/utils/fileUtils.ts#L602-L610) emits image parts with `inlineData.mimeType`. The [Gen AI part format](https://github.com/googleapis/js-genai/blob/main/src/types.ts) also allows `fileData.mimeType`. A user turn with `functionResponse` carries tool output.
+
 - **Format:** Project chat recordings written as JSONL, with older JSON
   recordings also accepted.
 - **Evidence:** `source`.
@@ -2446,6 +2543,14 @@ fixtures retain this field; missing identities remain source-local.
   [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/services/chatRecordingService.ts)
   and
   [session management](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/docs/cli/session-management.md).
+- **Subagents:** Gemini CLI writes each subagent's recording to
+  `tmp/<project>/chats/<parent>/<id>.jsonl`; see
+  [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/2c4e541/packages/core/src/services/chatRecordingService.ts).
+  Agentsview takes the subagent's session ID from the recording and its
+  parent's ID from the `<parent>` directory name.
+- **Working directory:** The path in `projects.json` whose name or SHA-256 hash
+  matches the recording's `tmp/<project>/` folder. When no mapping exists, the
+  last stored path is kept, or the field is empty if none was stored.
 - **Usage and cost:** Message usage stores input, output, cached, thoughts,
   tool, and total tokens derived from Gemini API usage metadata. Some records
   are cumulative or streamed, so Agentsview normalizes deltas. Model IDs are
@@ -2461,6 +2566,11 @@ fixtures retain this field; missing identities remain source-local.
   `createCancelledResult` writes the same field and keeps `output` alongside
   it when the tool produced output before cancellation.
   `toCancelled` in [state-manager.ts](https://github.com/google-gemini/gemini-cli/blob/153967b/packages/core/src/scheduler/state-manager.ts) also writes `response.error`.
+- **Skills (checked 2026-12-23 at `v0.74.1`):** An `activate_skill` tool call
+  names the skill in `args.name`; see
+  [activate-skill.ts](https://github.com/google-gemini/gemini-cli/blob/b562fd5bb55fe49ecd85f68a8d96c9e14d81f2a0/packages/core/src/tools/activate-skill.ts#L29-L34).
+  Agentsview records it as the call's skill name. Data version 271 reparses
+  Gemini sources (`TestGeminiSkillName`).
 - **Agentsview:** `internal/parser/gemini.go` and
   `internal/parser/gemini_provider.go`; both JSON and JSONL generations remain
   supported. Reverified the pinned recording source on 2026-09-11: token
@@ -2512,6 +2622,19 @@ fixtures retain this field; missing identities remain source-local.
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
   sessions; no real recording was checked. Data version 249 reparses Gemini
   sources in place (`TestTypedPrompt`, `TestQuotedShellMarkers`).
+
+- **Subagent calls (checked 2026-12-23 at the pinned commit):**
+  [tool-names.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/tools/tool-names.ts#L191)
+  names the subagent tool `invoke_agent`,
+  [agent-tool.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/agents/agent-tool.ts#L47-L75)
+  registers it with `agent_name` and `prompt`, and `recordToolCalls` in
+  [chatRecordingService.ts](https://github.com/google-gemini/gemini-cli/blob/acae7124bdd849e554eaa5e090199a0cf08cd782/packages/core/src/services/chatRecordingService.ts#L699-L712)
+  keeps each call's name. Agentsview puts it in the `Task` category. No
+  recorded call was checked.
+- **Read paths (checked 2026-12-23):** `read_file` took `absolute_path` until
+  [`f05d937f39`](https://github.com/google-gemini/gemini-cli/commit/f05d937f39188d241b8533193f215b166375704e)
+  renamed it to `file_path` on 2025-11-06. Agentsview reads both. No
+  recorded `absolute_path` call was checked.
 
 ## Gemini Apps (`gemini-apps`)
 
@@ -3002,6 +3125,12 @@ fixtures retain this field; missing identities remain source-local.
   release from v0.1.1 through v0.1.16 (where the file moved to `packages/cli`)
   and the 2026-11-09 default branch do the same. Stored output adds reasoning
   back; see the shared rule in the `opencode` entry.
+- MiMo's [task tool](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/tool/task.ts)
+  manages a to-do list. Actors in subagent mode share the parent's session,
+  but [peer actors](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/actor/spawn.ts#L670-L676)
+  create a session with `parentID`. AgentsView counts these sessions and
+  [checkpoint-writer, ask-tool fork, and workflow children](https://github.com/XiaomiMiMo/MiMo-Code/blob/f24ce4eb7341bfba6bb608436c1d27a843508adf/packages/opencode/src/session/session.ts#L528-L533)
+  as subagents based on their recorded parent.
 - **Agentsview:** `internal/parser/mimocode.go` delegates to
   `internal/parser/opencode.go`; compare MiMo's pinned schema with OpenCode
   whenever their shared parser changes.
@@ -3056,6 +3185,17 @@ fixtures retain this field; missing identities remain source-local.
   `internal/parser/opencodereview_provider.go`.
 
 ## OpenCode (`opencode`)
+
+- [Message conversion](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/opencode/src/session/message-v2.ts) reads a user file part’s `mime` and optional `filename`. Images need no filename to identify them.
+
+The [task tool](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/opencode/src/tool/task.ts#L159-L187)
+sets the child's `parentID` and reports `metadata.sessionId`. A
+[fork](https://github.com/anomalyco/opencode/blob/67caf894e0843ee370e72839e8265e483233479b/packages/opencode/src/session/session.ts#L693-L705)
+copies messages without setting a parent. Use the session parent for cost
+attribution and the tool metadata for navigation. The
+[v2 subagent tool](https://github.com/anomalyco/opencode/blob/44aed4fd144611879046ae923c25541f913780ad/packages/core/src/tool/plugin/subagent.ts#L176-L222)
+reports `metadata.sessionID`.
+The child's recorded parent gets the cost, and forks keep their copied links.
 
 **Synthetic text and attached files check (2026-12-22):** OpenCode's v1 tables
 mark text the program wrote with
@@ -3668,6 +3808,17 @@ schemas keep their existing ordering behavior.
   USD cost, and `usageMissing` flag. `task_metadata.json` does not carry the
   RooCode-style ID/token/cost wiring; token and cost totals are derived from
   the transcript itself.
+- **Input includes cache:**
+  [Task.ts](https://github.com/Kilo-Org/kilocode-legacy/blob/ae046acafd17993bdf12dce0f81d9ac948e17ee8/src/core/task/Task.ts#L2895)
+  stores `totalInputTokens` as `tokensIn`, and
+  [cost.ts](https://github.com/Kilo-Org/kilocode-legacy/blob/ae046acafd17993bdf12dce0f81d9ac948e17ee8/src/shared/cost.ts#L78)
+  includes cache reads and writes in it. Agentsview subtracts both. Before
+  [commit 416fa5727e](https://github.com/Kilo-Org/kilocode-legacy/commit/416fa5727e66178e4bd18548325bf8bdc9d6adab)
+  (2025-10-31), `tokensIn` held the provider's own count, which excludes
+  cache for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged
+  when it is below the cache total or the request predates that commit and
+  records `apiProtocol: "anthropic"`. Later requests from older installations
+  can still be undercounted when input is at least the cache total.
 - **Agentsview:** `internal/parser/kilo_legacy.go` and
   `internal/parser/kilo_legacy_provider.go`; the parser borrows RooCode's
   Cline message handling (tool-call pairing, reasoning, compact boundaries,
@@ -3694,11 +3845,26 @@ schemas keep their existing ordering behavior.
   cache-write, and cache-read tokens plus `totalCost` and optional API profile
   identity. Agentsview consumes the reported cost, including explicit zero,
   instead of replacing it with catalog pricing.
+- **Input includes cache:**
+  [Task.ts](https://github.com/RooCodeInc/Roo-Code/blob/b867ec9145750d0ae1ff7f02d35406e9bf2a0b16/src/core/task/Task.ts#L2662)
+  stores `totalInputTokens` as `tokensIn`, and
+  [cost.ts](https://github.com/RooCodeInc/Roo-Code/blob/b867ec9145750d0ae1ff7f02d35406e9bf2a0b16/src/shared/cost.ts#L78)
+  includes cache reads and writes in it. Agentsview subtracts both. Before
+  [commit 416fa5727e](https://github.com/RooCodeInc/Roo-Code/commit/416fa5727e66178e4bd18548325bf8bdc9d6adab)
+  (2025-10-31), `tokensIn` held the provider's own count, which excludes
+  cache for Anthropic-style providers. Agentsview keeps `tokensIn` unchanged
+  when it is below the cache total or the request predates that commit and
+  records `apiProtocol: "anthropic"`. Later requests from older installations
+  can still be undercounted when input is at least the cache total.
+  Agentsview subtracts only the cache included in the task total, excluding
+  cache from both kinds of legacy requests.
 - **Agentsview:** `internal/parser/roocode.go` and
   `internal/parser/roocode_provider.go`; observed older Roo/Cline message
   variants remain covered by the parser's colocated fixtures.
 
 ## Cline CLI (`cline`)
+
+- [The message types](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/shared/src/llms/messages.ts#L29-L44) distinguish image blocks from file blocks with a `path`.
 
 - **Patch file paths (2026-12-22):** `apply_patch`
   [takes the patch in `input`](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/core/src/extensions/tools/schemas.ts#L229-L237).
@@ -3726,7 +3892,16 @@ schemas keep their existing ordering behavior.
   `totalCost` in the `metadata.usage` / `metadata.aggregateUsage` object.
   Individual assistant messages also carry per-turn `metrics` (input, output,
   cache read/write tokens). Agentsview consumes the reported cost, including
-  explicit zero, and tracks the peak context window across turns.
+  explicit zero, and tracks the peak context window across turns. When messages
+  carry metrics, the reported cost replaces their catalog estimates through the
+  `copilot-reported` cost source, which Copilot CLI also uses for whole-session
+  totals. Model filters, and date ranges that end before the session does, show
+  the estimates; a range holding only the session's end shows the whole total.
+  Data version 260 reparses stored Cline sessions to apply this.
+- **Input includes cache:**
+  [ai-sdk.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/llms/src/providers/ai-sdk.ts#L1113)
+  subtracts cache reads and writes from `inputTokens` before pricing the
+  uncached part. Agentsview subtracts both too.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [agent-runtime.ts](https://github.com/cline/cline/blob/595f1dbf2ea819e987afeadb4ed4dd9a0ae9a55e/sdk/packages/agents/src/agent-runtime.ts#L745-L761)
   keeps an assistant message with empty `content` when the turn was only
@@ -4126,6 +4301,13 @@ schemas keep their existing ordering behavior.
   [chatModel.ts](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/model/chatModel.ts)
   and
   [chatSessionStore.ts](https://github.com/microsoft/vscode/blob/693614c9f239b49f6d13d55da7f1a851d5b82c36/src/vs/workbench/contrib/chat/common/model/chatSessionStore.ts).
+- **Thinking:** VS Code includes
+  [`IChatThinkingPart` in serialized responses](https://github.com/microsoft/vscode/blob/66debb55d571fc7f9c96608e3dddc9813bb341d3/src/vs/workbench/contrib/chat/common/model/chatModel.ts#L2277).
+  Its [optional `value`](https://github.com/microsoft/vscode/blob/66debb55d571fc7f9c96608e3dddc9813bb341d3/src/vs/workbench/contrib/chat/common/chatService/chatService.ts#L721-L724)
+  is a string or an array of string chunks. The
+  [chat model](https://github.com/microsoft/vscode/blob/66debb55d571fc7f9c96608e3dddc9813bb341d3/src/vs/workbench/contrib/chat/common/model/chatModel.ts#L1101-L1155)
+  joins chunks without a separator and treats empty or missing text as a
+  boundary between thinking blocks.
 - **Usage and cost:** Request metadata can persist prompt and output tokens plus
   the resolved model, but has no cache split or provider-reported USD cost in
   the consumed shape. Copilot credits are not treated as currency.
@@ -4143,6 +4325,23 @@ schemas keep their existing ordering behavior.
   `result.metadata.toolCallRounds`. Each assistant message records the model
   that served its turn (`result.metadata.resolvedModel`, falling back to the
   request's prefixed `modelId`).
+- **Terminal results (2026-12-22):** A terminal call's `toolSpecificData` can
+  hold printed output in `terminalCommandOutput.text` and the exit code in
+  `terminalCommandState.exitCode`
+  ([#4365](https://github.com/kenn-io/agentsview/issues/4365)). Both are
+  optional in
+  [chatService.ts](https://github.com/microsoft/vscode/blob/9cb567748fa42cace991458e43017d3648e7a930/src/vs/workbench/contrib/chat/common/chatService/chatService.ts)
+  at `9cb567748fa42cace991458e43017d3648e7a930`. At the same commit,
+  [terminalCommandArtifactCollector.ts](https://github.com/microsoft/vscode/blob/9cb567748fa42cace991458e43017d3648e7a930/src/vs/workbench/contrib/terminalContrib/chatAgentTools/browser/tools/terminalCommandArtifactCollector.ts)
+  saves partial output with no exit code when it can't find a finished
+  command. Its partial capture calls `getRangeAsVT`, so the text can contain
+  color codes, `\r\n`, and `ESC[nC` cursor moves in place of blank cells.
+  Agentsview turns those moves into spaces, strips the other escape codes,
+  and normalizes line endings. It marks output as truncated when VS Code sets
+  `terminalCommandOutput.truncated`. It stores one result event per call that has
+  output or an exit code: `completed` for exit code 0, `errored` for any
+  other code, and no status when the code is missing. Positron and Windsurf
+  share this decoding. Data version 276 reparses all three in place.
 - **Shared tool call IDs (2026-10-26):** One tool call can persist as two
   `toolInvocationSerialized` items with the same `toolCallId`. A web fetch
   stores a `presentation: "hidden"` `copilot_fetchWebPage` placeholder and the
@@ -4278,6 +4477,15 @@ schemas keep their existing ordering behavior.
   `docs/internal/visual-studio-copilot-traces.md`.
 
 ## Pi (`pi`)
+
+- **Provider errors:** When `message.stopReason` is `"error"`, prefix the
+  assistant reply and dialogue with `API Error: ` and `message.errorMessage`
+  so the outcome classifier sees the failure even after a partial reply.
+  See `AssistantMessage` in [Pi's types](https://github.com/earendil-works/pi/blob/acaa253cc8e3f159e6100b6f3874861b1f0bfc99/packages/ai/src/types.ts),
+  the same file in the pinned Oh My Pi, OMO (senpi), and Prime Agent sources,
+  and StepCode's pinned session format below.
+
+- [UserMessage](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/ai/src/types.ts) accepts a string or an array of text and image blocks. Images can accompany a skill expansion.
 
 - **Tool results (2026-12-19):** Pi's
   [agent loop](https://github.com/earendil-works/pi/blob/f1c587dde39025c75d7397bc14532d8fa5c001d9/packages/agent/src/agent-loop.ts#L774-L787)
@@ -4734,6 +4942,9 @@ schemas keep their existing ordering behavior.
 
 ## Qwen Code (`qwen`)
 
+- **Rewinds:** When someone rewinds a session, [Qwen Code](https://github.com/QwenLM/qwen-code/blob/db5af06d/packages/core/src/services/chatRecordingService.ts) leaves the old records in the file and adds a `system` record with the subtype `rewind`. Its `parentUuid` holds the ID of the last record to keep, and everything between that record and the rewind is dropped. A null `parentUuid` drops everything before the rewind. AgentsView shows one assistant turn as one message, so a rewind to a point inside a turn hides the whole turn.
+- [File processing](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/utils/fileUtils.ts#L1415-L1417) uses the Gemini part format for images. The recorder saves these parts and tool responses under `message.parts`.
+
 - **Format:** Gemini-derived project chat-record JSONL.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/QwenLM/qwen-code.git` at
@@ -4741,19 +4952,47 @@ schemas keep their existing ordering behavior.
   [chatRecordingService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/chatRecordingService.ts)
   and
   [tokenUsageService.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/services/tokenUsageService.ts).
+- **Subagents:** Qwen Code writes each background subagent's transcript to
+  `<project>/subagents/<parent>/agent-<id>.jsonl`; see
+  [agent-transcript.ts](https://github.com/QwenLM/qwen-code/blob/0a4b9d4f/packages/core/src/agents/agent-transcript.ts).
+  Its records carry the parent's session ID, so Agentsview builds a separate
+  ID from the path, `qwen:<parent>:subagent:agent-<id>`, and links it to
+  `qwen:<parent>` unless the sidecar names a `parentAgentId`. In that case,
+  the parent is `qwen:<parent>:subagent:agent-<parentAgentId>`, with characters outside `[A-Za-z0-9_-]` replaced by underscores as in Qwen’s filenames.
+  When an assistant message has no model, Agentsview uses
+  `model` from the `agent-<id>.meta.json` beside the transcript, or
+  `persistedCliFlags.model` if that is empty. Token usage from a record with
+  no text, thought, or tool call counts toward the assistant turn around it. A
+  turn made only of such records becomes a hidden usage-only row.
 - **Tool results:** [coreToolScheduler.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/coreToolScheduler.ts#L897-L934)
   writes failures and cancellations to `functionResponse.response.error`.
   Agentsview reads that text when `response.output` is absent.
 - **Usage and cost:** `usageMetadata` supplies prompt, candidate/output,
-  cached-content, thoughts, and total tokens. Streaming records may repeat
-  cumulative values, so Agentsview aggregates carefully. Price is
-  catalog-derived.
+  cached-content, thoughts, and total tokens. Price is catalog-derived.
+  Qwen's [OpenAI converter](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/openaiContentGenerator/converter.ts#L1253-L1285)
+  includes thoughts in candidates. Agentsview adds thoughts to output only
+  when prompt, candidates, and thoughts sum to the reported total. A missing
+  prompt or candidate count is zero in that sum. Requests with no prompt,
+  candidate, or cached count are skipped.
+- **Request boundaries (2026-12-22 at the pinned commit):**
+  [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3944-L3984)
+  records one assistant turn after each model stream ends, with the last
+  usage the stream reported. Each assistant record with token counts and with
+  text, thought, or a tool call is therefore one request. Agentsview stores it
+  as one usage record with that request's model and timestamp, even when a
+  visible reply combines several requests. The record's `uuid` identifies the
+  request, so a shortened transcript keeps the usage records already archived
+  and a returning request counts once. The reply keeps the summed output
+  and largest prompt for display. Data version 279 reparses available Qwen
+  Code sources in place; sessions whose source is gone keep their combined
+  usage.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [geminiChat.ts](https://github.com/QwenLM/qwen-code/blob/076427650d363ce9e9a0962f389361b474c170dc/packages/core/src/core/geminiChat.ts#L3906-L3931)
   throws before recording a reply with no text, thought, or function call,
-  so no usage-only assistant record reaches the file. Thought-only replies
-  with `usageMetadata` are recorded, and Agentsview already keeps them. No
-  change was needed.
+  so that version doesn’t write usage-only replies to main chats. Older versions
+  such as v0.12.0 did. AgentsView skips those records in main chats to preserve
+  archived message positions, keeps their token counts in subagent transcripts,
+  and keeps thought-only replies in both.
 - **Session names (2026-09-30):** `/rename` and the title generator append
   `{"type":"system","subtype":"custom_title","systemPayload":{"customTitle":"<name>","titleSource":"manual"|"auto"}}`
   to the same chat JSONL, and the last record wins. Records written before
@@ -4767,6 +5006,12 @@ schemas keep their existing ordering behavior.
   message falls back to that title only when the session has no user message.
   Managed sessions keep their title in a resource-store `session_metadata`
   record, which Agentsview does not read.
+- **Skills (checked 2026-12-23):** A `skill` tool call names the skill in
+  `args.skill`; see
+  [skill.ts](https://github.com/QwenLM/qwen-code/blob/ca5487e19d5a415befe58e7c7025c98c65b18034/packages/core/src/tools/skill.ts#L36-L41).
+  Agentsview records it as the call's skill name. A call with `args.query`
+  instead only reads skill descriptions, so it has no skill name and isn't
+  counted. Data version 271 reparses Qwen sources (`TestQwenSkillName`).
 - **Agentsview:** `internal/parser/qwen.go` and
   `internal/parser/qwen_provider.go`.
 - **Notifications, cron, and `@` mentions (checked 2026-12-22):** Qwen Code
@@ -4792,6 +5037,11 @@ schemas keep their existing ordering behavior.
   [#4336](https://github.com/kenn-io/agentsview/issues/4336) from synthetic
   sessions; no real recording was checked. Data version 249 reparses Qwen
   sources in place (`TestTypedPrompt`, `TestQwenFailedMention`).
+
+- **Read paths (checked 2026-12-23):** `read_file` took `absolute_path` until
+  [`9824e395a8`](https://github.com/QwenLM/qwen-code/commit/9824e395a8001ace455cb2f8df35f6ca7314a3ab)
+  renamed it to `file_path` on 2026-03-20. Agentsview reads both. No
+  recorded `absolute_path` call was checked.
 
 ## Command Code (`commandcode`)
 
@@ -4918,6 +5168,11 @@ schemas keep their existing ordering behavior.
     retains `assistant/chunk` and `tool/code-dispatch*`, allows assistant
     provenance, and uses `start`/`end` for surface replacements.
 
+    In `dsh-v0.4.0-alpha.1`, the [session header](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/packages/core/session/src/types.ts#L114-L145)
+    allows three origins. AgentsView links `side` and `rewind` sessions to
+    `parentSession` as forks. Only `subagent` marks a delegated session.
+    A rewind replaces its source and names the archived session as its parent.
+
     The original format evidence remains pinned at
     `47f943859bef60e4160492346772ded9b24f765a` for the
     [JSONL layout, header, and scanner](https://github.com/deepseek-ai/deepseek-harness/blob/47f943859bef60e4160492346772ded9b24f765a/packages/session/session-persistence-jsonl/src/format.ts),
@@ -4972,6 +5227,17 @@ schemas keep their existing ordering behavior.
     declares the event required and keeps the header version, so readers that
     do not know it refuse the session. Reverified 2026-12-01 against
     `dsh-v0.2.3-alpha.3`, commit `841f76d3c51966375ebed9b25512ebce4ac02079`.
+
+    Release `dsh-v0.4.0-alpha.1` keeps generation 4. On 2026-12-24, we verified
+    its [persistence catalog](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-catalog.md)
+    includes three more log-only events:
+    [`environment/change`](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-changes/2026-12-10-environment-change-event.md),
+    [`workspace-root/change`](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-changes/2026-11-13-workspace-root-change.md),
+    and
+    [`action-cards/decision`](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/docs/persistence-changes/2026-11-17-action-card-decision-event.md).
+    Readers must recognize all three. AgentsView skips them when rebuilding the
+    transcript. Harness records any visible card notice as a separate
+    `user/message`.
 
     Physical framing was reverified 2026-11-02 at commit
     `ce7073d51254c26cd63b22a60835b8f948deb447`. The
@@ -5175,10 +5441,18 @@ schemas keep their existing ordering behavior.
     and the
     [Kimi provider usage mapping](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/packages/kosong/src/kosong/chat_provider/kimi.py).
 
-- **Usage and cost:** Native usage distinguishes uncached/other input, output,
-  cache read, and cache creation. The aggregate fallback exposes only output
-  and is therefore a lower bound. Agentsview catalog-prices usage with a
-  model.
+- **Subagents:** Kimi CLI writes each subagent's transcript to
+  `<workspace>/<session>/subagents/<agent>/wire.jsonl`; see
+  [store.py](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286/src/kimi_cli/subagents/store.py).
+  Agentsview stores it as `kimi:<workspace>:subagents:<session>:<agent>` and
+  links it to `kimi:<workspace>:<session>`. Transcripts under
+  `<session>/agents/<agent>/` are also read, but get no parent link.
+
+- **Usage and cost:** When no message carries its own usage, Agentsview sums
+  [StatusUpdate.token_usage](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/src/kimi_cli/wire/types.py)
+  across the session and prices the total. [TokenUsage](https://github.com/MoonshotAI/kimi-cli/blob/9ab1286b8fe4e6bcd116949a27ce5e0ac3389c82/packages/kosong/src/kosong/chat_provider/__init__.py)
+  counts `input_other`, `input_cache_read`, `input_cache_creation`, and `output`
+  separately, so no tokens are counted twice.
 
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [\_generate.py](https://github.com/MoonshotAI/kimi-cli/blob/4a550effdfcb29a25a5d325bf935296cc50cd417/packages/kosong/src/kosong/_generate.py#L81-L96)
@@ -5279,6 +5553,11 @@ schemas keep their existing ordering behavior.
   input, and result match, so a result that arrives after its call is stored
   even though the text is the same (`TestImportClaudeAIStoresLateToolResult`,
   `TestSyncClaudeAIStoresLateToolResult`).
+- **Unreadable conversations:** Imports are untrusted input. An exported
+  conversation whose `created_at` or `updated_at` is not RFC 3339 counts as an
+  error and the rest of the export still imports
+  (`TestImportClaudeAIContinuesPastUnreadableConversation`). No captured export
+  contains one.
 - **Agentsview:** `internal/parser/claude_ai.go` parses exports;
   `internal/importer/claude_ai_sync.go` imports browser-fetched chats through
   the shared runner in `internal/importer/browser_sync.go`.
@@ -5520,13 +5799,21 @@ schemas keep their existing ordering behavior.
   `content.content_type: "code"`, followed by a tool message with
   `content.content_type: "execution_output"`. The parser also accepts
   `python_user_visible` in a synthetic test (`TestParseChatGPTConversation_AssistantCodeRecipient`).
+- **Tool requests:** A nonempty assistant message addressed to a recipient other than
+  `all` sends input to that tool. Synthetic export and Chrome Sync fixtures
+  cover JSON in `code` for `web` and plain `text` for `bio`
+  (`TestChatGPTRecoverToolRequests`). Re-importing moves the former reply
+  text into the call. Chrome Sync fetches chats cached before this change.
 - **Usage and cost:** Export messages may include `model_slug`, but the artifact
   does not provide authoritative token, cache, reasoning, credit, or cost
   data. A reply without `model_slug` stays unattributed; the parser does not
   take a model from other replies (`TestImportChatGPTUnknownModels`,
   2026-12-22).
 - **Agentsview:** `internal/parser/chatgpt.go`; graph ancestry is flattened for
-  display and the importer does not claim billing completeness.
+  display and the importer does not claim billing completeness. Imports are
+  untrusted input, so a parent chain that revisits a node stops at the repeat
+  and keeps the nodes reached before it
+  (`TestParseChatGPTConversation_ParentCycle`).
 - **Chrome Sync:** `internal/importer/chatgpt_sync.go`, with request shapes in
   `internal/importer/browser_requests/chatgpt.txt` and
   `frontend/chrome-extension/chatgpt_fetch.js`. The contributor reports live
@@ -6035,6 +6322,13 @@ schemas keep their existing ordering behavior.
   cached tokens. Although Forge domain data can discuss cost, Agentsview does
   not consume a direct persisted currency total from this store and instead
   catalog-prices normalized tokens.
+- **Input includes cache:**
+  [response.rs](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_app/src/dto/anthropic/response.rs#L177-L187)
+  adds cache reads and writes to `prompt_tokens`, while `cached_tokens`
+  holds reads only. Agentsview subtracts `cached_tokens`, so cache writes stay
+  in input. [Bedrock](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_repo/src/provider/bedrock.rs#L418-L429)
+  excludes cache reads and writes from the prompt. When the total equals
+  prompt plus completion plus cache, Agentsview adds cache to context only.
 - **Usage-only records (checked 2026-11-11 at the pinned commit):**
   [result_stream_ext.rs](https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_domain/src/result_stream_ext.rs#L270-L277)
   rejects an empty completion only when it has no finish reason. A `stop` or
@@ -6192,7 +6486,8 @@ schemas keep their existing ordering behavior.
 - **Agentsview:** `internal/parser/positron_provider.go` and the shared decoding
   in `internal/parser/vscode_copilot.go`; the lack of usage export is a parser
   limitation, not proof that upstream never records metadata. Session names
-  follow the VS Code Copilot `customTitle` rule.
+  follow the VS Code Copilot `customTitle` rule, and terminal results follow
+  its `toolSpecificData` rule.
 
 ## Posit Assistant (`posit-assistant`)
 
@@ -6296,7 +6591,10 @@ schemas keep their existing ordering behavior.
   [parser](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/src/providers/zcode.ts).
   No producer migration or source was found.
 - **Usage and cost:** `model_usage` rows persist input, output, reasoning,
-  cache-creation, cache-read, computed total, and model data. Agentsview emits
+  cache-creation, cache-read, computed total, and model data. `input_tokens`
+  includes cache reads and writes, according to the third-party
+  [ZCode format notes](https://github.com/getagentseal/codeburn/blob/3472885629c41725b40c19c0780ecce148b067bf/docs/providers/zcode.md)
+  pinned above, so Agentsview subtracts both to get uncached input. It emits
   usage events and derives monetary price from its catalog rather than a
   provider-reported USD value.
 - **Agentsview:** `internal/parser/zcode.go`; table and column semantics remain
@@ -6347,6 +6645,11 @@ schemas keep their existing ordering behavior.
   or estimated costs. Older schemas without the ledger fall back to the
   session's accumulated counters and cost.
 
+- **Input includes cache:**
+  [token_usage.rs](https://github.com/aaif-goose/goose/blob/5ab0e6df34e69444f6f2016de40717a9f54bf816/crates/goose-provider-types/src/conversation/token_usage.rs#L66-L73)
+  defines `input_tokens` as the total input including cache reads and
+  writes. Agentsview subtracts both.
+
 - **Agentsview:** `internal/parser/goose.go` and
   `internal/parser/goose_provider.go`; the provider uses per-session content
   fingerprints and bounded SQLite row cursors for watcher events, while a
@@ -6373,6 +6676,10 @@ schemas keep their existing ordering behavior.
   [thread_store.rs](https://github.com/zed-industries/zed/blob/f14fea9bf3c93797d5161f7440ed418655bc6c57/crates/agent/src/thread_store.rs)
   and
   [thread.rs](https://github.com/zed-industries/zed/blob/f14fea9bf3c93797d5161f7440ed418655bc6c57/crates/agent/src/thread.rs).
+- **User mentions:** Zed stores the label fields in the tagged `Mention.uri`
+  object and the attached context in `Mention.content`. Keep the label inline
+  with surrounding text and omit the context. See
+  [MentionUri::name](https://github.com/zed-industries/zed/blob/f8d55a03a6e2e625a8e26b69aee45035e07a6e0f/crates/acp_thread/src/mention.rs).
 - **Usage and cost:** Thread metadata can persist aggregate input and output
   token usage with model identity. It does not provide per-message cache or
   reasoning splits in the consumed shape. Agentsview emits one aggregate usage
@@ -6571,6 +6878,10 @@ schemas keep their existing ordering behavior.
   the collector read its own mirror. Main-database and WAL changes still
   resolve to their conversation or title refresh.
 
+- **Read paths (checked 2026-12-23):** The `antigravity-cli` entry records the
+  evidence for path keys and quoted paths. No IDE-written transcript was
+  checked for either; the IDE shares the decoder.
+
 ## Antigravity CLI (`antigravity-cli`)
 
 - **Hosted raw capture:** Capture `conversations/*.db`, `conversations/*.pb`,
@@ -6727,9 +7038,23 @@ schemas keep their existing ordering behavior.
   `replace_file_content`, and `multi_replace_file_content`; `AbsolutePath` /
   `AbsolutePathURI` on `view_file`; `DirectoryPath` / `DirectoryPathURI` on
   `list_dir`; `SearchPath` / `SearchPathURI` on `grep_search`; and `Cwd` when
-  a working directory is specified). Reporting sync extracts these structured
+  a working directory is specified). In plaintext brain transcripts
+  (`transcript.jsonl`), Antigravity JSON-encodes each path argument value.
+  AgentsView decodes it once to recover the path. Reporting sync extracts these structured
   paths for repository touch observation. Data version 213 reparses
   Antigravity CLI sources in place.
+
+- **Quoted paths (checked 2026-12-23):** Brain `transcript.jsonl` files encode
+  each path as a JSON string inside a string, such as `"Path": "\"/w/a.go\""`.
+  In local transcripts dated 2026-12-02 through 2026-12-21, every `Path` on
+  `read_file` (28,131 calls), `write_file` (8,974), and `edit_file` (2,880) is
+  quoted this way. The sibling `transcript_full.jsonl` files hold the same
+  calls unquoted, and so do the `arguments_json` values sampled from the
+  conversation databases. Agentsview removes the extra quoting from read paths
+  only for `antigravity` and `antigravity-cli`. These files have no
+  `view_file` calls, so no quoted `AbsolutePath` or `AbsolutePathURI` was
+  observed, and neither was a `file://` URI. Agentsview handles those by
+  inference from `Path`.
 
 - **Meta-harness ACP isolation (checked 2026-11-23):** Verified on Linux and
   macOS against T3 Code 0.1.11 launching `agy acp` (`cli-1.5.13`) with
@@ -6825,6 +7150,12 @@ schemas keep their existing ordering behavior.
   `internal/parser/iflow_provider.go`; field interpretation is based on
   observed files rather than upstream authority.
 
+- **Read paths (checked 2026-12-23):** All 10 `read_file` calls in the fixture
+  `internal/parser/testdata/iflow/session-5de701fc-7454-4858-a249-95cac4fd3b51.jsonl`
+  keep the path in `absolute_path`. The fixture came with the iFlow parser
+  in [#73](https://github.com/kenn-io/agentsview/pull/73). No producer source
+  for the key was found.
+
 ## ICodeMate (`icodemate`)
 
 - **Format:** Two storage families under one agent, matched by on-disk layout:
@@ -6876,6 +7207,10 @@ schemas keep their existing ordering behavior.
   and source freshness is recorded only after every emitted branch commits;
   unchanged S3 transcripts use that persisted all-branch state to skip object
   downloads.
+
+- **PowerShell tool (checked 2026-12-23):** Whether the terminal CLI writes
+  `PowerShell` calls is unverified: no source or recording was checked. It
+  gets the `Bash` category through the shared Claude parser.
 
 ## WorkBuddy (`workbuddy`)
 
@@ -7008,6 +7343,9 @@ schemas keep their existing ordering behavior.
   that gptme removes before sending the model to the API. Agentsview strips
   it before pricing. Parser data version 140 reparses unchanged gptme sources
   in place without changing source or session identities.
+- **Timestamps (2026-12-22):** [message.py](https://github.com/gptme/gptme/blob/e7a5e4edf97a7d7b92d08a24c7f81fcffe3a75b5/gptme/message.py)
+  uses `datetime.now` and writes `isoformat()`. Version 262 reparses gptme
+  logs in local time unless the timestamp includes an offset.
 - **Tool output:** gptme writes tool output as `system` messages; its only
   roles are `system`, `user`, and `assistant`. Injected `system` messages can
   carry `pinned`, `hide`, or `ui_only`, each written only when true. Agentsview
@@ -7084,25 +7422,41 @@ schemas keep their existing ordering behavior.
   `internal/parser/qoder_titles.go` and applied per sync pass in
   `internal/sync/native_titles.go`.
 
+- **PowerShell tool (checked 2026-12-23):** Whether Qoder writes `PowerShell`
+  calls is unverified: no source or recording was checked. It gets the `Bash`
+  category through the shared Claude parser.
+
 ## QwenPaw (`qwenpaw`)
 
-- **Format:** Workspace `sessions/<name>.json` documents whose
-  `agent.memory.content` holds message/content-block pairs.
+- **Format:** QwenPaw 2 saves messages in `agent.state.context` in each workspace
+  `sessions/<name>.json` file. When state is absent or null, QwenPaw reads the
+  1.x `[message, marks]` pairs in `agent.memory.content`.
 - **Evidence:** `source`.
 - **Upstream:** Clone `https://github.com/agentscope-ai/QwenPaw.git` at
-  `a15a69fca73e67c17dc47326e933eaa259fa0d8d`; see the context
-  [serializer](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/serialize.py)
-  and
-  [history implementation](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/history.py).
-- **Usage and cost:** The consumed session memory contains messages and content
-  blocks but no per-message billing usage. QwenPaw has separate token-usage
-  services, but Agentsview does not join that accounting store to session
-  files; cache, reasoning totals, and USD cost are therefore absent.
+  `a15a69fca73e67c17dc47326e933eaa259fa0d8d`:
+  [state writer and loader](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/react_agent.py#L200-L253),
+  [legacy converter](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/_compat/message.py),
+  and [scroll manager](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/manager.py).
+  [AgentScope 2.0.4.post1](https://pypi.org/project/agentscope/2.0.4.post1/#files)
+  defines messages in `message/_base.py` and blocks in `message/_block.py`.
+  New messages use `created_at` and `tool_call` blocks with JSON string inputs.
+- **Usage and cost:** AgentsView doesn't read token counts or calculate costs.
 - **Agentsview:** `internal/parser/qwenpaw.go` and
-  `internal/parser/qwenpaw_provider.go`. Reverified 2026-09-16 against the
-  parser: first-message previews keep at most 300 runes without a suffix. The
-  shared truncation helper preserves that display rule; the recorded format
-  and usage handling are unchanged.
+  `internal/parser/qwenpaw_provider.go` read only the saved conversation window.
+  Sync keeps archived messages when QwenPaw 2 compacts or clears that window.
+  Sync matches messages by ID. For older messages without IDs, the role,
+  timestamp, and tool call IDs must match, and each saved line must appear
+  in order in the converted text. Conversion can insert a line for an attached
+  file. Sync uses the latest text and keeps each tool call's longest output,
+  ignoring scroll placeholders. It doesn't read `history.db`.
+  Usage-only archives match older rows by role and timestamp. Sync adds messages
+  newer than the archived end time to the stored totals, counting only non-system
+  user messages toward the user total. Each total is at least the count in the
+  current file.
+  AgentScope hints contain a string or text and data blocks. The
+  [memory manager](https://github.com/agentscope-ai/QwenPaw/blob/a15a69fca73e67c17dc47326e933eaa259fa0d8d/src/qwenpaw/agents/context/scroll/memoryspace.py#L47)
+  treats `loop_continuation` and `auto_continue` as synthetic user messages.
+  QwenPaw uses `~/.copaw` if it exists and `~/.qwenpaw` otherwise.
 
 ## Shelley (`shelley`)
 
@@ -7128,6 +7482,8 @@ schemas keep their existing ordering behavior.
   `internal/parser/shelley_provider.go`.
 
 ## Mistral Vibe (`vibe`)
+
+- [The shell tool](https://github.com/mistralai/mistral-vibe/blob/4ae5c5955da8e761318916bdb1a7f46f0b50c7d0/harness/runtimes/python/python/mistralai_vibe_local_harness/vibe/_shell_tools.py#L43-L62) records numeric `structured_content.returncode` independently of the effect status. A completed command can return 1 with empty stdout and stderr.
 
 - **Format:** Legacy sessions are a directory containing `messages.jsonl` and
   `meta.json`. Since the CLI's unified harness rollout (around September 2026)
@@ -7267,6 +7623,8 @@ schemas keep their existing ordering behavior.
   per-message tokens, cache, reasoning, credits, or USD cost. Aider may
   display runtime cost elsewhere, but Agentsview does not infer it from this
   history.
+- **Working directory:** The folder containing `.aider.chat.history.md`; the
+  parser does not read one from the Markdown.
 - **Agentsview:** `internal/parser/aider.go` and
   `internal/parser/aider_provider.go`; roles and run boundaries are
   reconstructed from Markdown.
@@ -7408,6 +7766,12 @@ schemas keep their existing ordering behavior.
 - **Agentsview:** `internal/parser/omnigent.go` and
   `internal/parser/omnigent_provider.go`; fixtures under
   `internal/parser/testdata/omnigent/` provide observed event-shape evidence.
+
+- **Shell tool (checked 2026-12-23 at the pinned commit):**
+  [os_env.py](https://github.com/omnigent-ai/omnigent/blob/61fd72350ea4c4aba776fbc01c40774079d352e8/omnigent/tools/builtins/os_env.py#L334-L340)
+  names the shell tool `sys_os_shell` and requires a `command` string. The
+  fixture `internal/parser/testdata/omnigent/function_call.json` has that
+  shape. Agentsview puts the tool in the `Bash` category.
 
 ## Codebuff (`codebuff`)
 

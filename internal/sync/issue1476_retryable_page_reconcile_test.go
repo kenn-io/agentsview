@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -648,7 +649,7 @@ func (s *removeOnSecondPageSpool) Page(ctx context.Context, cursor reconciliatio
 	return page, err
 }
 
-func TestReconcileFailedFileAndLaterVanishedSourceRetriesRoots(t *testing.T) {
+func TestReconcileFailedFileAndLaterVanishedSourceRetriesFailedFile(t *testing.T) {
 	t.Parallel()
 	fixture := missingParentReconciliationFixture(t, parser.AgentCodex, 4)
 	deferred := fixture.provider.parseOutcomes[fixture.deferredPath]
@@ -666,20 +667,22 @@ func TestReconcileFailedFileAndLaterVanishedSourceRetriesRoots(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
+		// Only the first pass's spool deletes the file.
+		fixture.engine.reconciliationSpoolFactory = factory
 		return &removeOnSecondPageSpool{reconciliationSpoolStore: spool, path: vanished, provider: fixture.provider}, nil
 	}
 	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}}, nil, nil)
 	require.Error(t, err)
 	var retry interface{ WatchRetryBatch() WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, []string{fixture.root}, retry.WatchRetryBatch().ReconcileRoots)
+	assert.Equal(t, []string{failed}, retry.WatchRetryBatch().Paths)
+	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
 	assert.False(t, fixture.engine.LastReconciliationResult().Complete)
-	fixture.engine.reconciliationSpoolFactory = factory
-	_, err = fixture.engine.SyncWatchBatchThenRun(t.Context(), retry.WatchRetryBatch(), nil, nil)
-	require.Error(t, err, "the original file still fails")
 	later, err := fixture.database.GetSession(t.Context(), lastID)
 	require.NoError(t, err)
-	assert.NotNil(t, later, "the root retry must process the remaining pages")
+	assert.NotNil(t, later, "the first pass must process the remaining pages")
+	_, err = fixture.engine.SyncWatchBatchThenRun(t.Context(), retry.WatchRetryBatch(), nil, nil)
+	require.Error(t, err, "the original file still fails")
 }
 
 func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {
@@ -695,6 +698,10 @@ func TestReconcileFileFailureStillTombstonesOtherMissingSources(t *testing.T) {
 	require.NoError(t, os.Remove(missing))
 	fixture.provider.sources = append(fixture.provider.sources[:1], fixture.provider.sources[2:]...)
 	fixture.provider.faults = map[string]*streamingFault{failed: {pass: 1, action: "fail"}}
+	// An unchanged Codex source is skipped, so make the failing one stale.
+	require.NoError(t, fixture.database.SetSessionDataVersion(
+		t.Context(), "session-000", db.CurrentDataVersion()-1,
+	))
 	_, err := fixture.engine.SyncWatchBatchThenRun(t.Context(), WatchBatch{ReconcileRoots: []string{fixture.root}, LostEvents: true}, nil, nil)
 	require.Error(t, err)
 	var retry interface{ WatchRetryBatch() WatchBatch }

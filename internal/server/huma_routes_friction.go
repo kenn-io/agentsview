@@ -17,8 +17,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/timeutil"
+	"go.kenn.io/kit/textcut"
 )
 
 func (s *Server) registerFrictionRoutes() {
@@ -367,7 +367,7 @@ func (s *Server) frictionSessions(
 			info.DisplayName = *sess.DisplayName
 		}
 		if sess.FirstMessage != nil {
-			info.FirstMessage = stringutil.SafeTruncate(*sess.FirstMessage, frictionSessionPreviewBytes)
+			info.FirstMessage = textcut.PrefixBytes(*sess.FirstMessage, frictionSessionPreviewBytes)
 		}
 		out[id] = info
 	}

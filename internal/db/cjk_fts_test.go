@@ -363,7 +363,8 @@ func TestCJKFTSRebuildsAfterLegacyWriter(t *testing.T) {
 		{"user", "原始中文内容。"},
 	})
 
-	raw, err := sql.Open("sqlite3", makeDSN(path, false))
+	// The other writer has the text fold the indexes need, but not the CJK index.
+	raw, err := sql.Open(sqliteUsageDriverName, makeDSN(path, false))
 	require.NoError(t, err)
 	tx, err := raw.BeginTx(t.Context(), nil)
 	require.NoError(t, err)

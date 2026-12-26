@@ -1,6 +1,5 @@
 // ABOUTME: Parses QwenPaw sessions/<name>.json files into structured session data.
-// ABOUTME: Handles Anthropic-style content blocks (text/thinking/tool_use/
-// ABOUTME: tool_result) with system-role carriers for tool results.
+// ABOUTME: Reads legacy memory pairs and QwenPaw 2 context messages.
 package parser
 
 import (
@@ -84,31 +83,8 @@ func qwenpawSessionID(path, project, stem string) (string, error) {
 	return "qwenpaw:" + project + ":" + parent + ":" + stem, nil
 }
 
-// parseSession parses a QwenPaw sessions/<name>.json file.
-//
-// The on-disk shape is:
-//
-//	{
-//	  "agent": {
-//	    "memory": {
-//	      "content": [[message, []], [message, []], ...]
-//	    }
-//	  }
-//	}
-//
-// Each message has fields:
-//
-//   - id:        message identifier (string)
-//   - name:      sender name ("user", "<AgentName>", or "system")
-//   - role:      "user" | "assistant" | "system"
-//   - content:   array of content blocks (text/thinking/tool_use/tool_result)
-//   - metadata:  opaque object
-//   - timestamp: "YYYY-MM-DD HH:MM:SS.fff" (local time, milliseconds)
-//
-// System-role messages carry tool_result blocks (QwenPaw's equivalent
-// of Anthropic's user-side tool_result). They map to RoleUser +
-// IsSystem so they remain distinguishable from real user turns
-// without inflating UserMessageCount.
+// QwenPaw 2 saves messages directly in agent.state.context. Without
+// state, QwenPaw loads the 1.x [message, marks] pairs in agent.memory.content.
 func parseQwenPawSession(
 	path, project, machine string,
 ) (*ParsedSession, []ParsedMessage, error) {
@@ -143,15 +119,21 @@ func parseQwenPawSession(
 		Agent:   AgentQwenPaw,
 	}
 
-	contentArr := gjson.GetBytes(raw, "agent.memory.content")
+	v2 := gjson.GetBytes(raw, "agent.state").Type != gjson.Null
+	field := "agent.memory.content"
+	if v2 {
+		sess.SourceVersion = "qwenpaw-2"
+		field = "agent.state.context"
+	}
+	contentArr := gjson.GetBytes(raw, field)
 	if !contentArr.Exists() {
 		return nil, nil, fmt.Errorf(
-			"qwenpaw: agent.memory.content missing in %s", path,
+			"qwenpaw: %s missing in %s", field, path,
 		)
 	}
 	if !contentArr.IsArray() {
 		return nil, nil, fmt.Errorf(
-			"qwenpaw: agent.memory.content not an array in %s", path,
+			"qwenpaw: %s not an array in %s", field, path,
 		)
 	}
 
@@ -159,21 +141,18 @@ func parseQwenPawSession(
 	var malformed int
 	ordinal := 0
 	contentArr.ForEach(func(_, entry gjson.Result) bool {
-		if !entry.IsArray() {
+		msgJSON := entry
+		if !v2 {
+			msgJSON = entry.Get("0")
+		} else if entry.Get("role").Str == "user" && entry.Get("name").Str == "memory" {
+			// The scroll manager inserts a history index as a user message.
+			return true
+		}
+		if !msgJSON.IsObject() || (!v2 && !entry.IsArray()) {
 			malformed++
 			return true
 		}
-		items := entry.Array()
-		if len(items) == 0 {
-			malformed++
-			return true
-		}
-		msgJSON := items[0]
-		if !msgJSON.IsObject() {
-			malformed++
-			return true
-		}
-		pm, ok := parseQwenPawMessage(msgJSON, ordinal)
+		pm, ok := parseQwenPawMessage(msgJSON, ordinal, v2)
 		if !ok {
 			malformed++
 			return true
@@ -212,28 +191,58 @@ func parseQwenPawSession(
 // ParsedMessage. Returns ok=false when the role is missing or
 // unrecognized.
 func parseQwenPawMessage(
-	msg gjson.Result, ordinal int,
+	msg gjson.Result, ordinal int, v2 bool,
 ) (ParsedMessage, bool) {
 	roleStr := msg.Get("role").Str
 	role, isSystem, ok := qwenpawRole(roleStr)
 	if !ok {
 		return ParsedMessage{}, false
 	}
+	timestamp := msg.Get("timestamp").Str
+	if v2 {
+		timestamp = strings.Replace(msg.Get("created_at").Str, "T", " ", 1)
+	}
 	pm := ParsedMessage{
-		Ordinal:   ordinal,
-		Role:      role,
-		IsSystem:  isSystem,
-		Timestamp: parseQwenPawTimestamp(msg.Get("timestamp").Str),
+		Ordinal:    ordinal,
+		Role:       role,
+		IsSystem:   isSystem,
+		Timestamp:  parseQwenPawTimestamp(timestamp),
+		SourceUUID: msg.Get("id").Str,
 	}
 
+	if v2 && roleStr == "user" {
+		switch msg.Get("metadata.qwenpaw_tag").Str {
+		case "loop_continuation", "auto_continue":
+			pm.IsSystem = true
+		}
+	}
 	var textParts []string
 	content := msg.Get("content")
 	if content.IsArray() {
 		content.ForEach(func(_, block gjson.Result) bool {
-			switch block.Get("type").Str {
+			kind := block.Get("type").Str
+			// The 1.x converter promotes tool carriers to assistant but keeps their name.
+			if v2 && role == RoleAssistant && kind != "text" && kind != "data" {
+				if name := msg.Get("name").Str; name == "user" || name == "system" {
+					pm.Role, pm.IsSystem, _ = qwenpawRole(name)
+				}
+			}
+			switch kind {
 			case "text":
 				if t := block.Get("text").Str; t != "" {
 					textParts = append(textParts, t)
+				}
+			case "hint":
+				hint := block.Get("hint")
+				if hint.Type == gjson.String {
+					textParts = append(textParts, hint.Str)
+				} else {
+					hint.ForEach(func(_, part gjson.Result) bool {
+						if text := part.Get("text").Str; text != "" {
+							textParts = append(textParts, text)
+						}
+						return true
+					})
 				}
 			case "thinking":
 				if th := block.Get("thinking").Str; th != "" {
@@ -243,7 +252,7 @@ func parseQwenPawMessage(
 					}
 					pm.ThinkingText += th
 				}
-			case "tool_use":
+			case "tool_use", "tool_call":
 				tc := ParsedToolCall{
 					ToolUseID: block.Get("id").Str,
 					ToolName:  block.Get("name").Str,
@@ -256,7 +265,7 @@ func parseQwenPawMessage(
 				output := block.Get("output")
 				tr := ParsedToolResult{
 					ToolUseID:     block.Get("id").Str,
-					ContentLength: toolResultContentLength(output),
+					ContentLength: qwenpawOutputLength(output),
 					ContentRaw:    output.Raw,
 				}
 				pm.ToolResults = append(pm.ToolResults, tr)
@@ -268,6 +277,15 @@ func parseQwenPawMessage(
 	pm.Content = strings.Join(textParts, "\n")
 	pm.ContentLength = len(pm.Content)
 	return pm, true
+}
+
+// qwenpawOutputLength gives QwenPaw's folding note no length of its own, so
+// it cannot replace a saved output's length when settings hide the text.
+func qwenpawOutputLength(output gjson.Result) int {
+	if strings.HasPrefix(DecodeContent(output.Raw), "[scroll folded]") {
+		return 0
+	}
+	return toolResultContentLength(output)
 }
 
 // qwenpawRole maps a QwenPaw role string to (ParsedMessage role,
@@ -287,11 +305,15 @@ func qwenpawRole(role string) (RoleType, bool, bool) {
 }
 
 // qwenpawToolInputJSON selects the canonical tool input payload.
-// QwenPaw echoes the parser input both as a structured "input"
-// object and as a JSON-string "raw_input"; prefer "raw_input"
-// when present because it is the verbatim original, falling back
-// to the raw "input" object as emitted by gjson.
+// QwenPaw 2 stores JSON in a string. For 1.x, prefer the original
+// raw_input string over the structured input object.
 func qwenpawToolInputJSON(block gjson.Result) string {
+	if block.Get("type").Str == "tool_call" {
+		if input := block.Get("input").Str; input != "" {
+			return input
+		}
+		return "{}"
+	}
 	if raw := block.Get("raw_input"); raw.Exists() {
 		if s := strings.TrimSpace(raw.Str); s != "" {
 			return s
@@ -303,8 +325,8 @@ func qwenpawToolInputJSON(block gjson.Result) string {
 	return "{}"
 }
 
-// parseQwenPawTimestamp parses QwenPaw's "YYYY-MM-DD HH:MM:SS.fff"
-// format. Timestamps are recorded as local wall-clock time without a
+// parseQwenPawTimestamp accepts both created_at and legacy timestamp
+// values. Timestamps are recorded as local wall-clock time without a
 // timezone offset, so naive values are interpreted as time.Local
 // (mirroring the Hermes parser). Empty or unparseable inputs return
 // the zero time.

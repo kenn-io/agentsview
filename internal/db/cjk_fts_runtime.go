@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"go.kenn.io/agentsview/internal/searchtext"
 )
 
 const simpleFTSDirEnv = "AGENTSVIEW_SIMPLE_DIR"
@@ -370,7 +372,7 @@ func ensureCJKFTS(
 			return false, fmt.Errorf("creating CJK FTS: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO messages_cjk_fts(messages_cjk_fts) VALUES('rebuild')",
+			searchtext.RebuildMessageFTSSQL("messages_cjk_fts"),
 		); err != nil {
 			return false, fmt.Errorf("backfilling CJK FTS: %w", err)
 		}

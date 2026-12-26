@@ -57,7 +57,7 @@ func (s *Store) hourlyUsageForCatalog(ctx context.Context, f db.UsageFilter, sna
 		if err != nil {
 			return fmt.Errorf("parsing clickhouse hourly usage timestamp %q: %w", r.TS, err)
 		}
-		cost, savings, err := chUsageGroupCost(r, priceContexts, catalog.digest, rateResolver)
+		cost, savings, unpriced, err := chUsageGroupCost(r, priceContexts, catalog.digest, rateResolver)
 		if err != nil {
 			return err
 		}
@@ -65,7 +65,7 @@ func (s *Store) hourlyUsageForCatalog(ctx context.Context, f db.UsageFilter, sna
 		if useAuthoritative && r.AuthoritativeCostRows > 0 {
 			auth = new(money.Money{Microdollars: r.AuthoritativeCost})
 		}
-		return builder.Add(r.SessionID, r.Project, r.Agent, r.Machine, r.Model, r.ProviderID, ts, r.InputTok, r.OutputTok, r.CacheCr, r.CacheRd, cost, savings, auth)
+		return builder.Add(r.SessionID, r.Project, r.Agent, r.Machine, r.Model, r.ProviderID, ts, r.InputTok, r.OutputTok, r.CacheCr, r.CacheRd, cost, savings, auth, unpriced)
 	}); err != nil {
 		return db.HourlyUsageResult{}, err
 	}

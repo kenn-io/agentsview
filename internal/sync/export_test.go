@@ -14,6 +14,9 @@ const CodexExecMigrationKey = codexExecMigrationKey
 // FileChangeTime lets external integration tests observe the native timestamp.
 var FileChangeTime = fileChangeTime
 
+// SessionIDs extracts session IDs for external integration tests.
+var SessionIDs = sessionIDs
+
 // SetParseAdmissionObserver installs the result-admission cardinality probe.
 func SetParseAdmissionObserver(e *Engine, fn func(yielded, retained int)) {
 	e.parseAdmissionObserver = fn

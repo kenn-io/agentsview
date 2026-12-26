@@ -1,7 +1,7 @@
 // ABOUTME: static AST scan that prevents new commands from
 // ABOUTME: opening a store without first wiring the
 // ABOUTME: user-prefix classifier singleton.
-package main
+package main_test
 
 import (
 	"go/ast"

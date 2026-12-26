@@ -351,3 +351,17 @@ func TestSaveRecallExtractRejectsKeyFileStartupWouldReject(t *testing.T) {
 	require.ErrorIs(t, cfg.SaveRecallExtract(localSetup(new("second"))), ErrInvalidRecallSetup)
 	assert.Equal(t, oldFiles, recallKeyFiles(t, cfg))
 }
+
+func TestSaveRecallExtractRefusesNonTables(t *testing.T) {
+	for _, key := range []string{"recall", "recall.extract", "recall.extract.servers", "recall.extract.servers.settings"} {
+		t.Run(key, func(t *testing.T) {
+			original := key + " = 'keep'\n"
+			cfg := recallSetupConfig(t, original)
+			require.ErrorIs(t, cfg.SaveRecallExtract(localSetup(nil)), ErrConfigEdit)
+			data, err := os.ReadFile(cfg.configPath())
+			require.NoError(t, err)
+			assert.Equal(t, original, string(data))
+			assert.Empty(t, recallKeyFiles(t, cfg))
+		})
+	}
+}

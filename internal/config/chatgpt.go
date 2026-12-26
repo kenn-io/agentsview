@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -121,7 +120,7 @@ func parseChatGPTTable(cfgPath string, agents any) ChatGPTConfig {
 	return cfg
 }
 
-func parseChatGPTProjects(raw any) ([]ChatGPTProject, string) {
+func chatGPTProjectRows(raw any) ([]map[string]any, string) {
 	var entries []map[string]any
 	switch typed := raw.(type) {
 	case []map[string]any:
@@ -138,8 +137,13 @@ func parseChatGPTProjects(raw any) ([]ChatGPTProject, string) {
 	default:
 		return nil, "expected [[agents.chatgpt.projects]] entries with an id"
 	}
+	return entries, ""
+}
+
+func parseChatGPTProjects(raw any) ([]ChatGPTProject, string) {
+	entries, reason := chatGPTProjectRows(raw)
 	if len(entries) == 0 {
-		return nil, ""
+		return nil, reason
 	}
 	projects := make([]ChatGPTProject, 0, len(entries))
 	for i, entry := range entries {
@@ -185,38 +189,57 @@ func parseChatGPTProjects(raw any) ([]ChatGPTProject, string) {
 // refuses to edit a table with a problem, so a save never drops a hand edit.
 func (c *Config) UpdateChatGPT(update func(*ChatGPTConfig) error) error {
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return err
-		}
-		agents, ok := existing["agents"].(map[string]any)
-		if !ok {
-			if existing["agents"] != nil {
-				return errors.New("agents: expected a TOML table")
+		var current ChatGPTConfig
+		if err := c.editConfig(func(existing map[string]any) error {
+			agents, err := configTable(existing, "agents")
+			if err != nil {
+				return err
 			}
-			agents = make(map[string]any)
-		}
-		current := parseChatGPTTable(c.configPath(), agents)
-		if current.Err != nil {
-			c.ChatGPT = current
-			return current.Err
-		}
-		if err := update(&current); err != nil {
-			return err
-		}
-		if len(current.Projects) == 0 {
-			current.Projects = nil
-		}
-		projects := make([]map[string]any, len(current.Projects))
-		for i, project := range current.Projects {
-			projects[i] = map[string]any{"id": project.ID, "name": project.Name, "selected": project.Selected}
-		}
-		agents[string(parser.AgentChatGPT)] = map[string]any{
-			"include_regular": !current.SkipRegular,
-			"projects":        projects,
-		}
-		existing["agents"] = agents
-		if err := c.writeConfigMap(existing); err != nil {
+			current = parseChatGPTTable(c.configPath(), agents)
+			if current.Err != nil {
+				c.ChatGPT = current
+				return current.Err
+			}
+			before := slices.Clone(current.Projects)
+			skipRegular := current.SkipRegular
+			if err := update(&current); err != nil {
+				return err
+			}
+			if len(current.Projects) == 0 {
+				current.Projects = nil
+			}
+			table, err := configTable(agents, string(parser.AgentChatGPT))
+			if err != nil {
+				return err
+			}
+			if current.SkipRegular != skipRegular {
+				table["include_regular"] = !current.SkipRegular
+			}
+			if slices.Equal(before, current.Projects) {
+				return nil
+			}
+			// Keep the original ID for row matching, and leave implicit defaults
+			// and hand-written whitespace alone unless the field changed.
+			rows, _ := chatGPTProjectRows(table["projects"])
+			projects := make([]map[string]any, len(current.Projects))
+			for i, project := range current.Projects {
+				index := slices.IndexFunc(before, func(p ChatGPTProject) bool { return p.ID == project.ID })
+				if index < 0 {
+					projects[i] = map[string]any{"id": project.ID, "name": project.Name, "selected": project.Selected}
+					continue
+				}
+				row := rows[index]
+				if project.Name != before[index].Name {
+					row["name"] = project.Name
+				}
+				if project.Selected != before[index].Selected {
+					row["selected"] = project.Selected
+				}
+				projects[i] = row
+			}
+			table["projects"] = projects
+			return nil
+		}); err != nil {
 			return err
 		}
 		c.ChatGPT = current

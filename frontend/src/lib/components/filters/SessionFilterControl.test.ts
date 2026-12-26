@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { composingKeydowns } from "../../test/ime.js";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { flushSync, mount, unmount } from "svelte";
 import { fireEvent, screen } from "@testing-library/svelte";
@@ -17,6 +18,7 @@ afterEach(() => {
   component = undefined;
   document.body.innerHTML = "";
   sessions.agents = [];
+  sessions.projects = [];
   sessions.filters.agent = "";
   sessions.machines = [];
   sessions.machineLabels = {};
@@ -25,6 +27,9 @@ afterEach(() => {
   sessions.filters.labels = [];
   sessions.filters.pr = "";
   sessions.filters.branch = "";
+  sessions.filters.project = "";
+  sessions.filters.excludeProjects = [];
+  sessions.filters.hideUnknownProject = false;
   vi.restoreAllMocks();
 });
 
@@ -45,6 +50,52 @@ it("names the project on the branch picker when the filter is one project's bran
   expect(trigger.textContent?.trim()).toBe("main");
 });
 
+it("lists each excluded project and removes one from its row", async () => {
+  vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+  vi.spyOn(sessions, "loadMachines").mockResolvedValue();
+  vi.spyOn(sessions, "load").mockResolvedValue();
+  sessions.filters.excludeProjects = ["beta", "gamma"];
+
+  component = mount(SessionFilterControl, { target: document.body });
+  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  await fireEvent.click(screen.getByRole("button", { name: "Hide beta" }));
+
+  expect(sessions.filters.excludeProjects).toEqual(["gamma"]);
+  expect(screen.queryByRole("button", { name: "Hide beta" })).toBeNull();
+
+  await unmount(component);
+  component = mount(SessionFilterControl, {
+    target: document.body,
+    props: { showLabelFilters: false },
+  });
+  await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  expect(screen.queryByRole("button", { name: "Hide gamma" })).toBeNull();
+});
+
+it.each([
+  { known: [], projects: ["alpha", "beta"] },
+  { known: ["alpha,beta"], projects: ["alpha,beta"] },
+])(
+  "searches branches in every project of a comma-separated filter with $known",
+  async ({ known, projects }) => {
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    vi.spyOn(sessions, "loadMachines").mockResolvedValue();
+    const search = vi
+      .spyOn(MetadataService, "getApiV1BranchNames")
+      .mockResolvedValue({ branches: [], has_more: false });
+    sessions.projects = known.map((name) => ({ name, session_count: 1 }));
+    sessions.initFromParams({ project: "alpha,beta" });
+
+    component = mount(SessionFilterControl, { target: document.body });
+    await fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    await fireEvent.click(document.querySelector<HTMLButtonElement>(".branch-picker-trigger")!);
+
+    await vi.waitFor(() =>
+      expect(search).toHaveBeenCalledWith(expect.objectContaining({ projects })),
+    );
+  },
+);
+
 it("shows and searches machine labels while selecting the stored machine key", async () => {
   const response = {
     machines: ["installation-a", "historical-host", "source-a", "source-b", "source-c", "source-d"],
@@ -63,7 +114,7 @@ it("shows and searches machine labels while selecting the stored machine key", a
 
   expect(screen.getByRole("button", { name: "historical-host" })).toBeTruthy();
   await fireEvent.input(screen.getByPlaceholderText("Search machines..."), {
-    target: { value: "workstation" },
+    target: { value: "wörkstation" },
   });
   await fireEvent.click(screen.getByRole("button", { name: "Workstation A" }));
 
@@ -232,6 +283,17 @@ describe("SessionFilterControl label and pull request filters", () => {
 
     await fireEvent.click(screen.getByRole("button", { name: "ticket=example" }));
     expect(sessions.filters.labels).toEqual(["role=reviewer"]);
+  });
+
+  it("waits for the word before applying a label or pull request filter", async () => {
+    await openControl();
+    for (const name of ["Filter by label", "Filter by pull request"]) {
+      const input = screen.getByRole("textbox", { name });
+      await fireEvent.input(input, { target: { value: "acme/widgets#42" } });
+      for (const event of composingKeydowns("Enter")) await fireEvent(input, event);
+    }
+    expect(sessions.filters.labels).toEqual([]);
+    expect(sessions.filters.pr).toBe("");
   });
 
   it("applies a pull request filter and clears it from its row", async () => {

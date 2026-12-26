@@ -4,6 +4,7 @@ import {
   hasFilterParams,
   hasSessionRouteDateIntent,
   joinLabelFilterParam,
+  parseWindowDaysParam,
   routeParamsFromSearch,
   searchFromRouteParams,
   splitLabelFilterParam,
@@ -166,6 +167,11 @@ describe("session route params", () => {
   it("treats label and pull request params as session filter deep links", () => {
     expect(hasFilterParams({ label: "ticket=example" })).toBe(true);
     expect(hasFilterParams({ pr: "acme/widgets" })).toBe(true);
+  });
+
+  it("rejects unrepresentable window_days values", () => {
+    expect(parseWindowDaysParam("30")).toBe(30);
+    expect(parseWindowDaysParam("1000000000")).toBeNull();
   });
 });
 

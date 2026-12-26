@@ -42,11 +42,11 @@ func buildTermsAnchorSQL(
 	// before SQLite reads the columns stored after the message body.
 	member := func(alias string) string {
 		return "(" + alias + ".role IN ('user','assistant') OR (" + alias + ".role = 'tool' AND " + alias + ".source_subtype = 'tool_result')) AND " + alias + ".is_system = 0 AND " +
-			frag.systemPrefix(alias+".content", alias+".role")
+			DialoguePredicate(alias) + " AND " + frag.systemPrefix(alias+".content", alias+".role")
 	}
 	turn := func(alias string) string {
 		return alias + ".role = 'user' AND " + alias + ".is_system = 0 AND " +
-			frag.systemPrefix(alias+".content", alias+".role")
+			DialoguePredicate(alias) + " AND " + frag.systemPrefix(alias+".content", alias+".role")
 	}
 	within := func(alias, exchange string) string {
 		return alias + ".session_id = " + exchange + ".session_id" +

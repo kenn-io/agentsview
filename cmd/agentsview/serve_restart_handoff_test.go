@@ -121,7 +121,7 @@ func isolateServeTestHome(t *testing.T) (string, string) {
 // process's exit, then stays closed.
 func startRestartFixture(t *testing.T, dataDir, mode string, args ...string) (*os.Process, <-chan error) {
 	t.Helper()
-	return startRestartFixtureAt(t, dataDir, mode, append([]string{"--host=127.0.0.1", "--port=0"}, args...)...)
+	return startRestartFixtureAt(t, dataDir, mode, append([]string{"--host=127.0.0.1", "--port=0", autoRestartPortArg()}, args...)...)
 }
 
 // startRestartFixtureAt starts an isolated server with the caller's address
@@ -294,7 +294,7 @@ func TestServeRestartPreservesSkipInitialSyncAfterArchiveUpgrade(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, output.Close()) })
 	ctx, cancel := context.WithCancel(context.WithoutCancel(t.Context()))
 	t.Cleanup(cancel)
-	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", "--no-browser", "--no-update-check", "--skip-initial-sync", "--require-auth=false")
+	cmd := exec.CommandContext(ctx, os.Args[0], "serve", "--host=127.0.0.1", "--port=0", autoRestartPortArg(), "--no-browser", "--no-update-check", "--skip-initial-sync", "--require-auth=false")
 	cmd.Stdout = output
 	cmd.Stderr = output
 	configureRestartTestProcess(cmd)
@@ -475,6 +475,13 @@ func TestServeRestartRefusesInvalidConfig(t *testing.T) {
 	assert.Equal(t, rt.Record.PID, current.Record.PID)
 }
 
+// autoRestartPortArg starts an automatic port below the ephemeral ranges, so
+// other listeners and outbound connections won't take it during a restart.
+// The server tries the next 99 ports if it is busy.
+func autoRestartPortArg() string {
+	return "--restart-port=" + strconv.Itoa(20000+rand.IntN(12000))
+}
+
 // reserveBusyIPv6LoopbackPort holds a non-ephemeral port on IPv6 loopback
 // whose matching IPv4 loopback port is free. Picking below Linux's ephemeral
 // port range (32768-60999) and macOS/Windows's (49152-65535) keeps concurrent
@@ -493,7 +500,7 @@ func reserveBusyIPv6LoopbackPort(t *testing.T) int {
 		rangeSpan  = 12000
 	)
 	offset := rand.IntN(rangeSpan)
-	for i := range rangeSpan {
+	for i := range rangeSpan { //nolint:kennlint // benchtest: port search, stops at the first free one
 		port := rangeStart + (offset+i)%rangeSpan
 		blocker, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", net.JoinHostPort("::1", strconv.Itoa(port)))
 		if err != nil {

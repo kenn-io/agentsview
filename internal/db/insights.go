@@ -255,13 +255,13 @@ func (db *DB) CopyInsightsFrom(ctx context.Context, sourcePath string) error {
 
 	_, err = conn.ExecContext(ctx, `
 		INSERT OR IGNORE INTO insights
-			(type, date_from, date_to, project,
+			(id, type, date_from, date_to, project,
 			 agent, model, prompt, content,
 			 kind, schema_version, template_id,
 			 template_version, aggregate_hash, cache_key,
 			 cache_status, provenance_json, structured_json,
 			 created_at)
-		SELECT type, date_from, date_to, project,
+		SELECT id, type, date_from, date_to, project,
 			agent, model, prompt, content,
 			`+colExpr("kind")+`,
 			`+colExpr("schema_version")+`,

@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/insight"
+	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -129,8 +130,8 @@ func (s *Server) humaExportInsight(
 	}
 	return &bytesOutput{
 		ContentType:        "text/html; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, insightExportHTMLFilename(insight)),
-		Body:               []byte(generateInsightExportHTML(insight)),
+		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, publish.InsightHTMLFilename(insight)),
+		Body:               []byte(publish.InsightHTML(insight)),
 	}, nil
 }
 
@@ -144,7 +145,7 @@ func (s *Server) humaMarkdownInsight(
 	}
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, insightExportMarkdownFilename(insight)),
+		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, publish.InsightMarkdownFilename(insight)),
 		Body:               []byte(insight.Content),
 	}, nil
 }
@@ -152,8 +153,8 @@ func (s *Server) humaMarkdownInsight(
 func (s *Server) humaPublishInsight(
 	ctx context.Context,
 	in *publishInsightInput,
-) (*jsonOutput[publishResponse], error) {
-	token := s.githubToken(ctx)
+) (*jsonOutput[publish.PublishResponse], error) {
+	token := s.githubToken(ctx, "github.com")
 	if token == "" {
 		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
 	}
@@ -161,18 +162,18 @@ func (s *Server) humaPublishInsight(
 	if err != nil {
 		return nil, err
 	}
-	resp, err := publishExportHTML(
+	resp, err := publish.HTMLGist(
 		ctx,
 		token,
-		insightExportHTMLFilename(insight),
-		insightPublishDescription(insight),
-		generateInsightExportHTML(insight),
+		publish.InsightHTMLFilename(insight),
+		publish.InsightDescription(insight),
+		publish.InsightHTML(insight),
 		!in.Secret,
 	)
 	if err != nil {
 		return nil, apiError(http.StatusBadGateway, err.Error())
 	}
-	return &jsonOutput[publishResponse]{Body: *resp}, nil
+	return &jsonOutput[publish.PublishResponse]{Body: *resp}, nil
 }
 
 func (s *Server) humaDeleteInsight(
@@ -243,7 +244,7 @@ func (s *Server) humaGenerateInsight(
 		if session == nil {
 			return nil, apiError(http.StatusNotFound, "session not found")
 		}
-		date := insightSessionDate(session)
+		date := insightSessionDate(session, db.LoadLocationOr(req.Timezone, time.UTC))
 		if req.DateFrom == "" && date != "" {
 			req.DateFrom = date
 		}
@@ -548,7 +549,7 @@ func (s *Server) insightSaveErrorMessage(err error) string {
 	return "failed to save insight"
 }
 
-func insightSessionDate(session *db.Session) string {
+func insightSessionDate(session *db.Session, loc *time.Location) string {
 	if session == nil {
 		return ""
 	}
@@ -558,7 +559,7 @@ func insightSessionDate(session *db.Session) string {
 		session.CreatedAt,
 	} {
 		if len(ts) >= len("2006-01-02") {
-			return ts[:10]
+			return db.LocalDate(ts, loc)
 		}
 	}
 	return ""

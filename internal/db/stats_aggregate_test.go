@@ -76,3 +76,38 @@ func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
 		})
 	}
 }
+
+func TestStatsCountContinuationThroughAutomatedWorker(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	insertSession(t, d, "launcher", "project", func(s *Session) { s.MessageCount = 4 })
+	insertSession(t, d, "worker", "project", func(s *Session) {
+		s.Entrypoint = "sdk-cli"
+		s.FirstMessage = new("You are a code reviewer. Review the code.")
+		s.MessageCount = 2
+	})
+	_, err := d.SetSessionExternalParent(t.Context(), "worker", "launcher")
+	require.NoError(t, err)
+	insertSession(t, d, "human", "project", func(s *Session) {
+		s.ParentSessionID = new("worker")
+		s.RelationshipType = "continuation"
+		s.MessageCount = 2
+	})
+	stats, err := d.GetStats(t.Context(), false, true)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionCount)
+}
+
+func TestStatsCountContinuationOfTrashedSession(t *testing.T) {
+	d := testDB(t)
+	insertSession(t, d, "older", "project")
+	insertSession(t, d, "newer", "project", func(s *Session) {
+		s.ParentSessionID = new("older")
+		s.RelationshipType = "continuation"
+		s.MessageCount = 2
+	})
+	require.NoError(t, d.SoftDeleteSession(t.Context(), "older"))
+	stats, err := d.GetStats(t.Context(), false, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.SessionCount)
+}

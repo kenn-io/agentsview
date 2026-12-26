@@ -1,4 +1,4 @@
-package server
+package server_test
 
 import (
 	"net/http"
@@ -12,24 +12,25 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/telemetry"
 )
 
 const telemetryEventsURL = "http://127.0.0.1:8080/api/v1/telemetry/events"
 
 func newTelemetryCaptureServer(
-	t *testing.T, requireAuth bool, opts ...Option,
-) *Server {
+	t *testing.T, requireAuth bool, opts ...server.Option,
+) *server.Server {
 	t.Helper()
 	cfg := config.Config{Host: "127.0.0.1", Port: 8080}
 	if requireAuth {
 		cfg.RequireAuth, cfg.AuthToken = true, "test-token"
 	}
-	return New(cfg, dbtest.OpenTestDB(t), nil, opts...)
+	return server.New(cfg, dbtest.OpenTestDB(t), nil, opts...)
 }
 
 func postTelemetryEvent(
-	t *testing.T, srv *Server, body, origin, token string,
+	t *testing.T, srv *server.Server, body, origin, token string,
 ) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
@@ -56,17 +57,17 @@ func TestTelemetryCaptureRoute(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, reporter.Close()) })
 
 	authSrv := newTelemetryCaptureServer(t, true,
-		WithTelemetryCapture(reporter.CaptureHandler()))
+		server.WithTelemetryCapture(reporter.CaptureHandler()))
 	// Bearer-authenticated requests skip the Origin check, so it is exercised without auth.
 	localSrv := newTelemetryCaptureServer(t, false,
-		WithTelemetryCapture(reporter.CaptureHandler()))
+		server.WithTelemetryCapture(reporter.CaptureHandler()))
 	const origin = "http://127.0.0.1:8080"
 	oversized := `{"event":"app_opened","properties":{"pad":"` +
 		strings.Repeat("x", 5000) + `"}}`
 
 	tests := []struct {
 		name     string
-		srv      *Server
+		srv      *server.Server
 		body     string
 		origin   string
 		token    string

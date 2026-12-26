@@ -2,15 +2,24 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/google/shlex"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/publish"
 
 	"github.com/danielgtaylor/huma/v2"
 )
+
+func configSaveError(operation string, err error) error {
+	if errors.Is(err, config.ErrConfigEdit) {
+		return apiError(http.StatusConflict, err.Error())
+	}
+	return internalError(operation, err)
+}
 
 func (s *Server) registerConfigRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1/config")
@@ -81,7 +90,7 @@ func (s *Server) humaGetGithubConfig(
 	_ *emptyInput,
 ) (*jsonOutput[githubConfigResponse], error) {
 	return &jsonOutput[githubConfigResponse]{
-		Body: githubConfigResponse{Configured: s.githubToken(ctx) != ""},
+		Body: githubConfigResponse{Configured: s.githubToken(ctx, "github.com") != ""},
 	}, nil
 }
 
@@ -93,7 +102,7 @@ func (s *Server) humaSetGithubConfig(
 	if token == "" {
 		return nil, apiError(http.StatusBadRequest, "token required")
 	}
-	username, err := validateGithubToken(ctx, token)
+	username, err := publish.ValidateGitHubToken(ctx, token)
 	if err != nil {
 		return nil, apiError(http.StatusUnauthorized, err.Error())
 	}
@@ -101,7 +110,7 @@ func (s *Server) humaSetGithubConfig(
 	err = s.cfg.SaveGithubToken(token)
 	s.mu.Unlock()
 	if err != nil {
-		return nil, apiError(http.StatusInternalServerError, "failed to save token")
+		return nil, configSaveError("save GitHub token", err)
 	}
 	return &jsonOutput[setGithubConfigResponse]{
 		Body: setGithubConfigResponse{Success: true, Username: username},
@@ -153,7 +162,7 @@ func (s *Server) humaSetTerminalConfig(
 	tc = s.cfg.Terminal
 	s.mu.Unlock()
 	if err != nil {
-		return nil, internalError("save terminal config", err)
+		return nil, configSaveError("save terminal config", err)
 	}
 	return &jsonOutput[terminalConfigBody]{
 		Body: terminalConfigBodyFromConfig(tc),

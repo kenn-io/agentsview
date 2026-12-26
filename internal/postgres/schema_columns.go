@@ -93,12 +93,12 @@ func schemaColumnMigrations() []columnMigration {
 		},
 		{
 			"sessions", "total_output_tokens",
-			`total_output_tokens INT NOT NULL DEFAULT 0`,
+			`total_output_tokens BIGINT NOT NULL DEFAULT 0`,
 			"adding sessions.total_output_tokens",
 		},
 		{
 			"sessions", "peak_context_tokens",
-			`peak_context_tokens INT NOT NULL DEFAULT 0`,
+			`peak_context_tokens BIGINT NOT NULL DEFAULT 0`,
 			"adding sessions.peak_context_tokens",
 		},
 		{
