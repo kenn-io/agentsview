@@ -31,12 +31,23 @@ func init() {
 		return
 	}
 	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Scan()
-	fmt.Println(`{"id":1,"result":{}}`)
-	scanner.Scan()
-	scanner.Scan()
-	fmt.Println(`{"id":2,"result":{"data":[{"name":"agentsview","tools":{"search_content":{}}}]}}`)
 	for scanner.Scan() {
+		var req struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &req) != nil || req.Method == "initialized" || len(req.ID) == 0 {
+			continue
+		}
+		result := `{}`
+		switch req.Method {
+		case "thread/start":
+			// Kit's Codex MCP check now opens an ephemeral thread before listing servers.
+			result = `{"thread":{"id":"thread-1"}}`
+		case "mcpServerStatus/list":
+			result = `{"data":[{"name":"agentsview","tools":{"search_content":{}}}]}`
+		}
+		fmt.Printf(`{"id":%s,"result":%s}`+"\n", req.ID, result)
 	}
 	os.Exit(0)
 }
@@ -307,7 +318,7 @@ func fakeAgent(t *testing.T, name, response string) {
 	}
 	script := "#!/bin/sh\nprintf '" + response + "'\n"
 	if name == "codex" {
-		script = "#!/bin/sh\nread line\nprintf '{\"id\":1,\"result\":{}}\\n'\nread line\nread line\nprintf '{\"id\":2,\"result\":{\"data\":[{\"name\":\"agentsview\",\"tools\":{\"search_content\":{}}}]}}\\n'\nwhile read line; do :; done\n"
+		script = "#!/bin/sh\nwhile IFS= read -r line; do\n  case \"$line\" in\n    *'\"method\":\"initialized\"'*) continue ;;\n  esac\n  rest=${line#*\\\"id\\\":}\n  id=${rest%%,*}\n  id=${id%%\\}*}\n  case \"$line\" in\n    *'\"method\":\"thread/start\"'*) printf '{\"id\":%s,\"result\":{\"thread\":{\"id\":\"thread-1\"}}}\\n' \"$id\" ;;\n    *'\"method\":\"mcpServerStatus/list\"'*) printf '{\"id\":%s,\"result\":{\"data\":[{\"name\":\"agentsview\",\"tools\":{\"search_content\":{}}}]}}\\n' \"$id\" ;;\n    *) printf '{\"id\":%s,\"result\":{}}\\n' \"$id\" ;;\n  esac\ndone\n"
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755))
 }
