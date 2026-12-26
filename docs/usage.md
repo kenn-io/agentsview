@@ -760,7 +760,8 @@ Claude Code sessions also include a fork action in each message header when the
 local server can launch or return a command. Click it to start a new Claude run
 from that point: AgentsView renders the transcript up through that message
 ordinal into a temporary prompt, starts `claude` in the session working
-directory, and deletes the temporary prompt after launch. In read-only local
+directory, and deletes the temporary prompt after launch. When you start from a
+fork session, the prompt also holds the messages before the branch. In read-only local
 mode, the action copies the command instead of launching it. Remote sessions
 cannot be forked from the browser.
 

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 type failingResumeModelCountsStore struct {
@@ -102,6 +104,164 @@ func messagePointPromptGlob(t *testing.T, sessionID string, ordinal int) string 
 		"claude-message-points",
 		fmt.Sprintf("%s-ordinal-%d-*.txt", sessionID, ordinal),
 	)
+}
+
+func TestForkFromForkSessionKeepsTheSharedConversation(t *testing.T) {
+	te := setup(t)
+	// The conversation splits after the first exchange, and the second path
+	// splits again after its own first exchange. Each abandoned path has more
+	// than three prompts, so each split becomes a session.
+	b := testjsonl.NewSessionBuilder()
+	at := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	exchange := func(id, parent string) string {
+		at = at.Add(time.Minute)
+		b.AddClaudeUserWithUUID(at.Format(time.RFC3339), "ask "+id, "u-"+id, parent)
+		b.AddClaudeAssistantWithUUID(at.Add(time.Second).Format(time.RFC3339), "answer "+id, "a-"+id, "u-"+id)
+		return "a-" + id
+	}
+	shared := exchange("shared", "")
+	last := shared
+	for _, id := range []string{"main1", "main2", "main3", "main4"} {
+		last = exchange(id, last)
+	}
+	forkStart := exchange("fork1", shared)
+	last = forkStart
+	for _, id := range []string{"fork2", "fork3", "fork4", "fork5"} {
+		last = exchange(id, last)
+	}
+	exchange("nested", forkStart)
+	assertStatus(t, te.upload(t, "fork-ctx.jsonl", b.String(), "project=demo"), http.StatusOK)
+
+	prompt := func(t *testing.T, sessionID string, ordinal int) string {
+		t.Helper()
+		removeMessagePointPrompts(t, sessionID, ordinal)
+		t.Cleanup(func() { removeMessagePointPrompts(t, sessionID, ordinal) })
+		assertStatus(t, te.post(t, "/api/v1/sessions/"+sessionID+"/resume",
+			fmt.Sprintf(`{"command_only":true,"from_ordinal":%d,"fork_session":true}`, ordinal),
+		), http.StatusOK)
+		data, err := os.ReadFile(findSingleMessagePointPrompt(t, sessionID, ordinal))
+		require.NoError(t, err)
+		return string(data)
+	}
+	asks := regexp.MustCompile(`ask \w+`)
+
+	text := prompt(t, "fork-ctx-u-fork1", 3)
+	assert.Equal(t, []string{"ask shared", "ask fork1", "ask fork2"}, asks.FindAllString(text, -1))
+	assert.Contains(t, text, "answer shared")
+	assert.Contains(t, text, "full context")
+
+	text = prompt(t, "fork-ctx-u-nested", 1)
+	assert.Equal(t, []string{"ask shared", "ask fork1", "ask nested"}, asks.FindAllString(text, -1))
+
+	// A branch inside a run that another session launched is stored as a
+	// subagent of the session it branched from.
+	fork, err := te.db.GetSessionFull(t.Context(), "fork-ctx-u-fork1")
+	require.NoError(t, err)
+	require.NotNil(t, fork)
+	fork.RelationshipType = "subagent"
+	require.NoError(t, te.db.UpsertSession(t.Context(), *fork))
+	text = prompt(t, "fork-ctx-u-fork1", 1)
+	assert.Equal(t, []string{"ask shared", "ask fork1"}, asks.FindAllString(text, -1))
+	assert.Contains(t, text, "full context")
+
+	// Without the parent, the prompt must not claim to be complete.
+	_, err = te.db.DeleteSessions(t.Context(), []string{"fork-ctx"})
+	require.NoError(t, err)
+	text = prompt(t, "fork-ctx-u-fork1", 1)
+	assert.Equal(t, []string{"ask fork1"}, asks.FindAllString(text, -1))
+	assert.NotContains(t, text, "full context")
+	assert.Contains(t, text, "messages before it could not be found")
+}
+
+func TestForkFromForkOfContinuationNeedsAProvenStart(t *testing.T) {
+	te := setup(t)
+	seed := func(id, relation, parent, firstParentUUID string) {
+		te.seedSession(t, id, "/tmp", 2, func(s *db.Session) {
+			s.Agent, s.RelationshipType = "claude", relation
+			if parent != "" {
+				s.ParentSessionID = &parent
+			}
+		})
+		te.seedMessages(t, id, 2, func(i int, m *db.Message) {
+			m.Content = fmt.Sprintf("text %s-%d", id, i)
+			m.SourceUUID = fmt.Sprintf("%s-%d", id, i)
+			m.SourceParentUUID = firstParentUUID
+			if i > 0 {
+				m.SourceParentUUID = id + "-0"
+			}
+		})
+	}
+	seed("origin", "", "", "")
+	seed("known", "continuation", "origin", "origin-0")
+	seed("known-fork", "fork", "known", "known-0")
+	seed("unknown", "continuation", "origin", "not-archived")
+	seed("unknown-fork", "fork", "unknown", "unknown-0")
+	seed("unlinked", "continuation", "origin", "")
+	seed("unlinked-fork", "fork", "unlinked", "unlinked-0")
+	// A launched run continues one session and has another one as its parent.
+	launched := func(id, source, firstParentUUID string) {
+		seed(id, "subagent", "agent-launcher", firstParentUUID)
+		run, err := te.db.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, run)
+		run.ForkedFromSessionID = source
+		require.NoError(t, te.db.UpsertSession(t.Context(), *run))
+	}
+	seed("agent-launcher", "", "", "")
+	launched("launched", "origin", "origin-0")
+	seed("launched-fork", "fork", "launched", "launched-0")
+	launched("trimmed", "origin", "")
+	seed("trimmed-fork", "fork", "trimmed", "trimmed-0")
+	// A branch of a launched run is a subagent as well. Its first entry can be
+	// hidden, so its ID names no stored message.
+	branch := func(id, parent, path string) {
+		seed(id, "subagent", parent, "origin-0")
+		row, err := te.db.GetSessionFull(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, row)
+		row.FilePath = &path
+		require.NoError(t, te.db.UpsertSession(t.Context(), *row))
+	}
+	branch("origin-hidden", "origin", "/transcripts/origin.jsonl")
+	branch("origin-windows", "origin", `C:\transcripts\origin.jsonl`)
+	branch("origin-orphan", "agent-launcher", "/transcripts/origin.jsonl")
+	seed("trashed-parent", "", "", "")
+	branch("origin-restored", "trashed-parent", "/transcripts/origin.jsonl")
+	require.NoError(t, te.db.SoftDeleteSession(t.Context(), "trashed-parent"))
+	_, err := te.db.RestoreSession(t.Context(), "origin-restored")
+	require.NoError(t, err)
+	// An ordinary subagent is a conversation of its own.
+	seed("agent-helper", "subagent", "origin", "")
+
+	for _, tt := range []struct {
+		id       string
+		texts    []string
+		complete bool
+	}{
+		{"known-fork", []string{"text origin-0", "text known-0", "text known-fork-0"}, true},
+		{"unknown-fork", []string{"text unknown-0", "text unknown-fork-0"}, false},
+		// The parser stores a background run's first own message like this.
+		{"unlinked-fork", []string{"text unlinked-0", "text unlinked-fork-0"}, false},
+		{"launched-fork", []string{"text origin-0", "text launched-0", "text launched-fork-0"}, true},
+		{"trimmed-fork", []string{"text trimmed-0", "text trimmed-fork-0"}, false},
+		{"origin-hidden", []string{"text origin-0", "text origin-hidden-0"}, true},
+		{"origin-windows", []string{"text origin-0", "text origin-windows-0"}, true},
+		{"origin-orphan", []string{"text origin-orphan-0"}, false},
+		{"origin-restored", []string{"text origin-restored-0"}, false},
+		{"agent-helper", []string{"text agent-helper-0"}, true},
+	} {
+		t.Run(tt.id, func(t *testing.T) {
+			removeMessagePointPrompts(t, tt.id, 0)
+			t.Cleanup(func() { removeMessagePointPrompts(t, tt.id, 0) })
+			assertStatus(t, te.post(t, "/api/v1/sessions/"+tt.id+"/resume",
+				`{"command_only":true,"from_ordinal":0,"fork_session":true}`,
+			), http.StatusOK)
+			data, err := os.ReadFile(findSingleMessagePointPrompt(t, tt.id, 0))
+			require.NoError(t, err)
+			assert.Equal(t, tt.texts, regexp.MustCompile(`text [a-z-]+-\d`).FindAllString(string(data), -1))
+			assert.Equal(t, tt.complete, strings.Contains(string(data), "full context"))
+		})
+	}
 }
 
 func removeMessagePointPrompts(t *testing.T, sessionID string, ordinal int) {

@@ -1993,8 +1993,12 @@ func (s *Server) humaResumeSession(
 			return nil, apiError(http.StatusNotImplemented,
 				"session launch not available in remote mode")
 		}
+		before, complete, err := s.messagesBeforeFork(ctx, session, msgs)
+		if err != nil {
+			return nil, internalError("resume: parent message lookup failed", err)
+		}
 		promptPath, err := writeClaudeMessagePointPrompt(
-			session, msgs[:messageIdx+1], *req.FromOrdinal,
+			session, before, msgs[:messageIdx+1], complete, *req.FromOrdinal,
 		)
 		if err != nil {
 			return nil, internalError("resume: prompt render failed", err)
