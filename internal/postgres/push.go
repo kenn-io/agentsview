@@ -2941,13 +2941,10 @@ func (s *Sync) deletePGExcludedProjects(
 	return removed, nil
 }
 
-// codexThreadsWithSharedPage returns the older Codex threads among ids that a
-// page replaced here, when this push shares that page.
+// codexThreadsWithSharedPage returns the older Codex threads among ids whose
+// content came from the file of a page that this push shares. A thread can still
+// have a local row, such as the empty one that keeps its trash state.
 func (s *Sync) codexThreadsWithSharedPage(ctx context.Context, tx *sql.Tx, ids []string) ([]string, error) {
-	present, err := s.local.SessionProjectsByIDs(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
 	rows, err := tx.QueryContext(ctx,
 		`SELECT id, agent, file_path FROM sessions WHERE id = ANY($1) AND file_path IS NOT NULL`, ids)
 	if err != nil {
@@ -2960,9 +2957,8 @@ func (s *Sync) codexThreadsWithSharedPage(ctx context.Context, tx *sql.Tx, ids [
 		if err := rows.Scan(&id, &agent, &path); err != nil {
 			return nil, fmt.Errorf("scanning older Codex thread: %w", err)
 		}
-		_, exists := present[id]
 		key := parser.CodexSessionUUIDFromPath(path)
-		if !exists && key != "" && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
+		if key != "" && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
 			pages[id] = id[:strings.LastIndex(id, ":")+1] + key
 		}
 	}

@@ -584,13 +584,16 @@ func TestPushKeepsRemotelyRestoredCodexThread(t *testing.T) {
 	for _, tt := range []struct {
 		name, pageProject string
 		full              bool
+		trashed           bool // the thread was in the trash here before the rebuild
 		exclude           []string
 		pins              int
 	}{
-		{"full push", "sample", true, nil, 1},
-		{"thread project excluded", "other", false, []string{"sample"}, 1},
-		{"full push with thread project excluded", "other", true, []string{"sample"}, 1},
-		{"thread and page projects excluded", "other", false, []string{"sample", "other"}, 0},
+		{"full push", "sample", true, false, nil, 1},
+		{"thread project excluded", "other", false, false, []string{"sample"}, 1},
+		{"full push with thread project excluded", "other", true, false, []string{"sample"}, 1},
+		{"trashed thread project excluded", "other", false, true, []string{"sample"}, 1},
+		{"thread and page projects excluded", "other", false, false, []string{"sample", "other"}, 0},
+		{"trashed thread and page projects excluded", "other", false, true, []string{"sample", "other"}, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			const thread = "codex:11111111-1111-4111-8111-111111111111"
@@ -624,7 +627,13 @@ func TestPushKeepsRemotelyRestoredCodexThread(t *testing.T) {
 			store := &Store{pg: syncer.pg}
 			_, err = store.PinMessage(ctx, thread, 0, new("remote note"))
 			require.NoError(t, err)
-			require.NoError(t, store.SoftDeleteSession(ctx, thread))
+			if tt.trashed {
+				require.NoError(t, source.SoftDeleteSession(ctx, thread))
+				_, err = syncer.Push(ctx, false, nil)
+				require.NoError(t, err)
+			} else {
+				require.NoError(t, store.SoftDeleteSession(ctx, thread))
+			}
 			_, err = store.RestoreSession(ctx, thread)
 			require.NoError(t, err)
 
@@ -637,13 +646,22 @@ func TestPushKeepsRemotelyRestoredCodexThread(t *testing.T) {
 			rebuilt := testDB(t)
 			require.NoError(t, rebuilt.CopyArchiveIdentityFrom(t.Context(), sourcePath))
 			require.NoError(t, rebuilt.CopySyncStateFrom(t.Context(), sourcePath))
+			if tt.trashed {
+				_, err = rebuilt.CopyTrashedDataFrom(ctx, sourcePath)
+				require.NoError(t, err)
+				// The rebuild gave the page a row of its own and left the thread
+				// an empty one.
+				restored, err := rebuilt.RestoreSession(ctx, page)
+				require.NoError(t, err)
+				require.EqualValues(t, 1, restored)
+			}
 			sess.ID = page
 			sess.Project = tt.pageProject
 			sess.ParentSessionID = new(thread)
 			sess.RelationshipType = "continuation"
 			require.NoError(t, rebuilt.UpsertSession(ctx, sess))
 			message.SessionID = page
-			require.NoError(t, rebuilt.InsertMessages(ctx, []db.Message{message}))
+			require.NoError(t, rebuilt.ReplaceSessionMessages(ctx, page, []db.Message{message}))
 			require.NoError(t, rebuilt.SetSessionDataVersion(ctx, page, db.CurrentDataVersion()))
 
 			upgraded, err := New(t.Context(), pgURL, schema, rebuilt, "machine", true, storage.PusherOptions{ExcludeProjects: tt.exclude})
