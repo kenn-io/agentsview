@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/launch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -122,6 +123,7 @@ const (
 type Server struct {
 	instanceID              uuid.UUID
 	modelGroups             service.ModelGroups
+	detectOpeners           func() []launch.Opener
 	mu                      gosync.RWMutex
 	cfg                     config.Config
 	activeDisabledAgents    []parser.AgentType
@@ -342,6 +344,7 @@ func New(
 		activeBlockedCategories:   append([]string{}, cfg.ResultContentBlockedCategories...),
 		db:                        database,
 		activityReports:           newActivityReportCache(),
+		detectOpeners:             launch.DetectOpeners,
 		activityReportFlights:     &kept.Flights[activity.CandidateArtifacts]{},
 		engine:                    engine,
 		sessions:                  sessions,

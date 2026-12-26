@@ -1,4 +1,4 @@
-package server
+package launch
 
 import (
 	"context"
@@ -37,7 +37,7 @@ printf completed > "$1/completed"
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	require.NoError(t, launchOpener(ctx, Opener{Kind: "editor", Bin: bin}, dir))
+	require.NoError(t, Open(ctx, Opener{Kind: "editor", Bin: bin}, dir))
 	cancel()
 	_, err = releaseFile.WriteString("release\n")
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func TestLaunchOpenerRejectsCancelledRequest(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	assert.ErrorIs(t, launchOpener(ctx, Opener{Kind: "editor", Bin: "unused"}, t.TempDir()), context.Canceled)
+	assert.ErrorIs(t, Open(ctx, Opener{Kind: "editor", Bin: "unused"}, t.TempDir()), context.Canceled)
 }
 
 func TestOpenerCandidatesFor(t *testing.T) {
@@ -136,7 +136,7 @@ func TestLaunchWindowsTerminalFolder(t *testing.T) {
 	} {
 		t.Run(tc.dir, func(t *testing.T) {
 			_ = os.Remove(out)
-			require.NoError(t, launchOpener(t.Context(), Opener{ID: "windows-terminal", Kind: "editor", Bin: bin}, tc.dir))
+			require.NoError(t, Open(t.Context(), Opener{ID: "windows-terminal", Kind: "editor", Bin: bin}, tc.dir))
 			require.Eventually(t, func() bool {
 				data, err := os.ReadFile(out)
 				return err == nil && string(data) == "-d\n"+tc.want+"\n"
@@ -154,7 +154,7 @@ func TestDetectOpenersFindsExplorerWithoutPath(t *testing.T) {
 	resetOpenerCache(t)
 
 	var explorer *Opener
-	for _, o := range detectOpeners() {
+	for _, o := range DetectOpeners() {
 		if o.ID == "explorer" {
 			explorer = &o
 			break
@@ -171,7 +171,7 @@ func TestDetectOpenersRefreshesPathOnWindows(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	resetOpenerCache(t)
 
-	detectOpeners()
+	DetectOpeners()
 
 	system32 := filepath.Join(os.Getenv("SystemRoot"), "System32")
 	assert.True(t, slices.ContainsFunc(
@@ -304,7 +304,7 @@ func TestLaunchXcodeWorkspace(t *testing.T) {
 	require.NoError(t, os.Mkdir(dir, 0o755))
 	openers := findOpeners([]openerCandidate{{id: "xcode", name: "Xcode", kind: "editor"}})
 	require.Len(t, openers, 1)
-	require.NoError(t, launchOpener(t.Context(), openers[0], dir))
+	require.NoError(t, Open(t.Context(), openers[0], dir))
 	require.Eventually(t, func() bool {
 		data, err := os.ReadFile(out)
 		return err == nil && string(data) == dir+"\n"
@@ -331,9 +331,9 @@ func TestLaunchXcodeUsesDetectedDeveloperDirectory(t *testing.T) {
 	t.Setenv("FAIL_XED", "")
 	openers := findOpeners([]openerCandidate{{id: "xcode", name: "Xcode", kind: "editor"}})
 	require.Len(t, openers, 1)
-	require.NoError(t, launchOpener(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
+	require.NoError(t, Open(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
 	t.Setenv("FAIL_XED", "1")
-	assert.Error(t, launchOpener(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
+	assert.Error(t, Open(t.Context(), openers[0], os.Getenv("PROJECT_DIR")))
 }
 
 func TestCodexDesktopApp(t *testing.T) {
@@ -379,7 +379,7 @@ func TestDetectOpenersCodexDesktop(t *testing.T) {
 		t.Skip("non-macOS behavior")
 	}
 	resetOpenerCache(t)
-	assert.Contains(t, detectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
+	assert.Contains(t, DetectOpeners(), Opener{ID: "codex-desktop", Name: "Codex Desktop", Kind: "action"})
 }
 
 func TestLaunchOpenerEditorBundle(t *testing.T) {
@@ -403,7 +403,7 @@ func TestLaunchOpenerEditorBundle(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "my project")
 		require.NoError(t, os.Mkdir(dir, 0o755))
 		bundle := "/Applications/Visual Studio Code.app"
-		require.NoError(t, launchOpener(t.Context(), Opener{Kind: "editor", Bin: bundle}, dir))
+		require.NoError(t, Open(t.Context(), Opener{Kind: "editor", Bin: bundle}, dir))
 		got, err := os.ReadFile(out)
 		require.NoError(t, err)
 		assert.Equal(t, "-a\n"+bundle+"\n"+dir+"\n", string(got))
@@ -411,7 +411,7 @@ func TestLaunchOpenerEditorBundle(t *testing.T) {
 
 	t.Run("reports open failure", func(t *testing.T) {
 		fakeOpen(t, "#!/bin/sh\necho 'Unable to find application' >&2\nexit 1\n")
-		err := launchOpener(t.Context(),
+		err := Open(t.Context(),
 			Opener{Kind: "editor", Bin: "/Applications/Gone.app"}, t.TempDir())
 		var exitErr *exec.ExitError
 		require.ErrorAs(t, err, &exitErr)

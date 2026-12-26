@@ -1,4 +1,4 @@
-package server
+package launch
 
 import (
 	"context"
@@ -104,7 +104,7 @@ var darwinOpenerCandidates = []openerCandidate{
 	{"wezterm", "WezTerm", "terminal", []string{"wezterm"}, ""},
 	// Rex is driven through its CLI. Rex adds the CLI to PATH only in
 	// terminals it opens, so also look inside the app.
-	{rexOpenerID, "Rex", "terminal", []string{
+	{RexOpenerID, "Rex", "terminal", []string{
 		"rex",
 		"/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex",
 	}, ""},
@@ -169,7 +169,7 @@ func codexDesktopApp(dirs []string) string {
 	return ""
 }
 
-func detectOpeners() []Opener {
+func DetectOpeners() []Opener {
 	// Launched openers inherit this process's PATH, so refresh it even when
 	// the list is cached. A failed read leaves PATH as it was.
 	_ = pathenv.RefreshPath()
@@ -272,11 +272,7 @@ func findOpeners(candidates []openerCandidate) []Opener {
 	return result
 }
 
-type openRequest struct {
-	OpenerID string `json:"opener_id"`
-}
-
-func launchOpener(ctx context.Context, o Opener, dir string) error {
+func Open(ctx context.Context, o Opener, dir string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -354,7 +350,7 @@ func launchTerminalInDir(ctx context.Context, o Opener, dir string) *exec.Cmd {
 		switch o.ID {
 		case "iterm2":
 			shellCmd := fmt.Sprintf(
-				"cd %s && exec bash", shellQuote(dir),
+				"cd %s && exec bash", ShellQuote(dir),
 			)
 			script := fmt.Sprintf(
 				`tell application "iTerm"
@@ -364,7 +360,7 @@ func launchTerminalInDir(ctx context.Context, o Opener, dir string) *exec.Cmd {
 			)
 			return consolewindow.CommandContext(ctx, "osascript", "-e", script)
 		case "terminal":
-			shellCmd := "cd " + shellQuote(dir)
+			shellCmd := "cd " + ShellQuote(dir)
 			script := fmt.Sprintf(
 				`tell application "Terminal"
 					activate
