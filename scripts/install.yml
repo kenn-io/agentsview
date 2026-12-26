@@ -4,7 +4,7 @@ url: https://agentsview.io
 unix:
   checksum: skippable
   after_upgrade: |-
-    Restart AgentsView to use the installed version (background server started without serve flags: agentsview daemon restart).
+    Restart AgentsView to use the installed version.
 windows:
   skip_checksum: true
   arm64_emulation: true

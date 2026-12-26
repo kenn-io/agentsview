@@ -35,7 +35,7 @@ export redirect="https://github.com/kenn-io/agentsview/releases/tag/$tag"
     export -f pgrep
     export AGENTSVIEW_NO_MODIFY_PATH=1
     output=$(running=yes bash < "$scripts/install.sh")
-    [[ "$output" == *"Restart AgentsView"*"agentsview daemon restart"* ]]
+    [[ "$output" == *"Restart AgentsView to use the installed version."* ]]
     output=$(running=no bash < "$scripts/install.sh")
     [[ "$output" != *"Restart AgentsView"* ]]
 )
