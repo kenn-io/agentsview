@@ -127,21 +127,6 @@ func messageFTSSpan(fold func(string) string) func(string, string) (int, int, bo
 	return searchtext.Span
 }
 
-// messageFTSPreviewSpan returns how to locate a full-text operand in a stored
-// body. An older index tries the spelling as written first, then folding, which
-// finds what SQLite matched through accents.
-func messageFTSPreviewSpan(fold func(string) string) func(string, string) (int, int, bool) {
-	if fold("A") != "A" {
-		return searchtext.Span
-	}
-	return func(text, pattern string) (int, int, bool) {
-		if start, end, ok := stringutil.CaseInsensitiveSpan(text, pattern); ok {
-			return start, end, true
-		}
-		return searchtext.Span(text, pattern)
-	}
-}
-
 // messageFTSTargets returns the folded first words of forms, or none for an older
 // index, which tells apart spellings folding joins, so stemSpan places its previews.
 func messageFTSTargets(fold func(string) string, forms [][]string) []string {
