@@ -565,7 +565,7 @@ func TestCodexRevertPageUpgradeReplacesStaleThreadRow(t *testing.T) {
 			}))
 			path := database.Path()
 			require.NoError(t, database.Close())
-			raw, err := sql.Open("sqlite3", path)
+			raw, err := sql.Open("agentsview_archive_sqlite3", path)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = raw.Close() })
 			_, err = raw.ExecContext(t.Context(), "PRAGMA foreign_keys = ON")

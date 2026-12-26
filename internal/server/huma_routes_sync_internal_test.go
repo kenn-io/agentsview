@@ -2975,9 +2975,6 @@ func TestOnDemandSyncEngineKeepsStartupProvidersUntilRestart(t *testing.T) {
 func TestStartupRebuildWriteGate(t *testing.T) {
 	t.Setenv("AGENTSVIEW_GITHUB_TOKEN", "")
 	t.Setenv("PATH", t.TempDir())
-	originalTokenLookup := ghAuthTokenOutput
-	ghAuthTokenOutput = func(context.Context) ([]byte, error) { return nil, errors.New("test has no credentials") }
-	t.Cleanup(func() { ghAuthTokenOutput = originalTokenLookup })
 	f := newSyncRouteFixture(t, withStaleDB())
 	dbtest.SeedSessionWithMessages(t, f.db, "retained", "project", []db.Message{dbtest.UserMsg("retained", 0, "retained transcript"), dbtest.UserMsg("retained", 1, "follow-up")}, dbtest.WithMessageCounts(2, 2), func(session *db.Session) { session.Cwd = "/work/branch" })
 	syncCalls := 0
@@ -3427,6 +3424,31 @@ func TestOnDemandSyncDoneAfterIncompleteRebuild(t *testing.T) {
 	w := serveJSON(t, f.handler, http.MethodPost, "/api/v1/resync", nil)
 	require.Contains(t, w.Body.String(), "error")
 	assert.Positive(t, calls.Load())
+}
+
+func TestRemoteSyncS3ListingFailure(t *testing.T) {
+	t.Setenv("AWS_S3_ENDPOINT", "invalid://example.com")
+	const root = "s3://bucket/laptop/raw/claude"
+	for _, mode := range []string{"listing", "missing archive"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newSyncRouteFixture(t, withDisabledAgents(nil, map[parser.AgentType][]string{
+				parser.AgentClaude: {t.TempDir(), root},
+			}), func(c *syncRouteFixtureConfig) { c.noSync = true })
+			if mode == "missing archive" {
+				f.srv.cfg.ArchiveSources = []config.ArchiveSource{{Name: "missing", Directory: filepath.Join(f.dir, "missing")}}
+			}
+			response := f.srv.runRemoteSyncRequest(t.Context(), f.db, f.srv.syncEngineForLocal(t.Context(), f.db), remoteSyncRequest{IncludeLocal: true}, nil)
+			assert.Contains(t, response.Error, root)
+			if mode == "missing archive" {
+				assert.Empty(t, response.ErrorCode)
+				assert.Contains(t, response.Error, "local sync failed")
+				assert.NotContains(t, response.Error, f.dir)
+				assert.ErrorContains(t, response.cause, "missing")
+			} else {
+				assert.Equal(t, S3ListingFailedCode, response.ErrorCode)
+			}
+		})
+	}
 }
 
 func TestHumaSyncSessionUnknownPath(t *testing.T) {

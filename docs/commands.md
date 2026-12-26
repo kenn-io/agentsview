@@ -597,6 +597,10 @@ without a Git checkout or access to the file:
 agentsview file history ~/.codex/config.toml --writes-only --since 7d --json
 ```
 
+Some agents don't record a time for each call. AgentsView sorts those calls,
+and applies `--since` to them, by when their session ended, or when it started
+if no end was recorded.
+
 Each call shows its archived diff with secrets redacted, plus an outcome:
 `errored` when the tool failed, was cancelled, or was denied, `content` when
 it returned output, `empty` when it finished with no output, and `unknown`
@@ -949,10 +953,10 @@ changes its file watchers collected, including earlier failures waiting for a
 retry, and retries unfinished archive imports. Because it skips rescanning
 every session source, it stays quick on large archives. The daemon runs a full
 discovery pass instead before its startup sync finishes, when started with
-`--no-sync`, when the archive needs a rebuild, and after a **Settings** change
-to session sources until a full pass completes. Roots that no watcher covers
-follow the daemon's polling schedule. To rescan every source now, pass
-`--rescan`.
+`--no-sync`, when an enabled source is an `s3://` root, when the archive needs a
+rebuild, and after a **Settings** change to session sources until a full pass
+completes. Roots that no watcher covers follow the daemon's polling schedule. To
+rescan every source now, pass `--rescan`.
 
 An incremental local-only sync through the default daemon waits if another sync
 or maintenance pass is active, then runs its pass. It prints a waiting status,
@@ -981,7 +985,7 @@ agentsview source sync [flags]
 | Flag       | Default | Description                                                  |
 | ---------- | ------- | ------------------------------------------------------------ |
 | `--full`   | `false` | Force a full resync regardless of data version               |
-| `--rescan` | `false` | Rescan every session source instead of the collected changes |
+| `--rescan` | `false` | Rescan every source, not just changes; automatic with S3     |
 | `--target` |         | Exchange normalized artifacts with a trusted folder          |
 | `--host`   |         | Configured remote host name                                  |
 

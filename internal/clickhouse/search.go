@@ -143,7 +143,7 @@ func (s *Store) Search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	}
 	return s.searchReads.DoChecked(ctx, f.Slot(), version, func(ctx context.Context) (db.SearchPage, bool, error) {
 		ctx = context.WithValue(ctx, partsSnapshotKey{}, snapshot)
-		return kept.LoadJSON(&s.usageDisk, "search-v2|"+f.Slot(), version, func() bool {
+		return kept.LoadJSON(&s.usageDisk, "search-v3|"+f.Slot(), version, func() bool {
 			return s.usageCaptureStable(ctx, "sessions", "messages", "image_text")
 		}, func() (db.SearchPage, error) {
 			if s.beforeSearch != nil {
@@ -191,7 +191,7 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 	args = append(args, firstTerm, firstTerm)
 	args = append(args, termArgs...)
 	args = append(args, builder.Args()...)
-	args = append(args, namePattern, namePattern)
+	args = append(args, namePattern, namePattern, namePattern)
 	args = append(args, builder.Args()...)
 	args = append(args, namePattern, namePattern)
 	orderBy := "match_priority ASC, (match_pos < 0) ASC, abs(match_pos) ASC, session_ended_at DESC, session_id ASC"
@@ -266,7 +266,8 @@ func (s *Store) search(ctx context.Context, f db.SearchFilter) (db.SearchPage, e
 		name_candidates AS (
 			SELECT s.id AS id FROM sessions s
 			WHERE (COALESCE(s.display_name, s.session_name) ILIKE ?
-				OR s.first_message ILIKE ?)
+				OR s.first_message ILIKE ?
+				OR s.project ILIKE ?)
 				AND s.deleted_at IS NULL
 				`+project+`
 		),

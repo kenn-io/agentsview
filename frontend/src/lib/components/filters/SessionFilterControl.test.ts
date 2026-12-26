@@ -114,7 +114,7 @@ it("shows and searches machine labels while selecting the stored machine key", a
 
   expect(screen.getByRole("button", { name: "historical-host" })).toBeTruthy();
   await fireEvent.input(screen.getByPlaceholderText("Search machines..."), {
-    target: { value: "workstation" },
+    target: { value: "wörkstation" },
   });
   await fireEvent.click(screen.getByRole("button", { name: "Workstation A" }));
 

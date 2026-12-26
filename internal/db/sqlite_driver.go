@@ -11,8 +11,10 @@ import (
 
 	"github.com/mattn/go-sqlite3"
 
+	"go.kenn.io/agentsview/internal/parser"
 	corerecall "go.kenn.io/agentsview/internal/recall"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 const (
@@ -138,6 +140,15 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}, true); err != nil {
 		return err
 	}
+	// The search indexes hold this fold, so every writer needs it.
+	if err := conn.RegisterFunc("agentsview_fold_text", textmatch.Fold, true); err != nil {
+		return err
+	}
+	if err := conn.RegisterFunc("agentsview_text_contains", func(text, folded string) bool {
+		return strings.Contains(textmatch.Fold(text), folded)
+	}, true); err != nil {
+		return err
+	}
 	if err := conn.RegisterFunc("agentsview_transcript_may_contain", transcriptMayContain, false); err != nil {
 		return err
 	}
@@ -191,7 +202,7 @@ func configureSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}, true); err != nil {
 		return err
 	}
-	return nil
+	return conn.RegisterFunc("agentsview_read_path", parser.ResolveReadPath, true)
 }
 
 func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {

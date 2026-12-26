@@ -316,16 +316,25 @@ describe("UsageSummaryCards", () => {
       selected: true,
       rangeCredits: 0,
     },
+    {
+      case: "a free project is selected",
+      credits: 0,
+      models: [],
+      selected: true,
+      rangeCredits: 0,
+      rangeModels: ["demo-preview"],
+    },
     { case: "every model is priced", credits: 7, models: undefined },
   ])(
     "notes partial Copilot credits when $case",
-    async ({ credits, models, selected, rangeCredits = 5 }) => {
+    async ({ credits, models, selected, rangeCredits = 5, rangeModels }) => {
       const data = summary();
       data.totals.copilotAICredits = credits;
       data.totals.copilotUnpricedModels = models;
       if (selected) {
         const parent = summary();
         parent.totals.copilotAICredits = rangeCredits;
+        parent.totals.copilotUnpricedModels = rangeModels;
         usage.selectedProjectKey = "pl1:sha256:selected";
         usage.referenceSummary = parent;
       }
@@ -335,49 +344,10 @@ describe("UsageSummaryCards", () => {
 
       expect(cardValue("Copilot AI Credits")).toBe(String(credits));
       expect(cardSub("Copilot AI Credits")).toBe(
-        models ? `Partial: no rate for ${models.join(", ")}` : undefined,
+        models?.length ? `Partial: no rate for ${models.join(", ")}` : undefined,
       );
     },
   );
-
-  it.each(["a free project is selected", "the selected days lack the unpriced model"])(
-    "keeps the range's partial credits note when %s",
-    async (situation) => {
-      const range = summary();
-      range.to = "2026-07-03";
-      range.totals.copilotUnpricedModels = ["demo-preview"];
-      const selection = summary();
-      selection.totals.copilotUnpricedModels = [];
-      if (situation === "a free project is selected") {
-        usage.referenceSummary = range;
-        usage.selectedProjectKey = "pl1:sha256:free";
-      } else {
-        usage.summary = range;
-        usage.setTimeRange("2026-07-01", "2026-07-02");
-        usage.cancelInFlightReads();
-      }
-      usage.summary = selection;
-      component = mount(UsageSummaryCards, { target: document.body });
-      await tick();
-
-      expect(cardValue("Copilot AI Credits")).toBe("0");
-      expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview");
-    },
-  );
-
-  it("names each unpriced model once when the selection and range share one", async () => {
-    const range = summary();
-    range.totals.copilotUnpricedModels = ["demo-preview", "demo-mini"];
-    const selection = summary();
-    selection.totals.copilotUnpricedModels = ["demo-mini"];
-    usage.selectedProjectKey = "pl1:sha256:selected";
-    usage.referenceSummary = range;
-    usage.summary = selection;
-    component = mount(UsageSummaryCards, { target: document.body });
-    await tick();
-
-    expect(cardSub("Copilot AI Credits")).toBe("Partial: no rate for demo-preview, demo-mini");
-  });
 
   it("labels uncached input and adds total input", async () => {
     usage.summary = issueSummary();

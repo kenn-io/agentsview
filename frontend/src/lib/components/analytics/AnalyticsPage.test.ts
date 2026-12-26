@@ -761,6 +761,48 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(yokedDates.range).toBeNull();
   });
 
+  it("updates analytics dates and re-fetches when rolling dates advance past midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-10T23:55:00"));
+    const fetchAll = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+
+    window.history.replaceState(
+      null,
+      "",
+      "/sessions?window_days=7&date_from=2026-06-04&date_to=2026-06-10",
+    );
+    router.route = "sessions";
+    router.sessionId = null;
+    router.isRootPath = false;
+    router.params = {
+      window_days: "7",
+      date_from: "2026-06-04",
+      date_to: "2026-06-10",
+    };
+    analytics.windowDays = 7;
+    analytics.isPinned = false;
+    analytics.from = "2026-06-04";
+    analytics.to = "2026-06-10";
+    sessions.applyPanelDateFilters({ date_from: "2026-06-04", date_to: "2026-06-10" }, 7);
+
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    fetchAll.mockClear();
+
+    vi.setSystemTime(new Date("2026-06-11T00:05:00"));
+    router.params = {
+      window_days: "7",
+      date_from: "2026-06-05",
+      date_to: "2026-06-11",
+    };
+    await flushEffects();
+
+    expect(analytics.from).toBe("2026-06-05");
+    expect(analytics.to).toBe("2026-06-11");
+    expect(fetchAll).toHaveBeenCalledTimes(1);
+  });
+
   it("advances a restored rolling seed to the current day", async () => {
     const analyticsFetchStates: Array<{
       isPinned: boolean;

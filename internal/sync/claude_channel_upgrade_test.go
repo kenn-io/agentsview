@@ -57,7 +57,7 @@ func TestClaudeChannelUpgradeKeepsRetryCuration(t *testing.T) {
 
 			// Model version 144's discarded branch or missing question without
 			// changing the source fingerprint.
-			raw, err := sql.Open("sqlite3", archivePath)
+			raw, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			_, err = raw.ExecContext(ctx, tt.seedSQL)
 			require.NoError(t, err)

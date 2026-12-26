@@ -24,7 +24,7 @@ linters:
               - go.kenn.io/agentsview/internal/db=302000
               - go.kenn.io/agentsview/internal/parser=300000
               - go.kenn.io/agentsview/internal/postgres=65000
-              - go.kenn.io/agentsview/internal/server=51000
+              - go.kenn.io/agentsview/internal/server=42500
               - go.kenn.io/agentsview/internal/sync=153000
               - go.kenn.io/agentsview/internal/sync_test=59000
           benchtest:

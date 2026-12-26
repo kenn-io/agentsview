@@ -760,7 +760,8 @@ Claude Code sessions also include a fork action in each message header when the
 local server can launch or return a command. Click it to start a new Claude run
 from that point: AgentsView renders the transcript up through that message
 ordinal into a temporary prompt, starts `claude` in the session working
-directory, and deletes the temporary prompt after launch. In read-only local
+directory, and deletes the temporary prompt after launch. When you start from a
+fork session, the prompt also holds the messages before the branch. In read-only local
 mode, the action copies the command instead of launching it. Remote sessions
 cannot be forked from the browser.
 
@@ -1227,10 +1228,12 @@ sessions are hidden from all listings and analytics.
 
 Click **Trash** in the header navigation to view trashed sessions. From the
 trash page, you can restore individual sessions or delete them permanently.
-Click **Empty Trash** to permanently delete every trashed session at once.
-After restoring a Claude session in a watched local root, ordinary sync picks
-up changes made while it was in Trash. For polled roots, the next fallback poll
-picks up those changes. If the source is gone, the saved copy remains.
+Click **Empty Trash** to permanently delete every trashed session at once. If
+Trash has gained sessions since the page listed them, the first click shows them
+and deletes nothing. After restoring a Claude session in a watched local root,
+ordinary sync picks up changes made while it was in Trash. For polled roots, the
+next fallback poll picks up those changes. If the source is gone, the saved copy
+remains.
 
 ### Batch selection
 

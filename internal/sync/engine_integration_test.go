@@ -11561,18 +11561,28 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 	env.engine.SyncAll(t.Context(), nil)
 	assertSessionMessageCount(t, env.db, "insight-test", 2)
 
-	// Insert an insight into the DB.
-	_, err := env.db.InsertInsight(t.Context(), db.Insight{
+	// Insert two insights and delete the first so the surviving
+	// row has an ID gap that ResyncAll must preserve.
+	deletedID, err := env.db.InsertInsight(t.Context(), db.Insight{
+		Type:     "daily_activity",
+		DateFrom: "2025-01-14",
+		DateTo:   "2025-01-14",
+		Agent:    "claude",
+		Content:  "deleted before resync",
+	})
+	require.NoError(t, err, "InsertInsight deleted")
+	keptID, err := env.db.InsertInsight(t.Context(), db.Insight{
 		Type:     "daily_activity",
 		DateFrom: "2025-01-15",
 		DateTo:   "2025-01-15",
 		Agent:    "claude",
 		Content:  "test insight survives resync",
 	})
-	require.NoError(t, err, "InsertInsight")
+	require.NoError(t, err, "InsertInsight kept")
+	require.NoError(t, env.db.DeleteInsight(t.Context(), deletedID), "DeleteInsight")
 
 	// ResyncAll should rebuild sessions and preserve
-	// insights.
+	// insights and their IDs.
 	stats := env.engine.ResyncAll(t.Context(), nil)
 	require.NotZero(t, stats.Synced, "expected at least 1 synced session")
 
@@ -11583,6 +11593,7 @@ func TestResyncAllPreservesInsights(t *testing.T) {
 	)
 	require.NoError(t, err, "ListInsights")
 	require.Len(t, insights, 1, "got %d insights, want 1", len(insights))
+	assert.Equal(t, keptID, insights[0].ID, "insight ID = %d, want preserved %d", insights[0].ID, keptID)
 	assert.Equal(t, "test insight survives resync", insights[0].Content, "insight content = %q, want preserved", insights[0].Content)
 }
 
@@ -13698,7 +13709,7 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("message 0", tsZero), testjsonl.ClaudeUserJSON("message 1", tsZeroS5))
 	path := env.writeClaudeSession(t, "proj", "drift.jsonl", initial)
 	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
-	conn, err := sql.Open("sqlite3", env.db.Path())
+	conn, err := sql.Open("agentsview_archive_sqlite3", env.db.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
 	_, err = conn.ExecContext(ctx, "DELETE FROM messages WHERE session_id = ?", "drift")

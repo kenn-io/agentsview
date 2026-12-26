@@ -154,13 +154,14 @@ When your backend stores the Friction Log, the server also exposes
 `get_friction_digest` returns the latest digest by default, or you can pass
 `date` (YYYY-MM-DD) and `format` (`markdown` or `summary`).
 `list_friction_patterns` accepts `kind`, `since`, and `limit` (default 20, max
-100). When more patterns remain, pass the returned `next_cursor` as `cursor` with the same filters to get the next page. Each returned pattern includes its linked [Kata](/docs/kata/) issue as
-`issue`, or explains why automatic filing has not linked it in `filing`.
-`list_friction_error_groups` returns current error groups with call and session
-counts and the most recent failed call's location. Set `session_id` to count
-only calls in that session. `limit` accepts 1–100 and defaults to 20 when
-omitted or out of range. Daemon-backed reads of error groups require API version
-74 or later. These tools report
+100). When more patterns remain, pass the returned `next_cursor` as `cursor`
+with the same filters to get the next page. Each returned pattern includes its
+linked [Kata](/docs/kata/) issue as `issue`, or explains why automatic filing
+has not linked it in `filing`. `list_friction_error_groups` returns current
+error groups with call and session counts and the most recent failed call's
+location. Set `session_id` to count only calls in that session. `limit` accepts
+1–100 and defaults to 20 when omitted or out of range. Daemon-backed reads of
+error groups require API version 74 or later. These tools report
 [Friction Log](/docs/configuration/#friction-log) heuristics rather than ground
 truth.
 
@@ -351,9 +352,9 @@ start, are left out by default, as `get_messages` leaves them out:
   also drops user messages that begin with a known system prefix but were
   never flagged, and it applies to `context` messages too.
 - `exclusions.system` reports whether the filter applied. When it empties a
-  first page, an `excluded_system` hint counts the hidden matches.
-  If a session filter also hides the match, `excluded_combined` can suggest
-  both the session include flag and `exclude_system: false` in `retry_with`.
+  first page, an `excluded_system` hint counts the hidden matches. If a
+  session filter also hides the match, `excluded_combined` can suggest both
+  the session include flag and `exclude_system: false` in `retry_with`.
 - Set `exclude_system: false` to include system messages. A match or context
   message on one then reports `is_system: true`. The flag is omitted for
   ordinary conversation and for unflagged prefixed messages.
@@ -553,9 +554,10 @@ session changes, the cursor becomes invalid and the call fails with
 `include_results`.
 
 `get_recent_edits` matches `path` as a case-insensitive substring of edited file
-paths, or lists every recently edited file if you omit `path`. Files come back
-newest edit first at 10 per page (maximum 50), and each file includes up to 20
-of its newest Edit and Write calls along with the session that made each one.
+paths, ignoring accents too in a local archive, or lists every recently edited
+file if you omit `path`. Files come back newest edit first at 10 per page
+(maximum 50), and each file includes up to 20 of its newest Edit and Write calls
+along with the session that made each one.
 
 `get_recent_reads` uses the same path, project, and pagination options for Read
 calls. Supply `path` to narrow the results because Read calls are common and

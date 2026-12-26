@@ -32,11 +32,14 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
+	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/kata"
 	"go.kenn.io/agentsview/internal/kept"
+	"go.kenn.io/agentsview/internal/launch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
+	"go.kenn.io/agentsview/internal/publish"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -121,6 +124,7 @@ const (
 type Server struct {
 	instanceID              uuid.UUID
 	modelGroups             service.ModelGroups
+	detectOpeners           func() []launch.Opener
 	mu                      gosync.RWMutex
 	cfg                     config.Config
 	activeDisabledAgents    []parser.AgentType
@@ -341,6 +345,7 @@ func New(
 		activeBlockedCategories:   append([]string{}, cfg.ResultContentBlockedCategories...),
 		db:                        database,
 		activityReports:           newActivityReportCache(),
+		detectOpeners:             launch.DetectOpeners,
 		activityReportFlights:     &kept.Flights[activity.CandidateArtifacts]{},
 		engine:                    engine,
 		sessions:                  sessions,
@@ -1030,10 +1035,10 @@ func (s *Server) SetGithubToken(token string) {
 
 // githubToken returns the configured GitHub token or a fallback token
 // from the process environment / GitHub CLI (thread-safe).
-func (s *Server) githubToken(ctx context.Context) string {
+func (s *Server) githubToken(ctx context.Context, host string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return resolveGitHubToken(ctx, s.cfg.GithubToken)
+	return publish.ResolveGitHubToken(ctx, s.cfg.GithubToken, host, isLocalhostContext(ctx))
 }
 
 // Handler returns the http.Handler with middleware applied.
@@ -1059,7 +1064,7 @@ func (s *Server) Handler() http.Handler {
 				s.protectedPath,
 				corsMiddleware(
 					allowedOrigins, bindAll, s.cfg.Port, bindAllIPs,
-					gzipMiddleware(logMiddleware(s.archiveStaleMiddleware(s.mux))),
+					httputil.GzipMiddleware(logMiddleware(s.archiveStaleMiddleware(s.mux))),
 				),
 			),
 		),
