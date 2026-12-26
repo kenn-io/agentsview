@@ -403,7 +403,18 @@ func TestIssue1476DeferredRetryPathsRemainBounded(t *testing.T) {
 	assert.True(t, failedByteBound.FileRetryBatch().FullSync)
 }
 
+// useShortRetryPathByteLimit lets a short path cross the byte limit. The engine
+// logs the path, and a log line longer than 4 KiB can absorb the result line of
+// another test. Callers cannot run in parallel.
+func useShortRetryPathByteLimit(t *testing.T) {
+	t.Helper()
+	previous := reconciliationRetryPathByteLimit
+	reconciliationRetryPathByteLimit = 2048
+	t.Cleanup(func() { reconciliationRetryPathByteLimit = previous })
+}
+
 func TestReconciliationOverflowRetainsCompletedAndFailedRoots(t *testing.T) {
+	useShortRetryPathByteLimit(t)
 	for _, tc := range []struct {
 		name           string
 		deferredLength int
@@ -468,7 +479,7 @@ func TestReconciliationOverflowRetainsCompletedAndFailedRoots(t *testing.T) {
 }
 
 func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
-	t.Parallel()
+	useShortRetryPathByteLimit(t)
 	for _, tc := range []struct {
 		name        string
 		sourceCount int
@@ -481,7 +492,6 @@ func TestIssue1476OverflowRetryBatchReachesWatcherBackoff(t *testing.T) {
 		{name: "bytes", sourceCount: 1, pathLength: reconciliationRetryPathByteLimit + 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
 			database := openTestDB(t)
 			root := t.TempDir()
 			const agent parser.AgentType = parser.AgentCodex
