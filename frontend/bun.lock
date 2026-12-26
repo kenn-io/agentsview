@@ -5,7 +5,7 @@
     "": {
       "name": "agentsview-frontend",
       "dependencies": {
-        "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#84d67088bc7b06ab9e5904eeefd1940016c73ba2",
+        "@kenn-io/kit-ui": "git+https://github.com/kenn-io/kit-ui.git#75e4fb8a8daa958beea6775ef57a0e58b85eb2d0",
         "@lucide/svelte": "1.64.0",
         "@tanstack/virtual-core": "3.19.9",
         "d3-hierarchy": "3.1.2",
@@ -199,7 +199,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#84d6708", { "dependencies": { "github-slugger": "^2.0.0" }, "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-84d6708", "sha512-JNxzT0yGT6m3/rKMOErLYNI0m8iNqXF9B9Eq6U552MGSqFwB3sc75/I3X6LrVRdh0x9QkiNIJD8Nhd61AbcU9A=="],
+    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#75e4fb8", { "dependencies": { "github-slugger": "^2.0.0" }, "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-75e4fb8", "sha512-OwadSxNRSMKjUgVfj4RXR4DPaQic2hBjQtK2W3b2urPijk/3gJ7UI5zqEMZS8Cur/Bwz9jX8aWfEwZXXAlHg/g=="],
 
     "@layerstack/svelte-actions": ["@layerstack/svelte-actions@1.0.1-next.20", "", { "dependencies": { "@floating-ui/dom": "^1.7.0", "@layerstack/utils": "2.0.0-next.19", "d3-scale": "^4.0.2" } }, "sha512-OtFteDyvTUR6F7dSKPkpD/S77K7vbCHStApSlx8djJBxDKJHU3zxA4gYP6Z71Nc6HB/wLCfjZopkvxnMblbRRw=="],
 
