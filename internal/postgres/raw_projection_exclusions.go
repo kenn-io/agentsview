@@ -203,7 +203,7 @@ func hasUnlockedSpawnTargets(locked, current []string) bool {
 	})
 }
 
-func queryStrings(ctx context.Context, tx pgSessionQueryer, query string, args ...any) ([]string, error) {
+func queryStrings(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err

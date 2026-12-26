@@ -11,16 +11,52 @@ import (
 	"go.kenn.io/agentsview/internal/storage"
 )
 
-func (f resumeFixture) filteredPush(t *testing.T, projects, exclude []string) storage.PushResult {
+func (f resumeFixture) targetPush(t *testing.T, target string, projects, exclude []string) storage.PushResult {
 	t.Helper()
 	s := f.sync()
 	s.projects, s.excludeProjects = projects, exclude
-	s.syncState = newScopedSyncStateStore(handoffSyncState{f.local}, pushSyncStateScope("", projects, exclude), false)
-	s.aliasBackfillState = newScopedSyncStateStore(handoffSyncState{f.local}, "", false)
+	s.syncStateTarget = pushSyncStateScope(target, projects, exclude)
+	s.syncState = newScopedSyncStateStore(handoffSyncState{f.local}, s.syncStateTarget, false)
+	s.aliasBackfillState = newScopedSyncStateStore(handoffSyncState{f.local}, target, false)
 	res, err := s.Push(t.Context(), false, nil)
 	require.NoError(t, err)
+	return res
+}
+
+func (f resumeFixture) filteredPush(t *testing.T, projects, exclude []string) storage.PushResult {
+	t.Helper()
+	res := f.targetPush(t, "", projects, exclude)
 	require.Zero(t, res.Errors)
 	return res
+}
+
+func (f resumeFixture) count(t *testing.T, query string) int {
+	t.Helper()
+	var n int
+	require.NoError(t, f.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM `+query).Scan(&n))
+	return n
+}
+
+func (f resumeFixture) exec(t *testing.T, query string) {
+	t.Helper()
+	_, err := f.pg.ExecContext(t.Context(), query)
+	require.NoError(t, err)
+}
+
+// refuseSession makes PostgreSQL refuse every write of one session.
+func (f resumeFixture) refuseSession(t *testing.T, id string) (allow func()) {
+	t.Helper()
+	f.exec(t, `CREATE FUNCTION refuse_session() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
+	f.exec(t, `CREATE TRIGGER refuse_session BEFORE INSERT OR UPDATE ON sessions FOR EACH ROW WHEN (NEW.id = '`+id+`') EXECUTE FUNCTION refuse_session()`)
+	return func() { f.exec(t, `DROP TRIGGER refuse_session ON sessions`) }
+}
+
+func (f resumeFixture) addMapping(t *testing.T, project string) {
+	t.Helper()
+	_, err := f.local.CreateWorktreeProjectMapping(t.Context(), db.WorktreeProjectMapping{
+		Machine: "machine", PathPrefix: "/work/" + project, Project: project, Enabled: true,
+	})
+	require.NoError(t, err)
 }
 
 func (f resumeFixture) addSession(t *testing.T, id, project string) {
@@ -38,13 +74,9 @@ func TestPushRemovesSharedSessionsOfExcludedProjects(t *testing.T) {
 	f := newResumeFixture(t)
 	f.addSession(t, "scratch-1", "scratch")
 	f.addSession(t, "scratch-2", "scratch")
-	_, err := f.local.CreateWorktreeProjectMapping(t.Context(), db.WorktreeProjectMapping{
-		Machine: "machine", PathPrefix: "/work/scratch", Project: "scratch", Enabled: true,
-	})
-	require.NoError(t, err)
+	f.addMapping(t, "scratch")
 	f.filteredPush(t, nil, nil)
-	_, err = f.pg.ExecContext(t.Context(), `UPDATE sessions SET owner_marker = 'another-archive' WHERE id = 'scratch-2'`)
-	require.NoError(t, err)
+	f.exec(t, `UPDATE sessions SET owner_marker = 'another-archive' WHERE id = 'scratch-2'`)
 
 	f.filteredPush(t, []string{"proj"}, nil)
 	assert.Contains(t, f.sessionIDs(t), "scratch-1", "an allow list does not remove what another push sent")
@@ -52,22 +84,17 @@ func TestPushRemovesSharedSessionsOfExcludedProjects(t *testing.T) {
 	res := f.filteredPush(t, nil, []string{"scratch"})
 	assert.Equal(t, 1, res.DeletedStale)
 	assert.Equal(t, []string{"mid", "new", "old", "scratch-2"}, f.sessionIDs(t), "another archive keeps its session")
-	for table, where := range map[string]string{
-		"messages":                         "session_id = 'scratch-1'",
-		"source_worktree_project_mappings": "project = 'scratch'",
-	} {
-		var n int
-		require.NoError(t, f.pg.QueryRowContext(t.Context(), `SELECT count(*) FROM `+table+` WHERE `+where).Scan(&n))
-		assert.Zero(t, n, table)
-	}
+	assert.Zero(t, f.count(t, `messages WHERE session_id = 'scratch-1'`))
+	assert.Zero(t, f.count(t, `source_worktree_project_mappings WHERE project = 'scratch'`))
 
 	res = f.filteredPush(t, nil, []string{"scratch"})
 	assert.False(t, res.Full)
 	assert.Zero(t, res.DeletedStale)
 
 	res = f.filteredPush(t, nil, nil)
-	assert.Equal(t, "a push with other project filters removed sessions of excluded projects", res.FullReason)
+	assert.Equal(t, "a push with other project filters removed sessions", res.FullReason)
 	assert.Contains(t, f.sessionIDs(t), "scratch-1", "a push that includes the project again sends it again")
+	assert.Equal(t, 1, f.count(t, `source_worktree_project_mappings WHERE project = 'scratch'`))
 	assert.False(t, f.filteredPush(t, nil, nil).Full)
 }
 
@@ -91,4 +118,94 @@ func TestPushKeepsSessionThatLeftAnExcludedProject(t *testing.T) {
 		FROM sessions WHERE id = 'moved'`).Scan(&project, &stars))
 	assert.Equal(t, "proj", project)
 	assert.Equal(t, 1, stars)
+}
+
+// Two config targets can name the same database.
+func TestPushResendsSessionsThatAnotherTargetRemoved(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	f.addSession(t, "scratch-1", "scratch")
+	f.targetPush(t, "complete", nil, nil)
+	f.targetPush(t, "limited", nil, []string{"scratch"})
+	require.NotContains(t, f.sessionIDs(t), "scratch-1")
+
+	f.targetPush(t, "complete", nil, nil)
+	assert.Contains(t, f.sessionIDs(t), "scratch-1")
+}
+
+// The filtered push deletes the session as one that left its projects, before
+// it looks for excluded projects.
+func TestPushResendsSessionThatLeftTheFilterAndCameBack(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	f.addSession(t, "moved", "scratch")
+	f.filteredPush(t, nil, nil)
+	_, err := f.local.AssignSessionProject(t.Context(), "moved", "proj")
+	require.NoError(t, err)
+	f.filteredPush(t, []string{"proj"}, nil)
+	_, err = f.local.ClearSessionProjectAssignment(t.Context(), "moved")
+	require.NoError(t, err)
+	f.filteredPush(t, nil, []string{"scratch"})
+	require.NotContains(t, f.sessionIDs(t), "moved")
+
+	f.filteredPush(t, nil, nil)
+	assert.Contains(t, f.sessionIDs(t), "moved")
+}
+
+func TestPushUpdatesSessionThatAnotherFilterStoredUnderAnExcludedProject(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	f.addSession(t, "moved", "proj")
+	f.filteredPush(t, nil, []string{"scratch"})
+	_, err := f.local.AssignSessionProject(t.Context(), "moved", "scratch")
+	require.NoError(t, err)
+	f.filteredPush(t, nil, nil)
+	_, err = f.local.ClearSessionProjectAssignment(t.Context(), "moved")
+	require.NoError(t, err)
+
+	f.filteredPush(t, nil, []string{"scratch"})
+	assert.Equal(t, 1, f.count(t, `sessions WHERE id = 'moved' AND project = 'proj'`))
+}
+
+func TestPushRemovesExcludedProjectRowsInSpecialStates(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	f.addSession(t, "codex:trashed", "scratch")
+	f.addSession(t, "empty", "scratch")
+	f.addSession(t, "renamed", "scratch")
+	f.addSession(t, "unknown", "scratch")
+	f.addMapping(t, "no-sessions")
+	f.filteredPush(t, nil, nil)
+	f.exec(t, `UPDATE sessions SET agent = 'codex', deleted_at = NOW(), trash_includes_codex_pages = TRUE WHERE id = 'codex:trashed'`)
+	f.exec(t, `UPDATE sessions SET deleted_at = NOW() WHERE id = 'empty'`)
+	f.exec(t, `DELETE FROM messages WHERE session_id = 'empty'`)
+	// Rows from before ownership tracking have no owner.
+	f.exec(t, `UPDATE sessions SET owner_marker = '' WHERE id IN ('renamed', 'unknown')`)
+	require.NoError(t, f.local.DeleteSession(t.Context(), "unknown"))
+
+	f.filteredPush(t, nil, []string{"scratch", "no-sessions"})
+	assert.Equal(t, []string{"mid", "new", "old", "unknown"}, f.sessionIDs(t),
+		"a row without an owner that this archive does not know can be another archive's")
+	assert.Zero(t, f.count(t, `source_worktree_project_mappings WHERE project = 'no-sessions'`))
+}
+
+func TestPushWithSessionErrorsRemovesAndRestoresExcludedProjects(t *testing.T) {
+	t.Parallel()
+	f := newResumeFixture(t)
+	f.addSession(t, "scratch-1", "scratch")
+	f.addSession(t, "bad", "proj")
+	f.addMapping(t, "scratch")
+	allow := f.refuseSession(t, "bad")
+	f.targetPush(t, "", nil, nil)
+
+	res := f.targetPush(t, "", nil, []string{"scratch"})
+	require.Equal(t, 1, res.Errors)
+	assert.NotContains(t, f.sessionIDs(t), "scratch-1", "another session's error must not keep an excluded project shared")
+
+	res = f.targetPush(t, "", nil, nil)
+	require.Equal(t, 1, res.Errors)
+	allow()
+	f.filteredPush(t, nil, nil)
+	assert.Contains(t, f.sessionIDs(t), "scratch-1")
+	assert.Equal(t, 1, f.count(t, `source_worktree_project_mappings WHERE project = 'scratch'`))
 }
