@@ -511,6 +511,20 @@ stored session has `is_truncated` set, because a truncated full parse records
 the raw file size including its unfinished final line. While a Claude parse
 reports truncation, omitted fork branches are not tombstoned as source-missing.
 
+### Compacted sources
+
+A re-read source replaces the archived messages it no longer has, unless the
+source itself holds the compaction that removed them. Then the archived messages
+stay in front of the compaction mark. A shorter source alone proves nothing: an
+edit, a rewind, or an older copy looks the same.
+
+Grok CLI 2.x and Forge follow this rule in `ingest.ReconcileProviderHistory`.
+Before adding an agent, confirm from its source code or a real session how it
+marks a compaction, and whether it moves the usage of the removed messages.
+Forge adds that usage to its summary, so the summary keeps only the tokens that
+no archived reply accounts for. If the agent still stores the removed messages,
+read them in the parser instead.
+
 ### Codex deletion scope
 
 Before data version 131, deleting a Codex-format thread excluded all its rollout
@@ -1585,14 +1599,14 @@ statistics.
 
 In a local SQLite archive, the web UI's searches ignore letter case and accents:
 session search, session titles and project names, and the branch and Recent
-Edits path filters.
-They compare `textmatch.Fold` of the query and of the text. Only
-Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
+Edits path filters. They compare `textmatch.Fold` of the query and of the text.
+Only Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
 match `и`.
 
-The message, CJK message, and session title indexes store folded text. Content search
-folds the query words it looks up there. Its snippets for session search come
-from the text as stored, since FTS5's token positions belong to the folded text.
+The message, CJK message, and session title indexes store folded text. Content
+search folds the query words it looks up there. Its snippets for session search
+come from the text as stored, since FTS5's token positions belong to the folded
+text.
 
 When kit changes the fold, `TestTextFoldRuleMatchesIndexVersions` in
 `internal/searchtext` fails. Bump the index versions in the same change as the

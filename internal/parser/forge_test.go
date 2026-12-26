@@ -1055,3 +1055,28 @@ func TestForgeCountsDamagedContext(t *testing.T) {
 		})
 	}
 }
+
+func TestForgeCompactionSummary(t *testing.T) {
+	t.Parallel()
+	const summary = "Use the following summary frames as the authoritative reference for all coding suggestions and decisions."
+	dbPath, seeder, db := newForgeTestDB(t)
+	defer db.Close()
+	seeder.AddConversation(t.Context(), "compacted", "Compacted", 1, `{"messages":[
+		{"message":{"text":{"role":"User","content":"`+summary+`","raw_content":{"text":"pasted"}}}},
+		{"message":{"text":{"role":"User","content":"`+summary+`","model":"gpt-5.4"}},
+		 "usage":{"prompt_tokens":{"actual":900},"completion_tokens":{"actual":90},"total_tokens":{"actual":990},"cached_tokens":{"actual":0}}},
+		{"message":{"text":{"role":"Assistant","content":"Done.","model":"gpt-5.4"}},
+		 "usage":{"prompt_tokens":{"actual":100},"completion_tokens":{"actual":10},"total_tokens":{"actual":110},"cached_tokens":{"actual":0}}}
+	]}`, "2026-05-02 09:00:00", "2026-05-02 10:00:00", "")
+
+	session, messages, err := parseForgeSession(t.Context(), dbPath, "compacted", "local", false)
+	require.NoError(t, err)
+	require.Len(t, messages, 3)
+	assert.Equal(t, RoleUser, messages[0].Role, "a typed prompt may quote a summary")
+	assert.False(t, messages[0].IsCompactBoundary)
+	assert.True(t, messages[1].IsCompactBoundary)
+	assert.True(t, messages[1].IsSystem)
+	assert.Equal(t, 1, session.UserMessageCount)
+	assert.Equal(t, 100, session.TotalOutputTokens)
+	assert.Equal(t, 100, session.PeakContextTokens, "a sum over replies is not a context size")
+}
