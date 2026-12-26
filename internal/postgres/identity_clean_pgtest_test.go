@@ -32,6 +32,13 @@ func TestPushLeavesOutIdentitiesItCannotStore(t *testing.T) {
 			GitBranch: "main\x00", CheckoutState: "branch\x00", RemoteCandidateCount: 1 << 40,
 		}))
 	}
+	// Cleaned, these paths would name another repository.
+	require.NoError(t, local.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID: "s1", Project: "app", Machine: "laptop", RootPath: "/work/linked", RepositoryPath: "/work/repo\xff",
+	}))
+	require.NoError(t, local.UpsertProjectIdentityObservation(ctx, export.ProjectIdentityObservation{
+		SessionID: "s1", Project: "app", Machine: "laptop", RootPath: "/work/tree", WorktreeRootPath: "/work/tree\xff",
+	}))
 	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO pg_sync_state(key, value) VALUES (?, ?), (?, ?), (?, ?), (?, ?)`,
 			db.MachineLabelKeyPrefix+"m\x00", "wrong", db.MachineLabelKeyPrefix+"m", "lap\xfftop",

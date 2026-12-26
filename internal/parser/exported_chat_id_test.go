@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"encoding/json/jsontext"
 	"strings"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 func TestChatExportsSkipDamagedConversationIDs(t *testing.T) {
 	t.Parallel()
 	claude := func(id string) string {
-		return `{"uuid":"` + id + `","name":"n","created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z","chat_messages":[{"uuid":"m1","sender":"human","text":"hello","created_at":"2026-01-02T03:04:05Z"}]}`
+		return `{"uuid":"` + id + `","name":"n","created_at":"2026-01-02T03:04:05Z","updated_at":"2026-01-02T03:04:05Z","current_leaf_message_uuid":"m1","chat_messages":[{"uuid":"m1","sender":"human","text":"hello","created_at":"2026-01-02T03:04:05Z"}]}`
 	}
 	var got []string
 	err := (&claudeAIImportOnlyProvider{}).ParseClaudeAIExport(strings.NewReader("["+claude("ab")+","+claude(`a\u0000b`)+","+claude("cd")+"]"), func(r ParseResult, err error) error {
@@ -21,12 +22,20 @@ func TestChatExportsSkipDamagedConversationIDs(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"claude-ai:ab", "claude-ai:cd"}, got)
+	_, err = ParseClaudeAIDetail([]byte(claude("ab")))
+	require.NoError(t, err)
 	_, err = ParseClaudeAIDetail([]byte(claude(`a\u0000b`)))
 	require.Error(t, err)
 
 	for id, want := range map[string]bool{"WEB:ab-1": true, "a\x00b": false, "a\xffb": false, "": false} {
 		assert.Equal(t, want, validExportedChatID(id), "%q", id)
 	}
-	_, ok := convertChatGPTConversation(chatGPTConversation{ID: "a\x00b"}, nil)
-	assert.False(t, ok)
+	for id, want := range map[string]bool{"ab": true, "a\x00b": false} {
+		_, ok := convertChatGPTConversation(chatGPTConversation{ID: id, CurrentNode: "n1", Mapping: map[string]chatGPTNode{
+			"n1": {ID: "n1", Message: &chatGPTMessage{ID: "n1", Author: chatGPTAuthor{Role: "user"}, Content: chatGPTContent{
+				ContentType: "text", Parts: []jsontext.Value{jsontext.Value(`"hello"`)},
+			}}},
+		}}, nil)
+		assert.Equal(t, want, ok, "%q", id)
+	}
 }

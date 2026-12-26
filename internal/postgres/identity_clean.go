@@ -11,17 +11,19 @@ import (
 )
 
 // All identities of a push go in one transaction, so one value that PostgreSQL
-// cannot store would stop the push of every session. An identity whose key has
-// such a value stays local, and so does its delete: changing the key could give
-// it the key of another folder or session. Other values are cleaned.
+// cannot store would stop the push of every session. An identity whose key or
+// repository path has such a value stays local, and so does its delete: a
+// changed value could name another folder, repository, or session. Other values
+// are cleaned.
 func storablePGIdentities(identities []export.ProjectIdentityObservation) []export.ProjectIdentityObservation {
 	identities = slices.DeleteFunc(slices.Clone(identities), func(obs export.ProjectIdentityObservation) bool {
-		return !storablePGText(obs.SessionID, obs.Project, obs.Machine, obs.RootPath, obs.GitRemote)
+		return !storablePGText(obs.SessionID, obs.Project, obs.Machine, obs.RootPath, obs.GitRemote,
+			obs.RepositoryPath, obs.WorktreeRootPath)
 	})
 	for i := range identities {
 		obs := &identities[i]
 		for _, field := range []*string{
-			&obs.GitRemoteName, &obs.RepositoryPath, &obs.WorktreeName, &obs.WorktreeRootPath, &obs.GitBranch,
+			&obs.GitRemoteName, &obs.WorktreeName, &obs.GitBranch,
 			&obs.NormalizedRemote, &obs.KeySource, &obs.Key,
 		} {
 			// PostgreSQL can store a control character in a path, so it stays.
