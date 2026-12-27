@@ -8,7 +8,7 @@ import { isPromptMessage } from "./messages.js";
 // internal/parser/harness_message.go also knows stay as strict as there.
 const HEADERS = {
   task_report:
-    /^(?:Delegated tasks? node:delegated-task:|Delegated tasks? finished\. (?:Read the result|Call task_status) |Delegated task ".+" \[\w+\]|Subagent (?:completed|failed|cancelled|interrupted): |Background command completed(?: \(exit -?\d+\))?: )/,
+    /^(?:Delegated tasks? node:delegated-task:|Delegated tasks? finished\. Read the result with task_status \{|Delegated tasks finished\. Call task_status once per taskId in \[|Delegated task (?:".+" )?\[\w+\](?: in child thread | \(…)|Subagent (?:completed|failed|cancelled|interrupted): |Background command completed(?: \(exit -?\d+\))?: )/,
   pull_request_update:
     /^(?:Update on pull request #\d+ \(https?:\/\/[^ )]+\), which T3 Code is watching for you:|Pull request #\d+ \(https?:\/\/[^ )]+\) was (?:merged|closed without merging).*?, so T3 Code stopped watching it\.|T3 Code stopped watching pull request #\d+ \(https?:\/\/[^ )]+\) because )/,
   scheduled_prompt:

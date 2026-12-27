@@ -150,6 +150,21 @@ describe("filterDisplayItemsByTranscriptMode", () => {
     ).toEqual([0, 3, 4]);
   });
 
+  it.each(["task_report", "hook_reply", "pull_request_update"])(
+    "keeps one turn across a %s card",
+    (subtype) => {
+      expect(
+        ordinalsOf([
+          userMsg(0),
+          assistantMsg(1, "still waiting"),
+          systemMsg(2, subtype, "delivered"),
+          assistantMsg(3, "done"),
+          userMsg(4),
+        ]),
+      ).toEqual([0, 3, 4]);
+    },
+  );
+
   it("still ends the turn at an interruption", () => {
     expect(
       ordinalsOf([
