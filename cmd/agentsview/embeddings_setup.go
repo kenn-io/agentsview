@@ -570,7 +570,7 @@ func (v *liveVectorServing) TurnOff(ctx context.Context) error {
 		return vector.ErrBuildRunning
 	}
 	if v.cfg.DeploymentEmbeddings != nil {
-		return fmt.Errorf("%w: the deployment controls search by meaning", vector.ErrInvalidBuildRequest)
+		return fmt.Errorf("%w: search by meaning can't be turned off because the deployment sets its embeddings provider", vector.ErrInvalidBuildRequest)
 	}
 	if err := v.cfg.SetVectorDisabled(true); err != nil {
 		return err

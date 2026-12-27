@@ -39,12 +39,31 @@ If the local model is missing, the next build downloads it. With manual
 indexing, run `agentsview index embeddings build`. Searches never start a
 download.
 
+### Turning it off
+
+To turn search by meaning off, open **Settings → Search by meaning** and select
+**Turn off**. Indexing stops, even partway through, and searches match words
+only. It stays off after a restart, even if another app still has it on. You
+can't turn it off while the model is downloading, or when the server's
+deployment sets the embeddings provider.
+
+AgentsView keeps the index. **Turn on** resumes it where it stopped, or rebuilds
+it if the model has changed. **Turn on** picks a provider in this order:
+
+- The custom model or server in your `config.toml`. If a PostgreSQL or
+  ClickHouse target receives vectors, AgentsView also keeps the provider from
+  `config.toml`, or the default one.
+- The [shared choice](#turned-on-in-another-app), including one made while
+  AgentsView was running. AgentsView follows later changes to it on each launch.
+- The default built-in model. A shared choice made after this applies only once
+  you turn search by meaning off and on again.
+
 ### Turned on in another app
 
 If you turn on built-in search by meaning in any app that uses Kit, it turns on
 for all of them. Once the model files are installed, AgentsView starts indexing
-on its next launch without editing `config.toml`. To keep it off, set
-`[vector] enabled = false`. Configuring a custom model or server, or a
+on its next launch without editing `config.toml`. To keep it off, select
+[**Turn off**](#turning-it-off) or set `[vector] enabled = false`. Configuring a custom model or server, or a
 PostgreSQL or ClickHouse target that receives vectors, also keeps it off.
 
 The shared choice can also name an embedding server, with its model and
@@ -1004,8 +1023,8 @@ agentsview session search "flaky test" --hybrid --project myapp
   corpus using reciprocal rank fusion, so both exact-term matches and
   meaning-based matches appear. When search by meaning is unavailable, CLI and
   MCP return keyword matches with `effective_mode: hybrid_keyword` and a note
-  beside `coverage`. That note states the readiness reason (`not set up` or
-  indexing progress) and explains that only keyword matches were returned. On
+  beside `coverage`. That note states the readiness reason (`off or not set up`
+  or indexing progress) and explains that only keyword matches were returned. On
   CockroachDB, every keyword term must appear; if you get few results, try
   short substring queries with key terms or synonyms while keeping your
   filters.
@@ -1224,6 +1243,12 @@ vector search is on. `POST /api/v1/embeddings/setup` accepts `approved_bytes`,
 the download size disclosed to the user. It returns `202` with
 `{"started":true}` when setup is accepted, or `409` if another setup is already
 running.
+
+`DELETE /api/v1/embeddings/setup` turns search by meaning off and keeps the
+index. It returns `204`, including when search by meaning is already off, `409`
+during setup or a server switch, or `400` when the deployment sets the
+embeddings provider. `setup.can_turn_off` is `true` when **Turn off** is
+available and omitted otherwise.
 
 The server ignores `approved_bytes`. Setup installs the required files even
 when their size exceeds the estimate. Setup and automatic builds can also
