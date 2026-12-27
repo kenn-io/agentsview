@@ -595,7 +595,7 @@ func (v *liveVectorServing) setupWithWait(_ int64, onWait func()) error {
 	v.done = done
 	go func() {
 		defer release()
-		err := v.activate(deployment, status.Provider == "built-in")
+		err := v.activate(embeddings.BuiltinModel(), deployment, status.Provider == "built-in")
 		v.mu.Lock()
 		v.setup.Busy = false
 		if err != nil {
@@ -686,9 +686,9 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 	}
 }
 
-func (v *liveVectorServing) activate(deployment config.VectorEmbeddingsServerConfig, builtin bool) error {
+func (v *liveVectorServing) activate(model string, deployment config.VectorEmbeddingsServerConfig, builtin bool) error {
 	cfg := v.cfg
-	_, err := resolveLocalEmbeddings(v.ctx, cfg.Vector.Embeddings.BuiltinModel(), deployment, embedconfig.RoleDocument, nil,
+	_, err := resolveLocalEmbeddings(v.ctx, model, deployment, embedconfig.RoleDocument, nil,
 		func(done, total int64) {
 			v.mu.Lock()
 			v.setup.DownloadedBytes, v.setup.TotalBytes = done, total

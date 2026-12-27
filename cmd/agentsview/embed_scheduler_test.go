@@ -881,6 +881,7 @@ func TestTranslateSearchErrorMapsVectorErrorsToSemanticUnavailable(t *testing.T)
 	t.Run("missing model explains when it downloads", func(t *testing.T) {
 		got := translateSearchError(&vector.QueryEncodeError{Err: fmt.Errorf("encode: %w", errLocalModelMissing)})
 		require.ErrorIs(t, got, db.ErrSemanticUnavailable)
+		require.NotErrorIs(t, got, db.ErrSemanticTransient)
 		assert.Contains(t, got.Error(), "the next index build downloads it")
 	})
 	t.Run("query encode failure maps to semantic transient, not unavailable", func(t *testing.T) {

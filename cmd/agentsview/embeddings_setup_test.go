@@ -825,6 +825,9 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 				}
 
 				installs.Add(1)
+				if recipe == "changed-provider" {
+					assert.Equal(t, embedlocal.Granite30MModel, opts.Model)
+				}
 				if implicitNomic {
 					installedModels <- opts.Model
 				}
