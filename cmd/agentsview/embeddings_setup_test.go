@@ -605,66 +605,6 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 	})
 }
 
-func TestDirectSearchAndBuildUseSharedServer(t *testing.T) {
-	t.Run("accepts dimensions", func(t *testing.T) { testDirectSharedServer(t, false) })
-	t.Run("rejects dimensions", func(t *testing.T) { testDirectSharedServer(t, true) })
-}
-
-func testDirectSharedServer(t *testing.T, rejectDimensions bool) {
-	t.Helper()
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
-	seedEmbeddableArchive(t, dir)
-	var requests atomic.Int64
-	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requests.Add(1)
-		var req struct {
-			Dimensions int      `json:"dimensions"`
-			Input      []string `json:"input"`
-		}
-		if !assert.NoError(t, json.UnmarshalRead(r.Body, &req)) || rejectDimensions && req.Dimensions != 0 {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		writeEmbeddingsResponse(t, w, len(req.Input), 4)
-	}))
-	t.Cleanup(stub.Close)
-	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
-	oldEndpoint, oldInstall := localEmbeddingEndpoint, installLocalEmbeddings
-	t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings = oldEndpoint, oldInstall })
-	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
-		return "", embedlocal.ErrNotFound
-	}
-	installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		return embedlocal.Installation{}, errors.New("built-in model download unavailable")
-	}
-	checkDirectSharedSearch(t, dir, &requests)
-	require.NoError(t, runEmbeddingsBuild(t.Context(), io.Discard, strings.NewReader(""), EmbeddingsBuildOptions{}))
-}
-
-func checkDirectSharedSearch(t *testing.T, dir string, requests *atomic.Int64) {
-	t.Helper()
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
-	require.NoError(t, err)
-	err = runDirectBuild(t.Context(), io.Discard, owner.serving.manager, vector.BuildRequest{})
-	require.NoError(t, owner.Close())
-	require.NoError(t, err)
-
-	before := requests.Load()
-	closeSearch := installDirectVectorSearcher(t.Context(), cfg, database)
-	assert.Equal(t, before, requests.Load(), "installing search must not probe the server")
-	require.NotNil(t, closeSearch)
-	result, err := database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "greeting", Mode: "semantic", IncludeOneShot: true, Limit: 5})
-	require.NoError(t, closeSearch())
-	if assert.NoError(t, err) {
-		assert.NotEmpty(t, result.Matches)
-	}
-}
-
 func TestSharedServerSurvivesFailedStart(t *testing.T) {
 	previousTimeout := vectorsWriteLockRetryTimeout
 	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
@@ -728,6 +668,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setTestHome(t, t.TempDir())
 			dir := testDataDir(t)
+			writeTestConfig(t, dir, "[vector]\n")
 			cfg, err := config.LoadReadOnly()
 			require.NoError(t, err)
 			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -766,7 +707,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 			assert.NotNil(t, owner.Manager(""))
 			saved, err := config.LoadReadOnly()
 			require.NoError(t, err)
-			assert.True(t, saved.Vector.Enabled)
+			assert.False(t, saved.Vector.Enabled)
 			raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
 			require.NoError(t, err)
 			assert.NotContains(t, string(raw), "shared-model")
@@ -859,36 +800,6 @@ func TestTurnOffSaveFailureKeepsSearchOn(t *testing.T) {
 	assert.NotNil(t, owner.Manager(""))
 }
 
-func TestTurnOnFollowsLaterServerOnRestart(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	oldInspect, oldEndpoint := inspectLocalEmbeddings, localEmbeddingEndpoint
-	t.Cleanup(func() { inspectLocalEmbeddings, localEmbeddingEndpoint = oldInspect, oldEndpoint })
-	local := newEmbeddingsStubServer(t, 384)
-	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
-	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return local.URL + "/v1", nil }
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
-	require.NoError(t, err)
-	require.NoError(t, owner.Setup(0))
-	<-owner.done
-	require.NoError(t, owner.Close())
-	require.Empty(t, owner.setup.Error)
-	stub := newEmbeddingsStubServer(t, 4)
-	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
-	saved, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	require.True(t, saved.Vector.Enabled)
-	restarted, err := newLiveVectorServing(t.Context(), saved, database, nil, config.LoadReadOnly)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, restarted.Close()) })
-	status, err := restarted.SetupStatus(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, strings.TrimPrefix(stub.URL, "http://"), status.Server)
-}
-
 func TestTurnOnKeepsProvider(t *testing.T) {
 	for _, target := range []string{"own server", "replica"} {
 		t.Run(target, func(t *testing.T) {
@@ -941,7 +852,6 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			}
 			seed("first")
 			started, unblock := make(chan struct{}), make(chan struct{})
-			queryStarted := make(chan struct{})
 			resume := sync.OnceFunc(func() { close(unblock) })
 			var seenFirst, seenSecond atomic.Int64
 			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -953,10 +863,6 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 					return
 				}
 				for _, input := range req.Input {
-					if strings.Contains(input, "pending query") {
-						close(queryStarted)
-						<-unblock
-					}
 					if strings.Contains(input, "first database") {
 						seenFirst.Add(1)
 					}
@@ -993,7 +899,15 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			}
 			writeTestConfig(t, dir, "[vector]\nenabled = true\n")
 			owner, closeOwner := open()
-			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
+			record := func(url, model string) {
+				t.Helper()
+				named, _, err := embedlocal.ReadServer()
+				require.NoError(t, err)
+				named.URL, named.Model, named.Dimensions = url+"/v1", model, 4
+				named.Apps = []string{sharedServerApp}
+				require.NoError(t, embedlocal.RecordServer(t.Context(), named))
+			}
+			record(stub.URL, "shared-model")
 			require.NoError(t, owner.TurnOff(t.Context()))
 			status, err := owner.SetupStatus(t.Context())
 			require.NoError(t, err)
@@ -1002,27 +916,15 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			first := turnOn(owner)
 			require.EqualValues(t, 1, first.Embedded)
 			assert.Equal(t, "shared-model", first.Model)
-			saved, err := config.LoadReadOnly()
+			raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
 			require.NoError(t, err)
-			assert.NoError(t, requireVectorEnabled(saved))
+			assert.NotContains(t, string(raw), "enabled")
 			ln, port := listenLoopback(t)
 			cfg := owner.cfg
 			cfg.Host, cfg.Port = "127.0.0.1", port
 			ts := startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
 			request := func(method, path, body string, want int) []byte {
 				return embeddingRequest(t, ts.Client(), ts.URL, method, path, "application/json", strings.NewReader(body), want)
-			}
-			queryDone := make(chan error, 1)
-			go func() {
-				_, err := database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "pending query", Mode: "semantic"})
-				queryDone <- err
-			}()
-			select {
-			case <-queryStarted:
-			case err := <-queryDone:
-				require.FailNow(t, "query did not reach the server", "%v", err)
-			case <-time.After(15 * time.Second):
-				require.FailNow(t, "query did not reach the server")
 			}
 			seed("second")
 			if source == "API" {
@@ -1041,22 +943,33 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			// Keep the server blocked until DELETE returns, even if the client disconnects.
 			request("DELETE", "/api/v1/embeddings/setup", "", 204)
 			resume()
-			require.ErrorIs(t, <-queryDone, db.ErrSemanticUnavailable)
 			request("DELETE", "/api/v1/embeddings/setup", "", 204)
 			const search = "/api/v1/search/content?pattern=connections&include_one_shot=true&mode="
 			request("GET", search+"semantic", "", 501)
 			result := request("GET", search+"hybrid&allow_keyword_fallback=true", "", 200)
-			assert.Contains(t, string(result), "off or not set up")
+			assert.Contains(t, string(result), "not set up")
 			assert.Contains(t, string(result), "second database")
 			assert.EqualValues(t, 1, seenSecond.Load())
 			closeOwner()
-			restarted, _ := open()
+			replacement := httptest.NewServer(stub.Config.Handler)
+			t.Cleanup(replacement.Close)
+			record(replacement.URL, "shared-model")
+			restarted, closeRestarted := open()
 			require.Nil(t, restarted.Manager(""))
 			next := turnOn(restarted)
 			assert.Equal(t, first.ID, next.ID)
 			assert.EqualValues(t, 2, next.Embedded)
 			assert.EqualValues(t, 1, seenFirst.Load())
 			assert.EqualValues(t, 2, seenSecond.Load())
+			assert.Equal(t, strings.TrimPrefix(replacement.URL, "http://"), sharedServerHost(restarted.cfg.Vector.Embeddings))
+			closeRestarted()
+
+			later := newEmbeddingsStubServer(t, 4)
+			record(later.URL, "later-model")
+			following, _ := open()
+			require.NotNil(t, following.Manager(""))
+			assert.Equal(t, "later-model", following.cfg.Vector.Embeddings.Model)
+			assert.Equal(t, strings.TrimPrefix(later.URL, "http://"), sharedServerHost(following.cfg.Vector.Embeddings))
 		})
 	}
 }

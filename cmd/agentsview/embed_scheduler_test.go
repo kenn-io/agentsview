@@ -2634,38 +2634,6 @@ func TestSetupVectorServingSkipsDownloadForManualIndexes(t *testing.T) {
 	}
 }
 
-func TestTurnOffDuringModelMigration(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	old := installLocalEmbeddings
-	t.Cleanup(func() { installLocalEmbeddings = old })
-	started := make(chan struct{})
-	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		if opts.Confirm != nil {
-			close(started)
-			// The download succeeded just as Close canceled the migration.
-			<-ctx.Done()
-		}
-		return embedlocal.Installation{DataDir: opts.DataDir}, nil
-	}
-	idle := server.NewIdleTracker(time.Second, func() {})
-	owner, err := newLiveVectorServing(t.Context(), cfg, database, idle, config.LoadReadOnly)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, owner.Close()) })
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "migration did not start")
-	}
-	scheduler := owner.serving.Scheduler
-	require.NoError(t, owner.TurnOff(t.Context()))
-	assert.Empty(t, scheduler.dirty, "a late migration notification retained an idle lease")
-}
-
 func TestMigrationRetryAllowsIdleShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		setTestHome(t, t.TempDir())

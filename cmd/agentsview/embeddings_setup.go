@@ -61,18 +61,9 @@ type sharedChoice struct {
 	server    bool
 }
 
-// resolveSharedVectorConfig also asks a shared server whether it takes the dimensions field.
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
-	cfg, shared := sharedVectorConfig(ctx, cfg, database)
-	if shared.server {
-		cfg.Vector.Embeddings.RequestDimensions = sharedDimensionsField(ctx, cfg.Vector.Embeddings)
-	}
-	return cfg, shared
-}
-
-func sharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
 	var shared sharedChoice
-	if !cfg.HostedRawMode() && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
+	if !cfg.HostedRawMode() && !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record leaves that server off.
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
@@ -82,10 +73,11 @@ func sharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB)
 			cfg, shared.automatic = sharedVectorSetup(cfg, &named)
 			if shared.automatic {
 				shared.server = true
+				cfg.Vector.Embeddings.RequestDimensions = sharedDimensionsField(ctx, cfg.Vector.Embeddings)
 			}
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
-		} else if chosen && !cfg.Vector.Enabled {
+		} else if chosen {
 			models := []string{embedlocal.Granite30MModel, embedlocal.TextModel}
 			if cfg.Vector.Embeddings.Model == embedlocal.TextModel {
 				// A Nomic recipe can't run on Granite 30M files.
@@ -142,7 +134,7 @@ func sharedDimensionsField(ctx context.Context, c config.VectorEmbeddingsConfig)
 }
 
 func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Config, bool) {
-	candidate, eligible, err := cfg.SharedVectorSetup(named, cfg.Vector.Enabled)
+	candidate, eligible, err := cfg.SharedVectorSetup(named, false)
 	if err != nil {
 		log.Printf("search by meaning: shared setup: %v", err)
 		return cfg, false
@@ -747,23 +739,20 @@ func (v *liveVectorServing) activate(model string, deployment config.VectorEmbed
 		return err
 	}
 	if v.serving.manager == nil {
-		shared := v.shared
-		// Pick up shared choices made since the daemon started.
-		if !cfg.Vector.Enabled || shared.automatic {
-			if err := cfg.SetVectorDisabled(false); err != nil {
-				return err
-			}
-			cfg, err = v.reload()
-			if err != nil {
-				return err
-			}
-			cfg, shared = resolveSharedVectorConfig(v.ctx, cfg, v.database)
-		}
-		if err := cfg.SaveVectorSetup(); err != nil {
+		// Without an opt-out, a shared choice applies on every launch.
+		if err := cfg.SetVectorDisabled(false); err != nil {
 			return err
 		}
-		// Reloading would drop the shared provider, which lives only in memory.
+		cfg, err = v.reload()
+		if err != nil {
+			return err
+		}
+		cfg, shared := resolveSharedVectorConfig(v.ctx, cfg, v.database)
+		// Saving would stop following the shared choice.
 		if !shared.automatic {
+			if err := cfg.SaveVectorSetup(); err != nil {
+				return err
+			}
 			cfg, err = v.reload()
 			if err != nil {
 				return err
