@@ -267,7 +267,13 @@ func TestReplicaHybridSearchLocalModelUnavailable(t *testing.T) {
 		dir, err := embedlocal.DefaultDir()
 		require.NoError(t, err)
 		lock := filepath.Join(dir, "kit-embed-install.lock")
-		require.NoError(t, os.MkdirAll(lock, 0o700))
+		// macOS can lock a directory opened read-only. Return the install
+		// error directly so every platform exercises the same fallback.
+		oldInstall := installLocalEmbeddings
+		t.Cleanup(func() { installLocalEmbeddings = oldInstall })
+		installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			return embedlocal.Installation{}, &os.PathError{Op: "open", Path: lock, Err: os.ErrPermission}
+		}
 		check(t, lock)
 	})
 }
