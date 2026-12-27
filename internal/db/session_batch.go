@@ -164,15 +164,17 @@ func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWr
 	if write.ReplaceOnlyUnder == "" {
 		return nil
 	}
-	var stored sql.NullString
-	err := tx.QueryRowContext(ctx, "SELECT file_path FROM sessions WHERE id = ? AND deleted_at IS NULL", write.Session.ID).Scan(&stored)
+	var stored string
+	var size int64
+	err := tx.QueryRowContext(ctx, "SELECT COALESCE(file_path, ''), COALESCE(file_size, -1) FROM sessions WHERE id = ? AND deleted_at IS NULL",
+		write.Session.ID).Scan(&stored, &size)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("reading source of session %s: %w", write.Session.ID, err)
 	}
-	if !uploadedInto(write.ReplaceOnlyUnder, stored.String) {
+	if !uploadedInto(write.ReplaceOnlyUnder, stored, size) {
 		return &SessionFromOtherSourceError{SessionID: write.Session.ID}
 	}
 	return nil
@@ -180,8 +182,10 @@ func checkReplaceOnlyUnder(ctx context.Context, tx *sql.Tx, write SessionBatchWr
 
 // uploadedInto reports whether file is <dir>/<project>/<name>. The archive keeps
 // absolute paths, so dir can have another spelling, or its former place when the
-// data folder was moved. A moved folder still has the uploaded file in it.
-func uploadedInto(dir, file string) bool {
+// data folder was moved. A moved folder still has the uploaded file in it, with
+// the size that the archive recorded. With another size, the session was read
+// from a transcript that went on elsewhere.
+func uploadedInto(dir, file string, size int64) bool {
 	if rel, err := filepath.Rel(dir, file); err == nil && filepath.IsLocal(rel) {
 		return true
 	}
@@ -191,8 +195,8 @@ func uploadedInto(dir, file string) bool {
 	}
 	stored, err := os.Stat(storedDir)
 	if errors.Is(err, os.ErrNotExist) {
-		_, err := os.Stat(filepath.Join(dir, filepath.Base(filepath.Dir(file)), filepath.Base(file)))
-		return err == nil
+		moved, err := os.Stat(filepath.Join(dir, filepath.Base(filepath.Dir(file)), filepath.Base(file)))
+		return err == nil && moved.Size() == size
 	}
 	current, currentErr := os.Stat(dir)
 	return err == nil && currentErr == nil && os.SameFile(stored, current)

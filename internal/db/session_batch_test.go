@@ -1002,7 +1002,7 @@ func TestUploadedInto(t *testing.T) {
 	for _, dir := range []string{uploads, other} {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "project"), 0o755))
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(uploads, "project", "s.jsonl"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(uploads, "project", "s.jsonl"), []byte("upload"), 0o600))
 	for path, want := range map[string]bool{
 		filepath.Join(uploads, "project", "s.jsonl"):                  true,
 		filepath.Join(root, "moved", "uploads", "project", "s.jsonl"): true,
@@ -1012,9 +1012,11 @@ func TestUploadedInto(t *testing.T) {
 		filepath.Join(root, "agent", "projects", "app", "s.jsonl"):    false,
 		"": false,
 	} {
-		assert.Equal(t, want, uploadedInto(uploads, path), path)
+		assert.Equal(t, want, uploadedInto(uploads, path, 6), path)
 	}
 	if err := os.Symlink(filepath.Join(root, "data"), filepath.Join(root, "alias")); err == nil {
-		assert.True(t, uploadedInto(uploads, filepath.Join(root, "alias", "uploads", "project", "s.jsonl")))
+		assert.True(t, uploadedInto(uploads, filepath.Join(root, "alias", "uploads", "project", "s.jsonl"), 6))
 	}
+	assert.False(t, uploadedInto(uploads, filepath.Join(root, "moved", "uploads", "project", "s.jsonl"), 60),
+		"the session went on in another folder")
 }
