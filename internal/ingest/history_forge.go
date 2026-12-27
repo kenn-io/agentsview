@@ -32,12 +32,17 @@ func reconcileForgeArchive(
 		return result, ctx.Err()
 	}
 	usageOnly := options.ArchiveContent.UsageOnly()
-	rest := prior.Messages
-	if usageOnly {
-		// Usage archives hold summaries without their text. Take them, and the
-		// tokens that belong to them, from the source again.
-		rest = slices.DeleteFunc(slices.Clone(rest), func(m db.Message) bool { return m.Role != "assistant" })
-	}
+	rest := slices.DeleteFunc(slices.Clone(prior.Messages), func(m db.Message) bool {
+		if usageOnly {
+			// Usage archives hold replies and content-free compaction
+			// boundaries. Drop prompts from earlier full archives or
+			// pre-boundary summaries so summaries come from the source again.
+			return m.Role != "assistant" && !m.IsCompactBoundary
+		}
+		// Drop content-free non-assistant non-boundary rows left behind by an
+		// earlier usage-only archive (for example, pre-boundary summaries).
+		return m.Role != "assistant" && !m.IsCompactBoundary && m.Content == ""
+	})
 
 	merged := make([]db.Message, 0, len(rest)+len(fresh))
 	var counted usagefacts.ParsedTokenUsage
@@ -65,10 +70,22 @@ func reconcileForgeArchive(
 			continue
 		}
 		at := slices.IndexFunc(rest, func(m db.Message) bool {
-			return m.Role != "assistant" && m.Content == db.SanitizeUTF8(fresh[i].Content)
+			if m.Role == "assistant" {
+				return false
+			}
+			if m.Content != "" {
+				return m.Content == db.SanitizeUTF8(fresh[i].Content)
+			}
+			return m.IsCompactBoundary
 		})
 		if at < 0 {
 			break
+		}
+		// When restoring a textless usage-only boundary into a text-bearing
+		// archive, restore prompts Forge kept in front of this summary before
+		// keeping the archived replies.
+		if !usageOnly && rest[at].Content == "" && !slices.ContainsFunc(rest[:at], isForgeUserRow) {
+			merged = append(merged, fresh[next:i]...)
 		}
 		keep(rest[:at])
 		if err := summarize(fresh[i]); err != nil {
@@ -83,7 +100,8 @@ func reconcileForgeArchive(
 		if !usageOnly {
 			_, tail = db.ProjectSessionForStoragePolicy(candidate.Session, tail, options.ArchiveContent)
 		}
-		rest = rest[:forgeTailStart(rest, tail, usageOnly)]
+		tailStart := forgeTailStart(rest, tail, usageOnly)
+		evictedRest, keptTail := rest[:tailStart], rest[tailStart:]
 		for ; next <= last; next++ {
 			if err := ctx.Err(); err != nil {
 				return HistoryResult{}, err
@@ -91,30 +109,40 @@ func reconcileForgeArchive(
 			if !fresh[next].IsCompactBoundary {
 				// Only prompts stand between the previous summary and the first
 				// reply, and Forge keeps them.
-				for at := 0; at < len(rest) && rest[at].Role != "assistant"; at++ {
-					if sameForgeRow(rest[at], fresh[next], usageOnly) {
-						keep(rest[:at])
-						rest = rest[at+1:]
+				for at := 0; at < len(evictedRest) && evictedRest[at].Role != "assistant"; at++ {
+					if sameForgeRow(evictedRest[at], fresh[next], usageOnly) {
+						keep(evictedRest[:at])
+						evictedRest = evictedRest[at+1:]
 						break
 					}
 				}
 				merged = append(merged, fresh[next])
 				continue
 			}
-			evicted := len(rest)
-			if next < last && !fresh[next+1].IsCompactBoundary {
-				if at := slices.IndexFunc(rest, func(m db.Message) bool { return sameForgeRow(m, fresh[next+1], usageOnly) }); at >= 0 {
-					evicted = at
+			evicted := len(evictedRest)
+			if next < last {
+				found := false
+				if !fresh[next+1].IsCompactBoundary {
+					if at := slices.IndexFunc(evictedRest, func(m db.Message) bool { return sameForgeRow(m, fresh[next+1], usageOnly) }); at >= 0 {
+						evicted, found = at, true
+					}
+				}
+				// Without a prompt separating a usageless summary from a later
+				// summary (as in a usage-only archive), leave archived replies
+				// for the later summary so this one does not clear its deductions.
+				if !found && len(fresh[next].TokenUsage) == 0 {
+					evicted = 0
 				}
 			}
-			keep(rest[:evicted])
-			rest = rest[evicted:]
+			keep(evictedRest[:evicted])
+			evictedRest = evictedRest[evicted:]
 			if err := summarize(fresh[next]); err != nil {
 				return HistoryResult{}, err
 			}
 		}
+		rest = keptTail
 	}
-	merged = append(merged, fresh[next:]...)
+	merged = append(merged, mergeForgeTail(rest, fresh[next:], candidate.Session, options)...)
 
 	merged, _ = ApplyBlockedResultCategories(merged, options.BlockedResultCategories)
 	for i := range merged {
@@ -139,6 +167,8 @@ func reconcileForgeArchive(
 
 func isCompactBoundary(m db.Message) bool { return m.IsCompactBoundary }
 
+func isForgeUserRow(m db.Message) bool { return m.Role == "user" }
+
 func lastCompactBoundary(messages []db.Message) int {
 	for i, m := range slices.Backward(messages) {
 		if m.IsCompactBoundary {
@@ -151,7 +181,7 @@ func lastCompactBoundary(messages []db.Message) int {
 // forgeTailStart returns where the rows that Forge kept behind its last
 // summary begin in the archive, or len(stored) when it kept none of them.
 func forgeTailStart(stored, tail []db.Message, usageOnly bool) int {
-	if usageOnly {
+	if usageOnly || isUsageOnlyForgeRows(stored) {
 		tail = slices.DeleteFunc(slices.Clone(tail), func(m db.Message) bool { return m.Role != "assistant" })
 	}
 	for start := range stored {
@@ -175,6 +205,55 @@ func forgeTailStart(stored, tail []db.Message, usageOnly bool) int {
 	return len(stored)
 }
 
+// mergeForgeTail keeps archived user attachments that compaction removed from
+// the surviving tail while taking fresh content for every matched row.
+func mergeForgeTail(
+	keptTail, freshTail []db.Message, session db.Session, options ContentOptions,
+) []db.Message {
+	if options.ArchiveContent.UsageOnly() || len(keptTail) == 0 || len(freshTail) == 0 || isUsageOnlyForgeRows(keptTail) {
+		return freshTail
+	}
+	_, matchTail := db.ProjectSessionForStoragePolicy(session, freshTail, options.ArchiveContent)
+	merged := make([]db.Message, 0, len(keptTail)+len(freshTail))
+	at := 0
+	for _, m := range keptTail {
+		if at < len(matchTail) && sameForgeRow(m, matchTail[at], false) {
+			merged = append(merged, freshTail[at])
+			at++
+			continue
+		}
+		if m.Role != "user" || m.IsCompactBoundary || m.Content == "" {
+			return freshTail
+		}
+		merged = append(merged, m)
+	}
+	if at == 0 {
+		return freshTail
+	}
+	return append(merged, freshTail[at:]...)
+}
+
+// isTextlessForgeAssistant reports whether a stored assistant row has no text
+// or non-subagent tool calls (as persisted under ArchiveContentUsage or for an
+// empty-completion usage row).
+func isTextlessForgeAssistant(m db.Message) bool {
+	if m.Role != "assistant" || m.Content != "" || m.HasThinking {
+		return false
+	}
+	for _, tc := range m.ToolCalls {
+		if tc.Category != "Task" || tc.ToolName != "subagent" {
+			return false
+		}
+	}
+	return true
+}
+
+func isUsageOnlyForgeRows(rows []db.Message) bool {
+	return len(rows) > 0 && !slices.ContainsFunc(rows, func(m db.Message) bool {
+		return m.Role != "assistant" || !isTextlessForgeAssistant(m)
+	})
+}
+
 // sameForgeRow reports whether a source row is the stored row. Forge copies
 // the last replaced reasoning into the first reply it keeps, so reasoning is
 // not compared.
@@ -182,11 +261,38 @@ func sameForgeRow(stored, fresh db.Message, usageOnly bool) bool {
 	if stored.Role != fresh.Role || stored.IsCompactBoundary || fresh.IsCompactBoundary {
 		return false
 	}
-	if usageOnly {
-		return stored.Model == fresh.Model && stored.OutputTokens == fresh.OutputTokens
+	if usageOnly || isTextlessForgeAssistant(stored) {
+		return sameForgeUsageRow(stored, fresh)
 	}
 	return forgeRowText(stored) == forgeRowText(fresh) &&
 		slices.EqualFunc(stored.ToolCalls, fresh.ToolCalls, func(a, b db.ToolCall) bool { return a.ToolUseID == b.ToolUseID })
+}
+
+func sameForgeUsageRow(stored, fresh db.Message) bool {
+	if stored.IsSystem != fresh.IsSystem ||
+		db.SanitizeUTF8(stored.Model) != db.SanitizeUTF8(fresh.Model) ||
+		db.ClampParsedTokens(stored.OutputTokens) != db.ClampParsedTokens(fresh.OutputTokens) {
+		return false
+	}
+	if (stored.HasContextTokens || fresh.HasContextTokens) &&
+		db.ClampParsedTokens(stored.ContextTokens) != db.ClampParsedTokens(fresh.ContextTokens) {
+		return false
+	}
+	if len(stored.TokenUsage) > 0 || len(fresh.TokenUsage) > 0 {
+		su := usagefacts.ParseTokenUsage(string(stored.TokenUsage))
+		fu := usagefacts.ParseTokenUsage(string(fresh.TokenUsage))
+		if su.InputTokens != fu.InputTokens ||
+			su.OutputTokens != fu.OutputTokens ||
+			su.CacheReadTokens != fu.CacheReadTokens {
+			return false
+		}
+	}
+	for _, sc := range stored.ToolCalls {
+		if !slices.ContainsFunc(fresh.ToolCalls, func(fc db.ToolCall) bool { return fc.ToolUseID == sc.ToolUseID }) {
+			return false
+		}
+	}
+	return true
 }
 
 func forgeRowText(m db.Message) string {
@@ -205,7 +311,7 @@ func uncountedForgeSummary(m db.Message, counted *usagefacts.ParsedTokenUsage) (
 		*counted = usagefacts.ParsedTokenUsage{}
 		return m, nil
 	}
-	usage := usagefacts.ParseTokenUsage(string(m.TokenUsage))
+	usage := usagefacts.ParseUncappedTokenUsage(string(m.TokenUsage))
 	remaining := func(total int64, counted *int64) int64 {
 		used := min(total, *counted)
 		*counted -= used

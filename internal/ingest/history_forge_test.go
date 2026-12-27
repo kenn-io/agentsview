@@ -6,9 +6,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
 func TestReconcileProviderHistoryForgeCompaction(t *testing.T) {
@@ -58,7 +60,7 @@ func TestReconcileProviderHistoryForgeCompaction(t *testing.T) {
 			name:  "attachment removed from the kept tail",
 			prior: []db.Message{user("p1"), reply("a1", 10), user("p2"), user("file"), reply("a2", 20)},
 			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2"), reply("a2", 20)},
-			want:  []string{"p1", "a1", "s1", "p2", "a2"}, output: 30,
+			want:  []string{"p1", "a1", "s1", "p2", "file", "a2"}, output: 30,
 		},
 		{
 			name:  "reasoning copied into the first kept reply",
@@ -109,4 +111,272 @@ func TestReconcileProviderHistoryForgeCompaction(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReconcileProviderHistoryForgeAttachmentAcrossTurnsAndRewind(t *testing.T) {
+	t.Parallel()
+	user := func(text string) db.Message { return db.Message{Role: "user", Content: text} }
+	reply := func(text string, output int) db.Message {
+		return db.Message{
+			Role: "assistant", Content: text, OutputTokens: output, HasOutputTokens: true,
+			TokenUsage: fmt.Appendf(nil, `{"input_tokens":%d,"output_tokens":%d}`, output*10, output),
+		}
+	}
+	summary := func(text string, output int) db.Message {
+		m := reply(text, output)
+		m.Role, m.IsSystem, m.IsCompactBoundary = "system", true, true
+		return m
+	}
+	candidate := func(msgs ...db.Message) ingest.Candidate {
+		return ingest.Candidate{
+			Session:  db.Session{ID: "forge:att", Agent: "forge"},
+			Messages: msgs,
+			Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+		}
+	}
+	contents := func(msgs []db.Message) []string {
+		out := make([]string, len(msgs))
+		for i, m := range msgs {
+			out[i] = m.Content
+		}
+		return out
+	}
+
+	// Compaction drops user("file") from the kept tail.
+	prior := []db.Message{user("p1"), reply("a1", 10), user("p2"), user("file"), reply("a2", 20)}
+	res, err := ingest.ReconcileProviderHistory(t.Context(),
+		candidate(user("p1"), summary("s1", 10), user("p2"), reply("a2", 20)),
+		&ingest.PriorSession{Messages: prior}, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2"}, contents(res.Candidate.Messages))
+
+	// A later turn appended after s1 keeps user("file") in place.
+	res, err = ingest.ReconcileProviderHistory(t.Context(),
+		candidate(user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3", 30)),
+		&ingest.PriorSession{Messages: res.Candidate.Messages}, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "p3", "a3"}, contents(res.Candidate.Messages))
+
+	// A second compaction evicting a2 still preserves user("file") ahead of s2.
+	res, err = ingest.ReconcileProviderHistory(t.Context(),
+		candidate(user("p1"), summary("s1", 10), user("p2"), summary("s2", 20), user("p3"), reply("a3", 30)),
+		&ingest.PriorSession{Messages: res.Candidate.Messages}, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "s2", "p3", "a3"}, contents(res.Candidate.Messages))
+
+	// Rewinding a reply after s2 replaces the rewound tail instead of keeping stale rows.
+	res, err = ingest.ReconcileProviderHistory(t.Context(),
+		candidate(user("p1"), summary("s1", 10), user("p2"), summary("s2", 20), user("p3"), reply("a3-rewound", 15)),
+		&ingest.PriorSession{Messages: res.Candidate.Messages}, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "s2", "p3", "a3-rewound"}, contents(res.Candidate.Messages))
+}
+
+func TestReconcileProviderHistoryForgeOverTokenCap(t *testing.T) {
+	t.Parallel()
+	reply := func(text string, input, cacheRead, output int) db.Message {
+		return db.Message{
+			Role: "assistant", Model: "claude-sonnet-4", Content: text,
+			OutputTokens: output, HasOutputTokens: true,
+			TokenUsage: fmt.Appendf(nil,
+				`{"cache_read_input_tokens":%d,"input_tokens":%d,"output_tokens":%d}`,
+				cacheRead, input, output),
+		}
+	}
+	summary := func(text string, input, cacheRead, output int) db.Message {
+		m := reply(text, input, cacheRead, output)
+		m.Role, m.IsSystem, m.IsCompactBoundary = "system", true, true
+		return m
+	}
+
+	prior := []db.Message{
+		{Role: "user", Content: "p1"},
+		reply("a1", 1_000_000, 1_000_000, 1_000_000),
+		reply("a2", 1_000_000, 1_000_000, 1_000_000),
+	}
+	fresh := []db.Message{
+		{Role: "user", Content: "p1"},
+		summary("s1", 2_100_000, 2_150_000, 2_100_000),
+	}
+	candidate := ingest.Candidate{
+		Session:  db.Session{ID: "forge:cap", Agent: "forge"},
+		Messages: fresh,
+		Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+	}
+
+	for range 2 {
+		result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Messages: prior}, ingest.ContentOptions{})
+		require.NoError(t, err)
+		require.Len(t, result.Candidate.Messages, 4)
+		sumMsg := result.Candidate.Messages[3]
+		assert.True(t, sumMsg.IsCompactBoundary)
+		assert.Equal(t, 100_000, sumMsg.OutputTokens)
+		assert.True(t, sumMsg.HasOutputTokens)
+		got := usagefacts.ParseTokenUsage(string(sumMsg.TokenUsage))
+		assert.Equal(t, int64(100_000), got.InputTokens)
+		assert.Equal(t, int64(150_000), got.CacheReadTokens)
+		assert.Equal(t, int64(100_000), got.OutputTokens)
+		assert.Equal(t, 2_100_000, result.Candidate.Session.TotalOutputTokens)
+		prior = result.Candidate.Messages
+	}
+}
+
+func TestReconcileProviderHistoryForgeSwitchUsageToFull(t *testing.T) {
+	t.Parallel()
+	user := func(text string) db.Message { return db.Message{Role: "user", Content: text} }
+	reply := func(text string, input, output int) db.Message {
+		return db.Message{
+			Role: "assistant", Model: "claude-sonnet-4", Content: text,
+			ContextTokens: input, HasContextTokens: true,
+			OutputTokens: output, HasOutputTokens: true,
+			TokenUsage: fmt.Appendf(nil, `{"input_tokens":%d,"output_tokens":%d}`, input, output),
+		}
+	}
+	summary := func(text string, input, output int) db.Message {
+		m := reply(text, input, output)
+		m.Role, m.IsSystem, m.IsCompactBoundary = "system", true, true
+		m.ContextTokens, m.HasContextTokens = 0, false
+		return m
+	}
+
+	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
+		t.Run(string(policy)+"/compaction after policy switch", func(t *testing.T) {
+			t.Parallel()
+			session := db.Session{ID: "forge:switch", Agent: "forge"}
+			_, prior := db.ProjectSessionForStoragePolicy(session, []db.Message{
+				user("p1"), reply("a1", 100, 10), user("p2"), reply("a2", 200, 20),
+			}, config.ArchiveContentUsage)
+			fresh := []db.Message{user("p1"), summary("s1", 100, 10), user("p2"), reply("a2", 200, 20)}
+			candidate := ingest.Candidate{
+				Session:  session,
+				Messages: fresh,
+				Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+			}
+
+			for range 2 {
+				result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Messages: prior}, ingest.ContentOptions{ArchiveContent: policy})
+				require.NoError(t, err)
+				var got []string
+				output := 0
+				for _, m := range result.Candidate.Messages {
+					got = append(got, m.Content)
+					output += m.OutputTokens
+				}
+				assert.Equal(t, []string{"p1", "", "s1", "p2", "a2"}, got)
+				assert.Equal(t, 30, output)
+				_, prior = db.ProjectSessionForStoragePolicy(result.Candidate.Session, result.Candidate.Messages, policy)
+			}
+		})
+
+		t.Run(string(policy)+"/compaction archived under usage then switched", func(t *testing.T) {
+			t.Parallel()
+			session := db.Session{ID: "forge:switch-post", Agent: "forge"}
+			// Synced under usage after s1 (with 5 unsynced tokens) was already compacted.
+			_, prior := db.ProjectSessionForStoragePolicy(session, []db.Message{
+				user("p1"), reply("a1", 100, 10), summary("s1", 50, 5), user("p2"), reply("a2", 200, 20),
+			}, config.ArchiveContentUsage)
+			fresh := []db.Message{user("p1"), summary("s1", 150, 15), user("p2"), reply("a2", 200, 20)}
+			candidate := ingest.Candidate{
+				Session:  session,
+				Messages: fresh,
+				Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+			}
+
+			for range 2 {
+				result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, &ingest.PriorSession{Messages: prior}, ingest.ContentOptions{ArchiveContent: policy})
+				require.NoError(t, err)
+				var got []string
+				output := 0
+				for _, m := range result.Candidate.Messages {
+					got = append(got, m.Content)
+					output += m.OutputTokens
+				}
+				assert.Equal(t, []string{"p1", "", "s1", "p2", "a2"}, got)
+				assert.Equal(t, 35, output)
+				_, prior = db.ProjectSessionForStoragePolicy(result.Candidate.Session, result.Candidate.Messages, policy)
+			}
+		})
+	}
+}
+
+func TestReconcileProviderHistoryForgeUsageOnlyMixedSummaries(t *testing.T) {
+	t.Parallel()
+	user := func(text string) db.Message { return db.Message{Role: "user", Content: text} }
+	reply := func(text string, input, output int) db.Message {
+		return db.Message{
+			Role: "assistant", Model: "claude-sonnet-4", Content: text,
+			ContextTokens: input, HasContextTokens: true,
+			OutputTokens: output, HasOutputTokens: true,
+			TokenUsage: fmt.Appendf(nil, `{"input_tokens":%d,"output_tokens":%d}`, input, output),
+		}
+	}
+	summaryNoUsage := func(text string) db.Message {
+		return db.Message{Role: "system", Model: "claude-sonnet-4", Content: text, IsSystem: true, IsCompactBoundary: true}
+	}
+	summary := func(text string, input, output int) db.Message {
+		m := reply(text, input, output)
+		m.Role, m.IsSystem, m.IsCompactBoundary = "system", true, true
+		m.ContextTokens, m.HasContextTokens = 0, false
+		return m
+	}
+
+	opts := ingest.ContentOptions{ArchiveContent: config.ArchiveContentUsage}
+	session := db.Session{ID: "forge:usage-mixed", Agent: "forge"}
+	totalOutput := func(msgs []db.Message) int {
+		sum := 0
+		for _, m := range msgs {
+			sum += m.OutputTokens
+		}
+		return sum
+	}
+
+	t.Run("separate syncs and replay", func(t *testing.T) {
+		t.Parallel()
+		_, prior := db.ProjectSessionForStoragePolicy(session, []db.Message{
+			user("p1"), reply("a1", 100, 10), user("p2"), reply("a2", 200, 20), user("p3"), reply("a3", 300, 30),
+		}, config.ArchiveContentUsage)
+
+		// First sync: s1 without usage replaces a1.
+		cand1 := ingest.Candidate{
+			Session:  session,
+			Messages: []db.Message{user("p1"), summaryNoUsage("s1"), user("p2"), reply("a2", 200, 20), user("p3"), reply("a3", 300, 30)},
+			Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+		}
+		res1, err := ingest.ReconcileProviderHistory(t.Context(), cand1, &ingest.PriorSession{Messages: prior}, opts)
+		require.NoError(t, err)
+		assert.Equal(t, 60, totalOutput(res1.Candidate.Messages))
+		_, prior = db.ProjectSessionForStoragePolicy(res1.Candidate.Session, res1.Candidate.Messages, config.ArchiveContentUsage)
+
+		// Second sync and replay: s2 with usage replaces a2 plus 5 unsynced output tokens.
+		cand2 := ingest.Candidate{
+			Session:  session,
+			Messages: []db.Message{user("p1"), summaryNoUsage("s1"), user("p2"), summary("s2", 250, 25), user("p3"), reply("a3", 300, 30)},
+			Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+		}
+		for range 2 {
+			res2, err := ingest.ReconcileProviderHistory(t.Context(), cand2, &ingest.PriorSession{Messages: prior}, opts)
+			require.NoError(t, err)
+			assert.Equal(t, 65, totalOutput(res2.Candidate.Messages))
+			_, prior = db.ProjectSessionForStoragePolicy(res2.Candidate.Session, res2.Candidate.Messages, config.ArchiveContentUsage)
+		}
+	})
+
+	t.Run("two compactions between syncs and replay", func(t *testing.T) {
+		t.Parallel()
+		_, prior := db.ProjectSessionForStoragePolicy(session, []db.Message{
+			user("p1"), reply("a1", 100, 10), user("p2"), reply("a2", 200, 20), user("p3"), reply("a3", 300, 30),
+		}, config.ArchiveContentUsage)
+
+		cand := ingest.Candidate{
+			Session:  session,
+			Messages: []db.Message{user("p1"), summaryNoUsage("s1"), user("p2"), summary("s2", 200, 20), user("p3"), reply("a3", 300, 30)},
+			Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+		}
+		for range 2 {
+			res, err := ingest.ReconcileProviderHistory(t.Context(), cand, &ingest.PriorSession{Messages: prior}, opts)
+			require.NoError(t, err)
+			assert.Equal(t, 60, totalOutput(res.Candidate.Messages))
+			_, prior = db.ProjectSessionForStoragePolicy(res.Candidate.Session, res.Candidate.Messages, config.ArchiveContentUsage)
+		}
+	})
 }

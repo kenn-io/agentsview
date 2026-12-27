@@ -235,6 +235,17 @@ func parseTimestamp(
 // ParseTokenUsage extracts and clamps usage counters from the stored provider
 // payload. Leading complete fields remain available in a truncated payload.
 func ParseTokenUsage(tokenJSON string) ParsedTokenUsage {
+	return parseTokenUsage(tokenJSON, clampTokens)
+}
+
+// ParseUncappedTokenUsage extracts usage counters without applying
+// MaxPlausibleTokens, flooring negative values at zero. Aggregate rows such as
+// compaction summaries use it so per-message deductions run before clamping.
+func ParseUncappedTokenUsage(tokenJSON string) ParsedTokenUsage {
+	return parseTokenUsage(tokenJSON, floorTokens)
+}
+
+func parseTokenUsage(tokenJSON string, normalize func(int64) int64) ParsedTokenUsage {
 	var result ParsedTokenUsage
 	i := skipJSONSpace(tokenJSON, 0)
 	if i >= len(tokenJSON) || tokenJSON[i] != '{' {
@@ -276,7 +287,7 @@ func ParseTokenUsage(tokenJSON string) ParsedTokenUsage {
 			value, ok := objectInt(
 				tokenJSON[i:valueNext], "ephemeral_1h_input_tokens")
 			if ok && value > 0 {
-				result.CacheCreation1hTokens = clampTokens(value)
+				result.CacheCreation1hTokens = normalize(value)
 			}
 			i = valueNext
 			continue
@@ -296,7 +307,7 @@ func ParseTokenUsage(tokenJSON string) ParsedTokenUsage {
 		if isTokenCounterKey(key) {
 			value, valueNext, valid := parseTokenInt(tokenJSON, i)
 			if valid {
-				value = clampTokens(value)
+				value = normalize(value)
 				switch key {
 				case "input_tokens":
 					result.InputTokens = value

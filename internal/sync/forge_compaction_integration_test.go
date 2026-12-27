@@ -2,6 +2,8 @@ package sync_test
 
 import (
 	"encoding/json/v2"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -9,7 +11,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync"
 )
 
 const (
@@ -156,4 +160,185 @@ func TestForgeCompactionKeepsArchivedMessages(t *testing.T) {
 			check(112, 5, 2, afterTwo...)
 		})
 	}
+}
+
+func TestForgeCompactionOverTokenCapPreservesRemainder(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentForge)
+	require.NoError(t, env.db.UpsertModelPricing([]db.ModelPricing{{
+		ModelPattern:     usageOnlyModel,
+		InputPerMTok:     money.MustParseDollars("10"),
+		CacheReadPerMTok: money.MustParseDollars("1"),
+		OutputPerMTok:    money.MustParseDollars("20"),
+	}}))
+	forge := createForgeDB(t, env.forgeDir)
+
+	replyWithCache := func(text string, prompt, cached, output int) map[string]any {
+		return map[string]any{
+			"message": map[string]any{"text": map[string]any{"role": "Assistant", "content": text, "model": usageOnlyModel}},
+			"usage": map[string]any{
+				"prompt_tokens": map[string]any{"actual": prompt}, "completion_tokens": map[string]any{"actual": output},
+				"total_tokens": map[string]any{"actual": prompt + output}, "cached_tokens": map[string]any{"actual": cached},
+			},
+		}
+	}
+	summaryWithCache := func(text string, prompt, cached, output int) map[string]any {
+		return map[string]any{
+			"message": map[string]any{"text": map[string]any{"role": "User", "content": text, "model": usageOnlyModel}},
+			"usage": map[string]any{
+				"prompt_tokens": map[string]any{"actual": prompt}, "completion_tokens": map[string]any{"actual": output},
+				"total_tokens": map[string]any{"actual": prompt + output}, "cached_tokens": map[string]any{"actual": cached},
+			},
+		}
+	}
+
+	first := forgePrompt("Start")
+	// Two archived replies totaling 2,000,000 uncached input, 2,000,000 cache
+	// read, and 2,000,000 output tokens (each individual turn within the 2M cap).
+	forge.saveContext(t, "2026-05-02 10:00:00",
+		first,
+		replyWithCache("First reply", 2_000_000, 1_000_000, 1_000_000),
+		forgePrompt("More"),
+		replyWithCache("Second reply", 2_000_000, 1_000_000, 1_000_000),
+	)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	beforeUsage, err := env.db.GetSessionUsage(t.Context(), forgeCompactionID, false)
+	require.NoError(t, err)
+	require.NotNil(t, beforeUsage)
+	require.True(t, beforeUsage.HasCost)
+	require.Equal(t, int64(62_000_000), beforeUsage.Cost.Microdollars)
+
+	// Forge compacts both archived replies plus an unsynced reply of 100k input,
+	// 150k cache read, and 100k output into a single summary exceeding 2M per counter.
+	forge.saveContext(t, "2026-05-02 10:01:00",
+		first,
+		summaryWithCache(forgeSummaryOne, 4_250_000, 2_150_000, 2_100_000),
+	)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+
+	check := func() {
+		t.Helper()
+		usage, err := env.db.GetSessionUsage(t.Context(), forgeCompactionID, true)
+		require.NoError(t, err)
+		require.NotNil(t, usage)
+		var inputTokens, cacheReadTokens, outputTokens int
+		for _, row := range usage.Breakdown {
+			inputTokens += row.InputTokens
+			cacheReadTokens += row.CacheReadInputTokens
+			outputTokens += row.OutputTokens
+		}
+		assert.Equal(t, 2_100_000, inputTokens)
+		assert.Equal(t, 2_150_000, cacheReadTokens)
+		assert.Equal(t, 2_100_000, outputTokens)
+		assert.Equal(t, 2_100_000, usage.TotalOutputTokens)
+		assert.True(t, usage.HasCost)
+		assert.Equal(t, int64(65_150_000), usage.Cost.Microdollars)
+	}
+	check()
+	require.False(t, env.engine.ResyncAll(t.Context(), nil).Aborted)
+	check()
+}
+
+func TestForgeCompactionSwitchUsageToFullOrTranscripts(t *testing.T) {
+	t.Parallel()
+	for _, targetPolicy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
+		t.Run(string(targetPolicy), func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dbPath := filepath.Join(root, "sessions.db")
+			forgeDir := filepath.Join(root, "forge")
+			require.NoError(t, os.MkdirAll(forgeDir, 0o755))
+			forge := createForgeDB(t, forgeDir)
+
+			first := forgePrompt("Where do marigolds go?")
+			second := forgePrompt("continue")
+			replyTwo := forgeReply("Watered.", 200, 20)
+			forge.saveContext(t, "2026-05-02 10:00:00",
+				first, forgeReply("In the sun.", 100, 10), second, replyTwo)
+
+			usageDB, err := db.OpenIsolated(t.Context(), dbPath)
+			require.NoError(t, err)
+			usageEngine := sync.NewEngine(t.Context(), usageDB, sync.EngineConfig{
+				AgentDirs:      map[parser.AgentType][]string{parser.AgentForge: {forgeDir}},
+				Machine:        "local",
+				ArchiveContent: config.ArchiveContentUsage,
+			})
+			require.Equal(t, 1, usageEngine.SyncAll(t.Context(), nil).Synced)
+			require.Equal(t, 30, forgeOutputTokens(t, usageDB))
+			usageEngine.Close()
+			require.NoError(t, usageDB.Close())
+
+			// Reopen the archive with archive_content switched from usage to
+			// full/transcripts, then sync a compacted session that kept replyTwo.
+			reopenedDB, err := db.OpenIsolated(t.Context(), dbPath)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, reopenedDB.Close()) })
+			reopenedEngine := sync.NewEngine(t.Context(), reopenedDB, sync.EngineConfig{
+				AgentDirs:      map[parser.AgentType][]string{parser.AgentForge: {forgeDir}},
+				Machine:        "local",
+				ArchiveContent: targetPolicy,
+			})
+			t.Cleanup(reopenedEngine.Close)
+
+			summaryOne := forgeSummary(forgeSummaryOne, 100, 10)
+			forge.saveContext(t, "2026-05-02 10:01:00",
+				first, summaryOne, second, replyTwo, forgePrompt("Now the roses."), forgeReply("Pruned.", 400, 40))
+			require.Equal(t, 1, reopenedEngine.SyncAll(t.Context(), nil).Synced)
+
+			check := func() {
+				t.Helper()
+				assert.Equal(t, 70, forgeOutputTokens(t, reopenedDB), "surviving reply must not be duplicated")
+				messages := fetchMessages(t, reopenedDB, forgeCompactionID)
+				got := make([]string, len(messages))
+				for i, m := range messages {
+					got[i] = m.Content
+				}
+				assert.Equal(t, []string{
+					"Where do marigolds go?", "", forgeSummaryOne, "continue", "Watered.", "Now the roses.", "Pruned.",
+				}, got)
+			}
+			check()
+			require.False(t, reopenedEngine.ResyncAll(t.Context(), nil).Aborted)
+			check()
+		})
+	}
+}
+
+func TestForgeCompactionUsageOnlyMixedSummaries(t *testing.T) {
+	t.Parallel()
+	env := setupSingleAgentTestEnv(t, parser.AgentForge)
+	env.db.SetArchiveContent(config.ArchiveContentUsage)
+	forge := createForgeDB(t, env.forgeDir)
+
+	summaryNoUsage := func(text string) map[string]any {
+		return map[string]any{
+			"message": map[string]any{"text": map[string]any{"role": "User", "content": text, "model": usageOnlyModel}},
+		}
+	}
+
+	first := forgePrompt("First")
+	second := forgePrompt("Second")
+	third := forgePrompt("Third")
+	replyTwo := forgeReply("Answer two.", 200, 20)
+	replyThree := forgeReply("Answer three.", 300, 30)
+	forge.saveContext(t, "2026-05-02 10:00:00",
+		first, forgeReply("Answer one.", 100, 10), second, replyTwo, third, replyThree)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 60, forgeOutputTokens(t, env.db))
+
+	// First compaction carries no usage.
+	s1 := summaryNoUsage(forgeSummaryOne)
+	forge.saveContext(t, "2026-05-02 10:01:00",
+		first, s1, second, replyTwo, third, replyThree)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	assert.Equal(t, 60, forgeOutputTokens(t, env.db))
+
+	// Second compaction carries usage for replyTwo (20) plus an unsynced 5-token reply.
+	s2 := forgeSummary(forgeSummaryTwo, 250, 25)
+	forge.saveContext(t, "2026-05-02 10:02:00",
+		first, s1, second, s2, third, replyThree)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	assert.Equal(t, 65, forgeOutputTokens(t, env.db), "replyTwo must not be double-counted")
+	require.False(t, env.engine.ResyncAll(t.Context(), nil).Aborted)
+	assert.Equal(t, 65, forgeOutputTokens(t, env.db))
 }
