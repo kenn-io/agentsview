@@ -2226,9 +2226,18 @@ func (db *DB) signalSearchRepair() {
 // SearchRepairQueued signals that background search repair has work.
 func (db *DB) SearchRepairQueued() <-chan struct{} { return db.searchRepairQueued }
 
-// QueueToolIndexRepair discovers tool index work left by a worker.
+// QueueToolIndexRepair discovers missing message and tool indexes after a worker exits.
 func (db *DB) QueueToolIndexRepair(ctx context.Context) error {
-	return db.retryToolIndexRepairOnError(db.prepareToolIndexLocked(ctx, nil, true))
+	db.mu.Lock()
+	missing, err := ensureSubstringIndex(ctx, db.getWriter(), nil, true)
+	if missing || err != nil {
+		db.searchIndexRepairPending.Store(true)
+		db.signalSearchRepair()
+	}
+	db.mu.Unlock()
+
+	toolErr := db.retryToolIndexRepairOnError(db.prepareToolIndexLocked(ctx, nil, true))
+	return errors.Join(err, toolErr)
 }
 
 // retryToolIndexRepairOnError hands failed discovery to the repair loop, which

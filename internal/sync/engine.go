@@ -480,8 +480,8 @@ type Engine struct {
 	// archive audit sets it to catch same-stat in-place rewrites that
 	// append-trust would otherwise keep stale.
 	checkpointAudit atomic.Bool
-	// soleArchiveWriter permits a pass-start freshness snapshot while startup
-	// holds the archive write lock and no other archive writer can run.
+	// soleArchiveWriter permits a pass-start freshness snapshot while the engine
+	// has exclusive write access to the archive.
 	soleArchiveWriter atomic.Bool
 	// idPrefix and pathRewriter support remote sync:
 	// prefix all session IDs to avoid collisions, rewrite
@@ -1625,8 +1625,8 @@ func (e *Engine) Machine() string {
 	return e.machine
 }
 
-// SetSoleArchiveWriter permits a pass-start snapshot while the startup worker
-// owns the archive write lock and the daemon has not opened the archive.
+// SetSoleArchiveWriter permits a pass-start snapshot while the caller
+// owns the archive write lock and no other writer can run.
 func (e *Engine) SetSoleArchiveWriter(enabled bool) { e.soleArchiveWriter.Store(enabled) }
 
 // SetCheckpointAudit enables or disables the checkpoint-bypassing content
@@ -7237,8 +7237,8 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	ctx = e.withStorageGateSnapshot(ctx, all)
-	// Promote pending scoped upgrades (CLI or startup), sole-writer startup
-	// passes (soleArchiveWriter is only set for startup worker runs), and forced
+	// Promote pending scoped upgrades (CLI or startup), sole-writer
+	// passes (startup or first import), and forced
 	// full passes, such as the first import from a remote host, to batched
 	// writes. WriteSessionBatchContext isolates per-session SQL errors via
 	// savepoints, and writeBatchBulkWithOutcomeContext isolates per-session
