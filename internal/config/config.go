@@ -2198,6 +2198,10 @@ func (c *Config) loadFileWithMigration(migrate bool) error {
 	if envSet {
 		c.RawSync.Hosted = envHosted
 	}
+	// The variable only opts out, so it cannot undo an opt-out in the file.
+	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v == "1" || v == "true" {
+		c.DisableUpdateCheck = true
+	}
 	return nil
 }
 
@@ -3204,9 +3208,6 @@ func (c *Config) loadEnv() {
 		"CURSOR_ADMIN_USER_ID",
 	); v != "" {
 		c.CursorAdminUserID = v
-	}
-	if v := c.env.Get("AGENTSVIEW_DISABLE_UPDATE_CHECK"); v != "" {
-		c.DisableUpdateCheck = v == "1" || v == "true"
 	}
 	if v := c.env.Get("AGENTSVIEW_ARCHIVE_CONTENT"); v != "" {
 		if policy, err := ParseArchiveContent(v); err == nil {
