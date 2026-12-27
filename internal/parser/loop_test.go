@@ -178,6 +178,17 @@ func TestDeepJSONInsideStrings(t *testing.T) {
 	})
 }
 
+func TestTauRejectsDeepAncestor(t *testing.T) {
+	t.Parallel()
+	lines := tauBaseEntries()
+	deep := strings.Repeat("[", maxJSONNesting) + strings.Repeat(" ", nestingCheckBytes) + strings.Repeat("]", maxJSONNesting)
+	lines[3] = strings.Replace(lines[3], `"a.txt"`, deep, 1)
+	lines = append(lines, `{"type":"leaf","entry_id":"tr1"}`)
+	_, path := writeTauTestSource(t, "test.jsonl", tauLines(lines...))
+	_, _, err := parseTauSession(t.Context(), path, "local", nil)
+	require.Error(t, err)
+}
+
 func TestDeepTranscriptLines(t *testing.T) {
 	t.Parallel()
 	deep := strings.Repeat("[", nestingCheckBytes+1)
@@ -212,14 +223,6 @@ func TestDeepTranscriptLines(t *testing.T) {
 		assert.Equal(t, 2, session.MalformedLines)
 		require.Len(t, msgs, 2)
 		assert.Equal(t, "after", msgs[1].Content)
-	})
-	t.Run("Tau", func(t *testing.T) {
-		t.Parallel()
-		lines := tauBaseEntries()
-		result := parseTauTestSource(t, "test.jsonl", tauLines(lines[0], lines[2], deep, lines[3]))
-		assert.Equal(t, 1, result.Session.MalformedLines)
-		require.Len(t, result.Messages, 2)
-		assert.Contains(t, result.Messages[1].Content, "answer")
 	})
 	t.Run("Antigravity", func(t *testing.T) {
 		t.Parallel()
