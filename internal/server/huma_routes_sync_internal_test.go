@@ -1730,6 +1730,8 @@ func (i *pendingRouteIngestion) RefreshSessionDuringStartupCatchup(_ context.Con
 
 func (*pendingRouteIngestion) QueueRestoredSession(context.Context, string) {}
 
+func (*pendingRouteIngestion) RecordFullSync() {}
+
 func (i *pendingRouteIngestion) Pending() bool { return true }
 
 func (i *pendingRouteIngestion) FlushChanges(context.Context) (bool, error) {
