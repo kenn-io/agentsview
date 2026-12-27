@@ -482,18 +482,17 @@ func TestSharedServerStatusNamesOllamaPort(t *testing.T) {
 	testDataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	candidate, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "http://127.0.0.1:11434/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}, false)
-	require.NoError(t, err)
-	require.True(t, eligible)
-	owner := &liveVectorServing{cfg: candidate, shared: sharedChoice{automatic: true, server: true}}
+	owner := &liveVectorServing{cfg: cfg}
+	server := embedlocal.Server{URL: "http://127.0.0.1:11434/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}
+	require.NoError(t, embedlocal.RecordServer(t.Context(), server))
 	status, err := owner.SetupStatus(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "configured", status.Provider)
 	assert.Equal(t, "127.0.0.1:11434", status.Server)
-	name, endpoint, err := owner.cfg.Vector.Embeddings.Server("")
+	server, _, err = embedlocal.ReadServer()
 	require.NoError(t, err)
-	endpoint.Endpoint = "http://127.0.0.1:12345/v1"
-	owner.cfg.Vector.Embeddings.Servers[name] = endpoint
+	server.URL = "http://127.0.0.1:12345/v1"
+	require.NoError(t, embedlocal.RecordServer(t.Context(), server))
 	status, err = owner.SetupStatus(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1:12345", status.Server)
