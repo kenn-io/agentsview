@@ -114,12 +114,15 @@ func TestRecentFileActivitySearchFilter(t *testing.T) {
 	}
 	dbtest.SeedSessionWithMessages(t, d, "s1", "proj", msgs)
 
+	for _, search := range []string{"cafe", "CAFÉ"} {
+		res, err := d.RecentFileActivity(ctx, db.RecentFileActivityParams{Search: search})
+		require.NoError(t, err)
+		require.Len(t, res.Files, 2, "accented and plain spellings match %q", search)
+	}
+
 	for _, tc := range []struct{ search, want string }{
 		{"recent", "internal/db/Recent.go"},
 		{"server/", "internal/server/handler.go"},
-		{"café", "docs/café.md"},
-		{"CAFé", "docs/café.md"},
-		{"CAFÉ", "docs/café.md"},
 		{"ΚΌΣΜΟΣ", "docs/κόσμος.md"},
 		{"KELVIN", "docs/Kelvin.md"},
 		{"set", "docs/ſet.md"},

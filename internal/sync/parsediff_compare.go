@@ -336,10 +336,14 @@ func appendSessionMetadataDiffs(
 			Parsed: stringutil.TruncateRunes(renderNullableScalar(pv), maxRenderedValueRunes, "..."),
 		})
 	}
+	prevLen := len(diffs)
 	diffs = appendScalarSessionDiff(
 		diffs, FieldRelationshipType, agent,
 		stored.RelationshipType, prepared.RelationshipType,
 	)
+	if len(diffs) > prevLen {
+		markSpawnLinkedHistory(&diffs[len(diffs)-1], stored)
+	}
 	diffs = appendScalarSessionDiff(
 		diffs, FieldSourceSessionID, agent,
 		stored.SourceSessionID, prepared.SourceSessionID,
@@ -359,11 +363,15 @@ func appendSessionMetadataDiffs(
 	diffs = appendScalarSessionDiff(diffs, FieldGroupKey, agent, stored.GroupKey, prepared.GroupKey)
 	// parent_session_id is *string: NULL and "" are the same state
 	// (toDBSession maps "" to nil via strPtr).
+	prevLen = len(diffs)
 	diffs = appendScalarSessionDiff(
 		diffs, FieldParentSessionID, agent,
 		derefString(stored.ParentSessionID),
 		derefString(prepared.ParentSessionID),
 	)
+	if len(diffs) > prevLen {
+		markSpawnLinkedHistory(&diffs[len(diffs)-1], stored)
+	}
 	if stored.ParserMalformedLines != prepared.ParserMalformedLines {
 		d := FieldDiff{
 			Field:  FieldParserMalformedLines,
@@ -420,6 +428,24 @@ func markIncrementalHistory(d *FieldDiff, agent string) {
 		d.Detail = "incremental-append history"
 	} else {
 		d.Detail += " (incremental-append history)"
+	}
+}
+
+// markSpawnLinkedHistory tags relationship_type / parent_session_id diffs
+// as informational when the stored row was linked post-parse by
+// cross-session subagent linking (spawn_linked = 1). Re-parsing one
+// session in isolation does not run LinkSubagentSessions, so its parser
+// output naturally lacks the linker-supplied parent link.
+func markSpawnLinkedHistory(d *FieldDiff, stored *db.Session) {
+	if !stored.SpawnLinked() {
+		return
+	}
+	d.Informational = true
+	const reason = "cross-session subagent link"
+	if d.Detail == "" {
+		d.Detail = reason
+	} else if !strings.Contains(d.Detail, reason) {
+		d.Detail += " (" + reason + ")"
 	}
 }
 

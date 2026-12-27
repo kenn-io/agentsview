@@ -45,6 +45,12 @@ const (
 	// with this key and no watermark has lost its push state. A scope that
 	// never saved one, like a new project filter, lacks the key.
 	pushStateSavedKey = "pg_push_state_saved_v1"
+	// removalsPrefix keys a count in PostgreSQL of how often a push deleted
+	// sessions of this archive because of its project filter. Pushes with other
+	// filters still have those sessions on record as sent. Each filter keeps the
+	// count it saw last under removalsSeenKey, and starts over when it differs.
+	removalsPrefix  = "push_filter_removals:"
+	removalsSeenKey = "pg_push_filter_removals_seen_v1"
 )
 
 // pushMarkerIDStateKey names the local sync-state entry holding this DB's
@@ -350,6 +356,39 @@ func (s *Sync) pushWithOptions(
 	legacyMarkerMachines := pushMarkerLegacyMachines(
 		markerMachine, markerMachineAliases,
 	)
+	s.removals, _, err = s.pgPushMarkerMetadataValue(ctx, removalsPrefix+markerID)
+	if err != nil {
+		return result, fmt.Errorf("reading removals by project filters: %w", err)
+	}
+	seenRemovals, err := state.GetSyncState(ctx, removalsSeenKey)
+	if err != nil {
+		return result, fmt.Errorf("reading %s: %w", removalsSeenKey, err)
+	}
+	if seenRemovals != s.removals {
+		if lastPush != "" || boundaryState != "" {
+			noteFull("a push with other project filters removed sessions")
+			full = true
+		}
+		if err := clearPushState(ctx, state); err != nil {
+			return result, err
+		}
+		// An invalid cursor makes the next publication complete, also when this
+		// push ends with session errors and publishes nothing.
+		for _, key := range []string{projectIdentityPublicationStateKey, worktreeMappingPublicationStateKey} {
+			key += ":" + databaseGeneration
+			if cursor, err := state.GetSyncState(ctx, key); err != nil {
+				return result, fmt.Errorf("reading %s: %w", key, err)
+			} else if cursor == "" {
+				continue
+			}
+			if err := state.SetSyncState(ctx, key, "-1"); err != nil {
+				return result, fmt.Errorf("resetting %s: %w", key, err)
+			}
+		}
+		lastPush = ""
+		boundaryState = ""
+		pushStateCleared = true
+	}
 	pushStateSaved, err := state.GetSyncState(ctx, pushStateSavedKey)
 	if err != nil {
 		return result, fmt.Errorf("reading %s: %w", pushStateSavedKey, err)
@@ -623,7 +662,7 @@ func (s *Sync) pushWithOptions(
 			)
 		}
 		reconciledScopeMoveIDs, scopeErr = s.reconcilePGProjectScopeMoves(
-			ctx, markerID, legacyMarkerMachines, scopeMoveCandidates,
+			ctx, markerID, legacyMarkerMachines, scopeMoveCandidates, &result,
 		)
 		if scopeErr != nil {
 			return result, scopeErr
@@ -684,6 +723,17 @@ func (s *Sync) pushWithOptions(
 		}
 	}
 	for _, id := range reconciledScopeMoveIDs {
+		delete(priorFingerprints, id)
+	}
+	// Another push can have stored a session under a project that this push
+	// excludes and that the session has left since. This filter's fingerprints,
+	// including those of an interrupted push, do not show that, so compare such
+	// a session with PostgreSQL again.
+	_, leftExcluded, err := s.pgSessionsInExcludedProjects(ctx, markerID, legacyMarkerMachines)
+	if err != nil {
+		return result, err
+	}
+	for _, id := range leftExcluded {
 		delete(priorFingerprints, id)
 	}
 	// Carry forward only the fingerprints of sessions in this push's
@@ -775,6 +825,9 @@ func (s *Sync) pushWithOptions(
 	// state this push records, since PG holds them at these fingerprints.
 	var runCommitted []db.Session
 	for id, sess := range sessionByID {
+		if slices.Contains(leftExcluded, id) {
+			continue
+		}
 		if run.sessionDone(id, sessionFingerprints[id]) || incRun.sessionDone(id, sessionFingerprints[id]) {
 			delete(sessionByID, id)
 			runCommitted = append(runCommitted, sess)
@@ -889,10 +942,15 @@ func (s *Sync) pushWithOptions(
 	}
 	s.incRun = nil
 	if full && result.Errors == 0 {
-		if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines); err != nil {
+		if err := s.reconcilePGMissingSessions(ctx, markerID, legacyMarkerMachines, &result); err != nil {
 			return result, err
 		}
 	}
+	excludedIDs, err := s.deletePGExcludedProjects(ctx, markerID, legacyMarkerMachines, &result)
+	if err != nil {
+		return result, err
+	}
+	identityRefreshSessionIDs = append(identityRefreshSessionIDs, excludedIDs...)
 	// Write the push marker only after the push and local finalization
 	// succeed. A reset-recovery push that fails before this point leaves
 	// the marker absent, so the next push re-detects the reset and retries
@@ -976,10 +1034,12 @@ func (s *Sync) pushWithOptions(
 	if err := s.pushCuration(ctx, markerID, legacyMarkerMachines); err != nil {
 		return result, fmt.Errorf("pushing stars and pins: %w", err)
 	}
-	result.Vectors, err = s.runVectorPushPhase(
+	vectors, err := s.runVectorPushPhase(
 		ctx, full || opts.FullVectors, vectorScope,
 		opts.LastReconciledVectorGeneration, failedSessions, onProgress,
 	)
+	vectors.SessionsUncleared = result.Vectors.SessionsUncleared
+	result.Vectors = vectors
 	if err != nil {
 		return result, err
 	}
@@ -2159,6 +2219,9 @@ func (s *Sync) savePushState(ctx context.Context,
 	if err := batch.SetSyncState(ctx, pushStateSavedKey, "1"); err != nil {
 		return err
 	}
+	if err := batch.SetSyncState(ctx, removalsSeenKey, s.removals); err != nil {
+		return err
+	}
 	if err := batch.SetSyncState(ctx, incrementalPushRunStateKey, ""); err != nil {
 		return err
 	}
@@ -2396,7 +2459,7 @@ func purgePGExcludedPushSessions(
 // Reconcile after publishing sessions so Codex page curation transfers finish
 // before deletion cascades. The unfinished full run keeps failed cleanup retryable.
 func (s *Sync) reconcilePGMissingSessions(
-	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, result *storage.PushResult,
 ) error {
 	where, args := s.ownedPGSessionsWhere(ownerMarker)
 	// Empty Codex thread anchors still own remote restore/purge scope.
@@ -2492,18 +2555,19 @@ func (s *Sync) reconcilePGMissingSessions(
 		// Migration retires a thread once its curation is on the page. A
 		// thread it skipped, such as a legacy thread restored remotely, still
 		// holds that curation, so keep the thread rather than delete it.
-		kept, err := lockCuratedCodexThreads(ctx, tx, paged)
+		missing, err = keepCuratedCodexThreads(ctx, tx, missing, paged)
 		if err != nil {
 			return err
 		}
-		if len(kept) > 0 {
-			log.Printf("postgres push: kept %d older Codex thread(s) that still hold pins, stars, or titles", len(kept))
-			missing = slices.DeleteFunc(missing, func(id string) bool { return slices.Contains(kept, id) })
-		}
-		if _, err := deletePGSessionsWhere(ctx, tx, where, args, missing); err != nil {
+		_, uncleared, err := deletePGSessionsWhere(ctx, tx, where, args, missing)
+		if err != nil {
 			return fmt.Errorf("deleting pg sessions absent from the archive: %w", err)
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		result.Vectors.SessionsUncleared += uncleared
+		return nil
 	})
 	if err != nil {
 		return err
@@ -2537,39 +2601,65 @@ func (s *Sync) claimablePGSessionsWhere(ownerMarker string, legacyMarkerMachines
 
 // deletePGSessionsWhere deletes the given sessions that match where, along
 // with their commit links and vectors, and returns the IDs it deleted.
+// uncleared counts deleted sessions whose vectors this role may not remove.
 func deletePGSessionsWhere(
 	ctx context.Context, tx *sql.Tx, where string, args []any, ids []string,
-) ([]string, error) {
+) (deleted []string, uncleared int, err error) {
 	rows, err := tx.QueryContext(ctx,
 		"DELETE FROM sessions WHERE "+where+fmt.Sprintf(" AND id = ANY($%d) RETURNING id", len(args)+1),
 		append(slices.Clone(args), ids)...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
-	var deleted []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		deleted = append(deleted, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM commit_links WHERE NOT retained AND session_id = ANY($1)`, deleted); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	for _, id := range deleted {
-		if err := clearSessionVectorsTx(ctx, tx, id); err != nil {
-			return nil, err
+	cleared, err := clearDeletedSessionVectors(ctx, tx, deleted)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !cleared {
+		uncleared = len(deleted)
+	}
+	return deleted, uncleared, nil
+}
+
+// clearDeletedSessionVectors removes the vectors of sessions that tx just
+// deleted. It reports false when the role has no rights on the vector tables:
+// such a role can still push sessions, so the deletes in tx must survive.
+func clearDeletedSessionVectors(ctx context.Context, tx *sql.Tx, ids []string) (bool, error) {
+	if len(ids) == 0 {
+		return true, nil
+	}
+	if _, err := tx.ExecContext(ctx, `SAVEPOINT deleted_session_vectors`); err != nil {
+		return false, fmt.Errorf("saving session deletes: %w", err)
+	}
+	err := clearSessionVectorsTx(ctx, tx, ids...)
+	if isInsufficientPrivilege(err) {
+		if _, rollbackErr := tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT deleted_session_vectors`); rollbackErr != nil {
+			return false, errors.Join(err, rollbackErr)
 		}
+		log.Printf("pgsync: cannot clear vectors of %d deleted session(s): %v", len(ids), err)
+		return false, nil
 	}
-	return deleted, nil
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // deletePGPermanentlyDeletedSessions removes this archive's PostgreSQL copies
@@ -2596,7 +2686,7 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 		if err != nil {
 			return err
 		}
-		deleted, err := deletePGSessionsWhere(ctx, tx, where, args, append(aliased, chunk...))
+		deleted, uncleared, err := deletePGSessionsWhere(ctx, tx, where, args, append(aliased, chunk...))
 		if err != nil {
 			return err
 		}
@@ -2604,15 +2694,237 @@ func (s *Sync) deletePGPermanentlyDeletedSessions(
 			return err
 		}
 		result.DeletedStale += len(deleted)
+		result.Vectors.SessionsUncleared += uncleared
 		return nil
 	})
 }
 
+// excludedPGSessionsWhere selects the rows of the excluded projects that a push
+// from here would claim. An empty trashed Codex thread stays, because it holds
+// the trash state of its pages, which can be in other projects.
+func (s *Sync) excludedPGSessionsWhere(ownerMarker string, legacyMarkerMachines []string) (string, []any) {
+	return pgOwnerMatchSQL("sessions", "$1", "$2", "$3") + ` AND project = ANY($4) AND NOT (
+			deleted_at IS NOT NULL AND id ~ $5
+			AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.session_id = sessions.id))`,
+		[]any{ownerMarker, s.machine, normalizeLegacyMachinesArg(legacyMarkerMachines), s.excludeProjects, codexThreadIDPattern}
+}
+
+// pgSessionsInExcludedProjects lists this archive's PostgreSQL sessions in the
+// excluded projects. left holds those that are in another project here by now.
+func (s *Sync) pgSessionsInExcludedProjects(
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string,
+) (excluded, left []string, err error) {
+	if len(s.excludeProjects) == 0 {
+		return nil, nil, nil
+	}
+	where, args := s.excludedPGSessionsWhere(ownerMarker, legacyMarkerMachines)
+	rows, err := s.pg.QueryContext(ctx, `SELECT id, owner_marker = '' FROM sessions WHERE `+where, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listing pg sessions of excluded projects: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	unowned := make(map[string]bool)
+	for rows.Next() {
+		var id string
+		var noOwner bool
+		if err := rows.Scan(&id, &noOwner); err != nil {
+			return nil, nil, fmt.Errorf("scanning pg session of an excluded project: %w", err)
+		}
+		ids = append(ids, id)
+		if noOwner {
+			unowned[id] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("listing pg sessions of excluded projects: %w", err)
+	}
+	projects, err := s.local.SessionProjectsByIDs(ctx, ids)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, id := range ids {
+		project, exists := projects[id]
+		switch {
+		case exists && !projectFailsFilter(project, s.projects, s.excludeProjects):
+			left = append(left, id)
+		case !exists && unowned[id]:
+			// Another archive can have written this row.
+		default:
+			excluded = append(excluded, id)
+		}
+	}
+	return excluded, left, nil
+}
+
+// deletePGExcludedProjects removes what this archive published about the
+// projects that the filter excludes, such as sessions pushed before the project
+// was excluded, and returns the IDs of the sessions. An allow list does not
+// remove other projects: another push may send them. It runs after publication,
+// so that pins of an old Codex thread have moved to its page.
+func (s *Sync) deletePGExcludedProjects(
+	ctx context.Context, ownerMarker string, legacyMarkerMachines []string, result *storage.PushResult,
+) ([]string, error) {
+	if len(s.excludeProjects) == 0 {
+		return nil, nil
+	}
+	ids, _, err := s.pgSessionsInExcludedProjects(ctx, ownerMarker, legacyMarkerMachines)
+	if err != nil {
+		return nil, err
+	}
+	where, args := s.excludedPGSessionsWhere(ownerMarker, legacyMarkerMachines)
+	var removed []string
+	err = db.QueryChunkedSize(ids, pushComparisonBatchSize, func(chunk []string) error {
+		return s.withRemovalCount(ctx, ownerMarker, func(tx *sql.Tx) (bool, error) {
+			// The page still shares the conversation of these threads.
+			paged, err := s.codexThreadsWithSharedPage(ctx, tx, chunk)
+			if err != nil {
+				return false, err
+			}
+			chunk, err = keepCuratedCodexThreads(ctx, tx, chunk, paged)
+			if err != nil {
+				return false, err
+			}
+			deleted, uncleared, err := deletePGSessionsWhere(ctx, tx, where, args, chunk)
+			if err != nil {
+				return false, err
+			}
+			// A snapshot can name the project that the session was in before.
+			if err := deleteSessionProjectIdentitySnapshotsBySessionID(ctx, tx, s.archiveID, deleted); err != nil {
+				return false, err
+			}
+			removed = append(removed, deleted...)
+			result.DeletedStale += len(deleted)
+			result.Vectors.SessionsUncleared += uncleared
+			return len(deleted) > 0, nil
+		})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("deleting pg sessions of excluded projects: %w", err)
+	}
+	// These rows name a project and its folders, and exist without a session too.
+	err = s.withRemovalCount(ctx, ownerMarker, func(tx *sql.Tx) (bool, error) {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM source_session_project_identity_snapshots snap
+			WHERE source_archive_id = $1 AND project = ANY($2)
+			AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = snap.source_session_id)`,
+			s.archiveID, s.excludeProjects); err != nil {
+			return false, err
+		}
+		var changed bool
+		for _, table := range []string{"source_project_identity_observations", "source_worktree_project_mappings"} {
+			deleted, err := tx.ExecContext(ctx,
+				`DELETE FROM `+table+` WHERE source_archive_id = $1 AND project = ANY($2)`,
+				s.archiveID, s.excludeProjects)
+			if err != nil {
+				return false, err
+			}
+			n, err := deleted.RowsAffected()
+			if err != nil {
+				return false, err
+			}
+			changed = changed || n > 0
+		}
+		return changed, nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("deleting pg metadata of excluded projects: %w", err)
+	}
+	if err := s.effectiveSyncState().SetSyncState(ctx, removalsSeenKey, s.removals); err != nil {
+		return nil, fmt.Errorf("recording %s: %w", removalsSeenKey, err)
+	}
+	return removed, nil
+}
+
+// codexThreadsWithSharedPage returns the older Codex threads among ids whose
+// content came from the file of a page that this push shares. A thread can still
+// have a local row, such as the empty one that keeps its trash state.
+func (s *Sync) codexThreadsWithSharedPage(ctx context.Context, tx *sql.Tx, ids []string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT id, agent, file_path FROM sessions WHERE id = ANY($1) AND file_path IS NOT NULL`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("listing older Codex threads: %w", err)
+	}
+	defer rows.Close()
+	pages := make(map[string]string)
+	for rows.Next() {
+		var id, agent, path string
+		if err := rows.Scan(&id, &agent, &path); err != nil {
+			return nil, fmt.Errorf("scanning older Codex thread: %w", err)
+		}
+		key := parser.CodexSessionUUIDFromPath(path)
+		if key != "" && parser.IsCodexFormatAgent(parser.AgentType(agent)) {
+			pages[id] = id[:strings.LastIndex(id, ":")+1] + key
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("listing older Codex threads: %w", err)
+	}
+	projects, err := s.local.SessionProjectsByIDs(ctx, slices.Collect(maps.Values(pages)))
+	if err != nil {
+		return nil, err
+	}
+	var threads []string
+	for id, page := range pages {
+		if project, ok := projects[page]; ok && !projectFailsFilter(project, s.projects, s.excludeProjects) {
+			threads = append(threads, id)
+		}
+	}
+	return threads, nil
+}
+
+// keepCuratedCodexThreads returns ids without the threads that still hold pins,
+// stars, or titles, and locks those rows until the transaction ends.
+func keepCuratedCodexThreads(ctx context.Context, tx *sql.Tx, ids, threads []string) ([]string, error) {
+	kept, err := lockCuratedCodexThreads(ctx, tx, threads)
+	if err != nil || len(kept) == 0 {
+		return ids, err
+	}
+	log.Printf("postgres push: kept %d older Codex thread(s) that still hold pins, stars, or titles", len(kept))
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(kept, id) }), nil
+}
+
+// withRemovalCount runs remove in a transaction and raises the count under
+// removalsPrefix with it when remove reports a deletion.
+func (s *Sync) withRemovalCount(
+	ctx context.Context, ownerMarker string, remove func(*sql.Tx) (bool, error),
+) error {
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	changed, err := remove(tx)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return tx.Commit()
+	}
+	var count int64
+	if err := tx.QueryRowContext(ctx, `INSERT INTO sync_metadata (key, value) VALUES ($1, '1')
+		ON CONFLICT (key) DO UPDATE SET value = (sync_metadata.value::bigint + 1)::text
+		RETURNING value::bigint`, removalsPrefix+ownerMarker).Scan(&count); err != nil {
+		return fmt.Errorf("counting removals by project filters: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	// A push that ran at the same time can have raised the count too. Then keep
+	// the old count, so that the next push starts over.
+	if before, _ := strconv.ParseInt(s.removals, 10, 64); count == before+1 {
+		s.removals = strconv.FormatInt(count, 10)
+	}
+	return nil
+}
+
+// reconcilePGProjectScopeMoves deletes this archive's PostgreSQL sessions that
+// moved to a project outside the filter, and returns their IDs.
 func (s *Sync) reconcilePGProjectScopeMoves(
 	ctx context.Context,
 	ownerMarker string,
 	legacyMarkerMachines []string,
 	changedSessions []db.Session,
+	result *storage.PushResult,
 ) ([]string, error) {
 	if len(changedSessions) == 0 {
 		return nil, nil
@@ -2662,25 +2974,31 @@ func (s *Sync) reconcilePGProjectScopeMoves(
 		return nil, nil
 	}
 	sort.Strings(staleIDs)
-	tx, err := s.pg.BeginTx(ctx, nil)
+	var deleted []string
+	err = s.withRemovalCount(ctx, ownerMarker, func(tx *sql.Tx) (bool, error) {
+		// A legacy thread can still hold pins for an included page. Transfer
+		// them before the out-of-scope thread's deletion cascades to its curation.
+		if err := s.migrateCodexPages(ctx, tx, staleSessions, ownerMarker, legacyMarkerMachines); err != nil {
+			return false, err
+		}
+		// Another machine can take over a session after the listing above, so only
+		// the rows that this delete removed lose their links and vectors.
+		var uncleared int
+		var err error
+		deleted, uncleared, err = deletePGSessionsWhere(ctx, tx, "owner_marker = $1", []any{ownerMarker}, staleIDs)
+		if err != nil {
+			return false, fmt.Errorf("deleting pg sessions that moved out of scope: %w", err)
+		}
+		if err := deleteSessionProjectIdentitySnapshotsBySessionID(ctx, tx, s.archiveID, deleted); err != nil {
+			return false, err
+		}
+		result.Vectors.SessionsUncleared += uncleared
+		return len(deleted) > 0, nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("begin project-scope reconciliation: %w", err)
+		return nil, fmt.Errorf("reconciling project scope: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
-	// A legacy thread can still hold pins for an included page. Transfer
-	// them before the out-of-scope thread's deletion cascades to its curation.
-	if err := s.migrateCodexPages(ctx, tx, staleSessions, ownerMarker, legacyMarkerMachines); err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		WITH deleted AS (DELETE FROM sessions WHERE owner_marker = $1 AND id = ANY($2) RETURNING id)
-		DELETE FROM commit_links WHERE NOT retained AND session_id IN (SELECT id FROM deleted)`, ownerMarker, staleIDs); err != nil {
-		return nil, fmt.Errorf("deleting pg sessions that moved out of scope: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("commit project-scope reconciliation: %w", err)
-	}
-	return staleIDs, nil
+	return deleted, nil
 }
 
 // listPGProjectScopeMoveCandidates returns the same incremental sync-marker

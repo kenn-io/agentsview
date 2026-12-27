@@ -140,11 +140,13 @@ separately as `writes_paused`. A failed pass can reopen the writer and clear
 writer receive HTTP 503 with `Retry-After: 5`.
 
 The replacement archive's writer raises `wal_autocheckpoint` to 128 MiB of pages
-for the bulk load; the live writer keeps SQLite's 1,000-page default. The
-threshold only triggers a passive checkpoint after a commit, so a large
-transaction or a pinned reader can push the WAL past it (249 MiB was observed).
-Before closing the replacement, the build runs a checked truncate checkpoint.
-The swap installs only the main file, so a failed checkpoint or close aborts it.
+for the bulk load. The daemon's first import raises the live writer to the same
+size and its page cache to 64 MiB until the import ends; otherwise the live
+writer keeps SQLite's 1,000-page default. The threshold only triggers a passive
+checkpoint after a commit, so a large transaction or a pinned reader can push
+the WAL past it (249 MiB was observed). Before closing the replacement, the
+build runs a checked truncate checkpoint. The swap installs only the main file,
+so a failed checkpoint or close aborts it.
 
 Codex forks keep accepting available messages when their replay parent is
 unavailable. Each full fork write records parent turn membership and per-message
@@ -314,6 +316,11 @@ newest removed revision. Retention and compaction scan on a reader and raise the
 floor before deleting. The churn path raises it with each batch's delete.
 Deletes run in rowid batches, so the writer is held only briefly, the WAL stays
 small, and tombstones written meanwhile survive.
+
+A rewind marks archived messages as withdrawn instead of deleting them. A write
+that does so must also turn their export rows into tombstones
+(`withdrawConversationRowsTx`), because an archive refresh reads only messages
+that are still part of the conversation.
 
 Every change-stream cursor and export position records the floor it was issued
 under. A position restarts (`reset` or `ErrConversationReconciliationRequired`)
@@ -485,6 +492,19 @@ separate wiring. `internal/sync/engine.go`'s `reconcileProviderHistoryContext`
 checks cheaply, over the parsed messages and before any store read, whether
 anything is flagged before loading the archived session. Rebuilds read the old
 archive, and S3 Claude sessions follow the same rule.
+
+### Whole-transcript rewrites
+
+A Claude reparse saves the whole transcript through `writeOneSessionBatchTx`,
+even when only one message is new. `planSessionMessageRewrite` keeps each stored
+row that still holds the same message at the same ordinal and rewrites the rows
+from the first one that differs. Keep it that way: every rewritten message
+updates several search and usage indexes, so rewriting a long session for one
+new message costs hundreds of megabytes of writes and blocks other saves.
+`BenchmarkRereadSessionBatch` measures this. When a pinned message must be
+rewritten, its text changes, or its time changes without a unique source ID, the
+save replaces the whole session, because that path moves the pin or keeps a copy
+in Trash.
 
 ### Claude truncated rewrites
 
@@ -1008,9 +1028,11 @@ session's usage rows, and with `subagent_scope = 'included'` its subagents'
 rows, so no usage, cost, or rollup query reads it. Session usage loads it as
 `SessionTotal` beside the computed totals.
 
-- Only full-parse writes replace it: `SessionBatchWrite.ReplaceSessionTotal` and
-  the staged paths that call `ReplaceSessionUsageTotal`. Other batch writes
-  (repairs, replacements, artifact imports) leave it unchanged.
+- Full-parse writes replace it: `SessionBatchWrite.ReplaceSessionTotal` and the
+  staged paths that call `ReplaceSessionUsageTotal`. An append replaces it
+  only when the new lines record a total
+  (`IncrementalSessionUpdate.SessionTotal`). Other batch writes (repairs,
+  replacements, artifact imports) leave it unchanged.
 - Rebuilds copy it for retained orphan sessions. Artifact exports do not carry
   it yet, so a session imported from artifacts has none.
 - Every backend stores `db.SessionUsageTotalColumns` and pushes on
@@ -1581,6 +1603,23 @@ resync defers this index during import and rebuilds it before the replacement
 archive is installed. Read-only opens do not create indexes or collect
 statistics.
 
+### Text matching rule
+
+In a local SQLite archive, the web UI's searches ignore letter case and accents:
+session search, session titles and project names, and the branch and Recent
+Edits path filters. They compare `textmatch.Fold` of the query and of the text.
+Only Latin and Greek letters lose every accent: `ё` matches `е`, but `й` doesn't
+match `и`.
+
+The message, CJK message, and session title indexes store folded text. Content
+search folds the query words it looks up there. Its snippets for session search
+come from the text as stored, since FTS5's token positions belong to the folded
+text.
+
+When kit changes the fold, `TestTextFoldRuleMatchesIndexVersions` in
+`internal/searchtext` fails. Bump the index versions in the same change as the
+test's hash.
+
 ### Substring search index
 
 Substring and regex content search narrow their message and thinking branches
@@ -1660,6 +1699,19 @@ so a search that chose index filters before the drop gets a missing-table error;
 it reruns once and scans.
 
 The first writable open builds missing message indexes for an existing archive.
+The daemon builds them in the background instead, in short transactions, so
+other writes wait for one batch. It fills tables under temporary names and
+renames them at the end, so a search sees no index or a complete one. The
+triggers on the temporary tables skip messages after the saved position, and a
+stopped build continues from there. Every message needs a row, even without
+text, because FTS5 reports corruption once more rows are deleted than were
+added.
+
+The daemon's first import drops the tool index and, while the archive has no
+sessions, the message and thinking indexes, and queues their build when it ends.
+Substring, terms, and regex searches scan until then. Word search uses
+`messages_fts`, which stays current. A killed import needs no other repair.
+
 Daemon startup defers the tool index build and scans tool text until its
 separate ready marker is written. A pending scoped reparse keeps an existing
 index and its triggers, and defers building a missing index until the reparse

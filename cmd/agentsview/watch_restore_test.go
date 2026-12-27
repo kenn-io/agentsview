@@ -133,7 +133,7 @@ func TestQueueRestoredSessionRejectsSourcesOutsideRoots(t *testing.T) {
 	}
 }
 
-func TestQueueRestoredSessionIgnoresNonClaude(t *testing.T) {
+func TestQueueRestoredSessionIgnoresSharedDatabaseRows(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	container := filepath.Join(root, "state.db")

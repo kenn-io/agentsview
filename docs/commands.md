@@ -173,6 +173,11 @@ case, the hook treats lines starting with any of `#;@!$%^&|:` as possible
 comments, so a message made only of those lines gets no trailer, and commits
 that start from a commit template get none either.
 
+If you already have your own version of either hook, the command changes nothing
+and prints the steps to add AgentsView to it. For a hook that isn't a shell
+script, such as one in Python, the steps rename it and call it from a small shell
+wrapper. If that hook checks its own file name, update the check to the new name.
+
 The hooks record the absolute path of the executable that ran `git-hook install`.
 Update the hooks if the executable moves. If the binary is missing or fails, or
 if the session is missing, invalid, or ambiguous, the hook leaves your commit
@@ -1391,6 +1396,9 @@ agentsview db strip --images [flags]
 | `--dry-run` | `false` | Preview selected sessions and byte counts                                                                            |
 | `--yes`     | `false` | Skip confirmation                                                                                                    |
 | `--format`  | `human` | Use `json` for machine-readable output                                                                               |
+
+An empty `--project` or `--before`, such as one from an unset shell variable, is
+refused. `db migrate --images` refuses them too.
 
 Applying in JSON mode requires `--yes`. Both `--dry-run` and a declined
 confirmation leave the archive unchanged. The reported stored-content bytes and

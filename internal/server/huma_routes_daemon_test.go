@@ -208,6 +208,8 @@ func (ingestionFreshnessFunc) RefreshSessionDuringStartupCatchup(context.Context
 
 func (ingestionFreshnessFunc) QueueRestoredSession(context.Context, string) {}
 
+func (ingestionFreshnessFunc) RecordFullSync() {}
+
 func (ingestionFreshnessFunc) Pending() bool { return true }
 
 func (ingestionFreshnessFunc) FlushChanges(context.Context) (bool, error) { return false, nil }

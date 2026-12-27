@@ -193,7 +193,7 @@ func retainedToolObservationsMatch(
 		incomingByOrdinal[m.Ordinal] = m
 	}
 	for _, old := range stored {
-		if rebuilt[old.Ordinal] {
+		if rebuilt[old.Ordinal] || plan.deletes(old.Ordinal) {
 			continue
 		}
 		cur, ok := incomingByOrdinal[old.Ordinal]
@@ -221,20 +221,38 @@ type messageDiffUpdate struct {
 	msg          Message
 	rowChanged   bool
 	toolsChanged bool
-	updateKind   messageUpdateKind
+	// mayMovePin reports that the row's text changed, or that its time did and
+	// no unique source ID shows that it is still the same message.
+	mayMovePin bool
+	updateKind messageUpdateKind
 }
 
 type messageDiffPlan struct {
-	updates            []messageDiffUpdate
-	inserts            []Message
+	updates []messageDiffUpdate
+	inserts []Message
+	// replaceFrom, when set, is the first ordinal whose stored rows the plan
+	// deletes before it applies inserts. Updates all sit below it.
+	replaceFrom *int
+	// unsafePinUpdateIDs lists stored rows that cannot keep a pin under the
+	// plan: updated rows with an ambiguous identity and every deleted row.
 	unsafePinUpdateIDs []int64
-	bodyChanged        bool
+	// replacesMessage reports an update that puts a different message, not a
+	// completed one, on a stored row.
+	replacesMessage bool
 }
 
-// firstWrittenOrdinal returns the lowest ordinal the plan updates or
-// inserts. ok is false when the plan writes nothing.
+// deletes reports whether the plan deletes the stored row at ordinal.
+func (p messageDiffPlan) deletes(ordinal int) bool {
+	return p.replaceFrom != nil && ordinal >= *p.replaceFrom
+}
+
+// firstWrittenOrdinal returns the lowest ordinal the plan updates, deletes,
+// or inserts. ok is false when the plan writes nothing.
 func (p messageDiffPlan) firstWrittenOrdinal() (int, bool) {
 	from, ok := 0, false
+	if p.replaceFrom != nil {
+		from, ok = *p.replaceFrom, true
+	}
 	for _, u := range p.updates {
 		if !ok || u.msg.Ordinal < from {
 			from, ok = u.msg.Ordinal, true
@@ -484,9 +502,6 @@ func planSessionMessageDiff(
 			if rowChanged && !toolsChanged && !messageToolObservationsEqual(old, m) {
 				toolsChanged = true
 			}
-			if old.Role != m.Role || old.Content != m.Content {
-				plan.bodyChanged = true
-			}
 			gainsSourceUUID := old.SourceUUID == "" && m.SourceUUID != "" &&
 				incomingUUIDCounts[m.SourceUUID] == 1
 			if old.SourceUUID != m.SourceUUID && !gainsSourceUUID {
@@ -508,6 +523,7 @@ func planSessionMessageDiff(
 			}
 			if !onlyGainsSourceUUID && !sameMessageBody {
 				shifting++
+				plan.replacesMessage = true
 			}
 			updateKind := messageUpdateFull
 			if rowChanged && messageCoreColumnsEqual(old, m) {
@@ -527,7 +543,10 @@ func planSessionMessageDiff(
 				msg:          m,
 				rowChanged:   rowChanged,
 				toolsChanged: toolsChanged,
-				updateKind:   updateKind,
+				mayMovePin: old.Content != m.Content || old.Timestamp != m.Timestamp &&
+					(old.SourceUUID != m.SourceUUID || storedUUIDCounts[old.SourceUUID] != 1 ||
+						incomingUUIDCounts[m.SourceUUID] != 1),
+				updateKind: updateKind,
 			})
 			if !messagePinIdentityStable(
 				old, m, storedUUIDCounts, incomingUUIDCounts,
@@ -547,6 +566,78 @@ func planSessionMessageDiff(
 		return messageDiffPlan{}, false
 	}
 	return plan, true
+}
+
+// planSessionMessageRewrite plans a whole-transcript replacement so that a
+// stored row keeps its ID only while it holds the same message at the same
+// ordinal. Appended messages are inserted and completed or reclassified ones
+// are updated in place. When a message was inserted, removed, or replaced
+// earlier in the transcript, the plan rewrites only the rows from the first
+// one that differs. ok=false means no leading row can stay.
+//
+// A pinned row that may now hold another message needs the full replacement,
+// which decides whether the pin moves or goes to Trash with the previous
+// transcript.
+func planSessionMessageRewrite(
+	stored, incoming []Message,
+) (messageDiffPlan, bool) {
+	plan, ok := planLeadingMessagesInPlace(stored, incoming)
+	for _, u := range plan.updates {
+		if u.mayMovePin {
+			plan.unsafePinUpdateIDs = append(plan.unsafePinUpdateIDs, u.id)
+		}
+	}
+	return plan, ok
+}
+
+func planLeadingMessagesInPlace(
+	stored, incoming []Message,
+) (messageDiffPlan, bool) {
+	if plan, ok := planSessionMessageDiff(stored, incoming); ok && !plan.replacesMessage {
+		return plan, true
+	}
+	if len(stored) == 0 || !ordinalsAscend(stored) || !ordinalsAscend(incoming) {
+		return messageDiffPlan{}, false
+	}
+	keep := 0
+	for keep < min(len(stored), len(incoming)) &&
+		holdsSameMessage(stored[keep], incoming[keep]) {
+		keep++
+	}
+	if keep == 0 {
+		return messageDiffPlan{}, false
+	}
+	plan, ok := planSessionMessageDiff(stored[:keep], incoming[:keep])
+	if !ok {
+		return messageDiffPlan{}, false
+	}
+	from := stored[keep-1].Ordinal + 1
+	plan.replaceFrom = &from
+	plan.inserts = incoming[keep:]
+	for _, old := range stored[keep:] {
+		plan.unsafePinUpdateIDs = append(plan.unsafePinUpdateIDs, old.ID)
+	}
+	return plan, true
+}
+
+// ordinalsAscend reports whether every message has a higher ordinal than the
+// one before it.
+func ordinalsAscend(msgs []Message) bool {
+	for i := 1; i < len(msgs); i++ {
+		if msgs[i].Ordinal <= msgs[i-1].Ordinal {
+			return false
+		}
+	}
+	return true
+}
+
+// holdsSameMessage reports whether a stored row and an incoming message at the
+// same ordinal are the same message, allowing a later parse to complete its
+// text or change its metadata.
+func holdsSameMessage(old, incoming Message) bool {
+	return old.Ordinal == incoming.Ordinal &&
+		old.SourceUUID == incoming.SourceUUID && old.Role == incoming.Role &&
+		(old.Content == incoming.Content || IsTextExtension(old.Content, incoming.Content))
 }
 
 func messageSourceUUIDCounts(msgs []Message) map[string]int {
@@ -680,7 +771,8 @@ func messageDiffNeedsPinRemapTx(ctx context.Context,
 // applySessionMessageDiffTx persists a planned diff: changed rows
 // are updated in place (keeping rowids, so pins survive and the FTS
 // triggers reindex only those rows), their tool rows are rebuilt,
-// and new ordinals are inserted through the normal insert path.
+// rows the plan replaces are deleted, and new ordinals are inserted
+// through the normal insert path.
 func applySessionMessageDiffTx(ctx context.Context,
 	tx *sql.Tx, sessionID string, plan messageDiffPlan,
 ) error {
@@ -746,6 +838,12 @@ func applySessionMessageDiffTx(ctx context.Context,
 			if err := journalConversationToolSessionTx(tx, sessionID); err != nil {
 				return err
 			}
+		}
+	}
+
+	if plan.replaceFrom != nil {
+		if err := deleteSessionMessagesFromTx(ctx, tx, sessionID, *plan.replaceFrom); err != nil {
+			return err
 		}
 	}
 

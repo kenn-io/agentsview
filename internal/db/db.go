@@ -874,9 +874,16 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (281: omit inherited Codex fork usage-only counts.)
 // (282: count stored Crush and DeepSeek harness messages after tool pairing.)
 // (283: resolve iFlow and Antigravity read paths and classify shell and agent calls.)
+//
+// (284: older binaries cannot write through the folded search triggers; no reparse.)
+// (285: retain compacted Hermes state.db messages where compacted = 1 alongside
+// active rows while keeping rolled-back/superseded rows hidden. Re-parse Hermes
+// and Augure Desktop sources in place; source and session identities are unchanged.)
+//
+// (286: recover Piebald messages in disconnected parent cycles.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 283
+	dataVersion                         = 286
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -954,7 +961,7 @@ var schemaSQL string
 const messagesADTriggerDDL = `
 CREATE TRIGGER IF NOT EXISTS messages_ad AFTER DELETE ON messages BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
 END;
 `
 
@@ -963,8 +970,8 @@ CREATE TRIGGER IF NOT EXISTS messages_au
 AFTER UPDATE OF role, content, dialogue_text ON messages
 WHEN old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text BEGIN
     INSERT INTO messages_fts(messages_fts, rowid, rendered, content)
-        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
 END;
 `
 
@@ -979,7 +986,7 @@ CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ad
 AFTER DELETE ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
 END;
 `
 
@@ -1000,18 +1007,18 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
 );
 
 CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
 END;
 ` + messagesADTriggerDDL + messagesAUTriggerDDL + `
 CREATE TRIGGER IF NOT EXISTS image_text_ai AFTER INSERT ON image_text_cache BEGIN
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
 END;
 CREATE TRIGGER IF NOT EXISTS image_text_ad AFTER DELETE ON image_text_cache BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
+    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
 END;
 CREATE TRIGGER IF NOT EXISTS image_text_au AFTER UPDATE ON image_text_cache BEGIN
-    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
-    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+    INSERT INTO messages_fts(messages_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
+    INSERT INTO messages_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
 END;
 `
 
@@ -1027,21 +1034,21 @@ CREATE VIRTUAL TABLE IF NOT EXISTS messages_cjk_fts USING fts5(
 const schemaCJKFTSTriggers = `
 CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_ai AFTER INSERT ON main.image_text_cache
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_ad AFTER DELETE ON main.image_text_cache
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS image_text_cjk_au AFTER UPDATE ON main.image_text_cache
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, old.text, '');
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, new.text, '');
+    INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content) VALUES('delete', old.id, agentsview_fold_text(old.text), '');
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES(new.id, agentsview_fold_text(new.text), '');
 END;
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_ai
 AFTER INSERT ON main.messages
 WHEN ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
 END;
 ` + messagesCJKADTriggerDDL + `
 CREATE TEMP TRIGGER IF NOT EXISTS messages_cjk_au
@@ -1049,8 +1056,8 @@ AFTER UPDATE OF role, content, dialogue_text ON main.messages
 WHEN (old.role IS NOT new.role OR old.content IS NOT new.content OR old.dialogue_text IS NOT new.dialogue_text)
  AND ` + cjkFTSRuntimeMatchesSQL + ` BEGIN
     INSERT INTO messages_cjk_fts(messages_cjk_fts, rowid, rendered, content)
-        VALUES('delete', old.id, CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END, COALESCE(old.dialogue_text, old.content));
-    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END, COALESCE(new.dialogue_text, new.content));
+        VALUES('delete', old.id, agentsview_fold_text(CASE WHEN old.role = 'user' THEN COALESCE(old.dialogue_text, old.content) ELSE old.content END), agentsview_fold_text(COALESCE(old.dialogue_text, old.content)));
+    INSERT INTO messages_cjk_fts(rowid, rendered, content) VALUES (new.id, agentsview_fold_text(CASE WHEN new.role = 'user' THEN COALESCE(new.dialogue_text, new.content) ELSE new.content END), agentsview_fold_text(COALESCE(new.dialogue_text, new.content)));
 END;
 
 -- The persistent BEFORE triggers mark a session pending without consulting
@@ -2211,6 +2218,10 @@ func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressF
 
 func (db *DB) queueToolIndexRepair() {
 	db.toolSubstringRepairPending.Store(true)
+	db.signalSearchRepair()
+}
+
+func (db *DB) signalSearchRepair() {
 	select {
 	case db.searchRepairQueued <- struct{}{}:
 	default:
@@ -2220,9 +2231,18 @@ func (db *DB) queueToolIndexRepair() {
 // SearchRepairQueued signals that background search repair has work.
 func (db *DB) SearchRepairQueued() <-chan struct{} { return db.searchRepairQueued }
 
-// QueueToolIndexRepair discovers tool index work left by a worker.
+// QueueToolIndexRepair discovers missing message and tool indexes after a worker exits.
 func (db *DB) QueueToolIndexRepair(ctx context.Context) error {
-	return db.retryToolIndexRepairOnError(db.prepareToolIndexLocked(ctx, nil, true))
+	db.mu.Lock()
+	missing, err := ensureSubstringIndex(ctx, db.getWriter(), nil, true)
+	if missing || err != nil {
+		db.searchIndexRepairPending.Store(true)
+		db.signalSearchRepair()
+	}
+	db.mu.Unlock()
+
+	toolErr := db.retryToolIndexRepairOnError(db.prepareToolIndexLocked(ctx, nil, true))
+	return errors.Join(err, toolErr)
 }
 
 // retryToolIndexRepairOnError hands failed discovery to the repair loop, which
@@ -5744,6 +5764,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT EXISTS (SELECT 1 FROM stats WHERE key = ? AND value = 1)
 		OR EXISTS (SELECT 1 FROM stats WHERE key = ?)
 		OR EXISTS (SELECT 1 FROM archive_metadata WHERE key IN (?, ?))
+		OR EXISTS (SELECT 1 FROM conversation_messages) AND NOT EXISTS (SELECT 1 FROM archive_metadata WHERE key = ?)
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_account_time')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_cursor_usage_events_cache_source')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_activity')
@@ -5755,7 +5776,8 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *writerHand
 		OR NOT `+toolCallFilesReady+`
 		OR NOT `+reportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
-		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey).Scan(&needed); err != nil {
+		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey,
+		conversationWithdrawnRepairedKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}
 	if needed {

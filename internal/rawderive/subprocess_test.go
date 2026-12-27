@@ -150,14 +150,13 @@ func TestParserProcessKillsAndReaps(t *testing.T) {
 			if tc.mode == "blocked_stdin" {
 				input = bytes.Repeat([]byte("x"), 1<<20)
 			}
-			timeout := 10 * time.Second
-			if tc.mode == "before_ready" {
-				timeout = 2 * time.Second
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), timeout)
-			defer cancel()
-			deadline := manualDeadline{Context: t.Context(), passed: make(chan struct{})}
+			ctx := t.Context()
+			deadline := manualDeadline{Context: ctx, passed: make(chan struct{})}
 			switch tc.mode {
+			case "before_ready":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
 			case "blocked", "blocked_stdin", "closed_stdout":
 				ctx = deadline
 			}

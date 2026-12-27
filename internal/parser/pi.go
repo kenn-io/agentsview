@@ -1120,7 +1120,7 @@ func scanPiSessionHeaderStrict(reader io.Reader) (string, bool, error) {
 	s := bufio.NewScanner(reader)
 	s.Buffer(make([]byte, 0, initialScanBufSize), maxLineSize)
 	header, ok := selectPiSessionHeader(func() (string, bool) {
-		if !s.Scan() {
+		if !s.Scan() || nestsTooDeep(s.Bytes()) {
 			return "", false
 		}
 		return s.Text(), true

@@ -45,6 +45,11 @@
   const DAY_MS = 86_400_000;
   const MAX_SERIES = 10;
   const MIN_SERIES_SHARE = 0.005;
+  // A day with usage stays visible beside a day hundreds of times larger.
+  const MIN_BAR_H = 2;
+  // A seam covers part of its segment, so shorter segments go without one.
+  const MIN_SEAMED_H = 3;
+  const SEAM_H = 1;
 
   interface Point {
     date: string;
@@ -423,14 +428,21 @@
     const cellX = xForMs(point.time);
     const cellW = plotWidth / seriesData.points.length;
     const gap = Math.min(cellW * 0.2, 2);
+    const keys = seriesData.keys.filter((key) => (point.values[key] ?? 0) > 0);
+    const total = keys.reduce((sum, key) => sum + point.values[key]!, 0);
+    const barH = Math.max(PLOT_BOTTOM - yForValue(total), MIN_BAR_H);
     let stacked = 0;
-    const segments = seriesData.keys.flatMap((key) => {
-      const value = point.values[key] ?? 0;
-      if (value <= 0) return [];
-      const y = yForValue(stacked + value);
-      const height = yForValue(stacked) - y;
+    const segments = keys.map((key, i) => {
+      const value = point.values[key]!;
+      const height = (value / total) * barH;
       stacked += value;
-      return [{ key, y, height, fill: seriesFill(key) }];
+      return {
+        key,
+        y: PLOT_BOTTOM - (stacked / total) * barH,
+        height,
+        fill: seriesFill(key),
+        seamed: i < keys.length - 1 && height >= MIN_SEAMED_H,
+      };
     });
     return {
       idx,
@@ -439,7 +451,7 @@
       x: cellX + gap / 2,
       w: Math.max(cellW - gap, 1),
       segments,
-      total: stacked,
+      total,
     };
   }));
 
@@ -827,6 +839,15 @@
                     height={seg.height}
                     fill={seg.fill}
                   />
+                  {#if seg.seamed}
+                    <Rect
+                      class="cost-seam"
+                      x={cell.x}
+                      y={seg.y}
+                      width={cell.w}
+                      height={SEAM_H}
+                    />
+                  {/if}
                 {/each}
               </g>
             {/each}
@@ -1027,9 +1048,11 @@
 
   .chart-container :global(.cost-seg) {
     opacity: 0.75;
-    /* Surface-colored seam so stacked segments read as separate parts. */
-    stroke: var(--bg-surface);
-    stroke-width: 1;
+  }
+
+  /* Surface-colored seam so stacked segments read as separate parts. */
+  .chart-container :global(.cost-seam) {
+    fill: var(--bg-surface);
   }
 
   /* Near-solid fills in both themes, so each layer matches its legend

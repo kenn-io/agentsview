@@ -3,11 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -80,6 +82,33 @@ func TestDBStripCommandControls(t *testing.T) {
 	assert.Contains(t, applied.String(), "Changed: 1")
 	assert.Contains(t, applied.String(), "project: 1 sessions, 1 changed, 1 payloads, 26 B stored, 3 B decoded")
 	assertCommandArchiveHasNoImage(t)
+}
+
+func TestDBImageCommandsRefuseEmptyFilters(t *testing.T) {
+	testDataDir(t)
+	seedCommandArchive(t)
+
+	for _, tt := range []struct {
+		name    string
+		command func() *cobra.Command
+	}{
+		{name: "strip", command: newDBStripCommand},
+		{name: "migrate", command: newDBMigrateCommand},
+	} {
+		for flag, want := range map[string]string{
+			"--project": "--project must not be empty",
+			"--before":  `invalid --before ""`,
+		} {
+			t.Run(tt.name+" "+flag, func(t *testing.T) {
+				cmd := tt.command()
+				cmd.SilenceErrors = true
+				cmd.SetOut(io.Discard)
+				cmd.SetArgs([]string{"--images", flag, "", "--yes"})
+				require.ErrorContains(t, cmd.Execute(), want)
+				assertCommandArchiveStillContainsImage(t)
+			})
+		}
+	}
 }
 
 func TestDBStripCommandJSONApply(t *testing.T) {

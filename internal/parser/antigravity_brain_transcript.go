@@ -160,28 +160,33 @@ type antigravityBrainTranscriptEntry struct {
 // step fields at all, is skipped; the rest of the file still reads.
 func readAntigravityBrainTranscript(
 	path string,
-) ([]antigravityBrainTranscriptEntry, error) {
+) ([]antigravityBrainTranscriptEntry, int, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer f.Close()
 	data, err := io.ReadAll(
 		io.LimitReader(f, maxAntigravityBrainTranscriptBytes+1),
 	)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if int64(len(data)) > maxAntigravityBrainTranscriptBytes {
-		return nil, fmt.Errorf(
+		return nil, 0, fmt.Errorf(
 			"antigravity brain transcript %s exceeds %d-byte cap",
 			path, int64(maxAntigravityBrainTranscriptBytes),
 		)
 	}
 
+	var skipped int
 	var entries []antigravityBrainTranscriptEntry
 	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
+		if nestsTooDeep(line) {
+			skipped++
+			continue
+		}
 		if line == "" || !gjson.Valid(line) {
 			continue
 		}
@@ -211,7 +216,7 @@ func readAntigravityBrainTranscript(
 	sort.SliceStable(entries, func(i, j int) bool {
 		return entries[i].stepIndex < entries[j].stepIndex
 	})
-	return entries, nil
+	return entries, skipped, nil
 }
 
 // antigravityBrainToolCalls reads the tool_calls array of one step. Arguments
@@ -300,18 +305,6 @@ func isAntigravityTimingLine(line string) bool {
 		}
 	}
 	return false
-}
-
-// collectAntigravityBrainTranscriptSteps reads the transcript at path and
-// renders its steps.
-func collectAntigravityBrainTranscriptSteps(
-	path string,
-) ([]antigravityBrainTranscriptStep, error) {
-	entries, err := readAntigravityBrainTranscript(path)
-	if err != nil {
-		return nil, err
-	}
-	return renderAntigravityBrainTranscriptSteps(entries), nil
 }
 
 // renderAntigravityBrainTranscriptSteps renders one step-indexed message per
@@ -408,21 +401,6 @@ func renderAntigravityBrainTranscriptSteps(
 	return steps
 }
 
-// collectAntigravityBrainTranscriptMessages renders one message per logged
-// step, in step order. Ordinals are assigned by the caller's own ordering
-// pass when the messages join a database session.
-func collectAntigravityBrainTranscriptMessages(path string) ([]ParsedMessage, error) {
-	steps, err := collectAntigravityBrainTranscriptSteps(path)
-	if err != nil {
-		return nil, err
-	}
-	messages := make([]ParsedMessage, len(steps))
-	for i, s := range steps {
-		messages[i] = s.msg
-	}
-	return messages, nil
-}
-
 // parseAntigravityBrainTranscriptSession parses a brain transcript that is a
 // session in its own right, which is the case for every conversation whose
 // own stream is encrypted and has no database beside it.
@@ -433,11 +411,14 @@ func parseAntigravityBrainTranscriptSession(
 	if err != nil {
 		return nil, nil, fmt.Errorf("stat %s: %w", path, err)
 	}
-	messages, err := collectAntigravityBrainTranscriptMessages(path)
+	entries, skipped, err := readAntigravityBrainTranscript(path)
 	if err != nil {
 		return nil, nil, err
 	}
-	for i := range messages {
+	steps := renderAntigravityBrainTranscriptSteps(entries)
+	messages := make([]ParsedMessage, len(steps))
+	for i, step := range steps {
+		messages[i] = step.msg
 		messages[i].Ordinal = i
 	}
 
@@ -471,6 +452,7 @@ func parseAntigravityBrainTranscriptSession(
 	}
 
 	sess := &ParsedSession{
+		MalformedLines:   skipped,
 		ID:               antigravityIDPrefix + id,
 		Project:          project,
 		Machine:          machine,

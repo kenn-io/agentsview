@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
@@ -1321,6 +1322,7 @@ func TestVectorPushLazyChunkAttachment(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, [][]string{{"A"}}, src.hashScopes)
 		assert.Zero(t, result.SessionsPushed)
+		assert.Zero(t, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents WHERE session_id = 'A'`))
 	})
 }
 
@@ -2137,6 +2139,175 @@ func TestVectorPushProjectScope(t *testing.T) {
 		 WHERE generation_id = $1 AND session_id = $2`, genID, "beta",
 	).Scan(&betaHash))
 	assert.Equal(t, "hb", betaHash, "beta push state left at its original hash")
+}
+
+func TestPushRemovesVectorsOfSessionMovedOutOfScope(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	seedVectorSessionProject(t, localDB, "mover", "alpha")
+	seedVectorSessionProject(t, localDB, "stays", "alpha")
+	sync.vectorSource = &fakeVectorSource{
+		gen:    storage.VectorGenerationInfo{Fingerprint: "fp-scope", Model: "m", Dimension: 4},
+		hasGen: true,
+		hashes: map[string]string{"mover": "h1", "stays": "h2"},
+		docs: map[string][]storage.VectorPushDoc{
+			"mover": {vdoc("mover", "mover#0", 0, "moved text", "hc1", []float32{1, 0, 0, 0})},
+			"stays": {vdoc("stays", "stays#0", 0, "kept text", "hc2", []float32{0, 1, 0, 0})},
+		},
+	}
+	sync.projects = []string{"alpha"}
+	_, err := sync.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+	genID, _, ok, err := LookupVectorGeneration(t.Context(), pg, "fp-scope")
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	require.NoError(t, localDB.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET project = 'beta', local_modified_at = ? WHERE id = 'mover'`,
+			time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+		return err
+	}))
+	_, err = sync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+
+	for _, table := range []string{"vector_documents", "vector_push_state"} {
+		assert.Zero(t, countRows(t, pg, `SELECT COUNT(*) FROM `+table+` WHERE session_id = 'mover'`), table)
+		assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM `+table+` WHERE session_id = 'stays'`), table)
+	}
+	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genID)))
+}
+
+// A role that may write sessions but not the vector tables still removes
+// sessions that left the filter or the archive, and the result says that their
+// vectors stayed. A later full push by a role that can write them removes them.
+func TestPushWithoutVectorRightsRemovesSessions(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	source := &fakeVectorSource{
+		gen:    storage.VectorGenerationInfo{Fingerprint: "fp-rights", Model: "m", Dimension: 4},
+		hasGen: true,
+		hashes: map[string]string{},
+		docs:   map[string][]storage.VectorPushDoc{},
+	}
+	for _, id := range []string{"moved", "deleted", "dropped", "stays"} {
+		seedVectorSessionProject(t, localDB, id, "alpha")
+		source.hashes[id] = "h-" + id
+		source.docs[id] = []storage.VectorPushDoc{vdoc(id, id+"#0", 0, id, "hc-"+id, []float32{1, 0, 0, 0})}
+	}
+	sync.vectorSource = source
+	sync.projects = []string{"alpha"}
+	_, err := sync.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+
+	sync.pg = openWithoutVectorRights(t, pg)
+	sync.vectorSource = nil
+	pushLeavesVectors := func(full bool, id string) {
+		t.Helper()
+		res, err := sync.Push(t.Context(), full, nil)
+		require.NoError(t, err, id)
+		assert.Equal(t, 1, res.Vectors.SessionsUncleared, id)
+		assert.Zero(t, countRows(t, pg, `SELECT COUNT(*) FROM sessions WHERE id = $1`, id), id)
+		assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents WHERE session_id = $1`, id), id)
+	}
+
+	require.NoError(t, localDB.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `UPDATE sessions SET project = 'beta', local_modified_at = ? WHERE id = 'moved'`,
+			time.Now().UTC().Format("2006-01-02T15:04:05.000Z"))
+		return err
+	}))
+	pushLeavesVectors(false, "moved")
+
+	require.NoError(t, localDB.DeleteSession(t.Context(), "deleted"))
+	pushLeavesVectors(false, "deleted")
+
+	// A parser drop is not a user deletion, so only a full push finds it.
+	_, err = localDB.DeleteParserExcludedSessions(t.Context(), []string{"dropped"})
+	require.NoError(t, err)
+	pushLeavesVectors(true, "dropped")
+
+	sync.pg = pg
+	sync.vectorSource = source
+	// The local index can still hold a session the archive deleted.
+	delete(source.hashes, "dropped")
+	delete(source.docs, "dropped")
+	res, err := sync.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+	assert.Zero(t, res.Vectors.SessionsUncleared)
+	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents`))
+	assert.Equal(t, 1, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents WHERE session_id = 'stays'`))
+}
+
+// openWithoutVectorRights opens the vector push test schema as a new role that
+// may write every table except the vector tables.
+func openWithoutVectorRights(t *testing.T, admin *sql.DB) *sql.DB {
+	t.Helper()
+	const role = "agentsview_no_vector_rights"
+	const password = "agentsview_no_vector_rights_pw"
+	exec := func(statement string) {
+		_, err := admin.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
+	}
+	_, _ = admin.ExecContext(t.Context(), `DROP OWNED BY `+role) // clear grants from an earlier run
+	_, _ = admin.ExecContext(t.Context(), `DROP ROLE IF EXISTS `+role)
+	exec(`CREATE ROLE ` + role + ` LOGIN PASSWORD '` + password + `'`)
+	t.Cleanup(func() {
+		ctx := context.WithoutCancel(t.Context())
+		_, _ = admin.ExecContext(ctx, `DROP OWNED BY `+role)
+		_, _ = admin.ExecContext(ctx, `DROP ROLE IF EXISTS `+role)
+	})
+	exec(`GRANT USAGE ON SCHEMA ` + vectorPushTestSchema + ` TO ` + role)
+	exec(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ` + vectorPushTestSchema + ` TO ` + role)
+	exec(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ` + vectorPushTestSchema + ` TO ` + role)
+	exec(`REVOKE ALL ON vector_generations, vector_generation_machines, vector_documents, vector_push_state FROM ` + role)
+
+	restrictedURL, err := url.Parse(testPGSchemaURL(t, vectorPushTestSchema))
+	require.NoError(t, err)
+	restrictedURL.User = url.UserPassword(role, password)
+	restricted, err := Open(t.Context(), restrictedURL.String(), vectorPushTestSchema, true)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = restricted.Close() })
+	return restricted
+}
+
+// Vectors whose PostgreSQL session is already gone are stale even when the
+// local session is outside the filter, with or without local embeddings.
+func TestVectorPushFilteredEvictsVectorsWithoutSession(t *testing.T) {
+	t.Parallel()
+	sync, localDB, pg := newVectorPushTestSync(t)
+	fake := &fakeVectorSource{
+		gen:    storage.VectorGenerationInfo{Fingerprint: "fp-left", Model: "m", Dimension: 4},
+		hasGen: true,
+		hashes: map[string]string{},
+		docs:   map[string][]storage.VectorPushDoc{},
+	}
+	for id, project := range map[string]string{
+		"embedded": "beta", "unembedded": "beta", "present": "beta", "stays": "alpha",
+	} {
+		seedVectorSessionProject(t, localDB, id, project)
+		fake.hashes[id] = "h-" + id
+		fake.docs[id] = []storage.VectorPushDoc{vdoc(id, id+"#0", 0, id, "hc-"+id, []float32{1, 0, 0, 0})}
+	}
+	sync.vectorSource = fake
+	_, err := sync.Push(t.Context(), false, nil)
+	require.NoError(t, err)
+	_, err = pg.ExecContext(t.Context(), `DELETE FROM sessions WHERE id IN ('embedded', 'unembedded')`)
+	require.NoError(t, err)
+	delete(fake.hashes, "unembedded")
+	delete(fake.docs, "unembedded")
+
+	sync.projects = []string{"alpha"}
+	res, err := sync.Push(t.Context(), true, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 2, res.Vectors.SessionsEvicted)
+
+	genID, _, ok, err := LookupVectorGeneration(t.Context(), pg, "fp-left")
+	require.NoError(t, err)
+	require.True(t, ok)
+	for id, want := range map[string]int{"embedded": 0, "unembedded": 0, "present": 1, "stays": 1} {
+		assert.Equal(t, want, countRows(t, pg, `SELECT COUNT(*) FROM vector_documents WHERE session_id = $1`, id), id)
+		assert.Equal(t, want, countRows(t, pg, `SELECT COUNT(*) FROM vector_push_state WHERE session_id = $1`, id), id)
+		assert.Equal(t, want, countRows(t, pg, `SELECT COUNT(*) FROM `+vectorChunkTable(genID)+` WHERE doc_key = $1`, id+"#0"), id)
+	}
 }
 
 // TestVectorPushLocalProjectMoveOutOfScope pins that filtered pushes scope

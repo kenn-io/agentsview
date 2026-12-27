@@ -1,61 +1,62 @@
-package db
+package db_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func resetClassifierPatterns() {
-	SetUserAutomationPrefixes(nil)
-	SetUserAutomationSubstrings(nil)
-	SetUserAutomationExactMatches(nil)
+	db.SetUserAutomationPrefixes(nil)
+	db.SetUserAutomationSubstrings(nil)
+	db.SetUserAutomationExactMatches(nil)
 }
 
 func TestClassifierHashStable(t *testing.T) {
 	t.Cleanup(resetClassifierPatterns)
-	SetUserAutomationPrefixes([]string{"foo", "bar"})
-	a := ClassifierHash()
-	b := ClassifierHash()
+	db.SetUserAutomationPrefixes([]string{"foo", "bar"})
+	a := db.ClassifierHash()
+	b := db.ClassifierHash()
 	assert.Equal(t, a, b, "hash unstable")
 }
 
 func TestClassifierHashChangesWithUserPrefixes(t *testing.T) {
 	t.Cleanup(resetClassifierPatterns)
 	resetClassifierPatterns()
-	base := ClassifierHash()
-	SetUserAutomationPrefixes([]string{"You are analyzing an essay"})
-	with := ClassifierHash()
+	base := db.ClassifierHash()
+	db.SetUserAutomationPrefixes([]string{"You are analyzing an essay"})
+	with := db.ClassifierHash()
 	assert.NotEqual(t, base, with,
 		"hash did not change when user prefixes changed")
 }
 
 func TestClassifierHashChangesWithUserSubstrings(t *testing.T) {
 	t.Cleanup(resetClassifierPatterns)
-	SetUserAutomationSubstrings(nil)
-	base := ClassifierHash()
-	SetUserAutomationSubstrings([]string{"embedded marker"})
-	with := ClassifierHash()
+	db.SetUserAutomationSubstrings(nil)
+	base := db.ClassifierHash()
+	db.SetUserAutomationSubstrings([]string{"embedded marker"})
+	with := db.ClassifierHash()
 	assert.NotEqual(t, base, with,
 		"hash did not change when user substrings changed")
 }
 
 func TestClassifierHashChangesWithUserExactMatches(t *testing.T) {
 	t.Cleanup(resetClassifierPatterns)
-	SetUserAutomationExactMatches(nil)
-	base := ClassifierHash()
-	SetUserAutomationExactMatches([]string{"Give a one-word answer: YES"})
-	with := ClassifierHash()
+	db.SetUserAutomationExactMatches(nil)
+	base := db.ClassifierHash()
+	db.SetUserAutomationExactMatches([]string{"Give a one-word answer: YES"})
+	with := db.ClassifierHash()
 	assert.NotEqual(t, base, with,
 		"hash did not change when user exact matches changed")
 }
 
 func TestClassifierHashOrderIndependent(t *testing.T) {
 	t.Cleanup(resetClassifierPatterns)
-	SetUserAutomationPrefixes([]string{"alpha", "beta", "gamma"})
-	a := ClassifierHash()
-	SetUserAutomationPrefixes([]string{"gamma", "alpha", "beta"})
-	b := ClassifierHash()
+	db.SetUserAutomationPrefixes([]string{"alpha", "beta", "gamma"})
+	a := db.ClassifierHash()
+	db.SetUserAutomationPrefixes([]string{"gamma", "alpha", "beta"})
+	b := db.ClassifierHash()
 	assert.Equal(t, a, b, "hash not order-independent")
 }
 
@@ -64,10 +65,10 @@ func TestClassifierHashOrderIndependent(t *testing.T) {
 // because the tag prefix was dropped from the encoding.
 func TestClassifierHashTagSeparation(t *testing.T) {
 	t.Cleanup(resetClassifierPatterns)
-	SetUserAutomationPrefixes([]string{"Warmup"})
-	got := ClassifierHash()
+	db.SetUserAutomationPrefixes([]string{"Warmup"})
+	got := db.ClassifierHash()
 	resetClassifierPatterns()
-	bareBuiltins := ClassifierHash()
+	bareBuiltins := db.ClassifierHash()
 	assert.NotEqual(t, got, bareBuiltins,
 		"user prefix 'Warmup' collided with built-in exact-match 'Warmup'")
 }
@@ -75,16 +76,16 @@ func TestClassifierHashTagSeparation(t *testing.T) {
 func TestClassifierHashSeparatesUserCategories(t *testing.T) {
 	t.Cleanup(resetClassifierPatterns)
 
-	SetUserAutomationPrefixes([]string{"You are analyzing an essay"})
-	prefixHash := ClassifierHash()
+	db.SetUserAutomationPrefixes([]string{"You are analyzing an essay"})
+	prefixHash := db.ClassifierHash()
 
 	resetClassifierPatterns()
-	SetUserAutomationSubstrings([]string{"You are analyzing an essay"})
-	substringHash := ClassifierHash()
+	db.SetUserAutomationSubstrings([]string{"You are analyzing an essay"})
+	substringHash := db.ClassifierHash()
 
 	resetClassifierPatterns()
-	SetUserAutomationExactMatches([]string{"You are analyzing an essay"})
-	exactHash := ClassifierHash()
+	db.SetUserAutomationExactMatches([]string{"You are analyzing an essay"})
+	exactHash := db.ClassifierHash()
 
 	assert.NotEqual(t, prefixHash, substringHash)
 	assert.NotEqual(t, prefixHash, exactHash)

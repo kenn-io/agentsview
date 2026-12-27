@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 // TestSyncAllScopedUpgradeBatchesInPlaceUpdates verifies that a scoped upgrade
@@ -108,6 +109,54 @@ func TestSyncAllScopedUpgradeBatchesInPlaceUpdates(t *testing.T) {
 
 	assert.Equal(t, rowidsBefore, readMessageRowIDs(),
 		"in-place diff during scoped upgrade should preserve message rowids")
+}
+
+// TestSyncAllForceParseAfterCacheBatchesRemoteImport verifies that the forced
+// full pass behind a first remote import commits its sessions together, not in
+// several transactions per session.
+func TestSyncAllForceParseAfterCacheBatchesRemoteImport(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	claudeRoot := t.TempDir()
+	projectDir := filepath.Join(claudeRoot, "-tmp-sample-proj")
+	require.NoError(t, os.MkdirAll(projectDir, 0o700))
+
+	const sessionCount = 4
+	var wantIDs []string
+	for i := range sessionCount {
+		uuid := fmt.Sprintf("22222222-3333-4444-8555-%012d", i+1)
+		body := testjsonl.JoinJSONL(
+			testjsonl.ClaudeUserWithSessionIDJSON("Check the report", "2026-08-01T10:00:00Z", uuid),
+			testjsonl.ClaudeAssistantJSON("Checked the report", "2026-08-01T10:00:01Z"),
+		)
+		require.NoError(t, os.WriteFile(filepath.Join(projectDir, uuid+".jsonl"), []byte(body), 0o600))
+		wantIDs = append(wantIDs, "buildhost~"+uuid)
+	}
+
+	database := openTestDB(t)
+	engine := NewEngine(ctx, database, EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentClaude: {claudeRoot},
+		},
+		Machine:  "buildhost",
+		IDPrefix: "buildhost~",
+	})
+	t.Cleanup(engine.Close)
+
+	stats := engine.SyncAllForceParseAfterCache(ctx, nil)
+	require.Zero(t, stats.Failed)
+	assert.Equal(t, sessionCount, stats.Synced)
+	assert.Equal(t, int64(1), engine.phaseStats.Batches.Load())
+	assert.Equal(t, int64(sessionCount), engine.phaseStats.BatchedWrites.Load())
+
+	for _, id := range wantIDs {
+		messages, err := database.GetAllMessages(ctx, id)
+		require.NoError(t, err)
+		require.Len(t, messages, 2, id)
+		assert.Equal(t, "Check the report", messages[0].Content)
+		assert.Equal(t, "Checked the report", messages[1].Content)
+	}
 }
 
 func TestWriteBatchBulkIsolatesPrepareErrorsAndCommitsPriorWrites(t *testing.T) {

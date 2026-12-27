@@ -19,6 +19,7 @@ import (
 	gosync "sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -200,7 +201,8 @@ func (metrics *reconciliationRuntimeMetrics) snapshot(
 func isIntentionalSessionSkip(err error) bool {
 	return errors.Is(err, db.ErrSessionExcluded) ||
 		errors.Is(err, db.ErrSessionTrashed) ||
-		errors.Is(err, db.ErrSessionPushConflict)
+		errors.Is(err, db.ErrSessionPushConflict) ||
+		errors.Is(err, db.ErrLongerCopyStored)
 }
 
 // Emitter is notified after a sync pass writes data. Implementations
@@ -389,6 +391,9 @@ type Engine struct {
 	// During a resync/rebuild it points at the original DB while
 	// e.db points at the fresh one; nil means e.db is the archive.
 	archiveStore db.Store
+	// longerArchived collects the IDs of sessions that a rebuild wrote from a
+	// shorter copy than the archived one; see restoreLongerCopies.
+	longerArchived *gosync.Map
 	// archiveRebuildIndex snapshots source ownership in the original archive
 	// for one rebuild; nil outside a rebuild, where e.db is queried instead.
 	archiveRebuildIndex *archiveRebuildIndex
@@ -476,8 +481,8 @@ type Engine struct {
 	// archive audit sets it to catch same-stat in-place rewrites that
 	// append-trust would otherwise keep stale.
 	checkpointAudit atomic.Bool
-	// soleArchiveWriter permits a pass-start freshness snapshot while startup
-	// holds the archive write lock and no other archive writer can run.
+	// soleArchiveWriter permits a pass-start freshness snapshot while the engine
+	// has exclusive write access to the archive.
 	soleArchiveWriter atomic.Bool
 	// idPrefix and pathRewriter support remote sync:
 	// prefix all session IDs to avoid collisions, rewrite
@@ -1621,8 +1626,8 @@ func (e *Engine) Machine() string {
 	return e.machine
 }
 
-// SetSoleArchiveWriter permits a pass-start snapshot while the startup worker
-// owns the archive write lock and the daemon has not opened the archive.
+// SetSoleArchiveWriter permits a pass-start snapshot while the caller
+// owns the archive write lock and no other writer can run.
 func (e *Engine) SetSoleArchiveWriter(enabled bool) { e.soleArchiveWriter.Store(enabled) }
 
 // SetCheckpointAudit enables or disables the checkpoint-bypassing content
@@ -1653,10 +1658,11 @@ func (j *syncJob) containerResultPath() string {
 	return j.path
 }
 
-const (
-	reconciliationRetryPathLimit     = 256
-	reconciliationRetryPathByteLimit = 64 * 1024
-)
+const reconciliationRetryPathLimit = 256
+
+// reconciliationRetryPathByteLimit is a variable so tests can cross it with a
+// short path.
+var reconciliationRetryPathByteLimit = 64 * 1024
 
 func reconciliationRetryPathBytes(paths []string) int {
 	bytes := 0
@@ -5649,7 +5655,9 @@ func (e *Engine) streamReconciliationCandidates(
 	containerListsWatermarkOnly := e.sqliteContainerListsWatermarkOnly(
 		preContainerStates,
 	)
+	state := handoffPassFrom(ctx)
 	for _, plan := range plans {
+		writes := parser.ReconciliationCacheWrites(ctx)
 		agent := plan.agent
 		if plan.err != nil {
 			failures++
@@ -5755,6 +5763,13 @@ func (e *Engine) streamReconciliationCandidates(
 				}
 			}
 			err = discover(ctx, func(source parser.SourceRef) error {
+				// A handoff empties the pass cache. Aider, Visual Studio
+				// Copilot, and other providers fill it while listing and read
+				// it back before they finish, so emptying it mid-listing loses
+				// conversations or renumbers them.
+				if canHandoffLive(ctx, state) && parser.ReconciliationCacheWrites(ctx) == writes && e.handoffLive(ctx) {
+					writes = parser.ReconciliationCacheWrites(ctx)
+				}
 				emitted = true
 				candidate, ok := e.reconciliationCandidate(ctx,
 					provider, source, rankingRoots, watchRoots,
@@ -7223,13 +7238,15 @@ func (e *Engine) syncAllLocked(
 		ctx = e.withSourceFreshnessSnapshot(ctx, all)
 	}
 	ctx = e.withStorageGateSnapshot(ctx, all)
-	// Promote pending scoped upgrades (CLI or startup) and sole-writer startup
-	// passes (soleArchiveWriter is only set for startup worker runs) to batched
+	// Promote pending scoped upgrades (CLI or startup), sole-writer
+	// passes (startup or first import), and forced
+	// full passes, such as the first import from a remote host, to batched
 	// writes. WriteSessionBatchContext isolates per-session SQL errors via
 	// savepoints, and writeBatchBulkWithOutcomeContext isolates per-session
 	// preparation failures.
+	fullPass := since.IsZero() && scope == nil
 	if writeMode == syncWriteDefault &&
-		(pendingUpgrade || (since.IsZero() && scope == nil && e.soleArchiveWriter.Load())) {
+		(pendingUpgrade || (fullPass && (e.soleArchiveWriter.Load() || e.forceFullParse))) {
 		writeMode = syncWriteBatched
 	}
 	options := collectAndBatchOptions{skipVanishedSources: ctx.Value(startupReconciliationKey{}) == true || pendingUpgrade}
@@ -8475,7 +8492,13 @@ func (e *Engine) syncProviderDBBacked(
 			}
 		}
 		if cached != nil {
-			_, version, active, found := cached.after.State(string(agent), e.effectiveSourcePath(providerDiscoveredPath(source)))
+			path := e.effectiveSourcePath(providerDiscoveredPath(source))
+			_, version, active, found := cached.after.State(string(agent), path)
+			if !utf8.ValidString(path) {
+				// The snapshot leaves such a path out.
+				_, version, _, _, found = e.db.GetSourceRepairStateByAgentPath(ctx, path, string(agent))
+				active = found
+			}
 			if found && active && version >= db.CurrentDataVersion() {
 				return queueBaseline(source)
 			}
@@ -12735,6 +12758,9 @@ func (e *Engine) writeBatchWithOutcomeContext(
 			case sessionWriteOK, sessionWritePreserved:
 			case sessionWriteCwdFiltered:
 				outcome.cwdFiltered++
+			case sessionWriteLongerCopyKept:
+				outcome.resolved[i] = true
+				e.cacheLongerCopyKept(pw)
 			case sessionWritePreservedNeedsFullReparse:
 				if err := e.markPreservedTruncatedClaudeForFullReparse(
 					ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
@@ -12973,6 +12999,7 @@ const (
 	sessionWritePreserved
 	sessionWritePreservedNeedsFullReparse
 	sessionWriteCwdFiltered
+	sessionWriteLongerCopyKept
 )
 
 func (e *Engine) prepareSessionWrite(
@@ -13041,6 +13068,15 @@ func (e *Engine) prepareSessionNormalizedWithObserverContext(
 	s, msgs := candidate.Session, candidate.Messages
 	if err := e.applyRemoteRewritesContext(ctx, &s, msgs); err != nil {
 		return preparedSessionWrite{}, sessionWritePreserved, err
+	}
+	if appendOnlyTranscripts(pw.sess.Agent) {
+		kept, err := e.keepLongerCopy(ctx, &s)
+		if err != nil {
+			return preparedSessionWrite{}, sessionWritePreserved, err
+		}
+		if kept {
+			return preparedSessionWrite{}, sessionWriteLongerCopyKept, nil
+		}
 	}
 	if e.archiveSessionPolicy != nil {
 		keep, err := e.archiveSessionPolicy(ctx, &s, pw.sess.ID)
@@ -13530,14 +13566,17 @@ func (e *Engine) reconcileProviderHistoryContext(
 				}
 			}
 		case parser.AgentVSCopilot:
-			stored, err := e.db.GetSessionFull(
-				ctx, candidate.Session.ID,
-			)
-			if err == nil && stored != nil {
-				messages, messagesErr := e.db.GetAllMessages(
-					ctx, candidate.Session.ID,
-				)
-				if messagesErr == nil && len(messages) > 0 {
+			store := e.historyStore()
+			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
+			if err != nil {
+				return ingest.HistoryResult{}, err
+			}
+			if stored != nil {
+				messages, err := store.GetAllMessages(ctx, candidate.Session.ID)
+				if err != nil {
+					return ingest.HistoryResult{}, err
+				}
+				if len(messages) > 0 {
 					prior = &ingest.PriorSession{
 						Session: *stored, Messages: messages,
 					}
@@ -14085,6 +14124,9 @@ func (e *Engine) writeBatchBulkWithOutcomeContext(
 				case sessionWriteOK, sessionWritePreserved:
 				case sessionWriteCwdFiltered:
 					outcome.cwdFiltered++
+				case sessionWriteLongerCopyKept:
+					outcome.resolved[pendingIndex] = true
+					e.cacheLongerCopyKept(pw)
 				case sessionWritePreservedNeedsFullReparse:
 					if err := e.markPreservedTruncatedClaudeForFullReparse(
 						ctx, applyIDPrefixToID(e.idPrefix, pw.sess.ID),
@@ -14174,6 +14216,8 @@ func revisesEarlierMessages(agent parser.AgentType) bool {
 		parser.AgentGemini, parser.AgentPi, parser.AgentOMP, parser.AgentOMO,
 		parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentQwen,
 		parser.AgentZencoder, parser.AgentKimi, parser.AgentIflow, parser.AgentAmp,
+		parser.AgentQClaw, parser.AgentHermes, parser.AgentDeepSeekTUI,
+		parser.AgentPositAssistant, parser.AgentOpenHands,
 	}, agent)
 }
 

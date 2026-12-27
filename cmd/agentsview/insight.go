@@ -313,10 +313,11 @@ func doInsightRequest(
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		responseBody, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
-		return nil, &insightHTTPError{
-			status: resp.StatusCode,
-			err:    errors.New(daemonErrorMessage(resp.StatusCode, responseBody)),
+		err := errors.New(daemonErrorMessage(resp.StatusCode, responseBody))
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnprocessableEntity {
+			err = cliValidationError(err, "")
 		}
+		return nil, &insightHTTPError{status: resp.StatusCode, err: err}
 	}
 	return resp, nil
 }
