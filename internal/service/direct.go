@@ -624,10 +624,14 @@ func (b *directBackend) ToolCalls(
 		if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
 			continue
 		}
-		seen := make(map[string]int, len(m.ToolCalls))
+		// A patch over several files is stored as one row per file. The rows share
+		// an ID and a tool name; a shared ID alone can join different tools.
+		type callKey struct{ id, name string }
+		seen := make(map[callKey]int, len(m.ToolCalls))
 		for pos, tc := range m.ToolCalls {
 			if tc.ToolUseID != "" {
-				if idx, dup := seen[tc.ToolUseID]; dup {
+				key := callKey{tc.ToolUseID, tc.ToolName}
+				if idx, dup := seen[key]; dup {
 					if out[idx].InputJSON == "" && tc.InputJSON != "" {
 						out[idx].InputJSON = tc.InputJSON
 					}
@@ -644,7 +648,7 @@ func (b *directBackend) ToolCalls(
 					}
 					continue
 				}
-				seen[tc.ToolUseID] = len(out)
+				seen[key] = len(out)
 			}
 			storedPos := pos
 			out = append(out, ToolCall{

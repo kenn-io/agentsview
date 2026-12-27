@@ -280,7 +280,7 @@ func toolCallLimit(in toolCallsIn) int {
 }
 
 // storedToolCallMatches verifies that stored matches tc, accounting for
-// multi-file rows deduplicated by tool_use_id within the same message.
+// multi-file rows deduplicated by tool_use_id and tool name within the message.
 func storedToolCallMatches(m db.Message, stored db.ToolCall, tc service.ToolCall) bool {
 	if m.Timestamp != tc.Timestamp || stored.ToolUseID != tc.ToolUseID {
 		return false
@@ -294,16 +294,16 @@ func storedToolCallMatches(m db.Message, stored db.ToolCall, tc service.ToolCall
 			stored.ResultContentLength == tc.ResultLength
 	}
 	var (
-		matched     bool
-		toolName    string
-		category    string
-		inputJSON   string
-		skillName   string
-		subagentID  string
-		resultLen   int
+		matched    bool
+		toolName   string
+		category   string
+		inputJSON  string
+		skillName  string
+		subagentID string
+		resultLen  int
 	)
 	for _, row := range m.ToolCalls {
-		if row.ToolUseID != stored.ToolUseID {
+		if row.ToolUseID != stored.ToolUseID || row.ToolName != stored.ToolName {
 			continue
 		}
 		if !matched {

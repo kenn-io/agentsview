@@ -778,6 +778,7 @@ func TestDirectBackend_ToolCalls_DeduplicatesMultiFileToolUseID(t *testing.T) {
 			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "call_patch_1", FilePath: "b.go", InputJSON: patchInput, ResultContentLength: 12},
 			{ToolName: "apply_patch", Category: "Edit", ToolUseID: "call_patch_1", FilePath: "c.go", InputJSON: patchInput, ResultContentLength: 12},
 			{ToolName: "Bash", Category: "Bash", ToolUseID: "call_bash_1", InputJSON: `{"command":"go test ./..."}`, ResultContentLength: 40},
+			{ToolName: "Read", Category: "Read", ToolUseID: "call_bash_1", FilePath: "w.go", ResultContentLength: 80},
 			{ToolName: "Read", Category: "Read", ToolUseID: "", FilePath: "x.go"},
 			{ToolName: "Read", Category: "Read", ToolUseID: "", FilePath: "y.go"},
 		},
@@ -790,14 +791,16 @@ func TestDirectBackend_ToolCalls_DeduplicatesMultiFileToolUseID(t *testing.T) {
 	list, err := direct.ToolCalls(t.Context(), sid)
 	require.NoError(t, err)
 	require.NotNil(t, list)
-	assert.Equal(t, 4, list.Count)
-	require.Len(t, list.ToolCalls, 4)
+	assert.Equal(t, 5, list.Count)
+	require.Len(t, list.ToolCalls, 5)
 	assert.Equal(t, "call_patch_1", list.ToolCalls[0].ToolUseID)
 	assert.Equal(t, "apply_patch", list.ToolCalls[0].ToolName)
 	assert.Equal(t, "call_bash_1", list.ToolCalls[1].ToolUseID)
 	assert.Equal(t, "Bash", list.ToolCalls[1].ToolName)
-	assert.Empty(t, list.ToolCalls[2].ToolUseID)
+	assert.Equal(t, 40, list.ToolCalls[1].ResultLength)
+	assert.Equal(t, "Read", list.ToolCalls[2].ToolName)
 	assert.Empty(t, list.ToolCalls[3].ToolUseID)
+	assert.Empty(t, list.ToolCalls[4].ToolUseID)
 }
 
 func TestHTTPBackend_Sync_ReadOnly(t *testing.T) {
