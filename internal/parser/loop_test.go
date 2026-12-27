@@ -158,6 +158,7 @@ func TestCodexDeepArguments(t *testing.T) {
 	)
 	_, msgs := runCodexParserTest(t, "deep.jsonl", content, false)
 	require.Len(t, msgs, 3)
+	assert.Contains(t, msgs[1].Content, "$ [[[[")
 	require.Len(t, msgs[1].ToolCalls, 1)
 	_, ok := toolUseBlock("exec_command", msgs[1].ToolCalls[0].InputJSON)
 	assert.False(t, ok)
