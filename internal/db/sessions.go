@@ -3859,6 +3859,8 @@ type IncrementalSessionUpdate struct {
 	SubagentLinks            []ToolCallSubagentLink
 	ToolCallResultUpdates    []ToolCallResultUpdate
 	MessageTokenUsageUpdates []MessageTokenUsageUpdate
+	// SessionTotal replaces the session's recorded total; nil keeps it.
+	SessionTotal *SessionUsageTotal
 	// Checkpoint/CheckpointBlobs are the machine-local parser checkpoint
 	// metadata and lazy payload to persist in the same transaction as this
 	// delta. nil keeps any existing checkpoint.

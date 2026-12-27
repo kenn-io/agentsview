@@ -488,6 +488,18 @@ checks cheaply, over the parsed messages and before any store read, whether
 anything is flagged before loading the archived session. Rebuilds read the old
 archive, and S3 Claude sessions follow the same rule.
 
+### Whole-transcript rewrites
+
+A Claude reparse saves the whole transcript through `writeOneSessionBatchTx`,
+even when only one message is new. `planSessionMessageRewrite` keeps each stored
+row that still holds the same message at the same ordinal and rewrites the rows
+from the first one that differs. Keep it that way: every rewritten message
+updates several search and usage indexes, so rewriting a long session for one
+new message costs hundreds of megabytes of writes and blocks other saves.
+`BenchmarkRereadSessionBatch` measures this. When a pinned message must be
+rewritten or its text changes, the save replaces the whole session, because that
+path moves the pin or keeps a copy in Trash.
+
 ### Claude truncated rewrites
 
 When a Claude-format `.jsonl` reparse reports `IsTruncated` (a non-empty invalid
@@ -1010,9 +1022,11 @@ session's usage rows, and with `subagent_scope = 'included'` its subagents'
 rows, so no usage, cost, or rollup query reads it. Session usage loads it as
 `SessionTotal` beside the computed totals.
 
-- Only full-parse writes replace it: `SessionBatchWrite.ReplaceSessionTotal` and
-  the staged paths that call `ReplaceSessionUsageTotal`. Other batch writes
-  (repairs, replacements, artifact imports) leave it unchanged.
+- Full-parse writes replace it: `SessionBatchWrite.ReplaceSessionTotal` and the
+  staged paths that call `ReplaceSessionUsageTotal`. An append replaces it
+  only when the new lines record a total
+  (`IncrementalSessionUpdate.SessionTotal`). Other batch writes (repairs,
+  replacements, artifact imports) leave it unchanged.
 - Rebuilds copy it for retained orphan sessions. Artifact exports do not carry
   it yet, so a session imported from artifacts has none.
 - Every backend stores `db.SessionUsageTotalColumns` and pushes on

@@ -720,7 +720,7 @@ func TestClaudeIncrementalStoredIdentityAppendStaysIncremental(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	msgs, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
+	msgs, _, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
 		path, info.Size(), claudeIncrementalScan{
 			startOrdinal:  1,
 			lastEntryUUID: "u1",
@@ -770,7 +770,7 @@ func TestClaudeIncrementalNewIdentityFieldStillEscalates(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	_, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
+	_, _, _, _, _, parseErr := claudeParseSessionFrom(t.Context(),
 		path, info.Size(), claudeIncrementalScan{
 			startOrdinal:  1,
 			lastEntryUUID: "u1",

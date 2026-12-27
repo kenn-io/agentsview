@@ -2106,6 +2106,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if err != nil {
 		return false, err
 	}
+	if update.SessionTotal != nil {
+		if err := replaceSessionUsageTotalTx(tx, sessionID, update.SessionTotal, true); err != nil {
+			return false, err
+		}
+	}
 	if update.Checkpoint != nil && update.CheckpointBlobs != nil {
 		if err := db.upsertParserCheckpointTx(
 			ctx, tx, *update.Checkpoint, *update.CheckpointBlobs,
