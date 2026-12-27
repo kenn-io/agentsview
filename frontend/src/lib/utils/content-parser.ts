@@ -72,17 +72,13 @@ function foldedXmlMatches(text: string): Match[] {
   return [];
 }
 
-/**
- * Separates T3 Code's instruction blocks from the message sent with them.
- * Text without them comes back unchanged.
- */
+/** Splits off T3 Code's instructions; only that layout wraps the request in <user_request>. */
 export function splitHarnessFolds(text: string): { blocks: ContentSegment[]; text: string } {
   const folds = foldedXmlMatches(text);
   if (folds.length === 0) return { blocks: [], text };
   let rest = text;
   for (const fold of [...folds].reverse()) rest = rest.slice(0, fold.start) + rest.slice(fold.end);
   rest = rest.replace(/^\s*\n/, "").trimEnd();
-  // Only the t3_code_instructions layout wraps the request; Muse text may quote the tags.
   if (folds[0]!.segment.label === T3_HEAD[0]) {
     rest = rest.replace(/^<user_request>\r?\n|\r?\n<\/user_request>$/g, "");
   }
