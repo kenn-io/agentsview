@@ -15,11 +15,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
+	"go.kenn.io/kit/tui/termtext"
 )
 
 func TestSessionSearchFlagValidation(t *testing.T) {
@@ -721,7 +721,7 @@ func TestPrintContentMatchesTableWideRunesAlign(t *testing.T) {
 	col := func(line string) int {
 		i := strings.Index(line, "message")
 		require.GreaterOrEqual(t, i, 0)
-		return runewidth.StringWidth(line[:i])
+		return termtext.DisplayWidth(line[:i])
 	}
 	assert.Equal(t, col(lines[1]), col(lines[2]),
 		"LOCATION starts at the same display column despite wide runes")
@@ -745,7 +745,7 @@ func TestPrintContentMatchesTableWideSnippetBudget(t *testing.T) {
 	require.NoError(t, printContentMatchesTable(&buf, res, width, renderNow))
 	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 	require.Len(t, lines, 2)
-	assert.LessOrEqual(t, runewidth.StringWidth(lines[1]), width,
+	assert.LessOrEqual(t, termtext.DisplayWidth(lines[1]), width,
 		"row fits the terminal in display cells")
 	assert.True(t, strings.HasSuffix(lines[1], "…"))
 }

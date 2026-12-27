@@ -11,6 +11,7 @@ export function summaryForDateRange(
 ): UsageSummaryResponse {
   const daily = summary.daily.filter((day) => day.date >= from && day.date <= to);
   const projectTotals = new Map<string, UsageSummaryResponse["projectTotals"][number]>();
+  const unpriced = new Set<string>();
   const modelTotals = new Map<string, UsageSummaryResponse["modelTotals"][number]>();
   const agentTotals = new Map<string, UsageSummaryResponse["agentTotals"][number]>();
   const branchTotals = new Map<string, UsageSummaryResponse["branchTotals"][number]>();
@@ -37,6 +38,7 @@ export function summaryForDateRange(
         cacheReadTokens: 0,
         cost: { microdollars: 0 },
       };
+      if (item.unpriced) total.unpriced = true;
       total.inputTokens += item.inputTokens;
       total.outputTokens += item.outputTokens;
       total.cacheCreationTokens += item.cacheCreationTokens;
@@ -45,7 +47,9 @@ export function summaryForDateRange(
       projectTotals.set(item.project_key, total);
     }
 
+    for (const model of day.unpricedModels ?? []) unpriced.add(model);
     for (const item of day.modelBreakdowns ?? []) {
+      if (item.unpriced && !day.unpricedModels) unpriced.add(item.modelName);
       const total = modelTotals.get(item.modelName) ?? {
         model: item.modelName,
         inputTokens: 0,
@@ -71,6 +75,7 @@ export function summaryForDateRange(
         cacheReadTokens: 0,
         cost: { microdollars: 0 },
       };
+      if (item.unpriced) total.unpriced = true;
       total.inputTokens += item.inputTokens;
       total.outputTokens += item.outputTokens;
       total.cacheCreationTokens += item.cacheCreationTokens;
@@ -93,6 +98,7 @@ export function summaryForDateRange(
         cacheReadTokens: 0,
         cost: { microdollars: 0 },
       };
+      if (item.unpriced) total.unpriced = true;
       total.inputTokens += item.inputTokens;
       total.outputTokens += item.outputTokens;
       total.cacheCreationTokens += item.cacheCreationTokens;
@@ -126,6 +132,7 @@ export function summaryForDateRange(
 
   return {
     ...summary,
+    unpricedModels: unpriced.size ? [...unpriced].sort() : undefined,
     from,
     to,
     daily,

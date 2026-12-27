@@ -1802,6 +1802,21 @@ func TestParseClaudeSession_ResolvesPersistedToolResultOutput(
 	assert.Equal(t, fullOutput, got.DecodedContent())
 }
 
+func TestReadPersistedToolResultTextKeepsCharacterAtCapWhole(t *testing.T) {
+	t.Parallel()
+
+	resultPath := filepath.Join(t.TempDir(), "accent.txt")
+	require.NoError(t, os.WriteFile(resultPath, []byte("aaae\u0301 tail"), 0o644))
+	f, err := os.Open(resultPath)
+	require.NoError(t, err)
+	defer f.Close()
+
+	got, ok, err := readPersistedToolResultText(t.Context(), f, 4, 4)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "aaa"+persistedToolResultTruncatedSuffix, got)
+}
+
 func TestReadClaudePersistedToolResultTruncatesOversizedFile(
 	t *testing.T,
 ) {

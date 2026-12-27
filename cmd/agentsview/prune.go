@@ -266,7 +266,7 @@ func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) {
 	fmt.Fprintln(w, "\nBy project:")
 	for _, proj := range projects {
 		count := byProject[proj]
-		fmt.Fprintf(w, "  %-40s %d\n", proj, count)
+		fmt.Fprintf(w, "  %s %d\n", padCell(proj, 40), count)
 	}
 }
 

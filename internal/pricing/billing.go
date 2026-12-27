@@ -33,5 +33,7 @@ func BillingPolicyFor(providerID string) (BillingPolicy, bool) {
 // BillingPolicyVersion identifies the policy in internal cache identities.
 func BillingPolicyVersion() string { return positAssistantPolicy.Version }
 
+const AnthropicFastProviderID = "anthropic-fast"
+
 // OpenAIPriorityProviderID identifies Codex sessions using OpenAI's priority tier.
 const OpenAIPriorityProviderID = "openai-priority"

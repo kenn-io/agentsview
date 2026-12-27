@@ -159,7 +159,7 @@ func (db *DB) lookupAnchorMetaChunk(
 		"SELECT r.session_id, r.ordinal, " +
 		"s.relationship_type, COALESCE(s.parent_session_id,''), s.machine, COALESCE(s.display_name, s.session_name), " +
 		"m.role, m.is_sidechain, m.is_system, " +
-		"CASE WHEN m.is_system = 0 AND " +
+		"CASE WHEN m.is_system = 0 AND " + DialoguePredicate("m") + " AND " +
 		SystemPrefixSQL("m.content", "m.role") + " THEN 1 ELSE 0 END " +
 		"FROM refs r " +
 		"JOIN sessions s ON s.id = r.session_id " +

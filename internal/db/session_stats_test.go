@@ -3477,6 +3477,21 @@ func TestGetSessionStats_ArchiveOnlySkipsHostOutcomes(t *testing.T) {
 	assert.Nil(t, archived.OutcomeStats)
 }
 
+func TestGetSessionStats_QwenRequests(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	insertSessionFixture(t, d, sessionFixture{id: "qwen:turn", agent: "qwen", userMsgs: 3, startedAt: hoursAgo(1)})
+	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "qwen:turn", []UsageEvent{
+		{Source: "qwen", Model: "flash", InputTokens: 19000, OutputTokens: 200},
+		{Source: "qwen", Model: "flash", InputTokens: 5000, CacheReadInputTokens: 16000, OutputTokens: 400},
+	}))
+	stats, err := d.GetSessionStats(ctx, StatsFilter{Since: "28d"})
+	require.NoError(t, err)
+	assert.EqualValues(t, 600, stats.ModelMix.ByTokens["flash"])
+	require.NotNil(t, stats.CacheEconomics)
+	assert.InDelta(t, 0.4, stats.CacheEconomics.CacheHitRatio.Overall, 1e-6)
+}
+
 func TestStatsUsageCrossSessionKeys(t *testing.T) {
 	d := testDB(t)
 	const ts = "2026-08-10T09:00:00Z"

@@ -1,0 +1,2 @@
+{"timestamp":"2026-09-01T10:00:00Z","type":"session_meta","payload":{"id":"71000000-0000-4000-8000-000000000001","cwd":"/work/project"}}
+{"timestamp":"2026-09-01T10:00:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":17},"total_token_usage":{"total_tokens":117,"input_tokens":100,"output_tokens":17}}}}

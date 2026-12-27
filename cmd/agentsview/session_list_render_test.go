@@ -170,6 +170,7 @@ func TestTruncName(t *testing.T) {
 		{"truncated with ellipsis", "abcdefghij", 5, "abcde…"},
 		{"whitespace collapsed", "a  b\nc", 10, "a b c"},
 		{"multibyte boundary", "héllo wörld", 5, "héllo…"},
+		{"wide characters count once", "日本語プロジェクト", 9, "日本語プロジェクト"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

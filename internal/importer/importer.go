@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -22,7 +23,7 @@ type ImportStats struct {
 	Updated  int `json:"updated"`
 	Skipped  int `json:"skipped"`
 	Errors   int `json:"errors"`
-	// Refusals names each conversation a per-conversation write refused (each also counted in Errors); Gemini Apps parse errors are counted without an entry, and progress callbacks get counts only.
+	// Refusals names each conversation the import refused (each also counted in Errors); Gemini Apps parse errors are counted without an entry, and progress callbacks get counts only.
 	Refusals []ImportRefusal `json:"refusals,omitempty"`
 }
 
@@ -33,13 +34,16 @@ const (
 	RefusalDiverged      RefusalReason = "diverged"       // export rewrites archived messages
 	RefusalShorterExport RefusalReason = "shorter_export" // export has fewer messages than the archive
 	RefusalTrashed       RefusalReason = "trashed"        // session is in the trash
+	RefusalUnreadable    RefusalReason = "unreadable"     // invalid conversation data in the export
 	RefusalTransient     RefusalReason = "transient"      // anything else; a later import may succeed
 )
 
 // ImportRefusal identifies one conversation the import did not write.
 type ImportRefusal struct {
+	Detail    string        `json:"detail,omitempty"`
 	SessionID string        `json:"session_id"`
-	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,transient"`
+	Title     string        `json:"title,omitempty"` // the name AgentsView shows for the chat, else the export's title
+	Reason    RefusalReason `json:"reason" enum:"diverged,shorter_export,trashed,unreadable,transient"`
 }
 
 // ImportCallbacks provides optional progress reporting.
@@ -136,8 +140,9 @@ func cleanupContext(ctx context.Context) context.Context {
 // has fewer messages than the archive, which is refused unless
 // opts lists the session for replacement (see ImportOptions).
 // User-renamed display names are preserved. Excluded (deleted)
-// sessions are counted as skipped. Refused conversations are
-// counted as errors and listed in Refusals with a reason.
+// sessions are counted as skipped. Refused and unreadable
+// conversations are counted as errors and listed in Refusals
+// with a reason; the rest of the export still imports.
 func ImportClaudeAIWithOptions(
 	ctx context.Context,
 	store db.Store,
@@ -165,24 +170,31 @@ func ImportClaudeAIWithOptions(
 	}
 
 	err := exporter.ParseClaudeAIExport(r, func(
-		result parser.ParseResult,
+		result parser.ParseResult, parseErr error,
 	) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 
-		result.Session.Machine = resolvedImportMachine(
-			result.Session.Machine, machine,
-		)
-		status, err := claudeAIImport.importConversation(
-			ctx, store, result, fts, opts,
-		)
-		stats.record(result.Session.ID, status, err)
+		var status importStatus
+		var err error
+		if parseErr != nil {
+			err = refuse(RefusalUnreadable, parseErr)
+		} else {
+			result.Session.Machine = resolvedImportMachine(
+				result.Session.Machine, machine,
+			)
+			status, err = claudeAIImport.importConversation(
+				ctx, store, result, fts, opts,
+			)
+		}
+		stats.record(result.Session.ID, status, err, result.Session.SessionName)
 		cb.progress(stats)
 		return nil
 	})
 
-	retErr = err
+	nameRefusals(ctx, store, stats.Refusals)
+	retErr = cmp.Or(err, ctx.Err())
 	return
 }
 
@@ -221,11 +233,11 @@ func refusalReason(err error) RefusalReason {
 	return RefusalTransient
 }
 
-// record counts one conversation's outcome and lists it when the write failed.
-func (s *ImportStats) record(sessionID string, status importStatus, err error) {
+// record counts one conversation's outcome and lists it under the export's title if the write failed.
+func (s *ImportStats) record(sessionID string, status importStatus, err error, title string) {
 	if err != nil {
 		s.Errors++
-		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Reason: refusalReason(err)})
+		s.Refusals = append(s.Refusals, ImportRefusal{SessionID: sessionID, Title: title, Reason: refusalReason(err), Detail: err.Error()})
 		log.Printf("import: skipping %s: %v", sessionID, err)
 		return
 	}
@@ -236,6 +248,19 @@ func (s *ImportStats) record(sessionID string, status importStatus, err error) {
 		s.Updated++
 	case importSkipped:
 		s.Skipped++
+	}
+}
+
+// nameRefusals renames each refused chat to the name AgentsView shows for its archived copy, which the user may have changed.
+func nameRefusals(ctx context.Context, store db.Store, refusals []ImportRefusal) {
+	for i := range refusals {
+		archived, err := store.GetSessionFull(ctx, refusals[i].SessionID)
+		if err != nil || archived == nil {
+			continue
+		}
+		if name := cmp.Or(archived.DisplayName, archived.SessionName, archived.FirstMessage); name != nil {
+			refusals[i].Title = cmp.Or(*name, refusals[i].Title)
+		}
 	}
 }
 
@@ -434,12 +459,13 @@ func ImportChatGPTWithOptions(
 			status, err := chatGPTImport.importConversation(
 				ctx, store, result, fts, opts,
 			)
-			stats.record(result.Session.ID, status, err)
+			stats.record(result.Session.ID, status, err, result.Session.SessionName)
 			cb.progress(stats)
 			return nil
 		},
 	)
 
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
 }
@@ -492,14 +518,13 @@ func upsertChatGPTConversation(
 	if err != nil {
 		return importNew, fmt.Errorf("loading existing messages: %w", err)
 	}
-	if result.ChatGPTUnvoiced != nil {
-		// Recovering voice replies replaces the stored rows, so carry over
-		// images this export no longer includes.
-		keepChatGPTResultImages(result, archived)
+	if !sync { // Sync has already restored the archived images.
+		keepChatGPTResultImages(&result, archived)
+		keepChatGPTPromptImages(result.Messages, archived)
 	}
 	aligned := alignChatGPTLegacyReplies(store, result, archived)
 	s = aligned.Session
-	msgs := identityMessages(s.ID, aligned.Messages)
+	msgs := identityMessages(s.ID, keepChatGPTArchivedRequests(store, aligned.Messages, archived))
 	// Compare against the export as it would be stored, not as parsed:
 	// the write path sanitizes and projects rows, so raw parser output
 	// can differ from an unchanged archived copy.
@@ -790,7 +815,7 @@ func syncedFillRows(
 		if !sync {
 			row.SourceUUID, row.SourceParentUUID = "", ""
 		}
-		if missingCodeCall(archived[i], row) {
+		if missingChatGPTRequest(archived[i], row) {
 			rows = append(rows, row)
 			continue
 		}
@@ -945,7 +970,8 @@ func compareSyncedPrefix(
 		if !sameTurn(a, b) || sync && a.SourceUUID != "" && b.SourceUUID != "" && a.SourceUUID != b.SourceUUID {
 			return nil, false
 		}
-		replaceText := db.CompletesStoredText(a.Content, b)
+		replaceText := db.CompletesStoredText(a.Content, b) ||
+			a.Content == "" && b.Role == "user" && strings.HasPrefix(b.SessionID, "chatgpt:") && strings.HasPrefix(b.Content, "[Attachment: ")
 		if !replaceText && (sync || !db.RestoresImages(b.Content, a.Content) && !db.RestoresImages(parser.NormalizeUnicode(b.Content), a.Content)) &&
 			(a.Content != b.Content || a.ContentLength != b.ContentLength) {
 			return nil, false
@@ -953,17 +979,17 @@ func compareSyncedPrefix(
 		if len(incoming[i].ToolCalls) < len(existing[i].ToolCalls) {
 			return nil, false
 		}
-		fill := missingCodeCall(a, b)
+		fill := missingChatGPTRequest(a, b)
 		for j, tc := range existing[i].ToolCalls {
 			in := incoming[i].ToolCalls[j]
 			if tc.ToolName != in.ToolName || tc.Category != in.Category {
 				return nil, false
 			}
-			if tc.ToolName == "code_interpreter" && in.InputJSON != "" && tc.InputJSON != in.InputJSON {
-				if tc.InputJSON != "" {
+			if in.InputJSON != "" && tc.InputJSON != in.InputJSON {
+				if tc.ToolName == "code_interpreter" && tc.InputJSON != "" {
 					return nil, false
 				}
-				fill = true
+				fill = fill || tc.InputJSON == ""
 			}
 			if emptyToolResult(tc) && !emptyToolResult(in) {
 				fill = true
@@ -976,10 +1002,16 @@ func compareSyncedPrefix(
 	return completed, true
 }
 
-// Older ChatGPT imports kept assistant code as fenced text without a call.
-func missingCodeCall(a, b db.Message) bool {
-	return len(a.ToolCalls) == 0 && strings.HasPrefix(b.SessionID, "chatgpt:") &&
-		strings.HasPrefix(b.Content, "```") && len(b.ToolCalls) == 1 && b.ToolCalls[0].ToolName == "code_interpreter"
+// Older ChatGPT imports kept tool requests as assistant text without a call.
+func missingChatGPTRequest(a, b db.Message) bool {
+	return strings.HasPrefix(b.SessionID, "chatgpt:") && chatGPTTextMoved(b.Content, b.PriorContent) &&
+		len(b.ToolCalls) > len(a.ToolCalls) && db.CompletesStoredText(a.Content, b)
+}
+
+// chatGPTTextMoved reports whether a row's earlier text moved into a tool call,
+// leaving at most the images that followed it.
+func chatGPTTextMoved(content, prior string) bool {
+	return content == "" || strings.HasSuffix(prior, "\n\n"+content)
 }
 
 func missingSourceIdentity(archived, incoming db.Message) bool {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/integrations/docbank"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -1314,7 +1316,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		return nil, err
 	}
 	useDefault := req.LeftDimension == "" && req.LeftValue == "" && req.RightDimension == "" && req.RightValue == ""
-	var sides *db.UsagePairwiseSides
+	var rankingResult db.DailyUsageResult
 	if req.FallbackToDefault && !useDefault {
 		if err := validatePairwiseDimension(req.LeftDimension, req.LeftValue, "left"); err != nil {
 			return nil, err
@@ -1334,11 +1336,10 @@ func (b *directBackend) UsagePairwiseComparison(
 		rankingFilter := base
 		rankingFilter.Breakdowns, rankingFilter.PairwiseSides = true, true
 		rankingFilter.SkipSessionCounts = true
-		rankingResult, err := b.db.GetDailyUsage(ctx, rankingFilter)
+		rankingResult, err = b.db.GetDailyUsage(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
 		}
-		sides = rankingResult.Pairwise
 		rankingPlanUsage, err := b.db.GetPlanUsageSessionCounts(ctx, rankingFilter)
 		if err != nil {
 			return nil, err
@@ -1398,7 +1399,7 @@ func (b *directBackend) UsagePairwiseComparison(
 		if dimension == "project" {
 			values = filter.ProjectFilterLabels()
 		}
-		if result, ok := sides.Side(dimension, values); ok {
+		if result, ok := rankingResult.Pairwise.Side(dimension, values); ok && !usagePairwiseSideUnpriced(rankingResult, dimension, values) && result.Totals.TotalCost.Microdollars != 0 {
 			return result, nil
 		}
 		return b.db.GetDailyUsage(ctx, filter)
@@ -1431,11 +1432,34 @@ func (b *directBackend) UsagePairwiseComparison(
 	return &out, nil
 }
 
+// usagePairwiseSideUnpriced reports whether a selected project has unpriced
+// usage. Ranked sides already mark unpriced models inexact.
+func usagePairwiseSideUnpriced(ranking db.DailyUsageResult, dimension string, values []string) bool {
+	return dimension == "project" && slices.ContainsFunc(ranking.Daily, func(day db.DailyUsageEntry) bool {
+		return slices.ContainsFunc(day.ProjectBreakdowns, func(p db.ProjectBreakdown) bool {
+			return p.Unpriced && slices.ContainsFunc(values, func(v string) bool { return export.SafeProjectDisplayLabel(v) == p.Project })
+		})
+	})
+}
+
 // maxContentSearchContext is the largest --context value SearchContent
 // accepts. Larger requests are rejected rather than silently clamped, so a
 // caller who asks for more context than the store will give is told, rather
 // than getting a page that quietly carries less than requested.
 const maxContentSearchContext = 10
+
+func keywordFallbackReason(err error) (string, bool) {
+	switch unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err); {
+	case ok:
+		return unavailable.Reason, true
+	case errors.Is(err, db.ErrSemanticUnavailable):
+		return "not set up", true
+	case errors.Is(err, db.ErrSemanticTransient):
+		log.Printf("search by meaning: %v", err)
+		return db.SemanticTransientReason, true
+	}
+	return "", false
+}
 
 // SearchContent maps the transport-neutral request to a
 // db.ContentSearchFilter, calls the store, and redacts secret-shaped
@@ -1534,11 +1558,7 @@ func (b *directBackend) SearchContent(
 		page, err = b.db.SearchContent(ctx, filter)
 	}
 	var effectiveMode, note string
-	if err != nil && req.Mode == "hybrid" && req.KeywordFallback && errors.Is(err, db.ErrSemanticUnavailable) {
-		reason := "not set up"
-		if unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err); ok {
-			reason = unavailable.Reason
-		}
+	if reason, ok := keywordFallbackReason(err); ok && req.Mode == "hybrid" && req.KeywordFallback {
 		filter.KeywordOnly, effectiveMode, note = true, "hybrid_keyword", "Search by meaning is unavailable: "+reason+". Returned hybrid keyword matches only."
 		if named, ok := b.db.(db.MemoryBackendNamer); !ok || named.MemoryBackendName() == "cockroach" {
 			note += " Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
@@ -1656,19 +1676,16 @@ func (b *directBackend) enrichContentContext(
 		}
 		group.Go(func() error {
 			anchor := m.Ordinal
-			revision := ""
+			var revision string
 			msgs, err := b.db.GetMessagesWindow(groupCtx, m.SessionID, db.MessageWindow{
-				Around: &anchor, Before: n, After: n, ObservedRevision: &revision,
+				Around: &anchor, Before: n, After: n, ExcludeSystem: excludeSystem, ObservedRevision: &revision,
 			})
 			if err != nil {
 				return fmt.Errorf("content search context: %w", err)
 			}
 			stale[i] = revision != m.TranscriptRevision
 			for _, msg := range msgs {
-				// The search's system filter covers its context too, so a
-				// caller that excluded hook output does not get it back as
-				// a neighbouring message.
-				if msg.SourceSubtype == parser.SourceSubtypeWithdrawn || excludeSystem && (msg.IsSystem || db.IsSystemPrefixed(msg.Content, msg.Role)) {
+				if msg.SourceSubtype == parser.SourceSubtypeWithdrawn {
 					continue
 				}
 				if !reveal {

@@ -162,7 +162,7 @@ func (s *Store) queryHybridKeywords(
 		JOIN sessions s ON s.id = m.session_id
 		WHERE ` + contentPred + `
 			AND m.role IN ('user', 'assistant')
-			AND ` + embeddableMessagePredicate("m") + `
+			AND ` + db.DialoguePredicate("m") + " AND " + embeddableMessagePredicate("m") + `
 			AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `)
 		ORDER BY COALESCE(s.ended_at, s.started_at, s.created_at) DESC NULLS LAST,
 			m.session_id ASC, m.ordinal ASC
@@ -179,7 +179,7 @@ func (s *Store) queryHybridKeywords(
 			JOIN sessions s ON s.id = m.session_id
 			WHERE ` + couldHold(lookup, column) + ` AND ` + db.WordFilterSQL(filter, column, kf, words, false) + `
 				AND m.role IN ('user', 'assistant')
-				AND ` + embeddableMessagePredicate("m") + `
+				AND ` + db.DialoguePredicate("m") + " AND " + embeddableMessagePredicate("m") + `
 				AND m.session_id IN (SELECT id FROM sessions WHERE ` + scopeWhere + `)
 		), ranked AS MATERIALIZED (
 			SELECT candidates.*, ` + db.WordCountSQL(count, "body", words) + ` AS n, 1 AS tier FROM candidates

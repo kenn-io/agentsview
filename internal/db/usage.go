@@ -1675,7 +1675,7 @@ func dailyUsageAmounts(
 ) (
 	inputTok, outputTok, cacheCrTok, cacheRdTok int,
 	cost, savings money.Money,
-	err error,
+	unpriced bool, err error,
 ) {
 	fact, _ := dailyUsageFact(r)
 	if r.webSearchRequests.Valid {
@@ -1690,7 +1690,7 @@ func dailyUsageAmounts(
 		ProviderID: r.providerID,
 	}, pricing)
 	if err != nil {
-		return 0, 0, 0, 0, money.Money{}, money.Money{}, err
+		return 0, 0, 0, 0, money.Money{}, money.Money{}, false, err
 	}
 	// Record the exact lookup behind the charge, including provider billing
 	// adjustments, rather than resolving the row again for provenance.
@@ -1707,6 +1707,7 @@ func dailyUsageAmounts(
 			inputTok, cacheCrTok, cacheRdTok,
 		)
 	}
+	unpriced = priced.Reported == 0 && !priced.lookup.OK && HasUsageTokens(inputTok, outputTok, int(fact.ReasoningTokens), cacheCrTok, cacheRdTok)
 	cost = priced.Cost
 	savings = priced.Savings
 	return
@@ -1855,6 +1856,8 @@ WHERE id IN (` + strings.Join(placeholders, ",") + `)`
 
 // DailyUsageEntry holds token counts and cost for one day.
 type DailyUsageEntry struct {
+	// Preserve original names when model breakdowns are grouped.
+	UnpricedModels      []string           `json:"unpricedModels,omitempty"`
 	Date                string             `json:"date"`
 	InputTokens         int                `json:"inputTokens"`
 	OutputTokens        int                `json:"outputTokens"`
@@ -1895,6 +1898,7 @@ func (e DailyUsageEntry) MarshalJSON() ([]byte, error) {
 
 // ModelBreakdown holds per-model token and cost breakdown.
 type ModelBreakdown struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ModelName           string      `json:"modelName"`
 	InputTokens         int         `json:"inputTokens"`
 	OutputTokens        int         `json:"outputTokens"`
@@ -1905,6 +1909,7 @@ type ModelBreakdown struct {
 
 // ProjectBreakdown is the per-project slice of a day's usage.
 type ProjectBreakdown struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	InputTokens         int         `json:"inputTokens"`
@@ -1916,6 +1921,7 @@ type ProjectBreakdown struct {
 
 // AgentBreakdown is the per-agent slice of a day's usage.
 type AgentBreakdown struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	Agent               string      `json:"agent"`
 	InputTokens         int         `json:"inputTokens"`
 	OutputTokens        int         `json:"outputTokens"`
@@ -1936,6 +1942,7 @@ type MachineBreakdown struct {
 
 // BranchBreakdown is keyed by the raw (project, branch) pair.
 type BranchBreakdown struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	Branch              string      `json:"branch"`
@@ -1962,12 +1969,13 @@ func SortBranchBreakdowns(bbd []BranchBreakdown) {
 
 // UsageTotals holds aggregate token and cost totals.
 type UsageTotals struct {
-	InputTokens         int         `json:"inputTokens"`
-	OutputTokens        int         `json:"outputTokens"`
-	CacheCreationTokens int         `json:"cacheCreationTokens"`
-	CacheReadTokens     int         `json:"cacheReadTokens"`
-	TotalCost           money.Money `json:"totalCost"`
-	CopilotAICredits    float64     `json:"copilotAICredits,omitzero"`
+	InputTokens           int         `json:"inputTokens"`
+	OutputTokens          int         `json:"outputTokens"`
+	CacheCreationTokens   int         `json:"cacheCreationTokens"`
+	CacheReadTokens       int         `json:"cacheReadTokens"`
+	TotalCost             money.Money `json:"totalCost"`
+	CopilotAICredits      float64     `json:"copilotAICredits,omitzero"`
+	CopilotUnpricedModels []string    `json:"copilotUnpricedModels,omitempty"`
 	// CacheSavings is the net dollar delta vs an uncached run:
 	// cache reads save (input_rate - cache_read_rate) per token,
 	// cache creations cost (input_rate - cache_creation_rate)
@@ -1980,14 +1988,15 @@ type UsageTotals struct {
 
 // DailyUsageResult wraps the daily entries and totals.
 type DailyUsageResult struct {
-	CatchingUp    bool                              `json:"catchingUp,omitempty,omitzero"`
-	Pairwise      *UsagePairwiseSides               `json:"-"`
-	SchemaVersion int                               `json:"schema_version,omitempty"`
-	Pricing       *export.PricingBlock              `json:"pricing,omitempty"`
-	Projects      map[string]export.ProjectMapEntry `json:"projects"`
-	Daily         []DailyUsageEntry                 `json:"daily"`
-	Totals        UsageTotals                       `json:"totals"`
-	SessionCounts UsageSessionCounts                `json:"sessionCounts,omitempty"`
+	UnpricedModels []string                          `json:"unpricedModels,omitempty"`
+	CatchingUp     bool                              `json:"catchingUp,omitempty,omitzero"`
+	Pairwise       *UsagePairwiseSides               `json:"-"`
+	SchemaVersion  int                               `json:"schema_version,omitempty"`
+	Pricing        *export.PricingBlock              `json:"pricing,omitempty"`
+	Projects       map[string]export.ProjectMapEntry `json:"projects"`
+	Daily          []DailyUsageEntry                 `json:"daily"`
+	Totals         UsageTotals                       `json:"totals"`
+	SessionCounts  UsageSessionCounts                `json:"sessionCounts,omitempty"`
 }
 
 // UsagePairwiseValue contains a ranking value's totals and distinct sessions.
@@ -2074,6 +2083,15 @@ func (s *UsagePairwiseSides) MarkDifference(model, project, winnerModel, winnerP
 	}
 	if project != winnerProject {
 		s.Projects.MarkInexact(project)
+	}
+}
+
+// AddUnpriced records a row without a rate and requires a filtered read for its
+// model, because a later session total can drop the row from unpriced.
+func (s *UsagePairwiseSides) AddUnpriced(unpriced UnpricedUsage, session, date, model, project, agent, branch string, attributed bool) {
+	unpriced.Add(session, date, model, project, agent, branch, attributed)
+	if s != nil {
+		s.Models.MarkInexact(model)
 	}
 }
 
@@ -2234,21 +2252,7 @@ func genAIEffectivePricingRow(
 // FallbackRateMap converts the embedded fallback pricing into rates keyed by
 // model pattern, tagged as embedded.
 func FallbackRateMap() map[string]export.ModelRates {
-	fallback := pricingpkg.FallbackPricing()
-	out := make(map[string]export.ModelRates, len(fallback))
-	for _, p := range fallback {
-		rates := export.ModelRates{
-			InputPerMTok:        p.InputPerMTok,
-			OutputPerMTok:       p.OutputPerMTok,
-			CacheWritePerMTok:   p.CacheCreationPerMTok,
-			CacheWrite1hPerMTok: p.CacheCreation1hPerMTok,
-			CacheReadPerMTok:    p.CacheReadPerMTok,
-			Source:              export.PricingRowSourceEmbedded,
-			Bands:               catalogPricingBands(p.Bands),
-		}
-		out[p.ModelPattern] = rates
-	}
-	return out
+	return export.FallbackRateMap()
 }
 
 // ModelPricingRates converts a stored pricing row to rates. An unparseable
@@ -2270,21 +2274,6 @@ func ModelPricingRates(p ModelPricing) export.ModelRates {
 		UpdatedAt:           updatedAt,
 		Bands:               storedPricingBands(p.Bands),
 	}
-}
-
-func catalogPricingBands(bands []pricingpkg.PricingBand) []export.PricingBand {
-	out := make([]export.PricingBand, len(bands))
-	for i, band := range bands {
-		out[i] = export.PricingBand{
-			AboveInputTokens:    band.AboveInputTokens,
-			InputPerMTok:        band.InputPerMTok,
-			OutputPerMTok:       band.OutputPerMTok,
-			CacheWritePerMTok:   band.CacheCreationPerMTok,
-			CacheWrite1hPerMTok: band.CacheCreation1hPerMTok,
-			CacheReadPerMTok:    band.CacheReadPerMTok,
-		}
-	}
-	return out
 }
 
 func storedPricingBands(bands []PricingBand) []export.PricingBand {
@@ -2442,6 +2431,7 @@ func (db *DB) getDailyUsageLegacy(
 	}
 
 	accum := make(map[usageCostAllocationKey]*UsageBucket)
+	unpriced := UnpricedUsage{}
 	sessionCosts := make(map[string]sessionCost)
 	useAuthoritativeCost := !f.HasModelFilter()
 
@@ -2494,7 +2484,7 @@ func (db *DB) getDailyUsageLegacy(
 			projectLabels[r.project] = struct{}{}
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, priceErr := dailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, savings, missing, priceErr := dailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return DailyUsageResult{}, priceErr
 		}
@@ -2528,6 +2518,9 @@ func (db *DB) getDailyUsageLegacy(
 		b.CacheCr += cacheCrTok
 		b.CacheRd += cacheRdTok
 
+		if missing {
+			unpriced.Add(r.sessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
+		}
 		sc := sessionCosts[r.sessionID]
 		if sc.estimated == nil {
 			sc.estimated = make(map[usageCostAllocationKey]money.Money)
@@ -2557,6 +2550,7 @@ func (db *DB) getDailyUsageLegacy(
 	for _, sessionID := range sessionIDs {
 		sc := sessionCosts[sessionID]
 		if sc.authoritative != nil {
+			delete(unpriced, sessionID)
 			costs := allocateUsageCostByKey(*sc.authoritative, sc.estimated)
 			for key, cost := range costs {
 				b := accum[key]
@@ -2717,6 +2711,7 @@ func (db *DB) getDailyUsageLegacy(
 			daily = []DailyUsageEntry{}
 		}
 		totals.CacheSavings = totalSavings
+		totals.CopilotUnpricedModels = unpriced.CreditModels()
 
 		var aiCredits float64
 		for key, b := range accum {
@@ -2735,6 +2730,7 @@ func (db *DB) getDailyUsageLegacy(
 			return DailyUsageResult{}, err
 		}
 		projectRows := DailyUsageResult{Daily: daily, SessionCounts: sessionCounts}
+		namesWithoutPrices := unpriced.Mark(daily)
 		SanitizeDailyUsageProjectLabelsWithCatalog(&projectRows, projects)
 		daily = projectRows.Daily
 		sessionCounts = projectRows.SessionCounts
@@ -2744,12 +2740,13 @@ func (db *DB) getDailyUsageLegacy(
 				"building pricing block: %w", err)
 		}
 		return DailyUsageResult{
-			SchemaVersion: export.UsageDailySchemaVersion,
-			Pricing:       &pricingBlock,
-			Projects:      export.ProjectMapForWire(projects),
-			Daily:         daily,
-			Totals:        totals,
-			SessionCounts: sessionCounts,
+			SchemaVersion:  export.UsageDailySchemaVersion,
+			Pricing:        &pricingBlock,
+			Projects:       export.ProjectMapForWire(projects),
+			Daily:          daily,
+			UnpricedModels: namesWithoutPrices,
+			Totals:         totals,
+			SessionCounts:  sessionCounts,
 		}, nil
 	}
 
@@ -2960,6 +2957,7 @@ func (db *DB) getDailyUsageLegacy(
 	}
 
 	totals.CacheSavings = totalSavings
+	totals.CopilotUnpricedModels = unpriced.CreditModels()
 
 	var aiCredits float64
 	for key, b := range accum {
@@ -2978,6 +2976,7 @@ func (db *DB) getDailyUsageLegacy(
 		return DailyUsageResult{}, err
 	}
 	projectRows := DailyUsageResult{Daily: daily, SessionCounts: sessionCounts}
+	namesWithoutPrices := unpriced.Mark(daily)
 	SanitizeDailyUsageProjectLabelsWithCatalog(&projectRows, projects)
 	daily = projectRows.Daily
 	sessionCounts = projectRows.SessionCounts
@@ -2987,17 +2986,19 @@ func (db *DB) getDailyUsageLegacy(
 			"building pricing block: %w", err)
 	}
 	return DailyUsageResult{
-		SchemaVersion: export.UsageDailySchemaVersion,
-		Pricing:       &pricingBlock,
-		Projects:      export.ProjectMapForWire(projects),
-		Daily:         daily,
-		Totals:        totals,
-		SessionCounts: sessionCounts,
+		SchemaVersion:  export.UsageDailySchemaVersion,
+		Pricing:        &pricingBlock,
+		Projects:       export.ProjectMapForWire(projects),
+		Daily:          daily,
+		UnpricedModels: namesWithoutPrices,
+		Totals:         totals,
+		SessionCounts:  sessionCounts,
 	}, nil
 }
 
 // TopSessionEntry is one row in the "top sessions by cost" result.
 type TopSessionEntry struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	Machine             string      `json:"machine,omitempty"`
 	GroupKey            string      `json:"groupKey,omitempty"`
 	SessionName         string      `json:"-"`
@@ -3077,6 +3078,7 @@ func GroupTopSessions(entries []TopSessionEntry, limit int, sortBy string, token
 }
 
 func addTopSessionTotals(dst *TopSessionEntry, src TopSessionEntry) error {
+	dst.Unpriced = dst.Unpriced || src.Unpriced
 	dst.InputTokens += src.InputTokens
 	dst.OutputTokens += src.OutputTokens
 	dst.CacheCreationTokens += src.CacheCreationTokens
@@ -3178,6 +3180,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 	loc := f.Location()
 
 	type sessAccum struct {
+		unpriced          bool
 		inputTokens       int
 		outputTokens      int
 		cacheCreateTokens int
@@ -3218,7 +3221,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 			continue
 		}
 
-		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, priceErr := dailyUsageAmounts(r, rateResolver)
+		inputTok, outputTok, cacheCrTok, cacheRdTok, cost, _, missing, priceErr := dailyUsageAmounts(r, rateResolver)
 		if priceErr != nil {
 			return nil, priceErr
 		}
@@ -3229,6 +3232,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 			accum[r.sessionID] = sa
 			order = append(order, r.sessionID)
 		}
+		sa.unpriced = sa.unpriced || missing
 		sa.inputTokens += inputTok
 		sa.outputTokens += outputTok
 		sa.cacheCreateTokens += cacheCrTok
@@ -3255,6 +3259,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 			continue
 		}
 		result = append(result, TopSessionEntry{
+			Unpriced:            sa.unpriced && sa.authoritativeCost == nil,
 			SessionID:           id,
 			DisplayName:         id,
 			InputTokens:         sa.inputTokens,
@@ -3974,4 +3979,74 @@ func MirrorPricingRows(
 		})
 	}
 	return out
+}
+
+// UnpricedUsage tracks missing rates until session totals are known.
+// Drop sessions with a reported total before marking the daily rows.
+type (
+	UnpricedUsage  map[string]map[unpricedBucket]struct{}
+	unpricedBucket struct {
+		date, model, project, agent, branch string
+		attributed                          bool
+	}
+)
+
+func (u UnpricedUsage) Add(session, date, model, project, agent, branch string, attributed bool) {
+	if u[session] == nil {
+		u[session] = make(map[unpricedBucket]struct{})
+	}
+	u[session][unpricedBucket{date, model, project, agent, branch, attributed}] = struct{}{}
+}
+
+func (u UnpricedUsage) Mark(daily []DailyUsageEntry) []string {
+	type row struct{ date, name string }
+	type branch struct{ date, project, name string }
+	models, projects, agents := map[row]bool{}, map[row]bool{}, map[row]bool{}
+	branches := map[branch]bool{}
+	names := map[string]bool{}
+	for _, session := range u {
+		for k := range session {
+			names[k.model] = true
+			models[row{k.date, k.model}] = true
+			projects[row{k.date, k.project}] = true
+			agents[row{k.date, k.agent}] = true
+			if k.attributed {
+				branches[branch{k.date, k.project, k.branch}] = true
+			}
+		}
+	}
+	for _, d := range daily {
+		for i, b := range d.ModelBreakdowns {
+			d.ModelBreakdowns[i].Unpriced = models[row{d.Date, b.ModelName}]
+		}
+		for i, b := range d.ProjectBreakdowns {
+			d.ProjectBreakdowns[i].Unpriced = projects[row{d.Date, b.Project}]
+		}
+		for i, b := range d.AgentBreakdowns {
+			d.AgentBreakdowns[i].Unpriced = agents[row{d.Date, b.Agent}]
+		}
+		for i, b := range d.BranchBreakdowns {
+			d.BranchBreakdowns[i].Unpriced = branches[branch{d.Date, b.Project, b.Branch}]
+		}
+	}
+	return SortedKeys(names)
+}
+
+// CreditModels returns the models without a rate among agents billed in AI
+// Credits. Call it after dropping sessions with a reported total.
+func (u UnpricedUsage) CreditModels() []string {
+	models := make(map[string]struct{})
+	for _, session := range u {
+		for k := range session {
+			if parser.AgentNameUsesAICredits(k.agent) {
+				models[k.model] = struct{}{}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(models))
+}
+
+// HasUsageTokens excludes cost-only rows and web-search fees.
+func HasUsageTokens[T int | int64](input, output, reasoning, write, read T) bool {
+	return input != 0 || output != 0 || reasoning != 0 || write != 0 || read != 0
 }

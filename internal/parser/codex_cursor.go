@@ -582,11 +582,7 @@ func (s *codexCursorState) observeTokenUsageRecord(raw, responseID string, threa
 // token_count. A larger total means it also covers this token_count's own
 // response, so both count. With neither total, matching counters are a mirror.
 func (s *codexCursorState) observeTokenUsage(raw, dedupKey string, cumulative int64, hasCumulative bool) bool {
-	canonical := jsontext.Value(dedupKey).Clone()
-	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
-		canonical = jsontext.Value(dedupKey)
-	}
-	digest := sha256.Sum256(canonical)
+	digest := codexTokenCountDigest(dedupKey)
 	if s.lastTokenCountSeen && digest == s.lastTokenUsageDigest {
 		return true
 	}
@@ -801,4 +797,12 @@ func codexPendingCallStringBytes(state codexCursorState) int {
 		total += len(state.pendingCalls[i].id) + len(state.pendingCalls[i].name)
 	}
 	return total
+}
+
+func codexTokenCountDigest(info string) [sha256.Size]byte {
+	canonical := jsontext.Value(info).Clone()
+	if err := canonical.Canonicalize(jsontext.CanonicalizeRawInts(false)); err != nil {
+		canonical = jsontext.Value(info)
+	}
+	return sha256.Sum256(canonical)
 }

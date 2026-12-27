@@ -230,9 +230,9 @@ func (s sessionsSQL) ReadError(operation readbase.ReadOperation, err error) erro
 
 func (s sessionsSQL) MessageWindowSQL(sessionID string, w db.MessageWindow) (string, []any, bool) {
 	if w.Around == nil && w.ObservedRevision == nil {
-		return readbase.MessageWindowSQL(readbase.MessageColumns, "''", nil, sessionID, w)
+		return readbase.MessageWindowSQL(readbase.MessageColumns, "''", embeddableMessagePredicate, nil, sessionID, w)
 	}
-	return readbase.MessageWindowSQL(readbase.MessageColumns, revisionCol, []any{sessionID}, sessionID, w)
+	return readbase.MessageWindowSQL(readbase.MessageColumns, revisionCol, embeddableMessagePredicate, []any{sessionID}, sessionID, w)
 }
 
 func (s sessionsSQL) ScanMessages(rows db.MessageRows) ([]db.Message, error) {

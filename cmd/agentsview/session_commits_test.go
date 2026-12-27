@@ -23,7 +23,7 @@ func TestSessionCommits(t *testing.T) {
 	}))
 	_, err = d.StoreTrailerCommitLinks(t.Context(), "repo", "https://github.com/example/repo.git", []gitlog.TrailerCommit{
 		{SHA: fullSHA, Branch: "main", Subject: "Fix parser", CommittedAt: "2026-10-30T10:09:30Z", Sessions: []string{"claude:s-commit"}},
-		{SHA: strings.Repeat("e", 40), Subject: "Editor commit", CommittedAt: "2026-10-30T10:10:00Z", Sessions: []string{"claude:s-commit"}},
+		{SHA: strings.Repeat("e", 40), Subject: wideName, CommittedAt: "2026-10-30T10:10:00Z", Sessions: []string{"claude:s-commit"}},
 	})
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -43,7 +43,7 @@ func TestSessionCommits(t *testing.T) {
 		out, err := executeCommand(newRootCommand(), "session", "commits", "s-commit")
 		require.NoError(t, err)
 		assert.Contains(t, out, "commit message")
-		assert.Contains(t, out, "Editor commit")
+		assertColumnAligned(t, out, "USER TURN", "0: Fix parser", "0: Fix parser")
 		assert.Regexp(t, `SESSION\s+ORDINAL\s+TIME\s+SOURCE\s+SHA\s+BRANCH\s+SUBJECT\s+USER TURN`, out)
 		assert.Regexp(t, `s-commit\s+0\s+2026-10-30T10:09:30Z\s+commit message\s+`+fullSHA+`\s+main\s+Fix parser`, out)
 		assert.Contains(t, out, "0: Fix parser ")

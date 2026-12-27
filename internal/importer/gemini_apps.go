@@ -13,15 +13,8 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-// ImportGeminiApps reads a Google Takeout Gemini Apps HTML export and upserts
-// each Prompted activity through the shared import persistence path.
-func ImportGeminiApps(
-	ctx context.Context,
-	store db.Store,
-	root string,
-	cb *ImportCallbacks,
-	machine ...string,
-) (stats ImportStats, retErr error) {
+// importGeminiApps reads Google Takeout timestamps in zone.
+func importGeminiApps(ctx context.Context, store db.Store, root string, zone *time.Location, cb *ImportCallbacks, machine ...string) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
 		if err := fts.restore(ctx); err != nil {
@@ -41,7 +34,7 @@ func ImportGeminiApps(
 	}
 
 	parseSummary, err := exporter.ParseGeminiAppsExport(
-		root,
+		root, zone,
 		func(result parser.ParseResult) error {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -55,13 +48,14 @@ func ImportGeminiApps(
 			if err == nil {
 				status, err = upsertConversation(ctx, store, result, fts, claudeAIMessages, sameMessages)
 			}
-			stats.record(result.Session.ID, status, err)
+			stats.record(result.Session.ID, status, err, result.Session.SessionName)
 			cb.progress(stats)
 			return nil
 		},
 	)
 	stats.Skipped += parseSummary.Skipped
 	stats.Errors += parseSummary.Errors
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
 }

@@ -434,3 +434,31 @@ func TestCodexForkWithOnlyParentPageNeedsRetry(t *testing.T) {
 	require.Len(t, outcome.Results[0].Result.Messages, 1)
 	assert.Equal(t, "child question", outcome.Results[0].Result.Messages[0].Content)
 }
+
+func TestCodexForkDoesNotRepeatParentTokenCount(t *testing.T) {
+	root := t.TempDir()
+	parent := revertThread
+	fork := revertOther
+	writeRevertRollout(t, root, parent,
+		testjsonl.CodexSessionMetaJSON(parent, "/work/project", "codex_cli_rs", "2026-09-01T10:01:00Z"),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "turn-1", "2026-09-01T10:01:00Z"),
+		testjsonl.CodexMsgJSON("user", "test", "2026-09-01T10:01:01Z"),
+		testjsonl.CodexMsgJSON("assistant", "ok", "2026-09-01T10:01:02Z"),
+		codexTokenCountTotalsLine(t, "2026-09-01T10:01:03Z", 100, 17, 0, 100, 17, 0),
+	)
+	writeRevertRollout(t, root, fork,
+		testjsonl.CodexSessionMetaWithFieldsJSON(fork, "/work/project", "codex_cli_rs", "2026-09-01T10:02:00Z",
+			map[string]any{
+				"forked_from_id": parent,
+				"history_mode":   "paginated",
+				"history_base":   map[string]any{"thread_id": parent, "end_ordinal_exclusive": 5},
+			}),
+		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "turn-2", "2026-09-01T10:02:00Z"),
+		testjsonl.CodexMsgJSON("user", "test", "2026-09-01T10:02:01Z"),
+		codexTokenCountTotalsLine(t, "2026-09-01T10:02:03Z", 100, 17, 0, 100, 17, 0),
+	)
+	p := parseRevertSource(t, AgentCodex, root, parent)
+	f := parseRevertSource(t, AgentCodex, root, fork)
+	require.Equal(t, 17, p.TotalOutputTokens)
+	require.Equal(t, 0, f.TotalOutputTokens, "fork must not repeat the parent's output")
+}

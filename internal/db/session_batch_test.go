@@ -83,6 +83,21 @@ func TestWriteSessionBatchMessageCountCondition(t *testing.T) {
 	}
 }
 
+func TestUsageOnlyBatchRejectsShorterReplacement(t *testing.T) {
+	d := testDB(t)
+	d.SetArchiveContent(config.ArchiveContentUsage)
+	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{messageCountWrite("session", 2)})
+	require.NoError(t, err)
+
+	write := messageCountWrite("session", 1)
+	write.RejectMessageCountDecrease = true
+	_, err = d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{write})
+	var shorter *SessionWouldShortenError
+	require.ErrorAs(t, err, &shorter)
+	require.Equal(t, 2, shorter.ExistingMessages)
+	requireSessionMessageCount(t, d, "session", 2)
+}
+
 func TestWriteSessionBatchAtomicShorterMemberRollsBack(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)

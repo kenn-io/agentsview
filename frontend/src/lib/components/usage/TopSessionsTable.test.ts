@@ -6,6 +6,7 @@ import { mount, tick, unmount } from "svelte";
 import { usage } from "../../stores/usage.svelte.js";
 import { router } from "../../stores/router.svelte.js";
 import { testMoney } from "../../test/money.js";
+import { formatMoney } from "../../money.js";
 import TopSessionsTable from "./TopSessionsTable.svelte";
 
 let component: ReturnType<typeof mount> | undefined;
@@ -114,5 +115,41 @@ describe("TopSessionsTable", () => {
     expect(document.querySelector(".chart-title")?.textContent?.trim()).toBe(
       "Top Sessions by Uncached Input",
     );
+  });
+
+  it("reads Unpriced only for a zero-cost unpriced session", async () => {
+    const session = {
+      agent: "claude",
+      project: "demo",
+      startedAt: "2026-07-01T00:00:00Z",
+      inputTokens: 1,
+      cacheCreationTokens: 0,
+      cacheReadTokens: 0,
+      outputTokens: 1,
+      totalTokens: 2,
+    };
+    usage.topSessions = [
+      {
+        ...session,
+        sessionId: "partial",
+        displayName: "Partial",
+        cost: testMoney(1),
+        unpriced: true,
+      },
+      {
+        ...session,
+        sessionId: "missing",
+        displayName: "Missing",
+        cost: testMoney(0),
+        unpriced: true,
+      },
+      { ...session, sessionId: "free", displayName: "Free", cost: testMoney(0) },
+    ];
+    component = mount(TopSessionsTable, { target: document.body });
+    await tick();
+
+    expect(
+      [...document.querySelectorAll(".session-cost")].map((el) => el.textContent?.trim()),
+    ).toEqual([formatMoney(testMoney(1)), "Unpriced", formatMoney(testMoney(0))]);
   });
 });

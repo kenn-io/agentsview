@@ -69,6 +69,11 @@ var deferredPartialIndexSpecs = []struct {
 		 ON sessions(project, git_branch) WHERE git_branch != ''`,
 	},
 	{
+		"idx_messages_tool_result",
+		`CREATE INDEX IF NOT EXISTS idx_messages_tool_result
+		 ON messages(session_id, ordinal) WHERE source_subtype = 'tool_result'`,
+	},
+	{
 		"idx_messages_compact_boundary",
 		`CREATE INDEX IF NOT EXISTS idx_messages_compact_boundary
 		 ON messages(session_id, ordinal) WHERE is_compact_boundary = 1`,
@@ -169,6 +174,10 @@ var deferredMigrationIndexSpecs = []struct {
 		`CREATE INDEX IF NOT EXISTS idx_tool_calls_file_path
 		 ON tool_calls(file_path)
 		 WHERE file_path IS NOT NULL`,
+	},
+	{
+		"idx_sessions_file_activity",
+		`CREATE INDEX IF NOT EXISTS idx_sessions_file_activity ON sessions(id, project, cwd, deleted_at)`,
 	},
 	{
 		"idx_tool_calls_category_file_path",
@@ -321,6 +330,19 @@ func (db *DB) runDeferredWriterStep(ctx context.Context, fn func(w *writerHandle
 	return err
 }
 
+// runDeferredToolCallFilesBackfill takes the writer once per batch.
+func (db *DB) runDeferredToolCallFilesBackfill(ctx context.Context) error {
+	for done := false; !done; {
+		if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) (err error) {
+			done, err = backfillToolCallFilesBatchLocked(ctx, w)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // RunDeferredStartupRepairs runs repairs needed independently of the full pass.
 func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
@@ -437,6 +459,9 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {
 		return backfillToolCallReadFilePathsLocked(ctx, w)
 	}); err != nil {
+		return err
+	}
+	if err := db.runDeferredToolCallFilesBackfill(ctx); err != nil {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *writerHandle) error {

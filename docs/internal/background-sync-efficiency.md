@@ -68,10 +68,11 @@ Startup signal backfill holds the sync lock for one session at a time.
   `finishLocalSync`, after any remote hosts, as it does after a manual full
   pass, so their retry delay does not apply. It runs the full pass instead
   before startup opens watcher delivery, without daemon ingestion
-  (`--no-sync`), for an archive that needs a rebuild, and after a settings
-  reload changes the session sources until a full pass that started later
-  completes. A replacement watcher sees only later changes, so only that pass
-  reads history already under a new root. `--rescan` asks for the full pass.
+  (`--no-sync`), when an enabled source is an `s3://` root, for an archive that
+  needs a rebuild, and after a settings reload changes the session sources until
+  a full pass that started later completes. A replacement watcher sees only
+  later changes, so only that pass reads history already under a new root.
+  `--rescan` asks for the full pass.
 - The live-activity poller and the unwatched-root poller follow the same pace
   through the daemon's collection gap: their own interval while a hold is
   active, the background interval otherwise, and no polling during an idle
