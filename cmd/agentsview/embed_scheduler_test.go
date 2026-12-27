@@ -2864,6 +2864,11 @@ func TestStockOllamaMigratesWithoutRestart(t *testing.T) {
 	if _, err := embedassets.CurrentBundle(); err != nil {
 		t.Skip(err)
 	}
+	t.Run("offline", func(t *testing.T) { testStockOllamaMigration(t, false) })
+	t.Run("aborted switch", func(t *testing.T) { testStockOllamaMigration(t, true) })
+}
+
+func testStockOllamaMigration(t *testing.T, pause bool) {
 	synctest.Test(t, func(t *testing.T) {
 		setTestHome(t, t.TempDir())
 		t.Setenv("LLAMA_CACHE", t.TempDir())
@@ -2898,8 +2903,19 @@ func TestStockOllamaMigratesWithoutRestart(t *testing.T) {
 		synctest.Wait()
 		assert.Equal(t, 1, attempts)
 		assert.Equal(t, "nomic-embed-text", owner.cfg.Vector.Embeddings.Model)
+		status, err := owner.SetupStatus(t.Context())
+		require.NoError(t, err)
+		assert.Equal(t, localModelRepairError, status.Error)
 		ollama := owner.Manager("")
 		require.NotNil(t, ollama)
+		if pause {
+			release, _, err := owner.PauseBuilds(t.Context(), nil)
+			require.NoError(t, err)
+			synctest.Sleep(time.Minute)
+			synctest.Wait()
+			assert.Same(t, ollama, owner.Manager(""))
+			release()
+		}
 		synctest.Sleep(time.Minute)
 		synctest.Wait()
 		assert.Equal(t, 2, attempts)
@@ -2909,5 +2925,12 @@ func TestStockOllamaMigratesWithoutRestart(t *testing.T) {
 		_, server, err := owner.cfg.Vector.Embeddings.Server("")
 		require.NoError(t, err)
 		assert.True(t, server.Local)
+		status, err = owner.SetupStatus(t.Context())
+		require.NoError(t, err)
+		assert.Empty(t, status.Error)
+		// The empty cache simulates losing the model after migration.
+		reloaded, err := config.LoadReadOnly()
+		require.NoError(t, err)
+		assert.Equal(t, embedlocal.Granite30MModel, reloaded.Vector.Embeddings.Model)
 	})
 }
