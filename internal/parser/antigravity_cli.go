@@ -2,6 +2,7 @@ package parser
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1006,15 +1007,22 @@ func canonicalAntigravityWorkspace(workspace string) string {
 	return cleaned
 }
 
-// T3 Code puts its instructions before the request. Match through the last
-// closing tag so a request can quote </user_request>.
+// T3 Code can put its instructions on either side of the request.
+// Match greedily so a request can quote </user_request>.
+const (
+	antigravityT3Instructions = `<t3_code_instructions>.*?</t3_code_instructions>`
+	antigravityT3Request      = `<user_request>\s*(\S.*)</user_request>`
+)
+
 var antigravityT3RequestRegex = regexp.MustCompile(
-	`(?s)^\s*(?:<USER_REQUEST>\s*)?<t3_code_instructions>.*?</t3_code_instructions>\s*<user_request>\s*(\S.*)</user_request>`,
+	`(?s)^\s*(?:<USER_REQUEST>\s*)?(?:` +
+		antigravityT3Instructions + `\s*` + antigravityT3Request + `|` +
+		antigravityT3Request + `\s*` + antigravityT3Instructions + `)`,
 )
 
 func antigravityFirstMessage(content string) string {
 	if match := antigravityT3RequestRegex.FindStringSubmatch(content); match != nil {
-		content = strings.ReplaceAll(match[1], "\r\n", "\n")
+		content = strings.ReplaceAll(cmp.Or(match[1], match[2]), "\r\n", "\n")
 	}
 	return truncate(strings.ReplaceAll(content, "\n", " "), 300)
 }

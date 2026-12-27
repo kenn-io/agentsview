@@ -4680,7 +4680,11 @@ func TestAntigravityFirstMessage(t *testing.T) {
 	t.Parallel()
 	const prefix = "<t3_code_instructions>Instructions</t3_code_instructions> <user_request>"
 	const complete = prefix + "Request</user_request>"
+	const suffix = "\n\n<t3_code_instructions>Follow <user_request> literally.</t3_code_instructions>"
 	for _, tc := range []struct{ name, content, want string }{
+		{"request first", "<user_request>\nShow the refund total\n</user_request>" + suffix, "Show the refund total"},
+		{"wrapped request first", "<USER_REQUEST>\n<user_request>\nExplain </user_request> here\n</user_request>" + suffix + "\n</USER_REQUEST>", "Explain </user_request> here"},
+		{"request alone", "<user_request>Request</user_request>", "<user_request>Request</user_request>"},
 		{"Windows newlines", prefix + "\r\nFirst\r\nSecond\r\n</user_request>", "First Second"},
 		{"quoted closing tag", prefix + "Explain </user_request> here</user_request><runtime_info>context</runtime_info>", "Explain </user_request> here"},
 		{"quoted envelope", "Explain " + complete, "Explain " + complete},
