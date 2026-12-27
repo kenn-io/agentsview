@@ -2865,20 +2865,29 @@ func TestStockOllamaMigratesWithoutRestart(t *testing.T) {
 	if _, err := embedassets.CurrentBundle(); err != nil {
 		t.Skip(err)
 	}
-	t.Run("offline", func(t *testing.T) { testStockOllamaMigration(t, false) })
-	t.Run("aborted switch", func(t *testing.T) { testStockOllamaMigration(t, true) })
+	for _, scenario := range []string{"offline", "aborted switch", "save failure", "open failure", "manual recall"} {
+		t.Run(scenario, func(t *testing.T) { testStockOllamaMigration(t, scenario) })
+	}
 }
 
-func testStockOllamaMigration(t *testing.T, pause bool) {
+func testStockOllamaMigration(t *testing.T, scenario string) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		setTestHome(t, t.TempDir())
 		t.Setenv("LLAMA_CACHE", t.TempDir())
 		dir := testDataDir(t)
-		writeTestConfig(t, dir, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n")
+		const stock = "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n"
+		writeTestConfig(t, dir, stock)
 		cfg, err := config.LoadReadOnly()
 		require.NoError(t, err)
 		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+		if scenario == "manual recall" {
+			ix, err := vector.OpenSpec(t.Context(), cfg.Vector.ResolvedDBPath(dir), vector.RecallIndexSpec(), false, cfg.Vector.Embeddings.MaxInputChars)
+			require.NoError(t, err)
+			_, err = ix.EnsureGeneration(t.Context(), vectorGeneration(cfg.Vector.Embeddings), sqlitevec.StateActive)
+			require.NoError(t, err)
+			require.NoError(t, ix.Close())
+		}
 		inspect := inspectLocalEmbeddings
 		defer func() { inspectLocalEmbeddings = inspect }()
 		inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
@@ -2910,7 +2919,27 @@ func testStockOllamaMigration(t *testing.T, pause bool) {
 		assert.Equal(t, "AgentsView couldn't check or download the search model and will keep trying: offline", status.Error)
 		ollama := owner.Manager("")
 		require.NotNil(t, ollama)
-		if pause {
+		retry := scenario == "save failure" || scenario == "open failure"
+		if retry {
+			if scenario == "save failure" {
+				writeTestConfig(t, dir, "[invalid")
+			} else {
+				owner.cfg.Vector.DBPath = dir
+			}
+			synctest.Sleep(time.Minute)
+			synctest.Wait()
+			assert.Same(t, ollama, owner.Manager(""))
+			assert.NotEmpty(t, owner.RepairError())
+			if scenario == "save failure" {
+				writeTestConfig(t, dir, stock)
+			} else {
+				reloaded, err := config.LoadReadOnly()
+				require.NoError(t, err)
+				require.Equal(t, embedlocal.Granite30MModel, reloaded.Vector.Embeddings.Model)
+				owner.cfg.Vector.DBPath = cfg.Vector.DBPath
+			}
+		}
+		if scenario == "aborted switch" {
 			release, _, err := owner.PauseBuilds(t.Context(), nil)
 			require.NoError(t, err)
 			synctest.Sleep(time.Minute)
@@ -2920,9 +2949,11 @@ func testStockOllamaMigration(t *testing.T, pause bool) {
 		}
 		synctest.Sleep(time.Minute)
 		synctest.Wait()
-		assert.Equal(t, 2, attempts)
+		if !retry {
+			assert.Equal(t, 2, attempts)
+		}
 		require.NotNil(t, owner.Manager(""))
-		assert.NotSame(t, ollama, owner.Manager(""))
+		require.NotSame(t, ollama, owner.Manager(""))
 		assert.Equal(t, embedlocal.Granite30MModel, owner.cfg.Vector.Embeddings.Model)
 		_, server, err := owner.cfg.Vector.Embeddings.Server("")
 		require.NoError(t, err)
@@ -2930,6 +2961,13 @@ func testStockOllamaMigration(t *testing.T, pause bool) {
 		status, err = owner.SetupStatus(t.Context())
 		require.NoError(t, err)
 		assert.Empty(t, status.Error)
+		if scenario == "manual recall" {
+			fake := &fakeEmbedManager{}
+			owner.serving.RecallScheduler.mgr = fake
+			synctest.Sleep(embedDebounceInterval)
+			synctest.Wait()
+			assert.Equal(t, 1, fake.callCount(), "Granite should start rebuilding the manual Recall index")
+		}
 		// The empty cache simulates losing the model after migration.
 		reloaded, err := config.LoadReadOnly()
 		require.NoError(t, err)
