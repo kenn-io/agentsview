@@ -1707,6 +1707,8 @@ func TestResolveTargetsSessionInputsOnly(t *testing.T) {
 		{parser.AgentIcodemate, "log/app.log", []string{"project/a.jsonl", "project/a/subagents/w/agent-b.jsonl", "project/a/tool-results/c.txt"}},
 		{parser.AgentIcodemate, "log/history/debug.jsonl", []string{"project/a.jsonl"}},
 		{parser.AgentIcodemate, "log/tool-results/notes.txt", []string{"project/a.jsonl", "project/a/subagents/agent-b/tool-results/c.txt"}},
+		{parser.AgentIcodemate, "log/debug.jsonl", []string{"icodemate.db", "storage/session_diff/a.json"}},
+		{parser.AgentIcodemate, "storage/cache/state.json", []string{"project/a.jsonl"}},
 		{parser.AgentIcodemate, "config.json", nil},
 		{parser.AgentOpenClaw, "main/agent/auth-profiles.json", []string{"main/sessions/a.jsonl", "main/agent/openclaw-agent.sqlite", "main/agent/openclaw-agent.sqlite-wal", "main/agent/openclaw-agent.sqlite-journal"}},
 		{parser.AgentQClaw, "main/agent/openclaw-agent.sqlite", []string{"main/sessions/a.jsonl", "main/sessions/b.jsonl.deleted.2026-02-19T08-59-24.951Z"}},

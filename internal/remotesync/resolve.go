@@ -1634,7 +1634,7 @@ var sessionEntriesByAgent = map[parser.AgentType]homeSessionEntries{
 }
 
 // sessionEntry reports whether remote sync takes the entry at path. It matches
-// names without stat: a listed WAL can disappear before the delta request.
+// its name without stat: a listed WAL can disappear before the delta request.
 func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 	entries, isHome := sessionEntriesByAgent[agent]
 	if !isHome {
@@ -1661,13 +1661,13 @@ func sessionEntry(agent parser.AgentType, root, path string, dir bool) bool {
 	case parser.AgentAntigravity, parser.AgentAntigravityCLI:
 		return parser.AntigravitySessionEntry(agent, parts[0], inside)
 	case parser.AgentOpenCode, parser.AgentKilo, parser.AgentMiMoCode, parser.AgentIcodemate:
+		if agent == parser.AgentIcodemate && parser.IcodemateCLIRoot(root) {
+			return parser.IcodemateCLISessionEntry(parts, dir)
+		}
 		if parts[0] == "storage" {
 			return inside
 		}
-		if len(parts) == 1 && !dir && parser.OpenCodeFormatDatabaseEntry(agent, parts[0]) {
-			return true
-		}
-		return agent == parser.AgentIcodemate && parser.IcodemateCLISessionEntry(parts, dir)
+		return len(parts) == 1 && !dir && parser.OpenCodeFormatDatabaseEntry(agent, parts[0])
 	case parser.AgentOpenClaw, parser.AgentQClaw:
 		return parser.ClawSessionEntry(agent, parts, dir)
 	case parser.AgentPositron:

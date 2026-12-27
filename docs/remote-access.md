@@ -573,7 +573,8 @@ sessions never enter the manifest, the archive, or the mirror:
   files, **Poolside** narrows its root to `trajectories/`, and **Windsurf**
   exports the sanitized copy described above.
 
-A database in these lists includes its write-ahead log and rollback journal.
+The databases of OpenCode, Kilo, MiMoCode, IcodeMate, Copilot, OpenClaw, and
+Shelley include their write-ahead log and rollback journal.
 
 Budget mirror disk for the curated session files only, not for the full
 application-data directories those editors keep around them. When the last

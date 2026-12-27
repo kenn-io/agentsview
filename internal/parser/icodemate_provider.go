@@ -104,13 +104,18 @@ func icodemateProviderCapabilities() Capabilities {
 	return caps
 }
 
+// IcodemateCLIRoot reports whether the terminal client's source set owns root.
+func IcodemateCLIRoot(root string) bool {
+	return resolveOpenCodeFormatSource(icodemateFmt, root).Mode == ""
+}
+
 // splitIcodemateRoots partitions configured roots by on-disk layout. A root
 // with an OpenCode storage directory or icodemate.db is owned by the
 // OpenCode-format source set; anything else (the terminal CLI's
 // projects/<project>/*.jsonl layout) is owned by the CLI source set.
 func splitIcodemateRoots(roots []string) (opencodeRoots, cliRoots []string) {
 	for _, root := range roots {
-		if resolveOpenCodeFormatSource(icodemateFmt, root).Mode != "" {
+		if !IcodemateCLIRoot(root) {
 			opencodeRoots = append(opencodeRoots, root)
 		} else {
 			cliRoots = append(cliRoots, root)
