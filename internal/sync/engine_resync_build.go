@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	gosync "sync"
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -357,6 +358,9 @@ func (e *Engine) resyncBuildLocked(
 		return stats, err
 	}
 	e.archiveStore = origDB
+	longerArchived := &gosync.Map{}
+	e.longerArchived = longerArchived
+	defer func() { e.longerArchived = nil }()
 	e.archiveRebuildIndex = archiveIndex
 	deferredSourceCwd := newSourceCwdReconciliationBatch()
 	e.deferredSourceCwd = deferredSourceCwd
@@ -462,6 +466,7 @@ func (e *Engine) resyncBuildLocked(
 		}
 		contributorEngine := NewEngine(ctx, newDB, contributor.Config)
 		contributorEngine.archiveStore = origDB
+		contributorEngine.longerArchived = longerArchived
 		contributorEngine.archiveRebuildIndex = archiveIndex
 		contributorEngine.deferredSourceCwd = deferredSourceCwd
 		contributorEngine.deferredNativeTitles = deferredTitles
@@ -649,6 +654,21 @@ func (e *Engine) resyncBuildLocked(
 		stats.Aborted = true
 		stats.Warnings = append(stats.Warnings,
 			"sync state copy failed, aborting swap: "+err.Error(),
+		)
+		newDB.Close()
+		removeTempDB(tempPath)
+		restoreSkipCache()
+		e.mu.Lock()
+		e.lastSyncStats = stats
+		e.mu.Unlock()
+		return stats, err
+	}
+
+	if err := e.restoreLongerCopies(ctx, newDB, origDB, stats.parserExcludedIDs); err != nil {
+		log.Printf("resync: compare with longer archived copies: %v", err)
+		stats.Aborted = true
+		stats.Warnings = append(stats.Warnings,
+			"comparing with longer archived copies failed, aborting swap: "+err.Error(),
 		)
 		newDB.Close()
 		removeTempDB(tempPath)

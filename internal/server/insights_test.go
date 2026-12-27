@@ -235,13 +235,31 @@ func TestInsightMarkdownExport(t *testing.T) {
 	assert.Equal(t, content, w.Body.String())
 }
 
+func TestInsightExportsMaskSecrets(t *testing.T) {
+	t.Parallel()
+	te := setup(t)
+	id := te.seedInsight(t, insight.ToolEffectivenessType, "2025-01-15", new("my-app"),
+		func(insight *db.Insight) { insight.Content = "The call used " + exportFakeAWSKey + " twice." },
+	)
+
+	for _, path := range []string{"export", "md"} {
+		w := te.get(t, fmt.Sprintf("/api/v1/insights/%d/%s", id, path))
+		assertStatus(t, w, http.StatusOK)
+		assertBodyContains(t, w, "The call used AKIA…PLJM twice.")
+		assert.NotContains(t, w.Body.String(), exportFakeAWSKey)
+	}
+
+	w := te.get(t, fmt.Sprintf("/api/v1/insights/%d", id))
+	assert.Contains(t, decode[db.Insight](t, w).Content, exportFakeAWSKey, "the stored insight is unchanged")
+}
+
 func TestInsightPublish(t *testing.T) {
 	t.Run("Success", func(t *testing.T) {
 		te := setup(t)
 		te.srv.SetGithubToken("fake-token")
 		id := te.seedInsight(t, "daily_activity", "2025-01-15", new("my-app"),
 			func(insight *db.Insight) {
-				insight.Content = "# Insight\n\n- publish me"
+				insight.Content = "# Insight\n\n- publish me " + exportFakeAWSKey
 			},
 		)
 
@@ -268,7 +286,7 @@ func TestInsightPublish(t *testing.T) {
 				"Daily Activity Insight",
 			)
 			assert.Contains(t, payload.Files["insight-daily_activity-my-app-20250115.html"].Content,
-				"# Insight",
+				"publish me AKIA…PLJM",
 			)
 
 			return &http.Response{

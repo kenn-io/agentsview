@@ -182,3 +182,16 @@ func TestS3ClientOmitsEndpointSecrets(t *testing.T) {
 		assert.NotContains(t, err.Error(), "secret")
 	}
 }
+
+func TestS3ClientLimitsSilentConnections(t *testing.T) {
+	t.Setenv("AWS_REGION", "us-east-1")
+	t.Setenv("AWS_S3_ENDPOINT", "")
+	cl, err := s3Client(t.Context(), "bucket")
+	require.NoError(t, err)
+
+	client, ok := cl.Options().HTTPClient.(interface{ GetReadTimeout() (time.Duration, bool) })
+	require.True(t, ok)
+	timeout, set := client.GetReadTimeout()
+	assert.True(t, set)
+	assert.Equal(t, time.Minute, timeout)
+}

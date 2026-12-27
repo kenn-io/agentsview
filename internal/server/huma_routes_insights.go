@@ -15,6 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/insight"
+	"go.kenn.io/agentsview/internal/publish"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -119,18 +121,30 @@ func (s *Server) insightByID(
 	return result, nil
 }
 
+// exportedInsight loads an insight for a file or a Gist, with detected secrets
+// masked as in session exports. Its text can quote tool input and output.
+func (s *Server) exportedInsight(ctx context.Context, id int64) (*db.Insight, error) {
+	insight, err := s.insightByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	exported := *insight
+	exported.Content = secrets.Redact(insight.Content)
+	return &exported, nil
+}
+
 func (s *Server) humaExportInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*bytesOutput, error) {
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
 	return &bytesOutput{
 		ContentType:        "text/html; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, insightExportHTMLFilename(insight)),
-		Body:               []byte(generateInsightExportHTML(insight)),
+		ContentDisposition: fmt.Sprintf(`attachment; filename="%s"`, publish.InsightHTMLFilename(insight)),
+		Body:               []byte(publish.InsightHTML(insight)),
 	}, nil
 }
 
@@ -138,13 +152,13 @@ func (s *Server) humaMarkdownInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*bytesOutput, error) {
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
 	return &bytesOutput{
 		ContentType:        "text/markdown; charset=utf-8",
-		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, insightExportMarkdownFilename(insight)),
+		ContentDisposition: fmt.Sprintf(`inline; filename="%s"`, publish.InsightMarkdownFilename(insight)),
 		Body:               []byte(insight.Content),
 	}, nil
 }
@@ -152,27 +166,27 @@ func (s *Server) humaMarkdownInsight(
 func (s *Server) humaPublishInsight(
 	ctx context.Context,
 	in *publishInsightInput,
-) (*jsonOutput[publishResponse], error) {
-	token := s.githubToken(ctx)
+) (*jsonOutput[publish.PublishResponse], error) {
+	token := s.githubToken(ctx, "github.com")
 	if token == "" {
 		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
 	}
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := publishExportHTML(
+	resp, err := publish.HTMLGist(
 		ctx,
 		token,
-		insightExportHTMLFilename(insight),
-		insightPublishDescription(insight),
-		generateInsightExportHTML(insight),
+		publish.InsightHTMLFilename(insight),
+		publish.InsightDescription(insight),
+		publish.InsightHTML(insight),
 		!in.Secret,
 	)
 	if err != nil {
 		return nil, apiError(http.StatusBadGateway, err.Error())
 	}
-	return &jsonOutput[publishResponse]{Body: *resp}, nil
+	return &jsonOutput[publish.PublishResponse]{Body: *resp}, nil
 }
 
 func (s *Server) humaDeleteInsight(

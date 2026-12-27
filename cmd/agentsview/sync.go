@@ -1007,6 +1007,19 @@ func runLocalSyncWithRebuild(
 	return didResync, nil
 }
 
+// prepareFirstImport runs only under exclusive archive write ownership.
+func prepareFirstImport(ctx context.Context, engine *sync.Engine, database *db.DB) bool {
+	if !database.CanSuspendFTSForImport(ctx) {
+		return false
+	}
+	engine.SetSoleArchiveWriter(true)
+	if err := database.SuspendImportIndexes(ctx); err != nil {
+		// The indexes may already be dropped when setting writer limits fails.
+		log.Printf("suspend import indexes: %v", err)
+	}
+	return true
+}
+
 func coordinateLocalSync(
 	ctx context.Context,
 	appCfg config.Config,
@@ -1037,6 +1050,24 @@ func coordinateLocalSync(
 		return didResync, stats, err
 	}
 	defer attached.Close()
+
+	if !didResync && prepareFirstImport(ctx, engine, database) {
+		defer func() {
+			// Restore writer limits even if the import was interrupted.
+			if err := database.ResumeImportIndexes(context.WithoutCancel(ctx)); err != nil {
+				log.Printf("resume import indexes: %v", err)
+			}
+			if ctx.Err() != nil {
+				return
+			}
+			if progress != nil {
+				progress(sync.Progress{Phase: sync.PhaseRebuildingSearch, Detail: "Building search index"})
+			}
+			if err := database.RepairMessageFTS(ctx); err != nil {
+				log.Printf("build search index: %v", err)
+			}
+		}()
+	}
 
 	if fallbackOnAbort {
 		stats, err = engine.SyncThenRun(

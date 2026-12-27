@@ -1102,7 +1102,7 @@ func TestHermesMemberCoreSeedMatchesBulkCronAncestry(t *testing.T) {
 
 	sessions, err := readHermesStateSessions(t.Context(), conn)
 	require.NoError(t, err)
-	messages, err := readHermesStateMessages(t.Context(), conn)
+	messages, _, err := readHermesStateMessages(t.Context(), conn)
 	require.NoError(t, err)
 	parents := make(map[string]string, len(sessions))
 	for _, ss := range sessions {

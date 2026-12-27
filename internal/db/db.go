@@ -876,10 +876,13 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (283: resolve iFlow and Antigravity read paths and classify shell and agent calls.)
 //
 // (284: older binaries cannot write through the folded search triggers; no reparse.)
-// (285: mark Forge compaction summaries.)
+// (285: retain compacted Hermes state.db messages where compacted = 1 alongside
+// active rows while keeping rolled-back/superseded rows hidden. Re-parse Hermes
+// and Augure Desktop sources in place; source and session identities are unchanged.)
+// (286: mark Forge compaction summaries.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 285
+	dataVersion                         = 286
 )
 
 const archiveOnlyVersionBase = 1 << 20
@@ -2214,6 +2217,10 @@ func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressF
 
 func (db *DB) queueToolIndexRepair() {
 	db.toolSubstringRepairPending.Store(true)
+	db.signalSearchRepair()
+}
+
+func (db *DB) signalSearchRepair() {
 	select {
 	case db.searchRepairQueued <- struct{}{}:
 	default:
@@ -2223,9 +2230,18 @@ func (db *DB) queueToolIndexRepair() {
 // SearchRepairQueued signals that background search repair has work.
 func (db *DB) SearchRepairQueued() <-chan struct{} { return db.searchRepairQueued }
 
-// QueueToolIndexRepair discovers tool index work left by a worker.
+// QueueToolIndexRepair discovers missing message and tool indexes after a worker exits.
 func (db *DB) QueueToolIndexRepair(ctx context.Context) error {
-	return db.retryToolIndexRepairOnError(db.prepareToolIndexLocked(ctx, nil, true))
+	db.mu.Lock()
+	missing, err := ensureSubstringIndex(ctx, db.getWriter(), nil, true)
+	if missing || err != nil {
+		db.searchIndexRepairPending.Store(true)
+		db.signalSearchRepair()
+	}
+	db.mu.Unlock()
+
+	toolErr := db.retryToolIndexRepairOnError(db.prepareToolIndexLocked(ctx, nil, true))
+	return errors.Join(err, toolErr)
 }
 
 // retryToolIndexRepairOnError hands failed discovery to the repair loop, which

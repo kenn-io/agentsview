@@ -558,6 +558,24 @@ describe("SearchStore", () => {
     expect(store.results.map((result) => result.session_id)).toEqual(["human"]);
   });
 
+  it("keeps the fallback reason with the keyword results until the next search", async () => {
+    const store = createSearchStore(memoryStorage());
+    store.setMode("hybrid");
+    searchService.getApiV1SearchContent.mockResolvedValueOnce({
+      ...contentResult([contentMatch("keyword", 4, 0.9)]),
+      effective_mode: "hybrid_keyword",
+      note: "Downloading the local model",
+    });
+    store.search("first", "");
+    await runDebounce();
+    expect(store.note).toBe("Downloading the local model");
+    expect(store.results[0]?.session_id).toBe("keyword");
+    searchService.getApiV1SearchContent.mockResolvedValueOnce(contentResult([]));
+    store.search("next", "");
+    await runDebounce();
+    expect(store.note).toBeNull();
+  });
+
   it.each(["semantic", "hybrid"] as const)(
     "calls content search with exact %s request and trimmed pattern",
     async (mode: SearchMode) => {
@@ -573,6 +591,7 @@ describe("SearchStore", () => {
       expect(searchService.getApiV1SearchContent).toHaveBeenCalledWith(
         {
           pattern: "padded query",
+          ...(mode === "hybrid" ? { allow_keyword_fallback: true } : {}),
           mode,
           project: "semantic-project",
           limit: 120,
