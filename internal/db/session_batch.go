@@ -196,7 +196,10 @@ func uploadedInto(dir, file string, size int64) bool {
 	stored, err := os.Stat(storedDir)
 	if errors.Is(err, os.ErrNotExist) {
 		moved, err := os.Stat(filepath.Join(dir, filepath.Base(filepath.Dir(file)), filepath.Base(file)))
-		return err == nil && moved.Size() == size
+		if err != nil {
+			return false
+		}
+		return moved.Size() == size
 	}
 	current, currentErr := os.Stat(dir)
 	return err == nil && currentErr == nil && os.SameFile(stored, current)
