@@ -9,7 +9,7 @@ import (
 // quoted name of a JSON member, whose quotes are escaped when the JSON is
 // itself inside a string.
 var assignmentRe = regexp.MustCompile(
-	`(?i)\b([a-z][a-z0-9_]{2,})(?:\s*[=:]\s*['"]?|(\\*['"]\s*:\s*\\*['"]))` +
+	`(?i)(?:\b([a-z][a-z0-9_]{2,})\s*[=:]\s*['"]?|(\\*['"]\s*:\s*\\*['"]))` +
 		`([A-Za-z0-9+/_\-]{20,}={0,2})`)
 
 const (
@@ -148,9 +148,14 @@ func findAssignments(text string) []span {
 		if loc == nil {
 			break
 		}
-		nameStart, nameEnd := pos+loc[2*assignmentNameGroup], pos+loc[2*assignmentNameGroup+1]
 		start, end := pos+loc[2*assignmentValueGroup], pos+loc[2*assignmentValueGroup+1]
 		quoted := loc[2*assignmentQuotedGroup] >= 0
+		var nameStart, nameEnd int
+		if quoted {
+			nameEnd = pos + loc[2*assignmentQuotedGroup]
+		} else {
+			nameStart, nameEnd = pos+loc[2*assignmentNameGroup], pos+loc[2*assignmentNameGroup+1]
+		}
 		// The byte before a value is never a word byte, so a name at the start
 		// of the next slice still begins at a word boundary.
 		pos = start
@@ -158,8 +163,12 @@ func findAssignments(text string) []span {
 		if !highEntropyValue(value) {
 			continue
 		}
-		if quoted && (!namesCredential(quotedName(text, nameStart, nameEnd, closingQuote(text[nameEnd:start]))) || !opaqueTokenValue(value)) {
-			continue
+		if quoted {
+			name := quotedName(text, nameEnd, closingQuote(text[nameEnd:start]))
+			if !namesCredential(name) || !quotedCredentialValue(value) {
+				continue
+			}
+			nameStart = nameEnd - len(name)
 		}
 		if n := len(out); n > 0 && nameStart < out[n-1].end {
 			prev := strings.TrimRight(text[out[n-1].start:out[n-1].end], "=")
@@ -181,14 +190,45 @@ func closingQuote(sep string) byte {
 	return '"'
 }
 
+// quotedCredentialValue reports whether s, which has already passed
+// highEntropyValue, looks like a credential rather than a placeholder
+// identifier or filesystem path under a quoted JSON credential name.
+// Mixed-case and letter+digit values pass as opaque tokens; single-case values
+// also pass when they contain letters, no path separator, no placeholder
+// repeat or run, and do not read as a multi-word variable or header name.
+func quotedCredentialValue(s string) bool {
+	body := strings.TrimRight(s, "=")
+	var hasDigit, hasUpper, hasLower, hasSlash bool
+	for i := range len(body) {
+		c := body[i]
+		switch {
+		case c >= '0' && c <= '9':
+			hasDigit = true
+		case c >= 'A' && c <= 'Z':
+			hasUpper = true
+		case c >= 'a' && c <= 'z':
+			hasLower = true
+		case c == '/':
+			hasSlash = true
+		}
+	}
+	if !hasUpper && !hasLower {
+		return false
+	}
+	if hasDigit || (hasUpper && hasLower) {
+		return true
+	}
+	return !hasSlash && !isVariableName(body) && bodyHasNoPlaceholderShape(body)
+}
+
 // quotedName returns the quoted key ending at text[end]. When a matching
 // opening quote sits earlier on the same line, it returns the full quoted name
-// (such as "1st.token/name"); otherwise it extends text[start:end] back over
-// "-" and "." as in "x-api-key".
-func quotedName(text string, start, end int, quote byte) string {
+// (such as "1st.token/name" or "x-api-key-1"); otherwise it walks back over
+// assignment key bytes ("-", ".", "_", letters, and digits).
+func quotedName(text string, end int, quote byte) string {
 	const maxNameBytes = 256
 	lo := max(0, end-maxNameBytes)
-	for i := start; i > lo; i-- {
+	for i := end; i > lo; i-- {
 		c := text[i-1]
 		if c == quote {
 			return text[i:end]
@@ -197,6 +237,7 @@ func quotedName(text string, start, end int, quote byte) string {
 			break
 		}
 	}
+	start := end
 	for start > 0 && isAssignmentKeyByte(text[start-1]) {
 		start--
 	}

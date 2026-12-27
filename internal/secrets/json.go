@@ -52,7 +52,12 @@ func (m *jsonMember) read(dec *jsontext.Decoder, tok jsontext.Token) {
 // credentialPrefix goes before a JSON value whose name says it is a credential,
 // so that rules that need a name read the value as they do in plain text. It
 // stands in for the real name, which can hold text that a rule matches.
-const credentialPrefix = `"secret":"`
+// credentialName is the member-name half used when fallback scanning resumes
+// at the ":" separator after a member name was already decoded.
+const (
+	credentialName   = `"secret"`
+	credentialPrefix = credentialName + `:"`
+)
 
 func namePrefix(name string) string {
 	if namesCredential(name) {
@@ -62,7 +67,7 @@ func namePrefix(name string) string {
 }
 
 // shiftMatches moves matches back by the n bytes of a prefix. No rule matches
-// credentialPrefix, so none starts inside it.
+// credentialName or credentialPrefix, so none starts inside it.
 func shiftMatches(matches []Match, n int) []Match {
 	for i := range matches {
 		matches[i].Start -= n
@@ -340,7 +345,11 @@ func ScanField(location, text string, scan func(string) []Match) []Match {
 			return matches
 		}
 		if err != nil {
-			for _, m := range scan(text[prev:]) {
+			var prefix string
+			if namesCredential(member.next) {
+				prefix = credentialName
+			}
+			for _, m := range shiftMatches(scan(prefix+text[prev:]), len(prefix)) {
 				m.Start += prev
 				m.End += prev
 				m.Index = len(matches)

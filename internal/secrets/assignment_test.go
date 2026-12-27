@@ -80,7 +80,8 @@ func TestRedactMasksSecretNamedInJSON(t *testing.T) {
 	key := fakeSecret(304, 40, testBase64)
 	masked := "…" + key[36:]
 	for _, name := range []string{
-		"SecretAccessKey", "access_token", "client_secret", "password", "apiKey", "x-api-key", "1st.token/name",
+		"SecretAccessKey", "access_token", "client_secret", "password", "apiKey",
+		"x-api-key", "x-api-key-1", "token-a", "api-key-v2", "1st.token/name", "token value",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -90,13 +91,60 @@ func TestRedactMasksSecretNamedInJSON(t *testing.T) {
 			assert.Equal(t, want, RedactJSON(text))
 			assert.Equal(t, "exit 1: "+want, Redact("exit 1: "+text))
 
-			// Tool output often holds JSON as an escaped string.
+			// Standalone, embedded, and escaped JSON must also produce Scan findings.
 			escape := strings.NewReplacer(`"`, `\"`)
+			for _, sample := range []string{
+				text,
+				"exit 1: " + text,
+				`out="` + escape.Replace(text) + `"`,
+			} {
+				got := Scan(sample)
+				require.Len(t, got, 1, sample)
+				assert.Equal(t, key, sample[got[0].Start:got[0].End])
+				assert.Equal(t, "high-entropy-assignment", got[0].Rule)
+			}
+
+			// Tool output often holds JSON as an escaped string.
 			assert.Equal(t, `out="`+escape.Replace(want)+`"`, Redact(`out="`+escape.Replace(text)+`"`))
 			assert.Equal(t, `{"out":"`+escape.Replace(want)+`"}`, RedactJSON(`{"out":"`+escape.Replace(text)+`"}`))
 
 			// A record cut off inside the value.
 			assert.NotContains(t, RedactJSON(`{"`+name+`":"`+key), key)
+		})
+	}
+}
+
+func TestRedactMasksSingleCaseJSONCredentials(t *testing.T) {
+	t.Parallel()
+	const (
+		lower = "abcdefghijklmnopqrstuvwxyz"
+		upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	)
+	for _, tc := range []struct {
+		name, key, value string
+	}{
+		{"lowercase password", "password", fakeSecret(313, 24, lower)},
+		{"uppercase password", "password", fakeSecret(314, 24, upper)},
+		{"prefixed lowercase key", "x-api-key-1", "tok_" + fakeSecret(315, 20, lower)},
+		{"prefixed uppercase secret", "client_secret", "SK-" + fakeSecret(316, 20, upper)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			text := `{"` + tc.key + `":"` + tc.value + `"}`
+			want := `{"` + tc.key + `":"…` + tc.value[len(tc.value)-4:] + `"}`
+			assert.Equal(t, want, Redact(text))
+			assert.Equal(t, want, RedactJSON(text))
+
+			gotScan := Scan(text)
+			require.Len(t, gotScan, 1, text)
+			assert.Equal(t, tc.value, text[gotScan[0].Start:gotScan[0].End])
+
+			gotField := ScanField("tool_input", text, Scan)
+			require.Len(t, gotField, 1, text)
+			assert.Equal(t, tc.value, text[gotField[0].Start:gotField[0].End])
+			value, ok := Verify("high-entropy-assignment", "tool_input", text, gotField[0].Start, gotField[0].End)
+			assert.True(t, ok)
+			assert.Equal(t, tc.value, value)
 		})
 	}
 }
@@ -115,9 +163,20 @@ func TestRedactKeepsOrdinaryJSONValues(t *testing.T) {
 		`{"access_key_id": "` + id + `"}`,
 		`{"auth_provider": "internal-login-service"}`,
 		`{"cache_key": "linux-node-modules-` + id + `"}`,
+		`{"x-api-key-id": "` + id + `"}`,
+		`{"public_key_1": "` + id + `"}`,
+		`{"password": "YOUR_PASSWORD_GOES_HERE"}`,
+		`{"api_key": "MY_SERVICE_API_TOKEN"}`,
+		`{"password": "replace-with-your-password"}`,
+		`{"secret": "replace_with_your_secret"}`,
+		`{"private_key": "/etc/ssl/private/server_key"}`,
+		`{"password": "abcdefghijklmnopqrstuvwx"}`,
+		`{"password": "ZYXWVUTSRQPONMLKJIHGFEDC"}`,
 	} {
 		assert.Equal(t, text, Redact(text))
 		assert.Equal(t, text, RedactJSON(text))
+		assert.Empty(t, Scan(text), text)
+		assert.Empty(t, ScanField("tool_input", text, Scan), text)
 	}
 }
 
@@ -190,5 +249,63 @@ func TestScanFieldFindsSecretNamedInJSON(t *testing.T) {
 		value, ok := Verify("high-entropy-assignment", "tool_input", text, got[0].Start, got[0].End)
 		assert.True(t, ok)
 		assert.Equal(t, key, value)
+	})
+
+	t.Run("unterminated credential value without escapes", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name, text string
+			wantKeys   []string
+		}{
+			{
+				name:     "direct member",
+				text:     `{"client_secret":"` + key,
+				wantKeys: []string{key},
+			},
+			{
+				name:     "spaced numeric-suffix member",
+				text:     `{"x-api-key-1" : "` + key,
+				wantKeys: []string{key},
+			},
+			{
+				name:     "member name with space",
+				text:     `{"token value":"` + key,
+				wantKeys: []string{key},
+			},
+			{
+				name:     "second member cut off after complete secret",
+				text:     `{"password":"` + key + `","token-a":"` + key,
+				wantKeys: []string{key, key},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				got := ScanField("tool_input", tc.text, Scan)
+				require.Len(t, got, len(tc.wantKeys), tc.text)
+				offset := 0
+				for i, wantKey := range tc.wantKeys {
+					pos := strings.Index(tc.text[offset:], wantKey)
+					require.GreaterOrEqual(t, pos, 0)
+					wantStart := offset + pos
+					assert.Equal(t, Match{
+						Rule:       "high-entropy-assignment",
+						Confidence: ConfidenceCandidate,
+						Start:      wantStart,
+						End:        wantStart + len(wantKey),
+						Index:      i,
+						Redacted:   masked,
+					}, got[i])
+					assert.Equal(t, wantKey, tc.text[got[i].Start:got[i].End])
+					value, ok := Verify("high-entropy-assignment", "tool_input", tc.text, got[i].Start, got[i].End)
+					assert.True(t, ok)
+					assert.Equal(t, wantKey, value)
+					offset = wantStart + len(wantKey)
+				}
+				assert.Empty(t, ScanField("tool_input", tc.text, ScanDefinite))
+			})
+		}
+
+		// A truncated non-credential member must still stay unreported.
+		assert.Empty(t, ScanField("tool_input", `{"session_id":"`+key, Scan))
 	})
 }

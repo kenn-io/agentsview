@@ -774,7 +774,7 @@ var supersededRulesVersions = []string{
 	"b4672efd2bc98e33fc67385507c51c8656132262c0ec1da9d94ae7338bd465d7",
 	"68bf10b56b223616017078acbaa6de5944757ebf0e2f5f207efe89abd5b83bae",
 	// v8 full with labels and quoted JSON names in high-entropy-assignment.
-	"5852df43bd5c7cbcbbaa4c5bb693e58618f9ce2a98ceb5c1e912209096452520",
+	"93b77bbb6e8838dffc044d6f3d84238f6a274af3dca98019b95111efe656e2cf",
 }
 
 // ReplaceableRulesVersions are the stamps whose findings a full scan may
