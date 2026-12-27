@@ -6968,10 +6968,11 @@ schemas keep their existing ordering behavior.
   (2026-12-26, after 0.1.18), the request comes first. Antigravity can wrap
   both in `<USER_REQUEST>`. For a message that opens with either order,
   Agentsview derives `first_message` from the request, which can itself quote
-  `</user_request>`; message text is unchanged. Blank requests, missing tags,
-  and tags after other text keep the name taken from the whole message. Data
-  version 287 reparses existing `antigravity` and `antigravity-cli` sources in
-  place.
+  `</user_request>`, and drops an opening T3 Code sender note
+  (`[T3 Code: ... not the user.]`); message text is unchanged. Blank requests,
+  missing tags, tags after other text, and envelopes followed by anything but
+  another tag keep the name taken from the whole message. Data version 287
+  reparses existing `antigravity` and `antigravity-cli` sources in place.
 
 - **Headless no-tool-call nudge (checked 2026-12-05):** Antigravity CLI 1.5.22
   reported in
