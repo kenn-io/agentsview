@@ -4,6 +4,7 @@
 package parser
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
@@ -67,10 +68,12 @@ type hermesStateSession struct {
 }
 
 type hermesStateMessage struct {
+	id                  int64
 	role                string
 	content             string
 	toolCallID          string
 	toolCalls           string
+	rawTimestamp        float64
 	timestamp           time.Time
 	finishReason        string
 	reasoning           string
@@ -78,8 +81,20 @@ type hermesStateMessage struct {
 	reasoningDetails    string
 	codexReasoningItems string
 	codexMessageItems   string
+	active              bool
+	compacted           bool
+	compressedSummary   bool
 	displayOrder        sql.NullInt64
+	displayKind         string
 	displayMetadata     string
+	messageUID          string
+	absorbedMessageUIDs string
+}
+
+type hermesRemovedIdentity struct {
+	id                  int64
+	messageUID          string
+	absorbedMessageUIDs string
 }
 
 func hermesToolInputJSON(tc gjson.Result) string {
@@ -701,7 +716,7 @@ func (p *hermesProvider) parseStateDB(ctx context.Context,
 			return nil, err
 		}
 	}
-	messages, err := readHermesStateMessages(ctx, conn)
+	messages, authoritative, err := readHermesStateMessages(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -713,7 +728,7 @@ func (p *hermesProvider) parseStateDB(ctx context.Context,
 	var results []ParseResult
 	seen := make(map[string]struct{}, len(sessions))
 	for _, ss := range sessions {
-		ss.hasArchivedMessages = archived[ss.id]
+		ss.hasArchivedMessages = archived[ss.id] || authoritative[ss.id]
 		res, ok := buildHermesStateResult(
 			ss, messages[ss.id], sessionsDir, stateDB, project, machine,
 		)
@@ -805,43 +820,75 @@ func readHermesStateSessions(ctx context.Context,
 
 func readHermesStateMessages(ctx context.Context,
 	conn *sql.DB,
-) (map[string][]hermesStateMessage, error) {
+) (map[string][]hermesStateMessage, map[string]bool, error) {
 	cols, err := readHermesMessageColumns(ctx, conn)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	rows, err := conn.QueryContext(ctx, hermesStateMessagesQueryString(cols, false))
 	if err != nil {
-		return nil, fmt.Errorf("query hermes messages: %w", err)
+		return nil, nil, fmt.Errorf("query hermes messages: %w", err)
 	}
 	defer rows.Close()
 
-	out := make(map[string][]hermesStateMessage)
+	raw := make(map[string][]hermesStateMessage)
 	for rows.Next() {
 		var sid string
 		var hm hermesStateMessage
-		var ts float64
 		if err := rows.Scan(
-			&sid, &hm.role, &hm.content, &hm.toolCallID,
-			&hm.toolCalls, &ts, &hm.finishReason,
+			&sid, &hm.id, &hm.role, &hm.content, &hm.toolCallID,
+			&hm.toolCalls, &hm.rawTimestamp, &hm.finishReason,
 			&hm.reasoning, &hm.reasoningContent,
 			&hm.reasoningDetails, &hm.codexReasoningItems,
 			&hm.codexMessageItems, &hm.displayOrder,
-			&hm.displayMetadata,
+			&hm.displayMetadata, &hm.active, &hm.compacted,
+			&hm.displayKind, &hm.compressedSummary,
+			&hm.messageUID, &hm.absorbedMessageUIDs,
 		); err != nil {
-			return nil, fmt.Errorf("scan hermes message: %w", err)
+			return nil, nil, fmt.Errorf("scan hermes message: %w", err)
 		}
-		hm.timestamp = hermesUnixTime(ts)
-		out[sid] = append(out[sid], hm)
+		hm.timestamp = hermesUnixTime(hm.rawTimestamp)
+		raw[sid] = append(raw[sid], hm)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	rows.Close()
+
+	var removed map[string][]hermesRemovedIdentity
+	if cols.tracksRemovedIdentities() {
+		removed, err = readHermesRemovedIdentities(ctx, conn, cols)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	out := make(map[string][]hermesStateMessage, len(raw))
+	authoritative := make(map[string]bool)
+	for sid, msgs := range raw {
+		resolved, auth := resolveHermesStateMessages(msgs, removed[sid])
+		out[sid] = resolved
+		if auth {
+			authoritative[sid] = true
+		}
+	}
+	for sid := range removed {
+		if len(removed[sid]) > 0 {
+			authoritative[sid] = true
+		}
+	}
+	return out, authoritative, nil
 }
 
 type hermesMessageColumns struct {
-	hasActive          bool
-	hasCompacted       bool
-	hasDisplayOrder    bool
-	hasDisplayMetadata bool
+	hasActive             bool
+	hasCompacted          bool
+	hasDisplayOrder       bool
+	hasDisplayMetadata    bool
+	hasDisplayKind        bool
+	hasCompressedSummary  bool
+	hasMessageUID         bool
+	hasAbsorbedMessageUID bool
 }
 
 // visibleWhereClause returns the SQL visibility filter for Hermes state.db
@@ -857,6 +904,10 @@ func (c hermesMessageColumns) visibleWhereClause() string {
 		return "(COALESCE(active, 1) = 1 OR COALESCE(compacted, 0) = 1)"
 	}
 	return "COALESCE(active, 1) = 1"
+}
+
+func (c hermesMessageColumns) tracksRemovedIdentities() bool {
+	return c.hasActive && c.hasCompacted && c.hasMessageUID
 }
 
 func readHermesMessageColumns(ctx context.Context, conn *sql.DB) (hermesMessageColumns, error) {
@@ -885,6 +936,14 @@ func readHermesMessageColumns(ctx context.Context, conn *sql.DB) (hermesMessageC
 			cols.hasDisplayOrder = true
 		case "display_metadata":
 			cols.hasDisplayMetadata = true
+		case "display_kind":
+			cols.hasDisplayKind = true
+		case "_compressed_summary":
+			cols.hasCompressedSummary = true
+		case "message_uid":
+			cols.hasMessageUID = true
+		case "absorbed_message_uids":
+			cols.hasAbsorbedMessageUID = true
 		}
 	}
 	return cols, rows.Err()
@@ -898,6 +957,30 @@ func hermesStateMessagesQueryString(cols hermesMessageColumns, singleSession boo
 	displayMetadataCol := "''"
 	if cols.hasDisplayMetadata {
 		displayMetadataCol = "COALESCE(display_metadata, '')"
+	}
+	activeCol := "1"
+	if cols.hasActive {
+		activeCol = "COALESCE(active, 1) != 0"
+	}
+	compactedCol := "0"
+	if cols.hasCompacted {
+		compactedCol = "COALESCE(compacted, 0) != 0"
+	}
+	displayKindCol := "''"
+	if cols.hasDisplayKind {
+		displayKindCol = "COALESCE(display_kind, '')"
+	}
+	compressedSummaryCol := "0"
+	if cols.hasCompressedSummary {
+		compressedSummaryCol = "COALESCE(_compressed_summary, 0) != 0"
+	}
+	messageUIDCol := "''"
+	if cols.hasMessageUID {
+		messageUIDCol = "COALESCE(message_uid, '')"
+	}
+	absorbedUIDsCol := "''"
+	if cols.hasAbsorbedMessageUID {
+		absorbedUIDsCol = "COALESCE(absorbed_message_uids, '')"
 	}
 
 	var whereParts []string
@@ -927,19 +1010,407 @@ func hermesStateMessagesQueryString(cols hermesMessageColumns, singleSession boo
 	}
 
 	return fmt.Sprintf(`
-		SELECT %srole, COALESCE(content, ''), COALESCE(tool_call_id, ''),
+		SELECT %sid, role, COALESCE(content, ''), COALESCE(tool_call_id, ''),
 			COALESCE(tool_calls, ''), timestamp,
 			COALESCE(finish_reason, ''), COALESCE(reasoning, ''),
 			COALESCE(reasoning_content, ''),
 			COALESCE(reasoning_details, ''),
 			COALESCE(codex_reasoning_items, ''),
 			COALESCE(codex_message_items, ''),
-			%s, %s
+			%s, %s, %s, %s, %s, %s, %s, %s
 		FROM messages
 		%s
 		ORDER BY %s%s`,
-		selectPrefix, displayOrderCol, displayMetadataCol, whereClause, orderPrefix, orderCols,
+		selectPrefix,
+		displayOrderCol, displayMetadataCol,
+		activeCol, compactedCol,
+		displayKindCol, compressedSummaryCol,
+		messageUIDCol, absorbedUIDsCol,
+		whereClause, orderPrefix, orderCols,
 	)
+}
+
+func hermesRemovedIdentitiesQueryString(cols hermesMessageColumns, singleSession bool) string {
+	absorbedExpr := "''"
+	uidFilter := "COALESCE(message_uid, '') != ''"
+	if cols.hasAbsorbedMessageUID {
+		absorbedExpr = "COALESCE(absorbed_message_uids, '')"
+		uidFilter = "(COALESCE(message_uid, '') != '' OR COALESCE(absorbed_message_uids, '') != '')"
+	}
+	selectPrefix := ""
+	orderPrefix := ""
+	sessionFilter := ""
+	if !singleSession {
+		selectPrefix = "session_id, "
+		orderPrefix = "session_id ASC, "
+	} else {
+		sessionFilter = "session_id = ? AND "
+	}
+	return fmt.Sprintf(`
+		SELECT %sid, COALESCE(message_uid, ''), %s
+		FROM messages
+		WHERE %sCOALESCE(active, 1) = 0 AND COALESCE(compacted, 0) = 0
+			AND %s
+		ORDER BY %sid ASC`,
+		selectPrefix, absorbedExpr, sessionFilter, uidFilter, orderPrefix,
+	)
+}
+
+func readHermesRemovedIdentities(
+	ctx context.Context, conn *sql.DB, cols hermesMessageColumns,
+) (map[string][]hermesRemovedIdentity, error) {
+	rows, err := conn.QueryContext(ctx, hermesRemovedIdentitiesQueryString(cols, false))
+	if err != nil {
+		return nil, fmt.Errorf("query hermes removed identities: %w", err)
+	}
+	defer rows.Close()
+
+	out := make(map[string][]hermesRemovedIdentity)
+	for rows.Next() {
+		var sid string
+		var ri hermesRemovedIdentity
+		if err := rows.Scan(&sid, &ri.id, &ri.messageUID, &ri.absorbedMessageUIDs); err != nil {
+			return nil, fmt.Errorf("scan hermes removed identity: %w", err)
+		}
+		out[sid] = append(out[sid], ri)
+	}
+	return out, rows.Err()
+}
+
+func readHermesRemovedIdentitiesForSession(
+	ctx context.Context, conn *sql.DB, cols hermesMessageColumns, rawSessionID string,
+) ([]hermesRemovedIdentity, error) {
+	rows, err := conn.QueryContext(ctx, hermesRemovedIdentitiesQueryString(cols, true), rawSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("query hermes removed identities for %s: %w", rawSessionID, err)
+	}
+	defer rows.Close()
+
+	var out []hermesRemovedIdentity
+	for rows.Next() {
+		var ri hermesRemovedIdentity
+		if err := rows.Scan(&ri.id, &ri.messageUID, &ri.absorbedMessageUIDs); err != nil {
+			return nil, fmt.Errorf("scan hermes removed identity for %s: %w", rawSessionID, err)
+		}
+		out = append(out, ri)
+	}
+	return out, rows.Err()
+}
+
+func parseHermesAbsorbedUIDs(raw string) []string {
+	if raw == "" || !gjson.Valid(raw) {
+		return nil
+	}
+	parsed := gjson.Parse(raw)
+	if !parsed.IsArray() {
+		return nil
+	}
+	var uids []string
+	parsed.ForEach(func(_, v gjson.Result) bool {
+		if v.Type == gjson.String && v.Str != "" {
+			uids = append(uids, v.Str)
+		}
+		return true
+	})
+	return uids
+}
+
+func hermesStateMessageLess(a, b hermesStateMessage) int {
+	if a.displayOrder.Valid != b.displayOrder.Valid {
+		if a.displayOrder.Valid {
+			return -1
+		}
+		return 1
+	}
+	if a.displayOrder.Valid {
+		if c := cmp.Compare(a.displayOrder.Int64, b.displayOrder.Int64); c != 0 {
+			return c
+		}
+	}
+	if c := cmp.Compare(a.rawTimestamp, b.rawTimestamp); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.id, b.id)
+}
+
+// resolveHermesStateMessages mirrors Hermes's native single-session display
+// projection (_dedupe_display_generations / UidGroups / _not_taken_back_sql /
+// later_copy_ids in NousResearch/hermes-agent):
+//   - Suppresses compacted originals whose message_uid (or absorbed UID) was
+//     taken back by a later removed row (active=0, compacted=0) without a still
+//     later visible row naming that UID.
+//   - Skips hidden display scaffolds (in-flight restatements and model_only rows)
+//     and later pruned/whitespace-stripped copies of archived originals.
+//   - Collapses visible rows sharing a non-empty message_uid into one message at
+//     the earliest occurrence's slot and earliest timestamp, preferring the live
+//     row when one exists (or keeping all live rows when a writer left >1 live
+//     rows for the same UID), while retaining genuine repeated prompts with
+//     distinct UIDs.
+func resolveHermesStateMessages(
+	visible []hermesStateMessage, removed []hermesRemovedIdentity,
+) ([]hermesStateMessage, bool) {
+	authoritative := len(removed) > 0
+	for i := range visible {
+		if visible[i].displayOrder.Valid {
+			authoritative = true
+			break
+		}
+	}
+	if len(visible) == 0 {
+		return nil, authoritative
+	}
+
+	// Step 1: Identify UIDs whose newest mention (by row id) is a removed row.
+	var takenBack map[string]bool
+	if len(removed) > 0 {
+		maxRemovedID := make(map[string]int64, len(removed))
+		recordRemoved := func(uid string, id int64) {
+			if uid == "" {
+				return
+			}
+			if prev, ok := maxRemovedID[uid]; !ok || id > prev {
+				maxRemovedID[uid] = id
+			}
+		}
+		for _, r := range removed {
+			recordRemoved(r.messageUID, r.id)
+			for _, u := range parseHermesAbsorbedUIDs(r.absorbedMessageUIDs) {
+				recordRemoved(u, r.id)
+			}
+		}
+		if len(maxRemovedID) > 0 {
+			maxVisibleID := make(map[string]int64)
+			recordVisible := func(uid string, id int64) {
+				if uid == "" {
+					return
+				}
+				if _, tracked := maxRemovedID[uid]; !tracked {
+					return
+				}
+				if prev, ok := maxVisibleID[uid]; !ok || id > prev {
+					maxVisibleID[uid] = id
+				}
+			}
+			for i := range visible {
+				recordVisible(visible[i].messageUID, visible[i].id)
+				for _, u := range parseHermesAbsorbedUIDs(visible[i].absorbedMessageUIDs) {
+					recordVisible(u, visible[i].id)
+				}
+			}
+			for uid, remID := range maxRemovedID {
+				if visID, ok := maxVisibleID[uid]; !ok || remID > visID {
+					if takenBack == nil {
+						takenBack = make(map[string]bool)
+					}
+					takenBack[uid] = true
+				}
+			}
+		}
+	}
+
+	// Work in insertion (id ASC) order to match Hermes's display projection.
+	byID := slices.Clone(visible)
+	slices.SortFunc(byID, func(a, b hermesStateMessage) int { return cmp.Compare(a.id, b.id) })
+
+	// Step 2: Detect later copies of archived originals (pruned tool results and
+	// whitespace-stripped text carries, matching compaction_display.py).
+	laterCopies := hermesLaterCopyIDs(byID, takenBack)
+
+	// Step 3: Filter hidden/taken-back/later-copy rows and group UID occurrences.
+	type uidGroup struct {
+		count           int
+		firstID         int64
+		firstIndex      int
+		minRawTS        float64
+		hasMinTS        bool
+		minDisplayOrder sql.NullInt64
+		liveCount       int
+		liveIndex       int
+	}
+
+	filtered := make([]hermesStateMessage, 0, len(byID))
+	groups := make(map[string]uidGroup)
+	for i := range byID {
+		hm := byID[i]
+		if isHermesHiddenDisplayRow(hm) || laterCopies[hm.id] || hermesRowTakenBack(hm, takenBack) {
+			authoritative = true
+			continue
+		}
+		idx := len(filtered)
+		filtered = append(filtered, hm)
+		if hm.messageUID == "" || hm.compressedSummary {
+			continue
+		}
+		g, exists := groups[hm.messageUID]
+		if !exists {
+			g = uidGroup{
+				firstID:         hm.id,
+				firstIndex:      idx,
+				minRawTS:        hm.rawTimestamp,
+				hasMinTS:        true,
+				minDisplayOrder: hm.displayOrder,
+				liveIndex:       -1,
+			}
+		} else {
+			if hm.id < g.firstID {
+				g.firstID = hm.id
+				g.firstIndex = idx
+			}
+			if !g.hasMinTS || hm.rawTimestamp < g.minRawTS {
+				g.minRawTS = hm.rawTimestamp
+				g.hasMinTS = true
+			}
+			if hm.displayOrder.Valid && (!g.minDisplayOrder.Valid || hm.displayOrder.Int64 < g.minDisplayOrder.Int64) {
+				g.minDisplayOrder = hm.displayOrder
+			}
+		}
+		g.count++
+		if hm.active {
+			g.liveCount++
+			g.liveIndex = idx
+		}
+		groups[hm.messageUID] = g
+	}
+
+	out := make([]hermesStateMessage, 0, len(filtered))
+	for i, hm := range filtered {
+		if hm.messageUID == "" || hm.compressedSummary {
+			out = append(out, hm)
+			continue
+		}
+		g := groups[hm.messageUID]
+		if g.count <= 1 {
+			out = append(out, hm)
+			continue
+		}
+		authoritative = true
+		if g.liveCount > 1 {
+			if hm.active {
+				out = append(out, hm)
+			}
+			continue
+		}
+		if i != g.firstIndex {
+			continue
+		}
+		chosen := filtered[g.firstIndex]
+		if g.liveCount == 1 {
+			chosen = filtered[g.liveIndex]
+		}
+		chosen.id = g.firstID
+		chosen.displayOrder = g.minDisplayOrder
+		chosen.rawTimestamp = g.minRawTS
+		chosen.timestamp = hermesUnixTime(g.minRawTS)
+		out = append(out, chosen)
+	}
+
+	slices.SortFunc(out, hermesStateMessageLess)
+	return out, authoritative
+}
+
+func hermesRowTakenBack(hm hermesStateMessage, takenBack map[string]bool) bool {
+	if len(takenBack) == 0 {
+		return false
+	}
+	if hm.messageUID != "" && takenBack[hm.messageUID] {
+		return true
+	}
+	for _, u := range parseHermesAbsorbedUIDs(hm.absorbedMessageUIDs) {
+		if takenBack[u] {
+			return true
+		}
+	}
+	return false
+}
+
+func hermesLaterCopyIDs(byID []hermesStateMessage, takenBack map[string]bool) map[int64]bool {
+	type toolKey struct {
+		uid string
+		ts  float64
+	}
+	type textKey struct {
+		uid         string
+		role        string
+		ts          float64
+		displayKind string
+		trimmed     string
+	}
+
+	var later map[int64]bool
+	markLater := func(id int64) {
+		if later == nil {
+			later = make(map[int64]bool)
+		}
+		later[id] = true
+	}
+
+	// Tool results: keep the earliest slot (by display_order if valid, else id)
+	// so a carried pruned stub does not overwrite an archived full tool result.
+	firstTool := make(map[toolKey]hermesStateMessage)
+	for _, hm := range byID {
+		if hm.role != "tool" || hm.messageUID == "" || isHermesHiddenDisplayRow(hm) || hermesRowTakenBack(hm, takenBack) {
+			continue
+		}
+		k := toolKey{uid: hm.messageUID, ts: hm.rawTimestamp}
+		cur, exists := firstTool[k]
+		if !exists || hermesToolSlotLess(hm, cur) {
+			firstTool[k] = hm
+		}
+	}
+	for _, hm := range byID {
+		if hm.role != "tool" || hm.messageUID == "" || isHermesHiddenDisplayRow(hm) || hermesRowTakenBack(hm, takenBack) {
+			continue
+		}
+		orig, exists := firstTool[toolKey{uid: hm.messageUID, ts: hm.rawTimestamp}]
+		if !exists || orig.id == hm.id || !hermesToolSlotLess(orig, hm) {
+			continue
+		}
+		if !orig.active || orig.content != hm.content {
+			markLater(hm.id)
+		}
+	}
+
+	// Text carries: an archived user/assistant row whose trimmed text matches a
+	// later copy with the same (uid, role, timestamp, display_kind) suppresses
+	// the stripped copy while leaving actual edits untouched.
+	textOriginals := make(map[textKey]hermesStateMessage)
+	for _, hm := range byID {
+		if (hm.role != "user" && hm.role != "assistant") ||
+			hm.messageUID == "" || hm.compressedSummary ||
+			hm.displayKind == "steer" || hm.toolCalls != "" ||
+			isHermesHiddenDisplayRow(hm) || hermesRowTakenBack(hm, takenBack) {
+			continue
+		}
+		k := textKey{
+			uid:         hm.messageUID,
+			role:        hm.role,
+			ts:          hm.rawTimestamp,
+			displayKind: hm.displayKind,
+			trimmed:     hm.content,
+		}
+		if orig, ok := textOriginals[k]; ok && !orig.active {
+			markLater(hm.id)
+			continue
+		}
+		trimmed := strings.TrimSpace(hm.content)
+		if trimmed != hm.content {
+			tk := k
+			tk.trimmed = trimmed
+			if _, exists := textOriginals[tk]; !exists {
+				textOriginals[tk] = hm
+			}
+		}
+	}
+	return later
+}
+
+func hermesToolSlotLess(a, b hermesStateMessage) bool {
+	if a.displayOrder.Valid && b.displayOrder.Valid {
+		if a.displayOrder.Int64 != b.displayOrder.Int64 {
+			return a.displayOrder.Int64 < b.displayOrder.Int64
+		}
+	}
+	return a.id < b.id
 }
 
 func readHermesArchivedSessions(ctx context.Context, conn *sql.DB) (map[string]bool, error) {
@@ -996,7 +1467,7 @@ func hermesStateMessagesAuthoritative(
 		return true
 	}
 	for _, hm := range stateMessages {
-		if hm.displayOrder.Valid || isHermesInflightRestatement(hm.displayMetadata) {
+		if hm.displayOrder.Valid || isHermesHiddenDisplayRow(hm) {
 			return true
 		}
 	}
@@ -1010,11 +1481,11 @@ func hermesStateMessageTimestampsQueryString(cols hermesMessageColumns) string {
 	}
 	if visible := cols.visibleWhereClause(); visible != "" {
 		return fmt.Sprintf(
-			`SELECT timestamp, %s FROM messages WHERE session_id = ? AND %s`,
+			`SELECT id, timestamp, %s FROM messages WHERE session_id = ? AND %s`,
 			displayOrderCol, visible,
 		)
 	}
-	return fmt.Sprintf(`SELECT timestamp, %s FROM messages WHERE session_id = ?`, displayOrderCol)
+	return fmt.Sprintf(`SELECT id, timestamp, %s FROM messages WHERE session_id = ?`, displayOrderCol)
 }
 
 const hermesStateSessionColumns = `id, source, COALESCE(model, ''),
@@ -1040,7 +1511,11 @@ func checkHermesStateSchema(ctx context.Context, conn *sql.DB) error {
 	if err != nil {
 		return fmt.Errorf("check hermes state schema: %w", err)
 	}
-	for _, query := range []string{hermesStateSessionQuery, hermesStateMessagesQueryString(cols, true)} {
+	queries := []string{hermesStateSessionQuery, hermesStateMessagesQueryString(cols, true)}
+	if cols.tracksRemovedIdentities() {
+		queries = append(queries, hermesRemovedIdentitiesQueryString(cols, true))
+	}
+	for _, query := range queries {
 		if err := prepareHermesStateQuery(ctx, conn, query); err != nil {
 			return fmt.Errorf("check hermes state schema: %w", err)
 		}
@@ -1102,38 +1577,52 @@ func scanHermesStateSession(row interface{ Scan(...any) error }) (hermesStateSes
 
 func readHermesStateMessagesForSession(ctx context.Context,
 	conn *sql.DB, rawSessionID string,
-) ([]hermesStateMessage, error) {
+) ([]hermesStateMessage, bool, error) {
 	cols, err := readHermesMessageColumns(ctx, conn)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	rows, err := conn.QueryContext(ctx, hermesStateMessagesQueryString(cols, true), rawSessionID)
 	if err != nil {
-		return nil, fmt.Errorf(
+		return nil, false, fmt.Errorf(
 			"query hermes messages for %s: %w", rawSessionID, err,
 		)
 	}
 	defer rows.Close()
 
-	var out []hermesStateMessage
+	var raw []hermesStateMessage
 	for rows.Next() {
 		var hm hermesStateMessage
-		var ts float64
 		if err := rows.Scan(
-			&hm.role, &hm.content, &hm.toolCallID, &hm.toolCalls, &ts,
+			&hm.id, &hm.role, &hm.content, &hm.toolCallID, &hm.toolCalls, &hm.rawTimestamp,
 			&hm.finishReason, &hm.reasoning, &hm.reasoningContent,
 			&hm.reasoningDetails, &hm.codexReasoningItems,
 			&hm.codexMessageItems, &hm.displayOrder,
-			&hm.displayMetadata,
+			&hm.displayMetadata, &hm.active, &hm.compacted,
+			&hm.displayKind, &hm.compressedSummary,
+			&hm.messageUID, &hm.absorbedMessageUIDs,
 		); err != nil {
-			return nil, fmt.Errorf(
+			return nil, false, fmt.Errorf(
 				"scan hermes message for %s: %w", rawSessionID, err,
 			)
 		}
-		hm.timestamp = hermesUnixTime(ts)
-		out = append(out, hm)
+		hm.timestamp = hermesUnixTime(hm.rawTimestamp)
+		raw = append(raw, hm)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	rows.Close()
+
+	var removed []hermesRemovedIdentity
+	if cols.tracksRemovedIdentities() {
+		removed, err = readHermesRemovedIdentitiesForSession(ctx, conn, cols, rawSessionID)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	resolved, authoritative := resolveHermesStateMessages(raw, removed)
+	return resolved, authoritative, nil
 }
 
 func writeHermesStateSessionJSONL(ctx context.Context,
@@ -1180,7 +1669,7 @@ func readHermesStateSessionSourceConn(ctx context.Context,
 			rawSessionID, stateDB, os.ErrNotExist,
 		)
 	}
-	messages, err := readHermesStateMessagesForSession(ctx, conn, rawSessionID)
+	messages, authoritative, err := readHermesStateMessagesForSession(ctx, conn, rawSessionID)
 	if err != nil {
 		return hermesStateSession{}, nil, "", hermesStateLookupError{err: err}
 	}
@@ -1188,7 +1677,7 @@ func readHermesStateSessionSourceConn(ctx context.Context,
 	if err != nil {
 		return hermesStateSession{}, nil, "", hermesStateLookupError{err: err}
 	}
-	ss.hasArchivedMessages = hasArchived
+	ss.hasArchivedMessages = hasArchived || authoritative
 	selectedPath, _, _, _ := chooseHermesStateSessionSource(
 		ss,
 		messages,
@@ -1230,7 +1719,7 @@ func readHermesStateSessionFingerprintInputs(ctx context.Context,
 			rawSessionID, stateDB, os.ErrNotExist,
 		)
 	}
-	messages, err := readHermesStateMessagesForSession(ctx, conn, rawSessionID)
+	messages, _, err := readHermesStateMessagesForSession(ctx, conn, rawSessionID)
 	if err != nil {
 		return hermesStateSession{}, nil, nil, hermesStateLookupError{err: err}
 	}
@@ -1514,7 +2003,7 @@ func convertHermesStateMessages(
 ) []ParsedMessage {
 	msgs := make([]ParsedMessage, 0, len(stateMessages))
 	for _, hm := range stateMessages {
-		if isHermesInflightRestatement(hm.displayMetadata) {
+		if isHermesHiddenDisplayRow(hm) {
 			continue
 		}
 		ordinal := len(msgs)
@@ -1612,7 +2101,7 @@ func hermesMessageQuality(msgs []ParsedMessage) int {
 func hermesStateQuality(msgs []hermesStateMessage) int {
 	score := 0
 	for _, msg := range msgs {
-		if isHermesInflightRestatement(msg.displayMetadata) {
+		if isHermesHiddenDisplayRow(msg) {
 			continue
 		}
 		score += 1000
@@ -1630,6 +2119,13 @@ func hermesStateQuality(msgs []hermesStateMessage) int {
 	return score
 }
 
+func isHermesHiddenDisplayRow(hm hermesStateMessage) bool {
+	if hm.displayKind == "compaction_inflight_task_restatement" {
+		return true
+	}
+	return isHermesInflightRestatement(hm.displayMetadata) || isHermesModelOnly(hm.displayMetadata)
+}
+
 func isHermesInflightRestatement(displayMetadata string) bool {
 	if displayMetadata == "" || !gjson.Valid(displayMetadata) {
 		return false
@@ -1639,9 +2135,16 @@ func isHermesInflightRestatement(displayMetadata string) bool {
 		parsed.Get("display_kind").Str == "compaction_inflight_task_restatement"
 }
 
+func isHermesModelOnly(displayMetadata string) bool {
+	if displayMetadata == "" || !gjson.Valid(displayMetadata) {
+		return false
+	}
+	return gjson.Parse(displayMetadata).Get("model_only").Bool()
+}
+
 func lastHermesStateTimestamp(msgs []hermesStateMessage) time.Time {
 	for _, msg := range slices.Backward(msgs) {
-		if !isHermesInflightRestatement(msg.displayMetadata) {
+		if !isHermesHiddenDisplayRow(msg) {
 			return msg.timestamp
 		}
 	}
