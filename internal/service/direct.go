@@ -1420,6 +1420,19 @@ func usagePairwiseSideUnpriced(ranking db.DailyUsageResult, dimension string, va
 // than getting a page that quietly carries less than requested.
 const maxContentSearchContext = 10
 
+func keywordFallbackReason(err error) (string, bool) {
+	if unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err); ok {
+		return unavailable.Reason, true
+	}
+	if errors.Is(err, db.ErrSemanticUnavailable) {
+		return "not set up", true
+	}
+	if errors.Is(err, db.ErrSemanticTransient) {
+		return err.Error(), true
+	}
+	return "", false
+}
+
 // SearchContent maps the transport-neutral request to a
 // db.ContentSearchFilter, calls the store, and redacts secret-shaped
 // spans from each snippet unless Reveal is set. When Context > 0, each
@@ -1517,11 +1530,7 @@ func (b *directBackend) SearchContent(
 		page, err = b.db.SearchContent(ctx, filter)
 	}
 	var effectiveMode, note string
-	if err != nil && req.Mode == "hybrid" && req.KeywordFallback && errors.Is(err, db.ErrSemanticUnavailable) {
-		reason := "not set up"
-		if unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err); ok {
-			reason = unavailable.Reason
-		}
+	if reason, ok := keywordFallbackReason(err); ok && req.Mode == "hybrid" && req.KeywordFallback {
 		filter.KeywordOnly, effectiveMode, note = true, "hybrid_keyword", "Search by meaning is unavailable: "+reason+". Returned hybrid keyword matches only."
 		if named, ok := b.db.(db.MemoryBackendNamer); !ok || named.MemoryBackendName() == "cockroach" {
 			note += " Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."

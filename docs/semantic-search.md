@@ -1252,12 +1252,12 @@ the errors below.
 | `--in` names a source other than `messages` with `--semantic`/`--hybrid`                                        | CLI: `--semantic searches messages only; drop --in` (or `--hybrid ...`); HTTP/MCP: `search: semantic search only supports the messages source (got "...")`                                    |
 | `--cursor` with `--semantic`/`--hybrid`                                                                         | `semantic search returns a single ranked page; cursor pagination is not supported`                                                                                                            |
 
-MCP `search_content` in hybrid mode and CLI `session search --hybrid` return
-keyword matches when semantic search is unavailable. The response includes
-`effective_mode: hybrid_keyword` and a `note` explaining why. Semantic-only
-requests and HTTP requests without `allow_keyword_fallback=true` still return
-HTTP `501 Not Implemented` or the corresponding MCP tool error with remediation
-text.
+Hybrid searches in the command palette, CLI, and MCP return keyword matches
+when search by meaning is unavailable, including when the embeddings server
+fails or times out. The response includes `effective_mode: hybrid_keyword`
+and a `note` explaining why. Semantic-only searches and HTTP requests without
+`allow_keyword_fallback=true` still return an error: HTTP 501 if search by
+meaning isn't available or 503 if the embeddings request failed.
 
 ## PostgreSQL
 

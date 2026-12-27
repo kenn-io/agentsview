@@ -34,7 +34,7 @@ func TestDirectBackendHybridKeywordFallback(t *testing.T) {
 		{name: "empty", mode: "hybrid", optIn: true, pattern: "absent", empty: true, reason: "not set up", wantSetup: true},
 		{name: "no opt in", mode: "hybrid", wantErr: db.ErrSemanticUnavailable},
 		{name: "semantic", mode: "semantic", optIn: true, wantErr: db.ErrSemanticUnavailable},
-		{name: "transient", mode: "hybrid", optIn: true, cause: db.ErrSemanticTransient, wantErr: db.ErrSemanticTransient},
+		{name: "transient", mode: "hybrid", optIn: true, cause: fmt.Errorf("%w: offline", db.ErrSemanticTransient), reason: db.SemanticTransientReason + ": offline"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := dbtest.OpenTestDB(t)

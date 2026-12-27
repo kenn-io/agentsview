@@ -707,7 +707,7 @@ covers the invariants.
 ## Error taxonomy
 
 Hybrid requests from the palette, CLI, and MCP opt into one keyword-only retry after
-`ErrSemanticUnavailable`. A successful retry returns
+`ErrSemanticUnavailable` or `ErrSemanticTransient`. A successful retry returns
 `effective_mode: hybrid_keyword` and a reason in `note`. Semantic-only requests
 and HTTP callers that leave `allow_keyword_fallback` off still receive the
 errors below.
