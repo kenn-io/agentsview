@@ -1694,6 +1694,10 @@ func TestWorkerQueuesFirstSyncIndexes(t *testing.T) {
 			}
 			engine := sync.NewEngine(ctx, database, sync.EngineConfig{})
 			defer engine.Close()
+			if !killed {
+				// Exercise a normal sync after startup found no sessions.
+				engine.RecordStartupReconciled(sync.SyncStats{}, nil)
+			}
 			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 				var out bytes.Buffer
 				require.NoError(t, runSyncWorkerContext(ctx, cfg, req, &out))

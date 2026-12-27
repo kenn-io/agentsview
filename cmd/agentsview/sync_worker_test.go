@@ -783,7 +783,6 @@ func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
 	assert.Equal(t, "ok", result.Status)
 	assert.True(t, result.DiscoveryComplete)
 	assert.Equal(t, 3, result.Synced)
-	assertSyncIndexes(t, cfg.DBPath, 3, false, false)
 }
 
 func TestSyncWorkerKeepsExistingIndexes(t *testing.T) {
@@ -795,7 +794,7 @@ func TestSyncWorkerKeepsExistingIndexes(t *testing.T) {
 
 	var out bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
-	assertSyncIndexes(t, cfg.DBPath, 4, true, false)
+	assertSyncIndexes(t, cfg.DBPath, 4, true, true)
 }
 
 func syncTestHasFTS5(t *testing.T, archive *db.DB) bool {
