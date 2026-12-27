@@ -892,8 +892,7 @@ folded, as `<t3_code_instructions ... />`. Click one to read its raw text
 between its opening and closing tags, and click the opening tag to fold it
 again. In-session search skips them. Turning off **System boundaries** hides
 them, and turning off **User messages** hides them with the rest of the turn.
-Only the exact layout T3 Code writes folds, so the same tags typed or pasted
-into a message stay ordinary text.
+Only the exact layout T3 Code writes folds.
 
 All categories are visible by default. To restore them all at once, click **Show
 all** in the menu.
