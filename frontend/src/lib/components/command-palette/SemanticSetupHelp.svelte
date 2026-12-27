@@ -79,26 +79,31 @@ enabled = true`;
     };
   });
 
+  // Turning on, downloading, or a failed download the daemon will retry.
+  function downloadPending(setup: VectorBuildStatus["setup"]): boolean {
+    return !!setup && (setup.busy || setup.installing || (setup.enabled && !!setup.error));
+  }
+
   async function probe(): Promise<void> {
     try {
       const status = await EmbeddingsService.getApiV1EmbeddingsStatus({});
       if (disposed) return;
       setupStatus = status;
-      if (status.setup?.busy || status.setup?.installing) watchedDownload = true;
+      if (downloadPending(status.setup)) watchedDownload = true;
       if (!status.running && status.setup && (status.setup.action === "turn-on" || !status.setup.enabled || status.setup.busy || status.setup.installing || status.setup.error)) {
         phase = "unconfigured";
-        if (status.setup.busy || status.setup.installing) schedulePoll();
+        if (downloadPending(status.setup)) schedulePoll();
       } else if (status.running) {
         phase = "building";
         schedulePoll();
+      } else if (watchedDownload) {
+        // The awaited download finished and the daemon builds on its own.
+        // Any build error left from the missing model is stale.
+        onResolved();
       } else if (status.last_error) {
         detail = status.last_error;
         retryAction = "build";
         phase = "failed";
-      } else if (watchedDownload) {
-        // The download the search was waiting for finished; the daemon
-        // builds on its own, so there is nothing to offer.
-        onResolved();
       } else if (status.last_result) {
         const buildKey = resolvedBuildKey(status);
         if (resolvedBuildIds.has(buildKey)) {
@@ -157,7 +162,7 @@ enabled = true`;
   }
 
   async function poll(): Promise<void> {
-    if (setupStatus?.setup && (!setupStatus.setup.enabled || setupStatus.setup.busy || setupStatus.setup.installing)) { await probe(); return; }
+    if (setupStatus?.setup && (!setupStatus.setup.enabled || downloadPending(setupStatus.setup))) { await probe(); return; }
     try {
       const status = await EmbeddingsService.getApiV1EmbeddingsStatus({});
       if (disposed) return;

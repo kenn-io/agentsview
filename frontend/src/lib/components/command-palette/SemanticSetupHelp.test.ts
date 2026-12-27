@@ -288,6 +288,27 @@ describe("SemanticSetupHelp", () => {
     unmount(component);
   });
 
+  it("keeps rechecking a failed download and reruns the search once it clears", async () => {
+    const failing = idleStatus();
+    failing.setup!.error = "download failed";
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(failing);
+    const { component, onResolved } = mountHelp();
+    await settle();
+    await settle(4000);
+    expect(embeddingsService.getApiV1EmbeddingsStatus.mock.calls.length).toBeGreaterThan(1);
+    expect(onResolved).not.toHaveBeenCalled();
+
+    // A build that failed for want of the model leaves its error behind.
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(
+      idleStatus({ last_error: "the local model is missing" }),
+    );
+    await settle(2000);
+    expect(onResolved).toHaveBeenCalledOnce();
+    expect(text()).not.toContain("Embeddings build failed");
+
+    unmount(component);
+  });
+
   it("shows a specific unavailable reason verbatim instead of the walkthrough", async () => {
     const reason =
       "vector serving is disabled for this daemon run: another process held " +
