@@ -206,10 +206,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
-				firstMessage = truncate(
-					strings.ReplaceAll(m.Content, "\n", " "),
-					300,
-				)
+				firstMessage = antigravityFirstMessage(m.Content)
 			}
 		}
 		if !m.Timestamp.IsZero() {

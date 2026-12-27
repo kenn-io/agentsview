@@ -1930,3 +1930,37 @@ func TestAntigravityBrainTranscriptTransfersNormalizedModelAndReasoningEffort(t 
 	assert.Equal(t, "gemini-4-neon", usageEvents[0].Model)
 	assert.Equal(t, "gemini-4-neon", usageEvents[1].Model)
 }
+
+func TestAntigravityT3SessionName(t *testing.T) {
+	t.Parallel()
+	const id = "12345678-aaaa-bbbb-cccc-dddddddddddd"
+	const request = "Show the refund total on the receipt"
+	content := "<USER_REQUEST>\n<t3_code_instructions>\n" + strings.Repeat("Use plain language.\n", 550) +
+		"</t3_code_instructions>\n<user_request>" + request + "</user_request>\n</USER_REQUEST>"
+	transcript := fmt.Sprintf(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":%q}`+"\n", content)
+	for _, name := range []string{"brain", "desktop", "cli"} {
+		t.Run(name, func(t *testing.T) {
+			var session *ParsedSession
+			var messages []ParsedMessage
+			var err error
+			if name == "brain" {
+				path := antigravityBrainTranscriptPath(t.TempDir(), id)
+				mustMkdir(t, filepath.Dir(path))
+				mustWrite(t, path, []byte(transcript))
+				session, messages, err = parseAntigravityBrainTranscriptSession(path, id, "", "devbox")
+			} else {
+				path := antigravityCLIBrainFixture{setupDB: func(*testing.T, *sql.DB) {}, transcript: transcript}.write(t, id)
+				if name == "cli" {
+					session, messages, err = parseAntigravityCLITestSession(t, path, "", "devbox")
+				} else {
+					session, messages, _, err = parseAntigravityTestSession(t, path, "", "devbox")
+				}
+			}
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, request, session.FirstMessage)
+			require.Len(t, messages, 1)
+			assert.Equal(t, content, messages[0].Content)
+		})
+	}
+}

@@ -881,9 +881,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // and Augure Desktop sources in place; source and session identities are unchanged.)
 //
 // (286: recover Piebald messages in disconnected parent cycles.)
+//
+// (287: name Antigravity sessions after the request following T3 Code instructions.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 286
+	dataVersion                         = 287
 )
 
 const archiveOnlyVersionBase = 1 << 20

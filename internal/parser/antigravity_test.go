@@ -4675,3 +4675,20 @@ func TestDecodeAntigravityStepStructuredUserInput(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "比较这两个游戏 /grill-me", msg.Content)
 }
+
+func TestAntigravityFirstMessage(t *testing.T) {
+	t.Parallel()
+	const prefix = "<t3_code_instructions>Instructions</t3_code_instructions> <user_request>"
+	const complete = prefix + "Request</user_request>"
+	for _, tc := range []struct{ name, content, want string }{
+		{"Windows newlines", prefix + "\r\nFirst\r\nSecond\r\n</user_request>", "First Second"},
+		{"quoted closing tag", prefix + "Explain </user_request> here</user_request><runtime_info>context</runtime_info>", "Explain </user_request> here"},
+		{"quoted envelope", "Explain " + complete, "Explain " + complete},
+		{"incomplete", prefix + "Request", prefix + "Request"},
+		{"blank", prefix + "  </user_request>", prefix + "  </user_request>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, antigravityFirstMessage(tc.content))
+		})
+	}
+}
