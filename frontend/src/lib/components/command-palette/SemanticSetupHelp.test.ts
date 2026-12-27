@@ -271,6 +271,37 @@ describe("SemanticSetupHelp", () => {
     unmount(component);
   });
 
+  it("reruns the search after the rebuild that follows a model repair", async () => {
+    const downloading = idleStatus({ last_error: "the local model is missing" });
+    downloading.setup!.installing = true;
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValueOnce(downloading);
+    // The download is done, but the daemon has not started its rebuild yet.
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(
+      idleStatus({ last_error: "the local model is missing" }),
+    );
+    const first = mountHelp();
+    await settle();
+    await settle(2000);
+    expect(first.onResolved).toHaveBeenCalledOnce();
+    unmount(first.component);
+    document.body.innerHTML = "";
+
+    // The rerun search still has no index, so the palette mounts a new panel.
+    const { component, onResolved } = mountHelp();
+    await settle();
+
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(5, 10));
+    await settle(2000);
+    expect(text()).not.toContain("Embeddings build failed");
+    expect(document.body.querySelector('[role="progressbar"]')).not.toBeNull();
+
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(idleStatus({ build_id: 2 }));
+    await settle(2000);
+    expect(onResolved).toHaveBeenCalledOnce();
+
+    unmount(component);
+  });
+
   it("says the search is unavailable while the model download is failing", async () => {
     const reason =
       "semantic search not available: the local model is missing; the AgentsView daemon downloads it";

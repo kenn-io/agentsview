@@ -94,16 +94,13 @@ enabled = true`;
         phase = "unconfigured";
         if (downloadPending(status.setup)) schedulePoll();
       } else if (status.running) {
-        phase = "building";
-        schedulePoll();
+        watchBuild();
       } else if (watchedDownload) {
         // The awaited download finished and the daemon builds on its own.
         // Any build error left from the missing model is stale.
         onResolved();
       } else if (status.last_error) {
-        detail = status.last_error;
-        retryAction = "build";
-        phase = "failed";
+        showBuildFailure(status.last_error);
       } else if (status.last_result) {
         const buildKey = resolvedBuildKey(status);
         if (resolvedBuildIds.has(buildKey)) {
@@ -137,6 +134,19 @@ enabled = true`;
     }
   }
 
+  function watchBuild(): void {
+    phase = "building";
+    schedulePoll();
+  }
+
+  // Keeps watching: the daemon rebuilds on its own after repairing the model.
+  function showBuildFailure(error: string): void {
+    detail = error;
+    retryAction = "build";
+    phase = "failed";
+    schedulePoll();
+  }
+
   async function startBuild(): Promise<void> {
     phase = "building";
     try {
@@ -168,13 +178,11 @@ enabled = true`;
       if (disposed) return;
       setupStatus = status;
       if (status.running) {
-        schedulePoll();
+        watchBuild();
         return;
       }
       if (status.last_error) {
-        detail = status.last_error;
-        retryAction = "build";
-        phase = "failed";
+        showBuildFailure(status.last_error);
         return;
       }
       resolvedBuildIds.add(resolvedBuildKey(status));
