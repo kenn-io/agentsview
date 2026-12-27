@@ -2001,7 +2001,7 @@ func buildClaudeDAG(ctx context.Context, entries []dagEntry) (map[string][]int, 
 		kids := children[e.parentUuid]
 		if e.parentUuid == "" {
 			roots = append(roots, i)
-		} else if last := len(kids) - 1; last >= 0 && entries[kids[last]].uuid == e.uuid {
+		} else if last := len(kids) - 1; last >= 0 && entries[kids[last]].line == e.line {
 			kids[last] = i
 			continue
 		} else {

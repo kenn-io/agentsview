@@ -67,6 +67,24 @@ func TestClaudeDoubledLinesStayInOneSession(t *testing.T) {
 	assert.Equal(t, "u5", results[0].Messages[6].Content)
 }
 
+func TestClaudeForkKeepsDifferentRepliesWithSameUUID(t *testing.T) {
+	t.Parallel()
+	b := testjsonl.NewSessionBuilder().
+		AddClaudeUserWithUUID(tsEarly, "root", "r", "").
+		AddClaudeAssistantWithUUID(tsEarlyS1, "first", "x", "r").
+		AddClaudeAssistantWithUUID(tsEarlyS1, "second", "x", "r")
+	parent := "x"
+	for _, id := range []string{"a", "b", "c", "d"} {
+		b.AddClaudeUserWithUUID(tsEarlyS5, id, id, parent)
+		parent = id
+	}
+	results := parseTestContent(t, "s.jsonl", b.String(), 2)
+	require.Len(t, results[0].Messages, 6)
+	require.Len(t, results[1].Messages, 5)
+	assert.Equal(t, "first", results[0].Messages[1].Content)
+	assert.Equal(t, "second", results[1].Messages[0].Content)
+}
+
 func TestClaudeRepeatedForkKeepsLastParent(t *testing.T) {
 	t.Parallel()
 	b := testjsonl.NewSessionBuilder().
