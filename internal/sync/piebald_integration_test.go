@@ -275,7 +275,7 @@ func TestPiebaldDisconnectedCycleUpgrade(t *testing.T) {
 	require.Zero(t, upgraded.SyncAll(ctx, nil).Failed)
 	assertMessageContent(t, reopened, id, "Prompt", "Answer", "Follow-up", "Reply")
 	assert.Equal(t, source.path+"#42", upgraded.FindSourceFile(ctx, id))
-	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPiebald, parser.AgentClaude, parser.AgentCowork, parser.AgentQoder, parser.AgentIcodemate}, db.ScopedDataVersionProviders(285, 286))
+	assert.Equal(t, []parser.AgentType{parser.AgentPiebald}, db.ScopedDataVersionProviders(285, 286))
 }
 
 func TestSyncPiebaldSingleBulkAndIncremental(t *testing.T) {
