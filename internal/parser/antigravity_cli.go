@@ -1017,12 +1017,15 @@ const (
 var antigravityT3RequestRegex = regexp.MustCompile(
 	`(?s)^\s*(?:<USER_REQUEST>\s*)?(?:` +
 		antigravityT3Instructions + `\s*` + antigravityT3Request + `|` +
-		antigravityT3Request + `\s*` + antigravityT3Instructions + `)`,
+		antigravityT3Request + `\s*` + antigravityT3Instructions + `)\s*(?:<|$)`,
 )
 
 func antigravityFirstMessage(content string) string {
 	if match := antigravityT3RequestRegex.FindStringSubmatch(content); match != nil {
 		content = strings.ReplaceAll(cmp.Or(match[1], match[2]), "\r\n", "\n")
+		if line, rest, _ := strings.Cut(content, "\n"); strings.HasPrefix(line, "[T3 Code: ") && isHarnessMessage(line) {
+			content = strings.TrimSpace(rest)
+		}
 	}
 	return truncate(strings.ReplaceAll(content, "\n", " "), 300)
 }

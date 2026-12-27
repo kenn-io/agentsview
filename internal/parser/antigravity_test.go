@@ -4680,6 +4680,8 @@ func TestAntigravityFirstMessage(t *testing.T) {
 	t.Parallel()
 	const prefix = "<t3_code_instructions>Instructions</t3_code_instructions> <user_request>"
 	const complete = prefix + "Request</user_request>"
+	const note = "[T3 Code: the agent in T3 thread \"example\" sent this message, not the user.]"
+	const pasted = "<user_request>Request</user_request><t3_code_instructions>Instructions</t3_code_instructions> Explain this"
 	const suffix = "\n\n<t3_code_instructions>Follow <user_request> literally.</t3_code_instructions>"
 	for _, tc := range []struct{ name, content, want string }{
 		{"request first", "<user_request>\nShow the refund total\n</user_request>" + suffix, "Show the refund total"},
@@ -4688,6 +4690,9 @@ func TestAntigravityFirstMessage(t *testing.T) {
 		{"Windows newlines", prefix + "\r\nFirst\r\nSecond\r\n</user_request>", "First Second"},
 		{"quoted closing tag", prefix + "Explain </user_request> here</user_request><runtime_info>context</runtime_info>", "Explain </user_request> here"},
 		{"quoted envelope", "Explain " + complete, "Explain " + complete},
+		{"sender note", prefix + note + "\r\n\r\n  Request</user_request>", "Request"},
+		{"instructions then request and prose", complete + " Explain this", complete + " Explain this"},
+		{"request then instructions and prose", pasted, pasted},
 		{"incomplete", prefix + "Request", prefix + "Request"},
 		{"blank", prefix + "  </user_request>", prefix + "  </user_request>"},
 	} {
