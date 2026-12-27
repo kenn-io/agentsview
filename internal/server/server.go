@@ -715,7 +715,7 @@ func WithInsightLogDrainTimeouts(drain, stopWait time.Duration) Option {
 
 // IngestionFreshness tracks the local archive catch-up obligation.
 type IngestionFreshness interface {
-	EnsureFresh(context.Context) bool
+	EnsureFresh(ctx context.Context, waitDuringRepair bool) bool
 	RefreshSessionDuringStartupCatchup(context.Context, string)
 	QueueRestoredSession(context.Context, string)
 	Pending() bool
@@ -1163,7 +1163,10 @@ func (s *Server) archiveStaleMiddleware(next http.Handler) http.Handler {
 				scopedPending = s.scopedUpgradePending(r.Context())
 			}
 			if !probe && (!scopedPending || s.archiveStale() || !s.archiveWritesPaused()) && s.ingestionFreshness != nil && !archiveFreshnessExempt(r) {
-				pending = !s.ingestionFreshness.EnsureFresh(r.Context())
+				// Folder exchange already waits for the archive writer. Give
+				// watcher catch-up its usual budget even during search repair.
+				exchange := r.Method == http.MethodPost && r.URL.Path == "/api/v1/artifacts/exchange"
+				pending = !s.ingestionFreshness.EnsureFresh(r.Context(), exchange)
 			}
 			if !probe && (s.archiveStale() || pending || scopedPending) {
 				w.Header().Set(apiclient.ArchiveStaleHeader, "true")

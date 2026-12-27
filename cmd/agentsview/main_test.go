@@ -4736,8 +4736,8 @@ func TestDeferredSearchIndexesBlockCatchup(t *testing.T) {
 	)), 0o644))
 	collectWhilePaused(ingestion, reloadGeminiSessionPath(root, "overnight"))
 	require.True(t, database.SearchRepairPending())
-	require.False(t, ingestion.EnsureFresh(t.Context()))
+	require.False(t, ingestion.EnsureFresh(t.Context(), false))
 	require.NoError(t, database.RepairMessageFTS(t.Context()))
-	require.True(t, ingestion.EnsureFresh(t.Context()))
+	require.True(t, ingestion.EnsureFresh(t.Context(), false))
 	require.True(t, sessionImported(t, database, "gemini:overnight"))
 }

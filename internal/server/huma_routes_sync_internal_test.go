@@ -1720,7 +1720,7 @@ type pendingRouteIngestion struct {
 	refreshedIDs []string
 }
 
-func (i *pendingRouteIngestion) EnsureFresh(ctx context.Context) bool {
+func (i *pendingRouteIngestion) EnsureFresh(ctx context.Context, _ bool) bool {
 	return i.engine.SyncPathsContext(ctx, []string{i.path}) == nil
 }
 

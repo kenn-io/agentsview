@@ -202,7 +202,7 @@ func TestDaemonRawSyncStatusRoute(t *testing.T) {
 
 type ingestionFreshnessFunc func(context.Context) bool
 
-func (f ingestionFreshnessFunc) EnsureFresh(ctx context.Context) bool { return f(ctx) }
+func (f ingestionFreshnessFunc) EnsureFresh(ctx context.Context, _ bool) bool { return f(ctx) }
 
 func (ingestionFreshnessFunc) RefreshSessionDuringStartupCatchup(context.Context, string) {}
 

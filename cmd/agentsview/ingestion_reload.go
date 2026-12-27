@@ -428,7 +428,7 @@ func (d *daemonIngestion) Suspend() {
 // also holds the live interval for readHold, so the watcher syncs later
 // changes in the background and the reads that follow do not wait. Readers
 // do not wait for catch-up while a blocking search index repair is pending.
-func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
+func (d *daemonIngestion) EnsureFresh(ctx context.Context, waitDuringRepair bool) bool {
 	finish, ok := d.idleTracker.BeginWork()
 	if !ok {
 		return false
@@ -461,7 +461,7 @@ func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
 	if !started {
 		finish()
 	}
-	if d.database.BlockingSearchRepairPending() {
+	if !waitDuringRepair && d.database.BlockingSearchRepairPending() {
 		return false
 	}
 	waitCtx, cancel := context.WithDeadline(ctx, deadline)

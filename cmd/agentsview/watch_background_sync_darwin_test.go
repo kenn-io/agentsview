@@ -22,7 +22,7 @@ func TestIdleWakeReportsRootRemovedDuringPause(t *testing.T) {
 	// A running watcher marks the sources of a removed root as missing and
 	// keeps their history. A pause must not lose that report.
 	require.Eventually(t, func() bool {
-		f.ingestion.EnsureFresh(t.Context())
+		f.ingestion.EnsureFresh(t.Context(), false)
 		after, err := f.database.GetSessionFull(t.Context(), "gemini:retained")
 		return err == nil && after != nil && after.SourceMissingAt != nil
 	}, 20*time.Second, 100*time.Millisecond)
