@@ -35,16 +35,15 @@ CLI prints the estimated download size and proceeds without a prompt. Setup
 still asks before sending text to a configured provider other than loopback
 Ollama on port 11434.
 
-Automatic repair requires a local AgentsView daemon. It checks for missing
-files at startup and once a minute while running, and downloads them again.
-Settings shows the last failure between attempts. Hybrid searches return
-keyword results with a note until the model is back.
+If the local model is missing, the next build downloads it. With manual
+indexing, run `agentsview index embeddings build`. Searches never start a
+download.
 
 ### Turned on in another app
 
 If you turn on built-in search by meaning in any app that uses Kit, it turns on
-for all of them. On its next launch, AgentsView downloads any missing files on
-supported computers and starts indexing without editing `config.toml`. To keep it off, set
+for all of them. Once the model files are installed, AgentsView starts indexing
+on its next launch without editing `config.toml`. To keep it off, set
 `[vector] enabled = false`. Configuring a custom model or server, or a
 PostgreSQL or ClickHouse target that receives vectors, also keeps it off.
 
@@ -68,9 +67,9 @@ background; keyword search remains available while the new index builds. Besides
 the model, this automatic migration may download the local server and, on
 supported NVIDIA machines, a GPU pack of up to about 825 MB. For stock Nomic
 recipes at Ollama’s default local address, the daemon keeps using Ollama
-until Granite downloads, then switches and saves the new recipe to
-`config.toml`. Search by meaning resumes automatically once the new index is
-ready.
+while Granite downloads. It saves the new recipe to `config.toml` and switches
+to Granite on the next restart. AgentsView rebuilds the message index and any
+existing Nomic Recall index, even if automatic Recall indexing is off.
 It keeps Ollama on Intel Macs, with manual message indexing, or when you chose
 a server with `embeddings switch`. It also keeps Ollama if you configured a
 PostgreSQL or ClickHouse URL, even with `push_vectors = false`, so searches can
@@ -1226,8 +1225,9 @@ the download size disclosed to the user. It returns `202` with
 running.
 
 The server ignores `approved_bytes`. Setup installs the required files even
-when their size exceeds the estimate. On supported NVIDIA machines, setup can also
-download a GPU pack of up to about 825 MB. Background repair skips optional GPU packs.
+when their size exceeds the estimate. Setup and automatic builds can also
+download a server upgrade or, on supported NVIDIA machines, a GPU pack of up to
+about 825 MB.
 
 ## Error taxonomy
 
@@ -1243,7 +1243,7 @@ the errors below.
 | Active generation's fingerprint no longer matches config (model, dimension, or chunking changed)                | same message, plus `: index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'`                                               |
 | Index was built by an incompatible agentsview version (mirror schema mismatch)                                  | same message, plus `` : vector index was built by an incompatible version: run `agentsview index embeddings build` ``                                                                         |
 | `--scope` with a lexical mode (or without `--semantic`/`--hybrid`)                                              | CLI: `--scope requires --semantic or --hybrid`; HTTP and MCP accept scope with substring, regex, terms, semantic, and hybrid                                                                  |
-| Local embedding model is missing | The daemon downloads it again. Hybrid search returns keyword matches with the reason. |
+| Local embedding model is missing | The next build downloads it. Hybrid search returns keyword matches with the reason. |
 | Embeddings endpoint unreachable                                                                                 | `embed request failed`                                                                                                                                                                        |
 | Embeddings request timed out                                                                                    | `embed request timed out`; see [Transport trade-offs](#transport-trade-offs)                                                                                                                  |
 | Embeddings endpoint returned non-200                                                                            | `embed endpoint returned <code> (<reason>)`                                                                                                                                                   |

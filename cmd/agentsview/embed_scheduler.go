@@ -9,7 +9,6 @@ import (
 	"log"
 	"os"
 	stdsync "sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v7"
@@ -94,10 +93,9 @@ type embedManager interface {
 // periodically forces a full mirror reconciliation regardless of sync
 // activity.
 type embedScheduler struct {
-	skippedModel atomic.Bool
-	mgr          embedManager
-	debounce     time.Duration
-	backstop     time.Duration
+	mgr      embedManager
+	debounce time.Duration
+	backstop time.Duration
 	// idle keeps queued debounce work and active builds alive in detached
 	// daemon mode. Nil is a no-op tracker for foreground mode.
 	idle *server.IdleTracker
@@ -201,19 +199,6 @@ func (s *embedScheduler) run(
 	}
 	var pendingRelease func()
 	var buildErrorRetries int
-	// Log once until a build succeeds. Repair will replay the skipped work.
-	var missingLogged bool
-	awaitModel := func(err error) bool {
-		if !errors.Is(err, errLocalModelMissing) {
-			return false
-		}
-		s.skippedModel.Store(true)
-		if !missingLogged {
-			log.Printf("embed scheduler: build skipped: %v", err)
-			missingLogged = true
-		}
-		return true
-	}
 	var armed bool
 	var waitC <-chan struct{}
 	arm := func(delay time.Duration) {
@@ -307,14 +292,6 @@ func (s *embedScheduler) run(
 			}
 			req := vector.BuildRequest{Backstop: pendingBackstop, IncludeAutomated: s.includeAutomated}
 			started, err := s.mgr.TryBuild(ctx, req)
-			if awaitModel(err) {
-				if pendingRelease != nil {
-					pendingRelease()
-					pendingRelease = nil
-				}
-				buildErrorRetries = 0
-				continue
-			}
 			if err != nil {
 				log.Printf("embed scheduler: build failed: %v", err)
 				if buildErrorRetries >= embedBuildErrorRetryLimit {
@@ -347,7 +324,6 @@ func (s *embedScheduler) run(
 			}
 			pendingBackstop = false
 			buildErrorRetries = 0
-			missingLogged = false
 			followUp()
 		case <-backstopC:
 			if buildErrorRetries > 0 {
@@ -380,11 +356,6 @@ func (s *embedScheduler) run(
 			}
 			started, err := s.mgr.TryBuild(ctx,
 				vector.BuildRequest{Backstop: true, IncludeAutomated: s.includeAutomated})
-			if awaitModel(err) {
-				release()
-				pendingBackstop = true
-				continue
-			}
 			if err != nil {
 				log.Printf("embed scheduler: backstop build failed: %v", err)
 				buildErrorRetries++
@@ -409,7 +380,6 @@ func (s *embedScheduler) run(
 			s.setBatteryDeferred(false)
 			release()
 			pendingBackstop = false
-			missingLogged = false
 			if pendingRelease != nil {
 				// This successful full reconciliation also satisfies work
 				// that was already pending before the backstop began. A
@@ -774,8 +744,6 @@ func translateRecallSearchError(err error) error {
 // into the daemon. All fields are zero when [vector] is disabled, so
 // callers can treat it uniformly without a separate enabled check.
 type vectorServing struct {
-	lock                   *writeOwnerLock
-	closeIndexes           func() error
 	manager, recallManager *vector.Manager
 	ServerOpts             []server.Option
 	Scheduler              *embedScheduler
@@ -784,9 +752,9 @@ type vectorServing struct {
 	Close                  func() error
 }
 
-// installLocalModel downloads and verifies the model under an idle
+// installGranite30M downloads and verifies the Granite 30M model under an idle
 // lease, so waiting between retries never keeps the daemon awake.
-func installLocalModel(ctx context.Context, idle *server.IdleTracker, model string, skipGPUPacks bool) error {
+func installGranite30M(ctx context.Context, idle *server.IdleTracker) error {
 	release, ok := idle.BeginWork()
 	if !ok {
 		return errors.New("daemon is draining")
@@ -796,8 +764,12 @@ func installLocalModel(ctx context.Context, idle *server.IdleTracker, model stri
 	if err != nil {
 		return err
 	}
-	_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model, SkipGPUPacks: skipGPUPacks, Confirm: func(context.Context, int64) (bool, error) { return true, nil }})
+	_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: embedlocal.Granite30MModel, Confirm: func(context.Context, int64) (bool, error) { return true, nil }})
 	return err
+}
+
+func hasLiveNomic(ctx context.Context, ix *vector.Index) (bool, error) {
+	return ix.HasLiveModel(ctx, embedlocal.TextModel, "nomic-embed-text:latest", "nomic-embed-text:v1.5")
 }
 
 // needsLocalMigration reports whether a Nomic setup still awaits Granite.
@@ -805,7 +777,7 @@ func installLocalModel(ctx context.Context, idle *server.IdleTracker, model stri
 func needsLocalMigration(ctx context.Context, indexes ...*vector.Index) (bool, error) {
 	granite := false
 	for _, ix := range indexes {
-		nomic, err := ix.HasLiveModel(ctx, embedlocal.TextModel, "nomic-embed-text:latest", "nomic-embed-text:v1.5")
+		nomic, err := hasLiveNomic(ctx, ix)
 		if err != nil || nomic {
 			return nomic, err
 		}
@@ -815,7 +787,7 @@ func needsLocalMigration(ctx context.Context, indexes ...*vector.Index) (bool, e
 		}
 		granite = granite || found
 	}
-	return !granite && localModelUsable(ctx, embedlocal.TextModel) == nil, nil
+	return !granite && localModelUsable(ctx, embedlocal.TextModel), nil
 }
 
 func migrateLocalModel(ctx context.Context, idle *server.IdleTracker, notify func(), retryInterval time.Duration, indexes ...*vector.Index) {
@@ -824,13 +796,13 @@ func migrateLocalModel(ctx context.Context, idle *server.IdleTracker, notify fun
 		log.Printf("search by meaning: check existing index: %v", err)
 		return
 	}
-	if need && downloadGranite(ctx, idle, retryInterval, func(err error) error { return err }) {
+	if need && downloadGranite(ctx, idle, retryInterval) {
 		notify()
 	}
 }
 
-func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterval time.Duration, report func(error) error) bool {
-	for err := installLocalModel(ctx, idle, embedlocal.Granite30MModel, false); report(err) != nil; err = installLocalModel(ctx, idle, embedlocal.Granite30MModel, false) {
+func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterval time.Duration) bool {
+	for err := installGranite30M(ctx, idle); err != nil; err = installGranite30M(ctx, idle) {
 		if ctx.Err() != nil {
 			return false
 		}
@@ -892,21 +864,13 @@ func setupVectorServing(
 		}}, nil
 	}
 
-	serving, err := openVectorServing(ctx, cfg, database, idle, lock, false)
-	if err != nil {
-		_ = lock.Close()
-	}
-	return serving, err
-}
-
-// Keep the daemon's writer lock across the switch from Ollama to Granite.
-func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, lock *writeOwnerLock, installed bool) (vectorServing, error) {
 	path := cfg.Vector.ResolvedDBPath(cfg.DataDir)
 	ix, err := vector.OpenSpec(
 		ctx, path, vector.MessageIndexSpec(), false,
 		cfg.Vector.Embeddings.MaxInputChars,
 	)
 	if err != nil {
+		_ = lock.Close()
 		return vectorServing{}, fmt.Errorf("opening vectors.db: %w", err)
 	}
 	recallIX, err := vector.OpenSpec(
@@ -915,6 +879,7 @@ func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, 
 	)
 	if err != nil {
 		ix.Close()
+		_ = lock.Close()
 		return vectorServing{}, fmt.Errorf("opening recall vectors: %w", err)
 	}
 
@@ -922,6 +887,7 @@ func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, 
 	if err != nil {
 		recallIX.Close()
 		ix.Close()
+		_ = lock.Close()
 		return vectorServing{}, err
 	}
 	// Search-time query encoding always uses the default server; builds may
@@ -930,6 +896,7 @@ func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, 
 	if err != nil {
 		recallIX.Close()
 		ix.Close()
+		_ = lock.Close()
 		return vectorServing{}, err
 	}
 
@@ -937,6 +904,7 @@ func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, 
 	if err != nil {
 		recallIX.Close()
 		ix.Close()
+		_ = lock.Close()
 		return vectorServing{}, fmt.Errorf(
 			"parsing [vector.embed] backstop_interval %q: %w",
 			cfg.Vector.Embed.BackstopInterval, err)
@@ -968,9 +936,10 @@ func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, 
 		// Only automatic builds replay a battery marker; manual builds leave it on disk.
 		scheduler.batteryDeferredPath = path + ".battery-deferred"
 	}
-	if !installed && (messageAuto || cfg.Vector.Embed.Recall) {
+	if messageAuto || cfg.Vector.Embed.Recall {
 		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
-		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel {
+		localGranite := serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel
+		if localGranite || cfg.CanMigrateStockOllama() {
 			var automatic []*vector.Index
 			if messageAuto {
 				automatic = append(automatic, ix)
@@ -981,6 +950,24 @@ func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, 
 			migrationDone = make(chan struct{})
 			go func() {
 				defer close(migrationDone)
+				if !localGranite {
+					// Keep serving Ollama until the next startup opens the saved recipe.
+					if downloadGranite(warmCtx, idle, time.Minute) {
+						next := cfg
+						if err := next.SaveInstalledGranite(); err != nil {
+							log.Printf("search by meaning: save Granite setup: %v", err)
+						}
+					}
+					return
+				}
+				if !cfg.Vector.Embed.Recall {
+					// A manually built Recall index still needs to follow the model change.
+					if nomic, err := hasLiveNomic(warmCtx, recallIX); err != nil {
+						log.Printf("search by meaning: check Recall index: %v", err)
+					} else if nomic {
+						recallScheduler.Notify()
+					}
+				}
 				migrateLocalModel(warmCtx, idle, func() {
 					if messageAuto {
 						scheduler.Notify()
@@ -1002,13 +989,12 @@ func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, 
 		recallMutationNotify = recallScheduler.Notify
 	}
 
-	serving := vectorServing{
-		lock:    lock,
+	return vectorServing{
 		manager: mgr, recallManager: recallMgr,
 		Scheduler:            scheduler,
 		RecallScheduler:      recallScheduler,
 		RecallMutationNotify: recallMutationNotify,
-		closeIndexes: func() error {
+		Close: func() error {
 			stopWarm()
 			if migrationDone != nil {
 				<-migrationDone
@@ -1019,11 +1005,18 @@ func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, 
 			// daemon shutdown to complete.
 			mgr.Shutdown()
 			recallMgr.Shutdown()
-			return errors.Join(ix.Close(), recallIX.Close())
+			ixErr := ix.Close()
+			recallErr := recallIX.Close()
+			lockErr := lock.Close()
+			if ixErr != nil {
+				return ixErr
+			}
+			if recallErr != nil {
+				return recallErr
+			}
+			return lockErr
 		},
-	}
-	serving.Close = func() error { return errors.Join(serving.closeIndexes(), lock.Close()) }
-	return serving, nil
+	}, nil
 }
 
 func recallBackstop(cfg config.Config, configured time.Duration) time.Duration {

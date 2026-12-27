@@ -65,8 +65,6 @@ enabled = true`;
   // by starting a new build; re-probing would just re-read the same persisted
   // last_error. Transport/API failures from the status calls retry by probing.
   let retryAction = $state<"probe" | "build">("probe");
-  // A download was in progress while this panel was open.
-  let watchedDownload = false;
 
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
@@ -79,28 +77,21 @@ enabled = true`;
     };
   });
 
-  // Turning on, downloading, or a failed download the daemon will retry.
-  function downloadPending(setup: VectorBuildStatus["setup"]): boolean {
-    return !!setup && (setup.busy || setup.installing || (setup.enabled && !!setup.error));
-  }
-
   async function probe(): Promise<void> {
     try {
       const status = await EmbeddingsService.getApiV1EmbeddingsStatus({});
       if (disposed) return;
       setupStatus = status;
-      if (downloadPending(status.setup)) watchedDownload = true;
       if (!status.running && status.setup && (status.setup.action === "turn-on" || !status.setup.enabled || status.setup.busy || status.setup.installing || status.setup.error)) {
         phase = "unconfigured";
-        if (downloadPending(status.setup)) schedulePoll();
+        if (status.setup.busy || status.setup.installing) schedulePoll();
       } else if (status.running) {
-        watchBuild();
-      } else if (watchedDownload) {
-        // The awaited download finished and the daemon builds on its own.
-        // Any build error left from the missing model is stale.
-        onResolved();
+        phase = "building";
+        schedulePoll();
       } else if (status.last_error) {
-        showBuildFailure(status.last_error);
+        detail = status.last_error;
+        retryAction = "build";
+        phase = "failed";
       } else if (status.last_result) {
         const buildKey = resolvedBuildKey(status);
         if (resolvedBuildIds.has(buildKey)) {
@@ -134,19 +125,6 @@ enabled = true`;
     }
   }
 
-  function watchBuild(): void {
-    phase = "building";
-    schedulePoll();
-  }
-
-  // Keeps watching: the daemon rebuilds on its own after repairing the model.
-  function showBuildFailure(error: string): void {
-    detail = error;
-    retryAction = "build";
-    phase = "failed";
-    schedulePoll();
-  }
-
   async function startBuild(): Promise<void> {
     phase = "building";
     try {
@@ -172,17 +150,19 @@ enabled = true`;
   }
 
   async function poll(): Promise<void> {
-    if (setupStatus?.setup && (!setupStatus.setup.enabled || downloadPending(setupStatus.setup))) { await probe(); return; }
+    if (setupStatus?.setup && (!setupStatus.setup.enabled || setupStatus.setup.busy || setupStatus.setup.installing)) { await probe(); return; }
     try {
       const status = await EmbeddingsService.getApiV1EmbeddingsStatus({});
       if (disposed) return;
       setupStatus = status;
       if (status.running) {
-        watchBuild();
+        schedulePoll();
         return;
       }
       if (status.last_error) {
-        showBuildFailure(status.last_error);
+        detail = status.last_error;
+        retryAction = "build";
+        phase = "failed";
         return;
       }
       resolvedBuildIds.add(resolvedBuildKey(status));
@@ -199,10 +179,6 @@ enabled = true`;
 </script>
 
 <div class="semantic-setup" role="alert">
-  {#if phase === "unconfigured" && setupStatus?.setup?.enabled && specificSearchDetail}
-    <strong>{m.command_palette_search_error()}</strong>
-    <span class="setup-text setup-reason">{specificSearchDetail}</span>
-  {/if}
   {#if setupStatus?.setup}
     <SearchByMeaningControl status={setupStatus} onchange={() => void probe()} />
   {/if}
@@ -293,11 +269,6 @@ enabled = true`;
 
   .setup-text {
     font-size: 12px;
-  }
-
-  /* Separates why the search returned nothing from the setup row below. */
-  .setup-reason {
-    margin-bottom: var(--space-4);
   }
 
   .setup-text.mono {

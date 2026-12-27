@@ -1568,9 +1568,10 @@ func TestStockOllamaMigrationRequiresDimension(t *testing.T) {
 	if _, err := embedassets.CurrentBundle(); err != nil {
 		t.Skip(err)
 	}
-	for _, dimension := range []string{"", "dimension=0"} {
-		f := newConfigFixture(t)
-		f.WriteConfigText(t, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\n"+dimension+"\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n")
-		assert.ErrorContains(t, f.LoadMinimalErr(t), "dimension must be greater than 0", "setting: %q", dimension)
-	}
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n")
+	cfg := f.LoadMinimal(t)
+	require.True(t, cfg.CanMigrateStockOllama())
+	cfg.Vector.Embeddings.Dimension = 0
+	assert.False(t, cfg.CanMigrateStockOllama())
 }

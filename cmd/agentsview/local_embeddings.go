@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"sync"
-	"time"
 
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
@@ -17,37 +16,10 @@ import (
 )
 
 var (
-	localEmbeddingEndpoint   = embedlocal.Endpoint
-	installLocalEmbeddings   = embedlocal.Install
-	errLocalModelMissing     = db.NewSemanticUnavailableError("the local model is missing; a local AgentsView daemon downloads it")
-	errLocalModelBusy        = db.NewSemanticUnavailableError("the local model is still being downloaded or checked")
-	localQueryInstallTimeout = 5 * time.Second
+	localEmbeddingEndpoint = embedlocal.Endpoint
+	installLocalEmbeddings = embedlocal.Install
+	errLocalModelMissing   = db.NewSemanticUnavailableError("the local model is missing; run `agentsview index embeddings build` to download it")
 )
-
-// A declined optional upgrade can still return a usable installation.
-func checkLocalInstallation(ctx context.Context, model string, query bool) (embedlocal.Installation, error) {
-	dir, err := embedlocal.DefaultDir()
-	if err != nil {
-		return embedlocal.Installation{}, err
-	}
-	if query {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeoutCause(ctx, localQueryInstallTimeout, errLocalModelBusy)
-		defer cancel()
-	}
-	installation, err := installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model, Confirm: func(context.Context, int64) (bool, error) { return false, errLocalModelMissing }})
-	if err != nil && query {
-		return embedlocal.Installation{}, queryInstallError(ctx, err)
-	}
-	return installation, err
-}
-
-func queryInstallError(ctx context.Context, err error) error {
-	if errors.Is(context.Cause(ctx), errLocalModelBusy) {
-		return errLocalModelBusy
-	}
-	return err
-}
 
 func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, role embedconfig.Role, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
 	if server.Endpoint != "" {
@@ -58,16 +30,19 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return endpoint, err
 	}
-	var installation embedlocal.Installation
-	if approve == nil {
-		installation, err = checkLocalInstallation(ctx, model, role == embedconfig.RoleQuery)
-	} else {
-		dir, dirErr := embedlocal.DefaultDir()
-		if dirErr != nil {
-			return "", dirErr
-		}
-		installation, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model, Confirm: approve, Progress: progress})
+	opts.DataDir, err = embedlocal.DefaultDir()
+	if err != nil {
+		return "", err
 	}
+	if approve == nil {
+		approve = func(context.Context, int64) (bool, error) {
+			if role == embedconfig.RoleDocument {
+				return true, nil
+			}
+			return false, errLocalModelMissing
+		}
+	}
+	installation, err := installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: opts.DataDir, Model: model, Confirm: approve, Progress: progress})
 	if err != nil {
 		return "", err
 	}
@@ -152,11 +127,6 @@ func lazyLocalEncoder(c config.VectorEmbeddingsConfig, name string, server confi
 				cached = nil
 			}
 			mu.Unlock()
-			if ctx.Err() == nil {
-				if _, retryErr := checkLocalInstallation(ctx, c.BuiltinModel(), role == embedconfig.RoleQuery); errors.Is(retryErr, db.ErrSemanticUnavailable) {
-					return nil, retryErr
-				}
-			}
 		}
 		return vectors, err
 	}, Prepare: func(ctx context.Context) error {

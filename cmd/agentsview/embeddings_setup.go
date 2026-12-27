@@ -8,8 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +19,6 @@ import (
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
-	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 // sharedServerApp is the name a shared embedding server lists to let
@@ -30,7 +27,6 @@ const sharedServerApp = "agentsview"
 
 var (
 	inspectLocalEmbeddings = embedlocal.Inspect
-	currentEmbeddingBundle = embedassets.CurrentBundle
 	onBattery              = power.OnBattery
 )
 
@@ -56,8 +52,6 @@ type liveVectorServing struct {
 	reload              func() (config.Config, error)
 	push                *vectorPushSource
 	shared              sharedChoice
-	repairDone          chan struct{}
-	repairError         string
 }
 
 // sharedChoice records what the shared embeddings choice decided at startup.
@@ -88,9 +82,8 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 				// A Nomic recipe can't run on Granite 30M files.
 				models = models[1:]
 			}
-			_, bundleErr := currentEmbeddingBundle()
 			for _, model := range models {
-				if bundleErr == nil || localModelUsable(ctx, model) == nil {
+				if localModelUsable(ctx, model) {
 					cfg, shared.automatic = sharedVectorSetup(cfg, nil)
 					break
 				}
@@ -101,11 +94,18 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 }
 
 // localModelUsable checks files and a usable cached bundle without downloading.
-func localModelUsable(ctx context.Context, model string) error {
+func localModelUsable(ctx context.Context, model string) bool {
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	_, err := checkLocalInstallation(ctx, model, false)
-	return err
+	dir, err := embedlocal.DefaultDir()
+	if err == nil {
+		_, err = installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model})
+	}
+	if err != nil {
+		log.Printf("search by meaning: check local model %s: %v", model, err)
+		return false
+	}
+	return true
 }
 
 // sharedDimensionsField reports whether requests to a shared server carry the
@@ -323,190 +323,10 @@ func (v *liveVectorServing) startSchedulers() {
 	if v.serving.Scheduler == nil {
 		return
 	}
-	v.runSchedulers()
-	v.startModelMaintenance()
-}
-
-func (v *liveVectorServing) startModelMaintenance() {
-	if v.cfg.CanMigrateStockOllama() {
-		v.repairDone = make(chan struct{})
-		go v.migrateOllama()
-		return
-	}
-	v.startLocalRepair()
-}
-
-func (v *liveVectorServing) runSchedulers() {
 	v.serving.Scheduler.onBattery = onBattery
 	v.serving.RecallScheduler.onBattery = onBattery
 	go v.serving.Scheduler.Run(v.ctx)
 	go v.serving.RecallScheduler.Run(v.ctx)
-}
-
-func (v *liveVectorServing) migrateOllama() {
-	if !v.downloadAndSwitch() {
-		close(v.repairDone)
-		return
-	}
-	v.repairLocalModel(embedlocal.Options{Model: embedlocal.Granite30MModel, SkipOllama: true})
-}
-
-// downloadAndSwitch retries until Granite has replaced Ollama search or the
-// daemon stops.
-func (v *liveVectorServing) downloadAndSwitch() bool {
-	for downloadGranite(v.ctx, v.idle, time.Minute, v.setRepairError) {
-		if v.switchToGranite() {
-			return true
-		}
-		select {
-		case <-v.ctx.Done():
-			return false
-		case <-time.After(time.Minute):
-		}
-	}
-	return false
-}
-
-func (v *liveVectorServing) switchToGranite() bool {
-	release, err := v.pauseBuildsWhenFree()
-	if err != nil {
-		return false
-	}
-	defer release()
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	next, err := v.openGranite()
-	if err != nil {
-		v.reportSwitchError(err)
-		return false
-	}
-	rebuildRecall := v.retireOllama()
-	v.serving = next
-	v.push.reconfigure(v.cfg)
-	v.runSchedulers()
-	next.Scheduler.Notify()
-	if rebuildRecall {
-		next.RecallScheduler.Notify()
-	}
-	return true
-}
-
-// reportSwitchError records a failed switch for Settings and search notes.
-// The caller holds v.mu.
-func (v *liveVectorServing) reportSwitchError(err error) {
-	log.Printf("search by meaning: switch to Granite: %v", err)
-	v.repairError, _, _ = strings.Cut("AgentsView couldn't switch to the built-in search model and will keep trying: "+err.Error(), "\n")
-}
-
-// retireOllama stops and closes the Ollama indexes. It reports whether Recall
-// was built, so a hand-built index gets rebuilt even with automatic Recall off.
-// The caller holds v.mu.
-func (v *liveVectorServing) retireOllama() bool {
-	v.stopBuilders()
-	generations, err := v.serving.recallManager.GenerationsWithoutEndpoint(v.ctx)
-	if err != nil {
-		log.Printf("search by meaning: read Recall index: %v", err)
-	}
-	if err := v.serving.closeIndexes(); err != nil {
-		log.Printf("search by meaning: close Ollama indexes: %v", err)
-	}
-	return slices.ContainsFunc(generations, func(g vector.GenerationInfo) bool { return g.State == "active" })
-}
-
-// pauseBuildsWhenFree waits out a manual server switch, which releases its
-// pause without restarting the daemon when saving fails.
-func (v *liveVectorServing) pauseBuildsWhenFree() (func(), error) {
-	for {
-		release, _, err := v.PauseBuilds(v.ctx, nil)
-		if !errors.Is(err, vector.ErrBuildRunning) {
-			return release, err
-		}
-		select {
-		case <-v.ctx.Done():
-			return nil, v.ctx.Err()
-		case <-time.After(time.Minute):
-		}
-	}
-}
-
-// openGranite saves the Granite setup before opening it, so a later config load
-// can't return to Ollama. A retry only reopens. The caller holds v.mu.
-func (v *liveVectorServing) openGranite() (vectorServing, error) {
-	if v.cfg.CanMigrateStockOllama() {
-		if err := v.cfg.SaveInstalledGranite(); err != nil {
-			return vectorServing{}, err
-		}
-	}
-	return openVectorServing(v.ctx, v.cfg, v.database, v.idle, v.serving.lock, true)
-}
-
-// setRepairError records the last download attempt for Settings and search notes.
-func (v *liveVectorServing) setRepairError(err error) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.repairError = ""
-	if err != nil {
-		v.repairError, _, _ = strings.Cut("AgentsView couldn't check or download the search model and will keep trying: "+err.Error(), "\n")
-	}
-	return err
-}
-
-func (v *liveVectorServing) startLocalRepair() {
-	embeddings := v.cfg.Vector.Embeddings
-	_, deployment, err := embeddings.Server("")
-	if err != nil || deployment.Endpoint != "" {
-		return
-	}
-	if _, err := currentEmbeddingBundle(); err != nil {
-		return
-	}
-	v.repairDone = make(chan struct{})
-	go v.repairLocalModel(embedlocal.Options{Model: embeddings.BuiltinModel(), SkipOllama: deployment.Local})
-}
-
-// Check the disk even when automatic indexing is off. Another app can
-// restore the files between a skipped build and our next check.
-func (v *liveVectorServing) repairLocalModel(opts embedlocal.Options) {
-	defer close(v.repairDone)
-	messages, recall := v.serving.Scheduler, v.serving.RecallScheduler
-	messageAuto := v.cfg.Vector.Embed.RunAfterSyncEnabled() || messages.backstop > 0 || v.shared.automatic
-	recallAuto := v.cfg.Vector.Embed.Recall
-	missing := false
-	for first := true; v.ctx.Err() == nil; first = false {
-		if !first {
-			select {
-			case <-v.ctx.Done():
-				return
-			case <-time.After(time.Minute):
-			}
-		}
-		status, err := inspectLocalEmbeddings(v.ctx, opts)
-		if err == nil && status.DownloadBytes > 0 && !status.OllamaAvailable {
-			err = localModelUsable(v.ctx, opts.Model)
-			if errors.Is(err, context.DeadlineExceeded) {
-				// An installer may still hold the lock. Check again next minute.
-				continue
-			}
-			if errors.Is(err, errLocalModelMissing) {
-				missing = true
-				err = installLocalModel(v.ctx, v.idle, opts.Model, true)
-			}
-		}
-		if v.ctx.Err() != nil {
-			return
-		}
-		if v.setRepairError(err) != nil {
-			log.Printf("search by meaning: check or download model: %v", err)
-		} else {
-			if messages.skippedModel.Swap(false) || (missing && messageAuto) {
-				messages.Notify()
-			}
-			if recall.skippedModel.Swap(false) || (missing && recallAuto) {
-				recall.Notify()
-			}
-			missing = false
-		}
-	}
 }
 
 func (v *liveVectorServing) stopBuilders() {
@@ -537,9 +357,6 @@ func (v *liveVectorServing) Close() error {
 	}
 	if setupDone != nil {
 		<-setupDone
-	}
-	if v.repairDone != nil {
-		<-v.repairDone
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -589,44 +406,25 @@ func (v *liveVectorServing) Manager(store string) server.EmbeddingsManager {
 }
 
 func (v *liveVectorServing) ServerOptions() []server.Option {
-	v.mu.Lock()
-	defer v.mu.Unlock()
 	if v.cfg.HostedRawMode() {
 		return []server.Option{server.WithEmbeddingsUnavailableReason(config.ErrHostedRawMode.Error())}
 	}
-	return append([]server.Option{
+	options := []server.Option{
 		server.WithEmbeddingsRuntime(v),
 		server.WithVectorPushSource(v.push),
 		server.WithSessionMutationNotifier(func() { v.Notify(false); v.Notify(true) }),
 		server.WithRecallCorpusMutationNotifier(func() { v.Notify(true) }),
-	}, v.serving.ServerOpts...)
+	}
+	if v.serving.manager == nil {
+		options = append(options, v.serving.ServerOpts...)
+	}
+	return options
 }
 
 func (v *liveVectorServing) IncludeAutomated() bool {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.cfg.Vector.IncludeAutomated
-}
-
-// RepairError returns the last download failure without probing the installer again.
-func (v *liveVectorServing) RepairError() string {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	return v.repairError
-}
-
-func (v *liveVectorServing) modelSetupError(ctx context.Context, status server.EmbeddingsSetupStatus, model string) string {
-	if failure := v.RepairError(); failure != "" {
-		return failure
-	}
-	// The panel may open before the daemon notices a deletion. Pending bytes
-	// alone can mean an optional upgrade to an otherwise usable installation.
-	if status.Enabled && status.Provider == "built-in" && status.MissingBytes > 0 && !status.Installing {
-		if _, err := checkLocalInstallation(ctx, model, true); errors.Is(err, errLocalModelMissing) {
-			return errLocalModelMissing.Error()
-		}
-	}
-	return ""
 }
 
 func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsSetupStatus, error) {
@@ -655,7 +453,7 @@ func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsS
 	}
 	status, err := embeddingsSetupStatus(ctx, status, cfg)
 	if status.Action == "" {
-		status.Error = v.modelSetupError(ctx, status, cfg.Vector.Embeddings.BuiltinModel())
+		status.Error = ""
 	}
 	if shared.server {
 		status.Provider, status.Server = "configured", sharedServerHost(cfg.Vector.Embeddings)
@@ -890,8 +688,7 @@ func (v *liveVectorServing) PauseBuilds(ctx context.Context, onWait func()) (fun
 
 func (v *liveVectorServing) activate(deployment config.VectorEmbeddingsServerConfig, builtin bool) error {
 	cfg := v.cfg
-	_, err := resolveLocalEmbeddings(v.ctx, cfg.Vector.Embeddings.BuiltinModel(), deployment, embedconfig.RoleDocument,
-		func(context.Context, int64) (bool, error) { return true, nil },
+	_, err := resolveLocalEmbeddings(v.ctx, cfg.Vector.Embeddings.BuiltinModel(), deployment, embedconfig.RoleDocument, nil,
 		func(done, total int64) {
 			v.mu.Lock()
 			v.setup.DownloadedBytes, v.setup.TotalBytes = done, total

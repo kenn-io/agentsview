@@ -75,7 +75,6 @@ func TestLocalEmbeddingsBuildDownload(t *testing.T) {
 					return embedlocal.Status{DownloadBytes: 290_000_000}, nil
 				}
 				installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-					assert.False(t, opts.SkipGPUPacks)
 					require.False(t, installed, "a running server needs no installation")
 					require.NotNil(t, opts.Confirm)
 					ok, err := opts.Confirm(ctx, 290_000_000)
@@ -170,7 +169,7 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 			return second.URL + "/v1", nil
 		}
 		installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
-			assert.Equal(t, 1, discoveries)
+			require.FailNow(t, "a running server needs no installation")
 			return embedlocal.Installation{}, nil
 		}
 		encode, err := newVectorQueryEncoder(c, "")
@@ -196,16 +195,16 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "", embedlocal.ErrNotFound }
 		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 			require.NotNil(t, opts.Confirm)
-			_, err := opts.Confirm(ctx, 290_000_000)
+			approved, err := opts.Confirm(ctx, 290_000_000)
+			require.False(t, approved)
 			return embedlocal.Installation{}, fmt.Errorf("install: %w", err)
 		}
+		query, err := newVectorQueryEncoder(c, "")
+		require.NoError(t, err)
+		_, err = query.Encode(t.Context(), []string{"hello"})
+		require.ErrorIs(t, err, errLocalModelMissing)
 		encoders, err := vectorDocumentEncoderSet(c)
 		require.NoError(t, err)
-		_, err = encoders.ByName["shared"].Encode(t.Context(), []string{"hello"})
-		require.ErrorIs(t, err, errLocalModelMissing)
-		second.Close()
-		_, err = encode.Encode(t.Context(), []string{"hello"})
-		require.ErrorIs(t, err, errLocalModelMissing)
 		cause := errors.New("install lock failed")
 		installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
 			return embedlocal.Installation{}, fmt.Errorf("install interrupted: %w", cause)
@@ -213,7 +212,7 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		_, err = encoders.ByName["shared"].Encode(t.Context(), []string{"hello"})
 		require.ErrorIs(t, err, cause)
 	})
-	t.Run("prepare fails on a missing model before any encode", func(t *testing.T) {
+	t.Run("prepare downloads a missing model before any encode", func(t *testing.T) {
 		oldInspect := inspectLocalEmbeddings
 		t.Cleanup(func() { inspectLocalEmbeddings = oldInspect })
 		var missingBytes int64
@@ -224,10 +223,14 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		discoveries := 0
 		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
 			discoveries++
+			if discoveries == 2 {
+				return "http://localhost:1234/v1", nil
+			}
 			return "", embedlocal.ErrNotFound
 		}
 		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-			_, err := opts.Confirm(ctx, missingBytes)
+			approved, err := opts.Confirm(ctx, missingBytes)
+			require.True(t, approved)
 			return embedlocal.Installation{}, err
 		}
 		encoders, err := vectorDocumentEncoderSet(c)
@@ -239,8 +242,8 @@ func TestLocalEmbeddingsResolution(t *testing.T) {
 		assert.Zero(t, discoveries, "installed files must not start a server before a batch encodes")
 
 		missingBytes = 290_000_000
-		require.ErrorIs(t, prepare(t.Context()), errLocalModelMissing)
-		assert.Equal(t, 1, discoveries)
+		require.NoError(t, prepare(t.Context()))
+		assert.Equal(t, 2, discoveries)
 	})
 	t.Run("cancellation does not wait for another discovery", func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})

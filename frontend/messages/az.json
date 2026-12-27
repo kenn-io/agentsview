@@ -3399,7 +3399,6 @@
   "meaning_off": "Söndürülüb",
   "meaning_on": "Aktivdir",
   "meaning_on_server": "Aktivdir · {server}",
-  "meaning_on_retry_pending": "Aktivdir · yenidən cəhd gözlənilir",
   "meaning_uses_ollama": "Aktivləşdirildikdə Ollama istifadə olunur",
   "meaning_ollama": "Aktivdir · Ollama",
   "meaning_turning_on": "Aktivləşdirilir",

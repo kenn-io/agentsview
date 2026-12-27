@@ -743,8 +743,7 @@
     border-bottom: 1px solid var(--border-default);
     font-size: 12px;
   }
-  /* A download failure's reason can carry a long URL or file path. */
-  .palette-note :global(.state-notice__body) { font-size: 12px; overflow-wrap: anywhere; }
+  .palette-note :global(.state-notice__body) { font-size: 12px; }
   .palette-overlay {
     position: fixed;
     /* kit-ui-check-ignore: top-aligned command-palette overlay with palette-owned focus handling; kit-ui Modal's centered dialog chrome does not apply — adopting kit-ui CommandPalette wholesale is tracked as a follow-up */

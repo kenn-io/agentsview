@@ -253,27 +253,6 @@ describe("EmbeddingsSettings", () => {
     unmount(component);
   });
 
-  it.each([
-    [
-      "while a failed download waits for its next try",
-      { error: "download failed" },
-      "On · retry pending",
-    ],
-    ["when nothing has failed", {}, "On"],
-  ])("labels the row %s", async (_name, failure, chip) => {
-    const status = runningStatus(0);
-    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
-      ...status,
-      running: false,
-      setup: { ...status.setup!, enabled: true, ...failure },
-    });
-    const component = mount(EmbeddingsSettings, { target: document.body });
-    await settle();
-    const row = document.body.querySelector(".kit-search-by-meaning")!;
-    expect(row.querySelector(".kit-chip")?.textContent?.trim()).toBe(chip);
-    unmount(component);
-  });
-
   it("formats embedded and missing coverage counts the same way", async () => {
     embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(runningStatus(200));
     embeddingsService.getApiV1EmbeddingsGenerations.mockResolvedValue({

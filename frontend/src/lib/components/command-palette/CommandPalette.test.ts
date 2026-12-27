@@ -1459,11 +1459,7 @@ describe("CommandPalette", () => {
 
   it.each([
     ["offers Turn on when search is off", { action: "turn-on", enabled: false }, true],
-    [
-      "raises no alert while the model downloads again",
-      { action: "", enabled: true, installing: true, error: "download interrupted" },
-      false,
-    ],
+    ["hides Turn on when the index is unbuilt", { action: "", enabled: true }, false],
   ] as const)("shows why hybrid fell back to keywords and %s", async (_name, setup, offers) => {
     mockEmbeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
       running: false,

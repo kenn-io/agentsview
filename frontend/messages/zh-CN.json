@@ -3283,7 +3283,6 @@
   "meaning_off": "关闭",
   "meaning_on": "开启",
   "meaning_on_server": "开启 · {server}",
-  "meaning_on_retry_pending": "开启 · 等待重试",
   "meaning_uses_ollama": "开启后使用 Ollama",
   "meaning_ollama": "开启 · Ollama",
   "meaning_turning_on": "正在开启",

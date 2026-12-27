@@ -24,10 +24,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
-	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/vector"
 	"go.kenn.io/kit/embedlocal"
-	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 func TestSwitchDrainWaitsForBuildStartedDuringRecall(t *testing.T) {
@@ -228,7 +226,6 @@ func TestSwitchDrainWithoutVectorManagersHoldsDirectBuildLockUntilShutdown(t *te
 func TestSharedChoiceStartsIndexing(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	dir := testDataDir(t)
-	writeTestConfig(t, dir, "[vector.embed]\nrun_after_sync=false\nbackstop_interval='off'\n")
 	require.NoError(t, embedlocal.RecordChoice())
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
@@ -254,34 +251,12 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 	t.Cleanup(func() {
 		inspectLocalEmbeddings, localEmbeddingEndpoint, onBattery, installLocalEmbeddings = oldInspect, oldEndpoint, oldBattery, oldInstall
 	})
-	var installed atomic.Bool
-	_, bundleErr := embedassets.CurrentBundle()
-	installed.Store(bundleErr != nil)
-	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
-		if !installed.Load() {
-			return embedlocal.Status{DownloadBytes: 63_000_000}, nil
-		}
-		return embedlocal.Status{}, nil
-	}
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 	localEmbeddingEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
 		assert.True(t, opts.SkipOllama)
-		if !installed.Load() {
-			return "", embedlocal.ErrNotFound
-		}
 		return stub.URL + "/v1", nil
 	}
-	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		if opts.Model != embedlocal.Granite30MModel {
-			return embedlocal.Installation{}, errors.New("model missing")
-		}
-		if !installed.Load() {
-			ok, err := opts.Confirm(ctx, 63_000_000)
-			if !ok {
-				return embedlocal.Installation{}, err
-			}
-			assert.True(t, opts.SkipGPUPacks)
-			installed.Store(true)
-		}
+	installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		return embedlocal.Installation{}, nil
 	}
 	onBattery = func() bool { return false }
@@ -310,14 +285,13 @@ func TestSharedChoiceStartsIndexing(t *testing.T) {
 }
 
 func TestSharedChoiceWithNomicRecipe(t *testing.T) {
-	_, bundleErr := embedassets.CurrentBundle()
 	for _, tc := range []struct {
 		name, config, installedModel string
 		wantAutomatic                bool
 	}{
 		{"installed Nomic migrates", "", embedlocal.TextModel, true},
 		{"explicit Nomic shared choice", "[vector.embeddings]\nmodel = 'nomic-embed-text'\ndimension = 768\nmax_input_chars = 4000\nmodel_context_tokens = 2048\nquery_prefix = 'search_query: '\ndocument_prefix = 'search_document: '\n", embedlocal.TextModel, true},
-		{"Nomic recipe with only Granite installed", "[vector.embeddings]\ndimension = 768\n", embedlocal.Granite30MModel, bundleErr == nil},
+		{"Nomic recipe with only Granite installed", "[vector.embeddings]\ndimension = 768\n", embedlocal.Granite30MModel, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setTestHome(t, t.TempDir())
@@ -332,6 +306,7 @@ func TestSharedChoiceWithNomicRecipe(t *testing.T) {
 			old := installLocalEmbeddings
 			t.Cleanup(func() { installLocalEmbeddings = old })
 			installLocalEmbeddings = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				assert.Nil(t, opts.Confirm)
 				if opts.Model == tc.installedModel {
 					return embedlocal.Installation{}, nil
 				}
@@ -848,7 +823,7 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 				if !approved {
 					return embedlocal.Installation{}, errors.New("download was not approved")
 				}
-				assert.False(t, opts.SkipGPUPacks)
+
 				installs.Add(1)
 				if implicitNomic {
 					installedModels <- opts.Model
@@ -1123,11 +1098,6 @@ func TestLiveEmbeddingsSetupFailures(t *testing.T) {
 			inspectionError := errors.New("model status unavailable")
 			switch failure {
 			case "already enabled":
-				oldInstall := installLocalEmbeddings
-				t.Cleanup(func() { installLocalEmbeddings = oldInstall })
-				installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
-					return embedlocal.Installation{}, errors.New("missing")
-				}
 				writeTestConfig(t, dir, "[vector]\nenabled=true\n")
 				cfg, err = config.LoadReadOnly()
 				require.NoError(t, err)
@@ -1600,152 +1570,4 @@ func TestCLIEmbeddingsFreshSetup(t *testing.T) {
 	out, err = executeCommand(newRootCommand(), "session", "search", "pooling", "--hybrid", "--include-one-shot", "--json")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, `"session_id":"session-one"`)
-}
-
-func TestLocalModelRepairDuringSearch(t *testing.T) {
-	if _, err := embedassets.CurrentBundle(); err != nil {
-		t.Skip(err)
-	}
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	writeTestConfig(t, dir, "[vector]\nenabled=true\n")
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	dbtest.SeedSessionWithMessages(t, database, "session-one", "sample", []db.Message{dbtest.UserMsg("session-one", 0, "reuse database connections")})
-	stub := newEmbeddingsStubServer(t, 384)
-	t.Cleanup(stub.Close)
-	oldInspect, oldEndpoint, oldInstall := inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings
-	t.Cleanup(func() {
-		inspectLocalEmbeddings, localEmbeddingEndpoint, installLocalEmbeddings = oldInspect, oldEndpoint, oldInstall
-	})
-	var missing, locked atomic.Bool
-	oldTimeout := localQueryInstallTimeout
-	localQueryInstallTimeout = time.Millisecond * 50
-	t.Cleanup(func() { localQueryInstallTimeout = oldTimeout })
-	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
-		if missing.Load() {
-			return embedlocal.Status{DownloadBytes: 63_000_000}, nil
-		}
-		return embedlocal.Status{}, nil
-	}
-	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
-		if missing.Load() {
-			return "", embedlocal.ErrNotFound
-		}
-		return stub.URL + "/v1", nil
-	}
-	started, resume := make(chan struct{}), make(chan struct{})
-	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		if opts.Model == embedlocal.TextModel {
-			return embedlocal.Installation{}, errors.New("no Nomic")
-		}
-		if !missing.Load() {
-			return embedlocal.Installation{}, nil
-		}
-		if locked.Load() {
-			<-ctx.Done()
-			return embedlocal.Installation{}, ctx.Err()
-		}
-		ok, err := opts.Confirm(ctx, 63_000_000)
-		if !ok || err != nil {
-			return embedlocal.Installation{}, err
-		}
-		assert.True(t, opts.SkipGPUPacks)
-		locked.Store(true)
-		close(started)
-		select {
-		case <-ctx.Done():
-			return embedlocal.Installation{}, ctx.Err()
-		case <-resume:
-			missing.Store(false)
-			return embedlocal.Installation{}, nil
-		}
-	}
-	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, serving.Close()) })
-	require.NoError(t, serving.manager.StartBuild(vector.BuildRequest{}))
-	serving.manager.Wait()
-	backend := service.NewDirectBackend(database, nil)
-	req := service.ContentSearchRequest{Pattern: "connections", Mode: "hybrid", IncludeOneShot: true, KeywordFallback: true, Limit: 5}
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	// Cache the working endpoint, then lose both the server and the model.
-	_, err = backend.SearchContent(ctx, req)
-	require.NoError(t, err)
-	stub.Close()
-	stub = newEmbeddingsStubServer(t, 384)
-	t.Cleanup(stub.Close)
-	missing.Store(true)
-	owner := liveVectorServingFixture(t, cfg, database, serving)
-	// The panel can open between deletion and the daemon's next check.
-	status, err := owner.SetupStatus(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, errLocalModelMissing.Error(), status.Error)
-	owner.repairDone = make(chan struct{})
-	go owner.repairLocalModel(embedlocal.Options{Model: embedlocal.Granite30MModel})
-	defer func() { owner.cancel(); <-owner.repairDone }()
-	select {
-	case <-started:
-	case <-ctx.Done():
-		require.NoError(t, ctx.Err(), "waiting for model repair to start")
-	}
-	result, err := backend.SearchContent(ctx, req)
-	require.NoError(t, err)
-	assert.Equal(t, "hybrid_keyword", result.EffectiveMode)
-	assert.Contains(t, result.Note, "still being downloaded or checked")
-	require.NotEmpty(t, result.Matches)
-	req.Mode = "semantic"
-	req.KeywordFallback = false
-	_, err = backend.SearchContent(ctx, req)
-	require.ErrorIs(t, err, errLocalModelBusy)
-	close(resume)
-	select {
-	case release := <-serving.Scheduler.dirty:
-		release()
-	case <-ctx.Done():
-		require.NoError(t, ctx.Err(), "waiting for reindex after model repair")
-	}
-	status, err = owner.SetupStatus(ctx)
-	require.NoError(t, err)
-	assert.Empty(t, status.Error)
-	result, err = backend.SearchContent(ctx, req)
-	require.NoError(t, err)
-	assert.NotEmpty(t, result.Matches)
-}
-
-func TestLocalModelRepairFailureHidesInstallerOutput(t *testing.T) {
-	if _, err := embedassets.CurrentBundle(); err != nil {
-		t.Skip(err)
-	}
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	writeTestConfig(t, dir, "[vector]\nenabled=true\n")
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	oldInspect, oldInstall := inspectLocalEmbeddings, installLocalEmbeddings
-	t.Cleanup(func() { inspectLocalEmbeddings, installLocalEmbeddings = oldInspect, oldInstall })
-	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
-		return embedlocal.Status{DownloadBytes: 63_000_000}, nil
-	}
-	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		if ok, err := opts.Confirm(ctx, 63_000_000); !ok || err != nil {
-			return embedlocal.Installation{}, err
-		}
-		return embedlocal.Installation{}, errors.New("disk full\ninstaller output")
-	}
-	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, serving.Close()) })
-	owner := liveVectorServingFixture(t, cfg, database, serving)
-	owner.repairDone = make(chan struct{})
-	go owner.repairLocalModel(embedlocal.Options{Model: embedlocal.Granite30MModel})
-	defer func() { owner.cancel(); <-owner.repairDone }()
-	var status server.EmbeddingsSetupStatus
-	require.Eventually(t, func() bool {
-		status, err = owner.SetupStatus(t.Context())
-		return err == nil && status.Error == "AgentsView couldn't check or download the search model and will keep trying: disk full"
-	}, 10*time.Second, 10*time.Millisecond)
 }
