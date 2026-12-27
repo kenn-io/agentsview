@@ -2858,6 +2858,9 @@ func TestStockOllamaMigratesWithoutRestart(t *testing.T) {
 		cfg, err := config.LoadReadOnly()
 		require.NoError(t, err)
 		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+		inspect := inspectLocalEmbeddings
+		defer func() { inspectLocalEmbeddings = inspect }()
+		inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 		old := installLocalEmbeddings
 		defer func() { installLocalEmbeddings = old }()
 		attempts := 0
@@ -2880,9 +2883,14 @@ func TestStockOllamaMigratesWithoutRestart(t *testing.T) {
 		defer func() { require.NoError(t, owner.Close()) }()
 		synctest.Wait()
 		assert.Equal(t, 1, attempts)
+		assert.Equal(t, "nomic-embed-text", owner.cfg.Vector.Embeddings.Model)
+		ollama := owner.Manager("")
+		require.NotNil(t, ollama)
 		synctest.Sleep(time.Minute)
 		synctest.Wait()
 		assert.Equal(t, 2, attempts)
+		require.NotNil(t, owner.Manager(""))
+		assert.NotSame(t, ollama, owner.Manager(""))
 		assert.Equal(t, embedlocal.Granite30MModel, owner.cfg.Vector.Embeddings.Model)
 		_, server, err := owner.cfg.Vector.Embeddings.Server("")
 		require.NoError(t, err)

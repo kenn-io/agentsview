@@ -774,6 +774,8 @@ func translateRecallSearchError(err error) error {
 // into the daemon. All fields are zero when [vector] is disabled, so
 // callers can treat it uniformly without a separate enabled check.
 type vectorServing struct {
+	lock                   *writeOwnerLock
+	closeIndexes           func() error
 	manager, recallManager *vector.Manager
 	ServerOpts             []server.Option
 	Scheduler              *embedScheduler
@@ -890,13 +892,21 @@ func setupVectorServing(
 		}}, nil
 	}
 
+	serving, err := openVectorServing(ctx, cfg, database, idle, lock, false)
+	if err != nil {
+		_ = lock.Close()
+	}
+	return serving, err
+}
+
+// Keep the daemon's writer lock across the switch from Ollama to Granite.
+func openVectorServing(ctx context.Context, cfg config.Config, database *db.DB, idle *server.IdleTracker, lock *writeOwnerLock, installed bool) (vectorServing, error) {
 	path := cfg.Vector.ResolvedDBPath(cfg.DataDir)
 	ix, err := vector.OpenSpec(
 		ctx, path, vector.MessageIndexSpec(), false,
 		cfg.Vector.Embeddings.MaxInputChars,
 	)
 	if err != nil {
-		_ = lock.Close()
 		return vectorServing{}, fmt.Errorf("opening vectors.db: %w", err)
 	}
 	recallIX, err := vector.OpenSpec(
@@ -905,7 +915,6 @@ func setupVectorServing(
 	)
 	if err != nil {
 		ix.Close()
-		_ = lock.Close()
 		return vectorServing{}, fmt.Errorf("opening recall vectors: %w", err)
 	}
 
@@ -913,7 +922,6 @@ func setupVectorServing(
 	if err != nil {
 		recallIX.Close()
 		ix.Close()
-		_ = lock.Close()
 		return vectorServing{}, err
 	}
 	// Search-time query encoding always uses the default server; builds may
@@ -922,7 +930,6 @@ func setupVectorServing(
 	if err != nil {
 		recallIX.Close()
 		ix.Close()
-		_ = lock.Close()
 		return vectorServing{}, err
 	}
 
@@ -930,7 +937,6 @@ func setupVectorServing(
 	if err != nil {
 		recallIX.Close()
 		ix.Close()
-		_ = lock.Close()
 		return vectorServing{}, fmt.Errorf(
 			"parsing [vector.embed] backstop_interval %q: %w",
 			cfg.Vector.Embed.BackstopInterval, err)
@@ -962,7 +968,7 @@ func setupVectorServing(
 		// Only automatic builds replay a battery marker; manual builds leave it on disk.
 		scheduler.batteryDeferredPath = path + ".battery-deferred"
 	}
-	if messageAuto || cfg.Vector.Embed.Recall {
+	if !installed && (messageAuto || cfg.Vector.Embed.Recall) {
 		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
 		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel {
 			var automatic []*vector.Index
@@ -996,12 +1002,13 @@ func setupVectorServing(
 		recallMutationNotify = recallScheduler.Notify
 	}
 
-	return vectorServing{
+	serving := vectorServing{
+		lock:    lock,
 		manager: mgr, recallManager: recallMgr,
 		Scheduler:            scheduler,
 		RecallScheduler:      recallScheduler,
 		RecallMutationNotify: recallMutationNotify,
-		Close: func() error {
+		closeIndexes: func() error {
 			stopWarm()
 			if migrationDone != nil {
 				<-migrationDone
@@ -1012,18 +1019,11 @@ func setupVectorServing(
 			// daemon shutdown to complete.
 			mgr.Shutdown()
 			recallMgr.Shutdown()
-			ixErr := ix.Close()
-			recallErr := recallIX.Close()
-			lockErr := lock.Close()
-			if ixErr != nil {
-				return ixErr
-			}
-			if recallErr != nil {
-				return recallErr
-			}
-			return lockErr
+			return errors.Join(ix.Close(), recallIX.Close())
 		},
-	}, nil
+	}
+	serving.Close = func() error { return errors.Join(serving.closeIndexes(), lock.Close()) }
+	return serving, nil
 }
 
 func recallBackstop(cfg config.Config, configured time.Duration) time.Duration {

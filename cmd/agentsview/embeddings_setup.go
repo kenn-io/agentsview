@@ -321,14 +321,61 @@ func (v *liveVectorServing) startSchedulers() {
 	if v.serving.Scheduler == nil {
 		return
 	}
-	v.serving.Scheduler.onBattery = onBattery
-	v.serving.RecallScheduler.onBattery = onBattery
-	go v.serving.Scheduler.Run(v.ctx)
-	go v.serving.RecallScheduler.Run(v.ctx)
+	v.runSchedulers()
 	v.startModelMaintenance()
 }
 
 func (v *liveVectorServing) startModelMaintenance() {
+	if v.cfg.CanMigrateStockOllama() {
+		v.repairDone = make(chan struct{})
+		go v.migrateOllama()
+		return
+	}
+	v.startLocalRepair()
+}
+
+func (v *liveVectorServing) runSchedulers() {
+	v.serving.Scheduler.onBattery = onBattery
+	v.serving.RecallScheduler.onBattery = onBattery
+	go v.serving.Scheduler.Run(v.ctx)
+	go v.serving.RecallScheduler.Run(v.ctx)
+}
+
+func (v *liveVectorServing) migrateOllama() {
+	if !downloadGranite(v.ctx, v.idle, time.Minute) || !v.switchToGranite() {
+		close(v.repairDone)
+		return
+	}
+	v.repairLocalModel(embedlocal.Options{Model: embedlocal.Granite30MModel, SkipOllama: true})
+}
+
+func (v *liveVectorServing) switchToGranite() bool {
+	release, _, err := v.PauseBuilds(v.ctx, nil)
+	if err != nil {
+		return false
+	}
+	defer release()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	cfg := v.cfg
+	cfg.UseInstalledGranite()
+	next, err := openVectorServing(v.ctx, cfg, v.database, v.idle, v.serving.lock, true)
+	if err != nil {
+		log.Printf("search by meaning: switch to Granite: %v", err)
+		return false
+	}
+	v.stopBuilders()
+	if err := v.serving.closeIndexes(); err != nil {
+		log.Printf("search by meaning: close Ollama indexes: %v", err)
+	}
+	v.cfg, v.serving = cfg, next
+	v.push.reconfigure(cfg)
+	v.runSchedulers()
+	next.Scheduler.Notify()
+	return true
+}
+
+func (v *liveVectorServing) startLocalRepair() {
 	embeddings := v.cfg.Vector.Embeddings
 	_, deployment, err := embeddings.Server("")
 	if err != nil || deployment.Endpoint != "" {
@@ -475,19 +522,17 @@ func (v *liveVectorServing) Manager(store string) server.EmbeddingsManager {
 }
 
 func (v *liveVectorServing) ServerOptions() []server.Option {
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	if v.cfg.HostedRawMode() {
 		return []server.Option{server.WithEmbeddingsUnavailableReason(config.ErrHostedRawMode.Error())}
 	}
-	options := []server.Option{
+	return append([]server.Option{
 		server.WithEmbeddingsRuntime(v),
 		server.WithVectorPushSource(v.push),
 		server.WithSessionMutationNotifier(func() { v.Notify(false); v.Notify(true) }),
 		server.WithRecallCorpusMutationNotifier(func() { v.Notify(true) }),
-	}
-	if v.serving.manager == nil {
-		options = append(options, v.serving.ServerOpts...)
-	}
-	return options
+	}, v.serving.ServerOpts...)
 }
 
 func (v *liveVectorServing) IncludeAutomated() bool {

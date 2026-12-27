@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -3539,9 +3540,9 @@ func (c *Config) hasReplicaTarget(requireVectorPush bool) (bool, error) {
 	return false, nil
 }
 
-// canMigrateStockOllama excludes explicit choices, including the "default" server
+// CanMigrateStockOllama excludes explicit choices, including the "default" server
 // written by embeddings switch. A manual index can't rebuild on its own.
-func (c *Config) canMigrateStockOllama() bool {
+func (c *Config) CanMigrateStockOllama() bool {
 	e := c.Vector.Embeddings
 	if !c.Vector.Enabled || c.DeploymentEmbeddings != nil || !isNomicModel(e.Model) || len(e.Servers) != 1 {
 		return false
@@ -3572,10 +3573,20 @@ func (c *Config) canMigrateStockOllama() bool {
 	return err == nil && !replica
 }
 
+var inspectMigrationModel = embedlocal.Inspect
+
 func (c *Config) migrateStockOllama() {
-	if !c.canMigrateStockOllama() {
+	if !c.CanMigrateStockOllama() {
 		return
 	}
+	status, err := inspectMigrationModel(context.Background(), embedlocal.Options{Model: defaultModel, SkipOllama: true})
+	if err == nil && status.DownloadBytes == 0 {
+		c.UseInstalledGranite()
+	}
+}
+
+// UseInstalledGranite replaces the stock Ollama recipe after installation.
+func (c *Config) UseInstalledGranite() {
 	e := c.Vector.Embeddings
 	name := e.ResolvedDefaultServer()
 	info, _ := embedlocal.TextInfoFor(defaultModel)

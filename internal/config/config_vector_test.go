@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -1492,6 +1493,12 @@ func TestSharedVectorSetupBuiltInModelPrefixes(t *testing.T) {
 }
 
 func TestStockOllamaMigration(t *testing.T) {
+	old := inspectMigrationModel
+	t.Cleanup(func() { inspectMigrationModel = old })
+	inspectMigrationModel = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+		assert.Equal(t, defaultModel, opts.Model)
+		return embedlocal.Status{}, nil
+	}
 	_, bundleErr := embedassets.CurrentBundle()
 	for _, tc := range []struct {
 		name, model, recipe, server, extra string
