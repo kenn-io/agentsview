@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -113,4 +114,32 @@ func TestClaudeKeepsTotalBeforeTrailingEmptyCostState(t *testing.T) {
 	require.NotNil(t, sess.SessionTotal, "an empty snapshot does not erase the total")
 	require.NotNil(t, sess.SessionTotal.Cost)
 	assert.Equal(t, money.Money{Microdollars: 250_000}, *sess.SessionTotal.Cost)
+}
+
+// A fork of a transcript can be its only stored session, as when the main
+// session is in Trash. The recorded total still belongs to the main session.
+func TestClaudeAppendedCostStateStaysWithMainSession(t *testing.T) {
+	t.Parallel()
+	head := testjsonl.JoinJSONL(
+		testjsonl.ClaudeUserJSON("hello", "2026-10-01T10:00:00Z"),
+		testjsonl.ClaudeAssistantJSON("hi", "2026-10-01T10:00:01Z"),
+	)
+	content := head + claudeCostStateLine("0.25", "0.249", 5000, false) + "\n"
+	root := t.TempDir()
+	path := filepath.Join(root, "project", "cost-sess.jsonl")
+	writeSourceFile(t, path, content)
+	provider, ok := NewProvider(AgentClaude, ProviderConfig{Roots: []string{root}, Machine: "local"})
+	require.True(t, ok)
+	source, found, err := provider.FindSource(t.Context(), FindSourceRequest{RawSessionID: "cost-sess"})
+	require.NoError(t, err)
+	require.True(t, found)
+	for sessionID, want := range map[string]bool{"cost-sess": true, "host~cost-sess": true, "cost-sess-a2": false} {
+		outcome, status, err := provider.ParseIncremental(t.Context(), IncrementalRequest{
+			Source: source, Fingerprint: SourceFingerprint{Key: path, Size: int64(len(content))},
+			SessionID: sessionID, Offset: int64(len(head)), StartOrdinal: 2,
+		})
+		require.NoError(t, err)
+		require.Equal(t, IncrementalApplied, status)
+		assert.Equal(t, want, outcome.SessionTotal != nil, sessionID)
+	}
 }

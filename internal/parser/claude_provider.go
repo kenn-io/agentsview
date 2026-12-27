@@ -423,6 +423,11 @@ func (p *claudeProvider) ParseIncremental(
 		}
 		return IncrementalOutcome{}, IncrementalNeedsFullParse, err
 	}
+	// The full parser gives the total to the file's own session. A fork can be
+	// the only one here, as when its main session is in Trash.
+	if !strings.HasSuffix(req.SessionID, strings.TrimSuffix(filepath.Base(path), ".jsonl")) {
+		sessionTotal = nil
+	}
 	if len(newMsgs) == 0 {
 		if consumed > 0 {
 			outcome := IncrementalOutcome{
