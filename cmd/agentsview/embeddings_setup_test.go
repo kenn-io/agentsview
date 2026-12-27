@@ -1689,7 +1689,7 @@ func TestLocalModelRepairDuringSearch(t *testing.T) {
 	select {
 	case <-started:
 	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+		require.NoError(t, ctx.Err(), "waiting for model repair to start")
 	}
 	result, err := backend.SearchContent(ctx, req)
 	require.NoError(t, err)
@@ -1705,7 +1705,7 @@ func TestLocalModelRepairDuringSearch(t *testing.T) {
 	case release := <-serving.Scheduler.dirty:
 		release()
 	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+		require.NoError(t, ctx.Err(), "waiting for reindex after model repair")
 	}
 	status, err = owner.SetupStatus(ctx)
 	require.NoError(t, err)

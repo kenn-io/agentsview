@@ -534,7 +534,7 @@ type failedDownloadRuntime struct {
 }
 
 func (r failedDownloadRuntime) SetupStatus(context.Context) (EmbeddingsSetupStatus, error) {
-	r.t.Error("hybrid fallback should not probe the installer again")
+	assert.Fail(r.t, "hybrid fallback should not probe the installer again")
 	return EmbeddingsSetupStatus{}, nil
 }
 

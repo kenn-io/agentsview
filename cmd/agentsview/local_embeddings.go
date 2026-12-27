@@ -36,7 +36,7 @@ func checkLocalInstallation(ctx context.Context, model string, query bool) (embe
 		defer cancel()
 	}
 	installation, err := installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model, Confirm: func(context.Context, int64) (bool, error) { return false, errLocalModelMissing }})
-	if err != nil && context.Cause(ctx) == errLocalModelBusy {
+	if err != nil && errors.Is(context.Cause(ctx), errLocalModelBusy) {
 		return embedlocal.Installation{}, errLocalModelBusy
 	}
 	return installation, err
