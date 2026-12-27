@@ -3554,7 +3554,7 @@ func (c *Config) migrateStockOllama() {
 	if err != nil || u.Scheme != "http" || strings.TrimSuffix(u.Path, "/") != "/v1" {
 		return
 	}
-	if (e.Dimension != 0 && e.Dimension != 768) || e.RequestDimensions || e.InputSuffix != "" ||
+	if e.Dimension != 768 || e.RequestDimensions || e.InputSuffix != "" ||
 		(e.QueryPrefix != "" && e.QueryPrefix != nomicQueryPrefix) || (e.DocumentPrefix != "" && e.DocumentPrefix != nomicDocumentPrefix) ||
 		(e.MaxInputChars != 8192 && e.MaxInputChars != nomicMaxInputChars) ||
 		(e.ModelContextTokens != 0 && e.ModelContextTokens != nomicModelContextTokens && e.ModelContextTokens != 32000) {

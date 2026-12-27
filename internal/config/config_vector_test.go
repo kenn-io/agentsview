@@ -1531,3 +1531,11 @@ func TestStockOllamaMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestStockOllamaMigrationRequiresDimension(t *testing.T) {
+	for _, dimension := range []string{"", "dimension=0"} {
+		f := newConfigFixture(t)
+		f.WriteConfigText(t, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\n"+dimension+"\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n")
+		assert.ErrorContains(t, f.LoadMinimalErr(t), "dimension must be greater than 0", "setting: %q", dimension)
+	}
+}
