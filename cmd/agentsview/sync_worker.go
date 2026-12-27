@@ -257,7 +257,7 @@ func runSyncWorkerStartup(
 		onProgress(sync.Progress{Phase: sync.PhaseOpeningDatabase, Detail: p.Detail, Resync: p.ResyncRequired})
 	}
 	reportOpening(db.OpenProgress{Detail: "Waiting for database write lock"})
-	database, writeLock, err := openWorkerWriteDB(ctx, cfg, request.Mode == "startup", reportOpening)
+	database, writeLock, err := openWorkerWriteDB(ctx, cfg, reportOpening)
 	if err != nil {
 		return err
 	}
@@ -324,6 +324,10 @@ func runSyncWorkerStartup(
 		result.Tombstoned = tombstoned
 		applyAuditError(&result, auditErr)
 	default:
+		if mode == "sync" {
+			// The daemon queues index repair when it takes the writer back.
+			prepareFirstImport(ctx, engine, database)
+		}
 		if mode == "startup" || request.Startup {
 			ctx = sync.WithStartupReconciliation(ctx)
 		}
@@ -517,14 +521,9 @@ func workerResultFromStats(
 // must tear down through closeWriteDB so a failed database close (undrained
 // connections) retains the write-owner flock instead of letting another
 // process acquire writer ownership alongside a surviving SQLite connection.
-func openWorkerWriteDB(ctx context.Context, cfg config.Config, deferSearchRepair bool, progress db.OpenProgressFunc) (*db.DB, *writeOwnerLock, error) {
+func openWorkerWriteDB(ctx context.Context, cfg config.Config, progress db.OpenProgressFunc) (*db.DB, *writeOwnerLock, error) {
 	return openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-		open := db.OpenWithProgress
-		if deferSearchRepair {
-			open = db.OpenDaemonWithProgress
-		}
-		return openDBWithOpener(ctx, cfg, open, progress,
-			db.WithDeferredToolIndex(),
+		return openDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, progress,
 			db.WithEagerRepositoryProjectRepair(),
 		)
 	})

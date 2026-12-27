@@ -4271,8 +4271,8 @@ func TestToolCallFactsUpgrade(t *testing.T) {
 	database, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	assert.Equal(t, 283, database.GetSessionDataVersion(ctx, "codex:"+id))
-	assert.Equal(t, 283, database.GetSessionDataVersion(ctx, plain))
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, "codex:"+id))
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, plain))
 	assert.Equal(t, 282, database.GetSessionDataVersion(ctx, session))
 	engine = sync.NewEngine(ctx, database, cfg)
 	t.Cleanup(engine.Close)
@@ -4709,6 +4709,117 @@ func TestPiProviderErrorUpgradeAndRetry(t *testing.T) {
 	check("errored", 2)
 	dbtest.WriteTestFile(t, source, bytes.Join(lines[:4], nil))
 	check("completed", 3)
+}
+
+func TestHermesCompactedMessagesUpgrade(t *testing.T) {
+	t.Cleanup(db.EmptyDataVersionScopesAfterForTest(285))
+	ctx := t.Context()
+	hermesRoot, claudeRoot := t.TempDir(), t.TempDir()
+	sessionsDir := filepath.Join(hermesRoot, "sessions")
+	require.NoError(t, os.MkdirAll(sessionsDir, 0o755))
+	stateDB := filepath.Join(hermesRoot, "state.db")
+
+	conn, err := sql.Open("sqlite3", stateDB)
+	require.NoError(t, err)
+	_, err = conn.ExecContext(ctx, `
+		CREATE TABLE sessions (
+			id TEXT PRIMARY KEY,
+			source TEXT NOT NULL,
+			model TEXT,
+			parent_session_id TEXT,
+			started_at REAL NOT NULL,
+			ended_at REAL,
+			message_count INTEGER DEFAULT 0,
+			input_tokens INTEGER DEFAULT 0,
+			output_tokens INTEGER DEFAULT 0,
+			cache_read_tokens INTEGER DEFAULT 0,
+			cache_write_tokens INTEGER DEFAULT 0,
+			reasoning_tokens INTEGER DEFAULT 0,
+			estimated_cost_usd REAL,
+			actual_cost_usd REAL,
+			cost_status TEXT,
+			cost_source TEXT,
+			title TEXT,
+			api_call_count INTEGER DEFAULT 0
+		);
+		CREATE TABLE messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			role TEXT NOT NULL,
+			content TEXT,
+			tool_call_id TEXT,
+			tool_calls TEXT,
+			timestamp REAL NOT NULL,
+			finish_reason TEXT,
+			reasoning TEXT,
+			reasoning_content TEXT,
+			reasoning_details TEXT,
+			codex_reasoning_items TEXT,
+			codex_message_items TEXT,
+			active INTEGER NOT NULL DEFAULT 1,
+			compacted INTEGER NOT NULL DEFAULT 0,
+			display_order INTEGER,
+			display_metadata TEXT
+		);
+		INSERT INTO sessions (id, source, model, started_at, ended_at, message_count)
+		VALUES ('compacted', 'cli', 'gpt-5.4', 1778767200.0, 1778767210.0, 2);
+		INSERT INTO messages (session_id, role, content, timestamp, active, compacted, display_order) VALUES
+			('compacted', 'user', 'pre-compaction prompt', 1778767201.0, 0, 1, 1),
+			('compacted', 'user', 'rolled back prompt', 1778767202.0, 0, 0, 2),
+			('compacted', 'user', '[CONTEXT COMPACTION — REFERENCE ONLY] summary', 1778767203.0, 1, 0, 3),
+			('compacted', 'user', 'post-compaction prompt', 1778767204.0, 1, 0, 4);
+	`)
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	const plain = "c0000000-0000-4000-8000-000000000285"
+	dbtest.WriteTestFile(t, filepath.Join(claudeRoot, "project", plain+".jsonl"), []byte(testjsonl.NewSessionBuilder().AddClaudeUserWithSessionID("2026-10-08T12:00:00Z", "Hello", plain).String()))
+
+	database := dbtest.OpenTestDB(t)
+	cfg := sync.EngineConfig{
+		Machine: "local",
+		AgentDirs: map[parser.AgentType][]string{
+			parser.AgentHermes: {sessionsDir},
+			parser.AgentClaude: {claudeRoot},
+		},
+	}
+	engine := sync.NewEngine(ctx, database, cfg)
+	require.Equal(t, 2, engine.SyncAll(ctx, nil).Synced)
+	engine.Close()
+
+	const hermesID = "hermes:compacted"
+	beforePath := database.GetSessionFilePath(ctx, hermesID)
+	// Simulate pre-285 stored state where compacted messages were omitted.
+	msgs, err := database.GetAllMessages(ctx, hermesID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	require.NoError(t, database.ReplaceSessionMessages(ctx, hermesID, msgs[1:]))
+	require.NoError(t, database.Update(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE sessions SET data_version=284; PRAGMA user_version=284")
+		return err
+	}))
+
+	path := database.Path()
+	require.NoError(t, database.Close())
+	database, err = db.OpenIsolated(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, database.Close()) })
+
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, plain))
+	assert.Equal(t, 284, database.GetSessionDataVersion(ctx, hermesID))
+
+	engine = sync.NewEngine(ctx, database, cfg)
+	t.Cleanup(engine.Close)
+	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
+
+	assert.Equal(t, beforePath, database.GetSessionFilePath(ctx, hermesID))
+	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(ctx, hermesID))
+	restored, err := database.GetAllMessages(ctx, hermesID)
+	require.NoError(t, err)
+	require.Len(t, restored, 3)
+	assert.Equal(t, "pre-compaction prompt", restored[0].Content)
+	assert.True(t, restored[1].IsCompactBoundary)
+	assert.Equal(t, "post-compaction prompt", restored[2].Content)
 }
 
 func TestUpgradeFrom137AcrossAllParserScopes(t *testing.T) {

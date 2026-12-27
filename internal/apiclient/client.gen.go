@@ -27711,7 +27711,7 @@ type GetAPIV1RecentEditsQuery struct {
 	// Project Filter by project
 	Project *string `json:"project,omitempty"`
 
-	// Search Filter by file path substring (case-insensitive)
+	// Search Case-insensitive file path substring; a local archive also ignores accents
 	Search *string `json:"search,omitempty"`
 
 	// Category Exact tool call category (e.g. Read); omit to include Edit and Write
@@ -34777,7 +34777,7 @@ func (e EmbeddingsGenerationsResponse) Validate() error {
 }
 
 type EmbeddingsSetupInputBody struct {
-	// ApprovedBytes Download size the user saw; a larger download is declined
+	// ApprovedBytes Estimated download size shown to the user; ignored by the server
 	ApprovedBytes *int64 `json:"approved_bytes,omitempty" validate:"omitempty,gte=0"`
 }
 

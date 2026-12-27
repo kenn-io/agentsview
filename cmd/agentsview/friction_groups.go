@@ -26,10 +26,10 @@ func newFrictionGroupsCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
-				return errors.New("--format must be table or json")
+				return cliValidationError(errors.New("--format must be table or json"), "")
 			}
 			if limit < 1 || limit > db.MaxFrictionListLimit {
-				return fmt.Errorf("--limit must be between 1 and %d", db.MaxFrictionListLimit)
+				return cliValidationError(fmt.Errorf("--limit must be between 1 and %d", db.MaxFrictionListLimit), "")
 			}
 			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {

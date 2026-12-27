@@ -101,7 +101,7 @@ func TestStructuredParsersRetainDialogueProjection(t *testing.T) {
 				}
 				require.True(t, ok)
 			case AgentCursor:
-				messages := parseCursorJSONL(t.Context(), `{"role":"assistant","message":{"content":`+blocks+`}}`)
+				messages, _ := parseCursorJSONL(t.Context(), `{"role":"assistant","message":{"content":`+blocks+`}}`)
 				require.Len(t, messages, 1)
 				message = messages[0]
 			default:

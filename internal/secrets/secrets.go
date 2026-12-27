@@ -43,17 +43,12 @@ type Match struct {
 // package opt out via disableFixtureDenyForTest.
 func Scan(text string) []Match {
 	raw := scanRaw(text)
-	var defs []Match
-	for _, m := range raw {
-		if m.Confidence == ConfidenceDefinite {
-			defs = append(defs, m)
-		}
-	}
+	definite, candidates := newSpanIndex(raw, ConfidenceDefinite), newSpanIndex(raw, ConfidenceCandidate)
 	kept := make([]Match, 0, len(raw))
 	denyFixtures := fixtureDenyEnabled.Load()
 	for _, m := range raw {
 		if m.Confidence == ConfidenceCandidate {
-			if overlapsAny(m, defs) || containedInLongerCandidate(m, raw) {
+			if definite.overlaps(m) || candidates.containsLonger(m) {
 				continue
 			}
 		}
@@ -172,29 +167,48 @@ func hasPrefilter(text string, prefilters []string) bool {
 	return false
 }
 
-func overlapsAny(m Match, others []Match) bool {
-	for _, o := range others {
-		if m.Start < o.End && o.Start < m.End {
-			return true
-		}
-	}
-	return false
+// spanIndex answers questions about sorted matches without reading all of them for
+// each one. A long tool result can hold many thousands of matches.
+type spanIndex struct {
+	matches []Match // sorted as scanRulesRaw returns them
+	maxEnd  []int   // maxEnd[i] is the largest End in matches[:i+1]
 }
 
-// containedInLongerCandidate reports whether m's span is fully contained in
-// another candidate with a strictly larger span. This drops a sub-span
-// finding (e.g. a JWT header segment matched as high-entropy) in favor of
-// the longer, more specific candidate.
-func containedInLongerCandidate(m Match, raw []Match) bool {
-	for _, o := range raw {
-		if o.Confidence != ConfidenceCandidate {
+func newSpanIndex(raw []Match, confidence string) spanIndex {
+	var x spanIndex
+	for _, m := range raw {
+		if m.Confidence != confidence {
 			continue
 		}
-		if o.Start <= m.Start && o.End >= m.End && (o.Start < m.Start || o.End > m.End) {
-			return true
+		end := m.End
+		if n := len(x.maxEnd); n > 0 {
+			end = max(end, x.maxEnd[n-1])
 		}
+		x.matches, x.maxEnd = append(x.matches, m), append(x.maxEnd, end)
 	}
-	return false
+	return x
+}
+
+// startingBefore returns how many matches start before pos.
+func (x spanIndex) startingBefore(pos int) int {
+	return sort.Search(len(x.matches), func(i int) bool { return x.matches[i].Start >= pos })
+}
+
+func (x spanIndex) overlaps(m Match) bool {
+	n := x.startingBefore(m.End)
+	return n > 0 && x.maxEnd[n-1] > m.Start
+}
+
+// containsLonger reports whether m's span is fully contained in a strictly
+// larger one. This drops a sub-span finding (e.g. a JWT header segment matched
+// as high-entropy) in favor of the longer, more specific candidate.
+func (x spanIndex) containsLonger(m Match) bool {
+	n := x.startingBefore(m.Start)
+	if n > 0 && x.maxEnd[n-1] >= m.End {
+		return true
+	}
+	// The first match with the same start is the longest one.
+	return n < len(x.matches) && x.matches[n].Start == m.Start && x.matches[n].End > m.End
 }
 
 // Redact returns text with every secret-shaped span replaced by a masked

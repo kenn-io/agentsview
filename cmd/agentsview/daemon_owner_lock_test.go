@@ -547,7 +547,7 @@ func TestExternalDaemonOwnerLockWithoutRecordBlocksDirectWriteButAllowsSyncWorke
 	// must still be allowed to acquire db.write.lock and open the archive.
 	t.Run("sync worker proceeds while daemon holds owner lock", func(t *testing.T) {
 		t.Setenv(syncWorkerChildEnvVar, "1")
-		database, writeLock, err := openWorkerWriteDB(t.Context(), cfg, false, nil)
+		database, writeLock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 		require.NoError(t, err)
 		closeWriteDB(database, writeLock)
 	})

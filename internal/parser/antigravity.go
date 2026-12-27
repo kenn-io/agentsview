@@ -126,7 +126,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	// matters only when the transcript must stand in for the database, so it
 	// is held until then.
 	brainPath := antigravityBrainTranscriptPath(root, id)
-	brainEntries, brainErr := readAntigravityBrainTranscript(brainPath)
+	brainEntries, skipped, brainErr := readAntigravityBrainTranscript(brainPath)
 	if os.IsNotExist(brainErr) {
 		brainErr = nil
 	}
@@ -244,6 +244,7 @@ func (p *antigravityProvider) parseSession(ctx context.Context,
 	}
 
 	sess := &ParsedSession{
+		MalformedLines:     skipped,
 		ID:                 antigravityIDPrefix + id,
 		Project:            project,
 		Machine:            machine,

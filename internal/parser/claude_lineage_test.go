@@ -811,7 +811,7 @@ func TestClaudeBackgroundForkIncrementalAppendContinuesFromTrim(t *testing.T) {
 	// Stored identity mirrors what the engine persists from the full
 	// parse; without it the identity-fill fallback escalates every
 	// bg-marked append to a full parse.
-	msgs, _, _, _, err := claudeParseSessionFrom(t.Context(), forkPath, offset, claudeIncrementalScan{
+	msgs, _, _, _, _, err := claudeParseSessionFrom(t.Context(), forkPath, offset, claudeIncrementalScan{
 		startOrdinal:  2,
 		lastEntryUUID: "a2",
 		stored:        claudeStoredIdentity{sessionKind: "bg"},
@@ -1477,7 +1477,7 @@ func TestClaudeMarkedForkWithOnlyCopiedRowsStaysDAGChecked(t *testing.T) {
 			lineageUserLine("x2", "a1", "2026-02-01T10:02:00Z", "c", "", "branch two") + "\n")
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	_, _, _, _, err = claudeParseSessionFrom(t.Context(), path, info.Size(), claudeIncrementalScan{
+	_, _, _, _, _, err = claudeParseSessionFrom(t.Context(), path, info.Size(), claudeIncrementalScan{
 		startOrdinal:      1,
 		storedLinearParse: session.ClaudeLinearParse,
 	})

@@ -378,7 +378,7 @@ func newEmbeddingsBuildCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.RepairInvalid, "repair-invalid", false,
 		"Regenerate only documents with malformed, non-finite, or zero-norm stored vectors")
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false,
-		"Skip the full-rebuild confirmation prompt; setup and downloads still ask")
+		"Skip the full-rebuild confirmation prompt; setup still asks before sending text to a configured provider")
 	cmd.Flags().StringVar(&opts.Using, "using", "",
 		"Named embeddings server from [vector.embeddings.servers] to run this "+
 			"build against (default: the config's default_server)")
@@ -825,7 +825,7 @@ func runEmbeddingsBuild(
 		}
 	}
 	if !active {
-		if err := prepareLocalEmbeddings(ctx, cfg, opts.Using, confirmation, out); err != nil {
+		if err := prepareLocalEmbeddings(ctx, cfg, opts.Using, out); err != nil {
 			return err
 		}
 	}
@@ -1542,7 +1542,12 @@ func setupEmbeddingsBuild(ctx context.Context, out io.Writer, in *bufio.Scanner,
 	} else {
 		printSetupProvider(out, action, setup, cfg.Vector.Embeddings.Model)
 	}
-	if !confirmScanned(in, out, question) {
+	_, deployment, err := cfg.Vector.Embeddings.Server("")
+	if err != nil {
+		return err
+	}
+	ask := setup.Provider == "configured" || (deployment.Endpoint != "" && !config.IsLoopbackOllamaEndpoint(deployment.Endpoint))
+	if ask && !confirmScanned(in, out, question) {
 		return errors.New("search setup declined")
 	}
 	if err := client.startSetup(ctx, approved); err != nil {

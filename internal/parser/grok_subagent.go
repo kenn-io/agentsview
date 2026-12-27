@@ -166,7 +166,7 @@ func grokSubagentIDFromResult(raw string) string {
 	if text == "" {
 		return ""
 	}
-	if gjson.Valid(text) {
+	if validJSONText(text) {
 		parsed := gjson.Parse(text)
 		switch parsed.Type {
 		case gjson.String:

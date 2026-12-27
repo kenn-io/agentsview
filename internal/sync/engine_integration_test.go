@@ -13709,7 +13709,7 @@ func TestIncrementalSync_ClaudeOrdinalDriftRebuildsSession(t *testing.T) {
 	initial := testjsonl.JoinJSONL(testjsonl.ClaudeUserJSON("message 0", tsZero), testjsonl.ClaudeUserJSON("message 1", tsZeroS5))
 	path := env.writeClaudeSession(t, "proj", "drift.jsonl", initial)
 	require.Zero(t, env.engine.SyncAll(ctx, nil).Failed)
-	conn, err := sql.Open("sqlite3", env.db.Path())
+	conn, err := sql.Open("agentsview_archive_sqlite3", env.db.Path())
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
 	_, err = conn.ExecContext(ctx, "DELETE FROM messages WHERE session_id = ?", "drift")

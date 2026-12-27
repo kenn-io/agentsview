@@ -594,6 +594,11 @@ func TestClaudeRewind(t *testing.T) {
 ` + replacement + marker, []string{"old", "queued", "Output:\nhook"}, []string{"start", "replacement"}},
 		{"missing link", base + `{"type":"assistant","uuid":"orphan","parentUuid":"missing","message":{"content":"kept"}}
 ` + replacement + marker, []string{"old"}, []string{"start", "kept", "replacement"}},
+		{"cycle", `{"type":"user","uuid":"start","parentUuid":null,"message":{"content":"start"}}
+{"type":"assistant","uuid":"start","parentUuid":"start","message":{"content":"reply"}}
+{"type":"user","uuid":"old","parentUuid":"start","message":{"content":"old"}}
+{"type":"user","uuid":"new","parentUuid":"start","message":{"content":"replacement"}}
+` + marker, []string{"old"}, []string{"start", "reply", "replacement"}},
 		{"ordinary last prompt", base + replacement + `{"type":"last-prompt","leafUuid":"old"}`, nil, nil},
 		{"bash before prompt", opening + old + `{"type":"user","uuid":"cmd","parentUuid":"time","message":{"content":"<bash-input>git status</bash-input>"}}
 {"type":"user","uuid":"out","parentUuid":"cmd","message":{"content":"<bash-stdout>clean</bash-stdout>"}}

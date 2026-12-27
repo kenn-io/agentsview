@@ -139,6 +139,7 @@ export class SearchStore {
   next = $state(0);
   isLoadingMore = $state(false);
   moreFailed = $state(false);
+  note: string | null = $state(null);
   error: SearchFailure | null = $state(null);
   // Keep relative date bounds and the selected archive fixed across pages.
   private firstPage: { params: GetApiV1SearchParams; server: string } | null = null;
@@ -181,6 +182,7 @@ export class SearchStore {
       this.cancelQueued();
       this.results = [];
       this.error = null;
+      this.note = null;
       this.isSearching = false;
       return;
     }
@@ -267,6 +269,7 @@ export class SearchStore {
     this.query = "";
     this.results = [];
     this.error = null;
+    this.note = null;
     this.isSearching = false;
     this.retained = null;
     this.retainedStale = false;
@@ -350,6 +353,7 @@ export class SearchStore {
     this.abortController = controller;
     this.isSearching = true;
     this.error = null;
+    this.note = null;
     const mode = this.mode;
     if (!this.reportedModes.has(mode)) {
       this.reportedModes.add(mode);
@@ -387,6 +391,7 @@ export class SearchStore {
           {
             pattern: query.trim(),
             mode,
+            ...(mode === "hybrid" ? { allow_keyword_fallback: true } : {}),
             project: project || undefined,
             limit: CONTENT_SEARCH_LIMIT,
             include_one_shot: true,
@@ -400,6 +405,7 @@ export class SearchStore {
         );
         if (requestVersion !== this.requestVersion || signal.aborted) return;
         results = normalizeContent(response.matches ?? []);
+        this.note = response.note ?? null;
       }
 
       this.results = results;

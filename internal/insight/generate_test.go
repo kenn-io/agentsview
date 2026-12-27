@@ -149,12 +149,28 @@ func TestParseStreamJSON(t *testing.T) {
 Part 2`,
 		},
 		{
-			name: "gemini format",
-			input: `{"type":"system","subtype":"init"}
-{"type":"message","role":"assistant","content":"Analysis done.","delta":true}
-{"type":"result","result":"# Full Result"}
+			name: "gemini joins the pieces of one message",
+			input: `{"type":"init","session_id":"s","model":"m"}
+{"type":"message","role":"user","content":"prompt"}
+{"type":"message","role":"assistant","content":"","delta":true}
+{"type":"message","role":"assistant","content":"## Sum","delta":true}
+{"type":"message","role":"assistant","content":"mary\n\nAll","delta":true}
+{"type":"message","role":"assistant","content":" done.","delta":true}
+{"type":"result","status":"success","stats":{}}
 `,
-			want: "# Full Result",
+			want: "## Summary\n\nAll done.",
+		},
+		{
+			name: "gemini separates messages around a tool call",
+			input: `{"type":"message","role":"assistant","content":"Reading ","delta":true}
+{"type":"message","role":"assistant","content":"files.","delta":true}
+{"type":"tool_use","tool_name":"read_file","tool_id":"t1","parameters":{}}
+{"type":"tool_result","tool_id":"t1","status":"success","output":""}
+{"type":"message","role":"assistant","content":"## Sum","delta":true}
+{"type":"message","role":"assistant","content":"mary","delta":true}
+{"type":"result","status":"success","stats":{}}
+`,
+			want: "Reading files.\n## Summary",
 		},
 		{
 			name: "error event",

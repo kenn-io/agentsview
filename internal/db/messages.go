@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/codemode"
 	"go.kenn.io/agentsview/internal/stringutil"
 )
 
@@ -120,7 +121,7 @@ type ToolCall struct {
 func (c ToolCall) MarshalJSON() ([]byte, error) {
 	type toolCallAlias ToolCall
 	if c.ToolName == "exec" && !jsontext.Value(c.InputJSON).IsValid() {
-		c.Commands = parser.CodeModeCommands(c.InputJSON)
+		c.Commands = codemode.CodeModeCommands(c.InputJSON)
 	}
 	return json.Marshal(toolCallAlias(c))
 }
@@ -2106,6 +2107,11 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if err != nil {
 		return false, err
 	}
+	if update.SessionTotal != nil {
+		if err := replaceSessionUsageTotalTx(tx, sessionID, update.SessionTotal, true); err != nil {
+			return false, err
+		}
+	}
 	if update.Checkpoint != nil && update.CheckpointBlobs != nil {
 		if err := db.upsertParserCheckpointTx(
 			ctx, tx, *update.Checkpoint, *update.CheckpointBlobs,
@@ -2452,6 +2458,20 @@ func replaceSessionMessagesFromTx(ctx context.Context,
 	if err != nil {
 		return err
 	}
+	if err := deleteSessionMessagesFromTx(ctx, tx, sessionID, fromOrdinal); err != nil {
+		return err
+	}
+	if err := writeMessagesTx(tx, msgs); err != nil {
+		return err
+	}
+	return restorePinsTx(tx, sessionID, pins)
+}
+
+// deleteSessionMessagesFromTx deletes the session's message rows at or after
+// fromOrdinal with their tool calls, result events, and agent state.
+func deleteSessionMessagesFromTx(ctx context.Context,
+	tx *sql.Tx, sessionID string, fromOrdinal int,
+) error {
 	for _, stmt := range []struct{ query, what string }{
 		{
 			`DELETE FROM tool_calls WHERE message_id IN (
@@ -2481,10 +2501,7 @@ func replaceSessionMessagesFromTx(ctx context.Context,
 			)
 		}
 	}
-	if err := writeMessagesTx(tx, msgs); err != nil {
-		return err
-	}
-	return restorePinsTx(tx, sessionID, pins)
+	return nil
 }
 
 // replaceSessionMessagesTx performs the full message-replace sequence within

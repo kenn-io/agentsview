@@ -51,7 +51,7 @@ func TestAntigravityStructuredPromptUpgradeReparsesUnchangedSource(t *testing.T)
 			require.NoError(t, database.Close())
 
 			// Restore version 182's selected expansion without changing the source or its fingerprint.
-			archive, err := sql.Open("sqlite3", archivePath)
+			archive, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			_, err = archive.ExecContext(t.Context(), "UPDATE messages SET content = ?, content_length = ? WHERE session_id = ?", oldText, len(oldText), sessionID)
 			require.NoError(t, err)

@@ -2,11 +2,16 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"unicode"
 
 	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/search/textmatch"
+
+	"go.kenn.io/agentsview/internal/searchtext"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type messageFTSQuery struct {
@@ -25,11 +30,13 @@ func (db *DB) prepareMessageFTSQuery(
 
 func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk bool) (messageFTSQuery, error) {
 	trimmed := strings.TrimSpace(raw)
-	prepared := PrepareFTSQuery(trimmed)
+	typed := PrepareFTSQuery(trimmed)
+	prepared := messageFTSFold(ctx, db.getReader().QueryRowContext)(typed)
+	// plain and literals are matched against stored text, so they stay as typed.
 	query := messageFTSQuery{
 		table: "messages_fts",
 		match: prepared,
-		plain: StripFTSQuotes(prepared),
+		plain: StripFTSQuotes(typed),
 	}
 	if !cjk && db.searchIndexRepairPending.Load() && simpleFTSRuntimeConfig.available() && containsCJK(raw) {
 		return messageFTSQuery{}, ErrSearchRebuilding
@@ -74,7 +81,7 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 
 	simpleFTSJiebaMu.Lock()
 	err = conn.QueryRowContext(
-		ctx, "SELECT jieba_query(?, 0)", trimmed,
+		ctx, "SELECT jieba_query(?, 0)", textmatch.Fold(trimmed),
 	).Scan(&query.match)
 	simpleFTSJiebaMu.Unlock()
 	if err != nil {
@@ -94,6 +101,41 @@ func (db *DB) prepareMessageFTSQueryWithCJK(ctx context.Context, raw string, cjk
 	return query, nil
 }
 
+// messageFTSFold returns how to prepare a messages_fts query: as typed until a
+// writable open has rebuilt the index with folded text.
+func messageFTSFold(ctx context.Context, row func(context.Context, string, ...any) *sql.Row) func(string) string {
+	return func(query string) string {
+		var folded bool
+		err := row(ctx,
+			"SELECT EXISTS(SELECT 1 FROM stats WHERE key=? AND CAST(value AS INTEGER)>=CAST(? AS INTEGER))",
+			searchCorpusVersionStatsKey, searchCorpusVersion,
+		).Scan(&folded)
+		if err != nil || !folded {
+			return query
+		}
+		return searchtext.FoldFTSQuery(query)
+	}
+}
+
+// messageFTSSpan returns how to locate the text a messages_fts highlight
+// returns: a folded index returns folded text, an older one the text as stored,
+// whose spellings only case folding may join.
+func messageFTSSpan(fold func(string) string) func(string, string) (int, int, bool) {
+	if fold("A") == "A" {
+		return stringutil.CaseInsensitiveSpan
+	}
+	return searchtext.Span
+}
+
+// messageFTSTargets returns the folded first words of forms, or none for an older
+// index, which tells apart spellings folding joins, so stemSpan places its previews.
+func messageFTSTargets(fold func(string) string, forms [][]string) []string {
+	if fold("A") == "A" {
+		return nil
+	}
+	return searchtext.Targets(forms)
+}
+
 // cjkScripts routes text containing Han, Hangul, Hiragana, or Katakana to the
 // CJK index. Only its script detection is used here; query preparation stays
 // with the simple tokenizer's jieba_query.
@@ -111,7 +153,7 @@ func (q messageFTSQuery) literalWhere(column string) (string, []any) {
 			// These scripts have no case variants. Keep the scan inside SQLite.
 			predicates = append(predicates, "instr("+column+", "+b.Add(term)+") > 0")
 		} else {
-			predicates = append(predicates, termsContainsPredicate(b, column, term))
+			predicates = append(predicates, searchtext.ContainsPredicate(b, column, term))
 		}
 	}
 	return predicateTree(predicates, " AND "), b.Args()
@@ -126,7 +168,7 @@ func (q messageFTSQuery) where(column, id, words string) (string, []any) {
 
 func (q messageFTSQuery) trigramQuery() string {
 	for _, term := range q.literals {
-		if match, ok := termsIndexQuery(term); ok {
+		if match, ok := termsIndexQuery(term); ok && uncasedUnspacedTerm(term) {
 			return match
 		}
 	}

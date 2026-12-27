@@ -137,7 +137,9 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 		}
 	}
 	state := &db.CodexForkState{ParentID: info.ParentID, ParentKnown: info.Resolved, ParentTurns: maps.Clone(info.ParentTurns)}
-	if previous != nil && previous.ParentID == info.ParentID {
+	if previous != nil {
+		// Archived messages refer to these turns by number, also after the file
+		// names another parent. The turns come from the child's own file.
 		state.TurnContexts = slices.Clone(previous.TurnContexts)
 	}
 	if previous != nil && previous.ParentID == info.ParentID && previous.ParentKnown {

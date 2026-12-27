@@ -405,7 +405,7 @@ func (p *claudeProvider) ParseIncremental(
 		return IncrementalOutcome{ForceReplace: true, FullParseReason: "sibling subagent transcript"},
 			IncrementalNeedsFullParse, nil
 	}
-	newMsgs, links, endedAt, consumed, err := claudeParseSessionFrom(
+	newMsgs, links, endedAt, consumed, sessionTotal, err := claudeParseSessionFrom(
 		ctx,
 		path,
 		req.Offset,
@@ -423,6 +423,11 @@ func (p *claudeProvider) ParseIncremental(
 		}
 		return IncrementalOutcome{}, IncrementalNeedsFullParse, err
 	}
+	// The full parser gives the total to the file's own session. A fork can be
+	// the only one here, as when its main session is in Trash.
+	if !strings.HasSuffix(req.SessionID, strings.TrimSuffix(filepath.Base(path), ".jsonl")) {
+		sessionTotal = nil
+	}
 	if len(newMsgs) == 0 {
 		if consumed > 0 {
 			outcome := IncrementalOutcome{
@@ -430,6 +435,7 @@ func (p *claudeProvider) ParseIncremental(
 				SubagentLinks: links,
 				EndedAt:       endedAt,
 				ConsumedBytes: consumed,
+				SessionTotal:  sessionTotal,
 			}
 			if req.Offset+consumed < req.Fingerprint.Size {
 				// A half-written record follows; the stored status can't be kept.
@@ -445,6 +451,7 @@ func (p *claudeProvider) ParseIncremental(
 	outcome := claudeAppendOutcome(newMsgs)
 	outcome.SessionID, outcome.SubagentLinks = req.SessionID, links
 	outcome.EndedAt, outcome.ConsumedBytes = endedAt, consumed
+	outcome.SessionTotal = sessionTotal
 	return outcome, IncrementalApplied, nil
 }
 
