@@ -27,7 +27,8 @@ const USER_REQUEST_CLOSE = "</user_request>";
 /**
  * Finds envelopes only in the layouts T3 Code writes:
  *
- * - Antigravity CLI, Copilot, and Grok: `<t3_code_instructions>` at the very
+ * - Current ACP: the request first, then instructions with a T3 Code digest.
+ * - Older Antigravity CLI, Copilot, and Grok: `<t3_code_instructions>` at the very
  *   start, then `<user_request>`. Copilot and Grok end the message with
  *   `<runtime_info>` and `<pull_request_linking>` after `</user_request>`.
  * - Muse: `<runtime_info>` and `<pull_request_linking>` at the very start.
@@ -35,11 +36,23 @@ const USER_REQUEST_CLOSE = "</user_request>";
  *   start the typed text on that same line, and T3 Code can add a feedback
  *   line there, so no shape is required after it.
  *
- * The request ends at its first `</user_request>` at a line start. If a person
- * typed that tag themselves, the rest no longer matches a layout and nothing
- * folds. Markdown and markers inside the request are never scanned here.
+ * A quoted closing tag alone can't end a request. The remaining text must
+ * match the layout for that order.
  */
 function foldedXmlMatches(text: string): Match[] {
+  if (/^<user_request>\r?\n/.test(text)) {
+    // A request can quote an entire turn. Only consider the final block.
+    const start = text.lastIndexOf("<t3_code_instructions>");
+    if (
+      start < 0 ||
+      !/\n<\/user_request>\r?\n\r?\n$/.test(text.slice(0, start)) ||
+      !/^<t3_code_instructions>\r?\n/.test(text.slice(start)) ||
+      !/\r?\n\r?\n\[T3 Code [0-9a-f]{16}\]\r?\n<\/t3_code_instructions>\s*$/.test(text.slice(start))
+    ) {
+      return [];
+    }
+    return envelopeRun(text, start, T3_HEAD, "tail") ?? [];
+  }
   const muse = envelopeRun(text, 0, MUSE_HEAD, "head");
   if (muse) return muse;
   const head = envelopeRun(text, 0, T3_HEAD, "head");
@@ -690,8 +703,7 @@ function typedSegments(text: string, afterBlock: boolean): PromptSegment[] {
 export function parseTypedPrompt(text: string): PromptSegment[] {
   const folds = foldedXmlMatches(text);
   if (folds.length === 0) return typedSegments(text, false);
-  // Folds start the message, so any other text follows one, and whitespace
-  // alone between them is the harness's.
+  // Whitespace alone between folds belongs to the harness.
   return segmentsAroundFolds(text, folds, (gap) => (gap.trim() ? typedSegments(gap, true) : []));
 }
 

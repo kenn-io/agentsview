@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -10,6 +11,10 @@ import (
 const markdownSegmentFold markdownSegmentType = "xml-fold"
 
 var (
+	foldACPStart = regexp.MustCompile(`^<user_request>\r?\n`)
+	foldACPGap   = regexp.MustCompile(`\n</user_request>\r?\n\r?\n$`)
+	foldACPOpen  = regexp.MustCompile(`^<t3_code_instructions>\r?\n`)
+	foldACPEnd   = regexp.MustCompile(`\r?\n\r?\n\[T3 Code [0-9a-f]{16}\]\r?\n</t3_code_instructions>\s*$`)
 	foldT3Head   = []string{"t3_code_instructions"}
 	foldT3Tail   = []string{"runtime_info", "pull_request_linking"}
 	foldMuseHead = []string{"runtime_info", "pull_request_linking"}
@@ -61,10 +66,20 @@ func userImageLeadLen(text string) int {
 
 // Mirror foldedXmlMatches: envelopes only in the layouts T3 Code writes.
 func markdownFoldMatches(text string) []markdownMatch {
-	if muse := markdownEnvelopeRun(text, userImageLeadLen(text), foldMuseHead, false); muse != nil {
+	from := userImageLeadLen(text)
+	if foldACPStart.MatchString(text[from:]) {
+		// A request can quote an entire turn. Only consider the final block.
+		start := strings.LastIndex(text, "<t3_code_instructions>")
+		if start < from || !foldACPGap.MatchString(text[from:start]) ||
+			!foldACPOpen.MatchString(text[start:]) || !foldACPEnd.MatchString(text[start:]) {
+			return nil
+		}
+		return markdownEnvelopeRun(text, start, foldT3Head, true)
+	}
+	if muse := markdownEnvelopeRun(text, from, foldMuseHead, false); muse != nil {
 		return muse
 	}
-	head := markdownEnvelopeRun(text, userImageLeadLen(text), foldT3Head, false)
+	head := markdownEnvelopeRun(text, from, foldT3Head, false)
 	if head == nil {
 		return nil
 	}
