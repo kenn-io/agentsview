@@ -1545,6 +1545,11 @@ func TestStockOllamaMigrationRequiresDimension(t *testing.T) {
 	if _, err := embedassets.CurrentBundle(); err != nil {
 		t.Skip(err)
 	}
+	old := inspectMigrationModel
+	t.Cleanup(func() { inspectMigrationModel = old })
+	inspectMigrationModel = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+		return embedlocal.Status{}, nil
+	}
 	for _, dimension := range []string{"", "dimension=0"} {
 		f := newConfigFixture(t)
 		f.WriteConfigText(t, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\n"+dimension+"\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n")

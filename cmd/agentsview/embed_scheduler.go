@@ -700,13 +700,15 @@ func (a searcherAdapter) ResolveMessageUnits(
 // ErrMirrorVersionMismatch (a read-only vectors.db written by an
 // incompatible mirror schema version) also maps to
 // db.ErrSemanticUnavailable, carrying the sentinel's rebuild-required
-// message as the cause. A QueryEncodeError means the index itself is ready
+// message as the cause. Preserve local setup errors wrapped by the encoder.
+// Any other QueryEncodeError means the index itself is ready
 // but this particular query-time embed call failed (the embeddings endpoint
 // is down, slow, or erroring); that maps to the distinct
 // db.ErrSemanticTransient so a caller can tell "not configured" apart from
 // "configured, but this request failed and can be retried".
 func translateSearchError(err error) error {
 	buildingErr, hasBuildingErr := errors.AsType[*vector.BuildingError](err)
+	unavailable, hasUnavailable := errors.AsType[*db.SemanticUnavailableError](err)
 	queryEncErr, hasQueryEncErr := errors.AsType[*vector.QueryEncodeError](err)
 	switch {
 	case hasBuildingErr:
@@ -715,10 +717,8 @@ func translateSearchError(err error) error {
 		return db.NewSemanticUnavailableError(err.Error())
 	case errors.Is(err, vector.ErrNoActiveGeneration):
 		return db.NewSemanticUnavailableError("the search index has not been built yet; `agentsview index embeddings build` builds it")
-	case errors.Is(err, errLocalModelMissing):
-		return errLocalModelMissing
-	case errors.Is(err, errLocalModelBusy):
-		return errLocalModelBusy
+	case hasUnavailable:
+		return unavailable
 	case hasQueryEncErr:
 		// Double-wrap so callers can still match the underlying cause —
 		// notably context.Canceled/DeadlineExceeded from a dead client —

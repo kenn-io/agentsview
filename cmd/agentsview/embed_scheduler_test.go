@@ -943,6 +943,20 @@ func TestTranslateSearchErrorMapsVectorErrorsToSemanticUnavailable(t *testing.T)
 		boom := errors.New("boom")
 		assert.Same(t, boom, translateSearchError(boom))
 	})
+	t.Run("local model failures preserve the setup reason", func(t *testing.T) {
+		old := localEmbeddingEndpoint
+		t.Cleanup(func() { localEmbeddingEndpoint = old })
+		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+			return "", errors.New("model directory inaccessible")
+		}
+		_, discoveryErr := discoverLocalEmbeddings(t.Context(), embedlocal.Options{})
+		installErr := queryInstallError(t.Context(), errors.New("install lock failed"))
+		for _, cause := range []error{discoveryErr, installErr} {
+			got := translateSearchError(&vector.QueryEncodeError{Err: cause})
+			assert.Same(t, cause, got)
+			assert.NotErrorIs(t, got, db.ErrSemanticTransient)
+		}
+	})
 	t.Run("query encode failure maps to semantic transient, not unavailable", func(t *testing.T) {
 		queryErr := &vector.QueryEncodeError{Err: errors.New("dial tcp: connection refused")}
 		got := translateSearchError(queryErr)
