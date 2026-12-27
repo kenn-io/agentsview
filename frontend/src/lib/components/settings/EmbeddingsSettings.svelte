@@ -42,10 +42,6 @@
   const running = $derived(status?.running ?? false);
   const settingUp = $derived(status?.setup?.busy || status?.setup?.installing);
   const phase = $derived(status?.phase ?? "");
-  const showDetails = $derived(
-    loaded && unavailableReason === null && loadError === null &&
-      status?.setup?.enabled !== false && status?.setup?.action !== "turn-on" && !status?.setup?.busy,
-  );
   const estimateReady = $derived(status?.estimate_ready ?? false);
   const ratePerSecond = $derived(status?.rate_per_second ?? null);
   function clearTimer(): void {
@@ -201,37 +197,7 @@
 </script>
 
 <div class="embeddings-settings">
-  <SearchByMeaningControl {status} offerTurnOff onchange={() => void refresh(true).then(schedule)}>
-    {#snippet details()}
-      {#if status && showDetails && running}
-        {#if phase === "scanning" || status.total <= 0}
-          <p class="muted scanning-hint" aria-live="polite">
-            {m.settings_embeddings_scanning_hint()}
-          </p>
-        {:else if (estimateReady && ratePerSecond !== null) || elapsedMs !== null}
-          <div class="progress-block" aria-live="polite">
-            <div class="progress-stats">
-              {#if estimateReady && ratePerSecond !== null}
-                <span>
-                  {m.settings_embeddings_rate({
-                    count: Math.max(1, Math.round(ratePerSecond)),
-                    rateLabel: numberFormat.format(Math.round(ratePerSecond)),
-                  })}
-                </span>
-              {/if}
-              {#if elapsedMs !== null}
-                <span>
-                  {m.settings_embeddings_elapsed({
-                    duration: formatDurationLocalized(elapsedMs),
-                  })}
-                </span>
-              {/if}
-            </div>
-          </div>
-        {/if}
-      {/if}
-    {/snippet}
-  </SearchByMeaningControl>
+  <SearchByMeaningControl {status} offerTurnOff onchange={() => void refresh(true).then(schedule)} />
   {#if !loaded}
     <p class="muted">{m.settings_embeddings_loading()}</p>
   {:else if unavailableReason !== null}
@@ -242,7 +208,35 @@
     <p class="muted detail">{unavailableReason}</p>
   {:else if loadError !== null}
     <LoadError message={loadError} onRetry={() => void refresh(true).then(schedule)} />
-  {:else if status && showDetails}
+  {:else if status && status.setup?.enabled !== false && status.setup?.action !== "turn-on" && !status.setup?.busy}
+    {#if running}
+      {#if phase === "scanning" || status.total <= 0}
+        <p class="muted scanning-hint" aria-live="polite">
+          {m.settings_embeddings_scanning_hint()}
+        </p>
+      {:else if (estimateReady && ratePerSecond !== null) || elapsedMs !== null}
+        <div class="progress-block" aria-live="polite">
+          <div class="progress-stats">
+            {#if estimateReady && ratePerSecond !== null}
+              <span>
+                {m.settings_embeddings_rate({
+                  count: Math.max(1, Math.round(ratePerSecond)),
+                  rateLabel: numberFormat.format(Math.round(ratePerSecond)),
+                })}
+              </span>
+            {/if}
+            {#if elapsedMs !== null}
+              <span>
+                {m.settings_embeddings_elapsed({
+                  duration: formatDurationLocalized(elapsedMs),
+                })}
+              </span>
+            {/if}
+          </div>
+        </div>
+      {/if}
+    {/if}
+
     {#if status.model || status.dimension}
       <div class="status-grid">
         {#if status.model}
@@ -413,6 +407,11 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+  }
+
+  .progress-block:not(:first-child),
+  .scanning-hint:not(:first-child) {
+    margin-top: calc(var(--space-3) - var(--space-5));
   }
 
   .progress-stats {
