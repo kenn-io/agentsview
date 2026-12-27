@@ -40,9 +40,10 @@ func TestPushLeavesOutIdentitiesItCannotStore(t *testing.T) {
 		SessionID: "s1", Project: "app", Machine: "laptop", RootPath: "/work/tree", WorktreeRootPath: "/work/tree\xff",
 	}))
 	require.NoError(t, local.Update(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO pg_sync_state(key, value) VALUES (?, ?), (?, ?), (?, ?), (?, ?)`,
+		_, err := tx.ExecContext(ctx, `INSERT INTO pg_sync_state(key, value) VALUES (?, ?), (?, ?), (?, ?), (?, ?), (?, ?)`,
 			db.MachineLabelKeyPrefix+"m\x00", "wrong", db.MachineLabelKeyPrefix+"m", "lap\xfftop",
-			db.MachineAliasKeyPrefix+"old", "m\x00", db.MachineAliasKeyPrefix+"older", "m")
+			db.MachineAliasKeyPrefix+"old", "m\x00", db.MachineAliasKeyPrefix+"older", "m",
+			db.MachineAliasKeyPrefix+"oldest", "m\x01")
 		return err
 	}))
 	syncer := &Sync{pg: pg, local: local, machine: "laptop", schema: schema, schemaDone: true}
@@ -60,7 +61,8 @@ func TestPushLeavesOutIdentitiesItCannotStore(t *testing.T) {
 		metadata[key] = value
 	}
 	require.NoError(t, rows.Err())
-	assert.Equal(t, map[string]string{db.MachineLabelKeyPrefix + "m": "laptop", db.MachineAliasKeyPrefix + "older": "m"}, metadata)
+	assert.Equal(t, map[string]string{db.MachineLabelKeyPrefix + "m": "laptop", db.MachineAliasKeyPrefix + "older": "m",
+		db.MachineAliasKeyPrefix + "oldest": "m\x01"}, metadata)
 
 	var roots []string
 	for _, row := range readIdentityRows(t, ctx, pg) {
