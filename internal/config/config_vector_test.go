@@ -1,11 +1,11 @@
 package config
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -1493,12 +1493,6 @@ func TestSharedVectorSetupBuiltInModelPrefixes(t *testing.T) {
 }
 
 func TestStockOllamaMigration(t *testing.T) {
-	old := inspectMigrationModel
-	t.Cleanup(func() { inspectMigrationModel = old })
-	inspectMigrationModel = func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
-		assert.Equal(t, defaultModel, opts.Model)
-		return embedlocal.Status{}, nil
-	}
 	_, bundleErr := embedassets.CurrentBundle()
 	for _, tc := range []struct {
 		name, model, recipe, server, extra string
@@ -1527,28 +1521,47 @@ func TestStockOllamaMigration(t *testing.T) {
 			}
 			f.WriteConfigText(t, fmt.Sprintf("[vector]\nenabled=%t\n[vector.embeddings]\nmodel='%s'\n%s\n[vector.embeddings.servers.%s]\nendpoint='http://%s:11434/v1'\n%s\n", tc.name != "disabled", tc.model, tc.recipe, tc.server, host, tc.extra))
 			cfg := f.LoadMinimal(t)
-			if tc.move && bundleErr == nil {
-				assert.Equal(t, defaultModel, cfg.Vector.Embeddings.Model)
-				name, server, err := cfg.Vector.Embeddings.Server(tc.server)
+			assert.Equal(t, tc.model, cfg.Vector.Embeddings.Model, "loading alone must not switch")
+			move := tc.move && bundleErr == nil
+			assert.Equal(t, move, cfg.CanMigrateStockOllama())
+			err := cfg.SaveInstalledGranite()
+			reloaded := f.LoadMinimal(t)
+			if !move {
+				require.Error(t, err)
+				assert.Equal(t, tc.model, reloaded.Vector.Embeddings.Model)
+				return
+			}
+			require.NoError(t, err)
+			for _, got := range []Config{cfg, reloaded} {
+				assert.Equal(t, defaultModel, got.Vector.Embeddings.Model)
+				name, server, err := got.Vector.Embeddings.Server(tc.server)
 				require.NoError(t, err)
-				assert.Equal(t, name, cfg.Vector.Embeddings.ResolvedDefaultServer())
+				assert.Equal(t, name, got.Vector.Embeddings.ResolvedDefaultServer())
 				assert.Empty(t, server.Endpoint)
-				assert.Equal(t, 384, cfg.Vector.Embeddings.Dimension)
-			} else {
-				assert.Equal(t, tc.model, cfg.Vector.Embeddings.Model)
+				assert.Equal(t, 384, got.Vector.Embeddings.Dimension)
 			}
 		})
 	}
 }
 
-func TestStockOllamaMigrationRequiresDimension(t *testing.T) {
+func TestSaveInstalledGraniteKeepsNewerSetup(t *testing.T) {
 	if _, err := embedassets.CurrentBundle(); err != nil {
 		t.Skip(err)
 	}
-	old := inspectMigrationModel
-	t.Cleanup(func() { inspectMigrationModel = old })
-	inspectMigrationModel = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
-		return embedlocal.Status{}, nil
+	const stock = "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n"
+	f := newConfigFixture(t)
+	f.WriteConfigText(t, stock)
+	cfg := f.LoadMinimal(t)
+	f.WriteConfigText(t, strings.Replace(stock, "localhost", "other", 1))
+	require.Error(t, cfg.SaveInstalledGranite())
+	_, server, err := f.LoadMinimal(t).Vector.Embeddings.Server("")
+	require.NoError(t, err)
+	assert.Equal(t, "http://other:11434/v1", server.Endpoint)
+}
+
+func TestStockOllamaMigrationRequiresDimension(t *testing.T) {
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		t.Skip(err)
 	}
 	for _, dimension := range []string{"", "dimension=0"} {
 		f := newConfigFixture(t)

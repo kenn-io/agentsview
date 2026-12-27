@@ -2869,6 +2869,7 @@ func TestStockOllamaMigratesWithoutRestart(t *testing.T) {
 }
 
 func testStockOllamaMigration(t *testing.T, pause bool) {
+	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		setTestHome(t, t.TempDir())
 		t.Setenv("LLAMA_CACHE", t.TempDir())

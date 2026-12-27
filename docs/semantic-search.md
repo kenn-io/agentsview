@@ -68,8 +68,9 @@ background; keyword search remains available while the new index builds. Besides
 the model, this automatic migration may download the local server and, on
 supported NVIDIA machines, a GPU pack of up to about 825 MB. For stock Nomic
 recipes at Ollama’s default local address, the daemon keeps using Ollama
-until Granite downloads, then switches without editing the configuration file.
-Search by meaning resumes automatically once the new index is ready.
+until Granite downloads, then switches and saves the new recipe to
+`config.toml`. Search by meaning resumes automatically once the new index is
+ready.
 It keeps Ollama on Intel Macs, with manual message indexing, or when you chose
 a server with `embeddings switch`. It also keeps Ollama if you configured a
 PostgreSQL or ClickHouse URL, even with `push_vectors = false`, so searches can

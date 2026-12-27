@@ -342,7 +342,7 @@ func (v *liveVectorServing) runSchedulers() {
 }
 
 func (v *liveVectorServing) migrateOllama() {
-	if !downloadGranite(v.ctx, v.idle, time.Minute) || !v.switchToGranite() {
+	if !downloadGranite(v.ctx, v.idle, time.Minute, v.setRepairError) || !v.switchToGranite() {
 		close(v.repairDone)
 		return
 	}
@@ -350,16 +350,14 @@ func (v *liveVectorServing) migrateOllama() {
 }
 
 func (v *liveVectorServing) switchToGranite() bool {
-	release, _, err := v.PauseBuilds(v.ctx, nil)
+	release, err := v.pauseBuildsWhenFree()
 	if err != nil {
 		return false
 	}
 	defer release()
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	cfg := v.cfg
-	cfg.UseInstalledGranite()
-	next, err := openVectorServing(v.ctx, cfg, v.database, v.idle, v.serving.lock, true)
+	cfg, next, err := v.openGranite()
 	if err != nil {
 		log.Printf("search by meaning: switch to Granite: %v", err)
 		return false
@@ -373,6 +371,44 @@ func (v *liveVectorServing) switchToGranite() bool {
 	v.runSchedulers()
 	next.Scheduler.Notify()
 	return true
+}
+
+// pauseBuildsWhenFree waits out a manual server switch, which releases its
+// pause without restarting the daemon when saving fails.
+func (v *liveVectorServing) pauseBuildsWhenFree() (func(), error) {
+	for {
+		release, _, err := v.PauseBuilds(v.ctx, nil)
+		if !errors.Is(err, vector.ErrBuildRunning) {
+			return release, err
+		}
+		select {
+		case <-v.ctx.Done():
+			return nil, v.ctx.Err()
+		case <-time.After(time.Minute):
+		}
+	}
+}
+
+// openGranite saves the Granite setup before opening it, so a later config load
+// can't return to Ollama. The caller holds v.mu.
+func (v *liveVectorServing) openGranite() (config.Config, vectorServing, error) {
+	cfg := v.cfg
+	if err := cfg.SaveInstalledGranite(); err != nil {
+		return cfg, vectorServing{}, err
+	}
+	next, err := openVectorServing(v.ctx, cfg, v.database, v.idle, v.serving.lock, true)
+	return cfg, next, err
+}
+
+// setRepairError records the last download attempt for Settings and search notes.
+func (v *liveVectorServing) setRepairError(err error) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.repairError = ""
+	if err != nil {
+		v.repairError = localModelRepairError
+	}
+	return err
 }
 
 func (v *liveVectorServing) startLocalRepair() {
@@ -422,15 +458,9 @@ func (v *liveVectorServing) repairLocalModel(opts embedlocal.Options) {
 		if v.ctx.Err() != nil {
 			return
 		}
-		if err != nil {
+		if v.setRepairError(err) != nil {
 			log.Printf("search by meaning: check or download model: %v", err)
-			v.mu.Lock()
-			v.repairError = localModelRepairError
-			v.mu.Unlock()
 		} else {
-			v.mu.Lock()
-			v.repairError = ""
-			v.mu.Unlock()
 			if messages.skippedModel.Swap(false) || (missing && messageAuto) {
 				messages.Notify()
 			}

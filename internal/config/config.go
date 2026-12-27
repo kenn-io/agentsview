@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -3514,7 +3513,6 @@ func finalize(cfg *Config) error {
 	if err := cfg.resolveSessionSources(); err != nil {
 		return err
 	}
-	cfg.migrateStockOllama()
 	return cfg.validateSections()
 }
 
@@ -3573,20 +3571,8 @@ func (c *Config) CanMigrateStockOllama() bool {
 	return err == nil && !replica
 }
 
-var inspectMigrationModel = embedlocal.Inspect
-
-func (c *Config) migrateStockOllama() {
-	if !c.CanMigrateStockOllama() {
-		return
-	}
-	status, err := inspectMigrationModel(context.Background(), embedlocal.Options{Model: defaultModel, SkipOllama: true})
-	if err == nil && status.DownloadBytes == 0 {
-		c.UseInstalledGranite()
-	}
-}
-
-// UseInstalledGranite replaces the stock Ollama recipe after installation.
-func (c *Config) UseInstalledGranite() {
+// useInstalledGranite replaces the stock Ollama recipe after installation.
+func (c *Config) useInstalledGranite() {
 	e := c.Vector.Embeddings
 	name := e.ResolvedDefaultServer()
 	info, _ := embedlocal.TextInfoFor(defaultModel)
@@ -5246,6 +5232,45 @@ func (c *Config) SaveVectorSetup() error {
 			return err
 		}
 		return c.writeConfigValue("vector", existing["vector"])
+	})
+}
+
+// SaveInstalledGranite moves this config and the saved one from stock Ollama to
+// the installed Granite model. It refuses if the saved setup is no longer stock.
+func (c *Config) SaveInstalledGranite() error {
+	if err := c.migrateJSONToTOML(); err != nil {
+		return err
+	}
+	return c.withConfigLock(func() error {
+		disabled, err := c.VectorExplicitlyDisabled()
+		if err != nil {
+			return err
+		}
+		existing, saved, err := c.vectorSetupCandidate(nil)
+		if err != nil {
+			return err
+		}
+		if disabled || !saved.CanMigrateStockOllama() {
+			return errors.New("the saved embeddings setup is no longer stock Ollama")
+		}
+		saved.useInstalledGranite()
+		e := saved.Vector.Embeddings
+		embeddings := map[string]any{
+			"model": e.Model, "dimension": e.Dimension,
+			"max_input_chars": e.MaxInputChars, "model_context_tokens": e.ModelContextTokens,
+			"query_prefix": e.QueryPrefix, "document_prefix": e.DocumentPrefix,
+			"servers": map[string]any{e.ResolvedDefaultServer(): map[string]any{"local": true}},
+		}
+		if e.DefaultServer != "" {
+			embeddings["default_server"] = e.DefaultServer
+		}
+		section := existing["vector"].(map[string]any)
+		section["embeddings"] = embeddings
+		if err := c.writeConfigValue("vector", section); err != nil {
+			return err
+		}
+		c.useInstalledGranite()
+		return nil
 	})
 }
 
