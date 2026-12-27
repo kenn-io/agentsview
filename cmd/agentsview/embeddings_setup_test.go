@@ -1734,7 +1734,7 @@ func TestLocalModelRepairFailureHidesInstallerOutput(t *testing.T) {
 		if ok, err := opts.Confirm(ctx, 63_000_000); !ok || err != nil {
 			return embedlocal.Installation{}, err
 		}
-		return embedlocal.Installation{}, errors.New("uv: exit status 2: error: failed to fetch wheel")
+		return embedlocal.Installation{}, errors.New("disk full\ninstaller output")
 	}
 	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
 	require.NoError(t, err)
@@ -1746,6 +1746,6 @@ func TestLocalModelRepairFailureHidesInstallerOutput(t *testing.T) {
 	var status server.EmbeddingsSetupStatus
 	require.Eventually(t, func() bool {
 		status, err = owner.SetupStatus(t.Context())
-		return err == nil && status.Error == localModelRepairError
+		return err == nil && status.Error == "AgentsView couldn't check or download the search model and will keep trying: disk full"
 	}, 10*time.Second, 10*time.Millisecond)
 }

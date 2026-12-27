@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedassets"
 	"go.kenn.io/kit/embedmodel"
@@ -943,18 +944,18 @@ func TestTranslateSearchErrorMapsVectorErrorsToSemanticUnavailable(t *testing.T)
 		boom := errors.New("boom")
 		assert.Same(t, boom, translateSearchError(boom))
 	})
-	t.Run("local model failures preserve the setup reason", func(t *testing.T) {
+	t.Run("local model failures keep logs out of search notes", func(t *testing.T) {
 		old := localEmbeddingEndpoint
 		t.Cleanup(func() { localEmbeddingEndpoint = old })
 		localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
-			return "", errors.New("model directory inaccessible")
+			return "", errors.New("startup failed; log /example:\nserver output")
 		}
-		_, discoveryErr := discoverLocalEmbeddings(t.Context(), embedlocal.Options{})
+		_, discoveryErr := resolveLocalEmbeddings(t.Context(), embedlocal.Granite30MModel, config.VectorEmbeddingsServerConfig{}, embedconfig.RoleQuery, nil, nil)
 		installErr := queryInstallError(t.Context(), errors.New("install lock failed"))
 		for _, cause := range []error{discoveryErr, installErr} {
 			got := translateSearchError(&vector.QueryEncodeError{Err: cause})
-			assert.Same(t, cause, got)
-			assert.NotErrorIs(t, got, db.ErrSemanticTransient)
+			assert.ErrorIs(t, got, db.ErrSemanticTransient)
+			assert.ErrorIs(t, got, cause)
 		}
 	})
 	t.Run("query encode failure maps to semantic transient, not unavailable", func(t *testing.T) {
@@ -2803,7 +2804,7 @@ func TestManualLocalModelRepair(t *testing.T) {
 			status, err := owner.SetupStatus(t.Context())
 			require.NoError(t, err)
 			assert.False(t, status.Installing)
-			assert.Equal(t, localModelRepairError, status.Error)
+			assert.Equal(t, "AgentsView couldn't check or download the search model and will keep trying: network offline", status.Error)
 			assert.Empty(t, status.Action)
 			synctest.Sleep(time.Minute)
 			synctest.Wait()
@@ -2906,7 +2907,7 @@ func testStockOllamaMigration(t *testing.T, pause bool) {
 		assert.Equal(t, "nomic-embed-text", owner.cfg.Vector.Embeddings.Model)
 		status, err := owner.SetupStatus(t.Context())
 		require.NoError(t, err)
-		assert.Equal(t, localModelRepairError, status.Error)
+		assert.Equal(t, "AgentsView couldn't check or download the search model and will keep trying: offline", status.Error)
 		ollama := owner.Manager("")
 		require.NotNil(t, ollama)
 		if pause {

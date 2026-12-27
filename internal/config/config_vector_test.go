@@ -1499,6 +1499,7 @@ func TestStockOllamaMigration(t *testing.T) {
 		move                               bool
 	}{
 		{"minimal", "nomic-embed-text", "dimension=768", "local", "", true},
+		{"tuned", "nomic-embed-text", "dimension=768", "local", "timeout='17m'\nconcurrency=2", true},
 		{"current", "nomic-embed-text:latest", "dimension=768\nmax_input_chars=4000\nmodel_context_tokens=2048\nquery_prefix='search_query: '\ndocument_prefix='search_document: '", "local", "", true},
 		{"older", "nomic-embed-text:v1.5", "dimension=768\nmax_input_chars=8192\nmodel_context_tokens=32000", "local", "", true},
 		{"switch", "nomic-embed-text", "dimension=768", "default", "", false},
@@ -1539,6 +1540,10 @@ func TestStockOllamaMigration(t *testing.T) {
 				assert.Equal(t, name, got.Vector.Embeddings.ResolvedDefaultServer())
 				assert.Empty(t, server.Endpoint)
 				assert.Equal(t, 384, got.Vector.Embeddings.Dimension)
+				if tc.name == "tuned" {
+					assert.Equal(t, "17m", server.Timeout)
+					assert.Equal(t, 2, server.Concurrency)
+				}
 			}
 		})
 	}

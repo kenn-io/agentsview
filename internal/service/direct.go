@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -1421,14 +1422,14 @@ func usagePairwiseSideUnpriced(ranking db.DailyUsageResult, dimension string, va
 const maxContentSearchContext = 10
 
 func keywordFallbackReason(err error) (string, bool) {
-	if unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err); ok {
+	switch unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err); {
+	case ok:
 		return unavailable.Reason, true
-	}
-	if errors.Is(err, db.ErrSemanticUnavailable) {
+	case errors.Is(err, db.ErrSemanticUnavailable):
 		return "not set up", true
-	}
-	if errors.Is(err, db.ErrSemanticTransient) {
-		return err.Error(), true
+	case errors.Is(err, db.ErrSemanticTransient):
+		log.Printf("search by meaning: %v", err)
+		return db.SemanticTransientReason, true
 	}
 	return "", false
 }

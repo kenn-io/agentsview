@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -406,7 +407,7 @@ func (v *liveVectorServing) setRepairError(err error) error {
 	defer v.mu.Unlock()
 	v.repairError = ""
 	if err != nil {
-		v.repairError = localModelRepairError
+		v.repairError, _, _ = strings.Cut("AgentsView couldn't check or download the search model and will keep trying: "+err.Error(), "\n")
 	}
 	return err
 }
@@ -423,9 +424,6 @@ func (v *liveVectorServing) startLocalRepair() {
 	v.repairDone = make(chan struct{})
 	go v.repairLocalModel(embedlocal.Options{Model: embeddings.BuiltinModel(), SkipOllama: deployment.Local})
 }
-
-// The log keeps the installer output; people see this instead.
-const localModelRepairError = "AgentsView couldn't check or download the search model and will keep trying. Check your connection, free disk space, and whether your organization blocks downloads."
 
 // Check the disk even when automatic indexing is off. Another app can
 // restore the files between a skipped build and our next check.

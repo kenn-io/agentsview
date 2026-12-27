@@ -3572,11 +3572,11 @@ func (c *Config) CanMigrateStockOllama() bool {
 }
 
 // useInstalledGranite replaces the stock Ollama recipe after installation.
-func (c *Config) useInstalledGranite() {
-	e := c.Vector.Embeddings
-	name := e.ResolvedDefaultServer()
+func useInstalledGranite(embeddings map[string]any) {
 	info, _ := embedlocal.TextInfoFor(defaultModel)
-	c.Vector.Embeddings = VectorEmbeddingsConfig{Model: defaultModel, Dimension: info.Dimensions, MaxInputChars: graniteMaxInputChars, ModelContextTokens: info.MaxTokens, QueryPrefix: info.QueryPrefix, DocumentPrefix: info.DocumentPrefix, DefaultServer: e.DefaultServer, Servers: normalizedEmbeddingsServers(map[string]VectorEmbeddingsServerConfig{name: {Local: true}}, toml.MetaData{})}
+	embeddings["model"], embeddings["dimension"] = defaultModel, info.Dimensions
+	embeddings["max_input_chars"], embeddings["model_context_tokens"] = graniteMaxInputChars, info.MaxTokens
+	embeddings["query_prefix"], embeddings["document_prefix"] = info.QueryPrefix, info.DocumentPrefix
 }
 
 func (c *Config) resolveSessionSources() error {
@@ -5253,24 +5253,24 @@ func (c *Config) SaveInstalledGranite() error {
 		if disabled || !saved.CanMigrateStockOllama() {
 			return errors.New("the saved embeddings setup is no longer stock Ollama")
 		}
-		saved.useInstalledGranite()
-		e := saved.Vector.Embeddings
-		embeddings := map[string]any{
-			"model": e.Model, "dimension": e.Dimension,
-			"max_input_chars": e.MaxInputChars, "model_context_tokens": e.ModelContextTokens,
-			"query_prefix": e.QueryPrefix, "document_prefix": e.DocumentPrefix,
-			"servers": map[string]any{e.ResolvedDefaultServer(): map[string]any{"local": true}},
-		}
-		if e.DefaultServer != "" {
-			embeddings["default_server"] = e.DefaultServer
-		}
 		section := existing["vector"].(map[string]any)
-		section["embeddings"] = embeddings
+		embeddings, _ := section["embeddings"].(map[string]any)
+		servers, _ := embeddings["servers"].(map[string]any)
+		server, ok := servers[saved.Vector.Embeddings.ResolvedDefaultServer()].(map[string]any)
+		if !ok {
+			return errors.New("missing saved Ollama server table")
+		}
+		delete(server, "endpoint")
+		server["local"] = true
+		useInstalledGranite(embeddings)
 		if err := c.writeConfigValue("vector", section); err != nil {
 			return err
 		}
-		c.useInstalledGranite()
-		return nil
+		_, saved, err = c.vectorSetupCandidate(nil)
+		if err == nil {
+			c.Vector.Embeddings = saved.Vector.Embeddings
+		}
+		return err
 	})
 }
 

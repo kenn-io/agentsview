@@ -42,26 +42,11 @@ func checkLocalInstallation(ctx context.Context, model string, query bool) (embe
 	return installation, err
 }
 
-// Let hybrid searches use keywords after any install failure, unless the
-// caller gave up.
 func queryInstallError(ctx context.Context, err error) error {
-	switch {
-	case errors.Is(context.Cause(ctx), errLocalModelBusy):
+	if errors.Is(context.Cause(ctx), errLocalModelBusy) {
 		return errLocalModelBusy
-	case ctx.Err() != nil || errors.Is(err, db.ErrSemanticUnavailable):
-		return err
 	}
-	return db.NewSemanticUnavailableError(err.Error())
-}
-
-// Discovery can fail before Kit checks for a model, for example when
-// the model directory is inaccessible. Let hybrid searches use keywords.
-func discoverLocalEmbeddings(ctx context.Context, opts embedlocal.Options) (string, error) {
-	endpoint, err := localEmbeddingEndpoint(ctx, opts)
-	if err != nil && !errors.Is(err, embedlocal.ErrNotFound) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-		return "", db.NewSemanticUnavailableError(err.Error())
-	}
-	return endpoint, err
+	return err
 }
 
 func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, role embedconfig.Role, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
@@ -69,7 +54,7 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 		return server.Endpoint, nil
 	}
 	opts := embedlocal.Options{Model: model, SkipOllama: server.Local}
-	endpoint, err := discoverLocalEmbeddings(ctx, opts)
+	endpoint, err := localEmbeddingEndpoint(ctx, opts)
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return endpoint, err
 	}
@@ -87,7 +72,7 @@ func resolveLocalEmbeddings(ctx context.Context, model string, server config.Vec
 		return "", err
 	}
 	opts.DataDir, opts.Executable = installation.DataDir, installation.Executable
-	return discoverLocalEmbeddings(ctx, opts)
+	return localEmbeddingEndpoint(ctx, opts)
 }
 
 // Let a daemon with pending setup own the download and activation.
