@@ -497,8 +497,9 @@ from the first one that differs. Keep it that way: every rewritten message
 updates several search and usage indexes, so rewriting a long session for one
 new message costs hundreds of megabytes of writes and blocks other saves.
 `BenchmarkRereadSessionBatch` measures this. When a pinned message must be
-rewritten or its text changes, the save replaces the whole session, because that
-path moves the pin or keeps a copy in Trash.
+rewritten, its text changes, or its time changes without a unique source ID, the
+save replaces the whole session, because that path moves the pin or keeps a copy
+in Trash.
 
 ### Claude truncated rewrites
 
