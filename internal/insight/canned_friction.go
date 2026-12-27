@@ -84,10 +84,9 @@ func RankCannedFrictionPatterns(
 		a, ok := byFingerprint[f.Fingerprint]
 		if !ok {
 			title := f.Title
-			switch friction.Kind(f.Kind) {
-			case friction.KindFrustration:
+			if f.Kind == string(friction.KindFrustration) {
 				title = ""
-			case friction.KindError:
+			} else if f.Kind == string(friction.KindError) {
 				title = "[friction/error] " + f.ToolName
 			}
 			a = &accum{kind: f.Kind, title: title, sessions: make(map[string]struct{})}
