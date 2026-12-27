@@ -1128,7 +1128,7 @@ func TestWorkerOpenDefersIncompleteToolIndex(t *testing.T) {
 		return err
 	}))
 	require.NoError(t, database.Close())
-	database, lock, err := openWorkerWriteDB(ctx, cfg, false, nil)
+	database, lock, err := openWorkerWriteDB(ctx, cfg, nil)
 	require.NoError(t, err)
 	defer closeWriteDB(database, lock)
 	require.True(t, database.SearchRepairPending())
