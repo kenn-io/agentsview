@@ -687,7 +687,7 @@ func parseStreamJSON(
 ) (string, error) {
 	br := bufio.NewReader(r)
 	var lastResult string
-	var assistantMsgs []string
+	assistantMsgs := []string{}
 	// Gemini writes one message as consecutive delta events and starts a new
 	// message after a tool call.
 	inDelta := false
