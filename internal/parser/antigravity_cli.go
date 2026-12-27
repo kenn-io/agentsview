@@ -1024,7 +1024,7 @@ func antigravityFirstMessage(content string) string {
 	if match := antigravityT3RequestRegex.FindStringSubmatch(content); match != nil {
 		content = strings.ReplaceAll(cmp.Or(match[1], match[2]), "\r\n", "\n")
 		if line, rest, _ := strings.Cut(content, "\n"); strings.HasPrefix(line, "[T3 Code: ") && isHarnessMessage(line) {
-			content = strings.TrimSpace(rest)
+			content = rest
 		}
 	}
 	return truncate(strings.ReplaceAll(content, "\n", " "), 300)
