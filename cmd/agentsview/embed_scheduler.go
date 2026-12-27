@@ -234,14 +234,13 @@ func (s *embedScheduler) run(
 		if pendingRelease != nil {
 			pendingRelease()
 		}
-		for {
-			select {
-			case release := <-s.dirty:
-				release()
-			default:
-				return
-			}
+		s.dirtyMu.Lock()
+		defer s.dirtyMu.Unlock()
+		close(s.dirty)
+		for release := range s.dirty {
+			release()
 		}
+		s.dirty = nil // Late notifications release their lease in Notify.
 	}()
 
 	for {

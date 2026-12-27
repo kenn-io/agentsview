@@ -63,7 +63,7 @@ type sharedChoice struct {
 
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
 	var shared sharedChoice
-	if !cfg.HostedRawMode() && !cfg.Vector.Enabled && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
+	if !cfg.HostedRawMode() && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record leaves that server off.
 		named, listed, err := embedlocal.ServerFor(sharedServerApp)
 		if err != nil {
@@ -77,7 +77,7 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 			}
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)
-		} else if chosen {
+		} else if chosen && !cfg.Vector.Enabled {
 			models := []string{embedlocal.Granite30MModel, embedlocal.TextModel}
 			if cfg.Vector.Embeddings.Model == embedlocal.TextModel {
 				// A Nomic recipe can't run on Granite 30M files.
@@ -134,7 +134,7 @@ func sharedDimensionsField(ctx context.Context, c config.VectorEmbeddingsConfig)
 }
 
 func sharedVectorSetup(cfg config.Config, named *embedlocal.Server) (config.Config, bool) {
-	candidate, eligible, err := cfg.SharedVectorSetup(named, false)
+	candidate, eligible, err := cfg.SharedVectorSetup(named, cfg.Vector.Enabled)
 	if err != nil {
 		log.Printf("search by meaning: shared setup: %v", err)
 		return cfg, false
@@ -481,8 +481,6 @@ func setupEmbeddings(cfg config.Config, shared sharedChoice) (config.VectorEmbed
 		if err != nil || eligible {
 			return candidate.Vector.Embeddings, eligible, err
 		}
-	} else if shared.server {
-		return cfg.Vector.Embeddings, true, nil
 	}
 	embeddings, err := cfg.VectorSetupEmbeddings()
 	return embeddings, false, err
@@ -561,7 +559,7 @@ func (v *liveVectorServing) TurnOff(ctx context.Context) error {
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.startupPending || v.setup.Busy || v.paused {
+	if v.setup.Busy || v.paused {
 		return vector.ErrBuildRunning
 	}
 	if v.cfg.DeploymentEmbeddings != nil {

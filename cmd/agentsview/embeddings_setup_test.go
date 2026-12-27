@@ -683,6 +683,18 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 			require.NoError(t, err)
 			tc.check(t, status)
 			assert.Equal(t, host, status.Server)
+			list := func(app string) {
+				named, _, err := embedlocal.ReadServer()
+				require.NoError(t, err)
+				named.Apps = []string{app}
+				require.NoError(t, embedlocal.RecordServer(t.Context(), named))
+			}
+			list("other")
+			status, err = owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.Empty(t, status.Server)
+			assert.Equal(t, "built-in", status.Provider)
+			list(sharedServerApp)
 			unblock()
 			require.NoError(t, owner.Setup(0))
 			<-owner.done
@@ -780,6 +792,36 @@ func TestTurnOffSaveFailureKeepsSearchOn(t *testing.T) {
 	require.Error(t, owner.TurnOff(t.Context()))
 	assert.True(t, database.HasSemantic())
 	assert.NotNil(t, owner.Manager(""))
+}
+
+func TestTurnOnFollowsLaterServerOnRestart(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	oldInspect, oldEndpoint := inspectLocalEmbeddings, localEmbeddingEndpoint
+	t.Cleanup(func() { inspectLocalEmbeddings, localEmbeddingEndpoint = oldInspect, oldEndpoint })
+	local := newEmbeddingsStubServer(t, 384)
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return local.URL + "/v1", nil }
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	require.NoError(t, err)
+	require.NoError(t, owner.Setup(0))
+	<-owner.done
+	require.NoError(t, owner.Close())
+	require.Empty(t, owner.setup.Error)
+	stub := newEmbeddingsStubServer(t, 4)
+	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
+	saved, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	require.True(t, saved.Vector.Enabled)
+	restarted, err := newLiveVectorServing(t.Context(), saved, database, nil, config.LoadReadOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, restarted.Close()) })
+	status, err := restarted.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, strings.TrimPrefix(stub.URL, "http://"), status.Server)
 }
 
 func TestTurnOnKeepsProvider(t *testing.T) {
@@ -1108,6 +1150,9 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 			var idleFired atomic.Bool
 			var idle *server.IdleTracker
 			if recipe == "fresh" {
+				oldDebounce := embedDebounceInterval
+				embedDebounceInterval = 10 * time.Millisecond
+				t.Cleanup(func() { embedDebounceInterval = oldDebounce })
 				idle = server.NewIdleTracker(time.Second, func() { idleFired.Store(true) })
 			}
 			owner, err := newLiveVectorServing(t.Context(), cfg, database, idle, config.LoadReadOnly)
@@ -1193,20 +1238,10 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 				generations, err := owner.serving.manager.Generations(t.Context())
 				require.NoError(t, err)
 				assert.EqualValues(t, 2, generations[0].Embedded)
-				// Quiesce the consumers so the notification remains observable.
-				owner.cancel()
-				require.Eventually(t, func() bool {
-					select {
-					case <-owner.serving.Scheduler.done:
-						return true
-					default:
-						return false
-					}
-				}, time.Second, time.Millisecond)
+				before := status().BuildID
 				request("DELETE", "/api/v1/sessions/session-one", "", 204)
-				require.Len(t, owner.serving.Scheduler.dirty, 1,
+				require.Eventually(t, func() bool { return status().BuildID > before }, 5*time.Second, 10*time.Millisecond,
 					"DELETE must queue the scheduler created by the setup reload")
-				(<-owner.serving.Scheduler.dirty)()
 			}
 		})
 	}

@@ -55,8 +55,8 @@ it if the model has changed. **Turn on** picks a provider in this order:
   `config.toml`, or the default one.
 - The [shared choice](#turned-on-in-another-app), including one made while
   AgentsView was running. AgentsView follows later changes to it on each launch.
-- The default built-in model. A shared choice made after this applies only once
-  you turn search by meaning off and on again.
+- The default built-in model. If you choose a shared server later, AgentsView
+  uses it on the next launch.
 
 ### Turned on in another app
 
