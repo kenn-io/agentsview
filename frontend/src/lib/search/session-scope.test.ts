@@ -84,6 +84,7 @@ describe("session search scope", () => {
     const hidden = filtered(["user", "assistant"]);
     expect(scope([prompt, report], hidden).items.flatMap((item) => item.ordinals)).toEqual([0]);
     const linked = scope([prompt, report], { ...hidden, revealOrdinal: 1 });
+    expect(linked.messages[1]?.is_system).toBe(true);
     expect(linked.revealedOrdinal).toBe(1);
     expect(linked.items.flatMap((item) => item.ordinals)).toEqual([0, 1]);
   });

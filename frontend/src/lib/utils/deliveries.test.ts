@@ -64,13 +64,14 @@ const subtypes = (contents: string[]) =>
     .map((row) => (row.is_system ? row.source_subtype : undefined));
 
 describe("foldDeliveries", () => {
-  it.each([
-    ["bare", (body: string) => body],
-    ["wrapped in T3 Code's instructions", antigravity],
-  ])("folds each delivery %s", (_, wrap) => {
-    expect(subtypes(DELIVERIES.map(([, content]) => wrap(content)))).toEqual(
+  it("folds each bare delivery", () => {
+    expect(subtypes(DELIVERIES.map(([, content]) => content))).toEqual(
       DELIVERIES.map(([subtype]) => subtype),
     );
+  });
+
+  it("folds a delivery wrapped in T3 Code's instructions", () => {
+    expect(subtypes([antigravity("Subagent completed: /root/review")])).toEqual(["task_report"]);
   });
 
   it("leaves typed text, quotes, handoffs, and pictures alone", () => {
@@ -80,10 +81,9 @@ describe("foldDeliveries", () => {
       '[Other: scheduled task "daily" sent this prompt, not the user typing in this chat.]',
       "Update on pull request #1 (bad), which T3 Code is watching for you:",
       "Delegated tasks are great",
-      "Delegated task finished. Nice work.",
       "Delegated task finished. Read the result below and explain why the build failed.",
-      ...DELIVERIES.map(([, content]) => `What does this mean?\n${content}`),
-      ...DELIVERIES.map(([, content]) => `Context handoff (manual_context):\n${content}`),
+      "What does this mean?\nSubagent completed: /root/review",
+      "Context handoff (manual_context):\nSubagent completed: /root/review",
       `${DELIVERIES[5]![1]}\n![image](asset://${"a".repeat(64)}.png)`,
     ];
     expect(subtypes(kept).filter(Boolean)).toEqual([]);

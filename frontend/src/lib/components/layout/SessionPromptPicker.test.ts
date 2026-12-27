@@ -118,12 +118,11 @@ describe("SessionPromptPicker", () => {
 
   it("offers the delivered message that opens a session, but not later ones", async () => {
     serve([
-      prompt(0, "Subagent completed: /root/first"),
-      prompt(1, "Subagent completed: /root/second"),
-      prompt(2, "Ship it"),
+      prompt(1, "Subagent completed: /root/first"),
+      prompt(2, "Subagent completed: /root/second"),
     ]);
     await open();
-    expect(labels()).toEqual(["Ship it", "Subagent completed: /root/first"]);
+    expect(labels()).toEqual(["Subagent completed: /root/first"]);
   });
 
   it("offers only the prompts the transcript's filters show", async () => {

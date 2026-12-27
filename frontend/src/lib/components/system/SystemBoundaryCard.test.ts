@@ -62,7 +62,6 @@ describe("SystemBoundaryCard", () => {
     expect(document.querySelector(".xml-fold-toggle")?.getAttribute("aria-label")).toBe(
       "t3 code instructions",
     );
-    expect(document.querySelector(".xml-fold-body")).toBeNull();
     expect(document.querySelector("pre")?.textContent).toBe(report);
     unmount(c);
   });

@@ -36,15 +36,6 @@ describe("collectSearchBlocks", () => {
     expect(collectSearchBlocks(message(content, { role: "user" }))[0]?.text).toBe(content);
   });
 
-  it("indexes a delivered card's text without T3 Code's instructions", () => {
-    const report = "Subagent completed: /root/review";
-    const content = `<t3_code_instructions>\nBe brief.\n</t3_code_instructions>\n\n<user_request>\n${report}\n</user_request>`;
-    const blocks = collectSearchBlocks(
-      message(content, { role: "user", is_system: true, source_subtype: "task_report" }),
-    );
-    expect(blocks.map((block) => block.text)).toEqual([report]);
-  });
-
   it("indexes the displayed image placeholder without indexing its serialized metadata", () => {
     const content =
       '[{"type":"input_text","text":"Before"},{"byte_size":3,"media_type":"image/png","sha256":"","text":"[Image: image/png, 3 bytes]","type":"agentsview_image","version":1},{"type":"text","text":"After"}]';
@@ -306,12 +297,21 @@ describe("collectSearchBlocks", () => {
       subtype: undefined,
     },
     { content: "<cross-session-message>needle</cross-session-message>", subtype: "peer_message" },
-  ])("indexes delegation text with source metadata %j", ({ content, subtype }) => {
-    const blocks = collectSearchBlocks(
-      message(content, { role: "user", is_system: true, source_subtype: subtype }),
-    );
-    expect(blocks.map((block) => block.text)).toEqual([content]);
-  });
+    {
+      content:
+        "<t3_code_instructions>\nBe brief.\n</t3_code_instructions>\n\n<user_request>\nSubagent completed: /root/review\n</user_request>",
+      subtype: "task_report",
+      expected: "Subagent completed: /root/review",
+    },
+  ])(
+    "indexes delegation text with source metadata %j",
+    ({ content, subtype, expected = content }) => {
+      const blocks = collectSearchBlocks(
+        message(content, { role: "user", is_system: true, source_subtype: subtype }),
+      );
+      expect(blocks.map((block) => block.text)).toEqual([expected]);
+    },
+  );
 
   it("caches by message identity and refreshes replaced tool output", () => {
     const original = message("", {
