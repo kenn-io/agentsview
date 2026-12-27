@@ -1911,7 +1911,7 @@ func formatCodexBashCall(
 	summary string, args gjson.Result, rawArgs string,
 ) string {
 	cmd := codexArgValue(args, "cmd", "command")
-	if cmd == "" && rawArgs != "" && !validJSONText(rawArgs) {
+	if cmd == "" && rawArgs != "" {
 		cmd = rawArgs
 	}
 	if cmd == "" && args.Type == gjson.String {
