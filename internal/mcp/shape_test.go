@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/textcut"
 )
 
 func FuzzFitText(f *testing.F) {
@@ -25,12 +26,16 @@ func FuzzFitText(f *testing.F) {
 			}
 		}
 		// Measure every prefix with encoding/json's wire escaping. One byte
-		// below each exact fit, the previous rune boundary must win.
+		// below each exact fit, the previous rune boundary must win. A cut
+		// inside a character drops it, unless nothing else would be left.
 		previous := ""
 		for end := range text + "\x00" {
 			prefix := text[:end]
 			wire, err := json.Marshal(encode(prefix))
 			require.NoError(t, err)
+			if whole := textcut.PrefixBytes(text, end); whole != "" {
+				prefix = whole
+			}
 			assert.Equal(t, prefix, fitText(text, len(wire), encode))
 			assert.Equal(t, previous, fitText(text, len(wire)-1, encode))
 			previous = prefix
@@ -52,6 +57,10 @@ func TestTruncate(t *testing.T) {
 	s, cut = truncate("héllo", 2)
 	assert.True(t, cut)
 	assert.Equal(t, "hé", s)
+
+	s, cut = truncate("e\u0301x", 1)
+	assert.Empty(t, s, "an over-long character is dropped, not split")
+	assert.True(t, cut)
 
 	s, cut = truncate("anything", 0)
 	assert.Equal(t, "anything", s)
@@ -83,4 +92,10 @@ func TestRoleAllowed(t *testing.T) {
 	assert.False(t, roleAllowed("system", nil), "default excludes system")
 	assert.True(t, roleAllowed("tool", []string{"tool"}), "explicit allows tool")
 	assert.False(t, roleAllowed("user", []string{"tool"}), "explicit filter excludes others")
+}
+
+func TestWholePrefix(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "e\u0301", wholePrefix("e\u0301e\u0301", 3))
+	assert.Equal(t, "e", wholePrefix("e\u0301x", 1), "an over-long character is split")
 }

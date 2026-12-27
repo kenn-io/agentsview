@@ -352,9 +352,12 @@ cache write, with cache reads noted beneath it. The remaining cards show output
 tokens, daily burn, peak day, cache hit rate, project and model counts, and
 active days. **Daily Burn** divides the total cost, or total tokens in **Tokens**
 mode, by every calendar day in the selected range, including days without usage.
-A range that ends in the future counts only the days through today. When
-Copilot-family sessions have priced usage, an extra **Copilot AI Credits** card
-shows the same spend converted at 100 credits per dollar.
+A range that ends in the future counts only the days through today.
+
+When Copilot-family usage in the date range has a cost or a model
+with no known rate, an extra **Copilot AI Credits** card shows Copilot-family
+spend converted at 100 credits per dollar. The card says when that number is
+[missing models with no known rate](#copilot-ai-credits).
 
 ![Usage summary cards](/docs/assets/generated/screenshots/usage-summary-cards.png)
 
@@ -522,7 +525,8 @@ that contributed to that row. Pass `--breakdown` to print indented per-model
 sub-rows so you can see which model drove spend each day. In JSON output,
 `--breakdown` also populates per-project, per-agent, and per-machine breakdown
 arrays for every day, so you can separate costs from shared multi-machine
-archives without a second query.
+archives without a second query. A model with no known price is named beside the
+total; see [Models without a price](#models-without-a-price).
 
 On large archives, AgentsView serves aggregate usage reads from a local cache
 of daily totals that stays exact as sessions sync. The first query after an
@@ -583,7 +587,8 @@ as current as your installed version. For up-to-the-minute rates, leave
 Both fetched and embedded catalogs preserve LiteLLM's standard whole-request
 200K and 272K token rates. Processing variants such as Batch, Flex, regional,
 Ultrafast, and one-hour cache pricing are not inferred when stored usage does
-not identify that service tier. Codex Fast is the exception, described below.
+not identify that service tier. [Claude fast mode](#claude-fast-mode-billing)
+and [Codex Fast](#codex-fast-billing) have their own rates.
 
 ### Costs the agent records itself
 
@@ -649,6 +654,30 @@ tier used for 4.6 and 4.8, so offline reports and fresh installs price Opus 4.7
 sessions without waiting for a live LiteLLM fetch. Version 0.33.0 adds
 `claude-fable-5` at its launch rates ($10 input, $50 output, $12.50 cache
 creation, and $1 cache read per million tokens).
+
+<a id="models-without-a-price"></a>
+
+### Models without a price
+
+When AgentsView has no rate for a model, the model's estimated cost is missing
+from your totals. AgentsView names those models in these places:
+
+- `agentsview report usage daily` lists them on the `TOTAL` row, such as
+  `unpriced: my-model`. A day shows `n/a` instead of `$0.00` when none of its
+  models has a price. With `--breakdown`, so does a model row with no known cost.
+- `agentsview report usage statusline` adds them after today's spend.
+- On the Usage page, the Total Cost card reads "Excludes unpriced: my-model",
+  and "Unpriced" replaces `$0.00` for models, projects, agents, and branches
+  under Cost attribution and for sessions under Top sessions by cost.
+
+A row that has a cost for only some of its usage shows that amount with no mark,
+so check the names beside the total. A model isn't listed for sessions whose
+agent reported the whole session's cost, because the total already includes it.
+Filtering the Usage page by model uses estimates instead, so the model is listed
+there.
+
+With [model aliases](#model-aliases), the Total Cost card lists the original
+model names, while model rows show the alias.
 
 ### Custom model pricing
 
@@ -761,8 +790,9 @@ with `group_models=true` on `/api/v1/usage/summary`,
 `/api/v1/usage/summary/stream`, and `/api/v1/usage/pairwise-comparison`. On the
 analytics summary, that flag adds `model_aliases` for the picker while keeping
 the model list raw. When aliases are configured, grouped usage summaries omit
-`schema_version` and `pricing`. Without the flag, responses, `usage daily`,
-exports, and MCP keep raw model names and raw `pricing.models` entries.
+`schema_version` and `pricing`, and `unpricedModels` keeps the original model
+names, both for the range and for each day. Without the flag, responses,
+`usage daily`, exports, and MCP keep raw model names and raw `pricing.models` entries.
 
 ### Posit Assistant billing
 
@@ -774,6 +804,18 @@ bring-your-own-provider rows in the same session, use base rates.
 
 Custom pricing overrides are not adjusted. Explicit reported costs stay
 authoritative, and fixed web-search fees stay at their published face value.
+
+### Claude fast mode billing
+
+When a request records `usage.speed: "fast"`, AgentsView applies LiteLLM's
+current fast multiplier to the input, output, and cache rates in effect on
+the request date. A custom price applies unchanged to fast and standard requests.
+
+If LiteLLM has no fast multiplier for a model, its fast requests use standard
+rates, so the estimate can be too low. `agentsview report usage daily` lists
+those models below the total, and JSON output sets
+`standard_rate_estimate: true` on their
+[pricing resolutions](#pricing-provenance).
 
 ### Codex Fast billing
 
@@ -832,8 +874,11 @@ sessions re-index with the new usage rows.
 Some Copilot CLI records include `session.shutdown.modelMetrics` totals without
 per-message `assistant.message.outputTokens`. AgentsView can still use complete
 aggregate model totals from those records, though it cannot reconstruct
-per-message output-token rows. Since 0.35.1, the CLI reports that limit
-directly instead of implying that the session has no usage data at all.
+per-message output-token rows. For a session with no usage receipts,
+session-store rows, or subagents, the Session, Analytics, and Top Sessions
+output total is the larger of the reply counts added up and the shutdown output
+plus later replies not covered by a shutdown. Since 0.35.1, the CLI reports that
+limit directly instead of implying that the session has no usage data at all.
 
 ### VS Code Copilot token metrics
 
@@ -865,23 +910,56 @@ model. AgentsView converts that cumulative amount exactly
 reported-cost fields on one stable usage-event row. Later shutdowns supersede
 earlier totals, including an authoritative final zero.
 
-When the selected data contains this reported session cost, AgentsView
-suppresses every catalog-priced estimate for that session to avoid double
-counting across models, days, and resumed segments. Historical Copilot sessions
-without `totalNanoAiu` and other Copilot-family agents keep catalog pricing.
+A reported charge covers the work up to its shutdown. When you resume a session
+that has no per-call usage from `session-store.db` or receipts, and Copilot's
+main agent replies again, AgentsView keeps the charge for the earlier work. If
+that charge came with per-model token usage, AgentsView also adds a catalog
+estimate for the later replies. For example, a session billed
+$0.15 on Monday and resumed on Tuesday for a reply estimated at $0.0015 shows
+$0.1515, labeled `mixed`. The next shutdown that reports a charge replaces both
+amounts with its new total. Token usage from a later shutdown that reports no
+charge is estimated the same way.
 
-For unfiltered reports, AgentsView allocates the session total across the
+Until the next reported charge, in sessions with an added estimate:
+
+- Each day keeps its own cost. A shutdown's day gets the increase over the
+  previous reported total. If a later total is lower, the earlier amounts are
+  reduced to match it.
+- Models split each increase in proportion to their estimated costs in the
+  built-in catalog. If any model lacks a price, AgentsView uses token counts
+  instead. If all weights are zero, it splits the increase evenly.
+- A model filter shows that model's share of the charge plus estimates for its
+  later replies.
+- If a later reply's model has no price, session usage shows no cost and lists
+  the unpriced model, while daily usage still shows the billed amount. This
+  lasts until the next reported charge or until the model is priced.
+
+If Copilot repeats the same charge without per-model token usage, AgentsView
+keeps the earlier breakdown. Without a breakdown for that total, AgentsView
+shows only the reported charge until Copilot reports another charge.
+
+When a session has per-call usage from `session-store.db` or receipts,
+AgentsView doesn't add estimates for later replies to the reported charge. The
+next shutdown that reports a charge includes them.
+
+When the selected data contains a reported session cost and none of the cases
+above adds estimates to it, AgentsView suppresses every
+catalog-priced estimate for that session to avoid double counting across models,
+days, and resumed segments. Historical Copilot sessions without `totalNanoAiu`
+and other Copilot-family agents keep catalog pricing.
+
+For unfiltered reports, AgentsView allocates that session total across the
 selected usage rows in proportion to their catalog-price estimates. That keeps
 per-day and per-model breakdowns additive, so their costs sum to the displayed
 session or report total. In a multi-model session, those model costs are
 estimated attributions, and Copilot reports only the session total rather than
 a charge for each model.
 
-A date window containing only rows before the reported settlement can still
-show catalog estimates because the later session total falls outside the
-selected data. Model-filtered reports also stay catalog estimates because
-applying the full session total to one selected model would overstate that
-model.
+For these sessions, a date window containing only rows before the reported
+settlement can still show catalog estimates because the later session total
+falls outside the selected data. Model-filtered reports also stay catalog
+estimates because applying the full session total to one selected model would
+overstate that model.
 
 Comma-separated usage filters trim spaces and ignore blank entries, and blank
 model filters keep the reported session total.
@@ -910,11 +988,25 @@ Usage reports compute **Copilot AI Credits** for Copilot-family agents
 (`copilot`, `vscode-copilot`, and `visualstudio-copilot`) whenever their usage
 rows have a complete cost. The conversion divides cost by `$0.01`, matching the
 unit AgentsView uses for Copilot credit reporting. When a session carries an
-authoritative Copilot-reported cost, credits derive from that reported total;
-otherwise they derive from the catalog estimate. The Usage dashboard displays
-this as an optional summary card, `agentsview session usage` prints an
-`AI Credits` line for priced Copilot-family sessions, and usage report totals
-expose the `copilotAICredits` field.
+authoritative Copilot-reported cost, credits derive from that reported total,
+plus any estimate added for later replies as described above; otherwise they
+derive from the catalog estimate. The Usage dashboard displays this as an
+optional summary card, `agentsview session usage` prints an `AI Credits` line
+for priced Copilot-family sessions, and usage report totals expose the
+`copilotAICredits` field.
+
+When a selected Copilot model has no known rate, the credit total leaves out its
+usage. The dashboard card then names the model, for example `Partial: no rate
+for demo-preview`, and usage report totals list every such model in
+`copilotUnpricedModels`. To include that usage, add a [custom
+model price](#custom-model-pricing). A model priced at zero counts as priced,
+and a session is never partial when its Copilot-reported total sets the cost.
+Model-filtered reports, and date ranges that end before the reported total, use
+catalog prices instead, so they can be partial for that session. The card
+appears when Copilot usage in the date range costs more than zero, or when the
+date range or current selection has a Copilot model with no known rate. If the
+selected Copilot usage has no known rate and nothing else selected has a cost,
+the card shows `0` with the note.
 
 ### Claude streaming & Codex token events
 
@@ -1189,6 +1281,13 @@ fails, the map is `{}` (failures write a warning to stderr and the report
 continues). Without `--breakdown`, `machine_labels` is omitted and the command
 does not read the catalog. Adding this field does not change `schema_version`.
 
+If the totals leave out [models without a price](#models-without-a-price),
+`unpricedModels` lists their names in alphabetical order, and each affected
+`modelBreakdowns` row has `unpriced: true`. With `--breakdown`, so do affected
+`projectBreakdowns` and `agentBreakdowns` rows, but `machineBreakdowns` rows are
+never marked. A row can have both `unpriced: true` and a cost above zero, which
+means the cost is partial. Both fields are omitted otherwise.
+
 ### JSON contract
 
 `agentsview report usage daily --json` is a versioned JSON surface. The Usage daily
@@ -1236,7 +1335,8 @@ every row in the pricing table. Each reported-model entry has an aggregate
 `cost_source` and a `resolutions` array. A resolution reports `priced_model`,
 `matched_pattern`, `input_cost_per_mtok`, `output_cost_per_mtok`,
 `cache_write_cost_per_mtok`, `cache_write_1h_cost_per_mtok`,
-`cache_read_cost_per_mtok`, `cost_source`, `bands`, and `application`.
+`cache_read_cost_per_mtok`, `cost_source`, `bands`, and `application`, plus
+`standard_rate_estimate` when Claude fast requests used standard rates.
 `cache_write_1h_cost_per_mtok` is the 1-hour-TTL cache-write rate; zero means
 the catalog publishes no separate 1h rate and 1h writes bill at
 `cache_write_cost_per_mtok`. Resolutions are sorted by `priced_model` and then
@@ -1379,6 +1479,13 @@ With `--agent claude`:
 $6.42 today (claude)
 ```
 
+When the total leaves out [models without a price](#models-without-a-price), the
+line names them:
+
+```
+$9.61 today (unpriced: my-model)
+```
+
 Pass `--json` to emit the same values for scripts, with cost in exact
 microdollars instead of a formatted string:
 
@@ -1391,7 +1498,8 @@ microdollars instead of a formatted string:
 }
 ```
 
-When you filter with `--agent`, the JSON object includes `agent`.
+When you filter with `--agent`, the JSON object includes `agent`. When models
+have no price, it includes their names in `unpricedModels`.
 
 This command always reports the current local-time day. To get the full row
 instead, run `agentsview report usage daily --since $(date +%Y-%m-%d)`.
@@ -1415,6 +1523,9 @@ agentsview source cursor sync-usage [flags]
 | `--page-size` | `100`         | Cursor Admin API events requested per page               |
 | `--email`     | config        | Filter by Cursor team member email                       |
 | `--user-id`   | config        | Filter by Cursor team member user ID                     |
+
+A blank `--email ""` or `--user-id ""` clears both configured member filters and
+fetches the whole organization, unless the other flag names a member.
 
 An API key is required. Set `cursor_admin_api_key` in
 `~/.agentsview/config.toml` or export `AGENTSVIEW_CURSOR_ADMIN_API_KEY`. You

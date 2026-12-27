@@ -221,7 +221,7 @@ func (s *RawProjectionStore) Project(ctx context.Context, lease rawderive.JobLea
 			if s.options.Content.ArchiveContent.OmitsToolContent() {
 				prepared.Signals.ToolObservations = []db.ToolObservation{}
 			} else if prepared.Signals.ToolObservations == nil {
-				prepared.Signals.ToolObservations = ingest.ComputeToolObservations(prepared.Session, ingest.ExtractToolCallRows(prepared.Messages))
+				prepared.Signals.ToolObservations = ingest.ComputeToolObservations(prepared.Session, db.AllToolCallRows(prepared.Messages))
 			}
 			// Refresh preserved signals with current automation status under the
 			// group lock while keeping prepared.Session, payload, and content

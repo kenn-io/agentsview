@@ -148,7 +148,8 @@ func imageTextOccurrencesQuery(tx transactionQueries, sessionID, callFilter, eve
 	queryArgs = append(queryArgs, sessionID)
 	queryArgs = append(queryArgs, args...)
 	rows, err := tx.Query(`SELECT tc.id, 0, COALESCE(tc.result_content, '') FROM tool_calls tc
-		WHERE tc.session_id=? AND (tc.result_content LIKE '%image%' OR tc.result_content LIKE '%data:%') AND NOT EXISTS (SELECT 1 FROM tool_result_events e WHERE e.session_id=tc.session_id AND e.tool_use_id=tc.tool_use_id AND tc.tool_use_id<>'') `+callFilter+`
+		JOIN messages mm ON mm.id=tc.message_id
+		WHERE tc.session_id=? AND (tc.result_content LIKE '%image%' OR tc.result_content LIKE '%data:%') AND `+noToolResultEventsSQL+` `+callFilter+`
 		UNION ALL SELECT 0, e.id, e.content FROM tool_result_events e WHERE e.session_id=? AND (e.content LIKE '%image%' OR e.content LIKE '%data:%') `+eventFilter, queryArgs...)
 	if err != nil {
 		return nil, err

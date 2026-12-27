@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectReadableError, failGenerationOnPhone } from "./helpers/insight-error";
 
 const COLD_WEBKIT_TEST_TIMEOUT_MS = 30_000;
 
@@ -200,6 +201,27 @@ test.describe("Generated insights", () => {
     await expect(generate).toHaveAttribute("title", reason);
     await expect(generate).toHaveAccessibleDescription(reason);
     await expect(generate).toBeDisabled();
+  });
+
+  test("shows a long error in a failed task on a phone", async ({ page }) => {
+    await page.route("**/api/v1/version", (route) =>
+      route.fulfill({
+        json: { version: "test", commit: "test", read_only: false },
+      }),
+    );
+    await page.route("**/api/v1/insights", (route) => route.fulfill({ json: { insights: [] } }));
+    await failGenerationOnPhone(page);
+    await page.goto("/recall?tab=generated");
+    await page
+      .getByRole("region", { name: "Generated insights" })
+      .getByRole("button", { name: "Generate" })
+      .click();
+
+    const error = page.locator(".generated-detail p");
+    await expectReadableError(error);
+    const card = (await page.locator(".generated-detail").boundingBox())!;
+    const text = (await error.boundingBox())!;
+    expect(text.y + text.height).toBeLessThanOrEqual(card.y + card.height);
   });
 
   test("retries failed generated insight tasks", async ({ page }) => {

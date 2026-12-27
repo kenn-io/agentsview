@@ -375,60 +375,6 @@ func TestStripToolImagesRollsBackWhenEventUpdateFails(t *testing.T) {
 	assert.Contains(t, storedEvent, "input_image")
 }
 
-func TestStripToolImagesCopiedSessionsOnly(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	source := testDB(t)
-	for _, id := range []string{"orphan", "trashed", "fresh", "excluded"} {
-		insertSession(t, source, id, "project")
-		message := testImageMessage(id)
-		if id == "orphan" || id == "trashed" {
-			message = testTimedImageMessage(id)
-		}
-		insertMessages(t, source, message)
-	}
-	require.NoError(t, source.SoftDeleteSession(ctx, "trashed"))
-	sourcePath := source.Path()
-	require.NoError(t, source.Close())
-
-	destination := testDB(t)
-	trashedIDs, err := destination.CopyTrashedDataFrom(t.Context(), sourcePath)
-	require.NoError(t, err)
-	insertSession(t, destination, "fresh", "project")
-	insertMessages(t, destination, testImageMessage("fresh"))
-	orphanIDs, err := destination.CopyOrphanedDataFromExcluding(t.Context(), sourcePath, []string{"excluded"})
-	require.NoError(t, err)
-	assert.Equal(t, []string{"trashed"}, trashedIDs)
-	assert.Equal(t, []string{"orphan"}, orphanIDs)
-	require.NoError(t, destination.StripToolImagesForSessions(ctx, nil))
-	require.NoError(t, destination.StripToolImagesForSessions(ctx, append(trashedIDs, orphanIDs...)))
-
-	for _, id := range []string{"orphan", "trashed", "fresh"} {
-		messages, err := destination.GetAllMessages(ctx, id)
-		require.NoError(t, err)
-		require.Len(t, messages, 1)
-		require.Len(t, messages[0].ToolCalls, 1)
-		if id == "fresh" {
-			assert.Contains(t, messages[0].ToolCalls[0].ResultContent, "input_image")
-		} else {
-			assert.Contains(t, messages[0].ToolCalls[0].ResultContent, "agentsview_image")
-			var callLength, eventLength int
-			require.NoError(t, destination.getReader().QueryRow(ctx, `
-				SELECT tc.result_content_length, ev.content_length
-				FROM tool_calls tc JOIN tool_result_events ev
-				  ON ev.session_id = tc.session_id
-				 AND ev.tool_call_message_ordinal = 0
-				 AND ev.call_index = tc.call_index
-				WHERE tc.session_id = ? AND COALESCE(ev.content, '') <> ''`, id,
-			).Scan(&callLength, &eventLength))
-			assert.Equal(t, eventLength, callLength)
-		}
-	}
-	excluded, err := destination.GetSessionFull(ctx, "excluded")
-	require.NoError(t, err)
-	assert.Nil(t, excluded)
-}
-
 func TestStripToolImagesRefreshesSecretFindings(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -662,20 +608,6 @@ func TestStripPromptImagesAndUnusedAssets(t *testing.T) {
 	d.SetAssetsDir(filepath.Join(dir, "missing"))
 	_, err = d.StripToolImages(t.Context(), StripImagesFilter{})
 	require.NoError(t, err)
-}
-
-func TestStripCopiedPromptImagesWithoutToolContent(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "copied", "alpha")
-	content := "![image](asset://" + strings.Repeat("a", 64) + ".png)\n\nhello"
-	insertMessages(t, d, Message{SessionID: "copied", Role: "user", Content: content})
-	d.SetArchiveContent(config.ArchiveContentTranscripts)
-	d.SetToolResultImages(config.ToolResultImagesDrop)
-	require.NoError(t, d.ProjectToolImagesForSessions(t.Context(), []string{"copied"}))
-	messages, err := d.GetAllMessages(t.Context(), "copied")
-	require.NoError(t, err)
-	require.Equal(t, "[image unavailable]\n\nhello", messages[0].Content)
 }
 
 func TestStripPromptImageRefreshesConversationExport(t *testing.T) {

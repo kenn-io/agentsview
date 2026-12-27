@@ -457,7 +457,7 @@ func TestMigration_ThinkingTextColumn(t *testing.T) {
 	// Remove thinking_text via ALTER TABLE DROP COLUMN
 	// (SQLite 3.35+) to simulate a legacy schema. Archives that old
 	// predate the substring index, which reads the column.
-	conn, err := sql.Open("sqlite3", path)
+	conn, err := sql.Open(sqliteArchiveDriverName, path)
 	require.NoError(t, err, "raw open")
 	for _, stmt := range dropSubstringIndexSQL {
 		_, err = conn.ExecContext(t.Context(), stmt)

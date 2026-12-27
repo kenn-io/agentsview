@@ -1,4 +1,4 @@
-package parser
+package parser_test
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/parser"
 )
 
 func TestCommandPRLinks(t *testing.T) {
@@ -109,19 +110,19 @@ func TestCommandPRLinks(t *testing.T) {
 		{`gh pr comment 42 -R example/repo -- --body="$BODY"`, ""},
 	} {
 		t.Run(tc.command, func(t *testing.T) {
-			links, err := AnalyzePRCommand(t.Context(), tc.command)
+			links, err := parser.AnalyzePRCommand(t.Context(), tc.command)
 			require.NoError(t, err)
 			if tc.want == "" {
 				assert.Empty(t, links)
 				return
 			}
-			assert.True(t, MayContainPRCommand(tc.command))
+			assert.True(t, parser.MayContainPRCommand(tc.command))
 			require.Len(t, links, 1)
 			assert.Equal(t, tc.want, links[0].URL)
 		})
 	}
 	t.Run("branches", func(t *testing.T) {
-		branches, err := AnalyzePRCommand(t.Context(), `if true; then gh pr view 45 -R example/repo; else gh pr view 46 -R example/repo; fi`)
+		branches, err := parser.AnalyzePRCommand(t.Context(), `if true; then gh pr view 45 -R example/repo; else gh pr view 46 -R example/repo; fi`)
 		require.NoError(t, err)
 		require.Len(t, branches, 2)
 		assert.Equal(t, 45, branches[0].Number)
@@ -130,7 +131,7 @@ func TestCommandPRLinks(t *testing.T) {
 	t.Run("canceled context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		_, err := AnalyzePRCommand(ctx, "gh pr view 42")
+		_, err := parser.AnalyzePRCommand(ctx, "gh pr view 42")
 		assert.ErrorIs(t, err, context.Canceled)
 	})
 }
@@ -155,6 +156,6 @@ func TestCommandPRLinksCancellationDuringWrappers(t *testing.T) {
 	defer cancel()
 	ctx := &cancelDuringWrappers{Context: base, cancel: cancel}
 	command := strings.Repeat("command ", 2000) + "gh pr view 42 -R example/repo"
-	_, err := AnalyzePRCommand(ctx, command)
+	_, err := parser.AnalyzePRCommand(ctx, command)
 	assert.ErrorIs(t, err, context.Canceled)
 }

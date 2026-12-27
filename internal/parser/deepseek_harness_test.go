@@ -443,6 +443,8 @@ func TestDeepSeekHarnessSeedBoundaryOwnsMessagesAndUsage(t *testing.T) {
 	}{
 		{name: "subagent", value: "subagent", want: RelSubagent},
 		{name: "fork", value: nil, want: RelFork},
+		{name: "side", value: "side", want: RelFork},
+		{name: "rewind", value: "rewind", want: RelFork},
 	} {
 		t.Run(origin.name, func(t *testing.T) {
 			headerExtra := map[string]any{
@@ -786,6 +788,13 @@ func TestDeepSeekHarnessSourceEventSeqs(t *testing.T) {
 }
 
 func TestDeepSeekHarnessFormatErrorsAndCrashTails(t *testing.T) {
+	t.Run("unknown origin", func(t *testing.T) {
+		records := deepSeekHarnessCompleteFixture("unknown", map[string]any{"origin": "fork"})
+		path := writeDeepSeekHarnessFixture(t, t.TempDir(), "unknown", deepSeekHarnessFixtureCwd, "plain", records)
+		_, err := parseDeepSeekHarnessSession(t.Context(), path, "")
+		require.ErrorContains(t, err, "invalid origin")
+	})
+
 	t.Run("foreign version", func(t *testing.T) {
 		records := deepSeekHarnessCompleteFixture("foreign", nil)
 		records[0].(map[string]any)["version"] = deepSeekHarnessNewestFormatVersion + 1
@@ -1849,7 +1858,10 @@ func deepSeekHarnessV4Fixture(id string) []any {
 	replacement := records[len(records)-1]
 	records = records[:len(records)-1]
 	records = append(records[:14], append([]any{developer, replacement}, records[14:]...)...)
-	for _, kind := range []string{"workspace/changes", "image/offload", "working-directory/change"} {
+	for _, kind := range []string{
+		"workspace/changes", "image/offload", "working-directory/change",
+		"environment/change", "workspace-root/change", "action-cards/decision",
+	} {
 		records = append(records, deepSeekHarnessFixtureEvent(0, kind, map[string]any{}, nil))
 	}
 	for index, record := range records[1:] {

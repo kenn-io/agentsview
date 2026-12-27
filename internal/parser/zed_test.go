@@ -2,6 +2,7 @@ package parser
 
 import (
 	"database/sql"
+	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -388,4 +389,32 @@ func nullString(s string) any {
 		return nil
 	}
 	return s
+}
+
+func TestZedUserMentions(t *testing.T) {
+	for _, tc := range []struct{ uri, want string }{
+		{`{"File":{"abs_path":"C:\\src\\auth.go"}}`, "@auth.go"},
+		{`{"Directory":{"abs_path":"/src/api/"}}`, "@api"},
+		{`{"Symbol":{"name":"Login","abs_path":"/src/auth.go","line_range":{"start":2,"end":5}}}`, "@Login"},
+		{`{"Selection":{"abs_path":"/src/auth.go","line_range":{"start":2,"end":5}}}`, "@auth.go (3:6)"},
+		{`{"Selection":{"line_range":{"start":0,"end":0}}}`, "@Untitled (1:1)"},
+		{`{"Thread":{"id":"1","name":"Review"}}`, "@Review"},
+		{`{"Rule":{"name":"Style"}}`, "@Style"},
+		{`{"Skill":{"name":"Lint","source":"local","skill_file_path":"/src/SKILL.md"}}`, "@Lint"},
+		{`{"PastedImage":{"name":"shot.png"}}`, "@shot.png"},
+		{`{"Diagnostics":{}}`, "@Diagnostics"},
+		{`{"Fetch":{"url":"https://example.org/"}}`, "@https://example.org/"},
+		{`{"TerminalSelection":{"line_count":1}}`, "@Terminal (1 line)"},
+		{`{"TerminalSelection":{"line_count":2}}`, "@Terminal (2 lines)"},
+		{`{"GitDiff":{"base_ref":"main"}}`, "@Branch Diff (main)"},
+		{`{"MergeConflict":{"file_path":"/src/auth.go"}}`, "@Merge Conflict (auth.go)"},
+		{`{"File":{}}`, ""},
+		{`{"Directory":{"abs_path":""}}`, ""},
+		{`{"Selection":{"abs_path":"/src/auth.go"}}`, "@auth.go"},
+		{`{"Selection":{"line_range":{"end":1}}}`, "@Untitled"},
+	} {
+		var blocks []any
+		require.NoError(t, json.Unmarshal([]byte(`[{"Text":"explain "},{"Mention":{"uri":`+tc.uri+`,"content":"private body"}},{"Text":"!"}]`), &blocks))
+		assert.Equal(t, "explain "+tc.want+"!", zedUserText(blocks), tc.uri)
+	}
 }

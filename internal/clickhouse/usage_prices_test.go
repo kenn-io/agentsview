@@ -283,7 +283,10 @@ func testUsagePriceContextReplaysPricingBlock(t *testing.T, groupEvents int) {
 		}
 		stored, err := decodeUsagePriceContext(contexts[contextID])
 		require.NoError(t, err)
-		require.NoError(t, stored.record(replayed, e.wantKind, rec.bandAbove, groupEvents))
+		group := chDailyUsageGroupRow{InputTok: in.inputTok, ContextID: contextID, Kind: e.wantKind, BandAbove: rec.bandAbove, Events: groupEvents}
+		_, _, missing, err := chUsageGroupCost(group, map[string]chUsagePriceContext{contextID: stored}, "", replayed)
+		require.NoError(t, err)
+		assert.Equal(t, e.input.model == "unknown-model", missing)
 	}
 
 	want, err := direct.BuildBlock()
@@ -413,4 +416,13 @@ func TestUsagePricingDigestSurvivesBillingOverflow(t *testing.T) {
 		usagePriceTestDigest(t, rows(8_500_000_000_000_000_000), model),
 		"another overflowing rate changes the records' contexts")
 	assert.NotEqual(t, overflowing, usagePriceTestDigest(t, rows(1_000_000), model))
+}
+
+func TestUnpricedReasoningOnlyGroup(t *testing.T) {
+	t.Parallel()
+	row := chDailyUsageGroupRow{Kind: chUsagePriceKindAggregate, Events: 1, BillableOutput: 42}
+	contexts := map[string]chUsagePriceContext{"": {ReportedModel: "unknown-gateway"}}
+	_, _, missing, err := chPricedUsageGroupCost(row, contexts, "", export.NewPricingResolver(nil))
+	require.NoError(t, err)
+	assert.True(t, missing)
 }

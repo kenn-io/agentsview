@@ -116,6 +116,19 @@ func TestPruneCommandFilters(t *testing.T) {
 	}}, got)
 }
 
+func TestPruneCommandMatchesSpaceFiltersLiterally(t *testing.T) {
+	t.Parallel()
+	var got []PruneConfig
+	cmd := newPruneCommandWithRunner(func(_ context.Context, cfg PruneConfig) {
+		got = append(got, cfg)
+	})
+	_, err := executeCommand(cmd, "--project", "  ", "--first-message", "  ")
+	require.NoError(t, err)
+	assert.Equal(t, []PruneConfig{{
+		Filter: db.PruneFilter{Project: "  ", FirstMessage: "  "},
+	}}, got)
+}
+
 func TestPruneCommandRejectsEmptyFilters(t *testing.T) {
 	for _, tt := range []struct {
 		name string

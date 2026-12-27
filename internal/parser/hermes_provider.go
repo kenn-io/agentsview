@@ -391,7 +391,7 @@ func (p *hermesProvider) parseStateMember(
 	if err := resolveHermesStateCronJobConn(ctx, conn, &ss); err != nil {
 		return ParseOutcome{}, err
 	}
-	messages, err := readHermesStateMessagesForSession(ctx, conn, src.SessionID)
+	messages, authoritative, err := readHermesStateMessagesForSession(ctx, conn, src.SessionID)
 	if err != nil {
 		return ParseOutcome{}, err
 	}
@@ -399,7 +399,7 @@ func (p *hermesProvider) parseStateMember(
 	if err != nil {
 		return ParseOutcome{}, err
 	}
-	ss.hasArchivedMessages = hasArchived
+	ss.hasArchivedMessages = hasArchived || authoritative
 	result, ok := buildHermesStateResult(
 		ss, messages, filepath.Join(filepath.Dir(src.StateDB), "sessions"),
 		src.StateDB, project, machine,
@@ -1694,9 +1694,10 @@ func hermesStateDBHasReadableSession(
 		return false, fmt.Errorf("query hermes messages for %s: %w", rawID, err)
 	}
 	readable, err = hermesRowsScanCleanly(ctx, timestampRows, func(rows *sql.Rows) error {
+		var id int64
 		var ts float64
 		var displayOrder sql.NullInt64
-		return rows.Scan(&ts, &displayOrder)
+		return rows.Scan(&id, &ts, &displayOrder)
 	})
 	if err != nil {
 		return false, fmt.Errorf("query hermes messages for %s: %w", rawID, err)
@@ -2437,8 +2438,9 @@ func addHermesStateSessionFingerprint(
 	}
 	for _, hm := range messages {
 		if _, err := fmt.Fprintf(
-			h, "display-meta\x00%t\x00%d\x00%q\x00",
+			h, "display-meta\x00%t\x00%d\x00%q\x00%q\x00%t\x00%q\x00%q\x00",
 			hm.displayOrder.Valid, hm.displayOrder.Int64, hm.displayMetadata,
+			hm.displayKind, hm.compressedSummary, hm.messageUID, hm.absorbedMessageUIDs,
 		); err != nil {
 			return err
 		}

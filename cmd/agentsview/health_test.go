@@ -247,9 +247,9 @@ func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
 	t.Parallel()
 	sessions := []db.Session{
 		{
-			ID:           "host~abc\x1bdef\x0012345",
+			ID:           "host~abc\x1b[0mdef\x0012345",
 			Project:      "demo\x1b[31m-proj\r\x07",
-			Agent:        "clau\x1bde\x7f",
+			Agent:        "clau\x1b[0mde\x7f",
 			MessageCount: 5,
 			EndedAt:      new("2026-04-15T20:48:24Z"),
 		},
@@ -259,7 +259,7 @@ func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
 	printHealthList(&buf, sessions)
 	out := buf.String()
 
-	for _, want := range []string{"claude", "demo[31m-proj", "abcdef12"} {
+	for _, want := range []string{"claude", "demo-proj", "abcdef12"} {
 		assert.Contains(t, out, want)
 	}
 	for _, forbidden := range []string{"\x1b", "\r", "\x07", "\x00", "\x7f"} {
@@ -270,7 +270,7 @@ func TestPrintHealthListSanitizesControlBytes(t *testing.T) {
 func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
 	t.Run("strips control bytes from displayed fields", func(t *testing.T) {
 		sess := db.Session{
-			ID:        "sess\x1b-1234\x00",
+			ID:        "sess\x1b[0m-1234\x00",
 			Project:   "demo\x1b[31m-proj\r",
 			Agent:     "clau\x07de\x7f",
 			GitBranch: "feat/\x1b[2Jbranch\x1f1",
@@ -283,10 +283,10 @@ func TestPrintHealthDetailSanitizesControlBytes(t *testing.T) {
 
 		for _, want := range []string{
 			"Session:  sess-1234\n",
-			"Project:  demo[31m-proj\n",
+			"Project:  demo-proj\n",
 			"Agent:    claude\n",
-			"Branch:   feat/[2Jbranch1\n",
-			"Cwd:      /work/]8;;demorepo\n",
+			"Branch:   feat/branch1\n",
+			"Cwd:      /work/repo\n",
 		} {
 			assert.Contains(t, out, want)
 		}

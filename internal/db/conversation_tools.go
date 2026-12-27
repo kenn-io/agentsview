@@ -302,7 +302,9 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		touchColumn = "tc.repository_touches"
 		order = " ORDER BY " + repositoryTouchOrderSQL("tc")
 	}
-	rows, err = tx.QueryContext(ctx, `SELECT tc.session_id,tc.category,TRIM(COALESCE(tc.skill_name,'')),COALESCE(tc.observed_outcome,''),
+	rows, err = tx.QueryContext(ctx, `SELECT tc.session_id,tc.category,
+		 CASE WHEN `+NotWithdrawnSQL("m")+` THEN TRIM(COALESCE(tc.skill_name,'')) ELSE '' END,
+		 COALESCE(tc.observed_outcome,''),
 		 tc.message_id,tc.tool_name,COALESCE(tc.tool_use_id,''),
 		 tc.subagent_session_id,`+toolExecutionStartedSQL+`,`+toolExecutionCompletedSQL+`,s_sub.started_at,s_sub.ended_at,`+touchColumn+`
 		FROM tool_calls tc

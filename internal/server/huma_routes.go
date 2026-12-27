@@ -207,6 +207,14 @@ func isLocalhostContext(ctx context.Context) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// schemaPrefixes keeps the published schema names of types that moved out of
+// another package. Clients depend on the names, so they do not follow the Go
+// package.
+var schemaPrefixes = map[string]string{
+	"launch":  "",
+	"publish": "",
+}
+
 func agentsViewSchemaNamer(t reflect.Type, hint string) string {
 	if schemaNamedType(t) == reflect.TypeFor[apiResponseError]() {
 		// Keep the published schema name independent of the Go error type name.
@@ -222,6 +230,9 @@ func agentsViewSchemaNamer(t reflect.Type, hint string) string {
 		return name
 	}
 	pkg := strings.TrimPrefix(pkgPath, internalPrefix)
+	if prefix, ok := schemaPrefixes[pkg]; ok {
+		return prefix + name
+	}
 	pkg = strings.NewReplacer("/", "", "-", "", "_", "").Replace(pkg)
 	if pkg == "" {
 		return name
@@ -555,7 +566,7 @@ func writerClosedResponse(appendHeader func(string, string), stale bool) *apiRes
 	appendHeader("Retry-After", writerClosedRetryAfterSeconds)
 	message := "archive is read-only for a maintenance pass; retry after it finishes"
 	if stale {
-		message = "archive is read-only while it rebuilds"
+		message = "archive is read-only while it rebuilds; retry after it finishes"
 	}
 	return &apiResponseError{
 		Status:  http.StatusServiceUnavailable,

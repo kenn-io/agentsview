@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -425,6 +426,14 @@ func TestPrintActivityReport_SanitizesSessionDerivedStrings(t *testing.T) {
 	assert.NotContains(t, out, "\r", "bare CR must be stripped from output")
 	assert.Contains(t, out, "safeEVIL",
 		"printable text survives once control bytes are removed")
+}
+
+func TestPrintActivitySessionsNamesUntitledSessionByID(t *testing.T) {
+	t.Parallel()
+	var out strings.Builder
+	printActivitySessions(&out, []activity.SessionRow{{SessionID: "codex:portable", Project: "webshop"}})
+
+	assert.Contains(t, out.String(), "codex:portable")
 }
 
 // fallbackPricedModel returns a model pattern from the offline fallback table

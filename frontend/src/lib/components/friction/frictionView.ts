@@ -1,3 +1,4 @@
+import { truncate } from "../../utils/format.js";
 import type {
   FrictionP0Alert,
   FrictionPatternItem,
@@ -105,9 +106,8 @@ export function sessionLabel(id: string, sessions: FrictionSessions | null | und
   if (info.display_name) return info.display_name;
   const preview = normalizeMessagePreview(info.first_message).replace(/\s+/g, " ").trim();
   if (preview) {
-    return preview.length > SESSION_LABEL_CHARS
-      ? `${preview.slice(0, SESSION_LABEL_CHARS).trimEnd()}…`
-      : preview;
+    const label = truncate(preview, SESSION_LABEL_CHARS + 1);
+    return label === preview ? label : label.replace(/ …$/, "…");
   }
   return info.project || id;
 }

@@ -183,7 +183,7 @@ func setSessionExternalParentTx(ctx context.Context, tx *sql.Tx, sessionID, pare
 	if _, err := storeExternalParent(ctx, tx.ExecContext, queryRow, sessionID, parentID, true); err != nil {
 		return SessionExternalParent{}, err
 	}
-	moved, err := applySessionExternalParentsFor(ctx, tx, []string{sessionID})
+	moved, err := applyStoredExternalParents(ctx, tx, []string{sessionID})
 	if err != nil {
 		return SessionExternalParent{}, err
 	}
@@ -231,6 +231,9 @@ func (db *DB) clearSessionExternalParentLocked(ctx context.Context, sessionID st
 		"DELETE FROM session_external_parents WHERE session_id = ?", sessionID,
 	); err != nil {
 		return SessionExternalParent{}, fmt.Errorf("deleting session parent: %w", err)
+	}
+	if err := enqueueArtifactExportTx(tx, sessionID); err != nil {
+		return SessionExternalParent{}, err
 	}
 	// An explicit unlink also drops the spawn record the link left, unless a
 	// spawn edge still names the session.
@@ -472,7 +475,8 @@ var applyScopedSessionExternalParentsSQL = scopedSessionExternalParentsSQL(
 // number of sessions whose effective parent changed. Full linking passes use
 // it to catch removed spawn edges, which never write the worker's row.
 func applySessionExternalParents(ctx context.Context, tx *sql.Tx) (int, error) {
-	return execSessionExternalParents(ctx, tx, applyAllSessionExternalParentsSQL)
+	moved, err := execSessionExternalParents(ctx, tx, applyAllSessionExternalParentsSQL)
+	return len(moved), err
 }
 
 // applySessionExternalParentsFor recomputes the launcher links that a change
@@ -495,24 +499,52 @@ func applySessionExternalParentsFor(
 	if !linked {
 		return 0, nil
 	}
+	moved, err := moveExternalParents(ctx, tx, ids)
+	return len(moved), err
+}
+
+// Session triggers queue children whose effective parent moved. A stored
+// link also travels with the child when its parent isn't in this archive.
+func applyStoredExternalParents(ctx context.Context, tx sessionWriter, saved []string) (int, error) {
+	if len(saved) == 0 {
+		return 0, nil
+	}
+	moved, err := moveExternalParents(ctx, tx, saved)
+	if err != nil {
+		return 0, err
+	}
+	queued := make(map[string]bool, len(moved))
+	for _, id := range moved {
+		queued[id] = true
+	}
+	for _, id := range saved {
+		if !queued[id] {
+			if _, err := tx.ExecContext(ctx, enqueueArtifactExportSQL, id); err != nil {
+				return 0, fmt.Errorf("enqueueing artifact export for %s: %w", id, err)
+			}
+		}
+	}
+	return len(moved), nil
+}
+
+func moveExternalParents(ctx context.Context, tx sessionWriter, ids []string) ([]string, error) {
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return 0, fmt.Errorf("encoding session ids: %w", err)
+		return nil, fmt.Errorf("encoding session ids: %w", err)
 	}
-	return execSessionExternalParents(ctx, tx,
-		applyScopedSessionExternalParentsSQL, string(encoded), string(encoded))
+	return execSessionExternalParents(ctx, tx, applyScopedSessionExternalParentsSQL, string(encoded), string(encoded))
 }
 
 func execSessionExternalParents(
 	ctx context.Context,
 	tx sessionWriter,
 	query string, args ...any,
-) (int, error) {
+) ([]string, error) {
 	ids, err := linkSubagentsTx(ctx, tx, query, args...)
 	if err != nil {
-		return 0, fmt.Errorf("applying session parents: %w", err)
+		return nil, fmt.Errorf("applying session parents: %w", err)
 	}
-	return len(ids), nil
+	return ids, nil
 }
 
 // storeExternalParent saves a launcher link after rejecting one whose parent
@@ -593,7 +625,7 @@ func saveLaunchedRuns(
 			saved = append(saved, run)
 		}
 	}
-	return applySessionExternalParentsFor(ctx, tx, saved)
+	return applyStoredExternalParents(ctx, tx, saved)
 }
 
 // SaveLaunchedRuns links each run to parentID in one writer transaction,

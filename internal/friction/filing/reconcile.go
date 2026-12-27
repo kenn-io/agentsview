@@ -12,7 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/kata"
-	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/textcut"
 )
 
 const (
@@ -147,7 +147,7 @@ func (f *Filer) recordFailure(ctx context.Context, p db.FrictionPattern, cause e
 	now := f.now().UTC()
 	st := db.FrictionFilingState{
 		Fingerprint: p.Fingerprint, State: db.FrictionFilingRetry,
-		Attempts: 1, LastError: stringutil.SafeTruncate(cause.Error(), maxStoredError),
+		Attempts: 1, LastError: textcut.PrefixBytes(cause.Error(), maxStoredError),
 		UpdatedAt: now,
 	}
 	first := now
@@ -163,7 +163,7 @@ func (f *Filer) recordFailure(ctx context.Context, p db.FrictionPattern, cause e
 		st.State = db.FrictionFilingNeedsPerson
 	case now.Sub(first) >= giveUpAfter:
 		st.State = db.FrictionFilingNeedsPerson
-		st.LastError = stringutil.SafeTruncate(
+		st.LastError = textcut.PrefixBytes(
 			fmt.Sprintf("stopped retrying after %d days: %s", int(giveUpAfter.Hours()/24), cause), maxStoredError)
 	default:
 		next := now.Add(retryDelay(st.Attempts))

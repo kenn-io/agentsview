@@ -34,5 +34,6 @@ export interface UsageSummaryResponse {
   sessionCounts: DbUsageSessionCounts;
   to: string;
   totals: DbUsageTotals;
+  unpricedModels?: string[];
   unsupportedUsage?: UnsupportedUsage;
 }

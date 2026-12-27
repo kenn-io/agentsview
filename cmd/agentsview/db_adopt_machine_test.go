@@ -111,7 +111,7 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	require.NoError(t, err)
 	const sessionID = "codebuff:project:1704067200"
 	for id, machine := range map[string]string{
-		sessionID: "oldhost.example", "older-session": "olderhost.example", "peer-session": "peer.example",
+		sessionID: "oldhost.example", "older-session": "olderhost.example", "peer-session": wideName,
 	} {
 		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 			ID: id, Machine: machine, Project: "project", Agent: "codebuff", UserMessageCount: 2,
@@ -130,7 +130,7 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	output, err := executeCommand(newRootCommand(), "db", "adopt-machine", "--list")
 	require.NoError(t, err)
 	assert.Contains(t, output, "oldhost.example")
-	assert.Contains(t, output, "peer.example")
+	assertColumnAligned(t, output, "Worktree rules", "0", "0", "0")
 	_, err = executeCommand(newRootCommand(), "db", "adopt-machine", "misspelled.example")
 	require.ErrorContains(t, err, "not recorded")
 	_, err = executeCommand(newRootCommand(), "db", "adopt-machine", "oldhost.example", "olderhost.example")
@@ -145,7 +145,7 @@ func TestDBAdoptMachineRepairsSelectedHistoryAndBareCodebuffLookup(t *testing.T)
 	}
 	peer, err := database.GetSession(t.Context(), "peer-session")
 	require.NoError(t, err)
-	assert.Equal(t, "peer.example", peer.Machine)
+	assert.Equal(t, wideName, peer.Machine)
 	resolved, err := resolveBareCodebuffID(t.Context(), service.NewDirectBackend(database, nil), &cfg, "1704067200", "local")
 	require.NoError(t, err)
 	assert.Equal(t, sessionID, resolved)

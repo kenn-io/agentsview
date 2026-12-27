@@ -70,7 +70,7 @@ func TestAntigravityVisibleDialogueUpgradeReparsesInPlace(t *testing.T) {
 			// Reproduce version 202 rows, whose messages carried no
 			// DialogueText classification, before initializing conversation
 			// export so the archive holds visible_text_unavailable entries.
-			archive, err := sql.Open("sqlite3", archivePath)
+			archive, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			_, err = archive.ExecContext(t.Context(),
 				`UPDATE messages SET dialogue_text = NULL, dialogue_is_content = 0 WHERE session_id = ?`,

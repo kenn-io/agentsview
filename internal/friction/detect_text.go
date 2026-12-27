@@ -122,7 +122,7 @@ func detectWorkarounds(msgs []Message, folded []string, subjectID string) []Sign
 			SubjectKind: SubjectSession,
 			Detector:    DetectorWorkaround,
 			Label:       workaroundLabels[idx],
-			Text:        TruncateRunes(m.Text, workaroundContextRunes),
+			Text:        TruncateWithMarker(m.Text, workaroundContextRunes),
 			Evidence:    workaroundEvidence(m.Text, match),
 			Ordinal:     new(m.Ordinal),
 			OccurredAt:  m.Timestamp,
@@ -186,5 +186,5 @@ func workaroundEvidence(text string, match int) string {
 		}
 	}
 	excerpt := secrets.RedactWindow(text, offset, len(text))
-	return TruncateRunes(strings.TrimLeftFunc(excerpt, unicode.IsSpace), workaroundContextRunes)
+	return TruncateWithMarker(strings.TrimLeftFunc(excerpt, unicode.IsSpace), workaroundContextRunes)
 }

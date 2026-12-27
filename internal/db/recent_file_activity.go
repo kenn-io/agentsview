@@ -3,18 +3,23 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/signals"
+	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // RecentFileActivityParams controls the cross-session file activity query.
 type RecentFileActivityParams struct {
 	Project         string // optional project filter ("" = all)
-	Search          string // optional case-insensitive file_path substring ("" = all)
+	Search          string // optional file_path substring ("" = all)
 	Category        string // exact tool category ("" = Edit and Write)
 	Limit           int    // max file groups per page
 	Offset          int    // file groups to skip
@@ -68,23 +73,73 @@ func NormalizeRecentFileActivityParams(p RecentFileActivityParams) RecentFileAct
 
 // RecentFileActivity groups matching calls by project and path, newest call
 // first. It excludes trashed sessions and inlines up to MaxCallsPerFile calls.
-func (db *DB) RecentFileActivity(
-	ctx context.Context, p RecentFileActivityParams,
-) (RecentFileActivityResult, error) {
+func (db *DB) RecentFileActivity(ctx context.Context, p RecentFileActivityParams) (RecentFileActivityResult, error) {
+	return db.recentFileActivity(ctx, p, nil)
+}
+
+func (db *DB) recentFileActivity(ctx context.Context, p RecentFileActivityParams, afterDiscover func()) (RecentFileActivityResult, error) {
 	p = NormalizeRecentFileActivityParams(p)
 	release, err := db.acquireBulkRead(ctx)
 	if err != nil {
 		return RecentFileActivityResult{}, err
 	}
 	defer release()
-	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-	query := BuildRecentFileActivityQuery(p, b, "m.id = tc.message_id", "tc.id", "input_tc.id = r.call_key")
-	rows, err := db.getReader().QueryContext(ctx, query, b.Args()...)
+	tx, err := db.BeginReadTx(ctx)
+	if err != nil {
+		return RecentFileActivityResult{}, fmt.Errorf("starting file activity read tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	dialect := SQLiteQueryDialect()
+	readySQL := toolCallFilesReady
+	if strings.TrimSpace(p.Project) != "" {
+		readySQL = toolCallFilesProjectReady
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT "+readySQL).Scan(&dialect.fileActivityCopy); err != nil {
+		return RecentFileActivityResult{}, fmt.Errorf("checking file activity copy: %w", err)
+	}
+	b := NewQueryBuilder(dialect, 0)
+	var pairs [][5]string
+	if err = ResolveActivityPaths(ctx, p, dialect, tx.QueryContext, func(project, cwd, recorded, key, display string) error {
+		pairs = append(pairs, [5]string{project, cwd, recorded, key, display})
+		return nil
+	}); err != nil {
+		return RecentFileActivityResult{}, err
+	}
+	if afterDiscover != nil {
+		afterDiscover()
+	}
+	if len(pairs) == 0 {
+		return RecentFileActivityResult{Files: []FileActivity{}}, nil
+	}
+	data, err := json.Marshal(pairs, jsontext.AllowInvalidUTF8(true))
+	if err != nil {
+		return RecentFileActivityResult{}, err
+	}
+	paths := b.Add(string(data))
+	query := BuildRecentFileActivityQuery(p, b, paths)
+	rows, err := queryFileActivity(ctx, tx, query, b.Args())
 	if err != nil {
 		return RecentFileActivityResult{}, fmt.Errorf("querying recent file activity: %w", err)
 	}
 	defer rows.Close()
 	return ScanRecentFileActivity(rows, p)
+}
+
+// Older five-column metadata indexes cover file activity, which reads ordinal
+// but not source_subtype.
+const metadataIndexHasOrdinalSQL = `SELECT EXISTS (
+	SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata') WHERE name = 'ordinal')`
+
+// queryFileActivity forces the metadata index only when it covers the query.
+func queryFileActivity(ctx context.Context, querier sessionExportQuerier, q string, args []any) (*sql.Rows, error) {
+	var covered bool
+	if err := querier.QueryRowContext(ctx, metadataIndexHasOrdinalSQL).Scan(&covered); err != nil {
+		return nil, err
+	}
+	if !covered {
+		q = strings.Replace(q, analyticsMetadataHint, "", 1)
+	}
+	return queryAnalyticsTools(ctx, querier, q, args)
 }
 
 // ScanRecentFileActivity groups the matching tool calls into files,
@@ -163,15 +218,7 @@ func needsUnicodePathFold(r rune) bool {
 // foldFilePath maps each simple fold cycle to its smallest rune, which
 // agrees with SQLite's upper() on ASCII paths.
 func foldFilePath(path string) string {
-	return strings.Map(func(r rune) rune {
-		for {
-			next := unicode.SimpleFold(r)
-			if next <= r {
-				return next
-			}
-			r = next
-		}
-	}, path)
+	return strings.Map(stringutil.FoldRune, path)
 }
 
 func filePathSearchClause(search string, b *QueryBuilder) string {
@@ -188,65 +235,206 @@ func filePathSearchClause(search string, b *QueryBuilder) string {
 	return ""
 }
 
-// BuildRecentFileActivityQuery renders normalized parameters with the backend-owned message join.
-func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, messageJoin, callKey, callJoin string) string {
-	categoryClause := "tc.category IN ('Edit','Write')"
+func fileActivityCategoryClause(alias string, p RecentFileActivityParams, b *QueryBuilder) string {
 	if p.Category != "" {
-		categoryClause = "tc.category = " + b.Add(p.Category)
+		return alias + ".category = " + b.Add(p.Category)
 	}
+	return alias + ".category IN ('Edit','Write')"
+}
+
+func fileActivityFilters(p RecentFileActivityParams, b *QueryBuilder) string {
+	categoryClause := fileActivityCategoryClause("tc", p, b)
 	projectClause := ""
 	if pred := b.ProjectPredicate("s.project", p.Project, true); pred != "" {
 		projectClause = "AND " + pred
 	}
-	searchClause := filePathSearchClause(p.Search, b)
-	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
+	return `WHERE ` + categoryClause + `
+    AND tc.file_path <> ''
+    AND s.deleted_at IS NULL
+    ` + projectClause
+}
+
+func matchesActivityPath(display, recorded, search string, fold func(string) string) bool {
+	if strings.Contains(fold(recorded), search) {
+		return true
+	}
+	if IsWindowsAbsolutePath(display) {
+		search = strings.ReplaceAll(search, `\`, "/")
+	}
+	return strings.Contains(fold(display), search)
+}
+
+// Keep the category scan outside the session and path lookups.
+const fileActivityCopyFrom = `tool_call_files tc CROSS JOIN sessions s INDEXED BY idx_sessions_file_activity ON s.id = tc.session_id`
+
+const toolCallFilesProjectReady = `(` + toolCallFilesReady + `
+    AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_session_category'))`
+
+func fileActivityCopyFromAndFilters(p RecentFileActivityParams, b *QueryBuilder) (from, filters string) {
+	if strings.TrimSpace(p.Project) != "" {
+		from = `sessions s
+  CROSS JOIN tool_calls tc_idx INDEXED BY idx_tool_calls_session_category
+    ON tc_idx.session_id = s.id AND ` + fileActivityCategoryClause("tc_idx", p, b) + `
+  CROSS JOIN tool_call_files tc
+    ON tc.tool_call_id = tc_idx.id`
+		projectClause := ""
+		if pred := b.ProjectPredicate("s.project", p.Project, true); pred != "" {
+			projectClause = "AND " + pred
+		}
+		filters = `WHERE tc.file_path <> ''
+    AND s.deleted_at IS NULL
+    ` + projectClause
+		return from, filters
+	}
+	return fileActivityCopyFrom, fileActivityFilters(p, b)
+}
+
+// ResolveActivityPaths emits all spellings of each matching file that can
+// appear on the requested page, so the ranking join excludes later arrivals.
+func ResolveActivityPaths(ctx context.Context, p RecentFileActivityParams, dialect QueryDialect,
+	query func(context.Context, string, ...any) (*sql.Rows, error),
+	add func(project, cwd, recorded, resolved, display string) error,
+) error {
+	b := NewQueryBuilder(dialect, 0)
+	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
+	var filters string
+	selectClause, groupBy := "SELECT DISTINCT s.project, COALESCE(s.cwd, ''), tc.file_path", ""
+	if dialect.fileActivityCopy {
+		from, filters = fileActivityCopyFromAndFilters(p, b)
+		selectClause = "SELECT s.project, COALESCE(s.cwd, ''), tc.file_path, COALESCE(MAX(" + dialect.instant("tc.timestamp") + "), '')"
+		groupBy = "\n\t  GROUP BY 1, 2, 3"
+	} else {
+		filters = fileActivityFilters(p, b)
+	}
+	rows, err := query(ctx, selectClause+" FROM "+from+" "+filters+groupBy, b.Args()...)
+	if err != nil {
+		return fmt.Errorf("querying recorded paths: %w", err)
+	}
+	defer rows.Close()
+	type pair struct{ project, cwd, recorded, key, display string }
+	var pairs []pair
+	type fileKey struct{ project, path string }
+	matched, fileNewest := make(map[fileKey]bool), make(map[fileKey]string)
+	// Local archives follow textmatch's rule; the mirrors ignore letter case only.
+	fold := foldFilePath
+	if dialect.name == "sqlite" {
+		fold = textmatch.Fold
+	}
+	search := fold(p.Search)
+	for rows.Next() {
+		var project, cwd, recorded, newest string
+		if dialect.fileActivityCopy {
+			err = rows.Scan(&project, &cwd, &recorded, &newest)
+		} else {
+			err = rows.Scan(&project, &cwd, &recorded)
+		}
+		if err != nil {
+			return err
+		}
+		key, display := recordedPathKey(recorded, cwd)
+		fk := fileKey{project, key}
+		pairs = append(pairs, pair{project, cwd, recorded, key, display})
+		fileNewest[fk] = max(fileNewest[fk], newest)
+		if matchesActivityPath(display, recorded, search, fold) {
+			matched[fk] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	cutoff := ""
+	if dialect.fileActivityCopy && p.Offset < len(matched)-p.Limit {
+		times := make([]string, 0, len(matched))
+		for fk := range matched {
+			times = append(times, fileNewest[fk])
+		}
+		slices.Sort(times)
+		cutoff = times[len(times)-(p.Offset+p.Limit+1)]
+	}
+	// Include every spelling of a matching file in counts and expanded calls.
+	for _, path := range pairs {
+		if fk := (fileKey{path.project, path.key}); matched[fk] && fileNewest[fk] >= cutoff {
+			if err := add(path.project, path.cwd, path.recorded, path.key, path.display); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// BuildRecentFileActivityQuery ranks calls by resolved key.
+func BuildRecentFileActivityQuery(p RecentFileActivityParams, b *QueryBuilder, paths string) string {
 	rowNumber, rowSuffix := "ROW_NUMBER()", ""
-	countExpr := "COUNT(*) OVER (PARTITION BY s.project, tc.file_path)"
+	countExpr := "COUNT(*) OVER (PARTITION BY tc.project, tc.path_key)"
 	sessionCountExpr := "COUNT(DISTINCT session_id)"
 	lastActivity, timestamp := "fp.last_activity_at", "r.timestamp"
 	if b.dialect.signedWindowCounts {
 		rowNumber, rowSuffix = "toInt64(row_number()", ")"
-		countExpr = "toInt64(count() OVER (PARTITION BY s.project, tc.file_path))"
+		countExpr = "toInt64(count() OVER (PARTITION BY tc.project, tc.path_key))"
 		sessionCountExpr = "toInt64(uniqExact(session_id))"
 	}
 	if b.dialect.fileActivityTimestamp != nil {
 		lastActivity, timestamp = b.dialect.fileActivityTimestamp(lastActivity), b.dialect.fileActivityTimestamp(timestamp)
 	}
-	query := `
-WITH ranked AS (
-  SELECT s.project AS project, tc.file_path AS file_path,
+	from := "tool_calls tc JOIN sessions s ON s.id = tc.session_id"
+	var filters string
+	message, pathJoin, afterPaths := "m", "INNER JOIN", ""
+	callKey, callJoin := "tc.id", "input_tc.id = r.call_key"
+	prefix, filePath := "WITH ", "tc.file_path"
+	if b.dialect.name == "sqlite" {
+		// Use unary + to prevent SQLite from probing tool_calls by filename alone.
+		prefix = `WITH paths(project, cwd, recorded, resolved, display) AS MATERIALIZED (
+  SELECT CAST(value ->> 0 AS TEXT), value ->> 1, CAST(value ->> 2 AS TEXT), value ->> 3, value ->> 4 FROM json_each(` + paths + `)
+), `
+		paths, filePath = "paths", "+tc.file_path"
+		if b.dialect.fileActivityCopy {
+			from, filters = fileActivityCopyFromAndFilters(p, b)
+			message, callKey, pathJoin = "tc", "tc.tool_call_id", "CROSS JOIN"
+		} else {
+			filters = fileActivityFilters(p, b)
+			// Probe message metadata only after filtering paths.
+			afterPaths = "\n  CROSS JOIN messages m" + analyticsMetadataHint + " ON m.session_id = tc.session_id AND m.id = tc.message_id"
+		}
+	} else {
+		from = "tool_calls tc JOIN messages m ON m.session_id = tc.session_id AND m.ordinal = tc.message_ordinal JOIN sessions s ON s.id = tc.session_id"
+		filters = fileActivityFilters(p, b)
+		callKey = "tc.session_id"
+		callJoin = "input_tc.session_id = r.session_id AND input_tc.message_ordinal = r.ordinal AND input_tc.call_index = r.call_index"
+	}
+	limitPH, offsetPH, capPH := b.Add(p.Limit+1), b.Add(p.Offset), b.Add(p.MaxCallsPerFile)
+	query := prefix + `activity AS (
+  SELECT s.project AS project, paths.resolved AS path_key, paths.display AS file_path,
          tc.session_id AS session_id, tc.tool_name AS tool_name,
          tc.category AS category, tc.tool_use_id AS tool_use_id,
-         tc.call_index AS call_index, m.ordinal AS ordinal,
-         m.timestamp AS timestamp, ` + callKey + ` AS call_key,
+         tc.call_index AS call_index, ` + message + `.ordinal AS ordinal,
+         ` + message + `.timestamp AS timestamp, ` + callKey + ` AS call_key
+  FROM ` + from + `
+  ` + pathJoin + " " + paths + ` ON paths.project = s.project AND paths.cwd = COALESCE(s.cwd, '') AND paths.recorded = ` + filePath + afterPaths + `
+  ` + filters + `
+),
+ranked AS (
+  SELECT tc.*,
          ` + rowNumber + ` OVER (
-           PARTITION BY s.project, tc.file_path
-           ORDER BY ` + b.dialect.instant("m.timestamp") + ` DESC NULLS LAST, tc.session_id DESC,
-                    m.ordinal DESC, tc.call_index DESC)` + rowSuffix + ` AS rn,
+           PARTITION BY tc.project, tc.path_key
+           ORDER BY ` + b.dialect.instant("tc.timestamp") + ` DESC NULLS LAST, tc.session_id DESC,
+                    tc.ordinal DESC, tc.call_index DESC)` + rowSuffix + ` AS rn,
          ` + countExpr + ` AS call_count
-  FROM tool_calls tc
-  JOIN messages m ON ` + messageJoin + `
-  JOIN sessions s ON s.id = tc.session_id
-  WHERE ` + categoryClause + `
-    AND tc.file_path IS NOT NULL AND tc.file_path <> ''
-    AND s.deleted_at IS NULL
-    ` + projectClause + `
-    ` + searchClause + `
+  FROM activity tc
 ),
 session_counts AS (
-  SELECT project, file_path, ` + sessionCountExpr + ` AS session_count
+  SELECT project, path_key, ` + sessionCountExpr + ` AS session_count
   FROM ranked
-  GROUP BY project, file_path
+  GROUP BY project, path_key
 ),
 file_page AS (
-  SELECT latest.project AS project, latest.file_path AS file_path,
-         latest.call_count AS call_count, sc.session_count AS session_count,
-         latest.timestamp AS last_activity_at,
-         latest.session_id AS last_session_id, latest.ordinal AS last_ordinal,
-         latest.call_index AS last_call_index
-  FROM ranked latest
-  JOIN session_counts sc ON sc.project = latest.project AND sc.file_path = latest.file_path
-  WHERE latest.rn = 1
+  SELECT tc.project AS project, tc.path_key AS path_key, tc.file_path AS file_path,
+         tc.call_count AS call_count, sc.session_count AS session_count,
+         tc.timestamp AS last_activity_at,
+         tc.session_id AS last_session_id, tc.ordinal AS last_ordinal,
+         tc.call_index AS last_call_index
+  FROM ranked tc
+  JOIN session_counts sc ON sc.project = tc.project AND sc.path_key = tc.path_key
+  WHERE tc.rn = 1
   ORDER BY ` + b.dialect.instant("last_activity_at") + ` DESC NULLS LAST, last_session_id DESC,
            last_ordinal DESC, last_call_index DESC, file_path DESC
   LIMIT ` + limitPH + ` OFFSET ` + offsetPH + `
@@ -255,7 +443,7 @@ SELECT fp.project, fp.file_path, fp.call_count, fp.session_count, ` + lastActivi
        fp.last_session_id, r.session_id, r.ordinal, r.tool_use_id,
        r.call_index, r.tool_name, r.category, ` + timestamp + `, input_tc.input_json
 FROM file_page fp
-JOIN ranked r ON r.project = fp.project AND r.file_path = fp.file_path
+JOIN ranked r ON r.project = fp.project AND r.path_key = fp.path_key
 JOIN tool_calls input_tc ON ` + callJoin + `
 WHERE r.rn <= ` + capPH + `
 ORDER BY ` + b.dialect.instant("fp.last_activity_at") + ` DESC NULLS LAST, fp.last_session_id DESC,

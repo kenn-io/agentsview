@@ -454,11 +454,16 @@ func fxFullToolOutput(dir, name string, storedBytes int64, previewLen int) (stri
 	if storedBytes <= int64(previewLen) {
 		return "", false
 	}
-	b, ok := fxReadRegularFile(dir, name, maxPersistedToolResultSize)
-	if !ok || !utf8.Valid(stringutil.SafeTruncate(b, maxPersistedToolResultSize)) || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
+	b, ok := fxReadRegularFile(dir, name, maxPersistedToolResultSize+utf8.UTFMax-1)
+	text := string(b)
+	if !ok || len(b) <= previewLen || (int64(len(b)) != storedBytes && len(b) < maxPersistedToolResultSize) {
 		return "", false
 	}
-	return markTruncatedPersistedToolResult(string(b)), true
+	marked := markTruncatedPersistedToolResult(text, maxPersistedToolResultSize)
+	if !utf8.ValidString(marked) {
+		return "", false
+	}
+	return marked, true
 }
 
 // fxCertChange is one id's certification state before an event changed it.

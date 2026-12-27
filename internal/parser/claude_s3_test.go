@@ -245,7 +245,7 @@ func BenchmarkClaudeS3SidecarMatching(b *testing.B) {
 				b.Cleanup(func() { listS3Objects = oldList })
 				b.ResetTimer()
 				for b.Loop() {
-					_ = s3PrefixScan(root, claudeS3Scanner())
+					_, _ = s3PrefixScan(root, claudeS3Scanner())
 				}
 			})
 		}
@@ -309,10 +309,13 @@ func TestClaudeS3SidecarMatcherMatchesLinearScan(t *testing.T) {
 		}
 		assert.Equal(t, original, listing)
 		scanner := claudeS3Scanner()
-		got := s3PrefixScan(root, scanner)
+		got, err := s3PrefixScan(root, scanner)
+		require.NoError(t, err)
 		scanner.Sidecars = func(all []S3Object) func(string) []S3Object {
 			return func(uri string) []S3Object { return linearClaudeSidecars(uri, all) }
 		}
-		assert.Equal(t, s3PrefixScan(root, scanner), got)
+		wantFiles, err := s3PrefixScan(root, scanner)
+		require.NoError(t, err)
+		assert.Equal(t, wantFiles, got)
 	}
 }

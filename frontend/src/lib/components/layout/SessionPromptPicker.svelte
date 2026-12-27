@@ -3,7 +3,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import type { Attachment } from "svelte/attachments";
-  import { IconButton, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
+  import { foldText, IconButton, Typeahead, type TypeaheadOption } from "@kenn-io/kit-ui";
   import { SessionsService, type DbMessage as Message } from "../../api/generated/index";
   import { ApiError, isAbortError } from "../../api/runtime.js";
   import { m } from "../../i18n/index.js";
@@ -66,7 +66,7 @@
               label: text.split("\n", 1)[0] || m.session_toc_empty_prompt(),
               meta: `#${formatNumber(index + 1)} · ${formatTimestamp(row.timestamp)}`,
             },
-            search: text.replace(/\s+/g, " ").toLowerCase(),
+            search: foldText(text.replace(/\s+/g, " ")),
           };
         })
         .reverse();
@@ -140,7 +140,7 @@
   });
 
   let matches = $derived.by(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = foldText(query).split(/\s+/).filter(Boolean);
     return words.length === 0
       ? shown
       : shown.filter((p) => words.every((word) => p.search.includes(word)));

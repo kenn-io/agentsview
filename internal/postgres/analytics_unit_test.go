@@ -211,3 +211,14 @@ func TestGetAnalyticsSummaryModelsFollowFilteredSessions(t *testing.T) {
 	require.NoError(t, err, "GetAnalyticsSummary")
 	assert.Equal(t, []string{"model-s1"}, resp.Models)
 }
+
+func TestGetAnalyticsSummaryConcentration(t *testing.T) {
+	t.Parallel()
+	store := &Store{pg: newAnalyticsProbeDB(t, &analyticsProbeState{})}
+	resp, err := store.GetAnalyticsSummary(t.Context(), db.AnalyticsFilter{
+		From: "2024-06-03", To: "2024-06-04", Timezone: "UTC",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "beta", resp.MostActive)
+	assert.InDelta(t, 0.667, resp.Concentration, 0)
+}

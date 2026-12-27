@@ -240,17 +240,8 @@ func (s *Analytics) getAnalyticsSummaryWithModelCounts(
 	}
 
 	if resp.TotalMessages > 0 {
-		counts := make([]int, 0, len(projects))
-		for _, count := range projects {
-			counts = append(counts, count)
-		}
-		sort.Sort(sort.Reverse(sort.IntSlice(counts)))
-		topSum := 0
-		for _, count := range counts[:min(3, len(counts))] {
-			topSum += count
-		}
 		resp.Concentration = math.Round(
-			float64(topSum)/float64(resp.TotalMessages)*1000,
+			float64(maxMsgs)/float64(resp.TotalMessages)*1000,
 		) / 1000
 	}
 	return resp, nil

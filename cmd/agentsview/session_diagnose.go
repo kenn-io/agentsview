@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/signals"
 )
@@ -187,6 +188,9 @@ func (out *sessionDiagnosis) readMessages(ctx context.Context, svc service.Sessi
 				if c.SubagentSessionID != "" && !linked[c.SubagentSessionID] {
 					out.ChildLinks = append(out.ChildLinks, diagnosisChildLink{new(m.Ordinal), c.ToolName, c.SubagentSessionID})
 					linked[c.SubagentSessionID] = true
+				}
+				if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+					continue
 				}
 				if c.ResultContentLength > 0 {
 					out.LargeResults = append(out.LargeResults, diagnosisTool{m.Ordinal, c.ToolName, c.ResultContentLength, c.SubagentSessionID})

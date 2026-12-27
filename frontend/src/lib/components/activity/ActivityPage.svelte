@@ -645,7 +645,6 @@
         <ActivityInsight
           dateFrom={insightFrom}
           dateTo={insightTo}
-          timezone={activity.timezone}
         />
       </Card>
     {/if}

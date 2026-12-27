@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	stdsync "sync"
 	"testing"
 	"time"
@@ -580,4 +581,91 @@ func TestArchiveSourceSessionRefreshReportsRequiredCommand(t *testing.T) {
 	after, err := backend.Get(t.Context(), id)
 	require.NoError(t, err)
 	assert.Equal(t, before, after)
+}
+
+func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
+	isolateDirectCLISources(t)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "access denied", http.StatusForbidden)
+	}))
+	t.Cleanup(remote.Close)
+	t.Setenv("AWS_S3_ENDPOINT", remote.URL)
+	t.Setenv("AWS_ACCESS_KEY_ID", "test-key")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test-secret")
+	t.Setenv("AWS_REGION", "us-east-1")
+	for _, mode := range []string{"direct", "worker", "missing archive", "folder", "fanout"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			cfg := testConfigWithClaudeFixture(t)
+			cfg.AgentDirs[parser.AgentClaude] = append(cfg.AgentDirs[parser.AgentClaude], "s3://bucket/sessions")
+			cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
+			database, lock := openTestWriteDB(t, cfg)
+			var err error
+			if mode != "direct" && mode != "worker" {
+				cfg.ArchiveSources[0].Repository = filepath.Join(t.TempDir(), "missing")
+				switch mode {
+				case "folder":
+					_, err = runLocalAndArtifactFolderSync(ctx, cfg, database, SyncConfig{Target: t.TempDir()})
+				case "fanout":
+					_, err = runLocalSyncWithRebuild(ctx, cfg, database, false, nil,
+						func() (sync.RebuildOptions, sync.RebuildCleanup, error) { return sync.RebuildOptions{}, nil, nil },
+						func(bool, bool) error { return nil })
+				default:
+					_, err = runLocalSync(ctx, cfg, database, false)
+				}
+				if mode != "missing archive" {
+					require.ErrorContains(t, err, "missing")
+				}
+				require.ErrorContains(t, err, "s3://bucket/sessions")
+				return
+			}
+			if mode == "direct" {
+				_, err = runLocalSync(ctx, cfg, database, false)
+			} else {
+				engine := sync.NewEngine(ctx, database, localSyncEngineConfig(cfg))
+				t.Cleanup(engine.Close)
+				attached, setupErr := archivesource.NewManager(ctx, cfg, database, engine, nil)
+				require.NoError(t, setupErr)
+				t.Cleanup(attached.Close)
+				defer stubLaunchSyncWorker(t, func(ctx context.Context, c config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+					var wire bytes.Buffer
+					workerErr := runSyncWorkerContext(ctx, c, request, &wire)
+					result, readErr := readWorkerResult(&wire, nil)
+					require.NoError(t, readErr)
+					require.Equal(t, "ok", result.Status)
+					return result, workerErr
+				})()
+				runner := withAttachedSources(attached, func(ctx context.Context, _ func(sync.Progress)) (sync.SyncStats, error) {
+					stats, _, err := runForegroundWorkerSyncPass(ctx, ctx, cfg, engine, database, lock, nil)
+					return stats, err
+				})
+				stats, runErr := runner(ctx, nil)
+				require.NoError(t, runErr)
+				require.True(t, stats.ProcessingComplete())
+				require.ErrorContains(t, stats.S3ListingError(), "s3://bucket/sessions")
+				require.Contains(t, strings.Join(stats.Warnings, " "), "s3://bucket/sessions")
+			}
+			if mode == "direct" {
+				require.ErrorContains(t, err, "s3://bucket/sessions")
+			}
+			messages, err := database.GetAllMessages(ctx, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~saved")
+			require.NoError(t, err)
+			require.Len(t, messages, 1)
+		})
+	}
+}
+
+func TestLocalFolderListingSummary(t *testing.T) {
+	isolateDirectCLISources(t)
+	t.Setenv("AWS_S3_ENDPOINT", "invalid://example.com")
+	cfg := testConfigWithClaudeFixture(t)
+	cfg.AgentDirs[parser.AgentClaude] = append(cfg.AgentDirs[parser.AgentClaude], "s3://bucket/sessions")
+	database, _ := openTestWriteDB(t, cfg)
+	var err error
+	out := captureStdout(t, func() {
+		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, SyncConfig{Target: t.TempDir()})
+	})
+	assert.Contains(t, out, "Sync incomplete: 3 sessions synced")
+	require.ErrorContains(t, err, "s3://bucket/sessions")
+	require.ErrorAs(t, err, new(sync.ListingError))
 }

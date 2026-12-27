@@ -515,6 +515,36 @@ func TestCodexProviderPlansForkWithReplayParent(t *testing.T) {
 		"only the primary child transcript may extend the generation")
 }
 
+// Hosted parsing needs the ancestor that holds a fork's usage base, and
+// nothing above it.
+func TestCodexProviderPlansForkWithUsageBaseAncestor(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "sessions")
+	const childID = "22222222-2222-4222-8222-222222222222"
+	const parentID = "11111111-1111-4111-8111-111111111111"
+	const grandID = "33333333-3333-4333-8333-333333333333"
+	const greatID = "44444444-4444-4444-8444-444444444444"
+	meta := func(id, parent string) string {
+		return `{"type":"session_meta","payload":{"id":"` + id + `","forked_from_id":"` + parent + `","history_base":{"thread_id":"` + grandID + `","end_byte_offset":10}}}` + "\n"
+	}
+	writeCodexProviderSession(t, root, greatID, "great task")
+	grandPath := canonicalRawCaptureTestPath(t, writeCodexProviderSessionContent(t, root, grandID, meta(grandID, greatID)))
+	parentPath := canonicalRawCaptureTestPath(t, writeCodexProviderSessionContent(t, root, parentID, meta(parentID, grandID)))
+	childPath := canonicalRawCaptureTestPath(t, writeCodexProviderSessionContent(t, root, childID, meta(childID, parentID)))
+	provider, ok := NewProvider(AgentCodex, ProviderConfig{Roots: []string{root}})
+	require.True(t, ok)
+
+	plan, supported, err := ResolveRawCapturePlan(t.Context(), provider, requireCodexProviderSource(t, provider, childID))
+
+	require.NoError(t, err)
+	require.True(t, supported)
+	var got []string
+	for _, entry := range plan.Entries {
+		got = append(got, entry.LocalPath)
+	}
+	assert.ElementsMatch(t, []string{childPath, parentPath, grandPath}, got)
+}
+
 func TestCodexProviderPlansForkCaptureWithoutReplayParent(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "sessions")

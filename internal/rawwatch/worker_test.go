@@ -2,6 +2,8 @@ package rawwatch
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -547,4 +549,99 @@ func TestWorkerAuditSkipsMissingProviderRootAndContinues(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, ok)
+}
+
+func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, parser.GooseDBName)
+	writer, err := sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	_, err = writer.ExecContext(
+		t.Context(),
+		`PRAGMA journal_mode=WAL; CREATE TABLE items(value TEXT); INSERT INTO items VALUES ('first');`,
+	)
+	require.NoError(t, err)
+	require.NoError(t, writer.Close())
+
+	store, err := rawcheckpoint.Open(
+		t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"),
+	)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	require.NoError(t, store.SetDevice(t.Context(), "device-a"))
+
+	provider, ok := parser.NewProvider(
+		parser.AgentGoose, parser.ProviderConfig{Roots: []string{root}},
+	)
+	require.True(t, ok)
+	capturer := rawcapture.New(store)
+	auditor := NewAuditor(store, capturer, 16)
+	t.Cleanup(auditor.Close)
+	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, nil)
+
+	require.NoError(t, worker.AuditAll(t.Context()))
+	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentGoose, root)
+	require.NoError(t, err)
+	identity := rawcheckpoint.SourceIdentity{
+		Provider:         parser.AgentGoose,
+		ConfiguredRootID: configured.ID,
+		SourceKey:        parser.GooseDBName,
+	}
+	captureBase := func() rawcheckpoint.CaptureBaseState {
+		t.Helper()
+		base, ok, err := store.CaptureBase(t.Context(), identity)
+		require.NoError(t, err)
+		require.True(t, ok)
+		return base
+	}
+	first := captureBase()
+	require.Equal(t, rawsync.ManifestSnapshot, first.Kind)
+	require.FileExists(t, dbPath+"-shm")
+
+	// 1. Reader-created -shm and empty -wal must not trigger a recopy.
+	require.NoError(t, worker.HandleBatch(
+		t.Context(),
+		syncpkg.WatchBatch{Paths: []string{dbPath + "-shm", dbPath + "-wal"}},
+	))
+	afterEmptyWAL := captureBase()
+	assert.Equal(t, first.ObservationRevision, afterEmptyWAL.ObservationRevision)
+
+	// 2. Removed helper files must not trigger a recopy while the DB remains.
+	for _, suffix := range []string{"-shm", "-wal"} {
+		if err := os.Remove(dbPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			require.NoError(t, err)
+		}
+	}
+	require.NoError(t, worker.HandleBatch(
+		t.Context(),
+		syncpkg.WatchBatch{Paths: []string{dbPath + "-shm", dbPath + "-wal"}},
+	))
+	afterMissingHelpers := captureBase()
+	assert.Equal(t, first.ObservationRevision, afterMissingHelpers.ObservationRevision)
+
+	// 3. A real write into -wal must advance both revision and capture ID.
+	writer, err = sql.Open("sqlite3", dbPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, writer.Close()) })
+	_, err = writer.ExecContext(
+		t.Context(),
+		`PRAGMA wal_autocheckpoint=0; INSERT INTO items VALUES ('second');`,
+	)
+	require.NoError(t, err)
+	require.NoError(t, worker.HandleBatch(
+		t.Context(), syncpkg.WatchBatch{Paths: []string{dbPath + "-wal"}},
+	))
+	afterWrite := captureBase()
+	assert.Greater(t, afterWrite.ObservationRevision, first.ObservationRevision)
+	assert.NotEqual(t, first.CaptureID, afterWrite.CaptureID)
+
+	// 4. Deleting the database while a stale -shm remains must tombstone it.
+	require.NoError(t, writer.Close())
+	require.NoError(t, os.Remove(dbPath))
+	require.NoError(t, os.WriteFile(dbPath+"-shm", []byte("stale"), 0o600))
+	require.NoError(t, worker.HandleBatch(
+		t.Context(), syncpkg.WatchBatch{Paths: []string{dbPath + "-shm"}},
+	))
+	deleted := captureBase()
+	assert.Equal(t, rawsync.ManifestTombstone, deleted.Kind)
 }
