@@ -81,8 +81,12 @@ export function splitHarnessFolds(text: string): { blocks: ContentSegment[]; tex
   if (folds.length === 0) return { blocks: [], text };
   let rest = text;
   for (const fold of [...folds].reverse()) rest = rest.slice(0, fold.start) + rest.slice(fold.end);
-  const request = rest.trim().replace(/^<user_request>\r?\n|\r?\n<\/user_request>$/g, "");
-  return { blocks: folds.map((fold) => fold.segment), text: request };
+  rest = rest.replace(/^\s*\n/, "").trimEnd();
+  // Only the t3_code_instructions layout wraps the request; Muse text may quote the tags.
+  if (folds[0]!.segment.label === T3_HEAD[0]) {
+    rest = rest.replace(/^<user_request>\r?\n|\r?\n<\/user_request>$/g, "");
+  }
+  return { blocks: folds.map((fold) => fold.segment), text: rest };
 }
 
 const SPACE_RE = /\s*/y;

@@ -150,7 +150,18 @@ describe("filterDisplayItemsByTranscriptMode", () => {
     ).toEqual([0, 3, 4]);
   });
 
-  it.each(["task_report", "hook_reply", "pull_request_update"])(
+  it("keeps a finished answer when a pull request update wakes the agent", () => {
+    expect(
+      ordinalsOf([
+        userMsg(0),
+        assistantMsg(1, "Opened PR 1"),
+        systemMsg(2, "pull_request_update", "delivered"),
+        assistantMsg(3, "Nothing to do"),
+      ]),
+    ).toEqual([0, 1, 2, 3]);
+  });
+
+  it.each(["task_report", "hook_reply"])(
     "keeps one turn across a %s card",
     (subtype) => {
       expect(

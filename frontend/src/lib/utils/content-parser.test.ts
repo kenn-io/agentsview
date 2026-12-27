@@ -7,6 +7,7 @@ import {
   enrichSegments,
   hasVisibleSegments,
   parseTypedPrompt,
+  splitHarnessFolds,
 } from "./content-parser.js";
 import type { DbMessage as Message, DbToolCall as ToolCall } from "../api/generated/index.js";
 
@@ -417,6 +418,13 @@ describe("parseContent - folded harness envelopes", () => {
     const text = `${instructions}\n\n${request("Fix it")}`;
     expect(parseContent(text, false, id, text.length, false)[0]?.type).toBe("text");
     expect(parseContent(text, false, id, text.length, true)[0]?.type).toBe("xml-fold");
+  });
+
+  it.each([
+    ["indentation", "    const a = 1;\n    const b = 2;"],
+    ["quoted request tags", request("quoted")],
+  ])("keeps %s in the text sent with Muse blocks", (_, typed) => {
+    expect(splitHarnessFolds(`${muse}\n\n${typed}\n`).text).toBe(typed);
   });
 
   it("folds nothing unless asked, as for assistant messages", () => {
