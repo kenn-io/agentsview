@@ -1238,6 +1238,8 @@ func TestMigrateLocalModel(t *testing.T) {
 		failFirst                bool
 	}{
 		{"active nomic", embedlocal.TextModel, sqlitevec.StateActive, false, true, true, false},
+		{"active nomic latest", "nomic-embed-text:latest", sqlitevec.StateActive, false, true, true, false},
+		{"active nomic v1.5", "nomic-embed-text:v1.5", sqlitevec.StateActive, false, true, true, false},
 		{"building nomic", embedlocal.TextModel, sqlitevec.StateBuilding, false, true, true, false},
 		{"installed nomic", "", "", true, true, true, false},
 		{"installed Nomic, first download fails", "", "", true, true, true, true},

@@ -804,7 +804,7 @@ func installLocalModel(ctx context.Context, idle *server.IdleTracker, model stri
 func needsLocalMigration(ctx context.Context, indexes ...*vector.Index) (bool, error) {
 	granite := false
 	for _, ix := range indexes {
-		nomic, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
+		nomic, err := ix.HasLiveModel(ctx, embedlocal.TextModel, "nomic-embed-text:latest", "nomic-embed-text:v1.5")
 		if err != nil || nomic {
 			return nomic, err
 		}
