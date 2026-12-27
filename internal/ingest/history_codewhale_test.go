@@ -71,11 +71,17 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 			want:  []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), user("rules"), note("n1"), user("p3")},
 		},
 		{
-			name:             "new messages that an older version appended by position",
+			name:  "moved-to-front prompt inside a short retained tail of a longer archive",
+			prior: []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), user("p3"), user("rules"), reply("Done.")},
+			fresh: []db.Message{user("rules"), user("p3"), reply("Done."), user("p4"), reply("Done."), note("n1"), user("p5")},
+			want:  []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), user("p3"), user("rules"), reply("Done."), user("p4"), reply("Done."), note("n1"), user("p5")},
+		},
+		{
+			name:             "an archived reply omitted from copies repeats at the same ordinal in older archive",
 			priorDataVersion: 284,
-			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), reply("a3"), user("p4")},
-			fresh:            []db.Message{user("p1"), user("p2"), note("n1"), user("p3"), reply("a3"), user("p4"), reply("a4")},
-			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3"), reply("a3"), user("p4"), reply("a4")},
+			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
+			fresh:            []db.Message{user("p1"), note("n1"), user("p3"), reply("Done.")},
+			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("Done.")},
 		},
 		{
 			name:             "an archived reply omitted from copies repeats at the same ordinal in current archive",
@@ -160,6 +166,14 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 			fresh:            []db.Message{user("p1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
 			want:             []db.Message{user("p1"), reply("a1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
 			wantUserCount:    2,
+		},
+		{
+			name:             "known checkpoint with only pre-earlier-checkpoint copies stays idempotent",
+			priorDataVersion: 285,
+			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3"), reply("a3"), note("n2"), user("p4")},
+			fresh:            []db.Message{user("p1"), user("p2"), note("n2"), user("p4"), reply("a4")},
+			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3"), reply("a3"), note("n2"), user("p4"), reply("a4")},
+			wantUserCount:    4,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

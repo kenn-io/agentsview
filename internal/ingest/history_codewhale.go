@@ -40,8 +40,6 @@ func reconcileCodeWhaleArchive(
 		return result, ctx.Err()
 	}
 	archived := prior.Messages
-	_, copies := db.ProjectSessionForStoragePolicy(candidate.Session, fresh[:checkpoint], options.ArchiveContent)
-	_, added := db.ProjectSessionForStoragePolicy(candidate.Session, fresh[checkpoint+1:], options.ArchiveContent)
 
 	summary := db.SanitizeUTF8(fresh[checkpoint].Content)
 	known := slices.IndexFunc(archived, func(m db.Message) bool {
@@ -51,9 +49,7 @@ func reconcileCodeWhaleArchive(
 	if known >= 0 {
 		merged = append(merged, fillCodeWhaleResults(archived[:known], fresh[:checkpoint])...)
 	} else {
-		if isLegacyCodeWhaleArchive(prior.Session, archived) {
-			archived = withoutAppendedRows(archived, added, checkpoint)
-		}
+		_, copies := db.ProjectSessionForStoragePolicy(candidate.Session, fresh[:checkpoint], options.ArchiveContent)
 		merged = append(merged, fillCodeWhaleResults(archived, fresh[:checkpoint])...)
 		merged = append(merged, fresh[unsyncedCopies(archived, copies):checkpoint]...)
 	}
@@ -89,18 +85,6 @@ func isCodeWhaleCheckpointFor(m db.Message, summary string) bool {
 	// as a user message ending with the provenance mark.
 	text, ok := strings.CutSuffix(m.Content, "\n"+parser.CodeWhaleCheckpointMark)
 	return ok && m.Role == "user" && text == summary
-}
-
-// isLegacyCodeWhaleArchive reports whether prior was written before AgentsView
-// recognized CodeWhale checkpoints and replaced compacted transcripts. Only
-// those archives could hold rows from after the checkpoint appended by ordinal.
-func isLegacyCodeWhaleArchive(session db.Session, archived []db.Message) bool {
-	if session.DataVersion <= 0 || session.DataVersion >= db.CodeWhaleCompactionDataVersion {
-		return false
-	}
-	return !slices.ContainsFunc(archived, func(m db.Message) bool {
-		return m.IsCompactBoundary
-	})
 }
 
 // codeWhaleRowKey identifies a row by its text. Saved messages have no ID.
@@ -209,7 +193,7 @@ func matchCodeWhaleTail(
 	cur []db.Message, curKeys []string,
 	copies []db.Message, copyKeys []string,
 ) (int, bool) {
-	if len(cur) == 0 {
+	if len(cur) == 0 || len(copies) == 0 {
 		return 0, false
 	}
 	bestFound := false
@@ -217,30 +201,33 @@ func matchCodeWhaleTail(
 	bestSkip := 0
 	bestEnd := 0
 	maxSkip := min(maxCodeWhaleMovedFront, len(copies))
+	tailBuf := make([]string, len(copies))
 	for skip := 0; skip <= maxSkip; skip++ {
 		movedPre, movedCur, ok := matchCodeWhaleMovedPrefix(pre, preKeys, cur, curKeys, copies, copyKeys, skip)
 		if !ok {
 			break
 		}
+		maxTailLen := len(copies) - skip
+		if maxTailLen == 0 {
+			continue
+		}
 
-		for tailStart := range cur {
+		tailLen := 0
+		for tailStart, c := range slices.Backward(cur) {
 			if isMovedIndex(movedCur, tailStart) {
 				continue
 			}
+			tailLen++
+			if tailLen > maxTailLen {
+				break
+			}
+			tailBuf[len(tailBuf)-tailLen] = curKeys[tailStart]
 			// A protected tail starts at the beginning of cur, at a user
 			// prompt, or right after a moved-to-front user message.
-			if tailStart > 0 && cur[tailStart].Role != "user" && !isMovedIndex(movedCur, tailStart-1) {
+			if tailStart > 0 && c.Role != "user" && !isMovedIndex(movedCur, tailStart-1) {
 				continue
 			}
-			var tailKeys []string
-			for j := tailStart; j < len(cur); j++ {
-				if !isMovedIndex(movedCur, j) {
-					tailKeys = append(tailKeys, curKeys[j])
-				}
-			}
-			if len(tailKeys) == 0 {
-				continue
-			}
+			tailKeys := tailBuf[len(tailBuf)-tailLen:]
 			for copyTailStart := skip; copyTailStart+len(tailKeys) <= len(copies); copyTailStart++ {
 				if !slices.Equal(copyKeys[copyTailStart:copyTailStart+len(tailKeys)], tailKeys) {
 					continue
@@ -383,25 +370,6 @@ func matchAllCodeWhaleUsersInOrder(
 	copies []db.Message, copyKeys []string,
 ) bool {
 	return greedyCodeWhaleUserMatches(rows, rowKeys, moved, copies, copyKeys) == len(copies)
-}
-
-// withoutAppendedRows drops rows at the end of an older-version archive that
-// were appended by ordinal from after the checkpoint. Because older sync wrote
-// only ordinals >= the prior archive length, any appended suffix must start
-// after the checkpoint and match the exact same ordinals in added.
-func withoutAppendedRows(archived, added []db.Message, checkpoint int) []db.Message {
-	base := checkpoint + 1
-	if len(archived) <= base || len(archived) > base+len(added) {
-		return archived
-	}
-	old := codeWhaleRowKeys(archived)
-	next := codeWhaleRowKeys(added)
-	for start := base; start < len(old); start++ {
-		if slices.Equal(old[start:], next[start-base:len(old)-base]) {
-			return archived[:start]
-		}
-	}
-	return archived
 }
 
 // fillCodeWhaleResults adds tool output that arrived after the last sync and

@@ -213,7 +213,7 @@ func TestCodeWhaleUpgradeFillsToolResultBeforePromptCheckpoint(t *testing.T) {
 	_, err = env.db.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
 		Session:         *storedSession,
 		Messages:        legacyMsgs,
-		DataVersion:     db.CodeWhaleCompactionDataVersion - 1,
+		DataVersion:     db.CurrentDataVersion() - 1,
 		ReplaceMessages: true,
 	}})
 	require.NoError(t, err)
