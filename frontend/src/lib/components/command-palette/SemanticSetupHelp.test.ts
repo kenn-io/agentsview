@@ -271,6 +271,23 @@ describe("SemanticSetupHelp", () => {
     unmount(component);
   });
 
+  it("says the search is unavailable while the model download is failing", async () => {
+    const reason =
+      "semantic search not available: the local model is missing; the AgentsView daemon downloads it";
+    const failing = idleStatus();
+    failing.setup!.error = "download failed";
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(failing);
+
+    const { component } = mountHelp(vi.fn(), reason);
+    await settle();
+
+    expect(text()).toContain("Search unavailable");
+    expect(text()).toContain(reason);
+    expect(text()).toContain("download failed");
+
+    unmount(component);
+  });
+
   it("shows a specific unavailable reason verbatim instead of the walkthrough", async () => {
     const reason =
       "vector serving is disabled for this daemon run: another process held " +

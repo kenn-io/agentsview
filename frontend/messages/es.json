@@ -3436,6 +3436,7 @@
   "meaning_off": "Desactivado",
   "meaning_on": "Activado",
   "meaning_on_server": "Activado · {server}",
+  "meaning_on_retry_pending": "Activado · reintento pendiente",
   "meaning_uses_ollama": "Usa Ollama al activar",
   "meaning_ollama": "Activado · Ollama",
   "meaning_turning_on": "Activando",

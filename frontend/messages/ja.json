@@ -3359,6 +3359,7 @@
   "meaning_off": "オフ",
   "meaning_on": "オン",
   "meaning_on_server": "オン · {server}",
+  "meaning_on_retry_pending": "オン · 再試行待ち",
   "meaning_uses_ollama": "有効にすると Ollama を使用します",
   "meaning_ollama": "オン · Ollama",
   "meaning_turning_on": "有効化中",

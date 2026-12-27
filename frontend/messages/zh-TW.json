@@ -3286,6 +3286,7 @@
   "meaning_off": "關閉",
   "meaning_on": "開啟",
   "meaning_on_server": "開啟 · {server}",
+  "meaning_on_retry_pending": "開啟 · 等待重試",
   "meaning_uses_ollama": "開啟後使用 Ollama",
   "meaning_ollama": "開啟 · Ollama",
   "meaning_turning_on": "正在開啟",

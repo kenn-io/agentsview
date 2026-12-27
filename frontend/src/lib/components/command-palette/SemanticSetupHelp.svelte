@@ -186,6 +186,10 @@ enabled = true`;
 </script>
 
 <div class="semantic-setup" role="alert">
+  {#if phase === "unconfigured" && setupStatus?.setup?.enabled && specificSearchDetail}
+    <strong>{m.command_palette_search_error()}</strong>
+    <span class="setup-text setup-reason">{specificSearchDetail}</span>
+  {/if}
   {#if setupStatus?.setup}
     <SearchByMeaningControl status={setupStatus} onchange={() => void probe()} />
   {/if}
@@ -276,6 +280,11 @@ enabled = true`;
 
   .setup-text {
     font-size: 12px;
+  }
+
+  /* Separates why the search returned nothing from the setup row below. */
+  .setup-reason {
+    margin-bottom: var(--space-4);
   }
 
   .setup-text.mono {
