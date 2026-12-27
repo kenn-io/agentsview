@@ -6,6 +6,8 @@
   import { collectSearchBlocks } from "../../search/block-text.js";
   import { groupFindResults, resultRows, type FindResultRow } from "../../search/results.js";
   import { formatTimestamp } from "../../utils/format.js";
+  import { systemBoundarySubtype } from "../../utils/messages.js";
+  import { systemBoundaryLabel } from "../system/SystemBoundaryCard.svelte";
   import { m } from "../../i18n/index.js";
 
   let activeIndex = $state(-1);
@@ -33,8 +35,10 @@
       bind:activeIndex ariaLabel={m.session_find_results_title()} onactivate={activate}>
       {#snippet row(result)}
         {#if result.kind === "group"}
+          {@const cardSubtype = systemBoundarySubtype(result.group.message)}
           <div class="result-group">
-            <span>{result.group.message.role === "tool" ? m.message_content_role_tool()
+            <span>{cardSubtype ? systemBoundaryLabel(cardSubtype)
+              : result.group.message.role === "tool" ? m.message_content_role_tool()
               : result.group.message.role === "user" ? m.message_content_role_user()
               : m.message_content_role_assistant()}</span>
             <time>{formatTimestamp(result.group.message.timestamp, ui.alwaysShowYear)}</time>
