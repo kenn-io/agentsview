@@ -19,7 +19,7 @@ import (
 var (
 	localEmbeddingEndpoint   = embedlocal.Endpoint
 	installLocalEmbeddings   = embedlocal.Install
-	errLocalModelMissing     = db.NewSemanticUnavailableError("the local model is missing; the AgentsView daemon downloads it")
+	errLocalModelMissing     = db.NewSemanticUnavailableError("the local model is missing; a local AgentsView daemon downloads it")
 	errLocalModelBusy        = db.NewSemanticUnavailableError("the local model is still being downloaded or checked")
 	localQueryInstallTimeout = 5 * time.Second
 )

@@ -2824,3 +2824,47 @@ func TestManualLocalModelRepair(t *testing.T) {
 		})
 	})
 }
+
+func TestStockOllamaKeepsServingDuringMigration(t *testing.T) {
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		t.Skip(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		setTestHome(t, t.TempDir())
+		t.Setenv("LLAMA_CACHE", t.TempDir())
+		dir := testDataDir(t)
+		writeTestConfig(t, dir, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n")
+		cfg, err := config.LoadReadOnly()
+		require.NoError(t, err)
+		assert.Equal(t, embedlocal.TextModel, cfg.Vector.Embeddings.Model)
+		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+		old := installLocalEmbeddings
+		defer func() { installLocalEmbeddings = old }()
+		attempts := 0
+		installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			if opts.Model != embedlocal.Granite30MModel {
+				return embedlocal.Installation{}, errors.New("not installed")
+			}
+			ok, err := opts.Confirm(ctx, 100)
+			if !ok {
+				return embedlocal.Installation{}, err
+			}
+			attempts++
+			if attempts == 1 {
+				return embedlocal.Installation{}, errors.New("offline")
+			}
+			return embedlocal.Installation{}, nil
+		}
+		owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, owner.Close()) }()
+		synctest.Wait()
+		assert.Equal(t, 1, attempts)
+		_, server, err := owner.cfg.Vector.Embeddings.Server("")
+		require.NoError(t, err)
+		assert.Equal(t, "http://localhost:11434/v1", server.Endpoint)
+		synctest.Sleep(2 * time.Minute)
+		synctest.Wait()
+		assert.Equal(t, 2, attempts)
+	})
+}

@@ -253,7 +253,7 @@ func TestReplicaHybridSearchLocalModelUnavailable(t *testing.T) {
 			_, err := opts.Confirm(ctx, 100)
 			return embedlocal.Installation{}, err
 		}
-		check(t, "the local model is missing")
+		check(t, "a local AgentsView daemon downloads it")
 	})
 	t.Run("blocked folder", func(t *testing.T) {
 		dir, err := embedlocal.DefaultDir()

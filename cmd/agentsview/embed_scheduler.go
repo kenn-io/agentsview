@@ -823,21 +823,24 @@ func migrateLocalModel(ctx context.Context, idle *server.IdleTracker, notify fun
 		log.Printf("search by meaning: check existing index: %v", err)
 		return
 	}
-	if !need {
-		return
+	if need && downloadGranite(ctx, idle, retryInterval) {
+		notify()
 	}
+}
+
+func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterval time.Duration) bool {
 	for err := installLocalModel(ctx, idle, embedlocal.Granite30MModel, false); err != nil; err = installLocalModel(ctx, idle, embedlocal.Granite30MModel, false) {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		log.Printf("search by meaning: migrate local model: %v", err)
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(retryInterval):
 		}
 	}
-	notify()
+	return true
 }
 
 // setupVectorServing acquires vectors.write.lock, opens vectors.db

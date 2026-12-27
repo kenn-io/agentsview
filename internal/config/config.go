@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json/jsontext"
@@ -3539,38 +3540,51 @@ func (c *Config) pushesVectors() (bool, error) {
 	return false, nil
 }
 
-// Keep explicit server choices, including the single "default" server
+// CanMigrateStockOllama excludes explicit choices, including the "default" server
 // written by embeddings switch. A manual index can't rebuild on its own.
-func (c *Config) migrateStockOllama() {
+func (c *Config) CanMigrateStockOllama() bool {
 	e := c.Vector.Embeddings
 	if !c.Vector.Enabled || c.DeploymentEmbeddings != nil || !isNomicModel(e.Model) || len(e.Servers) != 1 {
-		return
+		return false
 	}
 	name, server, err := e.Server("")
 	if err != nil || (name == "default" && e.DefaultServer == "") || server.API != "" || server.APIKeyFile != "" || server.APIKeyEnv != "" || server.validate(name, e.ModelContextTokens) != nil || server.OllamaCPUFallback || !IsLoopbackOllamaEndpoint(server.Endpoint) {
-		return
+		return false
 	}
 	u, err := url.Parse(server.Endpoint)
 	if err != nil || u.Scheme != "http" || strings.TrimSuffix(u.Path, "/") != "/v1" {
-		return
+		return false
 	}
 	if e.Dimension != 768 || e.RequestDimensions || e.InputSuffix != "" ||
 		(e.QueryPrefix != "" && e.QueryPrefix != nomicQueryPrefix) || (e.DocumentPrefix != "" && e.DocumentPrefix != nomicDocumentPrefix) ||
 		(e.MaxInputChars != 8192 && e.MaxInputChars != nomicMaxInputChars) ||
 		(e.ModelContextTokens != 0 && e.ModelContextTokens != nomicModelContextTokens && e.ModelContextTokens != 32000) {
-		return
+		return false
 	}
 	auto := c.Vector.Embed
 	backstop, err := ParseBackstopInterval(auto.BackstopInterval)
 	if err != nil || (!auto.RunAfterSyncEnabled() && backstop == 0) {
-		return
+		return false
 	}
 	if _, err := embedassets.CurrentBundle(); err != nil {
+		return false
+	}
+	pushes, err := c.pushesVectors()
+	return err == nil && !pushes
+}
+
+var inspectMigrationModel = embedlocal.Inspect
+
+func (c *Config) migrateStockOllama() {
+	if !c.CanMigrateStockOllama() {
 		return
 	}
-	if pushes, err := c.pushesVectors(); err != nil || pushes {
+	status, err := inspectMigrationModel(context.Background(), embedlocal.Options{Model: defaultModel, SkipOllama: true})
+	if err != nil || status.DownloadBytes != 0 {
 		return
 	}
+	e := c.Vector.Embeddings
+	name := e.ResolvedDefaultServer()
 	info, _ := embedlocal.TextInfoFor(defaultModel)
 	c.Vector.Embeddings = VectorEmbeddingsConfig{Model: defaultModel, Dimension: info.Dimensions, MaxInputChars: graniteMaxInputChars, ModelContextTokens: info.MaxTokens, QueryPrefix: info.QueryPrefix, DocumentPrefix: info.DocumentPrefix, DefaultServer: e.DefaultServer, Servers: normalizedEmbeddingsServers(map[string]VectorEmbeddingsServerConfig{name: {Local: true}}, toml.MetaData{})}
 }
