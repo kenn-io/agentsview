@@ -2409,7 +2409,7 @@
   "system_boundary_task_notification": "Tapşırıq bildirişi",
   "system_boundary_task_report": "Tapşırıq hesabatı",
   "system_boundary_pull_request_update": "Pull request yeniləməsi",
-  "system_boundary_scheduled_prompt": "Planlaşdırılmış prompt",
+  "system_boundary_scheduled_prompt": "Planlaşdırılmış sorğu",
   "system_boundary_stop_hook": "Dayandırma hadisəsi emalçısının rəyi",
   "system_boundary_hook_success": "Hook çıxışı",
   "system_boundary_stop_hook_summary": "Dayandırma hook-larının xülasəsi",

@@ -1,5 +1,5 @@
-// T3 Code writes task reports and the like into user turns. Later ones show as
-// cards. Only the page's copy changes, so the archive still counts user messages.
+// T3 Code and Codex write notices into user turns. Those after the first prompt
+// show as cards. Only the page's copy changes; archive counts stay the same.
 import type { DbMessage as Message } from "../api/generated/index.js";
 import { parseTypedPrompt, splitHarnessFolds } from "./content-parser.js";
 import { isPromptMessage } from "./messages.js";

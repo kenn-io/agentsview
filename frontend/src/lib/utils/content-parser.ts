@@ -73,8 +73,8 @@ function foldedXmlMatches(text: string): Match[] {
 }
 
 /**
- * Separates T3 Code's instruction blocks from the message they wrap. Text
- * without them comes back unchanged.
+ * Separates T3 Code's instruction blocks from the message sent with them.
+ * Text without them comes back unchanged.
  */
 export function splitHarnessFolds(text: string): { blocks: ContentSegment[]; text: string } {
   const folds = foldedXmlMatches(text);
