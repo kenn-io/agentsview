@@ -696,8 +696,7 @@ func (a searcherAdapter) ResolveMessageUnits(
 // translateSearchError maps vector.Index.Search's error taxonomy to
 // server-facing sentinels. ErrNoActiveGeneration and BuildingError both
 // mean nothing is queryable yet, so they map to db.ErrSemanticUnavailable
-// (ErrNoActiveGeneration needs no extra cause text: db.ErrSemanticUnavailable's
-// own message already is the "run the build" remediation).
+// with a reason that distinguishes an unbuilt index from a disabled one.
 // ErrMirrorVersionMismatch (a read-only vectors.db written by an
 // incompatible mirror schema version) also maps to
 // db.ErrSemanticUnavailable, carrying the sentinel's rebuild-required
@@ -715,7 +714,7 @@ func translateSearchError(err error) error {
 	case errors.Is(err, vector.ErrMirrorVersionMismatch):
 		return db.NewSemanticUnavailableError(err.Error())
 	case errors.Is(err, vector.ErrNoActiveGeneration):
-		return db.ErrSemanticUnavailable
+		return db.NewSemanticUnavailableError("the search index has not been built yet; `agentsview index embeddings build` builds it")
 	case errors.Is(err, errLocalModelMissing):
 		return errLocalModelMissing
 	case errors.Is(err, errLocalModelBusy):

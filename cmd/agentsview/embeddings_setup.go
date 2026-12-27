@@ -329,15 +329,6 @@ func (v *liveVectorServing) startSchedulers() {
 }
 
 func (v *liveVectorServing) startModelMaintenance() {
-	// Keep the active Ollama encoder and index together until the next start.
-	if v.cfg.CanMigrateStockOllama() {
-		v.repairDone = make(chan struct{})
-		go func() {
-			defer close(v.repairDone)
-			downloadGranite(v.ctx, v.idle, time.Minute)
-		}()
-		return
-	}
 	embeddings := v.cfg.Vector.Embeddings
 	_, deployment, err := embeddings.Server("")
 	if err != nil || deployment.Endpoint != "" {

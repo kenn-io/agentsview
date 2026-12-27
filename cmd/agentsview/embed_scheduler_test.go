@@ -32,6 +32,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
+	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -1044,6 +1045,24 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 		"a version-mismatched index must surface the semantic-unavailable taxonomy")
 	assert.Contains(t, err.Error(), "embeddings build",
 		"the error must tell the user to rebuild the index")
+}
+
+func TestHybridFallbackBeforeFirstBuild(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	cfg := vectorTestConfig(dir)
+	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ix.Close()) })
+	database.SetVectorSearcher(newSearcherAdapter(ix, fakePushEncoder(), generationSpace(kitvec.Generation{Model: "test", Dimensions: 4})))
+
+	page, err := service.NewDirectBackend(database, nil).SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "needle", Mode: "hybrid", KeywordFallback: true})
+	require.NoError(t, err)
+	assert.Equal(t, "hybrid_keyword", page.EffectiveMode)
+	assert.Contains(t, page.Note, "not been built")
+	assert.Contains(t, page.Note, "agentsview index embeddings build")
+	assert.NotContains(t, page.Note, "Turn on")
 }
 
 func TestSearcherAdapterStaleIndexSuggestsAutomaticRebuild(t *testing.T) {
@@ -2827,7 +2846,7 @@ func TestManualLocalModelRepair(t *testing.T) {
 	})
 }
 
-func TestStockOllamaKeepsServingDuringMigration(t *testing.T) {
+func TestStockOllamaMigratesWithoutRestart(t *testing.T) {
 	if _, err := embedassets.CurrentBundle(); err != nil {
 		t.Skip(err)
 	}
@@ -2838,7 +2857,6 @@ func TestStockOllamaKeepsServingDuringMigration(t *testing.T) {
 		writeTestConfig(t, dir, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n")
 		cfg, err := config.LoadReadOnly()
 		require.NoError(t, err)
-		assert.Equal(t, embedlocal.TextModel, cfg.Vector.Embeddings.Model)
 		database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
 		old := installLocalEmbeddings
 		defer func() { installLocalEmbeddings = old }()
@@ -2862,11 +2880,12 @@ func TestStockOllamaKeepsServingDuringMigration(t *testing.T) {
 		defer func() { require.NoError(t, owner.Close()) }()
 		synctest.Wait()
 		assert.Equal(t, 1, attempts)
-		_, server, err := owner.cfg.Vector.Embeddings.Server("")
-		require.NoError(t, err)
-		assert.Equal(t, "http://localhost:11434/v1", server.Endpoint)
-		synctest.Sleep(2 * time.Minute)
+		synctest.Sleep(time.Minute)
 		synctest.Wait()
 		assert.Equal(t, 2, attempts)
+		assert.Equal(t, embedlocal.Granite30MModel, owner.cfg.Vector.Embeddings.Model)
+		_, server, err := owner.cfg.Vector.Embeddings.Server("")
+		require.NoError(t, err)
+		assert.True(t, server.Local)
 	})
 }
