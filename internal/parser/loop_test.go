@@ -152,6 +152,7 @@ func TestDeepJSONInsideStrings(t *testing.T) {
 	deep := strings.Repeat("[", n) + strings.Repeat("]", n)
 	quoted := `"` + deep + `"`
 	t.Run("Muse", func(t *testing.T) {
+		t.Parallel()
 		path := createTestFile(t, "session.jsonl", `{"retained_frame":{},"children":[{"record_json":`+quoted+`}]}`)
 		log, err := readMuseLog(t.Context(), path, 0)
 		require.NoError(t, err)
@@ -160,6 +161,7 @@ func TestDeepJSONInsideStrings(t *testing.T) {
 		assert.Equal(t, quoted, call.InputJSON)
 	})
 	t.Run("Kimi", func(t *testing.T) {
+		t.Parallel()
 		path := writeKimiWireJSONL(t, "project", "session", []string{
 			`{"type":"turn.prompt","input":[{"type":"text","text":"start"}]}`,
 			`{"type":"context.append_loop_event","event":{"type":"tool.call","name":"Glob","toolCallId":"c1","args":` + quoted + `}}`,
@@ -171,6 +173,7 @@ func TestDeepJSONInsideStrings(t *testing.T) {
 		assert.Equal(t, quoted, msgs[1].ToolCalls[0].InputJSON)
 	})
 	t.Run("Grok", func(t *testing.T) {
+		t.Parallel()
 		assert.Empty(t, grokSubagentIDFromResult(deep))
 	})
 }
@@ -179,6 +182,7 @@ func TestDeepTranscriptLines(t *testing.T) {
 	t.Parallel()
 	deep := strings.Repeat("[", nestingCheckBytes+1)
 	t.Run("Codex metadata", func(t *testing.T) {
+		t.Parallel()
 		content := testjsonl.JoinJSONL(deep, testjsonl.CodexForkedSessionMetaJSON("child", "parent", "/tmp", "codex_exec", tsEarly))
 		path := createTestFile(t, "child.jsonl", content)
 		parent, ok := CodexReplayParentID(path)
@@ -190,6 +194,7 @@ func TestDeepTranscriptLines(t *testing.T) {
 		assert.Equal(t, "title", titles["child"])
 	})
 	t.Run("Gemini", func(t *testing.T) {
+		t.Parallel()
 		content := testjsonl.JoinJSONL(deep, `{"sessionId":"test"}`, `{"type":"user","content":"before"}`, deep, `{"type":"user","content":"after"}`)
 		assert.Equal(t, "test", GeminiSessionID([]byte(content)))
 		path := createTestFile(t, "test.jsonl", content)
@@ -200,6 +205,7 @@ func TestDeepTranscriptLines(t *testing.T) {
 		assert.Equal(t, "after", msgs[1].Content)
 	})
 	t.Run("Cursor", func(t *testing.T) {
+		t.Parallel()
 		content := testjsonl.JoinJSONL(deep, `{"role":"user","message":{"content":"before"}}`, deep, `{"role":"user","message":{"content":"after"}}`)
 		session, msgs := parseCursorTestFile(t, createTestFile(t, "test.jsonl", content))
 		require.NotNil(t, session)
@@ -208,6 +214,7 @@ func TestDeepTranscriptLines(t *testing.T) {
 		assert.Equal(t, "after", msgs[1].Content)
 	})
 	t.Run("Tau", func(t *testing.T) {
+		t.Parallel()
 		lines := tauBaseEntries()
 		result := parseTauTestSource(t, "test.jsonl", tauLines(lines[0], lines[2], deep, lines[3]))
 		assert.Equal(t, 1, result.Session.MalformedLines)
@@ -215,6 +222,7 @@ func TestDeepTranscriptLines(t *testing.T) {
 		assert.Contains(t, result.Messages[1].Content, "answer")
 	})
 	t.Run("Antigravity", func(t *testing.T) {
+		t.Parallel()
 		content := testjsonl.JoinJSONL(`{"source":"USER_EXPLICIT","type":"USER_INPUT","content":"before"}`, deep, `{"source":"USER_EXPLICIT","type":"USER_INPUT","content":"after"}`)
 		path := createTestFile(t, "test.jsonl", content)
 		session, msgs, err := parseAntigravityBrainTranscriptSession(path, "test", "proj", "local")
