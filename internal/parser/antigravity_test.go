@@ -4691,6 +4691,7 @@ func TestAntigravityFirstMessage(t *testing.T) {
 		{"quoted closing tag", prefix + "Explain </user_request> here</user_request><runtime_info>context</runtime_info>", "Explain </user_request> here"},
 		{"quoted envelope", "Explain " + complete, "Explain " + complete},
 		{"sender note", prefix + note + "\r\n\r\n  Request</user_request>", "Request"},
+		{"sender note only", prefix + note + "\r\n  </user_request>", note},
 		{"instructions then request and prose", complete + " Explain this", complete + " Explain this"},
 		{"request then instructions and prose", pasted, pasted},
 		{"incomplete", prefix + "Request", prefix + "Request"},
