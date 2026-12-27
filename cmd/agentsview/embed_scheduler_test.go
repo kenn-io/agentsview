@@ -954,7 +954,7 @@ func TestTranslateSearchErrorMapsVectorErrorsToSemanticUnavailable(t *testing.T)
 		installErr := queryInstallError(t.Context(), errors.New("install lock failed"))
 		for _, cause := range []error{discoveryErr, installErr} {
 			got := translateSearchError(&vector.QueryEncodeError{Err: cause})
-			assert.ErrorIs(t, got, db.ErrSemanticTransient)
+			require.ErrorIs(t, got, db.ErrSemanticTransient)
 			assert.ErrorIs(t, got, cause)
 		}
 	})
