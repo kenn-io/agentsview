@@ -18512,6 +18512,13 @@ func TestRestartedEngineCodexIndexRenameNotMaskedByStatDigest(t *testing.T) {
 	}
 }
 
+// A stored Claude session the current parser no longer derives from its
+// transcript (e.g. a fork branch an older parser split out) makes the
+// path map to multiple DB sessions, so GetSessionForIncremental declines
+// and every append full-parses the whole file, forever — re-parsing can
+// never re-emit the stale ID. A complete full parse must mark such rows
+// source-missing so the incremental path recovers. A later parse that re-emits
+// the ID clears that source state.
 func TestClaudeDuplicateForkUpgrade(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -18575,13 +18582,6 @@ func TestClaudeDuplicateForkUpgrade(t *testing.T) {
 	assertMessageContent(t, reopened, fork.ID, "one", "two", "three", "four")
 }
 
-// A stored Claude session the current parser no longer derives from its
-// transcript (e.g. a fork branch an older parser split out) makes the
-// path map to multiple DB sessions, so GetSessionForIncremental declines
-// and every append full-parses the whole file, forever — re-parsing can
-// never re-emit the stale ID. A complete full parse must mark such rows
-// source-missing so the incremental path recovers. A later parse that re-emits
-// the ID clears that source state.
 func TestSyncAllMarksStaleClaudeForkSourceMissing(t *testing.T) {
 	t.Parallel()
 	env := setupTestEnv(t)
