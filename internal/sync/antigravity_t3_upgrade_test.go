@@ -1,6 +1,7 @@
 package sync_test
 
 import (
+	"bytes"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -23,6 +24,10 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "parser", "testdata", "data-version-corpus", "antigravity", rel))
 	require.NoError(t, err)
 
+	// A built-in automation prefix in the request shouldn't hide a T3 session.
+	const request = "Implement the following plan: Show the refund total on the receipt"
+	data = bytes.Replace(data, []byte("Show the refund total on the receipt"), []byte(request), 1)
+
 	for _, agent := range agents {
 		t.Run(string(agent), func(t *testing.T) {
 			t.Parallel()
@@ -35,6 +40,15 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			require.NoError(t, os.WriteFile(transcript, data, 0o600))
 
 			sessionID := string(agent) + ":" + id
+			assertListed := func(database *db.DB) {
+				t.Helper()
+				page, err := database.ListSessions(t.Context(), db.SessionFilter{Limit: 10, ExcludeAutomated: true})
+				require.NoError(t, err)
+				if assert.Len(t, page.Sessions, 1) {
+					assert.Equal(t, sessionID, page.Sessions[0].ID)
+					assert.Equal(t, new(request), page.Sessions[0].FirstMessage)
+				}
+			}
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
 			database, err := db.OpenIsolated(t.Context(), archivePath)
 			require.NoError(t, err)
@@ -43,6 +57,7 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			engine := sync.NewEngine(t.Context(), database, cfg)
 			t.Cleanup(engine.Close)
 			require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+			assertListed(database)
 			messages := fetchMessages(t, database, sessionID)
 			require.Len(t, messages, 1)
 			oldName := strings.ReplaceAll(messages[0].Content, "\n", " ")[:300] + "..."
@@ -53,7 +68,7 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			archive, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, archive.Close()) })
-			_, err = archive.ExecContext(t.Context(), "UPDATE sessions SET data_version = 286, first_message = ? WHERE id = ?", oldName, sessionID)
+			_, err = archive.ExecContext(t.Context(), "UPDATE sessions SET data_version = 286, is_automated = 0, first_message = ? WHERE id = ?", oldName, sessionID)
 			require.NoError(t, err)
 			_, err = archive.ExecContext(t.Context(), "PRAGMA user_version = 286")
 			require.NoError(t, err)
@@ -65,11 +80,8 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			upgraded := sync.NewEngine(t.Context(), reopened, cfg)
 			t.Cleanup(upgraded.Close)
 			require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced)
-			after, err := reopened.GetSessionFull(t.Context(), sessionID)
-			require.NoError(t, err)
-			require.NotNil(t, after)
 			assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), sessionID))
-			assert.Equal(t, new("Show the refund total on the receipt"), after.FirstMessage)
+			assertListed(reopened)
 		})
 	}
 }
