@@ -138,7 +138,7 @@ func TestSyncWorkerStartupRecovery(t *testing.T) {
 	}
 }
 
-func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
+func TestSyncWorkerLeavesMessageFTSRepairToDaemon(t *testing.T) {
 	for _, mode := range []string{"startup", "sync", "audit"} {
 		t.Run(mode, func(t *testing.T) {
 			cfg := testConfigWithClaudeFixture(t)
@@ -148,10 +148,12 @@ func TestSyncWorkerRepairsMessageFTSExceptAtStartup(t *testing.T) {
 			require.NoError(t, database.Close())
 			var out bytes.Buffer
 			require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: mode}, &out))
-			database, err = db.OpenReadOnly(t.Context(), cfg.DBPath)
+			database, err = db.OpenDaemonWithProgress(t.Context(), cfg.DBPath, cfg.ArchiveContent, nil)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, database.Close()) })
-			assert.Equal(t, mode != "startup", database.HasFTS(t.Context()))
+			require.False(t, database.HasFTS(t.Context()))
+			require.NoError(t, database.RepairMessageFTS(t.Context()))
+			assert.True(t, database.HasFTS(t.Context()))
 		})
 	}
 }
