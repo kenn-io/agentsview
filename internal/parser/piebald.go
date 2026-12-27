@@ -469,6 +469,7 @@ func splitPiebaldBranches(rows []piebaldMessageRow) []piebaldBranch {
 		path := []piebaldMessageRow{row}
 		current := row
 		for {
+			delete(rowByID, current.id)
 			kids := children[current.id]
 			if len(kids) == 0 {
 				break
@@ -507,15 +508,14 @@ func splitPiebaldBranches(rows []piebaldMessageRow) []piebaldBranch {
 		return path
 	}
 
-	mainRows := walk(roots[0], "")
-	total := len(mainRows)
-	for _, fork := range forkBranches {
-		total += len(fork.rows)
-	}
-	if total != len(rows) {
+	mainParent := ""
+	mainRows := walk(roots[0], mainParent)
+	if len(rowByID) != 0 { // The walk never reached these rows.
 		return []piebaldBranch{{rows: rows}}
 	}
-	return append([]piebaldBranch{{rows: mainRows}}, forkBranches...)
+	branches := []piebaldBranch{{rows: mainRows}}
+	branches = append(branches, forkBranches...)
+	return branches
 }
 
 func (m piebaldMessageRow) enabled() bool {
