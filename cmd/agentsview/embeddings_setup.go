@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -343,11 +344,27 @@ func (v *liveVectorServing) runSchedulers() {
 }
 
 func (v *liveVectorServing) migrateOllama() {
-	if !downloadGranite(v.ctx, v.idle, time.Minute, v.setRepairError) || !v.switchToGranite() {
+	if !v.downloadAndSwitch() {
 		close(v.repairDone)
 		return
 	}
 	v.repairLocalModel(embedlocal.Options{Model: embedlocal.Granite30MModel, SkipOllama: true})
+}
+
+// downloadAndSwitch retries until Granite has replaced Ollama search or the
+// daemon stops.
+func (v *liveVectorServing) downloadAndSwitch() bool {
+	for downloadGranite(v.ctx, v.idle, time.Minute, v.setRepairError) {
+		if v.switchToGranite() {
+			return true
+		}
+		select {
+		case <-v.ctx.Done():
+			return false
+		case <-time.After(time.Minute):
+		}
+	}
+	return false
 }
 
 func (v *liveVectorServing) switchToGranite() bool {
@@ -358,20 +375,42 @@ func (v *liveVectorServing) switchToGranite() bool {
 	defer release()
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	cfg, next, err := v.openGranite()
+	next, err := v.openGranite()
 	if err != nil {
-		log.Printf("search by meaning: switch to Granite: %v", err)
+		v.reportSwitchError(err)
 		return false
 	}
+	rebuildRecall := v.retireOllama()
+	v.serving = next
+	v.push.reconfigure(v.cfg)
+	v.runSchedulers()
+	next.Scheduler.Notify()
+	if rebuildRecall {
+		next.RecallScheduler.Notify()
+	}
+	return true
+}
+
+// reportSwitchError records a failed switch for Settings and search notes.
+// The caller holds v.mu.
+func (v *liveVectorServing) reportSwitchError(err error) {
+	log.Printf("search by meaning: switch to Granite: %v", err)
+	v.repairError, _, _ = strings.Cut("AgentsView couldn't switch to the built-in search model and will keep trying: "+err.Error(), "\n")
+}
+
+// retireOllama stops and closes the Ollama indexes. It reports whether Recall
+// was built, so a hand-built index gets rebuilt even with automatic Recall off.
+// The caller holds v.mu.
+func (v *liveVectorServing) retireOllama() bool {
 	v.stopBuilders()
+	generations, err := v.serving.recallManager.GenerationsWithoutEndpoint(v.ctx)
+	if err != nil {
+		log.Printf("search by meaning: read Recall index: %v", err)
+	}
 	if err := v.serving.closeIndexes(); err != nil {
 		log.Printf("search by meaning: close Ollama indexes: %v", err)
 	}
-	v.cfg, v.serving = cfg, next
-	v.push.reconfigure(cfg)
-	v.runSchedulers()
-	next.Scheduler.Notify()
-	return true
+	return slices.ContainsFunc(generations, func(g vector.GenerationInfo) bool { return g.State == "active" })
 }
 
 // pauseBuildsWhenFree waits out a manual server switch, which releases its
@@ -391,14 +430,14 @@ func (v *liveVectorServing) pauseBuildsWhenFree() (func(), error) {
 }
 
 // openGranite saves the Granite setup before opening it, so a later config load
-// can't return to Ollama. The caller holds v.mu.
-func (v *liveVectorServing) openGranite() (config.Config, vectorServing, error) {
-	cfg := v.cfg
-	if err := cfg.SaveInstalledGranite(); err != nil {
-		return cfg, vectorServing{}, err
+// can't return to Ollama. A retry only reopens. The caller holds v.mu.
+func (v *liveVectorServing) openGranite() (vectorServing, error) {
+	if v.cfg.CanMigrateStockOllama() {
+		if err := v.cfg.SaveInstalledGranite(); err != nil {
+			return vectorServing{}, err
+		}
 	}
-	next, err := openVectorServing(v.ctx, cfg, v.database, v.idle, v.serving.lock, true)
-	return cfg, next, err
+	return openVectorServing(v.ctx, v.cfg, v.database, v.idle, v.serving.lock, true)
 }
 
 // setRepairError records the last download attempt for Settings and search notes.
