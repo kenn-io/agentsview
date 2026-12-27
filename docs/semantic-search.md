@@ -70,9 +70,10 @@ supported NVIDIA machines, a GPU pack of up to about 825 MB. For stock Nomic
 recipes at Ollama’s default local address, the daemon keeps using Ollama while
 it downloads Granite. It switches on the next start after installation without
 editing the configuration file.
-It keeps Ollama on Intel Macs, with manual message indexing, when pushing vectors
-to a database, or when you chose a server with `embeddings switch`. Custom
-recipes keep their settings.
+It keeps Ollama on Intel Macs, with manual message indexing, or when you chose
+a server with `embeddings switch`. It also keeps Ollama if you configured a
+PostgreSQL or ClickHouse URL, even with `push_vectors = false`, so searches can
+still use the copy’s Nomic index. Custom recipes keep their settings.
 Granite 30M and untagged `nomic-embed-text` use automatic discovery without a
 server table. Tagged recipes such as `nomic-embed-text:latest` and
 `nomic-embed-text:v1.5` need a named server with `endpoint` or `local = true`.

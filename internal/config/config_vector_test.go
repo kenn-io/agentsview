@@ -1512,6 +1512,8 @@ func TestStockOllamaMigration(t *testing.T) {
 		{"custom limit", "nomic-embed-text", "dimension=768\nmax_input_chars=3000", "local", "", false},
 		{"automatic recall only", "nomic-embed-text", "dimension=768", "local", "[vector.embed]\nrun_after_sync=false\nbackstop_interval='off'\nrecall=true", false},
 		{"postgres", "nomic-embed-text", "dimension=768", "local", "[pg]\nurl='postgres://example/db'", false},
+		{"postgres reader", "nomic-embed-text", "dimension=768", "local", "[pg]\nurl='postgres://example/db'\npush_vectors=false", false},
+		{"clickhouse reader", "nomic-embed-text", "dimension=768", "local", "[clickhouse.archive]\nurl='clickhouse://example/db'\npush_vectors=false", false},
 		{"second", "nomic-embed-text", "dimension=768\ndefault_server='local'", "local", "[vector.embeddings.servers.second]\nendpoint='http://other:11434/v1'", false},
 		{"remote", "nomic-embed-text", "dimension=768", "local", "", false},
 		{"disabled", "nomic-embed-text", "dimension=768", "local", "", false},

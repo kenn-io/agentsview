@@ -3518,13 +3518,13 @@ func finalize(cfg *Config) error {
 	return cfg.validateSections()
 }
 
-func (c *Config) pushesVectors() (bool, error) {
+func (c *Config) hasReplicaTarget(requireVectorPush bool) (bool, error) {
 	pg, err := c.ResolvePGTargets()
 	if err != nil {
 		return false, err
 	}
 	for _, target := range pg {
-		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+		if target.Config.URL != "" && (!requireVectorPush || target.Config.PushVectorsEnabled()) {
 			return true, nil
 		}
 	}
@@ -3533,7 +3533,7 @@ func (c *Config) pushesVectors() (bool, error) {
 		return false, err
 	}
 	for _, target := range ch {
-		if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
+		if target.Config.URL != "" && (!requireVectorPush || target.Config.PushVectorsEnabled()) {
 			return true, nil
 		}
 	}
@@ -3569,8 +3569,8 @@ func (c *Config) CanMigrateStockOllama() bool {
 	if _, err := embedassets.CurrentBundle(); err != nil {
 		return false
 	}
-	pushes, err := c.pushesVectors()
-	return err == nil && !pushes
+	replica, err := c.hasReplicaTarget(false)
+	return err == nil && !replica
 }
 
 var inspectMigrationModel = embedlocal.Inspect
@@ -5203,7 +5203,7 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if _, ok := embeddings["default_server"]; ok {
 			return nil
 		}
-		if pushes, err := c.pushesVectors(); err != nil || pushes {
+		if pushes, err := c.hasReplicaTarget(true); err != nil || pushes {
 			return err
 		}
 		if named != nil {
