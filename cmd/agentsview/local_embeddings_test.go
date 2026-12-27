@@ -88,7 +88,7 @@ func TestLocalEmbeddingsBuildDownload(t *testing.T) {
 				if daemon {
 					startEmbeddingsTestDaemon(t, dir, map[string]http.HandlerFunc{
 						"POST /api/v1/embeddings/build": func(w http.ResponseWriter, _ *http.Request) {
-							assert.True(t, installed)
+							assert.False(t, installed)
 							dispatched = true
 							w.Header().Set("Content-Type", "application/json")
 							w.WriteHeader(http.StatusAccepted)
@@ -107,7 +107,7 @@ func TestLocalEmbeddingsBuildDownload(t *testing.T) {
 					answer = "y\n"
 				}
 				err := runEmbeddingsBuild(t.Context(), &out, strings.NewReader(answer), opts)
-				if state == "running" {
+				if daemon || state == "running" {
 					assert.NotContains(t, out.String(), "Download")
 				} else {
 					assert.Contains(t, out.String(), "Downloading approximately 290 MB")
@@ -117,7 +117,7 @@ func TestLocalEmbeddingsBuildDownload(t *testing.T) {
 					assert.Contains(t, out.String(), "Embedded 2 documents")
 				}
 				assert.Equal(t, daemon, dispatched)
-				assert.True(t, installed)
+				assert.Equal(t, !daemon, installed)
 			})
 		}
 	}

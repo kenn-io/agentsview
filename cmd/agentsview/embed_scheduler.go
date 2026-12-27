@@ -1082,23 +1082,21 @@ func installDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.D
 	if _, err := os.Stat(path); err != nil {
 		return nil
 	}
-	cfg, _ = resolveSharedVectorConfig(ctx, cfg, d)
-	ix, messageErr := vector.OpenSpec(
-		ctx, path, vector.MessageIndexSpec(), true,
-		cfg.Vector.Embeddings.MaxInputChars,
-	)
-	recallIX, recallErr := vector.OpenSpec(
-		ctx, path, vector.RecallIndexSpec(), true,
-		cfg.Vector.Embeddings.MaxInputChars,
-	)
+	cfg, shared := sharedVectorConfig(ctx, cfg, d)
+	ix, messageErr := vector.OpenSpec(ctx, path, vector.MessageIndexSpec(), true, cfg.Vector.Embeddings.MaxInputChars)
+	recallIX, recallErr := vector.OpenSpec(ctx, path, vector.RecallIndexSpec(), true, cfg.Vector.Embeddings.MaxInputChars)
 	if messageErr != nil && recallErr != nil {
-		log.Printf(
-			"warning: opening vectors.db for semantic search: messages: %v; recall: %v; "+
-				"continuing without semantic search", messageErr, recallErr,
-		)
+		log.Printf("warning: opening vectors.db for semantic search: messages: %v; recall: %v; continuing without semantic search", messageErr, recallErr)
 		return nil
 	}
-	// Query encoding uses the default server.
+	// Reads never probe the shared server: the index records whether it takes the dimensions field.
+	if shared.server && ix != nil {
+		plain := cfg.Vector.Embeddings
+		plain.RequestDimensions = false
+		if built, ok, err := ix.ActiveFingerprint(ctx); err == nil && ok && built == vectorGeneration(plain).Fingerprint() {
+			cfg.Vector.Embeddings.RequestDimensions = false
+		}
+	}
 	enc, err := newVectorQueryEncoder(cfg.Vector.Embeddings, "")
 	if err != nil {
 		if ix != nil {

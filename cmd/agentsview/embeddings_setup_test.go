@@ -606,17 +606,45 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 }
 
 func TestDirectSearchAndBuildUseSharedServer(t *testing.T) {
+	t.Run("accepts dimensions", func(t *testing.T) { testDirectSharedServer(t, false) })
+	t.Run("rejects dimensions", func(t *testing.T) { testDirectSharedServer(t, true) })
+}
+
+func testDirectSharedServer(t *testing.T, rejectDimensions bool) {
+	t.Helper()
 	setTestHome(t, t.TempDir())
 	dir := testDataDir(t)
 	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
 	seedEmbeddableArchive(t, dir)
-	stub := newEmbeddingsStubServer(t, 4)
+	var requests atomic.Int64
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		var req struct {
+			Dimensions int      `json:"dimensions"`
+			Input      []string `json:"input"`
+		}
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &req)) || rejectDimensions && req.Dimensions != 0 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		writeEmbeddingsResponse(t, w, len(req.Input), 4)
+	}))
+	t.Cleanup(stub.Close)
 	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
-	oldEndpoint := localEmbeddingEndpoint
-	t.Cleanup(func() { localEmbeddingEndpoint = oldEndpoint })
+	oldEndpoint, oldInstall := localEmbeddingEndpoint, installLocalEmbeddings
+	t.Cleanup(func() { localEmbeddingEndpoint, installLocalEmbeddings = oldEndpoint, oldInstall })
 	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
-		return "", errors.New("unexpected built-in model")
+		return "", embedlocal.ErrNotFound
 	}
+	installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		return embedlocal.Installation{}, errors.New("built-in model download unavailable")
+	}
+	checkDirectSharedSearch(t, dir, &requests)
+	require.NoError(t, runEmbeddingsBuild(t.Context(), io.Discard, strings.NewReader(""), EmbeddingsBuildOptions{}))
+}
+
+func checkDirectSharedSearch(t *testing.T, dir string, requests *atomic.Int64) {
+	t.Helper()
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
@@ -626,14 +654,15 @@ func TestDirectSearchAndBuildUseSharedServer(t *testing.T) {
 	require.NoError(t, owner.Close())
 	require.NoError(t, err)
 
+	before := requests.Load()
 	closeSearch := installDirectVectorSearcher(t.Context(), cfg, database)
+	assert.Equal(t, before, requests.Load(), "installing search must not probe the server")
 	require.NotNil(t, closeSearch)
 	result, err := database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "greeting", Mode: "semantic", IncludeOneShot: true, Limit: 5})
 	require.NoError(t, closeSearch())
 	if assert.NoError(t, err) {
 		assert.NotEmpty(t, result.Matches)
 	}
-	require.NoError(t, runEmbeddingsBuildDirect(t.Context(), io.Discard, cfg, vector.BuildRequest{}))
 }
 
 func TestSharedServerSurvivesFailedStart(t *testing.T) {

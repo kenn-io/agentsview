@@ -61,7 +61,16 @@ type sharedChoice struct {
 	server    bool
 }
 
+// resolveSharedVectorConfig also asks a shared server whether it takes the dimensions field.
 func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
+	cfg, shared := sharedVectorConfig(ctx, cfg, database)
+	if shared.server {
+		cfg.Vector.Embeddings.RequestDimensions = sharedDimensionsField(ctx, cfg.Vector.Embeddings)
+	}
+	return cfg, shared
+}
+
+func sharedVectorConfig(ctx context.Context, cfg config.Config, database *db.DB) (config.Config, sharedChoice) {
 	var shared sharedChoice
 	if !cfg.HostedRawMode() && cfg.DeploymentEmbeddings == nil && !cfg.ArchiveContent.UsageOnly() && !database.ArchiveContent().UsageOnly() {
 		// An unreadable server record leaves that server off.
@@ -73,7 +82,6 @@ func resolveSharedVectorConfig(ctx context.Context, cfg config.Config, database 
 			cfg, shared.automatic = sharedVectorSetup(cfg, &named)
 			if shared.automatic {
 				shared.server = true
-				cfg.Vector.Embeddings.RequestDimensions = sharedDimensionsField(ctx, cfg.Vector.Embeddings)
 			}
 		} else if chosen, err := embedlocal.ChoiceRecorded(); err != nil {
 			log.Printf("search by meaning: read shared choice: %v", err)

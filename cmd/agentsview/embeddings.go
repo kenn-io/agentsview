@@ -824,12 +824,6 @@ func runEmbeddingsBuild(
 			return nil
 		}
 	}
-	if !active {
-		if err := prepareLocalEmbeddings(ctx, cfg, opts.Using, out); err != nil {
-			return err
-		}
-	}
-
 	req := vector.BuildRequest{
 		Store:            strings.TrimSpace(opts.Store),
 		FullRebuild:      opts.FullRebuild,
@@ -919,14 +913,14 @@ func runEmbeddingsBuildDirect(
 	}
 	defer archiveDB.Close()
 	cfg, _ = resolveSharedVectorConfig(ctx, cfg, archiveDB)
+	if err := prepareLocalEmbeddings(ctx, cfg, req.Using, out); err != nil {
+		return err
+	}
 	spec, err := vectorStoreSpec(req.Store)
 	if err != nil {
 		return err
 	}
-	ix, err := vector.OpenSpec(
-		ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), spec, false,
-		cfg.Vector.Embeddings.MaxInputChars,
-	)
+	ix, err := vector.OpenSpec(ctx, cfg.Vector.ResolvedDBPath(cfg.DataDir), spec, false, cfg.Vector.Embeddings.MaxInputChars)
 	if err != nil {
 		return fmt.Errorf("opening vectors.db: %w", err)
 	}
