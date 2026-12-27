@@ -1,4 +1,4 @@
-package db
+package export_test
 
 import (
 	"testing"

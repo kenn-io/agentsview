@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/db/trigrampack"
 )
 
 func TestTrigramPackerExactnessAgainstFTS5(t *testing.T) {
@@ -83,10 +85,10 @@ func TestTrigramPackerExactnessAgainstFTS5(t *testing.T) {
 	}
 
 	// Reuse one packer across every case to verify state resets cleanly between documents.
-	pk := newTrigramPacker()
+	pk := trigrampack.New()
 	for i, tc := range cases {
 		rowid := int64(i + 1)
-		packed := pk.pack(tc.input)
+		packed := pk.Pack(tc.input)
 		if tc.expectShrunk {
 			assert.Less(t, len(packed), len(tc.input), tc.name)
 		}

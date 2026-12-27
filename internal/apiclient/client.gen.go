@@ -34777,7 +34777,7 @@ func (e EmbeddingsGenerationsResponse) Validate() error {
 }
 
 type EmbeddingsSetupInputBody struct {
-	// ApprovedBytes Download size the user saw; a larger download is declined
+	// ApprovedBytes Estimated download size shown to the user; ignored by the server
 	ApprovedBytes *int64 `json:"approved_bytes,omitempty" validate:"omitempty,gte=0"`
 }
 

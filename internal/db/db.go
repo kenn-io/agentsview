@@ -2213,6 +2213,10 @@ func (db *DB) prepareToolIndexLocked(ctx context.Context, progress OpenProgressF
 
 func (db *DB) queueToolIndexRepair() {
 	db.toolSubstringRepairPending.Store(true)
+	db.signalSearchRepair()
+}
+
+func (db *DB) signalSearchRepair() {
 	select {
 	case db.searchRepairQueued <- struct{}{}:
 	default:

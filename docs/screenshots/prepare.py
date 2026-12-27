@@ -13,7 +13,7 @@ import sys
 import tarfile
 
 from corpus import canonical, digest
-from container import run as run_container
+from container import caller, run as run_container
 
 
 ROOT = Path(__file__).resolve().parent
@@ -70,7 +70,7 @@ def retain_tree(repository, revision, destination):
 
 def container(image, source, bundle, output, mode, environment, log_path, label=""):
     command = ["docker", "run", "--rm", "--platform=linux/amd64",
-               "--user", f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp/build-home"]
+               "--user", "{}:{}".format(*caller()), "-e", "HOME=/tmp/build-home"]
     if mode == "build":
         command += ["--network=none"]
     for origin, target, readonly in [

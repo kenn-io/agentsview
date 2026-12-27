@@ -1,4 +1,4 @@
-package main
+package telemetry
 
 import (
 	"context"
@@ -22,12 +22,12 @@ const otelEnabledEnv = "AGENTSVIEW_OTEL"
 // cannot hold the process open.
 const otelShutdownBudget = 5 * time.Second
 
-// startOpenTelemetry starts the trace export the standard OTEL_* variables
+// StartOpenTelemetry starts the trace export the standard OTEL_* variables
 // select, for diagnosing agentsview's own performance, when otelEnabledEnv
 // is 1 and OTEL_SDK_DISABLED is not true. A configuration error, including a console exporter, is reported and
 // leaves export off rather than failing the command. The returned function
 // flushes and stops the export.
-func startOpenTelemetry(ctx context.Context, stderr io.Writer) func() {
+func StartOpenTelemetry(ctx context.Context, stderr io.Writer) func() {
 	if os.Getenv(otelEnabledEnv) != "1" || strings.EqualFold(os.Getenv("OTEL_SDK_DISABLED"), "true") {
 		return func() {}
 	}

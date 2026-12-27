@@ -1,4 +1,4 @@
-package main
+package config
 
 import (
 	"fmt"
@@ -6,28 +6,26 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-
-	"go.kenn.io/agentsview/internal/config"
 )
 
 // fallbackTempDirName is the data-dir subdirectory used for temporary files
 // when the inherited temp directory is unusable.
 const fallbackTempDirName = "tmp"
 
-// ensureUsableTempDir redirects temporary files into the data directory when
+// EnsureUsableTempDir redirects temporary files into the data directory when
 // the inherited temp directory cannot be written. SQLite writes statement
 // journals and sort spills there, and on Windows it uses TMP/TEMP without
 // checking them, so a sandbox that hands child processes an unusable temp
 // directory makes every session write fail with "unable to open database
 // file". The redirect also covers os.CreateTemp spools and is inherited by
 // the sync worker, daemon, and other child processes.
-func ensureUsableTempDir(stderr io.Writer) {
+func EnsureUsableTempDir(stderr io.Writer) {
 	current := os.TempDir()
 	probeErr := probeWritableDir(current)
 	if probeErr == nil {
 		return
 	}
-	dataDir, err := config.ResolveDataDir()
+	dataDir, err := ResolveDataDir()
 	if err != nil {
 		fmt.Fprintf(stderr,
 			"warning: temp directory %s is not writable (%v), "+

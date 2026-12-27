@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/publish"
+	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
@@ -120,11 +121,23 @@ func (s *Server) insightByID(
 	return result, nil
 }
 
+// exportedInsight loads an insight for a file or a Gist, with detected secrets
+// masked as in session exports. Its text can quote tool input and output.
+func (s *Server) exportedInsight(ctx context.Context, id int64) (*db.Insight, error) {
+	insight, err := s.insightByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	exported := *insight
+	exported.Content = secrets.Redact(insight.Content)
+	return &exported, nil
+}
+
 func (s *Server) humaExportInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*bytesOutput, error) {
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +152,7 @@ func (s *Server) humaMarkdownInsight(
 	ctx context.Context,
 	in *intIDPathInput,
 ) (*bytesOutput, error) {
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +171,7 @@ func (s *Server) humaPublishInsight(
 	if token == "" {
 		return nil, apiError(http.StatusUnauthorized, "GitHub token not configured")
 	}
-	insight, err := s.insightByID(ctx, in.ID)
+	insight, err := s.exportedInsight(ctx, in.ID)
 	if err != nil {
 		return nil, err
 	}

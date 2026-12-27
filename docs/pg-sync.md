@@ -420,8 +420,13 @@ projects = ["alpha", "beta"]
 # or: exclude_projects = ["scratch"]
 ```
 
-CLI flags override config values. To list available project names, run
+CLI flags override config values. A name with a hyphen, such as `my-app`, also
+matches the label `my_app` that import gives that folder. To list available
+project names, run
 [`agentsview project list`](/docs/commands/#agentsview-projects).
+
+A new or changed filter does not remove sessions that an earlier push already
+sent to PostgreSQL.
 
 Filtered pushes keep their own local push watermark for each target and filter
 set. For example, repeated `agentsview replica pg push --projects alpha,beta`
@@ -432,6 +437,29 @@ incremental without advancing the unfiltered/global cursor.
 After upgrading from an older version, the first filtered push for a given
 project set may still scan the matching local sessions once to seed that scoped
 watermark. Later pushes with the same filter set use the scoped watermark.
+
+When a session moves to a project outside the filter, the next filtered push
+deletes it from PostgreSQL together with its vectors.
+
+A push with `--exclude-projects` or `exclude_projects` also deletes the sessions
+of those projects that you pushed earlier, together with stars, pins, and notes
+added on the dashboard. Sessions from other archives stay. To share a project
+again, push without excluding it; that push sends every session again.
+
+`--projects` does not delete sessions of other projects, so you can push several
+project sets to one target. To stop sharing a project, exclude it.
+
+If the push role has no rights on the vector tables, a push that deletes a
+session leaves its vectors behind and prints a warning. To remove the vectors of
+the active embedding model, repeat the push with `--full` and the same project
+filters, using a role that can write the vector tables. Leave out `--no-vectors`,
+and do not set `push_vectors = false` for that run. A push without the filters
+would publish the projects they exclude.
+
+Vectors of an older model stay until you remove that model's whole generation
+with `pg vectors drop <id>`; `pg vectors list` shows the IDs. After a push to a
+named target, pass `--target <name>` to both commands. Without it, they act on
+the default target.
 
 #### Curation Metadata
 
