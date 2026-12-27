@@ -798,6 +798,13 @@ func TestSyncWorkerKeepsExistingIndexes(t *testing.T) {
 	assertSyncIndexes(t, cfg.DBPath, 4, true, false)
 }
 
+func syncTestHasFTS5(t *testing.T, archive *db.DB) bool {
+	t.Helper()
+	var available bool
+	require.NoError(t, archive.Reader().QueryRow(t.Context(), "SELECT EXISTS(SELECT 1 FROM pragma_module_list WHERE name='fts5')").Scan(&available))
+	return available
+}
+
 // A writable open would repair missing indexes before we could inspect them.
 func assertSyncIndexes(t *testing.T, path string, sessions int, messageReady, checkTools bool) {
 	t.Helper()
@@ -808,16 +815,15 @@ func assertSyncIndexes(t *testing.T, path string, sessions int, messageReady, ch
 	var count int
 	require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&count))
 	assert.Equal(t, sessions, count)
-	if !archive.HasFTS(ctx) {
+	if !syncTestHasFTS5(t, archive) {
 		return
 	}
+	assert.True(t, archive.HasFTS(ctx), "word search must stay readable")
 	var exists bool
 	require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='message_trigram_fts')").Scan(&exists))
 	assert.Equal(t, messageReady, exists)
 	if checkTools {
-		var state string
-		require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
-		assert.Equal(t, "1:ready", state)
+		assert.True(t, archive.ToolIndexReady(ctx))
 	}
 }
 

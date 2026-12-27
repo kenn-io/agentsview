@@ -1689,7 +1689,7 @@ func TestWorkerQueuesFirstSyncIndexes(t *testing.T) {
 			ctx := t.Context()
 			cfg := testConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
-			if !database.HasFTS(ctx) {
+			if !syncTestHasFTS5(t, database) {
 				t.Skip("requires FTS5")
 			}
 			engine := sync.NewEngine(ctx, database, sync.EngineConfig{})

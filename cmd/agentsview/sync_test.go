@@ -3011,6 +3011,26 @@ func TestDoSyncBuildsFirstImportIndexes(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("CLAUDE_PROJECTS_DIR", root)
 	writeStartupTestSession(t, filepath.Join(root, "project", "session.jsonl"))
+
+	// Progress only prints to a terminal. Observe it before the CLI filters it.
+	original := coordinateLocalSyncRunner
+	t.Cleanup(func() { coordinateLocalSyncRunner = original })
+	var available, rebuilding bool
+	coordinateLocalSyncRunner = func(
+		ctx context.Context, cfg config.Config, database *db.DB, full bool, progress agentsync.ProgressFunc, fallback bool,
+		prepare func() (agentsync.RebuildOptions, agentsync.RebuildCleanup, error), work func(bool, bool) error,
+	) (bool, agentsync.SyncStats, error) {
+		available = syncTestHasFTS5(t, database)
+		observe := func(p agentsync.Progress) {
+			if p.Phase == agentsync.PhaseRebuildingSearch {
+				rebuilding = true
+				assertSyncIndexes(t, env.DBPath, 1, false, false)
+			}
+			progress(p)
+		}
+		return original(ctx, cfg, database, full, observe, fallback, prepare, work)
+	}
 	require.False(t, doSync(t.Context(), SyncConfig{}))
 	assertSyncIndexes(t, env.DBPath, 1, true, true)
+	assert.Equal(t, available, rebuilding)
 }
