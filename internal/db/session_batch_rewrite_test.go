@@ -35,16 +35,16 @@ func rewriteTestTranscript(keys ...string) []Message {
 	return msgs
 }
 
-func writeRewriteTestTranscript(t testing.TB, d *DB, msgs []Message) {
-	t.Helper()
-	_, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
+func writeRewriteTestTranscript(tb testing.TB, d *DB, msgs []Message) {
+	tb.Helper()
+	_, err := d.WriteSessionBatchAtomic(tb.Context(), []SessionBatchWrite{{
 		Session: Session{
 			ID: rewriteTestID, Project: "proj", Machine: defaultMachine, Agent: "claude", MessageCount: len(msgs),
 		},
 		Messages: msgs, DataVersion: CurrentDataVersion(),
 		ReplaceMessages: true, KeepTrashedCopyOnlyOnPinLoss: true,
 	}})
-	require.NoError(t, err)
+	require.NoError(tb, err)
 }
 
 // exportedRewriteTestMessages applies pages of the conversation export in order

@@ -221,6 +221,7 @@ type messageDiffUpdate struct {
 	msg          Message
 	rowChanged   bool
 	toolsChanged bool
+	textChanged  bool
 	updateKind   messageUpdateKind
 }
 
@@ -540,6 +541,7 @@ func planSessionMessageDiff(
 				msg:          m,
 				rowChanged:   rowChanged,
 				toolsChanged: toolsChanged,
+				textChanged:  old.Content != m.Content,
 				updateKind:   updateKind,
 			})
 			if !messagePinIdentityStable(
@@ -568,7 +570,22 @@ func planSessionMessageDiff(
 // are updated in place. When a message was inserted, removed, or replaced
 // earlier in the transcript, the plan rewrites only the rows from the first
 // one that differs. ok=false means no leading row can stay.
+//
+// A pinned row whose text changes needs the full replacement, which decides
+// whether the pin moves or goes to Trash with the previous transcript.
 func planSessionMessageRewrite(
+	stored, incoming []Message,
+) (messageDiffPlan, bool) {
+	plan, ok := planLeadingMessagesInPlace(stored, incoming)
+	for _, u := range plan.updates {
+		if u.textChanged {
+			plan.unsafePinUpdateIDs = append(plan.unsafePinUpdateIDs, u.id)
+		}
+	}
+	return plan, ok
+}
+
+func planLeadingMessagesInPlace(
 	stored, incoming []Message,
 ) (messageDiffPlan, bool) {
 	if plan, ok := planSessionMessageDiff(stored, incoming); ok && !plan.replacesMessage {
