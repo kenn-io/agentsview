@@ -777,7 +777,7 @@ func kimiRawJSON(value gjson.Result) string {
 	if !value.Exists() {
 		return ""
 	}
-	if value.Type == gjson.String && gjson.Valid(value.Str) {
+	if value.Type == gjson.String && validJSONText(value.Str) {
 		return value.Str
 	}
 	return value.Raw
@@ -785,7 +785,7 @@ func kimiRawJSON(value gjson.Result) string {
 
 func kimiJSONResult(value gjson.Result) gjson.Result {
 	raw := kimiRawJSON(value)
-	if gjson.Valid(raw) {
+	if validJSONText(raw) {
 		return gjson.Parse(raw)
 	}
 	return value

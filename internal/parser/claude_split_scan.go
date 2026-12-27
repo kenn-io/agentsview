@@ -108,7 +108,7 @@ func ClaudeSplitRunStart(
 }
 
 func claudeSplitRecordClass(line []byte, messageID string) claudeSplitRecord {
-	if !gjson.ValidBytes(line) {
+	if !validJSONBytes(line) {
 		return claudeSplitUnknown
 	}
 	switch gjson.GetBytes(line, "type").Str {

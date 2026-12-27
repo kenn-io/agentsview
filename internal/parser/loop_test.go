@@ -3,24 +3,25 @@ package parser
 import (
 	"database/sql"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
 func TestClaudeEntriesThatLoopParseInFileOrder(t *testing.T) {
 	t.Parallel()
 	line := func(uuid, parent, role, text string) string {
-		quoted := "null"
-		if parent != "" {
-			quoted = `"` + parent + `"`
+		b := testjsonl.NewSessionBuilder()
+		if role == "user" {
+			b.AddClaudeUserWithUUID(tsEarly, text, uuid, parent)
+		} else {
+			b.AddClaudeAssistantWithUUID(tsEarly, text, uuid, parent)
 		}
-		return fmt.Sprintf(`{"type":%q,"uuid":%q,"parentUuid":%s,"timestamp":"2026-01-02T03:04:05Z","message":{"role":%q,"content":%q}}`,
-			role, uuid, quoted, role, text) + "\n"
+		return b.String()
 	}
 	for _, tt := range []struct {
 		name  string
@@ -41,11 +42,7 @@ func TestClaudeEntriesThatLoopParseInFileOrder(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			path := filepath.Join(t.TempDir(), "session.jsonl")
-			require.NoError(t, os.WriteFile(path, []byte(strings.Join(tt.lines, "")), 0o600))
-			results, err := parseClaudeSession(path, "project", "machine")
-			require.NoError(t, err)
-			require.Len(t, results, 1)
+			results := parseTestContent(t, "session.jsonl", strings.Join(tt.lines, "\n"), 1)
 			var got []string
 			for _, m := range results[0].Messages {
 				got = append(got, m.Content)
@@ -57,31 +54,18 @@ func TestClaudeEntriesThatLoopParseInFileOrder(t *testing.T) {
 
 func TestClaudeRepeatedForkKeepsLastParent(t *testing.T) {
 	t.Parallel()
-	var lines strings.Builder
-	add := func(uuid, parent, role string) {
-		quoted := "null"
-		if parent != "" {
-			quoted = `"` + parent + `"`
-		}
-		fmt.Fprintf(&lines, `{"type":%q,"uuid":%q,"parentUuid":%s,"timestamp":"2026-01-02T03:04:05Z","message":{"role":%q,"content":"text %s"}}`+"\n",
-			role, uuid, quoted, role, uuid)
-	}
-	add("r", "", "user")
-	add("x", "r", "assistant")
-	add("x", "r", "assistant")
+	b := testjsonl.NewSessionBuilder().
+		AddClaudeUserWithUUID(tsEarly, "root", "r", "").
+		AddClaudeAssistantWithUUID(tsEarlyS1, "reply", "x", "r").
+		AddClaudeAssistantWithUUID(tsEarlyS1, "reply", "x", "r")
 	parent := "x"
 	for i := range 5 {
 		uuid := fmt.Sprintf("u%d", i)
-		add(uuid, parent, "user")
+		b.AddClaudeUserWithUUID(tsEarlyS5, uuid, uuid, parent)
 		parent = uuid
 	}
-	add("f", "x", "user")
-	path := filepath.Join(t.TempDir(), "s.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte(lines.String()), 0o600))
-
-	results, err := parseClaudeSession(path, "project", "machine")
-
-	require.NoError(t, err)
+	b.AddClaudeUserWithUUID(tsEarlyS5, "fork", "f", "x")
+	results := parseTestContent(t, "s.jsonl", b.String(), 3)
 	var parents []string
 	for _, result := range results {
 		if result.Session.ID == "s-f" {
@@ -126,4 +110,101 @@ func TestLineReaderSkipsExcessiveNesting(t *testing.T) {
 	require.NoError(t, lr.Err())
 	assert.Equal(t, []int{len(nested(maxJSONNesting)), len(text), 2}, got)
 	assert.Equal(t, 1, lr.SkippedLines())
+}
+
+func TestCodexDeepArguments(t *testing.T) {
+	t.Parallel()
+	n := nestingCheckBytes/2 + 1
+	args := strings.Repeat("[", n) + strings.Repeat("]", n)
+	content := testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaJSON("deep", "/tmp", "user", tsEarly),
+		testjsonl.CodexMsgJSON("user", "before", tsEarlyS1),
+		testjsonl.CodexFunctionCallFieldsJSON("exec_command", args, nil, tsEarlyS5),
+		testjsonl.CodexMsgJSON("user", "after", tsEarlyS5),
+	)
+	_, msgs := runCodexParserTest(t, "deep.jsonl", content, false)
+	require.Len(t, msgs, 3)
+	require.Len(t, msgs[1].ToolCalls, 1)
+	_, ok := toolUseBlock("exec_command", msgs[1].ToolCalls[0].InputJSON)
+	assert.False(t, ok)
+	assert.Equal(t, "after", msgs[2].Content)
+}
+
+func TestDeepJSONInsideStrings(t *testing.T) {
+	t.Parallel()
+	n := nestingCheckBytes/2 + 1
+	deep := strings.Repeat("[", n) + strings.Repeat("]", n)
+	quoted := `"` + deep + `"`
+	t.Run("Muse", func(t *testing.T) {
+		path := createTestFile(t, "session.jsonl", `{"retained_frame":{},"children":[{"record_json":`+quoted+`}]}`)
+		log, err := readMuseLog(t.Context(), path, 0)
+		require.NoError(t, err)
+		assert.Equal(t, 1, log.malformedLines)
+		call, _ := museToolCall(gjson.Parse(`{"name":"search","args":` + quoted + `}`))
+		assert.Equal(t, quoted, call.InputJSON)
+	})
+	t.Run("Kimi", func(t *testing.T) {
+		path := writeKimiWireJSONL(t, "project", "session", []string{
+			`{"type":"turn.prompt","input":[{"type":"text","text":"start"}]}`,
+			`{"type":"context.append_loop_event","event":{"type":"tool.call","name":"Glob","toolCallId":"c1","args":` + quoted + `}}`,
+		})
+		_, msgs, err := parseKimiSessionForTest(t, path, "project", "local")
+		require.NoError(t, err)
+		require.Len(t, msgs, 2)
+		require.Len(t, msgs[1].ToolCalls, 1)
+		assert.Equal(t, quoted, msgs[1].ToolCalls[0].InputJSON)
+	})
+	t.Run("Grok", func(t *testing.T) {
+		assert.Empty(t, grokSubagentIDFromResult(deep))
+	})
+}
+
+func TestDeepTranscriptLines(t *testing.T) {
+	t.Parallel()
+	deep := strings.Repeat("[", nestingCheckBytes+1)
+	t.Run("Codex metadata", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(deep, testjsonl.CodexForkedSessionMetaJSON("child", "parent", "/tmp", "codex_exec", tsEarly))
+		path := createTestFile(t, "child.jsonl", content)
+		parent, ok := CodexReplayParentID(path)
+		require.True(t, ok)
+		assert.Equal(t, "parent", parent)
+		assert.True(t, IsCodexExecSessionFile(path))
+		titles, err := ParseCodexSessionIndexTitles(strings.NewReader(deep + "\n" + `{"id":"child","thread_name":"title"}`))
+		require.NoError(t, err)
+		assert.Equal(t, "title", titles["child"])
+	})
+	t.Run("Gemini", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(deep, `{"sessionId":"test"}`, `{"type":"user","content":"before"}`, deep, `{"type":"user","content":"after"}`)
+		assert.Equal(t, "test", GeminiSessionID([]byte(content)))
+		path := createTestFile(t, "test.jsonl", content)
+		session, msgs, err := (&geminiProvider{}).parseSession(path, "proj", "local")
+		require.NoError(t, err)
+		assert.Equal(t, 2, session.MalformedLines)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "after", msgs[1].Content)
+	})
+	t.Run("Cursor", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(deep, `{"role":"user","message":{"content":"before"}}`, deep, `{"role":"user","message":{"content":"after"}}`)
+		session, msgs := parseCursorTestFile(t, createTestFile(t, "test.jsonl", content))
+		require.NotNil(t, session)
+		assert.Equal(t, 2, session.MalformedLines)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "after", msgs[1].Content)
+	})
+	t.Run("Tau", func(t *testing.T) {
+		lines := tauBaseEntries()
+		result := parseTauTestSource(t, "test.jsonl", tauLines(lines[0], lines[2], deep, lines[3]))
+		assert.Equal(t, 1, result.Session.MalformedLines)
+		require.Len(t, result.Messages, 2)
+		assert.Contains(t, result.Messages[1].Content, "answer")
+	})
+	t.Run("Antigravity", func(t *testing.T) {
+		content := testjsonl.JoinJSONL(`{"source":"USER_EXPLICIT","type":"USER_INPUT","content":"before"}`, deep, `{"source":"USER_EXPLICIT","type":"USER_INPUT","content":"after"}`)
+		path := createTestFile(t, "test.jsonl", content)
+		session, msgs, err := parseAntigravityBrainTranscriptSession(path, "test", "proj", "local")
+		require.NoError(t, err)
+		assert.Equal(t, 1, session.MalformedLines)
+		require.Len(t, msgs, 2)
+		assert.Equal(t, "after", msgs[1].Content)
+	})
 }

@@ -25,7 +25,7 @@ type tauEntry struct {
 	ParentID string
 }
 
-func readTauEntries(ctx context.Context, path string) ([]tauEntry, error) {
+func readTauEntries(ctx context.Context, path string, skipped *int) ([]tauEntry, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
@@ -46,7 +46,7 @@ func readTauEntries(ctx context.Context, path string) ([]tauEntry, error) {
 		line = append(line, part...)
 		if readErr != nil {
 			if errors.Is(readErr, io.EOF) && len(line) != 0 {
-				if err := appendTauEntry(&entries, line); err != nil {
+				if err := appendTauEntry(&entries, line, skipped); err != nil {
 					return nil, err
 				}
 				break
@@ -60,7 +60,7 @@ func readTauEntries(ctx context.Context, path string) ([]tauEntry, error) {
 			continue
 		}
 		if len(line) != 0 {
-			if err := appendTauEntry(&entries, line); err != nil {
+			if err := appendTauEntry(&entries, line, skipped); err != nil {
 				return nil, err
 			}
 		}
@@ -72,7 +72,11 @@ func readTauEntries(ctx context.Context, path string) ([]tauEntry, error) {
 	return entries, nil
 }
 
-func appendTauEntry(entries *[]tauEntry, line []byte) error {
+func appendTauEntry(entries *[]tauEntry, line []byte, skipped *int) error {
+	if nestsTooDeep(line) {
+		*skipped++
+		return nil
+	}
 	if !utf8.Valid(line) {
 		return errors.New("tau record is not valid UTF-8")
 	}
@@ -146,7 +150,8 @@ func selectTauEntries(entries []tauEntry) ([]tauEntry, error) {
 func parseTauSession(
 	ctx context.Context, path, machine string, pathRewriter func(string) string,
 ) (*ParsedSession, []ParsedMessage, error) {
-	entries, err := readTauEntries(ctx, path)
+	var skipped int
+	entries, err := readTauEntries(ctx, path, &skipped)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -199,6 +204,7 @@ func parseTauSession(
 	if err != nil {
 		return nil, nil, err
 	}
+	session.MalformedLines = skipped
 	session.FirstMessage = firstMessage
 	session.UserMessageCount = userCount
 	session.MessageCount = len(messages)

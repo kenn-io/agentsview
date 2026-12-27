@@ -1986,20 +1986,20 @@ func parseLinear(
 	return []ParseResult{{Session: sess, Messages: messages}}, nil
 }
 
-// buildClaudeDAG returns nil children when multiple roots or missing
+// buildClaudeDAG returns nil children when cycles, multiple roots, or missing
 // parents require reading the transcript in file order.
 func buildClaudeDAG(ctx context.Context, entries []dagEntry) (map[string][]int, int, error) {
 	// Build parent -> children ordered by line position and
 	// collect the set of all uuids for connectivity checks.
 	children := make(map[string][]int, len(entries))
-	uuidSet := make(map[string]struct{}, len(entries))
+	parents := make(map[string]int, len(entries))
 	var roots []int
 	for i, e := range entries {
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, 0, err
 		}
 		if e.uuid != "" {
-			uuidSet[e.uuid] = struct{}{}
+			parents[e.uuid] += min(len(e.parentUuid), 1)
 		}
 		if e.parentUuid == "" {
 			roots = append(roots, i)
@@ -2015,11 +2015,11 @@ func buildClaudeDAG(ctx context.Context, entries []dagEntry) (map[string][]int, 
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, 0, err
 		}
-		if _, ok := uuidSet[e.parentUuid]; e.parentUuid != "" && !ok {
+		if _, ok := parents[e.parentUuid]; e.parentUuid != "" && !ok {
 			return nil, 0, nil
 		}
 	}
-	if claudeEntriesLoop(entries, children, len(uuidSet)) {
+	if claudeEntriesLoop(entries, children, parents) {
 		return nil, 0, nil
 	}
 	return children, roots[0], nil
@@ -3171,13 +3171,7 @@ func pathWithinDir(path, dir string) bool {
 
 // claudeEntriesLoop reports whether an entry is its own ancestor. That takes a
 // uuid that a later line repeats, or lines that name each other as parent.
-func claudeEntriesLoop(entries []dagEntry, children map[string][]int, uuids int) bool {
-	parents := make(map[string]int, uuids)
-	for _, e := range entries {
-		if e.uuid != "" {
-			parents[e.uuid] += min(len(e.parentUuid), 1)
-		}
-	}
+func claudeEntriesLoop(entries []dagEntry, children map[string][]int, parents map[string]int) bool {
 	var ready []string
 	for uuid, n := range parents {
 		if n == 0 {

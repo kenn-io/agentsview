@@ -54,7 +54,7 @@ func TestCursorJSONLTimestampFromTextBlock(t *testing.T) {
 		`{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Tuesday, Jun 16, 2026, 8:41 PM (UTC-4)</timestamp>\n<user_query>Inspect the logs.</user_query>"}]}}`,
 		`{"role":"assistant","message":{"content":[{"type":"text","text":"The logs are clean."}]}}`,
 	}, "\n")
-	messages := parseCursorJSONL(t.Context(), data)
+	messages, _ := parseCursorJSONL(t.Context(), data)
 	require.Len(t, messages, 2)
 	assert.Equal(t, cursorTestTime(t, "2026-06-17T00:41:00Z"), messages[0].Timestamp)
 	assert.Equal(t, "Inspect the logs.", messages[0].Content)
@@ -768,7 +768,7 @@ func TestParseCursorJSONL(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			data := strings.Join(tt.lines, "\n")
-			msgs := parseCursorJSONL(t.Context(), data)
+			msgs, _ := parseCursorJSONL(t.Context(), data)
 
 			require.Len(t, msgs, tt.wantCount, "message count")
 			if tt.wantCount == 0 {

@@ -268,7 +268,7 @@ func TestTauLineSizeLimit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, path := writeTauTestSource(t, "size.jsonl", "")
 			require.NoError(t, os.WriteFile(path, makeRecord(tc.size), 0o644))
-			entries, err := readTauEntries(t.Context(), path)
+			entries, err := readTauEntries(t.Context(), path, new(int))
 			if tc.wantErr {
 				assert.Error(t, err)
 				return
@@ -322,7 +322,7 @@ func TestTauCancellation(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte(`{"type":"session_info"}`), 0o644))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err := readTauEntries(ctx, path)
+	_, err := readTauEntries(ctx, path, new(int))
 	require.ErrorIs(t, err, context.Canceled)
 	assert.NotErrorIs(t, err, os.ErrNotExist)
 }

@@ -2594,7 +2594,7 @@ func IsCodexExecSessionFile(path string) bool {
 	s.Buffer(make([]byte, 0, 64*1024), maxLineSize)
 	for s.Scan() {
 		line := strings.TrimSpace(s.Text())
-		if line == "" || !gjson.Valid(line) {
+		if line == "" || !validJSONText(line) {
 			continue
 		}
 		if gjson.Get(line, "type").Str != codexTypeSessionMeta {
@@ -2831,7 +2831,7 @@ func codexScanForkLineage(ctx context.Context, childPath string) codexForkLineag
 			return codexForkLineage{}
 		}
 		line := strings.TrimSpace(scanner.Text())
-		if !gjson.Valid(line) {
+		if !validJSONText(line) {
 			continue
 		}
 		if resolutionNeeded || gjson.Get(line, "type").Str != codexTypeSessionMeta {
@@ -3384,7 +3384,7 @@ func ParseCodexSessionIndexTitles(r io.Reader) (map[string]string, error) {
 	s.Buffer(make([]byte, 0, 64*1024), maxLineSize)
 	for s.Scan() {
 		line := s.Text()
-		if !gjson.Valid(line) {
+		if !validJSONText(line) {
 			continue
 		}
 		id := gjson.Get(line, "id").Str

@@ -248,8 +248,11 @@ const (
 	maxJSONNesting    = 100_000
 )
 
-// validJSONText is gjson.Valid for JSON that a string in a line holds. Its brackets
-// do not count for the line.
+// Guard readers outside lineReader and JSON decoded from quoted strings.
+func validJSONBytes(data []byte) bool {
+	return !nestsTooDeep(data) && gjson.ValidBytes(data)
+}
+
 func validJSONText(s string) bool {
 	return !nestsTooDeep(s) && gjson.Valid(s)
 }
