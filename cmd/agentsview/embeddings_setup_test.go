@@ -1707,3 +1707,39 @@ func TestLocalModelRepairDuringSearch(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEmpty(t, result.Matches)
 }
+
+func TestLocalModelRepairFailureHidesInstallerOutput(t *testing.T) {
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		t.Skip(err)
+	}
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeTestConfig(t, dir, "[vector]\nenabled=true\n")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	oldInspect, oldInstall := inspectLocalEmbeddings, installLocalEmbeddings
+	t.Cleanup(func() { inspectLocalEmbeddings, installLocalEmbeddings = oldInspect, oldInstall })
+	inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+		return embedlocal.Status{DownloadBytes: 63_000_000}, nil
+	}
+	installLocalEmbeddings = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		if ok, err := opts.Confirm(ctx, 63_000_000); !ok || err != nil {
+			return embedlocal.Installation{}, err
+		}
+		return embedlocal.Installation{}, errors.New("uv: exit status 2: error: failed to fetch wheel")
+	}
+	serving, err := setupVectorServing(t.Context(), cfg, database, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, serving.Close()) })
+	owner := liveVectorServingFixture(t, cfg, database, serving)
+	owner.repairDone = make(chan struct{})
+	go owner.repairLocalModel(embedlocal.Options{Model: embedlocal.Granite30MModel})
+	defer func() { owner.cancel(); <-owner.repairDone }()
+	var status server.EmbeddingsSetupStatus
+	require.Eventually(t, func() bool {
+		status, err = owner.SetupStatus(t.Context())
+		return err == nil && status.Error != ""
+	}, 10*time.Second, 10*time.Millisecond)
+	assert.Equal(t, localModelRepairError, status.Error)
+}
