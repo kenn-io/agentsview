@@ -623,15 +623,7 @@ func (db *DB) writeOneSessionBatchTx(
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
 		}
-		diffPlan, useDiff = planSessionMessageDiff(stored, msgs)
-		// Batch replacements keep message rowids in place when ordinal
-		// structure and message bodies are unchanged (metadata, dialogue,
-		// token-usage, or source-id upgrades). Transcript growth or body
-		// rewrites keep the full delete+reinsert path so ordinal-drift
-		// recovery and mirror push semantics match non-diff replacements.
-		if useDiff && (diffPlan.bodyChanged || len(diffPlan.inserts) > 0) {
-			useDiff = false
-		}
+		diffPlan, useDiff = planSessionMessageRewrite(stored, msgs)
 		if useDiff {
 			needsPinRemap, err := messageDiffNeedsPinRemapTx(ctx, tx, diffPlan)
 			if err != nil {
@@ -780,7 +772,8 @@ func (db *DB) writeOneSessionBatchTx(
 	if err != nil {
 		return 0, err
 	}
-	if (replaceMessages && sessionExists && (!useDiff || len(diffPlan.updates) > 0 || len(diffPlan.inserts) > 0)) || filled > 0 || completed > 0 {
+	_, diffWrites := diffPlan.firstWrittenOrdinal()
+	if (replaceMessages && sessionExists && (!useDiff || diffWrites)) || filled > 0 || completed > 0 {
 		if err := reconcileRecallEvidenceForSessionTx(
 			ctx,
 			tx,
