@@ -132,7 +132,7 @@ func TestDaemonIngestionWakeIncludesAttachedHistory(t *testing.T) {
 	ingestion.attached = attached
 	ingestion.Suspend()
 	ingestion.applying.Wait()
-	require.True(t, ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, ingestion.EnsureFresh(t.Context()))
 	messages, err := database.GetAllMessages(t.Context(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~saved")
 	require.NoError(t, err)
 	require.Len(t, messages, 1)

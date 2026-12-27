@@ -428,7 +428,7 @@ func (d *daemonIngestion) Suspend() {
 // also holds the live interval for readHold, so the watcher syncs later
 // changes in the background and the reads that follow do not wait. Readers
 // do not wait for catch-up while a blocking search index repair is pending.
-func (d *daemonIngestion) EnsureFresh(ctx context.Context, waitDuringRepair bool) bool {
+func (d *daemonIngestion) EnsureFresh(ctx context.Context) bool {
 	finish, ok := d.idleTracker.BeginWork()
 	if !ok {
 		return false
@@ -461,7 +461,7 @@ func (d *daemonIngestion) EnsureFresh(ctx context.Context, waitDuringRepair bool
 	if !started {
 		finish()
 	}
-	if !waitDuringRepair && d.database.BlockingSearchRepairPending() {
+	if d.database.BlockingSearchRepairPending() {
 		return false
 	}
 	waitCtx, cancel := context.WithDeadline(ctx, deadline)
@@ -602,6 +602,14 @@ func (d *daemonIngestion) registerCatchupLocked() chan struct{} {
 	return d.catchup
 }
 
+// RecordFullSync counts a completed discovery pass toward the read interval.
+// An idle pause or a catch-up already in progress still takes precedence.
+func (d *daemonIngestion) RecordFullSync() {
+	d.mu.Lock()
+	d.lastCatchup = time.Now()
+	d.mu.Unlock()
+}
+
 func (d *daemonIngestion) foregroundSync(runner server.LocalSyncRunner) server.LocalSyncRunner {
 	if d == nil {
 		return runner
@@ -610,7 +618,11 @@ func (d *daemonIngestion) foregroundSync(runner server.LocalSyncRunner) server.L
 		d.mu.Lock()
 		if !d.pending || d.stopped {
 			d.mu.Unlock()
-			return runner(ctx, progress)
+			stats, err := runner(ctx, progress)
+			if err == nil && stats.ProcessingComplete() {
+				d.RecordFullSync()
+			}
+			return stats, err
 		}
 		if d.catchup == nil {
 			done := d.registerCatchupLocked()

@@ -338,17 +338,17 @@ func TestCatchUpPollsLiveActivity(t *testing.T) {
 	f.ingestion.mu.Unlock()
 	f.ingestion.OpenWatcherDispatch()
 
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	assert.Equal(t, int64(1), polls.Load(),
 		"a background read looks for growth that no file event reported")
 
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	assert.Equal(t, int64(1), polls.Load(), "reads inside one live interval share a catch-up")
 
 	f.ingestion.Suspend()
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	assert.Equal(t, int64(2), polls.Load(), "a wake after an idle pause polls too")
 }
@@ -371,7 +371,7 @@ func TestReadHoldsLiveIntervalSoLaterReadsSkipCatchUp(t *testing.T) {
 	override := f.ingestion.SyncIntervalOverride()
 	require.Zero(t, override.Value(), "nothing holds the live interval before a read")
 
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	require.Equal(t, int64(1), polls.Load(), "the first read catches up on the changes the background interval held")
 	assert.Equal(t, agentsync.LiveInterval, override.Value(), "the read holds the live interval")
@@ -381,13 +381,13 @@ func TestReadHoldsLiveIntervalSoLaterReadsSkipCatchUp(t *testing.T) {
 	f.ingestion.mu.Lock()
 	f.ingestion.lastCatchup = time.Now().Add(-time.Hour)
 	f.ingestion.mu.Unlock()
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	assert.Equal(t, int64(1), polls.Load(), "a read during the hold leaves syncing to the live watcher")
 
 	require.Eventually(t, func() bool { return override.Value() == 0 }, 20*time.Second, 50*time.Millisecond,
 		"the hold lapses once reads stop")
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	assert.Equal(t, int64(2), polls.Load(), "the first read after the hold lapses catches up again")
 }
@@ -400,13 +400,13 @@ func TestIdleWakeRunsPeriodicPassSkippedDuringPause(t *testing.T) {
 	require.True(t, f.ingestion.AdmitScheduled(), "a running daemon admits its periodic pass")
 
 	pauseAfterStartup(t, f.ingestion)
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	assert.Zero(t, passes.Load(), "a pause that skipped no pass owes none")
 
 	f.ingestion.Suspend()
 	require.False(t, f.ingestion.AdmitScheduled(), "a paused daemon turns its periodic pass away")
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	assert.Equal(t, int64(1), passes.Load(), "the wake runs the pass the pause skipped")
 	assert.True(t, f.ingestion.AdmitScheduled())
@@ -424,7 +424,7 @@ func TestDaemonIngestionReloadWhileSuspended(t *testing.T) {
 	f.ingestion.applying.Wait()
 	assert.Equal(t, []parser.AgentType{parser.AgentGemini}, f.ingestion.Config().DisabledAgents)
 	assert.False(t, f.ingestion.Active(), "reloading settings while suspended leaves collection suspended")
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 	assert.False(t, sessionImported(t, f.database, "gemini:overnight"), "catch-up uses the newly disabled provider settings")
 }
@@ -446,7 +446,7 @@ func TestDaemonIngestionStopWaitsForCatchup(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	readerDone := make(chan struct{})
-	go func() { f.ingestion.EnsureFresh(ctx, false); close(readerDone) }()
+	go func() { f.ingestion.EnsureFresh(ctx); close(readerDone) }()
 	require.Eventually(t, f.ingestion.Active, time.Second, time.Millisecond, "catch-up has resumed collection and is waiting for the engine")
 	stop()
 	<-readerDone
@@ -479,7 +479,7 @@ func TestDaemonIngestionWakeKeepsStartupDispatchClosed(t *testing.T) {
 	t.Cleanup(ingestion.Stop)
 	ingestion.Suspend()
 	ingestion.applying.Wait()
-	require.True(t, ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, ingestion.EnsureFresh(t.Context()))
 	writeReloadGeminiSession(t, root, "before-startup-ack")
 	assert.Never(t, func() bool { return sessionImported(t, database, "gemini:before-startup-ack") }, time.Second, 20*time.Millisecond, "watch events wait for startup acknowledgment after wake too")
 	ingestion.OpenWatcherDispatch()
@@ -671,25 +671,78 @@ func TestDaemonSyncChangesOnlyAfterSettingsChange(t *testing.T) {
 	assert.True(t, stats.ChangesOnly, "the full pass covered the new roots")
 }
 
-func TestArtifactExchangeDuringImportIndexRepair(t *testing.T) {
+func TestFolderExchangeAfterForegroundSync(t *testing.T) {
 	t.Parallel()
-	f := newIngestionLifecycleFixture(t)
-	f.cfg.AuthToken = "test-token"
-	f.cfg.SyncInterval, f.cfg.BackgroundSyncInterval = time.Second, time.Hour
-	f.ingestion.cfg.Store(&f.cfg)
-	f.ingestion.OpenWatcherDispatch()
-	require.NoError(t, f.database.SuspendImportIndexes(t.Context()))
-	require.NoError(t, f.database.ResumeImportIndexes(t.Context()))
-	require.True(t, f.database.BlockingSearchRepairPending())
+	for _, tc := range []struct {
+		name      string
+		remote    bool
+		stats     agentsync.SyncStats
+		err       error
+		wantStale bool
+	}{
+		{name: "complete"},
+		{name: "complete with remote", remote: true},
+		{name: "incomplete", stats: agentsync.SyncStats{Deferred: 1}, wantStale: true},
+		{name: "failed during repair", err: os.ErrPermission, wantStale: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newIngestionLifecycleFixture(t)
+			f.cfg.AuthToken = "test-token"
+			f.cfg.SyncInterval, f.cfg.BackgroundSyncInterval = time.Hour, 2*time.Hour
+			if tc.remote {
+				remote := httptest.NewServer(server.New(config.Config{
+					Host: "127.0.0.1", DataDir: t.TempDir(), AuthToken: "remote-token",
+				}, dbtest.OpenTestDB(t), nil).Handler())
+				t.Cleanup(remote.Close)
+				f.cfg.RemoteHosts = []config.RemoteHost{{Host: "remote", Transport: config.RemoteTransportHTTP, URL: remote.URL, Token: "remote-token"}}
+			}
+			d := f.ingestion
+			d.cfg.Store(&f.cfg)
+			exchange := func(context.Context, server.ArtifactExchangeRequest) (artifact.SyncResult, error) {
+				return artifact.SyncResult{}, nil
+			}
+			ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, d, server.WithArtifactExchangeRunner(exchange))
+			tr := transport{URL: ts.URL}
+			if tc.remote {
+				failures, err := runDaemonRemoteSync(t.Context(), tr, f.cfg.AuthToken, f.cfg.RemoteHosts, false, true, true, nil)
+				require.NoError(t, err)
+				require.Empty(t, failures)
+				// The request's read hold can expire during a long remote sync.
+				d.mu.Lock()
+				d.releaseReadHoldLocked()
+				d.mu.Unlock()
+			} else {
+				run := d.foregroundSync(func(context.Context, func(agentsync.Progress)) (agentsync.SyncStats, error) {
+					return tc.stats, tc.err
+				})
+				_, err := run(t.Context(), nil)
+				require.ErrorIs(t, err, tc.err)
+			}
 
-	runner := func(context.Context, server.ArtifactExchangeRequest) (artifact.SyncResult, error) {
-		return artifact.SyncResult{}, nil
+			// The watcher's startup pass won't finish within the reader budget.
+			release := make(chan struct{})
+			defer close(release)
+			var flushed atomic.Bool
+			d.watchers.flushPending = func(context.Context) error {
+				flushed.Store(true)
+				<-release
+				return tc.err
+			}
+			d.OpenWatcherDispatch()
+			if tc.err != nil {
+				require.NoError(t, f.database.ResumeImportIndexes(t.Context()))
+				require.True(t, f.database.BlockingSearchRepairPending())
+			}
+			ctx, stale := apiclient.TrackArchiveFreshness(t.Context(), nil)
+			_, err := runDaemonArtifactExchange(ctx, tr, f.cfg.AuthToken, t.TempDir(), false)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantStale, stale())
+			if !tc.wantStale {
+				assert.False(t, flushed.Load())
+			}
+		})
 	}
-	ts := serveIngestionArchive(t, f.cfg, f.database, f.engine, f.ingestion, server.WithArtifactExchangeRunner(runner))
-	ctx, stale := apiclient.TrackArchiveFreshness(t.Context(), nil)
-	_, err := runDaemonArtifactExchange(ctx, transport{URL: ts.URL}, f.cfg.AuthToken, t.TempDir(), false)
-	require.NoError(t, err)
-	assert.False(t, stale())
 }
 
 func TestToolIndexUpgradeWaitsForCatchup(t *testing.T) {
@@ -747,7 +800,7 @@ func TestToolIndexUpgradeWaitsForCatchup(t *testing.T) {
 		require.FailNow(t, "exclusive engine work did not start")
 	}
 	result := make(chan bool, 1)
-	go func() { result <- ingestion.EnsureFresh(t.Context(), false) }()
+	go func() { result <- ingestion.EnsureFresh(t.Context()) }()
 	require.Eventually(t, func() bool { ingestion.mu.Lock(); defer ingestion.mu.Unlock(); return ingestion.catchup != nil }, 20*time.Second, 50*time.Millisecond)
 	releaseOnce()
 	select {

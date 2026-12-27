@@ -1720,7 +1720,7 @@ type pendingRouteIngestion struct {
 	refreshedIDs []string
 }
 
-func (i *pendingRouteIngestion) EnsureFresh(ctx context.Context, _ bool) bool {
+func (i *pendingRouteIngestion) EnsureFresh(ctx context.Context) bool {
 	return i.engine.SyncPathsContext(ctx, []string{i.path}) == nil
 }
 
@@ -1729,6 +1729,8 @@ func (i *pendingRouteIngestion) RefreshSessionDuringStartupCatchup(_ context.Con
 }
 
 func (*pendingRouteIngestion) QueueRestoredSession(context.Context, string) {}
+
+func (*pendingRouteIngestion) RecordFullSync() {}
 
 func (i *pendingRouteIngestion) Pending() bool { return true }
 

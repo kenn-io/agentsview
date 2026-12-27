@@ -156,7 +156,7 @@ func TestIdleAutomaticWakeReconcilesDeletedSource(t *testing.T) {
 	require.NotNil(t, before)
 	require.Nil(t, before.SourceMissingAt)
 
-	require.True(t, f.ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, f.ingestion.EnsureFresh(t.Context()))
 	f.ingestion.applying.Wait()
 
 	after, err := f.database.GetSessionFull(t.Context(), "gemini:retained")
@@ -212,7 +212,7 @@ func TestIdleWakeReleasesSkippedStartupMaintenance(t *testing.T) {
 	ingestion.applying.Wait()
 	writeReloadGeminiSession(t, root, "overnight")
 
-	require.True(t, ingestion.EnsureFresh(t.Context(), false))
+	require.True(t, ingestion.EnsureFresh(t.Context()))
 	ingestion.applying.Wait()
 	require.True(t, sessionImported(t, database, "gemini:overnight"))
 	requireStartupMaintenanceReleased(t, engine)

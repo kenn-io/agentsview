@@ -30,7 +30,7 @@ func TestBackgroundIntervalHoldsChangesUntilNeeded(t *testing.T) {
 			name: "an archive read syncs them",
 			need: func(t *testing.T, ingestion *daemonIngestion) {
 				t.Helper()
-				ingestion.EnsureFresh(t.Context(), false)
+				ingestion.EnsureFresh(t.Context())
 			},
 		},
 		{
@@ -70,7 +70,7 @@ func TestBackgroundIntervalHoldsChangesUntilNeeded(t *testing.T) {
 			// background interval is in force.
 			writeReloadGeminiSession(t, root, "first")
 			require.Eventually(t, func() bool {
-				ingestion.EnsureFresh(t.Context(), false)
+				ingestion.EnsureFresh(t.Context())
 				return sessionImported(t, database, "gemini:first")
 			}, 20*time.Second, 100*time.Millisecond)
 			require.Eventually(t, func() bool { return ingestion.SyncIntervalOverride().Value() == 0 },
@@ -120,7 +120,7 @@ func TestIdleWakeSyncsCollectedChangesWithoutDiscovery(t *testing.T) {
 		2*time.Second, 50*time.Millisecond, "a paused daemon syncs nothing")
 
 	require.Eventually(t, func() bool {
-		ingestion.EnsureFresh(t.Context(), false)
+		ingestion.EnsureFresh(t.Context())
 		return sessionImported(t, database, "gemini:overnight")
 	}, 20*time.Second, 100*time.Millisecond, "the wake syncs the change collected during the pause")
 	ingestion.applying.Wait()
