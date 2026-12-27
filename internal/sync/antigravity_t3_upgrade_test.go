@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -39,6 +40,8 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(transcript), 0o755))
 			require.NoError(t, os.WriteFile(transcript, data, 0o600))
 
+			const generated = "Configure T3 Code interaction mode"
+			store := dbtest.SetAntigravityTitleFor(t, root, id, generated)
 			sessionID := string(agent) + ":" + id
 			assertListed := func(database *db.DB) {
 				t.Helper()
@@ -47,6 +50,7 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 				if assert.Len(t, page.Sessions, 1) {
 					assert.Equal(t, sessionID, page.Sessions[0].ID)
 					assert.Equal(t, new(request), page.Sessions[0].FirstMessage)
+					assert.Nil(t, page.Sessions[0].DisplayName)
 				}
 			}
 			archivePath := filepath.Join(t.TempDir(), "archive.db")
@@ -68,7 +72,7 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			archive, err := sql.Open("agentsview_archive_sqlite3", archivePath)
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, archive.Close()) })
-			_, err = archive.ExecContext(t.Context(), "UPDATE sessions SET data_version = 286, is_automated = 0, first_message = ? WHERE id = ?", oldName, sessionID)
+			_, err = archive.ExecContext(t.Context(), "UPDATE sessions SET data_version = 286, is_automated = 0, first_message = ?, session_name = ? WHERE id = ?", oldName, generated, sessionID)
 			require.NoError(t, err)
 			_, err = archive.ExecContext(t.Context(), "PRAGMA user_version = 286")
 			require.NoError(t, err)
@@ -82,6 +86,48 @@ func TestAntigravityT3SessionNameUpgrade(t *testing.T) {
 			require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced)
 			assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), sessionID))
 			assertListed(reopened)
+
+			const clean = "Add refund totals to receipts"
+			changeTitle := func(title string) {
+				t.Helper()
+				dbtest.SetAntigravityTitleFor(t, root, id, title)
+				require.NoError(t, upgraded.SyncPathsContext(t.Context(), []string{store}))
+			}
+			changeTitle(clean)
+			assert.Equal(t, new(clean), nativeStoredTitle(t, reopened, sessionID))
+			changeTitle(generated)
+			assertListed(reopened)
+
+			annotation := filepath.Join(root, "annotations", id+".pbtxt")
+			require.NoError(t, os.MkdirAll(filepath.Dir(annotation), 0o755))
+			for _, title := range []string{clean, generated} {
+				require.NoError(t, os.WriteFile(annotation, []byte(`title:"`+title+`"`), 0o600))
+				require.NoError(t, upgraded.SyncPathsContext(t.Context(), []string{annotation}))
+				if title == clean {
+					assert.Equal(t, new(clean), nativeStoredTitle(t, reopened, sessionID))
+				} else {
+					assertListed(reopened)
+				}
+			}
+			require.NoError(t, reopened.RenameSession(t.Context(), sessionID, new("Receipt work")))
+			changeTitle(clean)
+			changeTitle(generated)
+			session, err := reopened.GetSessionFull(t.Context(), sessionID)
+			require.NoError(t, err)
+			require.NotNil(t, session)
+			assert.Equal(t, new("Receipt work"), session.DisplayName)
 		})
 	}
+}
+
+func TestAntigravityT3TitleOutsideT3(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dbtest.WriteAntigravityTitleTranscript(t, root, "Adjust the sidebar")
+	const title = "Fix the T3 Code sidebar"
+	dbtest.SetAntigravityTitle(t, root, title)
+	archive := dbtest.OpenTestDB(t)
+	engine := newNativeTitleEngine(t, archive, parser.AgentAntigravity, root)
+	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
+	assert.Equal(t, new(title), nativeStoredTitle(t, archive, "antigravity:"+dbtest.AntigravityTitleID))
 }
