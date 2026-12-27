@@ -55,16 +55,18 @@ it if the model has changed. **Turn on** picks a provider in this order:
   `config.toml`, or the default one.
 - The [shared choice](#turned-on-in-another-app), including one made while
   AgentsView was running. AgentsView follows later changes to it on each launch.
-- The default built-in model. If you choose a shared server later, AgentsView
-  uses it on the next launch.
+  Commands run without the daemon match words only.
+- The default built-in model. To use a shared server chosen later, select
+  **Turn off**, then **Turn on**.
 
 ### Turned on in another app
 
 If you turn on built-in search by meaning in any app that uses Kit, it turns on
 for all of them. Once the model files are installed, AgentsView starts indexing
 on its next launch without editing `config.toml`. To keep it off, select
-[**Turn off**](#turning-it-off) or set `[vector] enabled = false`. Configuring a custom model or server, or a
-PostgreSQL or ClickHouse target that receives vectors, also keeps it off.
+[**Turn off**](#turning-it-off) or set `[vector] enabled = false`. Configuring a
+custom model or server, or a PostgreSQL or ClickHouse target that receives
+vectors, also keeps it off.
 
 The shared choice can also name an embedding server, with its model and
 dimensions, and list the apps allowed to use it. When it lists AgentsView, the
@@ -1023,8 +1025,8 @@ agentsview session search "flaky test" --hybrid --project myapp
   corpus using reciprocal rank fusion, so both exact-term matches and
   meaning-based matches appear. When search by meaning is unavailable, CLI and
   MCP return keyword matches with `effective_mode: hybrid_keyword` and a note
-  beside `coverage`. That note states the readiness reason (`off or not set up`
-  or indexing progress) and explains that only keyword matches were returned. On
+  beside `coverage`. That note states the readiness reason (`not set up` or
+  indexing progress) and explains that only keyword matches were returned. On
   CockroachDB, every keyword term must appear; if you get few results, try
   short substring queries with key terms or synonyms while keeping your
   filters.
