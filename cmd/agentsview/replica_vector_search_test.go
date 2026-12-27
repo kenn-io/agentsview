@@ -262,4 +262,12 @@ func TestReplicaHybridSearchLocalModelUnavailable(t *testing.T) {
 		require.NoError(t, os.WriteFile(dir, []byte("blocked"), 0o600))
 		check(t, dir)
 	})
+	t.Run("blocked install lock", func(t *testing.T) {
+		setTestHome(t, t.TempDir())
+		dir, err := embedlocal.DefaultDir()
+		require.NoError(t, err)
+		lock := filepath.Join(dir, "kit-embed-install.lock")
+		require.NoError(t, os.MkdirAll(lock, 0o700))
+		check(t, lock)
+	})
 }
