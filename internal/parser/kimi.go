@@ -43,9 +43,6 @@ import (
 //
 //   - The real per-turn model is unknown; turns served by a cheaper or
 //     pricier Kimi model are mis-estimated by the rate gap between them.
-//   - Kimi's aggregate logs only expose output tokens, so input and cache
-//     tokens are not priced here (see ParseKimiSession). The figure is a
-//     floor that tracks output volume, not a full invoice.
 //   - Catalog prices drift; we pin to one representative version rather
 //     than guessing per-session rates.
 //
@@ -60,13 +57,16 @@ func kimiSessionIDFromPath(path string) string {
 	dir := filepath.Dir(path)
 	base := filepath.Base(dir)
 	parent := filepath.Dir(dir)
-	if filepath.Base(parent) == "agents" {
+	if layout := filepath.Base(parent); layout == "agents" || layout == "subagents" {
 		// New layout: .../<workdir>_<hash>/session_<uuid>/agents/<agent>/wire.jsonl
 		agentID := base
 		sessionDir := filepath.Dir(parent)
 		sessionUUID := filepath.Base(sessionDir)
 		workdirDir := filepath.Dir(sessionDir)
 		projHash := filepath.Base(workdirDir)
+		if layout == "subagents" {
+			return projHash + ":subagents:" + sessionUUID + ":" + agentID
+		}
 		return projHash + ":" + agentID + ":" + sessionUUID
 	}
 
@@ -187,6 +187,9 @@ func parseKimiSessionWithFallbackModel(
 		cwd                      string
 
 		// Track token usage from StatusUpdate.
+		inputTokens          int
+		cacheReadTokens      int
+		cacheCreationTokens  int
 		totalOutputTokens    int
 		peakContextTokens    int
 		hasTotalOutputTokens bool
@@ -640,7 +643,11 @@ func parseKimiSessionWithFallbackModel(
 			ordinal++
 
 		case "StatusUpdate":
-			if out := payload.Get("token_usage.output"); out.Exists() {
+			usage := payload.Get("token_usage")
+			inputTokens += int(usage.Get("input_other").Int())
+			cacheReadTokens += int(usage.Get("input_cache_read").Int())
+			cacheCreationTokens += int(usage.Get("input_cache_creation").Int())
+			if out := usage.Get("output"); out.Exists() {
 				hasTotalOutputTokens = true
 				totalOutputTokens += int(out.Int())
 			}
@@ -708,20 +715,8 @@ func parseKimiSessionWithFallbackModel(
 		},
 	}
 
-	// When Kimi wire logs carry only session-level token aggregates
-	// (StatusUpdate path) rather than per-message step.end usage,
-	// individual messages have no token_usage JSON and no model, so the
-	// cost engine prices 0 tokens and the session shows $0.
-	//
-	// Emit one session-level usage event so the engine can produce an
-	// estimate (see defaultKimiModel for the estimation principle).
-	// Only output tokens are available from these aggregates, so input
-	// and cache tokens are intentionally left at zero — the resulting
-	// cost is a lower-bound estimate driven by output volume. Sessions
-	// whose messages already carry per-message token_usage (native
-	// step.end protocol) are priced message-by-message and skipped here
-	// to avoid double counting.
-	if hasTotalOutputTokens && totalOutputTokens > 0 {
+	// Price StatusUpdate totals once, unless messages carry their own usage.
+	if totalOutputTokens > 0 || inputTokens > 0 || cacheReadTokens > 0 || cacheCreationTokens > 0 {
 		hasPerMessageTokens := false
 		for _, m := range messages {
 			if len(m.TokenUsage) > 0 {
@@ -731,12 +726,15 @@ func parseKimiSessionWithFallbackModel(
 		}
 		if !hasPerMessageTokens {
 			sess.UsageEvents = []ParsedUsageEvent{{
-				SessionID:    sess.ID,
-				Source:       "session",
-				Model:        currentModel,
-				OutputTokens: totalOutputTokens,
-				OccurredAt:   timeString(endTime, startTime),
-				DedupKey:     "kimi:session:" + sessionID,
+				SessionID:                sess.ID,
+				Source:                   "session",
+				Model:                    currentModel,
+				InputTokens:              inputTokens,
+				CacheReadInputTokens:     cacheReadTokens,
+				CacheCreationInputTokens: cacheCreationTokens,
+				OutputTokens:             totalOutputTokens,
+				OccurredAt:               timeString(endTime, startTime),
+				DedupKey:                 "kimi:session:" + sessionID,
 			}}
 		}
 	}

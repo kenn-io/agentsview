@@ -26,6 +26,15 @@ type machineSessionSource struct {
 	Source  db.SessionSourcePath
 }
 
+// addFailedPath keeps a failed or vanished file's stored baseline out of the
+// page's replacement.
+func (tracker *reconciliationBaselineTracker) addFailedPath(path string) {
+	if tracker.failedPaths == nil {
+		tracker.failedPaths = make(map[string]struct{})
+	}
+	tracker.failedPaths[path] = struct{}{}
+}
+
 func matchingBaselineOwnerships(
 	sources []machineSessionSource,
 	ownerships map[db.SessionSourceOwnership]struct{},

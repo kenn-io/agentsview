@@ -101,7 +101,7 @@ func TestSearchDateRangeHTTPTransport(t *testing.T) {
 	srv.routes()
 	httpServer := httptest.NewServer(srv.mux)
 	t.Cleanup(httpServer.Close)
-	client := servicehttp.NewHTTPBackend(httpServer.URL, "", true, "")
+	client := servicehttp.NewHTTPBackendForServer(httpServer.URL, "", servicehttp.HTTPServerCapabilities{APIVersion: APIVersion})
 	_, err := client.Search(t.Context(), service.SearchRequest{
 		Query: "hello", DateFrom: "2024-06-01", DateTo: "2024-06-02",
 		Timezone: "America/Los_Angeles",

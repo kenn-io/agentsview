@@ -66,9 +66,9 @@ func TestGptmeProviderParsesFixture(t *testing.T) {
 
 	// Timestamps must parse from the fixture's microsecond format ("2006-01-02T15:04:05.000000").
 	// sess.StartedAt comes from the system message (processed before role-skip).
-	assert.Equal(t, time.Date(2026, 6, 13, 10, 0, 0, 0, time.UTC), sess.StartedAt)
-	assert.Equal(t, time.Date(2026, 6, 13, 10, 0, 13, 0, time.UTC), sess.EndedAt)
-	assert.Equal(t, time.Date(2026, 6, 13, 10, 0, 1, 0, time.UTC), msgs[0].Timestamp)
+	assert.Equal(t, time.Date(2026, 6, 13, 10, 0, 0, 0, time.Local), sess.StartedAt)    //nolint:forbidigo // gptme records local wall time.
+	assert.Equal(t, time.Date(2026, 6, 13, 10, 0, 13, 0, time.Local), sess.EndedAt)     //nolint:forbidigo // gptme records local wall time.
+	assert.Equal(t, time.Date(2026, 6, 13, 10, 0, 1, 0, time.Local), msgs[0].Timestamp) //nolint:forbidigo // gptme records local wall time.
 
 	// Accumulated session totals.
 	assert.Equal(t, 42+15, sess.TotalOutputTokens)
@@ -278,5 +278,22 @@ func TestGptmeSystemOutput(t *testing.T) {
 				assert.Equal(t, content, msgs[i].Content)
 			}
 		})
+	}
+}
+
+func TestGptmeLocalTimestamps(t *testing.T) {
+	if !InPinnedZone(t, -8) {
+		return
+	}
+	path := filepath.Join(t.TempDir(), "conversation.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(`{"role":"user","content":"a","timestamp":"2026-12-01T20:00:00"}
+{"role":"assistant","content":"b","timestamp":"2026-12-01 20:00:00"}
+{"role":"user","content":"c","timestamp":"2026-12-02T06:00:00+02:00"}
+`), 0o600))
+	_, msgs, _, err := new(gptmeProvider).parseSession(t.Context(), path, "local")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	for _, msg := range msgs {
+		assert.Equal(t, "2026-12-02T04:00:00Z", msg.Timestamp.UTC().Format(time.RFC3339))
 	}
 }

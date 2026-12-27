@@ -1,4 +1,4 @@
-import { daysAgo, localDateStr, today } from "../../utils/dates.js";
+import { daysAgo, localDateStr, parseLocalDate, today } from "../../utils/dates.js";
 
 export interface DateRange {
   from: string;
@@ -25,8 +25,10 @@ export function todayStr(): string {
 }
 
 export function allFromDate(earliestSession: string | null | undefined): string {
-  if (earliestSession && earliestSession.length >= 10) {
-    return earliestSession.slice(0, 10);
+  if (earliestSession) {
+    if (parseLocalDate(earliestSession)) return earliestSession;
+    const date = new Date(earliestSession);
+    if (!Number.isNaN(date.getTime())) return localDateStr(date);
   }
   return daysAgo(365);
 }

@@ -292,7 +292,7 @@ func TestParseRooCodeSessionWithAPIConfigModel(t *testing.T) {
 	require.Len(t, sess.UsageEvents, 1)
 	assert.Equal(t, "anthropic/claude-sonnet-4", sess.UsageEvents[0].Model)
 	assert.Equal(t, "session", sess.UsageEvents[0].Source)
-	assert.Equal(t, 100, sess.UsageEvents[0].InputTokens)
+	assert.Equal(t, 20, sess.UsageEvents[0].InputTokens)
 	assert.Equal(t, 200, sess.UsageEvents[0].OutputTokens)
 	assert.Equal(t, 50, sess.UsageEvents[0].CacheReadInputTokens)
 	assert.Equal(t, 30, sess.UsageEvents[0].CacheCreationInputTokens)
@@ -1946,6 +1946,58 @@ func TestParseRooCodeSessionNewTaskBoundsCheck(t *testing.T) {
 		"second newTask with no remaining childIds should have empty link")
 }
 
+func TestRooCodeLegacyCumulativeInput(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteJSON(t, filepath.Join(dir, "history_item.json"), rooCodeHistoryItem{
+		ID: "legacy", Timestamp: 1759276800000, TokensIn: 1500, CacheReads: 1200,
+	})
+	mustWriteJSON(t, filepath.Join(dir, "ui_messages.json"), []rooCodeMessage{
+		{Timestamp: 1759276800000, Type: "say", Say: "text", Text: "Review this file."},
+		{Timestamp: 1759276801000, Type: "say", Say: "api_req_started", Text: `{"tokensIn":1000,"cacheReads":1200}`},
+		{Timestamp: 1759276802000, Type: "say", Say: "api_req_started", Text: `{"tokensIn":500}`},
+	})
+	sess, _, err := parseRooCodeSession(t.Context(), dir, "", "")
+	require.NoError(t, err)
+	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, 1500, sess.UsageEvents[0].InputTokens)
+	assert.Equal(t, 2200, sess.PeakContextTokens)
+}
+
+func TestRooCodeAnthropicInputAcrossFormatChange(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteJSON(t, filepath.Join(dir, "history_item.json"), rooCodeHistoryItem{
+		ID: "mixed", Timestamp: 1764547200000, TokensIn: 30000, CacheWrites: 20000,
+	})
+	const request = `{"apiProtocol":"anthropic","tokensIn":15000,"cacheWrites":10000}`
+	mustWriteJSON(t, filepath.Join(dir, "ui_messages.json"), []rooCodeMessage{
+		{Timestamp: 1759276800000, Type: "say", Say: "text", Text: "Review this file."},
+		{Timestamp: 1759276801000, Type: "say", Say: "api_req_started", Text: request},
+		{Timestamp: 1764547200000, Type: "say", Say: "api_req_started", Text: request},
+	})
+	sess, _, err := parseRooCodeSession(t.Context(), dir, "", "")
+	require.NoError(t, err)
+	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, 20000, sess.UsageEvents[0].InputTokens)
+	assert.Equal(t, 25000, sess.PeakContextTokens)
+}
+
+func TestRooCodeMixedCumulativeInput(t *testing.T) {
+	dir := t.TempDir()
+	mustWriteJSON(t, filepath.Join(dir, "history_item.json"), rooCodeHistoryItem{
+		ID: "legacy", Timestamp: 1759276800000, TokensIn: 1500, CacheReads: 1200, CacheWrites: 400,
+	})
+	mustWriteJSON(t, filepath.Join(dir, "ui_messages.json"), []rooCodeMessage{
+		{Timestamp: 1759276800000, Type: "say", Say: "text", Text: "Review this file."},
+		{Timestamp: 1759276801000, Type: "say", Say: "api_req_started", Text: `{"tokensIn":1000,"cacheReads":1200}`},
+		{Timestamp: 1759276802000, Type: "say", Say: "api_req_started", Text: `{"tokensIn":500,"cacheWrites":400}`},
+	})
+	sess, _, err := parseRooCodeSession(t.Context(), dir, "", "")
+	require.NoError(t, err)
+	require.Len(t, sess.UsageEvents, 1)
+	assert.Equal(t, 1100, sess.UsageEvents[0].InputTokens)
+	assert.Equal(t, 2200, sess.PeakContextTokens)
+}
+
 func TestParseRooCodeSessionPeakContextFromApiReqStarted(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()
@@ -2007,7 +2059,7 @@ func TestParseRooCodeSessionPeakContextFromApiReqStarted(t *testing.T) {
 			Timestamp: 1688836875000,
 			Type:      "say",
 			Say:       "api_req_started",
-			Text:      `{"tokensIn":79569,"tokensOut":300,"cacheReads":78000,"cost":0.008}`,
+			Text:      `{"tokensIn":79569,"tokensOut":300,"cacheReads":78000,"cacheWrites":1569,"cost":0.008}`,
 		},
 	}
 	messagesJSON, err := json.Marshal(messages)
@@ -2020,17 +2072,9 @@ func TestParseRooCodeSessionPeakContextFromApiReqStarted(t *testing.T) {
 	sess, _, err := parseRooCodeSession(t.Context(), taskDir, "", "")
 	require.NoError(t, err)
 
-	// PeakContextTokens should be the max of tokensIn + cacheReads
-	// across api_req_started entries, NOT the cumulative history_item
-	// tokensIn. The three entries sum to 22997, 98000, 157569.
-	assert.Equal(t, 157569, sess.PeakContextTokens,
-		"peak context should be tokensIn + cacheReads from api_req_started")
+	assert.Equal(t, 79569, sess.PeakContextTokens,
+		"peak context should be tokensIn from api_req_started")
 	assert.True(t, sess.HasPeakContextTokens)
-
-	// Cumulative tokensIn still goes to usage event for cost.
-	require.Len(t, sess.UsageEvents, 1)
-	assert.Equal(t, 3130608, sess.UsageEvents[0].InputTokens,
-		"usage event should carry cumulative tokensIn")
 }
 
 func TestParseRooCodeSessionPeakContextNoApiReqs(t *testing.T) {
@@ -2077,57 +2121,6 @@ func TestParseRooCodeSessionPeakContextNoApiReqs(t *testing.T) {
 	// No api_req_started = no peak context data available.
 	assert.Equal(t, 0, sess.PeakContextTokens)
 	assert.False(t, sess.HasPeakContextTokens)
-}
-
-func TestParseRooCodeSessionPeakContextIncludesCacheWrites(t *testing.T) {
-	t.Parallel()
-	tmpDir := t.TempDir()
-	taskDir := filepath.Join(tmpDir, "tasks", "test-task-cachewrites")
-	require.NoError(t, os.MkdirAll(taskDir, 0o755))
-
-	historyItem := rooCodeHistoryItem{
-		ID:        "test-task-cachewrites",
-		Number:    1,
-		Timestamp: 1688836851000,
-		Task:      "Cache writes test",
-		TokensIn:  1000,
-		TokensOut: 500,
-	}
-	historyJSON, err := json.Marshal(historyItem)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(taskDir, "history_item.json"),
-		historyJSON, 0o644,
-	))
-
-	messages := []rooCodeMessage{
-		{
-			Timestamp: 1688836851000,
-			Type:      "say",
-			Say:       "text",
-			Text:      "Cache writes test",
-		},
-		{
-			Timestamp: 1688836852000,
-			Type:      "say",
-			Say:       "api_req_started",
-			Text:      `{"tokensIn":5000,"cacheReads":3000,"cacheWrites":2000,"tokensOut":100}`,
-		},
-	}
-	messagesJSON, err := json.Marshal(messages)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(
-		filepath.Join(taskDir, "ui_messages.json"),
-		messagesJSON, 0o644,
-	))
-
-	sess, _, err := parseRooCodeSession(t.Context(), taskDir, "", "")
-	require.NoError(t, err)
-
-	// Peak context = tokensIn + cacheReads + cacheWrites = 5000 + 3000 + 2000.
-	assert.Equal(t, 10000, sess.PeakContextTokens,
-		"peak context should include cache reads and writes")
-	assert.True(t, sess.HasPeakContextTokens)
 }
 
 func TestParseRooCodeSessionCommandOutputPairing(t *testing.T) {

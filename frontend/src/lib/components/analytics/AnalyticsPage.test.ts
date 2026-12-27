@@ -17,6 +17,7 @@ import AnalyticsPage from "./AnalyticsPage.svelte";
 // @ts-ignore
 import QualityPage from "../quality/QualityPage.svelte";
 import { requestUrl } from "../../test-support/request-url.js";
+import { makeSummary } from "../../test-support/analytics.js";
 import { AnalyticsService, MetadataService } from "../../api/generated/index.js";
 import { ApiError, TransportError } from "../../api/runtime.js";
 import { m, setLocale } from "../../i18n/index.js";
@@ -90,6 +91,56 @@ afterEach(() => {
   ui.isMobileViewport = false;
 });
 
+it.each(["sessions", "quality"] as const)(
+  "refreshes %s when Hide unknown changes",
+  async (route) => {
+    const dashboard = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    const quality = vi.spyOn(analytics, "fetchSignalsForQuality").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    vi.spyOn(sessions, "loadProjects").mockResolvedValue();
+    vi.spyOn(sessions, "loadAgents").mockResolvedValue();
+    vi.spyOn(insights, "load").mockResolvedValue();
+    analytics.applyRollingWindow(365);
+    router.route = route;
+    router.isRootPath = false;
+    sessions.loading = false;
+    sessions.filters.excludeProjects = ["alpha"];
+    component =
+      route === "sessions"
+        ? mount(AnalyticsPage, { target: document.body })
+        : mount(QualityPage, { target: document.body });
+    await flushEffects();
+    const fetch = route === "sessions" ? dashboard : quality;
+    fetch.mockClear();
+    try {
+      sessions.filters.hideUnknownProject = true;
+      await flushEffects();
+      expect(fetch).toHaveBeenCalled();
+      expect(analytics.filterParams()).toMatchObject({ exclude_project: "unknown" });
+      expect(analytics.filterParams({ includeProject: false })).toMatchObject({
+        exclude_project: "unknown",
+      });
+
+      fetch.mockClear();
+      sessions.filters.hideUnknownProject = false;
+      await flushEffects();
+      expect(fetch).toHaveBeenCalled();
+      expect(analytics.filterParams()).not.toHaveProperty("exclude_project");
+
+      sessions.filters.hideUnknownProject = true;
+      sessions.filters.project = "unknown";
+      await flushEffects();
+      expect(analytics.filterParams()).toMatchObject({ project: "unknown" });
+      expect(analytics.filterParams()).not.toHaveProperty("exclude_project");
+    } finally {
+      sessions.filters.hideUnknownProject = false;
+      sessions.filters.project = "";
+      sessions.filters.excludeProjects = [];
+      await flushEffects();
+    }
+  },
+);
+
 describe("AnalyticsPage grouped model filter", () => {
   it("keeps a saved variant's group available after clearing an empty period", async () => {
     vi.spyOn(sessions, "load").mockResolvedValue();
@@ -142,14 +193,6 @@ describe("AnalyticsPage grouped model filter", () => {
 
 describe("AnalyticsPage outcome window", () => {
   async function start(backendAvailable: boolean | null = true) {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     const load = vi.spyOn(outcomeTotals, "load").mockResolvedValue();
@@ -178,6 +221,27 @@ describe("AnalyticsPage outcome window", () => {
     await flushEffects();
     return load;
   }
+
+  it("excludes unknown projects from outcomes only while Hide unknown applies", async () => {
+    const load = await start();
+    try {
+      sessions.filters.hideUnknownProject = true;
+      await flushEffects();
+      expect(load).toHaveBeenLastCalledWith(
+        expect.objectContaining({ excludeProject: ["unknown"] }),
+      );
+
+      sessions.filters.project = "unknown";
+      await flushEffects();
+      expect(load).toHaveBeenLastCalledWith(
+        expect.objectContaining({ includeProject: ["unknown"], excludeProject: undefined }),
+      );
+    } finally {
+      sessions.filters.hideUnknownProject = false;
+      sessions.filters.project = "";
+      await flushEffects();
+    }
+  });
 
   it.each([false, null])(
     "skips outcome requests until backend support is known (%s)",
@@ -438,14 +502,6 @@ describe("AnalyticsPage outcome window", () => {
 
 describe("AnalyticsPage initial load", () => {
   it("loads unfiltered analytics while machine metadata is pending", async () => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     const fetch = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     const metadata =
@@ -473,14 +529,6 @@ describe("AnalyticsPage initial load", () => {
   });
 
   it("loads analytics once with the resolved machine from a label deep link", async () => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     const requests: string[] = [];
     vi.spyOn(analytics, "fetchAll").mockImplementation(async () => {
       requests.push(analytics.machine);
@@ -509,14 +557,6 @@ describe("AnalyticsPage initial load", () => {
 
   async function start() {
     vi.useFakeTimers();
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     const fetch = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     router.isRootPath = true;
@@ -594,14 +634,6 @@ describe("AnalyticsPage initial load", () => {
 
 describe("AnalyticsPage sidebar controls", () => {
   it("places the desktop expand control to the left of the relocated filter", async () => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     ui.sidebarOpen = false;
@@ -629,14 +661,6 @@ describe("AnalyticsPage sidebar controls", () => {
   });
 
   it("leaves collapsed mobile sidebar controls in the title bar", async () => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     ui.sidebarOpen = false;
@@ -652,14 +676,6 @@ describe("AnalyticsPage sidebar controls", () => {
 
 describe("AnalyticsPage refresh behavior", () => {
   it("preserves an end-only session filter on refresh", async () => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     const to = "2026-12-10";
@@ -684,14 +700,6 @@ describe("AnalyticsPage refresh behavior", () => {
   it("does not rematerialize rolling dates after cleared session date params", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-20T12:00:00"));
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
 
@@ -753,6 +761,48 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(yokedDates.range).toBeNull();
   });
 
+  it("updates analytics dates and re-fetches when rolling dates advance past midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-10T23:55:00"));
+    const fetchAll = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+
+    window.history.replaceState(
+      null,
+      "",
+      "/sessions?window_days=7&date_from=2026-06-04&date_to=2026-06-10",
+    );
+    router.route = "sessions";
+    router.sessionId = null;
+    router.isRootPath = false;
+    router.params = {
+      window_days: "7",
+      date_from: "2026-06-04",
+      date_to: "2026-06-10",
+    };
+    analytics.windowDays = 7;
+    analytics.isPinned = false;
+    analytics.from = "2026-06-04";
+    analytics.to = "2026-06-10";
+    sessions.applyPanelDateFilters({ date_from: "2026-06-04", date_to: "2026-06-10" }, 7);
+
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    fetchAll.mockClear();
+
+    vi.setSystemTime(new Date("2026-06-11T00:05:00"));
+    router.params = {
+      window_days: "7",
+      date_from: "2026-06-05",
+      date_to: "2026-06-11",
+    };
+    await flushEffects();
+
+    expect(analytics.from).toBe("2026-06-05");
+    expect(analytics.to).toBe("2026-06-11");
+    expect(fetchAll).toHaveBeenCalledTimes(1);
+  });
+
   it("advances a restored rolling seed to the current day", async () => {
     const analyticsFetchStates: Array<{
       isPinned: boolean;
@@ -763,14 +813,6 @@ describe("AnalyticsPage refresh behavior", () => {
     const sessionLoadStates: typeof analyticsFetchStates = [];
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-20T12:00:00"));
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     vi.spyOn(analytics, "fetchAll").mockImplementation(() => {
       analyticsFetchStates.push({
         isPinned: analytics.isPinned,
@@ -909,14 +951,6 @@ describe("AnalyticsPage refresh behavior", () => {
   });
 
   it("mirrors the sidebar branch filter into the analytics store", async () => {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
 
@@ -936,14 +970,6 @@ describe("AnalyticsPage refresh behavior", () => {
 
   it("uses an Activity brush as a Sessions filter without replacing the chart window", async () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     const loadSessions = vi.spyOn(sessions, "load").mockResolvedValue();
     const from = "2026-08-01";
@@ -1022,16 +1048,116 @@ describe("AnalyticsPage refresh behavior", () => {
     expect(loadSessions).toHaveBeenCalled();
   });
 
+  it.each([
+    ["succeeds", true],
+    ["fails", false],
+  ])("exports the selected day when its Activity read %s", async (_name, succeeds) => {
+    vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    const day = {
+      date: "2026-08-03",
+      sessions: 7,
+      messages: 9,
+      user_messages: 4,
+      assistant_messages: 5,
+      tool_calls: 2,
+      thinking_messages: 1,
+      by_agent: {},
+    };
+    let finish!: () => void;
+    const activity = vi.spyOn(AnalyticsService, "getApiV1AnalyticsActivity").mockReturnValue(
+      new Promise((resolve, reject) => {
+        finish = () =>
+          succeeds ? resolve({ granularity: "day", series: [day] }) : reject(new Error("boom"));
+      }),
+    );
+    let csv: Blob | undefined;
+    let filename = "";
+    vi.stubGlobal(
+      "URL",
+      Object.assign(class extends URL {}, {
+        createObjectURL: (blob: Blob) => {
+          csv = blob;
+          return "blob:csv";
+        },
+        revokeObjectURL: () => {},
+      }),
+    );
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      filename = this.download;
+    });
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    analytics.activity = { granularity: "day", series: [{ ...day, date: "2026-08-01" }] };
+    analytics.summary = makeSummary();
+    analytics.selectedDate = "2026-08-03";
+
+    const button = document.querySelector<HTMLButtonElement>(".export-btn")!;
+    analytics.querying.activity = false;
+    analytics.querying.summary = true;
+    await flushEffects();
+    expect(button.disabled).toBe(true);
+    analytics.querying.summary = false;
+    await flushEffects();
+
+    activity.mockClear();
+    button.click();
+    await flushEffects();
+    button.click();
+    expect(activity).toHaveBeenCalledTimes(1);
+    analytics.selectedDate = "2026-08-04";
+    finish();
+    await vi.waitFor(() => expect(csv).toBeDefined());
+
+    expect(activity.mock.lastCall?.[0]).toEqual(
+      expect.objectContaining({ from: "2026-08-03", to: "2026-08-03", granularity: "day" }),
+    );
+    expect(filename).toBe("analytics-2026-08-03-to-2026-08-03.csv");
+    const text = await csv!.text();
+    expect(text).toContain("Summary");
+    expect(text).not.toContain("2026-08-01");
+    expect(text.includes("2026-08-03,7,9")).toBe(succeeds);
+    expect(text.includes("Activity\nNot included")).toBe(!succeeds);
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+  });
+
+  it.each([
+    ["/sessions", false],
+    ["/", true],
+  ])("reloads when the sidebar clears the selected day on %s", async (_path, isRootPath) => {
+    router.route = "sessions";
+    router.isRootPath = isRootPath;
+    const fetchAll = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
+    vi.spyOn(sessions, "load").mockResolvedValue();
+    for (const panel of [
+      "Summary",
+      "Projects",
+      "SessionShape",
+      "Velocity",
+      "Tools",
+      "Skills",
+      "TopSessions",
+      "Signals",
+    ] as const) {
+      vi.spyOn(analytics, `fetch${panel}`).mockResolvedValue("ok");
+    }
+    component = mount(AnalyticsPage, { target: document.body });
+    await flushEffects();
+    analytics.selectDate("2026-08-03");
+    await flushEffects();
+    expect(analytics.selectedDate).toBe("2026-08-03");
+    fetchAll.mockClear();
+
+    sessions.clearSessionFilters();
+    await flushEffects();
+
+    expect(analytics.selectedDate).toBeNull();
+    expect(fetchAll).toHaveBeenCalled();
+  });
+
   it("keeps requested GitHub totals through automatic refresh", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     const panels = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     let resolvePRs!: (value: Response) => void;
@@ -1141,14 +1267,6 @@ describe("AnalyticsPage failed load", () => {
   });
 
   async function start() {
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      },
-    );
     const refetch = vi.spyOn(analytics, "fetchAll").mockResolvedValue();
     vi.spyOn(sessions, "load").mockResolvedValue();
     component = mount(AnalyticsPage, { target: document.body });

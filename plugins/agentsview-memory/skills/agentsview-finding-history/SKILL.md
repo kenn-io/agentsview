@@ -1,5 +1,5 @@
 ---
-# generated-by: agentsview 0.1.5 hash:ad5b6c4f19b736ecd7f7867dc828565840a6b98b001631f6cdf672684d0bda0d — do not edit; re-run `agentsview skills install`
+# generated-by: agentsview 0.1.7 hash:893d66f19e733691c8131bbefa5e3f4e0a842bcc1cb6ca46ca1dac3ae0917e46 — do not edit; re-run `agentsview skills install`
 name: agentsview-finding-history
 description: Use proactively when prior decisions, rationale, solutions, pitfalls, project context, or repeated workflows may help, when stuck, or before guessing about something learned previously — searches AgentsView conversation history for evidence.
 ---
@@ -23,19 +23,24 @@ why the code exists; the repository is the authority for what it contains now.
 
 1. Use the `agentsview-memory:agentsview-search-conversations` agent when the agent and AgentsView memory tools are available; otherwise follow these steps directly. If the agent reports that it could not search,
    follow the remaining steps directly instead of delegating.
-2. Call the registered AgentsView MCP tool whose leaf name is `search_content`
-   with `mode: hybrid`, `scope: all`, `limit: 10`, `include_active: true`,
-   `include_one_shot: true`, and `include_automated: false`. Set
-   `include_automated: true` only when the user asks to include automated runs
-   such as automated reviews. When the current session identity is available,
-   pass it as `current_session_id`. The full tool name has a client-specific
-   prefix supplied by MCP registration. Do not guess or hard-code that prefix.
+2. Search with the registered AgentsView MCP tool whose leaf name is
+   `search_content`. The full tool name has a client-specific prefix supplied by
+   MCP registration. Do not guess or hard-code that prefix.
+   Pass `scope: all`, `limit: 10`, `include_active: true`,
+   `include_one_shot: true`, and `include_automated: false` on every search,
+   with `current_session_id` when available.
+   Set `include_automated: true` only when the user asks to include automated
+   runs such as automated reviews. Any setting or filter the request names,
+   such as a date range, wins over these defaults on every search.
    To limit the search to a project, pass its
    absolute working directory to the registered tool whose leaf name is
    `resolve_project`, and pass the returned `project_key` to `search_content`
    when `has_sessions` is true. If `has_sessions` is false, or that tool is not
    registered or fails, search without a project filter.
    Never invent a project filter from a display name.
+   For a full GitHub issue or pull-request reference (`owner/repo#N` or a
+   `github.com/owner/repo/issues/N` or `/pull/N` URL), start with the literal
+   GitHub lookup below. Otherwise, use `mode: hybrid`.
 3. Inspect the strongest results, then call the registered tool whose leaf name
    is `get_messages` for the top 2-5 relevant sessions. Search snippets and
    session summaries are leads, not source reads.
@@ -54,6 +59,17 @@ why the code exists; the repository is the authority for what it contains now.
 Start with focused concept queries. Widen vocabulary or date range when results
 are thin. Scores and ranks describe relevance, not the probability that a claim
 is true.
+
+### Literal GitHub lookup
+
+Search for the exact `owner/repo#N` with `mode: substring`. If that misses or
+finds only a later mention, search for `https://github.com/owner/repo/issues/N`
+and `https://github.com/owner/repo/pull/N`. Skip hits where another digit
+follows the number: `#300` is not a hit for `#30`.
+
+Read hits using the same steps as other results, and stop once the messages
+answer the question. If none do, use `mode: hybrid` with the issue title or
+problem description. A bare `#N` or a repository name alone does not qualify.
 
 ## Interpreting evidence
 
@@ -90,10 +106,13 @@ conversation never happened.
 ## CLI fallback
 
 Use the CLI only when the registered MCP tools are unavailable. These examples
-preserve the same search-and-read sequence:
+preserve the same search-and-read sequence. For a full GitHub reference, start
+with the `owner/repo#N` search. Any setting or filter the request names wins
+over these defaults on every search:
 
 ```bash
-agentsview session search "<concept query>" --hybrid --include-one-shot --context 2 --json --limit 10
+agentsview session search "<owner/repo#N>" --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10
+agentsview session search "<concept query>" --hybrid --scope all --include-one-shot --exclude-session <this-session-id> --context 2 --json --limit 10
 agentsview session search "<exact string>" --in tool_input,tool_result --include-one-shot --include-children --exclude-session <this-session-id> --json --limit 10
 agentsview session messages <session-id> --around <ordinal> --before 8 --after 8 --role user,assistant --json
 ```

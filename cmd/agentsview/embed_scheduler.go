@@ -199,22 +199,6 @@ func (s *embedScheduler) run(
 	}
 	var pendingRelease func()
 	var buildErrorRetries int
-	// approvalLogged keeps an unapproved local model download to one log
-	// line until a build succeeds.
-	var approvalLogged bool
-	// awaitApproval reports whether err is an unapproved local model
-	// download. Only an interactive build can approve it, so retrying cannot
-	// help; the next notification or backstop checks again before scanning.
-	awaitApproval := func(err error) bool {
-		if !errors.Is(err, errLocalDownloadNotApproved) {
-			return false
-		}
-		if !approvalLogged {
-			log.Printf("embed scheduler: build skipped: %v", err)
-			approvalLogged = true
-		}
-		return true
-	}
 	var armed bool
 	var waitC <-chan struct{}
 	arm := func(delay time.Duration) {
@@ -308,14 +292,6 @@ func (s *embedScheduler) run(
 			}
 			req := vector.BuildRequest{Backstop: pendingBackstop, IncludeAutomated: s.includeAutomated}
 			started, err := s.mgr.TryBuild(ctx, req)
-			if awaitApproval(err) {
-				if pendingRelease != nil {
-					pendingRelease()
-					pendingRelease = nil
-				}
-				buildErrorRetries = 0
-				continue
-			}
 			if err != nil {
 				log.Printf("embed scheduler: build failed: %v", err)
 				if buildErrorRetries >= embedBuildErrorRetryLimit {
@@ -348,7 +324,6 @@ func (s *embedScheduler) run(
 			}
 			pendingBackstop = false
 			buildErrorRetries = 0
-			approvalLogged = false
 			followUp()
 		case <-backstopC:
 			if buildErrorRetries > 0 {
@@ -381,11 +356,6 @@ func (s *embedScheduler) run(
 			}
 			started, err := s.mgr.TryBuild(ctx,
 				vector.BuildRequest{Backstop: true, IncludeAutomated: s.includeAutomated})
-			if awaitApproval(err) {
-				release()
-				pendingBackstop = true
-				continue
-			}
 			if err != nil {
 				log.Printf("embed scheduler: backstop build failed: %v", err)
 				buildErrorRetries++
@@ -410,7 +380,6 @@ func (s *embedScheduler) run(
 			s.setBatteryDeferred(false)
 			release()
 			pendingBackstop = false
-			approvalLogged = false
 			if pendingRelease != nil {
 				// This successful full reconciliation also satisfies work
 				// that was already pending before the backstop began. A
@@ -697,18 +666,19 @@ func (a searcherAdapter) ResolveMessageUnits(
 // translateSearchError maps vector.Index.Search's error taxonomy to
 // server-facing sentinels. ErrNoActiveGeneration and BuildingError both
 // mean nothing is queryable yet, so they map to db.ErrSemanticUnavailable
-// (ErrNoActiveGeneration needs no extra cause text: db.ErrSemanticUnavailable's
-// own message already is the "run the build" remediation).
+// with a reason that distinguishes an unbuilt index from a disabled one.
 // ErrMirrorVersionMismatch (a read-only vectors.db written by an
 // incompatible mirror schema version) also maps to
 // db.ErrSemanticUnavailable, carrying the sentinel's rebuild-required
-// message as the cause. A QueryEncodeError means the index itself is ready
+// message as the cause. Preserve local setup errors wrapped by the encoder.
+// Any other QueryEncodeError means the index itself is ready
 // but this particular query-time embed call failed (the embeddings endpoint
 // is down, slow, or erroring); that maps to the distinct
 // db.ErrSemanticTransient so a caller can tell "not configured" apart from
 // "configured, but this request failed and can be retried".
 func translateSearchError(err error) error {
 	buildingErr, hasBuildingErr := errors.AsType[*vector.BuildingError](err)
+	unavailable, hasUnavailable := errors.AsType[*db.SemanticUnavailableError](err)
 	queryEncErr, hasQueryEncErr := errors.AsType[*vector.QueryEncodeError](err)
 	switch {
 	case hasBuildingErr:
@@ -716,7 +686,9 @@ func translateSearchError(err error) error {
 	case errors.Is(err, vector.ErrMirrorVersionMismatch):
 		return db.NewSemanticUnavailableError(err.Error())
 	case errors.Is(err, vector.ErrNoActiveGeneration):
-		return db.ErrSemanticUnavailable
+		return db.NewSemanticUnavailableError("the search index has not been built yet; `agentsview index embeddings build` builds it")
+	case hasUnavailable:
+		return unavailable
 	case hasQueryEncErr:
 		// Double-wrap so callers can still match the underlying cause —
 		// notably context.Canceled/DeadlineExceeded from a dead client —
@@ -796,12 +768,16 @@ func installGranite30M(ctx context.Context, idle *server.IdleTracker) error {
 	return err
 }
 
+func hasLiveNomic(ctx context.Context, ix *vector.Index) (bool, error) {
+	return ix.HasLiveModel(ctx, embedlocal.TextModel, "nomic-embed-text:latest", "nomic-embed-text:v1.5")
+}
+
 // needsLocalMigration reports whether a Nomic setup still awaits Granite.
 // Retained Nomic files count only while no Granite generation is live.
 func needsLocalMigration(ctx context.Context, indexes ...*vector.Index) (bool, error) {
 	granite := false
 	for _, ix := range indexes {
-		nomic, err := ix.HasLiveModel(ctx, embedlocal.TextModel)
+		nomic, err := hasLiveNomic(ctx, ix)
 		if err != nil || nomic {
 			return nomic, err
 		}
@@ -820,21 +796,24 @@ func migrateLocalModel(ctx context.Context, idle *server.IdleTracker, notify fun
 		log.Printf("search by meaning: check existing index: %v", err)
 		return
 	}
-	if !need {
-		return
+	if need && downloadGranite(ctx, idle, retryInterval) {
+		notify()
 	}
+}
+
+func downloadGranite(ctx context.Context, idle *server.IdleTracker, retryInterval time.Duration) bool {
 	for err := installGranite30M(ctx, idle); err != nil; err = installGranite30M(ctx, idle) {
 		if ctx.Err() != nil {
-			return
+			return false
 		}
 		log.Printf("search by meaning: migrate local model: %v", err)
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(retryInterval):
 		}
 	}
-	notify()
+	return true
 }
 
 // setupVectorServing acquires vectors.write.lock, opens vectors.db
@@ -959,7 +938,8 @@ func setupVectorServing(
 	}
 	if messageAuto || cfg.Vector.Embed.Recall {
 		_, selectedServer, serverErr := cfg.Vector.Embeddings.Server("")
-		if serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel {
+		localGranite := serverErr == nil && selectedServer.Endpoint == "" && cfg.Vector.Embeddings.BuiltinModel() == embedlocal.Granite30MModel
+		if localGranite || cfg.CanMigrateStockOllama() {
 			var automatic []*vector.Index
 			if messageAuto {
 				automatic = append(automatic, ix)
@@ -970,6 +950,24 @@ func setupVectorServing(
 			migrationDone = make(chan struct{})
 			go func() {
 				defer close(migrationDone)
+				if !localGranite {
+					// Keep serving Ollama until the next startup opens the saved recipe.
+					if downloadGranite(warmCtx, idle, time.Minute) {
+						next := cfg
+						if err := next.SaveInstalledGranite(); err != nil {
+							log.Printf("search by meaning: save Granite setup: %v", err)
+						}
+					}
+					return
+				}
+				if !cfg.Vector.Embed.Recall {
+					// A manually built Recall index still needs to follow the model change.
+					if nomic, err := hasLiveNomic(warmCtx, recallIX); err != nil {
+						log.Printf("search by meaning: check Recall index: %v", err)
+					} else if nomic {
+						recallScheduler.Notify()
+					}
+				}
 				migrateLocalModel(warmCtx, idle, func() {
 					if messageAuto {
 						scheduler.Notify()

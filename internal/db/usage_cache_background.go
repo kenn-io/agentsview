@@ -329,6 +329,11 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 		return err
 	}
 	if !delta {
+		// Trash leaves no permanent deletion tombstone. Reconcile the full
+		// snapshot before claiming its revision or we'll skip those changes.
+		if err := cache.sweepAbsentUsageOwners(ctx, snapshot); err != nil {
+			return err
+		}
 		activity, err := db.usageBackfillActivity(ctx)
 		if err != nil {
 			return err

@@ -1,22 +1,23 @@
-package db
+package db_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestComputeSessionCoverageUpdates(t *testing.T) {
 	tests := []struct {
 		name        string
-		candidates  []SessionCoverageCandidate
+		candidates  []db.SessionCoverageCandidate
 		msgCoverage map[string][2]bool
-		want        []SessionCoverageUpdate
+		want        []db.SessionCoverageUpdate
 	}{
 		{
 			name: "basic: three candidates with mixed updates",
-			candidates: []SessionCoverageCandidate{
+			candidates: []db.SessionCoverageCandidate{
 				// gets both flags from message coverage
 				{
 					ID: "a", TotalOutputTokens: 0, PeakContextTokens: 0,
@@ -36,7 +37,7 @@ func TestComputeSessionCoverageUpdates(t *testing.T) {
 			msgCoverage: map[string][2]bool{
 				"a": {true, true}, // hasContext=true, hasOutput=true
 			},
-			want: []SessionCoverageUpdate{
+			want: []db.SessionCoverageUpdate{
 				{ID: "a", HasTotal: true, HasPeak: true},
 				{ID: "b", HasTotal: true, HasPeak: false},
 			},
@@ -45,11 +46,11 @@ func TestComputeSessionCoverageUpdates(t *testing.T) {
 			name:        "empty: nil candidates and nil coverage returns empty",
 			candidates:  nil,
 			msgCoverage: nil,
-			want:        []SessionCoverageUpdate{},
+			want:        []db.SessionCoverageUpdate{},
 		},
 		{
 			name: "no updates needed: all candidates already correct",
-			candidates: []SessionCoverageCandidate{
+			candidates: []db.SessionCoverageCandidate{
 				{
 					ID: "x", TotalOutputTokens: 10, PeakContextTokens: 20,
 					HasTotal: true, HasPeak: true,
@@ -60,13 +61,13 @@ func TestComputeSessionCoverageUpdates(t *testing.T) {
 				},
 			},
 			msgCoverage: map[string][2]bool{},
-			want:        []SessionCoverageUpdate{},
+			want:        []db.SessionCoverageUpdate{},
 		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ComputeSessionCoverageUpdates(tc.candidates, tc.msgCoverage)
+			got := db.ComputeSessionCoverageUpdates(tc.candidates, tc.msgCoverage)
 
 			require.Len(t, got, len(tc.want), "len mismatch; got = %v", got)
 			for i, w := range tc.want {

@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -1801,6 +1802,21 @@ func TestParseClaudeSession_ResolvesPersistedToolResultOutput(
 	assert.Equal(t, fullOutput, got.DecodedContent())
 }
 
+func TestReadPersistedToolResultTextKeepsCharacterAtCapWhole(t *testing.T) {
+	t.Parallel()
+
+	resultPath := filepath.Join(t.TempDir(), "accent.txt")
+	require.NoError(t, os.WriteFile(resultPath, []byte("aaae\u0301 tail"), 0o644))
+	f, err := os.Open(resultPath)
+	require.NoError(t, err)
+	defer f.Close()
+
+	got, ok, err := readPersistedToolResultText(t.Context(), f, 4, 4)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, "aaa"+persistedToolResultTruncatedSuffix, got)
+}
+
 func TestReadClaudePersistedToolResultTruncatesOversizedFile(
 	t *testing.T,
 ) {
@@ -3419,6 +3435,46 @@ func TestClaudeAcceptedPlanTag(t *testing.T) {
 			require.NotEmpty(t, msgs)
 			assert.Equal(t, tc.subtype, msgs[0].SourceSubtype)
 			assert.Equal(t, tc.system, msgs[0].IsSystem)
+		})
+	}
+}
+
+func TestClaudeTypedSkill(t *testing.T) {
+	data, err := os.ReadFile("testdata/data-version-corpus/claude/project/typed-skill.jsonl")
+	require.NoError(t, err)
+	_, msgs := runClaudeParserTest(t, "", string(data))
+	require.Len(t, msgs, 1)
+	assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, msgs[0].DirectSkills)
+	path := createTestFile(t, "skill.jsonl", string(data))
+	appended, _, _, err := callParseClaudeSessionFrom(path, 0, 0, "")
+	require.NoError(t, err)
+	require.Len(t, appended, 1)
+	assert.Equal(t, msgs[0].DirectSkills, appended[0].DirectSkills)
+	_, _, _, err = callParseClaudeSessionFrom(path, int64(bytes.IndexByte(data, '\n')+1), 1, "u1")
+	require.ErrorIs(t, err, ErrClaudeIncrementalNeedsFullParse)
+	_, msgs = runClaudeParserTest(t, "", strings.Replace(string(data), `"isMeta":true`, `"isMeta":true,"sourceToolUseID":"tool"`, 1))
+	require.Len(t, msgs, 1)
+	assert.Empty(t, msgs[0].DirectSkills)
+
+	expansion := dagEntry{parentUuid: "cmd", line: `{"message":{"content":[{"type":"text","text":"Base directory for this skill: /skills/deploy-it"}]}}`}
+	for _, tc := range []struct {
+		name     string
+		messages []ParsedMessage
+	}{
+		{"screenshot", []ParsedMessage{
+			{SourceUUID: "cmd", Role: RoleUser, Content: PrependUserImageLines("/deploy-it stage", "![image](data:image/png;base64,AAAA)")},
+		}},
+		{"intervening command", []ParsedMessage{
+			{SourceUUID: "cmd", Role: RoleUser, Content: "/deploy-it stage"},
+			{SourceUUID: "other", Role: RoleUser, Content: "/cost"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.False(t, recordClaudeSkill(expansion, tc.messages))
+			assert.Equal(t, []SkillInvocation{{SkillName: "deploy-it"}}, tc.messages[0].DirectSkills)
+			for _, msg := range tc.messages[1:] {
+				assert.Empty(t, msg.DirectSkills)
+			}
 		})
 	}
 }

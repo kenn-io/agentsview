@@ -92,9 +92,8 @@ func sessionContentBytes(messages []db.Message) int {
 func ComputeSignalsFromMessages(
 	session db.Session, messages []db.Message,
 ) db.SessionSignalUpdate {
-	return ComputeSignalsFromToolRows(
-		session, messages, ExtractToolCallRows(messages),
-	)
+	update, _ := ComputeSignalsFromToolRows(session, messages, db.AllToolCallRows(messages))
+	return update
 }
 
 // ComputeSignalsFromMessagesWithContentFailures derives signals using staged
@@ -102,9 +101,10 @@ func ComputeSignalsFromMessages(
 func ComputeSignalsFromMessagesWithContentFailures(
 	session db.Session, messages []db.Message, failures map[string]db.StagedToolVerdict,
 ) db.SessionSignalUpdate {
-	rows := ExtractToolCallRows(messages)
+	rows := db.AllToolCallRows(messages)
 	PatchToolCallRowsWithContentFailures(rows, messages, failures)
-	return ComputeSignalsFromToolRows(session, messages, rows)
+	update, _ := ComputeSignalsFromToolRows(session, messages, rows)
+	return update
 }
 
 // PatchToolCallRowsWithContentFailures applies staged verdicts to matching
@@ -135,11 +135,13 @@ func PatchToolCallRowsWithContentFailures(
 	}
 }
 
-// ComputeSignalsFromToolRows derives the complete aggregate signal update.
+// ComputeSignalsFromToolRows returns the aggregate update and the kept rows used to seed incremental state.
 func ComputeSignalsFromToolRows(
 	session db.Session, messages []db.Message, rows []signals.ToolCallRow,
-) db.SessionSignalUpdate {
+) (db.SessionSignalUpdate, []signals.ToolCallRow) {
 	CacheContentFailures(rows)
+	allRows := rows
+	rows = db.KeptToolCallRows(rows)
 	heuristics := signals.AnalyzeHeuristics(signals.HeuristicInput{
 		Messages: ExtractHeuristicMessages(messages), ToolRows: signals.ProviderCalls(rows),
 	})
@@ -189,8 +191,8 @@ func ComputeSignalsFromToolRows(
 			RunawayToolLoopCount:        heuristics.RunawayToolLoopCount,
 		},
 	}
-	update.ToolObservations = ComputeToolObservations(session, rows)
-	return RefreshSignalRecencyAt(session, messages, update, time.Now())
+	update.ToolObservations = computeToolObservations(session, rows, allRows)
+	return RefreshSignalRecencyAt(session, messages, update, time.Now()), rows
 }
 
 // CacheContentFailures classifies each row's result content once. The
@@ -207,15 +209,29 @@ func CacheContentFailures(rows []signals.ToolCallRow) {
 
 // ComputeToolObservations derives only call outcomes and sequence endings.
 func ComputeToolObservations(session db.Session, rows []signals.ToolCallRow) []db.ToolObservation {
+	return computeToolObservations(session, db.KeptToolCallRows(rows), rows)
+}
+
+func computeToolObservations(session db.Session, rows, allRows []signals.ToolCallRow) []db.ToolObservation {
 	complete := parser.TerminationComplete(session.TerminationStatus)
 	extracted := signals.ExtractToolSequences(signals.ProviderCalls(rows), complete)
-	observations := make([]db.ToolObservation, len(extracted.Calls))
-	for i, call := range extracted.Calls {
-		observations[i] = db.ToolObservation{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, Outcome: string(call.Outcome), Repeat: string(call.Repeat)}
+	observations := make([]db.ToolObservation, 0, len(allRows))
+	for _, call := range extracted.Calls {
+		observations = append(observations, db.ToolObservation{MessageOrdinal: call.MessageOrdinal, CallIndex: call.CallIndex, Outcome: string(call.Outcome), Repeat: string(call.Repeat)})
 	}
 	for _, sequence := range extracted.Sequences {
 		ending := string(sequence.Ending)
 		observations[sequence.Start].SequenceEnding = &ending
+	}
+	if len(allRows) != len(rows) {
+		for _, row := range allRows {
+			if row.SourceSubtype == parser.SourceSubtypeWithdrawn {
+				observations = append(observations, db.ToolObservation{
+					MessageOrdinal: row.MessageOrdinal, CallIndex: row.CallIndex,
+					Outcome: string(signals.ClassifyToolOutcome(row)), Repeat: string(signals.ToolRepeatNone),
+				})
+			}
+		}
 	}
 	return observations
 }

@@ -149,7 +149,7 @@ func TestRenderRecallWorkflowContract(t *testing.T) {
 					assert.Contains(t, text, want)
 				}
 			} else {
-				assert.Contains(t, text, "tool results as unread evidence")
+				assert.Contains(t, text, "other tool results as unread evidence")
 				assert.NotContains(t, text, "get_tool_calls")
 				assert.NotContains(t, text, "linkage as unverified")
 			}
@@ -224,6 +224,56 @@ func TestRenderClaudeSearchAgentContract(t *testing.T) {
 	assert.Contains(t, agent, "Never invent a project filter")
 	assert.NotContains(t, agent, "% match")
 	assert.NotContains(t, agent, "Copyright (c) 2025 Jesse Vincent")
+}
+
+// search_content leaves out one-shot and recently active sessions unless asked,
+// so the search defaults must come before an agent picks the literal GitHub
+// lookup or a hybrid search. The read rules must cover hits from both.
+func TestRenderGitHubLookupSharesSearchAndReadRules(t *testing.T) {
+	claude, err := RenderPackage(HarnessClaude, "dev", Remote{})
+	require.NoError(t, err)
+	agents, err := RenderPackage(HarnessAgents, "dev", Remote{})
+	require.NoError(t, err)
+	plugin, err := RenderPluginPackage("dev")
+	require.NoError(t, err)
+	guide, err := MCPGuide(true)
+	require.NoError(t, err)
+
+	const agentFile = "agentsview-search-conversations.md"
+	for _, tc := range []struct{ name, content string }{
+		{"Claude skill", artifactByBase(t, claude, "SKILL.md").Content},
+		{"Claude agent", artifactByBase(t, claude, agentFile).Content},
+		{"Agents skill", artifactByBase(t, agents, "SKILL.md").Content},
+		{"plugin skill", artifactByBase(t, plugin, "SKILL.md").Content},
+		{"plugin agent", artifactByBase(t, plugin, agentFile).Content},
+		{"MCP guide", guide},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps, lookup, found := strings.Cut(tc.content, "### Literal GitHub lookup")
+			require.True(t, found)
+			shared, choice, found := strings.Cut(steps, "`owner/repo#N`")
+			require.True(t, found)
+
+			for _, setting := range []string{
+				"scope: all", "limit: 10", "include_active: true",
+				"include_one_shot: true", "include_automated: false", "current_session_id",
+			} {
+				assert.Contains(t, shared, setting)
+			}
+			assert.NotContains(t, shared, "mode: hybrid")
+			assert.Contains(t, choice, "mode: hybrid")
+			for _, rule := range []string{
+				"expected_revision", "source_changed", "body_cursor", "max_chars_per_message",
+			} {
+				assert.Contains(t, choice, rule)
+			}
+
+			literal := strings.Index(lookup, "mode: substring")
+			fallback := strings.Index(lookup, "mode: hybrid")
+			require.GreaterOrEqual(t, literal, 0)
+			assert.Greater(t, fallback, literal)
+		})
+	}
 }
 
 // Local SQLite search already ranks messages holding some of the query words,

@@ -178,7 +178,7 @@ func (s *Store) fetchHybridKeywordBatchPG(
 	if ranked {
 		from := `FROM messages m JOIN scoped s ON s.id = m.session_id
 			WHERE m.role IN ('user', 'assistant') AND m.is_system = FALSE
-			  AND ` + db.PostgresSystemPrefixSQL("m.content", "m.role")
+			  AND ` + db.DialoguePredicate("m") + " AND " + db.PostgresSystemPrefixSQL("m.content", "m.role")
 		var hits []pgHybridDisplay
 		indexed, err := s.wordIndexReady(ctx, words)
 		if err != nil {
@@ -220,7 +220,7 @@ func (s *Store) fetchHybridKeywordBatchPG(
 		ORDER BY COALESCE(s.ended_at, s.started_at, s.created_at) DESC NULLS LAST,
 		         m.session_id ASC, m.ordinal ASC
 		LIMIT %s OFFSET %s`,
-		source, contentPred, db.PostgresSystemPrefixSQL("m.content", "m.role"),
+		source, contentPred, db.DialoguePredicate("m")+" AND "+db.PostgresSystemPrefixSQL("m.content", "m.role"),
 		scopeWhere, limitP, offsetP)
 	return s.scanHybridKeywordPG(ctx, query, pb.args)
 }

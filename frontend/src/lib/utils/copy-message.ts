@@ -1,5 +1,5 @@
 import type { DbMessage as Message } from "../api/generated/index.js";
-import { isTaskCall, parseToolInput } from "../search/tool-input.js";
+import { isTaskCall, parseToolInput, toolParams } from "../search/tool-input.js";
 import { extractToolParamMeta, generateFallbackContent, toolCopyText } from "./tool-params.js";
 
 /**
@@ -15,7 +15,7 @@ export function formatMessageForCopy(message: Message): string {
   if (message.tool_calls?.length) {
     for (const tc of message.tool_calls) {
       const input = parseToolInput(tc.input_json);
-      const params = input.params ?? {};
+      const params = toolParams(tc) ?? {};
       const meta = extractToolParamMeta(tc.category ?? "", params) ?? [];
       const metaStr = meta.map((m) => `${m.label}: ${m.value}`).join(" | ");
       const header = metaStr ? `[${tc.tool_name}] ${metaStr}` : `[${tc.tool_name}]`;
@@ -27,8 +27,8 @@ export function formatMessageForCopy(message: Message): string {
       const body =
         input.raw ??
         (Array.isArray(params.edits) ? toolCopyText(tc.tool_name, tc.category, params) : null) ??
-        (tc.category ? generateFallbackContent(tc.category, params, Infinity) : null) ??
-        generateFallbackContent(tc.tool_name, params, Infinity) ??
+        (tc.category ? generateFallbackContent(tc.category, params) : null) ??
+        generateFallbackContent(tc.tool_name, params) ??
         (taskPrompt && !message.content?.includes(taskPrompt) ? taskPrompt : null);
       if (body) parts.push(body);
 

@@ -177,7 +177,7 @@ func TestImageTextMirrorRows(t *testing.T) {
 	insertSession(t, d, "image", "demo")
 	content := testInlineImageContent()
 	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "image", Ordinal: 3, Role: "assistant", Content: "answer", ToolCalls: []ToolCall{
-		{ToolName: "Read", ResultContent: content},
+		{ToolName: "Read", ToolUseID: "call", ResultContent: content},
 		{ToolName: "Read", ToolUseID: "call", ResultEvents: []ToolResultEvent{{ToolUseID: "call", Source: "tool", Status: "completed", Content: content}}},
 	}}}))
 	hash := RetainedToolResultImages(content)[0].SHA256

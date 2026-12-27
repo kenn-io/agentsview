@@ -235,7 +235,7 @@ func TestGetRecentReads_GeminiDirectory(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { raw.Close() })
 	_, err = raw.ExecContext(ctx, `UPDATE tool_calls SET file_path = NULL;
-		DELETE FROM stats WHERE key = 'tool_call_read_file_path_backfill_v1'`)
+		DELETE FROM stats WHERE key GLOB 'tool_call_read_file_path_backfill_v[0-9]*'`)
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 

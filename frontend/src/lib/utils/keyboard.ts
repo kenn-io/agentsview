@@ -1,3 +1,5 @@
+import { showFlash } from "@kenn-io/kit-ui";
+import { m } from "../i18n/index.js";
 import { ui } from "../stores/ui.svelte.js";
 import { sessions } from "../stores/sessions.svelte.js";
 import { starred } from "../stores/starred.svelte.js";
@@ -213,7 +215,12 @@ export function registerShortcuts(opts: ShortcutOptions): () => void {
       o: () => ui.toggleSort(),
       l: () => ui.cycleLayout(),
       r: () => sync.triggerSync(),
-      e: exportActiveSession,
+      // The shortcut skips the menu, so say here what the file holds.
+      e: async () => {
+        if (await exportActiveSession()) {
+          showFlash(m.export_html_includes_output());
+        }
+      },
       p: () => {
         const id = sessions.activeSessionId;
         if (id) {

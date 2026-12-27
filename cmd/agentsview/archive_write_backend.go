@@ -159,6 +159,10 @@ func completeReplicaWatchPush(
 	label, displayName string, res storage.PushResult, reason pushReason,
 ) error {
 	logReplicaWatchPushResult(label, displayName, res, reason)
+	if n := res.Vectors.SessionsUncleared; n > 0 {
+		log.Printf("%s: %s", label, unclearedVectorsMessage(n,
+			"`agentsview replica pg vectors drop <id>` for the same target"))
+	}
 	if res.Errors > 0 {
 		log.Printf("%s: %d session(s) failed to push; will retry", label, res.Errors)
 		return fmt.Errorf("%d session(s) failed to push", res.Errors)
@@ -879,7 +883,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 // first, then the host's fixed timeout, so waiting for other pulls is never
 // charged. The pull is full while fullPulls still holds a request for host.
 func scheduledRemoteAttempt(ctx context.Context, cfg config.Config, database *db.DB, engine *syncpkg.Engine, host config.RemoteHost, fullPulls *remoteFullPulls) func() (bool, error) {
-	return remoteHostSyncFunc(ctx, cfg, database, engine, host, fullPulls.run(runRemoteHostSync))
+	return remoteHostSyncFunc(ctx, cfg, database, engine, host, fullPulls.run(runBackgroundRemoteSync))
 }
 
 func notifyPartialRemote(attempt func() (bool, error), emitter syncpkg.Emitter) func() (bool, error) {

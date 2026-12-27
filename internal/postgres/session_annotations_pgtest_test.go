@@ -177,3 +177,9 @@ func TestPGPushResolvedBranchPRLink(t *testing.T) {
 	require.Len(t, page.Sessions, 1)
 	assert.Equal(t, "push-pr-session", page.Sessions[0].ID)
 }
+
+func TestPGSidebarContinuations(t *testing.T) {
+	t.Parallel()
+	_, store := newSessionParityStore(t, dbtest.SeedSidebarContinuations)
+	dbtest.AssertSidebarContinuations(t, store)
+}

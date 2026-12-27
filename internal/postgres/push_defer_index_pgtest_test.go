@@ -148,7 +148,9 @@ func TestPushExistingSchemaMissingIndexRestrictedWriter(t *testing.T) {
 	}
 	f, pgURL := newDeferredPushFixture(t)
 	require.NoError(t, EnsureSchema(t.Context(), f.pg, f.schema))
-	_, err := f.pg.ExecContext(t.Context(), `DROP INDEX idx_messages_thinking_trgm`)
+	// Only the owner can widen the counters of an older schema.
+	_, err := f.pg.ExecContext(t.Context(), `DROP INDEX idx_messages_thinking_trgm;
+		ALTER TABLE sessions ALTER COLUMN peak_context_tokens TYPE INT`)
 	require.NoError(t, err)
 	const role = "agentsview_existing_schema_writer"
 	_, err = f.pg.ExecContext(t.Context(), `CREATE ROLE `+role+` LOGIN PASSWORD 'test-password'`)

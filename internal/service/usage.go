@@ -204,20 +204,20 @@ func (e *UsageInputError) Error() string { return e.Msg }
 // BuildUsageFilter validates a UsageRequest and maps it to a
 // db.UsageFilter. It is the single source of truth for usage filter
 // validation, shared by the usage summary seam method and the server's
-// comparison/top-sessions handlers. Date defaulting matches the
-// server's analytics range (last 30 days through today, UTC) unless
-// NoDefaultRange is set.
+// comparison/top-sessions handlers. Unless NoDefaultRange is set,
+// dates default to the last 30 days through today in the report's timezone.
 func BuildUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, error) {
 	tz := req.Timezone
 	if tz == "" {
 		tz = "UTC"
 	}
-	if _, err := time.LoadLocation(tz); err != nil {
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
 		return db.UsageFilter{}, &UsageInputError{Msg: "invalid timezone: " + tz}
 	}
 	from, to := req.From, req.To
 	if !req.NoDefaultRange {
-		from, to = defaultUsageDateRange(req.From, req.To)
+		from, to = DefaultDateRange(req.From, req.To, time.Now().In(loc))
 	}
 	if (from != "" && !timeutil.IsValidDate(from)) ||
 		(to != "" && !timeutil.IsValidDate(to)) {
@@ -278,20 +278,19 @@ func BuildUsageFilter(req UsageRequest, groups ModelGroups) (db.UsageFilter, err
 	}, nil
 }
 
-// defaultUsageDateRange fills an empty from/to with the last 30 days
-// through today (UTC). It mirrors the server's defaultDateRange so the
-// seam and the analytics handlers default identically.
-func defaultUsageDateRange(from, to string) (string, string) {
-	now := time.Now().UTC()
+// DefaultDateRange fills missing bounds to include 30 dates ending on to or today in now's location.
+func DefaultDateRange(
+	from, to string, now time.Time,
+) (string, string) {
 	if to == "" {
-		to = now.Format("2006-01-02")
+		to = now.Format(time.DateOnly)
 	}
 	if from == "" {
-		t, err := time.Parse("2006-01-02", to)
+		t, err := time.Parse(time.DateOnly, to)
 		if err != nil {
 			t = now
 		}
-		from = t.AddDate(0, 0, -30).Format("2006-01-02")
+		from = t.AddDate(0, 0, -29).Format(time.DateOnly)
 	}
 	return from, to
 }
@@ -305,6 +304,7 @@ func mergeResolvedProjectLabels(raw string, resolved []string) []string {
 
 // ProjectTotal holds range-wide token and cost totals per project.
 type ProjectTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	InputTokens         int         `json:"inputTokens"`
@@ -330,6 +330,7 @@ type ModelTotal struct {
 
 // AgentTotal holds range-wide token and cost totals per agent.
 type AgentTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	Agent               string      `json:"agent"`
 	InputTokens         int         `json:"inputTokens"`
 	OutputTokens        int         `json:"outputTokens"`
@@ -340,6 +341,7 @@ type AgentTotal struct {
 
 // BranchTotal holds range-wide token and cost totals per (project, branch).
 type BranchTotal struct {
+	Unpriced            bool        `json:"unpriced,omitempty,omitzero"`
 	ProjectKey          string      `json:"project_key"`
 	Project             string      `json:"project"`
 	Branch              string      `json:"branch"`
@@ -472,6 +474,7 @@ type UsageSummaryResult struct {
 	CacheStats       CacheStats                        `json:"cacheStats"`
 	UnsupportedUsage *UnsupportedUsage                 `json:"unsupportedUsage,omitempty"`
 	ModelAliases     map[string]string                 `json:"model_aliases,omitempty"`
+	UnpricedModels   []string                          `json:"unpricedModels,omitempty"`
 	// PlanOnlySessions counts matching sessions billed as plan usage, which
 	// the token and cost figures leave out.
 	PlanOnlySessions int `json:"planOnlySessions,omitempty"`
@@ -483,6 +486,7 @@ type UsageSummaryResult struct {
 // UsagePairwiseComparisonSide holds aggregate and derived
 // metrics for one side of a pairwise comparison.
 type UsagePairwiseComparisonSide struct {
+	Unpriced            bool         `json:"unpriced,omitempty,omitzero"`
 	Dimension           string       `json:"dimension,omitempty"`
 	Value               string       `json:"value,omitempty"`
 	TotalCost           money.Money  `json:"totalCost"`
@@ -592,6 +596,7 @@ func buildUsageSummary(
 ) (*UsageSummaryResult, error) {
 	out := &UsageSummaryResult{
 		CatchingUp:             result.CatchingUp,
+		UnpricedModels:         result.UnpricedModels,
 		PlanOnlySessions:       planUsage.PlanOnly,
 		PartlyCapturedSessions: planUsage.PartlyCaptured,
 		SchemaVersion:          result.SchemaVersion,
@@ -649,6 +654,7 @@ func foldProjectTotals(daily []db.DailyUsageEntry) ([]ProjectTotal, error) {
 				}
 				m[pb.ProjectKey] = pt
 			}
+			pt.Unpriced = pt.Unpriced || pb.Unpriced
 			pt.InputTokens += pb.InputTokens
 			pt.OutputTokens += pb.OutputTokens
 			pt.CacheCreationTokens += pb.CacheCreationTokens
@@ -732,6 +738,7 @@ func foldAgentBreakdownTotals(n int, at func(int) []db.AgentBreakdown) ([]AgentT
 				entry = &AgentTotal{Agent: ab.Agent}
 				m[ab.Agent] = entry
 			}
+			entry.Unpriced = entry.Unpriced || ab.Unpriced
 			entry.InputTokens += ab.InputTokens
 			entry.OutputTokens += ab.OutputTokens
 			entry.CacheCreationTokens += ab.CacheCreationTokens
@@ -772,6 +779,7 @@ func foldBranchTotals(daily []db.DailyUsageEntry) ([]BranchTotal, error) {
 				}
 				m[k] = bt
 			}
+			bt.Unpriced = bt.Unpriced || bb.Unpriced
 			bt.InputTokens += bb.InputTokens
 			bt.OutputTokens += bb.OutputTokens
 			bt.CacheCreationTokens += bb.CacheCreationTokens
@@ -985,6 +993,7 @@ func usagePairwiseSideFromResult(
 ) (UsagePairwiseComparisonSide, error) {
 	total := r.Totals
 	side := UsagePairwiseComparisonSide{
+		Unpriced:            len(r.UnpricedModels) > 0,
 		TotalCost:           total.TotalCost,
 		InputTokens:         total.InputTokens,
 		OutputTokens:        total.OutputTokens,

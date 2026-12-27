@@ -37,6 +37,8 @@ import
 "context"
 
 type CodexSessionSink interface {
+	NextOrdinal() int
+	WithdrawFrom(ordinal int)
 	AppendMessage(m ParsedMessage) int
 	ReserveOrdinal() int
 	InsertMessage(m ParsedMessage) int

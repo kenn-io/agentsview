@@ -10,9 +10,9 @@ import (
 // ArtifactImportedSessionResult reports whether an import replaced normalized
 // state or was durably suppressed to preserve an existing local session.
 type ArtifactImportedSessionResult struct {
-	Written         bool
-	WrittenMessages int
-	Suppressed      bool
+	Written           bool
+	WrittenMessages   int
+	SuppressionReason string
 }
 
 // ApplyArtifactImportedSession atomically checks ownership, writes one
@@ -97,9 +97,7 @@ func (db *DB) applyArtifactImportedSession(
 		if err := recordArtifactImportedSessionTx(ctx, tx, imported); err != nil {
 			return result, err
 		}
-		if err := satisfyArtifactCheckpointImportTx(
-			ctx, tx, landing, staged, imported,
-		); err != nil {
+		if err := satisfyArtifactCheckpointImportTx(ctx, tx, landing, staged, imported); err != nil {
 			return result, err
 		}
 		if err := tx.Commit(); err != nil {
@@ -107,30 +105,34 @@ func (db *DB) applyArtifactImportedSession(
 				"committing suppressed artifact imported session: %w", err,
 			)
 		}
-		result.Suppressed = true
+		result.SuppressionReason = "session ID belongs to another source"
 		return result, nil
 	case err != nil && !errors.Is(err, sql.ErrNoRows):
 		return result, fmt.Errorf("checking artifact imported session ownership: %w", err)
 	}
 
 	var pendingRecallRevocations recallEvidenceRevocationEvents
-	ctxTx := contextTransaction{ctx: ctx, tx: tx}
-	messagesWritten, err := db.writeOneSessionBatchTx(
-		ctx, tx, ctxTx, write, &pendingRecallRevocations,
-		db.usageOnlyStorage(), nil,
-	)
+	write.KeepTrashedCopyOnlyOnPinLoss = true
+	messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
 	switch {
 	case err == nil:
 		result.Written = true
 		result.WrittenMessages = messagesWritten
-	case errors.Is(err, ErrSessionExcluded), errors.Is(err, ErrSessionPushConflict):
-		result.Suppressed = true
+	case errors.Is(err, ErrSessionExcluded):
+		result.SuppressionReason = "session is excluded"
+	case errors.Is(err, ErrSessionPushConflict):
+		result.SuppressionReason = "session ID belongs to another source"
 	case errors.Is(err, ErrSessionTrashed):
 		return ArtifactImportedSessionResult{}, ErrSessionTrashed
 	default:
 		return result, err
 	}
 	if result.Written {
+		if write.ExternalParentSessionID != nil {
+			if _, err := saveLaunchedRuns(ctx, tx, *write.ExternalParentSessionID, []string{write.Session.ID}); err != nil {
+				return result, err
+			}
+		}
 		if write.ReplaceMessages {
 			if err := clearCodexForkSummaryParticipantsTx(ctx, tx, write.Session.ID); err != nil {
 				return ArtifactImportedSessionResult{}, err
@@ -151,6 +153,9 @@ func (db *DB) applyArtifactImportedSession(
 	if err := tx.Commit(); err != nil {
 		return ArtifactImportedSessionResult{},
 			fmt.Errorf("committing artifact imported session: %w", err)
+	}
+	if copyID != "" {
+		db.notifyUsageSessions([]string{copyID})
 	}
 	pendingRecallRevocations.flush()
 	return result, nil

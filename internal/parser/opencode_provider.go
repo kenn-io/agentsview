@@ -251,6 +251,21 @@ func (spec openCodeProviderSpec) containerGlobs() []string {
 	return []string{spec.dbName, spec.dbName + "-wal"}
 }
 
+func (spec openCodeProviderSpec) relabelSession(sess *ParsedSession, msgs []ParsedMessage) {
+	if spec.relabel == nil {
+		return
+	}
+	spec.relabel(sess)
+	for _, msg := range msgs {
+		for i := range msg.ToolCalls {
+			call := &msg.ToolCalls[i]
+			if call.SubagentSessionID != "" {
+				call.SubagentSessionID = strings.Replace(call.SubagentSessionID, "opencode:", string(spec.agent)+":", 1)
+			}
+		}
+	}
+}
+
 // parseFile parses a file-backed storage session and relabels it onto
 // this agent's ID prefix when the agent is a fork of OpenCode.
 func (spec openCodeProviderSpec) parseFile(
@@ -260,9 +275,7 @@ func (spec openCodeProviderSpec) parseFile(
 	if err != nil || sess == nil {
 		return sess, msgs, err
 	}
-	if spec.relabel != nil {
-		spec.relabel(sess)
-	}
+	spec.relabelSession(sess, msgs)
 	return sess, msgs, nil
 }
 
@@ -275,9 +288,7 @@ func (spec openCodeProviderSpec) parseSQLite(
 	if err != nil || sess == nil {
 		return sess, msgs, err
 	}
-	if spec.relabel != nil {
-		spec.relabel(sess)
-	}
+	spec.relabelSession(sess, msgs)
 	return sess, msgs, nil
 }
 

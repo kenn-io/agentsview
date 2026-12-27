@@ -2,7 +2,7 @@
   import { Disclosure, overlayScrollbars } from "@kenn-io/kit-ui";
   import { m } from "../../i18n/index.js";
   import { ui } from "../../stores/ui.svelte.js";
-  import { formatTimestamp } from "../../utils/format.js";
+  import { formatTimestamp, truncate } from "../../utils/format.js";
   import { blockKey } from "../../search/block-text.js";
   import { searchBlock } from "../../search/session-block.svelte.js";
   import { searchCollapsed } from "../../search/component-state.js";
@@ -41,9 +41,7 @@
     const text = (content ?? "").trim();
     if (!text) return "";
     const firstLine = text.split("\n")[0] ?? "";
-    return firstLine.length > 140
-      ? firstLine.slice(0, 140) + "…"
-      : firstLine;
+    return truncate(firstLine, 141);
   });
 </script>
 

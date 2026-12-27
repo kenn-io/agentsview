@@ -95,6 +95,14 @@ func TestPGSubstringSnippetFTSModeCentersOnFirstTerm(t *testing.T) {
 	assert.Contains(t, got, "fox")
 }
 
+func TestPGFTSSnippetIgnoresUnmatchedAccentedTerm(t *testing.T) {
+	body := "Müller " + strings.Repeat("padding ", 30) + "bug"
+	filter := db.ContentSearchFilter{Pattern: `"muller" OR "bug"`, Mode: "fts"}
+
+	assert.Contains(t, pgSubstringSnippet(filter, body), "bug")
+	assert.Contains(t, pgKeywordApproxSnippet(body, filter.Pattern, db.ContentWords{}), "bug")
+}
+
 func TestMapPGWriteErrorNormalizesReadOnlyPgErrors(t *testing.T) {
 	for _, code := range []string{"25006", "42501"} {
 		t.Run(code, func(t *testing.T) {

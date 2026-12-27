@@ -8,6 +8,7 @@
   import { Button, overlayScrollbars, TableHeaderCell } from "@kenn-io/kit-ui";
   import { formatMoney } from "../../money.js";
   import type { ActivitySessionSort } from "../../api/activity-report.js";
+  import { stripIdPrefix } from "../../utils/resume.js";
 
   let {
     report,
@@ -91,6 +92,12 @@
     const models = row.models ?? [];
     if (models.length > 1) return m.activity_mixed();
     return row.primary_model || "—";
+  }
+
+  // An untitled session shows its ID without the agent prefix, since the
+  // Agent column already names the agent.
+  function rowTitle(row: SessionRow): string {
+    return row.title || stripIdPrefix(row.session_id, row.agent);
   }
 
   // RFC3339 -> "HH:MM" in the viewer's local zone, matching the
@@ -216,7 +223,7 @@
                         router.navigateToSession(row.session_id);
                       }}
                     >
-                      {row.title || row.session_id}
+                      {rowTitle(row)}
                     </a>
                     {#if row.is_subagent}
                       <span class="subagent-badge">{m.activity_subagent()}</span>

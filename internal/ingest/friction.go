@@ -180,6 +180,9 @@ func FrictionRawInput(
 			ContextTokens:     m.ContextTokens,
 			HasContextTokens:  m.HasContextTokens,
 		})
+		if m.SourceSubtype == parser.SourceSubtypeWithdrawn {
+			continue
+		}
 		for ci, tc := range m.ToolCalls {
 			c := friction.RawToolCall{
 				MessageOrdinal: m.Ordinal,

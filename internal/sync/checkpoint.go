@@ -177,8 +177,8 @@ func (e *Engine) codexCheckpointFingerprint(
 		// The mtime gate applies only to the unchanged branch: an append
 		// naturally moves the mtime, and the append branch is proven by
 		// identity + tail anchor + monotonic size instead. An index-only
-		// mtime bump (transcript mtime unchanged) is safe to skip when the
-		// title did not change, mirroring shouldSkipCodexFingerprint.
+		// mtime bump (transcript mtime unchanged) is safe to skip because a
+		// changed title was already ruled out above.
 		indexOnlyBump := effectiveMtime != cp.FileMTime &&
 			rawMtime <= cp.FileMTime
 		if effectiveMtime != cp.FileMTime && !indexOnlyBump {

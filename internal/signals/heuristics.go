@@ -741,12 +741,16 @@ func IsContextToolCall(c ToolCallRow) bool {
 	case "Read", "Grep", "Glob":
 		return true
 	case "Bash":
-		return isContextCommand(CommandText(c.InputJSON))
+		commands, ok := parser.ShellInputCommands(c.InputJSON)
+		return ok && slices.ContainsFunc(commands, isContextCommand)
 	}
 	return false
 }
 
 func isContextCommand(command string) bool {
+	if script, ok := parser.ShellScript(command); ok {
+		command = script
+	}
 	fields := strings.Fields(command)
 	if len(fields) == 0 {
 		return false

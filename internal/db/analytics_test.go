@@ -169,6 +169,7 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 			d := testDB(t)
 			insertSession(t, d, "summary", "project", func(s *Session) {
 				s.StartedAt = new("2024-06-01T09:00:00Z")
+				s.TerminationStatus = new("truncated")
 			})
 			if tc.name == "cold read-only" {
 				reader, err := OpenReadOnly(t.Context(), d.Path())
@@ -188,7 +189,9 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 			}))
 			require.NoError(t, conn.Close())
 
-			_, err = d.GetAnalyticsSummary(t.Context(), baseFilter())
+			filter := baseFilter()
+			filter.Termination = "unclean"
+			_, err = d.GetAnalyticsSummary(t.Context(), filter)
 			require.EqualError(t, err, tc.want)
 		})
 	}
@@ -212,8 +215,7 @@ func TestGetAnalyticsSummary(t *testing.T) {
 		assert.Equal(t, stats.ActiveProjects, s.ActiveProjects, "ActiveProjects")
 		assert.Equal(t, stats.ActiveDays, s.ActiveDays, "ActiveDays")
 		assert.Equal(t, "project-beta", s.MostActive, "MostActive")
-		// 2 projects, both in top 3 → concentration = 1.0
-		assert.InDelta(t, 1.0, s.Concentration, 0, "Concentration")
+		assert.InDelta(t, 0.563, s.Concentration, 0, "Concentration")
 
 		// Sorted message counts: [5, 10, 15, 20, 30]
 		assert.Equal(t, 15, s.MedianMessages, "MedianMessages")
@@ -232,6 +234,14 @@ func TestGetAnalyticsSummary(t *testing.T) {
 		assert.Equal(t, 4, s.Agents["claude"].Sessions, "claude sessions")
 		require.NotNil(t, s.Agents["codex"], "expected codex agent entry")
 		assert.Equal(t, 1, s.Agents["codex"].Sessions, "codex sessions")
+	})
+
+	t.Run("ModelConcentration", func(t *testing.T) {
+		f := baseFilter()
+		f.Model = "gpt-4o"
+		s := mustSummary(t, d, ctx, f)
+		assert.Equal(t, "project-alpha", s.MostActive)
+		assert.InDelta(t, 0.571, s.Concentration, 0)
 	})
 
 	t.Run("DateSubset", func(t *testing.T) {
@@ -255,6 +265,14 @@ func TestGetAnalyticsSummary(t *testing.T) {
 		s := mustSummary(t, d, ctx, emptyFilter())
 		assert.Equal(t, 0, s.TotalSessions, "TotalSessions")
 		assert.Empty(t, s.Models, "Models")
+	})
+
+	t.Run("WhitespaceModelFilter", func(t *testing.T) {
+		full := mustSummary(t, d, ctx, baseFilter())
+		f := baseFilter()
+		f.Model = " "
+		got := mustSummary(t, d, ctx, f)
+		assert.Equal(t, full, got)
 	})
 }
 
@@ -1600,7 +1618,7 @@ func TestAnalyticsCanceledContext(t *testing.T) {
 	}
 }
 
-func TestConcentrationTopThree(t *testing.T) {
+func TestConcentrationTopProject(t *testing.T) {
 	ctx := t.Context()
 
 	t.Run("OneProject", func(t *testing.T) {
@@ -1637,8 +1655,8 @@ func TestConcentrationTopThree(t *testing.T) {
 			Timezone: "UTC",
 		}
 		s := mustSummary(t, d, ctx, f)
-		// Both in top 3 → concentration = 1.0
-		assert.InDelta(t, 1.0, s.Concentration, 0, "Concentration")
+		assert.Equal(t, "beta", s.MostActive)
+		assert.InDelta(t, 0.563, s.Concentration, 0, "Concentration")
 	})
 
 	t.Run("FourProjects", func(t *testing.T) {
@@ -1665,8 +1683,8 @@ func TestConcentrationTopThree(t *testing.T) {
 			Timezone: "UTC",
 		}
 		s := mustSummary(t, d, ctx, f)
-		// Top 3: 40+30+20 = 90, total = 100
-		assert.InDelta(t, 0.9, s.Concentration, 0, "Concentration")
+		assert.Equal(t, "p1", s.MostActive)
+		assert.InDelta(t, 0.4, s.Concentration, 0, "Concentration")
 	})
 }
 
@@ -5296,12 +5314,12 @@ func TestSQLiteTimeModifier(t *testing.T) {
 	})
 }
 
-func observeToolsQuery(t *testing.T) func() string {
+func observeQuery(t *testing.T, substr string) func() string {
 	t.Helper()
 	var query string
 	previous := analyticsQueryObserver
 	analyticsQueryObserver = func(q string) {
-		if strings.Contains(q, "FROM tool_calls") {
+		if strings.Contains(q, substr) {
 			query = q
 		}
 	}
@@ -5313,6 +5331,11 @@ func observeToolsQuery(t *testing.T) func() string {
 		query = ""
 		return q
 	}
+}
+
+func observeToolsQuery(t *testing.T) func() string {
+	t.Helper()
+	return observeQuery(t, "FROM tool_calls")
 }
 
 func TestGetAnalyticsToolsExcludesOutOfRangeToolCallRowsInSQL(t *testing.T) {
@@ -5495,15 +5518,23 @@ func TestGetAnalyticsSkillsDirectEventBeforePrompt(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	insertSession(t, d, "direct", "window", func(s *Session) { s.StartedAt = new("2026-03-01T23:59:00Z") })
+	m := asstMsgAt("direct", 1, "skill", "2026-03-02T00:00:01Z")
+	m.ToolCalls = []ToolCall{{SessionID: "direct", ToolName: "Skill", SkillName: "at-prompt"}}
 	insertMessages(t, d, Message{
 		SessionID: "direct", Role: "user", Content: "Review", Timestamp: "2026-03-02T00:00:01Z",
 		DirectSkills: SkillInvocations{{SkillName: "before", Timestamp: "2026-03-01T23:59:59Z"}, {SkillName: "at-prompt"}},
+	}, m, Message{
+		SessionID: "direct", Ordinal: 2, Role: "user", Content: "Undo", Timestamp: "2026-03-02T00:01:00Z",
+		IsSystem: true, SourceSubtype: "withdrawn", DirectSkills: SkillInvocations{{SkillName: "undone"}},
 	})
-	for date, name := range map[string]string{"2026-03-01": "before", "2026-03-02": "at-prompt"} {
-		got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: date, To: date, Timezone: "UTC"}, "day")
+	for _, tc := range []struct {
+		date, name string
+		count      int
+	}{{"2026-03-01", "before", 1}, {"2026-03-02", "at-prompt", 2}} {
+		got, err := d.GetAnalyticsSkills(t.Context(), AnalyticsFilter{From: tc.date, To: tc.date, Timezone: "UTC"}, "day")
 		require.NoError(t, err)
-		assert.Equal(t, 1, got.TotalSkillCalls)
-		assert.Equal(t, []SkillTrendEntry{{Date: date, BySkill: map[string]int{name: 1}}}, got.Trend)
+		assert.Equal(t, tc.count, got.TotalSkillCalls)
+		assert.Equal(t, []SkillTrendEntry{{Date: tc.date, BySkill: map[string]int{tc.name: tc.count}}}, got.Trend)
 	}
 }
 
@@ -6004,4 +6035,45 @@ func TestVelocityThinkingCharacters(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAnalyticsSubagentToolsAndSkills(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	ctx := t.Context()
+	const ts = "2024-06-02T10:00:00Z"
+	for _, id := range []string{"subagent", "fork"} {
+		insertSession(t, d, id, "project-alpha", func(s *Session) {
+			s.StartedAt = new(ts)
+			s.RelationshipType = id
+			s.UserMessageCount = 1
+			if id == "fork" {
+				s.UserMessageCount = 2
+			}
+			s.MessageCount = s.UserMessageCount + 1
+		})
+		m := asstMsgAt(id, 1, "skill call", ts)
+		m.HasToolUse = true
+		m.ToolCalls = []ToolCall{{SessionID: id, ToolName: "Skill", Category: "Skill", SkillName: id + "-scan"}}
+		insertMessages(t, d, m)
+		updateSignals(t, d, id, SessionSignalUpdate{
+			ToolObservations: []ToolObservation{{MessageOrdinal: 1, Outcome: "empty", Repeat: "none"}},
+			QualitySignals:   QualitySignals{Version: CurrentQualitySignalVersion},
+		})
+	}
+
+	f := baseFilter()
+	f.ExcludeOneShot = true
+	tools, err := d.GetAnalyticsTools(ctx, f)
+	require.NoError(t, err)
+	assert.Equal(t, 1, tools.TotalCalls)
+	evidence, err := d.GetAnalyticsSignalSessions(ctx, f, "tool_empty_rate", 10)
+	require.NoError(t, err)
+	if assert.Len(t, evidence.Sessions, 1) {
+		assert.Equal(t, "subagent", evidence.Sessions[0].SessionID)
+	}
+	skills, err := d.GetAnalyticsSkills(ctx, f, "week")
+	require.NoError(t, err)
+	require.Len(t, skills.BySkill, 1)
+	assert.Equal(t, "subagent-scan", skills.BySkill[0].SkillName)
 }

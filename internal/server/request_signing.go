@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/httputil"
 	"go.kenn.io/agentsview/internal/requestsign"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -106,7 +107,7 @@ func (s *Server) RestrictedHandler(ctx context.Context, policyFile string) (http
 		if r.URL.Path == "/api/v1/version" && service.SupportsRecallQueries(s.sessions) {
 			w.Header().Set("X-Agentsview-Recall-Queries", "non-recording")
 		}
-		gzipMiddleware(logMiddleware(s.archiveStaleMiddleware(s.mux))).ServeHTTP(w, r)
+		httputil.GzipMiddleware(logMiddleware(s.archiveStaleMiddleware(s.mux))).ServeHTTP(w, r)
 	})
 	// Requests are logged only after signature verification, so unsigned
 	// traffic from the public terminator cannot write log lines.
@@ -136,7 +137,12 @@ func restrictedOperation(grant, method, path string) bool {
 		return false
 	}
 	if method == http.MethodPost {
-		return path == "/api/v1/recall/query"
+		if path == "/api/v1/recall/query" {
+			return true
+		}
+		rest, session := strings.CutPrefix(path, "/api/v1/sessions/")
+		id, changes := strings.CutSuffix(rest, "/messages/changes")
+		return session && changes && id != "" && !strings.Contains(id, "/")
 	}
 	if method != http.MethodGet {
 		return false

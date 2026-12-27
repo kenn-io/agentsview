@@ -1084,7 +1084,7 @@ var Registry = []AgentDef{
 		DisplayName: "QwenPaw",
 		EnvVar:      "QWENPAW_DIR",
 		ConfigKey:   "qwenpaw_dirs",
-		DefaultDirs: []string{".copaw/workspaces"},
+		DefaultDirs: []string{".copaw/workspaces", ".qwenpaw/workspaces"},
 		IDPrefix:    "qwenpaw:",
 		FileBased:   true,
 	},
@@ -1588,6 +1588,14 @@ func (m *ParsedMessage) markInherited() {
 	m.HasContextTokens, m.HasOutputTokens = false, false
 }
 
+// SourceSubtypeWithdrawn keeps rewound messages in the archive for usage and pins.
+const SourceSubtypeWithdrawn = "withdrawn"
+
+func (m *ParsedMessage) withdraw() {
+	m.IsSystem, m.SourceSubtype = true, SourceSubtypeWithdrawn
+	m.IsCompactBoundary = false
+}
+
 // attachedText keeps expanded text searchable without copying prompt usage.
 func attachedText(prompt ParsedMessage, text string) ParsedMessage {
 	row := ParsedMessage{Ordinal: prompt.Ordinal + 1, Role: RoleTool, IsSidechain: prompt.IsSidechain, Timestamp: prompt.Timestamp, Content: text, ContentLength: len(text), SourceSubtype: SourceSubtypeToolResult}
@@ -1597,7 +1605,8 @@ func attachedText(prompt ParsedMessage, text string) ParsedMessage {
 	return row
 }
 
-// SourceSubtypeLocalCommand marks Claude Code local slash commands and shell input.
+// SourceSubtypeLocalCommand marks Claude Code local slash commands and
+// Claude Code and Codex shell input.
 const SourceSubtypeLocalCommand = "local_command"
 
 // SourceSubtypeToolResult marks a user- or system-role row whose text is tool
@@ -1608,6 +1617,9 @@ const SourceSubtypeToolResult = "tool_result"
 
 // SourceSubtypeCodexPatchEvent marks a completed patch event, not a model response.
 const SourceSubtypeCodexPatchEvent = "codex_patch_event"
+
+// SourceSubtypeInterrupted marks interrupted-request system rows.
+const SourceSubtypeInterrupted = "interrupted"
 
 // SourceSubtypeAcceptedPlan marks the prompt Claude Code writes when a person
 // accepts a plan with the context cleared. It stays on the stored message so
@@ -1655,6 +1667,8 @@ type CodexForkInfo struct {
 	// TurnContexts contains every source turn ID, including empty IDs and
 	// contexts suppressed as replay, in source order.
 	TurnContexts []string
+	// InheritedUsage identifies the count dropped as copied from the parent.
+	InheritedUsage *ParsedMessage
 }
 
 // CodexMessageOrigin identifies a record within its source rollout.
@@ -2124,6 +2138,14 @@ func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
 	msg.ToolCalls = nil
 	msg.ToolResults = nil
 	return msg, true
+}
+
+// uncachedInput splits an inclusive prompt count for providers that report cache usage separately.
+func uncachedInput(total, reads, writes int) int {
+	if total < reads+writes {
+		return total
+	}
+	return total - reads - writes
 }
 
 // accumulateMessageTokenUsage rolls up explicit per-message token

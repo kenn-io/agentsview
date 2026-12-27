@@ -76,6 +76,22 @@ describe("RangePicker", () => {
     );
   });
 
+  it("seeds Custom with the first local day of All", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      render(RangePicker, {
+        selection: { mode: "relative", days: 0 },
+        earliestSession: "2024-02-03T04:05:06Z",
+        onSelect: vi.fn(),
+      });
+      await openPanel();
+      await fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
+      expect(screen.getByText("2024-02-02")).toBeTruthy();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("emits a relative selection when a preset is clicked", async () => {
     const { onSelect } = setup();
     await openPanel();

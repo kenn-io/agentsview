@@ -51,6 +51,7 @@ func TestTypedPrompt(t *testing.T) {
 		require.Len(t, m, 4)
 		assert.True(t, m[0].IsSystem)
 		assert.Equal(t, "!git status", m[1].Content)
+		assert.Equal(t, SourceSubtypeLocalCommand, m[1].SourceSubtype)
 		assert.False(t, m[2].IsSystem)
 		assert.Equal(t, RoleTool, m[2].Role)
 		assert.Contains(t, m[2].Content, "clean")

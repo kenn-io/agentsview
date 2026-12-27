@@ -2,7 +2,6 @@ package parser
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"os"
@@ -742,18 +741,5 @@ func isOpenClaudeCompactBoundary(line string) bool {
 func extractOpenClaudeTokenFields(msg *ParsedMessage, line string) {
 	msg.Model = gjson.Get(line, "message.model").String()
 
-	usageResult := gjson.Get(line, "message.usage")
-	if usageResult.Exists() {
-		msg.TokenUsage = jsontext.Value(usageResult.Raw)
-		msg.HasOutputTokens = usageResult.Get("output_tokens").Exists()
-		msg.HasContextTokens = usageResult.Get("input_tokens").Exists() ||
-			usageResult.Get("cache_creation_input_tokens").Exists() ||
-			usageResult.Get("cache_read_input_tokens").Exists()
-
-		input := int(usageResult.Get("input_tokens").Int())
-		cacheCreation := int(usageResult.Get("cache_creation_input_tokens").Int())
-		cacheRead := int(usageResult.Get("cache_read_input_tokens").Int())
-		msg.OutputTokens = int(usageResult.Get("output_tokens").Int())
-		msg.ContextTokens = input + cacheCreation + cacheRead
-	}
+	extractClaudeUsage(msg, gjson.Get(line, "message.usage"))
 }

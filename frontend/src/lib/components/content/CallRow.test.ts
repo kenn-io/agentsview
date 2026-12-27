@@ -43,6 +43,7 @@ describe("CallRow measured timing", () => {
         liveClass,
       );
       expect(document.querySelector<HTMLElement>(".cbar")?.style.width).toBe(width);
+      expect(document.querySelector<HTMLElement>(".ca")?.title).toBe("pwd");
       unmount(component);
     },
   );

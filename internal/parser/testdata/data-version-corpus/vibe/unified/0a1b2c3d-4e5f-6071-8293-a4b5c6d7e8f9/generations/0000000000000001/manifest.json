@@ -1,0 +1,1 @@
+{"manifest_version":1,"generation":"0000000000000001","session_id":"0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9","projection_state":{"chunks":["228741c204711660a6cc1f3fd4ef7085b04f394b53d31d1f3f1c3f7686e20148"]},"snapshot_sequence":1,"recovery_journal_segment":{"path":"journal/0000000000000002.jsonl","first_sequence":2}}

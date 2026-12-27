@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatCount } from "../../utils/format.js";
+  import { formatCount, truncate } from "../../utils/format.js";
   import { m } from "../../i18n/index.js";
   import { router } from "../../stores/router.svelte.js";
   import type { KeyMinutes, Report } from "../../api/types.js";
@@ -105,11 +105,6 @@
 
   function fmtSeg(v: number): string {
     return metric === "cost" ? formatMoney(moneyFromMicrodollars(v)) : fmtMinutes(v);
-  }
-
-  function truncate(name: string, max: number): string {
-    if (name.length <= max) return name;
-    return name.slice(0, max - 1) + "…";
   }
 
   let tooltip = $state<{ x: number; y: number; text: string } | null>(null);

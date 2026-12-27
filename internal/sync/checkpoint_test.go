@@ -2,6 +2,7 @@ package sync_test
 
 import (
 	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,7 +146,7 @@ func TestCodexCheckpointTruncationFallsBackToFullParse(t *testing.T) {
 	// Truncate at a safe line boundary (drop the final function_call line,
 	// keeping the newline-terminated user message) so the rebuilt checkpoint
 	// is a legal resume offset.
-	truncated := int64(strings.LastIndex(initial, "\n") + 1)
+	truncated := int64(strings.LastIndex(strings.TrimSuffix(initial, "\n"), "\n") + 1)
 	require.NoError(t, os.Truncate(path, truncated))
 
 	stats := env.engine.SyncAll(ctx, nil)
@@ -232,6 +233,58 @@ func TestCodexCheckpointInPlaceRewriteSameSizeSameMtimeIsRejected(t *testing.T) 
 	require.True(t, ok)
 	assert.Equal(t, int64(len(initial)), cp.Offset,
 		"the rewritten bytes are the same length, so the checkpoint offset stays")
+}
+
+func TestReconcileAfterLostEventsReparsesOnlyChangedCodexSessions(t *testing.T) {
+	env := setupTestEnv(t)
+	ctx := t.Context()
+	// The padding puts the rewritten text beyond the checkpoint tail anchor.
+	path := writeCheckpointCodexSession(t, env, checkpointCodexInitial()+
+		testjsonl.JoinJSONL(testjsonl.CodexMsgJSON(
+			"assistant", strings.Repeat("x", 200<<10), "2024-01-01T10:00:03Z",
+		)))
+	env.engine.SyncAll(ctx, nil)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(ctx, nil, true))
+	assert.NotContains(t, logs.String(), "full parse codex",
+		"an unchanged session must not be re-parsed")
+
+	require.NoError(t, os.Chtimes(path, time.Now(), info.ModTime().Add(time.Hour)))
+	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(ctx, nil, true))
+	assert.NotContains(t, logs.String(), "full parse codex",
+		"a modified-time change alone must not re-parse")
+
+	// A lost event can hide a rewrite that keeps the size and modified time.
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	raw = bytes.Replace(raw, []byte("run command"), []byte("run commanc"), 1)
+	require.NoError(t, os.WriteFile(path, raw, 0o644))
+	require.NoError(t, os.Chtimes(path, time.Now(), info.ModTime()))
+
+	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(ctx, nil, true))
+	msgs := fetchMessages(t, env.db, "codex:"+checkpointTestUUID)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, "run commanc", msgs[0].Content)
+
+	// A rewrite can also grow the file, which looks like an append.
+	raw = bytes.Replace(raw, []byte("run commanc"), []byte("run commanx"), 1)
+	raw = append(raw, testjsonl.JoinJSONL(testjsonl.CodexMsgJSON(
+		"user", "one more", "2024-01-01T10:00:04Z",
+	))...)
+	require.NoError(t, os.WriteFile(path, raw, 0o644))
+	require.NoError(t, os.Chtimes(path, time.Now(), info.ModTime()))
+
+	require.NoError(t, env.engine.ReconcileWatchRootsAfterLostEvents(ctx, nil, true))
+	msgs = fetchMessages(t, env.db, "codex:"+checkpointTestUUID)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "run commanx", msgs[0].Content)
 }
 
 func TestCodexIncrementalRetentionMatchesCursorAvailability(t *testing.T) {

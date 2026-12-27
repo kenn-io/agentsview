@@ -12,11 +12,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/yuin/goldmark/v2/text"
 )
 
@@ -96,7 +98,7 @@ type vscodeCopilotTimings struct {
 type vscodeCopilotResponseItem struct {
 	Name              jsontext.Value `json:"name,omitempty"`
 	Kind              string         `json:"kind,omitempty"`
-	Value             string         `json:"value,omitempty"`
+	Value             jsontext.Value `json:"value,omitempty"`
 	ToolID            string         `json:"toolId,omitempty"`
 	ToolCallID        string         `json:"toolCallId,omitempty"`
 	Presentation      string         `json:"presentation,omitempty"`
@@ -109,6 +111,13 @@ type vscodeCopilotResponseItem struct {
 
 // vscodeCopilotToolData holds terminal-specific tool data.
 type vscodeCopilotToolData struct {
+	Output struct {
+		Text      string `json:"text"`
+		Truncated bool   `json:"truncated"`
+	} `json:"terminalCommandOutput"`
+	State struct {
+		ExitCode *int `json:"exitCode"`
+	} `json:"terminalCommandState"`
 	Kind        string `json:"kind"`
 	Language    string `json:"language,omitempty"`
 	Command     string `json:"command,omitempty"`
@@ -254,7 +263,7 @@ func parseVSCodeCopilotData(
 		}
 
 		// Assistant response: parse response items
-		respText, toolCalls := parseVSCodeCopilotResponse(
+		respText, thinking, toolCalls := parseVSCodeCopilotResponse(
 			req.Response,
 		)
 
@@ -269,6 +278,15 @@ func parseVSCodeCopilotData(
 			}
 		}
 
+		var dialogue *string
+		if thinking != "" {
+			dialogue = &respText
+			block := "[Thinking]\n" + thinking + "\n[/Thinking]"
+			if displayContent != "" {
+				block += "\n\n" + displayContent
+			}
+			displayContent = block
+		}
 		if displayContent == "" && !hasToolUse {
 			continue
 		}
@@ -283,6 +301,9 @@ func parseVSCodeCopilotData(
 			Role:          RoleAssistant,
 			SourceUUID:    assistantUUID,
 			Content:       displayContent,
+			ThinkingText:  thinking,
+			DialogueText:  dialogue,
+			HasThinking:   thinking != "",
 			Timestamp:     req.Timestamp.Time(),
 			HasToolUse:    hasToolUse,
 			ContentLength: len(displayContent),
@@ -413,11 +434,12 @@ func vscodeCopilotModel(
 	return normalizeCopilotModel(model)
 }
 
-// parseVSCodeCopilotResponse extracts text and tool calls
+// parseVSCodeCopilotResponse extracts text, thinking, and tool calls
 // from the response items array.
 func parseVSCodeCopilotResponse(
 	raw []jsontext.Value,
-) (string, []ParsedToolCall) {
+) (string, string, []ParsedToolCall) {
+	var thinkingParts []string
 	var response strings.Builder
 	var refs []text.Index
 	var toolCalls []ParsedToolCall
@@ -456,17 +478,18 @@ func parseVSCodeCopilotResponse(
 						normalizeVSCodeToolName(item.ToolID),
 					),
 				}
-				tc.InputJSON = extractVSCopilotInputJSON(
-					item.InvocationMessage,
-					item.PastTenseMessage,
-					item.ToolSpecificData,
-				)
 				if id := tc.ToolUseID; id != "" {
 					if seenCall[id] || (item.Presentation == "hidden" && visibleCall[id]) {
 						continue
 					}
 					seenCall[id] = true
 				}
+				var td vscodeCopilotToolData
+				if len(item.ToolSpecificData) > 0 {
+					_ = json.Unmarshal(item.ToolSpecificData, &td)
+				}
+				tc.InputJSON = extractVSCopilotInputJSON(item.InvocationMessage, item.PastTenseMessage, td)
+				tc.ResultEvents = td.resultEvents(tc.ToolUseID)
 				toolCalls = append(toolCalls, tc)
 			}
 		case "prepareToolInvocation":
@@ -479,13 +502,30 @@ func parseVSCodeCopilotResponse(
 			}
 		case "undoStop", "codeblockUri", "textEditGroup":
 			// Skip non-text items.
+		case "thinking":
+			var thinking string
+			if item.Value.Kind() == '[' {
+				var chunks []string
+				if err := json.Unmarshal(item.Value, &chunks); err != nil {
+					continue
+				}
+				thinking = strings.Join(chunks, "")
+			} else if err := json.Unmarshal(item.Value, &thinking); err != nil {
+				continue
+			}
+			if strings.TrimSpace(thinking) != "" {
+				thinkingParts = append(thinkingParts, thinking)
+			}
 		default:
-			// Markdown and unknown items both carry text in value.
-			response.WriteString(item.Value)
+			// Markdown has no kind. Keep string values from unknown kinds too.
+			var value string
+			if json.Unmarshal(item.Value, &value) == nil && value != "" {
+				response.WriteString(value)
+			}
 		}
 	}
 
-	return strings.TrimSpace(formatVSCodeReferences(response.String(), refs)), toolCalls
+	return strings.TrimSpace(formatVSCodeReferences(response.String(), refs)), strings.Join(thinkingParts, "\n\n"), toolCalls
 }
 
 // formatVSCodeReferences puts backticks around linked names, except those
@@ -662,10 +702,43 @@ func extractVSCopilotToolBody(tc ParsedToolCall) string {
 	return ""
 }
 
+// VS Code serializes blank terminal cells as cursor-forward escapes.
+var terminalColumnGap = regexp.MustCompile(`\x1b\[([0-9]*)C`)
+
+func (td vscodeCopilotToolData) terminalText() string {
+	text := terminalColumnGap.ReplaceAllStringFunc(td.Output.Text, func(seq string) string {
+		n, _ := strconv.Atoi(seq[2 : len(seq)-1])
+		return strings.Repeat(" ", max(1, min(n, 4096)))
+	})
+	text = strings.ReplaceAll(ansi.Strip(text), "\r\n", "\n")
+	if td.Output.Truncated {
+		if text = strings.TrimSuffix(text, "\n"); text != "" {
+			text += "\n"
+		}
+		return text + "[output truncated]"
+	}
+	return text
+}
+
+func (td vscodeCopilotToolData) resultEvents(id string) []ParsedToolResultEvent {
+	code := td.State.ExitCode
+	if td.Output.Text == "" && !td.Output.Truncated && code == nil {
+		return nil
+	}
+	event := ParsedToolResultEvent{ToolUseID: id, Content: td.terminalText()}
+	if code != nil {
+		event.Status = "completed"
+		if *code != 0 {
+			event.Status = "errored"
+		}
+	}
+	return []ParsedToolResultEvent{event}
+}
+
 // extractVSCopilotInputJSON builds an InputJSON string from
 // the invocationMessage and toolSpecificData fields.
 func extractVSCopilotInputJSON(
-	invocationMsg, pastTenseMsg, toolData jsontext.Value,
+	invocationMsg, pastTenseMsg jsontext.Value, td vscodeCopilotToolData,
 ) string {
 	result := make(map[string]any)
 
@@ -678,18 +751,12 @@ func extractVSCopilotInputJSON(
 		result["message"] = msg
 	}
 
-	// Extract command from toolSpecificData
-	if len(toolData) > 0 {
-		var td vscodeCopilotToolData
-		if err := json.Unmarshal(toolData, &td); err == nil {
-			command := td.Command
-			if command == "" {
-				command = td.CommandLine.Original
-			}
-			if command != "" {
-				result["command"] = command
-			}
-		}
+	command := td.Command
+	if command == "" {
+		command = td.CommandLine.Original
+	}
+	if command != "" {
+		result["command"] = command
 	}
 
 	if len(result) == 0 {
@@ -791,7 +858,7 @@ const vscodeCopilotHardRecordLimit = 128 << 20
 // Format:
 //   - kind=0 (Initial): first line, contains full snapshot
 //   - kind=1 (Set): update property at path k
-//   - kind=2 (Push): append/splice items into array at path k
+//   - kind=2 (Push): optionally truncate the array at path k, then append
 //   - kind=3 (Delete): remove property at path k
 func reconstructJSONL(path string) ([]byte, error) {
 	return reconstructJSONLWithLimit(path, vscodeCopilotHardRecordLimit)
@@ -869,7 +936,7 @@ func reconstructJSONLWithLimit(path string, hardRecordLimit int) ([]byte, error)
 				continue
 			}
 			var items []any
-			if err := json.Unmarshal(op.V, &items); err != nil {
+			if len(op.V) != 0 && json.Unmarshal(op.V, &items) != nil {
 				continue
 			}
 			if classifyVSCodeCopilotDestination(keys) == vscodeCopilotDestinationExactResultDetails {
@@ -1058,67 +1125,19 @@ func jsonlPush(
 	state any, keys []string,
 	items []any, spliceIdx *int,
 ) {
-	// Navigate to the array
-	var target any
-	if len(keys) == 0 {
+	parent, key := jsonlNavigate(state, keys)
+	arr, ok := jsonlChild(parent, key).([]any)
+	if !ok {
 		return
 	}
-	if len(keys) == 1 {
-		target = state
-	} else {
-		target = state
-		for _, k := range keys[:len(keys)-1] {
-			target = jsonlChild(target, k)
-			if target == nil {
-				return
-			}
-		}
+	// VS Code sets the array length before appending any new items.
+	// A checkpoint restore only hides later turns, so they can be redone. VS Code
+	// removes them when it saves the next prompt, so a rewind never saves an empty chat.
+	if spliceIdx != nil {
+		idx := max(0, min(*spliceIdx, len(arr)))
+		arr = slices.Delete(arr, idx, len(arr))
 	}
-
-	lastKey := keys[len(keys)-1]
-
-	switch p := target.(type) {
-	case map[string]any:
-		arr, ok := p[lastKey].([]any)
-		if !ok {
-			return
-		}
-		if spliceIdx != nil {
-			idx := max(0, min(*spliceIdx, len(arr)))
-			end := min(idx+len(items), len(arr))
-			newArr := make(
-				[]any, 0, len(arr)-(end-idx)+len(items),
-			)
-			newArr = append(newArr, arr[:idx]...)
-			newArr = append(newArr, items...)
-			newArr = append(newArr, arr[end:]...)
-			p[lastKey] = newArr
-		} else {
-			p[lastKey] = append(arr, items...)
-		}
-	case []any:
-		idx, err := strconv.Atoi(lastKey)
-		if err != nil || idx < 0 || idx >= len(p) {
-			return
-		}
-		arr, ok := p[idx].([]any)
-		if !ok {
-			return
-		}
-		if spliceIdx != nil {
-			si := max(0, min(*spliceIdx, len(arr)))
-			end := min(si+len(items), len(arr))
-			newArr := make(
-				[]any, 0, len(arr)-(end-si)+len(items),
-			)
-			newArr = append(newArr, arr[:si]...)
-			newArr = append(newArr, items...)
-			newArr = append(newArr, arr[end:]...)
-			p[idx] = newArr
-		} else {
-			p[idx] = append(arr, items...)
-		}
-	}
+	jsonlSet(parent, []string{key}, append(arr, items...))
 }
 
 func jsonlDelete(state any, keys []string) {

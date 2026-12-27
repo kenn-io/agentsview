@@ -3,20 +3,18 @@ package importer
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-// ImportGeminiApps reads a Google Takeout Gemini Apps HTML export and upserts
-// each Prompted activity through the shared import persistence path.
-func ImportGeminiApps(
-	ctx context.Context,
-	store db.Store,
-	root string,
-	cb *ImportCallbacks,
-	machine ...string,
-) (stats ImportStats, retErr error) {
+// importGeminiApps reads Google Takeout timestamps in zone.
+func importGeminiApps(ctx context.Context, store db.Store, root string, zone *time.Location, cb *ImportCallbacks, machine ...string) (stats ImportStats, retErr error) {
 	fts := newLazyFTS(ctx, store, cb.indexing)
 	defer func() {
 		if err := fts.restore(ctx); err != nil {
@@ -36,7 +34,7 @@ func ImportGeminiApps(
 	}
 
 	parseSummary, err := exporter.ParseGeminiAppsExport(
-		root,
+		root, zone,
 		func(result parser.ParseResult) error {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -45,16 +43,95 @@ func ImportGeminiApps(
 			result.Session.Machine = resolvedImportMachine(
 				result.Session.Machine, machine,
 			)
-			status, err := upsertConversation(
-				ctx, store, result, fts, claudeAIMessages, sameMessages,
-			)
-			stats.record(result.Session.ID, status, err)
+			err := checkGeminiActivity(ctx, store, result)
+			var status importStatus
+			if err == nil {
+				status, err = upsertConversation(ctx, store, result, fts, claudeAIMessages, sameMessages)
+			}
+			stats.record(result.Session.ID, status, err, result.Session.SessionName)
 			cb.progress(stats)
 			return nil
 		},
 	)
 	stats.Skipped += parseSummary.Skipped
 	stats.Errors += parseSummary.Errors
+	nameRefusals(ctx, store, stats.Refusals)
 	retErr = err
 	return
+}
+
+// Deleting a same-second activity can shift another activity into its ID.
+func checkGeminiActivity(ctx context.Context, store db.Store, result parser.ParseResult) error {
+	id := result.Session.ID
+	archived, err := store.GetAllMessages(ctx, id)
+	if err != nil {
+		return fmt.Errorf("loading Gemini activity: %w", err)
+	}
+	if len(archived) == 0 || archived[0].Role != "user" {
+		return nil
+	}
+	// Compare unprojected text, since usage-only storage keeps no prompt.
+	incoming := claudeAIMessages(id, result.Messages)
+	db.ValidateAndSanitize(nil, incoming, nil)
+	if !sameGeminiText(archived[0].Content, incoming[0].Content) {
+		return refuse(RefusalDiverged, errors.New("prompt for Gemini activity changed"))
+	}
+	answerUnchanged := len(incoming) < 2 || (len(archived) >= 2 && archived[1].Content == incoming[1].Content)
+	if archived[0].Content == incoming[0].Content && answerUnchanged {
+		return nil
+	}
+	// A change is safe only if the prompt identifies one activity.
+	ambiguous, err := ambiguousGeminiActivity(ctx, store, id, result.Session.StartedAt, incoming[0].Content)
+	if err != nil {
+		return fmt.Errorf("loading same-second Gemini activity: %w", err)
+	}
+	if ambiguous {
+		return refuse(RefusalDiverged, errors.New("content changed for an ambiguous Gemini activity"))
+	}
+	return nil
+}
+
+// ambiguousGeminiActivity reports whether another activity from the same
+// second has this prompt, or was permanently deleted so it cannot be ruled out.
+func ambiguousGeminiActivity(
+	ctx context.Context, store db.Store, id string, at time.Time, prompt string,
+) (bool, error) {
+	excluded, ok := store.(interface {
+		IsSessionExcluded(context.Context, string) bool
+	})
+	// Takeout numbers activities consecutively within each second.
+	for occurrence := 0; ; occurrence++ {
+		otherID := parser.GeminiAppsTakeoutID(at, occurrence)
+		if otherID == id {
+			continue
+		}
+		if ok && excluded.IsSessionExcluded(ctx, otherID) {
+			return true, nil
+		}
+		other, err := store.GetSessionFull(ctx, otherID)
+		if err != nil {
+			return false, err
+		}
+		if other == nil {
+			return false, nil
+		}
+		if sameGeminiActivity(*other, at, prompt) {
+			return true, nil
+		}
+	}
+}
+
+func sameGeminiActivity(s db.Session, at time.Time, prompt string) bool {
+	if s.Agent != string(parser.AgentGeminiApps) || s.StartedAt == nil || s.FirstMessage == nil {
+		return false
+	}
+	started, err := time.Parse(time.RFC3339Nano, *s.StartedAt)
+	return err == nil && started.Equal(at) && sameGeminiText(*s.FirstMessage, prompt)
+}
+
+// sameGeminiText ignores whitespace and the zero-width space the table
+// renderer puts in blank leading cells.
+func sameGeminiText(a, b string) bool {
+	isSpace := func(r rune) bool { return unicode.IsSpace(r) || r == '\u200b' }
+	return slices.Equal(strings.FieldsFunc(a, isSpace), strings.FieldsFunc(b, isSpace))
 }

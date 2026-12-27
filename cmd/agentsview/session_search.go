@@ -14,12 +14,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mattn/go-runewidth"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/shellquote"
+	"go.kenn.io/kit/tui/termtext"
 	"golang.org/x/term"
 )
 
@@ -44,7 +44,7 @@ func newSessionSearchCommand() *cobra.Command {
 		Short: "Search message and tool content across sessions",
 		Long: "Search archived message and tool content with redacted snippets. " +
 			"The default is substring search across available sources. " +
-			"On SQLite, PostgreSQL, and ClickHouse, a search of several words lists exact text first, then messages holding every word, then those holding more of the words; " +
+			"On SQLite, PostgreSQL, and ClickHouse, a search of several words lists exact text first, then messages holding every word, then those holding more of the words; searches containing Chinese, Japanese, or Korean text require every word on SQLite and match exact text only on PostgreSQL and ClickHouse; " +
 			"a fully quoted search matches its text only. " +
 			"Choose at most one of --literal, --regex, --fts, --semantic, or --hybrid. " +
 			"--literal matches exact, case-sensitive text, including text inside JSON tool inputs and results where quotes are escaped. " +
@@ -77,6 +77,9 @@ func newSessionSearchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := validateSessionDates(date, dateFrom, dateTo, activeSince); err != nil {
+				return err
+			}
 			gitBranch, err := projectBranchFilter(project, projectKey, branch)
 			if err != nil {
 				return err
@@ -104,6 +107,7 @@ func newSessionSearchCommand() *cobra.Command {
 				GitBranch:         gitBranch,
 				Agent:             agent,
 				Date:              date,
+				Timezone:          localTimezone(),
 				DateFrom:          dateFrom,
 				DateTo:            dateTo,
 				ActiveSince:       activeSince,
@@ -172,12 +176,12 @@ func newSessionSearchCommand() *cobra.Command {
 	flags.StringVar(&machine, "machine", "", machineFilterHelp)
 	flags.StringVar(&branch, "branch", "", "Filter by git branch name (requires --project or --project-key)")
 	flags.StringVar(&agent, "agent", "", "Filter by agent")
-	flags.StringVar(&date, "date", "", "Sessions active on YYYY-MM-DD")
-	flags.StringVar(&dateFrom, "date-from", "", "Sessions active on or after YYYY-MM-DD")
-	flags.StringVar(&dateTo, "date-to", "", "Sessions active on or before YYYY-MM-DD")
+	flags.StringVar(&date, "date", "", "Sessions active on YYYY-MM-DD (local time)")
+	flags.StringVar(&dateFrom, "date-from", "", "Sessions active on or after YYYY-MM-DD (local time)")
+	flags.StringVar(&dateTo, "date-to", "", "Sessions active on or before YYYY-MM-DD (local time)")
 	flags.StringVar(&activeSince, "active-since", "", "Active since RFC3339 timestamp")
 	flags.StringVar(&since, "since", "",
-		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD")
+		"Only sessions active since a relative duration (12h, 14d, 2w, 3m = 3 months, 1y) or YYYY-MM-DD (local time)")
 	flags.StringVar(&scope, "scope", "",
 		"Semantic/hybrid result scope: top, all, or subordinate (default all)")
 	flags.BoolVar(&includeChildren, "include-children", false, "Include subagent sessions")
@@ -327,10 +331,10 @@ const contentProjectMaxWidth = 32
 // must not break column alignment.
 func truncCell(s string, maximum int) string {
 	s = collapseWhitespace(s)
-	if maximum <= 0 || runewidth.StringWidth(s) <= maximum {
+	if maximum <= 0 {
 		return s
 	}
-	return runewidth.Truncate(s, maximum, "…")
+	return termtext.Truncate(s, maximum, "…")
 }
 
 // contentSnippetMinWidth keeps the snippet readable on narrow terminals;
@@ -421,41 +425,29 @@ func printContentMatchesTable(
 	}
 
 	// Size every column but the trailing snippet from the data, then give
-	// the snippet whatever terminal width remains. All sizing, padding,
-	// and truncation use terminal display cells (runewidth), not rune
-	// counts, so full-width CJK runes and emoji stay aligned.
+	// the snippet whatever terminal width remains. All sizing, padding, and
+	// truncation use terminal display cells, not rune counts, so full-width
+	// CJK runes and emoji stay aligned.
 	widths := make([]int, len(headers)-1)
 	for i := range widths {
-		widths[i] = runewidth.StringWidth(headers[i])
+		widths[i] = termtext.DisplayWidth(headers[i])
 		for _, cells := range rows {
-			if n := runewidth.StringWidth(cells[i]); n > widths[i] {
+			if n := termtext.DisplayWidth(cells[i]); n > widths[i] {
 				widths[i] = n
 			}
 		}
 	}
 	budget := contentSnippetBudget(termWidth, widths)
-	gap := strings.Repeat(" ", contentColumnGap)
-
-	printRow := func(cells []string) {
-		var b strings.Builder
-		for i, w := range widths {
-			b.WriteString(cells[i])
-			b.WriteString(strings.Repeat(" ",
-				w-runewidth.StringWidth(cells[i])))
-			b.WriteString(gap)
+	table := append([][]string{headers}, rows...)
+	// Truncate only when a snippet actually overflows the budget; an exact
+	// fit prints unmodified.
+	if budget > 0 {
+		for _, cells := range table {
+			cells[len(cells)-1] = termtext.Truncate(cells[len(cells)-1], budget, "…")
 		}
-		snippet := cells[len(cells)-1]
-		// Truncate only when the snippet actually overflows the budget;
-		// an exact fit prints unmodified.
-		if budget > 0 && runewidth.StringWidth(snippet) > budget {
-			snippet = runewidth.Truncate(snippet, budget, "…")
-		}
-		b.WriteString(snippet)
-		fmt.Fprintln(w, b.String())
 	}
-	printRow(headers)
-	for _, cells := range rows {
-		printRow(cells)
+	if err := termtext.WriteTable(w, table); err != nil {
+		return err
 	}
 	if res.NextCursor != 0 {
 		fmt.Fprintf(w, "\nMore results: --cursor %d\n", res.NextCursor)

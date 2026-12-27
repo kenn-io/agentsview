@@ -15,4 +15,5 @@ export interface RemotesyncTargetSet {
   installation_id?: string;
   origin_metadata_supported?: boolean;
   provider_extra_files?: RemotesyncTargetSetProviderExtraFiles;
+  unsupported_agents?: string[];
 }

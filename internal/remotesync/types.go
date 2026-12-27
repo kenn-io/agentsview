@@ -73,6 +73,7 @@ func (s *SyncStats) UnmarshalJSONFrom(in *jsontext.Decoder) error {
 }
 
 type TargetSet struct {
+	UnsupportedAgents  []string                      `json:"unsupported_agents,omitempty"`
 	Dirs               map[parser.AgentType][]string `json:"dirs"`
 	Files              map[parser.AgentType][]string `json:"files,omitempty"`
 	ExtraFiles         []string                      `json:"extra_files,omitempty"`

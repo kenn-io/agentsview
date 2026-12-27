@@ -71,7 +71,8 @@ func TestProjectIdentityMapKeptPerLabelSet(t *testing.T) {
 func TestCHUsageGroups(t *testing.T) {
 	t.Parallel()
 	store, syncer, local := newPushedStore(t)
-	conn, err := sql.Open("sqlite3", local.Path())
+	// The archive's triggers call functions only its own driver registers.
+	conn, err := sql.Open("agentsview_archive_sqlite3", local.Path())
 	require.NoError(t, err)
 	defer conn.Close()
 	dbtest.SeedUsageGroups(t, conn)

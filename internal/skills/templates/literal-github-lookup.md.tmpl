@@ -1,0 +1,10 @@
+{{define "literal-github-lookup"}}### Literal GitHub lookup
+
+Search for the exact `owner/repo#N` with `mode: substring`. If that misses or
+finds only a later mention, search for `https://github.com/owner/repo/issues/N`
+and `https://github.com/owner/repo/pull/N`. Skip hits where another digit
+follows the number: `#300` is not a hit for `#30`.
+
+Read hits using the same steps as other results, and stop once the messages
+answer the question. If none do, use `mode: hybrid` with the issue title or
+problem description. A bare `#N` or a repository name alone does not qualify.{{end}}

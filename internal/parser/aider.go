@@ -30,8 +30,7 @@ import (
 //
 // aider records no per-message timestamps, so Message.Timestamp is the
 // zero time for every message; a run's StartedAt is its own header
-// (local naive time, assumed UTC, so it may be offset by the user's
-// timezone) and there is no reliable EndedAt, so StartedAt is reused.
+// in local time. There is no reliable EndedAt, so StartedAt is reused.
 //
 // Each run is indexed as its own session (mirroring the upstream
 // sessiondex Rust adapter, which emits one session per run via a
@@ -123,17 +122,13 @@ type aiderRun struct {
 	body      string
 }
 
-// parseAiderTimestamp parses aider's header timestamp
-// "%Y-%m-%d %H:%M:%S" (local naive, no timezone) and assumes UTC. The
-// shared parseTimestamp is RFC3339-oriented and would reject these, so
-// aider gets its own narrow parser. ok is false for empty or unparseable
-// input.
+// Aider writes the local wall clock without a UTC offset.
 func parseAiderTimestamp(s string) (time.Time, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return time.Time{}, false
 	}
-	t, err := time.Parse(aiderTimeLayout, s)
+	t, err := time.ParseInLocation(aiderTimeLayout, s, time.Local) //nolint:forbidigo // Aider records local wall time.
 	if err != nil {
 		return time.Time{}, false
 	}
@@ -539,12 +534,22 @@ func buildAiderRunSession(
 	}
 
 	identity := aiderIdentityPath(path, idPath)
+	// Remote histories may use a different path separator from this host.
+	history := strings.TrimPrefix(identity, machine+":")
+	var cwd string
+	if i := strings.LastIndexAny(history, `/\`); i >= 0 {
+		if i == 0 || (i == 2 && history[1] == ':') {
+			i++
+		}
+		cwd = history[:i]
+	}
 	// A run has no reliable end time (aider writes no per-message
 	// timestamps and no run-end marker), so EndedAt mirrors StartedAt.
 	sess := &ParsedSession{
 		ID: aiderIDPrefix +
 			aiderRawID(identity, run.rawHeader, equalHeaderOrdinal),
 		Project:          project,
+		Cwd:              cwd,
 		Machine:          machine,
 		Agent:            AgentAider,
 		FirstMessage:     firstMsg,
@@ -577,7 +582,7 @@ func parseAiderRun(
 // path used to derive the stable session ID. idPath should be the run's
 // canonical physical history path (e.g. the original remote path);
 // pass "" to fall back to the on-disk path, which is the local behavior.
-// The file is always read from path; only the ID hash uses idPath.
+// The file is always read from path; the ID hash and working directory use idPath.
 func parseAiderRunWithID(
 	path, idPath string, idx int, machine string,
 ) (*ParsedSession, []ParsedMessage, error) {
@@ -693,9 +698,7 @@ func parseAiderRuns(path, machine string) ([]ParseResult, error) {
 // should be the file's canonical physical history path (e.g. the remote
 // path during remote sync, where path is a random temp extraction dir); pass
 // "" to fall back to the on-disk path, which is the local behavior. The
-// file is always read from path; only the per-run ID hash uses idPath, so
-// the IDs stay stable across syncs that extract the file to a different
-// temp location.
+// file is always read from path; idPath keeps IDs and working directories stable across extractions.
 func parseAiderRunsWithID(path, idPath, machine string) ([]ParseResult, error) {
 	info, err := os.Stat(path)
 	if err != nil {

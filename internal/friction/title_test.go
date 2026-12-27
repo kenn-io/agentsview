@@ -19,6 +19,7 @@ func TestSignalTitle(t *testing.T) {
 		{"error excludes session ID", Signal{Kind: KindError, SubjectID: "s1", ToolName: "bash", Text: "cargo test: mismatched types"}, "[friction/error] bash: cargo test: mismatched types"},
 		{"diagnostic error keeps supplied identity", Signal{Kind: KindError, SubjectID: "diag-1", SubjectKind: SubjectDiagnostic, ToolName: "ledger_event", Text: "diag-1: 1 row"}, "[friction/error] ledger_event: diag-1: 1 row"},
 		{"error truncates message", Signal{Kind: KindError, ToolName: "bash", Text: long}, "[friction/error] bash: " + strings.Repeat("é", 80)},
+		{"title keeps the code point cut it is fingerprinted by", Signal{Kind: KindError, ToolName: "bash", Text: strings.Repeat("a", 79) + "e\u0301"}, "[friction/error] bash: " + strings.Repeat("a", 79) + "e"},
 		{"workaround", Signal{Kind: KindWorkaround, SubjectID: "s1", Label: "TODO", Text: "update the task list"}, "[friction/workaround] TODO: update the task list"},
 		{"pattern", Signal{Kind: KindPattern, SubjectID: "s1", Label: "retry_loop", Text: "same call six times"}, "[friction/pattern] s1: same call six times"},
 		{"deferral", Signal{Kind: KindDeferral, SubjectID: "s1", Label: "next session"}, "[friction/deferral] s1: next session"},
