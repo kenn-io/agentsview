@@ -2697,3 +2697,45 @@ func TestCompareStoredSessionPromptAndCommandLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestCompareStoredSessionSpawnLinkedInformational(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	e := NewEngine(t.Context(), d, EngineConfig{Machine: "test-machine"})
+
+	parent := pdToolSession("piebald-parent")
+	parent.sess.Agent = parser.AgentPiebald
+	parent.msgs[1].ToolCalls[0].SubagentSessionID = "piebald-child"
+
+	child := pdToolSession("piebald-child")
+	child.sess.Agent = parser.AgentPiebald
+
+	written, _, failed, _ := e.writeBatch([]pendingWrite{parent, child}, syncWriteBulk, false)
+	require.Equal(t, 2, written)
+	require.Zero(t, failed)
+	require.NoError(t, d.LinkSubagentSessions())
+
+	prepared, msgs, verdict := e.prepareSessionWrite(child, nil)
+	require.Equal(t, sessionWriteOK, verdict)
+	stored := pdFetchStored(t, d, prepared.ID)
+	require.True(t, stored.SpawnLinked(), "linker must mark stored row spawn_linked")
+	require.Equal(t, "subagent", stored.RelationshipType)
+	require.Equal(t, "piebald-parent", derefString(stored.ParentSessionID))
+
+	diffs, err := e.compareStoredSession(t.Context(), stored, prepared, msgs, nil)
+	require.NoError(t, err)
+
+	byField := make(map[string]FieldDiff, len(diffs))
+	for _, diff := range diffs {
+		byField[diff.Field] = diff
+	}
+	require.Contains(t, byField, FieldRelationshipType)
+	require.Contains(t, byField, FieldParentSessionID)
+	assert.True(t, byField[FieldRelationshipType].Informational)
+	assert.Contains(t, byField[FieldRelationshipType].Detail, "cross-session subagent link")
+	assert.True(t, byField[FieldParentSessionID].Informational)
+	assert.Contains(t, byField[FieldParentSessionID].Detail, "cross-session subagent link")
+	for _, diff := range diffs {
+		assert.True(t, diff.Informational, "expected only informational diffs for linked subagent, got %+v", diff)
+	}
+}
