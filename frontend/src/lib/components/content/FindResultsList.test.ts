@@ -100,9 +100,8 @@ describe("FindResultsList", () => {
     await render([{ ...message(1, "needle"), role: "tool" }]);
     expect(document.querySelector(".result-group span")?.textContent).toBe("Tool output");
   });
-  it("lists a match inside a delivered report under its card's label", async () => {
+  it("lists a match inside a delivered report", async () => {
     await render([{ ...message(1, "Subagent completed: needle"), role: "user" }]);
-    expect(document.querySelector(".result-group span")?.textContent).toBe("Task report");
     expect(document.querySelectorAll(".find-result-button")).toHaveLength(1);
   });
   it("selects a specific occurrence through the shared cursor", async () => {

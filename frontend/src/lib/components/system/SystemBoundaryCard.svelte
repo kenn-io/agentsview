@@ -1,29 +1,6 @@
-<script module lang="ts">
-  import { m } from "../../i18n/index.js";
-
-  export function systemBoundaryLabel(subtype: string): string {
-    const labels: Record<string, () => string> = {
-      continuation: m.system_boundary_continuation,
-      resume: m.system_boundary_resume,
-      interrupted: m.system_boundary_interrupted,
-      task_notification: m.system_boundary_task_notification,
-      task_report: m.system_boundary_task_report,
-      pull_request_update: m.system_boundary_pull_request_update,
-      scheduled_prompt: m.system_boundary_scheduled_prompt,
-      stop_hook: m.system_boundary_stop_hook,
-      hook_reply: m.system_boundary_stop_hook,
-      peer_message: m.system_boundary_peer_message,
-      stop_hook_summary: m.system_boundary_stop_hook_summary,
-      hook_cancelled: m.system_boundary_hook_cancelled,
-      hook_success: m.system_boundary_hook_success,
-      hook_additional_context: m.system_boundary_hook_success,
-    };
-    return labels[subtype]?.() ?? subtype;
-  }
-</script>
-
 <script lang="ts">
   import { Disclosure, overlayScrollbars } from "@kenn-io/kit-ui";
+  import { m } from "../../i18n/index.js";
   import { ui } from "../../stores/ui.svelte.js";
   import { formatTimestamp, truncate } from "../../utils/format.js";
   import { blockKey } from "../../search/block-text.js";
@@ -51,7 +28,24 @@
     inSessionSearch.navigationRevision, overrideSeq,
   ));
 
-  let label = $derived(systemBoundaryLabel(subtype));
+  const LABELS: Record<string, string> = $derived({
+    continuation: m.system_boundary_continuation(),
+    resume: m.system_boundary_resume(),
+    interrupted: m.system_boundary_interrupted(),
+    task_notification: m.system_boundary_task_notification(),
+    task_report: m.system_boundary_task_report(),
+    pull_request_update: m.system_boundary_pull_request_update(),
+    scheduled_prompt: m.system_boundary_scheduled_prompt(),
+    stop_hook: m.system_boundary_stop_hook(),
+    hook_reply: m.system_boundary_stop_hook(),
+    peer_message: m.system_boundary_peer_message(),
+    stop_hook_summary: m.system_boundary_stop_hook_summary(),
+    hook_cancelled: m.system_boundary_hook_cancelled(),
+    hook_success: m.system_boundary_hook_success(),
+    hook_additional_context: m.system_boundary_hook_success(),
+  });
+
+  let label = $derived(LABELS[subtype] ?? subtype);
   let preview = $derived.by(() => {
     const text = (content ?? "").trim();
     if (!text) return "";
