@@ -259,8 +259,8 @@ func TestPiebaldDisconnectedCycleUpgrade(t *testing.T) {
 	// Recreate the truncated archive while keeping the source fingerprint.
 	require.NoError(t, archive.Update(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM messages WHERE ordinal >= 2;
-			UPDATE sessions SET message_count = 2, user_message_count = 1, data_version = 284;
-			PRAGMA user_version = 284`)
+			UPDATE sessions SET message_count = 2, user_message_count = 1, data_version = 285;
+			PRAGMA user_version = 285`)
 		return err
 	}))
 	const id = "piebald:42"
@@ -275,7 +275,7 @@ func TestPiebaldDisconnectedCycleUpgrade(t *testing.T) {
 	require.Zero(t, upgraded.SyncAll(ctx, nil).Failed)
 	assertMessageContent(t, reopened, id, "Prompt", "Answer", "Follow-up", "Reply")
 	assert.Equal(t, source.path+"#42", upgraded.FindSourceFile(ctx, id))
-	assert.Equal(t, []parser.AgentType{parser.AgentPiebald}, db.ScopedDataVersionProviders(284, 285))
+	assert.Equal(t, []parser.AgentType{parser.AgentPiebald}, db.ScopedDataVersionProviders(285, 286))
 }
 
 func TestSyncPiebaldSingleBulkAndIncremental(t *testing.T) {
