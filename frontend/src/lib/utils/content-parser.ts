@@ -72,6 +72,19 @@ function foldedXmlMatches(text: string): Match[] {
   return [];
 }
 
+/**
+ * Separates T3 Code's instruction blocks from the message they wrap. Text
+ * without them comes back unchanged.
+ */
+export function splitHarnessFolds(text: string): { blocks: ContentSegment[]; text: string } {
+  const folds = foldedXmlMatches(text);
+  if (folds.length === 0) return { blocks: [], text };
+  let rest = text;
+  for (const fold of [...folds].reverse()) rest = rest.slice(0, fold.start) + rest.slice(fold.end);
+  const request = rest.trim().replace(/^<user_request>\r?\n|\r?\n<\/user_request>$/g, "");
+  return { blocks: folds.map((fold) => fold.segment), text: request };
+}
+
 const SPACE_RE = /\s*/y;
 
 /** Counts whitespace at `from` without copying the rest of a long message. */

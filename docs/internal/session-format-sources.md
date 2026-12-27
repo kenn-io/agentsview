@@ -170,8 +170,10 @@ when its first line opens a Codex stop-hook reply
 (`Delegated task node:delegated-task:`), or a T3 Code pull-request watch notice.
 Only the opening line counts, read unchanged: a leading space, BOM, or
 `Context handoff` prefix keeps a message typed, as does a quoted marker later in
-a prompt. Only the Activity chart skips marked messages; transcripts, search,
-and session counts keep them. Commands and skills an agent sends through T3 Code
+a prompt. Only the Activity chart reads the mark; transcripts, search, and
+session counts keep these messages. The web page matches the same headers
+itself, plus T3 Code's other task, subagent, and background command notices, in
+`frontend/src/lib/utils/deliveries.ts`, and shows later ones as cards. Commands and skills an agent sends through T3 Code
 carry no header and count as typed.
 
 ## Claude Code (`claude`)

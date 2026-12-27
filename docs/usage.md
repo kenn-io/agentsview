@@ -881,6 +881,11 @@ in-session search until you turn **Code blocks** back on.
 
 System boundary cards are the compact rows that mark a session continuation or
 resume, an interrupted request, a task notification, or stop hook feedback.
+Messages that T3 Code writes into a session also show as cards: task reports,
+pull request updates, stop hook feedback, subagent and background command
+notices, messages from other agents, and scheduled prompts. Open a card to read
+its full text. A message that opens the session, or that carries a picture,
+stays a user message.
 Hiding **System boundaries** removes all of them without affecting the rest of
 the transcript.
 

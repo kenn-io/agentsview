@@ -1714,6 +1714,27 @@ describe("MessageList follow cancellation", () => {
     expect(readProgress.get("s1")?.token).toBe("current");
   });
 
+  it("shows a task report T3 Code wrote as a card, not as a User message", async () => {
+    const report =
+      "Delegated task node:delegated-task:abc in child thread xyz [completed]:\nThe export is fixed.";
+    messages.messages = [
+      { ...makeMessage(0), content: "Fix the export" },
+      { ...makeMessage(1), role: "user", content: report },
+    ];
+    messages.messageCount = 2;
+    messages.hasOlder = false;
+    setVirtualRows(2);
+
+    component = mount(MessageList, { target: document.body });
+    await tick();
+
+    expect(document.querySelector(".system-boundary .label")?.textContent).toBe("Task report");
+    expect(
+      Array.from(document.querySelectorAll(".role-label"), (label) => label.textContent?.trim()),
+    ).toEqual(["User"]);
+    expect(document.querySelector(".system-boundary pre")?.textContent).toBe(report);
+  });
+
   it("hides system boundary cards when the system block is filtered out", async () => {
     messages.messages = [
       {
