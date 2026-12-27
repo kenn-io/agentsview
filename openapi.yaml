@@ -8744,6 +8744,9 @@ components:
         ordinal:
           format: int64
           type: integer
+        position:
+          format: int64
+          type: integer
         result_length:
           format: int64
           type: integer

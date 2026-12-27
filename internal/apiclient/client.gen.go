@@ -36555,6 +36555,7 @@ type ServiceToolCall struct {
 	Category          string  `json:"category" validate:"required"`
 	InputJSON         string  `json:"input_json" validate:"required"`
 	Ordinal           int64   `json:"ordinal"`
+	Position          *int64  `json:"position,omitempty"`
 	ResultLength      int64   `json:"result_length"`
 	SkillName         *string `json:"skill_name,omitempty"`
 	SubagentSessionID *string `json:"subagent_session_id,omitempty"`

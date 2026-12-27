@@ -6,6 +6,7 @@ export interface ServiceToolCall {
   category: string;
   input_json: string;
   ordinal: number;
+  position?: number;
   result_length: number;
   skill_name?: string;
   subagent_session_id?: string;
