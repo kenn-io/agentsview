@@ -1998,18 +1998,18 @@ func buildClaudeDAG(ctx context.Context, entries []dagEntry) (map[string][]int, 
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, 0, err
 		}
+		kids := children[e.parentUuid]
+		if e.parentUuid == "" {
+			roots = append(roots, i)
+		} else if last := len(kids) - 1; last >= 0 && entries[kids[last]].uuid == e.uuid {
+			kids[last] = i
+			continue
+		} else {
+			children[e.parentUuid] = append(kids, i)
+		}
 		if e.uuid != "" {
 			parents[e.uuid] += min(len(e.parentUuid), 1)
 		}
-		if e.parentUuid == "" {
-			roots = append(roots, i)
-		} else {
-			children[e.parentUuid] = append(children[e.parentUuid], i)
-		}
-	}
-
-	if len(roots) != 1 {
-		return nil, 0, nil
 	}
 	for i, e := range entries {
 		if err := contextErrEvery(ctx, i); err != nil {
@@ -2019,7 +2019,7 @@ func buildClaudeDAG(ctx context.Context, entries []dagEntry) (map[string][]int, 
 			return nil, 0, nil
 		}
 	}
-	if claudeEntriesLoop(entries, children, parents) {
+	if len(roots) != 1 || claudeEntriesLoop(entries, children, parents) {
 		return nil, 0, nil
 	}
 	return children, roots[0], nil

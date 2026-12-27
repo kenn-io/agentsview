@@ -52,11 +52,27 @@ func TestClaudeEntriesThatLoopParseInFileOrder(t *testing.T) {
 	}
 }
 
+func TestClaudeDoubledLinesStayInOneSession(t *testing.T) {
+	t.Parallel()
+	b := testjsonl.NewSessionBuilder().AddClaudeUserWithUUID(tsEarly, "root", "r", "")
+	parent := "r"
+	for i := range 6 {
+		id := fmt.Sprintf("u%d", i)
+		b.AddClaudeUserWithUUID(tsEarlyS1, id, id, parent).
+			AddClaudeUserWithUUID(tsEarlyS1, id, id, parent)
+		parent = id
+	}
+	results := parseTestContent(t, "s.jsonl", b.String(), 1)
+	require.Len(t, results[0].Messages, 7)
+	assert.Equal(t, "u5", results[0].Messages[6].Content)
+}
+
 func TestClaudeRepeatedForkKeepsLastParent(t *testing.T) {
 	t.Parallel()
 	b := testjsonl.NewSessionBuilder().
 		AddClaudeUserWithUUID(tsEarly, "root", "r", "").
 		AddClaudeAssistantWithUUID(tsEarlyS1, "reply", "x", "r").
+		AddClaudeAssistantWithUUID(tsEarlyS1, "other", "y", "r").
 		AddClaudeAssistantWithUUID(tsEarlyS1, "reply", "x", "r")
 	parent := "x"
 	for i := range 5 {
@@ -65,7 +81,7 @@ func TestClaudeRepeatedForkKeepsLastParent(t *testing.T) {
 		parent = uuid
 	}
 	b.AddClaudeUserWithUUID(tsEarlyS5, "fork", "f", "x")
-	results := parseTestContent(t, "s.jsonl", b.String(), 3)
+	results := parseTestContent(t, "s.jsonl", b.String(), 4)
 	var parents []string
 	for _, result := range results {
 		if result.Session.ID == "s-f" {
