@@ -84,6 +84,7 @@ describe("foldDeliveries", () => {
       "Delegated task finished. Read the result below and explain why the build failed.",
       "What does this mean?\nSubagent completed: /root/review",
       "Context handoff (manual_context):\nSubagent completed: /root/review",
+      `${DELIVERIES[1]![1]}\n\nUser message:\nfix it`,
       `${DELIVERIES[5]![1]}\n![image](asset://${"a".repeat(64)}.png)`,
     ];
     expect(subtypes(kept).filter(Boolean)).toEqual([]);

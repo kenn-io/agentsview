@@ -25,15 +25,15 @@ const folded = new WeakMap<Message, Message>();
 function fold(row: Message): Message {
   const line = splitHarnessFolds(row.content).text.split("\n", 1)[0]!;
   const subtype = Object.entries(HEADERS).find(([, header]) => header.test(line))?.[0];
-  // The cards draw only text, so a message with a picture stays as it is.
-  if (!subtype || parseTypedPrompt(row.content).some((part) => part.type === "images")) return row;
+  // The cards draw only text, so pictures and joined typed requests stay as they are.
+  const typed = row.content.includes("\n\nUser message:\n");
+  if (!subtype || typed || parseTypedPrompt(row.content).some((p) => p.type === "images"))
+    return row;
   return { ...row, is_system: true, source_subtype: subtype };
 }
 
-/**
- * Turns delivered messages into system rows, except the one that opens the
- * session; `fromStart` says whether these rows reach back to it.
- */
+/** Turns delivered messages into system rows, except the session's opener;
+ * `fromStart` says whether these rows reach back to it. */
 export function foldDeliveries(
   rows: readonly Message[],
   fromStart = rows[0]?.ordinal === 0,

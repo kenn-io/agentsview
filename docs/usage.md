@@ -884,9 +884,10 @@ resume, an interrupted request, a task notification, or stop hook feedback.
 Messages that T3 Code writes into a session also show as cards: task reports,
 pull request updates, subagent and background command notices, messages from
 other agents, and scheduled prompts. Open a card to read its full text. The
-session's first prompt and any message with an image stay user messages. Hiding
-**System boundaries** removes all of these cards without affecting the rest of
-the transcript.
+session's first prompt, any message with an image, and typed text that T3 Code
+joined to another agent's message stay user messages. Hiding **System
+boundaries** removes all of these cards without affecting the rest of the
+transcript.
 
 T3 Code writes its own agent instructions into user messages for Antigravity
 CLI, Copilot, Grok, and Muse sessions, wrapped in `<t3_code_instructions>`,
