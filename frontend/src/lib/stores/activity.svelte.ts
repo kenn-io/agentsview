@@ -520,7 +520,8 @@ class ActivityStore {
 
   /**
    * Replace range/preset/filter state from URL query params. `preset` defaults
-   * to "day" (and falls back to "day" for any unknown value); `date` defaults
+   * to "day" (and falls back to "day" for any unknown value or a custom range with
+   * an unreadable bound); `date` defaults
    * to today's local YYYY-MM-DD; `automation` defaults to "all" (and falls back
    * to "all" for any unknown value). The remaining filters default to empty.
    * This is the single hydration path, run on mount and on popstate.
@@ -541,6 +542,10 @@ class ActivityStore {
       this.date = validDate(params.date) || localDateStr(new Date());
       this.from = validDate(params.from);
       this.to = validDate(params.to);
+      // load() keeps the current report for a range with one bound missing, so a
+      // broken bound would leave the previous page's results under these filters.
+      const broken = (params.from && !this.from) || (params.to && !this.to);
+      if (this.preset === "custom" && broken) this.preset = "day";
       this.rollingWindowDays = null;
     }
     this.bucket = params.bucket ?? "";

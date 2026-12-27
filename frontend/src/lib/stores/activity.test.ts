@@ -260,6 +260,14 @@ describe("load", () => {
     expect(activity.to).toBe("");
   });
 
+  it("loads the default range for a custom link with an unreadable date", async () => {
+    activity.report = makeReport();
+    api.getActivityReport.mockResolvedValue(makeReport());
+    activity.hydrateFromUrl({ preset: "custom", from: "yesterday", to: "2026-02-28", project: "beta" });
+    await expect(activity.load()).resolves.toBe(true);
+    expect(activity.preset).toBe("day");
+  });
+
   it("defaults the automation class to all", async () => {
     api.getActivityReport.mockResolvedValue(makeReport());
     await activity.load();
