@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -104,4 +105,145 @@ func TestCodeWhaleCompactionKeepsArchivedMessages(t *testing.T) {
 		codeWhaleCheckpoint(summaryTwo), codeWhaleText("user", "And the pond?"))
 	syncAll()
 	check(5, slices.Concat(afterOne, []string{"Pruned.", summaryTwo, "And the pond?"})...)
+}
+
+func TestCodeWhaleCompactionPreservesRepeatedTurnsAndReplies(t *testing.T) {
+	t.Parallel()
+	const (
+		id         = "deepseek-tui:garden"
+		summaryOne = "Codewhale handoff note. First pass."
+		summaryTwo = "Codewhale handoff note. Second pass."
+	)
+	dir := t.TempDir()
+	env := &testEnv{db: dbtest.OpenTestDB(t)}
+	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}}, Machine: "local",
+	})
+	t.Cleanup(env.engine.Close)
+	check := func(prompts int, want ...string) {
+		t.Helper()
+		var got []string
+		for i, m := range fetchMessages(t, env.db, id) {
+			got = append(got, m.Content)
+			assert.Equal(t, i, m.Ordinal)
+		}
+		assert.Equal(t, want, got)
+		session, err := env.db.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, prompts, session.UserMessageCount)
+	}
+
+	first := codeWhaleText("user", "Plant marigolds.")
+	cont := codeWhaleText("user", "continue")
+	done := codeWhaleText("assistant", "Done.")
+	writeCodeWhaleSession(t, dir, first, cont, done)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+
+	// Retained copies omit "continue" and "Done.", and "Done." repeats right
+	// after the new summary at the same ordinal.
+	writeCodeWhaleSession(t, dir, first, codeWhaleCheckpoint(summaryOne), codeWhaleText("user", "Now the roses."), done)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	afterOne := []string{"Plant marigolds.", "continue", "Done.", summaryOne, "Now the roses.", "Done."}
+	check(3, afterOne...)
+
+	// A second summary repeats an earlier prompt and reply from before the
+	// first summary; neither must be consumed by the earlier occurrence.
+	writeCodeWhaleSession(t, dir, first, codeWhaleText("user", "Now the roses."), done, cont, done,
+		codeWhaleCheckpoint(summaryTwo), codeWhaleText("user", "And the lawn?"))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	afterTwo := slices.Concat(afterOne, []string{"continue", "Done.", summaryTwo, "And the lawn?"})
+	check(5, afterTwo...)
+
+	require.False(t, env.engine.ResyncAll(t.Context(), nil).Aborted)
+	check(5, afterTwo...)
+}
+
+func TestCodeWhaleUpgradeFillsToolResultBeforePromptCheckpoint(t *testing.T) {
+	t.Parallel()
+	const (
+		id         = "deepseek-tui:garden"
+		summaryOne = "Codewhale handoff note. Dug the bed."
+	)
+	dir := t.TempDir()
+	env := &testEnv{db: dbtest.OpenTestDB(t)}
+	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+		AgentDirs: map[parser.AgentType][]string{parser.AgentDeepSeekTUI: {dir}}, Machine: "local",
+	})
+	t.Cleanup(env.engine.Close)
+
+	first := codeWhaleText("user", "Plant marigolds.")
+	dig := map[string]any{"role": "assistant", "content": []map[string]any{{"type": "tool_use", "id": "dig", "name": "exec_shell", "input": map[string]any{}}}}
+	writeCodeWhaleSession(t, dir, first, codeWhaleText("assistant", "In the sun."), dig)
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+
+	// Simulate an older pre-285 archive where the checkpoint was saved as a
+	// user prompt after an unfinished tool call.
+	storedSession, err := env.db.GetSessionFull(t.Context(), id)
+	require.NoError(t, err)
+	require.NotNil(t, storedSession)
+	priorMsgs := fetchMessages(t, env.db, id)
+	require.Len(t, priorMsgs, 3)
+	callContent := priorMsgs[2].Content
+	legacyMsgs := append(slices.Clone(priorMsgs),
+		db.Message{
+			SessionID:     id,
+			Ordinal:       3,
+			Role:          "user",
+			Content:       summaryOne + "\n" + parser.CodeWhaleCheckpointMark,
+			ContentLength: len(summaryOne + "\n" + parser.CodeWhaleCheckpointMark),
+		},
+		db.Message{
+			SessionID:     id,
+			Ordinal:       4,
+			Role:          "user",
+			Content:       "Old follow-up.",
+			ContentLength: len("Old follow-up."),
+		},
+		db.Message{
+			SessionID:     id,
+			Ordinal:       5,
+			Role:          "assistant",
+			Content:       "Old reply.",
+			ContentLength: len("Old reply."),
+		},
+	)
+	storedSession.MessageCount = len(legacyMsgs)
+	storedSession.UserMessageCount = 3
+	_, err = env.db.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
+		Session:         *storedSession,
+		Messages:        legacyMsgs,
+		DataVersion:     db.CodeWhaleCompactionDataVersion - 1,
+		ReplaceMessages: true,
+	}})
+	require.NoError(t, err)
+
+	// The source file now holds the completed tool output in retained copies
+	// (omitting "In the sun.") and an edited follow-up after the checkpoint.
+	dug := map[string]any{"role": "user", "content": []map[string]any{{"type": "tool_result", "tool_use_id": "dig", "content": "a hole"}}}
+	writeCodeWhaleSession(t, dir, first, dig, dug, codeWhaleCheckpoint(summaryOne), codeWhaleText("user", "Edited follow-up."))
+	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+
+	verify := func() {
+		t.Helper()
+		msgs := fetchMessages(t, env.db, id)
+		var got []string
+		for i, m := range msgs {
+			got = append(got, m.Content)
+			assert.Equal(t, i, m.Ordinal)
+		}
+		assert.Equal(t, []string{"Plant marigolds.", "In the sun.", callContent, summaryOne, "Edited follow-up."}, got)
+		require.Len(t, msgs[2].ToolCalls, 1)
+		assert.Equal(t, "a hole", msgs[2].ToolCalls[0].ResultContent)
+		assert.Equal(t, len("a hole"), msgs[2].ToolCalls[0].ResultContentLength)
+		assert.True(t, msgs[3].IsCompactBoundary)
+		session, err := env.db.GetSession(t.Context(), id)
+		require.NoError(t, err)
+		require.NotNil(t, session)
+		assert.Equal(t, 2, session.UserMessageCount)
+	}
+	verify()
+
+	require.False(t, env.engine.ResyncAll(t.Context(), nil).Aborted)
+	verify()
 }

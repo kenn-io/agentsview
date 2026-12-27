@@ -879,6 +879,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (285: mark CodeWhale compaction checkpoints.)
 const (
 	codexUsageClassificationDataVersion = 204
+	CodeWhaleCompactionDataVersion      = 285
 	dataVersion                         = 285
 )
 
