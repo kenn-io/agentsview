@@ -249,11 +249,7 @@ func (v *liveVectorServing) Start() {
 		v.mu.Lock()
 		defer v.mu.Unlock()
 		v.startupPending = false
-		v.shared = shared
-		if shared.server {
-			// A retry needs the config the shared server chose.
-			v.cfg = resolvedCfg
-		}
+		v.cfg, v.shared = resolvedCfg, shared
 		if err != nil {
 			if v.ctx.Err() == nil {
 				reason := fmt.Sprintf("search by meaning could not start: %v. Fix the cause, then restart agentsview", err)
@@ -272,7 +268,6 @@ func (v *liveVectorServing) Start() {
 			return
 		}
 		v.serving = serving
-		v.cfg = resolvedCfg
 		v.push.reconfigure(resolvedCfg)
 		v.unavailableReason = ""
 		if serving.manager == nil && len(serving.ServerOpts) > 0 && resolvedCfg.Vector.Enabled {
@@ -768,6 +763,10 @@ func (v *liveVectorServing) activate(model string, deployment config.VectorEmbed
 				return err
 			}
 		}
+		// Turn off must remain available even if opening the index fails.
+		v.mu.Lock()
+		v.cfg, v.shared = cfg, shared
+		v.mu.Unlock()
 		status, err := embeddingsSetupStatus(v.ctx, server.EmbeddingsSetupStatus{}, cfg)
 		builtin = builtin && err == nil && status.Provider == "built-in"
 		// Opening can wait on another process's write lock; status stays available.
@@ -776,7 +775,7 @@ func (v *liveVectorServing) activate(model string, deployment config.VectorEmbed
 			return err
 		}
 		v.mu.Lock()
-		v.serving, v.cfg, v.shared = serving, cfg, shared
+		v.serving = serving
 		v.push.reconfigure(cfg)
 		if serving.manager == nil {
 			v.mu.Unlock()

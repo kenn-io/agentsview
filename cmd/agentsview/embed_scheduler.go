@@ -437,16 +437,38 @@ func wrapEmbeddingSyncEmitter(primary sync.Emitter, notify func(bool)) sync.Emit
 // translating its error taxonomy into db.ErrSemanticUnavailable-wrapped
 // errors and enforcing the config-drift staleness gate before every query.
 type searcherAdapter struct {
+	done  <-chan struct{}
 	ix    *vector.Index
 	enc   kitvec.EncodeFunc
 	space embedmodel.Descriptor
 }
 
 type recallSearcherAdapter struct {
+	done     <-chan struct{}
 	ix       *vector.Index
 	enc      kitvec.EncodeFunc
 	database *db.DB
 	cfg      config.Config
+}
+
+// A request can retain its searcher across Turn off, including while it
+// waits for a query embedding. Report the retired index as unavailable.
+func (a searcherAdapter) translateError(err error) error {
+	select {
+	case <-a.done:
+		return db.ErrSemanticUnavailable
+	default:
+		return translateSearchError(err)
+	}
+}
+
+func (a recallSearcherAdapter) translateError(err error) error {
+	select {
+	case <-a.done:
+		return db.ErrSemanticUnavailable
+	default:
+		return translateRecallSearchError(err)
+	}
 }
 
 // corpusIdentity returns the recall corpus snapshot the configured index must
@@ -478,15 +500,15 @@ func (a recallSearcherAdapter) SearchRecall(
 	}
 	stale, err := a.ix.StaleActiveWithin(ctx, space, identity.CorpusRevision, a.revisionFresh)
 	if err != nil {
-		return nil, false, db.RecallVectorSnapshot{}, translateRecallSearchError(err)
+		return nil, false, db.RecallVectorSnapshot{}, a.translateError(err)
 	}
 	if stale {
-		return nil, false, db.RecallVectorSnapshot{}, staleIndexError(ctx, a.ix, space, translateRecallSearchError,
+		return nil, false, db.RecallVectorSnapshot{}, staleIndexError(ctx, a.ix, space, a.translateError,
 			"recall index is stale: if it isn't rebuilding automatically, run 'agentsview index embeddings build --store recall'")
 	}
 	hits, exhausted, err := a.ix.SearchPage(ctx, a.enc, query, limit)
 	if err != nil {
-		return nil, false, db.RecallVectorSnapshot{}, translateRecallSearchError(err)
+		return nil, false, db.RecallVectorSnapshot{}, a.translateError(err)
 	}
 	if err := a.ValidateRecallSnapshot(ctx, identity); err != nil {
 		return nil, false, db.RecallVectorSnapshot{}, err
@@ -509,7 +531,7 @@ func (a recallSearcherAdapter) ValidateRecallSnapshot(
 	// the lag bound of the corpus as it is now.
 	stale, err := a.ix.StaleActiveWithin(ctx, space, currentIdentity.CorpusRevision, a.revisionFresh)
 	if err != nil {
-		return translateRecallSearchError(err)
+		return a.translateError(err)
 	}
 	if currentIdentity.GenerationFingerprint != identity.GenerationFingerprint ||
 		(stale && currentIdentity != identity) {
@@ -560,7 +582,7 @@ func (a searcherAdapter) SemanticReadiness(
 ) (db.SemanticReadiness, error) {
 	generations, err := a.ix.Generations(ctx)
 	if err != nil {
-		return db.SemanticReadiness{}, err
+		return db.SemanticReadiness{}, a.translateError(err)
 	}
 	for _, generation := range generations {
 		if generation.State != "active" {
@@ -614,22 +636,22 @@ func (a searcherAdapter) prepareSemanticSearch(ctx context.Context, query string
 		// vector.ErrMirrorVersionMismatch from a version-mismatched
 		// read-only vectors.db), so it is translated the same way;
 		// errors outside the taxonomy pass through with this context.
-		return nil, 0, translateSearchError(
+		return nil, 0, a.translateError(
 			fmt.Errorf("checking embedding index staleness: %w", err))
 	}
 	if stale {
-		return nil, 0, staleIndexError(ctx, a.ix, a.space, translateSearchError,
+		return nil, 0, staleIndexError(ctx, a.ix, a.space, a.translateError,
 			"index is stale (embedding config changed): if it isn't rebuilding automatically, run 'agentsview index embeddings build'")
 	}
 
 	search, err := a.ix.PrepareSearch(ctx, a.enc, query, keepWindow)
 	if err != nil {
-		return nil, 0, translateSearchError(err)
+		return nil, 0, a.translateError(err)
 	}
 	return func(ctx context.Context, limit int) ([]db.VectorHit, bool, error) {
 		hits, exhausted, err := search(ctx, limit)
 		if err != nil {
-			return nil, false, translateSearchError(err)
+			return nil, false, a.translateError(err)
 		}
 		out := make([]db.VectorHit, len(hits))
 		for i, h := range hits {
@@ -658,7 +680,7 @@ func (a searcherAdapter) ResolveMessageUnits(
 ) ([]db.UnitRef, error) {
 	units, err := a.ix.ResolveMessageUnits(ctx, refs)
 	if err != nil {
-		return nil, translateSearchError(err)
+		return nil, a.translateError(err)
 	}
 	return units, nil
 }
@@ -918,11 +940,12 @@ func setupVectorServing(
 	recallMgr := embeddingManager(
 		recallIX, database, encoders, cfg, vector.RecallIndexSpec().Name, queryEnc.Endpoint,
 	)
-	database.SetVectorSearcher(newSearcherAdapter(
-		ix, queryEncode, vectorSpace(cfg.Vector.Embeddings, gen),
-	))
+	searcher := newSearcherAdapter(ix, queryEncode, vectorSpace(cfg.Vector.Embeddings, gen))
+	searcher.done = warmCtx.Done()
+	database.SetVectorSearcher(searcher)
 	database.SetRecallVectorSearcher(recallSearcherAdapter{
-		ix: recallIX, enc: queryEncode, database: database, cfg: cfg,
+		done: warmCtx.Done(),
+		ix:   recallIX, enc: queryEncode, database: database, cfg: cfg,
 	})
 	scheduler := newEmbedScheduler(
 		mgr, embedDebounceInterval, backstop, cfg.Vector.IncludeAutomated, idle,

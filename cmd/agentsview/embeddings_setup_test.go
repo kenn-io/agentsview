@@ -713,30 +713,57 @@ func TestSharedChoiceExpandsIndexPath(t *testing.T) {
 }
 
 func TestTurnOffAfterFailedStart(t *testing.T) {
-	setTestHome(t, t.TempDir())
-	dir := testDataDir(t)
-	writeEmbeddingsTestConfig(t, dir, newEmbeddingsStubServer(t, 3).URL+"/v1")
-	cfg, err := config.LoadReadOnly()
-	require.NoError(t, err)
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	require.NoError(t, os.Mkdir(filepath.Join(dir, "vectors.db"), 0o700))
-	owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, owner.Close()) })
-	owner.Start()
-	owner.waitStartup()
-	status, err := owner.SetupStatus(t.Context())
-	require.NoError(t, err)
-	require.NotEmpty(t, status.Error)
-	require.True(t, status.CanTurnOff)
-	require.NoError(t, owner.TurnOff(t.Context()))
-	assert.Empty(t, owner.UnavailableReason())
-	status, err = owner.SetupStatus(t.Context())
-	require.NoError(t, err)
-	assert.Empty(t, status.Error)
-	assert.False(t, status.Enabled)
-	_, err = database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "connections", Mode: "semantic"})
-	assert.Equal(t, db.ErrSemanticUnavailable, err)
+	for _, source := range []string{"configured server", "shared built-in", "Turn on"} {
+		t.Run(source, func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			dir := testDataDir(t)
+			if source == "shared built-in" {
+				require.NoError(t, embedlocal.RecordChoice())
+				oldInspect, oldInstall := inspectLocalEmbeddings, installLocalEmbeddings
+				t.Cleanup(func() { inspectLocalEmbeddings, installLocalEmbeddings = oldInspect, oldInstall })
+				inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+				installLocalEmbeddings = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+					return embedlocal.Installation{}, nil
+				}
+			} else {
+				writeEmbeddingsTestConfig(t, dir, newEmbeddingsStubServer(t, 3).URL+"/v1")
+			}
+			cfg, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			index := filepath.Join(dir, "vectors.db")
+			if source != "Turn on" {
+				require.NoError(t, os.Mkdir(index, 0o700))
+			}
+			owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, owner.Close()) })
+			owner.Start()
+			owner.waitStartup()
+			if source == "Turn on" {
+				require.NoError(t, owner.TurnOff(t.Context()))
+				require.NoError(t, os.Remove(index))
+				require.NoError(t, os.Mkdir(index, 0o700))
+				require.NoError(t, owner.Setup(0))
+				<-owner.done
+			}
+			status, err := owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			require.NotEmpty(t, status.Error)
+			require.True(t, status.CanTurnOff)
+			require.NoError(t, owner.TurnOff(t.Context()))
+			raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+			require.NoError(t, err)
+			assert.Contains(t, string(raw), "enabled = false")
+			assert.Empty(t, owner.UnavailableReason())
+			status, err = owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.Empty(t, status.Error)
+			assert.False(t, status.Enabled)
+			_, err = database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "connections", Mode: "semantic"})
+			assert.Equal(t, db.ErrSemanticUnavailable, err)
+		})
+	}
 }
 
 func TestTurnOffSaveFailureKeepsSearchOn(t *testing.T) {
@@ -807,6 +834,7 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			}
 			seed("first")
 			started, unblock := make(chan struct{}), make(chan struct{})
+			queryStarted := make(chan struct{})
 			resume := sync.OnceFunc(func() { close(unblock) })
 			var seenFirst, seenSecond atomic.Int64
 			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -818,6 +846,10 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 					return
 				}
 				for _, input := range req.Input {
+					if strings.Contains(input, "pending query") {
+						close(queryStarted)
+						<-unblock
+					}
 					if strings.Contains(input, "first database") {
 						seenFirst.Add(1)
 					}
@@ -878,6 +910,18 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			request := func(method, path, body string, want int) []byte {
 				return embeddingRequest(t, ts.Client(), ts.URL, method, path, "application/json", strings.NewReader(body), want)
 			}
+			queryDone := make(chan error, 1)
+			go func() {
+				_, err := database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "pending query", Mode: "semantic"})
+				queryDone <- err
+			}()
+			select {
+			case <-queryStarted:
+			case err := <-queryDone:
+				require.FailNow(t, "query did not reach the server", "%v", err)
+			case <-time.After(15 * time.Second):
+				require.FailNow(t, "query did not reach the server")
+			}
 			seed("second")
 			if source == "API" {
 				request("POST", "/api/v1/embeddings/build", "{}", 202)
@@ -901,6 +945,7 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			request("DELETE", "/api/v1/embeddings/setup", "", 204)
 			guard.Stop()
 			resume()
+			require.ErrorIs(t, <-queryDone, db.ErrSemanticUnavailable)
 			request("DELETE", "/api/v1/embeddings/setup", "", 204)
 			const search = "/api/v1/search/content?pattern=connections&include_one_shot=true&mode="
 			request("GET", search+"semantic", "", 501)
