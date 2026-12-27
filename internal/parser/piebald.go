@@ -454,11 +454,7 @@ func splitPiebaldBranches(rows []piebaldMessageRow) []piebaldBranch {
 
 	var roots []piebaldMessageRow
 	for _, row := range rows {
-		if !row.parentMessageID.Valid {
-			roots = append(roots, row)
-			continue
-		}
-		if _, ok := rowByID[row.parentMessageID.Int64]; !ok {
+		if _, ok := rowByID[row.parentMessageID.Int64]; !row.parentMessageID.Valid || !ok {
 			roots = append(roots, row)
 		}
 	}
@@ -511,11 +507,15 @@ func splitPiebaldBranches(rows []piebaldMessageRow) []piebaldBranch {
 		return path
 	}
 
-	mainParent := ""
-	mainRows := walk(roots[0], mainParent)
-	branches := []piebaldBranch{{rows: mainRows}}
-	branches = append(branches, forkBranches...)
-	return branches
+	mainRows := walk(roots[0], "")
+	total := len(mainRows)
+	for _, fork := range forkBranches {
+		total += len(fork.rows)
+	}
+	if total != len(rows) {
+		return []piebaldBranch{{rows: rows}}
+	}
+	return append([]piebaldBranch{{rows: mainRows}}, forkBranches...)
 }
 
 func (m piebaldMessageRow) enabled() bool {
