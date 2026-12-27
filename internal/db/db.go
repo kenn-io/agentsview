@@ -879,9 +879,11 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // (285: retain compacted Hermes state.db messages where compacted = 1 alongside
 // active rows while keeping rolled-back/superseded rows hidden. Re-parse Hermes
 // and Augure Desktop sources in place; source and session identities are unchanged.)
+//
+// (286: recover Piebald messages in disconnected parent cycles.)
 const (
 	codexUsageClassificationDataVersion = 204
-	dataVersion                         = 285
+	dataVersion                         = 286
 )
 
 const archiveOnlyVersionBase = 1 << 20

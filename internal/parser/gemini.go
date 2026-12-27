@@ -76,7 +76,7 @@ func (p *geminiProvider) parseSession(
 		return nil, nil, fmt.Errorf("read %s: %w", path, err)
 	}
 
-	valid := gjson.ValidBytes(data)
+	valid := validJSONBytes(data)
 	var root gjson.Result
 	if valid {
 		root = gjson.ParseBytes(data)
@@ -143,10 +143,15 @@ func parseGeminiJSONL(
 		recordIDs   = make(map[string]int)
 		withdrawn   = make(map[int]bool)
 	)
+	var skipped int
 	for len(data) > 0 {
 		line, rest, _ := bytes.Cut(data, []byte("\n"))
 		data = rest
 		line = bytes.TrimSpace(line)
+		if nestsTooDeep(line) {
+			skipped++
+			continue
+		}
 		if len(line) == 0 {
 			continue
 		}
@@ -225,11 +230,13 @@ func parseGeminiJSONL(
 		}
 		messages = append(messages, parsed...)
 	}
-	return buildGeminiSession(
+	session := buildGeminiSession(
 		path, project, machine, info,
 		sessionID, startTime, lastUpdated,
 		summary, messages,
-	), messages, nil
+	)
+	session.MalformedLines = skipped
+	return session, messages, nil
 }
 
 func parseGeminiMessage(
@@ -571,7 +578,7 @@ func GeminiSessionID(data []byte) string {
 		line, rest, _ := bytes.Cut(data, []byte("\n"))
 		data = rest
 		line = bytes.TrimSpace(line)
-		if len(line) == 0 || !gjson.ValidBytes(line) {
+		if len(line) == 0 || !validJSONBytes(line) {
 			continue
 		}
 		if id := gjson.GetBytes(line, "sessionId").Str; id != "" {

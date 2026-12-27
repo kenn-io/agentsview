@@ -1842,7 +1842,7 @@ func parseCodexFunctionArgs(
 			if s == "" {
 				continue
 			}
-			if gjson.Valid(s) {
+			if validJSONText(s) {
 				return gjson.Parse(s), ""
 			}
 			return gjson.Result{}, s
@@ -1863,7 +1863,7 @@ func parseCodexFunctionArgs(
 			if raw == "" {
 				continue
 			}
-			if gjson.Valid(raw) {
+			if validJSONText(raw) {
 				return gjson.Parse(raw), ""
 			}
 			return gjson.Result{}, raw
@@ -1889,7 +1889,7 @@ func extractCodexInputJSON(payload gjson.Result) string {
 			if s == "" {
 				continue
 			}
-			if gjson.Valid(s) {
+			if validJSONText(s) {
 				if s == "{}" || s == "[]" {
 					continue
 				}
@@ -1911,7 +1911,7 @@ func formatCodexBashCall(
 	summary string, args gjson.Result, rawArgs string,
 ) string {
 	cmd := codexArgValue(args, "cmd", "command")
-	if cmd == "" && rawArgs != "" && !gjson.Valid(rawArgs) {
+	if cmd == "" && rawArgs != "" {
 		cmd = rawArgs
 	}
 	if cmd == "" && args.Type == gjson.String {
@@ -2268,7 +2268,7 @@ func parseCodexFunctionOutput(
 		if s == "" {
 			return gjson.Result{}, ""
 		}
-		if gjson.Valid(s) {
+		if validJSONText(s) {
 			return gjson.Parse(s), s
 		}
 		return gjson.Result{}, s
@@ -2277,7 +2277,7 @@ func parseCodexFunctionOutput(
 		if raw == "" {
 			return gjson.Result{}, ""
 		}
-		if gjson.Valid(raw) {
+		if validJSONText(raw) {
 			return gjson.Parse(raw), raw
 		}
 		return gjson.Result{}, raw
@@ -2327,7 +2327,7 @@ func parseCodexSubagentNotification(
 	body = strings.TrimPrefix(body, "<subagent_notification>")
 	body = strings.TrimSuffix(body, "</subagent_notification>")
 	body = strings.TrimSpace(body)
-	if !gjson.Valid(body) {
+	if !validJSONText(body) {
 		return "", "", ""
 	}
 	parsed := gjson.Parse(body)
@@ -2594,7 +2594,7 @@ func IsCodexExecSessionFile(path string) bool {
 	s.Buffer(make([]byte, 0, 64*1024), maxLineSize)
 	for s.Scan() {
 		line := strings.TrimSpace(s.Text())
-		if line == "" || !gjson.Valid(line) {
+		if line == "" || !validJSONText(line) {
 			continue
 		}
 		if gjson.Get(line, "type").Str != codexTypeSessionMeta {
@@ -2831,7 +2831,7 @@ func codexScanForkLineage(ctx context.Context, childPath string) codexForkLineag
 			return codexForkLineage{}
 		}
 		line := strings.TrimSpace(scanner.Text())
-		if !gjson.Valid(line) {
+		if !validJSONText(line) {
 			continue
 		}
 		if resolutionNeeded || gjson.Get(line, "type").Str != codexTypeSessionMeta {
@@ -3384,7 +3384,7 @@ func ParseCodexSessionIndexTitles(r io.Reader) (map[string]string, error) {
 	s.Buffer(make([]byte, 0, 64*1024), maxLineSize)
 	for s.Scan() {
 		line := s.Text()
-		if !gjson.Valid(line) {
+		if !validJSONText(line) {
 			continue
 		}
 		id := gjson.Get(line, "id").Str

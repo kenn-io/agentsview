@@ -137,7 +137,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	// The brain transcript fills steps the database left empty, and stands
 	// in for a database that yields nothing. A read error matters only in
 	// the second case, so it is held until a fallback needs the transcript.
-	brainTranscriptEntries, brainTranscriptErr := readAntigravityBrainTranscript(
+	brainTranscriptEntries, skipped, brainTranscriptErr := readAntigravityBrainTranscript(
 		antigravityBrainTranscriptPath(root, id),
 	)
 	if os.IsNotExist(brainTranscriptErr) {
@@ -349,7 +349,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 		messages[i].Ordinal = i
 		for j := range messages[i].ToolCalls {
 			call := &messages[i].ToolCalls[j]
-			if call.FilePath == "" && (call.Category == "Edit" || call.Category == "Write") && gjson.Valid(call.InputJSON) {
+			if call.FilePath == "" && (call.Category == "Edit" || call.Category == "Write") && validJSONText(call.InputJSON) {
 				call.FilePath = agyUnquotePath(gjson.Get(call.InputJSON, "TargetFile").Str)
 			}
 		}
@@ -450,6 +450,7 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	}
 
 	sess := &ParsedSession{
+		MalformedLines:     skipped,
 		ID:                 antigravityCLIIDPrefix + storageID,
 		Project:            project,
 		Cwd:                cwd,

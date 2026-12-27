@@ -1986,38 +1986,41 @@ func parseLinear(
 	return []ParseResult{{Session: sess, Messages: messages}}, nil
 }
 
-// buildClaudeDAG returns nil children when multiple roots or missing
+// buildClaudeDAG returns nil children when cycles, multiple roots, or missing
 // parents require reading the transcript in file order.
 func buildClaudeDAG(ctx context.Context, entries []dagEntry) (map[string][]int, int, error) {
 	// Build parent -> children ordered by line position and
 	// collect the set of all uuids for connectivity checks.
 	children := make(map[string][]int, len(entries))
-	uuidSet := make(map[string]struct{}, len(entries))
+	parents := make(map[string]int, len(entries))
 	var roots []int
 	for i, e := range entries {
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, 0, err
 		}
-		if e.uuid != "" {
-			uuidSet[e.uuid] = struct{}{}
-		}
+		kids := children[e.parentUuid]
 		if e.parentUuid == "" {
 			roots = append(roots, i)
+		} else if last := len(kids) - 1; last >= 0 && entries[kids[last]].line == e.line {
+			kids[last] = i
+			continue
 		} else {
-			children[e.parentUuid] = append(children[e.parentUuid], i)
+			children[e.parentUuid] = append(kids, i)
 		}
-	}
-
-	if len(roots) != 1 {
-		return nil, 0, nil
+		if e.uuid != "" {
+			parents[e.uuid] += min(len(e.parentUuid), 1)
+		}
 	}
 	for i, e := range entries {
 		if err := contextErrEvery(ctx, i); err != nil {
 			return nil, 0, err
 		}
-		if _, ok := uuidSet[e.parentUuid]; e.parentUuid != "" && !ok {
+		if _, ok := parents[e.parentUuid]; e.parentUuid != "" && !ok {
 			return nil, 0, nil
 		}
+	}
+	if len(roots) != 1 || claudeEntriesLoop(entries, children, parents) {
+		return nil, 0, nil
 	}
 	return children, roots[0], nil
 }
@@ -2048,6 +2051,9 @@ func parseDAG(
 	var walkBranch func(startIdx int, ownerID string) ([]int, error)
 	var forkBranches []branch
 	var subtreeTurns, subtreeChannel []int
+	// Repeated lines lead to the same fork more than once. The last way to it
+	// names its parent.
+	walkedForks := make(map[int]int) // entry index -> index in forkBranches
 
 	walkBranch = func(startIdx int, ownerID string) ([]int, error) {
 		var path []int
@@ -2088,6 +2094,10 @@ func parseDAG(
 					mainKid, forkKids = kids[len(kids)-1], kids[:len(kids)-1]
 				}
 				for _, kid := range forkKids {
+					if at, walked := walkedForks[kid]; walked {
+						forkBranches[at].parentID = ownerID
+						continue
+					}
 					forkSID := sessionID + "-" +
 						entries[kid].uuid
 					forkPath, err := walkBranch(kid, forkSID)
@@ -2101,6 +2111,7 @@ func parseDAG(
 							parentID: ownerID,
 						},
 					)
+					walkedForks[kid] = len(forkBranches) - 1
 				}
 				current = mainKid
 			}
@@ -3156,6 +3167,32 @@ func pathWithinDir(path, dir string) bool {
 		rel != "" &&
 		!strings.HasPrefix(rel, ".."+string(filepath.Separator)) &&
 		rel != ".."
+}
+
+// claudeEntriesLoop reports whether an entry is its own ancestor. That takes a
+// uuid that a later line repeats, or lines that name each other as parent.
+func claudeEntriesLoop(entries []dagEntry, children map[string][]int, parents map[string]int) bool {
+	var ready []string
+	for uuid, n := range parents {
+		if n == 0 {
+			ready = append(ready, uuid)
+		}
+	}
+	reached := 0
+	for ; len(ready) > 0; reached++ {
+		uuid := ready[len(ready)-1]
+		ready = ready[:len(ready)-1]
+		for _, kid := range children[uuid] {
+			kidUUID := entries[kid].uuid
+			if kidUUID == "" {
+				continue
+			}
+			if parents[kidUUID]--; parents[kidUUID] == 0 {
+				ready = append(ready, kidUUID)
+			}
+		}
+	}
+	return reached < len(parents)
 }
 
 // subtreeBranchWeightsContext preserves historical branch selection weights.

@@ -1,6 +1,6 @@
 // ABOUTME: Reads the tools.<name>(...) calls of a Codex code-mode exec script
 // ABOUTME: from its JavaScript syntax tree, without running the script.
-package parser
+package codemode
 
 import (
 	"slices"

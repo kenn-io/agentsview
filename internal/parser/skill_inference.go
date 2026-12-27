@@ -232,7 +232,7 @@ func inferSkillNameFromJSONPaths(ctx context.Context, inputJSON string) string {
 		return ""
 	}
 	baseDir := skillBaseDirFromInput(trimmed)
-	if !gjson.Valid(trimmed) {
+	if !validJSONText(trimmed) {
 		for _, path := range skillPathsFromText(trimmed) {
 			if name := skillNameFromPath(ctx, path, baseDir); name != "" {
 				return name
@@ -309,7 +309,7 @@ func skillCommandFromInput(inputJSON string) string {
 	if trimmed == "" {
 		return ""
 	}
-	if gjson.Valid(trimmed) {
+	if validJSONText(trimmed) {
 		g := gjson.Parse(trimmed)
 		for _, key := range []string{"cmd", "command", "script"} {
 			if s := strings.TrimSpace(g.Get(key).Str); s != "" {
@@ -461,7 +461,7 @@ func expandSkillHome(path string) string {
 // tool call's input JSON (e.g. Codex exec_command "workdir").
 func skillBaseDirFromInput(inputJSON string) string {
 	trimmed := strings.TrimSpace(inputJSON)
-	if trimmed == "" || !gjson.Valid(trimmed) {
+	if trimmed == "" || !validJSONText(trimmed) {
 		return ""
 	}
 	g := gjson.Parse(trimmed)
