@@ -875,10 +875,10 @@ func TestTranslateSearchErrorMapsVectorErrorsToSemanticUnavailable(t *testing.T)
 		boom := errors.New("boom")
 		assert.Same(t, boom, translateSearchError(boom))
 	})
-	t.Run("missing model keeps its build instructions", func(t *testing.T) {
+	t.Run("missing model explains when it downloads", func(t *testing.T) {
 		got := translateSearchError(&vector.QueryEncodeError{Err: fmt.Errorf("encode: %w", errLocalModelMissing)})
 		require.ErrorIs(t, got, db.ErrSemanticUnavailable)
-		assert.Contains(t, got.Error(), "agentsview index embeddings build")
+		assert.Contains(t, got.Error(), "the next index build downloads it")
 	})
 	t.Run("query encode failure maps to semantic transient, not unavailable", func(t *testing.T) {
 		queryErr := &vector.QueryEncodeError{Err: errors.New("dial tcp: connection refused")}

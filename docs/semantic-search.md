@@ -970,11 +970,12 @@ Semantic and Hybrid depend on the enabled `[vector]` configuration and active
 embeddings index described above. If `[vector]` is not configured, the palette
 shows **Turn on** along with download and indexing progress, and Hybrid and Full-text
 results offer the same action while semantic search is off. If vector search is
-configured without an active index, **Build embeddings** starts the build
-through the local daemon and shows scanning, progress, throughput, and
-completion in place. The palette follows an already running build and retries
-the query after the build succeeds. Hybrid shows a note above the keyword
-results when search by meaning is unavailable.
+configured but the index hasn't been built yet, Hybrid shows keyword results
+with a note naming the build command, `agentsview index embeddings build`.
+In Semantic mode, select **Build embeddings** to start the build through the
+local daemon. The palette shows progress and throughput, follows a build
+already in progress, and automatically retries the Semantic query when the
+build succeeds.
 
 ![Guided semantic-search setup in the command palette](/docs/assets/generated/screenshots/semantic-search-setup.png)
 

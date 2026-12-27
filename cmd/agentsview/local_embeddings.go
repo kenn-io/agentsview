@@ -18,7 +18,7 @@ import (
 var (
 	localEmbeddingEndpoint = embedlocal.Endpoint
 	installLocalEmbeddings = embedlocal.Install
-	errLocalModelMissing   = db.NewSemanticUnavailableError("the local model is missing; run `agentsview index embeddings build` to download it")
+	errLocalModelMissing   = db.NewSemanticUnavailableError("the local model is missing; the next index build downloads it")
 )
 
 func resolveLocalEmbeddings(ctx context.Context, model string, server config.VectorEmbeddingsServerConfig, role embedconfig.Role, approve func(context.Context, int64) (bool, error), progress func(int64, int64)) (string, error) {
