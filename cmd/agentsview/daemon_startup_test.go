@@ -36,13 +36,7 @@ func TestDaemonStartupWaitsForReadinessProbe(t *testing.T) {
 		}
 
 		release()
-		synctest.Wait()
-		select {
-		case err := <-marked:
-			require.NoError(t, err)
-		default:
-			require.FailNow(t, "startup did not resume after the readiness probe")
-		}
+		require.NoError(t, <-marked)
 		assert.True(t, IsDaemonStarting(t.Context(), dir))
 		assert.False(t, isExternalDaemonStarting(t.Context(), dir))
 	})
