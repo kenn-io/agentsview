@@ -48,7 +48,8 @@ can't turn it off while the model is downloading, or when the server's
 deployment sets the embeddings provider.
 
 AgentsView keeps the index. **Turn on** resumes it where it stopped, or rebuilds
-it if the model has changed. **Turn on** picks a provider in this order:
+it if the model or a setting that affects the index, such as vector size or
+input length, has changed. **Turn on** picks a provider in this order:
 
 - The custom model or server in your `config.toml`. If a PostgreSQL or
   ClickHouse target receives vectors, AgentsView also keeps the provider from
