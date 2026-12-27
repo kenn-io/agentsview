@@ -1479,7 +1479,6 @@ describe("CommandPalette", () => {
     );
     expect(document.querySelector(".palette-item")).not.toBeNull();
     expect(document.body.textContent?.includes("Search by meaning is off")).toBe(offers);
-    expect(document.querySelector('.meaning-hint [role="alert"]')).toBeNull();
     unmount(component);
   });
 

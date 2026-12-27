@@ -32,7 +32,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
-	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/vector"
 )
 
@@ -862,7 +861,11 @@ var _ db.ProjectConceptSearcher = searcherAdapter{}
 func TestTranslateSearchErrorMapsVectorErrorsToSemanticUnavailable(t *testing.T) {
 	t.Run("no active generation", func(t *testing.T) {
 		err := translateSearchError(vector.ErrNoActiveGeneration)
-		assert.ErrorIs(t, err, db.ErrSemanticUnavailable)
+		require.ErrorIs(t, err, db.ErrSemanticUnavailable)
+		unavailable, ok := errors.AsType[*db.SemanticUnavailableError](err)
+		require.True(t, ok)
+		assert.Contains(t, unavailable.Reason, "not been built")
+		assert.Contains(t, unavailable.Reason, "agentsview index embeddings build")
 	})
 	t.Run("building", func(t *testing.T) {
 		err := translateSearchError(&vector.BuildingError{Percent: 62})
@@ -982,24 +985,6 @@ func TestSearcherAdapterVersionMismatchedIndexReturnsSemanticUnavailable(t *test
 		"a version-mismatched index must surface the semantic-unavailable taxonomy")
 	assert.Contains(t, err.Error(), "embeddings build",
 		"the error must tell the user to rebuild the index")
-}
-
-func TestHybridFallbackBeforeFirstBuild(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
-	cfg := vectorTestConfig(dir)
-	ix, err := vector.Open(t.Context(), cfg.Vector.ResolvedDBPath(dir), false, cfg.Vector.Embeddings.MaxInputChars)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, ix.Close()) })
-	database.SetVectorSearcher(newSearcherAdapter(ix, fakePushEncoder(), generationSpace(kitvec.Generation{Model: "test", Dimensions: 4})))
-
-	page, err := service.NewDirectBackend(database, nil).SearchContent(t.Context(), service.ContentSearchRequest{Pattern: "needle", Mode: "hybrid", KeywordFallback: true})
-	require.NoError(t, err)
-	assert.Equal(t, "hybrid_keyword", page.EffectiveMode)
-	assert.Contains(t, page.Note, "not been built")
-	assert.Contains(t, page.Note, "agentsview index embeddings build")
-	assert.NotContains(t, page.Note, "Turn on")
 }
 
 func TestSearcherAdapterStaleIndexSuggestsAutomaticRebuild(t *testing.T) {

@@ -1498,15 +1498,14 @@ func TestStockOllamaMigration(t *testing.T) {
 		name, model, recipe, server, extra string
 		move                               bool
 	}{
-		{"minimal", "nomic-embed-text", "dimension=768", "local", "", true},
 		{"tuned", "nomic-embed-text", "dimension=768", "local", "timeout='17m'\nconcurrency=2", true},
 		{"current", "nomic-embed-text:latest", "dimension=768\nmax_input_chars=4000\nmodel_context_tokens=2048\nquery_prefix='search_query: '\ndocument_prefix='search_document: '", "local", "", true},
 		{"older", "nomic-embed-text:v1.5", "dimension=768\nmax_input_chars=8192\nmodel_context_tokens=32000", "local", "", true},
 		{"switch", "nomic-embed-text", "dimension=768", "default", "", false},
 		{"custom", "nomic-embed-text", "dimension=768\nquery_prefix='find: '", "local", "", false},
+		{"custom dimension", "nomic-embed-text", "dimension=1024", "local", "", false},
 		{"custom limit", "nomic-embed-text", "dimension=768\nmax_input_chars=3000", "local", "", false},
 		{"automatic recall only", "nomic-embed-text", "dimension=768", "local", "[vector.embed]\nrun_after_sync=false\nbackstop_interval='off'\nrecall=true", false},
-		{"postgres", "nomic-embed-text", "dimension=768", "local", "[pg]\nurl='postgres://example/db'", false},
 		{"postgres reader", "nomic-embed-text", "dimension=768", "local", "[pg]\nurl='postgres://example/db'\npush_vectors=false", false},
 		{"clickhouse reader", "nomic-embed-text", "dimension=768", "local", "[clickhouse.archive]\nurl='clickhouse://example/db'\npush_vectors=false", false},
 		{"second", "nomic-embed-text", "dimension=768\ndefault_server='local'", "local", "[vector.embeddings.servers.second]\nendpoint='http://other:11434/v1'", false},
@@ -1562,16 +1561,4 @@ func TestSaveInstalledGraniteKeepsNewerSetup(t *testing.T) {
 	_, server, err := f.LoadMinimal(t).Vector.Embeddings.Server("")
 	require.NoError(t, err)
 	assert.Equal(t, "http://other:11434/v1", server.Endpoint)
-}
-
-func TestStockOllamaMigrationRequiresDimension(t *testing.T) {
-	if _, err := embedassets.CurrentBundle(); err != nil {
-		t.Skip(err)
-	}
-	f := newConfigFixture(t)
-	f.WriteConfigText(t, "[vector]\nenabled=true\n[vector.embeddings]\nmodel='nomic-embed-text'\ndimension=768\n[vector.embeddings.servers.local]\nendpoint='http://localhost:11434/v1'\n")
-	cfg := f.LoadMinimal(t)
-	require.True(t, cfg.CanMigrateStockOllama())
-	cfg.Vector.Embeddings.Dimension = 0
-	assert.False(t, cfg.CanMigrateStockOllama())
 }

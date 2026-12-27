@@ -1436,7 +1436,7 @@ func TestCLIEmbeddingsSetup(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 1, setupPosts)
 		assert.NotContains(t, out.String(), "[y/N]")
-		assert.NotContains(t, out.String(), "Download approximately")
+		assert.NotContains(t, out.String(), "Downloading approximately")
 	})
 	t.Run("inspection-error", func(t *testing.T) {
 		setTestHome(t, t.TempDir())
