@@ -10,6 +10,7 @@ import type {
   VectorBuildStatus,
 } from "../../api/generated/index";
 import { ApiError } from "../../api/runtime.js";
+import { searchStore } from "../../stores/search.svelte.js";
 import { setLocale } from "../../i18n/index.js";
 
 vi.mock("../../api/runtime.js", async (importOriginal) => {
@@ -725,6 +726,25 @@ describe("EmbeddingsSettings", () => {
       expect(row.textContent).toContain("Turn on");
       expect(document.body.textContent).not.toContain("test-embed-model");
     } finally {
+      unmount(component);
+    }
+  });
+
+  it.each([
+    ["semantic", "fulltext"],
+    ["hybrid", "hybrid"],
+  ] as const)("leaves %s search on %s after Turn off", async (before, after) => {
+    searchStore.setMode(before);
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(idle());
+    embeddingsService.deleteApiV1EmbeddingsSetup.mockResolvedValue(undefined);
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      turnOffButton()!.click();
+      await settle();
+      expect(searchStore.mode).toBe(after);
+    } finally {
+      searchStore.setMode("fulltext");
       unmount(component);
     }
   });

@@ -1,14 +1,18 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { Button, formatSize, SearchByMeaningHint, SearchByMeaningRow, type SearchByMeaningState } from "@kenn-io/kit-ui";
   import { EmbeddingsService, type VectorBuildStatus } from "../../api/generated/index.js";
   import { ApiError } from "../../api/runtime.js";
   import { getLocale, m } from "../../i18n/index.js";
+  import { searchStore } from "../../stores/search.svelte.js";
 
-  let { status, hint = false, offerTurnOff = false, onchange = () => {} }: {
+  let { status, hint = false, offerTurnOff = false, onchange = () => {}, details }: {
     status: VectorBuildStatus | null;
     hint?: boolean;
     offerTurnOff?: boolean;
     onchange?: () => void;
+    /** Progress detail under the status row, ahead of Turn off when they stack. */
+    details?: Snippet;
   } = $props();
   let error = $state<string | null>(null);
   let turningOff = $state(false);
@@ -52,6 +56,7 @@
     turningOff = true;
     try {
       await EmbeddingsService.deleteApiV1EmbeddingsSetup();
+      if (searchStore.mode === "semantic") searchStore.setMode("fulltext");
       onchange();
     } catch (e) {
       error = e instanceof Error ? e.message : m.settings_embeddings_load_failed();
@@ -67,8 +72,9 @@
       <SearchByMeaningHint {labels} onturnon={() => void activate()} />
     {/if}
   {:else}
-    <div class:status-row={showTurnOff} class:status-row--top={rowState.kind === "indexing"}>
+    <div class="status-row" class:status-row--action={showTurnOff} class:status-row--top={rowState.kind === "indexing"}>
       <SearchByMeaningRow state={rowState} {labels} locale={getLocale()} readonly={!setup.action || !!setup.error} itemNoun={m.meaning_chunks({ count: status?.total ?? 0 })} onturnon={() => void activate()} onusebuiltin={() => {}} />
+      {@render details?.()}
       {#if showTurnOff}
         <Button size="sm" tone="neutral" surface="outline" label={m.meaning_turn_off()} disabled={turningOff} onclick={() => void turnOff()} />
       {/if}
@@ -82,25 +88,44 @@
       {/if}
     </div>
   {/if}
+{:else}
+  {@render details?.()}
 {/if}
 
 <style>
   .status-row {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3) var(--space-5);
     align-items: center;
   }
+  .status-row--action {
+    grid-template-columns: minmax(0, 1fr) max-content;
+  }
+  .status-row--action > :global(.kit-button) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  /* Indexing makes the row taller than its title line: keep the button on
+     that line, and the line as tall as the button so they share a center. */
   .status-row--top {
     align-items: start;
   }
+  .status-row--action.status-row--top :global(.kit-search-by-meaning__name) {
+    display: flex;
+    align-items: center;
+    min-height: var(--control-height-sm);
+  }
   @media (max-width: 640px) {
-    .status-row {
+    /* Sets the stacked button apart from what follows, so it reads as the row's. */
+    .status-row--action {
       grid-template-columns: minmax(0, 1fr);
-      justify-items: start;
+      margin-bottom: var(--space-3);
     }
-    .status-row > :global(.kit-search-by-meaning) {
-      justify-self: stretch;
+    .status-row--action > :global(.kit-button) {
+      grid-column: auto;
+      grid-row: auto;
+      justify-self: start;
     }
   }
   .setup-error {
