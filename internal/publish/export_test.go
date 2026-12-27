@@ -274,7 +274,7 @@ func TestGenerateExportHTML_ShowsTypedMarkers(t *testing.T) {
 	} {
 		msg := exportUserMsg(0)
 		msg.Content = prompt
-		out := generateExportHTML(testSession(func(*db.Session) {}), []db.Message{msg})
+		out := SessionHTML(testSession(), []db.Message{msg})
 		shown := strings.ReplaceAll(prompt, "`x`", "<code>x</code>")
 		assert.Contains(t, out, `<div class="message-content">`+shown+`</div>`)
 		assert.NotContains(t, out, `class="message user focused-hidden"`)
