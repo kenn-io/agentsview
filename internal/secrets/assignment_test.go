@@ -19,8 +19,10 @@ func TestRedactFindsAssignmentAfterALabel(t *testing.T) {
 		{"label", "deploy failed: AWS_SECRET_ACCESS_KEY=", " (exit 1)"},
 		{"quoted value", `deploy failed: AWS_SECRET_ACCESS_KEY="`, `"`},
 		{"name that looks random", "error: MY_SERVICE_API_TOKEN=", ""},
+		{"short lower-case name", "error: api_token=", ""},
 		{"lower-case name", "error: my_service_api_token_2=", ""},
 		{"camel-case name", "error: mySampleServiceApiToken2=", ""},
+		{"header name", "header: x-custom-service-token: ", ""},
 		{"compose file", "environment:\n  AWS_SECRET_ACCESS_KEY: ", "\n"},
 		{"two labels", "error: MY_SERVICE_API_TOKEN: BACKUP_QUEUE_PASSWORD_1=", ""},
 	} {
@@ -38,12 +40,39 @@ func TestRedactFindsAssignmentAfterALabel(t *testing.T) {
 }
 
 // A value before ":" can be a credential itself, such as a user:password pair.
-// Only a value that reads as a variable name gives way to the one after it.
+// Only a value that clearly reads as an assignment variable or header name
+// gives way to the one after it.
 func TestRedactMasksBothHalvesOfACredentialPair(t *testing.T) {
 	t.Parallel()
-	first, second := fakeSecret(302, 24, testAlnum), fakeSecret(303, 40, testAlnum)
-	got := Redact("credentials: " + first + ":" + second)
-	assert.Equal(t, "credentials: …"+first[20:]+":…"+second[36:], got)
+	const (
+		lower = "abcdefghijklmnopqrstuvwxyz"
+		upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	)
+	second := fakeSecret(303, 40, testAlnum)
+	for _, tc := range []struct {
+		name, sep, first string
+	}{
+		{"mixed-case", ":", fakeSecret(302, 24, testAlnum)},
+		{"lowercase", ":", fakeSecret(307, 24, lower)},
+		{"lowercase spaced", ": ", fakeSecret(307, 24, lower)},
+		{"uppercase", ":", fakeSecret(308, 24, upper)},
+		{"uppercase spaced", ": ", fakeSecret(308, 24, upper)},
+		{"prefixed lowercase", ":", "tok_" + fakeSecret(309, 20, lower)},
+		{"prefixed lowercase spaced", ": ", "tok_" + fakeSecret(309, 20, lower)},
+		{"hyphenated lowercase", ":", fakeSecret(310, 8, lower) + "-" + fakeSecret(311, 8, lower) + "-" + fakeSecret(312, 8, lower)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			text := "credentials: " + tc.first + tc.sep + second
+			want := "credentials: …" + tc.first[len(tc.first)-4:] + tc.sep + "…" + second[36:]
+			assert.Equal(t, want, Redact(text))
+
+			got := Scan(text)
+			require.Len(t, got, 2, "both halves of the credential pair must be reported")
+			assert.Equal(t, tc.first, text[got[0].Start:got[0].End])
+			assert.Equal(t, second, text[got[1].Start:got[1].End])
+		})
+	}
 }
 
 func TestRedactMasksSecretNamedInJSON(t *testing.T) {
@@ -51,7 +80,7 @@ func TestRedactMasksSecretNamedInJSON(t *testing.T) {
 	key := fakeSecret(304, 40, testBase64)
 	masked := "…" + key[36:]
 	for _, name := range []string{
-		"SecretAccessKey", "access_token", "client_secret", "password", "apiKey", "x-api-key",
+		"SecretAccessKey", "access_token", "client_secret", "password", "apiKey", "x-api-key", "1st.token/name",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -92,22 +121,74 @@ func TestRedactKeepsOrdinaryJSONValues(t *testing.T) {
 	}
 }
 
-// Tool input with a backslash is scanned one decoded string at a time. The
-// finding must still see the value's name and keep its position in the field.
+// Tool input is JSON, so member-name matching must produce the same findings
+// and offsets whether or not the JSON contains a backslash escape.
 func TestScanFieldFindsSecretNamedInJSON(t *testing.T) {
 	t.Parallel()
 	key := fakeSecret(306, 40, testAlnum)
-	for _, text := range []string{
-		`{"client_secret":"` + key + `"}`,
-		`{"note":"a\nb","client_secret":"` + key + `"}`,
-		`{"note":"a\nb","1st.token/name":"` + key + `"}`,
+	masked := "…" + key[36:]
+	for _, member := range []string{
+		"client_secret",
+		"1st.token/name",
+		"x-api-key-1",
+		"token value",
 	} {
+		t.Run(member, func(t *testing.T) {
+			t.Parallel()
+			plain := `{"` + member + `":"` + key + `"}`
+			escaped := `{"note":"a\nb","` + member + `":"` + key + `"}`
+
+			gotPlain := ScanField("tool_input", plain, Scan)
+			gotEscaped := ScanField("tool_input", escaped, Scan)
+			require.Len(t, gotPlain, 1, plain)
+			require.Len(t, gotEscaped, 1, escaped)
+
+			wantPlainStart := strings.Index(plain, key)
+			wantEscapedStart := strings.Index(escaped, key)
+			assert.Equal(t, Match{
+				Rule:       "high-entropy-assignment",
+				Confidence: ConfidenceCandidate,
+				Start:      wantPlainStart,
+				End:        wantPlainStart + len(key),
+				Index:      0,
+				Redacted:   masked,
+			}, gotPlain[0])
+			assert.Equal(t, Match{
+				Rule:       "high-entropy-assignment",
+				Confidence: ConfidenceCandidate,
+				Start:      wantEscapedStart,
+				End:        wantEscapedStart + len(key),
+				Index:      0,
+				Redacted:   masked,
+			}, gotEscaped[0])
+
+			for _, tc := range []struct {
+				text string
+				m    Match
+			}{
+				{plain, gotPlain[0]},
+				{escaped, gotEscaped[0]},
+			} {
+				assert.Equal(t, key, tc.text[tc.m.Start:tc.m.End])
+				value, ok := Verify("high-entropy-assignment", "tool_input", tc.text, tc.m.Start, tc.m.End)
+				assert.True(t, ok)
+				assert.Equal(t, key, value)
+				assert.Empty(t, ScanField("tool_input", tc.text, ScanDefinite))
+				assert.NotContains(t, RedactJSON(tc.text), key)
+			}
+		})
+	}
+
+	t.Run("nested JSON without inner escapes", func(t *testing.T) {
+		t.Parallel()
+		text := `{"inner":"{\"1st.token/name\":\"` + key + `\"}"}`
 		got := ScanField("tool_input", text, Scan)
 		require.Len(t, got, 1, text)
-		assert.Equal(t, key, text[got[0].Start:got[0].End])
+		wantStart := strings.Index(text, key)
+		assert.Equal(t, wantStart, got[0].Start)
+		assert.Equal(t, wantStart+len(key), got[0].End)
 		value, ok := Verify("high-entropy-assignment", "tool_input", text, got[0].Start, got[0].End)
 		assert.True(t, ok)
 		assert.Equal(t, key, value)
-		assert.Empty(t, ScanField("tool_input", text, ScanDefinite))
-	}
+	})
 }

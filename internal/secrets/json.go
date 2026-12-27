@@ -323,9 +323,11 @@ func anySecret(inherited, keys []bool) bool {
 }
 
 // ScanField keeps finding coordinates relative to the stored field. Tool
-// inputs can hide word boundaries and even parts of a key behind JSON escapes.
+// inputs are JSON documents, where escapes can hide word boundaries and member
+// names can hold characters the plain-text assignment rule does not read as a
+// key.
 func ScanField(location, text string, scan func(string) []Match) []Match {
-	if location != "tool_input" || !strings.Contains(text, `\`) {
+	if location != "tool_input" || (!looksLikeJSON(text) && !strings.Contains(text, `\`)) {
 		return scan(text)
 	}
 	dec := jsontext.NewDecoder(strings.NewReader(text), JSONScanOptions()...)

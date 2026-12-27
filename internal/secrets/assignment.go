@@ -18,21 +18,126 @@ const (
 	assignmentValueGroup  = 3
 )
 
-// variableNameRe matches words joined by "_" or "-", each in one letter case
-// or in camel case with its digits last, as variable and header names are
-// written. A random value of this length does not keep to that.
-var variableNameRe = func() *regexp.Regexp {
-	const word = `(?:(?:[A-Z]+|[A-Z]?[a-z]+(?:[A-Z][a-z]+)*)[0-9]*|[0-9]+)`
-	return regexp.MustCompile(`^` + word + `(?:[_-]+` + word + `)*$`)
-}()
+// maxVariableWordLen is the longest single word allowed in isVariableName.
+// Real variable and header words (such as "AUTHENTICATION" or
+// "SYNCHRONIZATION") stay within 15 bytes, while a random single-case token
+// or prefixed token body ("tok_<16+ random chars>") is longer and must not be
+// discarded as a variable name.
+const maxVariableWordLen = 15
+
+// isVariableName reports whether s reads like a multi-word variable or header
+// name (such as AWS_SECRET_ACCESS_KEY, my_service_api_token_2,
+// mySampleServiceApiToken2, or x-custom-service-token) rather than a random
+// secret. Because s has already passed highEntropyValue (at least 20 bytes and
+// >= 3.5 bits/byte), a single unbroken monocase string like "[a-z]{20,}" or
+// "[A-Z]{20,}" is indistinguishable from a lowercase or uppercase credential
+// and is rejected, as is a prefixed token whose body segment exceeds
+// maxVariableWordLen.
+func isVariableName(s string) bool {
+	if s == "" {
+		return false
+	}
+	words := 0
+	for i := 0; i < len(s); {
+		if s[i] == '_' || s[i] == '-' {
+			if words == 0 {
+				return false
+			}
+			for i < len(s) && (s[i] == '_' || s[i] == '-') {
+				i++
+			}
+			if i == len(s) {
+				return false
+			}
+			continue
+		}
+		segStart := i
+		for i < len(s) && s[i] != '_' && s[i] != '-' {
+			i++
+		}
+		n, ok := variableSegmentWords(s[segStart:i])
+		if !ok {
+			return false
+		}
+		words += n
+	}
+	return words >= 2
+}
+
+func variableSegmentWords(seg string) (int, bool) {
+	if seg == "" {
+		return 0, false
+	}
+	if allDigits(seg) {
+		return 1, len(seg) <= maxVariableWordLen
+	}
+	end := len(seg)
+	for end > 0 && seg[end-1] >= '0' && seg[end-1] <= '9' {
+		end--
+	}
+	letters := seg[:end]
+	if letters == "" {
+		return 0, false
+	}
+	if allUpper(letters) {
+		if len(seg) > maxVariableWordLen {
+			return 0, false
+		}
+		return 1, true
+	}
+	words := 0
+	for i := 0; i < len(letters); {
+		wordStart := i
+		if letters[i] >= 'A' && letters[i] <= 'Z' {
+			i++
+		} else if words > 0 {
+			return 0, false
+		}
+		lowerStart := i
+		for i < len(letters) && letters[i] >= 'a' && letters[i] <= 'z' {
+			i++
+		}
+		if i == lowerStart {
+			return 0, false
+		}
+		wordEnd := i
+		if i == len(letters) {
+			wordEnd = len(seg)
+		}
+		if wordEnd-wordStart > maxVariableWordLen {
+			return 0, false
+		}
+		words++
+	}
+	return words, true
+}
+
+func allDigits(s string) bool {
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func allUpper(s string) bool {
+	for i := range len(s) {
+		if s[i] < 'A' || s[i] > 'Z' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
 
 // findAssignments returns the values in text that look like secrets.
 //
 // A value can be the name of the next assignment, as in
 // "deploy failed: AWS_SECRET_ACCESS_KEY=...", so each search goes on from the
 // start of the value it found, not from its end. Then the name is not
-// reported in place of the secret. A value that does not read as a name stays:
-// it can be a credential itself, as in "credentials: <id>:<secret>".
+// reported in place of the secret. A value that does not read as a name — or
+// sits before a bare ":" credential-pair separator — stays, as in
+// "credentials: <id>:<secret>".
 //
 // Every search starts after the one before it and stops at the end of its
 // match, so a value is read at most twice more and the work stays linear.
@@ -53,12 +158,12 @@ func findAssignments(text string) []span {
 		if !highEntropyValue(value) {
 			continue
 		}
-		if quoted && (!namesCredential(quotedName(text, nameStart, nameEnd)) || !opaqueTokenValue(value)) {
+		if quoted && (!namesCredential(quotedName(text, nameStart, nameEnd, closingQuote(text[nameEnd:start]))) || !opaqueTokenValue(value)) {
 			continue
 		}
 		if n := len(out); n > 0 && nameStart < out[n-1].end {
 			prev := strings.TrimRight(text[out[n-1].start:out[n-1].end], "=")
-			if out[n-1].start+len(prev) == nameEnd && variableNameRe.MatchString(prev) {
+			if out[n-1].start+len(prev) == nameEnd && text[nameEnd:start] != ":" && isVariableName(prev) {
 				out = out[:n-1]
 			}
 		}
@@ -67,9 +172,31 @@ func findAssignments(text string) []span {
 	return out
 }
 
-// quotedName extends the name at text[start:end] back over the "-" and "."
-// that assignmentRe does not read as part of a name: "x-api-key".
-func quotedName(text string, start, end int) string {
+func closingQuote(sep string) byte {
+	for i := range len(sep) {
+		if sep[i] == '"' || sep[i] == '\'' {
+			return sep[i]
+		}
+	}
+	return '"'
+}
+
+// quotedName returns the quoted key ending at text[end]. When a matching
+// opening quote sits earlier on the same line, it returns the full quoted name
+// (such as "1st.token/name"); otherwise it extends text[start:end] back over
+// "-" and "." as in "x-api-key".
+func quotedName(text string, start, end int, quote byte) string {
+	const maxNameBytes = 256
+	lo := max(0, end-maxNameBytes)
+	for i := start; i > lo; i-- {
+		c := text[i-1]
+		if c == quote {
+			return text[i:end]
+		}
+		if c == '\n' || c == '\r' {
+			break
+		}
+	}
 	for start > 0 && isAssignmentKeyByte(text[start-1]) {
 		start--
 	}
