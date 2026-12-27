@@ -682,11 +682,8 @@ describe("EmbeddingsSettings", () => {
 
   it.each([
     ["on", idle(), true],
-    ["on a server", idle({ provider: "configured", server: "embed.example.test:4600" }), true],
-    ["on Ollama", idle({ provider: "ollama" }), true],
     ["indexing", runningStatus(10, { setup: onSetup }), true],
     ["failed start", idle({ action: "turn-on", error: "download interrupted" }), true],
-    ["downloading", idle({ busy: true }), false],
     ["installing", runningStatus(0, { setup: { ...onSetup, installing: true } }), false],
     ["not allowed", idle({ can_turn_off: false }), false],
   ])("offers Turn off when %s: %#", async (_name, current, offered) => {

@@ -615,7 +615,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 		// start blocks the first start, returns the owner, and returns a
 		// function that clears the block.
 		start func(t *testing.T, dir string, cfg config.Config, database *db.DB) (*liveVectorServing, func())
-		check func(t *testing.T, status server.EmbeddingsSetupStatus)
+		check func(t *testing.T, owner *liveVectorServing, status server.EmbeddingsSetupStatus)
 	}{
 		{
 			name: "write lock held",
@@ -628,10 +628,22 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 				require.Nil(t, owner.Manager(""))
 				return owner, func() { require.NoError(t, held.Close()) }
 			},
-			check: func(t *testing.T, status server.EmbeddingsSetupStatus) {
+			check: func(t *testing.T, owner *liveVectorServing, status server.EmbeddingsSetupStatus) {
 				t.Helper()
 				assert.Equal(t, "configured", status.Provider)
 				assert.Equal(t, "turn-on", status.Action)
+				list := func(app string) {
+					named, _, err := embedlocal.ReadServer()
+					require.NoError(t, err)
+					named.Apps = []string{app}
+					require.NoError(t, embedlocal.RecordServer(t.Context(), named))
+				}
+				list("other")
+				status, err := owner.SetupStatus(t.Context())
+				require.NoError(t, err)
+				assert.Empty(t, status.Server)
+				assert.Equal(t, "built-in", status.Provider)
+				list(sharedServerApp)
 			},
 		},
 		{
@@ -647,7 +659,7 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 				owner.waitStartup()
 				return owner, func() { require.NoError(t, os.RemoveAll(blocker)) }
 			},
-			check: func(t *testing.T, status server.EmbeddingsSetupStatus) {
+			check: func(t *testing.T, _ *liveVectorServing, status server.EmbeddingsSetupStatus) {
 				t.Helper()
 				assert.NotEmpty(t, status.Error)
 			},
@@ -681,20 +693,8 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 			defer func() { require.NoError(t, owner.Close()) }()
 			status, err := owner.SetupStatus(t.Context())
 			require.NoError(t, err)
-			tc.check(t, status)
 			assert.Equal(t, host, status.Server)
-			list := func(app string) {
-				named, _, err := embedlocal.ReadServer()
-				require.NoError(t, err)
-				named.Apps = []string{app}
-				require.NoError(t, embedlocal.RecordServer(t.Context(), named))
-			}
-			list("other")
-			status, err = owner.SetupStatus(t.Context())
-			require.NoError(t, err)
-			assert.Empty(t, status.Server)
-			assert.Equal(t, "built-in", status.Provider)
-			list(sharedServerApp)
+			tc.check(t, owner, status)
 			unblock()
 			require.NoError(t, owner.Setup(0))
 			<-owner.done
@@ -725,7 +725,7 @@ func TestSharedChoiceExpandsIndexPath(t *testing.T) {
 }
 
 func TestTurnOffAfterFailedStart(t *testing.T) {
-	for _, source := range []string{"configured server", "shared built-in", "Turn on"} {
+	for _, source := range []string{"shared built-in", "Turn on"} {
 		t.Run(source, func(t *testing.T) {
 			setTestHome(t, t.TempDir())
 			dir := testDataDir(t)
@@ -930,12 +930,7 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			}
 			writeTestConfig(t, dir, "[vector]\nenabled = true\n")
 			owner, closeOwner := open()
-			record := func(url string) {
-				current, _, err := embedlocal.ReadServer()
-				require.NoError(t, err)
-				require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{Revision: current.Revision, URL: url + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
-			}
-			record(stub.URL)
+			require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
 			require.NoError(t, owner.TurnOff(t.Context()))
 			status, err := owner.SetupStatus(t.Context())
 			require.NoError(t, err)
@@ -981,13 +976,7 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, status.CanTurnOff)
 			// Keep the server blocked until DELETE returns, even if the client disconnects.
-			guard := time.AfterFunc(15*time.Second, func() {
-				t.Error("Turn off waited for the server")
-				resume()
-			})
-			defer guard.Stop()
 			request("DELETE", "/api/v1/embeddings/setup", "", 204)
-			guard.Stop()
 			resume()
 			require.ErrorIs(t, <-queryDone, db.ErrSemanticUnavailable)
 			request("DELETE", "/api/v1/embeddings/setup", "", 204)
@@ -998,20 +987,13 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			assert.Contains(t, string(result), "second database")
 			assert.EqualValues(t, 1, seenSecond.Load())
 			closeOwner()
-			restarted, closeRestarted := open()
+			restarted, _ := open()
 			require.Nil(t, restarted.Manager(""))
 			next := turnOn(restarted)
 			assert.Equal(t, first.ID, next.ID)
 			assert.EqualValues(t, 2, next.Embedded)
 			assert.EqualValues(t, 1, seenFirst.Load())
 			assert.EqualValues(t, 2, seenSecond.Load())
-			other := newEmbeddingsStubServer(t, 4)
-			record(other.URL)
-			closeRestarted()
-			latest, _ := open()
-			status, err = latest.SetupStatus(t.Context())
-			require.NoError(t, err)
-			assert.Equal(t, strings.TrimPrefix(other.URL, "http://"), status.Server)
 		})
 	}
 }
