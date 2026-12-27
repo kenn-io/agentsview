@@ -6965,9 +6965,9 @@ schemas keep their existing ordering behavior.
   [`t3AcpPromptWithInstructions`](https://github.com/pingdotgg/t3code/blob/54edf6af83e72fefa86c2977afdd762b9075101c/packages/provider-core/src/server/orchestrationInstructions.ts)
   sends `<t3_code_instructions>`, then the prompt in `<user_request>`. Since
   [69307b0](https://github.com/pingdotgg/t3code/commit/69307b065cd78530e48f894d11c2c8946fda8196)
-  (2026-12-26, after 0.1.18), the request comes first. Antigravity can wrap both
-  in `<USER_REQUEST>`. For a message that opens with either order, Agentsview
-  derives `first_message` from the request, which can itself quote
+  (2026-12-26, after 0.1.18), the request comes first. Antigravity can wrap
+  both in `<USER_REQUEST>`. For a message that opens with either order,
+  Agentsview derives `first_message` from the request, which can itself quote
   `</user_request>`; message text is unchanged. Blank requests, missing tags,
   and tags after other text keep the name taken from the whole message. Data
   version 287 reparses existing `antigravity` and `antigravity-cli` sources in
