@@ -36,10 +36,22 @@ func checkLocalInstallation(ctx context.Context, model string, query bool) (embe
 		defer cancel()
 	}
 	installation, err := installLocalEmbeddings(ctx, embedlocal.InstallOptions{DataDir: dir, Model: model, Confirm: func(context.Context, int64) (bool, error) { return false, errLocalModelMissing }})
-	if err != nil && errors.Is(context.Cause(ctx), errLocalModelBusy) {
-		return embedlocal.Installation{}, errLocalModelBusy
+	if err != nil && query {
+		return embedlocal.Installation{}, queryInstallError(ctx, err)
 	}
 	return installation, err
+}
+
+// Let hybrid searches use keywords after any install failure, unless the
+// caller gave up.
+func queryInstallError(ctx context.Context, err error) error {
+	switch {
+	case errors.Is(context.Cause(ctx), errLocalModelBusy):
+		return errLocalModelBusy
+	case ctx.Err() != nil || errors.Is(err, db.ErrSemanticUnavailable):
+		return err
+	}
+	return db.NewSemanticUnavailableError(err.Error())
 }
 
 // Discovery can fail before Kit checks for a model, for example when
