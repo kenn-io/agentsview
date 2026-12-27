@@ -2452,6 +2452,20 @@ func replaceSessionMessagesFromTx(ctx context.Context,
 	if err != nil {
 		return err
 	}
+	if err := deleteSessionMessagesFromTx(ctx, tx, sessionID, fromOrdinal); err != nil {
+		return err
+	}
+	if err := writeMessagesTx(tx, msgs); err != nil {
+		return err
+	}
+	return restorePinsTx(tx, sessionID, pins)
+}
+
+// deleteSessionMessagesFromTx deletes the session's message rows at or after
+// fromOrdinal with their tool calls, result events, and agent state.
+func deleteSessionMessagesFromTx(ctx context.Context,
+	tx *sql.Tx, sessionID string, fromOrdinal int,
+) error {
 	for _, stmt := range []struct{ query, what string }{
 		{
 			`DELETE FROM tool_calls WHERE message_id IN (
@@ -2481,10 +2495,7 @@ func replaceSessionMessagesFromTx(ctx context.Context,
 			)
 		}
 	}
-	if err := writeMessagesTx(tx, msgs); err != nil {
-		return err
-	}
-	return restorePinsTx(tx, sessionID, pins)
+	return nil
 }
 
 // replaceSessionMessagesTx performs the full message-replace sequence within
