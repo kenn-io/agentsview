@@ -29,9 +29,9 @@ func TestDirectBackendHybridKeywordFallback(t *testing.T) {
 		empty                       bool
 		wantSetup                   bool
 	}{
-		{name: "not configured", mode: "hybrid", optIn: true, reason: "not set up", wantSetup: true},
+		{name: "not configured", mode: "hybrid", optIn: true, reason: "off or not set up", wantSetup: true},
 		{name: "building", mode: "hybrid", optIn: true, cause: fmt.Errorf("search unavailable: %w", db.NewSemanticUnavailableError("index is building: 40% complete")), reason: "index is building: 40% complete"},
-		{name: "empty", mode: "hybrid", optIn: true, pattern: "absent", empty: true, reason: "not set up", wantSetup: true},
+		{name: "empty", mode: "hybrid", optIn: true, pattern: "absent", empty: true, reason: "off or not set up", wantSetup: true},
 		{name: "no opt in", mode: "hybrid", wantErr: db.ErrSemanticUnavailable},
 		{name: "semantic", mode: "semantic", optIn: true, wantErr: db.ErrSemanticUnavailable},
 		{name: "transient", mode: "hybrid", optIn: true, cause: fmt.Errorf("%w: offline; log /example:\nserver output", db.ErrSemanticTransient), reason: db.SemanticTransientReason},

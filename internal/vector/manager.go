@@ -137,8 +137,9 @@ type BuildRequest struct {
 
 // SetupStatus describes the daemon's optional browser setup capability.
 type SetupStatus struct {
-	Enabled  bool   `json:"enabled"`
-	Provider string `json:"provider"`
+	CanTurnOff bool   `json:"can_turn_off,omitempty"`
+	Enabled    bool   `json:"enabled"`
+	Provider   string `json:"provider"`
 	// RecallAutoEnabled reports whether automatic Recall indexing is configured.
 	RecallAutoEnabled bool `json:"recall_auto_enabled"`
 	// Server is the host and port of the shared embedding server in use, if any.

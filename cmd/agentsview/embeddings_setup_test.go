@@ -120,6 +120,10 @@ func TestSwitchDrainBlocksBuildsUntilCanceled(t *testing.T) {
 	release, err := client.pauseBuilds(t.Context(), io.Discard, nil)
 	require.NoError(t, err)
 	t.Cleanup(release)
+	embeddingRequest(t, srv.Client(), srv.URL, "DELETE", "/api/v1/embeddings/setup", "application/json", nil, 409)
+	status, err := owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.False(t, status.CanTurnOff)
 	manager := owner.Manager("")
 	require.NotNil(t, manager)
 	require.ErrorIs(t, manager.StartBuild(vector.BuildRequest{}), vector.ErrBuildRunning)
@@ -478,7 +482,7 @@ func TestSharedServerStatusNamesOllamaPort(t *testing.T) {
 	testDataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	candidate, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "http://127.0.0.1:11434/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}})
+	candidate, eligible, err := cfg.SharedVectorSetup(&embedlocal.Server{URL: "http://127.0.0.1:11434/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}, false)
 	require.NoError(t, err)
 	require.True(t, eligible)
 	owner := &liveVectorServing{cfg: candidate, shared: sharedChoice{automatic: true, server: true}}
@@ -702,10 +706,225 @@ func TestSharedChoiceExpandsIndexPath(t *testing.T) {
 	writeTestConfig(t, dir, "[vector]\ndb_path = '~/vectors.db'\n")
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
-	candidate, eligible, err := cfg.SharedVectorSetup(nil)
+	candidate, eligible, err := cfg.SharedVectorSetup(nil, false)
 	require.NoError(t, err)
 	require.True(t, eligible)
 	assert.Equal(t, filepath.Join(os.Getenv("HOME"), "vectors.db"), candidate.Vector.DBPath)
+}
+
+func TestTurnOffAfterFailedStart(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeEmbeddingsTestConfig(t, dir, newEmbeddingsStubServer(t, 3).URL+"/v1")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "vectors.db"), 0o700))
+	owner, err := newDeferredLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, owner.Close()) })
+	owner.Start()
+	owner.waitStartup()
+	status, err := owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	require.NotEmpty(t, status.Error)
+	require.True(t, status.CanTurnOff)
+	require.NoError(t, owner.TurnOff(t.Context()))
+	assert.Empty(t, owner.UnavailableReason())
+	status, err = owner.SetupStatus(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, status.Error)
+	assert.False(t, status.Enabled)
+	_, err = database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "connections", Mode: "semantic"})
+	assert.Equal(t, db.ErrSemanticUnavailable, err)
+}
+
+func TestTurnOffSaveFailureKeepsSearchOn(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeEmbeddingsTestConfig(t, dir, newEmbeddingsStubServer(t, 3).URL+"/v1")
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, owner.Close()) })
+	writeTestConfig(t, dir, "[vector\n")
+	require.Error(t, owner.TurnOff(t.Context()))
+	assert.True(t, database.HasSemantic())
+	assert.NotNil(t, owner.Manager(""))
+}
+
+func TestTurnOnKeepsProvider(t *testing.T) {
+	for _, target := range []string{"own server", "replica"} {
+		t.Run(target, func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			dir := testDataDir(t)
+			stub := newEmbeddingsStubServer(t, 3)
+			if target == "own server" {
+				writeEmbeddingsTestConfig(t, dir, stub.URL+"/v1")
+			} else {
+				writeTestConfig(t, dir, "[pg]\nurl = 'postgres://example.com/db'\n")
+				oldInspect, oldEndpoint := inspectLocalEmbeddings, localEmbeddingEndpoint
+				t.Cleanup(func() { inspectLocalEmbeddings, localEmbeddingEndpoint = oldInspect, oldEndpoint })
+				inspectLocalEmbeddings = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
+				localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) { return stub.URL + "/v1", nil }
+			}
+			cfg, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, owner.Close()) })
+			require.NoError(t, recordAgentsViewServer(t.Context()))
+			require.NoError(t, owner.TurnOff(t.Context()))
+			status, err := owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.Empty(t, status.Server)
+			require.NoError(t, owner.Setup(0))
+			<-owner.done
+			require.Empty(t, owner.setup.Error)
+			assert.NotEqual(t, "shared-model", owner.cfg.Vector.Embeddings.Model)
+			saved, err := config.LoadReadOnly()
+			require.NoError(t, err)
+			assert.True(t, saved.Vector.Enabled)
+		})
+	}
+}
+
+func TestTurnOffDuringIndexing(t *testing.T) {
+	for _, source := range []string{"API", "scheduler"} {
+		t.Run(source, func(t *testing.T) {
+			setTestHome(t, t.TempDir())
+			dir := testDataDir(t)
+			oldBattery, oldDebounce := onBattery, embedDebounceInterval
+			onBattery = func() bool { return false }
+			embedDebounceInterval = 10 * time.Millisecond
+			t.Cleanup(func() { onBattery, embedDebounceInterval = oldBattery, oldDebounce })
+			database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+			seed := func(id string) {
+				dbtest.SeedSessionWithMessages(t, database, id, "sample", []db.Message{dbtest.UserMsg(id, 0, id+" database connections")})
+			}
+			seed("first")
+			started, unblock := make(chan struct{}), make(chan struct{})
+			resume := sync.OnceFunc(func() { close(unblock) })
+			var seenFirst, seenSecond atomic.Int64
+			stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct {
+					Input []string `json:"input"`
+				}
+				if !assert.NoError(t, json.UnmarshalRead(r.Body, &req)) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				for _, input := range req.Input {
+					if strings.Contains(input, "first database") {
+						seenFirst.Add(1)
+					}
+					if strings.Contains(input, "second database") && seenSecond.Add(1) == 1 {
+						close(started)
+						<-unblock
+						return
+					}
+				}
+				writeEmbeddingsResponse(t, w, len(req.Input), 4)
+			}))
+			t.Cleanup(stub.Close)
+			t.Cleanup(resume)
+			open := func() (*liveVectorServing, func()) {
+				cfg, err := config.LoadReadOnly()
+				require.NoError(t, err)
+				owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+				require.NoError(t, err)
+				closeOwner := sync.OnceFunc(func() { assert.NoError(t, owner.Close()) })
+				t.Cleanup(closeOwner)
+				return owner, closeOwner
+			}
+			turnOn := func(owner *liveVectorServing) vector.GenerationInfo {
+				require.NoError(t, owner.Setup(0))
+				<-owner.done
+				require.Empty(t, owner.setup.Error)
+				manager := owner.Manager("")
+				require.NotNil(t, manager)
+				manager.Wait()
+				gens, err := manager.Generations(t.Context())
+				require.NoError(t, err)
+				require.Len(t, gens, 1)
+				return gens[0]
+			}
+			writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+			owner, closeOwner := open()
+			record := func(url string) {
+				current, _, err := embedlocal.ReadServer()
+				require.NoError(t, err)
+				require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{Revision: current.Revision, URL: url + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
+			}
+			record(stub.URL)
+			require.NoError(t, owner.TurnOff(t.Context()))
+			status, err := owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.False(t, status.CanTurnOff)
+			assert.Equal(t, strings.TrimPrefix(stub.URL, "http://"), status.Server)
+			first := turnOn(owner)
+			require.EqualValues(t, 1, first.Embedded)
+			assert.Equal(t, "shared-model", first.Model)
+			raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+			require.NoError(t, err)
+			assert.NotContains(t, string(raw), "enabled")
+			ln, port := listenLoopback(t)
+			cfg := owner.cfg
+			cfg.Host, cfg.Port = "127.0.0.1", port
+			ts := startTestServer(t, ln, server.New(cfg, database, nil, owner.ServerOptions()...).Handler())
+			request := func(method, path, body string, want int) []byte {
+				return embeddingRequest(t, ts.Client(), ts.URL, method, path, "application/json", strings.NewReader(body), want)
+			}
+			seed("second")
+			if source == "API" {
+				request("POST", "/api/v1/embeddings/build", "{}", 202)
+			} else {
+				owner.Notify(false)
+			}
+			select {
+			case <-started:
+			case <-time.After(15 * time.Second):
+				require.FailNow(t, "second build did not reach the server")
+			}
+			status, err = owner.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.True(t, status.CanTurnOff)
+			// Keep the server blocked until DELETE returns, even if the client disconnects.
+			guard := time.AfterFunc(15*time.Second, func() {
+				t.Error("Turn off waited for the server")
+				resume()
+			})
+			defer guard.Stop()
+			request("DELETE", "/api/v1/embeddings/setup", "", 204)
+			guard.Stop()
+			resume()
+			request("DELETE", "/api/v1/embeddings/setup", "", 204)
+			const search = "/api/v1/search/content?pattern=connections&include_one_shot=true&mode="
+			request("GET", search+"semantic", "", 501)
+			result := request("GET", search+"hybrid&allow_keyword_fallback=true", "", 200)
+			assert.Contains(t, string(result), "off or not set up")
+			assert.Contains(t, string(result), "second database")
+			assert.EqualValues(t, 1, seenSecond.Load())
+			closeOwner()
+			restarted, closeRestarted := open()
+			require.Nil(t, restarted.Manager(""))
+			next := turnOn(restarted)
+			assert.Equal(t, first.ID, next.ID)
+			assert.EqualValues(t, 2, next.Embedded)
+			assert.EqualValues(t, 1, seenFirst.Load())
+			assert.EqualValues(t, 2, seenSecond.Load())
+			other := newEmbeddingsStubServer(t, 4)
+			record(other.URL)
+			closeRestarted()
+			latest, _ := open()
+			status, err = latest.SetupStatus(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, strings.TrimPrefix(other.URL, "http://"), status.Server)
+		})
+	}
 }
 
 func TestLiveEmbeddingsSetup(t *testing.T) {
@@ -846,8 +1065,7 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 			if recipe == "fresh" {
 				idle = server.NewIdleTracker(time.Second, func() { idleFired.Store(true) })
 			}
-			var reloads atomic.Int64
-			owner, err := newLiveVectorServing(t.Context(), cfg, database, idle, func() (config.Config, error) { reloads.Add(1); return config.LoadReadOnly() })
+			owner, err := newLiveVectorServing(t.Context(), cfg, database, idle, config.LoadReadOnly)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, owner.Close()) }()
 			ln, port := listenLoopback(t)
@@ -903,7 +1121,7 @@ func TestLiveEmbeddingsSetup(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, recipe == "fresh", chosen)
 			}
-			assert.EqualValues(t, 1, reloads.Load())
+			assert.True(t, status().Setup.CanTurnOff)
 			assert.Empty(t, status().Setup.Action)
 			assert.Equal(t, recipe == "fresh" || recipe == "changed-provider" || recipe == "implicit-nomic", installs.Load() > 0)
 			if implicitNomic {
@@ -1071,6 +1289,8 @@ func TestLiveEmbeddingsSetupProgress(t *testing.T) {
 	status, err := owner.SetupStatus(t.Context())
 	require.NoError(t, err)
 	assert.True(t, status.Busy)
+	assert.False(t, status.CanTurnOff)
+	require.ErrorIs(t, owner.TurnOff(t.Context()), vector.ErrBuildRunning)
 	assert.EqualValues(t, 100, status.DownloadedBytes)
 }
 
@@ -1154,6 +1374,8 @@ func TestLiveEmbeddingsSetupFailures(t *testing.T) {
 				status, err := owner.SetupStatus(t.Context())
 				require.NoError(t, err)
 				assert.Empty(t, status.Action)
+				assert.False(t, status.CanTurnOff)
+				require.ErrorIs(t, owner.TurnOff(t.Context()), vector.ErrInvalidBuildRequest)
 			}
 			err = owner.Setup(0)
 			require.ErrorIs(t, err, vector.ErrInvalidBuildRequest)

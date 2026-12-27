@@ -1426,7 +1426,7 @@ func keywordFallbackReason(err error) (string, bool) {
 	case ok:
 		return unavailable.Reason, true
 	case errors.Is(err, db.ErrSemanticUnavailable):
-		return "not set up", true
+		return "off or not set up", true
 	case errors.Is(err, db.ErrSemanticTransient):
 		log.Printf("search by meaning: %v", err)
 		return db.SemanticTransientReason, true
@@ -1536,7 +1536,7 @@ func (b *directBackend) SearchContent(
 		if named, ok := b.db.(db.MemoryBackendNamer); !ok || named.MemoryBackendName() == "cockroach" {
 			note += " Query words must appear. If matches are empty or few, try short substring queries with key terms or synonyms."
 		}
-		if reason == "not set up" {
+		if reason == "off or not set up" {
 			note += " To enable search by meaning, run `agentsview index embeddings build` or turn it on in Settings → Embeddings → Turn on."
 		}
 		page, err = b.db.SearchContent(ctx, filter)

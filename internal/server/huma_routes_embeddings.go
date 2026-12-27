@@ -16,6 +16,7 @@ type EmbeddingsRuntime interface {
 	IncludeAutomated() bool
 	SetupStatus(context.Context) (EmbeddingsSetupStatus, error)
 	Setup(approvedBytes int64) error
+	TurnOff(context.Context) error
 }
 
 type EmbeddingsSetupStatus = vector.SetupStatus
@@ -35,15 +36,29 @@ func (s *Server) humaEmbeddingsSetup(_ context.Context, in *embeddingsSetupInput
 		return nil, s.embeddingsUnavailableError()
 	}
 	if err := s.embeddingsRuntime.Setup(in.Body.ApprovedBytes); err != nil {
-		if errors.Is(err, vector.ErrBuildRunning) {
-			return nil, embeddingsActionError(err)
-		}
-		if errors.Is(err, vector.ErrInvalidBuildRequest) {
-			return nil, apiError(http.StatusBadRequest, err.Error())
-		}
-		return nil, internalError("set up embeddings", err)
+		return nil, embeddingsSetupError(err, "set up embeddings")
 	}
 	return &embeddingsBuildOutput{Status: http.StatusAccepted, Body: embeddingsBuildResponse{Started: true}}, nil
+}
+
+func (s *Server) humaEmbeddingsTurnOff(ctx context.Context, _ *emptyInput) (*noContentOutput, error) {
+	if s.embeddingsRuntime == nil {
+		return nil, s.embeddingsUnavailableError()
+	}
+	if err := s.embeddingsRuntime.TurnOff(ctx); err != nil {
+		return nil, embeddingsSetupError(err, "turn off embeddings")
+	}
+	return &noContentOutput{Status: http.StatusNoContent}, nil
+}
+
+func embeddingsSetupError(err error, action string) error {
+	if errors.Is(err, vector.ErrBuildRunning) {
+		return embeddingsActionError(err)
+	}
+	if errors.Is(err, vector.ErrInvalidBuildRequest) {
+		return apiError(http.StatusBadRequest, err.Error())
+	}
+	return internalError(action, err)
 }
 
 // EmbeddingsManager is the subset of *vector.Manager's API the embeddings
@@ -89,6 +104,7 @@ func (s *Server) registerEmbeddingsRoutes() {
 	group := huma.NewGroup(s.api, "/api/v1/embeddings")
 	configureRouteGroup(group, "Embeddings")
 	registerRoute(group, http.MethodPost, "/setup", "Set up search by meaning", s.humaEmbeddingsSetup, s.humaTimeout(), func(op *huma.Operation) { op.DefaultStatus = http.StatusAccepted })
+	s.deleteRoute(group, "/setup", "Turn off search by meaning", s.humaEmbeddingsTurnOff)
 
 	registerRoute(group, http.MethodPost, "/build", "Start an embeddings build", s.humaEmbeddingsBuild,
 		s.humaTimeout(), func(op *huma.Operation) { op.DefaultStatus = http.StatusAccepted })

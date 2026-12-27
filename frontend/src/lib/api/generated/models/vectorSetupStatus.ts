@@ -5,6 +5,7 @@
 export interface VectorSetupStatus {
   action: string;
   busy: boolean;
+  can_turn_off?: boolean;
   downloaded_bytes: number;
   enabled: boolean;
   error?: string;
