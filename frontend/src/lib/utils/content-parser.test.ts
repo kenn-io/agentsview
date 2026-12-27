@@ -209,6 +209,17 @@ describe("parseContent - folded harness envelopes", () => {
   const guidance = "Use short sentences.\n\n[T3 Code a26600e6ef9f2f8a]";
   const acp = "<t3_code_instructions>\n" + guidance + "\n</t3_code_instructions>";
 
+  it("folds first-turn ACP instructions and runtime blocks but keeps feedback visible", () => {
+    const prompt = request("Example");
+    expect(fold(prompt + "\n\n" + acp + "\n" + tail + "\nFeedback")).toEqual([
+      { type: "text", content: prompt },
+      { type: "xml-fold", label: "t3_code_instructions", content: guidance },
+      { type: "xml-fold", label: "runtime_info", content: "harness" },
+      { type: "xml-fold", label: "pull_request_linking", content: "links" },
+      { type: "text", content: "Feedback" },
+    ]);
+  });
+
   it("folds only the final ACP instructions after a request quoting a whole turn", () => {
     const prompt = request("Explain this:\n" + request("Example") + "\n\n" + acp);
     const text = prompt + "\n\n" + acp;

@@ -16,11 +16,13 @@ func TestExportRequestFirstHarnessEnvelope(t *testing.T) {
 	const request = "<user_request>\nExplain </user_request> here\n</user_request>"
 	const instructions = "<t3_code_instructions>\nUse short sentences.\n\n[T3 Code a26600e6ef9f2f8a]\n</t3_code_instructions>"
 	const turn = request + "\n\n" + instructions
+	const runtime = "<runtime_info>harness</runtime_info>\n<pull_request_linking>links</pull_request_linking>"
 	invalid := strings.Replace(turn, "a266", "xxxx", 1)
 	for _, tc := range []struct {
 		content, visible string
 	}{
 		{turn, request},
+		{turn + "\n" + runtime + "\nFeedback", request + "\nFeedback"},
 		{turn + "\nExplain this.", turn + "\nExplain this."},
 		{invalid, invalid},
 		{"<user_request>\n" + turn + "\n</user_request>\n\n" + instructions, "<user_request>\n" + turn + "\n</user_request>"},

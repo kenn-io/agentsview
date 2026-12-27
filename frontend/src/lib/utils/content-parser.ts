@@ -42,16 +42,18 @@ const USER_REQUEST_CLOSE = "</user_request>";
 function foldedXmlMatches(text: string): Match[] {
   if (/^<user_request>\r?\n/.test(text)) {
     // A request can quote an entire turn. Only consider the final block.
-    const start = text.lastIndexOf("<t3_code_instructions>");
-    if (
-      start < 0 ||
-      !/\n<\/user_request>\r?\n\r?\n$/.test(text.slice(0, start)) ||
-      !/^<t3_code_instructions>\r?\n/.test(text.slice(start)) ||
-      !/\r?\n\r?\n\[T3 Code [0-9a-f]{16}\]\r?\n<\/t3_code_instructions>\s*$/.test(text.slice(start))
-    ) {
-      return [];
-    }
-    return envelopeRun(text, start, T3_HEAD, "tail") ?? [];
+    const open = "<t3_code_instructions>";
+    const start = text.lastIndexOf(open);
+    if (start < 0 || !/\n<\/user_request>\r?\n\r?\n$/.test(text.slice(0, start))) return [];
+    const head = envelopeRun(text, start, T3_HEAD, "head");
+    if (!head) return [];
+    const end = head[0]!.end;
+    const body = text.slice(start + open.length, end - "</t3_code_instructions>".length);
+    if (!/^\r?\n/.test(body) || !/\r?\n\r?\n\[T3 Code [0-9a-f]{16}\]\r?\n$/.test(body)) return [];
+    const next = end + leadingSpace(text, end);
+    if (next === text.length) return head;
+    if (!text.startsWith("<runtime_info>", next)) return [];
+    return head.concat(envelopeRun(text, next, T3_TAIL, "head") ?? []);
   }
   const muse = envelopeRun(text, 0, MUSE_HEAD, "head");
   if (muse) return muse;
