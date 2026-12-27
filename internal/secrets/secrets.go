@@ -328,10 +328,10 @@ func isAssetReferencePath(text string, m Match) bool {
 // re-scanning the slice, which would drop grouped-rule secrets whose anchoring
 // context lies outside the slice.
 // RedactTagged is Redact for text into which another program put tags, such as
-// search highlights. tags holds the byte ranges of the tags, in order. It finds
-// secrets that a tag splits as well as those that end at a tag, which the text
-// can also contain itself. When a tag stands inside a secret, all tags are left
-// out of the result.
+// search highlights. tags holds the byte ranges of the tags, in order. A tag can
+// split a secret, but the text can also contain one of its own beside a secret,
+// so it searches every stretch between two tags. When a tag stands inside a
+// secret, all tags are left out of the result.
 func RedactTagged(text string, tags [][]int) string {
 	var plain strings.Builder
 	cuts := []int{0} // where each piece between tags starts in the plain text
@@ -343,15 +343,14 @@ func RedactTagged(text string, tags [][]int) string {
 	}
 	plain.WriteString(text[prev:])
 	all := plain.String()
-	spans := maskableSpans(all, false)
+	var spans []Match
+	ends := append(slices.Clone(cuts[1:]), len(all))
 	for i, start := range cuts {
-		end := len(all)
-		if i+1 < len(cuts) {
-			end = cuts[i+1]
-		}
-		for _, m := range maskableSpans(all[start:end], false) {
-			m.Start, m.End = m.Start+start, m.End+start
-			spans = append(spans, m)
+		for _, end := range ends[i:] {
+			for _, m := range maskableSpans(all[start:end], false) {
+				m.Start, m.End = m.Start+start, m.End+start
+				spans = append(spans, m)
+			}
 		}
 	}
 	sortMatches(spans)
