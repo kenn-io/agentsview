@@ -1,15 +1,18 @@
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { Button, formatSize, SearchByMeaningHint, SearchByMeaningRow, type SearchByMeaningState } from "@kenn-io/kit-ui";
   import { EmbeddingsService, type VectorBuildStatus } from "../../api/generated/index.js";
   import { ApiError } from "../../api/runtime.js";
   import { getLocale, m } from "../../i18n/index.js";
   import { searchStore } from "../../stores/search.svelte.js";
 
-  let { status, hint = false, offerTurnOff = false, onchange = () => {} }: {
+  let { status, hint = false, offerTurnOff = false, onchange = () => {}, extra }: {
     status: VectorBuildStatus | null;
     hint?: boolean;
     offerTurnOff?: boolean;
     onchange?: () => void;
+    /** Rendered under the row, ahead of the stacked Turn off button. */
+    extra?: Snippet;
   } = $props();
   let error = $state<string | null>(null);
   let turningOff = $state(false);
@@ -71,6 +74,7 @@
   {:else}
     <div class="status-row" class:status-row--action={showTurnOff} class:status-row--top={rowState.kind === "indexing"}>
       <SearchByMeaningRow state={rowState} {labels} locale={getLocale()} readonly={!setup.action || !!setup.error} itemNoun={m.meaning_chunks({ count: status?.total ?? 0 })} onturnon={() => void activate()} onusebuiltin={() => {}} />
+      {@render extra?.()}
       {#if showTurnOff}
         <Button size="sm" tone="neutral" surface="outline" label={m.meaning_turn_off()} disabled={turningOff} onclick={() => void turnOff()} />
       {/if}
