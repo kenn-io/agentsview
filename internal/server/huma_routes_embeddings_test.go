@@ -487,7 +487,8 @@ func (r fakeEmbeddingsRuntime) IncludeAutomated() bool { return r.includeAutomat
 func (r fakeEmbeddingsRuntime) SetupStatus(context.Context) (EmbeddingsSetupStatus, error) {
 	return EmbeddingsSetupStatus{Enabled: true, Busy: r.busy, RecallAutoEnabled: r.recallAutoEnabled}, nil
 }
-func (fakeEmbeddingsRuntime) Setup(int64) error { return nil }
+func (fakeEmbeddingsRuntime) RepairError() string { return "" }
+func (fakeEmbeddingsRuntime) Setup(int64) error   { return nil }
 
 func TestEmbeddingsStatusReportsRecallAutoSetting(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
@@ -527,15 +528,21 @@ func TestEmbeddingsStatusPreservesBuildDuringSetup(t *testing.T) {
 	assert.True(t, status.Setup.Busy)
 }
 
-type failedDownloadRuntime struct{ fakeEmbeddingsRuntime }
-
-func (failedDownloadRuntime) SetupStatus(context.Context) (EmbeddingsSetupStatus, error) {
-	return EmbeddingsSetupStatus{Enabled: true, Error: "disk full\ninstaller output"}, nil
+type failedDownloadRuntime struct {
+	fakeEmbeddingsRuntime
+	t *testing.T
 }
+
+func (r failedDownloadRuntime) SetupStatus(context.Context) (EmbeddingsSetupStatus, error) {
+	r.t.Error("hybrid fallback should not probe the installer again")
+	return EmbeddingsSetupStatus{}, nil
+}
+
+func (failedDownloadRuntime) RepairError() string { return "disk full\ninstaller output" }
 
 func TestHybridSearchDownloadFailureNote(t *testing.T) {
 	t.Parallel()
-	s := testServer(t, 0, WithEmbeddingsRuntime(failedDownloadRuntime{}))
+	s := testServer(t, 0, WithEmbeddingsRuntime(failedDownloadRuntime{t: t}))
 	out, err := s.humaSearchContent(t.Context(), &contentSearchInput{Pattern: "connections", Mode: "hybrid", KeywordFallback: true, SearchIntent: service.SemanticSearchIntentValue})
 	require.NoError(t, err)
 	require.Equal(t, "hybrid_keyword", out.Body.EffectiveMode)

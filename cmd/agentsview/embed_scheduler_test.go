@@ -2768,7 +2768,7 @@ func TestManualLocalModelRepair(t *testing.T) {
 			status, err := owner.SetupStatus(t.Context())
 			require.NoError(t, err)
 			assert.False(t, status.Installing)
-			assert.Equal(t, "network offline", status.Error)
+			assert.Equal(t, localModelRepairError, status.Error)
 			assert.Empty(t, status.Action)
 			synctest.Sleep(time.Minute)
 			synctest.Wait()

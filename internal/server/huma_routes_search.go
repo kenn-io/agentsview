@@ -252,9 +252,8 @@ func (s *Server) humaSearchContent(
 
 func (s *Server) contentSearchOutput(ctx context.Context, res *service.ContentSearchResult) *contentSearchOutput {
 	if res.EffectiveMode == "hybrid_keyword" && s.embeddingsRuntime != nil {
-		status, _ := s.embeddingsRuntime.SetupStatus(ctx)
 		// Keep multiline installer output out of search results.
-		reason, _, _ := strings.Cut(status.Error, "\n")
+		reason, _, _ := strings.Cut(s.embeddingsRuntime.RepairError(), "\n")
 		if reason = strings.TrimSpace(reason); reason != "" {
 			res.Note += " " + reason
 		}

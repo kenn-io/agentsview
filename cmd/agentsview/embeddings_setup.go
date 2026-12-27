@@ -505,9 +505,29 @@ func (v *liveVectorServing) IncludeAutomated() bool {
 	return v.cfg.Vector.IncludeAutomated
 }
 
+// RepairError returns the last download failure without probing the installer again.
+func (v *liveVectorServing) RepairError() string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.repairError
+}
+
+func (v *liveVectorServing) modelSetupError(ctx context.Context, status server.EmbeddingsSetupStatus, model string) string {
+	if failure := v.RepairError(); failure != "" {
+		return failure
+	}
+	// The panel may open before the daemon notices a deletion. Pending bytes
+	// alone can mean an optional upgrade to an otherwise usable installation.
+	if status.Enabled && status.Provider == "built-in" && status.MissingBytes > 0 && !status.Installing {
+		if _, err := checkLocalInstallation(ctx, model, true); errors.Is(err, errLocalModelMissing) {
+			return errLocalModelMissing.Error()
+		}
+	}
+	return ""
+}
+
 func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsSetupStatus, error) {
 	v.mu.Lock()
-	repairError := v.repairError
 	status, cfg, missingManager, startupPending, shared := v.setup, v.cfg, v.serving.manager == nil, v.startupPending, v.shared
 	v.mu.Unlock()
 	status.RecallAutoEnabled = cfg.Vector.Embed.Recall
@@ -532,7 +552,7 @@ func (v *liveVectorServing) SetupStatus(ctx context.Context) (server.EmbeddingsS
 	}
 	status, err := embeddingsSetupStatus(ctx, status, cfg)
 	if status.Action == "" {
-		status.Error = repairError
+		status.Error = v.modelSetupError(ctx, status, cfg.Vector.Embeddings.BuiltinModel())
 	}
 	if shared.server {
 		status.Provider, status.Server = "configured", sharedServerHost(cfg.Vector.Embeddings)

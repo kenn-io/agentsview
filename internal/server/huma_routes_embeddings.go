@@ -15,6 +15,7 @@ type EmbeddingsRuntime interface {
 	Manager(store string) EmbeddingsManager
 	IncludeAutomated() bool
 	SetupStatus(context.Context) (EmbeddingsSetupStatus, error)
+	RepairError() string
 	// Setup approves at most approvedBytes of download, the size the user saw.
 	Setup(approvedBytes int64) error
 }

@@ -1679,6 +1679,10 @@ func TestLocalModelRepairDuringSearch(t *testing.T) {
 	t.Cleanup(stub.Close)
 	missing.Store(true)
 	owner := liveVectorServingFixture(t, cfg, database, serving)
+	// The panel can open between deletion and the daemon's next check.
+	status, err := owner.SetupStatus(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, errLocalModelMissing.Error(), status.Error)
 	owner.repairDone = make(chan struct{})
 	go owner.repairLocalModel(embedlocal.Options{Model: embedlocal.Granite30MModel})
 	defer func() { owner.cancel(); <-owner.repairDone }()
@@ -1703,6 +1707,9 @@ func TestLocalModelRepairDuringSearch(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	status, err = owner.SetupStatus(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, status.Error)
 	result, err = backend.SearchContent(ctx, req)
 	require.NoError(t, err)
 	assert.NotEmpty(t, result.Matches)
@@ -1739,7 +1746,6 @@ func TestLocalModelRepairFailureHidesInstallerOutput(t *testing.T) {
 	var status server.EmbeddingsSetupStatus
 	require.Eventually(t, func() bool {
 		status, err = owner.SetupStatus(t.Context())
-		return err == nil && status.Error != ""
+		return err == nil && status.Error == localModelRepairError
 	}, 10*time.Second, 10*time.Millisecond)
-	assert.Equal(t, localModelRepairError, status.Error)
 }
