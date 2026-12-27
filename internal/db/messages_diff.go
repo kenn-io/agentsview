@@ -591,7 +591,7 @@ func planLeadingMessagesInPlace(
 	if plan, ok := planSessionMessageDiff(stored, incoming); ok && !plan.replacesMessage {
 		return plan, true
 	}
-	if !ordinalsAscend(stored) || !ordinalsAscend(incoming) {
+	if len(stored) == 0 || !ordinalsAscend(stored) || !ordinalsAscend(incoming) {
 		return messageDiffPlan{}, false
 	}
 	keep := 0
