@@ -6961,6 +6961,18 @@ schemas keep their existing ordering behavior.
   text. Evidence remains `no-public-source`. Ordinary sync repairs existing
   CLI messages and titles in place, even when source files are unchanged.
 
+- **T3 Code request envelope (checked 2026-12-27):** Through 0.1.18,
+  [`t3AcpPromptWithInstructions`](https://github.com/pingdotgg/t3code/blob/54edf6af83e72fefa86c2977afdd762b9075101c/packages/provider-core/src/server/orchestrationInstructions.ts)
+  sends `<t3_code_instructions>`, then the prompt in `<user_request>`.
+  Antigravity can wrap both in `<USER_REQUEST>`. For a message that opens this
+  way, Agentsview derives `first_message` from the request, through the last
+  `</user_request>`; message text is unchanged. Blank requests, missing tags,
+  and tags after other text keep the name taken from the whole message. So does
+  the reverse order, request first, that T3 Code sends since
+  [69307b0](https://github.com/pingdotgg/t3code/commit/69307b065cd78530e48f894d11c2c8946fda8196)
+  (2026-12-26, after 0.1.18). Data version 287 reparses existing `antigravity`
+  and `antigravity-cli` sources in place.
+
 - **Headless no-tool-call nudge (checked 2026-12-05):** Antigravity CLI 1.5.22
   reported in
   [agentsview#3625](https://github.com/kenn-io/agentsview/issues/3625) injects
