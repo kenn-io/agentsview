@@ -324,6 +324,10 @@ func runSyncWorkerStartup(
 		result.Tombstoned = tombstoned
 		applyAuditError(&result, auditErr)
 	default:
+		if mode == "sync" {
+			// The daemon queues index repair when it takes the writer back.
+			prepareFirstImport(ctx, engine, database)
+		}
 		if mode == "startup" || request.Startup {
 			ctx = sync.WithStartupReconciliation(ctx)
 		}

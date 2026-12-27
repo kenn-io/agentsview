@@ -3003,3 +3003,14 @@ func TestDaemonRebuildTarget(t *testing.T) {
 		})
 	}
 }
+
+func TestDoSyncBuildsFirstImportIndexes(t *testing.T) {
+	isolateDirectCLISources(t)
+	env := newSyncCLIEnv(t)
+	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
+	root := t.TempDir()
+	t.Setenv("CLAUDE_PROJECTS_DIR", root)
+	writeStartupTestSession(t, filepath.Join(root, "project", "session.jsonl"))
+	require.False(t, doSync(t.Context(), SyncConfig{}))
+	assertSyncIndexes(t, env.DBPath, 1, true, true)
+}

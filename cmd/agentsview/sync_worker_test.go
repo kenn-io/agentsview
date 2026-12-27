@@ -783,6 +783,42 @@ func TestSyncWorkerSyncModeSyncsLikeStartup(t *testing.T) {
 	assert.Equal(t, "ok", result.Status)
 	assert.True(t, result.DiscoveryComplete)
 	assert.Equal(t, 3, result.Synced)
+	assertSyncIndexes(t, cfg.DBPath, 3, false, false)
+}
+
+func TestSyncWorkerKeepsExistingIndexes(t *testing.T) {
+	t.Parallel()
+	cfg := testConfigWithClaudeFixture(t)
+	seed := dbtest.OpenTestDBAt(t, cfg.DBPath)
+	require.NoError(t, writeOneSession(t.Context(), seed))
+	require.NoError(t, seed.Close())
+
+	var out bytes.Buffer
+	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "sync"}, &out))
+	assertSyncIndexes(t, cfg.DBPath, 4, true, false)
+}
+
+// A writable open would repair missing indexes before we could inspect them.
+func assertSyncIndexes(t *testing.T, path string, sessions int, messageReady, checkTools bool) {
+	t.Helper()
+	ctx := t.Context()
+	archive, err := db.OpenReadOnly(ctx, path)
+	require.NoError(t, err)
+	defer archive.Close()
+	var count int
+	require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT count(*) FROM sessions").Scan(&count))
+	assert.Equal(t, sessions, count)
+	if !archive.HasFTS(ctx) {
+		return
+	}
+	var exists bool
+	require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='message_trigram_fts')").Scan(&exists))
+	assert.Equal(t, messageReady, exists)
+	if checkTools {
+		var state string
+		require.NoError(t, archive.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key='tool_substring_index_ready'").Scan(&state))
+		assert.Equal(t, "1:ready", state)
+	}
 }
 
 // A live sync that holds a fork for retry fails, and the result the daemon

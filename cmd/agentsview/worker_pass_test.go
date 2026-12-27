@@ -1682,3 +1682,37 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 		assert.Equal(t, rebuilt, indexed[i])
 	}
 }
+
+func TestWorkerQueuesFirstSyncIndexes(t *testing.T) {
+	for _, killed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("killed=%t", killed), func(t *testing.T) {
+			ctx := t.Context()
+			cfg := testConfigWithClaudeFixture(t)
+			database, lock := openTestWriteDB(t, cfg)
+			if !database.HasFTS(ctx) {
+				t.Skip("requires FTS5")
+			}
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{})
+			defer engine.Close()
+			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+				var out bytes.Buffer
+				require.NoError(t, runSyncWorkerContext(ctx, cfg, req, &out))
+				if killed {
+					return workerResult{}, errors.New("worker killed")
+				}
+				return decodeSingleResult(t, &out), nil
+			})
+			defer restore()
+			_, err := workerWritePassLocked(ctx, ctx, cfg, engine, database, lock, "sync", nil)
+			if killed {
+				require.ErrorContains(t, err, "worker killed")
+			} else {
+				require.NoError(t, err)
+			}
+			assert.True(t, database.SearchRepairPending())
+			assertSyncIndexes(t, cfg.DBPath, 3, false, false)
+			require.NoError(t, database.RepairMessageFTS(ctx))
+			assertSyncIndexes(t, cfg.DBPath, 3, true, true)
+		})
+	}
+}
