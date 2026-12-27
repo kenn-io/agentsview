@@ -86,6 +86,24 @@ func TestReconcileProviderHistoryForgeCompaction(t *testing.T) {
 			fresh: []db.Message{user("p1"), {Role: "system", Content: "s1", IsSystem: true, IsCompactBoundary: true}, reply("a2", 20)},
 			want:  []string{"p1", "a1", "s1", "a2"}, output: 30,
 		},
+		{
+			name:  "full compaction followed by repeated prompt keeps evicted reply",
+			prior: []db.Message{user("p1"), reply("a1", 10), user("continue"), reply("a2", 20)},
+			fresh: []db.Message{user("p1"), summary("s1", 30), user("continue"), reply("a3", 40)},
+			want:  []string{"p1", "a1", "continue", "a2", "s1", "continue", "a3"}, output: 70,
+		},
+		{
+			name:  "compaction and later reply rewind between syncs",
+			prior: []db.Message{user("p1"), reply("a1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3", 30)},
+			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3-rewound", 15)},
+			want:  []string{"p1", "a1", "s1", "p2", "a2", "p3", "a3-rewound"}, output: 45,
+		},
+		{
+			name:  "compaction removing attachment and later reply rewind between syncs",
+			prior: []db.Message{user("p1"), reply("a1", 10), user("p2"), user("file"), reply("a2", 20), user("p3"), reply("a3", 30)},
+			fresh: []db.Message{user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3-rewound", 15)},
+			want:  []string{"p1", "a1", "s1", "p2", "file", "a2", "p3", "a3-rewound"}, output: 45,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -156,6 +174,30 @@ func TestReconcileProviderHistoryForgeAttachmentAcrossTurnsAndRewind(t *testing.
 		&ingest.PriorSession{Messages: res.Candidate.Messages}, ingest.ContentOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "p3", "a3"}, contents(res.Candidate.Messages))
+
+	// Rewinding a later reply while s1 remains unchanged keeps user("file") on
+	// the earlier matched turn.
+	rewoundSameSummary := res.Candidate.Messages
+	for range 2 {
+		r, err := ingest.ReconcileProviderHistory(t.Context(),
+			candidate(user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p3"), reply("a3-rewound", 15)),
+			&ingest.PriorSession{Messages: rewoundSameSummary}, ingest.ContentOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "p3", "a3-rewound"}, contents(r.Candidate.Messages))
+		rewoundSameSummary = r.Candidate.Messages
+	}
+
+	// Rewinding both the later prompt and reply while s1 remains unchanged keeps
+	// user("file") without resurrecting the rewound prompt p3.
+	rewoundTurn := res.Candidate.Messages
+	for range 2 {
+		r, err := ingest.ReconcileProviderHistory(t.Context(),
+			candidate(user("p1"), summary("s1", 10), user("p2"), reply("a2", 20), user("p4"), reply("a4", 25)),
+			&ingest.PriorSession{Messages: rewoundTurn}, ingest.ContentOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"p1", "a1", "s1", "p2", "file", "a2", "p4", "a4"}, contents(r.Candidate.Messages))
+		rewoundTurn = r.Candidate.Messages
+	}
 
 	// A second compaction evicting a2 still preserves user("file") ahead of s2.
 	res, err = ingest.ReconcileProviderHistory(t.Context(),

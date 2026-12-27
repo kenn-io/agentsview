@@ -180,33 +180,52 @@ func lastCompactBoundary(messages []db.Message) int {
 
 // forgeTailStart returns where the rows that Forge kept behind its last
 // summary begin in the archive, or len(stored) when it kept none of them.
+// It prefers a complete suffix match, and falls back to the longest matching
+// prefix containing at least one assistant reply when a later tail reply was
+// rewound between syncs.
 func forgeTailStart(stored, tail []db.Message, usageOnly bool) int {
 	if usageOnly || isUsageOnlyForgeRows(stored) {
 		tail = slices.DeleteFunc(slices.Clone(tail), func(m db.Message) bool { return m.Role != "assistant" })
 	}
+	if len(tail) == 0 {
+		return len(stored)
+	}
+	bestStart, bestMatched := len(stored), 0
 	for start := range stored {
-		if len(tail) == 0 || !sameForgeRow(stored[start], tail[0], usageOnly) {
+		if !sameForgeRow(stored[start], tail[0], usageOnly) {
 			continue
 		}
-		at := 0
-		complete := !slices.ContainsFunc(stored[start:], func(m db.Message) bool {
+		at, replies := 0, 0
+		complete := true
+		for _, m := range stored[start:] {
 			if at < len(tail) && sameForgeRow(m, tail[at], usageOnly) {
+				if m.Role == "assistant" {
+					replies++
+				}
 				at++
-				return false
+				continue
 			}
 			// Compacting also removes attachments, which Forge stores as
-			// prompts, from the tail.
-			return m.Role != "user"
-		})
+			// non-empty prompts, from the tail.
+			if m.Role != "user" || m.IsCompactBoundary || m.Content == "" {
+				complete = false
+				break
+			}
+		}
 		if complete {
 			return start
 		}
+		if replies > 0 && at >= bestMatched {
+			bestStart, bestMatched = start, at
+		}
 	}
-	return len(stored)
+	return bestStart
 }
 
 // mergeForgeTail keeps archived user attachments that compaction removed from
 // the surviving tail while taking fresh content for every matched row.
+// Unmatched user rows are flushed only before a later matched row so a rewound
+// turn keeps earlier preserved attachments without resurrecting rewound prompts.
 func mergeForgeTail(
 	keptTail, freshTail []db.Message, session db.Session, options ContentOptions,
 ) []db.Message {
@@ -215,17 +234,20 @@ func mergeForgeTail(
 	}
 	_, matchTail := db.ProjectSessionForStoragePolicy(session, freshTail, options.ArchiveContent)
 	merged := make([]db.Message, 0, len(keptTail)+len(freshTail))
+	var pending []db.Message
 	at := 0
 	for _, m := range keptTail {
 		if at < len(matchTail) && sameForgeRow(m, matchTail[at], false) {
+			merged = append(merged, pending...)
+			pending = pending[:0]
 			merged = append(merged, freshTail[at])
 			at++
 			continue
 		}
 		if m.Role != "user" || m.IsCompactBoundary || m.Content == "" {
-			return freshTail
+			break
 		}
-		merged = append(merged, m)
+		pending = append(pending, m)
 	}
 	if at == 0 {
 		return freshTail
