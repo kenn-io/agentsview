@@ -560,13 +560,13 @@ func (v *liveVectorServing) TurnOff(ctx context.Context) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.setup.Busy || v.paused {
-		return vector.ErrBuildRunning
+		return fmt.Errorf("%w: wait for search setup or the server switch to finish", vector.ErrBuildRunning)
 	}
 	if v.cfg.DeploymentEmbeddings != nil {
 		return fmt.Errorf("%w: search by meaning can't be turned off because the deployment sets its embeddings provider", vector.ErrInvalidBuildRequest)
 	}
 	if err := v.cfg.SetVectorDisabled(true); err != nil {
-		return err
+		return setupRequestError(err)
 	}
 	cfg, err := v.reload()
 	if err != nil {

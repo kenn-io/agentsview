@@ -789,7 +789,9 @@ func TestTurnOffSaveFailureKeepsSearchOn(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, owner.Close()) })
 	writeTestConfig(t, dir, "[vector\n")
-	require.Error(t, owner.TurnOff(t.Context()))
+	err = owner.TurnOff(t.Context())
+	require.ErrorIs(t, err, vector.ErrInvalidBuildRequest)
+	assert.ErrorIs(t, err, config.ErrInvalidVectorSetup)
 	assert.True(t, database.HasSemantic())
 	assert.NotNil(t, owner.Manager(""))
 }
@@ -1370,7 +1372,9 @@ func TestLiveEmbeddingsSetupProgress(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, status.Busy)
 	assert.False(t, status.CanTurnOff)
-	require.ErrorIs(t, owner.TurnOff(t.Context()), vector.ErrBuildRunning)
+	err = owner.TurnOff(t.Context())
+	require.ErrorIs(t, err, vector.ErrBuildRunning)
+	assert.ErrorContains(t, err, "wait for search setup or the server switch to finish")
 	assert.EqualValues(t, 100, status.DownloadedBytes)
 }
 
