@@ -177,7 +177,7 @@ func TestCodeWhaleUpgradeFillsToolResultBeforePromptCheckpoint(t *testing.T) {
 	writeCodeWhaleSession(t, dir, first, codeWhaleText("assistant", "In the sun."), dig)
 	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
 
-	// Simulate an older pre-285 archive where the checkpoint was saved as a
+	// Simulate an older pre-286 archive where the checkpoint was saved as a
 	// user prompt after an unfinished tool call.
 	storedSession, err := env.db.GetSessionFull(t.Context(), id)
 	require.NoError(t, err)

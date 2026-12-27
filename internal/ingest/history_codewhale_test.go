@@ -78,35 +78,35 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 		},
 		{
 			name:             "an archived reply omitted from copies repeats at the same ordinal in older archive",
-			priorDataVersion: 284,
+			priorDataVersion: 285,
 			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
 			fresh:            []db.Message{user("p1"), note("n1"), user("p3"), reply("Done.")},
 			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("Done.")},
 		},
 		{
 			name:             "an archived reply omitted from copies repeats at the same ordinal in current archive",
-			priorDataVersion: 285,
+			priorDataVersion: 286,
 			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
 			fresh:            []db.Message{user("p1"), note("n1"), user("p3"), reply("Done.")},
 			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("Done.")},
 		},
 		{
 			name:             "an archived reply omitted from copies repeats at a later ordinal in older archive",
-			priorDataVersion: 284,
+			priorDataVersion: 285,
 			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
 			fresh:            []db.Message{user("p1"), note("n1"), user("p3"), reply("a3"), user("p4"), reply("Done.")},
 			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("a3"), user("p4"), reply("Done.")},
 		},
 		{
 			name:             "an archived reply omitted from copies repeats after a new summary",
-			priorDataVersion: 285,
+			priorDataVersion: 286,
 			prior:            []db.Message{user("p1"), reply("a1"), note("n1"), user("p2"), reply("Done.")},
 			fresh:            []db.Message{user("p1"), note("n2"), user("p3"), reply("Done.")},
 			want:             []db.Message{user("p1"), reply("a1"), note("n1"), user("p2"), reply("Done."), note("n2"), user("p3"), reply("Done.")},
 		},
 		{
 			name:             "earlier prompt repeating after a later matched turn in the same segment",
-			priorDataVersion: 285,
+			priorDataVersion: 286,
 			prior:            []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2")},
 			fresh:            []db.Message{user("p1"), user("p2"), reply("a2"), user("continue"), reply("a3"), note("n1"), user("p3")},
 			want:             []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2"), user("continue"), reply("a3"), note("n1"), user("p3")},
@@ -114,7 +114,7 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 		},
 		{
 			name:             "earlier prompt and reply repeating after an unsynced reply",
-			priorDataVersion: 285,
+			priorDataVersion: 286,
 			prior:            []db.Message{user("p1"), user("continue"), reply("Done."), user("p2")},
 			fresh:            []db.Message{user("p1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n1"), user("p3")},
 			want:             []db.Message{user("p1"), user("continue"), reply("Done."), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n1"), user("p3")},
@@ -122,7 +122,7 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 		},
 		{
 			name:             "earlier prompt repeated with new reply when later turns are omitted",
-			priorDataVersion: 285,
+			priorDataVersion: 286,
 			prior:            []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2")},
 			fresh:            []db.Message{user("p1"), user("continue"), reply("a3"), note("n1"), user("p3")},
 			want:             []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2"), user("continue"), reply("a3"), note("n1"), user("p3")},
@@ -130,7 +130,7 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 		},
 		{
 			name:             "successive summaries repeating earlier prompt and reply after matched turn",
-			priorDataVersion: 285,
+			priorDataVersion: 286,
 			prior:            []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2")},
 			fresh:            []db.Message{user("p1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n2"), user("p3")},
 			want:             []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n2"), user("p3")},
@@ -138,7 +138,7 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 		},
 		{
 			name:             "successive summaries repeating earlier prompt and reply when current segment is omitted",
-			priorDataVersion: 285,
+			priorDataVersion: 286,
 			prior:            []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2")},
 			fresh:            []db.Message{user("continue"), reply("Done."), note("n2"), user("p3")},
 			want:             []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n2"), user("p3")},
@@ -146,7 +146,7 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 		},
 		{
 			name:             "successive summaries repeating earlier prompt before a new turn when current segment is omitted",
-			priorDataVersion: 285,
+			priorDataVersion: 286,
 			prior:            []db.Message{user("p1"), user("continue"), reply("a1"), note("n1"), user("p2"), reply("a2")},
 			fresh:            []db.Message{user("continue"), user("p3"), reply("a4"), note("n2"), user("p4")},
 			want:             []db.Message{user("p1"), user("continue"), reply("a1"), note("n1"), user("p2"), reply("a2"), user("continue"), user("p3"), reply("a4"), note("n2"), user("p4")},
@@ -154,14 +154,14 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 		},
 		{
 			name:             "checkpoint that an older version stored as a prompt",
-			priorDataVersion: 284,
+			priorDataVersion: 285,
 			prior:            []db.Message{user("p1"), user("n1\n" + parser.CodeWhaleCheckpointMark), reply("a2")},
 			fresh:            []db.Message{user("p1"), note("n1"), reply("a2"), user("p3")},
 			want:             []db.Message{user("p1"), note("n1"), reply("a2"), user("p3")},
 		},
 		{
 			name:             "older archive with prompt checkpoint fills missing tool output and preserves history and undo",
-			priorDataVersion: 284,
+			priorDataVersion: 285,
 			prior:            []db.Message{user("p1"), reply("a1"), call("dig", ""), user("n1\n" + parser.CodeWhaleCheckpointMark), user("p2"), reply("a2")},
 			fresh:            []db.Message{user("p1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
 			want:             []db.Message{user("p1"), reply("a1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
@@ -169,7 +169,7 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 		},
 		{
 			name:             "known checkpoint with only pre-earlier-checkpoint copies stays idempotent",
-			priorDataVersion: 285,
+			priorDataVersion: 286,
 			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3"), reply("a3"), note("n2"), user("p4")},
 			fresh:            []db.Message{user("p1"), user("p2"), note("n2"), user("p4"), reply("a4")},
 			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3"), reply("a3"), note("n2"), user("p4"), reply("a4")},
@@ -205,7 +205,7 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 					assert.Equal(t, tc.wantUserCount, result.Candidate.Session.UserMessageCount)
 				}
 				prior = result.Candidate.Messages
-				priorVersion = 285
+				priorVersion = 286
 			}
 		})
 	}

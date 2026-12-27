@@ -614,6 +614,9 @@ func (e *Engine) processProviderFile(
 	if file.ProviderSource != nil && !file.ProviderProcess && !usesProvider {
 		return processResult{}, false
 	}
+	if e.longerCopyKept(file) {
+		return processResult{skip: true, noCacheSkip: true}, true
+	}
 	e.discardStaleSQLiteProviderSource(&file)
 	if file.ProviderSource != nil {
 		sqliteContainerResultPath = providerDiscoveredPath(*file.ProviderSource)

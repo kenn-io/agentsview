@@ -1221,7 +1221,7 @@ func TestSyncWorkerAcquiresWriteLockWhenDaemonYielded(t *testing.T) {
 	t.Cleanup(func() { RemoveDaemonRuntime(dataDir) })
 
 	// The daemon lives but has yielded: writer closed, write lock free.
-	database, lock, err := openWorkerWriteDB(t.Context(), cfg, false, nil)
+	database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 	require.NoError(t, err,
 		"worker must acquire while a yielded daemon still lives")
 	closeWriteDB(database, lock)
@@ -1237,7 +1237,7 @@ func TestSyncWorkerTeardownKeepsWriteOwnerLockWhenCloseFails(t *testing.T) {
 	defer restore()
 	_, cfg := writeDBConfigForTest(t)
 
-	database, lock, err := openWorkerWriteDB(t.Context(), cfg, false, nil)
+	database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 	require.NoError(t, err)
 
 	rows, err := database.Reader().Query(t.Context(), "SELECT 1")
@@ -1263,7 +1263,7 @@ func TestSyncWorkerRefusedWhenDaemonHoldsWriteLock(t *testing.T) {
 	t.Cleanup(func() { RemoveDaemonRuntime(dataDir) })
 	holdWriteOwnerLockForTest(t, dataDir) // daemon has NOT yielded the flock
 
-	_, _, err = openWorkerWriteDB(t.Context(), cfg, false, nil)
+	_, _, err = openWorkerWriteDB(t.Context(), cfg, nil)
 	require.Error(t, err,
 		"worker must be refused while the daemon still holds the write lock")
 	assert.ErrorContains(t, err, "write lock")
@@ -1680,5 +1680,48 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 		rebuilt, err := database.SearchContent(ctx, filter)
 		require.NoError(t, err)
 		assert.Equal(t, rebuilt, indexed[i])
+	}
+}
+
+func TestWorkerQueuesFirstSyncIndexes(t *testing.T) {
+	for _, killed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("killed=%t", killed), func(t *testing.T) {
+			ctx := t.Context()
+			cfg := testConfigWithClaudeFixture(t)
+			database, lock := openTestWriteDB(t, cfg)
+			if !syncTestHasFTS5(t, database) {
+				t.Skip("requires FTS5")
+			}
+			engine := sync.NewEngine(ctx, database, sync.EngineConfig{})
+			defer engine.Close()
+			if !killed {
+				// Exercise a normal sync after startup found no sessions.
+				engine.RecordStartupReconciled(sync.SyncStats{}, nil)
+			}
+			restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
+				var out bytes.Buffer
+				require.NoError(t, runSyncWorkerContext(ctx, cfg, req, &out))
+				if killed {
+					return workerResult{}, errors.New("worker killed")
+				}
+				return decodeSingleResult(t, &out), nil
+			})
+			defer restore()
+			_, err := workerWritePassLocked(ctx, ctx, cfg, engine, database, lock, "sync", nil)
+			if killed {
+				require.ErrorContains(t, err, "worker killed")
+			} else {
+				require.NoError(t, err)
+				for _, mode := range []string{"sync", "audit"} {
+					_, err = workerWritePassLocked(ctx, ctx, cfg, engine, database, lock, mode, nil)
+					require.NoError(t, err)
+					assertSyncIndexes(t, cfg.DBPath, 3, false, false)
+				}
+			}
+			assert.True(t, database.SearchRepairPending())
+			assertSyncIndexes(t, cfg.DBPath, 3, false, false)
+			require.NoError(t, database.RepairMessageFTS(ctx))
+			assertSyncIndexes(t, cfg.DBPath, 3, true, true)
+		})
 	}
 }

@@ -840,7 +840,7 @@ func forEachWindsurfRecordFromReader(
 	ctx context.Context, reader io.Reader, fallbackSessionID string,
 	yield func(windsurfSessionRecord) error,
 ) error {
-	dec := jsontext.NewDecoder(reader)
+	dec := jsontext.NewDecoder(reader, jsontext.AllowInvalidUTF8(true))
 	delim, err := dec.ReadToken()
 	if err != nil {
 		return fmt.Errorf("parse windsurf chatdata: %w", err)
@@ -890,7 +890,7 @@ func forEachWindsurfRecordFromReader(
 	if session.SessionID == "" {
 		session.SessionID = fallbackSessionID
 	}
-	payload, err := json.Marshal(session)
+	payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
 	if err != nil {
 		return err
 	}
@@ -931,7 +931,7 @@ func decodeWindsurfTabs(
 			observeStreamingRetainedBytes(ctx, -decodedRetained)
 			continue
 		}
-		payload, err := json.Marshal(session)
+		payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			observeStreamingRetainedBytes(ctx, -decodedRetained)
 			return err
@@ -1062,13 +1062,13 @@ func windsurfRecordsFromValue(
 	fallbackSessionID string,
 ) ([]windsurfSessionRecord, error) {
 	var session vscodeCopilotSession
-	if err := json.Unmarshal(data, &session); err == nil &&
+	if err := json.Unmarshal(data, &session, jsontext.AllowInvalidUTF8(true)); err == nil &&
 		len(session.Requests) > 0 {
 		id := session.SessionID
 		if id == "" {
 			id = fallbackSessionID
 			session.SessionID = id
-			payload, err := json.Marshal(session)
+			payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
 			if err != nil {
 				return nil, err
 			}
@@ -1081,7 +1081,7 @@ func windsurfRecordsFromValue(
 	}
 
 	var chatData windsurfChatData
-	if err := json.Unmarshal(data, &chatData); err != nil {
+	if err := json.Unmarshal(data, &chatData, jsontext.AllowInvalidUTF8(true)); err != nil {
 		return nil, fmt.Errorf("parse windsurf chatdata: %w", err)
 	}
 	records := make([]windsurfSessionRecord, 0, len(chatData.Tabs))
@@ -1090,7 +1090,7 @@ func windsurfRecordsFromValue(
 		if !ok {
 			continue
 		}
-		payload, err := json.Marshal(session)
+		payload, err := json.Marshal(session, jsontext.AllowInvalidUTF8(true))
 		if err != nil {
 			return nil, err
 		}
@@ -1132,7 +1132,7 @@ type windsurfBubbleType string
 
 func (t *windsurfBubbleType) UnmarshalJSON(data []byte) error {
 	var value string
-	if err := json.Unmarshal(data, &value); err == nil {
+	if err := json.Unmarshal(data, &value, jsontext.AllowInvalidUTF8(true)); err == nil {
 		*t = windsurfBubbleType(value)
 		return nil
 	}

@@ -199,7 +199,7 @@ func (p *codexProvider) SourceForReconciliation(
 	if err := ctx.Err(); err != nil {
 		return SourceRef{}, false, err
 	}
-	path = codexCurrentRolloutPath(path)
+	path = CodexCurrentRolloutPath(path)
 	for _, root := range p.sources.roots {
 		source, ok := p.sources.sourceRef(root, path, true)
 		if !ok {
@@ -269,7 +269,7 @@ func (p *codexProvider) RawCaptureSourcesForChangedPath(
 		filepath.Base(req.Path) == CodexSessionIndexFilename {
 		return nil, nil
 	}
-	req.Path = codexCurrentRolloutPath(req.Path)
+	req.Path = CodexCurrentRolloutPath(req.Path)
 	roots := p.sources.roots
 	if req.WatchRoot != "" {
 		roots = nil
@@ -1397,7 +1397,7 @@ func (s codexSourceSet) SourcesForChangedPath(
 		return s.sourcesForIndexPath(ctx, req.Path)
 	}
 	compressed := isCompressedCodexRolloutPath(req.Path)
-	req.Path = codexCurrentRolloutPath(req.Path)
+	req.Path = CodexCurrentRolloutPath(req.Path)
 	for _, root := range s.roots {
 		source, ok := s.sourceRef(root, req.Path, true)
 		if !ok {
@@ -1434,7 +1434,7 @@ func (s codexSourceSet) FindSource(
 		if path == "" {
 			continue
 		}
-		path = codexCurrentRolloutPath(path)
+		path = CodexCurrentRolloutPath(path)
 		for _, root := range s.roots {
 			if source, ok := s.sourceRef(root, path, true); ok {
 				if !req.RequireFreshSource || req.PreferStoredSource {
@@ -1498,10 +1498,10 @@ func (s codexSourceSet) Fingerprint(
 func (s codexSourceSet) pathFromSource(source SourceRef) (string, bool) {
 	switch src := source.Opaque.(type) {
 	case codexSource:
-		return codexCurrentRolloutPath(src.Path), src.Path != ""
+		return CodexCurrentRolloutPath(src.Path), src.Path != ""
 	case *codexSource:
 		if src != nil && src.Path != "" {
-			return codexCurrentRolloutPath(src.Path), true
+			return CodexCurrentRolloutPath(src.Path), true
 		}
 	case MaterializedFileSource:
 		return src.Path, src.Path != ""
@@ -1511,7 +1511,7 @@ func (s codexSourceSet) pathFromSource(source SourceRef) (string, bool) {
 		source.FingerprintKey,
 		source.Key,
 	} {
-		candidate = codexCurrentRolloutPath(candidate)
+		candidate = CodexCurrentRolloutPath(candidate)
 		for _, root := range s.roots {
 			if ref, ok := s.sourceRef(root, candidate, true); ok {
 				src := ref.Opaque.(codexSource)
