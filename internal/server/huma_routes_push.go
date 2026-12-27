@@ -21,10 +21,6 @@ import (
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
-// pushProgressLogInterval bounds how often the daemon-side push handlers log
-// progress to debug.log. A package var so tests can shrink it.
-var pushProgressLogInterval = 15 * time.Second
-
 // pushProgressStreamInterval bounds how often a push handler forwards progress
 // reports onto its SSE stream: the session loop reports per session, which
 // would otherwise emit one event per row. A package var so tests can shrink it.
@@ -40,35 +36,6 @@ func newPushProgressStreamSender[P any](send func(P)) func(P) {
 		}
 		last = time.Now()
 		send(p)
-	}
-}
-
-// newReplicaPushProgressLogger returns an onProgress callback that logs
-// replica push progress at most once per pushProgressLogInterval, phase-aware
-// so the vector phase is distinguishable from the session phase. name is the
-// backend's CLI verb, e.g. "pg".
-func newReplicaPushProgressLogger(name string) func(storage.PushProgress) {
-	var last time.Time
-	return func(p storage.PushProgress) {
-		if time.Since(last) < pushProgressLogInterval {
-			return
-		}
-		last = time.Now()
-		switch p.Phase {
-		case "preparing":
-			if p.SessionsTotal == 0 {
-				log.Printf("%s push: preparing (sync state, metadata, fingerprints)", name)
-				return
-			}
-			log.Printf("%s push: preparing %d/%d session(s)",
-				name, p.SessionsDone, p.SessionsTotal)
-		case "vectors":
-			log.Printf("%s push: vectors %d/%d session(s) scanned, %d chunks",
-				name, p.VectorSessionsDone, p.VectorSessionsTotal, p.VectorChunksPushed)
-		default:
-			log.Printf("%s push: %d/%d session(s), %d messages",
-				name, p.SessionsDone, p.SessionsTotal, p.MessagesDone)
-		}
 	}
 }
 
@@ -262,18 +229,27 @@ func (s *Server) replicaPushVectorSource(
 }
 
 // replicaPushTarget resolves the target a replica push writes to: the one in
-// the request, else the daemon's own default configured target.
+// the request, else the daemon's own default configured target. Project filters
+// in the request replace the ones configured for that target, as the CLI's
+// flags do.
 func (s *Server) replicaPushTarget(
 	replica storage.Replica, req daemonPushRequest,
-) (storage.ReplicaTarget, error) {
+) (storage.ConfiguredReplica, error) {
+	requested := storage.ConfiguredReplica{
+		Projects: req.Projects, ExcludeProjects: req.ExcludeProjects,
+	}
 	if req.Replica != nil {
-		return req.Replica.target(), nil
+		requested.Target = req.Replica.target()
+		return requested, nil
 	}
-	target, err := storage.DefaultTarget(replica, s.cfg)
+	configured, err := storage.DefaultTarget(replica, s.cfg)
 	if err != nil {
-		return storage.ReplicaTarget{}, err
+		return storage.ConfiguredReplica{}, err
 	}
-	return target.Target, nil
+	if len(req.Projects) > 0 || len(req.ExcludeProjects) > 0 {
+		configured.Projects, configured.ExcludeProjects = req.Projects, req.ExcludeProjects
+	}
+	return configured, nil
 }
 
 func (req daemonPushRequest) validateArchiveCopyScope() error {
@@ -669,10 +645,11 @@ func (s *Server) humaReplicaPush(
 	if local.WriterClosed() {
 		return nil, writerClosedError(s.archiveStale())
 	}
-	target, err := s.replicaPushTarget(replica, in.Body)
+	configured, err := s.replicaPushTarget(replica, in.Body)
 	if err != nil {
 		return nil, apiError(http.StatusBadRequest, err.Error())
 	}
+	target := configured.Target
 	if target.URL == "" {
 		return nil, apiError(http.StatusBadRequest, name+" push: url not configured")
 	}
@@ -688,12 +665,17 @@ func (s *Server) humaReplicaPush(
 	engine := s.syncEngineForLocal(ctx, local)
 	vectorSource := s.replicaPushVectorSource(target, in.Body.NoVectors)
 	body := in.Body
+	syncStateTarget, migrateLegacy := body.SyncStateTarget, body.MigrateLegacySyncState
+	if body.Replica == nil && syncStateTarget == "" {
+		// Share the watermarks with the CLI's pushes to the same target.
+		syncStateTarget, migrateLegacy = configured.SyncStateTarget(), configured.MigrateLegacySyncState()
+	}
 	return &huma.StreamResponse{Body: func(hctx huma.Context) {
 		runPushStream(hctx, func(
 			streamProgress, streamPhase func(storage.PushProgress),
 		) (storage.PushResult, error) {
 			onProgress := composePushProgress(
-				newReplicaPushProgressLogger(name), streamProgress,
+				archivepush.NewProgressLogger(name), streamProgress,
 			)
 			reportPhase := func(phase string) {
 				logPushPhase(name, phase)
@@ -707,10 +689,10 @@ func (s *Server) humaReplicaPush(
 			session := &archivepush.ReplicaSession{
 				Connect: func(c context.Context) (storage.Pusher, error) {
 					return replica.NewPusher(c, target, local, storage.PusherOptions{
-						Projects:               body.Projects,
-						ExcludeProjects:        body.ExcludeProjects,
-						SyncStateTarget:        body.SyncStateTarget,
-						MigrateLegacySyncState: body.MigrateLegacySyncState,
+						Projects:               configured.Projects,
+						ExcludeProjects:        configured.ExcludeProjects,
+						SyncStateTarget:        syncStateTarget,
+						MigrateLegacySyncState: migrateLegacy,
 						VectorSource:           vectorSource,
 					})
 				},

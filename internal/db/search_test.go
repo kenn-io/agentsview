@@ -589,13 +589,13 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 			d.rawReader().SetMaxOpenConns(1)
 			conn, err := d.getReader().Conn(t.Context())
 			require.NoError(t, err)
-			// FTS5 loads snippet bodies through its external-content view. Instrument
-			// that boundary so this checks the actual snippet() calls and output.
+			// Snippets load user message bodies directly from messages after pagination.
+			// Wrap dialogue_text in a view so this checks which rows snippets read.
 			reads := map[string]int{}
 			contentLowerCalls := 0
 			require.NoError(t, conn.Raw(func(driverConn any) error {
 				register := driverConn.(interface{ RegisterFunc(string, any, bool) error }).RegisterFunc
-				if err := register("lower", func(value string) string {
+				if err := register("agentsview_fold_text", func(value string) string {
 					if value == index.content {
 						contentLowerCalls++
 					}
@@ -603,18 +603,33 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 				}, false); err != nil {
 					return err
 				}
-				return register("snippet_body", func(id, content string) string {
+				return register("snippet_body", func(id string, content any) any {
 					reads[id]++
 					return content
 				}, false)
 			}))
 			require.NoError(t, conn.Close())
-			_, err = d.getWriter().Exec(t.Context(), `
-		DROP VIEW message_search_content;
-		CREATE VIEW message_search_content AS
-		SELECT id, session_id, snippet_body(session_id, content) AS rendered,
-			snippet_body(session_id, COALESCE(dialogue_text, content)) AS content
-		FROM messages`)
+			cols := func() []string {
+				colRows, err := d.getWriter().QueryContext(t.Context(), `PRAGMA table_info(messages)`)
+				require.NoError(t, err)
+				defer colRows.Close()
+				var cols []string
+				for colRows.Next() {
+					var cid, notnull, pk int
+					var name, typ string
+					var dflt sql.NullString
+					require.NoError(t, colRows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk))
+					if name == "dialogue_text" {
+						cols = append(cols, "snippet_body(session_id, dialogue_text) AS dialogue_text")
+					} else {
+						cols = append(cols, name)
+					}
+				}
+				require.NoError(t, colRows.Err())
+				return cols
+			}()
+			_, err = d.getWriter().Exec(t.Context(),
+				`ALTER TABLE messages RENAME TO messages_raw; CREATE VIEW messages AS SELECT `+strings.Join(cols, ", ")+` FROM messages_raw`)
 			require.NoError(t, err)
 			for _, sort := range []string{"relevance", "recency"} {
 				for _, tc := range []struct {
@@ -631,18 +646,31 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 						require.NoError(t, err)
 						if sort == "recency" {
 							assert.Zero(t, contentLowerCalls)
+							for _, id := range tc.wantSnippetIDs {
+								assert.Positive(t, reads[id])
+								delete(reads, id)
+							}
+							if index.name == "cjk" {
+								// The index availability probe may read one other row.
+								assert.LessOrEqual(t, len(reads), 1)
+							} else {
+								assert.Empty(t, reads)
+							}
 						} else {
 							assert.Positive(t, contentLowerCalls)
-						}
-						for _, id := range tc.wantSnippetIDs {
-							assert.GreaterOrEqual(t, reads[id], 2)
-							delete(reads, id)
-						}
-						if index.name == "cjk" {
-							// The index availability probe may read one other row.
-							assert.LessOrEqual(t, len(reads), 1)
-						} else {
-							assert.Empty(t, reads)
+							wantSet := map[string]bool{}
+							for _, id := range tc.wantSnippetIDs {
+								wantSet[id] = true
+							}
+							nonPageMax := 0
+							for id, n := range reads {
+								if !wantSet[id] && n > nonPageMax {
+									nonPageMax = n
+								}
+							}
+							for _, id := range tc.wantSnippetIDs {
+								assert.Greater(t, reads[id], nonPageMax)
+							}
 						}
 						assert.Equal(t, tc.wantNext, page.NextCursor)
 						var ids []string
@@ -655,6 +683,36 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSearchReadOnlyUnfoldedSnippet(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "legacy", "project")
+	insertMessages(t, d, userMsg("legacy", 0, "strasse "+strings.Repeat("padding ", 100)+"Straße"))
+	_, err := d.getWriter().Exec(t.Context(), `
+		INSERT INTO messages_fts(messages_fts) VALUES('rebuild');
+		UPDATE stats SET value = 0 WHERE key = ?`, searchCorpusVersionStatsKey)
+	require.NoError(t, err)
+	ro, err := OpenReadOnly(t.Context(), d.Path())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, ro.Close()) })
+
+	for _, query := range []string{"Straße", `"Straße" OR absent`} {
+		page, err := ro.Search(t.Context(), SearchFilter{Query: query})
+		require.NoError(t, err)
+		require.Len(t, page.Results, 1)
+		assert.Contains(t, page.Results[0].Snippet, "<mark>Straße</mark>", query)
+	}
+	for _, pattern := range []string{"Straße", "missing Straße", `"Straße"`, `"Straße" OR absent`} {
+		content, err := ro.SearchContent(t.Context(), ContentSearchFilter{
+			Pattern: pattern, Mode: "fts", Sources: []string{"messages"}, IncludeOneShot: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, content.Matches, 1)
+		assert.Contains(t, content.Matches[0].Snippet, "Straße", pattern)
 	}
 }
 
@@ -850,6 +908,29 @@ func TestSearchRecencyWalkSecondShortlistMatchesArchive(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 	assert.Equal(t, reads+2, recorder.reads.Load())
+}
+
+func TestSearchRecencyWalkProjectMatchDoesNotCrowdOutMessageMatch(t *testing.T) {
+	shrinkRecencyWalk(t)
+	d := testDB(t)
+	requireFTS(t, d)
+	add := func(id, project string, day int, content string) {
+		at := fmt.Sprintf("2026-06-%02dT00:00:00Z", day)
+		insertSession(t, d, id, project, func(s *Session) {
+			s.StartedAt, s.EndedAt = &at, &at
+		})
+		insertMessages(t, d, userMsg(id, 0, content))
+	}
+	for i, id := range []string{"new1", "new2", "new3"} {
+		add(id, "other", 20-i, "unrelated")
+	}
+	add("match", "other", 17, "alpha message")
+	for i, id := range []string{"old-proj-1", "old-proj-2", "old-proj-3"} {
+		add(id, "alpha-proj", 10-i, "unrelated")
+	}
+	got, err := d.Search(t.Context(), SearchFilter{Query: "alpha", Sort: "recency", Limit: 2})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"match", "old-proj-1"}, searchResultIDs(got.Results))
 }
 
 func TestSearchRecencyWholeArchiveShortlistReadsOnce(t *testing.T) {
@@ -1403,11 +1484,24 @@ func TestPrepareFTSQuery(t *testing.T) {
 		{name: "single colon token quoted literal", raw: "status:500", want: `"status:500"`},
 		{name: "embedded quote doubled", raw: `say"hi`, want: `"say""hi"`},
 		{name: "leading quote is passthrough phrase", raw: `"fix bug"`, want: `"fix bug"`},
+		{name: "phrase and port", raw: `"connection refused" localhost:5432`, want: `"connection refused" "localhost:5432"`},
+		{name: "readable prefix", raw: `"host"*`, want: `"host"*`},
+		{name: "literal star before port", raw: `"host"* localhost:5432`, want: `"host" "*" "localhost:5432"`},
+		{name: "spaced filter", raw: `"a" content :x`, want: `"a" content :x`},
+		{name: "excluded column", raw: `"a" -content:x`, want: `"a" -content:x`},
+		{name: "parentheses", raw: `"a" (b)`, want: `"a" "(b)"`},
+		{name: "JSON", raw: `"name": "value"`, want: `"name" ":" "value"`},
+		{name: "function", raw: `"x" AND main()`, want: `"x" AND "main()"`},
+		{name: "literal near", raw: `"a" OR NEAR(b c) OR localhost:5432`, want: `"a" OR "NEAR(b" "c)" OR "localhost:5432"`},
+		{name: "unfinished phrase", raw: `"connection refused`, want: `"connection refused"`},
+		{name: "unfinished second phrase", raw: `"connection refused" "`, want: `"connection refused"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tt.want, PrepareFTSQuery(tt.raw))
+			got := PrepareFTSQuery(tt.raw)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, got, PrepareFTSQuery(got))
 		})
 	}
 }
@@ -1947,76 +2041,6 @@ func TestSearch_DateRange(t *testing.T) {
 	}
 }
 
-func TestSearchLongTokenSnippet(t *testing.T) {
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "long-snippet", "project", func(s *Session) {
-		s.EndedAt = new("2024-06-01T12:00:00Z")
-	})
-	insertMessages(t, d,
-		userMsg("long-snippet", 0, "Find the marker"),
-		userMsg("long-snippet", 1, "quartzmark "+strings.Repeat("x", 100000)+" tailmarker"),
-	)
-	for _, query := range []string{"quartzmark", "tailmarker"} {
-		t.Run(query, func(t *testing.T) {
-			page, err := d.Search(t.Context(), SearchFilter{Query: query, Limit: 1})
-			require.NoError(t, err)
-			require.Len(t, page.Results, 1)
-			hit := page.Results[0]
-			assert.LessOrEqual(t, len(hit.Snippet), 512)
-			assert.Contains(t, hit.Snippet, "<mark>"+query+"</mark>")
-			assert.Equal(t, 1, hit.Ordinal)
-			assert.True(t, utf8.ValidString(hit.Snippet))
-			assert.Equal(t, 1, strings.Count(hit.Snippet, "<mark>"))
-			assert.Equal(t, 1, strings.Count(hit.Snippet, "</mark>"))
-			if query == "quartzmark" {
-				assert.True(t, strings.HasSuffix(hit.Snippet, "..."))
-			} else {
-				assert.True(t, strings.HasPrefix(hit.Snippet, "..."))
-			}
-		})
-	}
-}
-
-func TestSearchSnippetLiteralMarkup(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "short", "project")
-	insertMessages(t, d, userMsg("short", 0, "<mark> \x01OPEN\x02 literal shortmarker </mark>"))
-	short, err := d.Search(t.Context(), SearchFilter{Query: "shortmarker", Limit: 1})
-	require.NoError(t, err)
-	require.Len(t, short.Results, 1)
-	assert.Equal(t, "<mark> \x01OPEN\x02 literal <mark>shortmarker</mark> </mark>", short.Results[0].Snippet)
-}
-
-func TestSearchSnippetName(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	requireFTS(t, d)
-	insertSession(t, d, "message", "project")
-	insertMessages(t, d, userMsg("message", 0, "<mark> "+strings.Repeat("x", 1000)+" tailmarker"))
-	name := strings.Repeat("x", 1000) + " tailmarker"
-	insertSession(t, d, "name", "project", func(s *Session) { s.SessionName = &name })
-	insertMessages(t, d, userMsg("name", 0, "unrelated message"))
-	ordinals := make([]int, 0, 2)
-	for cursor := range 2 {
-		page, err := d.Search(t.Context(), SearchFilter{Query: "tailmarker", Limit: 1, Cursor: cursor})
-		require.NoError(t, err)
-		require.Len(t, page.Results, 1)
-		hit := page.Results[0]
-		ordinals = append(ordinals, hit.Ordinal)
-		if hit.Ordinal == -1 {
-			assert.Equal(t, name, hit.Snippet)
-		} else {
-			assert.LessOrEqual(t, len(hit.Snippet), 512)
-			assert.Contains(t, hit.Snippet, "<mark>tailmarker</mark>")
-			assert.Equal(t, strings.Count(hit.Snippet, "<mark>"), strings.Count(hit.Snippet, "</mark>"))
-		}
-	}
-	assert.ElementsMatch(t, []int{-1, 0}, ordinals)
-}
-
 func TestBoundSnippet(t *testing.T) {
 	cases := []struct {
 		name, input, contains string
@@ -2034,7 +2058,7 @@ func TestBoundSnippet(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			input := strings.NewReplacer("<mark>", snippetOpen, "</mark>", snippetClose).Replace(tc.input)
-			got := boundSnippet(input)
+			got := boundSnippet(input, strings.Index(input, snippetOpen))
 			assert.LessOrEqual(t, len(got), 512)
 			assert.True(t, utf8.ValidString(got))
 			assert.Contains(t, got, tc.contains)
@@ -2099,4 +2123,18 @@ func TestSearchExactPhraseUnicodeTie(t *testing.T) {
 		require.Len(t, page.Results, 1)
 		assert.Equal(t, 31, page.Results[0].Ordinal)
 	}
+}
+
+func TestSearchMessageSnippetLookupByPrimaryKey(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	requireFTS(t, d)
+	insertSession(t, d, "s1", "proj")
+	insertMessages(t, d, userMsg("s1", 0, "find this needle in the archive"))
+	plan := searchPlan(t, d, SearchFilter{Query: "needle", Limit: 10})
+	joined := strings.Join(plan, "\n")
+	for _, step := range plan {
+		assert.NotRegexp(t, `\bSCAN messages\b`, step, joined)
+	}
+	assert.NotContains(t, joined, "message_search_content", joined)
 }

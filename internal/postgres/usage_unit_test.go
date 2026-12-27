@@ -282,7 +282,7 @@ func TestPGUsageAmountsPreserveSessionSummaryUsageEventTokens(t *testing.T) {
 		},
 	}})
 
-	inTok, outTok, _, _, cost, _, priceErr := pgDailyUsageAmounts(
+	inTok, outTok, _, _, cost, _, _, priceErr := pgDailyUsageAmounts(
 		pgDailyUsageScanRow{
 			usageSource:  "session",
 			model:        "gpt-5.4",
@@ -351,7 +351,7 @@ func TestPGDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resolver := pgPricingBandTestResolver()
-			_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 				messageOrdinal: tt.messageOrdinal,
 				usageSource:    tt.usageSource,
 				model:          "banded-model",
@@ -736,7 +736,7 @@ func TestPGUsageAmountsIncludeMessageReasoningTokens(t *testing.T) {
 			`"reasoning_tokens":500}`,
 	}
 
-	inTok, outTok, _, _, cost, _, err := pgDailyUsageAmounts(row, resolver)
+	inTok, outTok, _, _, cost, _, _, err := pgDailyUsageAmounts(row, resolver)
 	require.NoError(t, err)
 	assert.Equal(t, 1000, inTok)
 	assert.Zero(t, outTok)
@@ -771,7 +771,7 @@ func TestPGDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
 		},
 	})
 
-	_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider",
 		model:       "kimi-for-coding",
 		ts: sql.NullTime{
@@ -798,7 +798,7 @@ func TestPGDailyUsageAmountsPricesGPTReserveAsLuna(t *testing.T) {
 		Rates:        export.ModelRates{InputPerMTok: lunaCost},
 	}})
 
-	_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider",
 		model:       pricingpkg.GPTReserveModelName,
 		inputTokens: 1_000_000,
@@ -832,7 +832,7 @@ func TestPGDailyUsageAmountsPrefersExactCustomGPTReserve(t *testing.T) {
 		},
 	})
 
-	_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider",
 		model:       pricingpkg.GPTReserveModelName,
 		inputTokens: 1_000_000,
@@ -853,7 +853,7 @@ func TestPGDailyUsageAmountsPricesCodexAutoReviewAsLuna(t *testing.T) {
 		Rates:        export.ModelRates{InputPerMTok: lunaCost},
 	}})
 
-	_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider",
 		model:       pricingpkg.CodexAutoReviewModelName,
 		inputTokens: 1_000_000,
@@ -895,7 +895,7 @@ func TestPGDailyUsageAmountsPrefersExactCustomPrefixedCodexAutoReview(t *testing
 				},
 			})
 
-			_, _, _, _, cost, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 				usageSource: "provider",
 				model:       model,
 				inputTokens: 1_000_000,
@@ -925,9 +925,9 @@ func TestPGDailyUsageAmountsForwardsProviderToBilling(t *testing.T) {
 			inputTokens: 1_000_000,
 		}
 	}
-	_, _, _, _, positCost, _, err := pgDailyUsageAmounts(row("positai"), resolver)
+	_, _, _, _, positCost, _, _, err := pgDailyUsageAmounts(row("positai"), resolver)
 	require.NoError(t, err)
-	_, _, _, _, plainCost, _, err := pgDailyUsageAmounts(row("claude"), resolver)
+	_, _, _, _, plainCost, _, _, err := pgDailyUsageAmounts(row("claude"), resolver)
 	require.NoError(t, err)
 	assert.Equal(t, money.MustParseDollars("1.1"), positCost)
 	assert.Equal(t, money.MustParseDollars("1"), plainCost)
@@ -942,7 +942,7 @@ func TestPGDailyUsageAmountsUsesBilledRatesForReportedCacheSavings(t *testing.T)
 		},
 	}})
 
-	_, _, _, _, cost, savings, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
+	_, _, _, _, cost, savings, _, err := pgDailyUsageAmounts(pgDailyUsageScanRow{
 		usageSource: "provider", model: "posit-model", providerID: "positai",
 		inputTokens: 1_000_000, cacheReadInputTokens: 1_000_000,
 		cost:       sql.NullInt64{Int64: 77, Valid: true},

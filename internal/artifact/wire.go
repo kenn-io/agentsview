@@ -132,16 +132,18 @@ type checkpoint struct {
 }
 
 type manifest struct {
-	Version         int                  `json:"v"`
-	Origin          string               `json:"origin"`
-	NativeSessionID string               `json:"native_session_id"`
-	Session         manifestSession      `json:"session"`
-	SessionName     *string              `json:"session_name,omitempty"`
-	Segments        []string             `json:"segments"`
-	UsageEvents     []artifactUsageEvent `json:"usage_events,omitempty"`
-	RawSource       *RawSourceRef        `json:"raw_source,omitempty"`
-	DataVersion     int                  `json:"data_version"`
-	Generation      int                  `json:"generation"`
+	ExternalParentSessionID *string               `json:"external_parent_session_id,omitempty"`
+	SessionTotal            *db.SessionUsageTotal `json:"session_total,omitempty"`
+	Version                 int                   `json:"v"`
+	Origin                  string                `json:"origin"`
+	NativeSessionID         string                `json:"native_session_id"`
+	Session                 manifestSession       `json:"session"`
+	SessionName             *string               `json:"session_name,omitempty"`
+	Segments                []string              `json:"segments"`
+	UsageEvents             []artifactUsageEvent  `json:"usage_events,omitempty"`
+	RawSource               *RawSourceRef         `json:"raw_source,omitempty"`
+	DataVersion             int                   `json:"data_version"`
+	Generation              int                   `json:"generation"`
 	// Signal state persisted on the session row but absent from the wire
 	// Session above, which mirrors only db.Session's JSON-visible fields.
 	// Carried explicitly so an imported session keeps its tool-call, context,

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	gosync "sync"
 	"time"
 
 	"go.kenn.io/agentsview/internal/config"
@@ -115,6 +116,7 @@ func (e *Engine) resyncBuildLocked(
 			{Agent: string(parser.AgentOpenCode)},
 			{Agent: string(parser.AgentKilo)},
 			{Agent: string(parser.AgentMiMoCode)},
+			{Agent: string(parser.AgentZed)},
 			{
 				Agent: string(parser.AgentIcodemate),
 				KeepJSONLRows: !slices.Contains(
@@ -356,6 +358,9 @@ func (e *Engine) resyncBuildLocked(
 		return stats, err
 	}
 	e.archiveStore = origDB
+	longerArchived := &gosync.Map{}
+	e.longerArchived = longerArchived
+	defer func() { e.longerArchived = nil }()
 	e.archiveRebuildIndex = archiveIndex
 	deferredSourceCwd := newSourceCwdReconciliationBatch()
 	e.deferredSourceCwd = deferredSourceCwd
@@ -378,9 +383,6 @@ func (e *Engine) resyncBuildLocked(
 		// Retry parse failures as well so the swap guard sees unresolved failures.
 		e.failures.Reset()
 		stats = e.syncAllLocked(ctx, reportResyncProgress, time.Time{}, nil, syncWriteBulk, true, false)
-		if len(stats.vanishedSources) > 0 {
-			stats.abort("source vanished during rebuild retry")
-		}
 		for source := range first.rebuildSuccessfulSources {
 			if stats.rebuildSuccessfulSources == nil {
 				stats.rebuildSuccessfulSources = make(map[machineSessionSource]struct{})
@@ -396,6 +398,10 @@ func (e *Engine) resyncBuildLocked(
 		}
 		stats.parserExcludedFiles = len(stats.rebuildExcludedSources)
 		stats.Synced += first.Synced
+		stats.S3ListingErrors = append(stats.S3ListingErrors, first.S3ListingErrors...)
+		for _, warning := range first.S3ListingErrors {
+			stats.addUniqueWarning(warning)
+		}
 		stats.Tombstoned += first.Tombstoned
 		stats.LinksUpdated += first.LinksUpdated
 		stats.parserExcludedIDs = append(stats.parserExcludedIDs, first.parserExcludedIDs...)
@@ -460,6 +466,7 @@ func (e *Engine) resyncBuildLocked(
 		}
 		contributorEngine := NewEngine(ctx, newDB, contributor.Config)
 		contributorEngine.archiveStore = origDB
+		contributorEngine.longerArchived = longerArchived
 		contributorEngine.archiveRebuildIndex = archiveIndex
 		contributorEngine.deferredSourceCwd = deferredSourceCwd
 		contributorEngine.deferredNativeTitles = deferredTitles
@@ -647,6 +654,21 @@ func (e *Engine) resyncBuildLocked(
 		stats.Aborted = true
 		stats.Warnings = append(stats.Warnings,
 			"sync state copy failed, aborting swap: "+err.Error(),
+		)
+		newDB.Close()
+		removeTempDB(tempPath)
+		restoreSkipCache()
+		e.mu.Lock()
+		e.lastSyncStats = stats
+		e.mu.Unlock()
+		return stats, err
+	}
+
+	if err := e.restoreLongerCopies(ctx, newDB, origDB, stats.parserExcludedIDs); err != nil {
+		log.Printf("resync: compare with longer archived copies: %v", err)
+		stats.Aborted = true
+		stats.Warnings = append(stats.Warnings,
+			"comparing with longer archived copies failed, aborting swap: "+err.Error(),
 		)
 		newDB.Close()
 		removeTempDB(tempPath)

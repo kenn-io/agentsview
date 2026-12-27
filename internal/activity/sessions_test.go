@@ -47,9 +47,9 @@ func TestSanitizeProjectLabelsSanitizesSessionTitles(t *testing.T) {
 
 	SanitizeProjectLabels(&report, projects)
 
-	assert.Equal(t, "path", report.BySession[0].Title)
+	assert.Empty(t, report.BySession[0].Title)
 	assert.Empty(t, report.BySession[0].Project)
-	assert.Equal(t, "url", report.BySession[1].Title)
+	assert.Empty(t, report.BySession[1].Title)
 	assert.Equal(t, "safe", report.BySession[1].Project)
 	assert.Equal(t, "Review project identity", report.BySession[2].Title)
 	assert.Equal(t, "Fix: project identity", report.BySession[3].Title)

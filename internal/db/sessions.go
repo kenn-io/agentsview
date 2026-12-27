@@ -18,10 +18,13 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/searchtext"
+
+	"golang.org/x/sync/errgroup"
+
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
-	"golang.org/x/sync/errgroup"
 )
 
 // ErrInvalidCursor is returned when a cursor cannot be decoded or verified.
@@ -35,6 +38,29 @@ var ErrSessionExcluded = errors.New("session excluded")
 // ErrSessionTrashed reports an exact session ID currently in the trash.
 // Upload/import callers should surface a conflict instead of overwriting it.
 var ErrSessionTrashed = errors.New("session trashed")
+
+// ErrLongerCopyStored reports that the archive holds more messages of the same
+// session from another copy of its file. The caller skips the shorter copy.
+var ErrLongerCopyStored = errors.New("session has a longer copy in the archive")
+
+// KeepLongerCopy makes a write of s fail with ErrLongerCopyStored when the
+// archive holds a copy that YieldsTo prefers.
+func (s *Session) KeepLongerCopy() { s.keepLongerCopy = true }
+
+// YieldsTo reports whether a write that keeps the longer copy leaves the stored
+// one in place: it has more messages and comes from a file with the same name
+// in another folder. Counts from another parser version are not comparable.
+func (s Session) YieldsTo(storedPath string, storedMessages, storedDataVersion int) bool {
+	return s.keepLongerCopy && s.FilePath != nil && storedDataVersion == dataVersion &&
+		storedMessages > s.MessageCount && storedPath != *s.FilePath &&
+		sourceFileName(storedPath) == sourceFileName(*s.FilePath)
+}
+
+// sourceFileName returns the last element of a path from any operating system.
+// Archives keep Windows paths of attached and remote sources as recorded.
+func sourceFileName(path string) string {
+	return path[strings.LastIndexAny(path, `/\`)+1:]
+}
 
 // legacyDeletionCauseSourceMissing identifies rows written before source
 // availability was separated from user deletion. It is used only to migrate
@@ -124,7 +150,7 @@ const sessionPruneCols = `id, project, machine, agent,
 	group_key, transcript_fidelity,
 	parser_malformed_lines, is_truncated,
 	deleted_at, termination_status, transcript_revision,
-	file_path, file_size, created_at,
+	file_path, file_size, file_mtime, created_at,
 	pr_links, ` + sessionLabelsSelectSQL
 
 // sessionFullCols includes all columns for a complete session record.
@@ -255,7 +281,8 @@ func scanSessionRowWithSource(rs rowScanner, includeSource bool) (Session, error
 // Version 12 counts a failed agent in a mixed Codex wait reply.
 // Version 13 counts OpenCode multi-file patches once and recognizes shell reads.
 // Version 14 updates context windows, tool failures, compactions, and recoveries.
-const CurrentQualitySignalVersion = 14
+// Version 15 excludes tool calls from rewound turns.
+const CurrentQualitySignalVersion = 15
 
 // QualitySignals groups persisted deterministic quality-signal
 // columns for API callers while keeping the database representation
@@ -482,6 +509,9 @@ type Session struct {
 	TranscriptRevision   *string `json:"transcript_revision,omitempty"`
 	CreatedAt            string  `json:"created_at"`
 
+	// keepLongerCopy is transient write intent; see KeepLongerCopy. Hosted
+	// content revisions hash the exported fields of a session.
+	keepLongerCopy bool
 	// PreserveSessionName is transient write intent. Parser write paths set it
 	// when a provider supplied no authoritative title signal, so an upsert
 	// retains an existing session_name while a new row can still use the
@@ -1599,6 +1629,17 @@ func (db *DB) IsSessionExcluded(ctx context.Context, id string) bool {
 	return n == 1
 }
 
+// ExcludedSessionIDs returns every ID recorded as permanently deleted, which
+// includes the earlier IDs of a deleted session that was renamed.
+func (db *DB) ExcludedSessionIDs(ctx context.Context) ([]string, error) {
+	rows, err := db.getReader().QueryContext(ctx, "SELECT id FROM excluded_sessions")
+	if err != nil {
+		return nil, fmt.Errorf("listing excluded session ids: %w", err)
+	}
+	defer rows.Close()
+	return scanStrings(rows)
+}
+
 const sessionTrashedQuery = `SELECT EXISTS (
 	SELECT 1 FROM sessions
 	WHERE deleted_at IS NOT NULL AND (
@@ -2250,14 +2291,16 @@ func upsertSessionExec(
 	var previousParent sql.NullString
 	var previousRelationship, previousStructuredPRLinks string
 	var previousSpawnLinked bool
-	var previousDataVersion int
+	var previousDataVersion, previousMessageCount int
+	var previousFilePath string
 	var deletedAt, sourceMissingAt sql.NullString
 	err = tx.QueryRowContext(ctx,
-		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version "+
+		"SELECT project, session_name, deleted_at, source_missing_at, is_automated, parent_session_id, relationship_type, structured_pr_links, spawn_linked, data_version, message_count, COALESCE(file_path, '') "+
 			"FROM sessions WHERE id = ?", s.ID,
 	).Scan(
 		&previousProject, &previousSessionName, &deletedAt, &sourceMissingAt, &previousAutomated,
 		&previousParent, &previousRelationship, &previousStructuredPRLinks, &previousSpawnLinked, &previousDataVersion,
+		&previousMessageCount, &previousFilePath,
 	)
 	result := sessionUpsertResult{
 		inserted:                 errors.Is(err, sql.ErrNoRows),
@@ -2286,6 +2329,9 @@ func upsertSessionExec(
 	}
 	if deletedAt.Valid {
 		return sessionUpsertResult{}, ErrSessionTrashed
+	}
+	if s.YieldsTo(previousFilePath, previousMessageCount, previousDataVersion) {
+		return sessionUpsertResult{}, ErrLongerCopyStored
 	}
 	// Only page-shaped IDs can inherit a thread's trash. Ordinary writes
 	// retain the exact-row check above without another database query.
@@ -7001,8 +7047,9 @@ func (db *DB) SearchBranchNames(
 		args = append(args, projectArgs...)
 	}
 	if query.Search != "" {
-		q += ` AND git_branch LIKE ? ESCAPE '\'`
-		args = append(args, "%"+EscapeLikePattern(query.Search)+"%")
+		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
+		q += " AND " + searchtext.ContainsPredicate(b, "git_branch", query.Search)
+		args = append(args, b.Args()...)
 	}
 	q += ` GROUP BY git_branch
 		ORDER BY MAX(` + activityCoalesceSQLite + `) DESC,
@@ -7056,6 +7103,7 @@ func ScanSessionRows(rows *sql.Rows, includeSource, activity bool, scan func(row
 // PruneFilter defines criteria for finding sessions to prune.
 // Filters combine with AND. At least one must be set.
 type PruneFilter struct {
+	KeepIDs      []string // protect these sessions and their dependencies
 	IDs          []string // exact session IDs
 	Agent        string   // exact match
 	Project      string   // substring match (LIKE '%x%')
@@ -7124,6 +7172,15 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 	if f.FirstMessage != "" {
 		where += ` AND first_message LIKE ? ESCAPE '\'`
 		args = append(args, escapeLike(f.FirstMessage)+"%")
+	}
+
+	if len(f.KeepIDs) > 0 {
+		keep, err := json.Marshal(f.KeepIDs)
+		if err != nil {
+			return nil, fmt.Errorf("encoding kept session IDs: %w", err)
+		}
+		where += " AND id NOT IN (SELECT value FROM json_each(?))"
+		args = append(args, string(keep))
 	}
 
 	// Kept sessions protect every ancestor, including through matching rows
@@ -7199,7 +7256,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 			&s.GroupKey, &s.TranscriptFidelity,
 			&s.ParserMalformedLines, &s.IsTruncated,
 			&s.DeletedAt, &s.TerminationStatus, &s.TranscriptRevision,
-			&s.FilePath, &s.FileSize, &s.CreatedAt,
+			&s.FilePath, &s.FileSize, &s.FileMtime, &s.CreatedAt,
 			prLinksColumn{&s.PRLinks}, labelsColumn{&s.Labels},
 		)
 		if err != nil {

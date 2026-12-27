@@ -60,6 +60,7 @@ type QueryDialect struct {
 	terminationKind             timestampKind
 	messageMembership           func(string, string) string
 	signedWindowCounts          bool
+	fileActivityCopy            bool
 	fileActivityTimestamp       func(string) string
 	caseInsensitiveLike         string
 	caseInsensitiveLikeEsc      string

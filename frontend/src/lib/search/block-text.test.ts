@@ -62,10 +62,7 @@ describe("collectSearchBlocks", () => {
     );
     expect(
       blocks.filter((block) => block.kind !== "tool-input").map((block) => block.text),
-    ).toEqual([
-      "Before\n\n[Image: image/png, 3 bytes]\n\nAfter",
-      "Before\n\n[Image: image/png, 3 bytes]\n\nAfter",
-    ]);
+    ).toEqual(["Before\n\n[Image: image/png, 3 bytes]\n\nAfter"]);
   });
 
   it("updates Markdown text and offsets when XML display changes for the same message", () => {
@@ -208,6 +205,19 @@ describe("collectSearchBlocks", () => {
       ["7:tool-input:0", script],
       ["7:tool-input:1", patch],
     ]);
+  });
+
+  it("indexes every line of a long structured input and no preview notice", () => {
+    const command =
+      Array.from({ length: 249 }, (_, line) => `# comment ${line}`).join("\n") +
+      "\n# rosewoodverdict";
+    const blocks = collectSearchBlocks(
+      message("", {
+        has_tool_use: true,
+        tool_calls: [{ ...call("Bash", { command }), category: "Bash" }],
+      }),
+    );
+    expect(blocks.map((block) => block.text)).toEqual([command]);
   });
 
   it("gives parallel calls and each history event distinct keys", () => {

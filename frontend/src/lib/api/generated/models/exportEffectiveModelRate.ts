@@ -17,4 +17,5 @@ export interface ExportEffectiveModelRate {
   matched_pattern: string | null;
   output_cost_per_mtok: MoneyMoney;
   priced_model: string;
+  standard_rate_estimate?: boolean;
 }

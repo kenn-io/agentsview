@@ -18,13 +18,13 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/embedclient"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedmodel"
+	"go.kenn.io/kit/tui/termtext"
 	kitvec "go.kenn.io/kit/vector"
 
 	"go.kenn.io/agentsview/internal/apiclient"
@@ -378,7 +378,7 @@ func newEmbeddingsBuildCommand() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.RepairInvalid, "repair-invalid", false,
 		"Regenerate only documents with malformed, non-finite, or zero-norm stored vectors")
 	cmd.Flags().BoolVar(&opts.Yes, "yes", false,
-		"Skip the full-rebuild confirmation prompt; setup and downloads still ask")
+		"Skip the full-rebuild confirmation prompt; setup still asks before sending text to a configured provider")
 	cmd.Flags().StringVar(&opts.Using, "using", "",
 		"Named embeddings server from [vector.embeddings.servers] to run this "+
 			"build against (default: the config's default_server)")
@@ -825,7 +825,7 @@ func runEmbeddingsBuild(
 		}
 	}
 	if !active {
-		if err := prepareLocalEmbeddings(ctx, cfg, opts.Using, confirmation, out); err != nil {
+		if err := prepareLocalEmbeddings(ctx, cfg, opts.Using, out); err != nil {
 			return err
 		}
 	}
@@ -1318,17 +1318,18 @@ func directListGenerations(
 	return manager.Generations(ctx)
 }
 
-// printGenerationsTable renders gens as the `embeddings list` tabwriter
+// printGenerationsTable renders gens as the `embeddings list`
 // table, truncating each fingerprint to fingerprintDisplayLen characters.
 func printGenerationsTable(out io.Writer, gens []vector.GenerationInfo) {
-	tw := tabwriter.NewWriter(out, 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "STORE\tID\tSTATE\tMODEL\tDIM\tEMBEDDED\tMISSING\tFINGERPRINT")
+	rows := [][]string{{"STORE", "ID", "STATE", "MODEL", "DIM", "EMBEDDED", "MISSING", "FINGERPRINT"}}
 	for _, g := range gens {
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%d\t%d\t%d\t%s\n",
-			g.Store, g.ID, g.State, g.Model, g.Dimension, g.Embedded, g.Missing,
-			truncateFingerprint(g.Fingerprint))
+		rows = append(rows, []string{
+			g.Store, strconv.FormatInt(g.ID, 10), g.State, g.Model, strconv.Itoa(g.Dimension),
+			strconv.FormatInt(g.Embedded, 10), strconv.FormatInt(g.Missing, 10),
+			truncateFingerprint(g.Fingerprint),
+		})
 	}
-	_ = tw.Flush()
+	_ = termtext.WriteTable(out, rows)
 }
 
 func truncateFingerprint(fp string) string {
@@ -1541,7 +1542,12 @@ func setupEmbeddingsBuild(ctx context.Context, out io.Writer, in *bufio.Scanner,
 	} else {
 		printSetupProvider(out, action, setup, cfg.Vector.Embeddings.Model)
 	}
-	if !confirmScanned(in, out, question) {
+	_, deployment, err := cfg.Vector.Embeddings.Server("")
+	if err != nil {
+		return err
+	}
+	ask := setup.Provider == "configured" || (deployment.Endpoint != "" && !config.IsLoopbackOllamaEndpoint(deployment.Endpoint))
+	if ask && !confirmScanned(in, out, question) {
 		return errors.New("search setup declined")
 	}
 	if err := client.startSetup(ctx, approved); err != nil {

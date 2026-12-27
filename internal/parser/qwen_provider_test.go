@@ -270,6 +270,8 @@ func TestQwenSubagentSources(t *testing.T) {
 		require.Len(t, r.Messages, 1)
 		assert.Equal(t, tc.parent, r.Session.ParentSessionID)
 		assert.Equal(t, tc.model, r.Messages[0].Model)
+		require.Len(t, r.UsageEvents, 1)
+		assert.Equal(t, tc.model, r.UsageEvents[0].Model)
 		assert.Equal(t, fp.Size, r.Session.File.Size)
 		assert.Equal(t, fp.MTimeNS, r.Session.File.Mtime)
 		before = fp

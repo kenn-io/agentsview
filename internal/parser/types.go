@@ -1084,7 +1084,7 @@ var Registry = []AgentDef{
 		DisplayName: "QwenPaw",
 		EnvVar:      "QWENPAW_DIR",
 		ConfigKey:   "qwenpaw_dirs",
-		DefaultDirs: []string{".copaw/workspaces"},
+		DefaultDirs: []string{".copaw/workspaces", ".qwenpaw/workspaces"},
 		IDPrefix:    "qwenpaw:",
 		FileBased:   true,
 	},
@@ -1618,6 +1618,9 @@ const SourceSubtypeToolResult = "tool_result"
 // SourceSubtypeCodexPatchEvent marks a completed patch event, not a model response.
 const SourceSubtypeCodexPatchEvent = "codex_patch_event"
 
+// SourceSubtypeInterrupted marks interrupted-request system rows.
+const SourceSubtypeInterrupted = "interrupted"
+
 // SourceSubtypeAcceptedPlan marks the prompt Claude Code writes when a person
 // accepts a plan with the context cleared. It stays on the stored message so
 // the session keeps its provider-owned session kind.
@@ -1664,6 +1667,8 @@ type CodexForkInfo struct {
 	// TurnContexts contains every source turn ID, including empty IDs and
 	// contexts suppressed as replay, in source order.
 	TurnContexts []string
+	// InheritedUsage identifies the count dropped as copied from the parent.
+	InheritedUsage *ParsedMessage
 }
 
 // CodexMessageOrigin identifies a record within its source rollout.
@@ -2133,6 +2138,14 @@ func usageOnlyMessage(msg ParsedMessage) (ParsedMessage, bool) {
 	msg.ToolCalls = nil
 	msg.ToolResults = nil
 	return msg, true
+}
+
+// uncachedInput splits an inclusive prompt count for providers that report cache usage separately.
+func uncachedInput(total, reads, writes int) int {
+	if total < reads+writes {
+		return total
+	}
+	return total - reads - writes
 }
 
 // accumulateMessageTokenUsage rolls up explicit per-message token

@@ -723,6 +723,7 @@ func gooseUsageEvent(
 		),
 		DedupKey: gooseUsageDedupKey(row),
 	}
+	event.InputTokens = uncachedInput(event.InputTokens, event.CacheReadInputTokens, event.CacheCreationInputTokens)
 	if row.cost.Valid && row.cost.Float64 >= 0 && !math.IsNaN(row.cost.Float64) &&
 		!math.IsInf(row.cost.Float64, 0) {
 		if parsed, err := money.FromFloatDollars(row.cost.Float64); err == nil {
@@ -752,6 +753,7 @@ func gooseAggregateUsageFallback(
 		OccurredAt:               timeString(endedAt, startedAt),
 		DedupKey:                 "session:goose:" + row.id + "|aggregate",
 	}
+	event.InputTokens = uncachedInput(event.InputTokens, event.CacheReadInputTokens, event.CacheCreationInputTokens)
 	if row.accumulatedCostDollars.Valid && row.accumulatedCostDollars.Float64 >= 0 {
 		if parsed, err := money.FromFloatDollars(row.accumulatedCostDollars.Float64); err == nil {
 			event.Cost = &parsed

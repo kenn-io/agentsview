@@ -36,8 +36,11 @@ import (
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/worktree"
 	"go.kenn.io/kit/atomicfile"
+	"go.kenn.io/kit/configedit"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
+	"go.kenn.io/kit/fsname"
 )
 
 // TerminalConfig holds terminal launch preferences.
@@ -500,7 +503,7 @@ func normalizedEmbeddingsServers(
 		}
 		s.cpuFill = !batchSet && !concurrencySet && !s.OllamaCPUFallback &&
 			meta.IsDefined("vector", "embeddings", "servers", name) &&
-			isLoopbackOllamaEndpoint(s.Endpoint)
+			IsLoopbackOllamaEndpoint(s.Endpoint)
 		if s.Timeout == "" {
 			s.Timeout = timeout
 		}
@@ -518,10 +521,10 @@ func IsOllamaDefaultPort(endpoint string) bool {
 	return err == nil && u.Port() == "11434"
 }
 
-// isLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
+// IsLoopbackOllamaEndpoint reports whether endpoint names a loopback host on
 // Ollama's default port. Hosts match case-insensitively with one optional
 // trailing dot.
-func isLoopbackOllamaEndpoint(endpoint string) bool {
+func IsLoopbackOllamaEndpoint(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil || !IsOllamaDefaultPort(endpoint) {
 		return false
@@ -1544,6 +1547,21 @@ func (c Config) AgentDisabled(agent parser.AgentType) bool {
 	return slices.Contains(c.DisabledAgents, agent)
 }
 
+// HasEnabledS3Root reports whether any enabled agent scans an S3 root.
+func (c Config) HasEnabledS3Root() bool {
+	for agent, roots := range c.AgentDirs {
+		if c.AgentDisabled(agent) {
+			continue
+		}
+		for _, root := range roots {
+			if strings.HasPrefix(root, "s3://") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c Config) ConfiguredDirs(agent parser.AgentType) []string {
 	return append([]string(nil), c.AgentDirs[agent]...)
 }
@@ -1744,7 +1762,7 @@ func (l Loader) Default() (Config, error) {
 		if def.DefaultRootEnvVar != "" {
 			root = l.env.Get(def.DefaultRootEnvVar)
 		}
-		for _, rel := range def.DefaultDirs {
+		for _, rel := range DefaultDirsForHome(def, home) {
 			if root != "" {
 				dirs = append(dirs, reRootDefaultDir(root, rel, def.DefaultRootDir))
 				continue
@@ -1880,6 +1898,18 @@ func dedupeTrimmedStrings(values []string) []string {
 	return out
 }
 
+// DefaultDirsForHome returns the relative session directories selected for this home.
+func DefaultDirsForHome(def parser.AgentDef, home string) []string {
+	if def.Type != parser.AgentQwenPaw {
+		return def.DefaultDirs
+	}
+	// QwenPaw keeps using an existing CoPaw installation after the rename.
+	if _, err := os.Stat(filepath.Join(home, ".copaw")); err == nil {
+		return def.DefaultDirs[:1]
+	}
+	return def.DefaultDirs[1:]
+}
+
 // AgentHomeDirs derives the native session roots that an agent keeps under
 // an alternate home directory, mirroring how DefaultRootEnvVar re-roots the
 // agent's default directories. It returns nil for agents without defaults.
@@ -1888,7 +1918,7 @@ func AgentHomeDirs(def parser.AgentDef, home string) []string {
 		return nil
 	}
 	dirs := make([]string, 0, len(def.DefaultDirs))
-	for _, rel := range def.DefaultDirs {
+	for _, rel := range DefaultDirsForHome(def, home) {
 		dirs = append(dirs, reRootDefaultDir(home, rel, def.DefaultRootDir))
 	}
 	return dirs
@@ -2850,7 +2880,7 @@ func (c *Config) NormalizeAgentDirs(values map[string][]string) (map[parser.Agen
 		}
 		cleaned := make([]string, 0, len(dirs))
 		for _, raw := range dirs {
-			dir := canonicalS3Scheme(strings.TrimSpace(raw))
+			dir := canonicalS3Scheme(fsname.UnquoteWindowsPath(strings.TrimSpace(raw)))
 			if dir == "" {
 				continue
 			}
@@ -2943,7 +2973,7 @@ func NormalizeAgentHomes(
 		seen := make(map[string]struct{}, len(homes))
 		cleaned := make([]string, 0, len(homes))
 		for i, raw := range homes {
-			home := strings.TrimSpace(raw)
+			home := fsname.UnquoteWindowsPath(strings.TrimSpace(raw))
 			if _, err := normalizeAgentHomeDir(env, home); err != nil {
 				return nil, fmt.Errorf(
 					"agent_homes: agents.%s.homes: entry %d: %w", def.Type, i+1, err)
@@ -2997,7 +3027,7 @@ func (c *Config) readConfigMap() (map[string]any, error) {
 	}
 	if err == nil {
 		if _, err := toml.Decode(string(data), &existing); err != nil {
-			return nil, fmt.Errorf("existing config invalid: %w", err)
+			return nil, fmt.Errorf("%w: existing config invalid: %w", ErrConfigEdit, err)
 		}
 	}
 	return existing, nil
@@ -3005,8 +3035,7 @@ func (c *Config) readConfigMap() (map[string]any, error) {
 
 func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string) error {
 	if _, present := existing[key]; present {
-		existing[key] = value
-		return c.writeConfigMap(existing)
+		return c.writeConfigValue(key, value)
 	}
 
 	data, err := readSharedFile(c.configPath())
@@ -3028,17 +3057,46 @@ func (c *Config) writeGeneratedSecret(existing map[string]any, key, value string
 	return writeConfigFileAtomically(c.configPath(), buf.Bytes())
 }
 
-// writeConfigMap encodes a map as TOML and writes it to the
-// config file.
-func (c *Config) writeConfigMap(m map[string]any) error {
-	var buf bytes.Buffer
-	if err := toml.NewEncoder(&buf).Encode(m); err != nil {
-		return fmt.Errorf("marshaling config: %w", err)
+func (c *Config) writeConfigValue(key string, value any) error {
+	return c.editConfig(func(doc map[string]any) error {
+		doc[key] = value
+		return nil
+	})
+}
+
+// editConfig runs under the caller's config lock.
+func (c *Config) editConfig(change func(map[string]any) error) error {
+	data, err := readSharedFile(c.configPath())
+	if err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("reading config file: %w", err)
 	}
-	if err := writeConfigFileAtomically(c.configPath(), buf.Bytes()); err != nil {
+	edited, err := editConfigTOML(data, change)
+	if err != nil {
+		return err
+	}
+	if err := writeConfigFileAtomically(c.configPath(), edited); err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
 	return nil
+}
+
+// ErrConfigEdit marks refusals to parse or safely edit config.toml.
+var ErrConfigEdit = errors.New("cannot edit config.toml")
+
+func editConfigTOML(data []byte, change func(map[string]any) error) ([]byte, error) {
+	var changeErr error
+	rules := configedit.Rules{RowKeys: map[string][]string{"agents.chatgpt.projects": {"id"}}}
+	edited, err := configedit.Edit(data, rules, func(doc map[string]any) error {
+		changeErr = change(doc)
+		return changeErr
+	})
+	if changeErr != nil {
+		return nil, changeErr
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConfigEdit, err)
+	}
+	return edited, nil
 }
 
 // writeConfigFileAtomically replaces the config so a failed write leaves the
@@ -3236,7 +3294,7 @@ func RegisterServeFlags(fs *flag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,
@@ -3304,7 +3362,7 @@ func RegisterServePFlags(fs *pflag.FlagSet) {
 	)
 	fs.Bool(
 		"no-browser", false,
-		"Don't open browser on startup",
+		"No effect; the server never opens a browser",
 	)
 	fs.Bool(
 		"no-sync", false,
@@ -3456,6 +3514,69 @@ func finalize(cfg *Config) error {
 		return err
 	}
 	return cfg.validateSections()
+}
+
+func (c *Config) hasReplicaTarget(requireVectorPush bool) (bool, error) {
+	pg, err := c.ResolvePGTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range pg {
+		if target.Config.URL != "" && (!requireVectorPush || target.Config.PushVectorsEnabled()) {
+			return true, nil
+		}
+	}
+	ch, err := c.ResolveClickHouseTargets()
+	if err != nil {
+		return false, err
+	}
+	for _, target := range ch {
+		if target.Config.URL != "" && (!requireVectorPush || target.Config.PushVectorsEnabled()) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// CanMigrateStockOllama excludes explicit choices, including the "default" server
+// written by embeddings switch. A manual index can't rebuild on its own.
+func (c *Config) CanMigrateStockOllama() bool {
+	e := c.Vector.Embeddings
+	if !c.Vector.Enabled || c.DeploymentEmbeddings != nil || !isNomicModel(e.Model) || len(e.Servers) != 1 {
+		return false
+	}
+	name, server, err := e.Server("")
+	if err != nil || (name == "default" && e.DefaultServer == "") || server.API != "" || server.APIKeyFile != "" || server.APIKeyEnv != "" || server.validate(name, e.ModelContextTokens) != nil || server.OllamaCPUFallback || !IsLoopbackOllamaEndpoint(server.Endpoint) {
+		return false
+	}
+	u, err := url.Parse(server.Endpoint)
+	if err != nil || u.Scheme != "http" || strings.TrimSuffix(u.Path, "/") != "/v1" {
+		return false
+	}
+	if e.Dimension != 768 || e.RequestDimensions || e.InputSuffix != "" ||
+		(e.QueryPrefix != "" && e.QueryPrefix != nomicQueryPrefix) || (e.DocumentPrefix != "" && e.DocumentPrefix != nomicDocumentPrefix) ||
+		(e.MaxInputChars != 8192 && e.MaxInputChars != nomicMaxInputChars) ||
+		(e.ModelContextTokens != 0 && e.ModelContextTokens != nomicModelContextTokens && e.ModelContextTokens != 32000) {
+		return false
+	}
+	auto := c.Vector.Embed
+	backstop, err := ParseBackstopInterval(auto.BackstopInterval)
+	if err != nil || (!auto.RunAfterSyncEnabled() && backstop == 0) {
+		return false
+	}
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		return false
+	}
+	replica, err := c.hasReplicaTarget(false)
+	return err == nil && !replica
+}
+
+// useInstalledGranite replaces the stock Ollama recipe after installation.
+func useInstalledGranite(embeddings map[string]any) {
+	info, _ := embedlocal.TextInfoFor(defaultModel)
+	embeddings["model"], embeddings["dimension"] = defaultModel, info.Dimensions
+	embeddings["max_input_chars"], embeddings["model_context_tokens"] = graniteMaxInputChars, info.MaxTokens
+	embeddings["query_prefix"], embeddings["document_prefix"] = info.QueryPrefix, info.DocumentPrefix
 }
 
 func (c *Config) resolveSessionSources() error {
@@ -4543,6 +4664,15 @@ func expandBracedEnv(env environ.Env, s string) (string, error) {
 	return result, nil
 }
 
+func setConfigKey(table map[string]any, name string, value any) {
+	for key := range table {
+		if key != name && strings.EqualFold(key, name) {
+			delete(table, key)
+		}
+	}
+	table[name] = value
+}
+
 // SaveTerminalConfig persists terminal settings to the config file.
 func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 	live := tc
@@ -4553,13 +4683,16 @@ func (c *Config) SaveTerminalConfig(tc TerminalConfig) error {
 	live.CustomBin = expanded
 
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		existing["terminal"] = tc
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.editConfig(func(doc map[string]any) error {
+			terminal, err := configTable(doc, "terminal")
+			if err != nil {
+				return err
+			}
+			setConfigKey(terminal, "mode", tc.Mode)
+			setConfigKey(terminal, "custom_bin", tc.CustomBin)
+			setConfigKey(terminal, "custom_args", tc.CustomArgs)
+			return nil
+		}); err != nil {
 			return err
 		}
 		c.Terminal = live
@@ -4647,43 +4780,41 @@ func (c *Config) SaveSettings(patch map[string]any) error {
 		return err
 	}
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		if _, err := convertAgentTableMap(existing); err != nil {
-			return err
-		}
-		if err := setAgentList(existing, "homes", agentHomes); err != nil {
-			return err
-		}
-
-		if err := setAgentList(existing, "dirs", agentDirs); err != nil {
-			return err
-		}
-		if hasFriction {
-			table, err := configTable(existing, "friction")
-			if err != nil {
+		if err := c.editConfig(func(existing map[string]any) error {
+			if _, err := convertAgentTableMap(existing); err != nil {
 				return err
 			}
-			table["enabled"] = frictionEnabled
-		}
-		for key, value := range patch {
-			if value == nil {
-				delete(existing, key)
-				continue
+			if err := setAgentList(existing, "homes", agentHomes); err != nil {
+				return err
 			}
-			existing[key] = value
-		}
 
-		// When require_auth is written, remove the legacy
-		// remote_access key so it cannot override on next load.
-		if _, ok := patch["require_auth"]; ok {
-			delete(existing, "remote_access")
-		}
+			if err := setAgentList(existing, "dirs", agentDirs); err != nil {
+				return err
+			}
+			if hasFriction {
+				table, err := configTable(existing, "friction")
+				if err != nil {
+					return err
+				}
+				table["enabled"] = frictionEnabled
+			}
+			for key, value := range patch {
+				if value == nil {
+					delete(existing, key)
+					continue
+				}
+				if interval, ok := value.(time.Duration); ok {
+					value = interval.String()
+				}
+				existing[key] = value
+			}
 
-		if err := c.writeConfigMap(existing); err != nil {
+			if auth, ok := patch["require_auth"]; ok {
+				setConfigKey(existing, "require_auth", auth)
+				maps.DeleteFunc(existing, func(key string, _ any) bool { return strings.EqualFold(key, "remote_access") })
+			}
+			return nil
+		}); err != nil {
 			return err
 		}
 
@@ -4879,13 +5010,7 @@ func ValidateArtifactOriginID(origin string) error {
 // SaveGithubToken persists the GitHub token to the config file.
 func (c *Config) SaveGithubToken(token string) error {
 	return c.withConfigLock(func() error {
-		existing, err := c.readConfigMap()
-		if err != nil {
-			return fmt.Errorf("reading config file: %w", err)
-		}
-
-		existing["github_token"] = token
-		if err := c.writeConfigMap(existing); err != nil {
+		if err := c.writeConfigValue("github_token", token); err != nil {
 			return fmt.Errorf("writing config: %w", err)
 		}
 		c.GithubToken = token
@@ -4930,7 +5055,7 @@ func (c *Config) SaveVectorEmbeddingsServer(
 		if err != nil {
 			return err
 		}
-		return c.writeConfigMap(existing)
+		return c.writeConfigValue("vector", existing["vector"])
 	})
 }
 
@@ -5068,23 +5193,8 @@ func (c *Config) SharedVectorSetup(named *embedlocal.Server) (Config, bool, erro
 		if _, ok := embeddings["default_server"]; ok {
 			return nil
 		}
-		pg, err := c.ResolvePGTargets()
-		if err != nil {
+		if pushes, err := c.hasReplicaTarget(true); err != nil || pushes {
 			return err
-		}
-		for _, target := range pg {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
-		}
-		ch, err := c.ResolveClickHouseTargets()
-		if err != nil {
-			return err
-		}
-		for _, target := range ch {
-			if target.Config.URL != "" && target.Config.PushVectorsEnabled() {
-				return nil
-			}
 		}
 		if named != nil {
 			_, candidate, err = c.vectorEmbeddingsServerCandidate(named.URL, named.Model, named.Dimensions, "", "", false)
@@ -5121,7 +5231,46 @@ func (c *Config) SaveVectorSetup() error {
 		if err != nil {
 			return err
 		}
-		return c.writeConfigMap(existing)
+		return c.writeConfigValue("vector", existing["vector"])
+	})
+}
+
+// SaveInstalledGranite moves this config and the saved one from stock Ollama to
+// the installed Granite model. It refuses if the saved setup is no longer stock.
+func (c *Config) SaveInstalledGranite() error {
+	if err := c.migrateJSONToTOML(); err != nil {
+		return err
+	}
+	return c.withConfigLock(func() error {
+		disabled, err := c.VectorExplicitlyDisabled()
+		if err != nil {
+			return err
+		}
+		existing, saved, err := c.vectorSetupCandidate(nil)
+		if err != nil {
+			return err
+		}
+		if disabled || !saved.CanMigrateStockOllama() {
+			return errors.New("the saved embeddings setup is no longer stock Ollama")
+		}
+		section := existing["vector"].(map[string]any)
+		embeddings, _ := section["embeddings"].(map[string]any)
+		servers, _ := embeddings["servers"].(map[string]any)
+		server, ok := servers[saved.Vector.Embeddings.ResolvedDefaultServer()].(map[string]any)
+		if !ok {
+			return errors.New("missing saved Ollama server table")
+		}
+		delete(server, "endpoint")
+		server["local"] = true
+		useInstalledGranite(embeddings)
+		if err := c.writeConfigValue("vector", section); err != nil {
+			return err
+		}
+		_, saved, err = c.vectorSetupCandidate(nil)
+		if err == nil {
+			c.Vector.Embeddings = saved.Vector.Embeddings
+		}
+		return err
 	})
 }
 

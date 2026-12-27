@@ -1055,6 +1055,9 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 	var known []knownRendering
 	labels := make(map[string]bool)
 	for _, call := range calls {
+		if call.Category == "Read" {
+			known = append(known, knownRendering{full: "[Read: ]", complete: true})
+		}
 		full, redacted := toolUseRenderingToReplace(content, call)
 		if full != "" {
 			path := parser.ResolveFilePathFromJSON(call.InputJSON)

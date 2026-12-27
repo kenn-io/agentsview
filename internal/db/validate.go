@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"go.kenn.io/agentsview/internal/stringutil"
 	"go.kenn.io/agentsview/internal/usagefacts"
+	"go.kenn.io/kit/textcut"
 )
 
 // This file is the single centralized validation and sanitization pass
@@ -446,7 +446,7 @@ func ClampModel(p *string) bool {
 	if len(*p) <= MaxModelLen {
 		return false
 	}
-	*p = stringutil.SafeTruncate(*p, MaxModelLen)
+	*p = textcut.PrefixBytes(*p, MaxModelLen)
 	return true
 }
 

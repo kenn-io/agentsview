@@ -3,7 +3,6 @@ package parser
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -55,13 +54,15 @@ func parseQwenSession(
 		ordinal      int
 		userCount    int
 		messages     []ParsedMessage
+		events       []ParsedUsageEvent
 		pending      qwenAssistantBuffer
 		cuts         = qwenCuts{after: make(map[string]qwenCut)}
 		lastID       string
 	)
 
 	flushPending := func() {
-		if msg, ok := pending.flush(ordinal); ok {
+		if msg, requests, ok := pending.flush(ordinal); ok {
+			events = append(events, requests...)
 			messages = append(messages, msg)
 			ordinal++
 		}
@@ -212,7 +213,7 @@ func parseQwenSession(
 				toolCalls:   toolCalls,
 				timestamp:   ts,
 				model:       root.Get("model").Str,
-				usage:       root.Get("usageMetadata"),
+				usage:       root.Get("usageMetadata"), requestID: lastID,
 			})
 
 			// Only flush on a "closing" entry: text with no tool call.
@@ -253,6 +254,7 @@ func parseQwenSession(
 	}
 
 	sess := &ParsedSession{
+		UsageEvents:      events,
 		MalformedLines:   lr.SkippedLines(),
 		ID:               "qwen:" + sessionID,
 		Project:          project,
@@ -334,11 +336,17 @@ func qwenExtractToolCalls(parts gjson.Result) []ParsedToolCall {
 		if name == "" {
 			return true
 		}
+		args := fc.Get("args")
+		var skillName string
+		if name == "skill" {
+			skillName = args.Get("skill").Str
+		}
 		calls = append(calls, ParsedToolCall{
+			SkillName: skillName,
 			ToolUseID: fc.Get("id").Str,
 			ToolName:  name,
 			Category:  NormalizeToolCategory(name),
-			InputJSON: fc.Get("args").Raw,
+			InputJSON: args.Raw,
 		})
 		return true
 	})
@@ -446,6 +454,7 @@ type qwenAssistantEntry struct {
 	timestamp   time.Time
 	model       string
 	usage       gjson.Result
+	requestID   string
 }
 
 // qwenAssistantBuffer accumulates one logical assistant turn across
@@ -465,12 +474,11 @@ type qwenAssistantBuffer struct {
 	timestamp   time.Time
 	model       string
 
-	sumOutput    int
-	sumUncached  int
-	sumCacheRead int
-	hasOutput    bool
-	peakPrompt   int
-	hasContext   bool
+	sumOutput  int
+	events     []ParsedUsageEvent
+	hasOutput  bool
+	peakPrompt int
+	hasContext bool
 }
 
 func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
@@ -509,26 +517,34 @@ func (b *qwenAssistantBuffer) absorb(e qwenAssistantEntry) {
 		return
 	}
 
-	// Qwen reports promptTokenCount as the full input count with the
-	// cached portion already included (totalTokenCount = prompt +
-	// candidates). For a turn coalesced from multiple model calls,
-	// normalized input/cache usage sums the per-call uncached and cache-
-	// read counts so we report total tokens billed across iterations.
-	// ContextTokens stays at the peak prompt to reflect the largest
-	// single-call context window (cached + uncached) without double-
-	// counting cached tokens across calls.
+	// The prompt includes cached tokens. Keep billing per request even
+	// when the transcript shows one reply with the peak prompt size.
 	prompt := int(inputField.Int())
 	output := int(outputField.Int())
+	// Qwen's OpenAI converter already includes thoughts in candidates.
+	// Add them only when the request total counts them separately.
+	thoughts := int(e.usage.Get("thoughtsTokenCount").Int())
+	if thoughts > 0 &&
+		int(e.usage.Get("totalTokenCount").Int()) == prompt+output+thoughts {
+		output += thoughts
+	}
 	cacheRead := int(cacheReadField.Int())
 
-	if outputField.Exists() {
+	event := ParsedUsageEvent{
+		Source: string(AgentQwen), Model: e.model, DedupKey: e.requestID,
+		InputTokens: max(prompt-cacheRead, 0), CacheReadInputTokens: cacheRead, OutputTokens: output,
+	}
+	if !e.timestamp.IsZero() {
+		event.OccurredAt = e.timestamp.Format(time.RFC3339Nano)
+	}
+	b.events = append(b.events, event)
+
+	if outputField.Exists() || output > 0 {
 		b.hasOutput = true
 		b.sumOutput += output
 	}
 	if inputField.Exists() || cacheReadField.Exists() {
 		b.hasContext = true
-		b.sumUncached += max(prompt-cacheRead, 0)
-		b.sumCacheRead += cacheRead
 		if prompt > b.peakPrompt {
 			b.peakPrompt = prompt
 		}
@@ -543,9 +559,9 @@ func (b *qwenAssistantBuffer) absorbToolResults(trs []ParsedToolResult) {
 	b.toolResults = append(b.toolResults, trs...)
 }
 
-func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, bool) {
+func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, []ParsedUsageEvent, bool) {
 	if !b.pending {
-		return ParsedMessage{}, false
+		return ParsedMessage{}, nil, false
 	}
 
 	msg := ParsedMessage{
@@ -563,23 +579,22 @@ func (b *qwenAssistantBuffer) flush(ordinal int) (ParsedMessage, bool) {
 	}
 
 	if b.hasOutput || b.hasContext {
-		normalized := map[string]int{
-			"input_tokens":            b.sumUncached,
-			"output_tokens":           b.sumOutput,
-			"cache_read_input_tokens": b.sumCacheRead,
-		}
-		if j, err := json.Marshal(normalized, json.Deterministic(true)); err == nil {
-			msg.TokenUsage = j
-		}
 		msg.OutputTokens = b.sumOutput
 		msg.HasOutputTokens = b.hasOutput
 		msg.ContextTokens = b.peakPrompt
 		msg.HasContextTokens = b.hasContext
 	}
 
+	events := b.events
+	for i := range events {
+		events[i].MessageOrdinal = &ordinal
+	}
 	*b = qwenAssistantBuffer{}
 	if msg.Content == "" && !msg.HasThinking && !msg.HasToolUse && len(msg.ToolResults) == 0 {
-		return usageOnlyMessage(msg)
+		if msg.ContextTokens <= 0 && msg.OutputTokens <= 0 {
+			return ParsedMessage{}, nil, false
+		}
+		msg.IsSystem = true
 	}
-	return msg, true
+	return msg, events, true
 }

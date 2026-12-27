@@ -690,3 +690,35 @@ func TestTermsWalkTwoWordsSkipCandidateJump(t *testing.T) {
 	assert.Positive(t, sums.Load())
 	assert.Zero(t, ftsRows.Load(), "two-word search must go directly to fallback")
 }
+
+func TestTermsToolOutputDoesNotStartExchange(t *testing.T) {
+	d := testDB(t)
+	ctx := t.Context()
+	seedUnitSession(t, d, "output", nil, []Message{
+		{Ordinal: 0, Role: "user", Content: "amber"},
+		{Ordinal: 1, Role: "user", Content: "violet", SourceSubtype: "tool_result"},
+		{Ordinal: 2, Role: "assistant", Content: "approved"},
+	})
+	snapshot, err := d.BeginMessageSnapshot(ctx)
+	require.NoError(t, err)
+	defer snapshot.Close()
+	for _, pattern := range []string{"amber approved", "violet approved"} {
+		f := ContentSearchFilter{Mode: "terms", Pattern: pattern, Scope: "all", Limit: 10}
+		terms := ParseContentSearchTerms(pattern)
+		indexed, err := d.termsIndexQueries(ctx, snapshot.tx, f, terms)
+		require.NoError(t, err)
+		_, anchored := termsAnchorTerm(terms, indexed)
+		require.True(t, anchored)
+		scan, err := d.termsSearchPage(ctx, snapshot.tx, f, terms, nil)
+		require.NoError(t, err)
+		got, err := d.SearchContent(ctx, f)
+		require.NoError(t, err)
+		assert.Equal(t, scan, got, pattern)
+		if pattern == "amber approved" {
+			require.Len(t, got.Matches, 1)
+			assert.Equal(t, "amber\napproved", got.Matches[0].Snippet)
+		} else {
+			assert.Empty(t, got.Matches)
+		}
+	}
+}

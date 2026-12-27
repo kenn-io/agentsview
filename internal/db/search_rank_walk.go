@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // searchTierMatches is a package variable so serial unit tests can exercise
@@ -111,13 +113,13 @@ func walkSearchRanks(
 	if need > searchRankWalkMaxSessions {
 		return nil, false, nil
 	}
-	query := strings.ReplaceAll(`SELECT m2.session_id, messages_fts.rowid, m2.ordinal, rank, agentsview_terms_contains(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END, ?)
+	query := strings.ReplaceAll(`SELECT m2.session_id, messages_fts.rowid, m2.ordinal, rank, agentsview_text_contains(CASE WHEN m2.role = 'user' THEN COALESCE(m2.dialogue_text, m2.content) ELSE m2.content END, ?)
 		FROM messages_fts
 		JOIN messages m2 ON messages_fts.rowid = m2.id
 		JOIN sessions s2 ON m2.session_id = s2.id
 		WHERE `+innerWhereSQL+` AND messages_fts.rowid >= ?
 		ORDER BY rank`, "messages_fts", table)
-	rows, err := q.QueryContext(ctx, query, append(append([]any{plainQuery}, ftsArgs...), floor)...)
+	rows, err := q.QueryContext(ctx, query, append(append([]any{textmatch.Fold(plainQuery)}, ftsArgs...), floor)...)
 	if err != nil {
 		return nil, false, fmt.Errorf("ranking search matches: %w", err)
 	}

@@ -52,17 +52,13 @@ type SessionMeta struct {
 	ParentSessionID  string
 }
 
-// WithExplicitTitle returns a copy of s with ExplicitTitle recorded, Title
-// populated via the project/ID fallback when empty, and NeedsParentTitle set
-// for unnamed subagents that have a parent.
+// WithExplicitTitle leaves unnamed sessions untitled so readers can show their
+// public ID. Unnamed subagents use the project until a named ancestor is found.
 func (s SessionMeta) WithExplicitTitle(explicitTitle string) SessionMeta {
 	s.ExplicitTitle = explicitTitle
 	s.Title = explicitTitle
-	if s.Title == "" {
+	if s.Title == "" && s.IsSubagent {
 		s.Title = s.Project
-	}
-	if s.Title == "" {
-		s.Title = s.SessionID
 	}
 	s.NeedsParentTitle = s.IsSubagent && explicitTitle == "" && s.ParentSessionID != ""
 	return s
@@ -297,11 +293,9 @@ func SanitizeProjectLabels(
 		report.ByBranch[i].Project = export.SafeProjectDisplayLabel(raw)
 	}
 	for i := range report.BySession {
-		title := export.SafeProjectDisplayLabel(report.BySession[i].Title)
-		if title == "" {
-			title = report.BySession[i].SessionID
-		}
-		report.BySession[i].Title = title
+		report.BySession[i].Title = export.SafeProjectDisplayLabel(
+			report.BySession[i].Title,
+		)
 		report.BySession[i].ProjectKey = export.ProjectKeyForEntry(
 			projects[report.BySession[i].Project],
 		)

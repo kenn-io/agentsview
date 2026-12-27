@@ -230,3 +230,29 @@ func TestParseLiteLLMPricingServiceTiers(t *testing.T) {
 	assert.Contains(t, byModel, "azure/gpt-5.5")
 	assert.NotContains(t, byModel, "azure/gpt-5.5@priority")
 }
+
+func TestClaudeFastRates(t *testing.T) {
+	prices, err := ParseLiteLLMPricing([]byte(`{
+ "opus":{"litellm_provider":"anthropic","provider_specific_entry":{"fast":2.5,"us":1.1},
+ "input_cost_per_token":0.000004,"output_cost_per_token":0.000020,
+ "cache_read_input_token_cost":0.000001,"cache_creation_input_token_cost":0.000005,
+ "input_cost_per_token_above_200k_tokens":0.000008},
+ "other":{"litellm_provider":"other","provider_specific_entry":{"fast":2},"input_cost_per_token":0.000004,"output_cost_per_token":0.000020},
+ "invalid":{"litellm_provider":"anthropic","provider_specific_entry":{"fast":"2"},"input_cost_per_token":0.000004,"output_cost_per_token":0.000020}
+ }`))
+	require.NoError(t, err)
+	rows := map[string]ModelPricing{}
+	for _, p := range prices {
+		rows[p.ModelPattern] = p
+	}
+	assert.NotContains(t, rows, "other@priority")
+	assert.NotContains(t, rows, "invalid@priority")
+	p := rows["opus@priority"]
+	assert.Equal(t, money.MustParseDollars("10"), p.InputPerMTok)
+	assert.Equal(t, money.MustParseDollars("50"), p.OutputPerMTok)
+	assert.Equal(t, money.MustParseDollars("2.5"), p.CacheReadPerMTok)
+	assert.Equal(t, money.MustParseDollars("12.5"), p.CacheCreationPerMTok)
+	require.Len(t, p.Bands, 1)
+	assert.Equal(t, money.MustParseDollars("20"), p.Bands[0].InputPerMTok)
+	assert.Equal(t, money.MustParseDollars("8"), rows["opus"].Bands[0].InputPerMTok)
+}

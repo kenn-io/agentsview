@@ -253,7 +253,7 @@ func (s Sessions) GetSessionTiming(ctx context.Context, sessionID string) (*db.S
 }
 
 // MessageWindowSQL builds ordinal windows while preserving each driver's revision projection.
-func MessageWindowSQL(columns, revision string, revisionArgs []any, sessionID string, w db.MessageWindow) (string, []any, bool) {
+func MessageWindowSQL(columns, revision string, nonSystemPredicate func(string) string, revisionArgs []any, sessionID string, w db.MessageWindow) (string, []any, bool) {
 	var roleArgs []any
 	roleClause := ""
 	if len(w.Roles) > 0 {
@@ -266,6 +266,9 @@ func MessageWindowSQL(columns, revision string, revisionArgs []any, sessionID st
 	}
 	args := append([]any(nil), revisionArgs...)
 	if w.Around != nil {
+		if w.ExcludeSystem {
+			roleClause += " AND " + nonSystemPredicate("messages")
+		}
 		anchor := *w.Around
 		args = append(args, sessionID, anchor)
 		args = append(args, roleArgs...)

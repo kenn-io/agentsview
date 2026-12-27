@@ -49,8 +49,13 @@ func TestParserProcessHarness(t *testing.T) {
 	switch os.Args[len(os.Args)-1] {
 	case "before_ready":
 		<-time.After(time.Hour)
-	case "blocked", "blocked_stdin":
+	case "blocked":
 		os.Stdout.WriteString("READY\n")
+		<-time.After(time.Hour)
+	case "blocked_stdin":
+		os.Stdout.WriteString("READY\n")
+		// Report that the parent is writing, then stop reading.
+		io.CopyN(os.Stdout, os.Stdin, 1)
 		<-time.After(time.Hour)
 	case "stdout":
 		os.Stdout.WriteString("READY\n")
@@ -99,6 +104,25 @@ func TestParserProcessHarness(t *testing.T) {
 	os.Exit(0)
 }
 
+// manualDeadline is a context whose deadline passes when the test closes
+// passed, so that a slow child process cannot miss it.
+type manualDeadline struct {
+	context.Context
+
+	passed chan struct{}
+}
+
+func (c manualDeadline) Done() <-chan struct{} { return c.passed }
+
+func (c manualDeadline) Err() error {
+	select {
+	case <-c.passed:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
 func TestParserProcessKillsAndReaps(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -126,33 +150,38 @@ func TestParserProcessKillsAndReaps(t *testing.T) {
 			if tc.mode == "blocked_stdin" {
 				input = bytes.Repeat([]byte("x"), 1<<20)
 			}
-			timeout := 10 * time.Second
-			if tc.mode == "before_ready" {
-				timeout = 2 * time.Second
-			} else if errors.Is(tc.want, context.DeadlineExceeded) {
-				// Leave room for child startup and READY handshake on slower runners.
-				timeout = 3 * time.Second
+			ctx := t.Context()
+			deadline := manualDeadline{Context: ctx, passed: make(chan struct{})}
+			switch tc.mode {
+			case "before_ready":
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 2*time.Second)
+				defer cancel()
+			case "blocked", "blocked_stdin", "closed_stdout":
+				ctx = deadline
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), timeout)
-			defer cancel()
 			childCtx, stopChild := context.WithCancel(ctx)
 			defer stopChild()
 			cmd := exec.CommandContext(childCtx, os.Args[0], "-test.run=^TestParserProcessHarness$", "--", tc.mode)
 			cmd.Env = []string{"RAW_TEST_CHILD=1"}
-			readyBeforeDeadline := false
-			decodedBeforeDeadline := false
+			var reachErr error
 			err := runParserProcess(ctx, stopChild, cmd, input, 1024, 1024, func(src io.Reader) error {
-				readyBeforeDeadline = ctx.Err() == nil
+				// The child has printed READY and is still running.
+				switch tc.mode {
+				case "blocked":
+					close(deadline.passed)
+				case "blocked_stdin":
+					_, reachErr = io.ReadFull(src, make([]byte, 1))
+					close(deadline.passed)
+				}
 				_, err := decodeParserOutcome(src)
-				decodedBeforeDeadline = err == nil && ctx.Err() == nil
+				if tc.mode == "closed_stdout" {
+					reachErr = err
+					close(deadline.passed)
+				}
 				return err
 			})
-			if tc.mode == "blocked" || tc.mode == "blocked_stdin" {
-				assert.True(t, readyBeforeDeadline, "child must print READY before the deadline kills it")
-			}
-			if tc.mode == "closed_stdout" {
-				assert.True(t, decodedBeforeDeadline, "stdout must reach EOF before the deadline kills the still-running child")
-			}
+			require.NoError(t, reachErr, "the child must reach the state under test")
 			if tc.want != nil {
 				require.ErrorIs(t, err, tc.want)
 				assert.NotContains(t, err.Error(), strings.Repeat("x", 16))

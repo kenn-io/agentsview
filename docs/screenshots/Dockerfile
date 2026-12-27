@@ -13,6 +13,7 @@ COPY snapshot-apt.sh /snapshot-apt.sh
 RUN bash /snapshot-apt.sh "$DEBIAN_SNAPSHOT" && \
     apt-get install -y --no-install-recommends gcc g++ make git curl ca-certificates libsqlite3-dev
 WORKDIR /src
+USER 1000:1000
 
 FROM ${PYTHON_IMAGE} AS runtime
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
@@ -25,7 +26,12 @@ WORKDIR /opt/playwright
 COPY package.json bun.lock bunfig.toml ./
 RUN bun install --frozen-lockfile && bun run playwright install --with-deps chromium && \
     sha256sum bun.lock > /opt/playwright/lock.sha256
-RUN PG_HBA=$(find /etc/postgresql -name pg_hba.conf -print -quit) && \
-    test -n "$PG_HBA" && \
-    printf 'local all all trust\nhost all all 127.0.0.1/32 trust\nhost all all ::1/128 trust\n' > "$PG_HBA"
+# PostgreSQL only starts on files its own user owns, and initdb needs a user
+# with a name. Captures run as the worker's numeric user, so keep a readable
+# cluster for each run to copy.
+RUN ln -s /usr/lib/postgresql/*/bin /opt/postgresql-bin && \
+    install -d -o postgres -g postgres /opt/postgresql && \
+    su postgres -c '/opt/postgresql-bin/initdb --auth=trust --locale=C.UTF-8 /opt/postgresql' && \
+    chmod -R a+rX /opt/postgresql
 WORKDIR /work
+USER 1000:1000

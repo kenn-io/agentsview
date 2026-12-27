@@ -81,6 +81,10 @@ The output is `go test -json` events, which `gotestsum --raw-command` can print.
 The seed that CI prints as `-shuffle` reproduces the same batches when `-p` also
 matches.
 
+Keep each line that a test logs or prints under 4 KiB. Another test's result
+line can land inside a longer one, and testpool then fails that other test with
+"did not run".
+
 For ClickHouse read tests that need the standard populated mirror, use
 `newClonedReadStore(t)`. Choose the fixture for each test using the
 [ClickHouse storage guide](storage.md#clickhouse-test-fixtures).

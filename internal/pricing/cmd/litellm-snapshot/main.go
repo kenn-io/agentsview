@@ -40,8 +40,8 @@ func mustRate(dollars string) money.Money {
 }
 
 const (
-	defaultSnapshotRef      = "8ebb4aa694bf544c465d6c78aa2c465b4cd14ef5"
-	defaultSnapshotSHA256   = "75097ea1199a3f53590ccbf6ec61aa05a0c471ffc2f44018925d4a895ab5a3e8"
+	defaultSnapshotRef      = "34ca3fb190a71005f6d3021ea009fa3af5568f83"
+	defaultSnapshotSHA256   = "9dc7ee9eb9b8263f8c84a6dfe4672d07e4df990be416c0346439b848793a7226"
 	defaultSnapshotBranch   = "litellm-pricing-snapshot"
 	defaultSnapshotFile     = "litellm_snapshot.json.gz"
 	defaultSnapshotBaseURL  = "https://raw.githubusercontent.com/kenn-io/agentsview"

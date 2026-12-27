@@ -8,6 +8,7 @@ export interface DbUsageTotals {
   cacheReadTokens: number;
   cacheSavings: MoneyMoney;
   copilotAICredits?: number;
+  copilotUnpricedModels?: string[];
   inputTokens: number;
   outputTokens: number;
   totalCost: MoneyMoney;

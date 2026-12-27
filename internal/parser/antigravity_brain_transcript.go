@@ -227,11 +227,7 @@ func antigravityBrainToolCalls(calls gjson.Result) []ParsedToolCall {
 		if name == "" {
 			continue
 		}
-		out = append(out, ParsedToolCall{
-			ToolName:  name,
-			Category:  NormalizeToolCategory(name),
-			InputJSON: call.Get("args").Raw,
-		})
+		out = append(out, antigravityToolCall("", name, call.Get("args").Raw))
 	}
 	return out
 }
@@ -384,9 +380,7 @@ func renderAntigravityBrainTranscriptSteps(
 			for i := range toolCalls {
 				header := formatToolHeader(
 					toolCalls[i].Category,
-					agyToolDetail(
-						toolCalls[i].ToolName, toolCalls[i].InputJSON,
-					),
+					agyToolDetail(toolCalls[i]),
 				)
 				toolCalls[i].Rendering = header
 				headers = append(headers, header)

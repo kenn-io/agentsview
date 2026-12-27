@@ -45,6 +45,11 @@ func handoffPassFrom(ctx context.Context) *handoffPassState {
 	return state
 }
 
+// canHandoffLive reports whether the pass may yield to live work now.
+func canHandoffLive(ctx context.Context, state *handoffPassState) bool {
+	return state != nil && ctx.Value(noHandoffKey{}) == nil && state.turnLeft() <= 0
+}
+
 // passTurnAfter returns how long a pass runs after a live handoff that took
 // handoff before it hands off again. Matching the handoff gives the pass at
 // least half of the lock while live work keeps arriving.

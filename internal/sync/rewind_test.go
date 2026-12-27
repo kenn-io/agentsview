@@ -144,3 +144,76 @@ func checkRewoundCalls(t *testing.T, d *db.DB, id string, rows []db.Message) {
 		assert.Zero(t, day.ToolCalls)
 	}
 }
+
+func TestSyncRewoundToolFailures(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	const id = "gemini:rewind"
+	const chat = `{"sessionId":"rewind","startTime":"2026-06-21T12:00:00Z"}
+{"id":"first","type":"user","content":"Review the changes"}
+{"id":"second","type":"user","content":"Write the notes and open a PR"}
+{"id":"reply","type":"gemini","toolCalls":[{"id":"write","name":"write_file","args":{"file_path":"notes.md","content":"Review"}},{"id":"pr","name":"run_shell_command","args":{"command":"gh pr create"},"result":[{"functionResponse":{"response":{"error":"Error: failed to create pull request"}}}]}]}
+`
+	require.NoError(t, os.WriteFile(path, []byte(chat), 0o600))
+	d := dbtest.OpenTestDB(t)
+	e := NewEngine(ctx, d, EngineConfig{FrictionEnabled: true, Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}})
+	t.Cleanup(e.Close)
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	_, err := e.BackfillFriction(ctx)
+	require.NoError(t, err)
+	s, err := d.GetSession(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	require.Equal(t, 1, s.ToolFailureSignalCount)
+	findings, err := d.SessionFrictionFindings(ctx, id)
+	require.NoError(t, err)
+	require.NotEmpty(t, findings)
+	assert.Equal(t, "error", findings[0].Kind)
+	const rewind = `{"$rewindTo":"second"}
+{"id":"third","type":"user","content":"Just summarize"}
+`
+	require.NoError(t, os.WriteFile(path, []byte(chat+rewind), 0o600))
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	_, err = e.BackfillFriction(ctx)
+	require.NoError(t, err)
+	s, err = d.GetSession(ctx, id)
+	require.NoError(t, err)
+	require.NotNil(t, s)
+	assert.Zero(t, s.ToolFailureSignalCount)
+	findings, err = d.SessionFrictionFindings(ctx, id)
+	require.NoError(t, err)
+	assert.Empty(t, findings)
+	msgs, err := d.GetAllMessages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.Len(t, msgs[2].ToolCalls, 2)
+}
+
+func TestSyncRewoundEditHistory(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	path := filepath.Join(root, "tmp/project/chats/session-2026-06-21T12-00-rewind.jsonl")
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	const chat = `{"sessionId":"rewind","startTime":"2026-06-21T12:00:00Z"}
+{"id":"first","type":"user","content":"Review the changes"}
+{"id":"second","type":"user","content":"Write the notes"}
+{"id":"reply","type":"gemini","toolCalls":[{"id":"failed","name":"write_file","args":{"file_path":"/work/notes.md","content":"Review"},"result":[{"functionResponse":{"response":{"error":"Error: permission denied"}}}]},{"id":"saved","name":"write_file","args":{"file_path":"/work/notes.md","content":"Review"},"result":[{"functionResponse":{"response":{"output":"File written"}}}]}]}
+{"$rewindTo":"second"}
+{"id":"third","type":"user","content":"Just summarize"}
+`
+	require.NoError(t, os.WriteFile(path, []byte(chat), 0o600))
+	d := dbtest.OpenTestDB(t)
+	e := NewEngine(ctx, d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {root}}})
+	t.Cleanup(e.Close)
+	require.Equal(t, 1, e.SyncAll(ctx, nil).Synced)
+	history, err := d.FileHistory(ctx, db.FileHistoryParams{Path: "/work/notes.md", WritesOnly: true, Limit: 10})
+	require.NoError(t, err)
+	assert.Equal(t, 2, history.Total)
+	assert.Equal(t, 1, history.EditCount)
+	require.Len(t, history.Calls, 1)
+	assert.Equal(t, "content", history.Calls[0].Outcome)
+}

@@ -84,7 +84,9 @@
           </span>
           {#if !isTokenMode}
             <span class="session-cost">
-              {formatMoney(row.cost)}
+              {row.unpriced && row.cost.microdollars === 0
+                ? m.usage_unpriced()
+                : formatMoney(row.cost)}
             </span>
           {/if}
         </button>

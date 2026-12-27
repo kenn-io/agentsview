@@ -1,11 +1,13 @@
 package gittrailer
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"go.kenn.io/agentsview/internal/shellquote"
@@ -46,13 +48,19 @@ func Install(repoDir, binary string) error {
 	mergedHookLine := `agentsview_status=$?; ` + hookLine + `; (exit "$agentsview_status") && :`
 	type hookSpec struct {
 		name, line, script, legacy, path, placement string
-		state                                       hookState
-		executable                                  bool
+		// wrapper calls agentsview and a hook that isn't a shell script.
+		wrapper    func(originalLine string) string
+		state      hookState
+		executable bool
 	}
 	hooks := []hookSpec{
 		// The prepare step must save the template before other hooks edit it.
-		{name: "prepare-commit-msg", legacy: legacyPrepareScript, line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", placement: "right after its first line, before any other commands"},
-		{name: "commit-msg", legacy: legacyHookScript, line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", placement: "as its last line, before any final exit"},
+		{name: "prepare-commit-msg", legacy: legacyPrepareScript, line: prepareHookLine, script: "#!/bin/sh\n" + prepareHookLine + "\n", placement: "right after its first line, before any other commands", wrapper: func(originalLine string) string {
+			return "#!/bin/sh\n" + prepareHookLine + "\n" + originalLine
+		}},
+		{name: "commit-msg", legacy: legacyHookScript, line: mergedHookLine, script: "#!/bin/sh\n" + hookLine + "\n", placement: "as its last line, before any final exit", wrapper: func(originalLine string) string {
+			return "#!/bin/sh\n" + originalLine + "\n" + mergedHookLine
+		}},
 	}
 	conflict := false
 	for i := range hooks {
@@ -64,7 +72,7 @@ func Install(repoDir, binary string) error {
 		if hooks[i].state, hooks[i].executable, err = existingHook(path, hooks[i].script, hooks[i].legacy); err != nil {
 			return err
 		}
-		conflict = conflict || hooks[i].state == hookOther
+		conflict = conflict || hooks[i].state == hookOther || hooks[i].state == hookNotShell
 	}
 	if conflict {
 		var b strings.Builder
@@ -73,6 +81,18 @@ func Install(repoDir, binary string) error {
 			switch hook.state {
 			case hookOther, hookLegacy:
 				b.WriteString(integrationInstructions(hook.state, hook.path, hook.placement, hook.line, hook.script))
+			case hookNotShell:
+				suffix, err := unusedSuffix(hook.path)
+				if err != nil {
+					return err
+				}
+				original := hook.path + suffix
+				fmt.Fprintf(&b, "\nrename %s to %s, because it is not a shell script", hook.path, original)
+				fmt.Fprintf(&b, "\ncreate executable %s containing:\n%s", hook.path, hook.wrapper(`"$0`+suffix+`" "$@"`))
+				if !hook.executable {
+					fmt.Fprintf(&b, "\nmake %s executable", original)
+				}
+				continue
 			case hookMissing:
 				fmt.Fprintf(&b, "\ncreate executable %s containing:\n%s", hook.path, strings.TrimSuffix(hook.script, "\n"))
 				continue
@@ -96,6 +116,21 @@ func Install(repoDir, binary string) error {
 		}
 	}
 	return nil
+}
+
+// unusedSuffix finds a name for the hook next to it, so renaming it overwrites nothing.
+func unusedSuffix(path string) (string, error) {
+	suffix := ".original"
+	for i := 2; ; i++ {
+		_, err := os.Lstat(path + suffix)
+		if errors.Is(err, os.ErrNotExist) {
+			return suffix, nil
+		}
+		if err != nil {
+			return "", err
+		}
+		suffix = fmt.Sprintf(".original%d", i)
+	}
 }
 
 func integrationInstructions(state hookState, path, placement, line, script string) string {
@@ -140,6 +175,7 @@ const (
 	hookInstalled
 	hookLegacy
 	hookOther
+	hookNotShell
 )
 
 func installHook(path, script string) error {
@@ -182,6 +218,26 @@ func existingHook(path, script, legacy string) (hookState, bool, error) {
 		state = hookInstalled
 	} else if legacy != "" && string(data) == legacy {
 		state = hookLegacy
+	} else if !isShellScript(data) {
+		state = hookNotShell
 	}
 	return state, executable(path), nil
+}
+
+// isShellScript reports whether a line of POSIX shell code can be added to the hook.
+func isShellScript(data []byte) bool {
+	first, _, _ := bytes.Cut(data, []byte("\n"))
+	interpreter, ok := bytes.CutPrefix(first, []byte("#!"))
+	if !ok {
+		// Git runs a text file without an interpreter line with sh.
+		return !bytes.Contains(data, []byte{0})
+	}
+	for i, field := range strings.Fields(string(interpreter)) {
+		name := strings.TrimSuffix(field[strings.LastIndexAny(field, `/\`)+1:], ".exe")
+		if i == 0 && name == "env" || i > 0 && (strings.HasPrefix(field, "-") || strings.Contains(field, "=")) {
+			continue
+		}
+		return slices.Contains([]string{"sh", "ash", "bash", "dash", "ksh", "mksh", "zsh"}, name)
+	}
+	return false
 }

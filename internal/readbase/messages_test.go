@@ -35,7 +35,7 @@ func TestMessageWindowSQL(t *testing.T) {
 	for _, window := range windows {
 		for _, revision := range revisions {
 			t.Run(window.name+"/"+revision.name, func(t *testing.T) {
-				query, args, hasRevision := MessageWindowSQL("ordinal, role", revision.sql, revision.args, "session", window.window)
+				query, args, hasRevision := MessageWindowSQL("ordinal, role", revision.sql, nil, revision.args, "session", window.window)
 				expectedArgs := append(append([]any(nil), revision.args...), window.args...)
 				assert.Equal(t, expectedArgs, args)
 				assert.Equal(t, revision.sql != "", hasRevision)

@@ -1,0 +1,2 @@
+{"uuid":"u1","sessionId":"thinking","timestamp":"2026-05-05T11:08:38Z","type":"user","message":{"role":"user","parts":[{"text":"Calculate 2 + 2."}]}}
+{"uuid":"u2","sessionId":"thinking","timestamp":"2026-05-05T11:08:46Z","type":"assistant","model":"gemini-2.5-pro","message":{"role":"model","parts":[{"text":"4"}]},"usageMetadata":{"promptTokenCount":1000,"candidatesTokenCount":100,"thoughtsTokenCount":5000,"totalTokenCount":6100}}
