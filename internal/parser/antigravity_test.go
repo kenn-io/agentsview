@@ -4697,6 +4697,7 @@ func TestAntigravityFirstMessage(t *testing.T) {
 		{"blank", prefix + "  </user_request>", prefix + "  </user_request>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, tc.want, antigravityFirstMessage(tc.content))
 		})
 	}

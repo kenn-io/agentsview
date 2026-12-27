@@ -413,11 +413,11 @@ func (p *antigravityCLIProvider) parseSessionWithStatus(
 	var firstMessage string
 	var userCount int
 	var startedAt, endedAt time.Time
-	for _, m := range messages {
+	for i, m := range messages {
 		if isAntigravityUserTurn(m) {
 			userCount++
 			if firstMessage == "" && m.Content != "" {
-				firstMessage = antigravityFirstMessage(m.Content)
+				firstMessage = antigravityNameFromMessage(&messages[i])
 			}
 		}
 		if !m.Timestamp.IsZero() {
@@ -1028,6 +1028,15 @@ func antigravityFirstMessage(content string) string {
 		}
 	}
 	return truncate(strings.ReplaceAll(content, "\n", " "), 300)
+}
+
+// antigravityNameFromMessage names a session from m, and keeps a request a
+// person sent through T3 Code out of built-in automation patterns.
+func antigravityNameFromMessage(m *ParsedMessage) string {
+	if antigravityT3RequestRegex.MatchString(m.Content) {
+		m.SourceSubtype = SourceSubtypeAcceptedPlan
+	}
+	return antigravityFirstMessage(m.Content)
 }
 
 var antigravityCLIUserRequestRegex = regexp.MustCompile(

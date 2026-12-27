@@ -1944,6 +1944,7 @@ func TestAntigravityT3SessionName(t *testing.T) {
 	require.NoError(t, json.Unmarshal(transcript, &entry))
 	for _, name := range []string{"brain", "desktop", "cli"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			var session *ParsedSession
 			var messages []ParsedMessage
 			var err error
