@@ -610,4 +610,24 @@ describe("SemanticSetupHelp", () => {
 
     unmount(component);
   });
+
+  it("never offers Turn off in the search palette", async () => {
+    const current = idleStatus();
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue({
+      ...current,
+      setup: { ...current.setup!, can_turn_off: true },
+    });
+    const component = mount(SemanticSetupHelp, {
+      target: document.body,
+      props: { onResolved: vi.fn() },
+    });
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      flushSync();
+      expect(document.body.querySelector(".kit-search-by-meaning")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: "Turn off" })).toBeNull();
+    } finally {
+      unmount(component);
+    }
+  });
 });

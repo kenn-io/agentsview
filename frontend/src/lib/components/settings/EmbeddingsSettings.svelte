@@ -197,7 +197,7 @@
 </script>
 
 <div class="embeddings-settings">
-  <SearchByMeaningControl {status} onchange={() => void refresh(true).then(schedule)} />
+  <SearchByMeaningControl {status} offerTurnOff onchange={() => void refresh(true).then(schedule)} />
   {#if !loaded}
     <p class="muted">{m.settings_embeddings_loading()}</p>
   {:else if unavailableReason !== null}

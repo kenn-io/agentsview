@@ -4,12 +4,14 @@
   import { ApiError } from "../../api/runtime.js";
   import { getLocale, m } from "../../i18n/index.js";
 
-  let { status, hint = false, onchange = () => {} }: {
+  let { status, hint = false, offerTurnOff = false, onchange = () => {} }: {
     status: VectorBuildStatus | null;
     hint?: boolean;
+    offerTurnOff?: boolean;
     onchange?: () => void;
   } = $props();
   let error = $state<string | null>(null);
+  let turningOff = $state(false);
   const setup = $derived(status?.setup);
   const rowState = $derived.by((): SearchByMeaningState => {
     if (setup?.busy || setup?.installing) return { kind: "downloading", doneBytes: setup?.downloaded_bytes ?? 0, totalBytes: setup?.total_bytes ?? 0 };
@@ -18,6 +20,7 @@
     if (setup.provider === "ollama") return { kind: "ollama" };
     return { kind: "on" };
   });
+  const showTurnOff = $derived(offerTurnOff && setup?.can_turn_off && rowState.kind !== "downloading");
   // Turn on approves only the download the row or hint shows; the server declines a larger one.
   const shownBytes = $derived(setup?.provider === "built-in" ? (setup.missing_bytes ?? 0) : 0);
   const downloadLabel = $derived(m.meaning_download({ size: formatSize(setup?.missing_bytes ?? 0, getLocale()) }));
@@ -44,6 +47,18 @@
       error = e instanceof Error ? e.message : m.settings_embeddings_load_failed();
     }
   }
+  async function turnOff() {
+    error = null;
+    turningOff = true;
+    try {
+      await EmbeddingsService.deleteApiV1EmbeddingsSetup();
+      onchange();
+    } catch (e) {
+      error = e instanceof Error ? e.message : m.settings_embeddings_load_failed();
+    } finally {
+      turningOff = false;
+    }
+  }
 </script>
 
 {#if setup}
@@ -52,7 +67,12 @@
       <SearchByMeaningHint {labels} onturnon={() => void activate()} />
     {/if}
   {:else}
-    <SearchByMeaningRow state={rowState} {labels} locale={getLocale()} readonly={!setup.action || !!setup.error} itemNoun={m.meaning_chunks({ count: status?.total ?? 0 })} onturnon={() => void activate()} onusebuiltin={() => {}} />
+    <div class:status-row={showTurnOff} class:status-row--top={rowState.kind === "indexing"}>
+      <SearchByMeaningRow state={rowState} {labels} locale={getLocale()} readonly={!setup.action || !!setup.error} itemNoun={m.meaning_chunks({ count: status?.total ?? 0 })} onturnon={() => void activate()} onusebuiltin={() => {}} />
+      {#if showTurnOff}
+        <Button size="sm" tone="neutral" surface="outline" label={m.meaning_turn_off()} disabled={turningOff} onclick={() => void turnOff()} />
+      {/if}
+    </div>
   {/if}
   {#if error || setup.error}
     <div class="setup-error">
@@ -65,6 +85,24 @@
 {/if}
 
 <style>
+  .status-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    gap: var(--space-3) var(--space-5);
+    align-items: center;
+  }
+  .status-row--top {
+    align-items: start;
+  }
+  @media (max-width: 640px) {
+    .status-row {
+      grid-template-columns: minmax(0, 1fr);
+      justify-items: start;
+    }
+    .status-row > :global(.kit-search-by-meaning) {
+      justify-self: stretch;
+    }
+  }
   .setup-error {
     display: flex;
     align-items: center;
