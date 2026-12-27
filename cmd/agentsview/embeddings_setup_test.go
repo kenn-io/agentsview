@@ -605,6 +605,37 @@ func TestSharedServerChoosesDimensionsFieldOnce(t *testing.T) {
 	})
 }
 
+func TestDirectSearchAndBuildUseSharedServer(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	dir := testDataDir(t)
+	writeTestConfig(t, dir, "[vector]\nenabled = true\n")
+	seedEmbeddableArchive(t, dir)
+	stub := newEmbeddingsStubServer(t, 4)
+	require.NoError(t, embedlocal.RecordServer(t.Context(), embedlocal.Server{URL: stub.URL + "/v1", Model: "shared-model", Dimensions: 4, Apps: []string{sharedServerApp}}))
+	oldEndpoint := localEmbeddingEndpoint
+	t.Cleanup(func() { localEmbeddingEndpoint = oldEndpoint })
+	localEmbeddingEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+		return "", errors.New("unexpected built-in model")
+	}
+	cfg, err := config.LoadReadOnly()
+	require.NoError(t, err)
+	database := dbtest.OpenTestDBAt(t, filepath.Join(dir, "sessions.db"))
+	owner, err := newLiveVectorServing(t.Context(), cfg, database, nil, config.LoadReadOnly)
+	require.NoError(t, err)
+	err = runDirectBuild(t.Context(), io.Discard, owner.serving.manager, vector.BuildRequest{})
+	require.NoError(t, owner.Close())
+	require.NoError(t, err)
+
+	closeSearch := installDirectVectorSearcher(t.Context(), cfg, database)
+	require.NotNil(t, closeSearch)
+	result, err := database.SearchContent(t.Context(), db.ContentSearchFilter{Pattern: "greeting", Mode: "semantic", IncludeOneShot: true, Limit: 5})
+	require.NoError(t, closeSearch())
+	if assert.NoError(t, err) {
+		assert.NotEmpty(t, result.Matches)
+	}
+	require.NoError(t, runEmbeddingsBuildDirect(t.Context(), io.Discard, cfg, vector.BuildRequest{}))
+}
+
 func TestSharedServerSurvivesFailedStart(t *testing.T) {
 	previousTimeout := vectorsWriteLockRetryTimeout
 	vectorsWriteLockRetryTimeout = 500 * time.Millisecond
@@ -706,7 +737,11 @@ func TestSharedServerSurvivesFailedStart(t *testing.T) {
 			assert.NotNil(t, owner.Manager(""))
 			saved, err := config.LoadReadOnly()
 			require.NoError(t, err)
-			assert.False(t, saved.Vector.Enabled, "the shared server must stay out of the saved config")
+			assert.True(t, saved.Vector.Enabled)
+			raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+			require.NoError(t, err)
+			assert.NotContains(t, string(raw), "shared-model")
+			assert.NotContains(t, string(raw), host)
 		})
 	}
 }
@@ -938,9 +973,9 @@ func TestTurnOffDuringIndexing(t *testing.T) {
 			first := turnOn(owner)
 			require.EqualValues(t, 1, first.Embedded)
 			assert.Equal(t, "shared-model", first.Model)
-			raw, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+			saved, err := config.LoadReadOnly()
 			require.NoError(t, err)
-			assert.NotContains(t, string(raw), "enabled")
+			assert.NoError(t, requireVectorEnabled(saved))
 			ln, port := listenLoopback(t)
 			cfg := owner.cfg
 			cfg.Host, cfg.Port = "127.0.0.1", port

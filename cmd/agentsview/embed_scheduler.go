@@ -1082,7 +1082,7 @@ func installDirectVectorSearcher(ctx context.Context, cfg config.Config, d *db.D
 	if _, err := os.Stat(path); err != nil {
 		return nil
 	}
-
+	cfg, _ = resolveSharedVectorConfig(ctx, cfg, d)
 	ix, messageErr := vector.OpenSpec(
 		ctx, path, vector.MessageIndexSpec(), true,
 		cfg.Vector.Embeddings.MaxInputChars,

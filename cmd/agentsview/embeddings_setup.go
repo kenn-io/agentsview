@@ -740,8 +740,7 @@ func (v *liveVectorServing) activate(model string, deployment config.VectorEmbed
 	}
 	if v.serving.manager == nil {
 		shared := v.shared
-		// A saved on setting keeps its provider on retry. Otherwise let
-		// startup's resolver pick up changes made since the daemon started.
+		// Pick up shared choices made since the daemon started.
 		if !cfg.Vector.Enabled || shared.automatic {
 			if err := cfg.SetVectorDisabled(false); err != nil {
 				return err
@@ -752,10 +751,11 @@ func (v *liveVectorServing) activate(model string, deployment config.VectorEmbed
 			}
 			cfg, shared = resolveSharedVectorConfig(v.ctx, cfg, v.database)
 		}
+		if err := cfg.SaveVectorSetup(); err != nil {
+			return err
+		}
+		// Reloading would drop the shared provider, which lives only in memory.
 		if !shared.automatic {
-			if err := cfg.SaveVectorSetup(); err != nil {
-				return err
-			}
 			cfg, err = v.reload()
 			if err != nil {
 				return err

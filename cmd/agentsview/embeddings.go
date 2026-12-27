@@ -918,7 +918,7 @@ func runEmbeddingsBuildDirect(
 		return fmt.Errorf("opening archive database: %w", err)
 	}
 	defer archiveDB.Close()
-
+	cfg, _ = resolveSharedVectorConfig(ctx, cfg, archiveDB)
 	spec, err := vectorStoreSpec(req.Store)
 	if err != nil {
 		return err
