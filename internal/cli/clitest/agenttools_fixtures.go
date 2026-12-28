@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -40,8 +42,8 @@ func NewMCPCacheDaemon(
 	return host, port, pings
 }
 
-// SetDoctorMemoryEnvironment gives the test an empty home and clears the
-// variables that select a memory or skills server. setupHooks is
+// SetDoctorMemoryEnvironment gives the test an empty home and clears every
+// agentsview and PostgreSQL variable of the shell. setupHooks is
 // &agenttools.SetupHooks.
 func SetDoctorMemoryEnvironment(
 	t *testing.T, home string,
@@ -50,12 +52,15 @@ func SetDoctorMemoryEnvironment(
 	t.Helper()
 	SetTestHome(t, home)
 	t.Setenv("PATH", t.TempDir())
+	// Start with no shell settings for setup to add to the Codex entry.
+	for _, item := range os.Environ() {
+		name, _, _ := strings.Cut(item, "=")
+		if strings.HasPrefix(name, "AGENTSVIEW_") || strings.HasPrefix(name, "PG") {
+			t.Setenv(name, "")
+		}
+	}
 	for _, name := range []string{
-		"AGENTSVIEW_MEMORY_SERVER",
-		"AGENTSVIEW_MEMORY_SERVER_TOKEN_FILE",
-		"AGENTSVIEW_MEMORY_PG",
-		"AGENTSVIEW_SKILLS_SERVER",
-		"AGENTSVIEW_SKILLS_SERVER_TOKEN_FILE",
+		"AGENT_VIEWER_DATA_DIR",
 		"PLUGIN_ROOT",
 		"CLAUDE_PLUGIN_ROOT",
 		"CLAUDE_CONFIG_DIR",
