@@ -150,8 +150,8 @@ func (s junieSourceSet) SourcesForChangedPath(
 func (s junieSourceSet) ChangedPathRelevance(
 	ctx context.Context, req parser.ChangedPathRequest,
 ) (parser.ChangedPathRelevance, error) {
-	_, indexPath, ok := s.indexPath(req.Path)
-	if !ok {
+	root, indexPath, ok := s.indexPath(req.Path)
+	if !ok || s.indexCache.watchSnapshot(root) == nil {
 		return parser.ChangedPathUnclassified, nil
 	}
 	changedIDs, _, err := s.indexCache.indexChange(ctx, indexPath)
@@ -213,6 +213,15 @@ func (s junieSourceSet) sourcesForSessionIDs(
 	return sources, nil
 }
 
+func (c *junieIndexCache) watchSnapshot(root string) map[string]junieIndexSummary {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state := c.roots[filepath.Clean(root)]; state != nil {
+		return state.watchSummaries
+	}
+	return nil
+}
+
 // indexChange compares the current index without consuming the watcher baseline.
 func (c *junieIndexCache) indexChange(
 	ctx context.Context, indexPath string,
@@ -222,12 +231,7 @@ func (c *junieIndexCache) indexChange(
 		// A missing index is not a replacement snapshot during watcher updates.
 		return nil, nil, err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	var previous map[string]junieIndexSummary
-	if state := c.roots[filepath.Dir(indexPath)]; state != nil {
-		previous = state.watchSummaries
-	}
+	previous := c.watchSnapshot(filepath.Dir(indexPath))
 	return changedJunieSummaryIDs(previous, current), current, nil
 }
 

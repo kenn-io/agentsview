@@ -39,13 +39,35 @@ If the local model is missing, the next build downloads it. With manual
 indexing, run `agentsview index embeddings build`. Searches never start a
 download.
 
+### Turning it off
+
+To turn search by meaning off, open **Settings → Search by meaning** and select
+**Turn off**. Indexing stops, even partway through, and searches match words
+only. It stays off after a restart, even if another app still has it on. You
+can't turn it off while the model is downloading, or when the server's
+deployment sets the embeddings provider.
+
+AgentsView keeps the index. **Turn on** resumes it where it stopped, or rebuilds
+it if the model or a setting that affects the index, such as vector size or
+input length, has changed. **Turn on** picks a provider in this order:
+
+- The custom model or server in your `config.toml`. If a PostgreSQL or
+  ClickHouse target receives vectors, AgentsView also keeps the provider from
+  `config.toml`, or the default one.
+- The [shared choice](#turned-on-in-another-app), including one made while
+  AgentsView was running. AgentsView follows later changes to it on each launch.
+  Commands run without the daemon match words only.
+- The default built-in model. To use a shared server chosen later, select
+  **Turn off**, then **Turn on**.
+
 ### Turned on in another app
 
 If you turn on built-in search by meaning in any app that uses Kit, it turns on
 for all of them. Once the model files are installed, AgentsView starts indexing
-on its next launch without editing `config.toml`. To keep it off, set
-`[vector] enabled = false`. Configuring a custom model or server, or a
-PostgreSQL or ClickHouse target that receives vectors, also keeps it off.
+on its next launch without editing `config.toml`. To keep it off, select
+[**Turn off**](#turning-it-off) or set `[vector] enabled = false`. Configuring a
+custom model or server, or a PostgreSQL or ClickHouse target that receives
+vectors, also keeps it off.
 
 The shared choice can also name an embedding server, with its model and
 dimensions, and list the apps allowed to use it. When it lists AgentsView, the
@@ -1224,6 +1246,12 @@ vector search is on. `POST /api/v1/embeddings/setup` accepts `approved_bytes`,
 the download size disclosed to the user. It returns `202` with
 `{"started":true}` when setup is accepted, or `409` if another setup is already
 running.
+
+`DELETE /api/v1/embeddings/setup` turns search by meaning off and keeps the
+index. It returns `204`, including when search by meaning is already off, `409`
+during setup or a server switch, or `400` when the deployment sets the
+embeddings provider. `setup.can_turn_off` is `true` when **Turn off** is
+available and omitted otherwise.
 
 The server ignores `approved_bytes`. Setup installs the required files even
 when their size exceeds the estimate. Setup and automatic builds can also
