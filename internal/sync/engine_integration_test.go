@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,6 +37,7 @@ import (
 	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 	"go.kenn.io/docbank/document/ocr"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -13361,10 +13361,7 @@ func TestClaudeIncrementalCausePrecedesSubagentTitleChange(t *testing.T) {
 	require.NoError(t, env.DB.InsertMessages(t.Context(), []db.Message{{SessionID: "agent-precedence", Ordinal: 2, Role: "user", Content: "stray"}}))
 	require.NoError(t, os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".meta.json", []byte(`{"description":"Updated task"}`), 0o644))
 	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", tsZeroS5))
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	env.Engine.SyncPaths([]string{path})
 	assert.Contains(t, logs.String(), "full parse claude "+path+": stored ordinals drifted")
 	assert.NotContains(t, logs.String(), "full parse claude "+path+": subagent title changed")
@@ -14384,31 +14381,6 @@ func TestIncrementalSync_ClaudeAgentIDLinksIncrementally(t *testing.T) {
 	assert.Equal(t, len("done"), msgs[1].ToolCalls[0].ResultContentLength)
 }
 
-// lockedLogBuffer captures process-global log output; the engine may log
-// from background goroutines while a sync runs.
-type lockedLogBuffer struct {
-	mu  gosync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lockedLogBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedLogBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
-func (b *lockedLogBuffer) Reset() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.buf.Reset()
-}
-
 // A Codex incremental decline must be logged with a provider-agnostic
 // fallback reason, not as appended Claude lines.
 func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
@@ -14431,13 +14403,9 @@ func TestIncrementalSync_CodexFallbackLogIsProviderAgnostic(t *testing.T) {
 	f.Close()
 	require.NoError(t, writeErr, "append")
 
-	var logBuf lockedLogBuffer
-	prev := log.Writer()
-	log.SetOutput(&logBuf)
-	t.Cleanup(func() { log.SetOutput(prev) })
+	logBuf := testutil.CaptureLog(t)
 
 	env.Engine.SyncPaths([]string{path})
-	log.SetOutput(prev)
 
 	logs := logBuf.String()
 	require.Contains(t, logs, "full parse codex "+path+": subagent event",
@@ -14455,10 +14423,7 @@ func TestIncrementalSync_FirstImportsHaveNoFullParseCause(t *testing.T) {
 			testjsonl.CodexMsgJSON("user", "hello", syncenv.TsEarlyS1),
 		))
 	}
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	require.Equal(t, 4, env.Engine.SyncAll(t.Context(), nil).Synced)
 	assert.NotContains(t, logs.String(), "full parse claude ")
 	assert.NotContains(t, logs.String(), "full parse codex ")
@@ -14475,10 +14440,7 @@ func TestIncrementalSync_ClaudeRestoredSourceFullParseCause(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, marked)
 	appendClaudeSplitLines(t, path, testjsonl.ClaudeUserJSON("continued", syncenv.TsEarlyS5))
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	env.Engine.SyncPaths([]string{path})
 	assert.Equal(t, 1, strings.Count(logs.String(), "full parse claude "))
 	assert.Contains(t, logs.String(), "full parse claude "+path+": source restored")
@@ -14499,10 +14461,7 @@ func TestIncrementalSync_CodexSameSizeFullParseCause(t *testing.T) {
 	path := env.WriteCodexSession(t, filepath.Join("2026", "07", "14"), "rollout-2026-07-14T12-00-00-"+uuid+".jsonl", content)
 	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(content, "hello", "other", 1)), 0o644))
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	env.Engine.SyncPaths([]string{path})
 	assert.Contains(t, logs.String(), "full parse codex "+path+": mtime changed, size unchanged")
 }
@@ -14514,10 +14473,7 @@ func TestIncrementalSync_ClaudeRefreshFullParseCause(t *testing.T) {
 		testjsonl.ClaudeAssistantJSON("hello", syncenv.TsEarlyS1),
 	))
 	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
-	var logs lockedLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 	require.NoError(t, env.Engine.SyncSingleSessionContext(t.Context(), "refresh"))
 	assert.NotContains(t, logs.String(), "full parse claude "+path)
 	content, err := os.ReadFile(path)

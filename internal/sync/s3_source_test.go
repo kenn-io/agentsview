@@ -962,7 +962,7 @@ func TestSyncAllCodexS3DuplicatePreferenceAcrossRoots(t *testing.T) {
 			require.Zero(t, stats.Failed)
 			require.Equal(t, 1, stats.Synced)
 			const sessionID = "laptop~" + compressedRolloutSession
-			assert.Equal(t, []string{"one", "new answer"}, compressedRolloutTexts(t, database, sessionID))
+			assert.Equal(t, []string{"one", "new answer"}, syncfixture.MessageContents(t, database, sessionID))
 			assert.Equal(t, newerPath, database.GetSessionFilePath(t.Context(), sessionID))
 		})
 	}
