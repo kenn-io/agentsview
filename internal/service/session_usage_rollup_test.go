@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -518,7 +519,7 @@ func (s *batchRollupStore) GetChildSessions(
 
 func (s *batchRollupStore) GetChildSessionsForUsage(
 	_ context.Context, parentIDs []string,
-) (map[string][]db.UsageDescendant, error) {
+) (map[string][]listingdb.UsageDescendant, error) {
 	s.mu.Lock()
 	copied := append([]string(nil), parentIDs...)
 	s.batchCalls = append(s.batchCalls, copied)
@@ -531,10 +532,10 @@ func (s *batchRollupStore) GetChildSessionsForUsage(
 			return nil, s.batchErr
 		}
 	}
-	out := make(map[string][]db.UsageDescendant, len(parentIDs))
+	out := make(map[string][]listingdb.UsageDescendant, len(parentIDs))
 	for _, parentID := range parentIDs {
 		for _, child := range s.children[parentID] {
-			out[parentID] = append(out[parentID], db.UsageDescendant{
+			out[parentID] = append(out[parentID], listingdb.UsageDescendant{
 				ID:                   child.ID,
 				ParentSessionID:      parentID,
 				RelationshipType:     child.RelationshipType,

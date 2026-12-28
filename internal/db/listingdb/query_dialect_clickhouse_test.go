@@ -1,4 +1,4 @@
-package db
+package listingdb
 
 import (
 	"strings"
@@ -6,17 +6,19 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 	t.Parallel()
-	filter := SessionFilter{
+	filter := db.SessionFilter{
 		Starred: true, IncludeChildren: true, IncludeOrphans: true,
 		Project: "p", DateTo: "2026-06-30", Timezone: "UTC",
 		AutomatedScope: "automated",
 	}
-	got, args := BuildSessionFilterSQL(filter, ClickHouseQueryDialect())
-	normalized := normalizeSQL(got)
+	got, args := db.BuildSessionFilterSQL(filter, db.ClickHouseQueryDialect())
+	normalized := coretest.NormalizeSQL(got)
 
 	assert.Contains(t, normalized, ") UNION ALL SELECT s.id FROM sessions s")
 	assert.Contains(t, normalized, "AND root_session.is_automated = true")
@@ -38,25 +40,25 @@ func TestClickHouseDialectRendersUncorrelatedFilters(t *testing.T) {
 
 func TestClickHouseDialectDateEndUsesLastMessageAt(t *testing.T) {
 	t.Parallel()
-	got, _ := BuildSessionFilterSQL(SessionFilter{
+	got, _ := db.BuildSessionFilterSQL(db.SessionFilter{
 		DateFrom: "2026-06-01", Timezone: "UTC",
-	}, ClickHouseQueryDialect())
-	assert.Contains(t, normalizeSQL(got),
+	}, db.ClickHouseQueryDialect())
+	assert.Contains(t, coretest.NormalizeSQL(got),
 		"COALESCE(ended_at, last_message_at, started_at, created_at) >= parseDateTime64BestEffort(?, 6, 'UTC')")
 	assert.NotContains(t, got, "SELECT MAX(m.timestamp)")
 }
 
 func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
 	t.Parallel()
-	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
+	b := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
 	assert.Equal(t, "content ILIKE ? ", b.ContainsPredicate("content", "a_b%"))
 	assert.Equal(t, "match(content, concat('(?i)', ?))", b.RegexPredicate("content", "he+llo"))
 	assert.Equal(t, []any{`%a\_b\%%`, "he+llo"}, b.Args())
 
-	filter := SessionFilter{OrderBy: "recent,messages"}
+	filter := db.SessionFilter{OrderBy: "recent,messages"}
 	rs := ResolveSort(filter)
 	require.Len(t, rs, 2)
-	cursor := NewQueryBuilder(ClickHouseQueryDialect(), 0)
+	cursor := db.NewQueryBuilder(db.ClickHouseQueryDialect(), 0)
 	pred := cursor.CursorPredicate(rs, filter, []any{"2026-06-08T12:00:00Z", int64(3)}, "sess-1")
 	assert.Contains(t, pred,
 		"COALESCE(ended_at, last_message_at, started_at, created_at) < parseDateTime64BestEffort(?, 6, 'UTC')")
@@ -66,19 +68,11 @@ func TestClickHouseDialectPredicatesAndCursorCasts(t *testing.T) {
 		cursor.OrderByClause(rs, filter))
 }
 
-func TestRegexLiteralFilter(t *testing.T) {
-	t.Parallel()
-	b := NewQueryBuilder(ClickHouseQueryDialect(), 0)
-	assert.Empty(t, b.RegexLiteralFilter("body", nil))
-	assert.Equal(t, "AND body ILIKE ? AND body ILIKE ?", normalizeSQL(b.RegexLiteralFilter("body", []RegexText{{Text: `a%_\b`}, {Text: "fold", Fold: true}})))
-	assert.Equal(t, []any{`%a\%\_\\b%`, "%fold%"}, b.Args())
-}
-
 func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
 	t.Parallel()
-	got, args := BuildSessionFilterSQL(
-		SessionFilter{Model: "m", Project: "p", IncludeChildren: true}, ClickHouseQueryDialect())
-	normalized := normalizeSQL(got)
+	got, args := db.BuildSessionFilterSQL(
+		db.SessionFilter{Model: "m", Project: "p", IncludeChildren: true}, db.ClickHouseQueryDialect())
+	normalized := coretest.NormalizeSQL(got)
 
 	for _, table := range []string{"messages m", "usage_events ue"} {
 		assert.Regexp(t, `FROM `+table+` WHERE session_id IN \(WITH RECURSIVE tree`, normalized)
@@ -91,9 +85,9 @@ func TestClickHouseTreeModelLookupIsBoundedByTreeCandidates(t *testing.T) {
 
 func TestClickHouseFlatModelLookupBindsLabelBeforeModel(t *testing.T) {
 	t.Parallel()
-	_, args := BuildSessionFilterSQL(
-		SessionFilter{Model: "m", Labels: []string{"skip"}, IncludeChildren: true, Flat: true},
-		ClickHouseQueryDialect())
+	_, args := db.BuildSessionFilterSQL(
+		db.SessionFilter{Model: "m", Labels: []string{"skip"}, IncludeChildren: true, Flat: true},
+		db.ClickHouseQueryDialect())
 
 	assert.Equal(t, []any{"skip", "m", "skip", "m", "skip"}, args)
 }

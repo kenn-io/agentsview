@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/clickhouse/chtest"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/readbase"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -58,7 +59,7 @@ func (s *legacyChildWalkOnly) GetChildSessions(
 		return nil, err
 	}
 	defer rows.Close()
-	return db.ScanSessionRows(rows, false, false, scanSessionWithSource)
+	return listingdb.ScanSessionRows(rows, false, false, scanSessionWithSource)
 }
 
 func (s *legacyChildWalkOnly) GetSessionTreeMarker(

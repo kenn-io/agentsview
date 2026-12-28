@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // Friction list paging defaults. The API clamps to the same bounds.
@@ -90,7 +91,7 @@ func DecodeFrictionCursor(c string) (int, error) {
 	}
 	n, err := strconv.Atoi(c)
 	if err != nil || n < 0 {
-		return 0, fmt.Errorf("%w: friction cursor %q", db.ErrInvalidCursor, c)
+		return 0, fmt.Errorf("%w: friction cursor %q", listingdb.ErrInvalidCursor, c)
 	}
 	return n, nil
 }

@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/update"
 
@@ -87,7 +88,7 @@ func (s *Server) humaResolveProject(
 }
 
 type projectsResponse struct {
-	Projects []db.ProjectInfo `json:"projects"`
+	Projects []listingdb.ProjectInfo `json:"projects"`
 }
 
 type machinesResponse struct {
@@ -113,10 +114,10 @@ type branchesResponse struct {
 	Branches []db.BranchInfo `json:"branches"`
 }
 
-type branchNamesResponse = db.BranchResult
+type branchNamesResponse = listingdb.BranchResult
 
 type agentsResponse struct {
-	Agents []db.AgentInfo `json:"agents"`
+	Agents []listingdb.AgentInfo `json:"agents"`
 }
 
 func (s *Server) humaGetStats(
@@ -265,7 +266,7 @@ func (s *Server) humaSearchBranchNames(
 		}
 		return nil, serverError(err)
 	}
-	branches, err := s.db.SearchBranchNames(ctx, db.BranchQuery{
+	branches, err := s.db.SearchBranchNames(ctx, listingdb.BranchQuery{
 		Projects:         scoped.ProjectLabels,
 		ExcludeProjects:  scoped.ExcludeProjectLabels,
 		Search:           in.Search,

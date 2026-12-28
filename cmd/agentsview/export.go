@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/export"
@@ -1237,7 +1238,7 @@ func mergeExportSessionsStringSets(a, b []string) []string {
 
 func isExportSessionsCursorReset(err error) bool {
 	return errors.Is(err, exportdb.ErrSessionExportCursorReset) ||
-		errors.Is(err, db.ErrInvalidCursor)
+		errors.Is(err, listingdb.ErrInvalidCursor)
 }
 
 func writeExportSessionsCursorReset(

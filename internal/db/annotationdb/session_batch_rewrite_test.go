@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -36,7 +38,7 @@ func TestWriteSessionBatchKeepsPinsAcrossInsertedRecord(t *testing.T) {
 			require.Len(t, pins, 1)
 			assert.Equal(t, coretest.MessageIDsByOrdinal(t, d.DB, coretest.RewriteTestID)[tt.wantOrdinal], pins[0].MessageID)
 			assert.Equal(t, &note, pins[0].Note)
-			trashed, err := d.ListTrashedSessions(ctx)
+			trashed, err := listingdb.New(d.DB).ListTrashedSessions(ctx)
 			require.NoError(t, err)
 			assert.Empty(t, trashed)
 		})
@@ -64,7 +66,7 @@ func TestWriteSessionBatchKeepsPinOffEarlierIdenticalPrompt(t *testing.T) {
 	pins, err := d.ListPinnedMessages(ctx, coretest.RewriteTestID, "")
 	require.NoError(t, err)
 	assert.Empty(t, pins)
-	trashed, err := d.ListTrashedSessions(ctx)
+	trashed, err := listingdb.New(d.DB).ListTrashedSessions(ctx)
 	require.NoError(t, err)
 	require.Len(t, trashed, 1)
 	pins, err = d.ListPinnedMessages(ctx, trashed[0].ID, "")

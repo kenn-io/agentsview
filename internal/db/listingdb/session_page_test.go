@@ -1,4 +1,4 @@
-package db_test
+package listingdb_test
 
 import (
 	"testing"
@@ -6,20 +6,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
-
-func TestNormalizeSessionLimit(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ input, want int }{
-		{-1, db.DefaultSessionLimit},
-		{0, db.DefaultSessionLimit},
-		{1, 1},
-		{db.MaxSessionLimit, db.MaxSessionLimit},
-		{db.MaxSessionLimit + 1, db.DefaultSessionLimit},
-	} {
-		assert.Equal(t, tc.want, db.NormalizeSessionLimit(tc.input))
-	}
-}
 
 func TestBuildSessionPage(t *testing.T) {
 	t.Parallel()
@@ -30,7 +18,7 @@ func TestBuildSessionPage(t *testing.T) {
 	}
 	var cursor db.SessionCursor
 	encode := func(c db.SessionCursor) string { cursor = c; return "encoded" }
-	page := db.BuildSessionPage(sessions, 7, f, db.ResolveSort(f), encode)
+	page := listingdb.BuildSessionPage(sessions, 7, f, listingdb.ResolveSort(f), encode)
 	assert.Equal(t, sessions[:1], page.Sessions)
 	assert.Equal(t, 7, page.Total)
 	assert.Equal(t, "encoded", page.NextCursor)
@@ -38,7 +26,7 @@ func TestBuildSessionPage(t *testing.T) {
 	assert.Equal(t, 7, cursor.Total)
 	assert.Equal(t, "5", cursor.Value)
 	for _, rows := range [][]db.Session{nil, {}, sessions[:1]} {
-		page = db.BuildSessionPage(rows, 7, f, db.ResolveSort(f), func(db.SessionCursor) string {
+		page = listingdb.BuildSessionPage(rows, 7, f, listingdb.ResolveSort(f), func(db.SessionCursor) string {
 			require.FailNow(t, "last page must not encode a cursor")
 			return ""
 		})

@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -237,7 +238,7 @@ func (in *sessionFilterInput) listFilter() (service.ListFilter, error) {
 	if err != nil {
 		return service.ListFilter{}, apiError(http.StatusBadRequest, err.Error())
 	}
-	if _, err := db.ParseSortSpec(in.OrderBy); err != nil {
+	if _, err := listingdb.ParseSortSpec(in.OrderBy); err != nil {
 		return service.ListFilter{}, apiError(http.StatusBadRequest, "invalid order_by: "+err.Error())
 	}
 	limit := clampLimit(in.Limit, db.DefaultSessionLimit, db.MaxSessionLimit)
@@ -290,7 +291,7 @@ func (in *sessionFilterInput) dbFilter(includeChildren bool) (db.SessionFilter, 
 	// The order_by param is shared with the list route via this struct; reject
 	// malformed specs here too (the dropped enum used to guard every route),
 	// even though the sidebar index applies its own ordering and ignores it.
-	if _, err := db.ParseSortSpec(in.OrderBy); err != nil {
+	if _, err := listingdb.ParseSortSpec(in.OrderBy); err != nil {
 		return db.SessionFilter{}, apiError(http.StatusBadRequest, "invalid order_by: "+err.Error())
 	}
 	limit := 0
@@ -367,7 +368,7 @@ func (s *Server) humaListSessions(
 	}
 	page, err := s.sessions.List(ctx, filter)
 	if err != nil {
-		if errors.Is(err, db.ErrInvalidCursor) {
+		if errors.Is(err, listingdb.ErrInvalidCursor) {
 			return nil, apiError(http.StatusBadRequest, "invalid cursor")
 		}
 		if errors.Is(err, db.ErrInvalidPRFilter) || errors.Is(err, db.ErrSessionLabelsInvalid) {
@@ -384,7 +385,7 @@ func (s *Server) humaListSessions(
 func (s *Server) humaSidebarSessionIndex(
 	ctx context.Context,
 	in *sessionFilterInput,
-) (*jsonOutput[db.SidebarSessionIndex], error) {
+) (*jsonOutput[listingdb.SidebarSessionIndex], error) {
 	filter, err := in.dbFilter(true)
 	if err != nil {
 		return nil, err
@@ -395,12 +396,12 @@ func (s *Server) humaSidebarSessionIndex(
 	}
 	index, err := s.db.GetSidebarSessionIndex(ctx, filter)
 	if err != nil {
-		if errors.Is(err, db.ErrInvalidCursor) {
+		if errors.Is(err, listingdb.ErrInvalidCursor) {
 			return nil, apiError(http.StatusBadRequest, "invalid cursor")
 		}
 		return nil, serverError(err)
 	}
-	return &jsonOutput[db.SidebarSessionIndex]{Body: index}, nil
+	return &jsonOutput[listingdb.SidebarSessionIndex]{Body: index}, nil
 }
 
 func (s *Server) humaResolveSessionIDs(

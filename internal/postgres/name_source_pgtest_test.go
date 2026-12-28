@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/storage"
 )
 
@@ -86,7 +87,7 @@ func TestPushSessionNameRoundTrip(t *testing.T) {
 	})
 	require.NoError(t, err, "GetSidebarSessionIndex")
 
-	var found *db.SidebarSessionIndexRow
+	var found *listingdb.SidebarSessionIndexRow
 	for i := range index.Sessions {
 		if index.Sessions[i].ID == sess.ID {
 			found = &index.Sessions[i]

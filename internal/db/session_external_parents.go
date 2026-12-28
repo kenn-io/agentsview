@@ -315,7 +315,7 @@ func SpawnEdgeExistsDialectSQL(alias string, dialect QueryDialect) string {
 			AND NOT ` + openCodeSessionSQL(alias) + `
 			AND NOT EXISTS (SELECT 1 FROM session_push_receipts own WHERE own.session_id = ` + alias + `.id)
 			AND tc.session_id IS NOT tc.subagent_session_id
-			AND ` + activeSubagentSpawnerSQL + `
+			AND ` + ActiveSubagentSpawnerSQL + `
 		)`
 }
 

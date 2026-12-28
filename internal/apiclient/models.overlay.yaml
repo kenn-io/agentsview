@@ -32,10 +32,10 @@ actions:
         name: frictiondb
   - target: $.components.schemas.DbProjectInfo
     update:
-      x-go-type: db.ProjectInfo
+      x-go-type: listingdb.ProjectInfo
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/listingdb
+        name: listingdb
   - target: $.components.schemas.DbRecallEntry
     update:
       x-go-type: recalldb.RecallEntry
@@ -68,10 +68,10 @@ actions:
         name: db
   - target: $.components.schemas.DbSessionExclusionCounts
     update:
-      x-go-type: db.SessionExclusionCounts
+      x-go-type: listingdb.SessionExclusionCounts
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/listingdb
+        name: listingdb
   - target: $.components.schemas.DbSignalSessionsResponse
     update:
       x-go-type: analyticsdb.SignalSessionsResponse

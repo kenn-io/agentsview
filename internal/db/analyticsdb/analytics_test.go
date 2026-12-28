@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"github.com/stretchr/testify/assert"
@@ -4237,7 +4239,7 @@ func TestTerminationFilterEmptyEndedAt(t *testing.T) {
 		"analytics unclean must include the empty-ended_at session")
 
 	// Session-selection termination filter shares the same expression.
-	page, err := d.ListSessions(ctx, db.SessionFilter{
+	page, err := listingdb.New(d.DB).ListSessions(ctx, db.SessionFilter{
 		Termination: "unclean", Limit: 50,
 	})
 	require.NoError(t, err, "ListSessions unclean")

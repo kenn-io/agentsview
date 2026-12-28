@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/service"
@@ -44,7 +45,7 @@ func assertColumnAligned(t *testing.T, out string, lastValues ...string) {
 
 func TestProjectsTableAlignsWideNames(t *testing.T) {
 	out := captureStdout(t, func() {
-		writeProjects([]db.ProjectInfo{
+		writeProjects([]listingdb.ProjectInfo{
 			{Name: wideName, SessionCount: 7},
 			{Name: "plain", SessionCount: 8},
 		}, false)

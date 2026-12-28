@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // SeedSessionExclusions covers each default category and continuation membership.
@@ -92,7 +93,7 @@ func AssertSessionExclusionCounts(t *testing.T, store archivedb.Store) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.total, page.Total)
 			require.NotNil(t, page.ExclusionCounts)
-			assert.Equal(t, &db.SessionExclusionCounts{OneShot: tc.oneShot, Automated: tc.automated, Children: tc.children}, page.ExclusionCounts)
+			assert.Equal(t, &listingdb.SessionExclusionCounts{OneShot: tc.oneShot, Automated: tc.automated, Children: tc.children}, page.ExclusionCounts)
 		})
 	}
 
@@ -102,7 +103,7 @@ func AssertSessionExclusionCounts(t *testing.T, store archivedb.Store) {
 		require.Len(t, page.Sessions, 1)
 		assert.Equal(t, "child", page.Sessions[0].ID)
 		assert.Equal(t, 1, page.Total)
-		assert.Equal(t, &db.SessionExclusionCounts{}, page.ExclusionCounts)
+		assert.Equal(t, &listingdb.SessionExclusionCounts{}, page.ExclusionCounts)
 	})
 
 	t.Run("cursor page", func(t *testing.T) {

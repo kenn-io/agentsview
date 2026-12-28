@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction/review"
@@ -1335,9 +1336,9 @@ func decode[T any](
 }
 
 func sidebarIndexRowsByID(
-	sessions []db.SidebarSessionIndexRow,
-) map[string]db.SidebarSessionIndexRow {
-	rows := make(map[string]db.SidebarSessionIndexRow, len(sessions))
+	sessions []listingdb.SidebarSessionIndexRow,
+) map[string]listingdb.SidebarSessionIndexRow {
+	rows := make(map[string]listingdb.SidebarSessionIndexRow, len(sessions))
 	for _, s := range sessions {
 		rows[s.ID] = s
 	}
@@ -1345,7 +1346,7 @@ func sidebarIndexRowsByID(
 }
 
 func sidebarIndexRowIDs(
-	sessions []db.SidebarSessionIndexRow,
+	sessions []listingdb.SidebarSessionIndexRow,
 ) []string {
 	ids := make([]string, 0, len(sessions))
 	for _, s := range sessions {
@@ -1557,7 +1558,7 @@ type searchResponse struct {
 }
 
 type projectListResponse struct {
-	Projects []db.ProjectInfo `json:"projects"`
+	Projects []listingdb.ProjectInfo `json:"projects"`
 }
 
 type branchPickerItem struct {
@@ -1786,7 +1787,7 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index")
 	assertStatus(t, w, http.StatusOK)
-	resp := decode[db.SidebarSessionIndex](t, w)
+	resp := decode[listingdb.SidebarSessionIndex](t, w)
 	rows := sidebarIndexRowsByID(resp.Sessions)
 
 	if got := rows["named"].DisplayName; got == nil || *got != sessionName {
@@ -1801,7 +1802,7 @@ func TestSidebarIndexReturnsSkinnyRows(t *testing.T) {
 
 	w = te.get(t, "/api/v1/sessions/sidebar-index?include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	resp = decode[db.SidebarSessionIndex](t, w)
+	resp = decode[listingdb.SidebarSessionIndex](t, w)
 	rows = sidebarIndexRowsByID(resp.Sessions)
 	if _, ok := rows["review"]; !ok {
 		require.FailNow(t, "automated review row missing with include_automated=true")
@@ -1847,7 +1848,7 @@ func TestSidebarIndexAppliesSignalFilters(t *testing.T) {
 		t.Run(tc.query, func(t *testing.T) {
 			w := te.get(t, "/api/v1/sessions/sidebar-index?limit=20&"+tc.query)
 			assertStatus(t, w, http.StatusOK)
-			index := decode[db.SidebarSessionIndex](t, w)
+			index := decode[listingdb.SidebarSessionIndex](t, w)
 			assert.Equal(t, tc.wantTotal, index.Total)
 			assert.ElementsMatch(t, tc.want, sidebarIndexRowIDs(index.Sessions))
 		})
@@ -1880,9 +1881,9 @@ func TestSidebarIndexPaginatesRootCompleteTrees(t *testing.T) {
 	})
 
 	type sidebarPage struct {
-		Sessions   []db.SidebarSessionIndexRow `json:"sessions"`
-		NextCursor string                      `json:"next_cursor,omitempty"`
-		Total      int                         `json:"total"`
+		Sessions   []listingdb.SidebarSessionIndexRow `json:"sessions"`
+		NextCursor string                             `json:"next_cursor,omitempty"`
+		Total      int                                `json:"total"`
 	}
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index?limit=1")
@@ -1928,7 +1929,7 @@ func TestSidebarIndexPaginationTreatsContinuationsAsDescendants(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index?limit=1")
 	assertStatus(t, w, http.StatusOK)
-	first := decode[db.SidebarSessionIndex](t, w)
+	first := decode[listingdb.SidebarSessionIndex](t, w)
 	firstIDs := sidebarIndexRowIDs(first.Sessions)
 	assert.Equal(t, 2, first.Total)
 	assert.NotEmpty(t, first.NextCursor)
@@ -1939,7 +1940,7 @@ func TestSidebarIndexPaginationTreatsContinuationsAsDescendants(t *testing.T) {
 			url.QueryEscape(first.NextCursor),
 	)
 	assertStatus(t, w, http.StatusOK)
-	second := decode[db.SidebarSessionIndex](t, w)
+	second := decode[listingdb.SidebarSessionIndex](t, w)
 	secondIDs := sidebarIndexRowIDs(second.Sessions)
 	assert.Equal(t, 2, second.Total)
 	assert.Empty(t, second.NextCursor)
@@ -1968,7 +1969,7 @@ func TestSidebarIndexPaginatesByDescendantFreshness(t *testing.T) {
 
 	w := te.get(t, "/api/v1/sessions/sidebar-index?limit=1")
 	assertStatus(t, w, http.StatusOK)
-	first := decode[db.SidebarSessionIndex](t, w)
+	first := decode[listingdb.SidebarSessionIndex](t, w)
 	firstIDs := sidebarIndexRowIDs(first.Sessions)
 	assert.Equal(t, 2, first.Total)
 	assert.NotEmpty(t, first.NextCursor)
@@ -1979,7 +1980,7 @@ func TestSidebarIndexPaginatesByDescendantFreshness(t *testing.T) {
 			url.QueryEscape(first.NextCursor),
 	)
 	assertStatus(t, w, http.StatusOK)
-	second := decode[db.SidebarSessionIndex](t, w)
+	second := decode[listingdb.SidebarSessionIndex](t, w)
 	secondIDs := sidebarIndexRowIDs(second.Sessions)
 	assert.Equal(t, 2, second.Total)
 	assert.Empty(t, second.NextCursor)
@@ -2041,7 +2042,7 @@ func TestSessionDateFilterUsesRequestedTimezoneAndDefaultsToUTC(t *testing.T) {
 	w = te.get(t,
 		"/api/v1/sessions/sidebar-index?date=2024-06-16&timezone=America%2FNew_York")
 	assertStatus(t, w, http.StatusOK)
-	index := decode[db.SidebarSessionIndex](t, w)
+	index := decode[listingdb.SidebarSessionIndex](t, w)
 	assert.Equal(t, []string{"new-york-day"},
 		sidebarIndexRowIDs(index.Sessions))
 

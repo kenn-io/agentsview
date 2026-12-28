@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
@@ -750,7 +752,7 @@ func TestCopyOrphanedDataFrom_AtomicOnFailure(t *testing.T) {
 
 	// The session insert must have been rolled back — no
 	// partial data in the destination.
-	page, err := dstDB.ListSessions(
+	page, err := listingdb.New(dstDB.DB).ListSessions(
 		t.Context(),
 		db.SessionFilter{Limit: 100},
 	)

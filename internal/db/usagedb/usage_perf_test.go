@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"go.kenn.io/agentsview/internal/db/coretest"
 
 	"github.com/stretchr/testify/assert"
@@ -56,7 +58,7 @@ func BenchmarkRealDBUsagePayload(b *testing.B) {
 		b.Logf("summary .Daily JSON: %.2f MB, marshal=%s",
 			float64(len(blob))/1e6, coretest.Round(time.Since(start)))
 
-		ix, err := d.GetSidebarSessionIndex(ctx, db.SessionFilter{})
+		ix, err := listingdb.New(d.DB).GetSidebarSessionIndex(ctx, db.SessionFilter{})
 		require.NoError(b, err, "sidebar")
 		start = time.Now()
 		sb, _ := json.Marshal(ix)

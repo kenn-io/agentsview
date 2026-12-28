@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -226,7 +227,7 @@ func TestFrictionListParity(t *testing.T) {
 
 	t.Run("bad_cursor", func(t *testing.T) {
 		_, _, err := store.ListFrictionFindings(ctx, frictiondb.FrictionFindingFilter{Cursor: "nope"})
-		require.ErrorIs(t, err, db.ErrInvalidCursor)
+		require.ErrorIs(t, err, listingdb.ErrInvalidCursor)
 	})
 
 	t.Run("issue_link_replace_and_delete", func(t *testing.T) {

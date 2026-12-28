@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -273,7 +274,7 @@ func frictionStoreError(logPrefix string, err error) error {
 	if handled := handleHumaReadOnly(err); handled != nil {
 		return handled
 	}
-	if errors.Is(err, db.ErrInvalidCursor) {
+	if errors.Is(err, listingdb.ErrInvalidCursor) {
 		return apiError(http.StatusBadRequest, "invalid cursor")
 	}
 	return internalError(logPrefix, err)

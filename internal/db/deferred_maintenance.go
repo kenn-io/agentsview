@@ -143,7 +143,7 @@ var deferredPartialIndexSpecs = []struct {
 	{
 		"idx_sessions_recent_utc",
 		`CREATE INDEX IF NOT EXISTS idx_sessions_recent_utc
-		 ON sessions(` + SQLiteInstant(activityCoalesceSQLite) + ` DESC, id DESC)`,
+		 ON sessions(` + SQLiteInstant(ActivityCoalesceSQLite) + ` DESC, id DESC)`,
 	},
 	{
 		"idx_sessions_without_end",

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -109,40 +108,6 @@ func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 	stats := reader.Stats()
 	assert.Equal(t, readerMaxOpenConns-ReadAheadSlots, stats.Idle)
 	assert.EqualValues(t, ReadAheadSlots, stats.MaxIdleClosed)
-}
-
-func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	seedSearchSession(t, database, "summary", "project", [][2]string{{"user", "needle"}})
-	reader := database.RawReader()
-	for _, lane := range []struct {
-		slots   int
-		acquire func(context.Context) (func(), error)
-	}{
-		{BulkReadSlots, database.AcquireBulkRead},
-		{FTSSearchSlots, database.AcquireFTSLane},
-		{ContentScanSlots, database.AcquireContentScanLane},
-	} {
-		for range lane.slots {
-			release, err := lane.acquire(t.Context())
-			require.NoError(t, err)
-			defer release()
-			conn, err := reader.Conn(t.Context())
-			require.NoError(t, err)
-			defer conn.Close()
-		}
-	}
-	quickCtx, quickCancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer quickCancel()
-	sessions, err := database.ListSessions(quickCtx, SessionFilter{Limit: 10})
-	require.NoError(t, err)
-	require.Len(t, sessions.Sessions, 1)
-	assert.Equal(t, "summary", sessions.Sessions[0].ID)
-	messages, err := database.GetMessagesWindow(quickCtx, "summary", MessageWindow{Limit: 10, Asc: true})
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "needle", messages[0].Content)
 }
 
 func TestAcquireBulkReadHonorsContext(t *testing.T) {

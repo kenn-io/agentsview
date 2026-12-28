@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 func seedFrictionListFixture(t *testing.T, d *Friction) {
@@ -124,7 +125,7 @@ func TestListFrictionFindings(t *testing.T) {
 	for _, bad := range []string{"x", "-1", "1.5"} {
 		t.Run("bad_cursor_"+bad, func(t *testing.T) {
 			_, _, err := d.ListFrictionFindings(t.Context(), FrictionFindingFilter{Cursor: bad})
-			require.ErrorIs(t, err, db.ErrInvalidCursor)
+			require.ErrorIs(t, err, listingdb.ErrInvalidCursor)
 		})
 	}
 }
@@ -220,7 +221,7 @@ func TestFrictionListHelpers(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 			continue
 		}
-		require.ErrorIs(t, err, db.ErrInvalidCursor, tt.in)
+		require.ErrorIs(t, err, listingdb.ErrInvalidCursor, tt.in)
 	}
 	assert.Empty(t, EncodeFrictionCursor(0))
 	assert.Equal(t, "40", EncodeFrictionCursor(40))

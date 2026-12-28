@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -204,7 +206,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 	for i, tc := range cases {
 		project := caseProjects[i]
 		t.Run(tc.name, func(t *testing.T) {
-			gotAsc := coretest.ListSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
+			gotAsc := listSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
 				f.Project = project
 				f.OrderBy = tc.orderBy
 				f.Descending = coretest.Ptr(false)
@@ -212,7 +214,7 @@ func TestListSessions_SortAscDesc(t *testing.T) {
 			assert.Equal(t, tc.wantAsc, gotAsc, "ascending order")
 
 			wantDesc := coretest.Reversed(tc.wantAsc)
-			gotDesc := coretest.ListSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
+			gotDesc := listSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
 				f.Project = project
 				f.OrderBy = tc.orderBy
 				f.Descending = coretest.Ptr(true)
@@ -236,7 +238,7 @@ func TestListSessions_SecretsSortVersionGated(t *testing.T) {
 
 	// With active version v1: the stale count (9) gates to 0, so the
 	// current-version session (5) ranks first descending.
-	gated := coretest.ListSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
+	gated := listSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
 		f.OrderBy = "secrets"
 		f.Descending = coretest.Ptr(true)
 		f.SecretsRulesVersions = []string{"v1"}
@@ -245,7 +247,7 @@ func TestListSessions_SecretsSortVersionGated(t *testing.T) {
 	assert.Equal(t, "sec-cur", gated[0], "current-version session ranks first")
 
 	// Without active versions: raw counts, so the stale 9 ranks first.
-	raw := coretest.ListSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
+	raw := listSortedIDs(t, d.DB, coretest.FilterWith(func(f *db.SessionFilter) {
 		f.OrderBy = "secrets"
 		f.Descending = coretest.Ptr(true)
 	}))
@@ -257,7 +259,7 @@ func TestListSessions_SecretsSortVersionGated(t *testing.T) {
 	seen := map[string]bool{}
 	cursor := ""
 	for {
-		page, err := d.ListSessions(t.Context(), db.SessionFilter{
+		page, err := listingdb.New(d.DB).ListSessions(t.Context(), db.SessionFilter{
 			Limit:                1,
 			OrderBy:              "secrets",
 			Descending:           coretest.Ptr(true),

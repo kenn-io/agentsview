@@ -17,6 +17,7 @@ import (
 	analyticsdb "go.kenn.io/agentsview/internal/db/analyticsdb"
 	annotationdb "go.kenn.io/agentsview/internal/db/annotationdb"
 	frictiondb "go.kenn.io/agentsview/internal/db/frictiondb"
+	listingdb "go.kenn.io/agentsview/internal/db/listingdb"
 	rebuilddb "go.kenn.io/agentsview/internal/db/rebuilddb"
 	recalldb "go.kenn.io/agentsview/internal/db/recalldb"
 	searchdb "go.kenn.io/agentsview/internal/db/searchdb"
@@ -33831,7 +33832,7 @@ func (d DBProjectBreakdown) Validate() error {
 	return errors
 }
 
-type DBProjectInfo = db.ProjectInfo
+type DBProjectInfo = listingdb.ProjectInfo
 
 type DBQualitySignalTotals struct {
 	DuplicatePromptCount        int64 `json:"duplicate_prompt_count"`
@@ -33989,7 +33990,7 @@ type DBSession = db.Session
 
 type DBSessionCommitList = annotationdb.SessionCommitList
 
-type DBSessionExclusionCounts = db.SessionExclusionCounts
+type DBSessionExclusionCounts = listingdb.SessionExclusionCounts
 
 type DBSessionExternalParent = db.SessionExternalParent
 

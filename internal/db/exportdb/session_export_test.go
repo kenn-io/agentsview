@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 
 	"go.kenn.io/agentsview/internal/db/artifactdb"
@@ -2306,7 +2307,7 @@ func TestSessionExportCursorTamperingReturnsInvalidCursor(t *testing.T) {
 		Limit:  1,
 	})
 	require.Error(t, err, "tampered cursor")
-	require.ErrorIs(t, err, db.ErrInvalidCursor,
+	require.ErrorIs(t, err, listingdb.ErrInvalidCursor,
 		"expected invalid cursor, got %v", err)
 	assert.NotErrorIs(t, err, ErrSessionExportCursorReset,
 		"tampered cursor must not be treated as a valid wrong-database cursor")
@@ -2365,7 +2366,7 @@ func TestSessionExportCursorRejectsForgeryWithKnownKey(t *testing.T) {
 		Limit:           1,
 	})
 	require.Error(t, err, "forged cursor")
-	assert.ErrorIs(t, err, db.ErrInvalidCursor,
+	assert.ErrorIs(t, err, listingdb.ErrInvalidCursor,
 		"expected invalid cursor, got %v", err)
 }
 

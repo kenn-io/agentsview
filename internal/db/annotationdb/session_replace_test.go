@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -53,7 +55,7 @@ func replaceWrite(contents ...string) db.SessionBatchWrite {
 
 func trashedSessionIDs(t *testing.T, d *Annotation) []string {
 	t.Helper()
-	trashed, err := d.ListTrashedSessions(t.Context())
+	trashed, err := listingdb.New(d.DB).ListTrashedSessions(t.Context())
 	require.NoError(t, err)
 	var ids []string
 	for _, s := range trashed {

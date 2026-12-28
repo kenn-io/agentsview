@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/secrets"
@@ -138,13 +139,13 @@ func (store *Conversation) ExportConversationChanges(ctx context.Context, opts C
 	if encoded != "" {
 		data, err := base64.RawURLEncoding.DecodeString(encoded)
 		if err != nil {
-			return result, fmt.Errorf("%w: malformed conversation position", db.ErrInvalidCursor)
+			return result, fmt.Errorf("%w: malformed conversation position", listingdb.ErrInvalidCursor)
 		}
 		if err := json.Unmarshal(data, &position, json.RejectUnknownMembers(true)); err != nil {
-			return result, fmt.Errorf("%w: malformed conversation position", db.ErrInvalidCursor)
+			return result, fmt.Errorf("%w: malformed conversation position", listingdb.ErrInvalidCursor)
 		}
 		if position.TextMode != mode || position.Version != 1 || position.Kind != kind || position.DatabaseID == "" || position.After < 0 || position.Through < position.After || kind == "checkpoint" && position.After != position.Through || kind == "cursor" && position.Repositories != opts.Repositories {
-			return result, fmt.Errorf("%w: invalid conversation position", db.ErrInvalidCursor)
+			return result, fmt.Errorf("%w: invalid conversation position", listingdb.ErrInvalidCursor)
 		}
 	}
 	if err := store.PrepareConversationExport(ctx, mode); err != nil {

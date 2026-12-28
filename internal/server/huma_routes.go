@@ -212,6 +212,7 @@ func isLocalhostContext(ctx context.Context) bool {
 // another package. Clients depend on the names, so they do not follow the Go
 // package.
 var schemaPrefixes = map[string]string{
+	"db/listingdb":      "Db",
 	"db/projectdb":      "Db",
 	"db/usagedb":        "Db",
 	"db/conversationdb": "Db",

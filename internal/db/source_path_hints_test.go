@@ -1062,38 +1062,6 @@ func TestUserTrashRemainsRejectedByEverySessionUpsert(t *testing.T) {
 	assert.Nil(t, cause, "legacy and user trash keep the established NULL cause")
 }
 
-func TestSourceMissingTombstoneIsNotUserTrash(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	root := t.TempDir()
-	missingPath := filepath.Join(root, "missing.jsonl")
-	userPath := filepath.Join(root, "user.jsonl")
-	insertSessionWithSourcePath(t, d, "missing", "claude", missingPath)
-	insertSessionWithSourcePath(t, d, "user", "claude", userPath)
-	baselineSessionSource(t, d, defaultMachine, "claude", missingPath)
-	changed, err := d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "missing", missingPath,
-	)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.NoError(t, d.SoftDeleteSession(t.Context(), "user"))
-
-	assert.False(t, d.IsSessionTrashed(t.Context(), "missing"))
-	assert.True(t, d.IsSessionTrashed(t.Context(), "user"))
-	assert.False(t, d.HasTrashedSessionByFilePath(t.Context(), missingPath, "claude"))
-	assert.True(t, d.HasTrashedSessionByFilePath(t.Context(), userPath, "claude"))
-	trashed, err := d.ListTrashedSessions(t.Context())
-	require.NoError(t, err)
-	require.Len(t, trashed, 1)
-	assert.Equal(t, "user", trashed[0].ID)
-
-	emptied, err := d.EmptyTrash(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, 1, emptied)
-	assert.False(t, d.IsSessionExcluded(t.Context(), "missing"))
-	assertSessionState(t, d, "missing", false, true)
-}
-
 func insertSessionWithSourcePath(
 	tb testing.TB,
 	d *DB,

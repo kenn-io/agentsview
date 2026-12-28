@@ -1,16 +1,18 @@
-package db
+package listingdb
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestListSessionsSourceComparisonMetadata(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	insertSession(t, d, "codex:copy", "app", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "codex:copy", "app", func(s *db.Session) {
 		s.Cwd = "/workspace/app"
 		s.IsTruncated = true
 		s.FilePath = new("/archive/session.jsonl")
@@ -19,7 +21,7 @@ func TestListSessionsSourceComparisonMetadata(t *testing.T) {
 	_, err := d.Writer().ExecContext(t.Context(), "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2026-09-01T12:00:00Z", "codex:copy")
 	require.NoError(t, err)
 	for _, source := range []bool{false, true} {
-		page, err := d.ListSessions(t.Context(), SessionFilter{IDs: []string{"codex:copy"}, IncludeSource: source})
+		page, err := d.ListSessions(t.Context(), db.SessionFilter{IDs: []string{"codex:copy"}, IncludeSource: source})
 		require.NoError(t, err)
 		require.Len(t, page.Sessions, 1)
 		s := page.Sessions[0]

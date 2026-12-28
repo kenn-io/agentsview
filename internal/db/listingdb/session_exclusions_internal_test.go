@@ -1,4 +1,4 @@
-package db
+package listingdb
 
 import (
 	"context"
@@ -9,26 +9,27 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestSessionExclusionCountsSelectiveProject(t *testing.T) {
 	d := testDB(t)
 	for _, tc := range []struct {
 		name   string
-		filter SessionFilter
+		filter db.SessionFilter
 		counts int
 	}{
-		{"defaults", SessionFilter{}, 3},
-		{"label", SessionFilter{Labels: []string{"selected"}}, 1},
-		{"pull request", SessionFilter{PR: PRFilter{Repository: "example/project", Number: 1}}, 1},
-		{"explicit IDs", SessionFilter{IDs: []string{"selected"}, IDsExact: true}, 1},
-		{"label explicit one-shot", SessionFilter{Labels: []string{"selected"}, OneShotFilterSet: true}, 2},
-		{"explicit IDs automated", SessionFilter{IDs: []string{"selected"}, IDsExact: true, AutomatedFilterSet: true}, 2},
+		{"defaults", db.SessionFilter{}, 3},
+		{"label", db.SessionFilter{Labels: []string{"selected"}}, 1},
+		{"pull request", db.SessionFilter{PR: db.PRFilter{Repository: "example/project", Number: 1}}, 1},
+		{"explicit IDs", db.SessionFilter{IDs: []string{"selected"}, IDsExact: true}, 1},
+		{"label explicit one-shot", db.SessionFilter{Labels: []string{"selected"}, OneShotFilterSet: true}, 2},
+		{"explicit IDs automated", db.SessionFilter{IDs: []string{"selected"}, IDsExact: true, AutomatedFilterSet: true}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := tc.filter
 			f.Project, f.ExcludeOneShot, f.ExcludeAutomated = "selected", true, true
-			query, args := BuildSessionExclusionCountsSQL(f, SQLiteQueryDialect())
+			query, args := BuildSessionExclusionCountsSQL(f, db.SQLiteQueryDialect())
 			rows, err := d.Reader().QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 			require.NoError(t, err)
 			defer rows.Close()
@@ -61,10 +62,10 @@ func (q *unavailableExclusionChildren) QueryContext(context.Context, string, ...
 
 func TestSessionExclusionCountsKeepsFlatCountsOnChildFailure(t *testing.T) {
 	t.Parallel()
-	f := SessionFilter{Project: "exclusions", ExcludeOneShot: true, ExcludeAutomated: true, ExclusionCounts: new(true)}
+	f := db.SessionFilter{Project: "exclusions", ExcludeOneShot: true, ExcludeAutomated: true, ExclusionCounts: new(true)}
 	counts := &SessionExclusionCounts{OneShot: 1, Automated: 1}
 	q := &unavailableExclusionChildren{}
-	counts.LoadChildren(t.Context(), q, f, SQLiteQueryDialect(), 1)
+	counts.LoadChildren(t.Context(), q, f, db.SQLiteQueryDialect(), 1)
 	assert.Equal(t, 1, q.calls)
 	assert.Equal(t, &SessionExclusionCounts{OneShot: 1, Automated: 1}, counts)
 }

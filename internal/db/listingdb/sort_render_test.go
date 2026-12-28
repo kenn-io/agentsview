@@ -1,4 +1,4 @@
-package db_test
+package listingdb_test
 
 import (
 	"testing"
@@ -6,15 +6,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // resolvedFor builds the resolved sort terms for a spec string, for renderer
 // tests that need the []ResolvedSort the stores pass to the query builder.
 func resolvedFor(t *testing.T, spec string) []db.ResolvedSort {
 	t.Helper()
-	keys, err := db.ParseSortSpec(spec)
+	keys, err := listingdb.ParseSortSpec(spec)
 	require.NoError(t, err)
-	return db.ResolveSort(db.SessionFilter{Sort: keys})
+	return listingdb.ResolveSort(db.SessionFilter{Sort: keys})
 }
 
 // TestOrderByClause_MultiKey locks the multi-column ORDER BY rendering,

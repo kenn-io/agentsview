@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -62,11 +64,11 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 			return fmt.Sprintf("%+v", s), err
 		}},
 		{"projects (GROUP BY sessions)", func() (string, error) {
-			p, err := d.GetProjects(ctx, false, false)
+			p, err := listingdb.New(d.DB).GetProjects(ctx, false, false)
 			return fmt.Sprintf("%d projects", len(p)), err
 		}},
 		{"agents (GROUP BY sessions)", func() (string, error) {
-			a, err := d.GetAgents(ctx, false, false)
+			a, err := listingdb.New(d.DB).GetAgents(ctx, false, false)
 			return fmt.Sprintf("%d agents", len(a)), err
 		}},
 		{"machines (DISTINCT)", func() (string, error) {
@@ -74,7 +76,7 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 			return fmt.Sprintf("%d machines", len(m)), err
 		}},
 		{"sidebar-index (all sessions)", func() (string, error) {
-			ix, err := d.GetSidebarSessionIndex(ctx, db.SessionFilter{})
+			ix, err := listingdb.New(d.DB).GetSidebarSessionIndex(ctx, db.SessionFilter{})
 			return fmt.Sprintf("%d rows", len(ix.Sessions)), err
 		}},
 		{"usage/summary: GetDailyUsage allHist (breakdowns)", func() (string, error) {
@@ -148,10 +150,10 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 		// browser fires when you click the Usage tab), through one pool.
 		timeConcurrent(b, "CONCURRENT full page-open fan-out (8 endpoints, allHist)", []func() error{
 			func() error { _, e := d.GetStats(ctx, true, true); return e },
-			func() error { _, e := d.GetProjects(ctx, false, false); return e },
-			func() error { _, e := d.GetAgents(ctx, false, false); return e },
+			func() error { _, e := listingdb.New(d.DB).GetProjects(ctx, false, false); return e },
+			func() error { _, e := listingdb.New(d.DB).GetAgents(ctx, false, false); return e },
 			func() error { _, e := d.GetMachines(ctx, false, false); return e },
-			func() error { _, e := d.GetSidebarSessionIndex(ctx, db.SessionFilter{}); return e },
+			func() error { _, e := listingdb.New(d.DB).GetSidebarSessionIndex(ctx, db.SessionFilter{}); return e },
 			func() error { f := allHist; f.Breakdowns = true; _, e := d.GetDailyUsage(ctx, f); return e },
 			func() error {
 				f := usagedb.UsageFilter{From: "1900-01-01", To: "1999-12-31", Timezone: tz}

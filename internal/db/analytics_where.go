@@ -30,10 +30,10 @@ func BuildAnalyticsWhere(f AnalyticsFilter, b *QueryBuilder, prefix, sessionID s
 		preds = append(preds, BranchPairPredicate(q("project"), q("git_branch"), f.GitBranch, func(v string) string { return b.Add(v) }))
 	}
 	if values := CSVFilterValues(f.Agent); len(values) > 0 {
-		preds = append(preds, inPredicate(q("agent"), values, b))
+		preds = append(preds, InPredicate(q("agent"), values, b))
 	}
 	if values := CSVFilterValues(f.Model); len(values) > 0 {
-		pred := inPredicate("m.model", values, b)
+		pred := InPredicate("m.model", values, b)
 		if b.Dialect.messageMembership != nil {
 			preds = append(preds, b.Dialect.messageMembership(sessionID, pred))
 		} else {

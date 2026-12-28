@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/conversationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -53,7 +54,7 @@ func TestExportConversationsVisibleDialogue(t *testing.T) {
 		}
 	}
 	stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--checkpoint", page.Checkpoint)
-	require.ErrorIs(t, err, db.ErrInvalidCursor)
+	require.ErrorIs(t, err, listingdb.ErrInvalidCursor)
 	assert.Empty(t, stdout)
 }
 

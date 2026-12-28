@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/readbase"
 )
 
@@ -158,7 +159,7 @@ func (s sessionsSQL) CallRows(ctx context.Context, id string) ([]db.CallRow, err
 	return s.queryCallRows(ctx, id)
 }
 
-func (s *Store) ListSessions(ctx context.Context, f db.SessionFilter) (db.SessionPage, error) {
+func (s *Store) ListSessions(ctx context.Context, f db.SessionFilter) (listingdb.SessionPage, error) {
 	return s.sessions().ListSessions(ctx, f)
 }
 
@@ -172,10 +173,10 @@ func (s sessionsSQL) SessionColumns(source bool) string {
 }
 
 func (s sessionsSQL) ScanSessions(rows *sql.Rows, source, activity bool) ([]db.Session, error) {
-	return db.ScanSessionRows(rows, source, activity, scanSessionWithSource)
+	return listingdb.ScanSessionRows(rows, source, activity, scanSessionWithSource)
 }
 
-func (s *Store) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error) {
+func (s *Store) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (listingdb.SidebarSessionIndex, error) {
 	return s.sessions().GetSidebarSessionIndex(ctx, f)
 }
 

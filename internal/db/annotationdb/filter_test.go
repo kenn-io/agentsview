@@ -3,6 +3,8 @@ package annotationdb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -34,14 +36,14 @@ func TestSidebarSessionIndexStarredIncludesStarredDescendantRoot(t *testing.T) {
 	require.NoError(t, err, "StarSession")
 	require.True(t, ok, "starred-child should exist")
 
-	index, err := d.GetSidebarSessionIndex(t.Context(), db.SessionFilter{
+	index, err := listingdb.New(d.DB).GetSidebarSessionIndex(t.Context(), db.SessionFilter{
 		Starred: true,
 		Limit:   1,
 	})
 	coretest.RequireNoError(t, err, "GetSidebarSessionIndex")
 	require.Empty(t, index.NextCursor)
 	require.Equal(t, 1, index.Total, "total starred root groups")
-	coretest.RequireSidebarIndexIDs(t, index.Sessions, []string{"root", "starred-child"})
+	requireSidebarIndexIDs(t, index.Sessions, []string{"root", "starred-child"})
 }
 
 func TestListSessionsHasSecret(t *testing.T) {
@@ -60,7 +62,7 @@ func TestListSessionsHasSecret(t *testing.T) {
 		s.MessageCount = 2
 		s.UserMessageCount = 2
 	})
-	page, err := d.ListSessions(t.Context(), db.SessionFilter{HasSecret: true})
+	page, err := listingdb.New(d.DB).ListSessions(t.Context(), db.SessionFilter{HasSecret: true})
 	require.NoError(t, err, "ListSessions")
 	require.Len(t, page.Sessions, 1, "HasSecret filter")
 	require.Equal(t, "leaky", page.Sessions[0].ID, "HasSecret filter")
@@ -71,7 +73,7 @@ func TestListSessionsHasSecret(t *testing.T) {
 	})
 	require.NoError(t, d.ReplaceSessionSecretFindings(t.Context(), "stale", nil, 2, "old-rules"),
 		"ReplaceSessionSecretFindings stale")
-	current, err := d.ListSessions(t.Context(), db.SessionFilter{
+	current, err := listingdb.New(d.DB).ListSessions(t.Context(), db.SessionFilter{
 		HasSecret:            true,
 		SecretsRulesVersions: []string{"v"},
 	})

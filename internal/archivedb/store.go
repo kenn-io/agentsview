@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
@@ -27,8 +28,8 @@ type Store interface {
 	DecodeCursor(s string) (db.SessionCursor, error)
 
 	// Sessions.
-	ListSessions(ctx context.Context, f db.SessionFilter) (db.SessionPage, error)
-	GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error)
+	ListSessions(ctx context.Context, f db.SessionFilter) (listingdb.SessionPage, error)
+	GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (listingdb.SidebarSessionIndex, error)
 	GetSession(ctx context.Context, id string) (*db.Session, error)
 	GetSessionFull(ctx context.Context, id string) (*db.Session, error)
 	// FindSessionIDsByPartial uses literal, case-sensitive substring matching.
@@ -64,15 +65,15 @@ type Store interface {
 
 	// Metadata.
 	GetStats(ctx context.Context, excludeOneShot, excludeAutomated bool) (analyticsdb.Stats, error)
-	GetProjects(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.ProjectInfo, error)
+	GetProjects(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]listingdb.ProjectInfo, error)
 	GetActiveProjectLabels(ctx context.Context) ([]string, error)
-	GetAgents(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.AgentInfo, error)
+	GetAgents(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]listingdb.AgentInfo, error)
 	GetMachines(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]string, error)
 	GetMatchingMachineIDs(ctx context.Context, candidates []string) ([]string, error)
 	GetMachineLabels(ctx context.Context) (map[string]string, error)
 	GetMachineAliases(ctx context.Context) (map[string]string, error)
 	GetBranches(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.BranchInfo, error)
-	SearchBranchNames(ctx context.Context, q db.BranchQuery) (db.BranchResult, error)
+	SearchBranchNames(ctx context.Context, q listingdb.BranchQuery) (listingdb.BranchResult, error)
 	ListProjectIdentityObservations(ctx context.Context, labels []string) ([]export.ProjectIdentityObservation, error)
 	BuildProjectIdentityMap(ctx context.Context, labels []string) (map[string]export.ProjectMapEntry, error)
 
@@ -175,7 +176,7 @@ type Store interface {
 type BatchChildUsageStore interface {
 	GetChildSessionsForUsage(
 		ctx context.Context, parentIDs []string,
-	) (map[string][]db.UsageDescendant, error)
+	) (map[string][]listingdb.UsageDescendant, error)
 }
 
 // ActivityReportArtifactStore is the scalable Activity report extension used

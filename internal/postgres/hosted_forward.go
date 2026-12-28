@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
@@ -20,7 +21,7 @@ func (h *HostedStore) GetStats(ctx context.Context, excludeOneShot, excludeAutom
 	return h.physical.GetStats(ctx, excludeOneShot, excludeAutomated)
 }
 
-func (h *HostedStore) GetProjects(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.ProjectInfo, error) {
+func (h *HostedStore) GetProjects(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]listingdb.ProjectInfo, error) {
 	return h.physical.GetProjects(ctx, excludeOneShot, excludeAutomated)
 }
 
@@ -28,7 +29,7 @@ func (h *HostedStore) GetActiveProjectLabels(ctx context.Context) ([]string, err
 	return h.physical.GetActiveProjectLabels(ctx)
 }
 
-func (h *HostedStore) GetAgents(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]db.AgentInfo, error) {
+func (h *HostedStore) GetAgents(ctx context.Context, excludeOneShot, excludeAutomated bool) ([]listingdb.AgentInfo, error) {
 	return h.physical.GetAgents(ctx, excludeOneShot, excludeAutomated)
 }
 
@@ -40,7 +41,7 @@ func (h *HostedStore) GetBranches(ctx context.Context, excludeOneShot, excludeAu
 	return h.physical.GetBranches(ctx, excludeOneShot, excludeAutomated)
 }
 
-func (h *HostedStore) SearchBranchNames(ctx context.Context, query db.BranchQuery) (db.BranchResult, error) {
+func (h *HostedStore) SearchBranchNames(ctx context.Context, query listingdb.BranchQuery) (listingdb.BranchResult, error) {
 	return h.physical.SearchBranchNames(ctx, query)
 }
 

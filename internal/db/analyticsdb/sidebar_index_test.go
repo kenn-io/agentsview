@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
@@ -23,8 +24,8 @@ func TestMetadataQueriesUseCoveringMessageCountIndex(t *testing.T) {
 				query, args := statsSQL(oneShot, automated, "NULL")
 				for _, plan := range []string{
 					coretest.QueryPlanDetails(t, d.DB, true, query, args...),
-					coretest.QueryPlanDetails(t, d.DB, true, db.ProjectsSQL(oneShot, automated)),
-					coretest.QueryPlanDetails(t, d.DB, true, db.AgentsSQL(oneShot, automated)),
+					coretest.QueryPlanDetails(t, d.DB, true, listingdb.ProjectsSQL(oneShot, automated)),
+					coretest.QueryPlanDetails(t, d.DB, true, listingdb.AgentsSQL(oneShot, automated)),
 				} {
 					assert.Contains(t, plan, "USING COVERING INDEX idx_sessions_message_count")
 				}
@@ -49,7 +50,7 @@ func TestProjectListFilters(t *testing.T) {
 		{"team,core", "", []string{"team,core"}},
 	} {
 		filter := db.SessionFilter{Project: tc.include, ExcludeProject: tc.exclude, Limit: 10}
-		page, err := d.ListSessions(t.Context(), filter)
+		page, err := listingdb.New(d.DB).ListSessions(t.Context(), filter)
 		require.NoError(t, err)
 		var ids []string
 		for _, s := range page.Sessions {
@@ -58,7 +59,7 @@ func TestProjectListFilters(t *testing.T) {
 		assert.ElementsMatch(t, tc.want, ids)
 		filter.SidebarTree = true
 		filter.IncludeChildren = true
-		index, err := d.GetSidebarSessionIndex(t.Context(), filter)
+		index, err := listingdb.New(d.DB).GetSidebarSessionIndex(t.Context(), filter)
 		require.NoError(t, err)
 		ids = nil
 		for _, s := range index.Sessions {

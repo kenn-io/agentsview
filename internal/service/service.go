@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 )
@@ -446,10 +447,10 @@ func (d *SessionDetail) UnmarshalJSON(data []byte) error {
 
 // SessionList mirrors GET /api/v1/sessions.
 type SessionList struct {
-	ExclusionCounts *db.SessionExclusionCounts `json:"exclusion_counts,omitempty"`
-	Sessions        []db.Session               `json:"sessions"`
-	NextCursor      string                     `json:"next_cursor,omitempty"`
-	Total           int                        `json:"total"`
+	ExclusionCounts *listingdb.SessionExclusionCounts `json:"exclusion_counts,omitempty"`
+	Sessions        []db.Session                      `json:"sessions"`
+	NextCursor      string                            `json:"next_cursor,omitempty"`
+	Total           int                               `json:"total"`
 	// ModelsAvailable is set by servers that report session models, so an
 	// empty Models means none. Older servers omit it, and an empty Models
 	// from them means unknown.

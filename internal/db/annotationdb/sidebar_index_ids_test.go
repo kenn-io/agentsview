@@ -1,4 +1,4 @@
-package coretest
+package annotationdb
 
 import (
 	"slices"
@@ -6,11 +6,11 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
-func RequireSidebarIndexIDs(
-	t *testing.T, sessions []db.SidebarSessionIndexRow, wantIDs []string,
+func requireSidebarIndexIDs(
+	t *testing.T, sessions []listingdb.SidebarSessionIndexRow, wantIDs []string,
 ) {
 	t.Helper()
 	gotIDs := make([]string, len(sessions))

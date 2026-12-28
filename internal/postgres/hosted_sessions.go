@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -42,14 +43,14 @@ func (h *HostedStore) getSession(ctx context.Context, id string, full bool) (*db
 	})
 }
 
-func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (db.SessionPage, error) {
-	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (db.SessionPage, error) {
+func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (listingdb.SessionPage, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (listingdb.SessionPage, error) {
 		q := f
 		var err error
 		if f.IDs != nil {
 			q.IDs, err = h.resolveBatch(ctx, f.IDs, false, false)
 			if err != nil {
-				return db.SessionPage{}, err
+				return listingdb.SessionPage{}, err
 			}
 			if q.IDs == nil {
 				q.IDs = []string{}
@@ -58,7 +59,7 @@ func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (db.
 		}
 		q.Cursor, err = h.openCursor(f.Cursor, rev)
 		if err != nil {
-			return db.SessionPage{}, err
+			return listingdb.SessionPage{}, err
 		}
 		p, err := h.physical.ListSessions(ctx, q)
 		if err != nil {
@@ -77,13 +78,13 @@ func (h *HostedStore) ListSessions(ctx context.Context, f db.SessionFilter) (db.
 	})
 }
 
-func (h *HostedStore) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (db.SidebarSessionIndex, error) {
-	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (db.SidebarSessionIndex, error) {
+func (h *HostedStore) GetSidebarSessionIndex(ctx context.Context, f db.SessionFilter) (listingdb.SidebarSessionIndex, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, rev hostedRevision) (listingdb.SidebarSessionIndex, error) {
 		q := f
 		var err error
 		q.Cursor, err = h.openCursor(f.Cursor, rev)
 		if err != nil {
-			return db.SidebarSessionIndex{}, err
+			return listingdb.SidebarSessionIndex{}, err
 		}
 		p, err := h.physical.GetSidebarSessionIndex(ctx, q)
 		if err != nil {
@@ -143,12 +144,12 @@ func (h *HostedStore) GetChildSessions(ctx context.Context, id string) ([]db.Ses
 
 func (h *HostedStore) GetChildSessionsForUsage(
 	ctx context.Context, parentIDs []string,
-) (map[string][]db.UsageDescendant, error) {
-	unique := db.UniqueNonEmptyStrings(parentIDs)
+) (map[string][]listingdb.UsageDescendant, error) {
+	unique := listingdb.UniqueNonEmptyStrings(parentIDs)
 	if len(unique) == 0 {
-		return map[string][]db.UsageDescendant{}, ctx.Err()
+		return map[string][]listingdb.UsageDescendant{}, ctx.Err()
 	}
-	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) (map[string][]db.UsageDescendant, error) {
+	return hostedRead(ctx, h, func(h *HostedStore, _ hostedRevision) (map[string][]listingdb.UsageDescendant, error) {
 		type parentBinding struct {
 			requested string
 			publicID  string
@@ -177,7 +178,7 @@ func (h *HostedStore) GetChildSessionsForUsage(
 				rawBindings[target.SessionID] = append(rawBindings[target.SessionID], binding)
 			}
 		}
-		out := make(map[string][]db.UsageDescendant, len(unique))
+		out := make(map[string][]listingdb.UsageDescendant, len(unique))
 		if len(legacyIDs) > 0 {
 			byPhysical, err := h.physical.GetChildSessionsForUsage(ctx, legacyIDs)
 			if err != nil {
@@ -212,7 +213,7 @@ func (h *HostedStore) GetChildSessionsForUsage(
 				for rows.Next() {
 					var physicalParent string
 					var sortAt any
-					var child db.UsageDescendant
+					var child listingdb.UsageDescendant
 					if err := rows.Scan(
 						&physicalParent,
 						&child.ID,

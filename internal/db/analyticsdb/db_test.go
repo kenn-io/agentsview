@@ -3,6 +3,8 @@ package analyticsdb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"go.kenn.io/agentsview/internal/db/searchdb"
 
 	"github.com/stretchr/testify/assert"
@@ -33,7 +35,7 @@ func TestCanceledContext(t *testing.T) {
 			return err
 		}, !d.HasFTS(ctx)},
 		{"ListSessions", func() error {
-			_, err := d.ListSessions(ctx, db.SessionFilter{Limit: 10})
+			_, err := listingdb.New(d.DB).ListSessions(ctx, db.SessionFilter{Limit: 10})
 			return err
 		}, false},
 		{"GetMessages", func() error {

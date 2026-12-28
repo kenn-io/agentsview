@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -137,7 +138,7 @@ func (s *Server) humaDataProjects(
 
 func (s *Server) humaDataProjectSessions(
 	ctx context.Context, in *dataProjectSessionsInput,
-) (*jsonOutput[db.SessionPage], error) {
+) (*jsonOutput[listingdb.SessionPage], error) {
 	projectKey := strings.TrimSpace(in.ProjectKey)
 	if projectKey == "" {
 		return nil, apiError(http.StatusBadRequest, "project_key is required")
@@ -172,7 +173,7 @@ func (s *Server) humaDataProjectSessions(
 	if err != nil {
 		return nil, internalError("list project sessions", err)
 	}
-	return &jsonOutput[db.SessionPage]{Body: page}, nil
+	return &jsonOutput[listingdb.SessionPage]{Body: page}, nil
 }
 
 func (s *Server) localMachineName() string {

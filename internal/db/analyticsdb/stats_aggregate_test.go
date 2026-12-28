@@ -3,6 +3,8 @@ package analyticsdb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -72,7 +74,7 @@ func TestStatsTotalsIncludeCanonicalRootsAndContinuations(t *testing.T) {
 			got, err := d.GetStats(ctx, tc.oneShot, tc.automated)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
-			index, err := d.GetSidebarSessionIndex(ctx, db.SessionFilter{ExcludeOneShot: tc.oneShot, ExcludeAutomated: tc.automated})
+			index, err := listingdb.New(d.DB).GetSidebarSessionIndex(ctx, db.SessionFilter{ExcludeOneShot: tc.oneShot, ExcludeAutomated: tc.automated})
 			require.NoError(t, err)
 			assert.Equal(t, index.Total, got.SessionCount)
 		})

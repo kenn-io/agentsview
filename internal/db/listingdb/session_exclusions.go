@@ -1,9 +1,11 @@
-package db
+package listingdb
 
 import (
 	"context"
 	"database/sql"
 	"strings"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // SessionExclusionCounts describes the CLI's default exclusions. Child counts
@@ -15,19 +17,13 @@ type SessionExclusionCounts struct {
 	ChildrenLowerBound bool `json:"children_lower_bound"`
 }
 
-// WantsExclusionCounts keeps cursor pages and fully included lists cheap.
-func (f SessionFilter) WantsExclusionCounts() bool {
-	return f.ExclusionCounts != nil && f.Cursor == "" &&
-		(f.ExcludeOneShot || f.ExcludeAutomated || !f.IncludeChildren)
-}
-
 // BuildSessionExclusionCountsSQL counts the visible and expanded selections in
 // one statement. Each count retains its selective predicates and tree joins.
-func BuildSessionExclusionCountsSQL(f SessionFilter, dialect QueryDialect) (string, []any) {
-	f = f.withSelectionDefaults(f.IDs != nil || f.HasAnnotationFilter())
-	b := NewQueryBuilder(dialect, 0)
-	count := func(filter SessionFilter) string {
-		return "(SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + BuildSessionFilterWithBuilder(filter, b, "") + ")"
+func BuildSessionExclusionCountsSQL(f db.SessionFilter, dialect db.QueryDialect) (string, []any) {
+	f = f.WithSelectionDefaults(f.IDs != nil || f.HasAnnotationFilter())
+	b := db.NewQueryBuilder(dialect, 0)
+	count := func(filter db.SessionFilter) string {
+		return "(SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + db.BuildSessionFilterWithBuilder(filter, b, "") + ")"
 	}
 	visible := count(f)
 	oneShot, automated := "0", "0"
@@ -45,7 +41,7 @@ func BuildSessionExclusionCountsSQL(f SessionFilter, dialect QueryDialect) (stri
 }
 
 // CountSessionExclusions executes the shared aggregate for every list backend.
-func CountSessionExclusions(ctx context.Context, q MessageRowsQuerier, f SessionFilter, dialect QueryDialect) (int, *SessionExclusionCounts, error) {
+func CountSessionExclusions(ctx context.Context, q db.MessageRowsQuerier, f db.SessionFilter, dialect db.QueryDialect) (int, *SessionExclusionCounts, error) {
 	query, args := BuildSessionExclusionCountsSQL(f, dialect)
 	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -72,7 +68,7 @@ func CountSessionExclusions(ctx context.Context, q MessageRowsQuerier, f Session
 }
 
 // LoadChildren preserves flat counts and the visible page if the probe fails.
-func (c *SessionExclusionCounts) LoadChildren(ctx context.Context, q MessageRowsQuerier, f SessionFilter, dialect QueryDialect, visible int) {
+func (c *SessionExclusionCounts) LoadChildren(ctx context.Context, q db.MessageRowsQuerier, f db.SessionFilter, dialect db.QueryDialect, visible int) {
 	if c == nil || f.ExclusionCounts == nil || !*f.ExclusionCounts || f.IDs != nil || f.HasAnnotationFilter() {
 		return
 	}
@@ -85,21 +81,21 @@ func (c *SessionExclusionCounts) LoadChildren(ctx context.Context, q MessageRows
 
 // buildSessionExclusionChildrenSQL preserves the expanded tree and sort while
 // fetching only the relationship used by the bounded child probe.
-func buildSessionExclusionChildrenSQL(f SessionFilter, dialect QueryDialect) (string, []any) {
+func buildSessionExclusionChildrenSQL(f db.SessionFilter, dialect db.QueryDialect) (string, []any) {
 	included := f.IncludeChildren
 	f.IncludeChildren, f.ExcludeOneShot, f.ExcludeAutomated = true, false, false
-	b := NewQueryBuilder(dialect, 0)
-	where := BuildSessionFilterWithBuilder(f, b, "")
+	b := db.NewQueryBuilder(dialect, 0)
+	where := db.BuildSessionFilterWithBuilder(f, b, "")
 	if included {
 		return "SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + where, b.Args()
 	}
-	query := "SELECT relationship_type FROM sessions WHERE " + where + " " + b.OrderByClause(ResolveSort(f), f) + " " + b.Limit(MaxSessionLimit+1)
+	query := "SELECT relationship_type FROM sessions WHERE " + where + " " + b.OrderByClause(ResolveSort(f), f) + " " + b.Limit(db.MaxSessionLimit+1)
 	return query, b.Args()
 }
 
 // readChildren commits a count only after the whole probe succeeds. Callers
 // retain the visible page and flat counts when this best-effort query fails.
-func (c *SessionExclusionCounts) readChildren(rows *sql.Rows, f SessionFilter, visible int) error {
+func (c *SessionExclusionCounts) readChildren(rows *sql.Rows, f db.SessionFilter, visible int) error {
 	children, sampled := 0, 0
 	if f.IncludeChildren {
 		if rows.Next() {
@@ -115,7 +111,7 @@ func (c *SessionExclusionCounts) readChildren(rows *sql.Rows, f SessionFilter, v
 			if err := rows.Scan(&relationship); err != nil {
 				return err
 			}
-			if sampled < MaxSessionLimit && (relationship == "subagent" || relationship == "fork") {
+			if sampled < db.MaxSessionLimit && (relationship == "subagent" || relationship == "fork") {
 				children++
 			}
 			sampled++
@@ -125,6 +121,6 @@ func (c *SessionExclusionCounts) readChildren(rows *sql.Rows, f SessionFilter, v
 		return err
 	}
 	c.Children = children
-	c.ChildrenLowerBound = children > 0 && sampled > MaxSessionLimit
+	c.ChildrenLowerBound = children > 0 && sampled > db.MaxSessionLimit
 	return nil
 }

@@ -2,10 +2,7 @@ package db
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -18,17 +15,10 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/searchtext"
-
-	"golang.org/x/sync/errgroup"
-
 	"go.kenn.io/agentsview/internal/lockctx"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/timeutil"
 )
-
-// ErrInvalidCursor is returned when a cursor cannot be decoded or verified.
-var ErrInvalidCursor = errors.New("invalid cursor")
 
 // ErrSessionExcluded is returned by UpsertSession when the
 // session was permanently deleted by the user. Callers should
@@ -72,9 +62,9 @@ const LegacyDeletionCauseSourceMissing = "source_missing"
 // it into subagent_parent_repair_queue before processing queued children.
 const SubagentParentRepairQueueStateKey = "subagent_parent_repair_queue_v1"
 
-// sessionBaseCols is the column list for standard session queries
+// SessionBaseCols is the column list for standard session queries
 // (list, get). Keep in sync with scanSessionRow.
-const sessionBaseCols = `id, project, machine, agent,
+const SessionBaseCols = `id, project, machine, agent,
 	agent_label, entrypoint, session_kind,
 	first_message, COALESCE(display_name, session_name) AS display_name, started_at, ended_at,
 	message_count, user_message_count,
@@ -119,7 +109,7 @@ const sessionLabelsSelectSQL = `(
 		)
 	) AS labels`
 
-// sessionPruneCols extends sessionBaseCols with file metadata
+// sessionPruneCols extends SessionBaseCols with file metadata
 // needed by FindPruneCandidates.
 const sessionPruneCols = `id, project, machine, agent,
 	agent_label, entrypoint, session_kind,
@@ -218,14 +208,14 @@ type RowScanner = interface {
 	Scan(dest ...any) error
 }
 
-// scanSessionRow scans sessionBaseCols into a Session.
+// scanSessionRow scans SessionBaseCols into a Session.
 func scanSessionRow(rs RowScanner) (Session, error) {
-	return scanSessionRowWithSource(rs, false)
+	return ScanSessionRowWithSource(rs, false)
 }
 
-// scanSessionRowWithSource scans sessionBaseCols and an optional trailing
+// ScanSessionRowWithSource scans SessionBaseCols and an optional trailing
 // source metadata into a Session.
-func scanSessionRowWithSource(rs RowScanner, includeSource bool) (Session, error) {
+func ScanSessionRowWithSource(rs RowScanner, includeSource bool) (Session, error) {
 	var s Session
 	targets := []any{
 		&s.ID, &s.Project, &s.Machine, &s.Agent,
@@ -378,9 +368,9 @@ func (s *Session) UnmarshalJSON(data []byte) error {
 //
 //nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type Session struct {
-	BumpLocalModifiedAt bool `json:"-"`
-	activityAt          string
-	RecordedProject     bool `json:"-"`
+	BumpLocalModifiedAt bool   `json:"-"`
+	ActivityAt          string `json:"-"`
+	RecordedProject     bool   `json:"-"`
 	// WebURL is a client-derived browser link, never persisted.
 	WebURL  string `json:"web_url,omitempty"`
 	ID      string `json:"id"`
@@ -566,83 +556,18 @@ type SessionCursorKey struct {
 	Value string `json:"v,omitempty"`
 }
 
-// resolvedKeys returns the cursor's keyset terms, synthesizing the single-key
+// ResolvedKeys returns the cursor's keyset terms, synthesizing the single-key
 // list from the legacy fields when the multi-key Keys slice is absent. A cursor
 // with neither Keys nor Sort is a pre-sort legacy token, valid only for the
 // default recent-descending order it was always minted under.
-func (cur SessionCursor) resolvedKeys() []SessionCursorKey {
+func (cur SessionCursor) ResolvedKeys() []SessionCursorKey {
 	if len(cur.Keys) > 0 {
 		return cur.Keys
 	}
 	if cur.Sort != "" {
 		return []SessionCursorKey{{Sort: cur.Sort, Desc: cur.Desc, Value: cur.Value}}
 	}
-	return []SessionCursorKey{{Sort: defaultSortKey, Desc: true, Value: cur.EndedAt}}
-}
-
-// EncodeCursor returns a base64-encoded, HMAC-signed cursor string.
-func (db *DB) EncodeCursor(c SessionCursor) string {
-	data, _ := json.Marshal(c)
-
-	db.CursorMu.RLock()
-	mac := hmac.New(sha256.New, db.CursorSecret)
-	db.CursorMu.RUnlock()
-
-	mac.Write(data)
-	sig := mac.Sum(nil)
-
-	return base64.RawURLEncoding.EncodeToString(data) + "." +
-		base64.RawURLEncoding.EncodeToString(sig)
-}
-
-// DecodeCursor parses a base64-encoded cursor string.
-func (db *DB) DecodeCursor(s string) (SessionCursor, error) {
-	parts := strings.Split(s, ".")
-	if len(parts) == 1 {
-		// Legacy cursor (unsigned). Trust nothing about the Total.
-		data, err := base64.RawURLEncoding.DecodeString(parts[0])
-		if err != nil {
-			return SessionCursor{}, fmt.Errorf("%w: %w", ErrInvalidCursor, err)
-		}
-		var c SessionCursor
-		if err := json.Unmarshal(data, &c); err != nil {
-			return SessionCursor{}, fmt.Errorf("%w: %w", ErrInvalidCursor, err)
-		}
-		c.Total = 0 // Force re-computation
-		return c, nil
-	} else if len(parts) != 2 {
-		return SessionCursor{}, fmt.Errorf("%w: invalid format", ErrInvalidCursor)
-	}
-
-	payload := parts[0]
-	sigStr := parts[1]
-
-	data, err := base64.RawURLEncoding.DecodeString(payload)
-	if err != nil {
-		return SessionCursor{}, fmt.Errorf("%w: invalid payload: %w", ErrInvalidCursor, err)
-	}
-
-	sig, err := base64.RawURLEncoding.DecodeString(sigStr)
-	if err != nil {
-		return SessionCursor{}, fmt.Errorf("%w: invalid signature encoding: %w", ErrInvalidCursor, err)
-	}
-
-	db.CursorMu.RLock()
-	mac := hmac.New(sha256.New, db.CursorSecret)
-	db.CursorMu.RUnlock()
-
-	mac.Write(data)
-	expectedSig := mac.Sum(nil)
-
-	if !hmac.Equal(sig, expectedSig) {
-		return SessionCursor{}, fmt.Errorf("%w: signature mismatch", ErrInvalidCursor)
-	}
-
-	var c SessionCursor
-	if err := json.Unmarshal(data, &c); err != nil {
-		return SessionCursor{}, fmt.Errorf("%w: invalid json: %w", ErrInvalidCursor, err)
-	}
-	return c, nil
+	return []SessionCursorKey{{Sort: RecentSortKey, Desc: true, Value: cur.EndedAt}}
 }
 
 // SessionFilter specifies how to query sessions.
@@ -748,695 +673,14 @@ const activeWindow = 10 * time.Minute
 // idle duration with an orphan tool call, the session is "unclean".
 const staleWindow = 60 * time.Minute
 
-const activityCoalesceSQLite = "COALESCE(NULLIF(ended_at, ''), " +
+const ActivityCoalesceSQLite = "COALESCE(NULLIF(ended_at, ''), " +
 	"NULLIF(started_at, ''), created_at)"
 
 // activityExprSQLite computes seconds-since-epoch of the most
 // recent activity timestamp. Used by both sessions and analytics
 // filters when classifying by status.
 const activityExprSQLite = "CAST(strftime('%s', " +
-	activityCoalesceSQLite + ") AS INTEGER)"
-
-var sidebarActivityExprSQLiteS = SQLiteInstant("COALESCE(" +
-	"NULLIF(s.ended_at, ''), NULLIF(s.started_at, ''), s.created_at)")
-
-func sidebarStarredRootCTE(enabled bool) string {
-	if !enabled {
-		return ""
-	}
-	return `,
-		eligible_roots(id) AS (
-			SELECT DISTINCT t.root_id
-			FROM tree t
-			JOIN starred_sessions ss ON ss.session_id = t.id
-		)`
-}
-
-func sidebarStarredRootJoin(enabled bool) string {
-	if !enabled {
-		return ""
-	}
-	return "JOIN eligible_roots e ON e.id = t.root_id"
-}
-
-// SessionPage is a page of session results.
-type SessionPage struct {
-	ExclusionCounts *SessionExclusionCounts `json:"exclusion_counts,omitempty"`
-	Sessions        []Session               `json:"sessions"`
-	NextCursor      string                  `json:"next_cursor,omitempty"`
-	Total           int                     `json:"total"`
-}
-
-type SidebarSessionIndexRow struct {
-	ParentSessionIDs   []string `json:"parent_session_ids,omitempty"`
-	ID                 string   `json:"id"`
-	ParentSessionID    *string  `json:"parent_session_id,omitempty"`
-	RelationshipType   string   `json:"relationship_type,omitempty"`
-	Project            string   `json:"project"`
-	ProjectAssigned    bool     `json:"project_assigned,omitempty"`
-	Machine            string   `json:"machine"`
-	SourceMachines     []string `json:"source_machines,omitempty" doc:"Contributing hosted device machine IDs; omitted for sessions without hosted provenance."`
-	Agent              string   `json:"agent"`
-	AgentLabel         string   `json:"agent_label,omitempty"`
-	Entrypoint         string   `json:"entrypoint,omitempty"`
-	SessionKind        string   `json:"session_kind,omitempty"`
-	DisplayName        *string  `json:"display_name,omitempty"`
-	StartedAt          *string  `json:"started_at"`
-	EndedAt            *string  `json:"ended_at"`
-	CreatedAt          string   `json:"created_at"`
-	TerminationStatus  *string  `json:"termination_status,omitempty"`
-	MessageCount       int      `json:"message_count"`
-	UserMessageCount   int      `json:"user_message_count"`
-	TranscriptRevision *string  `json:"transcript_revision,omitempty"`
-	IsAutomated        bool     `json:"is_automated"`
-	IsTeammate         bool     `json:"is_teammate"`
-}
-
-type SidebarSessionIndex struct {
-	Sessions   []SidebarSessionIndexRow `json:"sessions"`
-	NextCursor string                   `json:"next_cursor,omitempty"`
-	// Total counts canonical root groups matching the filter. Sessions may
-	// contain additional descendant rows needed to render those groups.
-	Total int `json:"total"`
-}
-
-// buildSessionFilter returns a WHERE clause and args for the
-// non-cursor predicates in SessionFilter.
-func buildSessionFilter(f SessionFilter) (string, []any) {
-	return BuildSessionFilterSQL(f, SQLiteQueryDialect())
-}
-
-// ListSessions returns a cursor-paginated list of sessions.
-func (db *DB) ListSessions(
-	ctx context.Context, f SessionFilter,
-) (SessionPage, error) {
-	f.Limit = NormalizeSessionLimit(f.Limit)
-
-	where, args := buildSessionFilter(f)
-
-	dialect := SQLiteQueryDialect()
-	rs := ResolveSort(f)
-
-	var total int
-	var cur SessionCursor
-	if f.Cursor != "" {
-		var err error
-		cur, err = db.DecodeCursor(f.Cursor)
-		if err != nil {
-			return SessionPage{}, err
-		}
-		total = cur.Total
-	}
-	// Total count applies filters but not cursor. To avoid
-	// re-counting on every pagination request, newer cursors carry
-	// the first-page total and we reuse it here.
-	var exclusions *SessionExclusionCounts
-	if f.WantsExclusionCounts() {
-		var err error
-		total, exclusions, err = CountSessionExclusions(ctx, db.Reader(), f, dialect)
-		if err != nil {
-			return SessionPage{}, fmt.Errorf("counting session exclusions: %w", err)
-		}
-	} else if total <= 0 {
-		countQuery := "SELECT COUNT(*) FROM sessions WHERE " + where
-		if err := db.Reader().QueryRowContext(
-			ctx, countQuery, args...,
-		).Scan(&total); err != nil {
-			return SessionPage{},
-				fmt.Errorf("counting sessions: %w", err)
-		}
-	}
-
-	var vals []any
-	if f.Cursor != "" {
-		var err error
-		vals, err = CursorPredicateValues(cur, rs)
-		if err != nil {
-			return SessionPage{}, err
-		}
-	}
-
-	columns := sessionBaseCols
-	if f.IncludeSource {
-		columns += ", file_path, file_size, local_modified_at"
-	}
-	columns, activity := dialect.SessionPageColumns(columns, rs)
-	var cursorArgs []any
-	pageSQL := func(cols, predicate string, terms []ResolvedSort) string {
-		cursorArgs = append(cursorArgs, args...)
-		b := NewQueryBuilder(dialect, len(cursorArgs))
-		if f.Cursor != "" {
-			predicate += " AND " + b.CursorPredicate(terms, f, vals, cur.ID)
-		}
-		sql := "SELECT " + cols + " FROM sessions WHERE " + predicate + " " +
-			b.OrderByClause(terms, f) + " " + b.Limit(f.Limit+1)
-		cursorArgs = append(cursorArgs, b.Args()...)
-		return sql
-	}
-
-	var query string
-	if rs[0].Sort.key == "recent" {
-		// Only sessions without an end time need a message lookup. Take a
-		// page from each group so the larger group can walk the time index.
-		ended := append([]ResolvedSort(nil), rs...)
-		ended[0].Sort.expr = func(*QueryBuilder, SessionFilter) string {
-			return SQLiteInstant(activityCoalesceSQLite)
-		}
-		withEnd := pageSQL("id", where+" AND ended_at IS NOT NULL AND ended_at != ''", ended)
-		withoutEnd := pageSQL("id", where+" AND (ended_at IS NULL OR ended_at = '')", rs)
-		b := NewQueryBuilder(dialect, len(cursorArgs))
-		query = "SELECT " + columns + " FROM sessions WHERE id IN (" +
-			"SELECT id FROM (" + withEnd + ") UNION ALL SELECT id FROM (" + withoutEnd + ")) " +
-			b.OrderByClause(rs, f) + " " + b.Limit(f.Limit+1)
-		cursorArgs = append(cursorArgs, b.Args()...)
-	} else {
-		query = pageSQL(columns, where, rs)
-	}
-
-	rows, err := db.Reader().QueryContext(ctx, query, cursorArgs...)
-	if err != nil {
-		return SessionPage{},
-			fmt.Errorf("querying sessions: %w", err)
-	}
-	defer rows.Close()
-
-	sessions, err := ScanSessionRows(rows, f.IncludeSource, activity, scanSessionRowWithSource)
-	if err != nil {
-		return SessionPage{}, err
-	}
-
-	exclusions.LoadChildren(ctx, db.Reader(), f, dialect, total)
-	page := BuildSessionPage(sessions, total, f, rs, db.EncodeCursor)
-	if err := LoadSessionModels(ctx, db.Reader(), dialect, page.Sessions); err != nil {
-		return SessionPage{}, err
-	}
-	page.ExclusionCounts = exclusions
-	return page, nil
-}
-
-// HasVisibleSession reports whether the default sidebar has a session to show.
-func (db *DB) HasVisibleSession(ctx context.Context) (bool, error) {
-	where, args := BuildSidebarRootSQL(SessionFilter{ExcludeAutomated: true, IncludeOrphans: true}, SQLiteQueryDialect())
-	var exists bool
-	err := db.Reader().QueryRowContext(ctx,
-		"SELECT EXISTS(SELECT 1 FROM sessions WHERE "+where+")", args...).Scan(&exists)
-	return exists, err
-}
-
-// GetSidebarSessionIndex returns the skinny session rows needed by
-// the sidebar grouper. Paginated calls page root sessions and include
-// each root's descendants so grouped sidebar trees stay complete.
-func (db *DB) GetSidebarSessionIndex(
-	ctx context.Context, f SessionFilter,
-) (SidebarSessionIndex, error) {
-	f.IncludeChildren = true
-	f.IncludeOrphans = true
-	f.SidebarTree = true
-
-	if f.Limit > 0 || f.Cursor != "" || f.Starred {
-		return db.getSidebarSessionIndexPage(ctx, f)
-	}
-
-	f.Cursor = ""
-	rootFilter := f
-	rootFilter.IncludeChildren = false
-	rootWhere, rootArgs := BuildSidebarRootSQL(rootFilter, SQLiteQueryDialect())
-	var total int
-	countQuery := "SELECT COUNT(*) FROM sessions WHERE " +
-		rootWhere
-	if err := db.Reader().QueryRowContext(
-		ctx, countQuery, rootArgs...,
-	).Scan(&total); err != nil {
-		return SidebarSessionIndex{},
-			fmt.Errorf("counting sidebar roots: %w", err)
-	}
-
-	where, args := buildSessionFilter(f)
-	query := `
-		SELECT
-			id,
-			parent_session_id,
-			relationship_type,
-			project,
-			EXISTS (
-				SELECT 1 FROM session_project_assignments spa
-				WHERE spa.session_id = sessions.id AND spa.inherited = 0
-			) AS project_assigned,
-			machine,
-			agent,
-			agent_label,
-			entrypoint,
-			session_kind,
-			COALESCE(display_name, session_name) AS display_name,
-			started_at,
-			ended_at,
-			created_at,
-			termination_status,
-			message_count,
-			user_message_count,
-			transcript_revision,
-			is_automated,
-			INSTR(COALESCE(first_message, ''), '<teammate-message') > 0
-		FROM sessions
-		WHERE ` + where + `
-		ORDER BY ` + SQLiteInstant(activityCoalesceSQLite) + ` DESC, id DESC`
-
-	rows, err := db.Reader().QueryContext(ctx, query, args...)
-	if err != nil {
-		return SidebarSessionIndex{},
-			fmt.Errorf("querying sidebar session index: %w", err)
-	}
-	defer rows.Close()
-
-	index := SidebarSessionIndex{
-		Sessions: []SidebarSessionIndexRow{},
-		Total:    total,
-	}
-	for rows.Next() {
-		var row SidebarSessionIndexRow
-		if err := rows.Scan(
-			&row.ID,
-			&row.ParentSessionID,
-			&row.RelationshipType,
-			&row.Project,
-			&row.ProjectAssigned,
-			&row.Machine,
-			&row.Agent,
-			&row.AgentLabel,
-			&row.Entrypoint,
-			&row.SessionKind,
-			&row.DisplayName,
-			&row.StartedAt,
-			&row.EndedAt,
-			&row.CreatedAt,
-			&row.TerminationStatus,
-			&row.MessageCount,
-			&row.UserMessageCount,
-			&row.TranscriptRevision,
-			&row.IsAutomated,
-			&row.IsTeammate,
-		); err != nil {
-			return SidebarSessionIndex{},
-				fmt.Errorf("scanning sidebar session index: %w", err)
-		}
-		index.Sessions = append(index.Sessions, row)
-	}
-	if err := rows.Err(); err != nil {
-		return SidebarSessionIndex{},
-			fmt.Errorf("iterating sidebar session index: %w", err)
-	}
-	return index, nil
-}
-
-type sidebarPredicates struct {
-	rootWhere       string
-	rootArgs        []any
-	treeMemberWhere string
-}
-
-func buildSidebarPredicates(f SessionFilter) sidebarPredicates {
-	rootFilter := f
-	rootFilter.Cursor = ""
-	rootFilter.Starred = false
-	rootFilter.IncludeChildren = false
-	rootWhere, rootArgs := BuildSidebarRootSQL(rootFilter, SQLiteQueryDialect())
-	treeMemberWhere := SessionTreeMemberPredicate(f, SQLiteQueryDialect(), "s")
-	return sidebarPredicates{
-		rootWhere:       rootWhere,
-		rootArgs:        rootArgs,
-		treeMemberWhere: treeMemberWhere,
-	}
-}
-
-func sidebarUseRecentRoots(f SessionFilter) bool {
-	return !f.Starred && f.IDs == nil && f.SessionID == "" &&
-		f.Project == "" && f.ProjectLabels == nil && f.ExcludeProject == "" && f.Machine == "" &&
-		len(f.StartFolders) == 0 && f.GitBranch == "" && f.GitBranchExact == "" && f.Agent == "" &&
-		f.Date == "" && f.DateFrom == "" && f.DateTo == "" && f.ActiveSince == "" &&
-		f.MinMessages == 0 && f.MaxMessages == 0 && f.MinUserMessages == 0 && f.ExcludeActiveSince.IsZero() &&
-		(f.AutomatedScope == "" || f.AutomatedScope == "all") && len(f.Outcome) == 0 &&
-		len(f.HealthGrade) == 0 && f.MinToolFailures == nil && !f.HasSecret && len(f.Labels) == 0 &&
-		f.Model == "" && f.PR.IsZero() && (f.Termination == "" || f.Termination == "all")
-}
-
-func sidebarRootPageQuery(f SessionFilter, cur SessionCursor, predicates sidebarPredicates) (string, []any) {
-	pageBuilder := NewQueryBuilder(SQLiteQueryDialect(), len(predicates.rootArgs))
-	cursorWhere := ""
-	if f.Cursor != "" {
-		cursorWhere = "WHERE (activity, id) < (" +
-			SQLiteInstant(pageBuilder.Add(cur.EndedAt)) + ", " +
-			pageBuilder.Add(cur.ID) + ")"
-	}
-	query := `
-		WITH RECURSIVE root_candidates(id) AS (
-			SELECT id
-			FROM sessions
-			WHERE ` + predicates.rootWhere + `
-		),
-		tree(root_id, id) AS (
-			SELECT id, id FROM root_candidates
-			UNION
-			SELECT t.root_id, s.id
-			FROM tree t
-			CROSS JOIN sessions s ON s.parent_session_id = t.id
-			WHERE ` + predicates.treeMemberWhere + `
-		)
-		` + sidebarStarredRootCTE(f.Starred) + `,
-		root_activity(id, activity) AS (
-			SELECT t.root_id AS id, MAX(` + sidebarActivityExprSQLiteS + `) AS activity
-			FROM tree t
-			` + sidebarStarredRootJoin(f.Starred) + `
-			JOIN sessions s ON s.id = t.id
-			GROUP BY t.root_id
-		)
-		SELECT id, activity
-		FROM root_activity
-		` + cursorWhere + `
-		ORDER BY activity DESC, id DESC
-		` + pageBuilder.Limit(f.Limit+1)
-	args := append([]any{}, predicates.rootArgs...)
-	args = append(args, pageBuilder.Args()...)
-	return query, args
-}
-
-type sidebarRootRow struct {
-	id       string
-	activity string
-}
-
-func sidebarRecentWhere(f SessionFilter) string {
-	where := "deleted_at IS NULL"
-	if !f.IncludeEmpty {
-		// Keep SQLite on the activity index instead of sorting the message-count index.
-		where += " AND NOT (message_count <= 0)"
-	}
-	return where
-}
-
-// Exclude the boundary tie: unseen sessions may change its roots or their order.
-// Stale parent-index statistics can make SQLite scan all children once per
-// ancestor. Keep up on the outside and seek sessions by primary key.
-func sidebarRecentRootsQuery(f SessionFilter, predicates sidebarPredicates, window int) string {
-	activity := SQLiteInstant(activityCoalesceSQLite)
-	bound, recentBound, rootBound := "", "", ""
-	if f.Cursor != "" {
-		bound = "bound(activity, id) AS (SELECT " + SQLiteInstant("?") + ", ?),"
-		recentBound = " AND " + activity + " <= (SELECT activity FROM bound)"
-		rootBound = " AND (root_activity.activity, root_activity.id) < (SELECT activity, id FROM bound)"
-	}
-	return fmt.Sprintf(`
-		WITH RECURSIVE %s recent(src_id, src_activity) AS MATERIALIZED (
-			SELECT id, %s FROM sessions WHERE %s%s
-			ORDER BY %s DESC, id DESC LIMIT %d
-		),
-		boundary(activity) AS (
-			SELECT CASE WHEN COUNT(*) < %d THEN NULL ELSE MIN(src_activity) END FROM recent
-		),
-		up(node_id) AS (
-			SELECT src_id FROM recent
-			UNION
-			SELECT s.parent_session_id
-			FROM up CROSS JOIN sessions s INDEXED BY sqlite_autoindex_sessions_1 ON s.id = up.node_id
-			WHERE s.parent_session_id IS NOT NULL AND %s
-		),
-		root_candidates(id) AS (
-			SELECT sessions.id
-			FROM up CROSS JOIN sessions ON sessions.id = up.node_id
-			WHERE %s
-		),
-		tree(root_id, id) AS (
-			SELECT id, id FROM root_candidates
-			UNION
-			SELECT t.root_id, s.id
-			FROM tree t
-			CROSS JOIN sessions s ON s.parent_session_id = t.id
-			WHERE %s
-		),
-		root_activity(id, activity) AS (
-			SELECT t.root_id, MAX(%s)
-			FROM tree t JOIN sessions s ON s.id = t.id
-			GROUP BY t.root_id
-		)
-		SELECT root_activity.id, root_activity.activity, boundary.activity IS NULL
-		FROM boundary LEFT JOIN root_activity ON (boundary.activity IS NULL OR root_activity.activity > boundary.activity)%s
-		ORDER BY root_activity.activity DESC, root_activity.id DESC`, bound, activity, sidebarRecentWhere(f), recentBound, activity, window, window,
-		predicates.treeMemberWhere, predicates.rootWhere,
-		predicates.treeMemberWhere, sidebarActivityExprSQLiteS, rootBound)
-}
-
-// A nil result asks the caller to use the full root query after two probes.
-func (db *DB) sidebarFirstRootPage(ctx context.Context, f SessionFilter, cur SessionCursor, predicates sidebarPredicates, window int) ([]sidebarRootRow, error) {
-	args := []any{}
-	if f.Cursor != "" {
-		args = append(args, cur.EndedAt, cur.ID)
-	}
-	args = append(args, predicates.rootArgs...)
-	for range 2 {
-		roots, short, err := func() ([]sidebarRootRow, bool, error) {
-			rows, err := db.Reader().QueryContext(ctx, sidebarRecentRootsQuery(f, predicates, window), args...)
-			if err != nil {
-				return nil, false, fmt.Errorf("querying recent sidebar roots: %w", err)
-			}
-			defer rows.Close()
-			roots := []sidebarRootRow{}
-			var short bool
-			for rows.Next() {
-				var id, activity sql.NullString
-				if err := rows.Scan(&id, &activity, &short); err != nil {
-					return nil, false, fmt.Errorf("scanning recent sidebar roots: %w", err)
-				}
-				if id.Valid {
-					roots = append(roots, sidebarRootRow{id: id.String, activity: activity.String})
-					if len(roots) == f.Limit+1 {
-						break
-					}
-				}
-			}
-			if err := rows.Err(); err != nil {
-				return nil, false, fmt.Errorf("iterating recent sidebar roots: %w", err)
-			}
-			return roots, short, nil
-		}()
-		if err != nil {
-			return nil, err
-		}
-		if short || len(roots) >= f.Limit+1 {
-			return roots, nil
-		}
-		window *= 4
-	}
-	return nil, nil
-}
-
-func sidebarStarredRootCountQuery(predicates sidebarPredicates) string {
-	return `
-		WITH RECURSIVE root_candidates(id) AS (
-			SELECT id
-			FROM sessions
-			WHERE ` + predicates.rootWhere + `
-		),
-		tree(root_id, id) AS (
-			SELECT id, id FROM root_candidates
-			UNION
-			SELECT t.root_id, s.id
-			FROM tree t
-			CROSS JOIN sessions s ON s.parent_session_id = t.id
-			WHERE ` + predicates.treeMemberWhere + `
-		),
-		eligible_roots(id) AS (
-			SELECT DISTINCT t.root_id
-			FROM tree t
-			JOIN starred_sessions ss ON ss.session_id = t.id
-		)
-		SELECT COUNT(*) FROM eligible_roots`
-}
-
-func sidebarTreePageQuery(predicates sidebarPredicates, cteParts []string) string {
-	return `
-		WITH RECURSIVE root_page(id, ord) AS (
-			` + strings.Join(cteParts, "\n") + `
-		),
-		tree(id, ord) AS (
-			SELECT id, ord FROM root_page
-			UNION
-			SELECT s.id, t.ord
-			FROM tree t
-			CROSS JOIN sessions s ON s.parent_session_id = t.id
-			WHERE ` + predicates.treeMemberWhere + `
-		),
-		ranked_tree(id, ord) AS (
-			SELECT id, MIN(ord) AS ord
-			FROM tree
-			GROUP BY id
-		)
-		SELECT
-			s.id,
-			s.parent_session_id,
-			s.relationship_type,
-			s.project,
-			EXISTS (
-				SELECT 1 FROM session_project_assignments spa
-				WHERE spa.session_id = s.id AND spa.inherited = 0
-			) AS project_assigned,
-			s.machine,
-			s.agent,
-			s.agent_label,
-			s.entrypoint,
-			s.session_kind,
-			COALESCE(s.display_name, s.session_name) AS display_name,
-			s.started_at,
-			s.ended_at,
-			s.created_at,
-			s.termination_status,
-			s.message_count,
-			s.user_message_count,
-			s.transcript_revision,
-			s.is_automated,
-			INSTR(COALESCE(s.first_message, ''), '<teammate-message') > 0
-		FROM sessions s
-		JOIN ranked_tree t ON s.id = t.id
-		ORDER BY
-			t.ord ASC,
-			` + sidebarActivityExprSQLiteS + ` DESC,
-			s.id DESC`
-}
-
-func (db *DB) getSidebarSessionIndexPage(
-	ctx context.Context, f SessionFilter,
-) (SidebarSessionIndex, error) {
-	f.Limit = NormalizeSessionLimit(f.Limit)
-
-	predicates := buildSidebarPredicates(f)
-
-	var total int
-	var cur SessionCursor
-	if f.Cursor != "" {
-		var err error
-		cur, err = db.DecodeCursor(f.Cursor)
-		if err != nil {
-			return SidebarSessionIndex{}, err
-		}
-		total = cur.Total
-	}
-	var roots []sidebarRootRow
-	group, groupCtx := errgroup.WithContext(ctx)
-	if total <= 0 {
-		group.Go(func() error {
-			countQuery := "SELECT COUNT(*) FROM sessions WHERE " + predicates.rootWhere
-			if f.Starred {
-				countQuery = sidebarStarredRootCountQuery(predicates)
-			}
-			if err := db.Reader().QueryRowContext(groupCtx, countQuery, predicates.rootArgs...).Scan(&total); err != nil {
-				return fmt.Errorf("counting sidebar roots: %w", err)
-			}
-			return nil
-		})
-	}
-	group.Go(func() error {
-		if sidebarUseRecentRoots(f) {
-			var err error
-			roots, err = db.sidebarFirstRootPage(groupCtx, f, cur, predicates, 4*(f.Limit+1))
-			if err != nil || roots != nil {
-				return err
-			}
-		}
-		rootQuery, rootQueryArgs := sidebarRootPageQuery(f, cur, predicates)
-		rows, err := db.Reader().QueryContext(groupCtx, rootQuery, rootQueryArgs...)
-		if err != nil {
-			return fmt.Errorf("querying sidebar root page: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var row sidebarRootRow
-			if err := rows.Scan(&row.id, &row.activity); err != nil {
-				return fmt.Errorf("scanning sidebar root page: %w", err)
-			}
-			roots = append(roots, row)
-		}
-		if err := rows.Err(); err != nil {
-			return fmt.Errorf("iterating sidebar root page: %w", err)
-		}
-		return nil
-	})
-	if err := group.Wait(); err != nil {
-		return SidebarSessionIndex{}, err
-	}
-	if f.Cursor == "" && len(roots) <= f.Limit {
-		total = len(roots)
-	}
-
-	index := SidebarSessionIndex{
-		Sessions: []SidebarSessionIndexRow{},
-		Total:    total,
-	}
-	if len(roots) == 0 {
-		return index, nil
-	}
-	selected := roots
-	if len(roots) > f.Limit {
-		selected = roots[:f.Limit]
-		last := selected[f.Limit-1]
-		index.NextCursor = db.EncodeCursor(SessionCursor{
-			EndedAt: last.activity, ID: last.id, Total: total,
-		})
-	}
-
-	cteParts := make([]string, 0, len(selected))
-	treeArgs := make([]any, 0, len(selected)*2)
-	for i, root := range selected {
-		if i == 0 {
-			cteParts = append(cteParts, "SELECT ? AS id, ? AS ord")
-		} else {
-			cteParts = append(cteParts, "UNION ALL SELECT ?, ?")
-		}
-		treeArgs = append(treeArgs, root.id, i)
-	}
-
-	treeQuery := sidebarTreePageQuery(predicates, cteParts)
-
-	rows, err := db.Reader().QueryContext(ctx, treeQuery, treeArgs...)
-	if err != nil {
-		return SidebarSessionIndex{},
-			fmt.Errorf("querying sidebar tree page: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var row SidebarSessionIndexRow
-		if err := rows.Scan(
-			&row.ID,
-			&row.ParentSessionID,
-			&row.RelationshipType,
-			&row.Project,
-			&row.ProjectAssigned,
-			&row.Machine,
-			&row.Agent,
-			&row.AgentLabel,
-			&row.Entrypoint,
-			&row.SessionKind,
-			&row.DisplayName,
-			&row.StartedAt,
-			&row.EndedAt,
-			&row.CreatedAt,
-			&row.TerminationStatus,
-			&row.MessageCount,
-			&row.UserMessageCount,
-			&row.TranscriptRevision,
-			&row.IsAutomated,
-			&row.IsTeammate,
-		); err != nil {
-			return SidebarSessionIndex{},
-				fmt.Errorf("scanning sidebar tree page: %w", err)
-		}
-		index.Sessions = append(index.Sessions, row)
-	}
-	if err := rows.Err(); err != nil {
-		return SidebarSessionIndex{},
-			fmt.Errorf("iterating sidebar tree page: %w", err)
-	}
-
-	return index, nil
-}
+	ActivityCoalesceSQLite + ") AS INTEGER)"
 
 // GetSession returns a single session by ID, excluding
 // soft-deleted (trashed) sessions.
@@ -1445,7 +689,7 @@ func (db *DB) GetSession(
 ) (*Session, error) {
 	row := db.Reader().QueryRowContext(
 		ctx,
-		"SELECT "+sessionBaseCols+" FROM sessions WHERE id = ? AND deleted_at IS NULL",
+		"SELECT "+SessionBaseCols+" FROM sessions WHERE id = ? AND deleted_at IS NULL",
 		id,
 	)
 
@@ -1931,7 +1175,7 @@ const insertSessionSQL = `
 const InsertSessionIfAbsentSQL = insertSessionSQL + `
 		ON CONFLICT(id) DO NOTHING`
 
-const upsertSessionBaseSQL = insertSessionSQL + `
+const UpsertSessionBaseSQL = insertSessionSQL + `
 		ON CONFLICT(id) DO UPDATE SET
 			project = excluded.project,
 			machine = excluded.machine,
@@ -1999,7 +1243,7 @@ const upsertSessionBaseSQL = insertSessionSQL + `
 			file_hash = excluded.file_hash,
 			structured_pr_links = excluded.structured_pr_links`
 
-const upsertSessionSQL = upsertSessionBaseSQL + `,
+const upsertSessionSQL = UpsertSessionBaseSQL + `,
 			source_missing_at = NULL`
 
 // GrokLegacyTurns is SQLite-only import state. Keep it out of the
@@ -2353,7 +1597,7 @@ func UpsertSessionExec(
 	// up-to-date and starve the rewrite on the next sync.
 	// New rows are seeded with 0 (the default) and bumped to
 	// the current version once their messages land.
-	query := upsertSessionBaseSQL
+	query := UpsertSessionBaseSQL
 	if reviveSourceMissing {
 		query = upsertSessionSQL
 	}
@@ -2440,104 +1684,6 @@ func (db *DB) InsertSessionIfAbsent(ctx context.Context, s Session) error {
 	return nil
 }
 
-// childUsageBatchSize bounds parent_session_id IN (...) chunks for SQLite.
-// Overridable in tests to exercise multi-chunk boundaries with small fixtures.
-var childUsageBatchSize = MaxSQLVars
-
-const childUsageCols = `id, parent_session_id, relationship_type, agent,
-	user_message_count, total_output_tokens, peak_context_tokens,
-	has_total_output_tokens, has_peak_context_tokens`
-
-// GetChildSessions returns sessions whose parent_session_id
-// matches the given parentID, ordered by started_at ascending.
-func (db *DB) GetChildSessions(
-	ctx context.Context, parentID string,
-) ([]Session, error) {
-	query := "SELECT " + sessionBaseCols +
-		" FROM sessions WHERE parent_session_id = ?" +
-		" AND deleted_at IS NULL" +
-		" ORDER BY started_at"
-	rows, err := db.Reader().QueryContext(ctx, query, parentID)
-	if err != nil {
-		return nil, fmt.Errorf(
-			"querying child sessions for %s: %w", parentID, err,
-		)
-	}
-	defer rows.Close()
-
-	return scanSessionRows(rows)
-}
-
-// GetChildSessionsForUsage returns the lightweight usage fields of direct
-// non-deleted children for every supplied parent session ID, grouped by
-// parent_session_id and ordered by COALESCE(started_at, created_at) ASC, id ASC.
-func (db *DB) GetChildSessionsForUsage(
-	ctx context.Context, parentIDs []string,
-) (map[string][]UsageDescendant, error) {
-	unique := UniqueNonEmptyStrings(parentIDs)
-	out := make(map[string][]UsageDescendant, len(unique))
-	if len(unique) == 0 {
-		return out, ctx.Err()
-	}
-	err := QueryChunkedSize(unique, childUsageBatchSize, func(chunk []string) error {
-		ph, args := InPlaceholders(chunk)
-		query := "SELECT " + childUsageCols +
-			" FROM sessions" +
-			" WHERE parent_session_id IS NOT NULL" +
-			" AND parent_session_id IN " + ph +
-			" AND deleted_at IS NULL" +
-			" ORDER BY COALESCE(started_at, created_at) ASC, id ASC"
-		rows, err := db.Reader().QueryContext(ctx, query, args...)
-		if err != nil {
-			return fmt.Errorf("querying child sessions for usage: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var child UsageDescendant
-			if err := rows.Scan(
-				&child.ID,
-				&child.ParentSessionID,
-				&child.RelationshipType,
-				&child.Agent,
-				&child.UserMessageCount,
-				&child.TotalOutputTokens,
-				&child.PeakContextTokens,
-				&child.HasTotalOutputTokens,
-				&child.HasPeakContextTokens,
-			); err != nil {
-				return fmt.Errorf("scanning child session for usage: %w", err)
-			}
-			out[child.ParentSessionID] = append(out[child.ParentSessionID], child)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-// UniqueNonEmptyStrings returns the unique non-empty strings from values in
-// first-seen order.
-func UniqueNonEmptyStrings(values []string) []string {
-	if len(values) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{}, len(values))
-	out := make([]string, 0, len(values))
-	for _, v := range values {
-		if v == "" {
-			continue
-		}
-		if _, ok := seen[v]; ok {
-			continue
-		}
-		seen[v] = struct{}{}
-		out = append(out, v)
-	}
-	return out
-}
-
 func openCodeSessionSQL(alias string) string {
 	return fmt.Sprintf(`(%[1]s.agent IN ('opencode', 'kilo', 'mimocode')
 	OR (%[1]s.agent = 'icodemate' AND %[1]s.file_path IS NOT NULL AND (%[1]s.file_path LIKE '%%.db#%%' OR %[1]s.file_path LIKE '%%.json')))`, alias)
@@ -2610,7 +1756,7 @@ func openCodeSessionSQL(alias string) string {
 // same guard is applied wherever spawn edges are enumerated (the driver
 // sets below, ClearDanglingSubagentParentQuery, SubagentChildSessionIDs).
 // Push references remain transcript metadata and never grant hierarchy writes.
-const activeSubagentSpawnerSQL = `NOT EXISTS (
+const ActiveSubagentSpawnerSQL = `NOT EXISTS (
 	SELECT 1 FROM session_push_receipts spr WHERE spr.session_id = tc.session_id
 )`
 
@@ -2620,7 +1766,7 @@ const subagentSpawnerExpr = `
 		LEFT JOIN sessions ps ON ps.id = tc.session_id
 		WHERE tc.subagent_session_id = s.id
 		AND tc.session_id IS NOT s.id
-		AND ` + activeSubagentSpawnerSQL + `
+		AND ` + ActiveSubagentSpawnerSQL + `
 		ORDER BY
 			(strftime('%Y-%m-%dT%H:%M:%fZ', ps.started_at) IS NULL),
 			strftime('%Y-%m-%dT%H:%M:%fZ', ps.started_at),
@@ -2671,7 +1817,7 @@ var linkSubagentSessionsQuery = `
 		SELECT tc.subagent_session_id FROM tool_calls tc
 		WHERE tc.subagent_session_id IS NOT NULL
 		AND tc.session_id IS NOT tc.subagent_session_id
-		AND ` + activeSubagentSpawnerSQL + `
+		AND ` + ActiveSubagentSpawnerSQL + `
 	)
 	` + subagentLinkConditions
 
@@ -2861,12 +2007,12 @@ func linkSubagentSessionsForSessionsQuery(ph string) string {
 		WHERE tc.session_id IN ` + ph + `
 		AND tc.subagent_session_id IS NOT NULL
 		AND tc.session_id IS NOT tc.subagent_session_id
-		AND ` + activeSubagentSpawnerSQL + `
+		AND ` + ActiveSubagentSpawnerSQL + `
 		UNION
 		SELECT tc.subagent_session_id FROM tool_calls tc
 		WHERE tc.subagent_session_id IN ` + ph + `
 		AND tc.session_id IS NOT tc.subagent_session_id
-		AND ` + activeSubagentSpawnerSQL + `
+		AND ` + ActiveSubagentSpawnerSQL + `
 	)
 	` + subagentLinkConditions
 }
@@ -2895,7 +2041,7 @@ func ClearDanglingSubagentParentQuery(ph string) string {
 	AND NOT EXISTS (
 		SELECT 1 FROM tool_calls tc WHERE tc.subagent_session_id = s.id
 		AND tc.session_id IS NOT tc.subagent_session_id
-		AND ` + activeSubagentSpawnerSQL + `
+		AND ` + ActiveSubagentSpawnerSQL + `
 	)
 	AND NOT EXISTS (
 		SELECT 1 FROM sessions p WHERE p.id = s.parent_session_id
@@ -3286,51 +2432,6 @@ func migrateLegacySubagentParentRepairQueueTx(
 	return nil
 }
 
-// SubagentChildSessionIDs returns the distinct children the given sessions'
-// spawn edges currently reference (tool_calls.subagent_session_id). Sync
-// captures this BEFORE a full rewrite or parser-exclusion delete: those
-// writes cascade tool_calls away, and LinkSubagentSessionsForSessions
-// discovers children only through post-write edges, so a child whose edge is
-// about to disappear must be carried into the scoped batch explicitly to be
-// re-resolved against its remaining spawners.
-func (db *DB) SubagentChildSessionIDs(ctx context.Context, ids []string) ([]string, error) {
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	var children []string
-	err := QueryChunked(ids, func(chunk []string) error {
-		ph, args := InPlaceholders(chunk)
-		rows, err := db.Reader().Query(ctx, `
-			SELECT DISTINCT tc.subagent_session_id
-			FROM tool_calls tc
-			WHERE tc.session_id IN `+ph+`
-			AND tc.subagent_session_id IS NOT NULL
-			AND tc.session_id IS NOT tc.subagent_session_id
-			AND `+activeSubagentSpawnerSQL+`
-			AND NOT EXISTS (SELECT 1 FROM session_push_receipts spr
-				WHERE spr.session_id = tc.subagent_session_id)`, args...)
-		if err != nil {
-			return fmt.Errorf(
-				"listing subagent children of %d sessions: %w",
-				len(chunk), err,
-			)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var child string
-			if err := rows.Scan(&child); err != nil {
-				return fmt.Errorf("scanning subagent child: %w", err)
-			}
-			children = append(children, child)
-		}
-		return rows.Err()
-	})
-	if err != nil {
-		return nil, err
-	}
-	return children, nil
-}
-
 // GetSessionFileInfo returns file_size and file_mtime for a session. Used for
 // fast skip checks during sync. Missing sources are excluded so an identical
 // source restoration cannot be mistaken for fresh.
@@ -3458,50 +2559,6 @@ func (db *DB) refreshSessionName(ctx context.Context, id string, sessionName *st
 		}
 	}
 	return tx.Commit()
-}
-
-// FindSessionIDsByPartial returns up to limit session IDs that contain the
-// given literal, case-sensitive substring. Used by CLI lookups so users can
-// reference sessions by a short prefix shown in list output.
-// Excludes soft-deleted sessions.
-func (db *DB) FindSessionIDsByPartial(
-	ctx context.Context, partial string, limit int,
-) ([]string, error) {
-	if partial == "" {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = 5
-	}
-	rows, err := db.Reader().QueryContext(ctx,
-		`SELECT id FROM sessions
-		 WHERE instr(id, ?) > 0 AND deleted_at IS NULL
-		 ORDER BY COALESCE(
-		     NULLIF(ended_at, ''),
-		     NULLIF(started_at, ''),
-		     created_at
-		 ) DESC
-		 LIMIT ?`,
-		partial, limit,
-	)
-	if err != nil {
-		return nil, fmt.Errorf(
-			"finding sessions by partial id %q: %w",
-			partial, err,
-		)
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf(
-				"scanning session id: %w", err,
-			)
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 // SessionIDTail returns the part of a session ID after its last ':' or '~'
@@ -6740,127 +5797,6 @@ func (db *DB) DeleteSessionIfTrashed(ctx context.Context, id string) (int64, err
 	return n, nil
 }
 
-// GetProjects returns project names with session counts.
-func (db *DB) GetProjects(
-	ctx context.Context,
-	excludeOneShot, excludeAutomated bool,
-) ([]ProjectInfo, error) {
-	rows, err := db.Reader().QueryContext(ctx, ProjectsSQL(excludeOneShot, excludeAutomated))
-	if err != nil {
-		return nil, fmt.Errorf("querying projects: %w", err)
-	}
-	defer rows.Close()
-
-	var projects []ProjectInfo
-	for rows.Next() {
-		var p ProjectInfo
-		if err := rows.Scan(&p.Name, &p.SessionCount); err != nil {
-			return nil, fmt.Errorf("scanning project: %w", err)
-		}
-		projects = append(projects, p)
-	}
-	return projects, rows.Err()
-}
-
-func ProjectsSQL(excludeOneShot, excludeAutomated bool) string {
-	q := `SELECT project, COUNT(*) as session_count
-		FROM sessions
-		WHERE message_count > 0
-		  AND relationship_type NOT IN ('subagent', 'fork')
-		  AND deleted_at IS NULL`
-	if excludeOneShot {
-		if !excludeAutomated {
-			q += " AND (user_message_count > 1 OR is_automated = 1)"
-		} else {
-			q += " AND user_message_count > 1"
-		}
-	}
-	if excludeAutomated {
-		q += " AND is_automated = 0"
-	}
-	// The project index avoids sorting but requires a table read for every row.
-	return q + " GROUP BY +project ORDER BY +project"
-}
-
-// GetActiveProjectLabels returns every project attached to a non-deleted
-// session, including fork and subagent sessions whose unique usage is eligible
-// for aggregation.
-func (db *DB) GetActiveProjectLabels(ctx context.Context) ([]string, error) {
-	rows, err := db.Reader().QueryContext(ctx,
-		`SELECT DISTINCT project
-		 FROM sessions
-		 WHERE deleted_at IS NULL
-		 ORDER BY project`)
-	if err != nil {
-		return nil, fmt.Errorf("querying active project labels: %w", err)
-	}
-	defer rows.Close()
-
-	var labels []string
-	for rows.Next() {
-		var label string
-		if err := rows.Scan(&label); err != nil {
-			return nil, fmt.Errorf("scanning active project label: %w", err)
-		}
-		labels = append(labels, label)
-	}
-	return labels, rows.Err()
-}
-
-// ProjectInfo holds a project name and its session count.
-type ProjectInfo struct {
-	Name         string `json:"name"`
-	SessionCount int    `json:"session_count"`
-}
-
-// GetAgents returns distinct agent names with session counts.
-func (db *DB) GetAgents(
-	ctx context.Context,
-	excludeOneShot, excludeAutomated bool,
-) ([]AgentInfo, error) {
-	rows, err := db.Reader().QueryContext(ctx, AgentsSQL(excludeOneShot, excludeAutomated))
-	if err != nil {
-		return nil, fmt.Errorf("querying agents: %w", err)
-	}
-	defer rows.Close()
-
-	agents := []AgentInfo{}
-	for rows.Next() {
-		var a AgentInfo
-		if err := rows.Scan(&a.Name, &a.SessionCount); err != nil {
-			return nil, fmt.Errorf("scanning agent: %w", err)
-		}
-		agents = append(agents, a)
-	}
-	return agents, rows.Err()
-}
-
-func AgentsSQL(excludeOneShot, excludeAutomated bool) string {
-	q := `SELECT agent, COUNT(*) as session_count
-		FROM sessions
-		WHERE message_count > 0 AND agent <> ''
-		  AND deleted_at IS NULL
-		  AND relationship_type NOT IN ('subagent', 'fork')`
-	if excludeOneShot {
-		if !excludeAutomated {
-			q += " AND (user_message_count > 1 OR is_automated = 1)"
-		} else {
-			q += " AND user_message_count > 1"
-		}
-	}
-	if excludeAutomated {
-		q += " AND is_automated = 0"
-	}
-	// The agent index avoids sorting but requires a table read for every row.
-	return q + " GROUP BY +agent ORDER BY +agent"
-}
-
-// AgentInfo holds an agent name and its session count.
-type AgentInfo struct {
-	Name         string `json:"name"`
-	SessionCount int    `json:"session_count"`
-}
-
 // GetMachines returns distinct machine names.
 func (db *DB) GetMachines(
 	ctx context.Context,
@@ -6903,47 +5839,6 @@ type BranchInfo struct {
 	Token   string `json:"token"`
 }
 
-// GetBranches returns distinct (project, git_branch) pairs, including the empty
-// branch used for sessions with no recorded branch. This is the stable metadata
-// contract consumed by clients that need opaque project-qualified tokens.
-func (db *DB) GetBranches(
-	ctx context.Context,
-	excludeOneShot, excludeAutomated bool,
-) ([]BranchInfo, error) {
-	q := `SELECT DISTINCT project, git_branch
-		FROM sessions
-		WHERE message_count > 0
-		  AND relationship_type NOT IN ('subagent', 'fork')
-		  AND deleted_at IS NULL`
-	if excludeOneShot {
-		if !excludeAutomated {
-			q += " AND (user_message_count > 1 OR is_automated = 1)"
-		} else {
-			q += " AND user_message_count > 1"
-		}
-	}
-	if excludeAutomated {
-		q += " AND is_automated = 0"
-	}
-	q += " ORDER BY project, git_branch"
-	rows, err := db.Reader().QueryContext(ctx, q)
-	if err != nil {
-		return nil, fmt.Errorf("querying branches: %w", err)
-	}
-	defer rows.Close()
-
-	branches := []BranchInfo{}
-	for rows.Next() {
-		var branch BranchInfo
-		if err := rows.Scan(&branch.Project, &branch.Branch); err != nil {
-			return nil, fmt.Errorf("scanning branch: %w", err)
-		}
-		branch.Token = EncodeBranchFilterToken(branch.Project, branch.Branch)
-		branches = append(branches, branch)
-	}
-	return branches, rows.Err()
-}
-
 // BranchScope selects which session relationships contribute (project,
 // branch) pairs to SearchBranchNames.
 type BranchScope int
@@ -6960,151 +5855,13 @@ const (
 	BranchScopeAll
 )
 
-const MaxBranchLimit = 100
-
-// BranchQuery controls the branch-name picker query. Project filtering is
-// applied before branch names are deduplicated across projects.
-type BranchQuery struct {
-	Projects []string
-	// ExcludeProjects drops these projects before branch names are
-	// deduplicated, so a name used only in an excluded project is not offered.
-	ExcludeProjects  []string
-	Search           string
-	Limit            int
-	Scope            BranchScope
-	ExcludeOneShot   bool
-	ExcludeAutomated bool
-}
-
-// BranchOption is one unqualified branch name offered by the picker.
-type BranchOption struct {
-	Branch string `json:"branch"`
-}
-
-// BranchResult is one bounded page of branch picker metadata.
-type BranchResult struct {
-	Branches []BranchOption `json:"branches"`
-	HasMore  bool           `json:"has_more"`
-}
-
-// NormalizeBranchQuery applies the picker limit contract consistently across
-// storage backends.
-func NormalizeBranchQuery(q BranchQuery) BranchQuery {
-	q.Search = strings.TrimSpace(q.Search)
-	if q.Limit <= 0 || q.Limit > MaxBranchLimit {
-		q.Limit = MaxBranchLimit
-	}
-	return q
-}
-
-// ScanBranchResult scans a limit+1 query and applies the shared has_more
-// truncation contract. Rows must contain only git_branch in result order.
-func ScanBranchResult(rows *sql.Rows, q BranchQuery) (BranchResult, error) {
-	q = NormalizeBranchQuery(q)
-	branches := []BranchOption{}
-	for rows.Next() {
-		var branch BranchOption
-		if err := rows.Scan(&branch.Branch); err != nil {
-			return BranchResult{}, fmt.Errorf("scanning branch: %w", err)
-		}
-		branches = append(branches, branch)
-	}
-	if err := rows.Err(); err != nil {
-		return BranchResult{}, fmt.Errorf("iterating branches: %w", err)
-	}
-	hasMore := len(branches) > q.Limit
-	if hasMore {
-		branches = branches[:q.Limit]
-	}
-	return BranchResult{Branches: branches, HasMore: hasMore}, nil
-}
-
-// SearchBranchNames returns distinct git_branch values, including the empty
-// branch, ordered by the latest matching session activity and then branch name.
-func (db *DB) SearchBranchNames(
-	ctx context.Context, query BranchQuery,
-) (BranchResult, error) {
-	query = NormalizeBranchQuery(query)
-	q := `SELECT git_branch
-		FROM sessions
-		WHERE message_count > 0
-		  AND deleted_at IS NULL`
-	args := []any{}
-	if query.Scope == BranchScopeRoots {
-		q += " AND relationship_type NOT IN ('subagent', 'fork')"
-	}
-	if query.ExcludeOneShot {
-		if !query.ExcludeAutomated {
-			q += " AND (user_message_count > 1 OR is_automated = 1)"
-		} else {
-			q += " AND user_message_count > 1"
-		}
-	}
-	if query.ExcludeAutomated {
-		q += " AND is_automated = 0"
-	}
-	if len(query.Projects) > 0 {
-		placeholders, projectArgs := InPlaceholders(query.Projects)
-		q += " AND project IN " + placeholders
-		args = append(args, projectArgs...)
-	}
-	if len(query.ExcludeProjects) > 0 {
-		placeholders, projectArgs := InPlaceholders(query.ExcludeProjects)
-		q += " AND project NOT IN " + placeholders
-		args = append(args, projectArgs...)
-	}
-	if query.Search != "" {
-		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
-		q += " AND " + searchtext.ContainsPredicate(b, "git_branch", query.Search)
-		args = append(args, b.Args()...)
-	}
-	q += ` GROUP BY git_branch
-		ORDER BY MAX(` + activityCoalesceSQLite + `) DESC,
-			git_branch
-		LIMIT ?`
-	args = append(args, query.Limit+1)
-	rows, err := db.Reader().QueryContext(ctx, q, args...)
-	if err != nil {
-		return BranchResult{}, fmt.Errorf("querying branches: %w", err)
-	}
-	defer rows.Close()
-	return ScanBranchResult(rows, query)
-}
-
-// scanSessionRows iterates rows and scans each using
-// scanSessionRow.
-func scanSessionRows(rows *sql.Rows) ([]Session, error) {
-	return ScanSessionRows(rows, false, false, scanSessionRowWithSource)
-}
-
-type activityRow struct {
+type ActivityRow struct {
 	*sql.Rows
-	activity sql.NullString
+	Activity sql.NullString
 }
 
-func (r *activityRow) Scan(dest ...any) error {
-	return r.Rows.Scan(append(dest, &r.activity)...)
-}
-
-// ScanSessionRows reads a store's session projection and optional trailing recent sort key.
-func ScanSessionRows(rows *sql.Rows, includeSource, activity bool, scan func(RowScanner, bool) (Session, error)) ([]Session, error) {
-	var row RowScanner = rows
-	var recent activityRow
-	if activity {
-		recent.Rows = rows
-		row = &recent
-	}
-
-	sessions := []Session{}
-	for rows.Next() {
-		s, err := scan(row, includeSource)
-		if err != nil {
-			return nil, fmt.Errorf("scanning session: %w", err)
-		}
-		s.activityAt = recent.activity.String
-		sessions = append(sessions, s)
-	}
-	return sessions, rows.Err()
+func (r *ActivityRow) Scan(dest ...any) error {
+	return r.Rows.Scan(append(dest, &r.Activity)...)
 }
 
 // PruneFilter defines criteria for finding sessions to prune.
@@ -7504,27 +6261,6 @@ func (db *DB) RenameSession(ctx context.Context, id string, displayName *string)
 		}
 	}
 	return tx.Commit()
-}
-
-// TrashedWithParentSQL marks subagents trashed along with their parent. Trash
-// lists them after the session that restores them.
-const TrashedWithParentSQL = `EXISTS (SELECT 1 FROM sessions parent
-	WHERE parent.id = sessions.parent_session_id AND parent.deleted_at = sessions.deleted_at
-	  AND sessions.relationship_type = 'subagent')`
-
-// ListTrashedSessions returns sessions that have been soft-deleted.
-func (db *DB) ListTrashedSessions(
-	ctx context.Context,
-) ([]Session, error) {
-	query := "SELECT " + sessionBaseCols +
-		" FROM sessions WHERE deleted_at IS NOT NULL" +
-		" ORDER BY deleted_at DESC, " + TrashedWithParentSQL
-	rows, err := db.Reader().QueryContext(ctx, query)
-	if err != nil {
-		return nil, fmt.Errorf("querying trashed sessions: %w", err)
-	}
-	defer rows.Close()
-	return scanSessionRows(rows)
 }
 
 // EmptyTrash permanently deletes all soft-deleted sessions.

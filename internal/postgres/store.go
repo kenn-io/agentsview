@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // Compile-time check: *Store satisfies archivedb.Store.
@@ -639,7 +640,7 @@ func (s *Store) ListTrashedSessions(
 	rows, err := s.pg.QueryContext(ctx,
 		"SELECT "+pgSessionCols+
 			" FROM sessions WHERE deleted_at IS NOT NULL"+
-			" ORDER BY deleted_at DESC, "+db.TrashedWithParentSQL,
+			" ORDER BY deleted_at DESC, "+listingdb.TrashedWithParentSQL,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("querying trashed sessions: %w", err)

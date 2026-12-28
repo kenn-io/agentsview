@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -147,7 +148,7 @@ func TestSessionExclusionCounts(t *testing.T) {
 	t.Cleanup(func() { store.Close() })
 	dbtest.AssertSessionExclusionCounts(t, store)
 	t.Run("tree query plan", func(t *testing.T) {
-		query, args := db.BuildSessionExclusionCountsSQL(db.SessionFilter{
+		query, args := listingdb.BuildSessionExclusionCountsSQL(db.SessionFilter{
 			ExcludeOneShot: true, ExcludeAutomated: true, IncludeChildren: true,
 		}, db.PostgresQueryDialect())
 		rows, err := store.DB().QueryContext(t.Context(), "EXPLAIN "+query, args...)

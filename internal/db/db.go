@@ -367,7 +367,7 @@ type DB struct {
 	deferredRepositoryProjects atomic.Bool
 	deferToolIndex             bool
 	searchRepairQueued         chan struct{}
-	prLinksBackfillPending     atomic.Bool
+	PRLinksBackfillPending     atomic.Bool
 	// scopedRepairOwed is set once a scoped upgrade clears its marker and
 	// stays set until the repair it started finishes.
 	scopedRepairOwed atomic.Bool
@@ -1094,7 +1094,7 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.Writer().ExecContext(ctx, toolsGenerationSchemaSQL)
 	}
 	if err == nil {
-		_, err = d.Writer().ExecContext(ctx, sessionPRLinksTriggersSQL)
+		_, err = d.Writer().ExecContext(ctx, SessionPRLinksTriggersSQL)
 	}
 	if err == nil {
 		_, err = d.Writer().ExecContext(ctx, sessionClassificationJournalTriggerSQL)
@@ -3162,7 +3162,7 @@ func ApplySchemaColumnMigrations(ctx context.Context, w *WriteHandle, progress O
 	); err != nil {
 		return err
 	}
-	if err := installSessionPRLinksTriggersTx(ctx, tx); err != nil {
+	if err := InstallSessionPRLinksTriggersTx(ctx, tx); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, secretScanCandidateIndexSQL); err != nil {

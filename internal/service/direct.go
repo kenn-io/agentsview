@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
@@ -362,7 +363,7 @@ func (b *directBackend) List(
 	if err != nil {
 		return nil, err
 	}
-	if _, err := db.ParseSortSpec(f.OrderBy); err != nil {
+	if _, err := listingdb.ParseSortSpec(f.OrderBy); err != nil {
 		return nil, fmt.Errorf(
 			"list: invalid sort %q: %w (valid keys: %s)",
 			f.OrderBy, err, strings.Join(db.SortKeys(), ", "),
@@ -443,8 +444,8 @@ func listFilterToDB(f ListFilter) db.SessionFilter {
 	// direction of any term that carries no explicit :asc/:desc suffix; it is
 	// also carried through so an empty order_by + descending still flips the
 	// implicit default recent key.
-	if keys, err := db.ParseSortSpec(f.OrderBy); err == nil {
-		filter.Sort = db.ApplyFallbackDirection(keys, f.Descending)
+	if keys, err := listingdb.ParseSortSpec(f.OrderBy); err == nil {
+		filter.Sort = listingdb.ApplyFallbackDirection(keys, f.Descending)
 	}
 	filter.Descending = f.Descending
 	if f.Outcome != "" {

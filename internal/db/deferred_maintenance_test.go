@@ -303,7 +303,7 @@ func TestDaemonOpenDefersPushLinksScan(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, daemonDB.Close()) })
 
 	// Daemon open must queue push-link backfill without scanning tool_calls synchronously.
-	assert.True(t, daemonDB.prLinksBackfillPending.Load())
+	assert.True(t, daemonDB.PRLinksBackfillPending.Load())
 	var pushCount int
 	require.NoError(t, daemonDB.Reader().QueryRowContext(ctx, `SELECT count(*) FROM branch_pushes`).Scan(&pushCount))
 	assert.Zero(t, pushCount, "push-links backfill must not run synchronously during OpenDaemonWithProgress")
@@ -315,7 +315,7 @@ func TestDaemonOpenDefersPushLinksScan(t *testing.T) {
 
 	// Draining BackfillPRLinks completes the deferred push-links scan.
 	require.NoError(t, daemonDB.BackfillPRLinks(ctx))
-	assert.False(t, daemonDB.prLinksBackfillPending.Load())
+	assert.False(t, daemonDB.PRLinksBackfillPending.Load())
 	require.NoError(t, daemonDB.Reader().QueryRowContext(ctx, `SELECT count(*) FROM branch_pushes`).Scan(&pushCount))
 	assert.Positive(t, pushCount, "BackfillPRLinks must populate branch_pushes")
 }

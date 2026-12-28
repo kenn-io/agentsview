@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/db/searchdb"
@@ -1144,7 +1145,7 @@ func sessionIDs(sessions []db.Session) []string {
 	return ids
 }
 
-func sidebarSessionIDs(sessions []db.SidebarSessionIndexRow) []string {
+func sidebarSessionIDs(sessions []listingdb.SidebarSessionIndexRow) []string {
 	ids := make([]string, len(sessions))
 	for i, session := range sessions {
 		ids[i] = session.ID
@@ -1184,7 +1185,7 @@ func contentLocations(matches []db.ContentMatch) []string {
 	return locations
 }
 
-func projectNames(projects []db.ProjectInfo) []string {
+func projectNames(projects []listingdb.ProjectInfo) []string {
 	names := make([]string, len(projects))
 	for i, project := range projects {
 		names[i] = project.Name
@@ -1192,7 +1193,7 @@ func projectNames(projects []db.ProjectInfo) []string {
 	return names
 }
 
-func agentNames(agents []db.AgentInfo) []string {
+func agentNames(agents []listingdb.AgentInfo) []string {
 	names := make([]string, len(agents))
 	for i, agent := range agents {
 		names[i] = agent.Name

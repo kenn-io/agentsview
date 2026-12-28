@@ -52,7 +52,7 @@ type QueryDialect struct {
 	cursorParam        func(string) string
 	// castCursor wraps a placeholder with the type cast a keyset cursor value of
 	// the given kind needs in this dialect.
-	castCursor func(string, valueKind) string
+	castCursor func(string, ValueKind) string
 	// emptyStringIsNull is true for backends (SQLite) that store unset
 	// timestamps as empty strings rather than SQL NULL.
 	emptyStringIsNull           bool
@@ -248,9 +248,9 @@ func SQLiteQueryDialect() QueryDialect {
 		},
 		dateParam:          func(ph string) string { return "julianday(" + ph + ")" },
 		activityParam:      func(ph string) string { return ph },
-		cursorActivityExpr: activityCoalesceSQLite,
+		cursorActivityExpr: ActivityCoalesceSQLite,
 		cursorParam:        func(ph string) string { return ph },
-		castCursor: func(ph string, kind valueKind) string {
+		castCursor: func(ph string, kind ValueKind) string {
 			if kind == kindTimestamp {
 				return SQLiteInstant(ph)
 			}
@@ -405,13 +405,13 @@ func clickhouseTimestampParam(ph string) string {
 	return "parseDateTime64BestEffort(" + ph + ", 6, 'UTC')"
 }
 
-func clickhouseCastCursor(ph string, kind valueKind) string {
+func clickhouseCastCursor(ph string, kind ValueKind) string {
 	switch kind {
 	case kindTimestamp:
 		return clickhouseTimestampParam(ph)
-	case kindInt:
+	case KindInt:
 		return "toInt64(" + ph + ")"
-	case kindReal:
+	case KindReal:
 		return "toFloat64(" + ph + ")"
 	default:
 		return ph
@@ -560,13 +560,13 @@ func (b *QueryBuilder) CursorBeforePredicate(cur SessionCursor) string {
 	return "(" + b.Dialect.cursorActivityExpr + ", id) < (" + ea + ", " + id + ")"
 }
 
-func pgCastCursor(ph string, kind valueKind) string {
+func pgCastCursor(ph string, kind ValueKind) string {
 	switch kind {
 	case kindTimestamp:
 		return ph + "::timestamptz"
-	case kindInt:
+	case KindInt:
 		return ph + "::bigint"
-	case kindReal:
+	case KindReal:
 		return ph + "::double precision"
 	default:
 		return ph
@@ -622,7 +622,7 @@ func (b *QueryBuilder) CursorPredicate(
 		parts := make([]string, 0, j+1)
 		for i := range j {
 			e := cols[i].Sort.orderExpr(b, cols[i].Desc, f)
-			vp := b.Dialect.castCursor(b.Add(vals[i]), cols[i].Sort.kind)
+			vp := b.Dialect.castCursor(b.Add(vals[i]), cols[i].Sort.Kind)
 			parts = append(parts, e+" = "+vp)
 		}
 		op := ">"
@@ -630,7 +630,7 @@ func (b *QueryBuilder) CursorPredicate(
 			op = "<"
 		}
 		e := cols[j].Sort.orderExpr(b, cols[j].Desc, f)
-		vp := b.Dialect.castCursor(b.Add(vals[j]), cols[j].Sort.kind)
+		vp := b.Dialect.castCursor(b.Add(vals[j]), cols[j].Sort.Kind)
 		parts = append(parts, e+" "+op+" "+vp)
 		clauses = append(clauses, "("+strings.Join(parts, " AND ")+")")
 	}
@@ -680,7 +680,7 @@ func BuildSessionFilterSQL(
 func BuildSessionBaseFilterSQL(
 	f SessionFilter, dialect QueryDialect,
 ) (string, []any) {
-	f = f.withSelectionDefaults(f.HasAnnotationFilter())
+	f = f.WithSelectionDefaults(f.HasAnnotationFilter())
 	b := NewQueryBuilder(dialect, 0)
 	return sessionBaseMatch(f, b, "", true), b.Args()
 }
@@ -711,7 +711,7 @@ func sessionBaseMatch(f SessionFilter, b *QueryBuilder, prefix string, annotatio
 
 // BuildSidebarRootSQL selects the sessions that start visible groups.
 func BuildSidebarRootSQL(f SessionFilter, dialect QueryDialect) (string, []any) {
-	f = f.withSelectionDefaults(f.HasAnnotationFilter())
+	f = f.WithSelectionDefaults(f.HasAnnotationFilter())
 	b := NewQueryBuilder(dialect, 0)
 	return sidebarRootPredicate(f, b, "sessions", sessionBaseMatch(f, b, "", true)), b.Args()
 }
@@ -815,7 +815,7 @@ func (d QueryDialect) WithMachinePredicate(predicate func(string, string, []stri
 // expression lets a backend match several contributing sources with EXISTS.
 func (b *QueryBuilder) MachinePredicate(sessionIDExpr, machineExpr string, values []string) string {
 	if b.Dialect.machinePredicate == nil {
-		return inPredicate(machineExpr, values, b)
+		return InPredicate(machineExpr, values, b)
 	}
 	if len(values) == 0 {
 		return "1 = 0"
@@ -867,7 +867,7 @@ func BuildSessionFilterWithBuilder(
 		}
 		return qualifier + "." + col
 	}
-	f = f.withSelectionDefaults(f.IDs != nil || f.HasAnnotationFilter())
+	f = f.WithSelectionDefaults(f.IDs != nil || f.HasAnnotationFilter())
 
 	if f.IDs != nil {
 		// Explicit hydration selects the requested rows rather than sidebar
@@ -965,17 +965,17 @@ func sessionModelPredicate(
 		msgModel := b.Add(f.Model)
 		useScope := scope()
 		return "(" + id + " IN (SELECT session_id FROM messages m WHERE " + msgScope +
-			"model = " + msgModel + " AND " + messageModelEvidence +
+			"model = " + msgModel + " AND " + MessageModelEvidence +
 			") OR " + id + " IN (SELECT session_id FROM usage_events ue WHERE " + useScope +
-			"model = " + b.Add(f.Model) + " AND " + usageModelEvidence + "))"
+			"model = " + b.Add(f.Model) + " AND " + UsageModelEvidence + "))"
 	}
 	// The derived tables expose only sid, so an unqualified id resolves to
 	// the outer session row instead of messages.id or usage_events.id.
 	model := b.Add(f.Model)
 	return "(EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM messages m WHERE model = " +
-		model + " AND " + messageModelEvidence + ") m WHERE m.sid = " + id + ")" +
+		model + " AND " + MessageModelEvidence + ") m WHERE m.sid = " + id + ")" +
 		" OR EXISTS (SELECT 1 FROM (SELECT session_id AS sid FROM usage_events ue WHERE model = " +
-		b.Add(f.Model) + " AND " + usageModelEvidence + ") u WHERE u.sid = " + id + "))"
+		b.Add(f.Model) + " AND " + UsageModelEvidence + ") u WHERE u.sid = " + id + "))"
 }
 
 // SessionTreeMemberPredicate is the visibility every descendant in a session
@@ -985,7 +985,7 @@ func sessionModelPredicate(
 func SessionTreeMemberPredicate(
 	f SessionFilter, dialect QueryDialect, sessionAlias string,
 ) string {
-	f = f.withSelectionDefaults(f.HasAnnotationFilter())
+	f = f.WithSelectionDefaults(f.HasAnnotationFilter())
 	pred := sessionAlias + ".message_count > 0 AND " + sessionAlias + ".deleted_at IS NULL"
 	if scope := dialect.AutomatedScopePredicate(NormalizeAutomatedScope(f.AutomatedScope, f.ExcludeAutomated), sessionAlias+".is_automated"); scope != "" {
 		if f.SidebarTree && f.ExcludeAutomated && !f.AutomatedFilterSet && f.AutomatedScope == "" && dialect.Name != "clickhouse" {
@@ -1031,7 +1031,7 @@ func sessionFilterPredicates(
 	}
 	if f.ProjectLabels != nil {
 		preds = append(preds,
-			inPredicate(q("project"), f.ProjectLabels, b))
+			InPredicate(q("project"), f.ProjectLabels, b))
 	} else if pred := b.ProjectPredicate(q("project"), f.Project, true); pred != "" {
 		preds = append(preds, pred)
 	}
@@ -1043,11 +1043,11 @@ func sessionFilterPredicates(
 			b.MachinePredicate(q("id"), q("machine"), SplitCSV(f.Machine)))
 	}
 	if len(f.StartFolders) > 0 {
-		preds = append(preds, inPredicate(q("start_cwd"), f.StartFolders, b))
+		preds = append(preds, InPredicate(q("start_cwd"), f.StartFolders, b))
 		if len(f.StartFolderMachines) == 0 {
 			preds = append(preds, "1 = 0")
 		} else {
-			preds = append(preds, inPredicate(q("machine"), f.StartFolderMachines, b))
+			preds = append(preds, InPredicate(q("machine"), f.StartFolderMachines, b))
 		}
 	}
 	if f.GitBranch != "" {
@@ -1061,7 +1061,7 @@ func sessionFilterPredicates(
 	}
 	if f.Agent != "" {
 		preds = append(preds,
-			inPredicate(q("agent"), SplitCSV(f.Agent), b))
+			InPredicate(q("agent"), SplitCSV(f.Agent), b))
 	}
 	if f.Date != "" {
 		start, end := sessionDateBoundary(f.Date, f.Timezone, false), sessionDateBoundary(f.Date, f.Timezone, true)
@@ -1101,11 +1101,11 @@ func sessionFilterPredicates(
 	)
 	if len(f.Outcome) > 0 {
 		preds = append(preds,
-			inPredicate(q("outcome"), f.Outcome, b))
+			InPredicate(q("outcome"), f.Outcome, b))
 	}
 	if len(f.HealthGrade) > 0 {
 		preds = append(preds,
-			inPredicate(q("health_grade"), f.HealthGrade, b))
+			InPredicate(q("health_grade"), f.HealthGrade, b))
 	}
 	if f.MinToolFailures != nil {
 		preds = append(preds,
@@ -1116,7 +1116,7 @@ func sessionFilterPredicates(
 		pred := q("secret_leak_count") + " > 0"
 		versions := nonEmpty(f.SecretsRulesVersions)
 		if len(versions) > 0 {
-			pred += " AND " + inPredicate(
+			pred += " AND " + InPredicate(
 				q("secrets_rules_version"), versions, b)
 		}
 		preds = append(preds, pred)
@@ -1149,9 +1149,9 @@ func (f SessionFilter) HasAnnotationFilter() bool {
 	return len(f.Labels) > 0 || !f.PR.IsZero()
 }
 
-// withSelectionDefaults lifts implicit exclusions for an explicit selection.
+// WithSelectionDefaults lifts implicit exclusions for an explicit selection.
 // Caller-supplied one-shot and automation filters still apply.
-func (f SessionFilter) withSelectionDefaults(explicitSelection bool) SessionFilter {
+func (f SessionFilter) WithSelectionDefaults(explicitSelection bool) SessionFilter {
 	if explicitSelection {
 		if !f.OneShotFilterSet {
 			f.ExcludeOneShot = false
@@ -1297,7 +1297,7 @@ func BuildSessionBaseFilter(f SessionFilter) (string, []any) {
 	return BuildSessionBaseFilterSQL(f, SQLiteQueryDialect())
 }
 
-func inPredicate(col string, values []string, b *QueryBuilder) string {
+func InPredicate(col string, values []string, b *QueryBuilder) string {
 	if len(values) == 0 {
 		return "1 = 0"
 	}
@@ -1314,7 +1314,7 @@ func (b *QueryBuilder) ProjectPredicate(col, raw string, include bool) string {
 	}
 	values := CSVFilterValues(raw)
 	exact := col + " = " + b.Add(raw)
-	members := inPredicate(col, values, b)
+	members := InPredicate(col, values, b)
 	pred := "(" + exact + " OR (" + members + " AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = " + b.Add(raw) + " AND deleted_at IS NULL)))"
 	if !include {
 		return "NOT " + pred
@@ -1661,7 +1661,7 @@ func (b *QueryBuilder) SessionDateRangePredicates(dateFrom, dateTo, timezone str
 // sessionIDsPredicate uses equality for exact IDs and literal, case-sensitive
 // tilde suffixes for raw IDs. SQL LIKE would treat ID characters as wildcards.
 func sessionIDsPredicate(f SessionFilter, b *QueryBuilder, col string) string {
-	parts := []string{inPredicate(col, f.IDs, b)}
+	parts := []string{InPredicate(col, f.IDs, b)}
 	if !f.IDsExact {
 		for _, id := range f.IDs {
 			if strings.Contains(id, "~") {

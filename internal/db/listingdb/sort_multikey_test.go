@@ -1,4 +1,4 @@
-package db
+package listingdb
 
 import (
 	"fmt"
@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestParseSortSpec(t *testing.T) {
@@ -13,7 +15,7 @@ func TestParseSortSpec(t *testing.T) {
 	cases := []struct {
 		name    string
 		spec    string
-		want    []SortKey
+		want    []db.SortKey
 		wantErr string
 	}{
 		{name: "empty yields no terms", spec: "", want: nil},
@@ -21,17 +23,17 @@ func TestParseSortSpec(t *testing.T) {
 		{
 			name: "single bare key",
 			spec: "messages",
-			want: []SortKey{{Key: "messages"}},
+			want: []db.SortKey{{Key: "messages"}},
 		},
 		{
 			name: "single key with desc",
 			spec: "messages:desc",
-			want: []SortKey{{Key: "messages", Descending: &desc}},
+			want: []db.SortKey{{Key: "messages", Descending: &desc}},
 		},
 		{
 			name: "multi key mixed directions",
 			spec: "messages:desc,started:asc",
-			want: []SortKey{
+			want: []db.SortKey{
 				{Key: "messages", Descending: &desc},
 				{Key: "started", Descending: &asc},
 			},
@@ -39,7 +41,7 @@ func TestParseSortSpec(t *testing.T) {
 		{
 			name: "mixed suffixed and bare with spaces",
 			spec: " messages , started:asc ",
-			want: []SortKey{
+			want: []db.SortKey{
 				{Key: "messages"},
 				{Key: "started", Descending: &asc},
 			},
@@ -67,7 +69,7 @@ func TestParseSortSpec(t *testing.T) {
 func TestFormatSortSpec(t *testing.T) {
 	t.Parallel()
 	asc, desc := false, true
-	got := FormatSortSpec([]SortKey{
+	got := db.FormatSortSpec([]db.SortKey{
 		{Key: "recent"},
 		{Key: "messages", Descending: &desc},
 		{Key: "started", Descending: &asc},
@@ -78,7 +80,7 @@ func TestFormatSortSpec(t *testing.T) {
 	orig := "messages:desc,started:asc,id"
 	parsed, err := ParseSortSpec(orig)
 	require.NoError(t, err)
-	assert.Equal(t, orig, FormatSortSpec(parsed))
+	assert.Equal(t, orig, db.FormatSortSpec(parsed))
 }
 
 func TestApplyFallbackDirection(t *testing.T) {
@@ -86,12 +88,12 @@ func TestApplyFallbackDirection(t *testing.T) {
 	asc, desc := false, true
 
 	// nil fallback leaves terms untouched.
-	in := []SortKey{{Key: "messages"}, {Key: "started", Descending: &asc}}
+	in := []db.SortKey{{Key: "messages"}, {Key: "started", Descending: &asc}}
 	assert.Equal(t, in, ApplyFallbackDirection(in, nil))
 
 	// A fallback fills only the terms without an explicit direction.
 	out := ApplyFallbackDirection(
-		[]SortKey{{Key: "messages"}, {Key: "started", Descending: &asc}},
+		[]db.SortKey{{Key: "messages"}, {Key: "started", Descending: &asc}},
 		&desc,
 	)
 	require.Len(t, out, 2)
@@ -106,32 +108,32 @@ func TestApplyFallbackDirection(t *testing.T) {
 
 func TestResolveSort(t *testing.T) {
 	asc, desc := false, true
-	keys := func(rs []ResolvedSort) []string {
+	keys := func(rs []db.ResolvedSort) []string {
 		out := make([]string, len(rs))
 		for i, r := range rs {
 			d := "asc"
 			if r.Desc {
 				d = "desc"
 			}
-			out[i] = r.Sort.key + ":" + d
+			out[i] = r.Sort.Key + ":" + d
 		}
 		return out
 	}
 
 	t.Run("empty defaults to recent desc", func(t *testing.T) {
-		assert.Equal(t, []string{"recent:desc"}, keys(ResolveSort(SessionFilter{})))
+		assert.Equal(t, []string{"recent:desc"}, keys(ResolveSort(db.SessionFilter{})))
 	})
 
 	t.Run("structured Sort wins over OrderBy", func(t *testing.T) {
-		rs := ResolveSort(SessionFilter{
-			Sort:    []SortKey{{Key: "messages", Descending: &desc}},
+		rs := ResolveSort(db.SessionFilter{
+			Sort:    []db.SortKey{{Key: "messages", Descending: &desc}},
 			OrderBy: "started",
 		})
 		assert.Equal(t, []string{"messages:desc"}, keys(rs))
 	})
 
 	t.Run("structured multi-key with per-key direction", func(t *testing.T) {
-		rs := ResolveSort(SessionFilter{Sort: []SortKey{
+		rs := ResolveSort(db.SessionFilter{Sort: []db.SortKey{
 			{Key: "messages", Descending: &desc},
 			{Key: "started", Descending: &asc},
 		}})
@@ -139,7 +141,7 @@ func TestResolveSort(t *testing.T) {
 	})
 
 	t.Run("bare term uses canonical default", func(t *testing.T) {
-		rs := ResolveSort(SessionFilter{Sort: []SortKey{
+		rs := ResolveSort(db.SessionFilter{Sort: []db.SortKey{
 			{Key: "recent"},   // canonical desc
 			{Key: "messages"}, // canonical asc
 		}})
@@ -147,7 +149,7 @@ func TestResolveSort(t *testing.T) {
 	})
 
 	t.Run("legacy OrderBy string + Descending fallback", func(t *testing.T) {
-		rs := ResolveSort(SessionFilter{
+		rs := ResolveSort(db.SessionFilter{
 			OrderBy:    "messages,started:asc",
 			Descending: &desc,
 		})
@@ -156,7 +158,7 @@ func TestResolveSort(t *testing.T) {
 	})
 
 	t.Run("unknown and duplicate keys dropped defensively", func(t *testing.T) {
-		rs := ResolveSort(SessionFilter{Sort: []SortKey{
+		rs := ResolveSort(db.SessionFilter{Sort: []db.SortKey{
 			{Key: "messages"},
 			{Key: "bogus"},
 			{Key: "messages", Descending: &desc},
@@ -165,16 +167,16 @@ func TestResolveSort(t *testing.T) {
 	})
 
 	t.Run("all-invalid falls back to default", func(t *testing.T) {
-		rs := ResolveSort(SessionFilter{Sort: []SortKey{{Key: "bogus"}}})
+		rs := ResolveSort(db.SessionFilter{Sort: []db.SortKey{{Key: "bogus"}}})
 		assert.Equal(t, []string{"recent:desc"}, keys(rs))
 	})
 
 	t.Run("legacy descending applies to implicit default recent", func(t *testing.T) {
 		// descending=false with no order_by means recent ascending (the
 		// single-key behavior before multi-key sorting).
-		rs := ResolveSort(SessionFilter{Descending: &asc})
+		rs := ResolveSort(db.SessionFilter{Descending: &asc})
 		assert.Equal(t, []string{"recent:asc"}, keys(rs))
-		rs = ResolveSort(SessionFilter{Descending: &desc})
+		rs = ResolveSort(db.SessionFilter{Descending: &desc})
 		assert.Equal(t, []string{"recent:desc"}, keys(rs))
 	})
 }
@@ -186,25 +188,25 @@ func TestResolveSort(t *testing.T) {
 func TestListSessions_MultiKeySort(t *testing.T) {
 	asc, desc := false, true
 	d := testDB(t)
-	insertSession(t, d, "mk-a", "p", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "mk-a", "p", func(s *db.Session) {
 		s.MessageCount = 1
-		s.StartedAt = Ptr("2024-03-01T00:00:00Z")
+		s.StartedAt = coretest.Ptr("2024-03-01T00:00:00Z")
 	})
-	insertSession(t, d, "mk-b", "p", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "mk-b", "p", func(s *db.Session) {
 		s.MessageCount = 1
-		s.StartedAt = Ptr("2024-01-01T00:00:00Z")
+		s.StartedAt = coretest.Ptr("2024-01-01T00:00:00Z")
 	})
-	insertSession(t, d, "mk-c", "p", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "mk-c", "p", func(s *db.Session) {
 		s.MessageCount = 2
-		s.StartedAt = Ptr("2024-02-01T00:00:00Z")
+		s.StartedAt = coretest.Ptr("2024-02-01T00:00:00Z")
 	})
-	insertSession(t, d, "mk-d", "p", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "mk-d", "p", func(s *db.Session) {
 		s.MessageCount = 2
-		s.StartedAt = Ptr("2024-05-01T00:00:00Z")
+		s.StartedAt = coretest.Ptr("2024-05-01T00:00:00Z")
 	})
-	insertSession(t, d, "mk-e", "p", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "mk-e", "p", func(s *db.Session) {
 		s.MessageCount = 1
-		s.StartedAt = Ptr("2024-03-01T00:00:00Z") // ties mk-a on (messages, started)
+		s.StartedAt = coretest.Ptr("2024-03-01T00:00:00Z") // ties mk-a on (messages, started)
 	})
 
 	// messages asc, started desc, id desc (tie-breaker follows last term):
@@ -213,8 +215,8 @@ func TestListSessions_MultiKeySort(t *testing.T) {
 	want := []string{"mk-e", "mk-a", "mk-b", "mk-d", "mk-c"}
 
 	t.Run("structured Sort", func(t *testing.T) {
-		got := listSortedIDs(t, d, filterWith(func(f *SessionFilter) {
-			f.Sort = []SortKey{
+		got := listSortedIDs(t, d, coretest.FilterWith(func(f *db.SessionFilter) {
+			f.Sort = []db.SortKey{
 				{Key: "messages", Descending: &asc},
 				{Key: "started", Descending: &desc},
 			}
@@ -223,7 +225,7 @@ func TestListSessions_MultiKeySort(t *testing.T) {
 	})
 
 	t.Run("OrderBy string", func(t *testing.T) {
-		got := listSortedIDs(t, d, filterWith(func(f *SessionFilter) {
+		got := listSortedIDs(t, d, coretest.FilterWith(func(f *db.SessionFilter) {
 			f.OrderBy = "messages:asc,started:desc"
 		}))
 		assert.Equal(t, want, got)
@@ -260,19 +262,19 @@ func TestListSessions_MultiKeyPaginationWalk(t *testing.T) {
 		{"w12", 1, "2024-02-01T00:00:00Z"},
 	}
 	for _, r := range rows {
-		insertSession(t, d, r.id, "p", func(s *Session) {
+		coretest.InsertSession(t, d.DB, r.id, "p", func(s *db.Session) {
 			s.MessageCount = r.msgs
-			s.StartedAt = Ptr(r.started)
+			s.StartedAt = coretest.Ptr(r.started)
 		})
 	}
 
-	sortKeys := []SortKey{
+	sortKeys := []db.SortKey{
 		{Key: "messages", Descending: &asc},
 		{Key: "started", Descending: &desc},
 	}
 
 	// Full-listing order is the reference; the paginated walk must reproduce it.
-	want := listSortedIDs(t, d, filterWith(func(f *SessionFilter) { f.Sort = sortKeys }))
+	want := listSortedIDs(t, d, coretest.FilterWith(func(f *db.SessionFilter) { f.Sort = sortKeys }))
 	require.Len(t, want, len(rows))
 
 	var got []string
@@ -280,7 +282,7 @@ func TestListSessions_MultiKeyPaginationWalk(t *testing.T) {
 	cursor := ""
 	for pages := 0; ; pages++ {
 		require.LessOrEqual(t, pages, len(rows)+1, "pagination did not terminate")
-		page, err := d.ListSessions(t.Context(), SessionFilter{
+		page, err := d.ListSessions(t.Context(), db.SessionFilter{
 			Limit:  1,
 			Sort:   sortKeys,
 			Cursor: cursor,
@@ -306,39 +308,39 @@ func TestListSessions_MultiKeyCursorMismatch(t *testing.T) {
 	asc, desc := false, true
 	d := testDB(t)
 	for i := 1; i <= 4; i++ {
-		insertSession(t, d, fmt.Sprintf("mm%d", i), "p", func(s *Session) {
+		coretest.InsertSession(t, d.DB, fmt.Sprintf("mm%d", i), "p", func(s *db.Session) {
 			s.MessageCount = i
-			s.StartedAt = Ptr(fmt.Sprintf("2024-0%d-01T00:00:00Z", i))
+			s.StartedAt = coretest.Ptr(fmt.Sprintf("2024-0%d-01T00:00:00Z", i))
 		})
 	}
-	base := []SortKey{
+	base := []db.SortKey{
 		{Key: "messages", Descending: &asc},
 		{Key: "started", Descending: &desc},
 	}
-	page, err := d.ListSessions(t.Context(), SessionFilter{Limit: 2, Sort: base})
+	page, err := d.ListSessions(t.Context(), db.SessionFilter{Limit: 2, Sort: base})
 	require.NoError(t, err)
 	require.NotEmpty(t, page.NextCursor)
 	cursor := page.NextCursor
 
 	cases := []struct {
 		name string
-		sort []SortKey
+		sort []db.SortKey
 		ok   bool
 	}{
 		{name: "identical", sort: base, ok: true},
-		{name: "fewer keys", sort: []SortKey{{Key: "messages", Descending: &asc}}},
-		{name: "swapped order", sort: []SortKey{
+		{name: "fewer keys", sort: []db.SortKey{{Key: "messages", Descending: &asc}}},
+		{name: "swapped order", sort: []db.SortKey{
 			{Key: "started", Descending: &desc},
 			{Key: "messages", Descending: &asc},
 		}},
-		{name: "flipped direction", sort: []SortKey{
+		{name: "flipped direction", sort: []db.SortKey{
 			{Key: "messages", Descending: &asc},
 			{Key: "started", Descending: &asc},
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := d.ListSessions(t.Context(), SessionFilter{
+			_, err := d.ListSessions(t.Context(), db.SessionFilter{
 				Limit: 2, Sort: tc.sort, Cursor: cursor,
 			})
 			if tc.ok {
@@ -354,11 +356,11 @@ func TestListSessions_MultiKeyCursorMismatch(t *testing.T) {
 // populates the legacy Sort/Desc/Value (and EndedAt for recent) fields for
 // pre-multi-key readers, while a multi-key cursor populates only Keys.
 func TestNextSessionCursor_LegacyFields(t *testing.T) {
-	last := &Session{ID: "z", EndedAt: Ptr("2024-05-01T00:00:00Z"), MessageCount: 7}
+	last := &db.Session{ID: "z", EndedAt: coretest.Ptr("2024-05-01T00:00:00Z"), MessageCount: 7}
 
 	t.Run("single key recent populates legacy + EndedAt", func(t *testing.T) {
-		rs := ResolveSort(SessionFilter{}) // recent desc
-		cur := NextSessionCursor(last, rs, 3, SessionFilter{})
+		rs := ResolveSort(db.SessionFilter{}) // recent desc
+		cur := NextSessionCursor(last, rs, 3, db.SessionFilter{})
 		require.Len(t, cur.Keys, 1)
 		assert.Equal(t, "recent", cur.Keys[0].Sort)
 		assert.Equal(t, "recent", cur.Sort)
@@ -369,8 +371,8 @@ func TestNextSessionCursor_LegacyFields(t *testing.T) {
 
 	t.Run("single key non-recent leaves EndedAt empty", func(t *testing.T) {
 		asc := false
-		rs := ResolveSort(SessionFilter{Sort: []SortKey{{Key: "messages", Descending: &asc}}})
-		cur := NextSessionCursor(last, rs, 3, SessionFilter{})
+		rs := ResolveSort(db.SessionFilter{Sort: []db.SortKey{{Key: "messages", Descending: &asc}}})
+		cur := NextSessionCursor(last, rs, 3, db.SessionFilter{})
 		require.Len(t, cur.Keys, 1)
 		assert.Equal(t, "messages", cur.Sort)
 		assert.Equal(t, "7", cur.Value)
@@ -379,11 +381,11 @@ func TestNextSessionCursor_LegacyFields(t *testing.T) {
 
 	t.Run("multi key populates only Keys", func(t *testing.T) {
 		asc, desc := false, true
-		rs := ResolveSort(SessionFilter{Sort: []SortKey{
+		rs := ResolveSort(db.SessionFilter{Sort: []db.SortKey{
 			{Key: "messages", Descending: &asc},
 			{Key: "recent", Descending: &desc},
 		}})
-		cur := NextSessionCursor(last, rs, 3, SessionFilter{})
+		cur := NextSessionCursor(last, rs, 3, db.SessionFilter{})
 		require.Len(t, cur.Keys, 2)
 		assert.Empty(t, cur.Sort, "multi-key leaves legacy Sort empty")
 		assert.Empty(t, cur.Value)

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -630,7 +631,7 @@ func TestConversationRepositoriesCursorKeepsFlag(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, page.NextCursor)
 			_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{ToolSummaries: true, Repositories: !enabled, Cursor: page.NextCursor, Limit: 1})
-			require.ErrorIs(t, err, db.ErrInvalidCursor)
+			require.ErrorIs(t, err, listingdb.ErrInvalidCursor)
 		})
 	}
 }

@@ -8,20 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func seedMessage(
-	t *testing.T, d *DB, sid string, ordinal int, role, ts, model string,
-) {
-	t.Helper()
-	insertMessages(t, d, Message{
-		SessionID: sid,
-		Ordinal:   ordinal,
-		Role:      role,
-		Content:   "x",
-		Timestamp: ts,
-		Model:     model,
-	})
-}
-
 // forceReaderVarLimit pins the reader pool to a single connection and lowers
 // its SQLITE_LIMIT_VARIABLE_NUMBER to mimic older SQLite builds, whose limit is
 // the documented 999 rather than the modern default (32766). Every read through

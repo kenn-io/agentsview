@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,13 +57,13 @@ func TestConversationVisibleProjectionAndRevisions(t *testing.T) {
 			checkpoint = stored.Checkpoint
 		}
 		_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: mode, Checkpoint: checkpoint})
-		require.ErrorIs(t, err, db.ErrInvalidCursor)
+		require.ErrorIs(t, err, listingdb.ErrInvalidCursor)
 	}
 	partial, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", Limit: 1})
 	require.NoError(t, err)
 	require.NotEmpty(t, partial.NextCursor)
 	_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{Cursor: partial.NextCursor})
-	require.ErrorIs(t, err, db.ErrInvalidCursor)
+	require.ErrorIs(t, err, listingdb.ErrInvalidCursor)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", msgs))
 	unchanged, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", Checkpoint: visible.Checkpoint})
 	require.NoError(t, err)

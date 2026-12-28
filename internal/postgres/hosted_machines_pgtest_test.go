@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
@@ -171,7 +172,7 @@ func TestHostedSourceMachinesFilterCoalescedSessions(t *testing.T) {
 	response := httptest.NewRecorder()
 	app.Handler().ServeHTTP(response, req)
 	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
-	var httpPage db.SessionPage
+	var httpPage listingdb.SessionPage
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &httpPage))
 	require.Len(t, httpPage.Sessions, 1)
 	assert.Equal(t, "codex:portable", httpPage.Sessions[0].ID)

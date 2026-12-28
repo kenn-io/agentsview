@@ -15,12 +15,12 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 var projectsHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
-func readProjects(cmd *cobra.Command) ([]db.ProjectInfo, error) {
+func readProjects(cmd *cobra.Command) ([]listingdb.ProjectInfo, error) {
 	if err := applySavedRemote(cmd); err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func fetchHTTPProjects(
 	authToken string,
 	excludeOneShot bool,
 	excludeAutomated bool,
-) ([]db.ProjectInfo, error) {
+) ([]listingdb.ProjectInfo, error) {
 	api, err := apiclient.NewHTTPClient(tr.URL, authToken, projectsHTTPClient)
 	if err != nil {
 		return nil, err
@@ -73,10 +73,10 @@ func fetchHTTPProjects(
 	return response.JSON200.Projects, nil
 }
 
-func writeProjects(projects []db.ProjectInfo, jsonOutput bool) {
+func writeProjects(projects []listingdb.ProjectInfo, jsonOutput bool) {
 	if jsonOutput {
 		if projects == nil {
-			projects = []db.ProjectInfo{}
+			projects = []listingdb.ProjectInfo{}
 		}
 		enc := jsontext.NewEncoder(os.Stdout, jsontext.WithIndent("  "))
 		if err := json.MarshalEncode(enc, projects); err != nil {

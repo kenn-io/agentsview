@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -486,7 +487,7 @@ func TestPGPushedTranscriptReferenceKeepsLauncherLinkedWorker(t *testing.T) {
 	q, f := pgDayQuery(t, "2026-06-14", "UTC"), db.AnalyticsFilter{Timezone: "UTC", Project: "project-a"}
 	assert.Equal(t, 1, pgKeptBuild(t, store, f, q, true).Report.InteractivePeak.Agents,
 		"the launcher still counts the worker it launched")
-	sidebarIDs := func(index db.SidebarSessionIndex) []string {
+	sidebarIDs := func(index listingdb.SidebarSessionIndex) []string {
 		var ids []string
 		for _, row := range index.Sessions {
 			ids = append(ids, row.ID)

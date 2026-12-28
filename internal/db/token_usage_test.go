@@ -280,34 +280,6 @@ func TestReplaceSessionMessagesTokenUsage(t *testing.T) {
 	assert.True(t, got[0].HasOutputTokens, "HasOutputTokens")
 }
 
-func TestListSessionsTokenUsage(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-
-	s := Session{
-		ID:                   "s1",
-		Project:              "proj",
-		Machine:              defaultMachine,
-		Agent:                defaultAgent,
-		MessageCount:         2,
-		TotalOutputTokens:    222,
-		PeakContextTokens:    5000,
-		HasTotalOutputTokens: true,
-		HasPeakContextTokens: true,
-	}
-	require.NoError(t, d.UpsertSession(ctx, s), "upsert")
-
-	page, err := d.ListSessions(ctx, SessionFilter{})
-	require.NoError(t, err, "ListSessions")
-	require.Len(t, page.Sessions, 1)
-	got := page.Sessions[0]
-	assert.Equal(t, 222, got.TotalOutputTokens, "TotalOutputTokens")
-	assert.Equal(t, 5000, got.PeakContextTokens, "PeakContextTokens")
-	assert.True(t, got.HasTotalOutputTokens, "HasTotalOutputTokens")
-	assert.True(t, got.HasPeakContextTokens, "HasPeakContextTokens")
-}
-
 func TestIncrementalUpdatePreservesTokenTotals(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

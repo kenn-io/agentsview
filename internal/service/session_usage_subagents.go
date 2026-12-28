@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -118,7 +119,7 @@ func sessionUsageWithDescendants(
 	ctx context.Context,
 	store archivedb.Store,
 	rootID string,
-	descendants []db.UsageDescendant,
+	descendants []listingdb.UsageDescendant,
 	includeBreakdown bool,
 	requireComplete bool,
 ) (*usagedb.SessionUsage, error) {
@@ -196,7 +197,7 @@ func sessionUsageWithDescendants(
 // no token records and no coverage row; once the result has coverage, each
 // such chat counts its user messages as uncaptured turns, one per turn.
 func withDescendantCoverage(
-	ctx context.Context, store archivedb.Store, out *usagedb.SessionUsage, descendants []db.UsageDescendant,
+	ctx context.Context, store archivedb.Store, out *usagedb.SessionUsage, descendants []listingdb.UsageDescendant,
 ) (*usagedb.SessionUsage, error) {
 	var merged db.SessionPlanUsage
 	if out.PlanUsage != nil {
@@ -261,7 +262,7 @@ func laterCaptureTime(a, b string) (string, error) {
 }
 
 func sessionUsageIDsContext(
-	ctx context.Context, rootID string, descendants []db.UsageDescendant,
+	ctx context.Context, rootID string, descendants []listingdb.UsageDescendant,
 ) ([]string, error) {
 	ids := make([]string, 0, len(descendants)+1)
 	ids = append(ids, rootID)
@@ -322,7 +323,7 @@ func combineSubagentUsageFromRows(
 	rootID string,
 	root *usagedb.SessionUsage,
 	rootStoredOutputTokens int,
-	descendants []db.UsageDescendant,
+	descendants []listingdb.UsageDescendant,
 	rows []activity.UsageRow,
 	rawOutputTokensBySession map[string]int,
 	discardedContributingSessions map[string]struct{},
@@ -391,7 +392,7 @@ func combinedSessionCoverage(
 	rootHasTokenData bool,
 	rootHasCost bool,
 	rootHasPositiveTokens bool,
-	descendants []db.UsageDescendant,
+	descendants []listingdb.UsageDescendant,
 	usageRowsBySession map[string]struct{},
 	discardedSessions map[string]struct{},
 	canonicalTokenCoverageBySession map[string]activity.SessionTokenCoverage,
@@ -467,7 +468,7 @@ func sessionTokenExpectationFromUsage(
 }
 
 func sessionTokenExpectationFromDescendant(
-	session db.UsageDescendant,
+	session listingdb.UsageDescendant,
 ) sessionTokenExpectation {
 	return sessionTokenExpectation{
 		outputTokens:      session.TotalOutputTokens,
@@ -557,7 +558,7 @@ func combinedOutputTokens(
 	ctx context.Context,
 	rootID string,
 	rootStoredOutputTokens int,
-	descendants []db.UsageDescendant,
+	descendants []listingdb.UsageDescendant,
 	outputBySession map[string]int,
 	rawOutputTokensBySession map[string]int,
 ) (total int, costCovered bool, err error) {
@@ -601,7 +602,7 @@ func combineSubagentUsageFromSessions(
 	ctx context.Context,
 	store archivedb.Store,
 	root *usagedb.SessionUsage,
-	descendants []db.UsageDescendant,
+	descendants []listingdb.UsageDescendant,
 	includeBreakdown bool,
 	requireComplete bool,
 ) (*usagedb.SessionUsage, error) {
@@ -752,7 +753,7 @@ func (combined *sessionUsageAccumulator) add(
 // row-less fallback path can do; combineSubagentUsageFromRows overwrites it
 // with a deduplicated total from the rows themselves.
 func newCombinedSessionUsage(
-	ctx context.Context, root *usagedb.SessionUsage, descendants []db.UsageDescendant,
+	ctx context.Context, root *usagedb.SessionUsage, descendants []listingdb.UsageDescendant,
 ) (*usagedb.SessionUsage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

@@ -143,7 +143,7 @@ Sources: `internal/db/projectdb/worktree_mappings.go`,
   governed-session counts and candidates, but they cannot mutate the source
   archive or reclassify mirrored session rows through the UI.
 
-Sources: `internal/server/huma_routes_settings.go`, `internal/db/store.go`,
+Sources: `internal/server/huma_routes_settings.go`, `internal/db/listingdb/store.go`,
 `internal/postgres/store.go`, and
 `internal/postgres/worktree_mappings_push.go`.
 

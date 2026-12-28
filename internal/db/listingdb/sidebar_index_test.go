@@ -1,58 +1,55 @@
-package db
+package listingdb
 
 import (
-	"bytes"
 	"fmt"
-	"log"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-const sidebarParentIndexRebuildLog = "rebuilding stale SQLite index idx_sessions_parent"
 
 func TestSidebarRecentRootsSelection(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
-		filter SessionFilter
+		filter db.SessionFilter
 		want   bool
 	}{
-		{"default", SessionFilter{}, true},
-		{"sidebar defaults", SessionFilter{ExcludeOneShot: true, ExcludeAutomated: true, IncludeEmpty: true, IncludeChildren: true, IncludeOrphans: true, SidebarTree: true, Limit: 500}, true},
-		{"all scopes", SessionFilter{AutomatedScope: "all", Termination: "all"}, true},
-		{"cursor", SessionFilter{Cursor: "next"}, true},
-		{"starred", SessionFilter{Starred: true}, false},
-		{"ids", SessionFilter{IDs: []string{}}, false},
-		{"session", SessionFilter{SessionID: "session"}, false},
-		{"project", SessionFilter{Project: "project"}, false},
-		{"project labels", SessionFilter{ProjectLabels: []string{}}, false},
-		{"excluded project", SessionFilter{ExcludeProject: "project"}, false},
-		{"machine", SessionFilter{Machine: "machine"}, false},
-		{"folder", SessionFilter{StartFolders: []string{"folder"}}, false},
-		{"branch", SessionFilter{GitBranch: "branch"}, false},
-		{"exact branch", SessionFilter{GitBranchExact: "branch"}, false},
-		{"agent", SessionFilter{Agent: "agent"}, false},
-		{"date", SessionFilter{Date: "2024-01-01"}, false},
-		{"date from", SessionFilter{DateFrom: "2024-01-01"}, false},
-		{"date to", SessionFilter{DateTo: "2024-01-01"}, false},
-		{"active since", SessionFilter{ActiveSince: "2024-01-01"}, false},
-		{"exclude active since", SessionFilter{ExcludeActiveSince: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)}, false},
-		{"minimum messages", SessionFilter{MinMessages: 1}, false},
-		{"maximum messages", SessionFilter{MaxMessages: 1}, false},
-		{"minimum user messages", SessionFilter{MinUserMessages: 1}, false},
-		{"automated scope", SessionFilter{AutomatedScope: "automated"}, false},
-		{"outcome", SessionFilter{Outcome: []string{"completed"}}, false},
-		{"health", SessionFilter{HealthGrade: []string{"A"}}, false},
-		{"tool failures", SessionFilter{MinToolFailures: new(1)}, false},
-		{"secret", SessionFilter{HasSecret: true}, false},
-		{"label", SessionFilter{Labels: []string{"label"}}, false},
-		{"model", SessionFilter{Model: "model"}, false},
-		{"pull request", SessionFilter{PR: PRFilter{Repository: "owner/repo"}}, false},
-		{"termination", SessionFilter{Termination: "clean"}, false},
+		{"default", db.SessionFilter{}, true},
+		{"sidebar defaults", db.SessionFilter{ExcludeOneShot: true, ExcludeAutomated: true, IncludeEmpty: true, IncludeChildren: true, IncludeOrphans: true, SidebarTree: true, Limit: 500}, true},
+		{"all scopes", db.SessionFilter{AutomatedScope: "all", Termination: "all"}, true},
+		{"cursor", db.SessionFilter{Cursor: "next"}, true},
+		{"starred", db.SessionFilter{Starred: true}, false},
+		{"ids", db.SessionFilter{IDs: []string{}}, false},
+		{"session", db.SessionFilter{SessionID: "session"}, false},
+		{"project", db.SessionFilter{Project: "project"}, false},
+		{"project labels", db.SessionFilter{ProjectLabels: []string{}}, false},
+		{"excluded project", db.SessionFilter{ExcludeProject: "project"}, false},
+		{"machine", db.SessionFilter{Machine: "machine"}, false},
+		{"folder", db.SessionFilter{StartFolders: []string{"folder"}}, false},
+		{"branch", db.SessionFilter{GitBranch: "branch"}, false},
+		{"exact branch", db.SessionFilter{GitBranchExact: "branch"}, false},
+		{"agent", db.SessionFilter{Agent: "agent"}, false},
+		{"date", db.SessionFilter{Date: "2024-01-01"}, false},
+		{"date from", db.SessionFilter{DateFrom: "2024-01-01"}, false},
+		{"date to", db.SessionFilter{DateTo: "2024-01-01"}, false},
+		{"active since", db.SessionFilter{ActiveSince: "2024-01-01"}, false},
+		{"exclude active since", db.SessionFilter{ExcludeActiveSince: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)}, false},
+		{"minimum messages", db.SessionFilter{MinMessages: 1}, false},
+		{"maximum messages", db.SessionFilter{MaxMessages: 1}, false},
+		{"minimum user messages", db.SessionFilter{MinUserMessages: 1}, false},
+		{"automated scope", db.SessionFilter{AutomatedScope: "automated"}, false},
+		{"outcome", db.SessionFilter{Outcome: []string{"completed"}}, false},
+		{"health", db.SessionFilter{HealthGrade: []string{"A"}}, false},
+		{"tool failures", db.SessionFilter{MinToolFailures: new(1)}, false},
+		{"secret", db.SessionFilter{HasSecret: true}, false},
+		{"label", db.SessionFilter{Labels: []string{"label"}}, false},
+		{"model", db.SessionFilter{Model: "model"}, false},
+		{"pull request", db.SessionFilter{PR: db.PRFilter{Repository: "owner/repo"}}, false},
+		{"termination", db.SessionFilter{Termination: "clean"}, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, tt.want, sidebarUseRecentRoots(tt.filter))
@@ -60,36 +57,28 @@ func TestSidebarRecentRootsSelection(t *testing.T) {
 	}
 }
 
-func captureLog(t *testing.T) *bytes.Buffer {
+func sidebarChildLookupPlan(t *testing.T, d *Listing) string {
 	t.Helper()
-	var output bytes.Buffer
-	previousWriter := log.Writer()
-	log.SetOutput(&output)
-	t.Cleanup(func() { log.SetOutput(previousWriter) })
-	return &output
-}
-
-func sidebarChildLookupPlan(t *testing.T, d *DB) string {
-	t.Helper()
-	filter := SessionFilter{
+	filter := db.SessionFilter{
 		Project: "project", ExcludeAutomated: true, IncludeOrphans: true, Limit: 1,
 	}
-	query, args := sidebarRootPageQuery(filter, SessionCursor{}, buildSidebarPredicates(filter))
-	return queryPlanOf(t, d, query, args...)
+	query, args := sidebarRootPageQuery(filter, db.SessionCursor{}, buildSidebarPredicates(filter))
+	return coretest.QueryPlanOf(t, d.DB, query, args...)
 }
 
 func TestSidebarTreeSeeksChildrenAfterOptimize(t *testing.T) {
 	d := testDB(t)
 	for i := range 20 {
-		insertSession(t, d, fmt.Sprintf("root-%02d", i), "project")
+		coretest.InsertSession(t, d.DB, fmt.Sprintf("root-%02d", i), "project")
 	}
 	path := d.Path()
 	require.NoError(t, d.Close())
-	d, err := OpenIsolated(t.Context(), path)
+	reopened, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
+	d = New(reopened)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
-	filter := SessionFilter{Project: "project", ExcludeAutomated: true, IncludeOrphans: true, Limit: 20}
+	filter := db.SessionFilter{Project: "project", ExcludeAutomated: true, IncludeOrphans: true, Limit: 20}
 	predicates := buildSidebarPredicates(filter)
 	for _, tt := range []struct {
 		name string
@@ -97,14 +86,14 @@ func TestSidebarTreeSeeksChildrenAfterOptimize(t *testing.T) {
 	}{
 		{"root page", func() string { return sidebarChildLookupPlan(t, d) }},
 		{"starred count", func() string {
-			return queryPlanOf(t, d, sidebarStarredRootCountQuery(predicates), predicates.rootArgs...)
+			return coretest.QueryPlanOf(t, d.DB, sidebarStarredRootCountQuery(predicates), predicates.rootArgs...)
 		}},
 		{"tree page", func() string {
-			return queryPlanOf(t, d, sidebarTreePageQuery(predicates, []string{"SELECT ? AS id, ? AS ord"}), "root-00", 0)
+			return coretest.QueryPlanOf(t, d.DB, sidebarTreePageQuery(predicates, []string{"SELECT ? AS id, ? AS ord"}), "root-00", 0)
 		}},
 		{"include children", func() string {
-			where, args := buildSessionFilter(SessionFilter{IncludeChildren: true, ExcludeAutomated: true})
-			return queryPlanOf(t, d, "SELECT id FROM sessions WHERE "+where, args...)
+			where, args := buildSessionFilter(db.SessionFilter{IncludeChildren: true, ExcludeAutomated: true})
+			return coretest.QueryPlanOf(t, d.DB, "SELECT id FROM sessions WHERE "+where, args...)
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -123,12 +112,12 @@ func TestSidebarParentAutomationIndexUpgrade(t *testing.T) {
 	// the parent-only lookup and the upgraded automation filter.
 	for i := range 40 {
 		parent := fmt.Sprintf("root-%02d", i)
-		insertSession(t, d, parent, "project")
+		coretest.InsertSession(t, d.DB, parent, "project")
 		if i%4 != 0 {
 			continue
 		}
 		for j := range 8 {
-			insertSession(t, d, fmt.Sprintf("%s-child-%d", parent, j), "project", func(s *Session) {
+			coretest.InsertSession(t, d.DB, fmt.Sprintf("%s-child-%d", parent, j), "project", func(s *db.Session) {
 				s.ParentSessionID = &parent
 				s.RelationshipType = "subagent"
 				if j > 0 {
@@ -144,13 +133,14 @@ func TestSidebarParentAutomationIndexUpgrade(t *testing.T) {
 		ANALYZE`)
 	require.NoError(t, err)
 
-	output := captureLog(t)
+	output := coretest.CaptureLog(t)
 	path := d.Path()
 	require.NoError(t, d.Close())
-	d, err = OpenIsolated(t.Context(), path)
+	dReopened138, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
+	d = New(dReopened138)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	assert.Contains(t, output.String(), sidebarParentIndexRebuildLog)
+	assert.Contains(t, output.String(), coretest.SidebarParentIndexRebuildLog)
 
 	var stat string
 	require.NoError(t, d.Reader().QueryRow(t.Context(),
@@ -162,36 +152,10 @@ func TestSidebarParentAutomationIndexUpgrade(t *testing.T) {
 		"USING INDEX idx_sessions_parent (parent_session_id=? AND is_automated=?)")
 }
 
-func TestSidebarParentIndexOnFreshArchiveIsQuiet(t *testing.T) {
-	output := captureLog(t)
-	d, err := OpenIsolated(t.Context(), filepath.Join(t.TempDir(), "fresh.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-
-	requireIndexColumns(t, d, "idx_sessions_parent", []string{"parent_session_id", "is_automated"})
-	assert.NotContains(t, output.String(), sidebarParentIndexRebuildLog)
-}
-
-func TestSidebarMessageCountIndexUpgrade(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "root", "project")
-	_, err := d.Writer().Exec(t.Context(), `DROP INDEX idx_sessions_message_count;
-		CREATE INDEX idx_sessions_message_count ON sessions(message_count)`)
-	require.NoError(t, err)
-	path := d.Path()
-	require.NoError(t, d.Close())
-	output := captureLog(t)
-	d, err = OpenIsolated(t.Context(), path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	requireIndexColumns(t, d, "idx_sessions_message_count", sessionMessageCountIndexColumns)
-	assert.Contains(t, output.String(), "rebuilding stale SQLite index idx_sessions_message_count")
-}
-
 func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
 	d := testDB(t)
 	for i := range 100 {
-		insertSession(t, d, fmt.Sprintf("root-%03d", i), "project", func(s *Session) {
+		coretest.InsertSession(t, d.DB, fmt.Sprintf("root-%03d", i), "project", func(s *db.Session) {
 			s.UserMessageCount = 2
 		})
 	}
@@ -199,19 +163,19 @@ func TestSidebarRootCountUsesCoveringMessageCountIndex(t *testing.T) {
 	require.NoError(t, err)
 	for _, tt := range []struct {
 		name   string
-		filter SessionFilter
+		filter db.SessionFilter
 	}{
-		{"default", SessionFilter{ExcludeAutomated: true, IncludeOrphans: true}},
-		{"include automated", SessionFilter{AutomatedScope: "all", IncludeOrphans: true}},
-		{"exclude one shot", SessionFilter{ExcludeAutomated: true, ExcludeOneShot: true, IncludeOrphans: true}},
+		{"default", db.SessionFilter{ExcludeAutomated: true, IncludeOrphans: true}},
+		{"include automated", db.SessionFilter{AutomatedScope: "all", IncludeOrphans: true}},
+		{"exclude one shot", db.SessionFilter{ExcludeAutomated: true, ExcludeOneShot: true, IncludeOrphans: true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p := buildSidebarPredicates(tt.filter)
 			query := "SELECT COUNT(*) FROM sessions WHERE " + p.rootWhere
-			assert.Contains(t, queryPlanOf(t, d, query, p.rootArgs...), "USING COVERING INDEX idx_sessions_message_count")
+			assert.Contains(t, coretest.QueryPlanOf(t, d.DB, query, p.rootArgs...), "USING COVERING INDEX idx_sessions_message_count")
 			where, args := buildSessionFilter(tt.filter)
 			query = "SELECT COUNT(*) FROM sessions WHERE " + where
-			assert.Contains(t, queryPlanOf(t, d, query, args...), "USING COVERING INDEX idx_sessions_message_count")
+			assert.Contains(t, coretest.QueryPlanOf(t, d.DB, query, args...), "USING COVERING INDEX idx_sessions_message_count")
 		})
 	}
 }
@@ -242,7 +206,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 		{"empty-root", "", "", "alpha", "08", true, false, false},
 		{"empty-child", "old-root", "subagent", "alpha", "21", true, false, false},
 	} {
-		insertSession(t, d, item.id, item.project, func(s *Session) {
+		coretest.InsertSession(t, d.DB, item.id, item.project, func(s *db.Session) {
 			s.EndedAt = new("2024-01-" + item.date + "T00:00:00Z")
 			s.UserMessageCount = 2
 			if item.parent != "" {
@@ -262,7 +226,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 	}
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "deleted-parent"))
 
-	for _, filter := range []SessionFilter{
+	for _, filter := range []db.SessionFilter{
 		{},
 		{Project: "alpha"},
 		{ExcludeOneShot: true},
@@ -277,7 +241,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 		require.NoError(t, d.Reader().QueryRowContext(t.Context(), countQuery, predicates.rootArgs...).Scan(&total))
 		for limit := 1; limit <= 3; limit++ {
 			filter.Limit = limit
-			query, args := sidebarRootPageQuery(filter, SessionCursor{}, predicates)
+			query, args := sidebarRootPageQuery(filter, db.SessionCursor{}, predicates)
 			want := func() []sidebarRootRow {
 				rows, err := d.Reader().QueryContext(t.Context(), query, args...)
 				require.NoError(t, err)
@@ -292,7 +256,7 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 				return roots
 			}()
 			for _, window := range []int{4 * (limit + 1), 100} {
-				got, err := d.sidebarFirstRootPage(t.Context(), filter, SessionCursor{}, predicates, window)
+				got, err := d.sidebarFirstRootPage(t.Context(), filter, db.SessionCursor{}, predicates, window)
 				require.NoError(t, err)
 				require.NotNil(t, got, "filter=%+v limit=%d window=%d", filter, limit, window)
 				assert.Equal(t, want, got, "filter=%+v limit=%d window=%d", filter, limit, window)
@@ -347,15 +311,15 @@ func TestSidebarFirstPageMatchesTreeOrder(t *testing.T) {
 func TestSidebarFirstPageSeeksActivityIndex(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	f := SessionFilter{Limit: 1, IncludeOrphans: true}
-	plan := queryPlanOf(t, d, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4))
+	f := db.SessionFilter{Limit: 1, IncludeOrphans: true}
+	plan := coretest.QueryPlanOf(t, d.DB, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4))
 	assert.Contains(t, plan, "USING INDEX idx_sessions_recent_utc")
 	_, recent, ok := strings.Cut(plan, "MATERIALIZE recent\n")
 	require.True(t, ok, "%s", plan)
 	first, _, _ := strings.Cut(recent, "SCAN recent")
 	assert.NotContains(t, first, "USE TEMP B-TREE FOR ORDER BY")
 	f.Cursor = "next"
-	plan = queryPlanOf(t, d, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4), "2024-01-01", "id")
+	plan = coretest.QueryPlanOf(t, d.DB, sidebarRecentRootsQuery(f, buildSidebarPredicates(f), 4), "2024-01-01", "id")
 	assert.Contains(t, plan, "SEARCH sessions USING INDEX idx_sessions_recent_utc")
 }
 
@@ -374,9 +338,9 @@ func TestSidebarFirstPageAncestorWalkSeeksSessions(t *testing.T) {
 		WHERE id = 'session-0002'`)
 	require.NoError(t, err)
 	for _, project := range []string{"", "project"} {
-		f := SessionFilter{Project: project, Limit: 20, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
+		f := db.SessionFilter{Project: project, Limit: 20, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
 		predicates := buildSidebarPredicates(f)
-		plan := queryPlanOf(t, d, sidebarRecentRootsQuery(f, predicates, 84), predicates.rootArgs...)
+		plan := coretest.QueryPlanOf(t, d.DB, sidebarRecentRootsQuery(f, predicates, 84), predicates.rootArgs...)
 		_, ancestor, ok := strings.Cut(plan, "CO-ROUTINE up\n")
 		require.True(t, ok, "%s", plan)
 		_, ancestor, ok = strings.Cut(ancestor, "RECURSIVE STEP\n")
@@ -397,21 +361,21 @@ func TestSidebarFirstPageFallbackAndWidenedCursor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
 			for i := range tt.otherCount {
-				insertSession(t, d, fmt.Sprintf("other-%02d", i), "other", func(s *Session) {
+				coretest.InsertSession(t, d.DB, fmt.Sprintf("other-%02d", i), "other", func(s *db.Session) {
 					s.EndedAt = new(fmt.Sprintf("2025-01-01T00:00:%02dZ", i))
 					s.IsAutomated = true
 				})
 			}
 			for i := range 3 {
-				insertSession(t, d, fmt.Sprintf("selected-%d", i), "selected", func(s *Session) {
+				coretest.InsertSession(t, d.DB, fmt.Sprintf("selected-%d", i), "selected", func(s *db.Session) {
 					s.EndedAt = new(fmt.Sprintf("2024-01-01T00:00:0%dZ", i))
 					if i == 2 {
 						s.EndedAt = new("2026-01-01T00:00:00Z")
 					}
 				})
 			}
-			filter := SessionFilter{Limit: 1, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
-			roots, err := d.sidebarFirstRootPage(t.Context(), filter, SessionCursor{}, buildSidebarPredicates(filter), 4*(filter.Limit+1))
+			filter := db.SessionFilter{Limit: 1, IncludeOrphans: true, SidebarTree: true, ExcludeAutomated: true}
+			roots, err := d.sidebarFirstRootPage(t.Context(), filter, db.SessionCursor{}, buildSidebarPredicates(filter), 4*(filter.Limit+1))
 			require.NoError(t, err)
 			if tt.fallback {
 				assert.Nil(t, roots)
@@ -445,11 +409,11 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 	for _, item := range []struct{ id, date string }{
 		{"new", "03"}, {"tie-a", "02"}, {"tie-b", "02"}, {"old", "01"},
 	} {
-		insertSession(t, d, item.id, "project", func(s *Session) {
+		coretest.InsertSession(t, d.DB, item.id, "project", func(s *db.Session) {
 			s.EndedAt = new("2024-01-" + item.date + "T00:00:00Z")
 		})
 	}
-	f := SessionFilter{Limit: 10, IncludeOrphans: true}
+	f := db.SessionFilter{Limit: 10, IncludeOrphans: true}
 	predicates := buildSidebarPredicates(f)
 	for _, tt := range []struct {
 		window int
@@ -481,9 +445,9 @@ func TestSidebarRecentRootsBoundary(t *testing.T) {
 func TestSidebarActivityInstants(t *testing.T) {
 	d := testDB(t)
 	for id, fraction := range map[string]string{"early": "31", "also": "310", "late": "319"} {
-		insertSession(t, d, id, "p", func(s *Session) { s.EndedAt = Ptr("2026-01-01T12:00:00." + fraction + "Z") })
+		coretest.InsertSession(t, d.DB, id, "p", func(s *db.Session) { s.EndedAt = coretest.Ptr("2026-01-01T12:00:00." + fraction + "Z") })
 	}
-	for _, f := range []SessionFilter{{}, {Limit: 1}, {Limit: 1, Project: "p"}} {
+	for _, f := range []db.SessionFilter{{}, {Limit: 1}, {Limit: 1, Project: "p"}} {
 		var ids []string
 		for first := true; first || f.Cursor != ""; first = false {
 			page, err := d.GetSidebarSessionIndex(t.Context(), f)

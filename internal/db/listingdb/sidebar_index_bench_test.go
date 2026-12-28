@@ -1,10 +1,11 @@
-package db
+package listingdb
 
 import (
 	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func BenchmarkSidebarSessionIndexRoots(b *testing.B) {
@@ -37,11 +38,12 @@ func BenchmarkSidebarSessionIndexRoots(b *testing.B) {
 					}
 					path := d.Path()
 					require.NoError(b, d.Close())
-					d, err = OpenIsolated(b.Context(), path)
+					dReopened41, err := db.OpenIsolated(b.Context(), path)
 					require.NoError(b, err)
+					d = New(dReopened41)
 					b.Cleanup(func() { require.NoError(b, d.Close()) })
 
-					filter := SessionFilter{Limit: limit, IncludeChildren: true, ExcludeAutomated: true, ExcludeOneShot: true}
+					filter := db.SessionFilter{Limit: limit, IncludeChildren: true, ExcludeAutomated: true, ExcludeOneShot: true}
 					wantSessions := limit
 					if limit == 0 {
 						wantSessions = roots
@@ -89,11 +91,11 @@ func BenchmarkSidebarRecentRootsDeepChain(b *testing.B) {
 					'2024-01-01T00:00:00Z', printf('2024-01-01T%02d:%02d:%02dZ', n / 3600, n / 60 % 60, n % 60)
 				FROM seq`, depth)
 			require.NoError(b, err)
-			f := SessionFilter{Limit: 1, IncludeOrphans: true}
+			f := db.SessionFilter{Limit: 1, IncludeOrphans: true}
 			predicates := buildSidebarPredicates(f)
 			b.ResetTimer()
 			for range b.N {
-				roots, err := d.sidebarFirstRootPage(b.Context(), f, SessionCursor{}, predicates, depth+1)
+				roots, err := d.sidebarFirstRootPage(b.Context(), f, db.SessionCursor{}, predicates, depth+1)
 				require.NoError(b, err)
 				require.Len(b, roots, 1)
 			}

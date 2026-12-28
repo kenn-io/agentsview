@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/timeutil"
 	"go.kenn.io/kit/tui/termtext"
@@ -169,7 +170,7 @@ func newSessionListCommand() *cobra.Command {
 			// direction of any term left without an explicit :asc/:desc, which
 			// is folded into the canonical spec string so the wire form fully
 			// captures the ordering.
-			keys, err := db.ParseSortSpec(sort)
+			keys, err := listingdb.ParseSortSpec(sort)
 			if err != nil {
 				return cliValidationError(fmt.Errorf("invalid sort %q: %w", sort, err), "choose --sort keys listed by `agentsview session list --help` (each accepts :asc or :desc)")
 			}
@@ -308,7 +309,7 @@ func newSessionListCommand() *cobra.Command {
 	return cmd
 }
 
-func sessionListDefaultExclusionNotice(f service.ListFilter, counts *db.SessionExclusionCounts) string {
+func sessionListDefaultExclusionNotice(f service.ListFilter, counts *listingdb.SessionExclusionCounts) string {
 	if counts == nil {
 		return ""
 	}

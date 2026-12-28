@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"go.kenn.io/agentsview/internal/db/projectdb"
 
 	"go.kenn.io/agentsview/internal/db/annotationdb"
@@ -156,7 +158,7 @@ func TestSessionPushQueuedCleanupPreservesSnapshot(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "native-parent", Agent: "claude", Machine: "local"}))
 			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "native-parent", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Task", SubagentSessionID: "child"}}}}))
-			captured, err := d.SubagentChildSessionIDs(t.Context(), []string{"native-parent"})
+			captured, err := listingdb.New(d.DB).SubagentChildSessionIDs(t.Context(), []string{"native-parent"})
 			require.NoError(t, err)
 			assert.Empty(t, captured, "receipt-owned children never become cleanup targets")
 			// A persisted queue may predate the receipt fence; it must also be safe.

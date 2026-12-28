@@ -1,24 +1,26 @@
-package db
+package listingdb
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestListSessionsIDs(t *testing.T) {
 	d := testDB(t)
 	for _, id := range []string{"codex:shared", "node-a~codex:shared", "node-b~codex:shared", "node-a~codex:shared-extra", "node-a~codex:SHARED", "node-a~codex:percent_%", "node-a~codex:percent_xy", "unrelated"} {
-		insertSession(t, d, id, "app", func(s *Session) { s.Machine = "node-a"; s.MessageCount = 2; s.UserMessageCount = 1 })
+		coretest.InsertSession(t, d.DB, id, "app", func(s *db.Session) { s.Machine = "node-a"; s.MessageCount = 2; s.UserMessageCount = 1 })
 	}
-	insertSession(t, d, "node-c~codex:shared", "other", func(s *Session) {
+	coretest.InsertSession(t, d.DB, "node-c~codex:shared", "other", func(s *db.Session) {
 		s.MessageCount = 0
 		s.IsAutomated = true
 		s.RelationshipType = "subagent"
 		s.ParentSessionID = new("unrelated")
 	})
-	insertSession(t, d, "node-deleted~codex:shared", "app", func(s *Session) { s.DeletedAt = new("2026-09-01T12:00:00Z") })
+	coretest.InsertSession(t, d.DB, "node-deleted~codex:shared", "app", func(s *db.Session) { s.DeletedAt = new("2026-09-01T12:00:00Z") })
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "node-deleted~codex:shared"))
 	cases := []struct {
 		name    string
@@ -35,7 +37,7 @@ func TestListSessionsIDs(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			page, err := d.ListSessions(t.Context(), SessionFilter{IDs: tt.ids, Project: tt.project, IncludeChildren: true, ExcludeOneShot: true, ExcludeAutomated: true})
+			page, err := d.ListSessions(t.Context(), db.SessionFilter{IDs: tt.ids, Project: tt.project, IncludeChildren: true, ExcludeOneShot: true, ExcludeAutomated: true})
 			require.NoError(t, err)
 			got := make([]string, 0, len(page.Sessions))
 			for _, s := range page.Sessions {
@@ -46,7 +48,7 @@ func TestListSessionsIDs(t *testing.T) {
 		})
 	}
 	t.Run("machine intersects directly", func(t *testing.T) {
-		page, err := d.ListSessions(t.Context(), SessionFilter{IDs: []string{"codex:shared"}, Machine: "node-a"})
+		page, err := d.ListSessions(t.Context(), db.SessionFilter{IDs: []string{"codex:shared"}, Machine: "node-a"})
 		require.NoError(t, err)
 		assert.Len(t, page.Sessions, 3)
 	})
@@ -54,7 +56,7 @@ func TestListSessionsIDs(t *testing.T) {
 		var got []string
 		cursor := ""
 		for {
-			page, err := d.ListSessions(t.Context(), SessionFilter{IDs: []string{"codex:shared"}, Limit: 1, Cursor: cursor})
+			page, err := d.ListSessions(t.Context(), db.SessionFilter{IDs: []string{"codex:shared"}, Limit: 1, Cursor: cursor})
 			require.NoError(t, err)
 			for _, s := range page.Sessions {
 				got = append(got, s.ID)

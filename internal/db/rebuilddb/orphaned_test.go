@@ -795,10 +795,10 @@ func TestCopySessionMetadataAfterReparseKeepsOneRewindCopy(t *testing.T) {
 	write.KeepTrashedCopyOnlyOnPinLoss = true
 	_, err = clone.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{write})
 	require.NoError(t, err)
-	copies := coretest.TrashedSessionIDs(t, clone.DB)
+	copies := trashedSessionIDs(t, clone.DB)
 	require.Len(t, copies, 1)
 	require.NoError(t, clone.CopySessionMetadataFrom(ctx, source.Path()))
-	assert.Equal(t, copies, coretest.TrashedSessionIDs(t, clone.DB))
+	assert.Equal(t, copies, trashedSessionIDs(t, clone.DB))
 }
 
 func TestCopySessionMetadataDoesNotCarryRevisionCounters(t *testing.T) {

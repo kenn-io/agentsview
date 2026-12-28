@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
@@ -2168,23 +2169,23 @@ func (store *Export) decodeSessionExportCursor(
 	parts := strings.Split(s, ".")
 	if len(parts) != 2 {
 		return sessionExportCursorPayload{},
-			fmt.Errorf("%w: invalid format", db.ErrInvalidCursor)
+			fmt.Errorf("%w: invalid format", listingdb.ErrInvalidCursor)
 	}
 	data, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
 		return sessionExportCursorPayload{},
-			fmt.Errorf("%w: invalid payload: %w", db.ErrInvalidCursor, err)
+			fmt.Errorf("%w: invalid payload: %w", listingdb.ErrInvalidCursor, err)
 	}
 	var payload sessionExportCursorPayload
 	if err := json.Unmarshal(data, &payload); err != nil {
 		return sessionExportCursorPayload{},
-			fmt.Errorf("%w: invalid json: %w", db.ErrInvalidCursor, err)
+			fmt.Errorf("%w: invalid json: %w", listingdb.ErrInvalidCursor, err)
 	}
 
 	sig, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
 		return sessionExportCursorPayload{},
-			fmt.Errorf("%w: invalid signature encoding: %w", db.ErrInvalidCursor, err)
+			fmt.Errorf("%w: invalid signature encoding: %w", listingdb.ErrInvalidCursor, err)
 	}
 	store.CursorMu.RLock()
 	mac := hmac.New(sha256.New, store.CursorSecret)
@@ -2193,7 +2194,7 @@ func (store *Export) decodeSessionExportCursor(
 	mac.Write(data)
 	if !hmac.Equal(sig, mac.Sum(nil)) {
 		return sessionExportCursorPayload{},
-			fmt.Errorf("%w: signature mismatch", db.ErrInvalidCursor)
+			fmt.Errorf("%w: signature mismatch", listingdb.ErrInvalidCursor)
 	}
 	if (payload.Order == sessionExportOrder && payload.SchemaVersion != 0 && payload.SchemaVersion != sessionExportFolderCursorVersion) || (payload.Order == sessionExportIDOrder && payload.SchemaVersion != export.SessionSummaryIDOrderSchemaVersion && payload.SchemaVersion != sessionExportIDFolderCursorVersion) {
 		return sessionExportCursorPayload{}, fmt.Errorf("%w: unsupported cursor version", ErrSessionExportCursorConflict)

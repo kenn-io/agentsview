@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 // Session IDs written by SeedSessionAnnotations.
@@ -128,14 +129,14 @@ func AssertSessionAnnotationParity(t *testing.T, archive, mirror archivedb.Store
 		slices.Sort(ids)
 		return ids
 	}
-	orderedSidebarIDs := func(rows []db.SidebarSessionIndexRow) []string {
+	orderedSidebarIDs := func(rows []listingdb.SidebarSessionIndexRow) []string {
 		ids := make([]string, 0, len(rows))
 		for _, r := range rows {
 			ids = append(ids, r.ID)
 		}
 		return ids
 	}
-	sidebarIDs := func(rows []db.SidebarSessionIndexRow) []string {
+	sidebarIDs := func(rows []listingdb.SidebarSessionIndexRow) []string {
 		ids := orderedSidebarIDs(rows)
 		slices.Sort(ids)
 		return ids

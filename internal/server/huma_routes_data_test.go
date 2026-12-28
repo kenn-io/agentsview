@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/export"
@@ -79,7 +80,7 @@ func TestDataProjectsDateRangeAppliesToFoldersAndPreviews(t *testing.T) {
 	assert.Equal(t, "/work/august", folders.Candidates[0].SuggestedPrefix)
 	w = te.get(t, "/api/v1/data/projects/"+url.PathEscape(inv.Projects[0].ProjectKey)+"/sessions?"+dates)
 	assertStatus(t, w, http.StatusOK)
-	var page db.SessionPage
+	var page listingdb.SessionPage
 	decodeInto(t, w, &page)
 	require.Len(t, page.Sessions, 1)
 	assert.Equal(t, "august", page.Sessions[0].ID)
@@ -144,7 +145,7 @@ func TestDataProjectSessionsEndpointUsesExactOpaqueIdentity(t *testing.T) {
 	w := te.get(t, "/api/v1/data/projects/"+
 		url.PathEscape(projects[targetLabel].ProjectKey)+"/sessions")
 	assertStatus(t, w, http.StatusOK)
-	var page db.SessionPage
+	var page listingdb.SessionPage
 	decodeInto(t, w, &page)
 	require.Len(t, page.Sessions, 2)
 	assert.ElementsMatch(t, []string{"target-root", "target-child"}, []string{
@@ -166,14 +167,14 @@ func TestDataProjectSessionsPaginationAndAutomation(t *testing.T) {
 	endpoint := "/api/v1/data/projects/" + url.PathEscape(identities["project-a"].ProjectKey) + "/sessions"
 	w := te.get(t, endpoint+"?limit=20")
 	assertStatus(t, w, http.StatusOK)
-	var first db.SessionPage
+	var first listingdb.SessionPage
 	decodeInto(t, w, &first)
 	require.Len(t, first.Sessions, 20)
 	assert.Equal(t, 25, first.Total)
 	require.NotEmpty(t, first.NextCursor)
 	w = te.get(t, endpoint+"?limit=20&cursor="+url.QueryEscape(first.NextCursor))
 	assertStatus(t, w, http.StatusOK)
-	var last db.SessionPage
+	var last listingdb.SessionPage
 	decodeInto(t, w, &last)
 	require.Len(t, last.Sessions, 5)
 	assert.Empty(t, last.NextCursor)
@@ -185,7 +186,7 @@ func TestDataProjectSessionsPaginationAndAutomation(t *testing.T) {
 	assert.Len(t, ids, 25)
 	w = te.get(t, endpoint+"?include_automated=true")
 	assertStatus(t, w, http.StatusOK)
-	var all db.SessionPage
+	var all listingdb.SessionPage
 	decodeInto(t, w, &all)
 	assert.Equal(t, 26, all.Total)
 	assert.Len(t, all.Sessions, 26)
@@ -199,7 +200,7 @@ func TestDataProjectSessionsIncludesEmptySessionsForMapping(t *testing.T) {
 	require.NoError(t, err)
 	w := te.get(t, "/api/v1/data/projects/"+url.PathEscape(identities["empty-project"].ProjectKey)+"/sessions")
 	assertStatus(t, w, http.StatusOK)
-	var page db.SessionPage
+	var page listingdb.SessionPage
 	decodeInto(t, w, &page)
 	require.Len(t, page.Sessions, 1)
 	assert.Equal(t, "empty-preview", page.Sessions[0].ID)

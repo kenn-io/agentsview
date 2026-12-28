@@ -9,7 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 func TestFetchHTTPProjects(t *testing.T) {
@@ -43,7 +43,7 @@ func TestFetchHTTPProjects(t *testing.T) {
 	assert.Equal(t, "Bearer secret-token", gotAuth)
 	assert.Equal(t, "false", gotQuery.Get("include_one_shot"))
 	assert.Equal(t, "false", gotQuery.Get("include_automated"))
-	assert.Equal(t, []db.ProjectInfo{
+	assert.Equal(t, []listingdb.ProjectInfo{
 		{Name: "alpha", SessionCount: 3},
 		{Name: "beta", SessionCount: 1},
 	}, projects)

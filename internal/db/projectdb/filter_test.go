@@ -3,6 +3,8 @@ package projectdb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/listingdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -20,7 +22,7 @@ func TestSidebarSessionIndexCarriesProjectAssignment(t *testing.T) {
 	_, err := d.AssignSessionProject(ctx, "assigned", "manual")
 	require.NoError(t, err)
 
-	index, err := d.GetSidebarSessionIndex(ctx, db.SessionFilter{})
+	index, err := listingdb.New(d.DB).GetSidebarSessionIndex(ctx, db.SessionFilter{})
 	require.NoError(t, err)
 	require.Len(t, index.Sessions, 1)
 	assert.Equal(t, "manual", index.Sessions[0].Project)
