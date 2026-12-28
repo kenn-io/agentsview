@@ -1,4 +1,7 @@
-package sync
+// Package liveactivity finds sessions that are being written right now. It
+// polls the small activity files that some agents keep, looks up the matching
+// stored sessions, and asks for a sync when a source grew.
+package liveactivity
 
 import (
 	"context"
@@ -11,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -28,7 +32,7 @@ const (
 	liveActivityMaxRecent    = 256
 )
 
-type LiveActivitySource struct {
+type Source struct {
 	Path              string
 	StoredSize        int64
 	StoredMTimeNS     int64
@@ -38,37 +42,37 @@ type LiveActivitySource struct {
 	HasStoredIdentity bool
 }
 
-type LiveActivityLookup func(
+type Lookup func(
 	context.Context,
 	string,
-) (LiveActivitySource, bool, error)
+) (Source, bool, error)
 
-type LiveActivitySync func(context.Context, []string) error
+type Sync func(context.Context, []string) error
 
-// LiveActivityRecentSession is a stored session whose source may still be
+// RecentSession is a stored session whose source may still be
 // growing. LastActivity is its latest recorded activity; zero means unknown.
-type LiveActivityRecentSession struct {
+type RecentSession struct {
 	FullID       string
-	Source       LiveActivitySource
+	Source       Source
 	LastActivity time.Time
 }
 
-// LiveActivityRecentLookup lists an agent's stored sessions active at or
+// RecentLookup lists an agent's stored sessions active at or
 // after since, bounded by limit.
-type LiveActivityRecentLookup func(
+type RecentLookup func(
 	ctx context.Context,
 	agent parser.AgentType,
 	since time.Time,
 	limit int,
-) ([]LiveActivityRecentSession, error)
+) ([]RecentSession, error)
 
-type LiveActivityTarget struct {
+type Target struct {
 	Provider parser.Provider
 	Hints    parser.ActivityHintProvider
 	Sources  []parser.ActivityHintSource
 }
 
-type LiveActivityPollStats struct {
+type PollStats struct {
 	HintFiles      int
 	HintBytes      int
 	SessionLookups int
@@ -79,7 +83,7 @@ type LiveActivityPollStats struct {
 
 type liveActivityHotEntry struct {
 	target           int
-	source           LiveActivitySource
+	source           Source
 	lastActivity     time.Time
 	pending          bool
 	refreshRetry     *liveActivityRetryEntry
@@ -97,11 +101,11 @@ type liveActivityCursorKey struct {
 	path   string
 }
 
-type LiveActivityPoller struct {
-	targets   []LiveActivityTarget
-	lookup    LiveActivityLookup
-	recent    LiveActivityRecentLookup
-	syncPaths LiveActivitySync
+type Poller struct {
+	targets   []Target
+	lookup    Lookup
+	recent    RecentLookup
+	syncPaths Sync
 	logf      func(string, ...any)
 	gap       func() time.Duration
 	requests  chan chan struct{}
@@ -128,14 +132,14 @@ func cloneActivityHintCursor(
 	return *cursor
 }
 
-func NewLiveActivityPoller(
-	targets []LiveActivityTarget,
-	lookup LiveActivityLookup,
-	syncPaths LiveActivitySync,
+func NewPoller(
+	targets []Target,
+	lookup Lookup,
+	syncPaths Sync,
 	logf func(string, ...any),
-) *LiveActivityPoller {
-	return &LiveActivityPoller{
-		targets:   append([]LiveActivityTarget(nil), targets...),
+) *Poller {
+	return &Poller{
+		targets:   append([]Target(nil), targets...),
 		lookup:    lookup,
 		syncPaths: syncPaths,
 		logf:      logf,
@@ -151,20 +155,20 @@ func NewLiveActivityPoller(
 	}
 }
 
-// DBLiveActivityLookup finds one stored session's source in the archive.
-func DBLiveActivityLookup(database *db.DB) LiveActivityLookup {
+// DBLookup finds one stored session's source in the archive.
+func DBLookup(database *db.DB) Lookup {
 	return func(
 		ctx context.Context,
 		fullSessionID string,
-	) (LiveActivitySource, bool, error) {
+	) (Source, bool, error) {
 		session, err := liveActivitySession(ctx, database, fullSessionID)
 		if err != nil {
-			return LiveActivitySource{}, false, err
+			return Source{}, false, err
 		}
 		if session == nil || session.FilePath == nil || *session.FilePath == "" {
-			return LiveActivitySource{}, false, nil
+			return Source{}, false, nil
 		}
-		return storedLiveActivitySource(
+		return storedSource(
 			*session.FilePath, session.FileSize, session.FileMtime,
 			session.FileInode, session.FileDevice,
 		), true, nil
@@ -178,13 +182,13 @@ func DBRecentSessionLookup(
 	database *db.DB,
 	localMachine string,
 	sourceMachines map[parser.AgentType]map[string]string,
-) LiveActivityRecentLookup {
+) RecentLookup {
 	return func(
 		ctx context.Context,
 		agent parser.AgentType,
 		since time.Time,
 		limit int,
-	) ([]LiveActivityRecentSession, error) {
+	) ([]RecentSession, error) {
 		machines := []string{localMachine}
 		for _, machine := range sourceMachines[agent] {
 			if !slices.Contains(machines, machine) {
@@ -197,14 +201,14 @@ func DBRecentSessionLookup(
 		if err != nil {
 			return nil, err
 		}
-		sessions := make([]LiveActivityRecentSession, 0, len(rows))
+		sessions := make([]RecentSession, 0, len(rows))
 		for _, row := range rows {
 			// An unparseable ended_at leaves the zero time, which the poller
 			// treats as now.
 			lastActivity, _ := time.Parse(time.RFC3339Nano, row.EndedAt)
-			sessions = append(sessions, LiveActivityRecentSession{
+			sessions = append(sessions, RecentSession{
 				FullID: row.ID,
-				Source: storedLiveActivitySource(
+				Source: storedSource(
 					row.FilePath, row.FileSize, row.FileMtime,
 					row.FileInode, row.FileDevice,
 				),
@@ -215,10 +219,10 @@ func DBRecentSessionLookup(
 	}
 }
 
-func storedLiveActivitySource(
+func storedSource(
 	path string, size, mtimeNS, inode, device *int64,
-) LiveActivitySource {
-	source := LiveActivitySource{Path: path}
+) Source {
+	source := Source{Path: path}
 	if size != nil && mtimeNS != nil {
 		source.StoredSize = *size
 		source.StoredMTimeNS = *mtimeNS
@@ -233,14 +237,14 @@ func storedLiveActivitySource(
 }
 
 // SetRecentLookup adds stored recent activity as a hint for producers without a hint log.
-func (p *LiveActivityPoller) SetRecentLookup(lookup LiveActivityRecentLookup) {
+func (p *Poller) SetRecentLookup(lookup RecentLookup) {
 	p.recent = lookup
 }
 
-func (p *LiveActivityPoller) addRecentSessions(
+func (p *Poller) addRecentSessions(
 	ctx context.Context,
 	now time.Time,
-	stats *LiveActivityPollStats,
+	stats *PollStats,
 ) []error {
 	errs := make([]error, 0)
 	if p.recent == nil {
@@ -282,22 +286,22 @@ func (p *LiveActivityPoller) addRecentSessions(
 	return errs
 }
 
-func (p *LiveActivityPoller) PollOnce(
+func (p *Poller) PollOnce(
 	ctx context.Context,
 	now time.Time,
-) (LiveActivityPollStats, error) {
+) (PollStats, error) {
 	if err := ctx.Err(); err != nil {
-		return LiveActivityPollStats{}, err
+		return PollStats{}, err
 	}
 
-	stats := LiveActivityPollStats{}
+	stats := PollStats{}
 	pollErrors := make([]error, 0)
 	hinted := make(map[string]liveActivityRetryEntry)
 	bytesRemaining := activityHintMaxReadBytes
 	recordsRemaining := p.maxHintIDs
 	type pollSource struct {
 		targetIndex int
-		target      LiveActivityTarget
+		target      Target
 		source      parser.ActivityHintSource
 	}
 	sources := make([]pollSource, 0)
@@ -547,7 +551,7 @@ func (p *LiveActivityPoller) PollOnce(
 			entry.refreshRetry = nil
 			entry.retryPendingStat = false
 		}
-		inode, device := getFileIdentity(entry.source.Path, info)
+		inode, device := filestat.Identity(entry.source.Path, info)
 		if entry.source.HasStoredStat &&
 			entry.source.StoredSize == info.Size() &&
 			entry.source.StoredMTimeNS == info.ModTime().UnixNano() &&
@@ -571,7 +575,7 @@ func (p *LiveActivityPoller) PollOnce(
 	if err := ctx.Err(); err != nil {
 		return stats, err
 	}
-	paths := sortedLiveActivityKeys(changedPaths)
+	paths := sortedKeys(changedPaths)
 	stats.SyncPaths = len(paths)
 	if len(paths) > 0 {
 		if err := ctx.Err(); err != nil {
@@ -618,7 +622,7 @@ func (p *LiveActivityPoller) PollOnce(
 // SetGap makes Run skip a tick until gap() has passed since its last poll, so
 // an owner can poll less often than the ticker fires, or not at all, while
 // nobody needs live activity. Call it before Run.
-func (p *LiveActivityPoller) SetGap(gap func() time.Duration) {
+func (p *Poller) SetGap(gap func() time.Duration) {
 	p.gap = gap
 }
 
@@ -627,7 +631,7 @@ func (p *LiveActivityPoller) SetGap(gap func() time.Duration) {
 // request within one ticker interval of the last poll starts none, so readers
 // never poll more often than the ticker does. It returns early when ctx ends
 // or Run has returned. Run must be running or about to run.
-func (p *LiveActivityPoller) PollNow(ctx context.Context) {
+func (p *Poller) PollNow(ctx context.Context) {
 	done := make(chan struct{})
 	select {
 	case p.requests <- done:
@@ -644,7 +648,7 @@ func (p *LiveActivityPoller) PollNow(ctx context.Context) {
 }
 
 // Run polls until ctx ends. It may be called once.
-func (p *LiveActivityPoller) Run(ctx context.Context) {
+func (p *Poller) Run(ctx context.Context) {
 	defer close(p.stopped)
 	if ctx.Err() != nil {
 		return
@@ -673,7 +677,7 @@ func (p *LiveActivityPoller) Run(ctx context.Context) {
 	}
 }
 
-func (p *LiveActivityPoller) addRetry(
+func (p *Poller) addRetry(
 	fullID string,
 	target int,
 	now time.Time,
@@ -694,7 +698,7 @@ func (p *LiveActivityPoller) addRetry(
 	}
 }
 
-func (p *LiveActivityPoller) addHotRefreshRetry(
+func (p *Poller) addHotRefreshRetry(
 	fullID string,
 	target int,
 	now time.Time,
@@ -720,10 +724,10 @@ func (p *LiveActivityPoller) addHotRefreshRetry(
 	entry.retryPendingStat = false
 }
 
-func (p *LiveActivityPoller) setHot(
+func (p *Poller) setHot(
 	fullID string,
 	target int,
-	source LiveActivitySource,
+	source Source,
 	lastActivity time.Time,
 ) {
 	source.Path = filepath.Clean(source.Path)
@@ -754,7 +758,7 @@ func (p *LiveActivityPoller) setHot(
 	delete(p.retries, fullID)
 }
 
-func (p *LiveActivityPoller) expireHot(now time.Time) {
+func (p *Poller) expireHot(now time.Time) {
 	for fullID, entry := range p.hot {
 		if now.Sub(entry.lastActivity) >= liveActivityHotTTL {
 			if retry := entry.refreshRetry; retry != nil &&
@@ -766,7 +770,7 @@ func (p *LiveActivityPoller) expireHot(now time.Time) {
 	}
 }
 
-func (p *LiveActivityPoller) enforceBounds() int {
+func (p *Poller) enforceBounds() int {
 	pathBytes := p.hotPathBytes()
 	if len(p.hot)+len(p.retries) <= p.maxEntries &&
 		pathBytes <= liveActivityMaxPathBytes {
@@ -821,7 +825,7 @@ func (p *LiveActivityPoller) enforceBounds() int {
 	return evicted
 }
 
-func (p *LiveActivityPoller) hotPathBytes() int {
+func (p *Poller) hotPathBytes() int {
 	total := 0
 	for _, entry := range p.hot {
 		total += len(entry.source.Path)
@@ -829,14 +833,14 @@ func (p *LiveActivityPoller) hotPathBytes() int {
 	return total
 }
 
-func (p *LiveActivityPoller) markCursorUsed(
+func (p *Poller) markCursorUsed(
 	cursor *activityHintCursor,
 ) {
 	p.cursorSequence++
 	cursor.lastUsed = p.cursorSequence
 }
 
-func (p *LiveActivityPoller) enforceCursorBounds() int {
+func (p *Poller) enforceCursorBounds() int {
 	retainedBytes := p.cursorBytes()
 	if len(p.cursors) <= liveActivityMaxCursors &&
 		retainedBytes <= liveActivityMaxCursorBytes {
@@ -878,7 +882,7 @@ func (p *LiveActivityPoller) enforceCursorBounds() int {
 	return evicted
 }
 
-func (p *LiveActivityPoller) cursorBytes() int {
+func (p *Poller) cursorBytes() int {
 	total := 0
 	for key := range p.cursors {
 		total += len(key.path)
@@ -886,7 +890,7 @@ func (p *LiveActivityPoller) cursorBytes() int {
 	return total
 }
 
-func (p *LiveActivityPoller) logThrottled(
+func (p *Poller) logThrottled(
 	key string,
 	now time.Time,
 	format string,
@@ -903,7 +907,7 @@ func (p *LiveActivityPoller) logThrottled(
 	p.logf(format, args...)
 }
 
-func sortedLiveActivityKeys[V any](values map[string]V) []string {
+func sortedKeys[V any](values map[string]V) []string {
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)

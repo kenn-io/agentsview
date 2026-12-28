@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+
+	"go.kenn.io/agentsview/internal/filestat"
 )
 
 // pollScanFileSignature follows only file links admitted by scanPollRoots.
@@ -28,11 +30,11 @@ func pollScanFileSignature(path string, entry fs.DirEntry) (pollScanSignature, e
 
 // Without change times an equal-size rewrite with restored mtime is invisible.
 func pollScanSignatureFromInfo(path string, info fs.FileInfo) (pollScanSignature, error) {
-	ctime, ok := fileChangeTime(path, info)
+	ctime, ok := filestat.ChangeTime(path, info)
 	if !ok {
 		return pollScanSignature{}, fmt.Errorf("%w: no change time", errPollScanIneligible)
 	}
-	inode, device := getFileIdentity(path, info)
+	inode, device := filestat.Identity(path, info)
 	return pollScanSignature{
 		size: info.Size(), mtime: info.ModTime().UnixNano(), ctime: ctime,
 		inode: inode, device: device,

@@ -1,4 +1,4 @@
-package sync
+package liveactivity
 
 import (
 	"bytes"
@@ -10,6 +10,7 @@ import (
 	"os"
 	"time"
 
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -76,7 +77,7 @@ func readActivityHints(
 
 	// Freeze identity now. Windows FileInfo resolves SameFile lazily from the
 	// path, so an old snapshot can otherwise resolve to its replacement.
-	inode, device := getFileIdentity(source.Path, info)
+	inode, device := filestat.Identity(source.Path, info)
 	hasIdentity := inode != 0 || device != 0
 	sameFile := false
 	if cursor.hasIdentity && hasIdentity {

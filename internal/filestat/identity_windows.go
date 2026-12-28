@@ -1,6 +1,6 @@
 //go:build windows
 
-package sync
+package filestat
 
 import (
 	"os"
@@ -8,10 +8,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// getFileIdentity returns the stable file index and volume serial exposed by
+// Identity returns the stable file index and volume serial exposed by
 // Windows. Together they distinguish an atomic replacement from an append,
 // even when the replacement is larger than the stored source.
-func getFileIdentity(path string, _ os.FileInfo) (inode, device int64) {
+func Identity(path string, _ os.FileInfo) (inode, device int64) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, 0

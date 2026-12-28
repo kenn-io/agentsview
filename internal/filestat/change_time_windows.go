@@ -1,6 +1,6 @@
 //go:build windows
 
-package sync
+package filestat
 
 import (
 	"os"
@@ -14,35 +14,38 @@ import (
 // by 100 converts to Unix nanoseconds.
 const ntfsEpochOffset = 116444736000000000
 
-type windowsFileBasicInfo struct {
+// BasicInfo is the FILE_BASIC_INFO result of GetFileInformationByHandleEx.
+type BasicInfo struct {
 	creationTime   int64
 	lastAccessTime int64
 	lastWriteTime  int64
-	changeTime     int64
+	ChangeTime     int64
 	fileAttributes uint32
 	_              uint32
 }
 
-func fileChangeTime(path string, _ os.FileInfo) (int64, bool) {
+// ChangeTime returns when the content or metadata of a file last changed, in
+// Unix nanoseconds. It reports false when the system does not record it.
+func ChangeTime(path string, _ os.FileInfo) (int64, bool) {
 	file, err := os.Open(path)
 	if err != nil {
 		return 0, false
 	}
 	defer file.Close()
 
-	var info windowsFileBasicInfo
+	var info BasicInfo
 	err = windows.GetFileInformationByHandleEx(
 		windows.Handle(file.Fd()),
 		windows.FileBasicInfo,
 		(*byte)(unsafe.Pointer(&info)),
 		uint32(unsafe.Sizeof(info)),
 	)
-	if err != nil || info.changeTime == 0 {
+	if err != nil || info.ChangeTime == 0 {
 		return 0, false
 	}
 	// Convert NTFS time (100 ns intervals since 1601) to Unix nanoseconds
 	// so the returned value is directly comparable with time.Time.UnixNano()
 	// and os.FileInfo.ModTime().UnixNano(). On darwin/linux the syscall
 	// layer already returns Unix epoch values; Windows needs the conversion.
-	return (info.changeTime - ntfsEpochOffset) * 100, true
+	return (info.ChangeTime - ntfsEpochOffset) * 100, true
 }

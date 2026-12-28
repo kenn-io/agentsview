@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
@@ -88,7 +89,7 @@ func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
 	require.NotNil(t, usageAfter)
 	assert.Equal(t, 5, usageAfter.TotalOutputTokens)
 	assert.Equal(t, []string{"child answer"}, messageContents(t, database, "codex:"+child))
-	appendFile(t, childPath, testjsonl.JoinJSONL(
+	testutil.AppendFile(t, childPath, testjsonl.JoinJSONL(
 		testjsonl.CodexTurnContextWithIDJSON("gpt-5", "later-turn", timestamp),
 		testjsonl.CodexMsgJSON("assistant", "later answer", timestamp),
 	))
@@ -151,7 +152,7 @@ func TestRebuildMissingParentRemainsRetryableAcrossRestart(t *testing.T) {
 			t.Cleanup(engine.Close)
 			assert.Equal(t, 1, engine.SyncAll(t.Context(), nil).Deferred)
 			assert.Equal(t, []string{"replayed answer", "child answer"}, messageContents(t, database, "codex:"+child))
-			appendFile(t, childPath, testjsonl.JoinJSONL(
+			testutil.AppendFile(t, childPath, testjsonl.JoinJSONL(
 				testjsonl.CodexTurnContextWithIDJSON("gpt-5", "later-turn", timestamp),
 				testjsonl.CodexMsgJSON("assistant", "later answer", timestamp),
 				testjsonl.CodexTokenCountJSON(timestamp, 20, 7, 0),

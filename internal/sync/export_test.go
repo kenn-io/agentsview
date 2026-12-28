@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 )
 
 // CodexExecMigrationKey exposes the pg_sync_state key used to
@@ -12,7 +13,7 @@ import (
 const CodexExecMigrationKey = codexExecMigrationKey
 
 // FileChangeTime lets external integration tests observe the native timestamp.
-var FileChangeTime = fileChangeTime
+var FileChangeTime = filestat.ChangeTime
 
 // SessionIDs extracts session IDs for external integration tests.
 var SessionIDs = sessionIDs

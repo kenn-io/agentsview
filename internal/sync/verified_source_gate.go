@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -205,11 +206,11 @@ func (e *Engine) verifiedProviderSourceState(
 	if err != nil || !info.Mode().IsRegular() {
 		return verifiedSourceCapture{}, 0, false, false
 	}
-	changeTime, ok := fileChangeTime(path, info)
+	changeTime, ok := filestat.ChangeTime(path, info)
 	if !ok {
 		return verifiedSourceCapture{}, 0, false, false
 	}
-	inode, device := getFileIdentity(path, info)
+	inode, device := filestat.Identity(path, info)
 	mtime := info.ModTime().UnixNano()
 	sidecar := verifiedSourceSignature{}
 	latestIndexMtime := int64(0)
@@ -349,11 +350,11 @@ func codexSidecarSignature(path string, metadata codex.CodexMetadata) (verifiedS
 		if err != nil || !info.Mode().IsRegular() {
 			return verifiedSourceSignature{}, 0, false
 		}
-		changeTime, reliable := fileChangeTime(indexPath, info)
+		changeTime, reliable := filestat.ChangeTime(indexPath, info)
 		if !reliable {
 			return verifiedSourceSignature{}, 0, false
 		}
-		inode, device := getFileIdentity(indexPath, info)
+		inode, device := filestat.Identity(indexPath, info)
 		latest = max(latest, info.ModTime().UnixNano())
 		if i == 0 {
 			sig.sidecarSize = info.Size()
@@ -398,11 +399,11 @@ func claudeSubagentMetaSidecarSignature(ctx context.Context, path string) (verif
 		if !info.Mode().IsRegular() {
 			return verifiedSourceSignature{}, false
 		}
-		changeTime, reliable := fileChangeTime(metaPaths[0], info)
+		changeTime, reliable := filestat.ChangeTime(metaPaths[0], info)
 		if !reliable {
 			return verifiedSourceSignature{}, false
 		}
-		inode, device := getFileIdentity(metaPaths[0], info)
+		inode, device := filestat.Identity(metaPaths[0], info)
 		sig = verifiedSourceSignature{
 			sidecarSize:       info.Size(),
 			sidecarMtime:      info.ModTime().UnixNano(),

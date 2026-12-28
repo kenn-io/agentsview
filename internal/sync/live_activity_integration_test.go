@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/liveactivity"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -113,13 +114,13 @@ func TestLiveActivityPollerRefreshesOpenCodexActivityAndUsage(t *testing.T) {
 	require.True(t, supported)
 	hintSources, err := hints.ActivityHintSources(t.Context())
 	require.NoError(t, err)
-	poller := agentsync.NewLiveActivityPoller(
-		[]agentsync.LiveActivityTarget{{
+	poller := liveactivity.NewPoller(
+		[]liveactivity.Target{{
 			Provider: provider,
 			Hints:    hints,
 			Sources:  hintSources,
 		}},
-		agentsync.DBLiveActivityLookup(env.db),
+		liveactivity.DBLookup(env.db),
 		env.engine.SyncPathsContext,
 		nil,
 	)
@@ -242,14 +243,14 @@ func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testi
 	require.True(t, supported)
 	hintSources, err := hints.ActivityHintSources(t.Context())
 	require.NoError(t, err)
-	newPoller := func() *agentsync.LiveActivityPoller {
-		return agentsync.NewLiveActivityPoller(
-			[]agentsync.LiveActivityTarget{{
+	newPoller := func() *liveactivity.Poller {
+		return liveactivity.NewPoller(
+			[]liveactivity.Target{{
 				Provider: provider, Hints: hints, Sources: hintSources,
 			}},
-			func(context.Context, string) (agentsync.LiveActivitySource, bool, error) {
+			func(context.Context, string) (liveactivity.Source, bool, error) {
 				require.FailNow(t, "no history hint exists, so no hinted lookup is expected")
-				return agentsync.LiveActivitySource{}, false, nil
+				return liveactivity.Source{}, false, nil
 			},
 			env.engine.SyncPathsContext,
 			nil,
@@ -263,7 +264,7 @@ func TestLiveActivityPollerRefreshesOpenCodexRolloutWithoutHistoryHints(t *testi
 	assertSessionMessageCount(t, env.db, sessionID, 2)
 
 	poller := newPoller()
-	poller.SetRecentLookup(agentsync.DBRecentSessionLookup(env.db, "local", nil))
+	poller.SetRecentLookup(liveactivity.DBRecentSessionLookup(env.db, "local", nil))
 	stats, err := poller.PollOnce(t.Context(), now)
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.RecentSessions)
@@ -333,14 +334,14 @@ func TestLiveActivityPollerRefreshesRecentSessionsFromPeerLabeledSource(t *testi
 		SourceMachines: sourceMachines[parser.AgentCodex],
 	})
 	require.True(t, ok)
-	poller := agentsync.NewLiveActivityPoller(
-		[]agentsync.LiveActivityTarget{{Provider: provider}},
-		agentsync.DBLiveActivityLookup(database),
+	poller := liveactivity.NewPoller(
+		[]liveactivity.Target{{Provider: provider}},
+		liveactivity.DBLookup(database),
 		engine.SyncPathsContext,
 		nil,
 	)
 	poller.SetRecentLookup(
-		agentsync.DBRecentSessionLookup(database, "local", sourceMachines),
+		liveactivity.DBRecentSessionLookup(database, "local", sourceMachines),
 	)
 	stats, err := poller.PollOnce(t.Context(), now)
 	require.NoError(t, err)
@@ -368,13 +369,13 @@ func TestLiveActivityIndexedLookupReturnsExactStoredMetadata(t *testing.T) {
 		FileInode:  &inode,
 		FileDevice: &device,
 	}))
-	lookup := agentsync.DBLiveActivityLookup(database)
+	lookup := liveactivity.DBLookup(database)
 
 	got, found, err := lookup(t.Context(), "codex:exact-id")
 
 	require.NoError(t, err)
 	assert.True(t, found)
-	assert.Equal(t, agentsync.LiveActivitySource{
+	assert.Equal(t, liveactivity.Source{
 		Path:              path,
 		StoredSize:        size,
 		StoredMTimeNS:     mtime,
@@ -401,7 +402,7 @@ func TestLiveActivityIndexedLookupSchedulesRowsWithoutCompleteStat(t *testing.T)
 		FilePath: &path,
 	}))
 
-	got, found, err := agentsync.DBLiveActivityLookup(database)(
+	got, found, err := liveactivity.DBLookup(database)(
 		t.Context(), "codex:no-stat",
 	)
 
@@ -491,7 +492,7 @@ func TestLiveActivityLookupFollowsNewestCodexRevertPage(t *testing.T) {
 	}
 	lookupPath := func() string {
 		t.Helper()
-		got, found, err := agentsync.DBLiveActivityLookup(database)(t.Context(), thread)
+		got, found, err := liveactivity.DBLookup(database)(t.Context(), thread)
 		require.NoError(t, err)
 		require.True(t, found)
 		return got.Path

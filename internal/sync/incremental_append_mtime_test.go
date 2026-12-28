@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type growingIncrementalProvider struct {
@@ -38,7 +39,7 @@ func TestCodexIncrementalAppendRequiresReplacementAfterFingerprintShrink(t *test
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	firstAppend := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("user", "next", "2024-01-01T10:00:02Z"))
 	laterAppend := testjsonl.JoinJSONL(testjsonl.CodexMsgJSON("assistant", "later", "2024-01-01T10:00:03Z"))
-	appendFile(t, path, firstAppend+laterAppend)
+	testutil.AppendFile(t, path, firstAppend+laterAppend)
 	captured, err := os.Stat(path)
 	require.NoError(t, err)
 	// Shrink after the fingerprint, while leaving the stored prefix intact.
@@ -77,7 +78,7 @@ func TestClaudeIncrementalAppendBoundsSidecarGrowth(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	appended := fmt.Sprintf(`{"type":"user","timestamp":"2024-01-01T10:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"<persisted-output>"}]},"toolUseResult":{"persistedOutputPath":%q}}`, sidecar)
-	appendFile(t, path, appended+"\n")
+	testutil.AppendFile(t, path, appended+"\n")
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 
@@ -126,10 +127,10 @@ func TestClaudePlainAppendDoesNotReserveSplitScanWindow(t *testing.T) {
 
 	builder.AddClaudeAssistantWithUUID("2024-01-01T10:00:01Z", "next", "b", "a")
 	updated := builder.String()
-	appendFile(t, path, updated[len(initial):])
+	testutil.AppendFile(t, path, updated[len(initial):])
 	captured, err := os.Stat(path)
 	require.NoError(t, err)
-	appendFile(t, path, testjsonl.ClaudeUserJSON(
+	testutil.AppendFile(t, path, testjsonl.ClaudeUserJSON(
 		strings.Repeat("x", 600<<10), "2024-01-01T10:00:02Z")+"\n")
 	provider, ok := providers.New(parser.AgentClaude, parser.ProviderConfig{Roots: []string{root}, Machine: "local"})
 	require.True(t, ok)
@@ -205,7 +206,7 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	// parsing, so info1 is the size and mtime it carries into the parse.
 	builder.AddClaudeUserWithUUID("2024-01-01T10:00:02Z", "next", "c", "b")
 	firstAppend := builder.String()
-	appendFile(t, path, firstAppend[len(initial):])
+	testutil.AppendFile(t, path, firstAppend[len(initial):])
 	preParseMtime := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
 	require.NoError(t, os.Chtimes(path, preParseMtime, preParseMtime))
 	info1, err := os.Stat(path)
@@ -221,7 +222,7 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	engine.pathRewriter = func(p string) string {
 		if !grown {
 			grown = true
-			appendFile(t, path, secondAppend[len(firstAppend):])
+			testutil.AppendFile(t, path, secondAppend[len(firstAppend):])
 			require.NoError(t, os.Chtimes(path, readMtime, readMtime))
 		}
 		return p
@@ -304,7 +305,7 @@ func TestIncrementalAppendUnchangedSourceStillSkips(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 
 	builder.AddClaudeUserWithUUID("2024-01-01T10:00:02Z", "next", "c", "b")
-	appendFile(t, path, builder.String()[len(initial):])
+	testutil.AppendFile(t, path, builder.String()[len(initial):])
 	appendedAt := time.Now().Add(-time.Minute).Truncate(time.Millisecond)
 	require.NoError(t, os.Chtimes(path, appendedAt, appendedAt))
 

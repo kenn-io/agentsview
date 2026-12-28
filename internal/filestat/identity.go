@@ -1,6 +1,8 @@
 //go:build unix
 
-package sync
+// Package filestat reads file attributes that os.FileInfo does not expose on
+// every system: a stable identity and the metadata change time.
+package filestat
 
 import (
 	"os"
@@ -9,10 +11,10 @@ import (
 	"go.kenn.io/agentsview/internal/volumeid"
 )
 
-// getFileIdentity extracts inode and device numbers from a
+// Identity extracts inode and device numbers from a
 // file's stat info on Unix systems. Returns zeros if the
 // stat data is unavailable in the expected form.
-func getFileIdentity(_ string, info os.FileInfo) (inode, device int64) {
+func Identity(_ string, info os.FileInfo) (inode, device int64) {
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
 		return int64(stat.Ino), int64(volumeid.Stable(stat.Dev))
 	}

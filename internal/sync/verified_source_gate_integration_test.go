@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 )
@@ -194,8 +195,8 @@ func seedVerifiedSourceCheckpoint(
 	t.Helper()
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	inode, device := getFileIdentity(path, info)
-	changeTime, _ := fileChangeTime(path, info)
+	inode, device := filestat.Identity(path, info)
+	changeTime, _ := filestat.ChangeTime(path, info)
 	require.NoError(t, database.UpsertParserCheckpoint(t.Context(), db.ParserCheckpoint{
 		SessionID:        sessionID,
 		Agent:            string(agent),
@@ -443,7 +444,7 @@ func TestVerifiedSourceGateRechecksAfterStatAndWatcherInvalidation(t *testing.T)
 
 	info, err := os.Stat(file.Path)
 	require.NoError(t, err)
-	baselineChangeTime, ok := fileChangeTime(file.Path, info)
+	baselineChangeTime, ok := filestat.ChangeTime(file.Path, info)
 	require.True(t, ok, "native change time unavailable")
 	changeTime := baselineChangeTime
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
@@ -457,7 +458,7 @@ func TestVerifiedSourceGateRechecksAfterStatAndWatcherInvalidation(t *testing.T)
 		if !assert.NoError(c, statErr) {
 			return
 		}
-		changeTime, ok = fileChangeTime(file.Path, changedInfo)
+		changeTime, ok = filestat.ChangeTime(file.Path, changedInfo)
 		assert.True(c, ok, "native change time unavailable after rewrite")
 		assert.NotEqual(c, baselineChangeTime, changeTime)
 	}, 2*time.Second, time.Millisecond)
