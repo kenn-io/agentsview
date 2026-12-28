@@ -6,12 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
@@ -33,10 +33,9 @@ func TestGptmeUpgradeReparsesUnchangedSource(t *testing.T) {
 `},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.version == 261 {
-				local := time.Local                            //nolint:forbidigo // Old gptme timestamps are parsed as process-local wall time.
-				t.Cleanup(func() { time.Local = local })       //nolint:forbidigo // Old gptme timestamps are parsed as process-local wall time.
-				time.Local = time.FixedZone("UTC-4", -4*60*60) //nolint:forbidigo // Old gptme timestamps are parsed as process-local wall time.
+			// The timestamp upgrade must convert UTC-4 wall time to UTC.
+			if tc.version == 261 && !testutil.InPinnedZone(t, -4) {
+				return
 			}
 			content := []byte(tc.log)
 			root := t.TempDir()

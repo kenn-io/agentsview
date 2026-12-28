@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // codebuffWriteFile writes body to path, creating parent dirs.
@@ -1622,7 +1623,7 @@ func TestAgentByPrefix_FreebuffAlias(t *testing.T) {
 // for any time-only message that followed a real boundary.
 func TestParseCodebuffMixedFormatMidnightRollover(t *testing.T) {
 	t.Parallel()
-	if !InPinnedZone(t, 0) {
+	if !testutil.InPinnedZone(t, 0) {
 		return
 	}
 
@@ -1685,7 +1686,7 @@ func TestParseCodebuffMixedFormatMidnightRollover(t *testing.T) {
 // July 16 00:01, skewing StartedAt.
 func TestParseCodebuffMessages_FirstMessageMidnightRollover(t *testing.T) {
 	t.Parallel()
-	if !InPinnedZone(t, -7) {
+	if !testutil.InPinnedZone(t, -7) {
 		return
 	}
 
