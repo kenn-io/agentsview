@@ -1,4 +1,4 @@
-package sync
+package filewatch
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestWatcherIntervalOverride(t *testing.T) {
@@ -41,7 +42,7 @@ func TestWatcherIntervalOverride(t *testing.T) {
 				t.Cleanup(override.Hold(tt.shorter))
 				backend := newFakeWatchBackend()
 				var calls []time.Time
-				w, err := newWatcherWithBackendOptions(
+				w, err := NewWatcherWithBackendOptions(
 					batchDelay, tt.configured,
 					func(context.Context, WatchBatch) error {
 						calls = append(calls, time.Now())
@@ -85,7 +86,7 @@ func TestWatcherIntervalOverrideChangeReschedules(t *testing.T) {
 		override := &IntervalOverride{}
 		backend := newFakeWatchBackend()
 		var calls []time.Time
-		w, err := newWatcherWithBackendOptions(
+		w, err := NewWatcherWithBackendOptions(
 			batchDelay, configured,
 			func(context.Context, WatchBatch) error {
 				calls = append(calls, time.Now())
@@ -147,7 +148,7 @@ func TestWatcherResolvesHeldIntervalFromItsLiveInterval(t *testing.T) {
 				t.Cleanup(override.Hold(tt.hold))
 				backend := newFakeWatchBackend()
 				calls := make(chan time.Time, 4)
-				w, err := newWatcherWithBackendOptions(
+				w, err := NewWatcherWithBackendOptions(
 					0, background,
 					func(context.Context, WatchBatch) error {
 						calls <- time.Now()
@@ -161,9 +162,9 @@ func TestWatcherResolvesHeldIntervalFromItsLiveInterval(t *testing.T) {
 				t.Cleanup(w.Stop)
 
 				backend.sendEvent(t, "/sessions/active.jsonl")
-				first := requireReceiveWithin(t, calls, time.Minute)
+				first := testutil.RequireReceiveWithin(t, calls, time.Minute)
 				backend.sendEvent(t, "/sessions/active.jsonl")
-				second := requireReceiveWithin(t, calls, time.Hour)
+				second := testutil.RequireReceiveWithin(t, calls, time.Hour)
 
 				assert.Equal(t, tt.want, second.Sub(first))
 			})
@@ -201,7 +202,7 @@ func TestWatcherRetryFollowsWaitingClientPace(t *testing.T) {
 					defer mu.Unlock()
 					return slices.Clone(calls)
 				}
-				w, err := newWatcherWithBackendOptions(
+				w, err := NewWatcherWithBackendOptions(
 					0, background,
 					func(context.Context, WatchBatch) error {
 						mu.Lock()
@@ -225,8 +226,8 @@ func TestWatcherRetryFollowsWaitingClientPace(t *testing.T) {
 					t.Cleanup(override.Hold(live))
 				}
 
-				backend.sendBackendEvent(t, backendEvent{
-					Path: "/sessions", Root: "/sessions", Op: backendOpReconcileRootChange,
+				backend.sendBackendEvent(t, BackendEvent{
+					Path: "/sessions", Root: "/sessions", Op: BackendOpReconcileRootChange,
 				})
 				synctest.Wait()
 				require.Len(t, recorded(), 1)

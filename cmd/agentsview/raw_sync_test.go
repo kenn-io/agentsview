@@ -12,12 +12,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 type recordingRawSyncRootRegistrar struct {
-	roots []syncpkg.WatchRoot
+	roots []filewatch.WatchRoot
 }
 
 type recordingRawSyncLoopWorker struct {
@@ -36,11 +36,11 @@ func (w *recordingRawSyncLoopWorker) Drain(context.Context) error {
 }
 
 func (r *recordingRawSyncRootRegistrar) RegisterRoots(
-	roots []syncpkg.WatchRoot,
+	roots []filewatch.WatchRoot,
 	_ int,
-) []syncpkg.RecursiveWatchResult {
+) []filewatch.RecursiveWatchResult {
 	r.roots = append(r.roots, roots...)
-	results := make([]syncpkg.RecursiveWatchResult, len(roots))
+	results := make([]filewatch.RecursiveWatchResult, len(roots))
 	for i, root := range roots {
 		if root.Exists {
 			results[i].Watched = 1
@@ -102,12 +102,12 @@ func TestValidateRawSyncWatchConfigRejectsNonLoopbackHTTPOverride(t *testing.T) 
 func TestRawSyncWatchCallbackRedactsOperationalErrors(t *testing.T) {
 	const sensitivePath = "/private/session/path"
 	callback := rawSyncWatchCallback(func(
-		context.Context, syncpkg.WatchBatch,
+		context.Context, filewatch.WatchBatch,
 	) error {
 		return errors.New("open " + sensitivePath)
 	})
 
-	err := callback(t.Context(), syncpkg.WatchBatch{})
+	err := callback(t.Context(), filewatch.WatchBatch{})
 
 	require.EqualError(t, err, "raw-sync watcher work failed")
 	assert.NotContains(t, err.Error(), sensitivePath)
@@ -117,48 +117,48 @@ func TestRawSyncWatchCallbackRetainsRetryScope(t *testing.T) {
 	const sensitivePath = "/private/session/path"
 	tests := []struct {
 		name  string
-		batch syncpkg.WatchBatch
-		want  syncpkg.WatchBatch
+		batch filewatch.WatchBatch
+		want  filewatch.WatchBatch
 	}{
 		{
 			name: "paths",
-			batch: syncpkg.WatchBatch{
+			batch: filewatch.WatchBatch{
 				Paths: []string{sensitivePath}, LostEvents: true,
 			},
-			want: syncpkg.WatchBatch{
+			want: filewatch.WatchBatch{
 				Paths: []string{sensitivePath}, LostEvents: true,
 			},
 		},
 		{
 			name:  "reconciliation roots",
-			batch: syncpkg.WatchBatch{ReconcileRoots: []string{sensitivePath}},
-			want:  syncpkg.WatchBatch{ReconcileRoots: []string{sensitivePath}},
+			batch: filewatch.WatchBatch{ReconcileRoots: []string{sensitivePath}},
+			want:  filewatch.WatchBatch{ReconcileRoots: []string{sensitivePath}},
 		},
 		{
 			name:  "full sync",
-			batch: syncpkg.WatchBatch{FullSync: true, LostEvents: true},
-			want:  syncpkg.WatchBatch{FullSync: true, LostEvents: true},
+			batch: filewatch.WatchBatch{FullSync: true, LostEvents: true},
+			want:  filewatch.WatchBatch{FullSync: true, LostEvents: true},
 		},
 		{
 			name: "file rename",
-			batch: syncpkg.WatchBatch{Renames: []syncpkg.WatchRename{{
-				Path: sensitivePath, ItemType: syncpkg.ItemIsFile,
+			batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+				Path: sensitivePath, ItemType: filewatch.ItemIsFile,
 			}}},
-			want: syncpkg.WatchBatch{FullSync: true},
+			want: filewatch.WatchBatch{FullSync: true},
 		},
 		{
 			name: "ambiguous rename",
-			batch: syncpkg.WatchBatch{Renames: []syncpkg.WatchRename{{
-				Path: sensitivePath, ItemType: syncpkg.ItemIsUnknown,
+			batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+				Path: sensitivePath, ItemType: filewatch.ItemIsUnknown,
 			}}, LostEvents: true},
-			want: syncpkg.WatchBatch{FullSync: true, LostEvents: true},
+			want: filewatch.WatchBatch{FullSync: true, LostEvents: true},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			callback := rawSyncWatchCallback(func(
-				context.Context, syncpkg.WatchBatch,
+				context.Context, filewatch.WatchBatch,
 			) error {
 				return errors.New("open " + sensitivePath)
 			})
@@ -167,7 +167,7 @@ func TestRawSyncWatchCallbackRetainsRetryScope(t *testing.T) {
 
 			require.EqualError(t, err, "raw-sync watcher work failed")
 			assert.NotContains(t, err.Error(), sensitivePath)
-			var retryErr syncpkg.WatchRetryError
+			var retryErr filewatch.WatchRetryError
 			require.ErrorAs(t, err, &retryErr)
 			assert.Equal(t, tt.want, retryErr.WatchRetryBatch())
 		})
@@ -220,7 +220,7 @@ func TestRawSyncStatusWithoutCheckpointDoesNotCreateState(t *testing.T) {
 func TestRawSyncMissingRootIsCountedAndRegisteredAfterCreation(t *testing.T) {
 	t.Parallel()
 	rootPath := filepath.Join(t.TempDir(), "later")
-	roots := []syncpkg.WatchRoot{{Path: rootPath, Recursive: true, Exists: false}}
+	roots := []filewatch.WatchRoot{{Path: rootPath, Recursive: true, Exists: false}}
 	registrar := &recordingRawSyncRootRegistrar{}
 
 	pending, uncovered := registerRawSyncRoots(registrar, roots)
@@ -242,7 +242,7 @@ func TestRefreshRawSyncRootsKeepsStillMissingRoot(t *testing.T) {
 	rootPath := filepath.Join(t.TempDir(), "still-missing")
 	registrar := &recordingRawSyncRootRegistrar{}
 
-	pending, err := refreshRawSyncRoots(registrar, []syncpkg.WatchRoot{{
+	pending, err := refreshRawSyncRoots(registrar, []filewatch.WatchRoot{{
 		Path: rootPath, Recursive: true,
 	}})
 

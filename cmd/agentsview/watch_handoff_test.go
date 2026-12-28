@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 )
@@ -26,17 +27,17 @@ func TestStartFileWatcherEnablesEngineLiveHandoffs(t *testing.T) {
 	archive := dbtest.OpenTestDB(t)
 	engine := agentsync.NewEngine(t.Context(), archive, agentsync.EngineConfig{AgentDirs: cfg.AgentDirs, Machine: "local"})
 	t.Cleanup(engine.Close)
-	calls := make(chan agentsync.WatchBatch, 16)
+	calls := make(chan filewatch.WatchBatch, 16)
 	release := make(chan struct{})
 	releaseOnce := sync.OnceFunc(func() { close(release) })
 	var count atomic.Int32
-	watcher := startFileWatcher(cfg, 0, engine, func(_ context.Context, batch agentsync.WatchBatch) error {
+	watcher := startFileWatcher(cfg, 0, engine, func(_ context.Context, batch filewatch.WatchBatch) error {
 		calls <- batch
 		if count.Add(1) == 1 {
 			<-release
 		}
 		return nil
-	}, agentsync.WatcherOptions{})
+	}, filewatch.WatcherOptions{})
 	t.Cleanup(watcher.stop)
 	t.Cleanup(releaseOnce)
 	require.Empty(t, watcher.unwatchedDirs)

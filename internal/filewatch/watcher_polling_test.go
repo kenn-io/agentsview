@@ -1,4 +1,4 @@
-package sync
+package filewatch
 
 import (
 	"context"
@@ -24,7 +24,7 @@ func TestWatcherStartFailureSuppressesFallbackWhenPollingOwnershipSet(t *testing
 	var degradedCalled bool
 	var emitted []PollingObligation
 
-	w, err := newWatcherWithBackendOptions(
+	w, err := NewWatcherWithBackendOptions(
 		0, 0,
 		func(_ context.Context, _ WatchBatch) error { return nil },
 		backend, 8, 1_000,
@@ -93,7 +93,7 @@ func TestWatcherStartFailureEmitsNamedObligationForCleanRoot(t *testing.T) {
 	backend.startErr = errors.New("backend start failed")
 
 	var emitted []PollingObligation
-	w, err := newWatcherWithBackendOptions(
+	w, err := NewWatcherWithBackendOptions(
 		0, 0,
 		func(_ context.Context, _ WatchBatch) error { return nil },
 		backend, 8, 1_000,
@@ -152,7 +152,7 @@ func TestWatcherStartFailureEmitsEmptyAgentScopeForNoAgentRoot(t *testing.T) {
 	backend.startErr = errors.New("backend start failed")
 
 	var emitted []PollingObligation
-	w, err := newWatcherWithBackendOptions(
+	w, err := NewWatcherWithBackendOptions(
 		0, 0,
 		func(_ context.Context, _ WatchBatch) error { return nil },
 		backend, 8, 1_000,
@@ -196,7 +196,7 @@ func TestWatcherStartFailureNoEmptyAgentForNamedRoot(t *testing.T) {
 	backend.startErr = errors.New("backend start failed")
 
 	var emitted []PollingObligation
-	w, err := newWatcherWithBackendOptions(
+	w, err := NewWatcherWithBackendOptions(
 		0, 0,
 		func(_ context.Context, _ WatchBatch) error { return nil },
 		backend, 8, 1_000,
@@ -242,7 +242,7 @@ func TestWatcherStartFailureMixedScopesBothDirsAreCovered(t *testing.T) {
 	backend.startErr = errors.New("backend start failed")
 
 	var emitted []PollingObligation
-	w, err := newWatcherWithBackendOptions(
+	w, err := NewWatcherWithBackendOptions(
 		0, 0,
 		func(_ context.Context, _ WatchBatch) error { return nil },
 		backend, 8, 1_000,

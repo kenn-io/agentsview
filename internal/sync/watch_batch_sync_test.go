@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -72,11 +73,11 @@ func TestWatchBatchDeferOnlyCompositionAndRootScope(t *testing.T) {
 		cause: rootCause, roots: []string{"failed", "failed"},
 	}, nil, []string{"successful", "failed"}, false, true, 0)
 	err := composeWatchBatchErrors(pathPhase, rootPhase)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	require.ErrorIs(t, err, pathCause)
 	require.ErrorIs(t, err, rootCause)
-	assert.Equal(t, WatchBatch{
+	assert.Equal(t, filewatch.WatchBatch{
 		Paths: []string{"path"}, ReconcileRoots: []string{"failed"}, LostEvents: true,
 	}, retry.WatchRetryBatch())
 	untyped := watchBatchReconciliationError(
@@ -87,11 +88,11 @@ func TestWatchBatchDeferOnlyCompositionAndRootScope(t *testing.T) {
 	assert.Equal(t, []string{"successful", "failed"}, retry.WatchRetryBatch().ReconcileRoots)
 
 	full := composeWatchBatchErrors(
-		&watchBatchApplyError{cause: pathCause, retry: WatchBatch{Paths: []string{"path"}}},
-		&watchBatchApplyError{cause: rootCause, retry: WatchBatch{FullSync: true, LostEvents: true}},
+		&filewatch.BatchError{Cause: pathCause, Retry: filewatch.WatchBatch{Paths: []string{"path"}}},
+		&filewatch.BatchError{Cause: rootCause, Retry: filewatch.WatchBatch{FullSync: true, LostEvents: true}},
 	)
 	require.ErrorAs(t, full, &retry)
-	assert.Equal(t, WatchBatch{FullSync: true, LostEvents: true}, retry.WatchRetryBatch())
+	assert.Equal(t, filewatch.WatchBatch{FullSync: true, LostEvents: true}, retry.WatchRetryBatch())
 }
 
 func TestWatchBatchKeepsEmptyTypedRootScope(t *testing.T) {
@@ -101,9 +102,9 @@ func TestWatchBatchKeepsEmptyTypedRootScope(t *testing.T) {
 		cause: cause, paths: []string{"deferred"}, roots: []string{},
 	}, []string{"fallback"}, []string{"original-root"}, false, false, 0)
 
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{Paths: []string{"deferred"}}, retry.WatchRetryBatch())
+	assert.Equal(t, filewatch.WatchBatch{Paths: []string{"deferred"}}, retry.WatchRetryBatch())
 }
 
 func TestApplyWatchBatchRunsRootsOnlyForDeferOnlyPathErrors(t *testing.T) {
@@ -113,12 +114,12 @@ func TestApplyWatchBatchRunsRootsOnlyForDeferOnlyPathErrors(t *testing.T) {
 	syncer := &watchBatchTestSyncer{pathErr: &watchBatchTestError{
 		cause: pathCause, paths: []string{filepath.Join(root, "deferred")}, deferOnly: true,
 	}}
-	err := ApplyWatchBatch(t.Context(), syncer, WatchBatch{
+	err := ApplyWatchBatch(t.Context(), syncer, filewatch.WatchBatch{
 		Paths: []string{filepath.Join(root, "changed")}, ReconcileRoots: []string{root},
 	}, nil)
 	require.Error(t, err)
 	assert.Equal(t, 1, syncer.rootCalls)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
 	assert.Equal(t, []string{filepath.Join(root, "deferred")}, retry.WatchRetryBatch().Paths)
 	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots)
@@ -127,13 +128,13 @@ func TestApplyWatchBatchRunsRootsOnlyForDeferOnlyPathErrors(t *testing.T) {
 	syncer = &watchBatchTestSyncer{pathErr: &watchBatchTestError{
 		cause: classification, paths: []string{"deferred"}, deferOnly: false,
 	}}
-	err = ApplyWatchBatch(t.Context(), syncer, WatchBatch{
+	err = ApplyWatchBatch(t.Context(), syncer, filewatch.WatchBatch{
 		Paths: []string{"changed"}, ReconcileRoots: []string{"root"},
 	}, nil)
 	require.Error(t, err)
 	assert.Zero(t, syncer.rootCalls)
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{Paths: []string{"changed"}, ReconcileRoots: []string{"root"}}, retry.WatchRetryBatch())
+	assert.Equal(t, filewatch.WatchBatch{Paths: []string{"changed"}, ReconcileRoots: []string{"root"}}, retry.WatchRetryBatch())
 	assert.ErrorIs(t, err, classification)
 }
 
@@ -148,16 +149,16 @@ func TestApplyWatchBatchComposesDeferredPathAndRootFailure(t *testing.T) {
 		},
 		rootErr: &watchBatchTestError{cause: rootCause, roots: []string{"failed-root"}},
 	}
-	err := ApplyWatchBatch(t.Context(), syncer, WatchBatch{
+	err := ApplyWatchBatch(t.Context(), syncer, filewatch.WatchBatch{
 		Paths: []string{"changed"}, ReconcileRoots: []string{root}, LostEvents: true,
 	}, nil)
 	require.Error(t, err)
 	assert.Equal(t, 1, syncer.rootCalls)
 	require.ErrorIs(t, err, pathCause)
 	require.ErrorIs(t, err, rootCause)
-	var retry interface{ WatchRetryBatch() WatchBatch }
+	var retry interface{ WatchRetryBatch() filewatch.WatchBatch }
 	require.ErrorAs(t, err, &retry)
-	assert.Equal(t, WatchBatch{
+	assert.Equal(t, filewatch.WatchBatch{
 		Paths: []string{"deferred"}, ReconcileRoots: []string{"failed-root"}, LostEvents: true,
 	}, retry.WatchRetryBatch())
 }
@@ -168,26 +169,26 @@ func TestValidateWatchBatchRejectsMalformedScope(t *testing.T) {
 	child := filepath.Join(root, "nested")
 	tests := []struct {
 		name     string
-		batch    WatchBatch
+		batch    filewatch.WatchBatch
 		recovery *WatchRecoveryScope
 	}{
 		{name: "empty"},
-		{name: "blank path", batch: WatchBatch{Paths: []string{""}}},
-		{name: "blank reconciliation root", batch: WatchBatch{ReconcileRoots: []string{""}}},
-		{name: "blank rename path", batch: WatchBatch{Renames: []WatchRename{{}}}},
-		{name: "invalid item type", batch: WatchBatch{Renames: []WatchRename{{
-			Path: root, ItemType: WatchItemType(99),
+		{name: "blank path", batch: filewatch.WatchBatch{Paths: []string{""}}},
+		{name: "blank reconciliation root", batch: filewatch.WatchBatch{ReconcileRoots: []string{""}}},
+		{name: "blank rename path", batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{}}}},
+		{name: "invalid item type", batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: root, ItemType: filewatch.WatchItemType(99),
 		}}}},
-		{name: "full retains paths", batch: WatchBatch{FullSync: true, Paths: []string{root}}, recovery: &WatchRecoveryScope{}},
-		{name: "full retains roots", batch: WatchBatch{FullSync: true, ReconcileRoots: []string{root}}, recovery: &WatchRecoveryScope{}},
-		{name: "full retains renames", batch: WatchBatch{FullSync: true, Renames: []WatchRename{{Path: root}}}, recovery: &WatchRecoveryScope{}},
-		{name: "full without recovery", batch: WatchBatch{FullSync: true}},
-		{name: "rename without recovery", batch: WatchBatch{Renames: []WatchRename{{Path: root, ItemType: ItemIsFile}}}},
-		{name: "blank available recovery root", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{""}}},
-		{name: "blank deferred recovery root", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{DeferredRoots: []string{""}}},
-		{name: "equal recovery roots", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{root}}},
-		{name: "available ancestor overlaps deferred", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{child}}},
-		{name: "deferred ancestor overlaps available", batch: WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{child}, DeferredRoots: []string{root}}},
+		{name: "full retains paths", batch: filewatch.WatchBatch{FullSync: true, Paths: []string{root}}, recovery: &WatchRecoveryScope{}},
+		{name: "full retains roots", batch: filewatch.WatchBatch{FullSync: true, ReconcileRoots: []string{root}}, recovery: &WatchRecoveryScope{}},
+		{name: "full retains renames", batch: filewatch.WatchBatch{FullSync: true, Renames: []filewatch.WatchRename{{Path: root}}}, recovery: &WatchRecoveryScope{}},
+		{name: "full without recovery", batch: filewatch.WatchBatch{FullSync: true}},
+		{name: "rename without recovery", batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{Path: root, ItemType: filewatch.ItemIsFile}}}},
+		{name: "blank available recovery root", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{""}}},
+		{name: "blank deferred recovery root", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{DeferredRoots: []string{""}}},
+		{name: "equal recovery roots", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{root}}},
+		{name: "available ancestor overlaps deferred", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{child}}},
+		{name: "deferred ancestor overlaps available", batch: filewatch.WatchBatch{FullSync: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{child}, DeferredRoots: []string{root}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -340,7 +341,7 @@ func TestSyncWatchBatchThenRunChangedPathCardinalityAndSerialization(t *testing.
 			firstDone := make(chan error, 1)
 			go func() {
 				_, err := engine.SyncWatchBatchThenRun(
-					t.Context(), WatchBatch{Paths: []string{path}}, nil,
+					t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil,
 					func() error {
 						stored, getErr := database.GetSession(t.Context(), "changed")
 						if getErr != nil {
@@ -409,7 +410,7 @@ func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testin
 				},
 			)
 			_, err := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{path}}, nil, func() error { return nil },
+				t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil, func() error { return nil },
 			)
 			require.NoError(t, err)
 			seedWatchBatchUnrelatedSessions(t, database, unrelated, "delete-unrelated-")
@@ -417,7 +418,7 @@ func TestSyncWatchBatchThenRunMissingPathTombstoneIsCardinalityBounded(t *testin
 			provider.source = nil
 			require.NoError(t, os.Remove(path))
 			_, err = engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{path}}, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil,
 				func() error {
 					stored, getErr := database.GetSession(t.Context(), "deleted")
 					require.NoError(t, getErr)
@@ -477,7 +478,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeReconciliationDiscoveryReturn
 		done := make(chan error, 1)
 		go func() {
 			_, err := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{ReconcileRoots: []string{root}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{ReconcileRoots: []string{root}}, nil, nil,
 			)
 			done <- err
 		}()
@@ -550,7 +551,7 @@ func TestSyncWatchBatchThenRunReportsProgressBeforeChangedPathParseReturns(
 		done := make(chan error, 1)
 		go func() {
 			_, err := engine.SyncWatchBatchThenRun(
-				t.Context(), WatchBatch{Paths: []string{path}}, nil, nil,
+				t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil, nil,
 			)
 			done <- err
 		}()
@@ -586,7 +587,7 @@ func TestSyncWatchBatchThenRunClearsProgressBeforePostSyncWork(t *testing.T) {
 	workCalled := false
 
 	_, err := engine.SyncWatchBatchThenRun(
-		t.Context(), WatchBatch{Paths: []string{path}}, nil,
+		t.Context(), filewatch.WatchBatch{Paths: []string{path}}, nil,
 		func() error {
 			workCalled = true
 			_, active := engine.CurrentProgress()
@@ -630,8 +631,8 @@ func TestApplyWatchBatchReportsProgressBeforeUnknownRenameStatReturns(
 		done := make(chan error, 1)
 		go func() {
 			err := ApplyWatchBatch(
-				t.Context(), engine, WatchBatch{Renames: []WatchRename{{
-					Path: path, Agent: string(agent), ItemType: ItemIsUnknown,
+				t.Context(), engine, filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+					Path: path, Agent: string(agent), ItemType: filewatch.ItemIsUnknown,
 				}}}, &WatchRecoveryScope{},
 			)
 			done <- err
@@ -667,14 +668,14 @@ func TestValidateWatchBatchAcceptsBoundedAndAuthoritativeScopes(t *testing.T) {
 	other := t.TempDir()
 	tests := []struct {
 		name     string
-		batch    WatchBatch
+		batch    filewatch.WatchBatch
 		recovery *WatchRecoveryScope
 	}{
-		{name: "path", batch: WatchBatch{Paths: []string{filepath.Join(root, "session.jsonl")}}},
-		{name: "root", batch: WatchBatch{ReconcileRoots: []string{root}, LostEvents: true}},
-		{name: "full", batch: WatchBatch{FullSync: true, LostEvents: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{other}}},
-		{name: "rename", batch: WatchBatch{Renames: []WatchRename{{
-			Path: filepath.Join(root, "old"), Root: root, ItemType: ItemIsDir,
+		{name: "path", batch: filewatch.WatchBatch{Paths: []string{filepath.Join(root, "session.jsonl")}}},
+		{name: "root", batch: filewatch.WatchBatch{ReconcileRoots: []string{root}, LostEvents: true}},
+		{name: "full", batch: filewatch.WatchBatch{FullSync: true, LostEvents: true}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}, DeferredRoots: []string{other}}},
+		{name: "rename", batch: filewatch.WatchBatch{Renames: []filewatch.WatchRename{{
+			Path: filepath.Join(root, "old"), Root: root, ItemType: filewatch.ItemIsDir,
 		}}}, recovery: &WatchRecoveryScope{AvailableRoots: []string{root}}},
 	}
 	for _, tt := range tests {

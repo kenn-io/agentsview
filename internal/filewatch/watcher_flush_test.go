@@ -1,4 +1,4 @@
-package sync
+package filewatch
 
 import (
 	"context"
@@ -29,18 +29,18 @@ func TestWatcherFlushPendingWaitsForLocalSnapshot(t *testing.T) {
 		require.NoError(t, err)
 		w.Start()
 		defer w.Stop()
-		w.eventSink.Add(backendEvent{Path: "/first", Op: backendOpWrite})
+		w.eventSink.Add(BackendEvent{Path: "/first", Op: BackendOpWrite})
 		w.eventSink.MarkImmediate()
 		w.eventSink.signal()
 		synctest.Wait()
 		require.Len(t, calls, 1)
 		assert.Equal(t, []string{"/first"}, (<-calls).Paths)
-		backend.events <- backendEvent{Path: "/queued", Op: backendOpWrite}
+		backend.events <- BackendEvent{Path: "/queued", Op: BackendOpWrite}
 		flushed := make(chan error, 1)
 		go func() { flushed <- w.FlushPending(t.Context()) }()
 		synctest.Wait()
 		assert.Empty(t, flushed, "the running local write must finish first")
-		backend.events <- backendEvent{Path: "/later", Op: backendOpWrite}
+		backend.events <- BackendEvent{Path: "/later", Op: BackendOpWrite}
 		releases <- struct{}{}
 		synctest.Wait()
 		require.Len(t, calls, 1)
@@ -63,7 +63,7 @@ func TestWatcherFlushPendingIncludesReadyBackendDelivery(t *testing.T) {
 		for range 32 {
 			synctest.Test(t, func(t *testing.T) {
 				backend := newFakeWatchBackend()
-				backend.events = make(chan backendEvent, capacity)
+				backend.events = make(chan BackendEvent, capacity)
 				paths := []string{"/ready"}
 				if capacity > 0 {
 					paths = []string{"/first", "/second", "/third"}
@@ -71,7 +71,7 @@ func TestWatcherFlushPendingIncludesReadyBackendDelivery(t *testing.T) {
 				go func() {
 					for _, path := range paths {
 						select {
-						case backend.events <- backendEvent{Path: path, Op: backendOpWrite}:
+						case backend.events <- BackendEvent{Path: path, Op: BackendOpWrite}:
 						case <-backend.stopped:
 							return
 						}
@@ -112,11 +112,11 @@ func TestWatcherFlushPendingKeepsRetryBackoff(t *testing.T) {
 		require.NoError(t, err)
 		w.Start()
 		defer w.Stop()
-		w.eventSink.Add(backendEvent{Path: "/retry", Root: "/retry", Op: backendOpReconcileRootChange})
+		w.eventSink.Add(BackendEvent{Path: "/retry", Root: "/retry", Op: BackendOpReconcileRootChange})
 		require.ErrorIs(t, w.FlushPending(t.Context()), failed)
 		require.Len(t, calls, 1)
 		<-calls
-		w.eventSink.Add(backendEvent{Path: "/fresh", Op: backendOpWrite})
+		w.eventSink.Add(BackendEvent{Path: "/fresh", Op: BackendOpWrite})
 		require.NoError(t, w.FlushPending(t.Context()))
 		require.Len(t, calls, 1)
 		assert.Equal(t, []string{"/fresh"}, (<-calls).Paths)
@@ -144,13 +144,13 @@ func TestWatcherFlushPendingAndRetrySyncsRetainedWork(t *testing.T) {
 		require.NoError(t, err)
 		w.Start()
 		defer w.Stop()
-		w.eventSink.Add(backendEvent{Path: "/retry", Root: "/retry", Op: backendOpReconcileRootChange})
+		w.eventSink.Add(BackendEvent{Path: "/retry", Root: "/retry", Op: BackendOpReconcileRootChange})
 		require.ErrorIs(t, w.FlushPending(t.Context()), failed)
 		<-calls
 		require.False(t, w.eventSink.RetryEmpty())
 
 		fail = false
-		w.eventSink.Add(backendEvent{Path: "/fresh", Op: backendOpWrite})
+		w.eventSink.Add(BackendEvent{Path: "/fresh", Op: BackendOpWrite})
 		require.NoError(t, w.FlushPendingAndRetry(t.Context()))
 		require.Len(t, calls, 1)
 		batch := <-calls
@@ -178,7 +178,7 @@ func TestWatcherFlushPendingStopAndCancellation(t *testing.T) {
 			synctest.Wait()
 		}
 		w.Start()
-		w.eventSink.Add(backendEvent{Path: "/file", Op: backendOpWrite})
+		w.eventSink.Add(BackendEvent{Path: "/file", Op: BackendOpWrite})
 		ctx, cancel := context.WithCancel(t.Context())
 		result := make(chan error, 1)
 		go func() { result <- w.FlushPending(ctx) }()

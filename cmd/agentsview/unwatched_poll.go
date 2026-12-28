@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
@@ -158,7 +159,7 @@ func (c *sharedUnwatchedPollCoordinator) AddObligation(
 }
 
 func (c *sharedUnwatchedPollCoordinator) RemoveObligation(key string) error {
-	if strings.HasPrefix(key, agentsync.FSNotifyFolderPollingPrefix) {
+	if strings.HasPrefix(key, filewatch.FSNotifyFolderPollingPrefix) {
 		if err := c.updateRoots(pollingObligation{Key: key, releasePending: true}, false); err != nil {
 			return err
 		}

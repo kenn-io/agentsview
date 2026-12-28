@@ -12,8 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
-	agentsync "go.kenn.io/agentsview/internal/sync"
 )
 
 // TestPollingScopesForDirsEmitsAllAgents covers the pending-dir branch: when two
@@ -67,7 +67,7 @@ func TestWatchPollingObligationsPersistentDirBothAgents(t *testing.T) {
 	}}
 	// Non-nil results: root is watched and the lifecycle is owned, so the
 	// "no watcher" (i >= len(results)) branch does NOT execute.
-	results := []agentsync.RecursiveWatchResult{{Watched: 1, MissingRootLifecycleOwned: false}}
+	results := []filewatch.RecursiveWatchResult{{Watched: 1, MissingRootLifecycleOwned: false}}
 
 	got := watchPollingObligations(roots, results, nil, map[string][]parser.AgentType{
 		sharedDir: {parser.AgentClaude, parser.AgentGemini},
@@ -106,7 +106,7 @@ func TestWatchPollingObligationsPersistentDirScopedToRequestingProvider(t *testi
 		},
 		persistentPollingDirs: []string{sharedDir},
 	}}
-	results := []agentsync.RecursiveWatchResult{{Watched: 1}}
+	results := []filewatch.RecursiveWatchResult{{Watched: 1}}
 
 	// Only Claude requested persistent polling for the shared dir.
 	got := watchPollingObligations(roots, results, nil, map[string][]parser.AgentType{
@@ -114,7 +114,7 @@ func TestWatchPollingObligationsPersistentDirScopedToRequestingProvider(t *testi
 	})
 
 	require.Len(t, got, 1)
-	assert.Equal(t, []agentsync.PollingScope{
+	assert.Equal(t, []filewatch.PollingScope{
 		{Agent: string(parser.AgentClaude), Root: filepath.Clean(sharedDir)},
 	}, got[0].Scopes,
 		"persistent obligation must carry only the requesting provider's scope; "+
@@ -139,7 +139,7 @@ func TestWatchPollingObligationsUnwatchedFallbackBothAgents(t *testing.T) {
 		},
 	}}
 	// Non-nil results so the "no watcher" branch is not taken.
-	results := []agentsync.RecursiveWatchResult{{Watched: 1}}
+	results := []filewatch.RecursiveWatchResult{{Watched: 1}}
 	unwatchedDirs := []string{sharedDir}
 
 	got := watchPollingObligations(roots, results, unwatchedDirs, map[string][]parser.AgentType{
@@ -175,10 +175,10 @@ func TestRegisterWatcherUnavailablePreservesAgents(t *testing.T) {
 	require.NoError(t, os.Mkdir(geminiDir, 0o755))
 
 	var mu sync.Mutex
-	var registered []agentsync.PollingObligation
+	var registered []filewatch.PollingObligation
 
-	opts := agentsync.WatcherOptions{
-		OnPollingRequired: func(ob agentsync.PollingObligation) error {
+	opts := filewatch.WatcherOptions{
+		OnPollingRequired: func(ob filewatch.PollingObligation) error {
 			mu.Lock()
 			registered = append(registered, ob)
 			mu.Unlock()
@@ -198,7 +198,7 @@ func TestRegisterWatcherUnavailablePreservesAgents(t *testing.T) {
 	require.NoError(t, err)
 
 	mu.Lock()
-	obs := append([]agentsync.PollingObligation(nil), registered...)
+	obs := append([]filewatch.PollingObligation(nil), registered...)
 	mu.Unlock()
 
 	agentSet := make(map[string]bool)

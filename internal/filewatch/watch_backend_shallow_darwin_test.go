@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package sync
+package filewatch
 
 import (
 	"errors"
@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/fsevents"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestTranslateShallowFSEventKeepsRootAndDirectChildren(t *testing.T) {
@@ -21,16 +22,16 @@ func TestTranslateShallowFSEventKeepsRootAndDirectChildren(t *testing.T) {
 		name  string
 		path  string
 		flags fsevents.EventFlags
-		want  backendEvent
+		want  BackendEvent
 		keep  bool
 	}{
 		{
 			name:  "direct child file write",
 			path:  "/sessions/a.jsonl",
 			flags: fseventFlagItemModified | fseventFlagItemIsFile,
-			want: backendEvent{
+			want: BackendEvent{
 				Path: "/sessions/a.jsonl", Root: root,
-				Op: backendOpWrite, ItemType: backendItemFile,
+				Op: BackendOpWrite, ItemType: backendItemFile,
 			},
 			keep: true,
 		},
@@ -38,9 +39,9 @@ func TestTranslateShallowFSEventKeepsRootAndDirectChildren(t *testing.T) {
 			name:  "direct child directory create",
 			path:  "/sessions/conversation",
 			flags: fseventFlagItemCreated | fseventFlagItemIsDir,
-			want: backendEvent{
+			want: BackendEvent{
 				Path: "/sessions/conversation", Root: root,
-				Op: backendOpCreate, ItemType: backendItemDirectory,
+				Op: BackendOpCreate, ItemType: backendItemDirectory,
 			},
 			keep: true,
 		},
@@ -58,9 +59,9 @@ func TestTranslateShallowFSEventKeepsRootAndDirectChildren(t *testing.T) {
 			name:  "root renamed",
 			path:  "/sessions",
 			flags: fseventFlagItemRenamed | fseventFlagItemIsDir,
-			want: backendEvent{
+			want: BackendEvent{
 				Path: root, Root: root,
-				Op: backendOpRename, ItemType: backendItemDirectory,
+				Op: BackendOpRename, ItemType: backendItemDirectory,
 			},
 			keep: true,
 		},
@@ -68,9 +69,9 @@ func TestTranslateShallowFSEventKeepsRootAndDirectChildren(t *testing.T) {
 			name:  "root replaced",
 			path:  "/",
 			flags: fseventFlagRootChanged,
-			want: backendEvent{
+			want: BackendEvent{
 				Path: root, Root: root,
-				Op: backendOpRemove, ItemType: backendItemDirectory,
+				Op: BackendOpRemove, ItemType: backendItemDirectory,
 			},
 			keep: true,
 		},
@@ -92,7 +93,7 @@ func TestDarwinShallowWatcherCollapsesOverflowToOneFullSync(t *testing.T) {
 	watcher := newDarwinShallowWatcher(nil, nil)
 	t.Cleanup(watcher.Stop)
 
-	// The native adapter caps one callback at defaultWatchBatchMaxEntries
+	// The native adapter caps one callback at DefaultMaxEntries
 	// events, so overflow comes from several callbacks queued before the
 	// forwarder drains them. Each batch alone fits; together they do not.
 	root := darwinShallowRoot{logicalPath: "/sessions", nativePath: "/sessions"}
@@ -107,13 +108,13 @@ func TestDarwinShallowWatcherCollapsesOverflowToOneFullSync(t *testing.T) {
 	watcher.consume(root, batch)
 	require.NoError(t, watcher.Start())
 
-	assert.Equal(t, backendEvent{Op: backendOpFullSync},
-		requireReceiveWithin(t, watcher.Events(), time.Second))
+	assert.Equal(t, BackendEvent{Op: BackendOpFullSync},
+		testutil.RequireReceiveWithin(t, watcher.Events(), time.Second))
 	watcher.consume(root, []fsevents.Event{{
 		Path: "/sessions/after.jsonl", Flags: fseventFlagItemModified | fseventFlagItemIsFile,
 	}})
 	assert.Equal(t, "/sessions/after.jsonl",
-		requireReceiveWithin(t, watcher.Events(), time.Second).Path,
+		testutil.RequireReceiveWithin(t, watcher.Events(), time.Second).Path,
 		"delivery must resume with ordinary events after the full sync")
 }
 
@@ -160,11 +161,11 @@ func TestDarwinShallowWatcherFailedStartDoesNotDeadlockCallbacks(t *testing.T) {
 	added := make(chan error, 1)
 	go func() { added <- watcher.AddShallow("/sessions") }()
 
-	require.ErrorIs(t, requireReceiveWithin(t, added, 10*time.Second), startErr)
-	requireReceiveWithin(t, stream.closed, time.Second)
+	require.ErrorIs(t, testutil.RequireReceiveWithin(t, added, 10*time.Second), startErr)
+	testutil.RequireReceiveWithin(t, stream.closed, time.Second)
 	assert.Zero(t, watcher.streamCount())
 	assert.Equal(t, "/other/a.jsonl",
-		requireReceiveWithin(t, watcher.Events(), time.Second).Path,
+		testutil.RequireReceiveWithin(t, watcher.Events(), time.Second).Path,
 		"the waiting callback's event must still be delivered")
 }
 

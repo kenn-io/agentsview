@@ -9,10 +9,10 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawwatch"
 	"go.kenn.io/agentsview/internal/server"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 const (
@@ -276,16 +276,16 @@ func (d *daemonRawSync) runActive(
 
 	worker := &daemonRawSyncWorker{d: d, rt: rt, lastAccepted: initialAccepted}
 	var refreshRoots func() error
-	watcher, err := syncpkg.NewWatcherWithCallback(
+	watcher, err := filewatch.NewWatcherWithCallback(
 		defaultRawSyncDebounce,
 		defaultRawSyncDebounce,
-		rawSyncWatchCallback(func(_ context.Context, batch syncpkg.WatchBatch) error {
+		rawSyncWatchCallback(func(_ context.Context, batch filewatch.WatchBatch) error {
 			return worker.runStep(ctx, "watch batch", func(workCtx context.Context) error {
 				return rt.worker.HandleBatch(workCtx, batch)
 			})
 		}),
 		d.cfg.WatchExcludePatterns,
-		syncpkg.WatcherOptions{},
+		filewatch.WatcherOptions{},
 	)
 	if err != nil {
 		log.Printf("warning: daemon raw-sync watcher unavailable%s; periodic audit remains active", rawSyncErrorSuffix(err))

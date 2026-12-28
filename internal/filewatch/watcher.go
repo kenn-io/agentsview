@@ -1,4 +1,8 @@
-package sync
+// Package filewatch turns native file events below the configured agent roots
+// into bounded, serialized batches of work for the sync engine. It owns the
+// platform backends, batching, retries, and polling handoffs, and knows
+// nothing about the archive.
+package filewatch
 
 import (
 	"context"
@@ -40,8 +44,8 @@ const (
 	// accumulates the next. Bounding each batch keeps watcher backpressure to
 	// that many bounded path sets plus the pending one, instead of allowing a
 	// slow sync to retain an unbounded event storm.
-	defaultWatchBatchMaxEntries   = 8192
-	defaultWatchBatchMaxPathBytes = 2 << 20
+	DefaultMaxEntries   = 8192
+	DefaultMaxPathBytes = 2 << 20
 )
 
 type WatchItemType uint8
@@ -74,18 +78,21 @@ type WatchBatch struct {
 	// StartupCatchup keeps a registration catch-up retry tied to its completion.
 	StartupCatchup  bool `json:"-"`
 	lifecycleTokens []backendLifecycleToken
-	// Cache invalidation can be reused only by the same engine; transport drops this proof.
-	preparedRecovery *Engine
+	// PreparedBy is the engine that already invalidated its caches for this
+	// recovery. Only that engine can reuse the proof; transport drops it.
+	PreparedBy any `json:"-"`
 }
 
 // Keep nested live handoffs bounded while allowing a later path batch to pass
 // an in-progress handoff.
 const maxLivePathHandoffs = 1
 
-func watchBatchAllowsLiveHandoff(batch WatchBatch) bool {
+// AllowsLiveHandoff reports whether batch holds only independent paths, which
+// a pass that already holds the engine lock can take in between its own work.
+func AllowsLiveHandoff(batch WatchBatch) bool {
 	return len(batch.Paths) > 0 && len(batch.Renames) == 0 &&
 		len(batch.ReconcileRoots) == 0 && !batch.FullSync && !batch.LostEvents &&
-		len(batch.lifecycleTokens) == 0 && batch.preparedRecovery == nil
+		len(batch.lifecycleTokens) == 0 && batch.PreparedBy == nil
 }
 
 type WatchCallback func(context.Context, WatchBatch) error
@@ -171,7 +178,7 @@ type pendingWatchBatch struct {
 	lostEvents       bool
 	startupCatchup   bool
 	reasons          WatchSyncReasons
-	preparedRecovery *Engine
+	preparedRecovery any
 	immediate        bool // Keep control urgency with the batch it belongs to.
 	onOverflow       func(WatchBatchPromotionReason)
 }
@@ -264,9 +271,9 @@ func (p *pendingWatchBatch) AddReconcileRoot(root string) {
 	p.roots[root] = struct{}{}
 }
 
-func (p *pendingWatchBatch) AddBackendEvent(event backendEvent) bool {
+func (p *pendingWatchBatch) AddBackendEvent(event BackendEvent) bool {
 	p.preparedRecovery = nil
-	if event.Op == backendOpUnknown {
+	if event.Op == BackendOpUnknown {
 		return !p.fullSync
 	}
 	wasFullSync := p.fullSync
@@ -277,21 +284,21 @@ func (p *pendingWatchBatch) AddBackendEvent(event backendEvent) bool {
 		p.AddLifecycle(event.Lifecycle)
 	}
 	p.reasons |= event.Reasons
-	if event.Op&backendOpFullSync != 0 {
+	if event.Op&BackendOpFullSync != 0 {
 		if event.Reasons == 0 {
 			p.reasons |= watchReasonBackendEventLoss
 		}
 		p.AddFullSync()
 		return false
 	}
-	if event.Op&backendOpReconcileRootChange != 0 {
+	if event.Op&BackendOpReconcileRootChange != 0 {
 		root := event.Root
 		if root == "" {
 			root = event.Path
 		}
 		p.AddReconcileRoot(root)
 	}
-	if event.Op&backendOpRename != 0 {
+	if event.Op&BackendOpRename != 0 {
 		rename := pendingBackendRename{
 			Path:     event.Path,
 			Root:     event.Root,
@@ -309,7 +316,7 @@ func (p *pendingWatchBatch) AddBackendEvent(event backendEvent) bool {
 		p.backendRenames[rename] = struct{}{}
 		return wasFullSync || !p.fullSync
 	}
-	if event.Op&backendOpReconcileRootChange == 0 && event.Path != "" {
+	if event.Op&BackendOpReconcileRootChange == 0 && event.Path != "" {
 		p.Add(event.Path)
 	}
 	return wasFullSync || !p.fullSync
@@ -371,9 +378,9 @@ func (p *pendingWatchBatch) merge(other *pendingWatchBatch) {
 		p.AddRename(rename)
 	}
 	for rename := range other.backendRenames {
-		p.AddBackendEvent(backendEvent{
+		p.AddBackendEvent(BackendEvent{
 			Path: rename.Path, Root: rename.Root,
-			Op: backendOpRename, ItemType: rename.ItemType,
+			Op: BackendOpRename, ItemType: rename.ItemType,
 		})
 	}
 	for root := range other.roots {
@@ -553,7 +560,7 @@ func (p *pendingWatchBatch) TakeWithRootAgents(
 	return WatchBatch{
 		Paths: paths, Renames: renames, ReconcileRoots: roots,
 		LostEvents: lostEvents, StartupCatchup: startupCatchup, Reasons: p.takeReasons(),
-		lifecycleTokens: tokens, preparedRecovery: prepared,
+		lifecycleTokens: tokens, PreparedBy: prepared,
 	}, true
 }
 
@@ -569,7 +576,10 @@ func (p *pendingWatchBatch) takeLifecycleTokens() []backendLifecycleToken {
 	return tokens
 }
 
-type watchEventSink struct {
+// EventSink holds the work a watcher has collected but not yet handed to its
+// callback. While a callback holds the engine lock, that callback can take
+// urgent paths from it; see LiveInboxFrom.
+type EventSink struct {
 	mu      sync.Mutex
 	pending *pendingWatchBatch
 	// retry holds failed work apart from pending so fresh events neither wait
@@ -584,12 +594,12 @@ type watchEventSink struct {
 	// only when the paths are due under its minimum interval, and any take of
 	// pending work clears it, so later paths wait for a new release.
 	liveReleased bool
-	flushLive    *flushLiveWork
+	flushLive    *FlushWork
 }
 
 // releaseLive lets the pass holding the engine lock take the pending
 // independent paths and wakes it. It reports whether any were pending.
-func (s *watchEventSink) releaseLive() bool {
+func (s *EventSink) releaseLive() bool {
 	s.mu.Lock()
 	s.absorbHandoff()
 	s.liveReleased = !s.pending.startupCatchup && len(s.pending.independentPaths()) > 0
@@ -602,15 +612,15 @@ func (s *watchEventSink) releaseLive() bool {
 }
 
 // revokeLive withdraws a release the pass did not use.
-func (s *watchEventSink) revokeLive() {
+func (s *EventSink) revokeLive() {
 	s.mu.Lock()
 	s.liveReleased = false
 	s.mu.Unlock()
 }
 
-// takeReleasedPaths takes the pending independent paths if the watcher
+// TakeReleasedPaths takes the pending independent paths if the watcher
 // released them, and consumes the release.
-func (s *watchEventSink) takeReleasedPaths() (WatchBatch, bool) {
+func (s *EventSink) TakeReleasedPaths() (WatchBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.liveReleased {
@@ -619,19 +629,42 @@ func (s *watchEventSink) takeReleasedPaths() (WatchBatch, bool) {
 	return s.takePathsOnlyLocked()
 }
 
-type flushLiveWork struct {
-	batch WatchBatch
-	done  chan error
+type liveInboxKey struct{}
+
+// LiveInboxFrom returns the watcher's pending work for the callback that ctx
+// belongs to, or nil when the callback may not take any.
+func LiveInboxFrom(ctx context.Context) *EventSink {
+	sink, _ := ctx.Value(liveInboxKey{}).(*EventSink)
+	return sink
 }
 
-func (s *watchEventSink) offerFlushLive(work *flushLiveWork) {
+// BindWake sets the function that wakes the pass holding the engine lock.
+func (s *EventSink) BindWake(wake func()) { s.liveWake.Store(&wake) }
+
+// signalLive wakes the pass holding the engine lock, if a callback bound one.
+func (s *EventSink) signalLive() {
+	if wake := s.liveWake.Load(); wake != nil {
+		(*wake)()
+	}
+}
+
+// FlushWork is a flush's batch for the pass holding the engine lock. The
+// pass sends the result on done.
+type FlushWork struct {
+	Batch WatchBatch
+	Done  chan error
+}
+
+// OfferFlush hands a flush to the pass holding the engine lock and wakes it.
+func (s *EventSink) OfferFlush(work *FlushWork) {
 	s.mu.Lock()
 	s.flushLive = work
 	s.mu.Unlock()
 	s.signalLive()
 }
 
-func (s *watchEventSink) takeFlushLive() *flushLiveWork {
+// TakeFlush takes the offered flush, or returns nil when there is none.
+func (s *EventSink) TakeFlush() *FlushWork {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	work := s.flushLive
@@ -642,7 +675,7 @@ func (s *watchEventSink) takeFlushLive() *flushLiveWork {
 // splitFlushPaths keeps paths overlapping ordered work in the flush batch.
 func splitFlushPaths(batch *WatchBatch) WatchBatch {
 	if batch.FullSync || batch.LostEvents || batch.StartupCatchup ||
-		batch.preparedRecovery != nil || len(batch.lifecycleTokens) > 0 {
+		batch.PreparedBy != nil || len(batch.lifecycleTokens) > 0 {
 		return WatchBatch{}
 	}
 	index := watchPathIndex{scopes: make(map[string]struct{}), ancestors: make(map[string]struct{})}
@@ -686,8 +719,10 @@ func (c *boundedCounter) Inc() { c.Add(1) }
 
 func (c *boundedCounter) Load() uint32 { return c.value.Load() }
 
-func newWatchEventSink(maxEntries, maxPathBytes int) *watchEventSink {
-	sink := &watchEventSink{
+// NewEventSink returns a sink that turns fine-grained work into a full sync
+// once it holds more than maxEntries strings or maxPathBytes bytes.
+func NewEventSink(maxEntries, maxPathBytes int) *EventSink {
+	sink := &EventSink{
 		pending: newPendingWatchBatch(maxEntries, maxPathBytes),
 		wake:    make(chan struct{}, 1),
 	}
@@ -696,13 +731,13 @@ func newWatchEventSink(maxEntries, maxPathBytes int) *watchEventSink {
 	return sink
 }
 
-func (s *watchEventSink) resetRetry() {
+func (s *EventSink) resetRetry() {
 	s.retry = newPendingWatchBatch(s.pending.maxEntries, s.pending.maxPathBytes)
 	s.retry.onOverflow = func(WatchBatchPromotionReason) { s.overflows.Inc() }
 }
 
-func (s *watchEventSink) TryAccumulate(
-	accumulate func(add func(backendEvent) bool) bool,
+func (s *EventSink) TryAccumulate(
+	accumulate func(add func(BackendEvent) bool) bool,
 ) bool {
 	batch := newPendingWatchBatch(s.pending.maxEntries, s.pending.maxPathBytes)
 	batch.onOverflow = func(WatchBatchPromotionReason) { s.overflows.Inc() }
@@ -717,14 +752,14 @@ func (s *watchEventSink) TryAccumulate(
 	return true
 }
 
-func (s *watchEventSink) Add(event backendEvent) {
+func (s *EventSink) Add(event BackendEvent) {
 	s.mu.Lock()
 	s.absorbHandoff()
 	s.pending.AddBackendEvent(event)
 	s.mu.Unlock()
 }
 
-func (s *watchEventSink) AddCreatedSubtreePath(path, root string) bool {
+func (s *EventSink) AddCreatedSubtreePath(path, root string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.absorbHandoff()
@@ -733,7 +768,7 @@ func (s *watchEventSink) AddCreatedSubtreePath(path, root string) bool {
 
 // RetainAuthoritative records a lifecycle-bearing full reconciliation through
 // the same lock-free bounded handoff used by native callbacks.
-func (s *watchEventSink) RetainAuthoritative(token backendLifecycleToken, reasons WatchSyncReasons) {
+func (s *EventSink) RetainAuthoritative(token backendLifecycleToken, reasons WatchSyncReasons) {
 	batch := newPendingWatchBatch(s.pending.maxEntries, s.pending.maxPathBytes)
 	batch.AddFullSync()
 	batch.reasons |= reasons
@@ -743,7 +778,7 @@ func (s *watchEventSink) RetainAuthoritative(token backendLifecycleToken, reason
 	s.signal()
 }
 
-func (s *watchEventSink) Empty() bool {
+func (s *EventSink) Empty() bool {
 	if s.handoff.Load() != nil {
 		return false
 	}
@@ -753,7 +788,7 @@ func (s *watchEventSink) Empty() bool {
 }
 
 // PendingEmpty reports whether fresh work, excluding retained retries, waits.
-func (s *watchEventSink) PendingEmpty() bool {
+func (s *EventSink) PendingEmpty() bool {
 	if s.handoff.Load() != nil {
 		return false
 	}
@@ -762,33 +797,33 @@ func (s *watchEventSink) PendingEmpty() bool {
 	return s.pending.Empty()
 }
 
-func (s *watchEventSink) RetryEmpty() bool {
+func (s *EventSink) RetryEmpty() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.retry.Empty()
 }
 
-func (s *watchEventSink) RetryNeedsReconciliation() bool {
+func (s *EventSink) RetryNeedsReconciliation() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.retry.fullSync || len(s.retry.roots) > 0
 }
 
 // Take drains fresh work together with any retained retry.
-func (s *watchEventSink) Take(
+func (s *EventSink) Take(
 	agentsForRoot func(string) []string,
 ) (WatchBatch, bool) {
 	return s.take(agentsForRoot, true)
 }
 
 // TakePending drains fresh work and leaves retained retries for their backoff.
-func (s *watchEventSink) TakePending(
+func (s *EventSink) TakePending(
 	agentsForRoot func(string) []string,
 ) (WatchBatch, bool) {
 	return s.take(agentsForRoot, false)
 }
 
-func (s *watchEventSink) take(
+func (s *EventSink) take(
 	agentsForRoot func(string) []string, includeRetry bool,
 ) (WatchBatch, bool) {
 	s.mu.Lock()
@@ -825,7 +860,7 @@ func visitWatchPathPrefixes(path string, visit func(string)) {
 	}
 	visit(path)
 	for i := range len(path) {
-		if !changedPathBoundary(path[i]) {
+		if !IsPathBoundary(path[i]) {
 			continue
 		}
 		prefix := path[:i]
@@ -887,20 +922,20 @@ func (p *pendingWatchBatch) independentPaths() []string {
 }
 
 // PathsOnlyPending reports whether independent fresh paths can run now.
-func (s *watchEventSink) PathsOnlyPending() bool {
+func (s *EventSink) PathsOnlyPending() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.absorbHandoff()
 	return !s.pending.startupCatchup && len(s.pending.independentPaths()) > 0
 }
 
-func (s *watchEventSink) TakePathsOnly() (WatchBatch, bool) {
+func (s *EventSink) TakePathsOnly() (WatchBatch, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.takePathsOnlyLocked()
 }
 
-func (s *watchEventSink) takePathsOnlyLocked() (WatchBatch, bool) {
+func (s *EventSink) takePathsOnlyLocked() (WatchBatch, bool) {
 	s.liveReleased = false
 	s.absorbHandoff()
 	p := s.pending
@@ -937,14 +972,14 @@ func (s *watchEventSink) takePathsOnlyLocked() (WatchBatch, bool) {
 }
 
 // RetainRetry keeps failed work in the retry slot until its backoff expires.
-func (s *watchEventSink) RetainRetry(retry WatchBatch) {
+func (s *EventSink) RetainRetry(retry WatchBatch) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.absorbHandoff()
 	retainWatchRetry(s.retry, retry)
 }
 
-func (s *watchEventSink) RetainRetryImmediate(retry WatchBatch) {
+func (s *EventSink) RetainRetryImmediate(retry WatchBatch) {
 	s.mu.Lock()
 	s.absorbHandoff()
 	retainWatchRetry(s.pending, retry)
@@ -958,7 +993,7 @@ func (s *watchEventSink) RetainRetryImmediate(retry WatchBatch) {
 	s.signal()
 }
 
-func (s *watchEventSink) MarkImmediate() {
+func (s *EventSink) MarkImmediate() {
 	s.mu.Lock()
 	s.absorbHandoff()
 	if !s.pending.Empty() {
@@ -970,7 +1005,7 @@ func (s *watchEventSink) MarkImmediate() {
 	s.mu.Unlock()
 }
 
-func (s *watchEventSink) publishHandoff(batch *pendingWatchBatch) {
+func (s *EventSink) publishHandoff(batch *pendingWatchBatch) {
 	for {
 		current := s.handoff.Load()
 		if current == nil {
@@ -995,7 +1030,7 @@ func (s *watchEventSink) publishHandoff(batch *pendingWatchBatch) {
 
 // absorbHandoff runs only while mu is held. Native callbacks never acquire mu:
 // they publish one independently bounded accumulator and return immediately.
-func (s *watchEventSink) absorbHandoff() bool {
+func (s *EventSink) absorbHandoff() bool {
 	batch := s.handoff.Swap(nil)
 	if batch == nil {
 		return false
@@ -1004,14 +1039,14 @@ func (s *watchEventSink) absorbHandoff() bool {
 	return true
 }
 
-func (s *watchEventSink) signal() {
+func (s *EventSink) signal() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
 }
 
-func (s *watchEventSink) immediatePending() bool {
+func (s *EventSink) immediatePending() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.absorbHandoff()
@@ -1027,8 +1062,8 @@ type Watcher struct {
 	onPollingRequired  func(PollingObligation) error
 	callbackCtx        context.Context
 	callbackCancel     context.CancelFunc
-	backend            watchBackend
-	eventSink          *watchEventSink
+	backend            Backend
+	eventSink          *EventSink
 	batchDelay         time.Duration
 	minInterval        time.Duration
 	intervalOverride   *IntervalOverride
@@ -1087,8 +1122,8 @@ func NewWatcherWithInterval(
 		minInterval,
 		onChange,
 		excludes,
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries,
+		DefaultMaxPathBytes,
 	)
 }
 
@@ -1103,9 +1138,9 @@ func NewWatcherWithCallback(
 	if err != nil {
 		return nil, err
 	}
-	return newWatcherWithBackendOptions(
+	return NewWatcherWithBackendOptions(
 		batchDelay, minInterval, onChange, backend,
-		defaultWatchBatchMaxEntries, defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries, DefaultMaxPathBytes,
 		options,
 	)
 }
@@ -1144,18 +1179,20 @@ func newWatcherWithLimits(
 
 func newWatcherWithBackend(
 	batchDelay, minInterval time.Duration,
-	onChange WatchCallback, backend watchBackend,
+	onChange WatchCallback, backend Backend,
 	maxEntries, maxPathBytes int,
 ) (*Watcher, error) {
-	return newWatcherWithBackendOptions(
+	return NewWatcherWithBackendOptions(
 		batchDelay, minInterval, onChange, backend, maxEntries, maxPathBytes,
 		WatcherOptions{},
 	)
 }
 
-func newWatcherWithBackendOptions(
+// NewWatcherWithBackendOptions creates a watcher on a given backend, so a
+// caller can drive it with its own events.
+func NewWatcherWithBackendOptions(
 	batchDelay, minInterval time.Duration,
-	onChange WatchCallback, backend watchBackend,
+	onChange WatchCallback, backend Backend,
 	maxEntries, maxPathBytes int,
 	options WatcherOptions,
 ) (*Watcher, error) {
@@ -1175,7 +1212,7 @@ func newWatcherWithBackendOptions(
 		callbackCtx:        callbackCtx,
 		callbackCancel:     callbackCancel,
 		backend:            backend,
-		eventSink:          newWatchEventSink(maxEntries, maxPathBytes),
+		eventSink:          NewEventSink(maxEntries, maxPathBytes),
 		batchDelay:         batchDelay,
 		minInterval:        minInterval,
 		intervalOverride:   options.MinIntervalOverride,
@@ -1788,8 +1825,8 @@ func (w *Watcher) loop() {
 					if !ok {
 						return
 					}
-					if event.Op != backendOpUnknown &&
-						(event.Path != "" || event.Op&backendOpFullSync != 0) {
+					if event.Op != BackendOpUnknown &&
+						(event.Path != "" || event.Op&BackendOpFullSync != 0) {
 						w.accumulateBackendEvent(event)
 					}
 				default:
@@ -1813,7 +1850,7 @@ func (w *Watcher) loop() {
 					} else {
 						done := make(chan error, 1)
 						flushDrainDone = done
-						w.eventSink.offerFlushLive(&flushLiveWork{batch: live, done: done})
+						w.eventSink.OfferFlush(&FlushWork{Batch: live, Done: done})
 					}
 				}
 			}
@@ -1825,8 +1862,8 @@ func (w *Watcher) loop() {
 			if !ok {
 				return
 			}
-			if event.Op == backendOpUnknown ||
-				(event.Path == "" && event.Op&backendOpFullSync == 0) {
+			if event.Op == BackendOpUnknown ||
+				(event.Path == "" && event.Op&BackendOpFullSync == 0) {
 				continue
 			}
 			if w.eventSink.PendingEmpty() {
@@ -1892,13 +1929,13 @@ func (w *Watcher) loop() {
 				flushErr = errors.Join(flushErr, result.err)
 			}
 			if flushDrainDone != nil {
-				if work := w.eventSink.takeFlushLive(); work != nil {
+				if work := w.eventSink.TakeFlush(); work != nil {
 					flushDrainDone = nil
 					if callbackBusy && liveBusy < maxLivePathHandoffs {
 						liveBusy++
-						startCallback(work.batch, true, false)
+						startCallback(work.Batch, true, false)
 					} else {
-						flushBatch.Paths = append(flushBatch.Paths, work.batch.Paths...)
+						flushBatch.Paths = append(flushBatch.Paths, work.Batch.Paths...)
 						flushHasBatch = true
 					}
 				}
@@ -1909,7 +1946,7 @@ func (w *Watcher) loop() {
 				log.Printf("watcher callback: %v", result.err)
 				wasEmpty := w.eventSink.PendingEmpty()
 				olderRetryWaiting := !w.eventSink.RetryEmpty()
-				deferOnly := callbackErrorDeferOnly(result.err)
+				deferOnly := IsDeferOnly(result.err)
 				if deferOnly {
 					// Discovery and root reconciliation completed cleanly; only
 					// individual deferred sources remain to retry. Acknowledge
@@ -1920,7 +1957,7 @@ func (w *Watcher) loop() {
 					}
 				}
 				retryRetained := false
-				if retry, ok := callbackRetryBatch(result.err); ok {
+				if retry, ok := RetryBatch(result.err); ok {
 					retry.Reasons |= result.batch.Reasons | watchReasonCallbackRetry
 					if !deferOnly {
 						retry.lifecycleTokens = append(
@@ -2026,10 +2063,10 @@ func (w *Watcher) loop() {
 	}
 }
 
-func (w *Watcher) accumulateBackendEvent(event backendEvent) {
+func (w *Watcher) accumulateBackendEvent(event BackendEvent) {
 	filter, enumerate := w.backend.(createdSubtreePathFilter)
-	if !enumerate || event.Op&backendOpCreate == 0 ||
-		event.Op&(backendOpRemove|backendOpRename) != 0 ||
+	if !enumerate || event.Op&BackendOpCreate == 0 ||
+		event.Op&(BackendOpRemove|BackendOpRename) != 0 ||
 		event.ItemType != backendItemDirectory ||
 		!filter.shouldEnumerateCreatedSubtree(event.Root, event.Path) {
 		w.eventSink.Add(event)
@@ -2082,17 +2119,14 @@ func (w *Watcher) accumulateBackendEvent(event backendEvent) {
 		return
 	}
 	if visitBudgetExceeded || err != nil {
-		w.eventSink.Add(backendEvent{
-			Path: root, Root: root, Op: backendOpReconcileRootChange,
+		w.eventSink.Add(BackendEvent{
+			Path: root, Root: root, Op: BackendOpReconcileRootChange,
 		})
 	}
 }
 
-func callbackErrorDeferOnly(err error) bool {
-	return watchBatchDeferOnlyError(err)
-}
-
-func callbackRetryBatch(err error) (WatchBatch, bool) {
+// RetryBatch returns the work that a callback error asks the watcher to retry.
+func RetryBatch(err error) (WatchBatch, bool) {
 	retryErr, hasRetryErr := errors.AsType[WatchRetryError](err)
 	if !hasRetryErr {
 		return WatchBatch{}, false
@@ -2111,13 +2145,13 @@ func callbackRetryBatch(err error) (WatchBatch, bool) {
 		Paths:          append([]string(nil), retry.Paths...),
 		ReconcileRoots: append([]string(nil), retry.ReconcileRoots...),
 		LostEvents:     retry.LostEvents, StartupCatchup: retry.StartupCatchup,
-		Reasons: retry.Reasons, preparedRecovery: retry.preparedRecovery,
+		Reasons: retry.Reasons, PreparedBy: retry.PreparedBy,
 	}, true
 }
 
 func retainWatchRetry(pending *pendingWatchBatch, retry WatchBatch) {
 	pending.reasons |= retry.Reasons
-	prepared := retry.preparedRecovery
+	prepared := retry.PreparedBy
 	if !pending.Empty() && pending.preparedRecovery != prepared {
 		prepared = nil
 	}
@@ -2175,4 +2209,10 @@ func watchItemType(itemType backendItemType) WatchItemType {
 	default:
 		return ItemIsUnknown
 	}
+}
+
+// IsPathBoundary reports whether b ends a path element. "#" separates a
+// container file from the session stored inside it.
+func IsPathBoundary(b byte) bool {
+	return b == byte(filepath.Separator) || b == '#'
 }

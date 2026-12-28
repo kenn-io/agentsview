@@ -82,11 +82,11 @@ runner noise and fail loudly:
   `TestWatcherSustainedWritesProgress`,
   `TestWatcherContinuesIntakeDuringCallback`, and
   `TestWatcherOverflowRunsFullSyncThenRetainsLaterBatch`
-  (`internal/sync/watcher_test.go`) — watcher callbacks remain throttled and
+  (`internal/filewatch/watcher_test.go`) — watcher callbacks remain throttled and
   serialized, sustained writes make progress, event intake continues during a
   sync, and an event storm becomes a bounded full rescan.
 - `TestDarwinWatcherNativeDropReconcilesOnlyThatRoot`
-  (`internal/sync/watcher_darwin_test.go`, macOS only) — a dropped FSEvents
+  (`internal/filewatch/watcher_darwin_test.go`, macOS only) — a dropped FSEvents
   batch, or a storm of them, on one root reconciles only that root. It
   registers no polling obligation, closes or recreates no stream, and every
   root keeps delivering native events. Event-dependent trust is revoked before

@@ -111,14 +111,10 @@ func (e *Engine) compareStoredSession(
 	}
 
 	tokenFPDiffers := messageTokenFingerprintTwin(msgs) != storedTokenFP
-	roleTimeFPDiffers :=
-		messageRoleTimeFingerprintTwin(msgs) != storedRoleTimeFP
-	contentFPDiffers :=
-		messageContentHashFingerprintTwin(msgs) != storedContentFP
-	flagsFPDiffers :=
-		messageFlagsFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedFlagsFP
-	toolFPDiffers :=
-		toolCallParseDiffFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedToolFP
+	roleTimeFPDiffers := messageRoleTimeFingerprintTwin(msgs) != storedRoleTimeFP
+	contentFPDiffers := messageContentHashFingerprintTwin(msgs) != storedContentFP
+	flagsFPDiffers := messageFlagsFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedFlagsFP
+	toolFPDiffers := toolCallParseDiffFingerprintTwin(e.parseDiffComparableMessages(msgs)) != storedToolFP
 	if tokenFPDiffers || roleTimeFPDiffers || contentFPDiffers ||
 		flagsFPDiffers || toolFPDiffers {
 		// Tier 2: load stored rows (with tool calls attached) and

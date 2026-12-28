@@ -1566,9 +1566,8 @@ func (e *Engine) processProviderFile(
 					retentionLease: lease,
 				}, true
 			}
-			omnigentContainerExists :=
-				omnigent.IsOmnigentContainerSource(source) &&
-					parser.IsRegularFile(providerDiscoveredPath(source))
+			omnigentContainerExists := omnigent.IsOmnigentContainerSource(source) &&
+				parser.IsRegularFile(providerDiscoveredPath(source))
 			sharedContainerExists := (file.Agent == parser.AgentTrae ||
 				file.Agent == parser.AgentCursorIDE ||
 				file.Agent == parser.AgentShelley ||

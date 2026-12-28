@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	agentsync "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -148,13 +149,13 @@ func TestUnwatchedPollFolderRelease(t *testing.T) {
 					func(run func()) { run() }, nil, time.Now, time.After,
 				)
 				t.Cleanup(coordinator.Stop)
-				obligation := agentsync.PollingObligation{
-					Key:           agentsync.FSNotifyFolderPollingPrefix + root + ":" + project,
-					Scopes:        []agentsync.PollingScope{{Agent: "claude", Root: project}},
-					ReleaseScopes: []agentsync.PollingScope{{Agent: "claude", Root: root}},
+				obligation := filewatch.PollingObligation{
+					Key:           filewatch.FSNotifyFolderPollingPrefix + root + ":" + project,
+					Scopes:        []filewatch.PollingScope{{Agent: "claude", Root: project}},
+					ReleaseScopes: []filewatch.PollingScope{{Agent: "claude", Root: root}},
 					Probe:         project,
 				}
-				add := func(obligation agentsync.PollingObligation) error {
+				add := func(obligation filewatch.PollingObligation) error {
 					return coordinator.AddObligation(syncObligationToPoller(obligation))
 				}
 				release := coordinator.RemoveObligation
@@ -242,13 +243,13 @@ func TestUnwatchedPollFolderRelease(t *testing.T) {
 					if tc.mirrorWatch {
 						options := archivePushWatchWatcherOptions(nil, coordinator)
 						add = func(obligation pollingObligation) error {
-							return options.OnPollingRequired(agentsync.PollingObligation{
+							return options.OnPollingRequired(filewatch.PollingObligation{
 								Key: obligation.Key, Probe: obligation.Probe,
-								Scopes: []agentsync.PollingScope{
+								Scopes: []filewatch.PollingScope{
 									{Agent: "claude", Root: obligation.Probe},
 									{Agent: "codex", Root: root},
 								},
-								ReleaseScopes: []agentsync.PollingScope{
+								ReleaseScopes: []filewatch.PollingScope{
 									{Agent: "claude", Root: root},
 									{Agent: "codex", Root: root},
 								},

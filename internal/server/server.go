@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/httputil"
@@ -152,7 +153,7 @@ type Server struct {
 	onDemandClosed        bool
 	sessions              service.SessionService
 	broadcaster           *Broadcaster
-	syncInterval          *sync.IntervalOverride
+	syncInterval          *filewatch.IntervalOverride
 	mux                   *http.ServeMux
 	api                   huma.API
 	httpSrv               *http.Server
@@ -622,7 +623,7 @@ func WithBroadcaster(b *Broadcaster) Option {
 // WithSyncIntervalOverride lets connected change-stream subscribers and open
 // web UIs shorten the minimum interval between watcher-triggered syncs that
 // share override.
-func WithSyncIntervalOverride(override *sync.IntervalOverride) Option {
+func WithSyncIntervalOverride(override *filewatch.IntervalOverride) Option {
 	return func(s *Server) { s.syncInterval = override }
 }
 

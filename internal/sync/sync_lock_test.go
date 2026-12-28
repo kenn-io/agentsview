@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestEngineSyncLockYieldWithoutWaitersKeepsLock(t *testing.T) {
@@ -40,7 +41,7 @@ func TestEngineSyncLockYieldHandsLockToBlockedWaiter(t *testing.T) {
 	assert.True(t, lock.yield(func() { order <- "before-release" }))
 	order <- "holder"
 	lock.Unlock()
-	requireReceiveWithin(t, waiterDone, 10*time.Second)
+	testutil.RequireReceiveWithin(t, waiterDone, 10*time.Second)
 
 	got := []string{<-order, <-order, <-order}
 	assert.Equal(t, []string{"before-release", "waiter", "holder"}, got)
@@ -74,7 +75,7 @@ func TestEngineSyncLockYieldAdmitsEveryCallerWaitingAtTheBoundary(t *testing.T) 
 	order <- "holder"
 	lock.Unlock()
 	for _, ch := range done {
-		requireReceiveWithin(t, ch, 10*time.Second)
+		testutil.RequireReceiveWithin(t, ch, 10*time.Second)
 	}
 
 	got := []string{<-order, <-order, <-order}
@@ -114,8 +115,8 @@ func TestEngineSyncLockOverlappingYieldsAllResume(t *testing.T) {
 	assert.True(t, lock.yield(nil))
 	order <- "A-group-2"
 	lock.Unlock()
-	requireReceiveWithin(t, passBDone, 10*time.Second)
-	requireReceiveWithin(t, syncDone, 10*time.Second)
+	testutil.RequireReceiveWithin(t, passBDone, 10*time.Second)
+	testutil.RequireReceiveWithin(t, syncDone, 10*time.Second)
 
 	got := make([]string, 0, 4)
 	for range 4 {
@@ -143,8 +144,8 @@ func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
 		waitFor(t, &lock, 1)
 		assert.False(t, lock.yieldLive(nil))
 		lock.Unlock()
-		requireReceiveWithin(t, entered, 10*time.Second)
-		requireReceiveWithin(t, done, 10*time.Second)
+		testutil.RequireReceiveWithin(t, entered, 10*time.Second)
+		testutil.RequireReceiveWithin(t, done, 10*time.Second)
 	})
 	t.Run("live-first", func(t *testing.T) {
 		var lock engineSyncLock
@@ -154,14 +155,14 @@ func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
 		done := make(chan struct{}, 2)
 		go func() { lock.LockLive(); order <- "live"; lock.Unlock(); done <- struct{}{} }()
 		waitFor(t, &lock, 1)
-		requireReceiveWithin(t, arrivals, 10*time.Second)
+		testutil.RequireReceiveWithin(t, arrivals, 10*time.Second)
 		go func() { lock.Lock(); order <- "maintenance"; lock.Unlock(); done <- struct{}{} }()
 		waitFor(t, &lock, 2)
 		require.True(t, lock.yieldLive(nil))
 		order <- "holder"
 		lock.Unlock()
-		requireReceiveWithin(t, done, 10*time.Second)
-		requireReceiveWithin(t, done, 10*time.Second)
+		testutil.RequireReceiveWithin(t, done, 10*time.Second)
+		testutil.RequireReceiveWithin(t, done, 10*time.Second)
 		assert.Equal(t, []string{"live", "holder", "maintenance"}, []string{<-order, <-order, <-order})
 	})
 	t.Run("live-waiters-before-ordinary", func(t *testing.T) {
@@ -178,7 +179,7 @@ func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
 		require.True(t, lock.liveWaiting())
 		lock.Unlock()
 		for range 3 {
-			requireReceiveWithin(t, done, 10*time.Second)
+			testutil.RequireReceiveWithin(t, done, 10*time.Second)
 		}
 		assert.Equal(t, []string{"live-a", "live-b", "maintenance"}, []string{<-order, <-order, <-order})
 	})
@@ -199,16 +200,16 @@ func TestEngineSyncLockLiveYieldAheadOfMaintenance(t *testing.T) {
 		waitFor(t, &lock, 1)
 		resumed := make(chan bool, 1)
 		go func() { resumed <- lock.yieldLive(nil) }()
-		requireReceiveWithin(t, holding, 10*time.Second)
+		testutil.RequireReceiveWithin(t, holding, 10*time.Second)
 		// The holder is suspended behind live-a; live-b arrives after it yielded.
 		go func() { lock.LockLive(); order <- "live-b"; lock.Unlock(); done <- struct{}{} }()
 		waitFor(t, &lock, 2)
 		close(release)
-		require.True(t, requireReceiveWithin(t, resumed, 10*time.Second))
+		require.True(t, testutil.RequireReceiveWithin(t, resumed, 10*time.Second))
 		order <- "holder"
 		lock.Unlock()
-		requireReceiveWithin(t, done, 10*time.Second)
-		requireReceiveWithin(t, done, 10*time.Second)
+		testutil.RequireReceiveWithin(t, done, 10*time.Second)
+		testutil.RequireReceiveWithin(t, done, 10*time.Second)
 		assert.Equal(t, []string{"live-a", "holder", "live-b"}, []string{<-order, <-order, <-order})
 	})
 }

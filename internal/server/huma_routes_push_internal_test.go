@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -701,7 +702,7 @@ func TestSyncThenRunForPushAppliesCurrentWatchBatchBeforeWork(t *testing.T) {
 	untouched := f.writeClaudeSession(t, "proj/untouched.jsonl", "must stay cold")
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
-	batch := syncpkg.WatchBatch{Paths: []string{changed}}
+	batch := filewatch.WatchBatch{Paths: []string{changed}}
 
 	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: &batch, recovery: nil}, nil, nil, func(forceFull bool) error {
 		assert.False(t, forceFull)
@@ -733,7 +734,7 @@ func TestSyncThenRunForPushStaleArchiveIgnoresBatchAndUsesWorker(t *testing.T) {
 	path := f.writeClaudeSession(t, "proj/changed.jsonl", "stale scoped push")
 	engine := f.srv.syncEngineForLocal(t.Context(), f.db)
 	t.Cleanup(engine.Close)
-	batch := syncpkg.WatchBatch{Paths: []string{path}}
+	batch := filewatch.WatchBatch{Paths: []string{path}}
 	workCalls := 0
 
 	err := f.srv.syncThenRunForPush(t.Context(), engine, f.db, pushSyncScope{full: false, batch: &batch, recovery: nil}, nil, nil, func(forceFull bool) error {
@@ -896,7 +897,7 @@ func TestValidatePushWatchScopeAcceptsConfiguredAndProviderWatchRoots(t *testing
 	}}
 
 	require.NoError(t, validatePushWatchScope(t.Context(), daemonPushRequest{
-		WatchBatch: &syncpkg.WatchBatch{Paths: []string{
+		WatchBatch: &filewatch.WatchBatch{Paths: []string{
 			filepath.Join(root, "2026", "session.jsonl"), index,
 		}},
 	}, cfg))
@@ -981,7 +982,7 @@ func TestValidatePushWatchScopeAcceptsAliasIndexWithoutEngine(t *testing.T) {
 		},
 	}
 	require.NoError(t, validatePushWatchScope(t.Context(), daemonPushRequest{
-		WatchBatch: &syncpkg.WatchBatch{Paths: []string{
+		WatchBatch: &filewatch.WatchBatch{Paths: []string{
 			filepath.Join(base, "profile", parser.CodexSessionIndexFilename),
 		}},
 	}, cfg))
@@ -1306,7 +1307,7 @@ func TestReplicaPushSkipsIfUnchangedOnlyForChangePushes(t *testing.T) {
 	}
 	for _, body := range []daemonPushRequest{
 		{Replica: target},
-		{Replica: target, WatchBatch: &syncpkg.WatchBatch{Paths: []string{changed}}},
+		{Replica: target, WatchBatch: &filewatch.WatchBatch{Paths: []string{changed}}},
 		{Replica: target, NoSourceSync: true},
 	} {
 		stream, err := f.srv.humaReplicaPush(t.Context(), replica, &daemonPushInput{Body: body})

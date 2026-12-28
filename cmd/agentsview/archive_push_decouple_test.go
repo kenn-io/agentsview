@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/storage"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -196,7 +197,7 @@ func TestLocalPushWatchOpensDispatchBeforeStartupPush(t *testing.T) {
 				// An authoritative batch syncs locally and returns without
 				// waiting for the push it queues.
 				require.NoError(t, h.watcherCallback()(
-					ctx, syncpkg.WatchBatch{FullSync: true},
+					ctx, filewatch.WatchBatch{FullSync: true},
 				))
 
 				h.retryAfterBackoff()
@@ -372,7 +373,7 @@ func TestArchiveSyncLaneQueuesPushOnlyAfterArchiveChanges(t *testing.T) {
 	lane.ready.Store(true)
 	newLoop := func() {
 		loop, ticker := newPushLoopWithLabel("test watch", time.Hour, time.Hour,
-			func(context.Context, pushReason, *syncpkg.WatchBatch) error { return nil })
+			func(context.Context, pushReason, *filewatch.WatchBatch) error { return nil })
 		t.Cleanup(ticker.Stop)
 		lane.loop = loop
 	}
@@ -433,7 +434,7 @@ func TestArchiveSyncLaneSyncsBeforeFinalPush(t *testing.T) {
 
 	var archived int
 	require.NoError(t, lane.push(t.Context(), reasonShutdown, nil, func(
-		ctx context.Context, _ pushReason, _ bool, _ *syncpkg.WatchBatch,
+		ctx context.Context, _ pushReason, _ bool, _ *filewatch.WatchBatch,
 	) error {
 		var err error
 		archived, err = database.CountSessionsForMirrorScope(ctx, nil, nil)
@@ -527,7 +528,7 @@ func TestArchiveSyncLaneSettlesBeforePush(t *testing.T) {
 	pushDone := make(chan error, 1)
 	go func() {
 		pushDone <- lane.push(t.Context(), reasonChange, nil, func(
-			context.Context, pushReason, bool, *syncpkg.WatchBatch,
+			context.Context, pushReason, bool, *filewatch.WatchBatch,
 		) error {
 			pushed.Store(true)
 			return nil
@@ -555,7 +556,7 @@ func TestArchiveSyncLaneKeepsFullUntilAPushReachesTheDestination(t *testing.T) {
 	push := func(results ...error) {
 		for _, result := range results {
 			err := lane.push(t.Context(), reasonChange, nil, func(
-				_ context.Context, _ pushReason, full bool, _ *syncpkg.WatchBatch,
+				_ context.Context, _ pushReason, full bool, _ *filewatch.WatchBatch,
 			) error {
 				fullArgs = append(fullArgs, full)
 				return result
@@ -593,8 +594,8 @@ func TestLocalPushWatchStopsWatcherBeforeFinalPush(t *testing.T) {
 	}}
 	backend.watchHooks = &archivePushWatchHooks{
 		startWatcher: func(
-			config.Config, *syncpkg.Engine, syncpkg.WatchCallback,
-			syncpkg.WatcherOptions,
+			config.Config, *syncpkg.Engine, filewatch.WatchCallback,
+			filewatch.WatcherOptions,
 		) (func(), func(), []string) {
 			return func() {
 				record("watcher stopped")
@@ -619,7 +620,7 @@ func TestLocalPushWatchStopsWatcherBeforeFinalPush(t *testing.T) {
 		},
 		newLoop: func(
 			label string, debounce, interval time.Duration,
-			push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+			push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 		) (*pushLoop, func()) {
 			loop, ticker := newPushLoopWithLabel(label, debounce, interval, push)
 			loop.onIdle = func() {

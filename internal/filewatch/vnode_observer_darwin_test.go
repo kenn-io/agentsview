@@ -1,6 +1,6 @@
 //go:build darwin && cgo
 
-package sync
+package filewatch
 
 import (
 	"fmt"

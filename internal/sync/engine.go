@@ -24,6 +24,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/lockctx"
@@ -379,7 +380,7 @@ type EngineConfig struct {
 	// aborted attempts leave it eligible for a later successful owner.
 	OnStartupReconciled func(SyncStats, error)
 	// OnRebuildDeferred schedules retry work after a rebuild or startup pass.
-	OnRebuildDeferred func(WatchBatch) bool
+	OnRebuildDeferred func(filewatch.WatchBatch) bool
 	// ProgressStallAfter controls when CurrentProgress marks an active pass as
 	// stalled. Zero uses the production default. Tests and embedders may use a
 	// shorter interval without changing the daemon-wide policy.
@@ -545,7 +546,7 @@ type Engine struct {
 	startupReconciledErr          error
 	startupCallbackOnce           gosync.Once
 	onStartupReconciled           func(SyncStats, error)
-	onRebuildDeferred             func(WatchBatch) bool
+	onRebuildDeferred             func(filewatch.WatchBatch) bool
 	// writeBatchOverride is a test seam for exercising reconciliation archive
 	// write failures after discovery and parse have succeeded.
 	writeBatchOverride func([]pendingWrite, syncWriteMode, bool) (int, int, int, int)
@@ -3209,7 +3210,7 @@ func (e *Engine) QueueWorkerRetries(stats *SyncStats, fileFailures bool) bool {
 		}
 	}
 	if len(batch.Paths) > reconciliationRetryPathLimit || reconciliationRetryPathBytes(batch.Paths) > reconciliationRetryPathByteLimit {
-		batch = WatchBatch{FullSync: true}
+		batch = filewatch.WatchBatch{FullSync: true}
 	}
 	if !e.onRebuildDeferred(batch) {
 		return false
@@ -5304,10 +5305,9 @@ func (e *Engine) reconcileWatchRootsStreamedLocked(
 			stats.RecordLinksUpdated(repaired)
 		}
 	}
-	canTombstoneCompletedScopes :=
-		retErr == nil &&
-			(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
-			(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
+	canTombstoneCompletedScopes := retErr == nil &&
+		(failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures()) &&
+		(stats.Failed == 0 || stats.OnlyFileFailures()) && !stats.Aborted
 	if failures > 0 || stats.Deferred > 0 || stats.OnlyFileFailures() {
 		retryPaths := append(append([]string(nil), stats.deferredRetryPaths...), stats.fileRetryPaths...)
 		overflow := stats.deferredRetryOverflow || stats.fileRetryOverflow ||

@@ -1,6 +1,6 @@
 //go:build !darwin
 
-package sync
+package filewatch
 
 import (
 	"context"
@@ -120,8 +120,8 @@ func newFSNotifyTestWatcher(t *testing.T, excludes []string) *Watcher {
 		time.Second,
 		func(context.Context, WatchBatch) error { return nil },
 		backend,
-		defaultWatchBatchMaxEntries,
-		defaultWatchBatchMaxPathBytes,
+		DefaultMaxEntries,
+		DefaultMaxPathBytes,
 	)
 	require.NoError(t, err)
 	w.Start()

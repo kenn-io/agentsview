@@ -5,7 +5,7 @@
 // its own event reader and can close a descriptor twice, which breaks
 // whatever reused that descriptor number (fsnotify issue #788).
 
-package sync
+package filewatch
 
 import (
 	"errors"
@@ -33,7 +33,7 @@ type fsnotifyBackend struct {
 	watchOps          fsnotifyWatchOps
 	walkDir           func(string, fs.WalkDirFunc) error
 	queue             *nativeEventQueue
-	events            chan backendEvent
+	events            chan BackendEvent
 	errors            chan error
 	excludes          []string
 	roots             []string
@@ -212,7 +212,7 @@ func newFSNotifyBackend(excludes []string) (*fsnotifyBackend, error) {
 		watchOps:        bufferedFSNotifyWatchOps{Watcher: watcher},
 		walkDir:         filepath.WalkDir,
 		queue:           newNativeEventQueue(nativeEventQueueLimit),
-		events:          make(chan backendEvent),
+		events:          make(chan BackendEvent),
 		errors:          make(chan error, 1),
 		excludes:        normalizeExcludePatterns(excludes),
 		watchOwners:     make(map[string]map[string]struct{}),
@@ -227,7 +227,7 @@ func newFSNotifyBackend(excludes []string) (*fsnotifyBackend, error) {
 	}, nil
 }
 
-func (b *fsnotifyBackend) Events() <-chan backendEvent { return b.events }
+func (b *fsnotifyBackend) Events() <-chan BackendEvent { return b.events }
 func (b *fsnotifyBackend) Errors() <-chan error        { return b.errors }
 
 func (b *fsnotifyBackend) AddRecursive(root string, budget int) (result RecursiveWatchResult) {
@@ -602,7 +602,7 @@ func (b *fsnotifyBackend) forwardNativeError(err error) bool {
 		b.requireRuntimePolling(b.recursiveRootsSnapshot())
 		b.reinstallShallowWatches()
 		select {
-		case b.events <- backendEvent{Op: backendOpFullSync, Reasons: watchReasonBackendEventLoss}:
+		case b.events <- BackendEvent{Op: BackendOpFullSync, Reasons: watchReasonBackendEventLoss}:
 			return true
 		case <-b.stop:
 			return false
@@ -629,10 +629,10 @@ func (b *fsnotifyBackend) finish() {
 	})
 }
 
-func (b *fsnotifyBackend) translateEvent(event fsnotify.Event) (backendEvent, bool) {
+func (b *fsnotifyBackend) translateEvent(event fsnotify.Event) (BackendEvent, bool) {
 	op := translateFSNotifyOp(event.Op)
-	if op == backendOpUnknown {
-		return backendEvent{}, false
+	if op == BackendOpUnknown {
+		return BackendEvent{}, false
 	}
 	// fsnotify still reports changes to files below a watched directory even
 	// when the file matched an exclusion during directory registration. Ignore
@@ -641,27 +641,27 @@ func (b *fsnotifyBackend) translateEvent(event fsnotify.Event) (backendEvent, bo
 	// lock. A depth limit drops directories below the plan, but a file
 	// directly inside a watched directory stays visible after it is removed.
 	if b.shouldDropEvent(event.Name) {
-		return backendEvent{}, false
+		return BackendEvent{}, false
 	}
 
 	itemType := backendItemUnknown
-	if op&(backendOpRemove|backendOpRename) != 0 {
+	if op&(BackendOpRemove|BackendOpRename) != 0 {
 		removed, lostRoots := b.forgetRemovedSubtree(event.Name)
 		if removed {
 			itemType = backendItemDirectory
 		}
 		b.requireRuntimePolling(lostRoots)
 	}
-	if op&backendOpCreate != 0 {
+	if op&BackendOpCreate != 0 {
 		var excluded bool
 		itemType, excluded = b.watchCreatedPath(event.Name)
 		if excluded {
-			return backendEvent{}, false
+			return BackendEvent{}, false
 		}
 	}
 	root, _ := b.mostSpecificContainingRoot(event.Name)
 
-	return backendEvent{
+	return BackendEvent{
 		Path:     filepath.Clean(event.Name),
 		Root:     root,
 		Op:       op,
@@ -669,19 +669,19 @@ func (b *fsnotifyBackend) translateEvent(event fsnotify.Event) (backendEvent, bo
 	}, true
 }
 
-func translateFSNotifyOp(op fsnotify.Op) backendOp {
-	var translated backendOp
+func translateFSNotifyOp(op fsnotify.Op) BackendOp {
+	var translated BackendOp
 	if op&fsnotify.Create != 0 {
-		translated |= backendOpCreate
+		translated |= BackendOpCreate
 	}
 	if op&fsnotify.Write != 0 {
-		translated |= backendOpWrite
+		translated |= BackendOpWrite
 	}
 	if op&fsnotify.Remove != 0 {
-		translated |= backendOpRemove
+		translated |= BackendOpRemove
 	}
 	if op&fsnotify.Rename != 0 {
-		translated |= backendOpRename
+		translated |= BackendOpRename
 	}
 	return translated
 }

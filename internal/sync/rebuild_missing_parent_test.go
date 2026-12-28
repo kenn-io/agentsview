@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -45,15 +46,15 @@ func TestRebuildKeepsHealthyHistoryWhenCodexParentIsMissing(t *testing.T) {
 		testjsonl.CodexMsgJSON("assistant", "healthy answer", timestamp),
 	)), 0o600))
 	database := openTestDB(t)
-	var retry WatchBatch
-	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, OnRebuildDeferred: func(batch WatchBatch) bool { retry = batch; return true }})
+	var retry filewatch.WatchBatch
+	engine := NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, OnRebuildDeferred: func(batch filewatch.WatchBatch) bool { retry = batch; return true }})
 	t.Cleanup(engine.Close)
 	initial := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, initial.Deferred)
 	require.NoError(t, database.SetSessionDataVersion(t.Context(), "codex:"+child, 17))
 	require.NoError(t, os.Remove(parentPath))
 	engine.Close()
-	engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, OnRebuildDeferred: func(batch WatchBatch) bool { retry = batch; return true }})
+	engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "local", DisableFilesystemProjectDiscovery: true, OnRebuildDeferred: func(batch filewatch.WatchBatch) bool { retry = batch; return true }})
 	t.Cleanup(engine.Close)
 	partialCtx, cancel := context.WithCancel(t.Context())
 	partial := engine.ResyncAll(partialCtx, func(p Progress) {
@@ -316,7 +317,7 @@ func TestStartupWithMissingParentReportsRetryingCompletion(t *testing.T) {
 			path := writeOrphanCodexFork(t, root,
 				"cccccccc-cccc-4ccc-8ccc-cccccccccccc", "dddddddd-dddd-4ddd-8ddd-dddddddddddd")
 			var reconciled SyncStats
-			var retry WatchBatch
+			var retry filewatch.WatchBatch
 			cfg := EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
 				Machine:   "local", DisableFilesystemProjectDiscovery: true,
@@ -330,7 +331,7 @@ func TestStartupWithMissingParentReportsRetryingCompletion(t *testing.T) {
 				},
 			}
 			if queued {
-				cfg.OnRebuildDeferred = func(batch WatchBatch) bool { retry = batch; return true }
+				cfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { retry = batch; return true }
 			}
 			engine := NewEngine(t.Context(), openTestDB(t), cfg)
 			t.Cleanup(engine.Close)

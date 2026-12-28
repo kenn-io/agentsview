@@ -19,8 +19,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/server"
-	"go.kenn.io/agentsview/internal/sync"
 )
 
 type changeStreamUsageWire struct {
@@ -694,7 +694,7 @@ func TestChangeStreamWakesWithoutEventCoalescing(t *testing.T) {
 
 func TestChangeStreamShortensSyncIntervalWhileConnected(t *testing.T) {
 	t.Parallel()
-	override := &sync.IntervalOverride{}
+	override := &filewatch.IntervalOverride{}
 	te := setupWithServerOpts(t,
 		[]server.Option{server.WithSyncIntervalOverride(override)},
 		func(c *config.Config) { c.SyncInterval = 5 * time.Second },

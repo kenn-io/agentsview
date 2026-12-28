@@ -8,12 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/rawupload"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestAntigravityCLIWorkerWALUpdatesOneSource(t *testing.T) {
@@ -34,11 +34,11 @@ func TestAntigravityCLIWorkerWALUpdatesOneSource(t *testing.T) {
 	capturer := rawcapture.New(store)
 	transport := newBackfillCustody(t)
 	worker := NewWorker([]parser.Provider{provider}, capturer, NewAuditor(store, capturer, 16), rawupload.New(store, transport, "device-a"))
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{primary + "-wal"}}))
+	require.NoError(t, worker.HandleBatch(t.Context(), filewatch.WatchBatch{Paths: []string{primary + "-wal"}}))
 	assert.Equal(t, 1, transport.commitCalls)
 	_, err = writer.ExecContext(t.Context(), `INSERT INTO items VALUES ('second')`)
 	require.NoError(t, err)
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{primary + "-wal"}}))
+	require.NoError(t, worker.HandleBatch(t.Context(), filewatch.WatchBatch{Paths: []string{primary + "-wal"}}))
 	assert.Equal(t, 2, transport.commitCalls)
 }
 
@@ -88,10 +88,10 @@ func TestAntigravityCLIWorkerDefersSharedFiles(t *testing.T) {
 	auditor := NewAuditor(store, capturer, 128)
 	t.Cleanup(auditor.Close)
 	worker := NewWorker([]parser.Provider{provider}, capturer, auditor, rawupload.New(store, transport, "device-a"))
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{primary}}))
+	require.NoError(t, worker.HandleBatch(t.Context(), filewatch.WatchBatch{Paths: []string{primary}}))
 	require.Equal(t, 1, transport.commitCalls)
 	require.NoError(t, os.WriteFile(history, []byte(`{"conversationId":"11111111-2222-3333-4444-555555555551","display":"second","timestamp":2}`+"\n"), 0o600))
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{history}}))
+	require.NoError(t, worker.HandleBatch(t.Context(), filewatch.WatchBatch{Paths: []string{history}}))
 	assert.Equal(t, 1, transport.commitCalls)
 	require.NoError(t, worker.AuditAll(t.Context()))
 	assert.Equal(t, 2, transport.commitCalls)

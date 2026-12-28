@@ -9,6 +9,7 @@ import (
 	gosync "sync"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 )
@@ -433,7 +434,7 @@ func (e *Engine) isSettledUnresolvedCodexForkOnlyError(err error) bool {
 		if next == nil {
 			continue
 		}
-		if _, isApply := next.(interface{ WatchRetryBatch() WatchBatch }); isApply {
+		if _, isApply := next.(interface{ WatchRetryBatch() filewatch.WatchBatch }); isApply {
 			deferOnly, ok := next.(interface{ ReconciliationRetryDeferOnly() bool })
 			if !ok || !deferOnly.ReconciliationRetryDeferOnly() {
 				return false

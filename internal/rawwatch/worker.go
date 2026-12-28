@@ -9,11 +9,11 @@ import (
 	"strings"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/rawcapture"
 	"go.kenn.io/agentsview/internal/rawupload"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 // ErrFullSyncIncomplete keeps a full-sync marker retryable when outbox
@@ -113,7 +113,7 @@ func (w *Worker) recordAuditResultLocked(provider parser.AgentType, result Audit
 // uncertain or removal-shaped batches to bounded audit, then drains uploads.
 func (w *Worker) HandleBatch(
 	ctx context.Context,
-	batch syncpkg.WatchBatch,
+	batch filewatch.WatchBatch,
 ) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
