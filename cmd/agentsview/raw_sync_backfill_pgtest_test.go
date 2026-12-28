@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -113,7 +114,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	assert.Equal(t, sourceBefore, mustReadRawSyncTestFile(t, claudePath))
 	assert.Equal(t, archiveBefore, mustReadRawSyncTestFile(t, archivePath), "backfill must leave the archive unchanged")
 
-	checkpoint, err := rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+	checkpoint, err := rawcheckpoint.Open(t.Context(), rawsynccmd.RawSyncCheckpointPath(dataDir))
 	require.NoError(t, err)
 	roots, err := checkpoint.BackfillRoots(t.Context(), "migration-a", parser.AgentClaude)
 	require.NoError(t, err)
@@ -196,7 +197,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	)
 	require.Error(t, err)
 	assert.True(t, cli.IsSilentExit(err))
-	interrupted := decodeRawSyncBackfillProgress(t, output)
+	interrupted := clitest.DecodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "receipt-a", interrupted.RunID)
 	assert.Equal(t, int64(1), interrupted.Captured)
 	assert.Zero(t, interrupted.Acknowledged)
@@ -205,7 +206,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	assert.False(t, interrupted.Complete)
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Equal(t, 2, manifests, "custody committed before its response was interrupted")
-	checkpoint, err = rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+	checkpoint, err = rawcheckpoint.Open(t.Context(), rawsynccmd.RawSyncCheckpointPath(dataDir))
 	require.NoError(t, err)
 	member, found, err = checkpoint.BackfillSource(t.Context(), "receipt-a", rawcheckpoint.SourceIdentity{
 		Provider: parser.AgentClaude, ConfiguredRootID: roots[0].ID,
@@ -215,7 +216,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	require.True(t, found)
 	assert.Empty(t, member.Receipt, "an interrupted response cannot acknowledge local custody")
 	require.NoError(t, checkpoint.Close())
-	makeRawSyncBackfillRetryDue(t, rawSyncCheckpointPath(dataDir))
+	makeRawSyncBackfillRetryDue(t, rawsynccmd.RawSyncCheckpointPath(dataDir))
 
 	output, err = clitest.ExecuteCommand(
 		newRootCommand(), "source", "raw", "backfill", "--run-id", "receipt-a",
@@ -225,7 +226,7 @@ func TestRawSyncBackfillCommandCommitsOnceAndReusesHistoricalProof(t *testing.T)
 	assert.JSONEq(t, `{"run_id":"receipt-a","discovery":"sealed","captured":1,"acknowledged":1,"pending":0,"watermark":1,"failures":{},"complete":true}`, output)
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Equal(t, 2, manifests, "receipt retry must replay the committed generation")
-	checkpoint, err = rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+	checkpoint, err = rawcheckpoint.Open(t.Context(), rawsynccmd.RawSyncCheckpointPath(dataDir))
 	require.NoError(t, err)
 	member, found, err = checkpoint.BackfillSource(t.Context(), "receipt-a", rawcheckpoint.SourceIdentity{
 		Provider: parser.AgentClaude, ConfiguredRootID: roots[0].ID,
@@ -312,7 +313,7 @@ func TestRawSyncBackfillCommandRefusesChecksumFailure(t *testing.T) {
 
 	require.Error(t, err)
 	assert.True(t, cli.IsSilentExit(err))
-	progress := decodeRawSyncBackfillProgress(t, output)
+	progress := clitest.DecodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "checksum-a", progress.RunID)
 	assert.Equal(t, int64(1), progress.Captured)
 	assert.Zero(t, progress.Acknowledged)
@@ -324,7 +325,7 @@ func TestRawSyncBackfillCommandRefusesChecksumFailure(t *testing.T) {
 	require.NoError(t, admin.QueryRowContext(t.Context(), `SELECT count(*) FROM raw_manifests WHERE tenant_id=$1`, "tenant-runtime").Scan(&manifests))
 	assert.Zero(t, manifests, "checksum refusal must not commit a manifest")
 
-	checkpoint, err := rawcheckpoint.Open(t.Context(), rawSyncCheckpointPath(dataDir))
+	checkpoint, err := rawcheckpoint.Open(t.Context(), rawsynccmd.RawSyncCheckpointPath(dataDir))
 	require.NoError(t, err)
 	roots, err := checkpoint.BackfillRoots(t.Context(), "checksum-a", parser.AgentClaude)
 	require.NoError(t, err)

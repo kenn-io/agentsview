@@ -1,4 +1,4 @@
-package main
+package rawsynccmd
 
 import (
 	"bytes"
@@ -146,7 +146,7 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			require.NoError(t, err)
 			root := tc.root(t, base)
 			cfg := loadHermesRootConfig(t, root)
-			backfill := rawSyncBackfillConfig{
+			backfill := RawSyncBackfillConfig{
 				RunID: "skipped", DeviceID: "device-a", Server: "https://sync.example.test",
 				Providers: []string{"hermes"}, Format: "json", BatchSize: defaultRawSyncBackfillBatch,
 			}
@@ -179,7 +179,7 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
 			require.NoError(t, store.SetDevice(t.Context(), "device-a"))
-			providers, _, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+			providers, _, err := RawSyncProvidersAndRoots(t.Context(), cfg)
 			require.NoError(t, err)
 			capturer := rawcapture.New(store)
 			// Registered after the store, so the bounded discovery scan stops

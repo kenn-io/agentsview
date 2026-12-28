@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/cli/recallcmd"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
@@ -628,7 +629,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		query.SeedPricing(ctx, database, engine)
 	}
 	rawSyncBoard := rawwatch.NewStatusBoard(cfg.RawSyncUploadEnabled())
-	var rawSyncRunner *daemonRawSync
+	var rawSyncRunner *rawsynccmd.DaemonRawSync
 	if cfg.RawSyncUploadEnabled() {
 		switch {
 		case archiveOnly:
@@ -636,7 +637,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		case cfg.NoSync:
 			rawSyncBoard.SetState(rawwatch.StateOffNoSync, "raw sync upload is off because --no-sync is set")
 		default:
-			rawSyncRunner = newDaemonRawSync(cfg, rawSyncBoard, idleTracker)
+			rawSyncRunner = rawsynccmd.NewDaemonRawSync(cfg, rawSyncBoard, idleTracker)
 			defer rawSyncRunner.Stop()
 			if ingestion != nil {
 				ingestion.rawSync = rawSyncRunner
@@ -2241,7 +2242,7 @@ func startFileWatcher(
 	for _, root := range roots {
 		registeredRoots = append(registeredRoots, root.registeredRoot())
 	}
-	results := watcher.RegisterRoots(registeredRoots, recursiveWatchBudget)
+	results := watcher.RegisterRoots(registeredRoots, syncutil.RecursiveWatchBudget)
 	unwatchedDirs = accountRegisteredWatchRoots(unwatchedDirs, roots, results)
 	for i, r := range roots {
 		result := results[i]

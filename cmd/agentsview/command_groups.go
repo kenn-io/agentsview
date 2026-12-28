@@ -6,6 +6,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/cli/vectors"
 )
 
@@ -24,7 +25,7 @@ func commandMoves() []commandMove {
 		{"sync", "source sync", newSyncCommand, "agentsview source sync --full"},
 		{"import", "source import", newImportCommand, "agentsview source import --type chatgpt export.json\nagentsview source import --type claude-ai --sync"},
 		{"chrome", "source chrome", newChromeCommand, "agentsview source chrome setup"},
-		{"raw-sync", "source raw", newRawSyncCommand, "agentsview source raw status"},
+		{"raw-sync", "source raw", rawsynccmd.NewRawSyncCommand, "agentsview source raw status"},
 		{"projects", "project list", query.NewProjectsCommand, "agentsview project list --json"},
 		{"health", "session health", query.NewSessionHealthCommand, "agentsview session health --limit 10 --json"},
 		{"prune", "session prune", newPruneCommand, "agentsview session prune --project scratch --dry-run"},

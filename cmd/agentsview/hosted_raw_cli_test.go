@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/exportcmd"
 	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/cli/recallcmd"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
@@ -461,7 +462,7 @@ func TestHostedRawSyncStatusCoverageWarningsAndBackfillConfigErrors(t *testing.T
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte(configBody), 0o600))
 
 		var out bytes.Buffer
-		require.NoError(t, runRawSyncStatus(t.Context(), &out))
+		require.NoError(t, rawsynccmd.RunRawSyncStatus(t.Context(), &out))
 		var status struct {
 			UnsupportedEnabledProviders []string `json:"unsupported_enabled_providers"`
 		}
@@ -471,7 +472,7 @@ func TestHostedRawSyncStatusCoverageWarningsAndBackfillConfigErrors(t *testing.T
 		// Without gaps, key is omitted.
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("claude_project_dirs = []\n"), 0o600))
 		out.Reset()
-		require.NoError(t, runRawSyncStatus(t.Context(), &out))
+		require.NoError(t, rawsynccmd.RunRawSyncStatus(t.Context(), &out))
 		assert.NotContains(t, out.String(), "unsupported_enabled_providers")
 	})
 
@@ -490,12 +491,12 @@ func TestHostedRawSyncStatusCoverageWarningsAndBackfillConfigErrors(t *testing.T
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "not-a-bool")
 
 		var out bytes.Buffer
-		err := runRawSyncBackfill(t.Context(), &out, rawSyncBackfillConfig{}, "")
+		err := rawsynccmd.RunRawSyncBackfill(t.Context(), &out, rawsynccmd.RawSyncBackfillConfig{}, "")
 		require.ErrorIs(t, err, config.ErrRawSyncHostedEnv)
 
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "")
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[raw_sync]\nhostd = true\n"), 0o600))
-		err = runRawSyncBackfill(t.Context(), &out, rawSyncBackfillConfig{}, "")
+		err = rawsynccmd.RunRawSyncBackfill(t.Context(), &out, rawsynccmd.RawSyncBackfillConfig{}, "")
 		require.ErrorIs(t, err, config.ErrRawSyncConfig)
 	})
 }

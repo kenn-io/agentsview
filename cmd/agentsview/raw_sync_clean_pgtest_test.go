@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/postgres"
 )
 
@@ -61,7 +62,7 @@ func TestRawSyncCleanUploadsCommand(t *testing.T) {
 	output, err := clitest.ExecuteCommand(newRootCommand(), "source", "raw", "clean-uploads")
 
 	require.NoError(t, err)
-	assert.Equal(t, rawSyncCleanUploadsCompletion+"\n", output)
+	assert.Equal(t, rawsynccmd.RawSyncCleanUploadsCompletion+"\n", output)
 	assertRawSyncCleanUploadAbsent(t, pg, dueID)
 	assertRawSyncCleanUploadAbsent(t, pg, terminalID)
 
@@ -96,7 +97,7 @@ func TestRawSyncCleanUploadsFailures(t *testing.T) {
 	require.Error(t, err)
 	assert.Empty(t, output)
 	assert.Contains(t, err.Error(), "raw upload spool")
-	assert.NotContains(t, err.Error(), rawSyncCleanUploadsCompletion)
+	assert.NotContains(t, err.Error(), rawsynccmd.RawSyncCleanUploadsCompletion)
 }
 
 func TestRawSyncCleanUploadsRequiresWritableSchema(t *testing.T) {

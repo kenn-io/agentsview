@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/querytest"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
 	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -521,7 +522,7 @@ func TestArchiveSourceDirectSyncAndWorkerRebuild(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4, stats.Synced, "the command result includes attached history")
 	// The actual raw capture audit queues only the three local sources.
-	providers, _, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	providers, _, err := rawsynccmd.RawSyncProvidersAndRoots(t.Context(), cfg)
 	require.NoError(t, err)
 	checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
 	require.NoError(t, err)
