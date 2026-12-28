@@ -153,6 +153,7 @@ func TestSessionModelFilterSeeksDeferredModelIndex(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, rows.Close()) }()
 	plan := strings.Join(coretest.ExplainQueryPlanDetails(t, rows), "\n")
+	require.NoError(t, rows.Err())
 	require.Contains(t, plan, "SEARCH m USING INDEX idx_messages_model_session (model=? AND session_id=?)", plan)
 }
 
