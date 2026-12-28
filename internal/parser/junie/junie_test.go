@@ -840,17 +840,18 @@ func TestJunieIncompleteIndexDoesNotReplaceCachedSnapshot(t *testing.T) {
 
 func TestJunieRelevanceWithoutBaselineSkipsIndexRead(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	index := filepath.Join(root, "index.jsonl")
-	provider, ok := newTestProvider(parser.AgentJunie, parser.ProviderConfig{Roots: []string{root}})
-	require.True(t, ok)
-	req := parser.ChangedPathRequest{Path: index, WatchRoot: root}
 	for _, tc := range []struct{ name, contents string }{
 		{"partial write would fail parsing", `{"sessionId":`},
 		{"empty index may have removed metadata", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			index := filepath.Join(root, "index.jsonl")
 			require.NoError(t, os.WriteFile(index, []byte(tc.contents), 0o600))
+			provider, ok := newTestProvider(parser.AgentJunie, parser.ProviderConfig{Roots: []string{root}})
+			require.True(t, ok)
+			req := parser.ChangedPathRequest{Path: index, WatchRoot: root}
 			relevance, err := parser.ResolveChangedPathRelevance(t.Context(), provider, req)
 			require.NoError(t, err)
 			assert.Equal(t, parser.ChangedPathUnclassified, relevance)
