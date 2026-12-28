@@ -149,10 +149,12 @@ func TestOpenSQLiteReadOnlySharedMemory(t *testing.T) {
 	require.NoError(t, writer.Close())
 
 	t.Run("clean close", func(t *testing.T) {
+		t.Parallel()
 		readWALMessages(t, live)
 		assertSharedMemoryUnchanged(t, live)
 	})
 	t.Run("uncheckpointed WAL", func(t *testing.T) {
+		t.Parallel()
 		assertSharedMemoryUnchanged(t, copied)
 		require.NoError(t, os.Remove(copied+"-shm"))
 		readWALMessages(t, copied)
