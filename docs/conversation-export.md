@@ -474,13 +474,32 @@ on each live summary, in first-touch order. The `session` command accepts the
 same flags. A subagent's work appears on its own summary, not its parent's. For
 example, a session that works in `app`, then `lib`, then `app` again lists `app`
 and `lib` once each. A session with no recorded touches lists `[]`. Claude Code
-and Codex record tool working directories and explicit file paths as evidence.
-References omit local paths and remote root keys. Match repositories by
-`identity.key`, which matches `project.identity.key` for the same repository.
-Locally recorded repository references have empty `project_key`,
-`worktree.relationship`, and `checkout.state` fields. A checkpoint made without
-`--repositories` restarts the tool journal whenever the flag is enabled again.
-Keep `--repositories` unchanged when continuing a cursor.
+and Codex record tool working directories, explicit file paths, and paths in
+shell commands as evidence. References omit local paths and remote root keys.
+Match repositories by `identity.key`, which matches `project.identity.key` for
+the same repository. Locally recorded repository references have empty
+`project_key`, `worktree.relationship`, and `checkout.state` fields. A
+checkpoint made without `--repositories` restarts the tool journal whenever the
+flag is enabled again. Keep `--repositories` unchanged when continuing a cursor.
+
+For Claude Code and Codex, a session that starts in `app` and runs
+`cd ../payments && cat main.go` or `git -C ../payments log` also lists
+`payments`:
+
+- Repositories found only in shell commands come after all others.
+- A path counts even if the command only mentions it, as in
+  `echo ../payments/main.go`.
+- Commands that name only the session's starting repository add nothing;
+  `project` already identifies it.
+- AgentsView reads the command text without running it. It misses paths built
+  from variables or command output, files a script opens itself, and bare
+  names such as `ls payments`. It also misses relative paths that depend on a
+  `cd` in an earlier tool call.
+- Sessions imported through artifact folder sync omit repositories found only in
+  shell commands. Export those sessions on the computer where they ran.
+
+An empty or short list therefore does not prove that a session stayed out of a
+repository.
 
 The replay can carry the same summary revision a consumer already saved,
 including one read with the `session` command. When revisions match, apply the
