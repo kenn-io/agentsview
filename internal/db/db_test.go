@@ -346,9 +346,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	// Backfill tests seed a few batches of sessions, so keep batches small.
-	usageCacheBackfillBatchSize = 16
-	// Keep the limits that tests cross with real rows and bytes small as well.
+	// Keep the limit that tests cross with real bytes small.
 	walJournalSizeLimitBytes = 4 << 20
 	var err error
 	testDBFixtureTempDir, err = os.MkdirTemp("", "agentsview-db-fixtures-*")
