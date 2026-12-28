@@ -435,12 +435,12 @@ directory, AgentsView does not find it. Names take precedence in this order:
 2. A non-blank database title.
 3. A file-side name, with a sidecar title ahead of an in-chat rename.
 
-Renames appear at the next sync pass: a watched change in any agent root, a
-manual `agentsview source sync`, or startup. For these two roots, blank database
-titles or read errors preserve the archived name. A missing database, schema, or
-session row falls back to non-empty file-side names, while an empty file-side
-name preserves the archived title. Other Qoder roots use file-side names and
-clear the archived title when empty.
+Renames appear at the next sync pass: a watched change to session data in any
+agent root, a manual `agentsview source sync`, or startup. For these two roots,
+blank database titles or read errors preserve the archived name. A missing
+database, schema, or session row falls back to non-empty file-side names, while
+an empty file-side name preserves the archived title. Other Qoder roots use
+file-side names and clear the archived title when empty.
 
 When a session has a native resume target, the sidebar also shows a direct
 native session link so supported agents can reopen their own session instead of

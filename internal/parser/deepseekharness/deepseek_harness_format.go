@@ -732,9 +732,12 @@ func expandDeepSeekHarnessPackedRow(
 				chunk["name"] = name
 			}
 		}
-		encoded, _ := json.Marshal(map[string]any{
+		encoded, err := json.Marshal(map[string]any{
 			"turn": turn, "step": step, "chunk": chunk,
 		})
+		if err != nil {
+			return nil, fmt.Errorf("encode unpacked chunk: %w", err)
+		}
 		events = append(events, deepSeekHarnessEvent{
 			Type: "assistant/chunk", Seq: seq0 + int64(i),
 			Time: timestamp, Data: encoded,

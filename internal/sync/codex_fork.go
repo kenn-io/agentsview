@@ -82,9 +82,9 @@ func (e *Engine) reconcileCodexFork(ctx context.Context, c ingest.Candidate, sta
 	if err != nil {
 		return c, nil, nil, err
 	}
-	// Resolved full parses are authoritative unless an earlier retry retained
-	// history. In that common case, never hydrate archived tool payloads.
-	retainMessages := !info.Resolved || (previous != nil && previous.PreserveHistory)
+	// A resolved parse can still be empty. Reconcile saved messages against
+	// the parent replay even when the new file contains only metadata.
+	retainMessages := !info.Resolved || len(c.Messages) == 0 || (previous != nil && previous.PreserveHistory)
 	retainedEvents, err := reader.GetUsageEvents(ctx, priorID)
 	if err != nil {
 		return c, nil, nil, err

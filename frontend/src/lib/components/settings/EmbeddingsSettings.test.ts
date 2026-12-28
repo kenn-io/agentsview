@@ -10,6 +10,7 @@ import type {
   VectorBuildStatus,
 } from "../../api/generated/index";
 import { ApiError } from "../../api/runtime.js";
+import { searchStore } from "../../stores/search.svelte.js";
 import { setLocale } from "../../i18n/index.js";
 
 vi.mock("../../api/runtime.js", async (importOriginal) => {
@@ -27,6 +28,7 @@ vi.mock("../../api/generated/index", async (importOriginal) => {
       getApiV1EmbeddingsStatus: vi.fn(),
       getApiV1EmbeddingsGenerations: vi.fn(),
       postApiV1EmbeddingsSetup: vi.fn(),
+      deleteApiV1EmbeddingsSetup: vi.fn(),
       postApiV1EmbeddingsBuild: vi.fn(),
     },
   };
@@ -36,6 +38,7 @@ const embeddingsService = EmbeddingsService as unknown as {
   getApiV1EmbeddingsStatus: ReturnType<typeof vi.fn>;
   getApiV1EmbeddingsGenerations: ReturnType<typeof vi.fn>;
   postApiV1EmbeddingsSetup: ReturnType<typeof vi.fn>;
+  deleteApiV1EmbeddingsSetup: ReturnType<typeof vi.fn>;
   postApiV1EmbeddingsBuild: ReturnType<typeof vi.fn>;
 };
 
@@ -85,6 +88,7 @@ describe("EmbeddingsSettings", () => {
     embeddingsService.getApiV1EmbeddingsStatus.mockReset();
     embeddingsService.getApiV1EmbeddingsGenerations.mockReset();
     embeddingsService.postApiV1EmbeddingsSetup.mockReset();
+    embeddingsService.deleteApiV1EmbeddingsSetup.mockReset();
     embeddingsService.postApiV1EmbeddingsBuild.mockReset();
     embeddingsService.getApiV1EmbeddingsGenerations.mockResolvedValue({
       generations: [BUILDING_GENERATION],
@@ -662,6 +666,104 @@ describe("EmbeddingsSettings", () => {
       expect(document.body.textContent).toContain("Retry build");
     } finally {
       dismissFlash();
+      unmount(component);
+    }
+  });
+
+  function turnOffButton(): HTMLButtonElement | undefined {
+    return [...document.body.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Turn off",
+    );
+  }
+
+  const onSetup = { ...runningStatus(0).setup!, can_turn_off: true };
+  const idle = (setup: Partial<typeof onSetup> = {}) =>
+    runningStatus(0, { running: false, setup: { ...onSetup, ...setup } });
+
+  it.each([
+    ["on", idle(), true],
+    ["indexing", runningStatus(10, { setup: onSetup }), true],
+    ["failed start", idle({ action: "turn-on", error: "download interrupted" }), true],
+    ["installing", runningStatus(0, { setup: { ...onSetup, installing: true } }), false],
+    ["not allowed", idle({ can_turn_off: false }), false],
+  ])("offers Turn off when %s: %#", async (_name, current, offered) => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(current);
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      expect(turnOffButton() !== undefined).toBe(offered);
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it("turns off with one request and returns to Off", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(
+      runningStatus(10, { setup: onSetup }),
+    );
+    let finish!: () => void;
+    embeddingsService.deleteApiV1EmbeddingsSetup.mockReturnValue(
+      new Promise<void>((resolve) => (finish = resolve)),
+    );
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      turnOffButton()!.click();
+      await settle();
+      expect(turnOffButton()!.disabled).toBe(true);
+      turnOffButton()!.click();
+      expect(embeddingsService.deleteApiV1EmbeddingsSetup).toHaveBeenCalledTimes(1);
+      embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(
+        idle({ enabled: false, action: "turn-on", can_turn_off: false }),
+      );
+      finish();
+      await settle();
+      expect(turnOffButton()).toBeUndefined();
+      const row = document.body.querySelector(".kit-search-by-meaning")!;
+      expect(row.textContent).toContain("Turn on");
+      expect(document.body.textContent).not.toContain("test-embed-model");
+    } finally {
+      unmount(component);
+    }
+  });
+
+  it.each([
+    ["semantic", "fulltext"],
+    ["hybrid", "hybrid"],
+  ] as const)("leaves %s search on %s after Turn off", async (before, after) => {
+    searchStore.setMode(before);
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(idle());
+    embeddingsService.deleteApiV1EmbeddingsSetup.mockResolvedValue(undefined);
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      turnOffButton()!.click();
+      await settle();
+      expect(searchStore.mode).toBe(after);
+    } finally {
+      searchStore.setMode("fulltext");
+      unmount(component);
+    }
+  });
+
+  it("shows why Turn off failed and stays On", async () => {
+    embeddingsService.getApiV1EmbeddingsStatus.mockResolvedValue(idle());
+    embeddingsService.deleteApiV1EmbeddingsSetup.mockRejectedValue(
+      new ApiError(500, "config file is read-only"),
+    );
+    const component = mount(EmbeddingsSettings, { target: document.body });
+    try {
+      await settle();
+      turnOffButton()!.click();
+      await settle();
+      expect(document.body.querySelector('[role="alert"]')?.textContent).toContain(
+        "config file is read-only",
+      );
+      expect(turnOffButton()!.disabled).toBe(false);
+      expect(document.body.querySelector(".kit-search-by-meaning")?.textContent).toMatch(
+        /Search by meaning\s+On\s*$/,
+      );
+    } finally {
       unmount(component);
     }
   });

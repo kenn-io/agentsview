@@ -14,6 +14,7 @@ import (
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 // ForgeDBFilename is the Forge session store filename inside its data dir.
@@ -198,6 +199,7 @@ func buildForgeSession(
 		realUserCount int
 		firstMsg      string
 		cwd           string
+		usageErr      error
 	)
 
 	messagesRoot.ForEach(func(_, item gjson.Result) bool {
@@ -210,7 +212,11 @@ func buildForgeSession(
 			role := strings.ToLower(textMsg.Get("role").Str)
 			model := textMsg.Get("model").Str
 			ts := parser.ParseTimestamp(textMsg.Get("timestamp").Str)
-			usageRaw, ctxTokens, outTokens, hasCtx, hasOut := forgeUsageJSON(item.Get("usage"))
+			usageRaw, ctxTokens, outTokens, hasCtx, hasOut, err := forgeUsageJSON(item.Get("usage"))
+			if err != nil {
+				usageErr = err
+				return false
+			}
 
 			switch role {
 			case "system":
@@ -307,7 +313,6 @@ func buildForgeSession(
 				return true
 			}
 			content := forgeToolOutputText(toolMsg.Get("output"))
-			quoted, _ := json.Marshal(content)
 			messages = append(messages, parser.ParsedMessage{
 				Ordinal:       ordinal,
 				Role:          parser.RoleUser,
@@ -316,13 +321,16 @@ func buildForgeSession(
 				ToolResults: []parser.ParsedToolResult{{
 					ToolUseID:     callID,
 					ContentLength: len(content),
-					ContentRaw:    string(quoted),
+					ContentRaw:    stringutil.QuoteJSON(content),
 				}},
 			})
 			ordinal++
 		}
 		return true
 	})
+	if usageErr != nil {
+		return nil, nil, usageErr
+	}
 
 	if len(messages) == 0 {
 		return nil, nil, nil
@@ -433,14 +441,14 @@ func collectForgeToolCalls(toolCalls gjson.Result) []parser.ParsedToolCall {
 	return parsed
 }
 
-func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool) {
+func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool, error) {
 	prompt := usage.Get("prompt_tokens.actual")
 	completion := usage.Get("completion_tokens.actual")
 	cached := usage.Get("cached_tokens.actual")
 
 	hasContext := prompt.Exists() || cached.Exists()
 	if !hasContext && !completion.Exists() {
-		return nil, 0, 0, false, false
+		return nil, 0, 0, false, false, nil
 	}
 
 	contextTokens := int(prompt.Int())
@@ -457,8 +465,11 @@ func forgeUsageJSON(usage gjson.Result) ([]byte, int, int, bool, bool) {
 	if completion.Exists() {
 		payload["output_tokens"] = int(completion.Int())
 	}
-	raw, _ := json.Marshal(payload, json.Deterministic(true))
-	return raw, contextTokens, int(completion.Int()), hasContext, completion.Exists()
+	raw, err := json.Marshal(payload, json.Deterministic(true))
+	if err != nil {
+		return nil, 0, 0, false, false, fmt.Errorf("encode forge token usage: %w", err)
+	}
+	return raw, contextTokens, int(completion.Int()), hasContext, completion.Exists(), nil
 }
 
 func applyForgeMetrics(sess *parser.ParsedSession, metricsRaw string) {

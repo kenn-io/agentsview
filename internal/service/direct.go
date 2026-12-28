@@ -1752,7 +1752,14 @@ func (b *directBackend) ListRecallEntries(
 		var cursor *RecallListCursor
 		if f.Cursor != "" {
 			decoded, err := DecodeRecallListCursor(f.Cursor)
-			if err != nil || decoded.FilterHash != RecallListFilterHash(query) {
+			if err != nil {
+				return nil, db.ErrInvalidRecallQuery
+			}
+			filterHash, err := RecallListFilterHash(query)
+			if err != nil {
+				return nil, err
+			}
+			if decoded.FilterHash != filterHash {
 				return nil, db.ErrInvalidRecallQuery
 			}
 			cursor = &decoded
