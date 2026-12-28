@@ -159,7 +159,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentPrimeAgent}, ScopedDataVersionProviders(263, 264))
 	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(265, 266))
 	assert.ElementsMatch(t, parser.CodexFormatAgents(), ScopedDataVersionProviders(269, 270))
-	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(287, 288))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(288, 289))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(196, 197))
 	assert.Contains(t, ScopedDataVersionProviders(197, 198), parser.AgentInterpreter, "every provider on the Codex parser reparses launched runs")
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentClaude, parser.AgentCodex}, ScopedDataVersionProviders(201, 202))
@@ -200,6 +200,7 @@ func TestScopedDataVersionProviders(t *testing.T) {
 	assert.Equal(t, []parser.AgentType{parser.AgentQwenPaw}, ScopedDataVersionProviders(277, 278))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentCrush, parser.AgentDeepSeekHarness}, ScopedDataVersionProviders(281, 282))
 	assert.ElementsMatch(t, []parser.AgentType{parser.AgentHermes, parser.AgentAugureDesktop}, ScopedDataVersionProviders(284, 285))
+	assert.ElementsMatch(t, []parser.AgentType{parser.AgentForge, parser.AgentDeepSeekTUI}, ScopedDataVersionProviders(287, 288))
 	assert.ElementsMatch(t, []parser.AgentType{
 		parser.AgentQwen, parser.AgentPi, parser.AgentOMP, parser.AgentOMO, parser.AgentStepCode, parser.AgentDirectAPI, parser.AgentPrimeAgent,
 		parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentGemini, parser.AgentGptme, parser.AgentKiro, parser.AgentOpenHands,

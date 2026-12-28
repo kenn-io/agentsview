@@ -223,6 +223,19 @@ func buildForgeSession(
 				if content == "" {
 					return true
 				}
+				if isForgeSummary(content, textMsg) {
+					msg := parser.CompactBoundary(content, ts)
+					msg.Ordinal = ordinal
+					msg.Role = parser.RoleSystem
+					msg.Model = model
+					// The usage adds up the replaced messages, so its input is
+					// not the size of any context.
+					msg.TokenUsage, msg.OutputTokens, msg.HasOutputTokens = usageRaw, outTokens, hasOut
+					msg.TokenPresenceKnown = hasCtx || hasOut
+					messages = append(messages, msg)
+					ordinal++
+					return true
+				}
 				if firstMsg == "" {
 					firstMsg = parser.Truncate(strings.ReplaceAll(content, "\n", " "), 300)
 				}
@@ -358,6 +371,19 @@ func buildForgeSession(
 		parser.AccumulateMessageTokenUsage(sess, messages)
 	}
 	return sess, messages, nil
+}
+
+// isForgeSummary reports whether a user message is the summary that Forge
+// puts in place of the messages it compacted. Forge stores no flag for it; a
+// typed prompt always has raw_content. The text comes from
+// templates/forge-partial-summary-frame.md, which said "summary" instead of
+// "summary frames" before 2025-11-07. Checked in the source, not in a real
+// database:
+// https://github.com/tailcallhq/forgecode/blob/c5698103bce973d1c569ae905bca6f34ba85c1d0/crates/forge_app/src/compact.rs#L58-L176
+func isForgeSummary(content string, textMsg gjson.Result) bool {
+	return !textMsg.Get("raw_content").Exists() &&
+		(strings.HasPrefix(content, "Use the following summary frames as the authoritative reference") ||
+			strings.HasPrefix(content, "Use the following summary as the authoritative reference"))
 }
 
 func collectForgeReasoning(details gjson.Result) string {

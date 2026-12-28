@@ -41,7 +41,7 @@ type OpenCodeSessionMeta struct {
 	// still changes it. Empty when the container has no composite support.
 	ChildDigest string
 	// WatermarkOnly reports that FileMtime is only the session-row watermark
-	// (session and project time_updated, no child tables) and ChildDigest is
+	// (session.time_updated, no child tables) and ChildDigest is
 	// deliberately unresolved. Changed-path listings use this bounded form so
 	// a watcher event does not scan every child row in the container; the
 	// engine skips such a source when its stored composite watermark already
@@ -143,18 +143,15 @@ func ListOpenCodeSessionWatermarkMeta(
 }
 
 // ForEachOpenCodeSessionWatermarkMeta streams session rows carrying only the
-// session-row watermark: MAX(session.time_updated, project.time_updated),
+// session-row watermark: session.time_updated,
 // touching no child tables. A watcher event on a shared container must not
 // pay a whole-archive child scan to find the one session that changed, so
 // changed-path classification lists sessions through this bounded form and
 // leaves the full composite and child digest to the indexed per-session
 // lookup, which the engine runs only for sessions it cannot skip against
-// their stored watermark. What this signal cannot see — a child-only write
-// that leaves the session and project rows untouched, wherever its
-// timestamps land relative to the stored composite — is a known, deliberate
-// deferral reconciled by the next full-discovery pass, which still carries
-// the complete child digest (see the change-detection entry in
-// docs/internal/session-format-sources.md). Legacy containers without
+// their stored watermark. A child edit or project rename that leaves the
+// session row untouched waits for a complete check (see the change-detection
+// entry in docs/internal/session-format-sources.md). Legacy containers without
 // composite support keep the full listing; their conservative
 // container-size fingerprint must not be bypassed by a watermark-only skip.
 //
@@ -196,11 +193,7 @@ func ForEachOpenCodeSessionWatermarkMeta(
 	var queries []string
 	for _, table := range tables {
 		from := openCodeSessionFrom(table, idle, migration)
-		query := "SELECT s.id, s.time_updated FROM " + from + " s"
-		if composite {
-			query = "SELECT s.id, " + openCodeSessionRowWatermarkExpr +
-				" FROM " + from + " s" + openCodeSessionCompositeMtimeJoins
-		}
+		query := "SELECT s.id, " + openCodeSessionRowWatermarkExpr + " FROM " + from + " s"
 
 		if table == "session" && len(tables) == 2 {
 			query += " WHERE NOT EXISTS (SELECT 1 FROM session_v2 WHERE id = s.id)"
@@ -436,8 +429,7 @@ func openCodeSessionWatermark(ctx context.Context,
 			}
 		}
 		query = "SELECT " + watermark +
-			" FROM " + from + " s" + openCodeSessionCompositeMtimeJoins +
-			" WHERE s.id = ?"
+			" FROM " + from + " s WHERE s.id = ?"
 	}
 	var watermark int64
 	if err := db.QueryRowContext(ctx, query, sessionID).Scan(&watermark); err != nil {
@@ -456,8 +448,9 @@ func openCodeSessionWatermark(ctx context.Context,
 // watermark. Each component covers a change the others cannot:
 //
 //   - watermark: an edit or insert that advances a timestamp
-//   - session/project times: a metadata update, including a worktree rename,
+//   - session time: a metadata update, such as a title change,
 //     that lands below an already-higher child watermark
+//   - project worktree: a folder change without a session update
 //   - counts: a deletion, which never moves a MAX
 //   - child identity: every ordered (id, time_updated) pair, hashed. Reduced
 //     aggregates are not collision-resistant — swapping a non-boundary row for
@@ -480,7 +473,7 @@ type openCodeChildAggregate struct {
 }
 
 // The field layout is load-bearing beyond equality comparison:
-// OpenCodeChildDigestMetadataWatermarkNS recovers the session/project times
+// OpenCodeChildDigestMetadataWatermarkNS recovers the session time
 // from a stored digest by position. Any layout change must bump the prefix
 // version so stale digests fail that parse (and the equality gate) instead
 // of yielding wrong fields.
@@ -504,12 +497,12 @@ func (a openCodeChildAggregate) digest(composite bool) string {
 
 const openCodeChildDigestPrefix = "opencode-child:v1:"
 
-// OpenCodeChildDigestMetadataWatermarkNS recovers the session/project
-// metadata watermark (nanoseconds) embedded in a stored child digest. The
+// OpenCodeChildDigestMetadataWatermarkNS reads the session time in nanoseconds.
+// Older digests also include the project time; new ones store zero there. The
 // watermark filter compares the live session-row watermark like-for-like
 // against this value: the stored composite MTimeNS may be dominated by a
 // newer child timestamp, and comparing the session-row watermark against
-// that composite would hide a metadata update (title, directory, worktree)
+// that composite would hide a metadata update (title or directory)
 // whose stamp lands below it. Returns false for any other hash shape —
 // legacy fingerprints, storage fingerprints, future digest versions — which
 // callers treat as "compare against the composite instead", the
@@ -523,7 +516,7 @@ func OpenCodeChildDigestMetadataWatermarkNS(hash string) (int64, bool) {
 	if len(fields) != 6 {
 		return 0, false
 	}
-	// Validate every numeric field, not just the two consumed: a digest with
+	// Validate every numeric field, not just the session time: a digest with
 	// any malformed component is not a digest this version wrote, and the
 	// caller's composite fallback is the safe answer for it.
 	for _, field := range fields[:5] {
@@ -532,8 +525,7 @@ func OpenCodeChildDigestMetadataWatermarkNS(hash string) (int64, bool) {
 		}
 	}
 	sessionTime, _ := strconv.ParseInt(fields[1], 10, 64)
-	projectTime, _ := strconv.ParseInt(fields[2], 10, 64)
-	return max(sessionTime, projectTime) * 1_000_000, true
+	return sessionTime * 1_000_000, true
 }
 
 // parseOpenCodeDBSession parses a single session by ID from the
@@ -899,12 +891,9 @@ func openCodeSessionHasDirectoryCached(ctx context.Context,
 // SQLite-backed OpenCode container. Every session in a root shares one
 // physical opencode.db, so the container file's own size and mtime move
 // whenever any single session is written and cannot discriminate between
-// sessions. These four columns can:
+// sessions. These three columns can:
 //
 //   - session.time_updated  — the session row itself
-//   - project.time_updated  — the owning project (worktree renames re-resolve
-//     every session in that project, which is the correct scope; verified on a
-//     production container that this does not track ordinary session activity)
 //   - max(message.time_updated) / max(part.time_updated) — child content,
 //     including in-place edits that leave time_created untouched
 //
@@ -913,7 +902,6 @@ func openCodeSessionHasDirectoryCached(ctx context.Context,
 // The streaming form groups the child tables once for the whole container, so
 // listing every session costs a single pass over each child table.
 const openCodeCompositeMtimeExpr = `MAX(s.time_updated,
-		COALESCE(pr.time_updated, 0),
 		COALESCE(m.mx, 0),
 		COALESCE(p.mx, 0))`
 
@@ -934,24 +922,28 @@ const openCodeCompositeMtimeJoins = `
 		GROUP BY session_id
 	) p ON p.session_id = s.id`
 
+// OpenCode updates project.time_updated on launch. Keep its digest slot
+// zero for compatibility and hash the worktree with the message identity
+// so a complete pass still detects project moves.
+//
 // openCodeCompositeCountsExpr yields the child row counts that make the
 // signal deletion-sensitive. A MAX over timestamps cannot see a delete: on a
-// real container the session or project row usually already holds the higher
+// real container the session row may already hold the higher
 // value, so removing a message or part leaves the max untouched and the
 // session would look fresh with the deleted content still archived.
 const openCodeCompositeCountsExpr = `s.time_updated,
-	COALESCE(pr.time_updated, 0),
+	0,
 	COALESCE(m.n, 0), COALESCE(p.n, 0),
-	COALESCE(m.ident, ''), COALESCE(p.ident, '')`
+	COALESCE(m.ident, '') || '|' || COALESCE(pr.worktree, ''), COALESCE(p.ident, '')`
 
 const openCodeSessionCompositeCountsExpr = `
 	s.time_updated,
-	COALESCE(pr.time_updated, 0),
+	0,
 	(SELECT COUNT(*) FROM message WHERE session_id = s.id),
 	(SELECT COUNT(*) FROM part WHERE session_id = s.id),
 	(SELECT COALESCE(group_concat(id || ':' || time_updated), '')
 	 FROM (SELECT id, time_updated FROM message
-	       WHERE session_id = s.id ORDER BY id)),
+	       WHERE session_id = s.id ORDER BY id)) || '|' || COALESCE(pr.worktree, ''),
 	(SELECT COALESCE(group_concat(id || ':' || time_updated), '')
 	 FROM (SELECT id, time_updated FROM part
 	       WHERE session_id = s.id ORDER BY id))`
@@ -963,7 +955,6 @@ const openCodeSessionCompositeCountsExpr = `
 // session_id ride the message/part session_id indexes instead, which is the
 // difference between an index seek and an archive-wide scan on every call.
 const openCodeSessionCompositeMtimeExpr = `MAX(s.time_updated,
-		COALESCE(pr.time_updated, 0),
 		COALESCE((
 			SELECT MAX(time_updated) FROM message WHERE session_id = s.id
 		), 0),
@@ -974,13 +965,8 @@ const openCodeSessionCompositeMtimeExpr = `MAX(s.time_updated,
 const openCodeSessionCompositeMtimeJoins = `
 	LEFT JOIN project pr ON pr.id = s.project_id`
 
-// openCodeSessionRowWatermarkExpr is the bounded change signal used by
-// watermark-only changed-path listings: the session and project rows alone,
-// no child aggregation. The session table holds one small row per session, so
-// listing every session through this costs a scan of the session and project
-// tables only — bounded by session count, never by message/part volume.
-const openCodeSessionRowWatermarkExpr = `MAX(s.time_updated,
-		COALESCE(pr.time_updated, 0))`
+// Watcher listings read only session rows, regardless of transcript size.
+const openCodeSessionRowWatermarkExpr = `s.time_updated`
 
 // openCodeCompositeMtimeSupportedCached reports whether this container's schema
 // carries every column openCodeCompositeMtimeExpr needs. Older OpenCode-family
@@ -1018,16 +1004,18 @@ func openCodeCompositeMtimeSupportedCached(ctx context.Context,
 }
 
 func openCodeSupportsCompositeMtime(ctx context.Context, db *sql.DB) (bool, error) {
+	hasWorktree, err := openCodeTableHasColumn(ctx, db, "project", "worktree")
+	if err != nil || !hasWorktree {
+		return false, err
+	}
 	hasV2, err := openCodeTableHasColumn(ctx, db, "session_v2", "id")
 	if err != nil {
 		return false, err
 	}
 	if hasV2 {
-		for _, table := range []string{"session_message", "project"} {
-			has, err := openCodeTableHasColumn(ctx, db, table, "time_updated")
-			if err != nil || !has {
-				return false, err
-			}
+		has, err := openCodeTableHasColumn(ctx, db, "session_message", "time_updated")
+		if err != nil || !has {
+			return false, err
 		}
 		indexed, err := openCodeTableIndexesColumn(ctx, db, "session_message", "session_id")
 		if err != nil || !indexed {
@@ -1039,22 +1027,16 @@ func openCodeSupportsCompositeMtime(ctx context.Context, db *sql.DB) (bool, erro
 		}
 	}
 
-	for _, probe := range []struct{ table, column string }{
-		{"message", "time_updated"},
-		{"part", "time_updated"},
-		{"project", "time_updated"},
-	} {
-		has, err := openCodeTableHasColumn(ctx, db, probe.table, probe.column)
-		if err != nil || !has {
-			return false, err
-		}
-	}
 	// The per-session lookups are correlated aggregates keyed on session_id.
 	// SQLite does not index a foreign key automatically, so without a
 	// session_id index each one degrades to a full child-table scan — and one
 	// of these backs the session watcher's 1.5s poll. Fall back to the
 	// session-only mtime rather than put an archive scan on that path.
 	for _, table := range []string{"message", "part"} {
+		has, err := openCodeTableHasColumn(ctx, db, table, "time_updated")
+		if err != nil || !has {
+			return false, err
+		}
 		indexed, err := openCodeTableIndexesColumn(ctx, db, table, "session_id")
 		if err != nil || !indexed {
 			return false, err
