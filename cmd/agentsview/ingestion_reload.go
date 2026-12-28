@@ -969,6 +969,10 @@ func (d *daemonIngestion) syncWatchBatch(
 		batch.StartupCatchup = true
 	}
 	d.mu.Unlock()
+	// A read can touch SQLite shared memory. Don't make a full sync yield to its own reads.
+	if !completesStartupCatchup && watchBatchIsAffirmativelyNonData(ctx, d.Config(), batch) {
+		return nil
+	}
 	done, ok := d.idleTracker.BeginWork()
 	if !ok {
 		return context.Canceled

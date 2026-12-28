@@ -57,7 +57,8 @@ type processResult struct {
 	// source no longer exists inside a still-present shared container
 	// (e.g. a Windsurf conversation deleted from state.vscdb). They must
 	// be marked source-missing, never routed through DeleteParserExcludedSessions.
-	sourceMissingMembers []sourceMissingMember
+	sourceMissingMembers  []sourceMissingMember
+	emptySharedTranscript bool
 	// sessionErrs carries per-session parse failures from the
 	// shared-db fan-out loops. Normal sync logs and skips these;
 	// parse-diff (forceParse) surfaces them as DiffParseError report
@@ -1533,6 +1534,7 @@ func (e *Engine) processProviderFile(
 		emptyPlaceholderSessionIDs := append([]string(nil), outcome.EmptyPlaceholderSessionIDs...)
 		preservedSessionIDs := providerPreservedSessionIDs(provider, source)
 		var missingMembers []sourceMissingMember
+		emptySharedTranscript := false
 		if file.Agent == parser.AgentKiro &&
 			kiro.KiroSQLiteSourcePresent(source) &&
 			outcome.ResultSetComplete && len(outcome.SourceErrors) == 0 {
@@ -1568,11 +1570,13 @@ func (e *Engine) processProviderFile(
 			}
 			omnigentContainerExists := omnigent.IsOmnigentContainerSource(source) &&
 				parser.IsRegularFile(providerDiscoveredPath(source))
-			sharedContainerExists := (file.Agent == parser.AgentTrae ||
+			sharedTranscript := file.Agent == parser.AgentAider || file.Agent == parser.AgentVSCopilot
+			sharedContainerExists := (sharedTranscript || file.Agent == parser.AgentTrae ||
 				file.Agent == parser.AgentCursorIDE ||
 				file.Agent == parser.AgentShelley ||
 				file.Agent == parser.AgentZed) &&
 				parser.IsRegularFile(providerDiscoveredPath(source))
+			emptySharedTranscript = sharedTranscript && sharedContainerExists
 			sourceFileMissing := false
 			if statPath := validatedProviderSourceStatPath(file.Path); statPath != "" {
 				_, statErr := e.lstatSource(statPath)
@@ -1603,6 +1607,7 @@ func (e *Engine) processProviderFile(
 			emptyPlaceholderSessionIDs: emptyPlaceholderSessionIDs,
 			preservedSessionIDs:        preservedSessionIDs,
 			sourceMissingMembers:       missingMembers,
+			emptySharedTranscript:      emptySharedTranscript,
 			sourceBytes:                sourceBytes,
 			mtime:                      fingerprint.MTimeNS,
 			cacheSkip:                  cacheSkip,
