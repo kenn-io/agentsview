@@ -187,7 +187,7 @@ func build(ctx context.Context, o options, work string, stderr io.Writer) ([]*te
 	if o.race {
 		flags = append(flags, "-race")
 	}
-	list := consolewindow.CommandContext(ctx, "go", append(append([]string{"list", "-f", "{{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}{{len .XTestGoFiles}}"}, flags...), o.packages...)...)
+	list := consolewindow.CommandContext(ctx, "go", append(append([]string{"list", "-f", "{{.ImportPath}}\t{{.Dir}}\t{{len .TestGoFiles}}{{len .XTestGoFiles}}\t{{join .Match \"\\t\"}}"}, flags...), o.packages...)...)
 	list.Stderr = stderr
 	listed, err := list.Output()
 	if err != nil {
@@ -203,7 +203,8 @@ func build(ctx context.Context, o options, work string, stderr io.Writer) ([]*te
 	for line := range strings.Lines(string(listed)) {
 		fields := strings.Split(strings.TrimRight(line, "\r\n"), "\t")
 		importPath, dir := fields[0], fields[1]
-		if fields[2] == "00" && slices.ContainsFunc(o.packages, func(p string) bool { return strings.HasSuffix(p, "...") }) {
+		named := slices.ContainsFunc(fields[3:], func(arg string) bool { return !strings.Contains(arg, "...") })
+		if fields[2] == "00" && !named {
 			continue // a pattern also matches packages that hold only test fixtures
 		}
 		name := filepath.Base(filepath.FromSlash(importPath)) + ".test"
