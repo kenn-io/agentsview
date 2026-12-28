@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // fixtureAider is the path to the golden fixture derived from a real
@@ -773,7 +774,7 @@ func TestAiderHistoryCwd(t *testing.T) {
 }
 
 func TestAiderLocalTimestamp(t *testing.T) {
-	if !InPinnedZone(t, 9) {
+	if !testutil.InPinnedZone(t, 9) {
 		return
 	}
 	started, ok := parseAiderTimestamp("2026-12-20 08:30:00")

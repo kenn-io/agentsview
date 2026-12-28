@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func TestGptmeProviderParsesFixture(t *testing.T) {
@@ -282,7 +283,7 @@ func TestGptmeSystemOutput(t *testing.T) {
 }
 
 func TestGptmeLocalTimestamps(t *testing.T) {
-	if !InPinnedZone(t, -8) {
+	if !testutil.InPinnedZone(t, -8) {
 		return
 	}
 	path := filepath.Join(t.TempDir(), "conversation.jsonl")

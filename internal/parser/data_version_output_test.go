@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // storedFields includes exported storage fields even when the API omits them.
@@ -197,7 +198,7 @@ func outputDigest(providers map[string]map[string]string) (string, string, error
 
 func TestParsedOutputMatchesDataVersion(t *testing.T) {
 	// Stored-output digests depend on the zone of local wall-clock timestamps.
-	if !parser.InPinnedZone(t, 0) {
+	if !testutil.InPinnedZone(t, 0) {
 		return
 	}
 	providers := make(map[string]map[string]string)
