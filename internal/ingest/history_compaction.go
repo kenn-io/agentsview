@@ -13,6 +13,10 @@ import (
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
+// compactionSummaryDataVersion is the first data version that recognizes the
+// summaries of Forge and CodeWhale. Older archives hold them as prompts.
+const compactionSummaryDataVersion = 288
+
 // maxCodeWhaleMovedFront is how many messages CodeWhale moves to the front of
 // the copies it keeps.
 const maxCodeWhaleMovedFront = 3
@@ -54,6 +58,9 @@ func reconcileCompactedArchive(
 		})
 	}
 
+	if prior.Session.DataVersion < compactionSummaryDataVersion {
+		archived = markPromptSummaries(archived, fresh)
+	}
 	history := newCompactionHistory(archived, fresh)
 	var frozen, live []db.Message
 	start := last
@@ -81,19 +88,10 @@ func reconcileCompactedArchive(
 
 	merged := make([]db.Message, 0, len(frozen)+len(live)+1)
 	merged = append(merged, frozen...)
-	// An archive from before summaries were recognized holds them as prompts.
-	for i, m := range merged {
-		if at := history.sourceSummary(m); at >= 0 && !m.IsCompactBoundary {
-			merged[i] = fresh[at]
-		}
-	}
 	if copiesInFront {
 		merged = fillMissingToolResults(merged, fresh[:last])
-	} else if first := slices.IndexFunc(fresh, isCompactBoundary); !usageOnly &&
-		!slices.ContainsFunc(merged, func(m db.Message) bool { return m.Content != "" }) {
-		// A usage archive has no prompts. Take those that the source still has.
-		merged = slices.Concat(fresh[:first], merged)
-		start = max(start, first)
+	} else if !usageOnly {
+		merged, start = history.restoreText(merged, fresh, start)
 		live = fresh[start:]
 	}
 	credit := history.credit(merged, fresh[:start])
@@ -142,6 +140,33 @@ func lastCompactBoundary(messages []db.Message) int {
 	return -1
 }
 
+// markPromptSummaries turns the prompts that hold a summary into summaries. Only
+// an archive from before they were recognized needs this. In a newer one, such a
+// prompt quotes a summary.
+func markPromptSummaries(archived, fresh []db.Message) []db.Message {
+	archived = slices.Clone(archived)
+	next := 0
+	for i, m := range archived {
+		if m.Role != "user" {
+			continue
+		}
+		at := slices.IndexFunc(fresh[next:], func(summary db.Message) bool {
+			return summary.IsCompactBoundary && db.SanitizeUTF8(summary.Content) == strings.TrimSuffix(m.Content, codeWhaleMark)
+		})
+		if at >= 0 {
+			archived[i] = fresh[next+at]
+			next += at + 1
+		} else if strings.HasSuffix(m.Content, codeWhaleMark) {
+			archived[i].Role, archived[i].IsSystem, archived[i].IsCompactBoundary = "system", true, true
+			archived[i].Content = strings.TrimSuffix(m.Content, codeWhaleMark)
+			archived[i].ContentLength = len(archived[i].Content)
+		}
+	}
+	return archived
+}
+
+const codeWhaleMark = "\n" + deepseektui.CodeWhaleCheckpointMark
+
 // compactionHistory relates the summaries in the archive to those in the source.
 type compactionHistory struct {
 	archived  []db.Message
@@ -152,48 +177,81 @@ type compactionHistory struct {
 }
 
 func newCompactionHistory(archived, fresh []db.Message) *compactionHistory {
-	h := &compactionHistory{archived: archived, lastMark: -1}
+	h := &compactionHistory{archived: archived, lastMark: lastCompactBoundary(archived)}
 	for i, m := range fresh {
 		if m.IsCompactBoundary {
 			h.summaries = append(h.summaries, i)
 			h.texts = append(h.texts, db.SanitizeUTF8(m.Content))
 		}
 	}
-	for i, m := range archived {
-		if h.isMark(m) {
+	for _, m := range archived {
+		if m.IsCompactBoundary {
 			h.marks++
-			h.lastMark = i
 		}
 	}
 	return h
 }
 
-func (h *compactionHistory) isMark(m db.Message) bool {
-	return m.IsCompactBoundary || h.sourceSummary(m) >= 0
-}
-
-// sourceSummary returns where the source has the summary that m holds, or -1.
-func (h *compactionHistory) sourceSummary(m db.Message) int {
-	if m.Role == "assistant" || m.Content == "" {
-		return -1
+// restoreText fills in what the source still has of the messages that a usage
+// archive stored without text: the summaries, and the prompts in front of each.
+// It returns where the source goes on behind that. The summaries keep their
+// archived usage, which leaves out what was counted already.
+func (h *compactionHistory) restoreText(frozen, fresh []db.Message, start int) ([]db.Message, int) {
+	if !slices.ContainsFunc(frozen, func(m db.Message) bool { return m.Content != "" || len(m.ToolCalls) > 0 }) &&
+		!slices.ContainsFunc(frozen, isCompactBoundary) {
+		first := h.summaries[0]
+		return slices.Concat(fresh[:first], frozen), max(start, first)
 	}
-	text := strings.TrimSuffix(m.Content, "\n"+deepseektui.CodeWhaleCheckpointMark)
-	if i := slices.Index(h.texts, text); i >= 0 {
-		return h.summaries[i]
+	restored := make([]db.Message, 0, len(frozen)+len(fresh))
+	segment, next, from := 0, 0, 0
+	for i, m := range frozen {
+		if !m.IsCompactBoundary {
+			continue
+		}
+		if next == len(h.summaries) {
+			break
+		}
+		at := h.summaries[next]
+		if m.Content == "" {
+			restored = append(restored, fresh[from:at]...)
+			usage := m
+			m = fresh[at]
+			m.TokenUsage, m.OutputTokens, m.HasOutputTokens = usage.TokenUsage, usage.OutputTokens, usage.HasOutputTokens
+		}
+		restored = append(append(restored, frozen[segment:i]...), m)
+		segment, next, from = i+1, next+1, at+1
 	}
-	return -1
+	if h.lastMark >= 0 && from < start && h.archived[h.lastMark].Content == "" {
+		restored = append(restored, fresh[from:start]...)
+	}
+	return append(restored, frozen[segment:]...), start
 }
 
 // latest returns which source summary is the last one in the archive, or -1. A
-// usage archive stores no text, so there the position decides.
+// usage archive stores no text, so there the position decides. The position also
+// tells summaries with the same text apart.
 func (h *compactionHistory) latest() int {
 	if h.lastMark < 0 {
 		return -1
 	}
-	if h.archived[h.lastMark].Content == "" {
+	text := h.archived[h.lastMark].Content
+	if text == "" {
 		return min(h.marks, len(h.summaries)) - 1
 	}
-	return slices.Index(h.summaries, h.sourceSummary(h.archived[h.lastMark]))
+	same := 0
+	for _, m := range h.archived {
+		if m.IsCompactBoundary && m.Content == text {
+			same++
+		}
+	}
+	latest := -1
+	for i, summary := range h.texts {
+		if summary == text && same > 0 {
+			latest = i
+			same--
+		}
+	}
+	return latest
 }
 
 func (h *compactionHistory) knows(summary int) bool {

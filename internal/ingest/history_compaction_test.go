@@ -19,18 +19,22 @@ import (
 func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		agent  parser.AgentType
-		policy config.ArchiveContent
+		name         string
+		agent        parser.AgentType
+		policy       config.ArchiveContent
+		switchPolicy bool // to full, halfway
 	}{
-		{parser.AgentForge, config.ArchiveContentFull},
-		{parser.AgentForge, config.ArchiveContentUsage},
-		{parser.AgentDeepSeekTUI, config.ArchiveContentFull},
+		{"Forge", parser.AgentForge, config.ArchiveContentFull, false},
+		{"Forge usage", parser.AgentForge, config.ArchiveContentUsage, false},
+		{"Forge usage to full", parser.AgentForge, config.ArchiveContentUsage, true},
+		{"CodeWhale", parser.AgentDeepSeekTUI, config.ArchiveContentFull, false},
 	} {
-		t.Run(string(tc.agent)+"/"+string(tc.policy), func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			for seed := range uint64(60) {
 				random := rand.New(rand.NewPCG(seed, 0))
 				var source, archive []db.Message
+				policy := tc.policy
 				seen := map[string]bool{}
 				spent, summaries := 0, 0
 				for step := range 24 {
@@ -39,6 +43,8 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 						prompt, answer := fmt.Sprintf("p%d", step), fmt.Sprintf("a%d", step)
 						if random.IntN(3) == 0 {
 							prompt = "continue"
+						} else if summaries > 0 && random.IntN(6) == 0 {
+							prompt = "summary 1"
 						}
 						if random.IntN(4) == 0 {
 							answer = "Done."
@@ -53,19 +59,25 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 						summaries++
 						text := fmt.Sprintf("summary %d", summaries)
 						if tc.agent == parser.AgentForge {
+							if random.IntN(6) == 0 {
+								text = "summary 1"
+							}
 							source = compactForge(random, source, text)
 						} else {
 							source = compactCodeWhale(random, source, text)
 						}
 					default: // A sync, read twice.
+						if tc.switchPolicy && step > 12 {
+							policy = config.ArchiveContentFull
+						}
 						for read := range 2 {
 							result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
 								Session:  db.Session{ID: "one", Agent: string(tc.agent)},
 								Messages: slices.Clone(source),
 								Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: tc.agent}},
-							}, &ingest.PriorSession{Messages: archive}, ingest.ContentOptions{ArchiveContent: tc.policy})
+							}, &ingest.PriorSession{Session: db.Session{DataVersion: db.CurrentDataVersion()}, Messages: archive}, ingest.ContentOptions{ArchiveContent: policy})
 							require.NoError(t, err)
-							_, stored := db.ProjectSessionForStoragePolicy(result.Candidate.Session, result.Candidate.Messages, tc.policy)
+							_, stored := db.ProjectSessionForStoragePolicy(result.Candidate.Session, result.Candidate.Messages, policy)
 							require.True(t, read == 0 || sameContents(archive, stored), "seed %d step %d: a second read changed the archive", seed, step)
 							archive = stored
 						}
@@ -75,11 +87,14 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 							texts[m.Content] = true
 						}
 						require.Equal(t, spent, total, "seed %d step %d: tokens", seed, step)
-						if tc.policy.UsageOnly() {
+						if policy.UsageOnly() {
 							continue
 						}
 						for _, m := range source {
 							seen[m.Content] = true
+						}
+						for _, m := range archive {
+							require.False(t, m.IsCompactBoundary && m.Content == "", "seed %d step %d: blank summary", seed, step)
 						}
 						for text := range seen {
 							require.True(t, texts[text], "seed %d step %d: lost %q", seed, step, text)
