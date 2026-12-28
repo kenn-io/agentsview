@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -30,9 +32,10 @@ type analyticsProbeRows struct {
 }
 
 type analyticsProbeState struct {
-	mu      sync.Mutex
-	queries []string
-	args    [][]any
+	mu            sync.Mutex
+	extraSessions [][]driver.Value
+	queries       []string
+	args          [][]any
 }
 
 var (
@@ -81,6 +84,8 @@ func (c *analyticsProbeConn) Begin() (driver.Tx, error) {
 	return nil, errors.New("begin not implemented")
 }
 
+func (c *analyticsProbeConn) CheckNamedValue(*driver.NamedValue) error { return nil }
+
 func (c *analyticsProbeConn) QueryContext(
 	_ context.Context, query string, args []driver.NamedValue,
 ) (driver.Rows, error) {
@@ -96,21 +101,16 @@ func (c *analyticsProbeConn) QueryContext(
 	normalized := strings.ToLower(query)
 	switch {
 	case strings.Contains(normalized, "select distinct model"):
-		sessionModels := make([][]driver.Value, 0)
-		for _, value := range values {
-			sessionID, ok := value.(string)
-			if !ok || !strings.HasPrefix(sessionID, "s") {
-				continue
-			}
-			sessionModels = append(sessionModels,
-				[]driver.Value{"model-" + sessionID},
-			)
+		if len(values) != 2 || values[0] != pgx.QueryExecModeDescribeExec {
+			return nil, errors.New("expected model lookup planned for the session array")
 		}
-		if len(sessionModels) == 0 {
-			sessionModels = [][]driver.Value{
-				{"model-s1"},
-				{"model-s2"},
-			}
+		ids, ok := values[1].([]string)
+		if !ok {
+			return nil, errors.New("expected session IDs")
+		}
+		sessionModels := make([][]driver.Value, 0, len(ids))
+		for _, id := range ids {
+			sessionModels = append(sessionModels, []driver.Value{"model-" + id})
 		}
 		return &analyticsProbeRows{
 			columns: []string{"model"},
@@ -123,7 +123,7 @@ func (c *analyticsProbeConn) QueryContext(
 				"id", "date", "message_count", "agent", "project",
 				"total_output_tokens", "has_total_output_tokens",
 			},
-			values: [][]driver.Value{
+			values: append([][]driver.Value{
 				{
 					"s1", time.Date(2024, 6, 3, 9, 0, 0, 0, time.UTC),
 					int64(10), "claude", "alpha", int64(0), false,
@@ -132,7 +132,7 @@ func (c *analyticsProbeConn) QueryContext(
 					"s2", time.Date(2024, 6, 4, 9, 0, 0, 0, time.UTC),
 					int64(20), "codex", "beta", int64(0), false,
 				},
-			},
+			}, c.state.extraSessions...),
 		}, nil
 	case strings.Contains(normalized, "from messages"):
 		if strings.Contains(normalized, "to_char") {
@@ -196,9 +196,18 @@ func TestQueryVelocityMsgsScansNativeTimestamps(t *testing.T) {
 }
 
 func TestGetAnalyticsSummaryModelsFollowFilteredSessions(t *testing.T) {
-	store := &Store{
-		pg: newAnalyticsProbeDB(t, &analyticsProbeState{}),
+	t.Parallel()
+	state := &analyticsProbeState{}
+	want := []string{"model-s1"}
+	for i := range maxPGVars {
+		id := fmt.Sprintf("x%03d", i)
+		state.extraSessions = append(state.extraSessions, []driver.Value{
+			id, time.Date(2024, 6, 3, 9, 0, 0, 0, time.UTC),
+			int64(1), "claude", "alpha", int64(0), false,
+		})
+		want = append(want, "model-"+id)
 	}
+	store := &Store{pg: newAnalyticsProbeDB(t, state)}
 
 	resp, err := store.GetAnalyticsSummary(
 		t.Context(),
@@ -209,7 +218,8 @@ func TestGetAnalyticsSummaryModelsFollowFilteredSessions(t *testing.T) {
 		},
 	)
 	require.NoError(t, err, "GetAnalyticsSummary")
-	assert.Equal(t, []string{"model-s1"}, resp.Models)
+	assert.Equal(t, want, resp.Models)
+	assert.Equal(t, 1, strings.Count(strings.Join(state.queries, "\n"), "SELECT DISTINCT model"))
 }
 
 func TestGetAnalyticsSummaryConcentration(t *testing.T) {

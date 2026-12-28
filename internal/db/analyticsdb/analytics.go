@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -162,6 +163,23 @@ func (store *Analytics) queryAnalyticsModels(
 	return models, nil
 }
 
+// Seek to the next model, then check for a selected session using it.
+// Each lookup must exclude blank models for SQLite to use the partial index.
+const analyticsModelsFromIndexSQL = `
+	WITH RECURSIVE used(model) AS (
+		SELECT min(model) FROM messages WHERE model <> ''
+		UNION ALL
+		SELECT (SELECT min(model) FROM messages WHERE model <> '' AND model > used.model)
+		FROM used WHERE used.model IS NOT NULL
+	)
+	SELECT model FROM used
+	WHERE model IS NOT NULL AND EXISTS (
+		SELECT 1 FROM messages m
+		WHERE m.model <> '' AND m.model = used.model
+			AND m.session_id IN (SELECT value FROM json_each(?))
+	)
+	ORDER BY model`
+
 func (store *Analytics) getAnalyticsModelsForSessionIDs(
 	ctx context.Context,
 	sessionIDs []string,
@@ -169,16 +187,25 @@ func (store *Analytics) getAnalyticsModelsForSessionIDs(
 	if len(sessionIDs) == 0 {
 		return []string{}, nil
 	}
+	ready, err := db.IndexHasColumns(ctx, store.Reader(), "idx_messages_model_session", []string{"model", "session_id"})
+	if err != nil {
+		return nil, err
+	}
+	if ready {
+		ids, err := json.Marshal(sessionIDs)
+		if err != nil {
+			return nil, fmt.Errorf("encoding analytics session IDs: %w", err)
+		}
+		return store.queryAnalyticsModels(ctx, analyticsModelsFromIndexSQL, []any{string(ids)})
+	}
+
 	unique := UniqueAnalyticsIDs(sessionIDs)
 
 	modelSet := make(map[string]struct{})
 	models := make([]string, 0)
 	if err := db.QueryChunked(unique, func(chunk []string) error {
 		ph, args := db.InPlaceholders(chunk)
-		// The unary plus keeps idx_messages_model_session, the partial index
-		// behind the session model filter, out of this query: at larger chunk
-		// sizes SQLite otherwise skip-scans that index instead of reading
-		// idx_messages_analytics_metadata.
+		// Avoid a skip-scan if the partial index appears during the lookup.
 		found, err := store.queryAnalyticsModels(ctx, `
 			SELECT DISTINCT model
 			FROM messages
