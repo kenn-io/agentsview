@@ -147,6 +147,7 @@ func TestSSHSourceNamesProjectsAfterRemoteRepositories(t *testing.T) {
 	require.NoError(t, err)
 	claude = env.sessionAt(t, worktreeSession)
 	assert.Equal(t, 2, claude.MessageCount)
+	env.requireOnlyFolder(t, "widgets", worktree, repo)
 	assert.Equal(t, "widgets", claude.Project)
 	assert.Equal(t, repo, env.snapshotOf(t, claude).RepositoryPath)
 	assert.Len(t, source.asked, 1)
@@ -175,97 +176,21 @@ func TestSSHSourceCorrectsProjectsImportedWithoutRepositories(t *testing.T) {
 	assert.Equal(t, "widgets", env.sessionAt(t, path).Project)
 }
 
-func TestSSHSourceResolvesDeletedDirectories(t *testing.T) {
+func TestSSHSourceLeavesDeletedFolderUnresolved(t *testing.T) {
 	testutil.IsolateGit(t)
 	env := newSourceEnv(t)
-	home := env.ssh.Home
-	repo := widgetsRepo(t, home)
-	alive := t3Worktree(t, home, repo, "t3-alive")
-	lost := t3Worktree(t, home, repo, "t3-lost")
-	require.NoError(t, os.RemoveAll(lost)) // still listed by the repository
-	nested := filepath.Join(repo, ".claude", "worktrees", "nested")
-	gitIn(t, repo, "worktree", "add", "-q", "-b", "nested", nested)
-	require.NoError(t, os.RemoveAll(filepath.Join(repo, ".claude")))
-	// Listed under this name, but for a folder elsewhere.
-	elsewhere := filepath.Join(home, "elsewhere", "t3-namesake")
-	gitIn(t, repo, "worktree", "add", "-q", "-b", "namesake", elsewhere)
-	namesake := filepath.Join(filepath.Dir(alive), "t3-namesake")
-	bare := filepath.Join(filepath.Dir(repo), "widgets.git") // beside the normal checkout
-	gitIn(t, home, "clone", "-q", "--bare", repo, bare)
-	gitIn(t, bare, "remote", "set-url", "origin", widgetsRemote)
-	bareAlive := filepath.Join(home, "bare", "bare-alive")
-	gitIn(t, bare, "worktree", "add", "-q", "-b", "bare-alive", bareAlive)
-	unlisted := t3Worktree(t, home, repo, "t3-unlisted")
-	gitIn(t, repo, "worktree", "remove", unlisted)
+	repo := widgetsRepo(t, env.ssh.Home)
+	t3Worktree(t, env.ssh.Home, repo, "t3-alive")
+	deleted := t3Worktree(t, env.ssh.Home, repo, "t3-deleted")
+	require.NoError(t, os.RemoveAll(deleted))
+	path := filepath.Join(env.ssh.Home, ".claude", "projects", "worktree", "wt.jsonl")
+	writeClaudeSessionIn(t, path, deleted, "fix the login page")
 
-	for _, tt := range []struct {
-		name, cwd, project, repository, root, branch string
-		relationship                                 export.WorktreeRelationship
-	}{
-		{"folder of a live worktree", filepath.Join(alive, "build", "tmp"), "widgets", repo, alive, "t3-alive", export.WorktreeLinked},
-		{"folder of the main checkout", filepath.Join(repo, "build"), "widgets", repo, repo, "main", export.WorktreeMain},
-		{"listed worktree", lost, "widgets", repo, lost, "", export.WorktreeLinked},
-		{"folder of a listed worktree", filepath.Join(lost, "cmd", "tool"), "widgets", repo, lost, "", export.WorktreeLinked},
-		{"listed worktree inside its repository", filepath.Join(nested, "cmd"), "widgets", repo, nested, "", export.WorktreeLinked},
-		{"folder of a live worktree of a bare repository", filepath.Join(bareAlive, "build", "tmp"), "widgets", bare, bareAlive, "bare-alive", export.WorktreeLinked},
-		{"namesake of a listed worktree", namesake, "t3_namesake", "", "", "", export.WorktreeUnknown},
-		// Its neighbors belong to widgets, but nothing shows that it did.
-		{"unlisted worktree", unlisted, "t3_unlisted", "", "", "", export.WorktreeUnknown},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(home, ".claude", "projects", "deleted", strings.ReplaceAll(tt.name, " ", "-")+".jsonl")
-			writeClaudeSessionIn(t, path, tt.cwd, "fix the login page")
-			_, err := env.run(t, env.source())
-			require.NoError(t, err)
-			session := env.sessionAt(t, path)
-			assert.Equal(t, tt.project, session.Project)
-			snapshot := env.snapshotOf(t, session)
-			assert.Equal(t, tt.repository, snapshot.RepositoryPath)
-			assert.Equal(t, tt.relationship, snapshot.WorktreeRelationship)
-			assert.Equal(t, tt.branch, snapshot.GitBranch)
-			if tt.repository == "" {
-				assert.Empty(t, snapshot.GitRemote)
-				return
-			}
-			assert.Equal(t, widgetsRemote, snapshot.GitRemote)
-			assert.Equal(t, tt.root, snapshot.WorktreeRootPath)
-			assert.Equal(t, filepath.Base(tt.root), snapshot.WorktreeName)
-		})
-	}
-}
-
-// A deleted folder's surroundings can hold repositories it never belonged to.
-func TestSSHSourceIgnoresUnrelatedSurroundingRepositories(t *testing.T) {
-	testutil.IsolateGit(t)
-	env := newSourceEnv(t)
-	home := env.ssh.Home
-	gitIn(t, home, "init", "-q", "-b", "main")
-	gitIn(t, home, "remote", "add", "origin", "https://example.com/acme/dotfiles.git")
-	repo := widgetsRepo(t, home)
-	removed := t3Worktree(t, home, repo, "t3-removed")
-	gitIn(t, repo, "worktree", "remove", removed)
-
-	other := filepath.Join(home, "code", "gadgets")
-	gitIn(t, home, "clone", "-q", repo, other)
-	trees := filepath.Join(repo, "trees")
-	gitIn(t, repo, "worktree", "add", "-q", "-b", "mine", filepath.Join(trees, "mine"))
-	gitIn(t, other, "worktree", "add", "-q", "-b", "theirs", filepath.Join(trees, "theirs"))
-	require.NoError(t, os.RemoveAll(filepath.Join(trees, "mine")))
-
-	projects := filepath.Join(home, ".claude", "projects", "deleted")
-	inHome, besideOther := filepath.Join(projects, "home.jsonl"), filepath.Join(projects, "other.jsonl")
-	writeClaudeSessionIn(t, inHome, removed, "fix the login page")
-	writeClaudeSessionIn(t, besideOther, filepath.Join(trees, "mine"), "fix the login page")
 	_, err := env.run(t, env.source())
 	require.NoError(t, err)
-
-	session := env.sessionAt(t, inHome)
-	assert.Equal(t, "t3_removed", session.Project)
+	session := env.sessionAt(t, path)
+	assert.Equal(t, "t3_deleted", session.Project)
 	assert.Empty(t, env.snapshotOf(t, session).RepositoryPath)
-	assert.Empty(t, env.snapshotOf(t, session).GitRemote)
-	session = env.sessionAt(t, besideOther)
-	assert.Equal(t, "widgets", session.Project)
-	assert.Equal(t, repo, env.snapshotOf(t, session).RepositoryPath)
 }
 
 func TestSSHSourceSkipsLookupOnOlderRemote(t *testing.T) {
@@ -362,13 +287,19 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 		assert.Equal(t, repo, snapshot.RepositoryPath, path)
 		assert.Equal(t, export.WorktreeLinked, snapshot.WorktreeRelationship, path)
 	}
-	// Exports and replica pushes read the folders, not the sessions.
-	folders, err := env.database.ListProjectIdentityObservations(t.Context(), []string{"widgets"})
+	env.requireOnlyFolder(t, "widgets", worktree, repo)
+}
+
+// requireOnlyFolder checks the folders that exports and replica pushes read
+// instead of the sessions.
+func (e sourceEnv) requireOnlyFolder(t *testing.T, project, worktree, repository string) {
+	t.Helper()
+	folders, err := e.database.ListProjectIdentityObservations(t.Context(), []string{project})
 	require.NoError(t, err)
 	require.NotEmpty(t, folders)
 	for _, folder := range folders {
 		assert.Equal(t, worktree, folder.RootPath)
-		assert.Equal(t, repo, folder.RepositoryPath)
+		assert.Equal(t, repository, folder.RepositoryPath)
 		assert.Equal(t, export.WorktreeLinked, folder.WorktreeRelationship)
 	}
 }

@@ -102,13 +102,14 @@ func (e *Engine) projectIdentityObservation(
 }
 
 func (e *Engine) projectIdentityObservationForWrite(
+	ctx context.Context,
 	pw pendingWrite,
 	s db.Session,
 ) (export.ProjectIdentityObservation, bool) {
 	if pw.sourceIdentityUnverified {
 		return export.ProjectIdentityObservation{}, false
 	}
-	if obs, ok := e.originProjectIdentityObservation(s, pw.sess.GitRemote); ok {
+	if obs, ok := e.originProjectIdentityObservation(ctx, s, pw.sess.GitRemote); ok {
 		return obs, true
 	}
 	obs, ok := e.projectIdentityObservation(s)
@@ -124,7 +125,7 @@ func (e *Engine) projectIdentityObservationForWrite(
 
 // Worktree associations are verified when the session file is parsed; when the checkout can't be verified then, the relationship stays unknown until the file changes or a full resync.
 func (e *Engine) projectIdentityObservationForFullParse(ctx context.Context, pw pendingWrite, s db.Session) (export.ProjectIdentityObservation, bool) {
-	obs, ok := e.projectIdentityObservationForWrite(pw, s)
+	obs, ok := e.projectIdentityObservationForWrite(ctx, pw, s)
 	if ok && !obs.OriginImported {
 		obs = e.withSourceRecordedRoot(obs, pw, s)
 		if strings.TrimSpace(s.GitBranch) == "" && s.ID != "" {

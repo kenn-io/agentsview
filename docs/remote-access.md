@@ -233,11 +233,9 @@ imported before. A project name that the agent recorded itself is kept. A
 session that recorded a different Git remote than its directory has now is left
 unchanged.
 
-A deleted worktree resolves while its repository still lists it and is found
-beside or around it. After `git worktree remove`, a worktree that was kept inside
-its own repository is filed under that repository's main checkout, and any other
-keeps its folder name. A repository at the remote's home directory is never used
-for a deleted folder.
+The directory must still exist when it is looked up. A session keeps its
+repository after its worktree is deleted, but one whose worktree was deleted
+before the first lookup keeps its folder name.
 
 Directories without a repository are checked again when a session arrives from
 another unresolved directory or with another recorded Git remote, or with

@@ -1429,64 +1429,6 @@ func (d *DB) CopyExcludedSessionsFrom(
 	return nil
 }
 
-// syncedCheckoutSQL matches a synced session whose archived row holds the
-// checkout verified on its own machine. A rebuild here cannot verify it again.
-const syncedCheckoutSQL = `(
-	instr(session_project_identity_snapshots.session_id, '~') > 0
-	AND excluded.worktree_relationship IN ('main_worktree', 'linked_worktree')
-	AND session_project_identity_snapshots.worktree_relationship IN ('', 'unknown')
-)`
-
-// keepSyncedCheckoutSQL keeps such a checkout although the transcript records
-// a remote URL, which otherwise replaces an archived checkout.
-const keepSyncedCheckoutSQL = `(` + syncedCheckoutSQL + `
-	AND session_project_identity_snapshots.recorded_git_remote != ''
-	AND excluded.recorded_git_remote = session_project_identity_snapshots.recorded_git_remote
-)`
-
-// reconcileSyncedCheckoutObservationsTx rebuilds the folder observations that a
-// reparse wrote as unverified for synced sessions whose snapshot holds a
-// verified checkout. A session in a subfolder left one for that subfolder.
-func reconcileSyncedCheckoutObservationsTx(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT DISTINCT o.project, o.machine, o.root_path, o.git_remote
-		FROM main.session_project_identity_snapshots snap
-		JOIN main.sessions s ON s.id = snap.session_id
-		JOIN main.project_identity_observations o
-		  ON o.project = s.project AND o.machine = snap.machine
-		  AND o.root_path IN (s.cwd, snap.root_path)
-		WHERE instr(snap.session_id, '~') > 0
-		  AND snap.worktree_relationship IN ('main_worktree', 'linked_worktree')
-		  AND o.worktree_relationship IN ('', 'unknown')`)
-	if err != nil {
-		return fmt.Errorf("listing unverified synced folders: %w", err)
-	}
-	defer rows.Close()
-	type folder struct{ project, machine, root, remote string }
-	var folders []folder
-	for rows.Next() {
-		var f folder
-		if err := rows.Scan(&f.project, &f.machine, &f.root, &f.remote); err != nil {
-			return fmt.Errorf("scanning unverified synced folder: %w", err)
-		}
-		folders = append(folders, f)
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterating unverified synced folders: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("closing unverified synced folders: %w", err)
-	}
-	for _, f := range folders {
-		if err := reconcileProjectIdentityAggregateKeyExec(
-			ctx, tx, f.machine, f.root, f.remote, []string{f.project},
-		); err != nil {
-			return fmt.Errorf("reconciling synced folder: %w", err)
-		}
-	}
-	return nil
-}
-
 const keepRebuiltLinkedWorktreeSQL = `NOT (
 	session_project_identity_snapshots.path_exact = 1
 	AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
@@ -1905,10 +1847,7 @@ func (d *DB) CopySessionMetadataFrom(
 			LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
 			WHERE COALESCE(mapped.target_id, snapshot.session_id) IN (SELECT id FROM main.sessions)
 			ON CONFLICT(session_id) DO UPDATE SET
-				-- The rebuilt row already took over the archived label, unless
-				-- the transcript now records another one.
-				project = CASE WHEN `+syncedCheckoutSQL+`
-					THEN session_project_identity_snapshots.project ELSE excluded.project END,
+				project = excluded.project,
 				machine = excluded.machine,
 				root_path = excluded.root_path,
 				git_remote = excluded.git_remote,
@@ -1945,6 +1884,10 @@ func (d *DB) CopySessionMetadataFrom(
 							AND excluded.worktree_root_path IN ('', session_project_identity_snapshots.worktree_root_path)
 						THEN 1 ELSE excluded.path_exact END
 			WHERE `+keepRebuiltLinkedWorktreeSQL+` AND NOT (
+				-- Reparsing a synced session already took over its archived checkout.
+				instr(session_project_identity_snapshots.session_id, '~') > 0
+				AND session_project_identity_snapshots.worktree_relationship IN ('main_worktree', 'linked_worktree')
+			) AND NOT (
 				session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.remote_resolution = 'ambiguous' OR trim(excluded.git_remote) = '')
 			) AND NOT (
@@ -1952,7 +1895,6 @@ func (d *DB) CopySessionMetadataFrom(
 				(session_project_identity_snapshots.path_exact = 1 OR NOT excluded.path_exact)
 				AND session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.recorded_git_remote = '' OR excluded.recorded_git_remote = session_project_identity_snapshots.recorded_git_remote)
-				AND NOT `+keepSyncedCheckoutSQL+`
 			) AND NOT (
 				-- Preserve a freshly discovered live checkout remote on the
 				-- same checkout when the repository was renamed or gained a
@@ -2218,9 +2160,6 @@ func (d *DB) CopySessionMetadataFrom(
 				return fmt.Errorf("reconciling recovered project identity root: %w", err)
 			}
 		}
-	}
-	if err := reconcileSyncedCheckoutObservationsTx(ctx, tx); err != nil {
-		return err
 	}
 
 	// Old naming decisions win over provisional choices made while reparsing.
