@@ -792,10 +792,10 @@ func substringUnion(
 		image := NewQueryBuilder(SQLiteQueryDialect(), 0)
 		imagePredicate := substringContainsPredicate(image, "c.text", f.Pattern)
 		branches = append(branches, imageTextSearchBranches(f, scope, eventAnchorJoin, imagePredicate, false, callSQL, eventSQL)...)
-		b.AddArgs(image.args...)
+		b.AddArgs(image.Args()...)
 		b.AddArgs(scopeArgs...)
 		b.AddArgs(callArgs...)
-		b.AddArgs(image.args...)
+		b.AddArgs(image.Args()...)
 		b.AddArgs(scopeArgs...)
 		b.AddArgs(eventArgs...)
 	}
