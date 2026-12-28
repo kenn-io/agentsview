@@ -94,8 +94,9 @@ func TestDarwinShallowWatcherCollapsesOverflowToOneFullSync(t *testing.T) {
 	watcher.maxPending = 4
 	t.Cleanup(watcher.Stop)
 
-	// The native adapter caps one callback at the same limit, so overflow comes from several callbacks queued before the
-	// forwarder drains them. Each batch alone fits; together they do not.
+	// The native adapter caps one callback at the same limit, so overflow
+	// comes from several callbacks queued before the forwarder drains them.
+	// Each batch alone fits; together they do not.
 	root := darwinShallowRoot{logicalPath: "/sessions", nativePath: "/sessions"}
 	batch := make([]fsevents.Event, 3)
 	for i := range batch {
