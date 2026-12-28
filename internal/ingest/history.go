@@ -70,9 +70,9 @@ func IsEmptiedTranscript(c Candidate) bool {
 	}
 	agent := cmp.Or(s.Agent, parser.AgentType(c.Session.Agent))
 	switch agent {
-	case parser.AgentHermes:
-		// Hermes database rows can explicitly roll back all messages.
-		_, _, member := parser.ParseVirtualSourcePathForBase(s.File.Path, "state.db")
+	case parser.AgentHermes, parser.AgentAugureDesktop:
+		// Database rollbacks can come from Windows clients on a Unix host.
+		_, _, member := parser.ParseVirtualSourcePathForBase(strings.ReplaceAll(s.File.Path, `\`, "/"), "state.db")
 		return !member
 	case parser.AgentFactory, parser.AgentCodeBuddy, parser.AgentGrok, parser.AgentJunie, parser.AgentTau:
 		return false

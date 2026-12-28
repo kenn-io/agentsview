@@ -1382,6 +1382,17 @@ func TestQwenPawMatchesSavedLinesWithoutID(t *testing.T) {
 	}
 }
 
+func TestAugureDesktopRollbackReplacesHistory(t *testing.T) {
+	t.Parallel()
+	candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
+		Agent: parser.AgentAugureDesktop, File: parser.FileInfo{Path: "/fixture/state.db#chat"},
+	}}}
+	prior := &ingest.PriorSession{Messages: []db.Message{{Content: "withdrawn"}}}
+	result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, ingest.HistoryReplace, result.Action)
+}
+
 func TestReconcileEmptiedTranscript(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
