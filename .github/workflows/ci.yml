@@ -649,7 +649,7 @@ jobs:
         if: runner.os == 'macOS'
         run: |
           # shellcheck disable=SC2086 # TESTPOOL holds several arguments.
-          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db/... ./internal/archivedb ./internal/rawcapture ./internal/requestsign ./internal/volumeid
+          go tool gotestsum --format pkgname-and-test-fails --format-icons text --jsonfile gotestsum/macos.json --raw-command -- $TESTPOOL ./cmd/agentsview ./internal/db ./internal/db/*db ./internal/archivedb ./internal/rawcapture ./internal/requestsign ./internal/volumeid
         env:
           CGO_ENABLED: "1"
 
