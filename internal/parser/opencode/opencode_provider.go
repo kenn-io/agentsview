@@ -304,7 +304,7 @@ type OpenCodeFormatSource struct {
 	// Fingerprint fall back to querying the DB.
 	MTimeNS int64
 	// CompositeMTime reports that MTimeNS is the per-session composite
-	// (session, project, and child message/part time_updated) rather than
+	// (session and child message/part time_updated) rather than
 	// the session row's own time_updated. It gates dropping the shared
 	// container's size from the fingerprint.
 	CompositeMTime bool
@@ -953,7 +953,7 @@ func (s OpenCodeFormatSourceSet) storageSessionPathForReconciliation(
 	return ""
 }
 
-// openCodeSQLiteSessionWatermarkOnly carries the same session/project
+// openCodeSQLiteSessionWatermarkOnly carries the same session
 // watermark as a watermark discovery row without resolving child tables.
 // Streamed reconciliation rehydrates sources from their paths, so it needs
 // this bounded form to preserve the discovery decision before the freshness
@@ -982,12 +982,7 @@ func openCodeSQLiteSessionWatermarkOnly(
 		return 0, false, false, err
 	}
 
-	query := "SELECT s.time_updated FROM " + from + " s WHERE s.id = ?"
-	if composite {
-		query = "SELECT " + openCodeSessionRowWatermarkExpr +
-			" FROM " + from + " s" + openCodeSessionCompositeMtimeJoins +
-			" WHERE s.id = ?"
-	}
+	query := "SELECT " + openCodeSessionRowWatermarkExpr + " FROM " + from + " s WHERE s.id = ?"
 	err = db.QueryRowContext(ctx, query, sessionID).Scan(&watermark)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, composite, false, nil
@@ -1143,7 +1138,7 @@ func (s OpenCodeFormatSourceSet) Fingerprint(
 			return parser.SourceFingerprint{}, fmt.Errorf("stat %s: %w", dbPath, err)
 		}
 		// The watermark alone cannot see a deleted child, because the session
-		// or project row usually already holds the higher timestamp. The
+		// row may already hold the higher timestamp. The
 		// digest folds in the child row counts so a delete changes the
 		// fingerprint; FingerprintHashRequiredForFreshness makes the gate
 		// compare it against the stored value.
@@ -1154,8 +1149,8 @@ func (s OpenCodeFormatSourceSet) Fingerprint(
 		// append change the fingerprint of every other session in the
 		// container, dropping their freshness skip and re-parsing the whole
 		// root for one changed session. When MTimeNS is the per-session
-		// composite it already discriminates per session (including in-place
-		// child edits and project worktree renames), so the container stat
+		// composite, the timestamp and digest together cover in-place
+		// child edits and project worktree renames, so the container stat
 		// is existence-only. Legacy containers whose schema cannot produce
 		// the composite keep the size as their conservative fallback.
 		if !composite {

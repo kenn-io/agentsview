@@ -25,6 +25,9 @@ func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 				seedOpenCodeSQLiteTextSessions(t, oc, n, 1779012030000)
 				require.Equal(t, n, env.engine.SyncAll(t.Context(), nil).Synced)
 				before := openCodeLocalModifiedSnapshot(t, env.db, "opencode:ses00001")
+				if watcher {
+					oc.mustExec(t, "open project before editing", "UPDATE project SET time_updated = 1779015599000")
+				}
 				oc.updateSessionTime(t, "ses00000", 1779015630000)
 				oc.replaceTextContent(t, "ses00000", "changed prompt", "changed answer", 1779015600000)
 				engine := env.engine
@@ -76,6 +79,30 @@ func TestOpenCodeSessionPrefilterIssue1557(t *testing.T) {
 		}
 	}
 	assert.Equal(t, watcherLookups[5], watcherLookups[40])
+}
+
+func TestOpenCodeLaunchSkipsUnchangedSessions(t *testing.T) {
+	env := setupSingleAgentTestEnv(t, parser.AgentOpenCode)
+	oc := createOpenCodeDB(t, env.opencodeDir)
+	seedOpenCodeSQLiteTextSessions(t, oc, 3, 1779012030000)
+	require.Equal(t, 3, env.engine.SyncAll(t.Context(), nil).Synced)
+	ids := []string{"opencode:ses00000", "opencode:ses00001", "opencode:ses00002"}
+	before := openCodeLocalModifiedSnapshot(t, env.db, ids...)
+
+	oc.mustExec(t, "open project", "UPDATE project SET time_updated = 1779013000000")
+	lookups := opencode.OpenCodeSessionChildLookups()
+	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{oc.path}))
+	assert.Equal(t, lookups, opencode.OpenCodeSessionChildLookups())
+	// With no candidates LastSyncStats still describes the initial import.
+	assert.Equal(t, before, openCodeLocalModifiedSnapshot(t, env.db, ids...))
+
+	require.NoError(t, env.db.DeleteSyncStateByPrefix(t.Context(), "sqlite-container:"))
+	engine := newOpenCodeFamilySQLiteTestEngine(t, parser.AgentOpenCode, env.opencodeDir, env.db)
+	t.Cleanup(engine.Close)
+	stats := engine.SyncAll(t.Context(), nil)
+	require.False(t, stats.Aborted)
+	assert.Zero(t, stats.Synced)
+	assert.Equal(t, 3, stats.Skipped)
 }
 
 func TestOpenCodeWatcherPassDefersChildOnlyEditToFullDiscovery(t *testing.T) {
@@ -151,7 +178,7 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 		projectRename bool
 	}{
 		{
-			name: "project rename advances composite", fingerprint: true, projectRename: true,
+			name: "project rename changes only the digest", fingerprint: true, projectRename: true,
 			seed: func(t *testing.T, oc *openCodeTestDB) {
 				t.Helper()
 				oc.addProject(t, "proj", "/workspace/original-app")
@@ -187,32 +214,6 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 			mutate:       deleteAssistant,
 			viaReconcile: true,
 			wantAbsent:   "drop answer",
-		},
-		{
-			// The children hold the highest timestamp, so a project rename
-			// below it leaves MAX(...) unchanged; the digest has to carry
-			// the session and project timestamps in their own right.
-			name: "project rename below the child watermark",
-			seed: func(t *testing.T, oc *openCodeTestDB) {
-				t.Helper()
-
-				oc.addProject(t, "proj", "/home/user/code/original-app")
-				seedOpenCodeSQLiteTextSession(
-					t, oc, "proj", "probe",
-					1779012000000, 1779012030000,
-					"stable prompt", "stable answer",
-				)
-				oc.mustExec(t, "raise child watermark",
-					"UPDATE part SET time_updated = ? WHERE session_id = ?",
-					1779099999000, "probe")
-			},
-			mutate: func(t *testing.T, oc *openCodeTestDB) {
-				t.Helper()
-
-				oc.updateProjectWorktree(
-					t, "proj", "/home/user/code/renamed-app", 1779013000000,
-				)
-			},
 		},
 		{
 			// The swapped middle row keeps every aggregate a digest could
@@ -284,17 +285,12 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 			}
 			tc.mutate(t, oc)
 
-			if !tc.projectRename {
-				require.NoError(t, env.db.DeleteSyncStateByPrefix(t.Context(), "sqlite-container:"))
-			}
+			require.NoError(t, env.db.DeleteSyncStateByPrefix(t.Context(), "sqlite-container:"))
 			if tc.viaReconcile {
 				require.NoError(t, env.engine.ReconcileWatchRoots(t.Context(), []string{env.opencodeDir}, false))
 			} else {
-				unverified := env.engine
-				if !tc.projectRename {
-					unverified = newOpenCodeFamilySQLiteTestEngine(t, parser.AgentOpenCode, env.opencodeDir, env.db)
-					t.Cleanup(unverified.Close)
-				}
+				unverified := newOpenCodeFamilySQLiteTestEngine(t, parser.AgentOpenCode, env.opencodeDir, env.db)
+				t.Cleanup(unverified.Close)
 				stats := unverified.SyncAll(t.Context(), nil)
 				require.False(t, stats.Aborted, "full pass aborted: %+v", stats)
 				assert.Equal(t, 1, stats.Synced, "a hidden child change must re-parse the session")
@@ -307,14 +303,15 @@ func TestOpenCodeHiddenChildChangesAreDetected(t *testing.T) {
 				require.NotNil(t, after.FileMtime)
 				require.NotNil(t, after.FileHash)
 				require.NotNil(t, after.LocalModifiedAt)
-				assert.Greater(t, *after.FileMtime, *before.FileMtime)
 				assert.NotEqual(t, *before.FileHash, *after.FileHash)
 				assert.Greater(t, *after.LocalModifiedAt, *before.LocalModifiedAt)
 				if tc.projectRename {
+					assert.Equal(t, *before.FileMtime, *after.FileMtime)
 					assert.Equal(t, "/workspace/renamed-app", after.Cwd)
 					assert.Equal(t, "renamed_app", after.Project)
 					assertMessageContent(t, env.db, "opencode:probe", "stable prompt", "stable answer")
 				} else {
+					assert.Greater(t, *after.FileMtime, *before.FileMtime)
 					assertMessageContent(t, env.db, "opencode:probe", "changed prompt", "changed answer")
 				}
 			}

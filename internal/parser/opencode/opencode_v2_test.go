@@ -76,6 +76,26 @@ func TestOpenCodeV2BetaWorkflow(t *testing.T) {
 	assert.Equal(t, "errored", shell.ResultEvents[1].Status)
 	assert.Contains(t, shell.ResultEvents[1].Content, "Command exited with code 7.")
 
+	// Opening the project changes its timestamp, but only a move should
+	// change the digest in either discovery or a single-session lookup.
+	projectDigest := func() string {
+		t.Helper()
+		listed, err := ListOpenCodeSessionMeta(t.Context(), path)
+		require.NoError(t, err)
+		require.Len(t, listed, len(metas))
+		require.Equal(t, metas[0].SessionID, listed[0].SessionID)
+		_, hash, _, err := openCodeSessionCompositeMtime(t.Context(), writer, path, listed[0].SessionID)
+		require.NoError(t, err)
+		require.Equal(t, listed[0].ChildDigest, hash)
+		return hash
+	}
+	_, err = writer.ExecContext(t.Context(), "UPDATE project SET time_updated = time_updated + 1000000")
+	require.NoError(t, err)
+	assert.Equal(t, metas[0].ChildDigest, projectDigest())
+	_, err = writer.ExecContext(t.Context(), "UPDATE project SET worktree = '/workspace/renamed'")
+	require.NoError(t, err)
+	assert.NotEqual(t, metas[0].ChildDigest, projectDigest())
+
 	// Streaming finalization updates only the projection, not session metadata.
 	before, digest, composite, err := openCodeSessionCompositeMtime(t.Context(), writer, path, id)
 	require.NoError(t, err)

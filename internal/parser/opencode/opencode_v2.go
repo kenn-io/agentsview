@@ -101,7 +101,7 @@ func openCodeSessionFromCached(ctx context.Context, db *sql.DB, dbPath, table st
 	return openCodeSessionFrom(table, idle, migration), err
 }
 
-const openCodeV2BaseCountsExpr = `s.time_updated, COALESCE(pr.time_updated, 0), 0, 0, '', ''`
+const openCodeV2BaseCountsExpr = `s.time_updated, 0, 0, 0, '|' || COALESCE(pr.worktree, ''), ''`
 
 type openCodeProjectionFormat uint8
 
