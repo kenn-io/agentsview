@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -110,8 +111,8 @@ func TestIncrementalSync_CodexLateUsageParity(t *testing.T) {
 			require.NotNil(t, want)
 			assert.Equal(t, want.TotalOutputTokens, got.TotalOutputTokens)
 			assert.Equal(t, want.PeakContextTokens, got.PeakContextTokens)
-			gotMessages := fetchMessages(t, incrementalDB, id)
-			wantMessages := fetchMessages(t, fullDB, id)
+			gotMessages := syncenv.FetchMessages(t, incrementalDB, id)
+			wantMessages := syncenv.FetchMessages(t, fullDB, id)
 			require.Len(t, gotMessages, len(wantMessages))
 			for i := range gotMessages {
 				assert.Equal(t, wantMessages[i].Role, gotMessages[i].Role)
@@ -183,7 +184,7 @@ func TestCodexUsageScopedReparsePreservesIdentity(t *testing.T) {
 	require.True(t, found)
 	assert.True(t, info.UsageTargetsExact)
 	require.NotNil(t, info.NewestReasoningUsageOrdinal)
-	messages := fetchMessages(t, database, id)
+	messages := syncenv.FetchMessages(t, database, id)
 	require.Len(t, messages, 2)
 	assert.True(t, messages[1].HasThinking)
 	assert.Empty(t, messages[1].ThinkingText)

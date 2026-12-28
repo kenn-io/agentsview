@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawcheckpoint"
 	"go.kenn.io/agentsview/internal/storage"
@@ -282,8 +283,8 @@ func TestArchiveOnlyRefusesDaemonPushWatch(t *testing.T) {
 			hooks := h.hooks()
 			startWatcher := hooks.startWatcher
 			hooks.startWatcher = func(
-				cfg config.Config, engine *syncpkg.Engine, callback syncpkg.WatchCallback,
-				options syncpkg.WatcherOptions,
+				cfg config.Config, engine *syncpkg.Engine, callback filewatch.WatchCallback,
+				options filewatch.WatcherOptions,
 			) (func(), func(), []string) {
 				cancel()
 				return startWatcher(cfg, engine, callback, options)

@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/server"
@@ -156,10 +157,10 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 		appCfg: clientCfg,
 		tr:     transport{Mode: transportHTTP, URL: daemon.URL},
 		watchHooks: &archivePushWatchHooks{
-			newLoop: func(label string, _, _ time.Duration, push func(context.Context, pushReason, *syncpkg.WatchBatch) error) (*pushLoop, func()) {
+			newLoop: func(label string, _, _ time.Duration, push func(context.Context, pushReason, *filewatch.WatchBatch) error) (*pushLoop, func()) {
 				return &pushLoop{label: label, debounce: time.Hour, dirty: make(chan struct{}, 1), after: func(time.Duration) <-chan time.Time { return fire }, push: push}, func() {}
 			},
-			startWatcher: func(config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions) (func(), func(), []string) {
+			startWatcher: func(config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions) (func(), func(), []string) {
 				assert.Fail(t, "daemon-backed publication started a client filesystem watcher")
 				return func() {}, func() {}, nil
 			},
@@ -248,7 +249,7 @@ func TestDaemonPushWatchFollowsArchiveWithoutClientSourceRoots(t *testing.T) {
 			hooks := h.hooks()
 			hooks.startArchiveNotifications = nil
 			hooks.startWatcher = func(
-				config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions,
+				config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions,
 			) (func(), func(), []string) {
 				assert.Fail(t, "daemon-backed publication started a client filesystem watcher")
 				return func() {}, func() { h.opened <- struct{}{} }, nil

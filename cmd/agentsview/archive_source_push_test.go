@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/server"
@@ -38,8 +39,8 @@ func TestArchiveSourcesDrainAfterWatcherStartupFailure(t *testing.T) {
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
 	t.Cleanup(engine.Close)
-	watcher, err := syncpkg.NewWatcherWithCallback(0, 0,
-		func(context.Context, syncpkg.WatchBatch) error { return nil }, nil, syncpkg.WatcherOptions{})
+	watcher, err := filewatch.NewWatcherWithCallback(0, 0,
+		func(context.Context, filewatch.WatchBatch) error { return nil }, nil, filewatch.WatcherOptions{})
 	require.NoError(t, err)
 	t.Cleanup(watcher.Stop)
 	// A backend startup failure closes the watcher before returning its error.
@@ -341,7 +342,7 @@ func TestArchiveSourcePushWatchStartupAllowsOfflineHistory(t *testing.T) {
 	}
 	require.True(t, lane.syncStartup(t.Context()), "offline history must not pause pushes from a current archive")
 	called := false
-	require.NoError(t, lane.push(t.Context(), reasonStartup, nil, func(ctx context.Context, _ pushReason, _ bool, _ *syncpkg.WatchBatch) error {
+	require.NoError(t, lane.push(t.Context(), reasonStartup, nil, func(ctx context.Context, _ pushReason, _ bool, _ *filewatch.WatchBatch) error {
 		called = true
 		messages, err := backend.database.GetAllMessages(ctx, attachedPushSession)
 		require.NoError(t, err)

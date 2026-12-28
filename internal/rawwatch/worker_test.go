@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/rawcapture"
@@ -23,7 +24,6 @@ import (
 	"go.kenn.io/agentsview/internal/rawclient"
 	"go.kenn.io/agentsview/internal/rawsync"
 	"go.kenn.io/agentsview/internal/rawupload"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 type recordingRawUploadTransport struct {
@@ -91,7 +91,7 @@ func TestWorkerDrainSkipsPermanentlyRejectedGeneration(t *testing.T) {
 		NewAuditor(store, capturer, 16), rawupload.New(store, transport, "device-a"),
 	)
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true})
+	err = worker.HandleBatch(t.Context(), filewatch.WatchBatch{FullSync: true})
 
 	require.NoError(t, err)
 	assert.Equal(t, 2, transport.commits,
@@ -202,7 +202,7 @@ func TestWorkerCapturesCollidingSourceKeysFromSeparateRoots(t *testing.T) {
 		NewAuditor(store, capturer, 16), nil,
 	)
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{
+	err = worker.HandleBatch(t.Context(), filewatch.WatchBatch{
 		Paths: []string{firstPath, secondPath},
 	})
 
@@ -239,7 +239,7 @@ func TestWorkerFullSyncAuditsBeyondBoundedLimit(t *testing.T) {
 		NewAuditor(store, capturer, 1), nil,
 	)
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true})
+	err = worker.HandleBatch(t.Context(), filewatch.WatchBatch{FullSync: true})
 	require.NoError(t, err)
 	configured, err := store.ResolveConfiguredRoot(
 		t.Context(), parser.AgentClaude, root,
@@ -256,9 +256,9 @@ func TestWorkerFullSyncAuditsBeyondBoundedLimit(t *testing.T) {
 }
 
 func TestWorkerPromotesUncertainWatchBatchesToAudit(t *testing.T) {
-	tests := map[string]syncpkg.WatchBatch{
+	tests := map[string]filewatch.WatchBatch{
 		"reconcile root": {ReconcileRoots: []string{"lost-event-root"}},
-		"rename":         {Renames: []syncpkg.WatchRename{{Path: "renamed-source"}}},
+		"rename":         {Renames: []filewatch.WatchRename{{Path: "renamed-source"}}},
 	}
 	for name, batch := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -320,11 +320,11 @@ func TestWorkerFullSyncReportsOutboxBackpressure(t *testing.T) {
 		NewAuditor(store, capturer, 1), rawupload.New(store, transport, "device-a"),
 	)
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true})
+	err = worker.HandleBatch(t.Context(), filewatch.WatchBatch{FullSync: true})
 
 	require.ErrorIs(t, err, ErrFullSyncIncomplete)
 	assert.Equal(t, 1, transport.commits, "queued work must drain before the retry")
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true}))
+	require.NoError(t, worker.HandleBatch(t.Context(), filewatch.WatchBatch{FullSync: true}))
 	assert.Equal(t, 2, transport.commits, "the retry must capture and drain deferred work")
 	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, root)
 	require.NoError(t, err)
@@ -358,7 +358,7 @@ func TestWorkerFullSyncRetriesChangedSource(t *testing.T) {
 		NewAuditor(store, capturer, 1), nil,
 	)
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true})
+	err = worker.HandleBatch(t.Context(), filewatch.WatchBatch{FullSync: true})
 
 	require.ErrorIs(t, err, ErrFullSyncIncomplete)
 	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, root)
@@ -370,7 +370,7 @@ func TestWorkerFullSyncRetriesChangedSource(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok, "the changed source must remain uncaptured")
 
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true}))
+	require.NoError(t, worker.HandleBatch(t.Context(), filewatch.WatchBatch{FullSync: true}))
 	capture, ok, err := store.CaptureBase(t.Context(), identity)
 	require.NoError(t, err)
 	require.True(t, ok, "the retry must capture the source")
@@ -399,7 +399,7 @@ func TestWorkerFullSyncReportsIncompleteDiscovery(t *testing.T) {
 		NewAuditor(store, capturer, 16), nil,
 	)
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{FullSync: true})
+	err = worker.HandleBatch(t.Context(), filewatch.WatchBatch{FullSync: true})
 
 	require.ErrorIs(t, err, ErrFullSyncIncomplete)
 	configured, err := store.ResolveConfiguredRoot(
@@ -440,7 +440,7 @@ func TestWorkerAuditsMissingFallbackAndContinuesBatch(t *testing.T) {
 	require.NoError(t, os.Remove(deletedPath))
 	require.NoError(t, os.WriteFile(changedPath, []byte("two\n"), 0o600))
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{
+	err = worker.HandleBatch(t.Context(), filewatch.WatchBatch{
 		Paths: []string{deletedPath, changedPath},
 	})
 
@@ -486,7 +486,7 @@ func TestWorkerCapturesChangedPathAndAuditsDeletionWithoutParsing(t *testing.T) 
 		NewAuditor(store, capturer, 16), nil,
 	)
 
-	err = worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{path}})
+	err = worker.HandleBatch(t.Context(), filewatch.WatchBatch{Paths: []string{path}})
 	require.NoError(t, err)
 	configured, err := store.ResolveConfiguredRoot(t.Context(), parser.AgentClaude, root)
 	require.NoError(t, err)
@@ -501,7 +501,7 @@ func TestWorkerCapturesChangedPathAndAuditsDeletionWithoutParsing(t *testing.T) 
 
 	require.NoError(t, os.WriteFile(path, []byte("two\n"), 0o600))
 	require.NoError(t, worker.HandleBatch(
-		t.Context(), syncpkg.WatchBatch{Paths: []string{path}},
+		t.Context(), filewatch.WatchBatch{Paths: []string{path}},
 	))
 	second, ok, err := store.CaptureBase(t.Context(), identity)
 	require.NoError(t, err)
@@ -510,7 +510,7 @@ func TestWorkerCapturesChangedPathAndAuditsDeletionWithoutParsing(t *testing.T) 
 
 	require.NoError(t, os.Remove(path))
 	require.NoError(t, worker.HandleBatch(
-		t.Context(), syncpkg.WatchBatch{Paths: []string{path}},
+		t.Context(), filewatch.WatchBatch{Paths: []string{path}},
 	))
 	deleted, ok, err := store.CaptureBase(t.Context(), identity)
 	require.NoError(t, err)
@@ -542,11 +542,11 @@ func TestWorkerSkipsUnusableSources(t *testing.T) {
 	}{
 		{"periodic audit", func(ctx context.Context, w *Worker, _ string) error { return w.AuditAll(ctx) }, nil},
 		{"full sync", func(ctx context.Context, w *Worker, _ string) error {
-			return w.HandleBatch(ctx, syncpkg.WatchBatch{FullSync: true})
+			return w.HandleBatch(ctx, filewatch.WatchBatch{FullSync: true})
 		}, ErrFullSyncIncomplete},
 		{"changed file", func(ctx context.Context, w *Worker, bad string) error {
 			dir := filepath.Dir(bad)
-			return w.HandleBatch(ctx, syncpkg.WatchBatch{Paths: []string{bad, filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "unreadable.jsonl"), filepath.Join(dir, "z.jsonl")}})
+			return w.HandleBatch(ctx, filewatch.WatchBatch{Paths: []string{bad, filepath.Join(dir, "a.jsonl"), filepath.Join(dir, "unreadable.jsonl"), filepath.Join(dir, "z.jsonl")}})
 		}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -665,7 +665,7 @@ func TestWorkerKeepsRestoredUnusableSource(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(badPath, []byte("bad"), 0o600))
 	provider.planErrors = map[string]error{"bad.jsonl": parser.ErrInvalidRawCapturePlan}
-	require.NoError(t, worker.HandleBatch(t.Context(), syncpkg.WatchBatch{Paths: []string{badPath}}))
+	require.NoError(t, worker.HandleBatch(t.Context(), filewatch.WatchBatch{Paths: []string{badPath}}))
 	for {
 		result, err := auditor.AuditProvider(t.Context(), provider)
 		require.NoError(t, err)
@@ -762,7 +762,7 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 	// 1. Reader-created -shm and empty -wal must not trigger a recopy.
 	require.NoError(t, worker.HandleBatch(
 		t.Context(),
-		syncpkg.WatchBatch{Paths: []string{dbPath + "-shm", dbPath + "-wal"}},
+		filewatch.WatchBatch{Paths: []string{dbPath + "-shm", dbPath + "-wal"}},
 	))
 	afterEmptyWAL := captureBase()
 	assert.Equal(t, first.ObservationRevision, afterEmptyWAL.ObservationRevision)
@@ -775,7 +775,7 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 	}
 	require.NoError(t, worker.HandleBatch(
 		t.Context(),
-		syncpkg.WatchBatch{Paths: []string{dbPath + "-shm", dbPath + "-wal"}},
+		filewatch.WatchBatch{Paths: []string{dbPath + "-shm", dbPath + "-wal"}},
 	))
 	afterMissingHelpers := captureBase()
 	assert.Equal(t, first.ObservationRevision, afterMissingHelpers.ObservationRevision)
@@ -790,7 +790,7 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.NoError(t, worker.HandleBatch(
-		t.Context(), syncpkg.WatchBatch{Paths: []string{dbPath + "-wal"}},
+		t.Context(), filewatch.WatchBatch{Paths: []string{dbPath + "-wal"}},
 	))
 	afterWrite := captureBase()
 	assert.Greater(t, afterWrite.ObservationRevision, first.ObservationRevision)
@@ -801,7 +801,7 @@ func TestWorkerIgnoresSQLiteReaderEvents(t *testing.T) {
 	require.NoError(t, os.Remove(dbPath))
 	require.NoError(t, os.WriteFile(dbPath+"-shm", []byte("stale"), 0o600))
 	require.NoError(t, worker.HandleBatch(
-		t.Context(), syncpkg.WatchBatch{Paths: []string{dbPath + "-shm"}},
+		t.Context(), filewatch.WatchBatch{Paths: []string{dbPath + "-shm"}},
 	))
 	deleted := captureBase()
 	assert.Equal(t, rawsync.ManifestTombstone, deleted.Kind)

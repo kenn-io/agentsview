@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -45,6 +46,7 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/telemetry"
 	"go.kenn.io/kit/atomicfile"
 )
@@ -409,7 +411,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	var memoryRefresh *memoryRefreshQueue
 	if !hosted && !cfg.NoSync {
 		var onStartupReconciled func(sync.SyncStats, error)
-		var queueRebuildRetry func(sync.WatchBatch) bool
+		var queueRebuildRetry func(filewatch.WatchBatch) bool
 		engine = sync.NewEngine(ctx, database, sync.EngineConfig{
 			AgentDirs:         cfg.AgentDirs,
 			ProviderFactories: opts.providerFactories,
@@ -434,7 +436,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 			OnStartupReconciled: func(stats sync.SyncStats, err error) {
 				onStartupReconciled(stats, err)
 			},
-			OnRebuildDeferred: func(batch sync.WatchBatch) bool { return queueRebuildRetry(batch) },
+			OnRebuildDeferred: func(batch filewatch.WatchBatch) bool { return queueRebuildRetry(batch) },
 		})
 		defer engine.Close()
 		if frictionReviews != nil {
@@ -1493,7 +1495,7 @@ func pollingObligationKey(reason, path string) string {
 
 // syncObligationToPoller converts a sync.PollingObligation to the local
 // pollingObligation type used by the coordinator.
-func syncObligationToPoller(o sync.PollingObligation) pollingObligation {
+func syncObligationToPoller(o filewatch.PollingObligation) pollingObligation {
 	scopes := make([]pollingScope, 0, len(o.Scopes))
 	for _, s := range o.Scopes {
 		scopes = append(scopes, pollingScope{Agent: parser.AgentType(s.Agent), Root: s.Root})
@@ -2722,7 +2724,7 @@ func (p *resyncProgressPrinter) endCurrent(outcome string) {
 // is omitted entirely; otherwise it returns a concise, indented block
 // listing per-agent parser malformed lines and the central-validation fix
 // counts observed during the run.
-func formatAnomalySummary(a sync.AnomalyStats) string {
+func formatAnomalySummary(a sessionwrite.AnomalyStats) string {
 	if a.IsZero() {
 		return ""
 	}
@@ -2785,7 +2787,7 @@ func formatAnomalySummary(a sync.AnomalyStats) string {
 
 // sanitizeBreakdownLines returns the non-zero per-category sanitize counts
 // as "label: n" lines in a fixed, deterministic order.
-func sanitizeBreakdownLines(s sync.SanitizeStats) []string {
+func sanitizeBreakdownLines(s sessionwrite.SanitizeStats) []string {
 	cats := []struct {
 		label string
 		count int
@@ -2830,7 +2832,7 @@ type fileWatcher struct {
 	stop          func()
 	openDispatch  func()
 	pauseDispatch func()
-	queueRetry    func(sync.WatchBatch)
+	queueRetry    func(filewatch.WatchBatch)
 	flushPending  func(context.Context) error
 	// flushRetry also syncs work that waits for its retry.
 	flushRetry    func(context.Context) error
@@ -2839,15 +2841,15 @@ type fileWatcher struct {
 
 // newFileWatcher is replaced by tests that check the watcher's settings.
 var (
-	newFileWatcher             = sync.NewWatcherWithCallback
-	startFileWatcherCollection = (*sync.Watcher).StartCollecting
+	newFileWatcher             = filewatch.NewWatcherWithCallback
+	startFileWatcherCollection = (*filewatch.Watcher).StartCollecting
 )
 
 // startFileWatcher watches cfg's session roots and delivers change batches
 // whose starts are at least minInterval apart.
 func startFileWatcher(
 	cfg config.Config, minInterval time.Duration, engine *sync.Engine,
-	onChange sync.WatchCallback, options sync.WatcherOptions,
+	onChange filewatch.WatchCallback, options filewatch.WatcherOptions,
 ) fileWatcher {
 	t := time.Now()
 	roots, unwatchedDirs, symlinkGatedDirs, persistentDirAgents := collectWatchRoots(cfg)
@@ -2889,7 +2891,7 @@ func startFileWatcher(
 
 	var totalWatched int
 	var shallowWatched int
-	registeredRoots := make([]sync.WatchRoot, 0, len(roots))
+	registeredRoots := make([]filewatch.WatchRoot, 0, len(roots))
 	for _, root := range roots {
 		registeredRoots = append(registeredRoots, root.registeredRoot())
 	}
@@ -2990,10 +2992,10 @@ func startWatcherCollection(start func() error, flush func(context.Context) erro
 // authoritatively — tombstoning sessions under a lifecycle-owned missing root.
 func watchPollingObligations(
 	roots []watchRoot,
-	results []sync.RecursiveWatchResult,
+	results []filewatch.RecursiveWatchResult,
 	unwatchedDirs []string,
 	persistentDirAgents map[string][]parser.AgentType,
-) []sync.PollingObligation {
+) []filewatch.PollingObligation {
 	type draft struct {
 		probe  string
 		scopes []pollingScope
@@ -3022,7 +3024,7 @@ func watchPollingObligations(
 	}
 
 	for i, root := range roots {
-		var result sync.RecursiveWatchResult
+		var result filewatch.RecursiveWatchResult
 		if i < len(results) {
 			result = results[i]
 		}
@@ -3076,26 +3078,26 @@ func watchPollingObligations(
 		}
 	}
 
-	obligations := make([]sync.PollingObligation, 0, len(byKey))
+	obligations := make([]filewatch.PollingObligation, 0, len(byKey))
 	for key, d := range byKey {
 		if len(d.scopes) == 0 {
 			continue
 		}
-		ps := make([]sync.PollingScope, 0, len(d.scopes))
+		ps := make([]filewatch.PollingScope, 0, len(d.scopes))
 		for _, scope := range d.scopes {
-			ps = append(ps, sync.PollingScope{Agent: string(scope.Agent), Root: scope.Root})
+			ps = append(ps, filewatch.PollingScope{Agent: string(scope.Agent), Root: scope.Root})
 		}
-		slices.SortFunc(ps, func(a, b sync.PollingScope) int {
+		slices.SortFunc(ps, func(a, b filewatch.PollingScope) int {
 			if a.Agent != b.Agent {
 				return strings.Compare(a.Agent, b.Agent)
 			}
 			return strings.Compare(a.Root, b.Root)
 		})
-		obligations = append(obligations, sync.PollingObligation{
+		obligations = append(obligations, filewatch.PollingObligation{
 			Key: key, Scopes: ps, Probe: d.probe,
 		})
 	}
-	slices.SortFunc(obligations, func(a, b sync.PollingObligation) int {
+	slices.SortFunc(obligations, func(a, b filewatch.PollingObligation) int {
 		return strings.Compare(a.Key, b.Key)
 	})
 	return obligations
@@ -3120,7 +3122,7 @@ func watchPollingObligations(
 // landed yet. Returns the coverage callback's error so the caller can join
 // it with the construction failure.
 func registerWatcherUnavailableObligations(
-	options sync.WatcherOptions,
+	options filewatch.WatcherOptions,
 	roots []watchRoot,
 	unwatchedDirs []string,
 	symlinkGatedDirs map[string][]watchScope,
@@ -3181,12 +3183,12 @@ func registerWatcherUnavailableObligations(
 // persistent obligation.
 func symlinkPollingObligations(
 	symlinkGatedDirs map[string][]watchScope,
-) []sync.PollingObligation {
-	obligations := make([]sync.PollingObligation, 0, len(symlinkGatedDirs))
+) []filewatch.PollingObligation {
+	obligations := make([]filewatch.PollingObligation, 0, len(symlinkGatedDirs))
 	for symRoot, gatedScopes := range symlinkGatedDirs {
-		scopes := make([]sync.PollingScope, 0, len(gatedScopes))
+		scopes := make([]filewatch.PollingScope, 0, len(gatedScopes))
 		for _, scope := range gatedScopes {
-			ps := sync.PollingScope{
+			ps := filewatch.PollingScope{
 				Agent: string(scope.agent),
 				Root:  filepath.Clean(scope.syncDir),
 			}
@@ -3194,19 +3196,19 @@ func symlinkPollingObligations(
 				scopes = append(scopes, ps)
 			}
 		}
-		slices.SortFunc(scopes, func(a, b sync.PollingScope) int {
+		slices.SortFunc(scopes, func(a, b filewatch.PollingScope) int {
 			if a.Agent != b.Agent {
 				return strings.Compare(a.Agent, b.Agent)
 			}
 			return strings.Compare(a.Root, b.Root)
 		})
-		obligations = append(obligations, sync.PollingObligation{
+		obligations = append(obligations, filewatch.PollingObligation{
 			Key:    "symlink:" + filepath.Clean(symRoot),
 			Scopes: scopes,
 			Probe:  filepath.Clean(symRoot),
 		})
 	}
-	slices.SortFunc(obligations, func(a, b sync.PollingObligation) int {
+	slices.SortFunc(obligations, func(a, b filewatch.PollingObligation) int {
 		return strings.Compare(a.Key, b.Key)
 	})
 	return obligations
@@ -3215,7 +3217,7 @@ func symlinkPollingObligations(
 func accountRegisteredWatchRoots(
 	unwatchedDirs []string,
 	roots []watchRoot,
-	results []sync.RecursiveWatchResult,
+	results []filewatch.RecursiveWatchResult,
 ) []string {
 	persistent := make(map[string]bool)
 	for _, root := range roots {
@@ -3257,7 +3259,7 @@ type watchSyncer = sync.WatchBatchSyncer
 // roots when the error carries them, otherwise an authoritative full sync.
 // The daemon queues the batch on the watcher before opening dispatch so the
 // affected roots re-reconcile with backoff.
-func gapReconciliationRetryBatch(gapErr error) sync.WatchBatch {
+func gapReconciliationRetryBatch(gapErr error) filewatch.WatchBatch {
 	var paths, roots []string
 	if pathsSource, ok := errors.AsType[interface {
 		error
@@ -3275,12 +3277,12 @@ func gapReconciliationRetryBatch(gapErr error) sync.WatchBatch {
 		error
 		ReconciliationRetryOverflow() bool
 	}](gapErr); ok && overflowSource.ReconciliationRetryOverflow() {
-		return sync.WatchBatch{FullSync: true}
+		return filewatch.WatchBatch{FullSync: true}
 	}
 	if len(paths) > 0 || len(roots) > 0 {
-		return sync.WatchBatch{Paths: paths, ReconcileRoots: roots}
+		return filewatch.WatchBatch{Paths: paths, ReconcileRoots: roots}
 	}
-	return sync.WatchBatch{FullSync: true}
+	return filewatch.WatchBatch{FullSync: true}
 }
 
 // syncWatchBatch applies one watcher batch to the engine. recoveryScope
@@ -3293,7 +3295,7 @@ func gapReconciliationRetryBatch(gapErr error) sync.WatchBatch {
 func syncWatchBatch(
 	ctx context.Context,
 	engine watchSyncer,
-	batch sync.WatchBatch,
+	batch filewatch.WatchBatch,
 	recoveryScope func() watchRecoveryScope,
 ) error {
 	var recovery *sync.WatchRecoveryScope
@@ -3344,15 +3346,15 @@ type watchRoot struct {
 	persistentPollingDirs []string
 }
 
-func (r watchRoot) registeredRoot() sync.WatchRoot {
-	scopes := make([]sync.WatchScope, 0, len(r.scopes))
+func (r watchRoot) registeredRoot() filewatch.WatchRoot {
+	scopes := make([]filewatch.WatchScope, 0, len(r.scopes))
 	for _, scope := range r.scopes {
-		scopes = append(scopes, sync.WatchScope{
+		scopes = append(scopes, filewatch.WatchScope{
 			Agent:   string(scope.agent),
 			SyncDir: scope.syncDir,
 		})
 	}
-	return sync.WatchRoot{
+	return filewatch.WatchRoot{
 		Path:             r.path,
 		Recursive:        r.recursive,
 		MaxDepth:         r.maxDepth,
@@ -3438,10 +3440,10 @@ func collectWatchRoots(cfg config.Config) (
 		path = filepath.Clean(path)
 		scope := watchScope{agent: agent, syncDir: dir}
 		if idx, ok := rootIndexes[path]; ok {
-			roots[idx].maxDepth = sync.MergeWatchDepth(
+			roots[idx].maxDepth = filewatch.MergeWatchDepth(
 				roots[idx].recursive, roots[idx].maxDepth, recursive, maxDepth,
 			)
-			roots[idx].extraDirectories = sync.MergeExtraDirectories(
+			roots[idx].extraDirectories = filewatch.MergeExtraDirectories(
 				roots[idx].extraDirectories, extra,
 			)
 			roots[idx].recursive = roots[idx].recursive || recursive
@@ -3455,8 +3457,8 @@ func collectWatchRoots(cfg config.Config) (
 		roots = append(roots, watchRoot{
 			path:             path,
 			recursive:        recursive,
-			maxDepth:         sync.MergeWatchDepth(recursive, maxDepth, false, 0),
-			extraDirectories: sync.MergeExtraDirectories(nil, extra),
+			maxDepth:         filewatch.MergeWatchDepth(recursive, maxDepth, false, 0),
+			extraDirectories: filewatch.MergeExtraDirectories(nil, extra),
 			exists:           exists,
 			scopes:           []watchScope{scope},
 		})

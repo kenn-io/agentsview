@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -138,16 +139,16 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 	t.Run("deferred file and failed missing source check", func(t *testing.T) {
 		cfg := clitest.ConfigWithClaudeFixture(t)
 		database, lock := openTestWriteDB(t, cfg)
-		var batches []sync.WatchBatch
+		var batches []filewatch.WatchBatch
 		engineCfg := workerEngineConfig(cfg)
-		engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { batches = append(batches, batch); return true }
+		engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { batches = append(batches, batch); return true }
 		engine := sync.NewEngine(t.Context(), database, engineCfg)
 		t.Cleanup(engine.Close)
 		restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 			if req.Mode != "audit" {
 				return workerResult{Status: "ok", DiscoveryComplete: true}, nil
 			}
-			result := workerResult{Status: "failed", DiscoveryComplete: true, Deferred: 1, DeferredRetry: sync.WatchBatch{Paths: []string{"source"}}}
+			result := workerResult{Status: "failed", DiscoveryComplete: true, Deferred: 1, DeferredRetry: filewatch.WatchBatch{Paths: []string{"source"}}}
 			applyAuditError(&result, errors.New("missing source check failed"))
 			return result, &workerReportedError{detail: result.Error}
 		})
@@ -163,13 +164,13 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 		result       workerResult
 		workerErr    error
 		ready        bool
-		batch        sync.WatchBatch
+		batch        filewatch.WatchBatch
 		startupReady bool
 		pending      bool
 	}{
 		{name: "pending upgrade", startupReady: true, pending: true, ready: true, result: workerResult{Status: "ok", DiscoveryComplete: true}},
-		{name: "deferred", startupReady: true, result: workerResult{Status: "failed", DiscoveryComplete: true, Deferred: 1, DeferredRetry: sync.WatchBatch{Paths: []string{"source"}}}, workerErr: &workerReportedError{detail: "worker failed"}, ready: true, batch: sync.WatchBatch{Paths: []string{"source"}}},
-		{name: "file and deferred", result: workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true, Deferred: 1, FileRetry: sync.WatchBatch{Paths: []string{"failed"}}, DeferredRetry: sync.WatchBatch{Paths: []string{"deferred"}}}, workerErr: &workerReportedError{detail: "worker failed"}, ready: true, batch: sync.WatchBatch{Paths: []string{"deferred", "failed"}}},
+		{name: "deferred", startupReady: true, result: workerResult{Status: "failed", DiscoveryComplete: true, Deferred: 1, DeferredRetry: filewatch.WatchBatch{Paths: []string{"source"}}}, workerErr: &workerReportedError{detail: "worker failed"}, ready: true, batch: filewatch.WatchBatch{Paths: []string{"source"}}},
+		{name: "file and deferred", result: workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true, Deferred: 1, FileRetry: filewatch.WatchBatch{Paths: []string{"failed"}}, DeferredRetry: filewatch.WatchBatch{Paths: []string{"deferred"}}}, workerErr: &workerReportedError{detail: "worker failed"}, ready: true, batch: filewatch.WatchBatch{Paths: []string{"deferred", "failed"}}},
 		{name: "global failure", result: workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1}, workerErr: &workerReportedError{detail: "worker failed"}},
 		{name: "failed handoff after report", result: workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true}, workerErr: errors.Join(&workerReportedError{detail: "worker failed"}, errors.New("reload failed"))},
 	} {
@@ -180,9 +181,9 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 				_, err := tx.ExecContext(t.Context(), "INSERT OR REPLACE INTO stats(key, value) VALUES ('scoped_upgrade_pending', 1)")
 				return err
 			}))
-			var batches []sync.WatchBatch
+			var batches []filewatch.WatchBatch
 			engineCfg := workerEngineConfig(cfg)
-			engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { batches = append(batches, batch); return true }
+			engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { batches = append(batches, batch); return true }
 			engine := sync.NewEngine(t.Context(), database, engineCfg)
 			t.Cleanup(engine.Close)
 			if tc.startupReady {
@@ -204,7 +205,7 @@ func TestArchiveAuditWorkerRetryCoverage(t *testing.T) {
 			assert.Equal(t, !tc.ready || tc.pending, pending)
 			if tc.ready && !tc.pending {
 				require.NoError(t, err)
-				assert.Equal(t, []sync.WatchBatch{tc.batch}, batches)
+				assert.Equal(t, []filewatch.WatchBatch{tc.batch}, batches)
 				assert.Equal(t, []string{"sync", "audit"}, modes)
 			} else {
 				require.Error(t, err)
@@ -229,9 +230,9 @@ func TestArchiveAuditRetryHandoff(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := clitest.ConfigWithClaudeFixture(t)
 			database, lock := openTestWriteDB(t, cfg)
-			var batches []sync.WatchBatch
+			var batches []filewatch.WatchBatch
 			engineCfg := workerEngineConfig(cfg)
-			engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool {
+			engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool {
 				batches = append(batches, batch)
 				return tc.accept
 			}
@@ -244,7 +245,7 @@ func TestArchiveAuditRetryHandoff(t *testing.T) {
 				if req.Mode != "audit" {
 					return workerResult{Status: "ok", DiscoveryComplete: true}, nil
 				}
-				return workerResult{Status: "failed", DiscoveryComplete: true, Deferred: 1, DeferredRetry: sync.WatchBatch{Paths: []string{"source"}}}, &workerReportedError{detail: "audit failed"}
+				return workerResult{Status: "failed", DiscoveryComplete: true, Deferred: 1, DeferredRetry: filewatch.WatchBatch{Paths: []string{"source"}}}, &workerReportedError{detail: "audit failed"}
 			})
 			defer restore()
 
@@ -254,7 +255,7 @@ func TestArchiveAuditRetryHandoff(t *testing.T) {
 			} else {
 				require.ErrorContains(t, err, "audit failed")
 			}
-			assert.Equal(t, []sync.WatchBatch{{Paths: []string{"source"}}}, batches)
+			assert.Equal(t, []filewatch.WatchBatch{{Paths: []string{"source"}}}, batches)
 		})
 	}
 }
@@ -839,17 +840,17 @@ func TestArchiveAuditRecoveryWaitsForMissingSourceCheck(t *testing.T) {
 func TestArchiveAuditQueuesFailedSourceRetry(t *testing.T) {
 	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, lock := openTestWriteDB(t, cfg)
-	var batches []sync.WatchBatch
+	var batches []filewatch.WatchBatch
 	engineCfg := workerEngineConfig(cfg)
-	engineCfg.OnRebuildDeferred = func(batch sync.WatchBatch) bool { batches = append(batches, batch); return true }
+	engineCfg.OnRebuildDeferred = func(batch filewatch.WatchBatch) bool { batches = append(batches, batch); return true }
 	engine := sync.NewEngine(t.Context(), database, engineCfg)
 	t.Cleanup(engine.Close)
 	engine.RecordStartupReconciled(sync.SyncStats{}, nil)
 	restore := stubLaunchSyncWorker(t, func(_ context.Context, _ config.Config, req syncWorkerRequest, _ func(workerLine)) (workerResult, error) {
 		require.Equal(t, "audit", req.Mode)
-		return workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true, FileRetry: sync.WatchBatch{Paths: []string{"failed"}}}, &workerReportedError{detail: "failed source"}
+		return workerResult{Status: "failed", DiscoveryComplete: true, Failed: 1, OnlyFileFailures: true, FileRetry: filewatch.WatchBatch{Paths: []string{"failed"}}}, &workerReportedError{detail: "failed source"}
 	})
 	defer restore()
 	_ = runArchiveAudit(t.Context(), cfg, engine, database, lock, nil, nil)
-	assert.Equal(t, []sync.WatchBatch{{Paths: []string{"failed"}}}, batches)
+	assert.Equal(t, []filewatch.WatchBatch{{Paths: []string{"failed"}}}, batches)
 }
