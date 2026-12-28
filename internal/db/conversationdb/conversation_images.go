@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -25,7 +26,7 @@ type ConversationImage struct {
 func ReadConversationImage(ctx context.Context, dir, sha string) ([]byte, string, error) {
 	var lastErr error
 	for _, ext := range []string{".png", ".jpg", ".jpeg", ".webp", ".gif"} {
-		body, _, err := readImageAsset(ctx, "asset://"+sha+ext, dir, assets.MaxImageBytes, nil, nil)
+		body, _, err := db.ReadImageAsset(ctx, "asset://"+sha+ext, dir, assets.MaxImageBytes, nil, nil)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, "", ctx.Err()
@@ -48,7 +49,7 @@ func ReadConversationImage(ctx context.Context, dir, sha string) ([]byte, string
 func conversationImages(ctx context.Context, dir, role, content string) []ConversationImage {
 	var result []ConversationImage
 	appendImages := func(markdown string) {
-		for _, image := range MarkdownAssetImages(markdown) {
+		for _, image := range db.MarkdownAssetImages(markdown) {
 			entry := ConversationImage{SHA256: image.SHA256}
 			body, media, err := ReadConversationImage(ctx, dir, image.SHA256)
 			if err != nil {
@@ -80,7 +81,7 @@ func conversationImages(ctx context.Context, dir, role, content string) []Conver
 // ReadConversationMessageBody reads a message's text in mode and, when images
 // is set, lists the images in its stored content. It reads nothing when
 // neither is needed.
-func (db *DB) ReadConversationMessageBody(ctx context.Context, tx *sql.Tx, mode, sessionID string, change *ConversationChange, images bool) (string, []ConversationImage, error) {
+func (store *Conversation) ReadConversationMessageBody(ctx context.Context, tx *sql.Tx, mode, sessionID string, change *db.ConversationChange, images bool) (string, []ConversationImage, error) {
 	images = images && change.Gap != "archive_content_excluded"
 	if change.Digest == "" && !images {
 		return "", nil, nil
@@ -97,6 +98,6 @@ func (db *DB) ReadConversationMessageBody(ctx context.Context, tx *sql.Tx, mode,
 	if mode != "visible" {
 		stored = content
 	}
-	list := conversationImages(ctx, db.AssetsDir(), change.Role, stored)
+	list := conversationImages(ctx, store.AssetsDir(), change.Role, stored)
 	return content, list, ctx.Err()
 }

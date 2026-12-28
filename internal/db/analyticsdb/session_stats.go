@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -355,7 +356,7 @@ func accumulateToolMix(
 				WHERE session_id IN (SELECT id FROM batch) AND source_subtype = '` + parser.SourceSubtypeWithdrawn + `'
 			)
 		GROUP BY tc.session_id, tc.category`
-	rows, err := reader.QueryContext(ctx, q, db.StringArgs(sessionIDs)...)
+	rows, err := reader.QueryContext(ctx, q, conversationdb.StringArgs(sessionIDs)...)
 	if err != nil {
 		return fmt.Errorf("querying tool_calls mix: %w", err)
 	}

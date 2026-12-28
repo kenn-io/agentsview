@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/server"
 )
 
@@ -41,8 +42,8 @@ func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 	reader, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), te.db.Path()))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
-	_, err = reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
-	require.ErrorIs(t, err, db.ErrConversationInitializationRequired, "sync leaves a fresh archive cold")
+	_, err = reader.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
+	require.ErrorIs(t, err, conversationdb.ErrConversationInitializationRequired, "sync leaves a fresh archive cold")
 
 	var response struct {
 		DatabaseID  string `json:"database_id"`
@@ -52,7 +53,7 @@ func TestInitializeConversationExportBuildsProjectionOnce(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 	assert.True(t, response.Initialized)
-	page, err := reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	page, err := reader.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, response.DatabaseID, page.DatabaseID)
 	require.Len(t, page.Changes, 1)
@@ -132,11 +133,11 @@ func TestInitializeConversationExportRetryAfterDisconnect(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 	assert.False(t, response.Initialized, "retry must reuse the first build")
-	page, err := te.db.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	page, err := te.db.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
 	change := page.Changes[0]
-	body, err := te.db.GetConversationMessage(t.Context(), db.ConversationMessageOptions{
+	body, err := te.db.GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{
 		DatabaseID: page.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision,
 	})
 	require.NoError(t, err)
@@ -180,7 +181,7 @@ func TestInitializeConversationExportStopsWithServer(t *testing.T) {
 	initialized, err := te.db.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
 	assert.True(t, initialized)
-	page, err := te.db.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	page, err := te.db.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
 }

@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/artifactdb"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -326,7 +327,7 @@ func (store *Rebuild) CopyOrphanedDataFromExcluding(
 	if err := reconcileTranscriptRevisionsTx(ctx, tx); err != nil {
 		return nil, fmt.Errorf("reconciling transcript revisions: %w", err)
 	}
-	if err := db.ReconcileConversationResyncTx(ctx, tx, store.UsageOnlyStorage()); err != nil {
+	if err := conversationdb.ReconcileConversationResyncTx(ctx, tx, store.UsageOnlyStorage()); err != nil {
 		return nil, fmt.Errorf("reconciling conversation identities: %w", err)
 	}
 	if count > 0 {
@@ -370,7 +371,7 @@ func (store *Rebuild) CopyOrphanedDataFromExcluding(
 	if err := copyResyncFrustrationMarkers(ctx, tx, store.UsageOnlyStorage()); err != nil {
 		return nil, fmt.Errorf("copying frustration markers: %w", err)
 	}
-	if err := db.RetainConversationTombstonesTx(ctx, tx); err != nil {
+	if err := conversationdb.RetainConversationTombstonesTx(ctx, tx); err != nil {
 		return nil, fmt.Errorf("retaining conversation tombstones: %w", err)
 	}
 
@@ -2705,7 +2706,7 @@ FROM old_db.branch_pushes p JOIN `+tempIDsTable+` copied ON copied.source_id=p.s
 		return fmt.Errorf("copying messages: %w", err)
 	}
 	sessionID := "(SELECT id FROM " + tempIDsTable + " WHERE source_id = session_id)"
-	if err := db.CopyConversationRowsTx(ctx, tx, "session_id IN (SELECT source_id FROM "+tempIDsTable+")", sessionID); err != nil {
+	if err := conversationdb.CopyConversationRowsTx(ctx, tx, "session_id IN (SELECT source_id FROM "+tempIDsTable+")", sessionID); err != nil {
 		return fmt.Errorf("copying conversation messages: %w", err)
 	}
 

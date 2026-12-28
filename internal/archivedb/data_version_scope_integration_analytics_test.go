@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -339,7 +340,7 @@ func TestCopilotStandaloneSkillCountsOneSkillZeroToolExecutions(t *testing.T) {
 	assert.Empty(t, timing.ByCategory)
 
 	// ConversationToolSummary preserves the skill use while reporting 0 execution categories.
-	exported, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{ToolSummaries: true})
+	exported, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{ToolSummaries: true})
 	require.NoError(t, err)
 	var toolSummary *db.ConversationToolSummary
 	for _, change := range exported.Changes {

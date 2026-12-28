@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -161,8 +162,8 @@ func TestConversationInitializationAdviceMatchesTextMode(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			command := newConversationMessageCommand()
 			require.NoError(t, command.Flags().Set("text-mode", mode))
-			err := writeConversationExportError(command, db.ErrConversationInitializationRequired)
-			require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
+			err := writeConversationExportError(command, conversationdb.ErrConversationInitializationRequired)
+			require.ErrorIs(t, err, conversationdb.ErrConversationInitializationRequired)
 			assert.Contains(t, err.Error(), "changes --text-mode "+mode)
 		})
 	}
@@ -189,7 +190,7 @@ func TestExportConversationsFirstExportBuildsProjection(t *testing.T) {
 		database := dbtest.OpenTestDBAt(t, path)
 		insertExportSessionsTestSession(t, database, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"})
 		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", SourceUUID: "reply", Content: "Saved reply", DialogueText: new("Saved reply")}}))
-		page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+		page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 		require.NoError(t, err)
 		require.Len(t, page.Changes, 1)
 		require.NoError(t, database.Close())
@@ -208,11 +209,11 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 		require.NoError(t, daemon.Close())
 		change := page.Changes[0]
 		stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", page.DatabaseID, "--revision", change.Revision, "--text-mode", "visible")
-		require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
+		require.ErrorIs(t, err, conversationdb.ErrConversationRevisionChanged)
 		assert.Empty(t, stdout)
 		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes", "--text-mode", "visible")
 		require.NoError(t, err)
-		var visible db.ConversationExportResult
+		var visible conversationdb.ConversationExportResult
 		require.NoError(t, json.Unmarshal([]byte(stdout), &visible))
 		var revision string
 		for _, item := range visible.Changes {
@@ -223,7 +224,7 @@ ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
 		require.NotEmpty(t, revision)
 		stdout, _, err = executeExportSessionsCommand(newRootCommand(), "export", "conversations", "message", "chat", change.MessageID, "--database-id", visible.DatabaseID, "--revision", revision, "--text-mode", "visible")
 		require.NoError(t, err)
-		var body db.ConversationMessage
+		var body conversationdb.ConversationMessage
 		require.NoError(t, json.Unmarshal([]byte(stdout), &body))
 		require.NotNil(t, body.Text)
 		assert.Equal(t, "Saved reply", *body.Text)
@@ -308,7 +309,7 @@ func TestExportConversationUsagePolicyRejectsStoredBodyBeforeRestart(t *testing.
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
 	}}))
-	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
 	change := page.Changes[0]
@@ -353,7 +354,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
 	assert.NotContains(t, stdout, "αβγ", "the change listing must not contain message text")
-	var page db.ConversationExportResult
+	var page conversationdb.ConversationExportResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
 	require.Len(t, page.Changes, 1)
 	require.NotEmpty(t, page.NextCursor)
@@ -385,7 +386,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 		"--revision", first.Revision, "--database-id", page.DatabaseID, "--max-bytes", "4")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
-	var body db.ConversationMessage
+	var body conversationdb.ConversationMessage
 	require.NoError(t, json.Unmarshal([]byte(stdout), &body))
 	require.NotNil(t, body.Text)
 	assert.Equal(t, "αβ", *body.Text)
@@ -405,7 +406,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", first.Revision, "--database-id", page.DatabaseID)
-	require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
+	require.ErrorIs(t, err, conversationdb.ErrConversationRevisionChanged)
 	assert.Equal(t, 5, exitCodeFromError(err))
 	assert.Contains(t, stderr, `"error":"revision_changed"`)
 	assert.Empty(t, stdout, "stale reads must not return newer text under an old revision")
@@ -420,7 +421,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 	stdout, stderr, err = executeExportSessionsCommand(newRootCommand(),
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", page.Changes[0].Revision, "--database-id", page.DatabaseID)
-	require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
+	require.ErrorIs(t, err, conversationdb.ErrConversationRevisionChanged)
 	assert.Equal(t, 5, exitCodeFromError(err))
 	assert.Contains(t, stderr, `"error":"revision_changed"`)
 	assert.Empty(t, stdout)

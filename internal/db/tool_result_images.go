@@ -854,7 +854,7 @@ func ReadRetainedImage(ctx context.Context, content string, index int, assetsDir
 		if p.ByteSize > limit {
 			return nil, fmt.Errorf("retained image %d exceeds %d bytes: %w", index, limit, ErrImageTooLarge)
 		}
-		body, media, err := readImageAsset(ctx, p.ImageRef, assetsDir, limit, &p.ByteSize, nil)
+		body, media, err := ReadImageAsset(ctx, p.ImageRef, assetsDir, limit, &p.ByteSize, nil)
 		if err == nil && media != p.MediaType {
 			return nil, errors.New("image asset media type mismatch")
 		}
@@ -868,8 +868,8 @@ func ReadRetainedImage(ctx context.Context, content string, index int, assetsDir
 	return body, nil
 }
 
-// readImageAsset validates an asset before embedding it in another archive.
-func readImageAsset(ctx context.Context, ref, dir string, limit int64, expected *int64, charge func(int64) error) ([]byte, string, error) {
+// ReadImageAsset validates an asset before embedding it in another archive.
+func ReadImageAsset(ctx context.Context, ref, dir string, limit int64, expected *int64, charge func(int64) error) ([]byte, string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, "", err
 	}
@@ -926,7 +926,7 @@ func readImageAsset(ctx context.Context, ref, dir string, limit int64, expected 
 func ProjectSessionPushImages(ctx context.Context, messages []Message, dir string, limit int64) ([]Message, error) {
 	remaining := limit
 	resolve := func(ref string, expected *int64) (string, error) {
-		body, media, err := readImageAsset(ctx, ref, dir, limit, expected, func(size int64) error {
+		body, media, err := ReadImageAsset(ctx, ref, dir, limit, expected, func(size int64) error {
 			// Charge the encoded body and conservative JSON/URI overhead per occurrence.
 			if size > (remaining-1024)/4*3 || remaining < 1024 {
 				return ErrImageTooLarge
@@ -1151,7 +1151,7 @@ func ReadPromptImage(ctx context.Context, content string, index int, assetsDir s
 
 func readPromptImageRef(ctx context.Context, ref, assetsDir string, limit int64) ([]byte, error) {
 	if strings.HasPrefix(ref, "asset://") {
-		body, _, err := readImageAsset(ctx, ref, assetsDir, limit, nil, nil)
+		body, _, err := ReadImageAsset(ctx, ref, assetsDir, limit, nil, nil)
 		return body, err
 	}
 	raw, err := json.Marshal(ref)

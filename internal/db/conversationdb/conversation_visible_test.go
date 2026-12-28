@@ -1,20 +1,23 @@
-package db
+package conversationdb
 
 import (
 	"database/sql"
 	"encoding/json/v2"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/coretest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 func TestConversationVisibleProjectionAndRevisions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	msgs := []Message{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	msgs := []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "Display with reasoning", DialogueText: new("Visible α reply"), SourceUUID: "reply"},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Old flattened reply", SourceUUID: "legacy"},
 		{SessionID: "chat", Ordinal: 2, Role: "assistant", Content: "Tool rendering", DialogueText: new(""), SourceUUID: "tool"},
@@ -53,13 +56,13 @@ func TestConversationVisibleProjectionAndRevisions(t *testing.T) {
 			checkpoint = stored.Checkpoint
 		}
 		_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: mode, Checkpoint: checkpoint})
-		require.ErrorIs(t, err, ErrInvalidCursor)
+		require.ErrorIs(t, err, db.ErrInvalidCursor)
 	}
 	partial, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", Limit: 1})
 	require.NoError(t, err)
 	require.NotEmpty(t, partial.NextCursor)
 	_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{Cursor: partial.NextCursor})
-	require.ErrorIs(t, err, ErrInvalidCursor)
+	require.ErrorIs(t, err, db.ErrInvalidCursor)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", msgs))
 	unchanged, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", Checkpoint: visible.Checkpoint})
 	require.NoError(t, err)
@@ -106,12 +109,12 @@ func TestConversationVisibleCarriesSessionClassification(t *testing.T) {
 		{id: "fork", relationship: "fork", want: "interactive"},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
-			session := Session{ID: tc.id, Agent: "codex", Project: "sample", Machine: "local", IsAutomated: tc.automated, RelationshipType: tc.relationship}
+			session := db.Session{ID: tc.id, Agent: "codex", Project: "sample", Machine: "local", IsAutomated: tc.automated, RelationshipType: tc.relationship}
 			require.NoError(t, d.UpsertSession(t.Context(), session))
-			require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: tc.id, Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: tc.id, Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))
 			page, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible"})
 			require.NoError(t, err)
-			var selected ConversationChange
+			var selected db.ConversationChange
 			for _, c := range page.Changes {
 				if c.SessionID == tc.id && c.Type == "message" {
 					selected = c
@@ -166,24 +169,25 @@ func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
 			d := testDB(t)
 			path := d.Path()
 			d.SetArchiveContent(config.ArchiveContentUsage)
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "user", TokenUsage: []byte(`{"input_tokens":10}`)}}))
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "compact", Project: "sample", Machine: "local", Agent: "grok"}))
-			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "compact", Role: "user", SourceUUID: "prompt-blob"}}))
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "chat", Role: "user", TokenUsage: []byte(`{"input_tokens":10}`)}}))
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "compact", Project: "sample", Machine: "local", Agent: "grok"}))
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "compact", Role: "user", SourceUUID: "prompt-blob"}}))
 			before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 			require.NoError(t, err)
 			for _, change := range before.Changes {
 				require.NotEqual(t, "message", change.Type)
 			}
 			require.NoError(t, d.Close())
-			removeVisibleProjectionColumns(t, path)
-			var dd *DB
+			coretest.RemoveVisibleProjectionColumns(t, path)
+			var reopened *db.DB
 			if mode == "startup" {
-				dd, err = OpenIsolatedWithArchiveContent(ctx, path, config.ArchiveContentUsage)
+				reopened, err = db.OpenIsolatedWithArchiveContent(ctx, path, config.ArchiveContentUsage)
 			} else {
-				dd, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentUsage, nil)
+				reopened, err = db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentUsage, nil)
 			}
 			require.NoError(t, err)
+			dd := New(reopened)
 			t.Cleanup(func() { assert.NoError(t, dd.Close()) })
 			if mode != "startup" {
 				require.True(t, dd.DeferredMaintenancePending())
@@ -196,7 +200,7 @@ func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
 				require.NoError(t, dd.RunDeferredMaintenance(ctx))
 			}
 			if mode != "startup" {
-				pending, err := conversationVisiblePending(ctx, dd.Reader())
+				pending, err := db.ConversationVisiblePending(ctx, dd.Reader())
 				require.NoError(t, err)
 				assert.False(t, pending)
 			}
@@ -207,24 +211,11 @@ func TestConversationVisibleBackfillUsageOnlySkipsPlaceholder(t *testing.T) {
 	}
 }
 
-func removeVisibleProjectionColumns(t *testing.T, path string) {
-	t.Helper()
-	raw, err := sql.Open("sqlite3", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, raw.Close()) })
-	_, err = raw.ExecContext(t.Context(), `DROP TRIGGER conversation_visible_revise;
-ALTER TABLE conversation_messages DROP COLUMN visible_digest;
-ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
-ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
-	require.NoError(t, err)
-	require.NoError(t, raw.Close())
-}
-
 func TestConversationVisibleMachinesRequireInstallationIdentity(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "own", Agent: "codex", Project: "sample", Machine: "local"}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "own", Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "own", Agent: "codex", Project: "sample", Machine: "local"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "own", Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))
 	_, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", Machines: true})
 	require.ErrorContains(t, err, "installation identity")
 	_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{TextMode: "visible", DisplayNames: true})

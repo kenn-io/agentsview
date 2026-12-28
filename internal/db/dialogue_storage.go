@@ -39,7 +39,7 @@ func restoreDialogue(m *Message, isContent bool) {
 // readers that build messages or digests in SQL. Search reads
 // COALESCE(dialogue_text, content), which needs no flag.
 const (
-	sqliteDialogueExprM    = `CASE WHEN m.dialogue_is_content THEN m.content ELSE m.dialogue_text END`
+	SQLiteDialogueExprM    = `CASE WHEN m.dialogue_is_content THEN m.content ELSE m.dialogue_text END`
 	sqliteDialogueExprBare = `CASE WHEN dialogue_is_content THEN content ELSE dialogue_text END`
 )
 

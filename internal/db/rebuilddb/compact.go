@@ -420,7 +420,7 @@ func (store *Rebuild) Compact(ctx context.Context, options CompactOptions) (resu
 	// Deleted conversation rows otherwise stay in the export index for good,
 	// and nothing frees their pages for the VACUUM below to reclaim.
 	op.report("pruning", 0, 0)
-	if _, err := store.PruneConversationTombstones(ctx); err != nil {
+	if _, err := store.conversations.PruneConversationTombstones(ctx); err != nil {
 		return result, fmt.Errorf("remove deleted conversation records: %w", err)
 	}
 	work := func() error { return store.compactLocked(ctx, op, &result) }

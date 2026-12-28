@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/conversationdb"
+
 	"go.kenn.io/agentsview/internal/db/searchdb"
 
 	"go.kenn.io/agentsview/internal/db/recalldb"
@@ -183,7 +185,7 @@ func testBulkReadEntryPoints(t *testing.T, blocked bool) {
 			return err
 		}, nil, false},
 		{"conversation tombstone scan", func(ctx context.Context) error {
-			_, _, _, err := database.ScanConversationTombstones(ctx, math.MaxInt64, "")
+			_, _, _, err := conversationdb.New(database.DB).ScanConversationTombstones(ctx, math.MaxInt64, "")
 			return err
 		}, nil, false},
 		{"unsupported signal", func(ctx context.Context) error {

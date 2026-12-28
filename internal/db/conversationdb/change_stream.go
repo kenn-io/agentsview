@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
 )
@@ -151,34 +152,34 @@ type changeStreamRevisions struct {
 func changeStreamRevisionsTx(ctx context.Context, tx *sql.Tx) (changeStreamRevisions, error) {
 	var heads changeStreamRevisions
 	var err error
-	heads.archiveID, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
+	heads.archiveID, err = db.SessionExportMetadataValue(ctx, tx, db.ArchiveMetadataArchiveIDKey, db.ErrArchiveIDMissing, "archive id")
 	if err != nil {
 		return heads, err
 	}
-	heads.databaseID, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
+	heads.databaseID, err = db.SessionExportMetadataValue(ctx, tx, db.ArchiveMetadataDatabaseIDKey, db.ErrDatabaseIDMissing, "database id")
 	if err != nil {
 		return heads, err
 	}
-	heads.conversation, err = ArchiveJournalRevision(ctx, tx, ConversationRevisionKey, "conversation publication")
+	heads.conversation, err = db.ArchiveJournalRevision(ctx, tx, db.ConversationRevisionKey, "conversation publication")
 	if err != nil {
 		return heads, err
 	}
-	heads.usage, err = ArchiveJournalRevision(ctx, tx, ArchiveMetadataUsageChangeRevisionKey, "usage change")
+	heads.usage, err = db.ArchiveJournalRevision(ctx, tx, db.ArchiveMetadataUsageChangeRevisionKey, "usage change")
 	if err != nil {
 		return heads, err
 	}
-	heads.messageUsage, err = ArchiveJournalRevision(ctx, tx, conversationUsageRevisionKey, "conversation usage")
+	heads.messageUsage, err = db.ArchiveJournalRevision(ctx, tx, db.ConversationUsageRevisionKey, "conversation usage")
 	if err != nil {
 		return heads, err
 	}
-	heads.pruned, err = ArchiveJournalRevision(ctx, tx, conversationPrunedRevisionKey, "conversation pruned")
+	heads.pruned, err = db.ArchiveJournalRevision(ctx, tx, conversationPrunedRevisionKey, "conversation pruned")
 	return heads, err
 }
 
 // ReadChangeStreamHead returns the archive identity and the cursor of its
 // newest change.
-func (db *DB) ReadChangeStreamHead(ctx context.Context) (ChangeStreamHead, error) {
-	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+func (store *Conversation) ReadChangeStreamHead(ctx context.Context) (ChangeStreamHead, error) {
+	tx, err := store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ChangeStreamHead{}, err
 	}
@@ -195,7 +196,7 @@ func (db *DB) ReadChangeStreamHead(ctx context.Context) (ChangeStreamHead, error
 	if err != nil {
 		return ChangeStreamHead{}, err
 	}
-	machines, err := LoadMachineIdentities(ctx, tx)
+	machines, err := db.LoadMachineIdentities(ctx, tx)
 	if err != nil {
 		return ChangeStreamHead{}, fmt.Errorf("reading machine identities: %w", err)
 	}
@@ -218,17 +219,17 @@ type changeStreamMessageRow struct {
 // state, so a message change also refreshes its session's totals. A non-nil
 // cache carries session usage from one read to the next; pass the same cache
 // for every read of one stream.
-func (db *DB) ReadChangeStream(
+func (store *Conversation) ReadChangeStream(
 	ctx context.Context, cursor string, cache *ChangeStreamUsageCache,
 ) (ChangeStreamBatch, error) {
 	// A replay page loads and prices usage for up to a page of sessions, so it
 	// waits in the bulk-read lane and leaves a reader free for quick reads.
-	release, err := db.AcquireBulkRead(ctx)
+	release, err := store.AcquireBulkRead(ctx)
 	if err != nil {
 		return ChangeStreamBatch{}, err
 	}
 	defer release()
-	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return ChangeStreamBatch{}, err
 	}
@@ -305,7 +306,7 @@ func (db *DB) ReadChangeStream(
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
-	sessions, usage, err := db.readChangeStreamSessionsTx(ctx, tx, heads, ids, cache)
+	sessions, usage, err := store.readChangeStreamSessionsTx(ctx, tx, heads, ids, cache)
 	if err != nil {
 		return ChangeStreamBatch{}, err
 	}
@@ -355,7 +356,7 @@ func readChangeStreamConversationTx(
 		 WHERE c.revision > ?
 		UNION ALL SELECT 'session',session_id,'',revision,'',NULL,deleted,0,''
 		 FROM conversation_session_changes WHERE revision > ?
-		ORDER BY 4 LIMIT ?`, after, after, MaxSessionLimit+1)
+		ORDER BY 4 LIMIT ?`, after, after, db.MaxSessionLimit+1)
 	if err != nil {
 		return page, false, fmt.Errorf("reading conversation changes: %w", err)
 	}
@@ -363,7 +364,7 @@ func readChangeStreamConversationTx(
 	count := 0
 	more := false
 	for rows.Next() {
-		if count == MaxSessionLimit {
+		if count == db.MaxSessionLimit {
 			more = true
 			break
 		}
@@ -395,7 +396,7 @@ func readChangeStreamMessageUsageTx(
 		 COALESCE(m.model,''),c.usage_revision
 		 FROM conversation_messages c LEFT JOIN messages m ON m.session_id=c.session_id AND m.ordinal=c.ordinal
 		 WHERE c.usage_revision > ? AND c.removed=0 AND c.revision <= ?
-		 ORDER BY c.usage_revision LIMIT ?`, after, conversationAfter, MaxSessionLimit+1)
+		 ORDER BY c.usage_revision LIMIT ?`, after, conversationAfter, db.MaxSessionLimit+1)
 	if err != nil {
 		return nil, 0, false, fmt.Errorf("reading message usage changes: %w", err)
 	}
@@ -404,7 +405,7 @@ func readChangeStreamMessageUsageTx(
 	var last int64
 	more := false
 	for rows.Next() {
-		if len(out) == MaxSessionLimit {
+		if len(out) == db.MaxSessionLimit {
 			more = true
 			break
 		}
@@ -427,7 +428,7 @@ func readChangeStreamUsageTx(
 	ctx context.Context, tx *sql.Tx, after int64, sessionIDs map[string]struct{},
 ) (int64, bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT session_id,revision FROM usage_session_changes
-		WHERE revision > ? AND session_id != '' ORDER BY revision LIMIT ?`, after, MaxSessionLimit+1)
+		WHERE revision > ? AND session_id != '' ORDER BY revision LIMIT ?`, after, db.MaxSessionLimit+1)
 	if err != nil {
 		return 0, false, fmt.Errorf("reading usage changes: %w", err)
 	}
@@ -436,7 +437,7 @@ func readChangeStreamUsageTx(
 	count := 0
 	more := false
 	for rows.Next() {
-		if count == MaxSessionLimit {
+		if count == db.MaxSessionLimit {
 			more = true
 			break
 		}
@@ -506,7 +507,7 @@ func (c *ChangeStreamUsageCache) reusable(heads changeStreamRevisions) bool {
 
 // readChangeStreamSessionsTx reads the current state of each session and the
 // usage of each of its messages, with session export's usage rules.
-func (db *DB) readChangeStreamSessionsTx(
+func (store *Conversation) readChangeStreamSessionsTx(
 	ctx context.Context, tx *sql.Tx, heads changeStreamRevisions, ids []string, cache *ChangeStreamUsageCache,
 ) ([]ChangeStreamSession, map[string]*changeStreamSessionUsage, error) {
 	sessions := make([]ChangeStreamSession, len(ids))
@@ -519,14 +520,14 @@ func (db *DB) readChangeStreamSessionsTx(
 	if len(ids) == 0 {
 		return sessions, usage, nil
 	}
-	machines, err := LoadMachineIdentities(ctx, tx)
+	machines, err := db.LoadMachineIdentities(ctx, tx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading machine identities: %w", err)
 	}
 	observations := map[string]export.ProjectIdentityObservation{}
 	var live []string
-	for start := 0; start < len(ids); start += MaxSQLVars {
-		chunk := ids[start:min(start+MaxSQLVars, len(ids))]
+	for start := 0; start < len(ids); start += db.MaxSQLVars {
+		chunk := ids[start:min(start+db.MaxSQLVars, len(ids))]
 		// Trashed sessions keep their record, so they keep their origin too.
 		err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine, _ string, _ bool) {
 			if origin := machines.Origin(machine, heads.archiveID); origin != "" {
@@ -550,19 +551,19 @@ func (db *DB) readChangeStreamSessionsTx(
 		return sessions, usage, nil
 	}
 
-	scope, err := LoadExportArchiveScope(ctx, tx)
+	scope, err := db.LoadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return nil, nil, err
 	}
 	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
-	refs, err := LoadExportProjectReferences(ctx, tx, live, scope, memo)
+	refs, err := db.LoadExportProjectReferences(ctx, tx, live, scope, memo)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, id := range live {
 		ref, ok := refs[id]
 		if !ok {
-			ref = ResolveExportProjectRef(observations[id], scope, memo)
+			ref = db.ResolveExportProjectRef(observations[id], scope, memo)
 		}
 		sessions[index[id]].Project = &ref
 	}
@@ -579,7 +580,7 @@ func (db *DB) readChangeStreamSessionsTx(
 	} else {
 		misses = live
 	}
-	if err := db.computeChangeStreamUsageTx(ctx, tx, misses, usage); err != nil {
+	if err := store.computeChangeStreamUsageTx(ctx, tx, misses, usage); err != nil {
 		return nil, nil, err
 	}
 	for _, id := range live {
@@ -602,26 +603,26 @@ func (db *DB) readChangeStreamSessionsTx(
 
 // computeChangeStreamUsageTx computes the usage of each live session in ids
 // and stores it in usage.
-func (db *DB) computeChangeStreamUsageTx(
+func (store *Conversation) computeChangeStreamUsageTx(
 	ctx context.Context, tx *sql.Tx, ids []string, usage map[string]*changeStreamSessionUsage,
 ) error {
 	if len(ids) == 0 {
 		return nil
 	}
-	pricing, err := db.LoadPricingMapFrom(ctx, tx)
+	pricing, err := store.LoadPricingMapFrom(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("loading pricing: %w", err)
 	}
 	resolver := export.NewPricingResolver(pricing)
-	for start := 0; start < len(ids); start += MaxSessionLimit {
-		chunk := ids[start:min(start+MaxSessionLimit, len(ids))]
-		accum := make(map[string]*SessionExportUsageAccum, len(chunk))
+	for start := 0; start < len(ids); start += db.MaxSessionLimit {
+		chunk := ids[start:min(start+db.MaxSessionLimit, len(ids))]
+		accum := make(map[string]*db.SessionExportUsageAccum, len(chunk))
 		for _, id := range chunk {
-			accum[id] = NewSessionExportUsageAccum()
+			accum[id] = db.NewSessionExportUsageAccum()
 			usage[id] = &changeStreamSessionUsage{messages: map[int64]*changeStreamTally{}}
 		}
 		contributions := map[string][]changeStreamCreditCost{}
-		err := forEachSessionUsageCredit(ctx, tx, chunk, resolver, func(credit SessionUsageCredit) error {
+		err := db.ForEachSessionUsageCredit(ctx, tx, chunk, resolver, func(credit db.SessionUsageCredit) error {
 			a, ok := accum[credit.Owner]
 			session, found := usage[credit.Owner]
 			if !ok || !found {
@@ -630,7 +631,7 @@ func (db *DB) computeChangeStreamUsageTx(
 			if err := a.Add(credit); err != nil {
 				return err
 			}
-			if !credit.contributes {
+			if !credit.Contributes {
 				return nil
 			}
 			// A row credited to another session's totals has no message there.
@@ -651,7 +652,7 @@ func (db *DB) computeChangeStreamUsageTx(
 			tally.total.OutputTokens += credit.OutputTokens
 			tally.total.CacheCreationTokens += credit.CacheCreationInputTokens
 			tally.total.CacheReadTokens += credit.CacheReadInputTokens
-			if !credit.priced {
+			if !credit.Priced {
 				tally.allPriced = false
 				return nil
 			}
@@ -668,8 +669,8 @@ func (db *DB) computeChangeStreamUsageTx(
 			if !ok || !found {
 				continue
 			}
-			if a.authoritativeCost != nil {
-				if err := allocateChangeStreamReportedCost(ctx, *a.authoritativeCost, contributions[id], session.messages); err != nil {
+			if a.AuthoritativeCost != nil {
+				if err := allocateChangeStreamReportedCost(ctx, *a.AuthoritativeCost, contributions[id], session.messages); err != nil {
 					return err
 				}
 			}
@@ -693,7 +694,7 @@ func (db *DB) computeChangeStreamUsageTx(
 func readChangeStreamSessionMachinesTx(
 	ctx context.Context, tx *sql.Tx, ids []string, fn func(id, machine, agent string, live bool),
 ) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id,machine,agent,deleted_at IS NULL FROM sessions WHERE id IN (`+placeholderList(len(ids))+`)`,
+	rows, err := tx.QueryContext(ctx, `SELECT id,machine,agent,deleted_at IS NULL FROM sessions WHERE id IN (`+db.PlaceholderList(len(ids))+`)`,
 		StringArgs(ids)...)
 	if err != nil {
 		return fmt.Errorf("reading changed session machines: %w", err)
@@ -717,8 +718,8 @@ func readChangeStreamSessionRowsTx(
 	fn func(ChangeStreamSession, export.ProjectIdentityObservation),
 ) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,agent,is_automated,relationship_type='subagent',project,machine,
-		NULLIF(started_at,''),`+SessionExportLastActivityExprFor("sessions")+`,message_count
-		FROM sessions WHERE deleted_at IS NULL AND id IN (`+placeholderList(len(ids))+`)`, StringArgs(ids)...)
+		NULLIF(started_at,''),`+db.SessionExportLastActivityExprFor("sessions")+`,message_count
+		FROM sessions WHERE deleted_at IS NULL AND id IN (`+db.PlaceholderList(len(ids))+`)`, StringArgs(ids)...)
 	if err != nil {
 		return fmt.Errorf("reading changed sessions: %w", err)
 	}
@@ -736,7 +737,7 @@ func readChangeStreamSessionRowsTx(
 		session.Agent = meta.Agent
 		session.Automation = meta.ActivityCategory()
 		session.Models = []string{}
-		session.StartedAt = NullStringPtr(startedAt)
+		session.StartedAt = db.NullStringPtr(startedAt)
 		session.LastActivityAt = &lastActivity
 		fn(session, obs)
 	}

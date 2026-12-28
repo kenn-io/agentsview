@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 )
@@ -93,7 +94,7 @@ func TestAntigravityVisibleDialogueUpgradeReparsesInPlace(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { assert.NoError(t, reopened.Close()) })
 
-			before, err := reopened.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+			before, err := reopened.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible"})
 			require.NoError(t, err)
 			require.Len(t, before.Changes, 3)
 			beforeIDs := make(map[int]string, len(before.Changes))
@@ -108,7 +109,7 @@ func TestAntigravityVisibleDialogueUpgradeReparsesInPlace(t *testing.T) {
 			require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced)
 
 			assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), sessionID))
-			delta, err := reopened.ExportConversationChanges(t.Context(), db.ConversationExportOptions{
+			delta, err := reopened.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{
 				TextMode:   "visible",
 				Checkpoint: before.Checkpoint,
 			})
@@ -124,7 +125,7 @@ func TestAntigravityVisibleDialogueUpgradeReparsesInPlace(t *testing.T) {
 				assert.Equal(t, beforeIDs[change.Ordinal], change.MessageID,
 					"in-place reparse must preserve conversation message IDs")
 				assert.NotEqual(t, "visible_text_unavailable", change.Gap)
-				body, err := reopened.GetConversationMessage(t.Context(), db.ConversationMessageOptions{
+				body, err := reopened.GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{
 					TextMode:   "visible",
 					DatabaseID: delta.DatabaseID,
 					SessionID:  sessionID,

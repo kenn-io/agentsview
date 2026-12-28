@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/recalldb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -160,7 +161,7 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 						}},
 					})
 					require.NoError(t, err)
-					before, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+					before, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 					require.NoError(t, err)
 					var exportedID string
 					for _, change := range before.Changes {
@@ -250,7 +251,7 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 					require.Len(t, recall.Evidence, 1)
 					assert.Equal(t, pinOwner, recall.Evidence[0].SessionID)
 					if name == "both_present" {
-						after, err := reopened.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+						after, err := reopened.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 						require.NoError(t, err)
 						var final db.ConversationChange
 						for _, change := range after.Changes {

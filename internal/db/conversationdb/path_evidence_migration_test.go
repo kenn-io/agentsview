@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"database/sql"
@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -17,9 +19,9 @@ func TestPathExactRepublishesConversation(t *testing.T) {
 	d := testDB(t)
 	_, err := d.Writer().ExecContext(ctx, `DROP TRIGGER conversation_project_update; CREATE TRIGGER conversation_project_update AFTER UPDATE ON session_project_identity_snapshots BEGIN SELECT 1; END`)
 	require.NoError(t, err)
-	require.NoError(t, ensureConversationSchemaLocked(ctx, d.Writer()))
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
+	require.NoError(t, db.EnsureConversationSchemaLocked(ctx, d.Writer()))
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
 	before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
 	_, err = d.Writer().ExecContext(ctx, `UPDATE session_project_identity_snapshots SET path_exact = 1 WHERE session_id = 'chat'`)
@@ -34,21 +36,21 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 		t.Run(strconv.FormatBool(active), func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
-			d := testDBAtPath(t, path, "legacy")
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
+			d := New(coretest.OpenUnmanaged(t, path, "legacy"))
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
 			var checkpoint string
 			var toolCheckpoint string
 			if active {
-				require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
-				require.NoError(t, d.UpsertSession(ctx, Session{ID: "no-project", Machine: "local", Agent: "codex"}))
+				require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
+				require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "no-project", Machine: "local", Agent: "codex"}))
 				touch := export.ProjectReference{DisplayLabel: "local", Identity: &export.ProjectIdentity{Kind: export.ProjectKindMachineRoot, Key: "local", RootKey: "private-root"}}
-				require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "no-project", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{touch}}}}}))
+				require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "no-project", Ordinal: 0, Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{touch}}}}}))
 				_, err := d.Writer().ExecContext(ctx, `DELETE FROM session_project_identity_snapshots WHERE session_id = 'no-project'`)
 				require.NoError(t, err)
 				before, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 				require.NoError(t, err)
 				checkpoint = before.Checkpoint
-				_, _, toolCheckpoint = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
+				_, _, toolCheckpoint = toolSummaryChanges(t, New(d.DB), ConversationExportOptions{ToolSummaries: true})
 			}
 			require.NoError(t, d.Close())
 			conn, err := sql.Open("sqlite3", path)
@@ -56,8 +58,9 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 			_, err = conn.ExecContext(ctx, `DROP TRIGGER IF EXISTS conversation_project_update; ALTER TABLE session_project_identity_snapshots DROP COLUMN path_exact`)
 			require.NoError(t, err)
 			require.NoError(t, conn.Close())
-			d, err = Open(ctx, path)
+			dReopened61, err := db.Open(ctx, path)
 			require.NoError(t, err)
+			d = New(dReopened61)
 			t.Cleanup(func() { require.NoError(t, d.Close()) })
 			var exact bool
 			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT path_exact FROM session_project_identity_snapshots WHERE session_id = 'chat'`).Scan(&exact))
@@ -66,7 +69,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				after, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: checkpoint})
 				require.NoError(t, err)
 				require.NotEmpty(t, after.Changes)
-				summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Checkpoint: toolCheckpoint})
+				summaries, _, _ := toolSummaryChanges(t, New(d.DB), ConversationExportOptions{ToolSummaries: true, Checkpoint: toolCheckpoint})
 				require.Contains(t, summaries, "chat")
 				require.Contains(t, summaries, "no-project")
 			} else {
@@ -80,9 +83,9 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 		t.Run("daemonless-session-journal-"+strconv.FormatBool(sessionJournal), func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
-			d := testDBAtPath(t, path, "legacy")
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
-			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
+			d := New(coretest.OpenUnmanaged(t, path, "legacy"))
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "app", Machine: "local", Agent: "codex", Cwd: "/work/app"}))
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "hello"}}))
 			_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 			require.NoError(t, err)
 			_, err = d.Writer().ExecContext(ctx, `UPDATE sessions SET project = 'renamed' WHERE id = 'chat'`)
@@ -114,7 +117,7 @@ func TestPathExactMigrationRepublishesActiveConversation(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.NoError(t, conn.Close())
-			require.NoError(t, UpgradeExportSchemaInPlace(ctx, path, &SchemaUpgradeRequiredError{Table: "session_project_identity_snapshots", Column: "path_exact"}))
+			require.NoError(t, db.UpgradeExportSchemaInPlace(ctx, path, &db.SchemaUpgradeRequiredError{Table: "session_project_identity_snapshots", Column: "path_exact"}))
 			if sessionJournal {
 				conn, err = sql.Open("sqlite3", path)
 				require.NoError(t, err)

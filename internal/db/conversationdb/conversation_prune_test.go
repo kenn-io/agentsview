@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"database/sql"
@@ -9,10 +9,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // conversationTombstoneCounts returns the live and removed conversation rows.
-func conversationTombstoneCounts(t *testing.T, d *DB) (live, removed int) {
+func conversationTombstoneCounts(t *testing.T, d *Conversation) (live, removed int) {
 	t.Helper()
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		return tx.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(removed = 0), 0), COALESCE(SUM(removed), 0) FROM conversation_messages`).Scan(&live, &removed)
@@ -22,11 +23,11 @@ func conversationTombstoneCounts(t *testing.T, d *DB) (live, removed int) {
 
 // seedConversationTombstones activates the conversation index for a session
 // without native IDs and rewrites it once, leaving a tombstone per message.
-func seedConversationTombstones(t *testing.T, d *DB) {
+func seedConversationTombstones(t *testing.T, d *Conversation) {
 	t.Helper()
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := []Message{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	msgs := []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer"},
 	}
@@ -42,8 +43,8 @@ func TestPruneConversationTombstonesRestartsOlderReaders(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := []Message{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	msgs := []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer"},
 	}
@@ -110,10 +111,10 @@ func TestPruneConversationTombstonesFreshWalkPagesBelowFloor(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "long", Project: "sample", Machine: "local", Agent: "codex"}))
-	long := make([]Message, MaxSessionLimit+20)
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "long", Project: "sample", Machine: "local", Agent: "codex"}))
+	long := make([]db.Message, db.MaxSessionLimit+20)
 	for i := range long {
-		long[i] = Message{SessionID: "long", Ordinal: i, Role: "user", Content: fmt.Sprintf("Message %d", i)}
+		long[i] = db.Message{SessionID: "long", Ordinal: i, Role: "user", Content: fmt.Sprintf("Message %d", i)}
 	}
 	require.NoError(t, d.InsertMessages(ctx, long))
 	// The tombstones come after every long-session row, so the whole session
@@ -161,8 +162,8 @@ func TestPruneConversationTombstonesBodyReadReportsSuperseded(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"}}
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	msgs := []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"}}
 	require.NoError(t, d.InsertMessages(ctx, msgs))
 	listed, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
@@ -183,8 +184,8 @@ func TestPruneConversationTombstonesKeepsNativeIdentity(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	msgs := []Message{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	msgs := []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "question"},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer", SourceUUID: "answer"},
 	}
@@ -235,7 +236,7 @@ func TestPruneExpiredConversationTombstonesKeepsRetentionWindow(t *testing.T) {
 	assert.Zero(t, pruned)
 
 	// Deletions after the clock started belong to the next window.
-	msgs := []Message{
+	msgs := []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Third question"},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Third answer"},
 	}
@@ -294,7 +295,7 @@ func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 	var floor int64
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		var err error
-		floor, err = ArchiveJournalRevision(t.Context(), tx, conversationPrunedRevisionKey, "conversation pruned")
+		floor, err = db.ArchiveJournalRevision(t.Context(), tx, conversationPrunedRevisionKey, "conversation pruned")
 		return err
 	}))
 	assert.Zero(t, floor)
@@ -304,8 +305,8 @@ func TestPruneChurnedConversationTombstonesHoldback(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "First"}}
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	msgs := []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "First"}}
 	require.NoError(t, d.InsertMessages(ctx, msgs))
 	_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
@@ -336,7 +337,7 @@ func TestConversationChurnPageCountsLiveRevisions(t *testing.T) {
 
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 	_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
 	_, err = d.Writer().ExecContext(ctx, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?) INSERT INTO conversation_messages(session_id,message_id,ordinal,role,removed) SELECT 'chat',printf('live-%d',i),i,'user',0 FROM n`, conversationChurnPage+1)
@@ -459,7 +460,7 @@ func TestConversationChurnCutoffThresholds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 			_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 			require.NoError(t, err)
 			for i := range tc.live + tc.removed + tc.native {
@@ -485,9 +486,9 @@ func TestPruneChurnedConversationTombstonesNativeDeletionRechecksSession(t *test
 	d := testDB(t)
 	ctx := t.Context()
 	for _, id := range []string{"mixed", "other", "native"} {
-		require.NoError(t, d.UpsertSession(ctx, Session{ID: id, Project: "sample", Machine: "local", Agent: "claude"}))
+		require.NoError(t, d.UpsertSession(ctx, db.Session{ID: id, Project: "sample", Machine: "local", Agent: "claude"}))
 	}
-	require.NoError(t, d.InsertMessages(ctx, []Message{
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
 		{SessionID: "mixed", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "native-message"},
 		{SessionID: "mixed", Ordinal: 1, Role: "assistant", Content: "Answer", SourceUUID: "native-stays"},
 		{SessionID: "other", Ordinal: 0, Role: "user", Content: "Other"},
@@ -504,7 +505,7 @@ func TestPruneChurnedConversationTombstonesNativeDeletionRechecksSession(t *test
 		require.NoError(t, err)
 		assert.Zero(t, n)
 	}
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "mixed", []Message{{SessionID: "mixed", Ordinal: 0, Role: "assistant", Content: "Answer", SourceUUID: "native-stays"}}))
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "mixed", []db.Message{{SessionID: "mixed", Ordinal: 0, Role: "assistant", Content: "Answer", SourceUUID: "native-stays"}}))
 	// The holdback first captures the deletion and the next pass assesses it.
 	n, err := d.PruneChurnedConversationTombstones(ctx)
 	require.NoError(t, err)

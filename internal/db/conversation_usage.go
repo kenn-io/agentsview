@@ -8,11 +8,11 @@ import (
 	"strings"
 )
 
-// conversationUsageRevisionKey counts message usage changes that publish no
+// ConversationUsageRevisionKey counts message usage changes that publish no
 // conversation revision, such as token usage a later sync adds to a message
 // whose text is unchanged. Each marked message row takes a fresh value, so a
 // change stream can resume between any two of them.
-const conversationUsageRevisionKey = "conversation_usage_revision"
+const ConversationUsageRevisionKey = "conversation_usage_revision"
 
 // conversationUsageKeyExpr fingerprints the stored columns that decide one
 // message row's own usage: its tokens, how they are priced, and the identity
@@ -35,7 +35,7 @@ func conversationUsageKeyFields(alias string) []string {
 
 // Releases before the separator escape stored the raw fields joined by
 // char(31). An archive may still hold those keys after backfill finishes.
-func conversationUsageLegacyKeyExpr(alias string) string {
+func ConversationUsageLegacyKeyExpr(alias string) string {
 	return strings.Join(conversationUsageKeyFields(alias), "||char(31)||")
 }
 
@@ -129,13 +129,13 @@ func conversationUsageSchemaSQL() string {
 
 var conversationUsageSchema = conversationUsageSchemaSQL()
 
-const conversationUsageKeyBackfillPendingKey = "conversation_usage_key_backfill_pending"
+const ConversationUsageKeyBackfillPendingKey = "conversation_usage_key_backfill_pending"
 
 func fillPendingConversationUsageKeysTx(tx transactionQueries, sessionID string, fromOrdinal int) error {
 	row := ` FROM messages m WHERE m.session_id=conversation_messages.session_id AND m.ordinal=conversation_messages.ordinal)`
 	_, err := tx.Exec(`UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageKeyExpr("m")+row+`
 	 WHERE session_id=? AND ordinal>=? AND removed=0 AND ((usage_key IS NULL AND EXISTS(SELECT 1 FROM archive_metadata WHERE key=?))
-	 OR (usage_key=(SELECT `+conversationUsageLegacyKeyExpr("m")+row+` AND usage_key IS NOT (SELECT `+conversationUsageKeyExpr("m")+row+`))`, sessionID, fromOrdinal, conversationUsageKeyBackfillPendingKey)
+	 OR (usage_key=(SELECT `+ConversationUsageLegacyKeyExpr("m")+row+` AND usage_key IS NOT (SELECT `+conversationUsageKeyExpr("m")+row+`))`, sessionID, fromOrdinal, ConversationUsageKeyBackfillPendingKey)
 	return err
 }
 
@@ -153,7 +153,7 @@ func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx, keyAdded, de
 			if hasLive {
 				if _, err := tx.ExecContext(ctx,
 					`INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, '1')`,
-					conversationUsageKeyBackfillPendingKey,
+					ConversationUsageKeyBackfillPendingKey,
 				); err != nil {
 					return err
 				}
@@ -178,7 +178,7 @@ func ensureConversationUsageSchema(ctx context.Context, tx *sql.Tx, keyAdded, de
 
 func drainPendingConversationUsageKeyBackfillTx(ctx context.Context, tx *sql.Tx) error {
 	var pending bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationUsageKeyBackfillPendingKey).Scan(&pending); err != nil || !pending {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, ConversationUsageKeyBackfillPendingKey).Scan(&pending); err != nil || !pending {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE conversation_messages SET usage_key=(SELECT `+conversationUsageKeyExpr("m")+`
@@ -186,7 +186,7 @@ func drainPendingConversationUsageKeyBackfillTx(ctx context.Context, tx *sql.Tx)
 	 WHERE removed=0 AND usage_key IS NULL`); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key=?`, conversationUsageKeyBackfillPendingKey)
+	_, err := tx.ExecContext(ctx, `DELETE FROM archive_metadata WHERE key=?`, ConversationUsageKeyBackfillPendingKey)
 	return err
 }
 

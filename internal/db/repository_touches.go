@@ -162,7 +162,7 @@ func carryRepositoryTouches(tx transactionQueries, sessionID string, msgs []Mess
 		return err
 	}
 	attachRepositoryTouchCalls(saved, msgs)
-	return saveObservedRepositoryTouches(tx, sessionID, msgs)
+	return SaveObservedRepositoryTouches(tx, sessionID, msgs)
 }
 
 type repositoryTouchCallKey struct {
@@ -291,8 +291,8 @@ func attachRepositoryTouchCalls(saved []repositoryTouchCall, msgs []Message) {
 	}
 }
 
-// saveObservedRepositoryTouches stores new evidence without replacing message rows.
-func saveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
+// SaveObservedRepositoryTouches stores new evidence without replacing message rows.
+func SaveObservedRepositoryTouches(tx transactionQueries, sessionID string, msgs []Message) error {
 	changed := false
 	for _, msg := range msgs {
 		for _, call := range msg.ToolCalls {

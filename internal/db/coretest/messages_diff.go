@@ -60,3 +60,17 @@ func SeedDiffSession(
 	require.NoError(t, d.InsertMessages(t.Context(), msgs),
 		"seed messages for %s", sessionID)
 }
+
+// StripRowIdentity zeroes rowid-derived fields so state comparisons
+// ignore legitimately different id allocations.
+func StripRowIdentity(msgs []db.Message) []db.Message {
+	out := append([]db.Message(nil), msgs...)
+	for i := range out {
+		out[i].ID = 0
+		out[i].ToolCalls = append([]db.ToolCall(nil), out[i].ToolCalls...)
+		for j := range out[i].ToolCalls {
+			out[i].ToolCalls[j].MessageID = 0
+		}
+	}
+	return out
+}

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/secrets"
 )
@@ -69,16 +70,16 @@ type ConversationSessionHeader struct {
 // session and project fields the header already carries. A message whose
 // text is readable is followed by its ConversationSessionText records.
 type ConversationSessionChange struct {
-	Images    []db.ConversationImage `json:"images,omitzero"`
-	Type      string                 `json:"type"`
-	MessageID string                 `json:"message_id,omitempty"`
-	Revision  string                 `json:"revision"`
-	Ordinal   int                    `json:"ordinal"`
-	Role      string                 `json:"role,omitempty"`
-	Timestamp *string                `json:"timestamp"`
-	Deleted   bool                   `json:"deleted"`
-	Gap       string                 `json:"gap,omitempty"`
-	Digest    string                 `json:"digest,omitempty"`
+	Images    []conversationdb.ConversationImage `json:"images,omitzero"`
+	Type      string                             `json:"type"`
+	MessageID string                             `json:"message_id,omitempty"`
+	Revision  string                             `json:"revision"`
+	Ordinal   int                                `json:"ordinal"`
+	Role      string                             `json:"role,omitempty"`
+	Timestamp *string                            `json:"timestamp"`
+	Deleted   bool                               `json:"deleted"`
+	Gap       string                             `json:"gap,omitempty"`
+	Digest    string                             `json:"digest,omitempty"`
 	// TextBytes counts the text the stream writes, which is masked when
 	// Redacted is set. Digest still names the stored text.
 	TextBytes    int64                       `json:"text_bytes"`
@@ -110,7 +111,7 @@ type ConversationSessionTrailer struct {
 //
 //nolint:gocyclo // Keep the snapshot, row order and per-message text checks in one read.
 func (store *Export) ExportConversationSession(ctx context.Context, opts ConversationSessionOptions, write func(any) error) error {
-	mode, err := db.ConversationTextMode(opts.TextMode)
+	mode, err := conversationdb.ConversationTextMode(opts.TextMode)
 	if err != nil {
 		return err
 	}
@@ -126,7 +127,7 @@ func (store *Export) ExportConversationSession(ctx context.Context, opts Convers
 	if opts.MaxBytes < utf8.UTFMax {
 		return errors.New("max bytes must be at least 4")
 	}
-	if err := store.PrepareConversationExport(ctx, mode); err != nil {
+	if err := store.conversations.PrepareConversationExport(ctx, mode); err != nil {
 		return err
 	}
 	tx, err := store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -134,16 +135,16 @@ func (store *Export) ExportConversationSession(ctx context.Context, opts Convers
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.RequireConversationTextSchema(ctx, tx, mode); err != nil {
+	if err := conversationdb.RequireConversationTextSchema(ctx, tx, mode); err != nil {
 		return err
 	}
 	header := ConversationSessionHeader{Type: "header", SchemaVersion: 1, TextMode: mode, SessionID: opts.SessionID}
-	header.ArchiveID, header.DatabaseID, err = db.ConversationArchiveIdentity(ctx, tx)
+	header.ArchiveID, header.DatabaseID, err = conversationdb.ConversationArchiveIdentity(ctx, tx)
 	if err != nil {
 		return err
 	}
 	if opts.ToolSummaries {
-		if err := db.RequireConversationToolSchema(ctx, tx); err != nil {
+		if err := conversationdb.RequireConversationToolSchema(ctx, tx); err != nil {
 			return err
 		}
 	}
@@ -153,13 +154,13 @@ func (store *Export) ExportConversationSession(ctx context.Context, opts Convers
 	}
 	header.Revision = strconv.FormatInt(current, 10)
 	if opts.Locality {
-		values, err := db.ConversationLocalities(ctx, tx, store.DB, header.ArchiveID, []string{opts.SessionID})
+		values, err := conversationdb.ConversationLocalities(ctx, tx, store.conversations, header.ArchiveID, []string{opts.SessionID})
 		if err != nil {
 			return err
 		}
 		header.Locality = values[opts.SessionID]
 	}
-	fields, err := db.ConversationSessionFieldsTx(ctx, tx, mode, opts.Machines, opts.DisplayNames)
+	fields, err := conversationdb.ConversationSessionFieldsTx(ctx, tx, mode, opts.Machines, opts.DisplayNames)
 	if err != nil {
 		return err
 	}
@@ -174,13 +175,13 @@ func (store *Export) ExportConversationSession(ctx context.Context, opts Convers
 		// Attach through a live change, as a walk would, so the header carries
 		// the classification and project a change row would carry.
 		probe := []db.ConversationChange{{SessionID: opts.SessionID}}
-		if err := store.AttachConversationMetadata(ctx, tx, header.ArchiveID, probe, "visible", fields); err != nil {
+		if err := store.conversations.AttachConversationMetadata(ctx, tx, header.ArchiveID, probe, "visible", fields); err != nil {
 			return err
 		}
 		header.Session, header.Project = probe[0].Session, &probe[0].Project
 	}
 
-	rows, err := tx.QueryContext(ctx, `SELECT 'message',`+db.ConversationColumnsForMode(mode)+`,revision AS publication_revision
+	rows, err := tx.QueryContext(ctx, `SELECT 'message',`+conversationdb.ConversationColumnsForMode(mode)+`,revision AS publication_revision
 		FROM conversation_messages WHERE session_id = ? AND revision <= ?
 		UNION ALL SELECT 'session',session_id,'',CAST(revision AS TEXT),0,'',NULL,deleted,gap,'',0,revision
 		FROM conversation_session_changes WHERE session_id = ? AND revision <= ?
@@ -207,7 +208,7 @@ func (store *Export) ExportConversationSession(ctx context.Context, opts Convers
 	}
 	var summary []db.ConversationChange
 	if opts.ToolSummaries && known {
-		change := db.ConversationChange{Type: db.ConversationToolChangeType, SessionID: opts.SessionID}
+		change := db.ConversationChange{Type: conversationdb.ConversationToolChangeType, SessionID: opts.SessionID}
 		err := tx.QueryRowContext(ctx, `SELECT CAST(t.revision AS TEXT),s.deleted_at IS NOT NULL,
 			 CASE WHEN EXISTS(SELECT 1 FROM conversation_session_changes c WHERE c.session_id=t.session_id AND c.gap='archive_content_excluded')
 			  THEN 'archive_content_excluded' ELSE '' END
@@ -218,7 +219,7 @@ func (store *Export) ExportConversationSession(ctx context.Context, opts Convers
 		}
 		if err == nil {
 			summary = []db.ConversationChange{change}
-			if err := db.AttachConversationToolSummaries(ctx, tx, summary, time.Now().UTC(), opts.Repositories); err != nil {
+			if err := conversationdb.AttachConversationToolSummaries(ctx, tx, summary, time.Now().UTC(), opts.Repositories); err != nil {
 				return err
 			}
 		}
@@ -242,7 +243,7 @@ func (store *Export) ExportConversationSession(ctx context.Context, opts Convers
 		messages++
 		var text string
 		if !change.Deleted {
-			content, images, err := store.ReadConversationMessageBody(ctx, tx, mode, opts.SessionID, &change, opts.Images)
+			content, images, err := store.conversations.ReadConversationMessageBody(ctx, tx, mode, opts.SessionID, &change, opts.Images)
 			if err != nil {
 				return fmt.Errorf("reading message %s: %w", change.MessageID, err)
 			}

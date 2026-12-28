@@ -212,16 +212,17 @@ func isLocalhostContext(ctx context.Context) bool {
 // another package. Clients depend on the names, so they do not follow the Go
 // package.
 var schemaPrefixes = map[string]string{
-	"db/searchdb":     "Db",
-	"db/artifactdb":   "Db",
-	"db/annotationdb": "Db",
-	"db/recalldb":     "Db",
-	"db/rebuilddb":    "Db",
-	"db/analyticsdb":  "Db",
-	"db/exportdb":     "Db",
-	"launch":          "",
-	"publish":         "",
-	"db/frictiondb":   "Db",
+	"db/conversationdb": "Db",
+	"db/searchdb":       "Db",
+	"db/artifactdb":     "Db",
+	"db/annotationdb":   "Db",
+	"db/recalldb":       "Db",
+	"db/rebuilddb":      "Db",
+	"db/analyticsdb":    "Db",
+	"db/exportdb":       "Db",
+	"launch":            "",
+	"publish":           "",
+	"db/frictiondb":     "Db",
 }
 
 func agentsViewSchemaNamer(t reflect.Type, hint string) string {

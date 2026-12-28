@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -580,11 +581,11 @@ func TestStripPromptImageRefreshesConversationExport(t *testing.T) {
 	ctx := t.Context()
 	coretest.InsertSession(t, d.DB, "export", "project")
 	coretest.InsertMessages(t, d.DB, db.Message{SessionID: "export", Role: "user", Content: "![image](data:image/png;base64,YWJj)\n\nhello"})
-	initial, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	initial, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	_, err = d.StripToolImages(ctx, StripImagesFilter{})
 	require.NoError(t, err)
-	delta, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{Checkpoint: initial.Checkpoint})
+	delta, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{Checkpoint: initial.Checkpoint})
 	require.NoError(t, err)
 	var messages []db.ConversationChange
 	for _, change := range delta.Changes {
@@ -593,7 +594,7 @@ func TestStripPromptImageRefreshesConversationExport(t *testing.T) {
 		}
 	}
 	require.Len(t, messages, 1)
-	message, err := d.GetConversationMessage(ctx, db.ConversationMessageOptions{DatabaseID: delta.DatabaseID, SessionID: "export", MessageID: messages[0].MessageID, Revision: messages[0].Revision})
+	message, err := conversationdb.New(d.DB).GetConversationMessage(ctx, conversationdb.ConversationMessageOptions{DatabaseID: delta.DatabaseID, SessionID: "export", MessageID: messages[0].MessageID, Revision: messages[0].Revision})
 	require.NoError(t, err)
 	require.NotNil(t, message.Text)
 	assert.Equal(t, "[image unavailable]\n\nhello", *message.Text)

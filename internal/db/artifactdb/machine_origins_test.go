@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 )
 
 const (
@@ -54,7 +55,7 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
-	_, err := d.EnsureConversationExportInitialized(ctx)
+	_, err := conversationdb.New(d.DB).EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
 	const hostSessions = db.MaxSessionLimit + 7
 	for i := range hostSessions {
@@ -62,10 +63,10 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 			ID: fmt.Sprintf("devbox~%04d", i), Project: "project", Machine: "devbox", Agent: "claude",
 		}))
 	}
-	var cache db.ChangeStreamUsageCache
+	var cache conversationdb.ChangeStreamUsageCache
 	cursor := ""
 	for {
-		batch, err := d.ReadChangeStream(ctx, cursor, &cache)
+		batch, err := conversationdb.New(d.DB).ReadChangeStream(ctx, cursor, &cache)
 		require.NoError(t, err)
 		cursor = batch.To
 		if !batch.More {
@@ -77,7 +78,7 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 
 	delivered := map[string]int{}
 	for {
-		batch, err := d.ReadChangeStream(ctx, cursor, &cache)
+		batch, err := conversationdb.New(d.DB).ReadChangeStream(ctx, cursor, &cache)
 		require.NoError(t, err)
 		for _, session := range batch.Sessions {
 			delivered[session.SessionID]++

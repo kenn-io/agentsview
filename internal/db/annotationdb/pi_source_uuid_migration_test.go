@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/conversationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -82,7 +84,7 @@ func TestOpenScopesLegacyPiSourceUUIDs(t *testing.T) {
 			WHERE session_id=? AND ordinal=1 AND source_id=?`, id, source).Scan(&messageID))
 		return messageID
 	}
-	_, err = d.EnsureConversationExportInitialized(ctx)
+	_, err = conversationdb.New(d.DB).EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
 	oldID := exportID("pi:one", "deadbeef")
 	reopen := func() {

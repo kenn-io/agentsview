@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 
 	"go.kenn.io/agentsview/internal/db/recalldb"
 
@@ -79,7 +80,7 @@ func TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata(t *testing.T) {
 			_, err = annotationdb.New(src.DB).PinMessage(ctx, oldID, messages[0].ID, new("Saved page note"))
 			require.NoError(t, err)
 			insertVerifiedRecallSelection(t, src.DB, "saved-page", oldID, 0, 0, nil)
-			before, err := src.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			before, err := conversationdb.New(src.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, before.Changes, 1)
 			_, err = src.Writer().Exec(ctx, "PRAGMA user_version="+strconv.Itoa(version))
@@ -104,7 +105,7 @@ func TestCodexMisfiledPageUpgradeRetainsTranscriptMetadata(t *testing.T) {
 			assert.Equal(t, page, recall.SourceSessionID)
 			require.Len(t, recall.Evidence, 1)
 			assert.Equal(t, page, recall.Evidence[0].SessionID)
-			after, err := dst.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			after, err := conversationdb.New(dst.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, after.Changes, 1)
 			assert.Equal(t, before.Changes[0].MessageID, after.Changes[0].MessageID)
@@ -138,7 +139,7 @@ func TestCodexPageUpgradeRetainsColdConversationState(t *testing.T) {
 	rows, active := coretest.ConversationProjectionState(t, dst.DB)
 	assert.Zero(t, rows)
 	assert.False(t, active)
-	got, err := dst.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	got, err := conversationdb.New(dst.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	var pageState *db.ConversationChange
 	for _, change := range got.Changes {
@@ -169,7 +170,7 @@ func TestCodexPageUpgradeRetainsReparsedConversationIDs(t *testing.T) {
 				{SessionID: thread, Ordinal: 1, Role: "assistant", Content: "Removed answer", SourceUUID: "removed"},
 			}
 			coretest.InsertMessages(t, src.DB, messages...)
-			original, err := src.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			original, err := conversationdb.New(src.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, original.Changes, 2)
 			require.NoError(t, src.ReplaceSessionMessages(ctx, thread, messages[:1]))
@@ -185,7 +186,7 @@ func TestCodexPageUpgradeRetainsReparsedConversationIDs(t *testing.T) {
 			}
 			_, err = dst.CopyOrphanedDataFrom(t.Context(), src.Path())
 			require.NoError(t, err)
-			rebuilt, err := dst.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			rebuilt, err := conversationdb.New(dst.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			byID := make(map[string]db.ConversationChange)
 			for _, change := range rebuilt.Changes {

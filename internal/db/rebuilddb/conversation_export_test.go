@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
@@ -25,7 +26,7 @@ func TestConversationExportResyncKeepsIdentityAndOrphans(t *testing.T) {
 	require.NoError(t, source.InsertMessages(t.Context(), msgs))
 	require.NoError(t, source.InsertMessages(t.Context(), []db.Message{{SessionID: "orphan", Role: "assistant", Content: "Retained", SourceUUID: "one"}}))
 	require.NoError(t, source.InsertMessages(t.Context(), []db.Message{{SessionID: "legacy", Role: "assistant", Content: "Unproven"}}))
-	initial, err := source.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	initial, err := conversationdb.New(source.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, initial.Changes, 3)
 	destinationCore, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "rebuilt.db"))
@@ -37,7 +38,7 @@ func TestConversationExportResyncKeepsIdentityAndOrphans(t *testing.T) {
 	require.NoError(t, destination.InsertMessages(t.Context(), msgs))
 	_, err = destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 	require.NoError(t, err)
-	rebuilt, err := destination.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	rebuilt, err := conversationdb.New(destination.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	assert.Equal(t, initial.ArchiveID, rebuilt.ArchiveID)
 	assert.NotEqual(t, initial.DatabaseID, rebuilt.DatabaseID)
@@ -53,13 +54,13 @@ func TestConversationExportResyncKeepsIdentityAndOrphans(t *testing.T) {
 	assert.Equal(t, "identity_unavailable", bySession["legacy"].Gap)
 	for session, text := range map[string]string{"chat": "Question", "orphan": "Retained"} {
 		change := bySession[session]
-		body, err := destination.GetConversationMessage(ctx, db.ConversationMessageOptions{DatabaseID: rebuilt.DatabaseID, SessionID: session, MessageID: change.MessageID, Revision: change.Revision})
+		body, err := conversationdb.New(destination.DB).GetConversationMessage(ctx, conversationdb.ConversationMessageOptions{DatabaseID: rebuilt.DatabaseID, SessionID: session, MessageID: change.MessageID, Revision: change.Revision})
 		require.NoError(t, err)
 		require.NotNil(t, body.Text)
 		assert.Equal(t, text, *body.Text)
 	}
-	_, err = destination.ExportConversationChanges(ctx, db.ConversationExportOptions{Checkpoint: initial.Checkpoint})
-	require.ErrorIs(t, err, db.ErrConversationReconciliationRequired)
+	_, err = conversationdb.New(destination.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{Checkpoint: initial.Checkpoint})
+	require.ErrorIs(t, err, conversationdb.ErrConversationReconciliationRequired)
 }
 
 func TestConversationExportCopiedUsagePolicyDropsBody(t *testing.T) {
@@ -71,7 +72,7 @@ func TestConversationExportCopiedUsagePolicyDropsBody(t *testing.T) {
 			require.NoError(t, source.UpsertSession(t.Context(), db.Session{ID: "orphan", Project: "sample", Machine: "local", Agent: "claude"}))
 			require.NoError(t, source.InsertMessages(t.Context(), []db.Message{{SessionID: "orphan", Role: "assistant", Content: "Do not retain", SourceUUID: "one"}}))
 			if sourceExported {
-				_, err := source.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+				_, err := conversationdb.New(source.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 				require.NoError(t, err)
 			}
 			destination := testDB(t)
@@ -79,7 +80,7 @@ func TestConversationExportCopiedUsagePolicyDropsBody(t *testing.T) {
 			destination.SetArchiveContent(config.ArchiveContentUsage)
 			_, err := destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 			require.NoError(t, err)
-			result, err := destination.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			result, err := conversationdb.New(destination.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			messages := map[string]db.ConversationChange{}
 			for _, change := range result.Changes {
@@ -93,7 +94,7 @@ func TestConversationExportCopiedUsagePolicyDropsBody(t *testing.T) {
 			reader, err := db.OpenReadOnly(ctx, destination.Path())
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
-			body, err := reader.GetConversationMessage(ctx, db.ConversationMessageOptions{DatabaseID: result.DatabaseID, SessionID: "orphan", MessageID: change.MessageID, Revision: change.Revision})
+			body, err := conversationdb.New(reader).GetConversationMessage(ctx, conversationdb.ConversationMessageOptions{DatabaseID: result.DatabaseID, SessionID: "orphan", MessageID: change.MessageID, Revision: change.Revision})
 			require.NoError(t, err)
 			assert.Nil(t, body.Text)
 			assert.Equal(t, "archive_content_excluded", body.Gap)
@@ -110,7 +111,7 @@ func TestConversationExportUsesFinalCopiedContent(t *testing.T) {
 				SessionID: "chat", Role: "assistant", HasToolUse: true, Content: "Checking.\n[Bash]\n$ echo payload",
 				ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", InputJSON: `{"command":"echo payload"}`}},
 			}}))
-			initial, err := source.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			initial, err := conversationdb.New(source.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, initial.Changes, 1)
 			if trashed {
@@ -127,7 +128,7 @@ func TestConversationExportUsesFinalCopiedContent(t *testing.T) {
 				_, err = destination.RestoreSession(t.Context(), "chat")
 				require.NoError(t, err)
 			}
-			changes, err := destination.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			changes, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			messageCount := 0
 			for _, change := range changes.Changes {
@@ -136,7 +137,7 @@ func TestConversationExportUsesFinalCopiedContent(t *testing.T) {
 				}
 				messageCount++
 				assert.Equal(t, initial.Changes[0].MessageID, change.MessageID)
-				body, err := destination.GetConversationMessage(t.Context(), db.ConversationMessageOptions{DatabaseID: changes.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
+				body, err := conversationdb.New(destination.DB).GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{DatabaseID: changes.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
 				require.NoError(t, err)
 				require.NotNil(t, body.Text)
 				assert.Equal(t, "Checking.\n[Bash]", *body.Text)
@@ -152,7 +153,7 @@ func TestConversationExportCopyRefreshesSanitizedMessages(t *testing.T) {
 			source := testDB(t)
 			coretest.InsertSession(t, source.DB, "chat", "sample")
 			coretest.InsertMessages(t, source.DB, db.Message{SessionID: "chat", Role: "assistant", Content: "Before", SourceUUID: "reply"})
-			initial, err := source.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			initial, err := conversationdb.New(source.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, initial.Changes, 1)
 			// A pre-sanitization archive can contain bytes that its copied
@@ -178,7 +179,7 @@ func TestConversationExportCopyRefreshesSanitizedMessages(t *testing.T) {
 				_, err = destination.RestoreSession(t.Context(), "chat")
 				require.NoError(t, err)
 			}
-			changes, err := destination.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			changes, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			messageCount := 0
 			for _, change := range changes.Changes {
@@ -187,7 +188,7 @@ func TestConversationExportCopyRefreshesSanitizedMessages(t *testing.T) {
 				}
 				messageCount++
 				assert.Equal(t, initial.Changes[0].MessageID, change.MessageID)
-				body, err := destination.GetConversationMessage(t.Context(), db.ConversationMessageOptions{
+				body, err := conversationdb.New(destination.DB).GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{
 					DatabaseID: changes.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision,
 				})
 				require.NoError(t, err)
@@ -218,7 +219,7 @@ func TestConversationExportResyncPreservesCopiedPolicyGap(t *testing.T) {
 				_, err = destination.RestoreSession(t.Context(), "chat")
 				require.NoError(t, err)
 			}
-			copied, err := destination.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			copied, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, copied.Changes, 2)
 			for _, change := range copied.Changes {
@@ -240,7 +241,7 @@ func TestConversationExportUsageRewritePreservesPolicyGaps(t *testing.T) {
 			}
 			require.NoError(t, d.UpsertSession(t.Context(), session))
 			require.NoError(t, d.InsertMessages(t.Context(), msgs))
-			initial, err := d.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			initial, err := conversationdb.New(d.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, initial.Changes, 3)
 			ids := map[int]string{}
@@ -275,7 +276,7 @@ func TestConversationExportUsageRewritePreservesPolicyGaps(t *testing.T) {
 					require.Equal(t, 1, result.WrittenSessions)
 				}
 			}
-			page, err := d.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			page, err := conversationdb.New(d.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, page.Changes, 4, "three retained messages and the session coverage gap")
 			reader, err := db.OpenReadOnly(t.Context(), d.Path())
@@ -288,14 +289,14 @@ func TestConversationExportUsageRewritePreservesPolicyGaps(t *testing.T) {
 				assert.Zero(t, change.TextBytes)
 				if change.Type == "message" {
 					assert.Equal(t, ids[change.Ordinal], change.MessageID)
-					body, err := reader.GetConversationMessage(t.Context(), db.ConversationMessageOptions{DatabaseID: page.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
+					body, err := conversationdb.New(reader).GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{DatabaseID: page.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
 					require.NoError(t, err)
 					assert.Nil(t, body.Text, "excluded text must be removed from storage")
 				}
 			}
 			require.NoError(t, reader.Close())
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", msgs))
-			quiet, err := d.ExportConversationChanges(t.Context(), db.ConversationExportOptions{Checkpoint: page.Checkpoint})
+			quiet, err := conversationdb.New(d.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{Checkpoint: page.Checkpoint})
 			require.NoError(t, err)
 			assert.Empty(t, quiet.Changes, "repeated usage writes preserve IDs even without source identity")
 			require.NoError(t, d.Close())
@@ -303,7 +304,7 @@ func TestConversationExportUsageRewritePreservesPolicyGaps(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, full.Close()) })
 			require.NoError(t, full.ReplaceSessionMessages(t.Context(), "chat", msgs[:1]))
-			restored, err := full.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			restored, err := conversationdb.New(full).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, restored.Changes, 4)
 			for _, change := range restored.Changes {
@@ -327,7 +328,7 @@ func TestConversationExportResyncRetainsHardDeletion(t *testing.T) {
 			}
 			require.NoError(t, source.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", Content: "Reply", SourceUUID: "one"}}))
 			if exported {
-				_, err := source.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+				_, err := conversationdb.New(source.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 				require.NoError(t, err)
 			}
 			require.NoError(t, source.DeleteSession(t.Context(), "chat"))
@@ -336,7 +337,7 @@ func TestConversationExportResyncRetainsHardDeletion(t *testing.T) {
 			require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), source.Path()))
 			_, err := destination.CopyOrphanedDataFrom(t.Context(), source.Path())
 			require.NoError(t, err)
-			changes, err := destination.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			changes, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			deletedSessions := map[string]bool{}
 			deletedMessages := 0
@@ -403,13 +404,13 @@ func TestConversationExportInitializesFromStoredArchive(t *testing.T) {
 				reader, err := db.OpenReadOnly(t.Context(), path)
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, reader.Close()) })
-				page, err := reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
-				require.ErrorIs(t, err, db.ErrConversationInitializationRequired, "an interrupted upgrade must not export an empty conversation index")
+				page, err := conversationdb.New(reader).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
+				require.ErrorIs(t, err, conversationdb.ErrConversationInitializationRequired, "an interrupted upgrade must not export an empty conversation index")
 				assert.Empty(t, page.Checkpoint)
-				_, err = reader.GetConversationMessage(t.Context(), db.ConversationMessageOptions{
+				_, err = conversationdb.New(reader).GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{
 					DatabaseID: "archive", SessionID: "archived", MessageID: "message", Revision: "1",
 				})
-				require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
+				require.ErrorIs(t, err, conversationdb.ErrConversationInitializationRequired)
 				require.NoError(t, reader.Close())
 			}
 			if mode != "orphan-copy" {
@@ -428,7 +429,7 @@ func TestConversationExportInitializesFromStoredArchive(t *testing.T) {
 				_, err := d.CopyOrphanedDataFrom(t.Context(), path)
 				require.NoError(t, err)
 			}
-			page, err := d.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			page, err := conversationdb.New(d.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			if mode == "usage-upgrade" {
 				require.Len(t, page.Changes, 3)
@@ -441,7 +442,7 @@ func TestConversationExportInitializesFromStoredArchive(t *testing.T) {
 			ref := page.Changes[0]
 			assert.False(t, ref.Deleted)
 			assert.Empty(t, ref.Gap)
-			body, err := d.GetConversationMessage(t.Context(), db.ConversationMessageOptions{DatabaseID: page.DatabaseID, SessionID: ref.SessionID, MessageID: ref.MessageID, Revision: ref.Revision})
+			body, err := conversationdb.New(d.DB).GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{DatabaseID: page.DatabaseID, SessionID: ref.SessionID, MessageID: ref.MessageID, Revision: ref.Revision})
 			require.NoError(t, err)
 			require.NotNil(t, body.Text)
 			assert.Equal(t, "A conversation retained in the database.", *body.Text)
@@ -467,7 +468,7 @@ func TestConversationExportColdCopyKeepsSessionEvidence(t *testing.T) {
 	rows, active := coretest.ConversationProjectionState(t, destination.DB)
 	assert.Zero(t, rows)
 	assert.False(t, active)
-	copied, err := destination.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	copied, err := conversationdb.New(destination.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	bySession := map[string]db.ConversationChange{}
 	for _, change := range copied.Changes {
@@ -485,7 +486,7 @@ func TestConversationExportCopyRejectsMismatchedState(t *testing.T) {
 	source := testDB(t)
 	require.NoError(t, source.UpsertSession(ctx, db.Session{ID: "orphan", Project: "sample", Machine: "local", Agent: "claude"}))
 	require.NoError(t, source.InsertMessages(ctx, []db.Message{{SessionID: "orphan", Role: "assistant", Content: "Reply", SourceUUID: "one"}}))
-	_, err := source.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	_, err := conversationdb.New(source.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	// Without the source's identity the destination stays cold, and copying
 	// active rows into it would publish them without their stored messages.

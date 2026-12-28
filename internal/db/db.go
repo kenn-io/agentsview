@@ -323,7 +323,7 @@ type DB struct {
 	// cacheGeneration advances when a pricing change or a reopen makes kept
 	// results stale.
 	cacheGeneration      atomic.Uint64
-	conversationTestHook func()
+	ConversationTestHook func()
 	repairBatchHook      func()
 	TrendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
@@ -1113,7 +1113,7 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 		_, err = d.Writer().ExecContext(ctx, secretScanCandidateIndexSQL)
 	}
 	if err == nil {
-		err = ensureConversationSchemaLocked(ctx, d.Writer())
+		err = EnsureConversationSchemaLocked(ctx, d.Writer())
 	}
 	if err == nil {
 		// Date-bounded usage reads name these indexes, and a read-only open
@@ -3265,15 +3265,15 @@ var pathEvidenceRepublishSQL = []string{
 	`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
 	 (SELECT count(*) FROM sessions s JOIN session_project_identity_snapshots p ON p.session_id = s.id)
 	 WHERE key = 'conversation_publication_revision'`,
-	`INSERT INTO archive_metadata(key, value) VALUES ('` + conversationToolRevisionKey + `', '0') ON CONFLICT(key) DO NOTHING`,
+	`INSERT INTO archive_metadata(key, value) VALUES ('` + ConversationToolRevisionKey + `', '0') ON CONFLICT(key) DO NOTHING`,
 	`INSERT INTO conversation_tool_changes(session_id, revision)
 	 SELECT s.id, CAST(m.value AS INTEGER) + ROW_NUMBER() OVER (ORDER BY s.id)
 	 FROM sessions s, archive_metadata m
-	 WHERE m.key = '` + conversationToolRevisionKey + `'
+	 WHERE m.key = '` + ConversationToolRevisionKey + `'
 	 ON CONFLICT(session_id) DO UPDATE SET revision = excluded.revision`,
 	`UPDATE archive_metadata SET value = CAST(value AS INTEGER) +
 	 (SELECT count(*) FROM sessions s)
-	 WHERE key = '` + conversationToolRevisionKey + `'`,
+	 WHERE key = '` + ConversationToolRevisionKey + `'`,
 }
 
 // republishPathEvidenceMigration refreshes active conversation exports when
@@ -4908,7 +4908,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT `+ToolCallFilesReady+`
 		OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
-		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey,
+		dialogueDedupeCursorKey, ConversationVisibleBackfillPendingKey, ConversationUsageKeyBackfillPendingKey,
 		conversationWithdrawnRepairedKey).Scan(&needed); err != nil {
 		return false, fmt.Errorf("probing deferred maintenance: %w", err)
 	}

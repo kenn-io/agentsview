@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/sessionwatch"
 )
 
@@ -50,14 +51,14 @@ type changeStreamReadyEvent struct {
 }
 
 type changeStreamChangesEvent struct {
-	SchemaVersion int                      `json:"schema_version"`
-	ArchiveID     string                   `json:"archive_id"`
-	DatabaseID    string                   `json:"database_id"`
-	From          string                   `json:"from"`
-	To            string                   `json:"to"`
-	Reset         bool                     `json:"reset"`
-	Sessions      []db.ChangeStreamSession `json:"sessions"`
-	Messages      []db.ChangeStreamMessage `json:"messages"`
+	SchemaVersion int                                  `json:"schema_version"`
+	ArchiveID     string                               `json:"archive_id"`
+	DatabaseID    string                               `json:"database_id"`
+	From          string                               `json:"from"`
+	To            string                               `json:"to"`
+	Reset         bool                                 `json:"reset"`
+	Sessions      []conversationdb.ChangeStreamSession `json:"sessions"`
+	Messages      []conversationdb.ChangeStreamMessage `json:"messages"`
 }
 
 // humaChangeStream replays changes after the caller's cursor, then follows
@@ -187,7 +188,7 @@ type changeStreamFollower struct {
 	// read through, which moves past ranges that held no changes.
 	sent   string
 	cursor string
-	usage  db.ChangeStreamUsageCache
+	usage  conversationdb.ChangeStreamUsageCache
 }
 
 // catchUp sends every pending change, one bounded event per page. It returns

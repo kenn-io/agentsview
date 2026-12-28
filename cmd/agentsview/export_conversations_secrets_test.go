@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -32,13 +33,13 @@ func TestExportConversationMessageMasksSecretsUnlessRevealed(t *testing.T) {
 
 	stdout, _, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "changes")
 	require.NoError(t, err)
-	var page db.ConversationExportResult
+	var page conversationdb.ConversationExportResult
 	require.NoError(t, json.Unmarshal([]byte(stdout), &page))
 	require.Len(t, page.Changes, 1)
 	change := page.Changes[0]
 	require.EqualValues(t, len(stored), change.TextBytes)
 
-	readMessage := func(t *testing.T, offset int64, maxBytes int, extra ...string) db.ConversationMessage {
+	readMessage := func(t *testing.T, offset int64, maxBytes int, extra ...string) conversationdb.ConversationMessage {
 		t.Helper()
 		args := append([]string{
 			"export", "conversations", "message", change.SessionID, change.MessageID,
@@ -49,7 +50,7 @@ func TestExportConversationMessageMasksSecretsUnlessRevealed(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, stderr)
 		assert.NotContains(t, stdout, exportFakeAWSKey[4:], "no chunk may carry the unmasked key body")
-		var body db.ConversationMessage
+		var body conversationdb.ConversationMessage
 		require.NoError(t, json.Unmarshal([]byte(stdout), &body))
 		require.NotNil(t, body.Text)
 		return body
@@ -89,7 +90,7 @@ func TestExportConversationMessageMasksSecretsUnlessRevealed(t *testing.T) {
 		stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), args...)
 		require.NoError(t, err)
 		require.Empty(t, stderr)
-		var body db.ConversationMessage
+		var body conversationdb.ConversationMessage
 		require.NoError(t, json.Unmarshal([]byte(stdout), &body))
 		require.NotNil(t, body.Text)
 		assert.Equal(t, stored, *body.Text)

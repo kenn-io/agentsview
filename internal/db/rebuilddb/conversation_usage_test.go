@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/conversationdb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -26,7 +28,7 @@ func TestCopySessionMetadataKeepsConversationUsageRevision(t *testing.T) {
 
 	fresh := New(coretest.OpenUnmanaged(t, filepath.Join(dir, "fresh.db"), "fresh"))
 	t.Cleanup(func() { require.NoError(t, fresh.Close()) })
-	_, err = fresh.EnsureConversationExportInitialized(t.Context())
+	_, err = conversationdb.New(fresh.DB).EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, fresh.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 	msgs := []db.Message{
@@ -40,9 +42,9 @@ func TestCopySessionMetadataKeepsConversationUsageRevision(t *testing.T) {
 	}
 
 	require.NoError(t, fresh.CopySessionMetadataFrom(t.Context(), oldPath))
-	head, err := fresh.ReadChangeStreamHead(t.Context())
+	head, err := conversationdb.New(fresh.DB).ReadChangeStreamHead(t.Context())
 	require.NoError(t, err)
-	batch, err := fresh.ReadChangeStream(t.Context(), head.Head, nil)
+	batch, err := conversationdb.New(fresh.DB).ReadChangeStream(t.Context(), head.Head, nil)
 	require.NoError(t, err)
 	assert.False(t, batch.Reset)
 	assert.Empty(t, batch.Messages, "nothing changed after the head")

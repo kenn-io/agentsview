@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"crypto/sha256"

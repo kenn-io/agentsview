@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 )
 
 func TestConversationVisibleCopyAndPolicy(t *testing.T) {
@@ -15,7 +16,7 @@ func TestConversationVisibleCopyAndPolicy(t *testing.T) {
 			source := testDB(t)
 			require.NoError(t, source.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"}))
 			require.NoError(t, source.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", Content: "Rendered transcript", DialogueText: new("Retained dialogue"), SourceUUID: "reply"}}))
-			before, err := source.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+			before, err := conversationdb.New(source.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible"})
 			require.NoError(t, err)
 			path := source.Path()
 			require.NoError(t, source.Close())
@@ -24,7 +25,7 @@ func TestConversationVisibleCopyAndPolicy(t *testing.T) {
 			require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), path))
 			_, err = destination.CopyOrphanedDataFrom(t.Context(), path)
 			require.NoError(t, err)
-			after, err := destination.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+			after, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible"})
 			require.NoError(t, err)
 			messages := 0
 			for _, change := range after.Changes {
@@ -33,7 +34,7 @@ func TestConversationVisibleCopyAndPolicy(t *testing.T) {
 				}
 				messages++
 				assert.Equal(t, before.Changes[0].MessageID, change.MessageID)
-				body, err := destination.GetConversationMessage(t.Context(), db.ConversationMessageOptions{TextMode: "visible", DatabaseID: after.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
+				body, err := conversationdb.New(destination.DB).GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{TextMode: "visible", DatabaseID: after.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
 				if policy == config.ArchiveContentUsage {
 					require.ErrorIs(t, err, db.ErrArchiveContentExcluded)
 					assert.Empty(t, change.Digest)

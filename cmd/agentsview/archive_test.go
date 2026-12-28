@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawarchive"
@@ -185,7 +186,7 @@ func TestArchiveMoveAndReparse(t *testing.T) {
 	require.NoError(t, err)
 	_, err = database.PinMessage(ctx, nativeID, before[nativeID][0].ID, nil)
 	require.NoError(t, err)
-	initialExport, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	initialExport, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	archiveID, err := database.GetOrCreateArchiveID(ctx)
 	require.NoError(t, err)
@@ -371,7 +372,7 @@ func TestArchiveMoveAndReparse(t *testing.T) {
 		pinnedMessages, e := database.GetAllMessages(ctx, nativeID)
 		require.NoError(t, e)
 		assert.Contains(t, pins, pinnedMessages[0].ID)
-		current, e := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+		current, e := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 		require.NoError(t, e)
 		var gotMessageIDs []string
 		for _, change := range current.Changes {

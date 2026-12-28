@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
@@ -31,7 +32,7 @@ func TestConversationResyncSeeksOrdinalAndPreservesHistory(t *testing.T) {
 			}
 			require.NoError(t, source.InsertMessages(t.Context(), msgs))
 			// Publish the first messages so the rewrite below retires them.
-			_, err := source.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			_, err := conversationdb.New(source.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			msgs = msgs[:tc.messages]
 			for i := range msgs {
@@ -40,7 +41,7 @@ func TestConversationResyncSeeksOrdinalAndPreservesHistory(t *testing.T) {
 			}
 			// Reusing ordinals leaves older message identities as tombstones.
 			require.NoError(t, source.ReplaceSessionMessages(t.Context(), "orphan", msgs))
-			before, err := source.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			before, err := conversationdb.New(source.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, before.Changes, 3*tc.messages)
 			if tc.upgrade {
@@ -66,7 +67,7 @@ func TestConversationResyncSeeksOrdinalAndPreservesHistory(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 1, copied)
 			assert.Contains(t, coretest.QueryPlanOf(t, destination.DB, query), "(session_id=? AND ordinal=?) LEFT-JOIN")
-			after, err := destination.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+			after, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			// Revisions belong to the new database generation; all message
 			// identities, digests, ordinals, and deletion markers must survive.

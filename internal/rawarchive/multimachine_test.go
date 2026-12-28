@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	syncer "go.kenn.io/agentsview/internal/sync"
@@ -38,7 +39,7 @@ func TestMultipleMachinesKeepDistinctSessionIdentities(t *testing.T) {
 			before, err := database.GetAllMessages(ctx, id)
 			require.NoError(t, err)
 			require.Len(t, before, 1)
-			beforeExport, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			beforeExport, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, beforeExport.Changes, 1)
 			require.NoError(t, database.EnableArchiveOnly(ctx))
@@ -78,7 +79,7 @@ func TestMultipleMachinesKeepDistinctSessionIdentities(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, after, 1)
 			assert.Equal(t, before[0].Content, after[0].Content)
-			afterExport, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			afterExport, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			var seedMessageIDs []string
 			for _, c := range afterExport.Changes {

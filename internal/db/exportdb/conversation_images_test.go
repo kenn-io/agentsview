@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 )
 
 func TestConversationImagesExport(t *testing.T) {
@@ -33,19 +34,19 @@ func TestConversationImagesExport(t *testing.T) {
 		{SessionID: "chat", Role: "user", Content: content, DialogueText: &typed, SourceUUID: "ask"},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "[image unavailable]\n![image](" + ref + ")", SourceUUID: "reply"},
 	}))
-	image := db.ConversationImage{SHA256: hash, MediaType: "image/png", ByteSize: int64(len(png))}
-	want := [][]db.ConversationImage{{image, {Unavailable: true}, {SHA256: hex.EncodeToString(sum[:]), Unavailable: true}, {SHA256: missing, Unavailable: true}}, {image}}
+	image := conversationdb.ConversationImage{SHA256: hash, MediaType: "image/png", ByteSize: int64(len(png))}
+	want := [][]conversationdb.ConversationImage{{image, {Unavailable: true}, {SHA256: hex.EncodeToString(sum[:]), Unavailable: true}, {SHA256: missing, Unavailable: true}}, {image}}
 	for _, mode := range []string{"stored", "visible"} {
 		t.Run(mode, func(t *testing.T) {
-			walk, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: mode})
+			walk, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{TextMode: mode})
 			require.NoError(t, err)
 			require.Len(t, walk.Changes, 2)
 			stream, err := streamSession(t, d, ConversationSessionOptions{TextMode: mode, SessionID: "chat", Images: true})
 			require.NoError(t, err)
 			require.Len(t, stream.changes, 2)
 			for i, change := range walk.Changes {
-				opts := db.ConversationMessageOptions{TextMode: mode, DatabaseID: walk.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision, Images: true}
-				message, err := d.GetConversationMessage(ctx, opts)
+				opts := conversationdb.ConversationMessageOptions{TextMode: mode, DatabaseID: walk.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision, Images: true}
+				message, err := conversationdb.New(d.DB).GetConversationMessage(ctx, opts)
 				require.NoError(t, err)
 				assert.Equal(t, want[i], message.Images)
 				if i == 0 {
@@ -56,7 +57,7 @@ func TestConversationImagesExport(t *testing.T) {
 				}
 				assert.Equal(t, want[i], stream.changes[i].Images)
 				opts.Images = false
-				message, err = d.GetConversationMessage(ctx, opts)
+				message, err = conversationdb.New(d.DB).GetConversationMessage(ctx, opts)
 				require.NoError(t, err)
 				assert.Nil(t, message.Images)
 			}
@@ -78,13 +79,13 @@ func TestConversationImagesVisiblePromptAttachments(t *testing.T) {
 	content := "![image](" + ref + ")\n[image unavailable]\n![image](data:image/png;base64," + base64.StdEncoding.EncodeToString(inline) + ")"
 	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "chat", Role: "user", Content: content, DialogueText: new(""), SourceUUID: "ask"}}))
-	walk, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
+	walk, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{TextMode: "visible"})
 	require.NoError(t, err)
 	require.Len(t, walk.Changes, 1)
 	change := walk.Changes[0]
-	message, err := d.GetConversationMessage(ctx, db.ConversationMessageOptions{TextMode: "visible", DatabaseID: walk.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision, Images: true})
+	message, err := conversationdb.New(d.DB).GetConversationMessage(ctx, conversationdb.ConversationMessageOptions{TextMode: "visible", DatabaseID: walk.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision, Images: true})
 	require.NoError(t, err)
-	want := []db.ConversationImage{{SHA256: strings.TrimSuffix(strings.TrimPrefix(ref, "asset://"), ".png"), MediaType: "image/png", ByteSize: int64(len(png))}, {Unavailable: true}, {SHA256: hex.EncodeToString(sum[:]), Unavailable: true}}
+	want := []conversationdb.ConversationImage{{SHA256: strings.TrimSuffix(strings.TrimPrefix(ref, "asset://"), ".png"), MediaType: "image/png", ByteSize: int64(len(png))}, {Unavailable: true}, {SHA256: hex.EncodeToString(sum[:]), Unavailable: true}}
 	assert.Equal(t, "no_visible_text", message.Gap)
 	assert.Equal(t, want, message.Images)
 	encoded, err := json.Marshal(message.Images[1])

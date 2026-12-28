@@ -293,7 +293,7 @@ func reconcileReplacedConversationTx(
 		}
 		return reconcileConversationRangeTx(tx, sessionID, tail, true, usageOnly, from)
 	}
-	return reconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
+	return ReconcileConversationMessagesTx(tx, sessionID, msgs, true, usageOnly)
 }
 
 // reconcileRewrittenConversationTx reconciles the conversation index for a
@@ -756,7 +756,7 @@ func messageDiffNeedsPinRemapTx(ctx context.Context,
 		var exists int
 		if err := tx.QueryRowContext(ctx,
 			"SELECT EXISTS (SELECT 1 FROM pinned_messages "+
-				"WHERE message_id IN ("+placeholderList(len(args))+"))",
+				"WHERE message_id IN ("+PlaceholderList(len(args))+"))",
 			args...,
 		).Scan(&exists); err != nil {
 			return false, fmt.Errorf("checking diff pins: %w", err)
@@ -886,7 +886,7 @@ func deleteToolRowsForMessagesTx(ctx context.Context,
 			"DELETE FROM tool_call_occurrence_agent_state WHERE session_id = ?"+
 				" AND message_ordinal IN ("+
 				"SELECT ordinal FROM messages WHERE id IN ("+
-				placeholderList(len(idArgs))+"))",
+				PlaceholderList(len(idArgs))+"))",
 			append([]any{sessionID}, idArgs...)...,
 		); err != nil {
 			return fmt.Errorf(
@@ -895,7 +895,7 @@ func deleteToolRowsForMessagesTx(ctx context.Context,
 		}
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM tool_calls WHERE message_id IN ("+
-				placeholderList(len(idArgs))+")",
+				PlaceholderList(len(idArgs))+")",
 			idArgs...,
 		); err != nil {
 			return fmt.Errorf("deleting stale tool_calls: %w", err)
@@ -909,7 +909,7 @@ func deleteToolRowsForMessagesTx(ctx context.Context,
 		if _, err := tx.ExecContext(ctx,
 			"DELETE FROM tool_result_events WHERE session_id = ?"+
 				" AND tool_call_message_ordinal IN ("+
-				placeholderList(len(ordArgs)-1)+")",
+				PlaceholderList(len(ordArgs)-1)+")",
 			ordArgs...,
 		); err != nil {
 			return fmt.Errorf(
@@ -920,7 +920,7 @@ func deleteToolRowsForMessagesTx(ctx context.Context,
 	return nil
 }
 
-func placeholderList(n int) string {
+func PlaceholderList(n int) string {
 	return strings.TrimSuffix(
 		strings.Repeat("?,", n), ",",
 	)

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
@@ -27,7 +28,7 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "sample-agent"}))
 	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", Content: "Display and tools", DialogueText: new("Archived dialogue"), SourceUUID: "reply"}}))
-	before, err := d.ExportConversationChanges(t.Context(), db.ConversationExportOptions{})
+	before, err := conversationdb.New(d).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	// The shipped index has stored-text metadata only. Dialogue already exists
@@ -35,10 +36,10 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 	coretest.RemoveVisibleProjectionColumns(t, path)
 	reader, err := db.OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
-	_, err = reader.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+	_, err = conversationdb.New(reader).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible"})
 	var upgrade *db.SchemaUpgradeRequiredError
 	require.ErrorAs(t, err, &upgrade)
-	_, err = reader.GetConversationMessage(t.Context(), db.ConversationMessageOptions{TextMode: "visible", DatabaseID: before.DatabaseID, SessionID: "chat", MessageID: before.Changes[0].MessageID, Revision: before.Changes[0].Revision})
+	_, err = conversationdb.New(reader).GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{TextMode: "visible", DatabaseID: before.DatabaseID, SessionID: "chat", MessageID: before.Changes[0].MessageID, Revision: before.Changes[0].Revision})
 	require.ErrorAs(t, err, &upgrade)
 	require.NoError(t, reader.Close())
 
@@ -48,11 +49,11 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 	require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), path))
 	_, err = rebuilddb.New(destination.DB).CopyOrphanedDataFrom(t.Context(), path)
 	require.NoError(t, err)
-	copied, err := destination.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+	copied, err := conversationdb.New(destination.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible"})
 	require.NoError(t, err)
 	require.Len(t, copied.Changes, 1)
 	assert.Equal(t, before.Changes[0].MessageID, copied.Changes[0].MessageID)
-	copiedBody, err := destination.GetConversationMessage(t.Context(), db.ConversationMessageOptions{TextMode: "visible", DatabaseID: copied.DatabaseID, SessionID: "chat", MessageID: copied.Changes[0].MessageID, Revision: copied.Changes[0].Revision})
+	copiedBody, err := conversationdb.New(destination.DB).GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{TextMode: "visible", DatabaseID: copied.DatabaseID, SessionID: "chat", MessageID: copied.Changes[0].MessageID, Revision: copied.Changes[0].Revision})
 	require.NoError(t, err)
 	require.NotNil(t, copiedBody.Text)
 	assert.Equal(t, "Archived dialogue", *copiedBody.Text)
@@ -78,10 +79,10 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 				}
 				switch route {
 				case "changes":
-					visible, err := target.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
+					visible, err := conversationdb.New(target.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{TextMode: "visible"})
 					if !writable {
-						require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
-						_, err = reader.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+						require.ErrorIs(t, err, conversationdb.ErrConversationInitializationRequired)
+						_, err = conversationdb.New(reader).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 						require.NoError(t, err)
 						return
 					}
@@ -93,7 +94,7 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 					digest := sha256.Sum256([]byte("Archived dialogue"))
 					assert.Equal(t, hex.EncodeToString(digest[:]), change.Digest)
 					assert.EqualValues(t, len("Archived dialogue"), change.TextBytes)
-					readVisible, err := reader.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
+					readVisible, err := conversationdb.New(reader).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{TextMode: "visible"})
 					require.NoError(t, err)
 					require.Len(t, readVisible.Changes, 1)
 					assert.Equal(t, change, readVisible.Changes[0])
@@ -104,7 +105,7 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 						return nil
 					})
 					if !writable {
-						require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
+						require.ErrorIs(t, err, conversationdb.ErrConversationInitializationRequired)
 						assert.Empty(t, records)
 						return
 					}
@@ -118,18 +119,18 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 					require.True(t, ok)
 					assert.Equal(t, "Archived dialogue", text.Text)
 				case "message":
-					opts := db.ConversationMessageOptions{TextMode: "visible", DatabaseID: before.DatabaseID, SessionID: "chat", MessageID: before.Changes[0].MessageID, Revision: before.Changes[0].Revision}
-					_, err = target.GetConversationMessage(ctx, opts)
+					opts := conversationdb.ConversationMessageOptions{TextMode: "visible", DatabaseID: before.DatabaseID, SessionID: "chat", MessageID: before.Changes[0].MessageID, Revision: before.Changes[0].Revision}
+					_, err = conversationdb.New(target.DB).GetConversationMessage(ctx, opts)
 					if !writable {
-						require.ErrorIs(t, err, db.ErrConversationInitializationRequired)
+						require.ErrorIs(t, err, conversationdb.ErrConversationInitializationRequired)
 						return
 					}
-					require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
-					visible, err := reader.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
+					require.ErrorIs(t, err, conversationdb.ErrConversationRevisionChanged)
+					visible, err := conversationdb.New(reader).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{TextMode: "visible"})
 					require.NoError(t, err)
 					require.Len(t, visible.Changes, 1)
 					opts.Revision = visible.Changes[0].Revision
-					body, err := reader.GetConversationMessage(ctx, opts)
+					body, err := conversationdb.New(reader).GetConversationMessage(ctx, opts)
 					require.NoError(t, err)
 					require.NotNil(t, body.Text)
 					assert.Equal(t, "Archived dialogue", *body.Text)
@@ -141,19 +142,19 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 	d, err = db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	visible, err := d.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
+	visible, err := conversationdb.New(d).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible"})
 	require.NoError(t, err)
 	require.Len(t, visible.Changes, 1)
 	change := visible.Changes[0]
 	assert.Equal(t, before.Changes[0].MessageID, change.MessageID)
-	body, err := d.GetConversationMessage(t.Context(), db.ConversationMessageOptions{TextMode: "visible", DatabaseID: visible.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
+	body, err := conversationdb.New(d).GetConversationMessage(t.Context(), conversationdb.ConversationMessageOptions{TextMode: "visible", DatabaseID: visible.DatabaseID, SessionID: "chat", MessageID: change.MessageID, Revision: change.Revision})
 	require.NoError(t, err)
 	require.NotNil(t, body.Text)
 	assert.Equal(t, "Archived dialogue", *body.Text)
 	require.NoError(t, d.Close())
 	d, err = db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
-	unchanged, err := d.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible", Checkpoint: visible.Checkpoint})
+	unchanged, err := conversationdb.New(d).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{TextMode: "visible", Checkpoint: visible.Checkpoint})
 	require.NoError(t, err)
 	assert.Empty(t, unchanged.Changes)
 }
@@ -177,7 +178,7 @@ func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
 		require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: s.id, Role: "user", Content: "hello", DialogueText: new("hello"), SourceUUID: "prompt"}}))
 	}
 
-	plain, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
+	plain, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{TextMode: "visible"})
 	require.NoError(t, err)
 	wire, err := json.Marshal(plain)
 	require.NoError(t, err)
@@ -185,8 +186,8 @@ func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
 		assert.NotContains(t, string(wire), field, "a consumer that does not ask keeps the existing shape")
 	}
 
-	options := db.ConversationExportOptions{TextMode: "visible", Machines: true, DisplayNames: true}
-	page, err := d.ExportConversationChanges(ctx, options)
+	options := conversationdb.ConversationExportOptions{TextMode: "visible", Machines: true, DisplayNames: true}
+	page, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, options)
 	require.NoError(t, err)
 	assert.Equal(t, "installation-a", page.LocalMachineID)
 	type sessionFields struct{ machine, name string }
@@ -226,7 +227,7 @@ func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
 		return err
 	}))
 	options.Checkpoint = page.Checkpoint
-	delta, err := d.ExportConversationChanges(ctx, options)
+	delta, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, options)
 	require.NoError(t, err)
 	got = map[string]sessionFields{}
 	for _, change := range delta.Changes {
@@ -239,6 +240,6 @@ func TestConversationVisibleSessionMachinesAndDisplayNames(t *testing.T) {
 		"own":         {machine: "host-c"},
 	}, got)
 
-	_, err = d.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "stored", Machines: true})
+	_, err = conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{TextMode: "stored", Machines: true})
 	assert.Error(t, err, "stored exports carry no session context")
 }

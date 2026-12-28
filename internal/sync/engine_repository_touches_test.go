@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -151,7 +152,7 @@ func TestConversationExportRepositoryTouches(t *testing.T) {
 	outcome := engine.writeBatchWithOutcome([]pendingWrite{{sess: result.Session, msgs: result.Messages}}, syncWriteDefault, true)
 	require.Equal(t, 1, outcome.writtenSessions)
 	require.Zero(t, outcome.failedSessions)
-	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
+	page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{ToolSummaries: true, Repositories: true})
 	require.NoError(t, err)
 	var refs []export.ProjectReference
 	for _, change := range page.Changes {
@@ -201,7 +202,7 @@ func TestConversationRepositoryWithholdsLocalWorktrees(t *testing.T) {
 	require.Len(t, refs, 2)
 	require.Equal(t, refs[0].Identity.Key, refs[1].Identity.Key)
 	require.NotEqual(t, refs[0].Identity.RootKey, refs[1].Identity.RootKey)
-	page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
+	page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{ToolSummaries: true, Repositories: true})
 	require.NoError(t, err)
 	for _, change := range page.Changes {
 		if change.Type == "tool_summary" {
@@ -510,7 +511,7 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 				var checkpoint string
 				if policy == config.ArchiveContentFull && !rebuild {
-					page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true})
+					page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{ToolSummaries: true, Repositories: true})
 					require.NoError(t, err)
 					require.NotEmpty(t, page.Checkpoint)
 					checkpoint = page.Checkpoint
@@ -528,7 +529,7 @@ func TestRepositoryTouchesSyncAndExport(t *testing.T) {
 					require.NoError(t, engine.ReparsePathsContext(t.Context(), []string{source}))
 				}
 				if checkpoint != "" {
-					page, err := database.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint})
+					page, err := database.ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint})
 					require.NoError(t, err)
 					require.Len(t, page.Changes, 1)
 					assert.Equal(t, "tool_summary", page.Changes[0].Type)

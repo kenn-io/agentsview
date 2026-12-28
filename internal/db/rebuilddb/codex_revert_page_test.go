@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -92,7 +93,7 @@ func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
 			require.NoError(t, err)
 			var oldMessageID string
 			if tc.active {
-				changes, err := src.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+				changes, err := conversationdb.New(src).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 				require.NoError(t, err)
 				require.Len(t, changes.Changes, 1)
 				oldMessageID = changes.Changes[0].MessageID
@@ -144,7 +145,7 @@ func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
 			require.NoError(t, dst.Reader().QueryRow(ctx, `SELECT root_path FROM session_project_identity_snapshots WHERE session_id=?`, page).Scan(&rootPath))
 			assert.Equal(t, "/work/saved-project", rootPath)
 			if tc.policy != config.ArchiveContentUsage {
-				changes, err := dst.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+				changes, err := conversationdb.New(dst.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 				require.NoError(t, err)
 				var contents []string
 				for _, change := range changes.Changes {
@@ -158,7 +159,7 @@ func TestCopyOrphanedCodexPagePreservesArchivedContent(t *testing.T) {
 					if tc.active {
 						assert.Equal(t, oldMessageID, change.MessageID)
 					}
-					body, err := dst.GetConversationMessage(ctx, db.ConversationMessageOptions{DatabaseID: changes.DatabaseID, SessionID: page, MessageID: change.MessageID, Revision: change.Revision})
+					body, err := conversationdb.New(dst.DB).GetConversationMessage(ctx, conversationdb.ConversationMessageOptions{DatabaseID: changes.DatabaseID, SessionID: page, MessageID: change.MessageID, Revision: change.Revision})
 					require.NoError(t, err)
 					require.NotNil(t, body.Text)
 					contents = append(contents, *body.Text)

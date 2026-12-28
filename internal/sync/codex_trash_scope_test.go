@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 )
 
 func TestLegacyCodexTrashScopeSurvivesReturningPage(t *testing.T) {
@@ -103,7 +104,7 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			require.Len(t, messages, 1)
 			_, err = database.PinMessage(ctx, thread, messages[0].ID, new("Keep this answer"))
 			require.NoError(t, err)
-			changes, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			changes, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, changes.Changes, 1)
 			messageID := changes.Changes[0].MessageID
@@ -160,13 +161,13 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, usage, 1)
 			assert.Equal(t, 30, usage[0].OutputTokens)
-			changes, err = reopened.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+			changes, err = reopened.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 			require.NoError(t, err)
 			var exported []string
 			for _, change := range changes.Changes {
 				if change.SessionID == page && change.MessageID != "" {
 					assert.Equal(t, messageID, change.MessageID)
-					body, err := reopened.GetConversationMessage(ctx, db.ConversationMessageOptions{
+					body, err := reopened.GetConversationMessage(ctx, conversationdb.ConversationMessageOptions{
 						DatabaseID: changes.DatabaseID, SessionID: page, MessageID: change.MessageID, Revision: change.Revision,
 					})
 					require.NoError(t, err)

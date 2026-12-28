@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/exportdb"
 )
 
@@ -39,7 +40,7 @@ func newExportConversationsCommand() *cobra.Command {
 }
 
 func newConversationChangesCommand() *cobra.Command {
-	var options db.ConversationExportOptions
+	var options conversationdb.ConversationExportOptions
 	command := &cobra.Command{
 		Use: "changes", Short: "List changed messages without exporting their text",
 		Long: "List changed messages without their text. " +
@@ -80,7 +81,7 @@ func newConversationChangesCommand() *cobra.Command {
 }
 
 func newConversationMessageCommand() *cobra.Command {
-	var options db.ConversationMessageOptions
+	var options conversationdb.ConversationMessageOptions
 	command := &cobra.Command{
 		Use: "message SESSION_ID MESSAGE_ID", Short: "Read a bounded chunk of one message revision",
 		Long: "Read one bounded chunk of the exact message revision named by a changes result. " +
@@ -162,22 +163,22 @@ func newConversationSessionCommand() *cobra.Command {
 	return command
 }
 
-func exportConversationMessage(command *cobra.Command, options db.ConversationMessageOptions) (db.ConversationMessage, error) {
+func exportConversationMessage(command *cobra.Command, options conversationdb.ConversationMessageOptions) (conversationdb.ConversationMessage, error) {
 	database, err := openConversationExportDB(command)
 	if err != nil {
-		return db.ConversationMessage{}, err
+		return conversationdb.ConversationMessage{}, err
 	}
 	result, err := database.GetConversationMessage(command.Context(), options)
 	database.Close()
-	if !errors.Is(err, db.ErrConversationInitializationRequired) {
+	if !errors.Is(err, conversationdb.ErrConversationInitializationRequired) {
 		return result, err
 	}
 	if err := initializeConversationExport(command); err != nil {
-		return db.ConversationMessage{}, fmt.Errorf("initializing conversation export: %w", err)
+		return conversationdb.ConversationMessage{}, fmt.Errorf("initializing conversation export: %w", err)
 	}
 	database, err = openConversationExportDB(command)
 	if err != nil {
-		return db.ConversationMessage{}, err
+		return conversationdb.ConversationMessage{}, err
 	}
 	defer database.Close()
 	return database.GetConversationMessage(command.Context(), options)
@@ -192,7 +193,7 @@ func exportConversationSession(command *cobra.Command, options exportdb.Conversa
 	}
 	err = database.ExportConversationSession(command.Context(), options, write)
 	database.Close()
-	if !errors.Is(err, db.ErrConversationInitializationRequired) {
+	if !errors.Is(err, conversationdb.ErrConversationInitializationRequired) {
 		return err
 	}
 	if err := initializeConversationExport(command); err != nil {
@@ -209,22 +210,22 @@ func exportConversationSession(command *cobra.Command, options exportdb.Conversa
 // exportConversationChanges lists changes from the read-only archive. The first
 // export of an archive builds its projection through whichever process owns the
 // writer, then reads again.
-func exportConversationChanges(command *cobra.Command, options db.ConversationExportOptions) (db.ConversationExportResult, error) {
+func exportConversationChanges(command *cobra.Command, options conversationdb.ConversationExportOptions) (conversationdb.ConversationExportResult, error) {
 	database, err := openConversationExportDB(command)
 	if err != nil {
-		return db.ConversationExportResult{}, err
+		return conversationdb.ConversationExportResult{}, err
 	}
 	result, err := database.ExportConversationChanges(command.Context(), options)
 	database.Close()
-	if !errors.Is(err, db.ErrConversationInitializationRequired) {
+	if !errors.Is(err, conversationdb.ErrConversationInitializationRequired) {
 		return result, err
 	}
 	if err := initializeConversationExport(command); err != nil {
-		return db.ConversationExportResult{}, fmt.Errorf("initializing conversation export: %w", err)
+		return conversationdb.ConversationExportResult{}, fmt.Errorf("initializing conversation export: %w", err)
 	}
 	database, err = openConversationExportDB(command)
 	if err != nil {
-		return db.ConversationExportResult{}, err
+		return conversationdb.ConversationExportResult{}, err
 	}
 	defer database.Close()
 	return database.ExportConversationChanges(command.Context(), options)
@@ -302,16 +303,16 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 		Message string `json:"message"`
 	}{}
 	switch {
-	case errors.Is(cause, db.ErrConversationInitializationRequired):
+	case errors.Is(cause, conversationdb.ErrConversationInitializationRequired):
 		mode, _ := command.Flags().GetString("text-mode")
 		return fmt.Errorf("%w; run `agentsview export conversations changes --text-mode %s` first to prepare conversation text", cause, mode)
-	case errors.Is(cause, db.ErrConversationReconciliationRequired):
+	case errors.Is(cause, conversationdb.ErrConversationReconciliationRequired):
 		code, result.Error = sessionExportCursorResetExitCode, "reconciliation_required"
 		result.Message = "conversation checkpoint belongs to another archive generation or predates pruned deletions; reconcile from a new changes walk"
 	case errors.Is(cause, exportdb.ErrConversationSessionNotFound):
 		code, result.Error = conversationSessionNotFoundExitCode, "session_not_found"
 		result.Message = "the archive has no record of this session"
-	case errors.Is(cause, db.ErrConversationRevisionChanged):
+	case errors.Is(cause, conversationdb.ErrConversationRevisionChanged):
 		code, result.Error = conversationRevisionChangedExitCode, "revision_changed"
 		result.Message = "this message revision was superseded; read the next changes cycle for its current state"
 	default:
@@ -344,7 +345,7 @@ func newConversationImageCommand() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
-			body, _, err := db.ReadConversationImage(command.Context(), filepath.Join(cfg.DataDir, "assets"), args[0])
+			body, _, err := conversationdb.ReadConversationImage(command.Context(), filepath.Join(cfg.DataDir, "assets"), args[0])
 			if err != nil {
 				return fmt.Errorf("reading image: %w", err)
 			}

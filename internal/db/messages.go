@@ -1738,7 +1738,7 @@ func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, 
 	if usageOnly {
 		var kept []Message
 		for _, msg := range msgs {
-			if isUsageReplyBoundary(msg) {
+			if IsUsageReplyBoundary(msg) {
 				var exists bool
 				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM messages WHERE session_id=? AND ordinal=?)`, msg.SessionID, msg.Ordinal).Scan(&exists); err != nil {
 					return nil, err
@@ -1755,7 +1755,7 @@ func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, 
 		return msgs, nil
 	}
 	for _, sessionID := range messageSessionIDs(msgs) {
-		if err := reconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, usageOnly); err != nil {
+		if err := ReconcileConversationMessagesTx(tx, sessionID, messagesForSession(msgs, sessionID), false, usageOnly); err != nil {
 			return nil, err
 		}
 	}
@@ -1980,7 +1980,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 		replaced = &removed
 	} else {
-		if err := reconcileConversationMessagesTx(tx, sessionID, msgs, false, db.UsageOnlyStorage()); err != nil {
+		if err := ReconcileConversationMessagesTx(tx, sessionID, msgs, false, db.UsageOnlyStorage()); err != nil {
 			return false, err
 		}
 		if err := writeMessagesTx(tx, msgs); err != nil {

@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/poller"
 	"go.kenn.io/agentsview/internal/server"
 )
@@ -32,7 +33,7 @@ func conversationPruneJob(database *archivedb.DB, idle *server.IdleTracker) poll
 				return nil
 			}
 			defer done()
-			pruned, err := database.PruneExpiredConversationTombstones(ctx, time.Now(), db.ConversationTombstoneRetention)
+			pruned, err := database.PruneExpiredConversationTombstones(ctx, time.Now(), conversationdb.ConversationTombstoneRetention)
 			var churned int64
 			if err == nil {
 				churned, err = database.PruneChurnedConversationTombstones(ctx)

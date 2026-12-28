@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"database/sql"
@@ -7,42 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
-
-// A bounded report finds a usage event by its time even when the stored text
-// does not sort by time: an offset timestamp lands on its UTC day, and text
-// that does not parse lands on the day its date prefix names.
-func TestBoundedUsageFindsOffsetAndUnparsedEventTimes(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{
-		ID: "usage-times", Project: "sample", Machine: "local", Agent: "hermes",
-		StartedAt: new("2026-07-01T00:00:00Z"),
-	}))
-	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "usage-times", []UsageEvent{
-		{
-			Source: "session", Model: "gpt-5.4", InputTokens: 100,
-			OccurredAt: "2026-08-10T23:30:00-05:00", DedupKey: "offset",
-		},
-		{
-			Source: "session", Model: "gpt-5.4", InputTokens: 7,
-			OccurredAt: "2026-08-12 09:00:00", DedupKey: "unparsed",
-		},
-	}))
-
-	for day, want := range map[string]int{
-		"2026-08-10": 0, "2026-08-11": 100, "2026-08-12": 7,
-	} {
-		filter := UsageFilter{From: day, To: day, Timezone: "UTC"}
-		got, err := d.GetDailyUsage(ctx, filter)
-		require.NoError(t, err, day)
-		assert.Equal(t, want, got.Totals.InputTokens, "daily usage on %s", day)
-		legacy, err := d.GetDailyUsageLegacy(ctx, filter)
-		require.NoError(t, err, day)
-		assert.Equal(t, want, legacy.Totals.InputTokens, "legacy daily usage on %s", day)
-	}
-}
 
 // Opening an archive written before usage_events.occurred_at_us fills the
 // column from the stored text. The fill changes no recorded usage, so a change
@@ -51,17 +17,18 @@ func TestUsageEventMicrosUpgradeFillsWithoutPublishingUsage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := OpenIsolated(ctx, path)
+	dCore, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "hermes"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{
+	d := New(dCore)
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "hermes"}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Run it", SourceUUID: "user-one"},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Done", SourceUUID: "reply-one", Model: "sample-model"},
 	}))
 	_, err = d.EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
 	ordinal := 1
-	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "chat", []UsageEvent{
+	require.NoError(t, d.ReplaceSessionUsageEvents(ctx, "chat", []db.UsageEvent{
 		{
 			MessageOrdinal: &ordinal, Source: "session", Model: "gpt-5.4", InputTokens: 1,
 			OccurredAt: "2026-08-10T23:30:00-05:00", DedupKey: "offset",
@@ -88,8 +55,9 @@ func TestUsageEventMicrosUpgradeFillsWithoutPublishingUsage(t *testing.T) {
 	}
 	require.NoError(t, d.Close())
 
-	upgraded, err := OpenIsolated(ctx, path)
+	upgradedCore, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
+	upgraded := New(upgradedCore)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
 
 	rows, err := upgraded.Reader().QueryContext(ctx,

@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"database/sql"
@@ -6,18 +6,21 @@ import (
 	"strconv"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/coretest"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
 
 // toolSummaryChanges walks to the checkpoint in pages of limit and returns the
 // tool summary changes by session, failing on a session listed twice.
-func toolSummaryChanges(t *testing.T, d *DB, opts ConversationExportOptions) (map[string]ConversationChange, []ConversationChange, string) {
+func toolSummaryChanges(t *testing.T, d *Conversation, opts ConversationExportOptions) (map[string]db.ConversationChange, []db.ConversationChange, string) {
 	t.Helper()
-	summaries := map[string]ConversationChange{}
-	var others []ConversationChange
+	summaries := map[string]db.ConversationChange{}
+	var others []db.ConversationChange
 	for {
 		page, err := d.ExportConversationChanges(t.Context(), opts)
 		require.NoError(t, err)
@@ -40,13 +43,13 @@ func toolSummaryChanges(t *testing.T, d *DB, opts ConversationExportOptions) (ma
 	}
 }
 
-func toolSession(t *testing.T, d *DB, id string, calls ...ToolCall) {
+func toolSession(t *testing.T, d *Conversation, id string, calls ...db.ToolCall) {
 	t.Helper()
 	started, ended := "2026-03-01T10:00:00Z", "2026-03-01T11:00:00Z"
-	require.NoError(t, d.UpsertSession(t.Context(), Session{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 		ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: &started, EndedAt: &ended,
 	}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{SessionID: id, Ordinal: 0, Role: "user", Content: "Run the checks.", SourceUUID: id + "-ask", Timestamp: started},
 		{
 			SessionID: id, Ordinal: 1, Role: "assistant", Content: "Running them.", SourceUUID: id + "-reply",
@@ -55,36 +58,29 @@ func toolSession(t *testing.T, d *DB, id string, calls ...ToolCall) {
 	}))
 }
 
-func timedCall(category, toolUseID, started, completed string) ToolCall {
-	return ToolCall{ToolName: category, Category: category, ToolUseID: toolUseID, ResultEvents: []ToolResultEvent{
-		{ToolUseID: toolUseID, Source: "tool_execution", Status: "started", Timestamp: started, EventIndex: 0},
-		{ToolUseID: toolUseID, Source: "tool_execution", Status: "completed", Timestamp: completed, EventIndex: 1},
-	}}
-}
-
 func TestConversationExportToolSummaryKeepsWithdrawnCalls(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	toolSession(t, d, "chat", ToolCall{ToolName: "Read", Category: "Read"})
-	call := timedCall("Skill", "call", "2026-03-01T10:00:10Z", "2026-03-01T10:00:20Z")
+	toolSession(t, d, "chat", db.ToolCall{ToolName: "Read", Category: "Read"})
+	call := coretest.TimedCall("Skill", "call", "2026-03-01T10:00:10Z", "2026-03-01T10:00:20Z")
 	call.SkillName = "commit"
 	call.RepositoryTouches = []export.ProjectReference{{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}}}
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
-		{SessionID: "chat", Ordinal: 2, Role: "user", SourceSubtype: "withdrawn", DirectSkills: SkillInvocations{{SkillName: "review"}}},
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		{SessionID: "chat", Ordinal: 2, Role: "user", SourceSubtype: "withdrawn", DirectSkills: db.SkillInvocations{{SkillName: "review"}}},
 		{
 			SessionID: "chat", Ordinal: 3, Role: "assistant", SourceSubtype: "withdrawn", HasToolUse: true,
-			ToolCalls: []ToolCall{call},
+			ToolCalls: []db.ToolCall{call},
 		},
 	}))
 
 	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true})
 	summary := summaries["chat"].ToolSummary
 	require.NotNil(t, summary)
-	assert.Equal(t, []ConversationToolCategory{
+	assert.Equal(t, []db.ConversationToolCategory{
 		{Category: "Read", Calls: 1},
 		{Category: "Skill", Calls: 1, Timed: 1, DurationMs: 10_000},
 	}, summary.Categories)
-	assert.Equal(t, []ConversationSkillUse{{Name: "review", Calls: 1}}, summary.Skills)
+	assert.Equal(t, []db.ConversationSkillUse{{Name: "review", Calls: 1}}, summary.Skills)
 	require.Len(t, summaries["chat"].Repositories, 1)
 	assert.Equal(t, "app", summaries["chat"].Repositories[0].DisplayLabel)
 }
@@ -92,15 +88,15 @@ func TestConversationExportToolSummaryKeepsWithdrawnCalls(t *testing.T) {
 func TestConversationExportToolSummaryCountsPatchOnce(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	var calls []ToolCall
+	var calls []db.ToolCall
 	for i := range 2 {
-		call := timedCall("Edit", "patch#"+strconv.Itoa(i), "2026-03-01T10:01:00Z", "2026-03-01T10:01:10Z")
+		call := coretest.TimedCall("Edit", "patch#"+strconv.Itoa(i), "2026-03-01T10:01:00Z", "2026-03-01T10:01:10Z")
 		call.ToolName = "apply_patch"
 		calls = append(calls, call)
 	}
-	calls = append(calls, ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "edit"})
+	calls = append(calls, db.ToolCall{ToolName: "Edit", Category: "Edit", ToolUseID: "edit"})
 	toolSession(t, d, "chat", calls...)
-	require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", SessionSignalUpdate{ToolObservations: []ToolObservation{
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", db.SessionSignalUpdate{ToolObservations: []db.ToolObservation{
 		{MessageOrdinal: 1, CallIndex: 0, Outcome: "content", Repeat: "none"},
 		{MessageOrdinal: 1, CallIndex: 1, Outcome: "errored", Repeat: "none"},
 		{MessageOrdinal: 1, CallIndex: 2, Outcome: "content", Repeat: "none"},
@@ -108,7 +104,7 @@ func TestConversationExportToolSummaryCountsPatchOnce(t *testing.T) {
 
 	summaries, _, _ := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 	require.NotNil(t, summaries["chat"].ToolSummary)
-	assert.Equal(t, []ConversationToolCategory{
+	assert.Equal(t, []db.ConversationToolCategory{
 		{Category: "Edit", Calls: 2, Observed: 2, Errored: 1, Timed: 1, DurationMs: 10000},
 	}, summaries["chat"].ToolSummary.Categories)
 }
@@ -118,25 +114,25 @@ func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
 	d := testDB(t)
 	toolSession(t, d, "chat",
 		// Two overlapping commands: 10:01:00-10:01:40 and 10:01:20-10:02:00.
-		timedCall("Bash", "run-1", "2026-03-01T10:01:00Z", "2026-03-01T10:01:40Z"),
-		timedCall("Bash", "run-2", "2026-03-01T10:01:20Z", "2026-03-01T10:02:00Z"),
-		ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "run-3"},
-		timedCall("Read", "read-1", "2026-03-01T10:01:50Z", "2026-03-01T10:02:10Z"),
-		ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-1", SkillName: " review-change "},
-		ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-2", SkillName: "review-change"},
-		ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-3", SkillName: "commit"},
-		ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-4", SkillName: "  "},
+		coretest.TimedCall("Bash", "run-1", "2026-03-01T10:01:00Z", "2026-03-01T10:01:40Z"),
+		coretest.TimedCall("Bash", "run-2", "2026-03-01T10:01:20Z", "2026-03-01T10:02:00Z"),
+		db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "run-3"},
+		coretest.TimedCall("Read", "read-1", "2026-03-01T10:01:50Z", "2026-03-01T10:02:10Z"),
+		db.ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-1", SkillName: " review-change "},
+		db.ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-2", SkillName: "review-change"},
+		db.ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-3", SkillName: "commit"},
+		db.ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-4", SkillName: "  "},
 	)
 	msgs, err := d.GetAllMessages(t.Context(), "chat")
 	require.NoError(t, err)
 	require.Len(t, msgs, 2)
-	msgs[0].DirectSkills = SkillInvocations{{SkillName: "review-change"}, {SkillName: "review-change"}}
+	msgs[0].DirectSkills = db.SkillInvocations{{SkillName: "review-change"}, {SkillName: "review-change"}}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", msgs))
 	// Sync pays nothing for the journal until the archive's first export.
 	var journaled int
 	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM conversation_tool_changes`).Scan(&journaled))
 	require.Zero(t, journaled)
-	require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", SessionSignalUpdate{ToolObservations: []ToolObservation{
+	require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", db.SessionSignalUpdate{ToolObservations: []db.ToolObservation{
 		{MessageOrdinal: 1, CallIndex: 0, Outcome: "errored", Repeat: "none"},
 		{MessageOrdinal: 1, CallIndex: 1, Outcome: "content", Repeat: "none"},
 		{MessageOrdinal: 1, CallIndex: 2, Outcome: "unknown", Repeat: "none"},
@@ -150,15 +146,15 @@ func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
 	assert.Empty(t, change.Gap)
 	assert.Equal(t, "sample", change.Project.DisplayLabel)
 	require.NotNil(t, change.ToolSummary)
-	assert.Equal(t, ConversationToolSummary{
+	assert.Equal(t, db.ConversationToolSummary{
 		// 10:01:00-10:02:10 once the three timed calls are merged.
 		DurationMs: 70_000,
-		Categories: []ConversationToolCategory{
+		Categories: []db.ConversationToolCategory{
 			{Category: "Bash", Calls: 3, Observed: 2, Errored: 1, Timed: 2, DurationMs: 60_000},
 			{Category: "Read", Calls: 1, Observed: 1, Errored: 0, Timed: 1, DurationMs: 20_000},
 			{Category: "Skill", Calls: 4, Observed: 0, Errored: 0, Timed: 0, DurationMs: 0},
 		},
-		Skills: []ConversationSkillUse{{Name: "commit", Calls: 1}, {Name: "review-change", Calls: 4}},
+		Skills: []db.ConversationSkillUse{{Name: "commit", Calls: 1}, {Name: "review-change", Calls: 4}},
 	}, *change.ToolSummary)
 	assert.Len(t, others, 2, "the two messages are still listed")
 
@@ -176,15 +172,15 @@ func TestConversationExportToolSummaryTotalsStoredCalls(t *testing.T) {
 func TestConversationExportToolSummaryCatchesUpAfterWalkWithoutIt(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	toolSession(t, d, "first", ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"})
-	toolSession(t, d, "second", ToolCall{ToolName: "Read", Category: "Read", ToolUseID: "b"})
+	toolSession(t, d, "first", db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"})
+	toolSession(t, d, "second", db.ToolCall{ToolName: "Read", Category: "Read", ToolUseID: "b"})
 
 	// A consumer that never asked has walked past every summary.
 	_, messages, withoutSummaries := toolSummaryChanges(t, d, ConversationExportOptions{})
 	require.Len(t, messages, 4)
 
 	// One new message arrives before it starts asking.
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "second", Ordinal: 2, Role: "user", Content: "And again.", SourceUUID: "second-again"},
 	}))
 
@@ -193,7 +189,7 @@ func TestConversationExportToolSummaryCatchesUpAfterWalkWithoutIt(t *testing.T) 
 	assert.Len(t, summaries, 2, "every session's summary is listed, including the unchanged one")
 	require.Contains(t, summaries, "first")
 	require.NotNil(t, summaries["first"].ToolSummary)
-	assert.Equal(t, []ConversationToolCategory{{Category: "Bash", Calls: 1}}, summaries["first"].ToolSummary.Categories)
+	assert.Equal(t, []db.ConversationToolCategory{{Category: "Bash", Calls: 1}}, summaries["first"].ToolSummary.Categories)
 	require.Len(t, others, 1, "messages already walked are not listed again")
 	assert.Equal(t, "message", others[0].Type)
 	assert.Equal(t, 2, others[0].Ordinal)
@@ -205,7 +201,7 @@ func TestConversationExportToolSummaryCatchesUpAfterWalkWithoutIt(t *testing.T) 
 	// Changes that touch no tool call still page to the end of the walk.
 	started, ended := "2026-03-01T10:00:00Z", "2026-03-01T11:00:00Z"
 	for _, id := range []string{"first", "second"} {
-		require.NoError(t, d.UpsertSession(t.Context(), Session{
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID: id, Project: "renamed", Machine: "local", Agent: "claude", StartedAt: &started, EndedAt: &ended,
 		}))
 	}
@@ -222,7 +218,7 @@ func TestConversationExportToolSummaryCatchesUpAfterWalkWithoutIt(t *testing.T) 
 }
 
 func TestConversationExportToolSummaryFollowsToolCallChanges(t *testing.T) {
-	bash := func(t *testing.T, d *DB, checkpoint string) (ConversationToolCategory, string) {
+	bash := func(t *testing.T, d *Conversation, checkpoint string) (db.ConversationToolCategory, string) {
 		t.Helper()
 		summaries, _, next := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Checkpoint: checkpoint})
 		require.Contains(t, summaries, "chat", "the changed session is listed again")
@@ -233,37 +229,37 @@ func TestConversationExportToolSummaryFollowsToolCallChanges(t *testing.T) {
 	}
 	tests := []struct {
 		name   string
-		change func(t *testing.T, d *DB)
-		want   ConversationToolCategory
+		change func(t *testing.T, d *Conversation)
+		want   db.ConversationToolCategory
 	}{
-		{"a later message adds a call", func(t *testing.T, d *DB) {
+		{"a later message adds a call", func(t *testing.T, d *Conversation) {
 			t.Helper()
-			require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 				SessionID: "chat", Ordinal: 2, Role: "assistant", Content: "Once more.", SourceUUID: "chat-more", HasToolUse: true,
-				ToolCalls: []ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "c"}},
+				ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "c"}},
 			}}))
-		}, ConversationToolCategory{Category: "Bash", Calls: 3}},
-		{"a call's result is classified after the write", func(t *testing.T, d *DB) {
+		}, db.ConversationToolCategory{Category: "Bash", Calls: 3}},
+		{"a call's result is classified after the write", func(t *testing.T, d *Conversation) {
 			t.Helper()
-			require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", SessionSignalUpdate{ToolObservations: []ToolObservation{
+			require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", db.SessionSignalUpdate{ToolObservations: []db.ToolObservation{
 				{MessageOrdinal: 1, CallIndex: 0, Outcome: "errored", Repeat: "none"},
 			}}))
-		}, ConversationToolCategory{Category: "Bash", Calls: 2, Observed: 1, Errored: 1}},
-		{"a rewrite drops a call", func(t *testing.T, d *DB) {
+		}, db.ConversationToolCategory{Category: "Bash", Calls: 2, Observed: 1, Errored: 1}},
+		{"a rewrite drops a call", func(t *testing.T, d *Conversation) {
 			t.Helper()
-			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", []Message{
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", []db.Message{
 				{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Run the checks.", SourceUUID: "chat-ask"},
 				{
 					SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Running them.", SourceUUID: "chat-reply", HasToolUse: true,
-					ToolCalls: []ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "a"}},
+					ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "a"}},
 				},
 			}))
-		}, ConversationToolCategory{Category: "Bash", Calls: 1}},
+		}, db.ConversationToolCategory{Category: "Bash", Calls: 1}},
 		// Every row gains parser metadata, so the rows are stored again with
 		// their classification although the transcript is the same.
-		{"a rewrite of the same transcript classifies a result", func(t *testing.T, d *DB) {
+		{"a rewrite of the same transcript classifies a result", func(t *testing.T, d *Conversation) {
 			t.Helper()
-			require.NoError(t, d.ReplaceSessionContent(t.Context(), "chat", []Message{
+			require.NoError(t, d.ReplaceSessionContent(t.Context(), "chat", []db.Message{
 				{
 					SessionID: "chat", Ordinal: 0, Role: "user", Content: "Run the checks.", SourceUUID: "chat-ask",
 					Timestamp: "2026-03-01T10:00:00Z", SourceParentUUID: "root",
@@ -271,26 +267,26 @@ func TestConversationExportToolSummaryFollowsToolCallChanges(t *testing.T) {
 				{
 					SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Running them.", SourceUUID: "chat-reply",
 					Timestamp: "2026-03-01T10:00:05Z", SourceParentUUID: "chat-ask", HasToolUse: true,
-					ToolCalls: []ToolCall{
+					ToolCalls: []db.ToolCall{
 						{ToolName: "Bash", Category: "Bash", ToolUseID: "a"},
 						{ToolName: "Bash", Category: "Bash", ToolUseID: "b"},
 					},
 				},
-			}, SessionSignalUpdate{ToolObservations: []ToolObservation{
+			}, db.SessionSignalUpdate{ToolObservations: []db.ToolObservation{
 				{MessageOrdinal: 1, CallIndex: 1, Outcome: "errored", Repeat: "none"},
 			}}, nil))
 			var revision string
 			require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT transcript_revision FROM sessions WHERE id='chat'`).Scan(&revision))
 			require.Equal(t, "1", revision, "the rewrite left the transcript revision alone")
-		}, ConversationToolCategory{Category: "Bash", Calls: 2, Observed: 1, Errored: 1}},
+		}, db.ConversationToolCategory{Category: "Bash", Calls: 2, Observed: 1, Errored: 1}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			d := testDB(t)
 			toolSession(t, d, "chat",
-				ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"},
-				ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "b"})
-			toolSession(t, d, "idle", ToolCall{ToolName: "Read", Category: "Read", ToolUseID: "r"})
+				db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"},
+				db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "b"})
+			toolSession(t, d, "idle", db.ToolCall{ToolName: "Read", Category: "Read", ToolUseID: "r"})
 			_, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 
 			test.change(t, d)
@@ -306,12 +302,12 @@ func TestConversationExportToolSummaryFollowsToolCallChanges(t *testing.T) {
 func TestConversationExportToolSummaryFollowsClassificationDroppedByRewrite(t *testing.T) {
 	// Changing parser metadata on one of two rows updates that row in place;
 	// changing it on both replaces every row.
-	rewrite := func(both bool) []Message {
+	rewrite := func(both bool) []db.Message {
 		askParent := ""
 		if both {
 			askParent = "root"
 		}
-		return []Message{
+		return []db.Message{
 			{
 				SessionID: "chat", Ordinal: 0, Role: "user", Content: "Run the checks.", SourceUUID: "chat-ask",
 				Timestamp: "2026-03-01T10:00:00Z", SourceParentUUID: askParent,
@@ -319,7 +315,7 @@ func TestConversationExportToolSummaryFollowsClassificationDroppedByRewrite(t *t
 			{
 				SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Running them.", SourceUUID: "chat-reply",
 				Timestamp: "2026-03-01T10:00:05Z", SourceParentUUID: "chat-ask", HasToolUse: true,
-				ToolCalls: []ToolCall{
+				ToolCalls: []db.ToolCall{
 					{ToolName: "Bash", Category: "Bash", ToolUseID: "a"},
 					{ToolName: "Bash", Category: "Bash", ToolUseID: "b"},
 				},
@@ -328,33 +324,33 @@ func TestConversationExportToolSummaryFollowsClassificationDroppedByRewrite(t *t
 	}
 	tests := []struct {
 		name    string
-		rewrite func(t *testing.T, d *DB)
+		rewrite func(t *testing.T, d *Conversation)
 	}{
-		{"messages only, one row updated in place", func(t *testing.T, d *DB) {
+		{"messages only, one row updated in place", func(t *testing.T, d *Conversation) {
 			t.Helper()
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", rewrite(false)))
 		}},
-		{"messages only, every row replaced", func(t *testing.T, d *DB) {
+		{"messages only, every row replaced", func(t *testing.T, d *Conversation) {
 			t.Helper()
 			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", rewrite(true)))
 		}},
-		{"content without recomputed outcomes, one row updated in place", func(t *testing.T, d *DB) {
+		{"content without recomputed outcomes, one row updated in place", func(t *testing.T, d *Conversation) {
 			t.Helper()
-			require.NoError(t, d.ReplaceSessionContent(t.Context(), "chat", rewrite(false), SessionSignalUpdate{}, nil))
+			require.NoError(t, d.ReplaceSessionContent(t.Context(), "chat", rewrite(false), db.SessionSignalUpdate{}, nil))
 		}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			d := testDB(t)
 			toolSession(t, d, "chat",
-				ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"},
-				ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "b"})
-			toolSession(t, d, "idle", ToolCall{ToolName: "Read", Category: "Read", ToolUseID: "r"})
-			require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", SessionSignalUpdate{ToolObservations: []ToolObservation{
+				db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"},
+				db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "b"})
+			toolSession(t, d, "idle", db.ToolCall{ToolName: "Read", Category: "Read", ToolUseID: "r"})
+			require.NoError(t, d.UpdateSessionSignals(t.Context(), "chat", db.SessionSignalUpdate{ToolObservations: []db.ToolObservation{
 				{MessageOrdinal: 1, CallIndex: 0, Outcome: "errored", Repeat: "none"},
 			}}))
 			summaries, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
-			require.Equal(t, []ConversationToolCategory{{Category: "Bash", Calls: 2, Observed: 1, Errored: 1}},
+			require.Equal(t, []db.ConversationToolCategory{{Category: "Bash", Calls: 2, Observed: 1, Errored: 1}},
 				summaries["chat"].ToolSummary.Categories)
 
 			test.rewrite(t, d)
@@ -365,16 +361,16 @@ func TestConversationExportToolSummaryFollowsClassificationDroppedByRewrite(t *t
 			summaries, _, _ = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Checkpoint: checkpoint})
 			require.Contains(t, summaries, "chat", "the rewritten session is listed again")
 			assert.NotContains(t, summaries, "idle")
-			assert.Equal(t, []ConversationToolCategory{{Category: "Bash", Calls: 2}}, summaries["chat"].ToolSummary.Categories)
+			assert.Equal(t, []db.ConversationToolCategory{{Category: "Bash", Calls: 2}}, summaries["chat"].ToolSummary.Categories)
 		})
 	}
 }
 
 func TestConversationExportToolSummaryIsUnavailableUnderUsagePolicy(t *testing.T) {
-	metadata := func(t *testing.T, d *DB) {
+	metadata := func(t *testing.T, d *Conversation) {
 		t.Helper()
 		started, ended := "2026-03-01T10:00:00Z", "2026-03-01T11:00:00Z"
-		require.NoError(t, d.UpsertSession(t.Context(), Session{
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID: "chat", Project: "sample", Machine: "local", Agent: "claude", StartedAt: &started, EndedAt: &ended,
 		}))
 	}
@@ -382,15 +378,15 @@ func TestConversationExportToolSummaryIsUnavailableUnderUsagePolicy(t *testing.T
 		name string
 		// restored gives the session a change row before the policy applies.
 		restored bool
-		write    func(t *testing.T, d *DB)
+		write    func(t *testing.T, d *Conversation)
 	}{
-		{"the session's messages are stored again", false, func(t *testing.T, d *DB) {
+		{"the session's messages are stored again", false, func(t *testing.T, d *Conversation) {
 			t.Helper()
-			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", []Message{
+			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "chat", []db.Message{
 				{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Run the checks.", SourceUUID: "chat-ask"},
 				{
 					SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Running them.", SourceUUID: "chat-reply", HasToolUse: true,
-					ToolCalls: []ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "a"}},
+					ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "a"}},
 				},
 			}))
 		}},
@@ -400,7 +396,7 @@ func TestConversationExportToolSummaryIsUnavailableUnderUsagePolicy(t *testing.T
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			d := testDB(t)
-			toolSession(t, d, "chat", ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"})
+			toolSession(t, d, "chat", db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"})
 			if test.restored {
 				require.NoError(t, d.SoftDeleteSession(t.Context(), "chat"))
 				_, err := d.RestoreSession(t.Context(), "chat")
@@ -425,19 +421,19 @@ func TestConversationExportToolSummaryFollowsMeasuredTime(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	toolSession(t, d, "chat",
-		timedCall("Bash", "a", "2026-03-01T10:00:10Z", "2026-03-01T10:01:10Z"),
-		ToolCall{ToolName: "Task", Category: "Task", ToolUseID: "t", SubagentSessionID: "helper"})
+		coretest.TimedCall("Bash", "a", "2026-03-01T10:00:10Z", "2026-03-01T10:01:10Z"),
+		db.ToolCall{ToolName: "Task", Category: "Task", ToolUseID: "t", SubagentSessionID: "helper"})
 	// A second session delegates to the same subagent session.
-	toolSession(t, d, "other", ToolCall{ToolName: "Task", Category: "Task", ToolUseID: "o", SubagentSessionID: "helper"})
+	toolSession(t, d, "other", db.ToolCall{ToolName: "Task", Category: "Task", ToolUseID: "o", SubagentSessionID: "helper"})
 	summaries, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 	require.Contains(t, summaries, "chat")
-	require.Equal(t, []ConversationToolCategory{
+	require.Equal(t, []db.ConversationToolCategory{
 		{Category: "Bash", Calls: 1, Timed: 1, DurationMs: 60_000},
 		{Category: "Task", Calls: 1},
 	}, summaries["chat"].ToolSummary.Categories)
 
 	session := func(id, started, ended string) {
-		require.NoError(t, d.UpsertSession(t.Context(), Session{
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: &started, EndedAt: &ended,
 		}))
 	}
@@ -446,30 +442,30 @@ func TestConversationExportToolSummaryFollowsMeasuredTime(t *testing.T) {
 		name     string
 		subagent bool
 		change   func()
-		want     []ConversationToolCategory
+		want     []db.ConversationToolCategory
 	}{
 		{"the subagent session it delegated to arrives", true, func() {
 			session("helper", "2026-03-01T10:02:00Z", "2026-03-01T10:07:00Z")
-		}, []ConversationToolCategory{
+		}, []db.ConversationToolCategory{
 			{Category: "Bash", Calls: 1, Timed: 1, DurationMs: 60_000},
 			{Category: "Task", Calls: 1, Timed: 1, DurationMs: 300_000},
 		}},
 		{"the subagent session runs longer", true, func() {
 			session("helper", "2026-03-01T10:02:00Z", "2026-03-01T10:12:00Z")
-		}, []ConversationToolCategory{
+		}, []db.ConversationToolCategory{
 			{Category: "Bash", Calls: 1, Timed: 1, DurationMs: 60_000},
 			{Category: "Task", Calls: 1, Timed: 1, DurationMs: 600_000},
 		}},
 		{"the subagent session is deleted", true, func() {
 			require.NoError(t, d.SoftDeleteSession(t.Context(), "helper"))
 			require.NoError(t, d.DeleteSession(t.Context(), "helper"))
-		}, []ConversationToolCategory{
+		}, []db.ConversationToolCategory{
 			{Category: "Bash", Calls: 1, Timed: 1, DurationMs: 60_000},
 			{Category: "Task", Calls: 1},
 		}},
 		{"the session's own end moves into a measured call", false, func() {
 			session("chat", "2026-03-01T10:00:00Z", "2026-03-01T10:00:40Z")
-		}, []ConversationToolCategory{
+		}, []db.ConversationToolCategory{
 			{Category: "Bash", Calls: 1, Timed: 1, DurationMs: 30_000},
 			{Category: "Task", Calls: 1},
 		}},
@@ -487,7 +483,7 @@ func TestConversationExportToolSummaryFollowsMeasuredTime(t *testing.T) {
 func TestConversationExportToolSummaryOnArchiveFromOlderVersion(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	toolSession(t, d, "chat", ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"})
+	toolSession(t, d, "chat", db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"})
 	_, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{})
 	// Model an exporting archive last written before the tool journal existed.
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
@@ -495,7 +491,7 @@ func TestConversationExportToolSummaryOnArchiveFromOlderVersion(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		names, err := ScanStrings(rows)
+		names, err := db.ScanStrings(rows)
 		if err != nil {
 			return err
 		}
@@ -511,31 +507,32 @@ func TestConversationExportToolSummaryOnArchiveFromOlderVersion(t *testing.T) {
 	require.NoError(t, d.Close())
 
 	// A read-only open does not upgrade the archive.
-	readOnly, err := OpenReadOnly(t.Context(), path)
+	readOnlyCore, err := db.OpenReadOnly(t.Context(), path)
 	require.NoError(t, err)
+	readOnly := New(readOnlyCore)
 	_, err = readOnly.ExportConversationChanges(t.Context(), ConversationExportOptions{ToolSummaries: true, Checkpoint: checkpoint})
-	var upgrade *SchemaUpgradeRequiredError
+	var upgrade *db.SchemaUpgradeRequiredError
 	require.ErrorAs(t, err, &upgrade)
 	plain, err := readOnly.ExportConversationChanges(t.Context(), ConversationExportOptions{Checkpoint: checkpoint})
 	require.NoError(t, err, "an export without summaries still reads the older archive")
 	assert.Empty(t, plain.Changes)
 	require.NoError(t, readOnly.Close())
 
-	upgraded, err := OpenIsolated(t.Context(), path)
+	upgraded, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
-	summaries, others, _ := toolSummaryChanges(t, upgraded, ConversationExportOptions{ToolSummaries: true, Checkpoint: checkpoint})
+	summaries, others, _ := toolSummaryChanges(t, New(upgraded), ConversationExportOptions{ToolSummaries: true, Checkpoint: checkpoint})
 	assert.Empty(t, others)
 	require.Contains(t, summaries, "chat")
 	require.NotNil(t, summaries["chat"].ToolSummary)
-	assert.Equal(t, []ConversationToolCategory{{Category: "Bash", Calls: 1}}, summaries["chat"].ToolSummary.Categories)
+	assert.Equal(t, []db.ConversationToolCategory{{Category: "Bash", Calls: 1}}, summaries["chat"].ToolSummary.Categories)
 }
 
 func TestConversationExportToolSummaryOfRemovedSessions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	toolSession(t, d, "trashed", ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"})
-	toolSession(t, d, "deleted", ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "b"})
+	toolSession(t, d, "trashed", db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "a"})
+	toolSession(t, d, "deleted", db.ToolCall{ToolName: "Bash", Category: "Bash", ToolUseID: "b"})
 	_, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "trashed"))
@@ -563,7 +560,7 @@ func TestConversationExportToolSummaryOfRemovedSessions(t *testing.T) {
 	require.Contains(t, summaries, "trashed")
 	assert.False(t, summaries["trashed"].Deleted)
 	require.NotNil(t, summaries["trashed"].ToolSummary, "restoring a session lists its summary again")
-	assert.Equal(t, []ConversationToolCategory{{Category: "Bash", Calls: 1}}, summaries["trashed"].ToolSummary.Categories)
+	assert.Equal(t, []db.ConversationToolCategory{{Category: "Bash", Calls: 1}}, summaries["trashed"].ToolSummary.Categories)
 
 	summaries, _, _ = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 	assert.NotContains(t, summaries, "deleted", "a new walk does not list a deleted session's summary")
@@ -578,7 +575,7 @@ func TestConversationRepositoriesCheckpoint(t *testing.T) {
 	d := testDB(t)
 	first := export.ProjectReference{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote, RootKey: "private-root"}}
 	second := export.ProjectReference{DisplayLabel: "lib", Identity: &export.ProjectIdentity{Key: "lib", Kind: export.ProjectKindGitRemote}}
-	toolSession(t, d, "chat", ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{first, second, first}})
+	toolSession(t, d, "chat", db.ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{first, second, first}})
 	toolSession(t, d, "empty")
 	_, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
 	opts := ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint, Limit: 1}
@@ -595,7 +592,7 @@ func TestConversationRepositoriesCheckpoint(t *testing.T) {
 		tx, err := d.Writer().BeginTx(t.Context(), nil)
 		require.NoError(t, err)
 		defer tx.Rollback()
-		require.NoError(t, saveObservedRepositoryTouches(tx, "chat", []Message{{Ordinal: 1, ToolCalls: []ToolCall{{ToolUseID: "call", RepositoryTouches: []export.ProjectReference{second}}}}}))
+		require.NoError(t, db.SaveObservedRepositoryTouches(tx, "chat", []db.Message{{Ordinal: 1, ToolCalls: []db.ToolCall{{ToolUseID: "call", RepositoryTouches: []export.ProjectReference{second}}}}}))
 		require.NoError(t, tx.Commit())
 	}
 	save()
@@ -615,7 +612,7 @@ func TestConversationRepositoriesCheckpoint(t *testing.T) {
 func TestConversationRepositoriesSkipTouchWithoutIdentity(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	toolSession(t, d, "chat", ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{
+	toolSession(t, d, "chat", db.ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{
 		{DisplayLabel: "unknown"},
 		{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}},
 	}})
@@ -633,7 +630,7 @@ func TestConversationRepositoriesCursorKeepsFlag(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, page.NextCursor)
 			_, err = d.ExportConversationChanges(t.Context(), ConversationExportOptions{ToolSummaries: true, Repositories: !enabled, Cursor: page.NextCursor, Limit: 1})
-			require.ErrorIs(t, err, ErrInvalidCursor)
+			require.ErrorIs(t, err, db.ErrInvalidCursor)
 		})
 	}
 }

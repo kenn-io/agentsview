@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
@@ -70,7 +71,7 @@ func TestConversationSessionStreamIsTheWalkForOneSession(t *testing.T) {
 	}
 	require.NoError(t, d.InsertMessages(ctx, msgs))
 	// The first walk builds the index, so the edits below publish revisions.
-	_, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	_, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	msgs[1].Content = "The revised reply."
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs[:2]))
@@ -78,7 +79,7 @@ func TestConversationSessionStreamIsTheWalkForOneSession(t *testing.T) {
 	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "other", Project: "sample", Machine: "local", Agent: "codex"}))
 	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "other", Ordinal: 0, Role: "user", Content: "Unrelated.", SourceUUID: "other-ask"}}))
 
-	walk, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	walk, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	var walked []db.ConversationChange
 	head := ""
@@ -177,7 +178,7 @@ func TestConversationSessionStreamReportsTrashedSession(t *testing.T) {
 	ctx := t.Context()
 	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Hello.", SourceUUID: "ask"}}))
-	_, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{})
+	_, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{})
 	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(ctx, "chat"))
 
@@ -205,11 +206,11 @@ func TestConversationSessionStreamCarriesToolSummaryOnRequest(t *testing.T) {
 		coretest.TimedCall("Bash", "run-1", "2026-03-01T10:01:00Z", "2026-03-01T10:01:40Z"),
 		db.ToolCall{ToolName: "Skill", Category: "Skill", ToolUseID: "skill-1", SkillName: "commit"},
 	)
-	walk, err := d.ExportConversationChanges(t.Context(), db.ConversationExportOptions{ToolSummaries: true})
+	walk, err := conversationdb.New(d.DB).ExportConversationChanges(t.Context(), conversationdb.ConversationExportOptions{ToolSummaries: true})
 	require.NoError(t, err)
 	var listed db.ConversationChange
 	for _, change := range walk.Changes {
-		if change.Type == db.ConversationToolChangeType {
+		if change.Type == conversationdb.ConversationToolChangeType {
 			listed = change
 		}
 	}
@@ -218,7 +219,7 @@ func TestConversationSessionStreamCarriesToolSummaryOnRequest(t *testing.T) {
 	stream, err := streamSession(t, d, ConversationSessionOptions{SessionID: "chat", ToolSummaries: true})
 	require.NoError(t, err)
 	last := stream.changes[len(stream.changes)-1]
-	assert.Equal(t, db.ConversationToolChangeType, last.Type, "the summary follows the messages")
+	assert.Equal(t, conversationdb.ConversationToolChangeType, last.Type, "the summary follows the messages")
 	assert.Equal(t, listed.Revision, last.Revision)
 	require.NotNil(t, last.ToolSummary)
 	assert.Equal(t, db.ConversationToolSummary{
@@ -234,7 +235,7 @@ func TestConversationSessionStreamCarriesToolSummaryOnRequest(t *testing.T) {
 	without, err := streamSession(t, d, ConversationSessionOptions{SessionID: "chat"})
 	require.NoError(t, err)
 	for _, change := range without.changes {
-		assert.NotEqual(t, db.ConversationToolChangeType, change.Type)
+		assert.NotEqual(t, conversationdb.ConversationToolChangeType, change.Type)
 	}
 }
 

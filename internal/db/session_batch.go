@@ -701,7 +701,7 @@ func (db *DB) writeOneSessionBatchTx(
 		}
 		carry := carryRepositoryTouches
 		if write.ArtifactImport {
-			carry = saveObservedRepositoryTouches
+			carry = SaveObservedRepositoryTouches
 		}
 		if err := carry(queries, write.Session.ID, msgs); err != nil {
 			return 0, err
@@ -772,7 +772,7 @@ func (db *DB) writeOneSessionBatchTx(
 			}
 		}
 		msgs = messagesAfterOrdinal(msgs, maxOrd)
-		if err := reconcileConversationMessagesTx(queries, write.Session.ID, msgs, false, usageOnly); err != nil {
+		if err := ReconcileConversationMessagesTx(queries, write.Session.ID, msgs, false, usageOnly); err != nil {
 			return 0, err
 		}
 	}

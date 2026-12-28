@@ -54,7 +54,7 @@ type SessionExportUsageAccum struct {
 	cacheReadInputTokens     int
 	reasoningTokens          int
 	cost                     money.Money
-	authoritativeCost        *money.Money
+	AuthoritativeCost        *money.Money
 	contributing             bool
 	allPriced                bool
 }
@@ -110,8 +110,8 @@ type SessionUsageCredit struct {
 	CacheReadInputTokens       int
 	ReasoningTokens            int
 	Cost                       money.Money
-	priced                     bool
-	contributes                bool
+	Priced                     bool
+	Contributes                bool
 	// reported is set when the row's own cost was used.
 	Reported bool
 	// authoritative is a reported session total that replaces every
@@ -124,9 +124,9 @@ type SessionExportUsageSessionMeta struct {
 	StartedAt string
 }
 
-// forEachSessionUsageCredit applies session export's usage deduplication and
+// ForEachSessionUsageCredit applies session export's usage deduplication and
 // pricing to the given sessions and passes each surviving row to fn.
-func forEachSessionUsageCredit(
+func ForEachSessionUsageCredit(
 	ctx context.Context, q SessionExportQuerier, sessionIDs []string,
 	resolver *export.PricingResolver, fn func(SessionUsageCredit) error,
 ) error {
@@ -241,7 +241,7 @@ func ForEachUsageCreditInRows(usageRows []UsageScanRow, sessionIDs []string, res
 		credit.RequestScoped = UsageRowIsRequestScoped(r.UsageSource, r.MessageOrdinal)
 		credit.CacheCreation1hInputTokens = tokens.CacheCreation1h
 		var err error
-		credit.Cost, credit.priced, credit.contributes, credit.Reported, err = PriceUsageRowTokens(
+		credit.Cost, credit.Priced, credit.Contributes, credit.Reported, err = PriceUsageRowTokens(
 			r.ProviderID, r.Model, r.PricingTS,
 			tokens, webSearches, credit.RequestScoped,
 			cost, r.CostStatus, resolver, rateMemo,
@@ -258,9 +258,9 @@ func ForEachUsageCreditInRows(usageRows []UsageScanRow, sessionIDs []string, res
 
 func (a *SessionExportUsageAccum) Add(credit SessionUsageCredit) error {
 	if credit.Authoritative != nil {
-		a.authoritativeCost = credit.Authoritative
+		a.AuthoritativeCost = credit.Authoritative
 	}
-	if !credit.contributes {
+	if !credit.Contributes {
 		return nil
 	}
 	model := credit.Row.Model
@@ -272,7 +272,7 @@ func (a *SessionExportUsageAccum) Add(credit SessionUsageCredit) error {
 	a.cacheReadInputTokens += credit.CacheReadInputTokens
 	a.reasoningTokens += credit.ReasoningTokens
 	var err error
-	if credit.priced {
+	if credit.Priced {
 		a.cost, err = money.Add(a.cost, credit.Cost)
 		if err != nil {
 			return fmt.Errorf("summing session export cost: %w", err)
@@ -296,7 +296,7 @@ func (a *SessionExportUsageAccum) Add(credit SessionUsageCredit) error {
 	} else {
 		ma.Computed = true
 	}
-	if credit.priced {
+	if credit.Priced {
 		ma.Cost, err = money.Add(ma.Cost, credit.Cost)
 		if err != nil {
 			return fmt.Errorf("summing session export model cost: %w", err)
@@ -310,7 +310,7 @@ func (a *SessionExportUsageAccum) Add(credit SessionUsageCredit) error {
 // ModelUsage settles a reported session total across models and returns the
 // session's usage summary.
 func (a *SessionExportUsageAccum) ModelUsage() *SessionModelUsage {
-	if a.authoritativeCost != nil {
+	if a.AuthoritativeCost != nil {
 		type modelAllocation struct {
 			model string
 			usage *SessionExportModelUsageAccum
@@ -328,12 +328,12 @@ func (a *SessionExportUsageAccum) ModelUsage() *SessionModelUsage {
 		for i, model := range models {
 			weights[i] = model.usage.Cost
 		}
-		costs := export.AllocateCostByWeight(*a.authoritativeCost, weights)
+		costs := export.AllocateCostByWeight(*a.AuthoritativeCost, weights)
 		for i, model := range models {
 			model.usage.Cost = costs[i]
 			model.usage.AllPriced = true
 		}
-		a.cost = *a.authoritativeCost
+		a.cost = *a.AuthoritativeCost
 		a.allPriced = true
 	}
 	return &SessionModelUsage{
@@ -344,7 +344,7 @@ func (a *SessionExportUsageAccum) ModelUsage() *SessionModelUsage {
 		CacheReadInputTokens:     a.cacheReadInputTokens,
 		ReasoningTokens:          a.reasoningTokens,
 		Cost:                     a.cost,
-		HasCost:                  a.authoritativeCost != nil || (a.contributing && a.allPriced),
+		HasCost:                  a.AuthoritativeCost != nil || (a.contributing && a.allPriced),
 		ByModel:                  SessionExportModelUsageBreakdowns(a.byModel),
 	}
 }

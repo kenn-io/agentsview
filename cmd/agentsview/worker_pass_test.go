@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/sync"
@@ -208,7 +209,7 @@ func TestConversationExportDuringScopedWorkerHandoff(t *testing.T) {
 				if !tc.pending {
 					return workerResult{Status: "ok", DiscoveryComplete: true}, nil
 				}
-				page, err := database.ExportConversationChanges(ctx, db.ConversationExportOptions{TextMode: "visible"})
+				page, err := database.ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{TextMode: "visible"})
 				if tc.fail {
 					assert.ErrorIs(t, err, db.ErrWriterClosed)
 					return workerResult{Status: "ok", DiscoveryComplete: true}, nil

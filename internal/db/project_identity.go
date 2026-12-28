@@ -334,7 +334,7 @@ func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) er
 		SELECT key, value, created_at, updated_at
 		FROM identity_source.archive_metadata
 		WHERE key IN (?, ?, ?)`,
-		ArchiveMetadataArchiveIDKey, archiveMetadataArchiveSaltKey, conversationExportInitializedKey,
+		ArchiveMetadataArchiveIDKey, archiveMetadataArchiveSaltKey, ConversationExportInitializedKey,
 	)
 	if err != nil {
 		return fmt.Errorf("reading archive identity source: %w", err)
@@ -373,7 +373,7 @@ func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) er
 	for _, key := range []string{
 		ArchiveMetadataArchiveIDKey,
 		archiveMetadataArchiveSaltKey,
-		conversationExportInitializedKey,
+		ConversationExportInitializedKey,
 	} {
 		row, ok := metadata[key]
 		if !ok {

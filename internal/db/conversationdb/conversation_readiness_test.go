@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 type readinessConnector struct {
@@ -18,7 +19,7 @@ type readinessConnector struct {
 	reads atomic.Int64
 }
 
-func (c *readinessConnector) Driver() driver.Driver { return ArchiveSQLiteDriver }
+func (c *readinessConnector) Driver() driver.Driver { return db.ArchiveSQLiteDriver }
 
 func (c *readinessConnector) Connect(_ context.Context) (driver.Conn, error) {
 	conn, err := c.Driver().Open(c.dsn)
@@ -48,9 +49,9 @@ func TestVisibleExportChecksPendingBackfillOnce(t *testing.T) {
 	require.NoError(t, err)
 
 	recorder := &readinessConnector{
-		dsn: MakeDSN(d.Path(), true),
+		dsn: db.MakeDSN(d.Path(), true),
 		match: func(_ string, args []driver.NamedValue) bool {
-			return len(args) == 1 && args[0].Value == conversationVisibleBackfillPendingKey
+			return len(args) == 1 && args[0].Value == db.ConversationVisibleBackfillPendingKey
 		},
 	}
 	reader := sql.OpenDB(recorder)

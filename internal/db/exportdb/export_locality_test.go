@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -40,9 +41,9 @@ func TestExportLocality(t *testing.T) {
 		}
 	}
 	assert.Equal(t, expected, rows)
-	plain, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{Limit: 1})
+	plain, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{Limit: 1})
 	require.NoError(t, err)
-	with, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{Limit: 1, Locality: true})
+	with, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{Limit: 1, Locality: true})
 	require.NoError(t, err)
 	encoded, err := json.Marshal(plain)
 	require.NoError(t, err)
@@ -56,7 +57,7 @@ func TestExportLocality(t *testing.T) {
 		if with.NextCursor == "" {
 			break
 		}
-		with, err = d.ExportConversationChanges(ctx, db.ConversationExportOptions{Limit: 1, Cursor: with.NextCursor, Locality: true})
+		with, err = conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{Limit: 1, Cursor: with.NextCursor, Locality: true})
 		require.NoError(t, err)
 	}
 	assert.Len(t, seen, len(expected))
@@ -67,7 +68,7 @@ func TestExportLocality(t *testing.T) {
 	}
 	require.NoError(t, d.SoftDeleteSession(ctx, "a"))
 	require.NoError(t, d.DeleteSession(ctx, "b"))
-	changes, err := d.ExportConversationChanges(ctx, db.ConversationExportOptions{Checkpoint: with.Checkpoint, Locality: true})
+	changes, err := conversationdb.New(d.DB).ExportConversationChanges(ctx, conversationdb.ConversationExportOptions{Checkpoint: with.Checkpoint, Locality: true})
 	require.NoError(t, err)
 	require.NotEmpty(t, changes.Changes)
 	deleted := map[string]string{}

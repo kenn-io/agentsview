@@ -1,6 +1,6 @@
 // ABOUTME: Removes conversation export tombstones and records the revision
 // ABOUTME: floor below which change cursors and checkpoints must restart.
-package db
+package conversationdb
 
 import (
 	"context"
@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // conversationPrunedRevisionKey holds the highest publication revision of a
@@ -38,8 +40,8 @@ var errConversationGenerationChanged = errors.New("archive replaced during conve
 
 // PruneConversationTombstones deletes every removed row of the conversation
 // index that has no native source ID and returns how many it deleted.
-func (db *DB) PruneConversationTombstones(ctx context.Context) (int64, error) {
-	return db.pruneConversationTombstonesThrough(ctx, math.MaxInt64, "")
+func (store *Conversation) PruneConversationTombstones(ctx context.Context) (int64, error) {
+	return store.pruneConversationTombstonesThrough(ctx, math.MaxInt64, "")
 }
 
 // PruneExpiredConversationTombstones deletes tombstones published before the
@@ -47,20 +49,20 @@ func (db *DB) PruneConversationTombstones(ctx context.Context) (int64, error) {
 // and then restarts the clock at the revision head read with the old mark.
 // Deletions committed while it runs are newer than that head, so they wait a
 // full period, unless the session is pruned early due to churn.
-func (db *DB) PruneExpiredConversationTombstones(ctx context.Context, now time.Time, retention time.Duration) (int64, error) {
-	active, err := db.ConversationExportActive(ctx)
+func (store *Conversation) PruneExpiredConversationTombstones(ctx context.Context, now time.Time, retention time.Duration) (int64, error) {
+	active, err := store.ConversationExportActive(ctx)
 	if err != nil || !active {
 		return 0, err
 	}
 	var mark, head int64
 	var generation string
 	expired := false
-	if err := db.Update(ctx, func(tx *sql.Tx) error {
+	if err := store.Update(ctx, func(tx *sql.Tx) error {
 		var err error
-		if generation, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id"); err != nil {
+		if generation, err = db.SessionExportMetadataValue(ctx, tx, db.ArchiveMetadataDatabaseIDKey, db.ErrDatabaseIDMissing, "database id"); err != nil {
 			return err
 		}
-		if head, err = ArchiveJournalRevision(ctx, tx, ConversationRevisionKey, "conversation publication"); err != nil {
+		if head, err = db.ArchiveJournalRevision(ctx, tx, db.ConversationRevisionKey, "conversation publication"); err != nil {
 			return err
 		}
 		var raw string
@@ -83,11 +85,11 @@ func (db *DB) PruneExpiredConversationTombstones(ctx context.Context, now time.T
 	}); err != nil || !expired {
 		return 0, err
 	}
-	pruned, err := db.pruneConversationTombstonesThrough(ctx, mark, generation)
+	pruned, err := store.pruneConversationTombstonesThrough(ctx, mark, generation)
 	if err != nil {
 		return pruned, err
 	}
-	err = db.Update(ctx, func(tx *sql.Tx) error {
+	err = store.Update(ctx, func(tx *sql.Tx) error {
 		if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
 			return err
 		}
@@ -103,8 +105,8 @@ func putConversationPruneMarkTx(ctx context.Context, tx *sql.Tx, head int64, now
 	return err
 }
 
-func requireConversationGenerationTx(ctx context.Context, tx SessionExportQuerier, generation string) error {
-	current, err := SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
+func requireConversationGenerationTx(ctx context.Context, tx db.SessionExportQuerier, generation string) error {
+	current, err := db.SessionExportMetadataValue(ctx, tx, db.ArchiveMetadataDatabaseIDKey, db.ErrDatabaseIDMissing, "database id")
 	if err != nil {
 		return err
 	}
@@ -122,12 +124,12 @@ func requireConversationGenerationTx(ctx context.Context, tx SessionExportQuerie
 // while it runs have a newer revision and are kept. Every step checks the
 // database generation, which an empty generation takes from the scan, and
 // stops if a resync replaced the archive.
-func (db *DB) pruneConversationTombstonesThrough(ctx context.Context, through int64, generation string) (int64, error) {
-	floor, maxRowID, generation, err := db.ScanConversationTombstones(ctx, through, generation)
+func (store *Conversation) pruneConversationTombstonesThrough(ctx context.Context, through int64, generation string) (int64, error) {
+	floor, maxRowID, generation, err := store.ScanConversationTombstones(ctx, through, generation)
 	if err != nil || floor == 0 {
 		return 0, err
 	}
-	if err := db.Update(ctx, func(tx *sql.Tx) error {
+	if err := store.Update(ctx, func(tx *sql.Tx) error {
 		if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
 			return err
 		}
@@ -137,7 +139,7 @@ func (db *DB) pruneConversationTombstonesThrough(ctx context.Context, through in
 	}
 	var pruned int64
 	for low := int64(0); low < maxRowID; low += conversationPruneRowidBatch {
-		if err := db.Update(ctx, func(tx *sql.Tx) error {
+		if err := store.Update(ctx, func(tx *sql.Tx) error {
 			if err := requireConversationGenerationTx(ctx, tx, generation); err != nil {
 				return err
 			}
@@ -167,18 +169,18 @@ func raiseConversationPrunedFloorTx(ctx context.Context, tx *sql.Tx, floor int64
 // ScanConversationTombstones finds the newest prunable revision and the
 // highest rowid to visit. The scan reads the whole index, so it waits in the
 // bulk-read lane instead of holding the writer or a quick reader.
-func (db *DB) ScanConversationTombstones(ctx context.Context, through int64, generation string) (floor, maxRowID int64, current string, err error) {
-	release, err := db.AcquireBulkRead(ctx)
+func (store *Conversation) ScanConversationTombstones(ctx context.Context, through int64, generation string) (floor, maxRowID int64, current string, err error) {
+	release, err := store.AcquireBulkRead(ctx)
 	if err != nil {
 		return 0, 0, "", err
 	}
 	defer release()
-	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := store.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return 0, 0, "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if current, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id"); err != nil {
+	if current, err = db.SessionExportMetadataValue(ctx, tx, db.ArchiveMetadataDatabaseIDKey, db.ErrDatabaseIDMissing, "database id"); err != nil {
 		return 0, 0, "", err
 	}
 	if generation != "" && current != generation {

@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"strconv"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
 )
 
 // A session that spans several replay pages reuses its cached usage on the
@@ -17,10 +18,10 @@ func TestChangeStreamUsageCacheServesLongSessionAcrossPages(t *testing.T) {
 	d := testDB(t)
 	_, err := d.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "long", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := make([]Message, 2*MaxSessionLimit+1)
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "long", Project: "sample", Machine: "local", Agent: "codex"}))
+	msgs := make([]db.Message, 2*db.MaxSessionLimit+1)
 	for i := range msgs {
-		msgs[i] = Message{
+		msgs[i] = db.Message{
 			SessionID: "long", Ordinal: i, Role: "assistant", Content: "reply " + strconv.Itoa(i),
 			SourceUUID: "reply-" + strconv.Itoa(i), Model: "sample-model",
 			TokenUsage: []byte(`{"input_tokens":1,"output_tokens":2}`),
@@ -61,8 +62,8 @@ func TestChangeStreamUsageCacheRecomputesAfterWrite(t *testing.T) {
 	d := testDB(t)
 	_, err := d.EnsureConversationExportInitialized(t.Context())
 	require.NoError(t, err)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := []Message{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	msgs := []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Run it", SourceUUID: "user-one"},
 		{
 			SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Done", SourceUUID: "reply-one", Model: "sample-model",
@@ -92,9 +93,9 @@ func TestChangeStreamUsageCacheRecomputesAfterWrite(t *testing.T) {
 func TestChangeStreamReadWaitsForBulkReadPermit(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	releases := make([]func(), 0, BulkReadSlots)
-	for range BulkReadSlots {
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	releases := make([]func(), 0, db.BulkReadSlots)
+	for range db.BulkReadSlots {
 		release, err := d.AcquireBulkRead(t.Context())
 		require.NoError(t, err)
 		releases = append(releases, release)

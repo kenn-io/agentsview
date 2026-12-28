@@ -445,7 +445,7 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob b
 	return message, true
 }
 
-func isUsageReplyBoundary(message Message) bool {
+func IsUsageReplyBoundary(message Message) bool {
 	return message.Role == "user" && message.Content == "" && message.Model == "" && (message.SourceType == UsageReplyBoundarySource || (message.SourceUUID == "" && message.Timestamp == ""))
 }
 
@@ -569,7 +569,7 @@ func clearUsageOnlyTextTx(
 		}
 	}
 
-	return clearUsageOnlyConversationTx(tx, sessionID)
+	return ClearUsageOnlyConversationTx(tx, sessionID)
 }
 
 // settleUsageOnlySessionTx brings an existing session row that predates the
@@ -686,7 +686,7 @@ func ApplyArchiveContentToCopiedSessionsTx(
 	if err := RefreshConversationMessagesFromArchiveTx(ctx, tx, where); err != nil {
 		return err
 	}
-	return applyConversationPolicyGapsTx(ctx, tx, where)
+	return ApplyConversationPolicyGapsTx(ctx, tx, where)
 }
 
 // ToolOutputMarkerDataVersion is the first data version whose parsers mark
@@ -945,7 +945,7 @@ func compactCopiedSessionsForUsageTx(
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
 	for _, id := range ids {
-		if err := clearUsageOnlyConversationTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
+		if err := ClearUsageOnlyConversationTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 			return err
 		}
 		if err := SettleUsageOnlySignalsTx(tx, id); err != nil {
@@ -972,7 +972,7 @@ func redactCopiedToolUseRenderingsTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT m.id, m.content, m.thinking_text, `+sqliteDialogueExprM+`, tc.tool_name, tc.category,
+		SELECT m.id, m.content, m.thinking_text, `+SQLiteDialogueExprM+`, tc.tool_name, tc.category,
 		       COALESCE(tc.input_json, '')
 		  FROM messages m
 		  JOIN tool_calls tc ON tc.message_id = m.id

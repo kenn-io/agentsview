@@ -1,4 +1,4 @@
-package db
+package conversationdb
 
 import (
 	"context"
@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -22,8 +24,8 @@ func TestConversationExportUsesStoredMessagesForEveryAgent(t *testing.T) {
 	for _, agent := range []string{"claude", "codex", "gemini", "opencode", "other-agent"} {
 		t.Run(agent, func(t *testing.T) {
 			d := testDB(t)
-			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: agent}))
-			require.NoError(t, d.InsertMessages(t.Context(), []Message{
+			require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: agent}))
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 				{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Check the saved conversation.", SourceUUID: "user-one"},
 				{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "The saved reply.", ThinkingText: "Separate reasoning", SourceUUID: "reply-one"},
 				{SessionID: "chat", Ordinal: 2, Role: "user", Content: "Internal instructions", IsSystem: true},
@@ -50,11 +52,12 @@ func TestConversationExportFreshArchiveSurvivesReopen(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "capture.db")
 	require.NoError(t, os.WriteFile(path, nil, 0o600))
-	d, err := OpenFreshIsolatedContext(t.Context(), path)
+	dCore, err := db.OpenFreshIsolatedContext(t.Context(), path)
 	require.NoError(t, err)
+	d := New(dCore)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 		SessionID: "chat", Role: "user", Content: "Check this code",
 		SourceUUID: "user-one",
 	}}))
@@ -71,8 +74,9 @@ func TestConversationExportFreshArchiveSurvivesReopen(t *testing.T) {
 	assert.Equal(t, "Check this code", *body.Text)
 
 	require.NoError(t, d.Close())
-	reopened, err := OpenIsolated(t.Context(), path)
+	reopenedCore, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
+	reopened := New(reopenedCore)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	current, err := reopened.ExportConversationChanges(t.Context(), ConversationExportOptions{})
 	require.NoError(t, err)
@@ -87,8 +91,8 @@ func TestConversationExportUsageReopenRejectsStoredBodies(t *testing.T) {
 		t.Run(string(policy), func(t *testing.T) {
 			d := testDB(t)
 			d.SetArchiveContent(policy)
-			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "gemini"}))
-			require.NoError(t, d.InsertMessages(t.Context(), []Message{{
+			require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "gemini"}))
+			require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{
 				SessionID: "chat", Role: "assistant", Content: "Saved reply", SourceUUID: "reply-one",
 			}}))
 			initial, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{})
@@ -104,18 +108,20 @@ func TestConversationExportUsageReopenRejectsStoredBodies(t *testing.T) {
 			assert.Equal(t, "Saved reply", *body.Text)
 			require.NoError(t, d.Close())
 
-			usage, err := OpenWithArchiveContent(t.Context(), d.Path(), config.ArchiveContentUsage)
+			usageCore, err := db.OpenWithArchiveContent(t.Context(), d.Path(), config.ArchiveContentUsage)
 			require.NoError(t, err)
+			usage := New(usageCore)
 			t.Cleanup(func() { require.NoError(t, usage.Close()) })
 			body, err = usage.GetConversationMessage(t.Context(), opts)
-			require.ErrorIs(t, err, ErrArchiveContentExcluded)
+			require.ErrorIs(t, err, db.ErrArchiveContentExcluded)
 			assert.Nil(t, body.Text)
 			require.NoError(t, usage.Close())
 
 			// Reopening does not rewrite normalized messages. If their text is
 			// still stored, returning to the original policy makes it available.
-			reopened, err := OpenWithArchiveContent(t.Context(), d.Path(), policy)
+			reopenedCore, err := db.OpenWithArchiveContent(t.Context(), d.Path(), policy)
 			require.NoError(t, err)
+			reopened := New(reopenedCore)
 			t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 			body, err = reopened.GetConversationMessage(t.Context(), opts)
 			require.NoError(t, err)
@@ -131,8 +137,8 @@ func TestConversationExportNativeMessageChanges(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	msgs := []Message{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	msgs := []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "user-one"},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Partial", SourceUUID: "reply-one"},
 	}
@@ -168,8 +174,8 @@ func TestConversationExportChunksPinBodyAndDatabase(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	msgs := []Message{{SessionID: "chat", Role: "assistant", Content: "a😀bcédef", SourceUUID: "reply"}}
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	msgs := []db.Message{{SessionID: "chat", Role: "assistant", Content: "a😀bcédef", SourceUUID: "reply"}}
 	require.NoError(t, d.InsertMessages(t.Context(), msgs))
 	initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
@@ -213,12 +219,12 @@ func TestConversationExportPaginationDefersConcurrentChanges(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	// More rows than one batched insert statement holds.
-	msgs := make([]Message, 2*conversationRowsPerStmt+5)
+	msgs := make([]db.Message, 2*db.ConversationRowsPerStmt+5)
 	for i := range msgs {
 		text := fmt.Sprintf("Message %d", i)
-		msgs[i] = Message{SessionID: "chat", Ordinal: i, Role: "assistant", Content: text, SourceUUID: fmt.Sprintf("reply-%d", i)}
+		msgs[i] = db.Message{SessionID: "chat", Ordinal: i, Role: "assistant", Content: text, SourceUUID: fmt.Sprintf("reply-%d", i)}
 	}
 	require.NoError(t, d.InsertMessages(t.Context(), msgs))
 	page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Limit: 3})
@@ -257,12 +263,12 @@ func TestConversationExportProjectChangeDoesNotReviseBodies(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
 	initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, initial.Changes, 1)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "new-project", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "new-project", Machine: "local", Agent: "claude"}))
 	require.NoError(t, d.UpsertProjectIdentityObservationWithSnapshotProject(ctx, export.ProjectIdentityObservation{SessionID: "chat", Project: "new-project", Machine: "local"}, "new-project"))
 	changed, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: initial.Checkpoint})
 	require.NoError(t, err)
@@ -281,9 +287,9 @@ func TestConversationExportReadsTextFromArchivedMessage(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 	// The database API stores content as given; export text is the sanitized form.
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "assistant", Content: "Reply\x00 with\x01 noise", SourceUUID: "one"}}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "chat", Role: "assistant", Content: "Reply\x00 with\x01 noise", SourceUUID: "one"}}))
 	page, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
@@ -317,11 +323,11 @@ func TestConversationExportUpgradeWithdrawsRewoundMessages(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
 		name string
-		open func(context.Context, string) (*DB, error)
+		open func(context.Context, string) (*db.DB, error)
 	}{
-		{"open", func(ctx context.Context, path string) (*DB, error) { return OpenIsolated(ctx, path) }},
-		{"daemon", func(ctx context.Context, path string) (*DB, error) {
-			d, err := OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
+		{"open", func(ctx context.Context, path string) (*db.DB, error) { return db.OpenIsolated(ctx, path) }},
+		{"daemon", func(ctx context.Context, path string) (*db.DB, error) {
+			d, err := db.OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -332,10 +338,11 @@ func TestConversationExportUpgradeWithdrawsRewoundMessages(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "archive.db")
-			d, err := OpenIsolated(ctx, path)
+			dCore, err := db.OpenIsolated(ctx, path)
 			require.NoError(t, err)
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "gemini:chat", Project: "sample", Machine: "local", Agent: "gemini"}))
-			require.NoError(t, d.InsertMessages(ctx, []Message{
+			d := New(dCore)
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "gemini:chat", Project: "sample", Machine: "local", Agent: "gemini"}))
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{
 				{SessionID: "gemini:chat", Ordinal: 0, Role: "user", Content: "kept", SourceUUID: "a"},
 				{SessionID: "gemini:chat", Ordinal: 1, Role: "user", Content: "rewound", SourceUUID: "b"},
 			}))
@@ -351,7 +358,7 @@ func TestConversationExportUpgradeWithdrawsRewoundMessages(t *testing.T) {
 			upgraded, err := tt.open(ctx, path)
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, upgraded.Close()) })
-			after, err := upgraded.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: before.Checkpoint})
+			after, err := New(upgraded).ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: before.Checkpoint})
 			require.NoError(t, err)
 			require.Len(t, after.Changes, 1)
 			assert.Equal(t, 1, after.Changes[0].Ordinal)
@@ -364,8 +371,8 @@ func TestConversationExportUpgradeRetiresStoredBodies(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "one"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Reply", SourceUUID: "two"}}
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	msgs := []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "one"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Reply", SourceUUID: "two"}}
 	require.NoError(t, d.InsertMessages(ctx, msgs))
 	initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
@@ -387,8 +394,9 @@ func TestConversationExportUpgradeRetiresStoredBodies(t *testing.T) {
 	}))
 	path := d.Path()
 	require.NoError(t, d.Close())
-	d, err = OpenIsolated(ctx, path)
+	dReopened392, err := db.OpenIsolated(ctx, path)
 	require.NoError(t, err)
+	d = New(dReopened392)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	// An unchanged rewrite publishes nothing even though the stored bodies differ from NULL.
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs))
@@ -419,8 +427,8 @@ func TestConversationExportFullRewriteClearsPolicyGap(t *testing.T) {
 		t.Run("source="+sourceID, func(t *testing.T) {
 			d := testDB(t)
 			d.SetArchiveContent(config.ArchiveContentUsage)
-			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-			msgs := []Message{{SessionID: "chat", Role: "assistant", Content: "", SourceUUID: sourceID}}
+			require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+			msgs := []db.Message{{SessionID: "chat", Role: "assistant", Content: "", SourceUUID: sourceID}}
 			require.NoError(t, d.InsertMessages(t.Context(), msgs))
 			initial, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{})
 			require.NoError(t, err)
@@ -437,8 +445,9 @@ func TestConversationExportFullRewriteClearsPolicyGap(t *testing.T) {
 
 			path := d.Path()
 			require.NoError(t, d.Close())
-			full, err := OpenIsolated(t.Context(), path)
+			fullCore, err := db.OpenIsolated(t.Context(), path)
 			require.NoError(t, err)
+			full := New(fullCore)
 			t.Cleanup(func() { require.NoError(t, full.Close()) })
 			require.NoError(t, full.ReplaceSessionMessages(t.Context(), "chat", msgs))
 			updated, err := full.ExportConversationChanges(t.Context(), ConversationExportOptions{Checkpoint: quiet.Checkpoint})
@@ -467,8 +476,8 @@ func TestConversationExportNoSourceIdentityIsExplicit(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"}}
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	msgs := []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"}}
 	require.NoError(t, d.InsertMessages(t.Context(), msgs))
 	initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
@@ -495,8 +504,8 @@ func TestConversationExportDeletionAndRestore(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
 	initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, initial.Changes, 1)
@@ -535,16 +544,16 @@ func TestConversationExportWriterLifecycle(t *testing.T) {
 		t.Run(writer, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			session := Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude", MessageCount: 1}
+			session := db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude", MessageCount: 1}
 			require.NoError(t, d.UpsertSession(t.Context(), session))
-			write := func(msgs []Message) {
+			write := func(msgs []db.Message) {
 				t.Helper()
 				switch writer {
 				case "content":
-					require.NoError(t, d.ReplaceSessionContent(t.Context(), "chat", msgs, SessionSignalUpdate{}, nil))
+					require.NoError(t, d.ReplaceSessionContent(t.Context(), "chat", msgs, db.SessionSignalUpdate{}, nil))
 				case "batch", "atomic":
-					writes := []SessionBatchWrite{{Session: session, Messages: msgs, ReplaceMessages: true, DataVersion: CurrentDataVersion()}}
-					var result SessionBatchResult
+					writes := []db.SessionBatchWrite{{Session: session, Messages: msgs, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}}
+					var result db.SessionBatchResult
 					var err error
 					if writer == "batch" {
 						result, err = d.WriteSessionBatch(writes)
@@ -554,10 +563,10 @@ func TestConversationExportWriterLifecycle(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, 1, result.WrittenSessions)
 				case "staged":
-					require.NoError(t, d.ReplaceSessionContentStaged(ctx, "chat", msgs, newScratchStagedResults(t), nil, nil))
+					require.NoError(t, d.ReplaceSessionContentStaged(ctx, "chat", msgs, coretest.NewScratchStagedResults(t), nil, nil))
 				}
 			}
-			msgs := []Message{{SessionID: "chat", Role: "assistant", SourceUUID: "one"}}
+			msgs := []db.Message{{SessionID: "chat", Role: "assistant", SourceUUID: "one"}}
 			write(msgs)
 			unknown, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 			require.NoError(t, err)
@@ -586,8 +595,8 @@ func TestConversationExportWriterLifecycle(t *testing.T) {
 func TestConversationExportArchivedRewritePreservesText(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Role: "assistant", Content: "Reply", SourceUUID: "one"}}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", Content: "Reply", SourceUUID: "one"}}))
 	initial, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{})
 	require.NoError(t, err)
 	loaded, err := d.GetAllMessages(t.Context(), "chat")
@@ -606,8 +615,8 @@ func TestConversationExportUsageOnlySessionGap(t *testing.T) {
 	d.SetArchiveContent(config.ArchiveContentUsage)
 	require.NoError(t, d.RenameSession(t.Context(), "missing", new("Name")))
 	require.NoError(t, d.RefreshSessionName(t.Context(), "missing", new("Name")))
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude", MessageCount: 1, UserMessageCount: 1}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude", MessageCount: 1, UserMessageCount: 1}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
 	page, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{})
 	require.NoError(t, err)
 	require.Len(t, page.Changes, 1)
@@ -618,8 +627,8 @@ func TestConversationExportUsageOnlySessionGap(t *testing.T) {
 	rows, err := d.GetAllMessages(t.Context(), "chat")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	assert.True(t, isUsageReplyBoundary(rows[0]))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
+	assert.True(t, db.IsUsageReplyBoundary(rows[0]))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
 	quiet, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{Checkpoint: page.Checkpoint})
 	require.NoError(t, err)
 	assert.Empty(t, quiet.Changes)
@@ -635,10 +644,11 @@ func TestConversationExportUsageOnlySessionGap(t *testing.T) {
 	// loosen its own policy. Newly proven content clears the old coverage gap.
 	path := d.Path()
 	require.NoError(t, d.Close())
-	full, err := Open(t.Context(), path)
+	fullCore, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
+	full := New(fullCore)
 	t.Cleanup(func() { require.NoError(t, full.Close()) })
-	require.NoError(t, full.ReplaceSessionMessages(t.Context(), "chat", []Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
+	require.NoError(t, full.ReplaceSessionMessages(t.Context(), "chat", []db.Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
 	reparsed, err := full.ExportConversationChanges(t.Context(), ConversationExportOptions{Checkpoint: remapped.Checkpoint})
 	require.NoError(t, err)
 	require.Len(t, reparsed.Changes, 2)
@@ -650,8 +660,8 @@ func TestConversationExportUsageOnlySessionGap(t *testing.T) {
 func TestConversationExportNativeRemovalAndReturn(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "one"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Reply", SourceUUID: "two"}}
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	msgs := []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "one"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Reply", SourceUUID: "two"}}
 	require.NoError(t, d.InsertMessages(t.Context(), msgs))
 	initial, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{})
 	require.NoError(t, err)
@@ -685,8 +695,8 @@ func TestConversationExportNativeRemovalAndReturn(t *testing.T) {
 func TestConversationExportReplacesUnconditionalInsertTrigger(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
 	initial, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{})
 	require.NoError(t, err)
 	// Model a database whose insert trigger predates reserved revisions.
@@ -703,8 +713,9 @@ func TestConversationExportReplacesUnconditionalInsertTrigger(t *testing.T) {
 	}))
 	path := d.Path()
 	require.NoError(t, d.Close())
-	d, err = OpenIsolated(t.Context(), path)
+	dReopened708, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
+	d = New(dReopened708)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	var triggers []string
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
@@ -712,12 +723,12 @@ func TestConversationExportReplacesUnconditionalInsertTrigger(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		triggers, err = ScanStrings(rows)
+		triggers, err = db.ScanStrings(rows)
 		return err
 	}))
 	assert.Equal(t, []string{"conversation_messages_revise", "conversation_messages_revision"}, triggers)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "later", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "later", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
 		{SessionID: "later", Ordinal: 0, Role: "user", Content: "First", SourceUUID: "a"},
 		{SessionID: "later", Ordinal: 1, Role: "assistant", Content: "Second", SourceUUID: "b"},
 	}))
@@ -730,7 +741,7 @@ func TestConversationExportReplacesUnconditionalInsertTrigger(t *testing.T) {
 		assert.Equal(t, strconv.FormatInt(first+int64(i)+1, 10), change.Revision)
 	}
 	// An append to an existing session still takes its revision from the trigger.
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer", SourceUUID: "two"}}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer", SourceUUID: "two"}}))
 	appended, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{Checkpoint: page.Checkpoint})
 	require.NoError(t, err)
 	require.Len(t, appended.Changes, 1)
@@ -740,15 +751,15 @@ func TestConversationExportReplacesUnconditionalInsertTrigger(t *testing.T) {
 func TestConversationExportInitializationBatchesAcrossSessions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	var msgs []Message
+	var msgs []db.Message
 	for _, session := range []string{"long", "short"} {
-		require.NoError(t, d.UpsertSession(t.Context(), Session{ID: session, Project: "sample", Machine: "local", Agent: "claude"}))
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: session, Project: "sample", Machine: "local", Agent: "claude"}))
 		count := 2
 		if session == "long" {
-			count = conversationRowsPerStmt + 3
+			count = db.ConversationRowsPerStmt + 3
 		}
 		for i := range count {
-			msgs = append(msgs, Message{SessionID: session, Ordinal: i, Role: "assistant", Content: fmt.Sprintf("%s %d", session, i), SourceUUID: fmt.Sprintf("%s-%d", session, i)})
+			msgs = append(msgs, db.Message{SessionID: session, Ordinal: i, Role: "assistant", Content: fmt.Sprintf("%s %d", session, i), SourceUUID: fmt.Sprintf("%s-%d", session, i)})
 		}
 	}
 	require.NoError(t, d.InsertMessages(t.Context(), msgs))
@@ -758,8 +769,9 @@ func TestConversationExportInitializationBatchesAcrossSessions(t *testing.T) {
 	}))
 	path := d.Path()
 	require.NoError(t, d.Close())
-	d, err := OpenIsolated(t.Context(), path)
+	reopened, err := db.OpenIsolated(t.Context(), path)
 	require.NoError(t, err)
+	d = New(reopened)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	seen := map[string]bool{}
 	var last int64
@@ -787,47 +799,37 @@ func TestConversationExportInitializationBatchesAcrossSessions(t *testing.T) {
 	assert.Equal(t, last, counter)
 }
 
-func conversationProjectionState(t *testing.T, d *DB) (rows int, active bool) {
-	t.Helper()
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if err := tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM conversation_messages`).Scan(&rows); err != nil {
-			return err
-		}
-		return tx.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key='conversation_export_initialized')`).Scan(&active)
-	}))
-	return rows, active
-}
-
 func TestConversationExportStaysColdUntilFirstExport(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "one"}}
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	msgs := []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "one"}}
 	require.NoError(t, d.InsertMessages(ctx, msgs))
-	msgs = append(msgs, Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Reply", SourceUUID: "two"})
+	msgs = append(msgs, db.Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Reply", SourceUUID: "two"})
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", msgs))
 	require.NoError(t, d.SoftDeleteSession(ctx, "chat"))
 	_, err := d.RestoreSession(ctx, "chat")
 	require.NoError(t, err)
-	rows, active := conversationProjectionState(t, d)
+	rows, active := coretest.ConversationProjectionState(t, d.DB)
 	assert.Zero(t, rows, "writes before the first export project nothing")
 	assert.False(t, active)
 
 	// A read-only handle cannot build the projection and says so.
-	reader, err := OpenReadOnly(ctx, d.Path())
+	readerCore, err := db.OpenReadOnly(ctx, d.Path())
 	require.NoError(t, err)
+	reader := New(readerCore)
 	_, err = reader.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.ErrorIs(t, err, ErrConversationInitializationRequired)
 	require.NoError(t, reader.Close())
 
 	initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
-	rows, active = conversationProjectionState(t, d)
+	rows, active = coretest.ConversationProjectionState(t, d.DB)
 	assert.Equal(t, 2, rows)
 	assert.True(t, active)
 	// Session records stay transactional, so the restore is already published.
-	var messages []ConversationChange
+	var messages []db.ConversationChange
 	for _, change := range initial.Changes {
 		if change.Type != "message" {
 			continue
@@ -854,8 +856,8 @@ func TestConversationExportActiveArchiveExportsWhileWriterClosed(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
 	initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
 	// A rebuild closes the writer; reads of the active projection continue.
@@ -883,7 +885,7 @@ func TestEnsureConversationExportInitializedWithClosedWriter(t *testing.T) {
 				require.NoError(t, err)
 			}
 			if tc.pending {
-				_, err := d.Writer().ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
+				_, err := d.Writer().ExecContext(t.Context(), `INSERT INTO archive_metadata(key, value) VALUES (?, '1')`, db.ConversationVisibleBackfillPendingKey)
 				require.NoError(t, err)
 			}
 			if tc.lockWriter {
@@ -897,29 +899,13 @@ func TestEnsureConversationExportInitializedWithClosedWriter(t *testing.T) {
 			initialized, err := d.EnsureConversationExportInitialized(t.Context())
 			assert.False(t, initialized)
 			if tc.wantError != "" {
-				require.ErrorIs(t, err, ErrWriterClosed)
+				require.ErrorIs(t, err, db.ErrWriterClosed)
 			} else {
 				require.NoError(t, err)
 			}
 			require.NoError(t, d.ReopenWriter())
 		})
 	}
-}
-
-func TestConversationExportReopenKeepsColdArchiveCold(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "chat", Role: "user", Content: "Question", SourceUUID: "one"}}))
-	path := d.Path()
-	require.NoError(t, d.Close())
-	d, err := OpenIsolated(ctx, path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	rows, active := conversationProjectionState(t, d)
-	assert.Zero(t, rows, "opening an archive does not build the projection")
-	assert.False(t, active)
 }
 
 func TestConversationExportFailedWritePublishesNothing(t *testing.T) {
@@ -929,7 +915,7 @@ func TestConversationExportFailedWritePublishesNothing(t *testing.T) {
 	require.NoError(t, err)
 	// Projection happens before the physical insert; the absent session makes
 	// that insert fail its foreign key and must roll back the projection too.
-	err = d.InsertMessages(t.Context(), []Message{{SessionID: "absent", Role: "user", Content: "Question", SourceUUID: "one"}})
+	err = d.InsertMessages(t.Context(), []db.Message{{SessionID: "absent", Role: "user", Content: "Question", SourceUUID: "one"}})
 	require.Error(t, err)
 	after, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{Checkpoint: before.Checkpoint})
 	require.NoError(t, err)
@@ -941,8 +927,8 @@ func TestConversationExportProjectSnapshotDuringTrash(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "chat", Role: "assistant", Content: "Reply", SourceUUID: "one"}}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{{SessionID: "chat", Role: "assistant", Content: "Reply", SourceUUID: "one"}}))
 	require.NoError(t, d.UpsertProjectIdentityObservationWithSnapshotProject(ctx, export.ProjectIdentityObservation{SessionID: "chat", Project: "remapped", Machine: "local"}, "remapped"))
 	initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
@@ -963,7 +949,7 @@ func TestConversationExportProjectSnapshotDuringTrash(t *testing.T) {
 	restored, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: trashed.Checkpoint})
 	require.NoError(t, err)
 	require.Len(t, restored.Changes, 2)
-	var message ConversationChange
+	var message db.ConversationChange
 	for _, change := range restored.Changes {
 		assert.False(t, change.Deleted)
 		assert.Equal(t, "backfilled", change.Project.DisplayLabel)
@@ -981,8 +967,8 @@ func TestConversationExportProjectSnapshotDuringTrash(t *testing.T) {
 func TestConversationExportDuplicateSourceIdentityRemainsAmbiguous(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
-	msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "First", SourceUUID: "duplicate"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Second", SourceUUID: "duplicate"}}
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+	msgs := []db.Message{{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "First", SourceUUID: "duplicate"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Second", SourceUUID: "duplicate"}}
 	require.NoError(t, d.InsertMessages(t.Context(), msgs))
 	initial, err := d.ExportConversationChanges(t.Context(), ConversationExportOptions{})
 	require.NoError(t, err)
@@ -1005,11 +991,11 @@ func BenchmarkConversationExport(b *testing.B) {
 	for _, count := range []int{100, 10000} {
 		b.Run(fmt.Sprintf("messages_%d", count), func(b *testing.B) {
 			d := testDB(b)
-			require.NoError(b, d.UpsertSession(b.Context(), Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
+			require.NoError(b, d.UpsertSession(b.Context(), db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "claude"}))
 			text := strings.Repeat("sample prose ", 6000)
-			msgs := make([]Message, count)
+			msgs := make([]db.Message, count)
 			for i := range msgs {
-				msgs[i] = Message{SessionID: "chat", Ordinal: i, Role: "assistant", Content: "sample", SourceUUID: fmt.Sprintf("one-%d", i)}
+				msgs[i] = db.Message{SessionID: "chat", Ordinal: i, Role: "assistant", Content: "sample", SourceUUID: fmt.Sprintf("one-%d", i)}
 			}
 			msgs[0].Content = text
 			require.NoError(b, d.InsertMessages(b.Context(), msgs))
@@ -1054,34 +1040,34 @@ func BenchmarkConversationExport(b *testing.B) {
 }
 
 // replacingConversationWrites are the writers that replace a whole session.
-var replacingConversationWrites = map[string]func(*testing.T, *DB, []Message) error{
-	"ReplaceSessionMessages": func(t *testing.T, d *DB, msgs []Message) error {
+var replacingConversationWrites = map[string]func(*testing.T, *Conversation, []db.Message) error{
+	"ReplaceSessionMessages": func(t *testing.T, d *Conversation, msgs []db.Message) error {
 		t.Helper()
 		return d.ReplaceSessionMessages(t.Context(), "chat", msgs)
 	},
-	"ReplaceSessionContent": func(t *testing.T, d *DB, msgs []Message) error {
+	"ReplaceSessionContent": func(t *testing.T, d *Conversation, msgs []db.Message) error {
 		t.Helper()
-		return d.ReplaceSessionContent(t.Context(), "chat", msgs, SessionSignalUpdate{}, nil)
+		return d.ReplaceSessionContent(t.Context(), "chat", msgs, db.SessionSignalUpdate{}, nil)
 	},
-	"WriteSessionBatch": func(t *testing.T, d *DB, msgs []Message) error {
+	"WriteSessionBatch": func(t *testing.T, d *Conversation, msgs []db.Message) error {
 		t.Helper()
-		session := Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}
-		result, err := d.WriteSessionBatch([]SessionBatchWrite{{Session: session, Messages: msgs, ReplaceMessages: true, DataVersion: CurrentDataVersion()}})
+		session := db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}
+		result, err := d.WriteSessionBatch([]db.SessionBatchWrite{{Session: session, Messages: msgs, ReplaceMessages: true, DataVersion: db.CurrentDataVersion()}})
 		if err != nil {
 			return err
 		}
 		return errors.Join(result.Errors...)
 	},
-	"WriteSessionIncremental": func(t *testing.T, d *DB, msgs []Message) error {
+	"WriteSessionIncremental": func(t *testing.T, d *Conversation, msgs []db.Message) error {
 		t.Helper()
 		from := 0
-		_, err := d.WriteSessionIncremental(t.Context(), "chat", msgs, IncrementalSessionUpdate{ReplaceFromOrdinal: &from})
+		_, err := d.WriteSessionIncremental(t.Context(), "chat", msgs, db.IncrementalSessionUpdate{ReplaceFromOrdinal: &from})
 		return err
 	},
-	"ReplaceSessionContentStaged": func(t *testing.T, d *DB, msgs []Message) error {
+	"ReplaceSessionContentStaged": func(t *testing.T, d *Conversation, msgs []db.Message) error {
 		t.Helper()
 		// Staged writers keep tool results outside the messages.
-		staged := newScratchStagedResults(t)
+		staged := coretest.NewScratchStagedResults(t)
 		for _, m := range msgs {
 			for _, call := range m.ToolCalls {
 				staged.AddEvent(t, call.ToolUseID, "listing")
@@ -1097,12 +1083,12 @@ func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
 			t.Run(name+"/"+scenario, func(t *testing.T) {
 				d := testDB(t)
 				ctx := t.Context()
-				require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-				msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer"}}
+				require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+				msgs := []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"}, {SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer"}}
 				require.NoError(t, d.InsertMessages(ctx, msgs))
 				initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 				require.NoError(t, err)
-				var answer ConversationChange
+				var answer db.ConversationChange
 				for _, change := range initial.Changes {
 					if change.Ordinal == 1 && !change.Deleted {
 						answer = change
@@ -1113,12 +1099,12 @@ func TestConversationExportGainedSourceIDWithOtherChanges(t *testing.T) {
 				if scenario == "earlier edit" {
 					msgs[0].Content = "Edited question"
 				} else {
-					msgs = append(msgs, Message{SessionID: "chat", Ordinal: 2, Role: "user", Content: "Next"})
+					msgs = append(msgs, db.Message{SessionID: "chat", Ordinal: 2, Role: "user", Content: "Next"})
 				}
 				require.NoError(t, write(t, d, msgs))
 				next, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: initial.Checkpoint})
 				require.NoError(t, err)
-				var updated ConversationChange
+				var updated db.ConversationChange
 				for _, change := range next.Changes {
 					if change.Ordinal == 1 && !change.Deleted {
 						updated = change
@@ -1137,12 +1123,12 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-			msgs := []Message{
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+			msgs := []db.Message{
 				{SessionID: "chat", Ordinal: 0, Role: "user", Content: "First question"},
 				{
 					SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "First answer", HasToolUse: true,
-					ToolCalls: []ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "call-1", InputJSON: `{"command":"ls"}`}},
+					ToolCalls: []db.ToolCall{{ToolName: "Bash", Category: "Bash", ToolUseID: "call-1", InputJSON: `{"command":"ls"}`}},
 				},
 				{SessionID: "chat", Ordinal: 2, Role: "user", Content: "Second question"},
 				{SessionID: "chat", Ordinal: 3, Role: "assistant", Content: "Second ans"},
@@ -1157,7 +1143,7 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 			}
 
 			// A pure append keeps every stored row.
-			msgs = append(msgs, Message{SessionID: "chat", Ordinal: 4, Role: "user", Content: "Third question"})
+			msgs = append(msgs, db.Message{SessionID: "chat", Ordinal: 4, Role: "user", Content: "Third question"})
 			require.NoError(t, write(t, d, msgs))
 			appended, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: initial.Checkpoint})
 			require.NoError(t, err)
@@ -1169,7 +1155,7 @@ func TestConversationExportDiffedReplaceKeepsUnchangedIDs(t *testing.T) {
 
 			// Completing a reply and appending replaces only the completed row.
 			msgs[3].Content = "Second answer, completed"
-			msgs = append(msgs, Message{SessionID: "chat", Ordinal: 5, Role: "assistant", Content: "Third answer"})
+			msgs = append(msgs, db.Message{SessionID: "chat", Ordinal: 5, Role: "assistant", Content: "Third answer"})
 			require.NoError(t, write(t, d, msgs))
 			grown, err := d.ExportConversationChanges(ctx, ConversationExportOptions{Checkpoint: appended.Checkpoint})
 			require.NoError(t, err)
@@ -1198,10 +1184,10 @@ func TestConversationExportUnchangedPositionsAcrossWriters(t *testing.T) {
 		"rewrites most stored messages": {stored: []string{"Retry", "Old", "Retry"}, next: []string{"Retry", "Retry", "New"}, deleted: []int{1, 2}, live: []int{1, 2}},
 		"edits before repeated replies": {stored: []string{"Question", "Retry", "Retry"}, next: []string{"Changed question", "Retry", "Retry", "Retry"}, deleted: []int{0}, live: []int{0, 3}},
 	}
-	messages := func(texts []string) []Message {
-		msgs := make([]Message, len(texts))
+	messages := func(texts []string) []db.Message {
+		msgs := make([]db.Message, len(texts))
 		for i, text := range texts {
-			msgs[i] = Message{SessionID: "chat", Ordinal: i, Role: "user", Content: text}
+			msgs[i] = db.Message{SessionID: "chat", Ordinal: i, Role: "user", Content: text}
 		}
 		return msgs
 	}
@@ -1210,7 +1196,7 @@ func TestConversationExportUnchangedPositionsAcrossWriters(t *testing.T) {
 			t.Run(caseName+"/"+name, func(t *testing.T) {
 				d := testDB(t)
 				ctx := t.Context()
-				require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+				require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 				require.NoError(t, d.InsertMessages(ctx, messages(tc.stored)))
 				initial, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 				require.NoError(t, err)
@@ -1247,12 +1233,12 @@ func TestConversationExportReplaceReusingSourceID(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			d := testDB(t)
 			ctx := t.Context()
-			require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-			msgs := []Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "u1"}}
+			require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+			msgs := []db.Message{{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question", SourceUUID: "u1"}}
 			require.NoError(t, d.InsertMessages(ctx, msgs))
 			_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 			require.NoError(t, err)
-			msgs = append(msgs, Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer", SourceUUID: "u1"})
+			msgs = append(msgs, db.Message{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer", SourceUUID: "u1"})
 			require.NoError(t, write(t, d, msgs))
 			var gaps []string
 			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
@@ -1282,8 +1268,8 @@ func TestConversationExportDiffedReplaceAfterUsageOnlyStorage(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
-	require.NoError(t, d.InsertMessages(ctx, []Message{
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	require.NoError(t, d.InsertMessages(ctx, []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "user", Content: "Question"},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Answer", Model: "gpt-5", TokenUsage: []byte(`{"input_tokens":10,"output_tokens":5}`), HasOutputTokens: true, OutputTokens: 5},
 	}))
@@ -1295,15 +1281,16 @@ func TestConversationExportDiffedReplaceAfterUsageOnlyStorage(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", all))
 	require.NoError(t, d.Close())
-	d, err = Open(ctx, d.Path())
+	dReopened1273, err := db.Open(ctx, d.Path())
 	require.NoError(t, err)
+	d = New(dReopened1273)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
 	stored, err := d.GetAllMessages(ctx, "chat")
 	require.NoError(t, err)
 	require.NotEmpty(t, stored)
 	next := stored[len(stored)-1].Ordinal + 1
-	grown := append(append([]Message(nil), stored...), Message{SessionID: "chat", Ordinal: next, Role: "user", Content: "Follow-up"})
+	grown := append(append([]db.Message(nil), stored...), db.Message{SessionID: "chat", Ordinal: next, Role: "user", Content: "Follow-up"})
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", grown))
 
 	want := map[int]bool{}
@@ -1337,23 +1324,24 @@ func TestConversationExportDiffedReplaceProjectsUsageOnlySession(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	d.SetArchiveContent(config.ArchiveContentUsage)
-	require.NoError(t, d.UpsertSession(ctx, Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
+	require.NoError(t, d.UpsertSession(ctx, db.Session{ID: "chat", Project: "sample", Machine: "local", Agent: "codex"}))
 	_, err := d.ExportConversationChanges(ctx, ConversationExportOptions{})
 	require.NoError(t, err)
-	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", []Message{
+	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", []db.Message{
 		{SessionID: "chat", Ordinal: 0, Role: "assistant", Content: "Answer", Model: "gpt-5", TokenUsage: []byte(`{"input_tokens":10,"output_tokens":5}`), HasOutputTokens: true, OutputTokens: 5},
 		{SessionID: "chat", Ordinal: 1, Role: "assistant", Content: "Second", Model: "gpt-5", TokenUsage: []byte(`{"input_tokens":12,"output_tokens":6}`), HasOutputTokens: true, OutputTokens: 6},
 	}))
 	require.NoError(t, d.Close())
-	d, err = Open(ctx, d.Path())
+	dReopened1323, err := db.Open(ctx, d.Path())
 	require.NoError(t, err)
+	d = New(dReopened1323)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
 	stored, err := d.GetAllMessages(ctx, "chat")
 	require.NoError(t, err)
 	require.NotEmpty(t, stored)
 	next := stored[len(stored)-1].Ordinal + 1
-	grown := append(append([]Message(nil), stored...), Message{SessionID: "chat", Ordinal: next, Role: "user", Content: "Follow-up"})
+	grown := append(append([]db.Message(nil), stored...), db.Message{SessionID: "chat", Ordinal: next, Role: "user", Content: "Follow-up"})
 	require.NoError(t, d.ReplaceSessionMessages(ctx, "chat", grown))
 
 	var projected []int
