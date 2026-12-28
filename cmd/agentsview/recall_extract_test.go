@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -71,7 +72,7 @@ func seedExtractCLISession(t *testing.T, dataDir string) {
 	cfg, err := config.LoadMinimal()
 	require.NoError(t, err)
 	cfg.DBPath = filepath.Join(dataDir, "sessions.db")
-	d, err := openDB(t.Context(), cfg)
+	d, err := daemonctl.OpenDB(t.Context(), cfg)
 	require.NoError(t, err)
 	defer d.Close()
 	ended := time.Now().Add(-time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")

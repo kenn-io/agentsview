@@ -12,13 +12,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
 func TestSessionSearchFailedToolFilter(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionWithOpts(t, dataDir, "build", "p", nil)
+	daemontest.SeedSessionWithOpts(t, dataDir, "build", "p", nil)
 	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	call := func(useID, tool, status, content string) db.ToolCall {
@@ -84,7 +85,7 @@ func TestSessionSearchToolFilterOldServer(t *testing.T) {
 
 func TestSessionSearchOperation(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionWithOpts(t, dataDir, "operation-session", "example", nil)
+	daemontest.SeedSessionWithOpts(t, dataDir, "operation-session", "example", nil)
 	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "operation-session", []db.Message{

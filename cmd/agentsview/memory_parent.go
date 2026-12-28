@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/gittrailer"
@@ -314,7 +315,7 @@ func writeLaunchParent(ctx context.Context, cmd *cobra.Command, childID, parentI
 
 func errIfSaveFails(dataDir string, cfgErr error, childID, parentID string, started time.Time, writeErr error) error {
 	if cfgErr == nil {
-		cfgErr = savePendingLaunch(dataDir, childID, parentID, started)
+		cfgErr = daemonctl.SavePendingLaunch(dataDir, childID, parentID, started)
 	}
 	if cfgErr != nil {
 		return errors.Join(writeErr, cfgErr)

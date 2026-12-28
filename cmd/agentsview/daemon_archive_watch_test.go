@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
@@ -58,7 +59,7 @@ func TestDaemonArchiveNotificationsReconnectToCurrentOwner(t *testing.T) {
 		}
 	}))
 	t.Cleanup(first.Close)
-	backend := daemonArchiveWriteBackend{appCfg: cfg, tr: transport{Mode: transportHTTP, URL: first.URL}}
+	backend := daemonArchiveWriteBackend{appCfg: cfg, tr: daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: first.URL}}
 	changed := make(chan struct{}, 4)
 	stop, open := backend.startArchiveNotifications(t.Context(), func() { changed <- struct{}{} })
 	t.Cleanup(stop)
@@ -154,7 +155,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	fire := make(chan time.Time, 4)
 	backend := daemonArchiveWriteBackend{
 		appCfg: clientCfg,
-		tr:     transport{Mode: transportHTTP, URL: daemon.URL},
+		tr:     daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: daemon.URL},
 		watchHooks: &archivePushWatchHooks{
 			newLoop: func(label string, _, _ time.Duration, push func(context.Context, pushReason, *syncpkg.WatchBatch) error) (*pushLoop, func()) {
 				return &pushLoop{label: label, debounce: time.Hour, dirty: make(chan struct{}, 1), after: func(time.Duration) <-chan time.Time { return fire }, push: push}, func() {}
@@ -260,7 +261,7 @@ func TestDaemonPushWatchFollowsArchiveWithoutClientSourceRoots(t *testing.T) {
 						parser.AgentClaude: {filepath.Join(t.TempDir(), "client-only", "unavailable")},
 					},
 				},
-				tr:         transport{Mode: transportHTTP, URL: daemon.URL},
+				tr:         daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: daemon.URL},
 				watchHooks: hooks,
 			}
 			ctx, cancel := context.WithCancel(t.Context())

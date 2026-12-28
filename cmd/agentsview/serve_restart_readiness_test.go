@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -27,11 +28,11 @@ func TestRestartDuringRuntimePublication(t *testing.T) {
 	require.NoError(t, err)
 	opts := serveOptions{RestartArgs: serveRestartArgs(cmd.Flags()), ReloadConfig: func() (config.Config, error) { return config.LoadPFlags(cmd.Flags()) }}
 	previousArgs := os.Args
-	original := writeDaemonRuntimeWithAuthAndNoSync
+	original := daemonctl.WriteDaemonRuntimeWithAuthAndNoSync
 	entered, unblock := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(unblock) })
 	var writes atomic.Int32
-	writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
+	daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
 		if writes.Add(1) == 2 {
 			close(entered)
 			<-unblock
@@ -49,7 +50,7 @@ func TestRestartDuringRuntimePublication(t *testing.T) {
 		case <-time.After(30 * time.Second):
 			assert.Fail(t, "server did not stop")
 		}
-		writeDaemonRuntimeWithAuthAndNoSync = original
+		daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = original
 		os.Args = previousArgs
 	})
 	rt := waitForRestartRuntime(t, dataDir)
@@ -91,7 +92,7 @@ func TestRestartLaunchLockRespectsCancellation(t *testing.T) {
 	t.Run("already canceled", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		release, err := waitForegroundServeLaunchLock(ctx, config.Config{DataDir: t.TempDir()})
+		release, err := daemonctl.WaitForegroundServeLaunchLock(ctx, config.Config{DataDir: t.TempDir()})
 		if release != nil {
 			release()
 		}
@@ -99,12 +100,12 @@ func TestRestartLaunchLockRespectsCancellation(t *testing.T) {
 	})
 	t.Run("canceled while waiting", func(t *testing.T) {
 		dir := t.TempDir()
-		lock, ok := acquireBackgroundLaunchLock(dir)
+		lock, ok := daemonctl.AcquireBackgroundLaunchLock(dir)
 		require.True(t, ok)
 		t.Cleanup(func() { require.NoError(t, lock.Unlock()) })
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond) //nolint:kennlint // deadlinetest: the held lock makes the deadline expire.
 		defer cancel()
-		release, err := waitForegroundServeLaunchLock(ctx, config.Config{DataDir: dir})
+		release, err := daemonctl.WaitForegroundServeLaunchLock(ctx, config.Config{DataDir: dir})
 		if release != nil {
 			release()
 		}
@@ -118,6 +119,6 @@ func TestRestartLaunchLockReportsDirectoryFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	_, err := waitForegroundServeLaunchLock(ctx, config.Config{DataDir: filepath.Join(file, "data")})
+	_, err := daemonctl.WaitForegroundServeLaunchLock(ctx, config.Config{DataDir: filepath.Join(file, "data")})
 	require.ErrorContains(t, err, "creating data dir")
 }

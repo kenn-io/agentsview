@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -96,8 +97,8 @@ func startRestartServeOnEvents(t *testing.T, cfg config.Config, opts serveOption
 		err  error
 	}
 	ready := make(chan published, 1)
-	original := writeDaemonRuntimeWithAuthAndNoSync
-	writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
+	original := daemonctl.WriteDaemonRuntimeWithAuthAndNoSync
+	daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
 		path, err := original(lifetime, dataDir, host, port, version, browserURL, readOnly, requireAuth, noSync, explicitPort, caddyPID...)
 		select {
 		case ready <- published{fmt.Sprintf("http://%s:%d", host, port), err}:
@@ -105,7 +106,7 @@ func startRestartServeOnEvents(t *testing.T, cfg config.Config, opts serveOption
 		}
 		return path, err
 	}
-	t.Cleanup(func() { writeDaemonRuntimeWithAuthAndNoSync = original })
+	t.Cleanup(func() { daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = original })
 	ctx, cancel := context.WithCancel(t.Context())
 	exited := make(chan struct{})
 	var serveErr error
@@ -181,7 +182,7 @@ func TestServeRestartServesSessionsBeforeStartupSync(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtimetest.IsolateServeTestHome(t)
-			t.Setenv(syncWorkerChildEnvVar, "1")
+			t.Setenv(daemonctl.SyncWorkerChildEnvVar, "1")
 			cfg := clitest.ConfigWithClaudeFixture(t)
 			t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
 			cfg.Host = "127.0.0.1"

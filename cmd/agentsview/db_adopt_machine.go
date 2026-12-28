@@ -8,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/tui/termtext"
@@ -29,7 +30,7 @@ func newDBAdoptMachineCommand() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				database, err := openReadOnlyDB(cmd.Context(), cfg)
+				database, err := daemonctl.OpenReadOnlyDB(cmd.Context(), cfg)
 				if err != nil {
 					return err
 				}
@@ -51,7 +52,7 @@ func newDBAdoptMachineCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+			database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
 				cli.ApplyClassifierConfig(cfg)
 				return db.OpenWithProgress(ctx, cfg.DBPath, cfg.ArchiveContent, nil,
 					db.WithConfiguredWorktreeMappings(cfg.WorktreeMappings),
@@ -62,7 +63,7 @@ func newDBAdoptMachineCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			defer closeWriteDB(database, lock)
+			defer daemonctl.CloseWriteDB(database, lock)
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Archive ownership recorded for installation %s.\n", cfg.InstallationID)
 			return err
 		},

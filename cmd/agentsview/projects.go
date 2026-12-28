@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -31,17 +32,17 @@ func readProjects(cmd *cobra.Command) ([]db.ProjectInfo, error) {
 		return nil, err
 	}
 	if server != "" {
-		return fetchHTTPProjects(ctx, transport{URL: server}, token, false, false)
+		return fetchHTTPProjects(ctx, daemonctl.Transport{URL: server}, token, false, false)
 	}
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := ensureTransportContext(ctx, &appCfg, transportIntentRead, 0)
+	tr, err := daemonctl.EnsureTransport(ctx, &appCfg, daemonctl.IntentRead, 0)
 	if err != nil {
 		return nil, err
 	}
-	if tr.Mode != transportHTTP {
+	if tr.Mode != daemonctl.TransportHTTP {
 		return nil, errors.New("resolving transport: expected daemon transport")
 	}
 	return fetchHTTPProjects(ctx, tr, appCfg.AuthToken, false, false)
@@ -49,7 +50,7 @@ func readProjects(cmd *cobra.Command) ([]db.ProjectInfo, error) {
 
 func fetchHTTPProjects(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	excludeOneShot bool,
 	excludeAutomated bool,

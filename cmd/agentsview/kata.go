@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/friction/filing"
@@ -100,11 +101,11 @@ func resolveKataStatus(cmd *cobra.Command) (kata.Status, error) {
 	if err != nil {
 		return kata.Status{}, fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := detectClientTransportContext(ctx, &cfg, 0)
+	tr, err := daemonctl.DetectClientTransport(ctx, &cfg, 0)
 	if err != nil {
 		return kata.Status{}, fmt.Errorf("kata status request failed: detecting daemon: %w", err)
 	}
-	if tr.Mode == transportHTTP {
+	if tr.Mode == daemonctl.TransportHTTP {
 		return fetchKataStatus(ctx, tr.URL, cfg.AuthToken, kataStatusRequestBudget(cfg.Kata.Timeout))
 	}
 	if !tr.DirectReadOnly {
@@ -114,7 +115,7 @@ func resolveKataStatus(cmd *cobra.Command) (kata.Status, error) {
 	}
 	if tr.DirectReadOnly {
 		if tr.DirectIncompatible {
-			return kata.Status{}, fmt.Errorf("kata status request failed: %w", directIncompatibleDaemonError(tr))
+			return kata.Status{}, fmt.Errorf("kata status request failed: %w", daemonctl.DirectIncompatibleDaemonError(tr))
 		}
 		return kata.Status{}, fmt.Errorf("kata status request failed: %w", cli.ErrLocalDaemonUnreachable)
 	}
@@ -133,8 +134,8 @@ func resolveKataStatus(cmd *cobra.Command) (kata.Status, error) {
 // A reachable compatible daemon already returned an HTTP transport.
 func unavailableReadOnlyDaemonError(ctx context.Context, dataDir, token string) error {
 	if rt, err := runtimestate.FindIncompatibleDaemonRuntime(ctx, dataDir, token); rt != nil && rt.ReadOnly && err != nil {
-		if daemonRuntimeAhead(rt) {
-			return fmt.Errorf("%w\n\n%s", err, staleClientUpgradeHint())
+		if daemonctl.DaemonRuntimeAhead(rt) {
+			return fmt.Errorf("%w\n\n%s", err, daemonctl.StaleClientUpgradeHint())
 		}
 		return fmt.Errorf("%w\n\n%s", err, readOnlyServerUpgradeHint)
 	}

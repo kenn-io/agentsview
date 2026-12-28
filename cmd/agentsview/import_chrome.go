@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
 )
@@ -19,11 +20,11 @@ func syncChrome(ctx context.Context, platform importer.BrowserPlatform) error {
 	if err != nil {
 		return err
 	}
-	transport, err := detectClientTransportContext(ctx, &cfg, startupWaitTimeout)
+	transport, err := daemonctl.DetectClientTransport(ctx, &cfg, daemonctl.StartupWaitTimeout)
 	if err != nil {
 		return err
 	}
-	if transport.Mode != transportHTTP {
+	if transport.Mode != daemonctl.TransportHTTP {
 		return fmt.Errorf("%s Sync requires a running server", platform.Label)
 	}
 	httpTransport := http.DefaultTransport.(*http.Transport).Clone()

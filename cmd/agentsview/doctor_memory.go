@@ -17,6 +17,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/agentsview/internal/skills"
@@ -138,7 +139,7 @@ func resolveDoctorMemoryService(
 	}
 	// A direct read-only archive handle exposes the same bounded readiness
 	// provider without starting a daemon or scheduling sync work.
-	return newService(cmd.Context(), cfg, transport{Mode: transportDirect})
+	return newService(cmd.Context(), cfg, daemonctl.Transport{Mode: daemonctl.TransportDirect})
 }
 
 func doctorMemorySelection(cmd *cobra.Command) doctorMemoryTargetSelection {

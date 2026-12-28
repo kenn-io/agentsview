@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -34,7 +35,7 @@ func TestFetchHTTPProjects(t *testing.T) {
 
 	projects, err := fetchHTTPProjects(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: ts.URL},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
 		"secret-token",
 		true,
 		true,
@@ -65,7 +66,7 @@ func TestFetchHTTPProjectsTimesOutStalledDaemon(t *testing.T) {
 
 	_, err := fetchHTTPProjects(
 		t.Context(),
-		transport{Mode: transportHTTP, URL: ts.URL},
+		daemonctl.Transport{Mode: daemonctl.TransportHTTP, URL: ts.URL},
 		"",
 		false,
 		false,

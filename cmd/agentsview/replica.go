@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -133,7 +134,7 @@ func runReplicaPush(
 	// --embed builds in this process, so it never auto-starts a daemon; a
 	// live daemon still wins the writer and rejects the request.
 	appCfg.NoDaemonAutostart = cfg.Embed
-	writer, cleanup, err := resolveArchiveWriteBackend(ctx, appCfg, transportIntentArchiveWrite)
+	writer, cleanup, err := resolveArchiveWriteBackend(ctx, appCfg, daemonctl.IntentArchiveWrite)
 	if err != nil {
 		return fmt.Errorf("opening writer: %w", err)
 	}
@@ -462,7 +463,7 @@ func runReplicaStatus(
 	}
 
 	cli.ApplyClassifierConfig(appCfg)
-	database, err := openReadOnlyDB(ctx, appCfg)
+	database, err := daemonctl.OpenReadOnlyDB(ctx, appCfg)
 	if err != nil {
 		log.Printf(
 			"warning: reading local %s status watermark: %v",
@@ -626,7 +627,7 @@ type replicaServeStartup struct {
 	cfg                  config.Config
 	ctx                  context.Context
 	warmer               *queryWarmer
-	rtOpts               serveRuntimeOptions
+	rtOpts               daemonctl.ServeRuntimeOptions
 	srv                  *server.Server
 	cleanup              func()
 	startStoreBackground func()
@@ -673,7 +674,7 @@ func prepareReplicaServeImpl(
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
 	}
 	cleanupStore := func() { _ = store.Close() }
-	if err := applyRequiredCursorSecret(store, appCfg); err != nil {
+	if err := daemonctl.ApplyRequiredCursorSecret(store, appCfg); err != nil {
 		stop()
 		cleanupStore()
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
@@ -713,12 +714,12 @@ func prepareReplicaServeImpl(
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
 	}
 
-	rtOpts := serveRuntimeOptions{
+	rtOpts := daemonctl.ServeRuntimeOptions{
 		Mode:          name + "-serve",
 		BasePath:      basePath,
 		RequestedPort: appCfg.Port,
 	}
-	appCfg, listener, err = claimServeRuntimeConfig(ctx, appCfg, rtOpts)
+	appCfg, listener, err = daemonctl.ClaimServeRuntimeConfig(ctx, appCfg, rtOpts)
 	if err != nil {
 		cleanup()
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
@@ -797,7 +798,7 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 	rtOpts := startup.rtOpts
 	srv := startup.srv
 
-	rt, err := startServerWithOptionalCaddy(
+	rt, err := daemonctl.StartServerWithOptionalCaddy(
 		ctx,
 		appCfg,
 		srv,
@@ -845,7 +846,7 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 		)
 	}
 
-	if err := waitForServerRuntime(ctx, srv, rt); err != nil {
+	if err := daemonctl.WaitForServerRuntime(ctx, srv, rt); err != nil {
 		return fmt.Errorf("%s serve: %w", name, err)
 	}
 	if startup.joinWorker != nil {
@@ -854,13 +855,13 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 	return nil
 }
 
-func writeReplicaServeRuntimeRecord(name string, rt *serveRuntime) bool {
-	if _, sfErr := writeDaemonRuntimeWithAuth(
+func writeReplicaServeRuntimeRecord(name string, rt *daemonctl.ServeRuntime) bool {
+	if _, sfErr := daemonctl.WriteDaemonRuntimeWithAuth(
 		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, buildinfo.Version, rt.PublicURL, true,
 		rt.Cfg.RequireAuth,
 		rt.Caddy.Pid(),
 	); sfErr != nil {
-		reportRuntimeRecordWrite(
+		daemonctl.ReportRuntimeRecordWrite(
 			os.Stdout, sfErr,
 			name+" serve daemon may not be discoverable by CLI", "",
 		)

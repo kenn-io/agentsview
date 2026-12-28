@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/xaiusage"
 )
@@ -33,11 +34,11 @@ func newUsageGrokCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			database, lock, err := openWriteDB(cmd.Context(), cfg)
+			database, lock, err := daemonctl.OpenWriteDB(cmd.Context(), cfg)
 			if err != nil {
 				return err
 			}
-			defer closeWriteDB(database, lock)
+			defer daemonctl.CloseWriteDB(database, lock)
 			if err := database.InsertCursorUsageEvents(cmd.Context(), events); err != nil {
 				return err
 			}

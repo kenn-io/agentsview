@@ -172,7 +172,7 @@ func (s *extractScheduler) Run(ctx context.Context) {
 			return
 		case <-s.dirty:
 			recheck = false
-			resetTimer(debounceTimer, s.debounce)
+			debounceTimer.Reset(s.debounce)
 		case <-debounceTimer.C:
 			onBattery, mgr := s.passManager()
 			if recheck && onBattery {
@@ -192,7 +192,7 @@ func (s *extractScheduler) Run(ctx context.Context) {
 				// A pass was already running elsewhere; re-arm rather
 				// than drop this one. pendingFull, if set, stays set so
 				// the retry still carries it.
-				resetTimer(debounceTimer, s.debounce)
+				debounceTimer.Reset(s.debounce)
 				continue
 			}
 			startupDone()
@@ -229,7 +229,7 @@ func (s *extractScheduler) Run(ctx context.Context) {
 			}
 		}
 		if recheck {
-			resetTimer(debounceTimer, batteryRecheckInterval)
+			debounceTimer.Reset(batteryRecheckInterval)
 		}
 	}
 }

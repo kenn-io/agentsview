@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawarchive"
 )
@@ -81,7 +82,7 @@ func TestArchiveModeRecoversInterruptedCompaction(t *testing.T) {
 				}
 				switch entry {
 				case "serve":
-					enabled, err := archiveModeAfterRecovery(t.Context(), cfg)
+					enabled, err := daemonctl.ArchiveModeAfterRecovery(t.Context(), cfg)
 					require.NoError(t, err)
 					assert.True(t, enabled)
 				case "archive":

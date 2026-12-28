@@ -23,6 +23,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -180,7 +182,7 @@ func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
 func TestMemorySessionStartHookRecordsLauncherWithoutServer(t *testing.T) {
 	t.Setenv("AGENTSVIEW_DATA_DIR", t.TempDir())
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "")
-	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "hook must not start a server")
 	original := requestMemoryLocalRefresh
 	t.Cleanup(func() { requestMemoryLocalRefresh = original })
 	var gotHook bool
@@ -203,7 +205,7 @@ func TestMemorySessionStartHookRecordsLauncherWithoutServer(t *testing.T) {
 
 	cfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	require.NoError(t, err)
-	database, err := openReadOnlyDB(t.Context(), cfg)
+	database, err := daemonctl.OpenReadOnlyDB(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
 	link, err := database.GetSessionExternalParent(t.Context(), clitest.ChildSessionID)
@@ -214,7 +216,7 @@ func TestMemorySessionStartHookRecordsLauncherWithoutServer(t *testing.T) {
 func TestMemoryHookRefreshUsesRunningServer(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "hook must not start a server")
 	var refreshed atomic.Bool
 	ping := daemon.NewPingHandler(daemon.PingHandlerOptions{Service: runtimestate.DaemonService, Version: buildinfo.Version})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -252,7 +254,7 @@ func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-			forbidStartBackgroundServeForTransport(t, "hook must not start a server")
+			daemontest.ForbidStartBackgroundServeForTransport(t, "hook must not start a server")
 			tc.setup(t, dir)
 			require.NoError(t, requestLocalMemoryRefresh(t.Context(), true))
 		})
@@ -262,7 +264,7 @@ func TestMemoryHookRefreshSkipsServerThatIsNotAnswering(t *testing.T) {
 func TestMemoryHookRefreshReportsIncompatibleServer(t *testing.T) {
 	dir := runtimetest.RuntimeTestDir(t)
 	t.Setenv("AGENTSVIEW_DATA_DIR", dir)
-	forbidStartBackgroundServeForTransport(t, "hook must not replace a server")
+	daemontest.ForbidStartBackgroundServeForTransport(t, "hook must not replace a server")
 	runtimetest.WriteLiveRuntime(t, dir, false, clitest.WithRuntimeVersion("old"), runtimetest.WithRuntimeAPIVersion(runtimestate.DaemonAPIVersion-1))
 	_, want := runtimestate.FindIncompatibleWritableDaemonRuntime(t.Context(), dir)
 	require.Error(t, want)

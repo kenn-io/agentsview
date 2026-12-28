@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -25,7 +26,7 @@ func activitySeed(id string, ago time.Duration) clitest.SessionSeed {
 
 func TestSessionList_ResumeFixture(t *testing.T) {
 	dataDir := clitest.DataDir(t)
-	serverURL := seedSessionsWithOpts(t, dataDir,
+	serverURL := daemontest.SeedSessionsWithOpts(t, dataDir,
 		activitySeed("fresh", 2*time.Minute),
 		activitySeed("stale", 2*time.Hour),
 	)

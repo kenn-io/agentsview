@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/db"
 	gitdb "go.kenn.io/agentsview/internal/db/git"
 )
@@ -106,7 +107,7 @@ func newWhyCommand() *cobra.Command {
 			for _, c := range result.Commits {
 				header := commit
 				if c.Lines != nil {
-					header = fmt.Sprintf("%.12s  %s  (%d line%s)", c.SHA, c.Subject, *c.Lines, pluralSuffix(*c.Lines))
+					header = fmt.Sprintf("%.12s  %s  (%d line%s)", c.SHA, c.Subject, *c.Lines, daemonctl.PluralSuffix(*c.Lines))
 				}
 				fmt.Fprintln(w, cli.SanitizeTerminal(header))
 				if len(c.Links) == 0 {

@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction/filing"
@@ -146,11 +147,11 @@ func resolveFrictionIssueTarget(cmd *cobra.Command) (frictionIssueTarget, error)
 	if err != nil {
 		return frictionIssueTarget{}, fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := ensureTransportContext(cmd.Context(), &cfg, transportIntentArchiveWrite, 0)
+	tr, err := daemonctl.EnsureTransport(cmd.Context(), &cfg, daemonctl.IntentArchiveWrite, 0)
 	if err != nil {
 		return frictionIssueTarget{}, err
 	}
-	if tr.Mode == transportHTTP {
+	if tr.Mode == daemonctl.TransportHTTP {
 		return frictionIssueHTTPTarget(tr.URL, cfg.AuthToken)
 	}
 	if err := cfg.Kata.Validate(); err != nil {
@@ -166,7 +167,7 @@ func resolveFrictionIssueTarget(cmd *cobra.Command) (frictionIssueTarget, error)
 	if err != nil {
 		return frictionIssueTarget{}, err
 	}
-	database, lock, err := openWriteDB(cmd.Context(), cfg)
+	database, lock, err := daemonctl.OpenWriteDB(cmd.Context(), cfg)
 	if err != nil {
 		return frictionIssueTarget{}, fmt.Errorf("opening database: %w", err)
 	}
@@ -175,7 +176,7 @@ func resolveFrictionIssueTarget(cmd *cobra.Command) (frictionIssueTarget, error)
 			Kata: conn, Store: database,
 			PublicURL: strings.TrimRight(publicURL, "/"),
 		},
-		cleanup: func() { closeWriteDB(database, lock) },
+		cleanup: func() { daemonctl.CloseWriteDB(database, lock) },
 	}, nil
 }
 

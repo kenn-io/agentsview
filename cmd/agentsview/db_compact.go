@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -100,7 +101,7 @@ func newDBCompactCommand() *cobra.Command {
 }
 
 func estimateDBCompact(ctx context.Context, cfg config.Config) (db.CompactEstimate, error) {
-	database, err := openReadOnlyDB(ctx, cfg)
+	database, err := daemonctl.OpenReadOnlyDB(ctx, cfg)
 	if err != nil {
 		return db.CompactEstimate{}, fmt.Errorf("opening archive for compaction estimate: %w", err)
 	}
@@ -143,8 +144,8 @@ func runDBCompact(
 	// only for maintenance would still run its deferred startup sync at
 	// archive scale and then stay resident. With no daemon, the command owns
 	// the archive directly through the write lock.
-	tr, err := detectClientTransportContext(
-		ctx, &cfg, backgroundAutoStartReadyTimeout,
+	tr, err := daemonctl.DetectClientTransport(
+		ctx, &cfg, daemonctl.BackgroundAutoStartReadyTimeout,
 	)
 	if err != nil {
 		return db.CompactResult{}, fmt.Errorf("resolving archive transport: %w", err)
@@ -164,14 +165,14 @@ func runDBCompact(
 // runtime does not own the local SQLite archive, so it is treated like no
 // daemon; the direct path's write-owner lock still refuses if a writable
 // daemon actually holds the archive.
-func decideCompactRoute(tr transport, stagingDir string) (delegate bool, err error) {
-	if tr.Mode == transportHTTP && !tr.ReadOnly {
+func decideCompactRoute(tr daemonctl.Transport, stagingDir string) (delegate bool, err error) {
+	if tr.Mode == daemonctl.TransportHTTP && !tr.ReadOnly {
 		if stagingDir != "" {
 			return false, errors.New("--staging-dir requires direct archive access; stop the daemon before using it")
 		}
 		return true, nil
 	}
-	if tr.Mode == transportDirect && (tr.DirectReadOnly || tr.DirectIncompatible) {
+	if tr.Mode == daemonctl.TransportDirect && (tr.DirectReadOnly || tr.DirectIncompatible) {
 		reason := tr.DirectReason
 		if reason == "" {
 			reason = "a local daemon owns the archive"
@@ -192,16 +193,16 @@ func decideCompactRoute(tr transport, stagingDir string) (delegate bool, err err
 func runDBCompactDirect(
 	ctx context.Context, cfg config.Config, options db.CompactOptions,
 ) (db.CompactResult, error) {
-	database, lock, err := openWriteDB(ctx, cfg)
+	database, lock, err := daemonctl.OpenWriteDB(ctx, cfg)
 	if err != nil {
 		return db.CompactResult{}, fmt.Errorf("opening archive for compaction: %w", err)
 	}
-	defer closeWriteDB(database, lock)
+	defer daemonctl.CloseWriteDB(database, lock)
 	return database.Compact(ctx, options)
 }
 
 func requestDBCompact(
-	ctx context.Context, tr transport, authToken string, options db.CompactOptions,
+	ctx context.Context, tr daemonctl.Transport, authToken string, options db.CompactOptions,
 ) (db.CompactResult, error) {
 	api, err := apiclient.NewHTTPClient(tr.URL, authToken, &http.Client{Timeout: 0})
 	if err != nil {

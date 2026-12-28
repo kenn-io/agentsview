@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -27,7 +28,7 @@ func newArchiveCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		if err := rejectLiveWritableDaemonBeforeDirectWrite(cmd.Context(), cfg); err != nil {
+		if err := daemonctl.RejectLiveWritableDaemonBeforeDirectWrite(cmd.Context(), cfg); err != nil {
 			return err
 		}
 		lock, err := runtimestate.AcquireWriteOwnerLock(cmd.Context(), runtimestate.WriteLockDataDir(cfg))
@@ -36,7 +37,7 @@ func newArchiveCommand() *cobra.Command {
 		}
 		defer lock.Close()
 		if cfg.HostedRawMode() {
-			if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
+			if err := daemonctl.RequireNoPendingCompaction(cfg.DBPath); err != nil {
 				return err
 			}
 		} else if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
@@ -143,7 +144,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 		// Source acceptance does not depend on the normalized parser version.
 		var database *db.DB
 		if cfg.HostedRawMode() {
-			database, err = openReadOnlyDB(cmd.Context(), cfg)
+			database, err = daemonctl.OpenReadOnlyDB(cmd.Context(), cfg)
 		} else {
 			cli.ApplyClassifierConfig(cfg)
 			database, err = db.OpenReadOnly(cmd.Context(), cfg.DBPath)
@@ -249,14 +250,14 @@ func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (re
 	if err != nil {
 		return err
 	}
-	archiveOnly, err := archiveModeAfterRecovery(cmd.Context(), cfg)
+	archiveOnly, err := daemonctl.ArchiveModeAfterRecovery(cmd.Context(), cfg)
 	if err != nil {
 		return err
 	}
 	if !archiveOnly {
 		return rawarchive.ErrArchiveOnlyRequired
 	}
-	database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+	database, lock, err := daemonctl.OpenWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
 		archiveOnly, err := db.ArchiveOnlyAt(ctx, cfg.DBPath)
 		if err != nil {
 			return nil, err
@@ -264,12 +265,12 @@ func withRawArchive(cmd *cobra.Command, run func(*rawarchive.Archive) error) (re
 		if !archiveOnly {
 			return nil, rawarchive.ErrArchiveOnlyRequired
 		}
-		return openDB(ctx, cfg)
+		return daemonctl.OpenDB(ctx, cfg)
 	})
 	if err != nil {
 		return err
 	}
-	defer closeWriteDB(database, lock)
+	defer daemonctl.CloseWriteDB(database, lock)
 	archive, err := rawarchive.Open(cmd.Context(), database, cfg.DataDir, archiveProgress(cmd))
 	if err != nil {
 		return err
@@ -290,29 +291,4 @@ func seedArchiveImport(cmd *cobra.Command, specPath string) error {
 	}
 	report, err := rawarchive.Seed(cmd.Context(), specPath, cfg.DataDir, archiveProgress(cmd))
 	return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
-}
-
-func archiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, error) {
-	if cfg.HostedRawMode() {
-		if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
-			return false, err
-		}
-		return db.ArchiveOnlyAt(ctx, cfg.DBPath)
-	}
-	pending, err := db.CompactRecoveryPending(cfg.DBPath)
-	if err != nil {
-		return false, err
-	}
-	if pending {
-		lock, err := runtimestate.AcquireWriteOwnerLock(ctx, runtimestate.WriteLockDataDir(cfg))
-		if err != nil {
-			return false, err
-		}
-		defer lock.Close()
-		if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
-			return false, err
-		}
-		return db.ArchiveOnlyAt(ctx, cfg.DBPath)
-	}
-	return db.ArchiveOnlyAt(ctx, cfg.DBPath)
 }

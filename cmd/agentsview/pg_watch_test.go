@@ -16,6 +16,8 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -147,7 +149,7 @@ func TestResolveArchiveWriteBackendSkipsReadOnlyDaemon(t *testing.T) {
 		config.Config{
 			DataDir: dataDir,
 			DBPath:  filepath.Join(dataDir, "sessions.db"),
-		}, transportIntentArchiveWrite,
+		}, daemonctl.IntentArchiveWrite,
 	)
 	require.NoError(t, err)
 	defer cleanup()
@@ -160,7 +162,7 @@ func TestArchiveWriteBackendPGPushWatchReResolvesDaemon(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	clitest.SetTestVersion(t, "v1.1.0-2-g123456")
-	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 		cancel()
 		return nil, context.Canceled
 	})
@@ -215,7 +217,7 @@ func TestArchiveWriteBackendPGPushWatchRetriesStartupOnResolvedDaemon(t *testing
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	clitest.SetTestVersion(t, "v1.1.0-2-g123456")
-	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 		cancel()
 		return nil, context.Canceled
 	})
@@ -264,7 +266,7 @@ func TestArchiveWriteBackendPGPushWatchRetriesStartupRequiringDaemon(t *testing.
 	defer cancel()
 	clitest.SetTestVersion(t, "v1.1.0-2-g123456")
 	var starts int
-	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 		starts++
 		cancel()
 		return nil, context.Canceled

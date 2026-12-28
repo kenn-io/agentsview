@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -179,11 +180,11 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := ensureTransportContext(cmd.Context(), &cfg, transportIntentArchiveWrite, 0)
+	tr, err := daemonctl.EnsureTransport(cmd.Context(), &cfg, daemonctl.IntentArchiveWrite, 0)
 	if err != nil {
 		return nil, err
 	}
-	if tr.Mode == transportHTTP {
+	if tr.Mode == daemonctl.TransportHTTP {
 		if ask {
 			if err := offerFrictionOnDaemon(cmd, tr.URL, cfg.AuthToken, req.Date); err != nil {
 				return nil, err
@@ -194,11 +195,11 @@ func runFrictionReview(cmd *cobra.Command, req review.RunRequest, ask bool) ([]f
 	if err := cfg.Friction.Validate(); err != nil {
 		return nil, err
 	}
-	database, lock, err := openWriteDB(cmd.Context(), cfg)
+	database, lock, err := daemonctl.OpenWriteDB(cmd.Context(), cfg)
 	if err != nil {
 		return nil, fmt.Errorf("opening database: %w", err)
 	}
-	defer closeWriteDB(database, lock)
+	defer daemonctl.CloseWriteDB(database, lock)
 	supported := review.Supported(database, database.ReadOnly())
 	if ask && supported && !cfg.Friction.Enabled && req.Date != "" {
 		// Refuse a date that is not complete yet before changing any setting.
@@ -317,7 +318,7 @@ func offerFrictionOnDaemon(cmd *cobra.Command, baseURL, token, runDate string) e
 	printFrictionOn(cmd)
 	progressTicker := time.NewTicker(5 * time.Second)
 	defer progressTicker.Stop()
-	return waitForFrictionRestart(ctx, api, before.JSON200.InstanceID.String(), backgroundAutoStartReadyTimeout, progressTicker.C, cmd.ErrOrStderr())
+	return waitForFrictionRestart(ctx, api, before.JSON200.InstanceID.String(), daemonctl.BackgroundAutoStartReadyTimeout, progressTicker.C, cmd.ErrOrStderr())
 }
 
 func waitForFrictionRestart(ctx context.Context, api *apiclient.Client, beforeID string, timeout time.Duration, progressCh <-chan time.Time, out io.Writer) error {

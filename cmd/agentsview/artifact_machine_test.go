@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -15,7 +16,7 @@ func TestOpenDBConfiguresArtifactLocalMachineOwnership(t *testing.T) {
 		DBPath:         filepath.Join(t.TempDir(), "sessions.db"),
 		InstallationID: "workstation.example",
 	}
-	database, err := openDB(t.Context(), cfg)
+	database, err := daemonctl.OpenDB(t.Context(), cfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{

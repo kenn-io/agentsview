@@ -16,6 +16,8 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -34,7 +36,7 @@ func TestDaemonArchiveQueryBackendDefaultsTimezoneFromTZ(t *testing.T) {
 		clitest.WriteJSONResponse(w, `{"timezone":"America/New_York"}`)
 	}))
 	t.Cleanup(ts.Close)
-	backend := daemonArchiveQueryBackend{tr: transport{URL: ts.URL}}
+	backend := daemonArchiveQueryBackend{tr: daemonctl.Transport{URL: ts.URL}}
 
 	_, err := backend.ActivityReport(t.Context(), ActivityReportConfig{
 		Preset: "day",
@@ -56,7 +58,7 @@ func TestDaemonArchiveQueryBackendDefaultsTimezoneFromTZ(t *testing.T) {
 func TestResolveArchiveQueryBackendNoSyncStartsCollectingDaemon(t *testing.T) {
 	dataDir := clitest.DataDir(t)
 	var started bool
-	stubStartBackgroundServeForTransport(t, func(
+	daemontest.StubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		started = true
@@ -120,7 +122,7 @@ func TestResolveArchiveQueryBackendUsesGeneratedAutostartToken(t *testing.T) {
 	}))
 	t.Cleanup(ts.Close)
 
-	stubStartBackgroundServeForTransport(t, func(
+	daemontest.StubStartBackgroundServeForTransport(t, func(
 		_ context.Context, cfg *config.Config, _ time.Duration, _ bool,
 	) (*runtimestate.DaemonRuntime, error) {
 		cfg.AuthToken = "generated-token"

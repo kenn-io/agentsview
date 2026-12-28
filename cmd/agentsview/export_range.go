@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 )
 
@@ -19,7 +20,7 @@ func newExportRangeCommand(deps exportReportingDeps) *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
-			database, err := openReadOnlyDBAllowScoped(cmd.Context(), appConfig)
+			database, err := daemonctl.OpenReadOnlyDBAllowScoped(cmd.Context(), appConfig)
 			if err != nil {
 				return fmt.Errorf("open local archive: %w", err)
 			}

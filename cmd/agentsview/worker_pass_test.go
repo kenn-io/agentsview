@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -31,9 +32,9 @@ import (
 // cleaning both up at test end.
 func openTestWriteDB(t *testing.T, cfg config.Config) (*db.DB, *runtimestate.WriteOwnerLock) {
 	t.Helper()
-	database, lock, err := openWriteDB(t.Context(), cfg)
+	database, lock, err := daemonctl.OpenWriteDB(t.Context(), cfg)
 	require.NoError(t, err)
-	t.Cleanup(func() { closeWriteDB(database, lock) })
+	t.Cleanup(func() { daemonctl.CloseWriteDB(database, lock) })
 	return database, lock
 }
 
@@ -1197,7 +1198,7 @@ func TestCollectWorkerResultOversizedLineDoesNotDeadlock(t *testing.T) {
 
 func TestSyncWorkerAcquiresWriteLockWhenDaemonYielded(t *testing.T) {
 	dataDir, cfg := clitest.WriteDBConfig(t)
-	t.Setenv(syncWorkerChildEnvVar, "1")
+	t.Setenv(daemonctl.SyncWorkerChildEnvVar, "1")
 	_, err := runtimestate.WriteDaemonRuntime(dataDir, "127.0.0.1", 9, "test", false)
 	require.NoError(t, err)
 	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dataDir) })
@@ -1206,10 +1207,10 @@ func TestSyncWorkerAcquiresWriteLockWhenDaemonYielded(t *testing.T) {
 	database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 	require.NoError(t, err,
 		"worker must acquire while a yielded daemon still lives")
-	closeWriteDB(database, lock)
+	daemonctl.CloseWriteDB(database, lock)
 }
 
-// A sync-worker pass tears down through closeWriteDB (see
+// A sync-worker pass tears down through CloseWriteDB (see
 // runSyncWorkerStartup): when the database close fails because a connection
 // never drained, the write-owner flock must be retained — releasing it would
 // let another process acquire writer ownership alongside the surviving
@@ -1226,20 +1227,20 @@ func TestSyncWorkerTeardownKeepsWriteOwnerLockWhenCloseFails(t *testing.T) {
 	require.NoError(t, err, "hold a reader connection so Close cannot drain")
 	defer rows.Close()
 
-	closeWriteDB(database, lock)
+	daemonctl.CloseWriteDB(database, lock)
 	runtimetest.AssertWriteOwnerLockHeld(t, cfg.DataDir,
 		"a failed database close must retain the write-owner flock")
 
 	require.NoError(t, rows.Err())
 	require.NoError(t, rows.Close())
-	closeWriteDB(database, lock)
+	daemonctl.CloseWriteDB(database, lock)
 	runtimetest.RequireWriteOwnerLockReleased(t, cfg.DataDir,
 		"a successful close after the connection drains releases the flock")
 }
 
 func TestSyncWorkerRefusedWhenDaemonHoldsWriteLock(t *testing.T) {
 	dataDir, cfg := clitest.WriteDBConfig(t)
-	t.Setenv(syncWorkerChildEnvVar, "1")
+	t.Setenv(daemonctl.SyncWorkerChildEnvVar, "1")
 	_, err := runtimestate.WriteDaemonRuntime(dataDir, "127.0.0.1", 9, "test", false)
 	require.NoError(t, err)
 	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dataDir) })
@@ -1544,11 +1545,11 @@ func TestScopedWorkerDefersToolIndexAndAllowsWrites(t *testing.T) {
 	}))
 	require.NoError(t, seed.Close())
 	clitest.PromoteScopedUpgrade(t, cfg.DBPath)
-	database, lock, err := openWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-		return openDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, nil)
+	database, lock, err := daemonctl.OpenWriteDBWith(ctx, cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
+		return daemonctl.OpenDBWithOpener(ctx, cfg, db.OpenDaemonWithProgress, nil)
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { closeWriteDB(database, lock) })
+	t.Cleanup(func() { daemonctl.CloseWriteDB(database, lock) })
 	engine := sync.NewEngine(ctx, database, workerEngineConfig(cfg))
 	defer engine.Close()
 	restore := stubLaunchSyncWorker(t, func(ctx context.Context, cfg config.Config, request syncWorkerRequest, _ func(workerLine)) (workerResult, error) {

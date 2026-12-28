@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -238,21 +239,21 @@ func initializeConversationExport(command *cobra.Command) error {
 	if err != nil {
 		return fmt.Errorf("loading config: %w", err)
 	}
-	waited, err := waitForBackgroundLaunchBeforeArchiveWrite(ctx, cfg.DataDir, backgroundAutoStartReadyTimeout)
+	waited, err := daemonctl.WaitForBackgroundLaunchBeforeArchiveWrite(ctx, cfg.DataDir, daemonctl.BackgroundAutoStartReadyTimeout)
 	if err != nil {
 		return err
 	}
 	if waited && cfg.AuthToken == "" {
-		adoptBackgroundLaunchConfig(&cfg)
+		daemonctl.AdoptBackgroundLaunchConfig(&cfg)
 	}
-	tr, err := detectClientTransportContext(ctx, &cfg, backgroundAutoStartReadyTimeout)
+	tr, err := daemonctl.DetectClientTransport(ctx, &cfg, daemonctl.BackgroundAutoStartReadyTimeout)
 	if err != nil {
 		return err
 	}
 	// A read-only runtime (pg serve, clickhouse serve) does not own the SQLite
-	// archive, so it is treated like no daemon; openWriteDB still refuses when
+	// archive, so it is treated like no daemon; OpenWriteDB still refuses when
 	// a writable daemon holds the archive.
-	if tr.Mode == transportHTTP && !tr.ReadOnly {
+	if tr.Mode == daemonctl.TransportHTTP && !tr.ReadOnly {
 		api, err := apiclient.NewHTTPClient(tr.URL, cfg.AuthToken, &http.Client{Timeout: 0})
 		if err != nil {
 			return err
@@ -264,16 +265,16 @@ func initializeConversationExport(command *cobra.Command) error {
 		return err
 	}
 	if tr.DirectIncompatible {
-		return directIncompatibleDaemonError(tr)
+		return daemonctl.DirectIncompatibleDaemonError(tr)
 	}
 	if tr.DirectReadOnly {
 		return cli.ErrLocalDaemonUnreachable
 	}
-	database, lock, err := openWriteDB(ctx, cfg)
+	database, lock, err := daemonctl.OpenWriteDB(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	defer closeWriteDB(database, lock)
+	defer daemonctl.CloseWriteDB(database, lock)
 	_, err = database.EnsureConversationExportInitialized(ctx)
 	return err
 }
@@ -285,7 +286,7 @@ func openConversationExportDB(command *cobra.Command) (*db.DB, error) {
 	}
 	// Exports read without migrating or reparsing the archive. The first
 	// changes call builds a cold archive's index through the writer owner.
-	database, err := openReadOnlyDBAllowScoped(command.Context(), appConfig)
+	database, err := daemonctl.OpenReadOnlyDBAllowScoped(command.Context(), appConfig)
 	if err != nil {
 		return nil, fmt.Errorf("open local archive: %w", err)
 	}
@@ -324,15 +325,15 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 
 // conversationUpgradeHint adds advice to schema errors that do not already carry it.
 func conversationUpgradeHint(command *cobra.Command, cause error) error {
-	_, hinted := errors.AsType[upgradeHintedError](cause)
+	_, hinted := errors.AsType[daemonctl.UpgradeHintedError](cause)
 	if !db.IsSchemaUpgradeRequired(cause) || hinted {
 		return cause
 	}
 	cfg, err := config.LoadPFlagsFor(command.Flags(), config.ScopeLocal)
 	if err != nil {
-		return appendDaemonRestartUpgradeHint(cause)
+		return daemonctl.AppendDaemonRestartUpgradeHint(cause)
 	}
-	return appendReadOnlyUpgradeHint(command.Context(), cfg, cause)
+	return daemonctl.AppendReadOnlyUpgradeHint(command.Context(), cfg, cause)
 }
 
 func newConversationImageCommand() *cobra.Command {

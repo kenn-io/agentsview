@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/importer"
 	"go.kenn.io/agentsview/internal/pathutil"
@@ -40,7 +41,7 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 		return fmt.Errorf("loading config: %w", err)
 	}
 
-	tr, err := ensureTransportContext(ctx, &appCfg, transportIntentArchiveWrite, 0)
+	tr, err := daemonctl.EnsureTransport(ctx, &appCfg, daemonctl.IntentArchiveWrite, 0)
 	if err != nil {
 		return err
 	}
@@ -55,11 +56,11 @@ func importSessions(ctx context.Context, cfg ImportConfig) error {
 	if useDaemonForSync(tr) {
 		stats, err = importViaDaemon(ctx, tr.URL, appCfg.AuthToken, cfg, progress)
 	} else {
-		database, writeLock, openErr := openWriteDB(ctx, appCfg)
+		database, writeLock, openErr := daemonctl.OpenWriteDB(ctx, appCfg)
 		if openErr != nil {
 			return fmt.Errorf("opening database: %w", openErr)
 		}
-		defer closeWriteDB(database, writeLock)
+		defer daemonctl.CloseWriteDB(database, writeLock)
 
 		if err := database.RequireSourceSync(ctx); err != nil {
 			return err

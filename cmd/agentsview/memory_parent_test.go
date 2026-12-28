@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -323,7 +324,7 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 					return
 				}
 				require.NoError(t, err)
-				var pending pendingLaunch
+				var pending daemonctl.PendingLaunch
 				require.NoError(t, json.Unmarshal(data, &pending))
 				assert.Equal(t, clitest.ChildSessionID, pending.SessionID)
 				assert.Equal(t, "codex:"+clitest.CodexLauncherID, pending.ParentSessionID)

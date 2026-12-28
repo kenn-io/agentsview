@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -60,7 +61,7 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 				defer cancel()
-				_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+				_, err := daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
 				assert.NoError(t, err)
 			})
 			var old *runtimestate.DaemonRuntime

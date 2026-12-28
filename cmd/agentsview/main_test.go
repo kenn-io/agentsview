@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -124,7 +125,7 @@ func TestDeferredMessageFTSHTTP(t *testing.T) {
 	}
 	require.NoError(t, database.DropFTS(t.Context()))
 	require.NoError(t, database.Close())
-	database, err = openDBWithOpener(t.Context(), cfg, db.OpenDaemonWithProgress, nil)
+	database, err = daemonctl.OpenDBWithOpener(t.Context(), cfg, db.OpenDaemonWithProgress, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
 	handler := server.New(cfg, database, nil).Handler()
@@ -294,11 +295,11 @@ func (recorder *cursorSecretRecorder) SetCursorSecret(secret []byte) {
 func TestApplyRequiredCursorSecret(t *testing.T) {
 	t.Parallel()
 	recorder := &cursorSecretRecorder{}
-	err := applyRequiredCursorSecret(recorder, config.Config{})
+	err := daemonctl.ApplyRequiredCursorSecret(recorder, config.Config{})
 	require.ErrorContains(t, err, "cursor secret is not configured")
 
 	want := []byte("configured cursor secret")
-	err = applyRequiredCursorSecret(recorder, config.Config{
+	err = daemonctl.ApplyRequiredCursorSecret(recorder, config.Config{
 		CursorSecret: base64.StdEncoding.EncodeToString(want),
 	})
 	require.NoError(t, err)
@@ -309,7 +310,7 @@ func TestRuntimeWarningHelper(t *testing.T) {
 	logOutput := clitest.CaptureLogOutput(t)
 	var visible bytes.Buffer
 
-	reportRuntimeRecordWrite(
+	daemonctl.ReportRuntimeRecordWrite(
 		&visible, errors.New("permission denied"),
 		"keeping start lock as fallback",
 		"To fix permissions, run: icacls <dir> /setowner <user>",
@@ -447,7 +448,7 @@ func TestServeLegacyImageTextHelperProcess(t *testing.T) {
 	t.Setenv("GH_TOKEN", "")
 	t.Setenv("GITHUB_TOKEN", "")
 	t.Setenv("GH_CONFIG_DIR", t.TempDir())
-	t.Setenv(syncWorkerChildEnvVar, "1")
+	t.Setenv(daemonctl.SyncWorkerChildEnvVar, "1")
 	localTransport := http.DefaultTransport
 	transport := localTransport.(*http.Transport).Clone()
 	transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
@@ -464,14 +465,14 @@ func TestServeLegacyImageTextHelperProcess(t *testing.T) {
 		return decodeSingleResult(t, &out), err
 	})
 	defer restore()
-	original := writeDaemonRuntimeWithAuthAndNoSync
+	original := daemonctl.WriteDaemonRuntimeWithAuthAndNoSync
 	type readiness struct {
 		base                      string
 		fullRebuild, schemaRepair bool
 		err                       error
 	}
 	ready := make(chan readiness, 1)
-	writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
+	daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
 		base := fmt.Sprintf("http://%s:%d", host, port)
 		_, fullRebuild, schemaRepair, err := db.ArchiveResyncState(t.Context(), cfg.DBPath)
 		path, writeErr := original(lifetime, dataDir, host, port, version, browserURL, readOnly, requireAuth, noSync, explicitPort, caddyPID...)
@@ -587,8 +588,8 @@ func TestServeStaleArchiveHelperProcess(t *testing.T) {
 			return result, err
 		})
 	}
-	original := writeDaemonRuntimeWithAuthAndNoSync
-	writeDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
+	original := daemonctl.WriteDaemonRuntimeWithAuthAndNoSync
+	daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = func(lifetime *runtimestate.DaemonLifetime, dataDir, host string, port int, version, browserURL string, readOnly, requireAuth, noSync bool, explicitPort *int, caddyPID ...int) (string, error) {
 		base := fmt.Sprintf("http://%s:%d", host, port)
 		client := &http.Client{Timeout: 10 * time.Second, Transport: localTransport}
 		if kind != "" {
@@ -681,7 +682,7 @@ func runServeRuntimeWarningHelper(
 			"AGENTSVIEW_RUN_SERVE_RUNTIME_WARNING_FAIL=" + strconv.FormatBool(failWrite),
 			"AGENTSVIEW_DATA_DIR=" + dataDir,
 			runtimestate.BackgroundChildEnvVar + "=" + child,
-			persistentDaemonEnvVar + "=false",
+			daemonctl.PersistentDaemonEnvVar + "=false",
 			"AGENTSVIEW_DAEMON_IDLE_TIMEOUT=2s",
 		},
 		marker,
@@ -791,15 +792,15 @@ func TestRunServeRuntimeWarningHelperProcess(t *testing.T) {
 		return
 	}
 	if os.Getenv("AGENTSVIEW_RUN_SERVE_RUNTIME_WARNING_FAIL") == "true" {
-		writeDaemonRuntimeWithAuthAndNoSync = func(
+		daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = func(
 			*runtimestate.DaemonLifetime,
 			string, string, int, string, string, bool, bool, bool, *int, ...int,
 		) (string, error) {
 			return "", errors.New("forced runtime-record write failure")
 		}
 	} else {
-		original := writeDaemonRuntimeWithAuthAndNoSync
-		writeDaemonRuntimeWithAuthAndNoSync = func(
+		original := daemonctl.WriteDaemonRuntimeWithAuthAndNoSync
+		daemonctl.WriteDaemonRuntimeWithAuthAndNoSync = func(
 			lifetime *runtimestate.DaemonLifetime,
 			dataDir, host string, port int, version, browserURL string, readOnly,
 			requireAuth, noSync bool, explicitPort *int, caddyPID ...int,
@@ -868,7 +869,7 @@ func TestRunPGRuntimeWarningHelperProcess(t *testing.T) {
 	if os.Getenv("AGENTSVIEW_RUN_PG_RUNTIME_WARNING_HELPER") != "1" {
 		return
 	}
-	writeDaemonRuntimeWithAuth = func(
+	daemonctl.WriteDaemonRuntimeWithAuth = func(
 		string, string, int, string, string, bool, bool, ...int,
 	) (string, error) {
 		return "", errors.New("forced runtime-record write failure")
@@ -887,7 +888,7 @@ func TestRunPGRuntimeWarningHelperProcess(t *testing.T) {
 	prepareReplicaServe = func(context.Context, storage.Replica, config.Config, string, *ReplicaPushConfig, bool) (replicaServeStartup, error) {
 		return replicaServeStartup{
 			cfg: appCfg, ctx: ctx,
-			rtOpts: serveRuntimeOptions{
+			rtOpts: daemonctl.ServeRuntimeOptions{
 				Mode: "pg-serve", RequestedPort: appCfg.Port, Listener: listener,
 			},
 			srv: server.New(
@@ -967,9 +968,9 @@ func TestPrepareServeRuntimeConfigPortZeroUsesAssignedPort(t *testing.T) {
 
 	var err error
 	out := clitest.CaptureStdout(t, func() {
-		cfg, err = prepareServeRuntimeConfig(t.Context(),
+		cfg, err = daemonctl.PrepareServeRuntimeConfig(t.Context(),
 			cfg,
-			serveRuntimeOptions{
+			daemonctl.ServeRuntimeOptions{
 				Mode:          "serve",
 				RequestedPort: 0,
 			},
@@ -983,7 +984,7 @@ func TestPrepareServeRuntimeConfigPortZeroUsesAssignedPort(t *testing.T) {
 		"missing ephemeral port message")
 	wantURL := fmt.Sprintf("http://viewer.example:%d", cfg.Port)
 	assert.Equal(t, wantURL, cfg.PublicURL)
-	require.True(t, writeReplicaServeRuntimeRecord("pg", &serveRuntime{
+	require.True(t, writeReplicaServeRuntimeRecord("pg", &daemonctl.ServeRuntime{
 		Cfg: cfg, PublicURL: managedcaddy.BrowserURL(cfg),
 	}))
 	recordPath, err := runtimestate.RuntimeStore(cfg.DataDir).Path(os.Getpid())
@@ -3302,9 +3303,9 @@ func TestOpenReadOnlyDBRejectsStaleArchive(t *testing.T) {
 			var reader *db.DB
 			var err error
 			if tc.allowScoped {
-				reader, err = openReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
+				reader, err = daemonctl.OpenReadOnlyDBAllowScoped(t.Context(), config.Config{DBPath: path})
 			} else {
-				reader, err = openReadOnlyDB(t.Context(), config.Config{DBPath: path})
+				reader, err = daemonctl.OpenReadOnlyDB(t.Context(), config.Config{DBPath: path})
 			}
 			if tc.wantErr {
 				require.Error(t, err)
@@ -3337,7 +3338,7 @@ func TestOpenReadOnlyDBUpgradeAdvice(t *testing.T) {
 					runtimestate.MarkDaemonStarting(t.Context(), dataDir)
 					t.Cleanup(func() { runtimestate.UnmarkDaemonStarting(dataDir) })
 				}
-				reader, err := openReadOnlyDB(t.Context(), config.Config{DataDir: dataDir, DBPath: path})
+				reader, err := daemonctl.OpenReadOnlyDB(t.Context(), config.Config{DataDir: dataDir, DBPath: path})
 				if reader != nil {
 					t.Cleanup(func() { reader.Close() })
 				}

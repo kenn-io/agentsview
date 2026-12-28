@@ -21,6 +21,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
@@ -294,9 +296,9 @@ func TestReplicaWatchEmbedRetriesAfterWriteLockClears(t *testing.T) {
 	t.Cleanup(func() { assert.NoError(t, embedder.Close()) })
 	// With an hour-long lock retry, only a start that skips the retry
 	// returns within the hang guard.
-	oldRetryTimeout := vectorsWriteLockRetryTimeout
-	vectorsWriteLockRetryTimeout = time.Hour
-	t.Cleanup(func() { vectorsWriteLockRetryTimeout = oldRetryTimeout })
+	oldRetryTimeout := daemonctl.VectorsWriteLockRetryTimeout
+	daemonctl.VectorsWriteLockRetryTimeout = time.Hour
+	t.Cleanup(func() { daemonctl.VectorsWriteLockRetryTimeout = oldRetryTimeout })
 	var startErr error
 	clitest.RequireReturns(t, "a start against a held lock", func() {
 		startErr = embedder.startScheduler(t.Context())
@@ -709,7 +711,7 @@ func TestReplicaPushEmbedUsesLocalWriterWithoutDaemon(t *testing.T) {
 		clitest.IsolateDefaultAgentDirs(t, dataDir)
 		restoreTestLogOutput(t)
 		starts := 0
-		stubStartBackgroundServeForTransport(t, func(
+		daemontest.StubStartBackgroundServeForTransport(t, func(
 			context.Context, *config.Config, time.Duration, bool,
 		) (*runtimestate.DaemonRuntime, error) {
 			starts++

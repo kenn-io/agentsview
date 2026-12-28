@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/db"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -72,7 +73,7 @@ func TestWhyPGArchive(t *testing.T) {
 
 func TestWhyWriteFailure(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSession(t, dataDir, "claude:writer", "project-a")
+	daemontest.SeedSession(t, dataDir, "claude:writer", "project-a")
 	for _, format := range []string{"human", "json"} {
 		t.Run(format, func(t *testing.T) {
 			sentinel := errors.New("output unavailable")
@@ -88,7 +89,7 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 	for _, state := range []string{"active", "trashed", "deleted"} {
 		t.Run(state, func(t *testing.T) {
 			dataDir := clitest.NewAgentDataDir(t)
-			seedSession(t, dataDir, "s-commit", "project-a")
+			daemontest.SeedSession(t, dataDir, "s-commit", "project-a")
 			d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = d.Close() })
@@ -129,7 +130,7 @@ func TestWhyHumanCommitEvidence(t *testing.T) {
 
 func TestWhyHumanCommitMessageEvidence(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSession(t, dataDir, "s-commit", "project-a")
+	daemontest.SeedSession(t, dataDir, "s-commit", "project-a")
 	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
@@ -214,7 +215,7 @@ func TestWhyRecordedPrompts(t *testing.T) {
 	secondSHA := strings.TrimSpace(string(out))
 
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSession(t, dataDir, "recorded", "project-a")
+	daemontest.SeedSession(t, dataDir, "recorded", "project-a")
 	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	clitest.RecordFixtureInstallation(t, d)
@@ -334,8 +335,8 @@ func TestWhyRecordedPrompts(t *testing.T) {
 func TestWhyOriginScoping(t *testing.T) {
 	const sha = "cecb2d36b4af8f708cf5e67437bb182b4fb66f50"
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSession(t, dataDir, "sess-a", "repo-a")
-	seedSession(t, dataDir, "sess-b", "repo-b")
+	daemontest.SeedSession(t, dataDir, "sess-a", "repo-a")
+	daemontest.SeedSession(t, dataDir, "sess-b", "repo-b")
 	d, err := db.Open(t.Context(), clitest.SessionsDBPath(dataDir))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })

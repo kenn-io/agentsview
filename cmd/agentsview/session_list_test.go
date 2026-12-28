@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
@@ -32,7 +33,7 @@ func TestSessionListIncludeSource(t *testing.T) {
 			s.StartedAt = &activity
 			s.EndedAt = &activity
 		}
-		seedSessionsWithOpts(t, dataDir,
+		daemontest.SeedSessionsWithOpts(t, dataDir,
 			clitest.SessionSeed{
 				ID: "with-source", Project: "proj",
 				Mut: func(s *db.Session) {
@@ -134,7 +135,7 @@ func TestSessionListIncludeSource(t *testing.T) {
 func TestSessionListLabelsSkipChildCountsWithExplicitExclusions(t *testing.T) {
 	for _, toggle := range []string{"--include-one-shot=false", "--include-automated=false"} {
 		dataDir := clitest.NewAgentDataDir(t)
-		seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: "parent", Project: "proj"}, clitest.SessionSeed{ID: "worker", Project: "proj", Mut: func(s *db.Session) {
+		daemontest.SeedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: "parent", Project: "proj"}, clitest.SessionSeed{ID: "worker", Project: "proj", Mut: func(s *db.Session) {
 			s.ParentSessionID = new("parent")
 			s.RelationshipType = "subagent"
 			s.UserMessageCount = 1
@@ -183,7 +184,7 @@ func TestSessionListSinceRejectsInvalidFormat(t *testing.T) {
 // by resolving to an RFC3339 boundary and threading it through unchanged.
 func TestSessionListSinceFiltersByActivity(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		activitySeed("fresh", 2*time.Hour),
 		activitySeed("stale", 20*24*time.Hour),
 	)
@@ -199,7 +200,7 @@ func TestSessionListSinceFiltersByActivity(t *testing.T) {
 // --since alongside the relative-duration form already covered above.
 func TestSessionListSinceAcceptsAbsoluteDate(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		activitySeed("fresh", 2*time.Hour),
 		activitySeed("stale", 20*24*time.Hour),
 	)
@@ -219,7 +220,7 @@ func TestSessionListSinceAcceptsAbsoluteDate(t *testing.T) {
 // but inside the requested --since window would be silently dropped.
 func TestSessionListResumeRespectsExplicitSince(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		activitySeed("within-since", 2*time.Hour),
 		activitySeed("outside-since", 20*24*time.Hour),
 	)
@@ -235,7 +236,7 @@ func TestSessionListResumeRespectsExplicitSince(t *testing.T) {
 
 func TestSessionListReportsDefaultExclusionsOnStderr(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	daemonURL := seedSessionsWithOpts(t, dataDir,
+	daemonURL := daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "included", Project: "proj"},
 		clitest.SessionSeed{ID: "child", Project: "proj", Mut: func(s *db.Session) {
 			s.ParentSessionID = new("included")
@@ -328,7 +329,7 @@ func TestResolveSinceFlag_RejectsBothSet(t *testing.T) {
 
 func TestSessionListReportsCombinedDefaultExclusions(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "parent", Project: "proj", Mut: func(s *db.Session) { s.UserMessageCount = 1 }},
 		clitest.SessionSeed{ID: "child", Project: "proj", Mut: func(s *db.Session) {
 			s.ParentSessionID = new("parent")
@@ -361,7 +362,7 @@ func TestSessionListChildMembershipWithContinuations(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%s/date=%v", tc.relationship, tc.date), func(t *testing.T) {
 			dataDir := clitest.NewAgentDataDir(t)
-			seedSessionsWithOpts(t, dataDir,
+			daemontest.SeedSessionsWithOpts(t, dataDir,
 				clitest.SessionSeed{ID: "parent", Project: "selected", Mut: func(s *db.Session) {
 					s.StartedAt = new("2024-06-15T10:00:00Z")
 					s.EndedAt = s.StartedAt
@@ -381,7 +382,7 @@ func TestSessionListChildMembershipWithContinuations(t *testing.T) {
 				}},
 			)
 			if tc.relationship != "continuation" {
-				seedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: "continuation", Project: "selected", Mut: func(s *db.Session) {
+				daemontest.SeedSessionsWithOpts(t, dataDir, clitest.SessionSeed{ID: "continuation", Project: "selected", Mut: func(s *db.Session) {
 					s.ParentSessionID = new("other-parent")
 					s.RelationshipType = "continuation"
 					s.StartedAt = new("2024-06-15T10:00:00Z")
@@ -417,7 +418,7 @@ func TestSessionListDefaultExclusionNotice(t *testing.T) {
 
 func TestSessionListOneShotContinuationWithProjectFilter(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "parent", Project: "selected"},
 		clitest.SessionSeed{ID: "other-parent", Project: "other"},
 		clitest.SessionSeed{ID: "continuation", Project: "selected", Mut: func(s *db.Session) {
@@ -452,7 +453,7 @@ func TestSessionListOneShotContinuationWithProjectFilter(t *testing.T) {
 
 func TestSessionListCountsWithEmptyAnnotations(t *testing.T) {
 	dataDir := clitest.NewAgentDataDir(t)
-	seedSessionsWithOpts(t, dataDir,
+	daemontest.SeedSessionsWithOpts(t, dataDir,
 		clitest.SessionSeed{ID: "visible", Project: "proj"},
 		clitest.SessionSeed{ID: "one-shot", Project: "proj", Mut: func(s *db.Session) { s.UserMessageCount = 1 }},
 		clitest.SessionSeed{ID: "child", Project: "proj", Mut: func(s *db.Session) { s.ParentSessionID = new("visible"); s.RelationshipType = "subagent" }},
@@ -488,7 +489,7 @@ func TestSessionListModelFilterAndModelsColumn(t *testing.T) {
 		}))
 	}
 	require.NoError(t, d.Close())
-	registerSQLiteDaemonRuntime(t, dataDir)
+	daemontest.RegisterSQLiteDaemonRuntime(t, dataDir)
 
 	cmd := newRootCommand()
 	var stdout bytes.Buffer

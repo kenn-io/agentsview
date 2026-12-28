@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -70,7 +71,7 @@ func newRootCommand() *cobra.Command {
 	)
 
 	root.AddCommand(newServeCommand())
-	root.AddCommand(newDaemonCommand())
+	root.AddCommand(daemonctl.NewDaemonCommand())
 	root.AddCommand(newSyncCommand())
 	root.AddCommand(newWhyCommand())
 	root.AddCommand(newSyncWorkerCommand())
@@ -130,10 +131,10 @@ func newRootCommand() *cobra.Command {
 }
 
 func newServeCommand() *cobra.Command {
-	return newServeCommandWithDaemonDeps(defaultDaemonCommandDeps())
+	return newServeCommandWithDaemonDeps(daemonctl.DefaultDaemonCommandDeps())
 }
 
-func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
+func newServeCommandWithDaemonDeps(deps daemonctl.DaemonCommandDeps) *cobra.Command {
 	var background bool
 	var checkDataVersion bool
 	var replace bool
@@ -170,8 +171,8 @@ func newServeCommandWithDaemonDeps(deps daemonCommandDeps) *cobra.Command {
 				// Acquire the launch lock before loading config; config
 				// loading writes config.toml and must be single-writer
 				// across concurrent launches.
-				runServeBackgroundCommand(
-					cmd, serveReplacementOptions{Replace: replace},
+				daemonctl.RunServeBackgroundCommand(
+					cmd, daemonctl.ServeReplacementOptions{Replace: replace},
 				)
 				return nil
 			}
@@ -266,15 +267,6 @@ func loadServeReplacement(args []string, current config.Config) (*pflag.FlagSet,
 	return flags, replacement, nil
 }
 
-func applyServeRestartPort(cfg config.Config, port int) (config.Config, int) {
-	requestedPort := cfg.Port
-	if port > 0 {
-		cfg.Port = port
-		cfg.PortExplicit = false
-	}
-	return cfg, requestedPort
-}
-
 func runServeDataVersionCheck(ctx context.Context, cfg config.Config) error {
 	err := db.CheckDataVersion(ctx, cfg.DBPath)
 	if db.IsDataVersionTooNew(err) {
@@ -293,7 +285,7 @@ func newServeStatusCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			runServeStatus(cmd.Context(), cli.MustLoadConfig(cmd))
+			daemonctl.RunServeStatus(cmd.Context(), cli.MustLoadConfig(cmd))
 		},
 	}
 }
@@ -311,12 +303,12 @@ func newServeStopCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			runServeStop(cmd.Context(), cli.MustLoadConfig(cmd))
+			daemonctl.RunServeStop(cmd.Context(), cli.MustLoadConfig(cmd))
 		},
 	}
 }
 
-func newServeRestartCommand(deps daemonCommandDeps) *cobra.Command {
+func newServeRestartCommand(deps daemonctl.DaemonCommandDeps) *cobra.Command {
 	return &cobra.Command{
 		Use:   "restart",
 		Short: "Restart the writable SQLite background daemon",
@@ -328,7 +320,7 @@ func newServeRestartCommand(deps daemonCommandDeps) *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runDaemonRestart(cmd.Context(), cmd.OutOrStdout(), deps)
+			return daemonctl.RunDaemonRestart(cmd.Context(), cmd.OutOrStdout(), deps)
 		},
 	}
 }
@@ -522,7 +514,7 @@ func newPruneCommandWithRunner(run func(context.Context, PruneConfig)) *cobra.Co
 }
 
 func newUpdateCommand() *cobra.Command {
-	var cfg UpdateConfig
+	var cfg daemonctl.UpdateConfig
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Check for and install updates",
@@ -534,10 +526,10 @@ func newUpdateCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if packageManaged(buildinfo.Distribution) && !cfg.Check {
-				return managedUpdateError(buildinfo.Distribution)
+			if daemonctl.PackageManaged(buildinfo.Distribution) && !cfg.Check {
+				return daemonctl.ManagedUpdateError(buildinfo.Distribution)
 			}
-			runUpdate(cmd.Context(), cfg, cmd.OutOrStdout())
+			daemonctl.RunUpdate(cmd.Context(), cfg, cmd.OutOrStdout())
 			return nil
 		},
 	}

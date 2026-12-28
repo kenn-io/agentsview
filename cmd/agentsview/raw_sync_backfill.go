@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -252,7 +253,7 @@ func runRawSyncBackfillWithConfig(
 	cfg rawSyncBackfillConfig,
 	credential string,
 ) error {
-	archiveOnly, err := archiveModeAfterRecovery(ctx, appCfg)
+	archiveOnly, err := daemonctl.ArchiveModeAfterRecovery(ctx, appCfg)
 	if err != nil {
 		return err
 	}

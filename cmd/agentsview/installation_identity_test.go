@@ -13,6 +13,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -40,14 +41,14 @@ func TestSessionSyncUsesInstallationIdentityAndPreservesHistoricalNames(t *testi
 		cfg, err := config.LoadMinimal()
 		require.NoError(t, err)
 		cfg.AgentDirs = map[parser.AgentType][]string{parser.AgentClaude: {filepath.Dir(root)}}
-		svc, closeService, err := syncService(t.Context(), cfg, transport{Mode: transportDirect})
+		svc, closeService, err := syncService(t.Context(), cfg, daemonctl.Transport{Mode: daemonctl.TransportDirect})
 		require.NoError(t, err)
 		detail, err := svc.Sync(t.Context(), service.SyncInput{Path: path})
 		closeService()
 		require.NoError(t, err)
 		assert.Equal(t, id, detail.Machine)
 
-		database, err := openDB(t.Context(), cfg)
+		database, err := daemonctl.OpenDB(t.Context(), cfg)
 		require.NoError(t, err)
 		if name == "Laptop" {
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{

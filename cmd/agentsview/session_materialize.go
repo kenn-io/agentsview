@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/sessionmaterialize"
@@ -38,7 +39,7 @@ func newSessionMaterializeCommand() *cobra.Command {
 			if cfg.ArchiveContent.UsageOnly() {
 				return errors.New("session materialize is unavailable with archive_content=usage")
 			}
-			database, err := openReadOnlyDB(cmd.Context(), cfg)
+			database, err := daemonctl.OpenReadOnlyDB(cmd.Context(), cfg)
 			if err != nil {
 				return err
 			}

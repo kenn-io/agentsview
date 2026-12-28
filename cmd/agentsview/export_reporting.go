@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -247,7 +248,7 @@ func openReportingExportDB(
 	if err != nil {
 		return nil, func() {}, err
 	}
-	applyEmptyCatalogPricing(database, appConfig.CustomModelPricing)
+	daemonctl.ApplyEmptyCatalogPricing(database, appConfig.CustomModelPricing)
 	database.SetReportingMachine(appConfig.ReportingMachineID)
 	return database, func() {
 		_ = database.Close()

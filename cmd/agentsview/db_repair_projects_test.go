@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -98,7 +99,7 @@ func TestDBRepairProjectsPreviewAndApply(t *testing.T) {
 		ctx := t.Context()
 		cfg := loadRepositoryProjectRepairConfig(t)
 		// A normal open adopts the archive, as AgentsView's first start does.
-		database, err := openDB(ctx, cfg)
+		database, err := daemonctl.OpenDB(ctx, cfg)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = database.Close() })
 		seedLegacyRepositoryProject(t, database, db.Session{
@@ -160,7 +161,7 @@ func TestDBRepairProjectsConfiguredWorktreeMappingsFollowArchiveOwner(t *testing
 			var err error
 			machine := "local"
 			if tc.adopted {
-				database, err = openDB(ctx, cfg)
+				database, err = daemonctl.OpenDB(ctx, cfg)
 				machine = cfg.InstallationID
 			} else {
 				database, err = db.Open(ctx, cfg.DBPath)
@@ -222,7 +223,7 @@ func TestWritableOpenWithoutIdentityKeepsConfiguredWorktreeMappings(t *testing.T
 			var err error
 			machine := "local"
 			if tc.adopted {
-				database, err = openDB(ctx, cfg)
+				database, err = daemonctl.OpenDB(ctx, cfg)
 				machine = cfg.InstallationID
 			} else {
 				database, err = db.Open(ctx, cfg.DBPath)
@@ -239,7 +240,7 @@ func TestWritableOpenWithoutIdentityKeepsConfiguredWorktreeMappings(t *testing.T
 			require.NoError(t, err)
 			require.Empty(t, readOnlyCfg.InstallationID)
 			require.Len(t, readOnlyCfg.WorktreeMappings, 1)
-			database, err = openDB(ctx, readOnlyCfg)
+			database, err = daemonctl.OpenDB(ctx, readOnlyCfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 
@@ -262,7 +263,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 	}{
 		{"ordinary_open", true, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()
-			database, err := openDB(t.Context(), cfg)
+			database, err := daemonctl.OpenDB(t.Context(), cfg)
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
 		}},
@@ -270,7 +271,7 @@ func TestRepositoryProjectUpgradeUsesConfiguredWorktreeMappings(t *testing.T) {
 			t.Helper()
 			database, lock, err := openWorkerWriteDB(t.Context(), cfg, nil)
 			require.NoError(t, err)
-			closeWriteDB(database, lock)
+			daemonctl.CloseWriteDB(database, lock)
 		}},
 		{"adopt_machine", false, false, func(t *testing.T, cfg config.Config) {
 			t.Helper()

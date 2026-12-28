@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -147,7 +148,7 @@ func newDaemonArtifactExchangeRunner(
 
 func runDaemonArtifactExchange(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	target string,
 	full bool,
@@ -165,7 +166,7 @@ func runDaemonArtifactExchange(
 		_, err := api.PostAPIV1ArtifactsExchangeWithResponse(ctx, &apiclient.PostAPIV1ArtifactsExchangeRequestOptions{Body: &apiclient.ArtifactExchangeRequest{Target: target, Full: new(full)}})
 		return err
 	}, func(_ context.Context, req *http.Request) error {
-		req.Header.Set("Origin", daemonOriginURL(baseURL))
+		req.Header.Set("Origin", daemonctl.DaemonOriginURL(baseURL))
 		if authToken != "" {
 			req.Header.Set("Authorization", "Bearer "+authToken)
 		}
@@ -216,7 +217,7 @@ func validatedLoopbackDaemonURL(rawURL string) (string, error) {
 		(ip == nil || !ip.IsLoopback()) {
 		return "", errors.New("daemon endpoint is not loopback")
 	}
-	return daemonOriginURL(rawURL), nil
+	return daemonctl.DaemonOriginURL(rawURL), nil
 }
 
 func daemonRequestBasePath(rawURL string) string {

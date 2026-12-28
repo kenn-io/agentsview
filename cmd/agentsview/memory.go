@@ -19,6 +19,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
@@ -489,27 +490,27 @@ func probeHostedReaderPostgreSQL(
 // skips the request, since a server syncs when it starts, and it reports an
 // answering server it can't talk to.
 func requestLocalMemoryRefresh(ctx context.Context, hook bool) error {
-	cfg, err := loadDaemonClientConfig(config.ScopeLocal)
+	cfg, err := daemonctl.LoadDaemonClientConfig(config.ScopeLocal)
 	if err != nil {
 		return fmt.Errorf("memory session-start: loading config: %w", err)
 	}
-	var tr transport
+	var tr daemonctl.Transport
 	if hook {
 		rt := runtimestate.FindDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 		if rt == nil {
 			_, err = runtimestate.FindIncompatibleWritableDaemonRuntime(ctx, cfg.DataDir, cfg.AuthToken)
 			return err
 		}
-		tr = transportFromRuntime(rt)
+		tr = daemonctl.TransportFromRuntime(rt)
 	} else {
-		tr, err = ensureTransportContext(
-			ctx, &cfg, transportIntentArchiveWrite, memorySessionStartTimeout,
+		tr, err = daemonctl.EnsureTransport(
+			ctx, &cfg, daemonctl.IntentArchiveWrite, memorySessionStartTimeout,
 		)
 		if err != nil {
 			return fmt.Errorf("memory session-start: local daemon: %w", err)
 		}
 	}
-	if tr.Mode != transportHTTP || tr.ReadOnly {
+	if tr.Mode != daemonctl.TransportHTTP || tr.ReadOnly {
 		return errors.New(
 			"memory session-start: writable local daemon is unavailable",
 		)
@@ -530,7 +531,7 @@ func postMemoryRefresh(ctx context.Context, baseURL, token string) error {
 	if err != nil {
 		return fmt.Errorf("memory session-start: create refresh request: %w", err)
 	}
-	req.Header.Set("Origin", daemonOriginURL(baseURL))
+	req.Header.Set("Origin", daemonctl.DaemonOriginURL(baseURL))
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

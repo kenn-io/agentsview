@@ -18,6 +18,8 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
 	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/clickhouse"
@@ -1312,7 +1314,7 @@ func TestResolveArchiveWriteBackendCopiesNoSyncRuntime(t *testing.T) {
 	t.Cleanup(func() { runtimestate.RemoveDaemonRuntime(dataDir) })
 
 	backend, cleanup, err := resolveArchiveWriteBackend(
-		t.Context(), config.Config{DataDir: dataDir}, transportIntentArchiveWrite)
+		t.Context(), config.Config{DataDir: dataDir}, daemonctl.IntentArchiveWrite)
 	require.NoError(t, err)
 	t.Cleanup(cleanup)
 
@@ -1509,7 +1511,7 @@ func TestResolveArchiveWriteBackendRequiresDaemon(t *testing.T) {
 			dir := t.TempDir()
 			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), RequireDaemon: true}
 			starts := 0
-			stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
+			daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 				starts++
 				return nil, errors.New("unexpected autostart")
 			})
@@ -1518,7 +1520,7 @@ func TestResolveArchiveWriteBackendRequiresDaemon(t *testing.T) {
 				host, port := runtimetest.PingServer(t)
 				runtimetest.WriteDaemonRuntime(t, dir, host, port, buildinfo.Version, true)
 			}
-			_, cleanup, err := resolveArchiveWriteBackend(t.Context(), cfg, transportIntentLongLived)
+			_, cleanup, err := resolveArchiveWriteBackend(t.Context(), cfg, daemonctl.IntentLongLived)
 			if cleanup != nil {
 				cleanup()
 			}
