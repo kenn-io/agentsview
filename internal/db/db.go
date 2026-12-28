@@ -55,7 +55,7 @@ CREATE INDEX IF NOT EXISTS idx_provider_freshness_updated_at
 // Increment DataVersion for parser changes; declare safe scopes in data_version_scope.go.
 const (
 	codexUsageClassificationDataVersion = 204
-	DataVersion                         = 288
+	DataVersion                         = 289
 )
 
 const ArchiveOnlyVersionBase = 1 << 20

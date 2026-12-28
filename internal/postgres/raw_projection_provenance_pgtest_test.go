@@ -348,3 +348,23 @@ func TestRawProjectionReprocessedCronPublishesGroup(t *testing.T) {
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT group_key FROM sessions WHERE id=$1`, resolved.SessionID).Scan(&key))
 	assert.Equal(t, "digest", key)
 }
+
+func TestRawProjectionEmptiedCodexFork(t *testing.T) {
+	t.Parallel()
+	f := newProjectionFixture(t)
+	m, first := f.accept(t, "device-a", "fork", "")
+	parsed := projectionOutcome("child prompt")
+	result := &parsed.Outcome.Results[0].Result
+	result.Session.CodexFork = &parser.CodexForkInfo{ParentID: "codex:parent", Resolved: true}
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, m), m, parsed))
+	next, _ := f.accept(t, "device-a", "header", first.Receipt)
+	result.Messages = nil
+	result.UsageEvents = nil
+	require.NoError(t, f.sink.Project(t.Context(), f.lease(t, next), next, parsed))
+	identity, err := f.sink.Resolve(t.Context(), "codex:portable")
+	require.NoError(t, err)
+	messages, err := (&Store{pg: f.runtime}).GetMessages(t.Context(), identity.SessionID, 0, 10, true)
+	require.NoError(t, err)
+	require.Len(t, messages, 2)
+	assert.Equal(t, "child prompt", messages[0].Content)
+}
