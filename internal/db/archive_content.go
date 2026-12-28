@@ -394,7 +394,8 @@ func usageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Me
 		// Grok's content-addressed prompt IDs distinguish replayed prompts
 		// from new turns after compaction. Legacy Grok has no blob IDs.
 		grokBlob := agent == string(parser.AgentGrok) && message.SourceUUID != ""
-		if projected, ok := usageOnlyMessage(message, keepBoundaries, keepCodexType, grokBlob); ok {
+		forgeBoundary := agent == string(parser.AgentForge) && message.IsCompactBoundary
+		if projected, ok := usageOnlyMessage(message, keepBoundaries, keepCodexType, grokBlob, forgeBoundary); ok {
 			stored = append(stored, projected)
 		}
 	}
@@ -404,7 +405,7 @@ func usageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Me
 const usageReplyBoundarySource = "usage_reply_boundary"
 
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
-func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob bool) (Message, bool) {
+func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob, forgeBoundary bool) (Message, bool) {
 	if message.SourceType == parser.SourceTypeInherited {
 		return Message{}, false
 	}
@@ -419,7 +420,7 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob b
 		}
 		return boundary, true
 	}
-	if !usageOnlyMessageRequired(message) {
+	if !forgeBoundary && !usageOnlyMessageRequired(message) {
 		return Message{}, false
 	}
 	message.Content = ""
@@ -430,7 +431,7 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob b
 	if !keepCodexType {
 		message.HasThinking = false
 		message.HasToolUse = len(message.ToolCalls) > 0
-		message.IsSystem = (message.Role == "assistant" && message.IsSystem) || (message.Role != "assistant" && grokBlob && message.IsCompactBoundary)
+		message.IsSystem = (message.Role == "assistant" && message.IsSystem) || (message.Role != "assistant" && (grokBlob || forgeBoundary) && message.IsCompactBoundary)
 	}
 	message.ContentLength = 0
 	message.SourceType = ""
@@ -441,7 +442,7 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob b
 	message.DirectSkills = nil
 	message.SourceParentUUID = ""
 	message.IsSidechain = false
-	message.IsCompactBoundary = grokBlob && message.IsCompactBoundary
+	message.IsCompactBoundary = (grokBlob || forgeBoundary) && message.IsCompactBoundary
 	return message, true
 }
 
@@ -871,6 +872,7 @@ func compactCopiedSessionsForUsageTx(
 	}
 	codexSessions := `SELECT id FROM sessions WHERE agent IN (` + strings.Join(agents, ",") + `)`
 	grokBlob := `(source_uuid != '' AND session_id IN (SELECT id FROM sessions WHERE agent = 'grok'))`
+	forgeBoundary := `(is_compact_boundary = 1 AND session_id IN (SELECT id FROM sessions WHERE agent = 'forge'))`
 	boundarySessions := `SELECT id FROM sessions WHERE agent IN ('` + string(parser.AgentClaude) + `','` + string(parser.AgentAntigravityCLI) + `') OR agent IN (` + strings.Join(agents, ",") + `)`
 	if err := prepareCopiedUsageTouches(ctx, tx, inCopied); err != nil {
 		return err
@@ -904,6 +906,7 @@ func compactCopiedSessionsForUsageTx(
 			    (length(token_usage) > 0 AND model != ''
 			       AND model != '<synthetic>')
 			    OR (role = 'assistant' AND model != '<synthetic>')
+			    OR ` + forgeBoundary + `
 			    OR (role = 'user' AND is_system=0 AND source_subtype!='tool_result' AND (session_id IN (` + boundarySessions + `) OR ` + grokBlob + `))
 			    OR EXISTS (SELECT 1 FROM tool_calls tc
 			               WHERE tc.message_id = messages.id)))`},
@@ -912,12 +915,12 @@ func compactCopiedSessionsForUsageTx(
 			SET content = '', dialogue_text = NULL, dialogue_is_content = 0, thinking_text = '',
 			    has_thinking = CASE WHEN session_id IN (` + codexSessions + `) THEN has_thinking ELSE 0 END,
 			    has_tool_use = CASE WHEN session_id IN (` + codexSessions + `) THEN has_tool_use ELSE EXISTS (SELECT 1 FROM tool_calls tc WHERE tc.message_id = messages.id) END,
-			    content_length = 0, is_system = CASE WHEN role='assistant' OR session_id IN (` + codexSessions + `) THEN is_system WHEN ` + grokBlob + ` THEN is_compact_boundary ELSE 0 END,
+			    content_length = 0, is_system = CASE WHEN role='assistant' OR session_id IN (` + codexSessions + `) THEN is_system WHEN ` + grokBlob + ` OR ` + forgeBoundary + ` THEN is_compact_boundary ELSE 0 END,
 			    source_uuid = CASE WHEN role='user' AND NOT ` + grokBlob + ` THEN '' ELSE source_uuid END,
 			    source_type = CASE WHEN role='user' AND is_system=0 AND source_subtype!='tool_result' AND (session_id IN (` + boundarySessions + `) OR ` + grokBlob + `) THEN 'usage_reply_boundary' ELSE '' END,
 			    source_subtype = CASE WHEN source_subtype='` + parser.SourceSubtypeHarnessMessage + `' AND role='user' AND is_system=0 AND session_id IN (` + boundarySessions + `) THEN source_subtype WHEN source_subtype='` + parser.SourceSubtypeCodexPatchEvent + `' AND session_id IN (` + codexSessions + `) THEN source_subtype ELSE '' END, prompt_source = '', direct_skills = '',
 			    source_parent_uuid = '', is_sidechain = 0,
-			    is_compact_boundary = CASE WHEN ` + grokBlob + ` THEN is_compact_boundary ELSE 0 END
+			    is_compact_boundary = CASE WHEN ` + grokBlob + ` OR ` + forgeBoundary + ` THEN is_compact_boundary ELSE 0 END
 			WHERE session_id` + inCopied},
 		{"session titles", `
 			UPDATE sessions
