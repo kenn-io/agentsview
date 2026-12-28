@@ -108,7 +108,7 @@ func (db *DB) SessionExternalParentsBySession(ctx context.Context, sessionIDs []
 // WithSessionParentWriter serializes parent operations with archive writes.
 // The callback must use the supplied writer for parent writes.
 func (db *DB) WithSessionParentWriter(ctx context.Context, fn func(*SessionParentWriter) error) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if err := db.lockWriterCtx(ctx); err != nil {
@@ -471,10 +471,10 @@ func scopedSessionExternalParentsSQL(start string) string {
 var applyScopedSessionExternalParentsSQL = scopedSessionExternalParentsSQL(
 	"SELECT value FROM json_each(?)")
 
-// applySessionExternalParents recomputes every launcher link and returns the
+// ApplySessionExternalParents recomputes every launcher link and returns the
 // number of sessions whose effective parent changed. Full linking passes use
 // it to catch removed spawn edges, which never write the worker's row.
-func applySessionExternalParents(ctx context.Context, tx *sql.Tx) (int, error) {
+func ApplySessionExternalParents(ctx context.Context, tx *sql.Tx) (int, error) {
 	moved, err := execSessionExternalParents(ctx, tx, applyAllSessionExternalParentsSQL)
 	return len(moved), err
 }

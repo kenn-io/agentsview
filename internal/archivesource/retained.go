@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/artifact"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/rawarchive"
 	"go.kenn.io/agentsview/internal/rawderive"
 	"go.kenn.io/agentsview/internal/rawsync"
@@ -243,7 +244,7 @@ func openDirectoryCandidate(ctx context.Context, directory string) (_ *docbank.C
 var errSavedSidecars = errors.New("close the archive writer and retry")
 
 func checkSavedQuiescent(saved string) error {
-	pending, err := db.CompactRecoveryPending(saved)
+	pending, err := rebuilddb.CompactRecoveryPending(saved)
 	if err != nil {
 		return err
 	}

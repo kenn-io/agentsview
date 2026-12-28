@@ -120,32 +120,6 @@ func assertSourceTombstoneSchema(t *testing.T, d *DB) {
 	)
 }
 
-func TestSourceMissingStateSurvivesRebuildOrphanCopy(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	sourcePath := filepath.Join(dir, "source.db")
-	source := testDBAtPath(t, sourcePath, "source archive")
-	physicalPath := filepath.Join(dir, "missing.jsonl")
-	insertSessionWithSourcePath(t, source, "session", "claude", physicalPath)
-	baselineSessionSource(t, source, defaultMachine, "claude", physicalPath)
-	changed, err := source.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "session", physicalPath,
-	)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.NoError(t, source.Close())
-
-	destination := testDBAtPath(t, filepath.Join(dir, "destination.db"), "destination archive")
-	defer destination.Close()
-	copied, err := destination.CopyOrphanedDataFrom(t.Context(), sourcePath)
-	require.NoError(t, err)
-	assert.Equal(t, 1, copied)
-	assertSessionState(t, destination, "session", false, true)
-	active, err := destination.GetSession(t.Context(), "session")
-	require.NoError(t, err)
-	assert.NotNil(t, active)
-}
-
 func TestSessionPushEnumerationKeepsSourceStateLocal(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -171,31 +145,6 @@ func TestSessionPushEnumerationKeepsSourceStateLocal(t *testing.T) {
 	require.Len(t, sessions, 1)
 	require.NotNil(t, sessions[0].SourceMissingAt)
 	assert.Nil(t, sessions[0].DeletionCause)
-}
-
-func TestRebuildMetadataDoesNotRehideReappearedSource(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	sourcePath := filepath.Join(dir, "source.db")
-	physicalPath := filepath.Join(dir, "session.jsonl")
-	source := testDBAtPath(t, sourcePath, "source archive")
-	insertSessionWithSourcePath(t, source, "session", "claude", physicalPath)
-	baselineSessionSource(t, source, defaultMachine, "claude", physicalPath)
-	changed, err := source.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "session", physicalPath,
-	)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.NoError(t, source.Close())
-
-	destination := testDBAtPath(t, filepath.Join(dir, "destination.db"), "destination archive")
-	defer destination.Close()
-	insertSessionWithSourcePath(t, destination, "session", "claude", physicalPath)
-	require.NoError(t, destination.CopySessionMetadataFrom(t.Context(), sourcePath))
-	assertSessionState(t, destination, "session", false, false)
-	active, err := destination.GetSession(t.Context(), "session")
-	require.NoError(t, err)
-	assert.NotNil(t, active)
 }
 
 func assertSessionState(

@@ -2391,7 +2391,7 @@ func TestListRecallEntryTextCandidatesOrdersByLexicalRank(t *testing.T) {
 
 func TestRecallQueryTermsRetainsShortCriticalUITerms(t *testing.T) {
 	t.Parallel()
-	got := recallQueryTerms(
+	got := RecallQueryTerms(
 		`I am working with our internal ops portal. On the Incidents list page, ` +
 			`when I open the "Filters" dropdown, which filter option labels ` +
 			`contain the substring "Incident"? The answer should be one or ` +
@@ -2409,7 +2409,7 @@ func TestRecallQueryTermsRetainsShortCriticalUITerms(t *testing.T) {
 
 func TestRecallQueryTermsDropsQuestionBoilerplate(t *testing.T) {
 	t.Parallel()
-	got := recallQueryTerms(
+	got := RecallQueryTerms(
 		`My teammate asked me to rebalance workload between several services by ` +
 			`reassigning jobs with a specific tag. Which two modules does our ` +
 			`workflow typically use to accomplish this task?`,
@@ -3108,15 +3108,15 @@ func TestVacuumPreservesRecallEntriesFTSSearchable(t *testing.T) {
 	require.NoError(t, err, "delete earlier entries")
 
 	q := RecallQuery{Text: "heliotrope"}
-	terms := recallQueryTerms(q.Text)
+	terms := RecallQueryTerms(q.Text)
 
-	pre, err := d.listRecallFTSCandidates(ctx, q, terms)
+	pre, err := d.ListRecallFTSCandidates(ctx, q, terms)
 	require.NoError(t, err, "fts5 search before vacuum")
 	require.Len(t, pre, 1, "fts join finds survivor before vacuum")
 
 	require.NoError(t, d.Vacuum(ctx), "vacuum")
 
-	post, err := d.listRecallFTSCandidates(ctx, q, terms)
+	post, err := d.ListRecallFTSCandidates(ctx, q, terms)
 	require.NoError(t, err, "fts5 search after vacuum")
 	require.Len(t, post, 1, "fts join still finds survivor after vacuum")
 	assert.Equal(t, "m3", post[0].ID)

@@ -10,7 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 )
@@ -78,7 +78,7 @@ func openServeDBWith(ctx context.Context, cfg config.Config, openArchive func(co
 }
 
 func requireNoPendingCompaction(path string) error {
-	pending, err := db.CompactRecoveryPending(path)
+	pending, err := rebuilddb.CompactRecoveryPending(path)
 	if err != nil {
 		return fmt.Errorf("checking archive compaction recovery: %w", err)
 	}

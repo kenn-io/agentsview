@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -65,9 +67,11 @@ func TestRemoteMachineOriginSurvivesDatabaseReplacement(t *testing.T) {
 		name string
 		copy func(context.Context, *db.DB, string) error
 	}{
-		{"full resync", func(ctx context.Context, d *db.DB, source string) error { return d.CopySyncStateFrom(ctx, source) }},
+		{"full resync", func(ctx context.Context, d *db.DB, source string) error {
+			return rebuilddb.New(d).CopySyncStateFrom(ctx, source)
+		}},
 		{"archive rebuild", func(ctx context.Context, d *db.DB, source string) error {
-			return d.CopyAttachedArchiveStateFrom(ctx, source)
+			return rebuilddb.New(d).CopyAttachedArchiveStateFrom(ctx, source)
 		}},
 	}
 	for _, tt := range tests {

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -82,7 +84,7 @@ func TestOldReadOnlyArchiveCanStillListFriction(t *testing.T) {
 	// Rebuilding from a source that predates the key preserves its finding and
 	// leaves it pending. Opening the source for writes also migrates in place.
 	copied := testDB(t)
-	n, err := copied.CopyOrphanedDataFrom(ctx, path)
+	n, err := rebuilddb.New(copied.DB).CopyOrphanedDataFrom(ctx, path)
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	upgraded, err := db.Open(ctx, path)
@@ -123,7 +125,7 @@ func TestFrictionErrorGroupsCountOnlyLiveCallCoordinates(t *testing.T) {
 	// An unchanged orphan copy preserves the versioned grouping key as well as
 	// the legacy finding; duplicate and orphaned positions never count.
 	restored := testDB(t)
-	_, err := restored.CopyOrphanedDataFrom(ctx, archive.Path())
+	_, err := rebuilddb.New(restored.DB).CopyOrphanedDataFrom(ctx, archive.Path())
 	require.NoError(t, err)
 	for _, d := range []*Friction{archive, restored} {
 		got, err := d.FrictionErrorGroups(ctx, "", 100)

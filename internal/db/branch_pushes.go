@@ -71,11 +71,11 @@ func refreshSessionBranchPushesTx(tx transactionQueries, id string, calls []comm
 	return nil
 }
 
-// restoreBranchPushLinksTx keeps lookup results and attempts from the attached old
+// RestoreBranchPushLinksTx keeps lookup results and attempts from the attached old
 // archive for each push evidence key (session, repo, branch, call time) that
 // the reparsed archive also holds, then refreshes the affected sessions.
-func restoreBranchPushLinksTx(ctx context.Context, tx *sql.Tx) error {
-	if !oldDBHasColumn(ctx, tx, "branch_pushes", "pr_links") {
+func RestoreBranchPushLinksTx(ctx context.Context, tx *sql.Tx) error {
+	if !OldDBHasColumn(ctx, tx, "branch_pushes", "pr_links") {
 		return nil
 	}
 	rows, err := tx.QueryContext(ctx, `UPDATE main.branch_pushes SET pr_links=o.pr_links,attempted_at=o.attempted_at
@@ -105,7 +105,7 @@ WHERE main.branch_pushes.session_id=COALESCE(mapped.target_id,o.session_id)
 		return err
 	}
 	for id := range ids {
-		if err := refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+		if err := RefreshSessionPromptPRLinksTx(ctx, ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 			return fmt.Errorf("refreshing restored push links: %w", err)
 		}
 	}
@@ -144,7 +144,7 @@ func (d *DB) SessionBranchPushPRLinks(ctx context.Context, id string) ([]PRLink,
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	links, err := branchPushPRLinksTx(contextTransaction{ctx: ctx, tx: tx}, id)
+	links, err := branchPushPRLinksTx(ContextTransaction{Ctx: ctx, Tx: tx}, id)
 	if err != nil {
 		return nil, err
 	}
@@ -268,10 +268,10 @@ func (d *DB) resolveBranchPushGroup(ctx context.Context, repo, branch string, pe
 				changed, err = result.RowsAffected()
 			}
 			if err == nil && changed > 0 {
-				err = refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, p.id)
+				err = RefreshSessionPromptPRLinksTx(ctx, ContextTransaction{Ctx: ctx, Tx: tx}, p.id)
 			}
 			if err == nil && changed > 0 && len(links) > 0 {
-				err = enqueueArtifactExportTx(contextTransaction{ctx: ctx, tx: tx}, p.id)
+				err = enqueueArtifactExportTx(ContextTransaction{Ctx: ctx, Tx: tx}, p.id)
 			}
 		}
 		if err != nil {

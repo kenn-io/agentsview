@@ -29,6 +29,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/insight"
 	"go.kenn.io/agentsview/internal/parser"
@@ -1629,8 +1630,8 @@ func newForegroundCompactRunner(
 	engine *sync.Engine, database *archivedb.DB,
 ) server.LocalCompactRunner {
 	return func(
-		ctx context.Context, options db.CompactOptions,
-	) (db.CompactResult, error) {
+		ctx context.Context, options rebuilddb.CompactOptions,
+	) (rebuilddb.CompactResult, error) {
 		options.RunExclusive = engine.TryRunExclusive
 		return database.Compact(ctx, options)
 	}
@@ -2263,7 +2264,7 @@ func openWriteDBWith(
 	// Only the canonical archive under the write lock runs this: derived
 	// databases (resync temps, isolated imports) must not interpret the
 	// archive's recovery manifest.
-	if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+	if err := rebuilddb.RecoverCompactManifest(cfg.DBPath); err != nil {
 		_ = lock.Close()
 		return nil, nil, fmt.Errorf(
 			"recovering interrupted archive compaction: %w", err,

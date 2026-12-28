@@ -821,7 +821,7 @@ func TestDaemonOpenBuildsIndexesForEmptyArchive(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 	assert.True(t, d.hasSubstringIndex(t.Context(), d.Reader()))
-	if simpleFTSRuntimeConfig.available() {
+	if SimpleFTSRuntimeConfig.Available() {
 		assert.True(t, d.HasCJKFTS(t.Context()))
 	}
 	assert.False(t, d.searchIndexRepairPending.Load())
@@ -829,7 +829,7 @@ func TestDaemonOpenBuildsIndexesForEmptyArchive(t *testing.T) {
 	requireSubstringIndexIntact(t, d)
 	assert.Len(t, substringHits(t, d, ContentSearchFilter{Pattern: "needleexample", Limit: 50}), 1)
 	require.NoError(t, d.RepairMessageFTS(t.Context()))
-	if simpleFTSRuntimeConfig.available() {
+	if SimpleFTSRuntimeConfig.Available() {
 		page, err := d.SearchContent(t.Context(), ContentSearchFilter{Pattern: "中文搜索", Mode: "fts", Sources: []string{"messages"}, Limit: 20})
 		require.NoError(t, err)
 		assert.Len(t, page.Matches, 1)
@@ -1659,7 +1659,7 @@ func TestToolSubstringScopedUpgrade(t *testing.T) {
 	_, err := d.Writer().ExecContext(ctx, "UPDATE sessions SET agent='codex', data_version=169 WHERE id='s'")
 	require.NoError(t, err)
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 169); err != nil {
+		if err := WriteUserVersion(ctx, tx, 169); err != nil {
 			return err
 		}
 		return advanceDataVersion(ctx, tx, 170)
@@ -1703,7 +1703,7 @@ func TestToolSubstringUpgradeRetry(t *testing.T) {
 			_, err := d.Writer().ExecContext(ctx, `INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index) VALUES('s',0,'','stdout','success','needle',6,0)`)
 			require.NoError(t, err)
 			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-				if err := writeUserVersion(ctx, tx, 193); err != nil {
+				if err := WriteUserVersion(ctx, tx, 193); err != nil {
 					return err
 				}
 				return advanceDataVersion(ctx, tx, 194)
@@ -1764,7 +1764,7 @@ func TestToolSubstringDeferredUpgradeResumesBatch(t *testing.T) {
 	seedToolSubstringRows(t, d, "needle input", "needle result", "needle event")
 	dropToolSubstringIndexForTest(t, d)
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 193); err != nil {
+		if err := WriteUserVersion(ctx, tx, 193); err != nil {
 			return err
 		}
 		return advanceDataVersion(ctx, tx, 194)

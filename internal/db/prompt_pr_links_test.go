@@ -71,13 +71,13 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 		s := Session{ID: "archived", Project: "project", Machine: "local", Agent: "chatgpt", PRLinks: []PRLink{link}}
 		require.NoError(t, d.UpsertSession(t.Context(), s))
 		require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(t.Context(), artifactSessionQueueTriggerDropsSQL); err != nil {
+			if _, err := tx.ExecContext(t.Context(), ArtifactSessionQueueTriggerDropsSQL); err != nil {
 				return err
 			}
 			if _, err := tx.ExecContext(t.Context(), `ALTER TABLE sessions DROP COLUMN structured_pr_links`); err != nil {
 				return err
 			}
-			return writeUserVersion(t.Context(), tx, promptPRLinksDataVersion-1)
+			return WriteUserVersion(t.Context(), tx, PromptPRLinksDataVersion-1)
 		}))
 		require.NoError(t, d.Close())
 		d, err = OpenIsolated(t.Context(), path)
@@ -106,7 +106,7 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 		require.NoError(t, d.UpsertSession(t.Context(), s))
 		require.NoError(t, d.ReplaceSessionMessages(t.Context(), s.ID, []Message{{SessionID: s.ID, Role: "user", Content: "review " + prompt.URL}}))
 		require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-			if err := writeUserVersion(t.Context(), tx, promptPRLinksDataVersion-1); err != nil {
+			if err := WriteUserVersion(t.Context(), tx, PromptPRLinksDataVersion-1); err != nil {
 				return err
 			}
 			// A version 183 binary writes pr_links and knows no structured column.
@@ -193,7 +193,7 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 					); err != nil {
 						return err
 					}
-					return writeUserVersion(ctx, tx, DataVersion)
+					return WriteUserVersion(ctx, tx, DataVersion)
 				}))
 
 				existingFilter, err := ParsePRFilter("owner/repo#2")
@@ -210,7 +210,7 @@ func TestPromptPRLinksArchiveUpgrade(t *testing.T) {
 					d, err = OpenDaemonWithProgress(ctx, path, config.ArchiveContentFull, nil)
 					require.NoError(t, err)
 					assert.False(t, d.NeedsResync())
-					version, archiveOnly, err := readUserVersion(ctx, d.Reader())
+					version, archiveOnly, err := ReadUserVersion(ctx, d.Reader())
 					require.NoError(t, err)
 					assert.Equal(t, DataVersion, version)
 					assert.Equal(t, tc.archiveOnly, archiveOnly)
@@ -342,43 +342,6 @@ func TestPromptPRLinksMetadataUpsertPreservesLinks(t *testing.T) {
 	}
 }
 
-func TestPromptPRLinksUsageOrphanCopy(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(map[bool]string{false: "current", true: "legacy"}[legacy], func(t *testing.T) {
-			source := testDB(t)
-			link, ok := parser.NewPRLink("https://github.com/o/r/pull/1", "o/r", 1)
-			require.True(t, ok)
-			s := Session{ID: "orphan", Project: "project", Machine: "local", Agent: "claude", PRLinks: []PRLink{link}}
-			require.NoError(t, source.UpsertSession(t.Context(), s))
-			require.NoError(t, source.InsertMessages(t.Context(), []Message{{SessionID: s.ID, Role: "user", Content: "https://github.com/o/r/pull/2", HasOutputTokens: true, OutputTokens: 1}}))
-			if legacy {
-				require.NoError(t, source.Update(t.Context(), func(tx *sql.Tx) error {
-					if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=structured_pr_links`); err != nil {
-						return err
-					}
-					if _, err := tx.ExecContext(t.Context(), artifactSessionQueueTriggerDropsSQL); err != nil {
-						return err
-					}
-					if _, err := tx.ExecContext(t.Context(), `ALTER TABLE sessions DROP COLUMN structured_pr_links`); err != nil {
-						return err
-					}
-					return writeUserVersion(t.Context(), tx, promptPRLinksDataVersion-1)
-				}))
-			}
-			dest := testDB(t)
-			dest.SetArchiveContent(config.ArchiveContentUsage)
-			_, err := dest.CopyOrphanedDataFrom(t.Context(), source.Path())
-			require.NoError(t, err)
-			got, err := dest.GetSession(t.Context(), s.ID)
-			require.NoError(t, err)
-			assert.Equal(t, []PRLink{link}, got.PRLinks)
-			structured, err := dest.GetSessionStructuredPRLinks(t.Context(), s.ID)
-			require.NoError(t, err)
-			assert.Equal(t, []PRLink{link}, structured)
-		})
-	}
-}
-
 func TestPromptPRLinksStructuredChanges(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -405,39 +368,6 @@ func TestPromptPRLinksStructuredChanges(t *testing.T) {
 	assert.Empty(t, got.PRLinks)
 }
 
-func TestPromptPRLinksTrashedCopyRestore(t *testing.T) {
-	t.Parallel()
-	source := testDB(t)
-	link, ok := parser.NewPRLink("https://github.com/o/r/pull/1", "o/r", 1)
-	require.True(t, ok)
-	s := Session{ID: "trashed", Project: "project", Machine: "local", Agent: "claude", MessageCount: 1, PRLinks: []PRLink{link}}
-	require.NoError(t, source.UpsertSession(t.Context(), s))
-	require.NoError(t, source.InsertMessages(t.Context(), []Message{{SessionID: s.ID, Role: "user", Content: "Review https://github.com/o/r/pull/2", HasOutputTokens: true, OutputTokens: 1}}))
-	require.NoError(t, source.Update(t.Context(), func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=structured_pr_links WHERE id=?`, s.ID); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(t.Context(), artifactSessionQueueTriggerDropsSQL); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(t.Context(), `ALTER TABLE sessions DROP COLUMN structured_pr_links`); err != nil {
-			return err
-		}
-		return writeUserVersion(t.Context(), tx, promptPRLinksDataVersion-1)
-	}))
-	require.NoError(t, source.SoftDeleteSession(t.Context(), s.ID))
-	dest := testDB(t)
-	ids, err := dest.CopyTrashedDataFrom(t.Context(), source.Path())
-	require.NoError(t, err)
-	require.Equal(t, []string{s.ID}, ids)
-	got, err := dest.GetSessionFull(t.Context(), s.ID)
-	require.NoError(t, err)
-	require.NotNil(t, got)
-	require.Len(t, got.PRLinks, 2)
-	assert.Equal(t, link.URL, got.PRLinks[0].URL)
-	assert.Equal(t, "https://github.com/o/r/pull/2", got.PRLinks[1].URL)
-}
-
 func TestPromptPRLinksBackfillUsesDialogue(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "archive.db")
@@ -461,7 +391,7 @@ func TestPromptPRLinksBackfillUsesDialogue(t *testing.T) {
 		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=''`); err != nil {
 			return err
 		}
-		return writeUserVersion(t.Context(), tx, promptPRLinksDataVersion-1)
+		return WriteUserVersion(t.Context(), tx, PromptPRLinksDataVersion-1)
 	}))
 	clearArtifactExportQueue(t, d)
 	require.NoError(t, d.Close())
@@ -522,7 +452,7 @@ func TestToolPRLinksArchiveUpgrade(t *testing.T) {
 				if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=? WHERE id=?`, promptLinks, s.ID); err != nil {
 					return err
 				}
-				return writeUserVersion(t.Context(), tx, toolPRLinksDataVersion-1)
+				return WriteUserVersion(t.Context(), tx, toolPRLinksDataVersion-1)
 			}))
 			require.NoError(t, d.Close())
 			d, err = OpenIsolatedWithArchiveContent(t.Context(), path, config.ArchiveContentFull)
@@ -568,7 +498,7 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 		name        string
 		fromVersion int
 	}{
-		{name: "from pre-prompt version", fromVersion: promptPRLinksDataVersion - 1},
+		{name: "from pre-prompt version", fromVersion: PromptPRLinksDataVersion - 1},
 		{name: "from pre-tool version", fromVersion: toolPRLinksDataVersion - 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -611,7 +541,7 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 
 			const sentinelModified = "2020-01-01T00:00:00.000Z"
 			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-				if tc.fromVersion < promptPRLinksDataVersion {
+				if tc.fromVersion < PromptPRLinksDataVersion {
 					if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET structured_pr_links='', pr_links=? WHERE id=?`, EncodePRLinks([]PRLink{structuredLink}), promptSession.ID); err != nil {
 						return err
 					}
@@ -624,7 +554,7 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 				if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET local_modified_at=? WHERE id=?`, sentinelModified, plainSession.ID); err != nil {
 					return err
 				}
-				return writeUserVersion(t.Context(), tx, tc.fromVersion)
+				return WriteUserVersion(t.Context(), tx, tc.fromVersion)
 			}))
 			require.NoError(t, d.Close())
 			d = nil
@@ -658,7 +588,7 @@ func TestPRLinksDeferredDaemonBackfill(t *testing.T) {
 			gotPrompt, err := d.GetSession(t.Context(), promptSession.ID)
 			require.NoError(t, err)
 			wantPrompt := []string{structuredLink.URL}
-			if tc.fromVersion < promptPRLinksDataVersion {
+			if tc.fromVersion < PromptPRLinksDataVersion {
 				wantPrompt = append(wantPrompt, "https://github.com/example/repo/pull/2")
 			}
 			assert.Equal(t, wantPrompt, prLinkURLs(gotPrompt.PRLinks))
@@ -715,7 +645,7 @@ func TestPRLinksDeferredBackfillResumesAcrossBatches(t *testing.T) {
 		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=''`); err != nil {
 			return err
 		}
-		return writeUserVersion(t.Context(), tx, toolPRLinksDataVersion-1)
+		return WriteUserVersion(t.Context(), tx, toolPRLinksDataVersion-1)
 	}))
 	require.NoError(t, d.Close())
 	d = nil
@@ -812,7 +742,7 @@ func TestPRLinksBackfillUsageOnly(t *testing.T) {
 		if _, err := tx.ExecContext(t.Context(), `UPDATE sessions SET pr_links=''`); err != nil {
 			return err
 		}
-		return writeUserVersion(t.Context(), tx, promptPRLinksDataVersion-1)
+		return WriteUserVersion(t.Context(), tx, PromptPRLinksDataVersion-1)
 	}))
 	require.NoError(t, d.Close())
 
@@ -873,7 +803,7 @@ func TestPRLinksBackfillRecomputesCombinedShortFlagCommands(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM stats WHERE key=?`, prLinksBackfillStateKey); err != nil {
 			return err
 		}
-		return writeUserVersion(ctx, tx, DataVersion)
+		return WriteUserVersion(ctx, tx, DataVersion)
 	}))
 
 	require.NoError(t, d.Close())

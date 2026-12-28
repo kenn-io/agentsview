@@ -70,7 +70,7 @@ func TestDiscoverSimpleFTSRuntimeUnsupportedPlatformIsOptional(t *testing.T) {
 		filepath.Join(t.TempDir(), "agentsview"), "", "freebsd",
 	)
 	require.NoError(t, err)
-	assert.False(t, got.available())
+	assert.False(t, got.Available())
 
 	_, err = discoverSimpleFTSRuntimeFrom(
 		filepath.Join(t.TempDir(), "agentsview"), t.TempDir(), "freebsd",
@@ -89,7 +89,7 @@ func TestDiscoverSimpleFTSRuntimeExplicitDirIsValidated(t *testing.T) {
 
 func TestCJKFTSChineseSearch(t *testing.T) {
 	t.Parallel()
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
@@ -223,7 +223,7 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 		"SELECT CAST(value AS TEXT) FROM stats WHERE key = ?",
 		cjkFTSFingerprintStatsKey,
 	).Scan(&storedFingerprint))
-	assert.Equal(t, simpleFTSRuntimeConfig.fingerprint, storedFingerprint)
+	assert.Equal(t, SimpleFTSRuntimeConfig.fingerprint, storedFingerprint)
 
 	seedSearchSession(t, d, "before", "proj", [][2]string{{"user", "数据库迁移"}})
 	cancelWriterTransaction(t, d)
@@ -306,7 +306,7 @@ func TestCJKFTSChineseSearch(t *testing.T) {
 }
 
 func TestCJKFTSContentSnippetCentersOnMatch(t *testing.T) {
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	for _, tc := range []struct {
@@ -336,7 +336,7 @@ func TestCJKFTSContentSnippetCentersOnMatch(t *testing.T) {
 
 func TestCJKFTSTableCanBeDroppedWithoutExtension(t *testing.T) {
 	t.Parallel()
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	path := filepath.Join(t.TempDir(), "drop-without-extension.db")
@@ -352,7 +352,7 @@ func TestCJKFTSTableCanBeDroppedWithoutExtension(t *testing.T) {
 }
 
 func TestCJKFTSRebuildsAfterLegacyWriter(t *testing.T) {
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	path := filepath.Join(t.TempDir(), "legacy-writer.db")
@@ -425,7 +425,7 @@ func TestCJKFTSRebuildsAfterLegacyWriter(t *testing.T) {
 }
 
 func TestCJKFTSForeignFingerprintDefersMaintenance(t *testing.T) {
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	d := testDB(t)
@@ -502,7 +502,7 @@ func TestCJKFTSForeignFingerprintDefersMaintenance(t *testing.T) {
 
 func TestCJKFTSJiebaConfigurationSerializesWithQueries(t *testing.T) {
 	t.Parallel()
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	path := filepath.Join(t.TempDir(), "jieba-concurrency.db")
@@ -557,7 +557,7 @@ func TestCJKFTSJiebaConfigurationSerializesWithQueries(t *testing.T) {
 // Session upserts and no-op recall inserts must leave a healthy index usable.
 func TestCJKFTSSurvivesSessionResyncUpsert(t *testing.T) {
 	t.Parallel()
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	d := testDB(t)
@@ -573,7 +573,7 @@ func TestCJKFTSSurvivesSessionResyncUpsert(t *testing.T) {
 		s.UserMessageCount = 2
 	})
 	// Recall imports use this insert even when the session already exists.
-	require.NoError(t, d.insertSessionIfAbsent(t.Context(), Session{
+	require.NoError(t, d.InsertSessionIfAbsent(t.Context(), Session{
 		ID: "resync", Project: "proj", Machine: "recall-import", Agent: "claude",
 	}))
 
@@ -595,41 +595,8 @@ func TestCJKFTSSurvivesSessionResyncUpsert(t *testing.T) {
 	assert.Equal(t, "resync", page.Matches[0].SessionID)
 }
 
-// TestCJKFTSSurvivesCompaction pins that staged archive compaction keeps
-// the optional CJK index queryable. Compaction rebuilds the archive into a
-// candidate file through maintenance connections that do not load the
-// tokenizer sidecar, and then swaps that candidate in, so the index surviving
-// the round trip is worth holding still.
-func TestCJKFTSSurvivesCompaction(t *testing.T) {
-	t.Parallel()
-	if !simpleFTSRuntimeConfig.available() {
-		t.Skip("simple FTS5 runtime is not installed for this test process")
-	}
-	d := testDB(t)
-	seedSearchSession(t, d, "compact-cn", "proj", [][2]string{
-		{"user", "压缩之后中文索引必须继续可用。"},
-	})
-	require.True(t, d.HasCJKFTS(t.Context()), "CJK FTS live before compaction")
-
-	_, err := d.Compact(t.Context(), CompactOptions{
-		StagingDir: t.TempDir(),
-	})
-	require.NoError(t, err, "compaction must not fail on an archive with a CJK index")
-
-	assert.True(t, d.HasCJKFTS(t.Context()), "CJK FTS still live after compaction")
-	page, err := d.SearchContent(t.Context(), ContentSearchFilter{
-		Pattern: "中文索引",
-		Mode:    "fts",
-		Sources: []string{"messages"},
-		Limit:   20,
-	})
-	require.NoError(t, err)
-	require.NotEmpty(t, page.Matches, "Chinese search still returns after compaction")
-	assert.Equal(t, "compact-cn", page.Matches[0].SessionID)
-}
-
 func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	for _, state := range []string{"fingerprint", "ledger"} {
@@ -686,7 +653,7 @@ func TestDaemonOpenDefersCJKFTSRepair(t *testing.T) {
 			require.NoError(t, d.RepairMessageFTS(t.Context()))
 			assert.True(t, d.HasCJKFTS(t.Context()))
 			require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT value FROM stats WHERE key = ?", cjkFTSFingerprintStatsKey).Scan(&stored))
-			assert.Equal(t, simpleFTSRuntimeConfig.fingerprint, stored)
+			assert.Equal(t, SimpleFTSRuntimeConfig.fingerprint, stored)
 			got, err := d.SearchContent(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, want.Matches, got.Matches)

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const maxArtifactImportSessionPageSize = 128
+const MaxArtifactImportSessionPageSize = 128
 
 // ArtifactCheckpointSession is one exact checkpoint-map entry.
 type ArtifactCheckpointSession struct {
@@ -178,10 +178,10 @@ func (db *DB) stageArtifactCheckpointSessions(
 	if err := validateArtifactCheckpointLanding(landing); err != nil {
 		return err
 	}
-	if len(entries) > maxArtifactImportSessionPageSize {
+	if len(entries) > MaxArtifactImportSessionPageSize {
 		return fmt.Errorf(
 			"artifact checkpoint stage page exceeds %d rows",
-			maxArtifactImportSessionPageSize,
+			MaxArtifactImportSessionPageSize,
 		)
 	}
 	for _, entry := range entries {
@@ -377,10 +377,10 @@ func (db *DB) PendingArtifactCheckpointSessions(
 	if attemptGeneration < 1 {
 		return nil, errors.New("artifact checkpoint attempt generation must be positive")
 	}
-	if limit < 1 || limit > maxArtifactImportSessionPageSize {
+	if limit < 1 || limit > MaxArtifactImportSessionPageSize {
 		return nil, fmt.Errorf(
 			"artifact checkpoint session limit must be between 1 and %d",
-			maxArtifactImportSessionPageSize,
+			MaxArtifactImportSessionPageSize,
 		)
 	}
 	rows, err := db.Reader().QueryContext(ctx, `
@@ -678,10 +678,10 @@ func (db *DB) PruneArtifactCheckpointStages(
 	ctx context.Context,
 	limit int,
 ) (int, bool, error) {
-	if limit < 1 || limit > maxArtifactImportSessionPageSize {
+	if limit < 1 || limit > MaxArtifactImportSessionPageSize {
 		return 0, false, fmt.Errorf(
 			"artifact checkpoint prune limit must be between 1 and %d",
-			maxArtifactImportSessionPageSize,
+			MaxArtifactImportSessionPageSize,
 		)
 	}
 	db.Mu.Lock()

@@ -109,7 +109,7 @@ func (db *DB) EnsureProjectIdentityBackfillQueued(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	db.Mu.Lock()
@@ -277,7 +277,7 @@ func (db *DB) ApplyProjectIdentityBackfillBatch(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	db.Mu.Lock()
@@ -382,7 +382,7 @@ func (db *DB) AdvanceProjectIdentityBackfill(ctx context.Context) error {
 }
 
 func (db *DB) FailProjectIdentityBackfill(ctx context.Context, cause error) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	status, err := db.ProjectIdentityBackfillStatus(ctx)

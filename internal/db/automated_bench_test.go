@@ -28,13 +28,13 @@ func BenchmarkBackfillIsAutomatedUnchanged(b *testing.B) {
 			b.Run(fmt.Sprintf("sessions-%d/prompt-%d", sessions, promptBytes), func(b *testing.B) {
 				d := testDB(b)
 				seedAutomationAuditRows(b, d, sessions, promptBytes)
-				require.NoError(b, d.backfillIsAutomatedLocked(b.Context(), d.Writer()))
+				require.NoError(b, d.BackfillIsAutomatedLocked(b.Context(), d.Writer()))
 				_, err := d.Writer().Exec(b.Context(), `ANALYZE`)
 				require.NoError(b, err)
 				b.ReportAllocs()
 				b.ResetTimer()
 				for range b.N {
-					require.NoError(b, d.backfillIsAutomatedLocked(b.Context(), d.Writer()))
+					require.NoError(b, d.BackfillIsAutomatedLocked(b.Context(), d.Writer()))
 				}
 			})
 		}

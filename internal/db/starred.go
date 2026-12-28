@@ -169,7 +169,7 @@ func projectScopeSQL(column string, projects, excludeProjects []string) (string,
 // BulkStarSessions stars multiple sessions in a single transaction.
 // Used for migrating localStorage stars to the database.
 func (db *DB) BulkStarSessions(ctx context.Context, sessionIDs []string) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if len(sessionIDs) == 0 {

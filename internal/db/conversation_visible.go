@@ -19,7 +19,7 @@ func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, digestAdde
 		return err
 	}
 	if digestAdded {
-		active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+		active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx})
 		if err != nil {
 			return err
 		}
@@ -28,7 +28,7 @@ func ensureConversationVisibleSchema(ctx context.Context, tx *sql.Tx, digestAdde
 				_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO archive_metadata(key, value) VALUES (?, '1')`, conversationVisibleBackfillPendingKey)
 				return err
 			}
-			if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
+			if err := RefreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
 				return err
 			}
 			return applyConversationPolicyGapsTx(ctx, tx, "1=1")
@@ -54,7 +54,7 @@ func drainPendingConversationVisibleBackfillTx(ctx context.Context, tx *sql.Tx, 
 	if err != nil || !pending {
 		return err
 	}
-	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
+	if err := RefreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
 		return err
 	}
 	if err := applyConversationPolicyGapsTx(ctx, tx, "1=1"); err != nil {
@@ -67,7 +67,7 @@ func drainPendingConversationVisibleBackfillTx(ctx context.Context, tx *sql.Tx, 
 const conversationVisibleCopyColumns = `,visible_digest,visible_text_bytes,visible_gap`
 
 func conversationCopySelect(ctx context.Context, tx *sql.Tx) string {
-	if oldDBHasColumn(ctx, tx, "conversation_messages", "visible_digest") {
+	if OldDBHasColumn(ctx, tx, "conversation_messages", "visible_digest") {
 		return conversationCopyColumns + conversationVisibleCopyColumns
 	}
 	return conversationCopyColumns + `,'',0,'visible_text_unavailable'`

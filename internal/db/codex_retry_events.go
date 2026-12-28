@@ -215,8 +215,8 @@ func (d *DB) SummarizeCodexRetryEvents(ctx context.Context, filter CodexRetryFil
 	return out, rows.Err()
 }
 
-func copyCodexRetryStateTx(ctx context.Context, tx *sql.Tx) error {
-	if !oldDBHasTable(ctx, tx, "codex_retry_events") {
+func CopyCodexRetryStateTx(ctx context.Context, tx *sql.Tx) error {
+	if !OldDBHasTable(ctx, tx, "codex_retry_events") {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `

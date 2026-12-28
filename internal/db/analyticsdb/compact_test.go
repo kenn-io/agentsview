@@ -5,7 +5,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
 
 func TestCompactKeepsGitCacheReadOnlyBetweenInstallAndCommit(t *testing.T) {
@@ -19,7 +19,7 @@ func TestCompactKeepsGitCacheReadOnlyBetweenInstallAndCommit(t *testing.T) {
 
 	var stats *SessionStats
 	var statsErr error
-	db.CompactTestHookAfterInstall = func() {
+	rebuilddb.CompactTestHookAfterInstall = func() {
 		require.True(t, database.WriterClosed(),
 			"the compaction barrier must remain active before commit")
 		require.NotNil(t, database.RawWriter(),
@@ -28,9 +28,9 @@ func TestCompactKeepsGitCacheReadOnlyBetweenInstallAndCommit(t *testing.T) {
 			Since: "28d", IncludeGitOutcomes: true,
 		})
 	}
-	defer func() { db.CompactTestHookAfterInstall = nil }()
+	defer func() { rebuilddb.CompactTestHookAfterInstall = nil }()
 
-	_, err := database.Compact(t.Context(), db.CompactOptions{
+	_, err := rebuilddb.New(database.DB).Compact(t.Context(), rebuilddb.CompactOptions{
 		StagingDir: t.TempDir(),
 	})
 	require.NoError(t, err)

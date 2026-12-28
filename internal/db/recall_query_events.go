@@ -54,7 +54,7 @@ func (db *DB) RecordRecallQueryEvent(
 	ctx context.Context,
 	event RecallQueryEvent,
 ) (string, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return "", err
 	}
 	if err := db.RequireDerivedTextStorage("recall query events"); err != nil {

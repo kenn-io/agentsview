@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	conversationChurnScanKey   = "conversation_churn_scan"
+	ConversationChurnScanKey   = "conversation_churn_scan"
 	conversationChurnRatio     = 10
 	conversationChurnPageLimit = 1_000
 	conversationChurnVersion   = 1
@@ -122,7 +122,7 @@ func (db *DB) saveConversationChurn(ctx context.Context, generation string, stat
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO archive_metadata(key, value) VALUES (?, ?)
-		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, conversationChurnScanKey, string(raw))
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`, ConversationChurnScanKey, string(raw))
 		return err
 	})
 }
@@ -171,7 +171,7 @@ func (db *DB) readConversationChurnState(ctx context.Context) (state conversatio
 		return
 	}
 	var raw string
-	err = tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, conversationChurnScanKey).Scan(&raw)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, ConversationChurnScanKey).Scan(&raw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return
 	}

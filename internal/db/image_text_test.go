@@ -95,7 +95,7 @@ func TestImageTextIndexRebuild(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.SaveImageText(ctx, RetainedToolResultImages(content)[0].SHA256, identity, "invoice 中文搜索", false))
 	t.Run("CJK reopen", func(t *testing.T) {
-		if !simpleFTSRuntimeConfig.available() {
+		if !SimpleFTSRuntimeConfig.Available() {
 			t.Skip("simple FTS runtime is not installed")
 		}
 		require.NoError(t, d.Close())
@@ -129,7 +129,7 @@ func TestImageTextIndexRebuild(t *testing.T) {
 	require.NoError(t, d.DropFTS(ctx))
 	require.NoError(t, d.RebuildFTS(ctx))
 	queries := []string{"invoice"}
-	if simpleFTSRuntimeConfig.available() {
+	if SimpleFTSRuntimeConfig.Available() {
 		queries = append(queries, "中文搜索")
 	}
 	for _, query := range queries {
@@ -352,33 +352,6 @@ func imageTextSharedAcrossSessionWrites(t *testing.T) {
 			require.Empty(t, pending)
 		})
 	}
-}
-
-func TestImageTextMigrationStrippingAndDeletion(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	d := testDB(t)
-	require.NoError(t, d.BackfillImageTextOccurrences(t.Context()))
-	insertSession(t, d, "image", "demo")
-	insertMessages(t, d, testImageMessage("image"))
-	images := RetainedToolResultImages(testInlineImageContent())
-	require.Len(t, images, 1)
-	identity, err := ocr.NewIdentity("test", "model", "revision")
-	require.NoError(t, err)
-	require.NoError(t, d.SaveImageText(ctx, images[0].SHA256, identity, "invoice", false))
-	_, err = d.MigrateToolImages(ctx, StripImagesFilter{}, realPut(t.TempDir()))
-	require.NoError(t, err)
-	page, err := d.Search(ctx, SearchFilter{Query: "invoice"})
-	require.NoError(t, err)
-	require.Len(t, page.Results, 1)
-	require.NoError(t, d.SoftDeleteSession(ctx, "image"))
-	var count int
-	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT count(*) FROM image_text_cache`).Scan(&count))
-	require.Equal(t, 1, count)
-	_, err = d.StripToolImages(ctx, StripImagesFilter{})
-	require.NoError(t, err)
-	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT count(*) FROM image_text_cache`).Scan(&count))
-	require.Zero(t, count)
 }
 
 func TestImageTextProcessorReplacement(t *testing.T) {

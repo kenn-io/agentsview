@@ -130,7 +130,7 @@ func TestOpenReadOnlyExistingDBDoesNotWrite(t *testing.T) {
 }
 
 // TestOpenReadOnlyReaderRefusesWritesAtSQLiteLevel pins the read-only
-// contract below the Go-level requireWritable guard: mattn/go-sqlite3 only
+// contract below the Go-level RequireWritable guard: mattn/go-sqlite3 only
 // honors mode=ro when the DSN carries a file: URI prefix, so a bare-path DSN
 // silently handed out writable reader handles. A write attempted directly on
 // the reader pool must fail inside SQLite itself.
@@ -472,46 +472,6 @@ func TestOpenReadOnlyAllowsMissingFTSTable(t *testing.T) {
 	require.NotNil(t, readonly)
 	defer readonly.Close()
 	assert.False(t, readonly.HasFTS(t.Context()))
-}
-
-func TestOpenReadOnlyCopyHelpersReturnErrReadOnly(t *testing.T) {
-	dir := t.TempDir()
-	srcPath := filepath.Join(dir, "source.db")
-	createClosedTestDB(t, srcPath, nil)
-
-	dstPath := filepath.Join(dir, "dest.db")
-	createClosedTestDB(t, dstPath, nil)
-	readonly := openReadOnlyTestDB(t, dstPath)
-
-	requireReadOnlyOp(t, "CopyInsightsFrom", func() error {
-		return readonly.CopyInsightsFrom(t.Context(), srcPath)
-	})
-	requireReadOnlyOp(t, "CopyOrphanedDataFrom", func() error {
-		_, err := readonly.CopyOrphanedDataFrom(t.Context(), srcPath)
-		return err
-	})
-	requireReadOnlyOp(t, "CopyTrashedDataFrom", func() error {
-		_, err := readonly.CopyTrashedDataFrom(t.Context(), srcPath)
-		return err
-	})
-	requireReadOnlyOp(t, "CopySyncStateFrom", func() error {
-		return readonly.CopySyncStateFrom(t.Context(), srcPath)
-	})
-	requireReadOnlyOp(t, "CopyExcludedSessionsFrom", func() error {
-		return readonly.CopyExcludedSessionsFrom(t.Context(), srcPath)
-	})
-	requireReadOnlyOp(t, "CopySessionMetadataFrom", func() error {
-		return readonly.CopySessionMetadataFrom(t.Context(), srcPath)
-	})
-	requireReadOnlyOp(t, "CopyWorktreeProjectMappingsFrom", func() error {
-		return readonly.CopyWorktreeProjectMappingsFrom(t.Context(), srcPath)
-	})
-	requireReadOnlyOp(t, "AssignSessionProject", func() error {
-		_, err := readonly.AssignSessionProject(
-			t.Context(), "session", "project",
-		)
-		return err
-	})
 }
 
 func TestOpenReadOnlyMissingDBFailsWithoutCreatingFiles(t *testing.T) {

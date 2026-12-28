@@ -74,8 +74,8 @@ const deferredMaintenanceStatsKey = "deferred_maintenance_v1"
 const (
 	walCheckpointThreshold  = 512 * 1024 * 1024
 	walCheckpointInterval   = 5 * time.Minute
-	walCheckpointAttempts   = 3
-	walCheckpointRetryDelay = 250 * time.Millisecond
+	WalCheckpointAttempts   = 3
+	WalCheckpointRetryDelay = 250 * time.Millisecond
 	sqliteCacheSizeKiB      = -8 * 1024
 	BulkReadSlots           = 3
 	quickReadReserve        = 2
@@ -348,7 +348,7 @@ type DB struct {
 	usageNotifyWork      func() (func(), bool)
 	// Mu serializes writes. Hold it while you use Writer.
 	Mu        sync.Mutex
-	compactMu sync.Mutex // serializes staged archive compactions
+	CompactMu sync.Mutex // serializes staged archive compactions
 	connMu    sync.RWMutex
 	readPause atomic.Pointer[chan struct{}] // non-nil while a live file swap pauses new readers
 	retired   []*sql.DB                     // old pools kept open for in-flight reads
@@ -369,7 +369,7 @@ type DB struct {
 	// The immutable configuration snapshot is separate from archive rules.
 	configuredWorktrees atomic.Pointer[configuredWorktreeMappings]
 	// Rebuilds reserve attached IDs before their session rows are restored.
-	archiveRebuildProvenance   atomic.Pointer[map[string]ArchiveSessionProvenance]
+	ArchiveRebuildProvenance   atomic.Pointer[map[string]ArchiveSessionProvenance]
 	messageFTSRepairPending    atomic.Bool
 	searchIndexRepairPending   atomic.Bool
 	toolSubstringRepairPending atomic.Bool
@@ -731,7 +731,7 @@ func (db *DB) Path() string {
 // ReadOnly reports whether this local SQLite store was opened read-only.
 func (db *DB) ReadOnly() bool { return db.readOnly }
 
-func (db *DB) requireWritable() error {
+func (db *DB) RequireWritable() error {
 	if db.readOnly {
 		return ErrReadOnly
 	}
@@ -1143,7 +1143,7 @@ func openFreshIsolated(ctx context.Context, path, writerDSN, readerDSN string) (
 	if err := d.EnsureProjectIdentityBackfillQueued(ctx); err != nil {
 		return closeOnError(fmt.Errorf("queueing project identity backfill: %w", err))
 	}
-	if err := d.setDataVersion(ctx); err != nil {
+	if err := d.SetDataVersion(ctx); err != nil {
 		return closeOnError(fmt.Errorf("setting data version: %w", err))
 	}
 	return d, nil
@@ -2169,7 +2169,7 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 func probeDatabaseConn(ctx context.Context,
 	conn *sql.DB, includeScoped bool,
 ) (schemaRepairNeeded, dataStale, fullRebuild, pendingScoped bool, err error) {
-	version, archiveOnly, err := readUserVersion(ctx, conn)
+	version, archiveOnly, err := ReadUserVersion(ctx, conn)
 	if err != nil {
 		return false, false, false, false, err
 	}
@@ -2180,7 +2180,7 @@ func probeDatabaseConn(ctx context.Context,
 		}
 	}
 
-	schema, err := needsSchemaRepair(ctx, conn)
+	schema, err := NeedsSchemaRepair(ctx, conn)
 	if err != nil {
 		return false, false, false, false, err
 	}
@@ -2208,10 +2208,10 @@ func probeDatabaseConn(ctx context.Context,
 	return false, countScoped || fullRebuild, fullRebuild, false, nil
 }
 
-// needsSchemaRepair probes for required legacy columns that may be missing in
+// NeedsSchemaRepair probes for required legacy columns that may be missing in
 // databases created by older releases. Open adds them before initializing
 // schema indexes, then triggers a non-destructive full resync.
-func needsSchemaRepair(ctx context.Context, conn *sql.DB) (bool, error) {
+func NeedsSchemaRepair(ctx context.Context, conn *sql.DB) (bool, error) {
 	for _, migration := range legacySchemaColumnMigrations() {
 		var count int
 		err := conn.QueryRowContext(ctx, fmt.Sprintf(
@@ -2232,7 +2232,7 @@ func needsSchemaRepair(ctx context.Context, conn *sql.DB) (bool, error) {
 	return false, nil
 }
 
-func readUserVersion(ctx context.Context, conn interface {
+func ReadUserVersion(ctx context.Context, conn interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 },
 ) (int, bool, error) {
@@ -2269,7 +2269,7 @@ func DecodeUserVersion(version int) (int, bool) {
 	return version, false
 }
 
-func writeUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
+func WriteUserVersion(ctx context.Context, tx *sql.Tx, version int) error {
 	var current int
 	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&current); err != nil {
 		return err
@@ -3302,10 +3302,10 @@ func republishPathEvidenceMigration(queryRow func(string, ...any) RowScanner, ex
 	return nil
 }
 
-// repairLegacySchemaBeforeInit adds legacy columns before schema initialization.
+// RepairLegacySchemaBeforeInit adds legacy columns before schema initialization.
 // The stale data marker is committed in the same transaction so a restart
 // cannot skip the required full resync.
-func repairLegacySchemaBeforeInit(ctx context.Context, w *WriteHandle, progress OpenProgressFunc) error {
+func RepairLegacySchemaBeforeInit(ctx context.Context, w *WriteHandle, progress OpenProgressFunc) error {
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("starting schema repair transaction: %w", err)
@@ -3324,11 +3324,11 @@ func repairLegacySchemaBeforeInit(ctx context.Context, w *WriteHandle, progress 
 	); err != nil {
 		return err
 	}
-	version, _, err := readUserVersion(ctx, tx)
+	version, _, err := ReadUserVersion(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("reading repaired archive version: %w", err)
 	}
-	if err := writeUserVersion(ctx, tx, min(version, fullRebuildDataVersion()-1)); err != nil {
+	if err := WriteUserVersion(ctx, tx, min(version, fullRebuildDataVersion()-1)); err != nil {
 		return fmt.Errorf("marking repaired archive stale: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -3337,7 +3337,7 @@ func repairLegacySchemaBeforeInit(ctx context.Context, w *WriteHandle, progress 
 	return nil
 }
 
-// artifactSessionQueueTriggerDropsSQL and artifactSessionQueueTriggerCreatesSQL
+// ArtifactSessionQueueTriggerDropsSQL and artifactSessionQueueTriggerCreatesSQL
 // together keep the three sessions-table triggers that populate
 // artifact_export_queue upgradable across releases. They are applied here
 // rather than in schema.sql because the CREATE bodies reference columns added
@@ -3356,7 +3356,7 @@ func repairLegacySchemaBeforeInit(ctx context.Context, w *WriteHandle, progress 
 // Every trigger additionally gates on the presence of an artifact origin
 // (pg_sync_state key artifact_origin_id) so that archives which have never
 // created or adopted an artifact origin never populate the export queue.
-const artifactSessionQueueTriggerDropsSQL = `
+const ArtifactSessionQueueTriggerDropsSQL = `
 DROP TRIGGER IF EXISTS artifact_sessions_insert_queue;
 DROP TRIGGER IF EXISTS artifact_sessions_update_queue;
 DROP TRIGGER IF EXISTS artifact_sessions_delete_queue;
@@ -3513,7 +3513,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := movePricingMetaLocked(ctx, w); err != nil {
 		return err
 	}
-	if _, err := w.ExecContext(ctx, artifactSessionQueueTriggerDropsSQL); err != nil {
+	if _, err := w.ExecContext(ctx, ArtifactSessionQueueTriggerDropsSQL); err != nil {
 		return fmt.Errorf("dropping artifact session queue triggers: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -3592,7 +3592,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	}
 	if !deferWork {
 		progress.report("Backfilling database metadata")
-		if err := db.backfillIsAutomatedLocked(ctx, w); err != nil {
+		if err := db.BackfillIsAutomatedLocked(ctx, w); err != nil {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
@@ -4230,7 +4230,7 @@ func (db *DB) scrubProjectIdentityGitRemoteCredentialsLocked(ctx context.Context
 		  )`); err != nil {
 		return fmt.Errorf("removing stale project identity root fallbacks: %w", err)
 	}
-	if err := scrubProjectIdentityGitRemoteCredentialsTx(
+	if err := ScrubProjectIdentityGitRemoteCredentialsTx(
 		ctx, tx,
 	); err != nil {
 		return err
@@ -4448,10 +4448,10 @@ func tableHasRowsLocked(ctx context.Context, w *WriteHandle, table string) (bool
 
 const clearAutomationAuditSQL = `UPDATE sessions SET automation_audit = 0 WHERE automation_audit = 1`
 
-// backfillIsAutomatedLocked audits stale sessions, or all sessions when the
+// BackfillIsAutomatedLocked audits stale sessions, or all sessions when the
 // classifier changes. The writer is exclusively owned during the audit, and
 // interrupted audits leave stale rows for retry.
-func (db *DB) backfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) error {
+func (db *DB) BackfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) error {
 	current := ClassifierHash()
 	var stored string
 	err := w.QueryRow(ctx,
@@ -4559,7 +4559,7 @@ func backfillToolCallReadFilePathsLocked(ctx context.Context, w *WriteHandle) er
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := repairReadPathsTx(ctx, tx, ""); err != nil {
+	if err := RepairReadPathsTx(ctx, tx, ""); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO stats (key, value) VALUES (?, 1)
@@ -4575,7 +4575,7 @@ func backfillToolCallReadFilePathsLocked(ctx context.Context, w *WriteHandle) er
 // A replacement archive runs migrations before it has any sessions. Repair
 // each batch of preserved sessions in its copy transaction, independently
 // of the archive-wide completion marker.
-func repairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
+func RepairReadPathsTx(ctx context.Context, tx *sql.Tx, tempIDsTable string) error {
 	var scope string
 	if tempIDsTable != "" {
 		scope = " AND session_id IN (SELECT id FROM " + tempIDsTable + ")"
@@ -4706,7 +4706,7 @@ func (db *DB) ForceBackfillIsAutomated(ctx context.Context) error {
 			"clearing classifier hash: %w", err,
 		)
 	}
-	return db.backfillIsAutomatedLocked(ctx, w)
+	return db.BackfillIsAutomatedLocked(ctx, w)
 }
 
 func batchUpdateAutomated(ctx context.Context,
@@ -5469,7 +5469,7 @@ func openAndInitDSN(
 			return nil, err
 		}
 		db.Mu.Lock()
-		err = repairLegacySchemaBeforeInit(ctx, db.Writer(), progress)
+		err = RepairLegacySchemaBeforeInit(ctx, db.Writer(), progress)
 		db.Mu.Unlock()
 		if err != nil {
 			_ = db.CloseContext(ctx)
@@ -5498,7 +5498,7 @@ func openAndInitDSN(
 		return nil, fmt.Errorf("initializing schema: %w", err)
 	}
 	if options.backgroundMaintenance {
-		db.startWALCheckpointLoop()
+		db.StartWALCheckpointLoop()
 	}
 	return db, nil
 }
@@ -5533,8 +5533,8 @@ func (db *DB) CheckpointWALTruncateWithRetry(ctx context.Context) error {
 			err = backoff.Permanent(err)
 		}
 		return struct{}{}, err
-	}, backoff.WithBackOff(backoff.NewConstantBackOff(walCheckpointRetryDelay)),
-		backoff.WithMaxTries(walCheckpointAttempts), backoff.WithMaxElapsedTime(0))
+	}, backoff.WithBackOff(backoff.NewConstantBackOff(WalCheckpointRetryDelay)),
+		backoff.WithMaxTries(WalCheckpointAttempts), backoff.WithMaxElapsedTime(0))
 	if err == nil {
 		return nil
 	}
@@ -5561,7 +5561,7 @@ func (db *DB) MaybeCheckpointLargeWAL(ctx context.Context) (bool, error) {
 	return true, db.CheckpointWALTruncate(ctx)
 }
 
-func (db *DB) startWALCheckpointLoop() {
+func (db *DB) StartWALCheckpointLoop() {
 	db.checkpointMu.Lock()
 	defer db.checkpointMu.Unlock()
 	if db.checkpointStop != nil {
@@ -5837,7 +5837,7 @@ func (db *DB) HasFTS(ctx context.Context) bool {
 // HasCJKFTS reports whether the optional simple-tokenized message index is
 // loaded and queryable on this database connection.
 func (db *DB) HasCJKFTS(ctx context.Context) (available bool) {
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		return false
 	}
 	defer func() {
@@ -5852,7 +5852,7 @@ func (db *DB) HasCJKFTS(ctx context.Context) (available bool) {
 		"SELECT CAST(value AS TEXT) FROM stats WHERE key = ?",
 		cjkFTSFingerprintStatsKey,
 	).Scan(&storedFingerprint); err != nil ||
-		storedFingerprint != simpleFTSRuntimeConfig.fingerprint {
+		storedFingerprint != SimpleFTSRuntimeConfig.fingerprint {
 		return false
 	}
 	var hasPendingSessions bool
@@ -5869,7 +5869,7 @@ func (db *DB) HasCJKFTS(ctx context.Context) (available bool) {
 	return err == nil
 }
 
-func (db *DB) setDataVersion(ctx context.Context) error {
+func (db *DB) SetDataVersion(ctx context.Context) error {
 	return db.setDataVersionWithOptions(ctx, false)
 }
 
@@ -6082,11 +6082,11 @@ func SetCloseDrainTimeoutForTest(d time.Duration) (restore func()) {
 	return func() { closeDrainTimeout = prev }
 }
 
-// PauseReadsLocked holds new ReadHandle queries until reopenLockedWithBarrier
+// PauseReadsLocked holds new ReadHandle queries until ReopenLockedWithBarrier
 // installs a fresh reader pool or the returned resume function runs. The caller
 // must hold db.Mu for the entire paused interval so no other db.Mu-holding
 // method can block on paused reads and deadlock Reopen. In-flight queries that
-// already leased a connection keep running and drain in closeConnectionsLocked.
+// already leased a connection keep running and drain in CloseConnectionsLocked.
 func (db *DB) PauseReadsLocked() func() {
 	ch := make(chan struct{})
 	db.connMu.Lock()
@@ -6103,7 +6103,7 @@ func (db *DB) PauseReadsLocked() func() {
 	})
 }
 
-func (db *DB) clearReadPause() {
+func (db *DB) ClearReadPause() {
 	db.connMu.Lock()
 	if prev := db.readPause.Swap(nil); prev != nil {
 		close(*prev)
@@ -6120,7 +6120,7 @@ type ArchiveSwap struct {
 
 // Close closes and drains both connection pools while db.Mu is held.
 func (s *ArchiveSwap) Close(ctx context.Context) error {
-	return s.db.closeConnectionsLocked(ctx)
+	return s.db.CloseConnectionsLocked(ctx)
 }
 
 // Reopen reopens both connection pools and wakes paused readers while db.Mu is
@@ -6129,7 +6129,7 @@ func (s *ArchiveSwap) Reopen() error {
 	if err := s.db.reopenLocked(); err != nil {
 		return err
 	}
-	s.db.startWALCheckpointLoop()
+	s.db.StartWALCheckpointLoop()
 	s.reopened = true
 	return nil
 }
@@ -6185,14 +6185,14 @@ func (db *DB) CloseConnections(ctx context.Context) error {
 	db.stopWALCheckpointLoop()
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
-	return db.closeConnectionsLocked(ctx)
+	return db.CloseConnectionsLocked(ctx)
 }
 
-// closeConnectionsLocked closes both connection pools without acquiring
+// CloseConnectionsLocked closes both connection pools without acquiring
 // db.Mu. The caller must hold db.Mu for the whole close-and-drain interval.
 // Keeping that lock held is important for staged database replacement: no
 // writer can reopen a fresh pool between the close and the file swap.
-func (db *DB) closeConnectionsLocked(ctx context.Context) error {
+func (db *DB) CloseConnectionsLocked(ctx context.Context) error {
 	db.cancelHeldFills()
 	db.connMu.Lock()
 
@@ -6331,7 +6331,7 @@ func (db *DB) Reopen() error {
 		db.Mu.Unlock()
 		return err
 	}
-	db.startWALCheckpointLoop()
+	db.StartWALCheckpointLoop()
 	db.Mu.Unlock()
 	return db.finishReopen()
 }
@@ -6347,21 +6347,21 @@ func (db *DB) finishReopen() error {
 	if err := db.UsageCache.RetireExcept(databaseID); err != nil {
 		return fmt.Errorf("retiring old usage cache generation: %w", err)
 	}
-	return db.restartUsageCacheBackfillIfEnabled()
+	return db.RestartUsageCacheBackfillIfEnabled()
 }
 
 // reopenLocked performs the reopen while db.Mu is already
 // held. New connections are opened before closing old ones
 // so the struct never points at closed handles on failure.
 func (db *DB) reopenLocked() error {
-	return db.reopenLockedWithBarrier(false)
+	return db.ReopenLockedWithBarrier(false)
 }
 
-// reopenLockedWithBarrier reopens both pools and leaves writerClosed in the
+// ReopenLockedWithBarrier reopens both pools and leaves writerClosed in the
 // requested state. Staged compaction reopens the installed archive with the
 // barrier kept up so no write can land before the replacement commits; every
 // other caller clears the barrier.
-func (db *DB) reopenLockedWithBarrier(keepWriterBarrier bool) error {
+func (db *DB) ReopenLockedWithBarrier(keepWriterBarrier bool) error {
 	writer := openArchiveWriter(db.path)
 	if err := installCJKFTSTriggers(writer, db.searchIndexRepairPending.Load()); err != nil {
 		writer.Close()
@@ -6506,7 +6506,7 @@ func (db *DB) ReopenWriter() error {
 			log.Printf("warning: closing stale writer pool: %v", err)
 		}
 	}
-	db.startWALCheckpointLoop()
+	db.StartWALCheckpointLoop()
 	return nil
 }
 

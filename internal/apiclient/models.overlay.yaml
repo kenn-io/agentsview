@@ -20,10 +20,10 @@ actions:
         name: activity
   - target: $.components.schemas.DbCompactResult
     update:
-      x-go-type: db.CompactResult
+      x-go-type: rebuilddb.CompactResult
       x-go-type-import:
-        path: go.kenn.io/agentsview/internal/db
-        name: db
+        path: go.kenn.io/agentsview/internal/db/rebuilddb
+        name: rebuilddb
   - target: $.components.schemas.DbFrictionErrorGroup
     update:
       x-go-type: frictiondb.FrictionErrorGroup

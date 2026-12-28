@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
@@ -18,7 +19,7 @@ func TestForegroundCompactRunnerResultAndBusy(t *testing.T) {
 	defer engine.Close()
 
 	result, err := newForegroundCompactRunner(engine, database)(
-		t.Context(), db.CompactOptions{StagingDir: t.TempDir()},
+		t.Context(), rebuilddb.CompactOptions{StagingDir: t.TempDir()},
 	)
 	require.NoError(t, err)
 	require.Positive(t, result.Before.DatabaseBytes)
@@ -28,7 +29,7 @@ func TestForegroundCompactRunnerResultAndBusy(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- engine.TryRunExclusive(func() error { close(started); <-release; return nil }) }()
 	<-started
-	_, err = newForegroundCompactRunner(engine, database)(t.Context(), db.CompactOptions{StagingDir: t.TempDir()})
+	_, err = newForegroundCompactRunner(engine, database)(t.Context(), rebuilddb.CompactOptions{StagingDir: t.TempDir()})
 	close(release)
 	require.NoError(t, <-done)
 	require.ErrorIs(t, err, syncpkg.ErrSyncInProgress)

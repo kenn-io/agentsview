@@ -74,26 +74,6 @@ func TestExactObservationVerifiesMatchingStoredRoot(t *testing.T) {
 	}
 }
 
-func TestOriginMetadataClearsChangedPathEvidence(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	s := Session{ID: "devbox~source", Project: "project", Machine: "devbox", Agent: "codex", Cwd: "/old"}
-	obs := export.ProjectIdentityObservation{SessionID: s.ID, Project: s.Project, Machine: s.Machine, RootPath: s.Cwd, PathExact: true, ObservedAt: time.Now()}
-	require.NoError(t, d.UpsertSessionWithProjectIdentity(ctx, s, obs, s.Project))
-	applied, err := d.ApplyRemoteOriginMetadata(ctx, "devbox", RemoteOriginMetadataSnapshot{
-		Available: true, DatabaseID: "source", Revision: 1, Full: true,
-		Sessions: []RemoteOriginSessionIdentity{{SessionID: "source", Project: "project", RootPath: "/new", RepositoryPath: "/new"}},
-	}, true)
-	require.NoError(t, err)
-	require.Equal(t, 1, applied)
-	var root string
-	var exact bool
-	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT root_path, path_exact FROM session_project_identity_snapshots WHERE session_id = ?`, s.ID).Scan(&root, &exact))
-	require.Equal(t, "/new", root)
-	require.False(t, exact)
-}
-
 func TestRecordedCwdDoesNotVerifyCheckoutPaths(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()

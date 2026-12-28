@@ -144,7 +144,7 @@ func remoteSkippedFileWithinAnyRoot(path string, roots map[string]struct{}) bool
 // ClearRemoteSkippedFiles removes all skip cache entries for the given host.
 // Entries for other hosts are not affected.
 func (db *DB) ClearRemoteSkippedFiles(ctx context.Context, host string) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 
@@ -216,7 +216,7 @@ func (db *DB) ApplyRemoteSkippedFileChanges(ctx context.Context,
 	deletes []string,
 	upserts map[string]int64,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if len(deletes) == 0 && len(upserts) == 0 {

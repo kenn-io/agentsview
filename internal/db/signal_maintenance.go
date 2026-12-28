@@ -448,7 +448,7 @@ func (q signalTxQuery) toolCallsByPositionChunk(
 			multiple = append(multiple, position)
 			index[position] = i
 			args = append(args, position.MessageOrdinal, position.CallIndex)
-			if err := ensureToolCallAgentStateTx(ctx, q.tx, q.sessionID, position); err != nil {
+			if err := EnsureToolCallAgentStateTx(ctx, q.tx, q.sessionID, position); err != nil {
 				return nil, err
 			}
 		}
@@ -643,7 +643,7 @@ func (db *DB) ReplaceSessionSignalsIfInputsMatch(ctx context.Context,
 		}
 	}
 
-	if err := replaceSecretFindingsTx(
+	if err := ReplaceSecretFindingsTx(
 		tx, sessionID, findings, update.SecretLeakCount,
 		update.SecretsRulesVersion,
 	); err != nil {
@@ -794,7 +794,7 @@ func applySignalDeltaTx(ctx context.Context,
 	addedDefinite := 0
 	for i := range d.InsertFindings {
 		f := &d.InsertFindings[i]
-		// Unlike replaceSecretFindingsTx (which overrides RulesVersion
+		// Unlike ReplaceSecretFindingsTx (which overrides RulesVersion
 		// with the caller's stamp), this path inserts f.RulesVersion
 		// verbatim. Default an un-stamped finding to the current definite
 		// version so it stays visible to current-version listings.

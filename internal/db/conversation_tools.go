@@ -96,7 +96,7 @@ func conversationToolJournalSQL(session string) string {
 // revision alone, and the rebuilt rows can carry a different classification,
 // or none, so no trigger would see the change.
 func journalConversationToolSessionTx(tx transactionQueries, sessionID string) error {
-	active, err := conversationExportActiveTx(tx)
+	active, err := ConversationExportActiveTx(tx)
 	if err != nil || !active {
 		return err
 	}
@@ -191,7 +191,7 @@ func ensureConversationToolSchema(ctx context.Context, tx *sql.Tx, deferBackfill
 	if deferBackfills {
 		return nil
 	}
-	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx})
 	if err != nil || !active {
 		return err
 	}

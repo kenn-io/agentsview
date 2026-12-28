@@ -384,7 +384,7 @@ func SanitizeSession(s *Session) ValidationStats {
 	// later correct it. The claim falls back to the parser-derived parent
 	// when that names another session, and is dropped otherwise;
 	// relationship_type stays intact so a real spawn edge can still link
-	// the row. This mirrors clearSelfParentedSessionsSQL.
+	// the row. This mirrors ClearSelfParentedSessionsSQL.
 	if s.ParserParentSessionID != nil && *s.ParserParentSessionID == s.ID {
 		s.ParserParentSessionID = nil
 	}
@@ -428,11 +428,11 @@ func sanitizeLengthTrackedString(
 	origLen := len(*p)
 	sanitizeStringField(p, stats)
 	if removed := origLen - len(*p); removed > 0 {
-		subtractRemovedBytes(length, removed)
+		SubtractRemovedBytes(length, removed)
 	}
 }
 
-func subtractRemovedBytes(length *int, removed int) {
+func SubtractRemovedBytes(length *int, removed int) {
 	*length -= removed
 	if *length < 0 {
 		*length = 0

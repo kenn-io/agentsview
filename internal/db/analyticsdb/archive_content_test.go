@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -34,11 +36,11 @@ func TestUsageOnlyPreservesModelMix(t *testing.T) {
 				destination = testDB(t)
 				destination.SetArchiveContent(config.ArchiveContentUsage)
 				copyData := func(ctx context.Context, sourcePath string) ([]string, error) {
-					return destination.CopyOrphanedDataFromExcluding(ctx, sourcePath, nil)
+					return rebuilddb.New(destination.DB).CopyOrphanedDataFromExcluding(ctx, sourcePath, nil)
 				}
 				if path == "trash copy" {
 					require.NoError(t, source.SoftDeleteSession(t.Context(), "usage-model"))
-					copyData = destination.CopyTrashedDataFrom
+					copyData = rebuilddb.New(destination.DB).CopyTrashedDataFrom
 				}
 				copied, err := copyData(t.Context(), source.Path())
 				require.NoError(t, err)

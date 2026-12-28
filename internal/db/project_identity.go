@@ -473,7 +473,7 @@ func (db *DB) GetOrCreateDatabaseID(ctx context.Context) (string, error) {
 	if !errors.Is(err, ErrDatabaseIDMissing) {
 		return "", err
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return "", ErrDatabaseIDMissing
 	}
 
@@ -548,7 +548,7 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 	if !errors.Is(err, ErrArchiveIDMissing) {
 		return "", err
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return "", ErrArchiveIDMissing
 	}
 
@@ -619,7 +619,7 @@ func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
 	if !errors.Is(err, ErrArchiveSaltMissing) {
 		return "", err
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return "", ErrArchiveSaltMissing
 	}
 
@@ -655,7 +655,7 @@ func (db *DB) GetOrCreateArchiveSalt(ctx context.Context) (string, error) {
 }
 
 func (db *DB) SetDatabaseIDForTest(ctx context.Context, id string) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if ctx == nil {
@@ -683,7 +683,7 @@ func (db *DB) SetDatabaseIDForTest(ctx context.Context, id string) error {
 }
 
 func (db *DB) SetArchiveIdentityForTest(ctx context.Context, id, salt string) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if ctx == nil {
@@ -758,13 +758,13 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProject(
 	snapshotProject string,
 	allowSnapshotProjectCorrection bool,
 ) (bool, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return false, err
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	obs, err := normalizeProjectIdentityObservation(obs)
+	obs, err := NormalizeProjectIdentityObservation(obs)
 	if err != nil {
 		return false, err
 	}
@@ -825,13 +825,13 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 	reviveSourceMissing bool,
 ) (sessionUpsertResult, error) {
 	s = db.sessionForStorage(s)
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return sessionUpsertResult{}, err
 	}
 	if strings.TrimSpace(s.ID) == "" {
 		return sessionUpsertResult{}, errors.New("session id is required")
 	}
-	normalized, err := normalizeProjectIdentityObservation(obs)
+	normalized, err := NormalizeProjectIdentityObservation(obs)
 	if err != nil {
 		return sessionUpsertResult{}, err
 	}
@@ -876,7 +876,7 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 		return sessionUpsertResult{}, err
 	}
 	if result.structuredPRLinksChanged && !db.UsageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
+		if err := RefreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}
 	}
@@ -922,7 +922,7 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 	allowSnapshotProjectCorrection bool,
 	recordedProject bool,
 ) (bool, error) {
-	normalized, err := normalizeProjectIdentityObservation(obs)
+	normalized, err := NormalizeProjectIdentityObservation(obs)
 	if err != nil {
 		return false, err
 	}
@@ -956,7 +956,7 @@ func (db *DB) upsertProjectIdentityObservationWithSnapshotProjectTxContext(
 		normalized.NormalizedRemote = ""
 		normalized.KeySource = ""
 		normalized.Key = ""
-		normalized, err = normalizeProjectIdentityObservation(normalized)
+		normalized, err = NormalizeProjectIdentityObservation(normalized)
 		if err != nil {
 			return false, err
 		}
@@ -1088,7 +1088,7 @@ func writeSessionProjectIdentitySnapshotExec(
 	}
 	snapshot := obs
 	snapshot.Project = snapshotProject
-	snapshot, err := normalizeProjectIdentityObservation(snapshot)
+	snapshot, err := NormalizeProjectIdentityObservation(snapshot)
 	if err != nil {
 		return err
 	}
@@ -1105,7 +1105,7 @@ func writeSessionProjectIdentitySnapshotExec(
 func (db *DB) RestoreSessionProjectsFromIdentitySnapshots(
 	ctx context.Context,
 ) (int, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return 0, err
 	}
 	if ctx == nil {
@@ -1201,7 +1201,7 @@ func (db *DB) RestoreSessionProjectsFromIdentitySnapshots(
 		)
 	}
 	for _, restore := range restores {
-		if err := reconcileSessionProjectIdentityAggregatesTx(
+		if err := ReconcileSessionProjectIdentityAggregatesTx(
 			ctx, tx, restore.sessionID,
 			[]string{restore.previousProject, restore.currentProject},
 		); err != nil {
@@ -1224,14 +1224,14 @@ func (r sessionUpsertResult) reconcileProjectIdentityTx(ctx context.Context, tx 
 		(observed == "" || observed == r.currentProject) {
 		return nil
 	}
-	return reconcileSessionProjectIdentityAggregatesTx(ctx, tx, s.ID,
+	return ReconcileSessionProjectIdentityAggregatesTx(ctx, tx, s.ID,
 		[]string{r.previousProject, s.Project, observed, r.currentProject})
 }
 
-// reconcileSessionProjectIdentityAggregatesTx republishes only the immutable
+// ReconcileSessionProjectIdentityAggregatesTx republishes only the immutable
 // evidence key carried by sessionID under the supplied current project labels.
 // Aggregate-only legacy evidence has no session snapshot and remains untouched.
-func reconcileSessionProjectIdentityAggregatesTx(
+func ReconcileSessionProjectIdentityAggregatesTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	sessionID string,
@@ -1249,12 +1249,12 @@ func reconcileSessionProjectIdentityAggregatesTx(
 	if err != nil {
 		return fmt.Errorf("reading session project identity key: %w", err)
 	}
-	return reconcileProjectIdentityAggregateKeyExec(
+	return ReconcileProjectIdentityAggregateKeyExec(
 		ctx, tx, machine, rootPath, gitRemote, projects,
 	)
 }
 
-func reconcileProjectIdentityAggregateKeyExec(
+func ReconcileProjectIdentityAggregateKeyExec(
 	ctx context.Context,
 	exec sqlContextExecer,
 	machine, rootPath, gitRemote string,
@@ -1479,7 +1479,7 @@ func upsertSessionProjectIdentitySnapshotExec(
 				existingGitBranch = obs.GitBranch
 			}
 			if existingGitBranch != "" {
-				if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
+				if _, err := SyncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
 					return err
 				}
 			}
@@ -1547,13 +1547,13 @@ func upsertSessionProjectIdentitySnapshotExec(
 		return fmt.Errorf("upserting session project identity snapshot: %w", err)
 	}
 	if strings.TrimSpace(obs.GitBranch) != "" {
-		if _, err := syncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
+		if _, err := SyncSessionGitBranchFromSnapshotTx(ctx, tx, obs.SessionID, sessionAgent); err != nil {
 			return err
 		}
 	}
 	if existingMachine != "" && obs.SourceRecorded && (existingRemote == "" || sourceOverridesCheckout) {
 		// Reconcile the old evidence across source and effective labels.
-		if err := reconcileProjectIdentityAggregateKeyExec(
+		if err := ReconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, existingMachine, existingRoot, existingRemote,
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
@@ -1565,14 +1565,14 @@ func upsertSessionProjectIdentitySnapshotExec(
 		// itself matches. When a nested child directory gains its own .git,
 		// sibling sessions in the parent repository must keep the parent remote.
 		if exactCheckout {
-			if err := reconcileSiblingCheckoutSnapshotsTx(
+			if err := ReconcileSiblingCheckoutSnapshotsTx(
 				ctx, tx, obs, existingMachine, existingRoot, existingRepoPath,
 				existingNormalizedRemote,
 			); err != nil {
 				return fmt.Errorf("reconciling sibling checkout snapshots: %w", err)
 			}
 		}
-		if err := reconcileProjectIdentityAggregateKeyExec(
+		if err := ReconcileProjectIdentityAggregateKeyExec(
 			ctx, tx, existingMachine, existingRoot, existingRemote,
 			[]string{existingProject, obs.Project, sessionProject},
 		); err != nil {
@@ -1613,10 +1613,10 @@ func resolveSessionGitBranchTx(
 	return strings.TrimSpace(fallbackBranch), nil
 }
 
-// syncSessionGitBranchFromSnapshotTx copies a non-empty snapshot git_branch
+// SyncSessionGitBranchFromSnapshotTx copies a non-empty snapshot git_branch
 // onto a blank sessions.git_branch for branchless providers and bumps
 // local_modified_at so replica push windows re-select the session.
-func syncSessionGitBranchFromSnapshotTx(ctx context.Context, tx *sql.Tx, sessionID, agent string) (bool, error) {
+func SyncSessionGitBranchFromSnapshotTx(ctx context.Context, tx *sql.Tx, sessionID, agent string) (bool, error) {
 	if strings.TrimSpace(sessionID) == "" || parser.ProviderSupportsGitBranch(parser.AgentType(agent)) {
 		return false, nil
 	}
@@ -1662,11 +1662,11 @@ func recordPreservedEvidenceExec(
 	return nil
 }
 
-// reconcileSiblingCheckoutSnapshotsTx updates other non-recorded session
+// ReconcileSiblingCheckoutSnapshotsTx updates other non-recorded session
 // snapshots on the same verified checkout when a live remote change is
 // observed, keeping aggregate evidence and stored touches consistent across
 // sessions sharing that checkout.
-func reconcileSiblingCheckoutSnapshotsTx(
+func ReconcileSiblingCheckoutSnapshotsTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	obs export.ProjectIdentityObservation,
@@ -1738,10 +1738,10 @@ func reconcileSiblingCheckoutSnapshotsTx(
 			return fmt.Errorf("updating sibling checkout snapshot %s: %w", sib.sessionID, err)
 		}
 		projects := []string{sib.snapProject, sib.sessionProject}
-		if err := reconcileProjectIdentityAggregateKeyExec(ctx, tx, existingMachine, sib.rootPath, obs.GitRemote, projects); err != nil {
+		if err := ReconcileProjectIdentityAggregateKeyExec(ctx, tx, existingMachine, sib.rootPath, obs.GitRemote, projects); err != nil {
 			return err
 		}
-		if err := reconcileProjectIdentityAggregateKeyExec(ctx, tx, existingMachine, sib.rootPath, sib.oldRemote, projects); err != nil {
+		if err := ReconcileProjectIdentityAggregateKeyExec(ctx, tx, existingMachine, sib.rootPath, sib.oldRemote, projects); err != nil {
 			return err
 		}
 	}
@@ -1841,7 +1841,7 @@ func upsertProjectIdentityObservationExecExcludingRemote(
 	return nil
 }
 
-func normalizeProjectIdentityObservation(
+func NormalizeProjectIdentityObservation(
 	obs export.ProjectIdentityObservation,
 ) (export.ProjectIdentityObservation, error) {
 	obs.Project = strings.TrimSpace(obs.Project)
@@ -1914,7 +1914,7 @@ func normalizeProjectIdentityObservation(
 	return obs, nil
 }
 
-func scrubProjectIdentityGitRemoteCredentialsTx(
+func ScrubProjectIdentityGitRemoteCredentialsTx(
 	ctx context.Context, tx *sql.Tx,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
@@ -1981,7 +1981,7 @@ func scrubProjectIdentityGitRemoteCredentialsTx(
 	for _, scrub := range pending {
 		obs := scrub.obs
 		obs = export.SanitizeStoredProjectIdentityObservation(obs)
-		normalized, err := normalizeProjectIdentityObservation(obs)
+		normalized, err := NormalizeProjectIdentityObservation(obs)
 		if err != nil {
 			return fmt.Errorf("normalizing project identity remote scrub: %w", err)
 		}

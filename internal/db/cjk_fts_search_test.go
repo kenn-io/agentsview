@@ -10,7 +10,7 @@ import (
 
 func TestCJKFTSRenderedTranscript(t *testing.T) {
 	t.Parallel()
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	d := testDB(t)
@@ -34,7 +34,7 @@ func TestCJKFTSRenderedTranscript(t *testing.T) {
 // real optional index. Chinese segmentation must not turn kana or Hangul terms
 // into unordered character matches.
 func TestCJKFTSJapaneseAndKoreanSearch(t *testing.T) {
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS5 runtime is not installed for this test process")
 	}
 	for _, tc := range []struct {

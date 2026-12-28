@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 
 	"github.com/stretchr/testify/assert"
@@ -44,7 +46,7 @@ func TestConversationVisibleUpgradeRetainsIdentity(t *testing.T) {
 	// has received a writable open with the newer binary.
 	destination := testDB(t)
 	require.NoError(t, destination.CopyArchiveIdentityFrom(t.Context(), path))
-	_, err = destination.CopyOrphanedDataFrom(t.Context(), path)
+	_, err = rebuilddb.New(destination.DB).CopyOrphanedDataFrom(t.Context(), path)
 	require.NoError(t, err)
 	copied, err := destination.ExportConversationChanges(t.Context(), db.ConversationExportOptions{TextMode: "visible"})
 	require.NoError(t, err)

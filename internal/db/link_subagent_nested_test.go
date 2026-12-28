@@ -1335,13 +1335,13 @@ func TestRepairQueuedSubagentParentsMigratesLegacyJSONQueue(t *testing.T) {
 	})
 	insertMessages(t, d, spawnEdgeTo("spawner", "kid", "spawn"))
 	require.NoError(t, d.SetSyncState(t.Context(),
-		subagentParentRepairQueueStateKey, `["kid"]`,
+		SubagentParentRepairQueueStateKey, `["kid"]`,
 	))
 
 	require.NoError(t, d.RepairQueuedSubagentParents())
 
 	assert.Equal(t, "spawner", parentOfSession(t, d, "kid"))
-	legacy, err := d.GetSyncState(t.Context(), subagentParentRepairQueueStateKey)
+	legacy, err := d.GetSyncState(t.Context(), SubagentParentRepairQueueStateKey)
 	require.NoError(t, err)
 	assert.Empty(t, legacy, "successful migration must remove the JSON queue")
 	var queued int
@@ -1364,7 +1364,7 @@ func TestRepairQueuedSubagentParentsMigratesLegacyCleanupIntent(t *testing.T) {
 	})
 	insertMessages(t, d, spawnEdgeTo("spawner", "kid", "spawn"))
 	require.NoError(t, d.SetSyncState(t.Context(),
-		subagentParentRepairQueueStateKey, `["kid"]`,
+		SubagentParentRepairQueueStateKey, `["kid"]`,
 	))
 	_, err := d.DeleteParserExcludedSessions(t.Context(), []string{"spawner"})
 	require.NoError(t, err)

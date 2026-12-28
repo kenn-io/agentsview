@@ -577,7 +577,7 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 		{"cjk", `"アルファ"`, "アルファ message", "<mark>アルファ</mark> message"},
 	} {
 		t.Run(index.name, func(t *testing.T) {
-			if index.name == "cjk" && !simpleFTSRuntimeConfig.available() {
+			if index.name == "cjk" && !SimpleFTSRuntimeConfig.Available() {
 				t.Skip("simple FTS5 runtime is not installed for this test process")
 			}
 			d := testDB(t)

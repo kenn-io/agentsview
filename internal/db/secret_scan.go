@@ -8,9 +8,9 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
-// scanStoredSecretFindingsTx scans canonical stored content using its original
+// ScanStoredSecretFindingsTx scans canonical stored content using its original
 // coordinates, including result events without a surviving tool call.
-func scanStoredSecretFindingsTx(
+func ScanStoredSecretFindingsTx(
 	ctx context.Context, tx *sql.Tx, sessionID string,
 ) ([]SecretFinding, int, error) {
 	rows, err := tx.QueryContext(ctx, `

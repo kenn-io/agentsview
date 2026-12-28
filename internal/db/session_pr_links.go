@@ -327,7 +327,7 @@ func writeSessionPromptPRLinksTx(tx transactionQueries, id, stored string, links
 
 const promptPRLinkCandidateSQL = `role='user' AND (COALESCE(` + sqliteDialogueExprBare + `, content) LIKE '%http://%' OR COALESCE(` + sqliteDialogueExprBare + `, content) LIKE '%https://%')`
 
-func refreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string) error {
+func RefreshSessionPromptPRLinksTx(ctx context.Context, tx transactionQueries, id string) error {
 	var stored, structured string
 	if err := tx.QueryRow(`SELECT pr_links, structured_pr_links FROM sessions WHERE id=?`, id).Scan(&stored, &structured); err != nil {
 		return err
@@ -409,9 +409,9 @@ func (db *DB) GetSessionStructuredPRLinks(ctx context.Context, id string) ([]PRL
 	return DecodePRLinks(encoded), nil
 }
 
-// promptPRLinksDataVersion is the first data version whose pr_links include
+// PromptPRLinksDataVersion is the first data version whose pr_links include
 // links found in retained prompts.
-const promptPRLinksDataVersion = 184
+const PromptPRLinksDataVersion = 184
 
 const (
 	prLinksBackfillStateKey   = "pr_links_backfill_state"
@@ -459,7 +459,7 @@ func (db *DB) upgradePRLinksTx(ctx context.Context, tx *sql.Tx) error {
 // links are backfilled inline in tx while prompt/tool PR links are queued for
 // preparePRLinksBackfill to drain before Open returns.
 func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBackfill bool) error {
-	version, _, err := readUserVersion(ctx, tx)
+	version, _, err := ReadUserVersion(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -494,7 +494,7 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 				return err
 			}
 			for _, id := range ids {
-				if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+				if err := RefreshSessionCommitLinksTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 					return fmt.Errorf("backfilling push links: %w", err)
 				}
 			}
@@ -506,7 +506,7 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 	// Copy legacy structured PR links atomically before user_version advances
 	// so no post-upgrade writer can store derived links that a deferred copy
 	// would mistakenly promote into structured_pr_links.
-	if version < promptPRLinksDataVersion {
+	if version < PromptPRLinksDataVersion {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE sessions
 			 SET structured_pr_links = pr_links
@@ -518,7 +518,7 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 	if db.UsageOnlyStorage() {
 		return nil
 	}
-	if version < promptPRLinksDataVersion {
+	if version < PromptPRLinksDataVersion {
 		_, err = tx.ExecContext(ctx,
 			`INSERT INTO stats(key, value) VALUES (?, ?)
 			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -682,12 +682,12 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 				if scope == prLinksBackfillScopeAll {
 					candidate += " OR EXISTS(SELECT 1 FROM messages WHERE messages.session_id=sessions.id AND " + promptPRLinkCandidateSQL + ")"
 				}
-				ids, err := sessionIDsTx(ctx, tx, "id > ? AND ("+candidate+") ORDER BY id LIMIT ?", cursor, prLinksBackfillBatchSize)
+				ids, err := SessionIDsTx(ctx, tx, "id > ? AND ("+candidate+") ORDER BY id LIMIT ?", cursor, prLinksBackfillBatchSize)
 				if err != nil {
 					return false, err
 				}
 				for _, id := range ids {
-					if err := refreshSessionPromptPRLinksTx(ctx, contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+					if err := RefreshSessionPromptPRLinksTx(ctx, ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 						return false, fmt.Errorf("backfilling PR links: %w", err)
 					}
 				}
@@ -729,7 +729,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 			}
 			return true, tx.Commit()
 		}
-		ids, err := sessionIDsTx(ctx, tx,
+		ids, err := SessionIDsTx(ctx, tx,
 			`id > ? AND EXISTS(SELECT 1 FROM tool_calls t WHERE t.session_id = sessions.id AND t.category = 'Bash' AND t.input_json LIKE '%git%' AND t.input_json LIKE '%push%') ORDER BY id LIMIT ?`,
 			pushCursor, prLinksBackfillBatchSize,
 		)
@@ -737,7 +737,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 			return false, fmt.Errorf("finding push link backfill sessions: %w", err)
 		}
 		for _, id := range ids {
-			if err := refreshSessionCommitLinksTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+			if err := RefreshSessionCommitLinksTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 				return false, fmt.Errorf("backfilling push links: %w", err)
 			}
 		}

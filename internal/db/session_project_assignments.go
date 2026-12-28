@@ -37,7 +37,7 @@ func (db *DB) AssignSessionProject(
 	sessionID string,
 	project string,
 ) (SessionProjectAssignment, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return SessionProjectAssignment{}, err
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -101,7 +101,7 @@ func (db *DB) AssignSessionProject(
 		)
 	}
 	if previousProject != project {
-		if err := reconcileSessionProjectIdentityAggregatesTx(
+		if err := ReconcileSessionProjectIdentityAggregatesTx(
 			ctx, tx, sessionID, []string{previousProject, project},
 		); err != nil {
 			return SessionProjectAssignment{}, err
@@ -141,7 +141,7 @@ func (db *DB) ClearSessionProjectAssignment(
 	ctx context.Context,
 	sessionID string,
 ) (ClearedSessionProjectAssignment, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return ClearedSessionProjectAssignment{}, err
 	}
 	sessionID = strings.TrimSpace(sessionID)
@@ -186,7 +186,7 @@ func (db *DB) ClearSessionProjectAssignment(
 			WHERE id = ? RETURNING machine`, original, id).Scan(&machine); err != nil {
 			return ClearedSessionProjectAssignment{}, err
 		}
-		mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+		mappings, err := db.LoadActiveWorktreeMappings(ctx, tx, machine)
 		if err != nil {
 			return ClearedSessionProjectAssignment{}, err
 		}
@@ -216,7 +216,7 @@ func (db *DB) ClearSessionProjectAssignment(
 		if err := rows.Scan(&machine, &root, &remote, &project); err != nil {
 			return ClearedSessionProjectAssignment{}, err
 		}
-		if err := reconcileProjectIdentityAggregateKeyExec(ctx, tx, machine, root, remote, []string{assignedProject, project}); err != nil {
+		if err := ReconcileProjectIdentityAggregateKeyExec(ctx, tx, machine, root, remote, []string{assignedProject, project}); err != nil {
 			return ClearedSessionProjectAssignment{}, err
 		}
 	}
@@ -317,7 +317,7 @@ func sweepSessionProjectTx(ctx context.Context, tx sessionWriter, id string) err
 		return err
 	}
 	for _, change := range changes {
-		if err := reconcileProjectIdentityAggregateKeyExec(ctx, tx, change.machine, change.root, change.remote, []string{change.previous, project}); err != nil {
+		if err := ReconcileProjectIdentityAggregateKeyExec(ctx, tx, change.machine, change.root, change.remote, []string{change.previous, project}); err != nil {
 			return err
 		}
 	}

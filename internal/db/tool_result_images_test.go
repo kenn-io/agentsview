@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -118,15 +117,6 @@ func testImageMessage(sessionID string) Message {
 			}},
 		}},
 	}
-}
-
-func testTimedImageMessage(sessionID string) Message {
-	message := testImageMessage(sessionID)
-	message.ToolCalls[0].ResultEvents = append(
-		[]ToolResultEvent{{ToolUseID: "call-1", Source: "tool_execution", Status: "started"}},
-		message.ToolCalls[0].ResultEvents...,
-	)
-	return message
 }
 
 func TestStripToolResultImages(t *testing.T) {
@@ -515,26 +505,6 @@ func TestDropImagesLateResultsRetainRawIdentity(t *testing.T) {
 	assert.Equal(t, first, update.ToolCallResultUpdates[0].Events[0].Content)
 }
 
-func TestStripToolImagesMixedSummary(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "mixed", "project")
-	require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "mixed", Role: "assistant", ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "exec_command", Category: "Bash"}}}}))
-	raw := `[{"type":"input_image","image_url":"data:image/png;base64,AAEC"}]`
-	_, err := d.WriteSessionIncremental(t.Context(), "mixed", nil, IncrementalSessionUpdate{MsgCount: 1, NextOrdinal: 1, ToolCallResultUpdates: []ToolCallResultUpdate{{ToolUseID: "call", Events: []ToolResultEvent{
-		{AgentID: "agent-a", Content: raw, Source: "function_call_output"},
-		{AgentID: "agent-b", Content: "plain result", Source: "function_call_output"},
-		{Content: raw, Source: "function_call_output"},
-	}}}})
-	require.NoError(t, err)
-	report, err := d.StripToolImages(t.Context(), StripImagesFilter{})
-	require.NoError(t, err)
-	var after string
-	require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT result_content FROM tool_calls WHERE session_id = ?", "mixed").Scan(&after))
-	assert.NotContains(t, after, "input_image")
-	assert.Equal(t, int64(4), report.Payloads)
-}
-
 func TestDropImagesLateSummaryWithExistingRawEvent(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -745,56 +715,6 @@ func TestToolResultImagesOffloadLateAndLinked(t *testing.T) {
 	}
 }
 
-func TestToolResultImagesResyncRoute(t *testing.T) {
-	for _, failed := range []bool{false, true} {
-		t.Run(strconv.FormatBool(failed), func(t *testing.T) {
-			d := testDB(t)
-			dir := t.TempDir()
-			if failed {
-				dir = filepath.Join(dir, "file")
-				require.NoError(t, os.WriteFile(dir, []byte("occupied"), 0o600))
-			}
-			d.SetAssetsDir(dir)
-			for _, id := range []string{"copied", "untouched"} {
-				insertSession(t, d, id, "project")
-				require.NoError(t, d.InsertMessages(t.Context(), []Message{testImageMessage(id)}))
-			}
-			d.SetToolResultImages(config.ToolResultImagesOffload)
-			require.NoError(t, d.ProjectToolImagesForSessions(t.Context(), []string{"copied"}))
-			for _, id := range []string{"copied", "untouched"} {
-				messages, err := d.GetAllMessages(t.Context(), id)
-				require.NoError(t, err)
-				if id == "copied" && !failed {
-					assertOffloadedImage(t, messages[0].ToolCalls[0].ResultContent, dir)
-				} else {
-					assert.Equal(t, testInlineImageContent(), messages[0].ToolCalls[0].ResultContent)
-				}
-			}
-		})
-	}
-}
-
-func TestToolResultImagesOffloadOmittedArchives(t *testing.T) {
-	for _, policy := range []config.ArchiveContent{config.ArchiveContentTranscripts, config.ArchiveContentUsage} {
-		t.Run(string(policy), func(t *testing.T) {
-			d := testDB(t)
-			d.SetToolResultImages(config.ToolResultImagesOffload)
-			d.SetAssetsDir(t.TempDir())
-			d.SetArchiveContent(policy)
-			insertSession(t, d, "omitted", "project")
-			message := testImageMessage("omitted")
-			message.ToolCalls[0].ResultEvents = nil
-			require.NoError(t, d.InsertMessages(t.Context(), []Message{message}))
-			_, err := d.WriteSessionIncremental(t.Context(), "omitted", nil, IncrementalSessionUpdate{SubagentLinks: []ToolCallSubagentLink{{ToolUseID: "call-1", HasResult: true, ResultContent: testInlineImageContent()}}, ToolCallResultUpdates: []ToolCallResultUpdate{{ToolUseID: "call-1", Events: []ToolResultEvent{{Content: testInlineImageContent()}}}}})
-			require.NoError(t, err)
-			require.NoError(t, d.ProjectToolImagesForSessions(t.Context(), []string{"omitted"}))
-			entries, err := os.ReadDir(d.AssetsDir())
-			require.NoError(t, err)
-			assert.Empty(t, entries)
-		})
-	}
-}
-
 func TestToolResultImagesOffloadPublishesBeforeInsert(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -863,7 +783,7 @@ func TestToolImageDelimiterVariantsRemovePayload(t *testing.T) {
 			stripped, stats := StripToolResultImages(content)
 			assert.Equal(t, int64(1), stats.Payloads)
 			assert.NotContains(t, stripped, "base64")
-			migrated, err := migrateToolResultImages(content, fakePut)
+			migrated, err := MigrateToolResultImages(content, fakePut)
 			require.NoError(t, err)
 			assert.Contains(t, migrated, "asset://fake.png")
 			assert.NotContains(t, migrated, "base64")

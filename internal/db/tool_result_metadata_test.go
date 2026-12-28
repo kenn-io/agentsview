@@ -217,7 +217,7 @@ func TestLateResultRequiresMetadataForArchivedEvents(t *testing.T) {
 	assert.False(t, missing, "other call occurrences do not force a reparse")
 	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
-	require.NoError(t, ensureToolCallAgentStateTx(t.Context(), tx, "s1", ToolCallPosition{}))
+	require.NoError(t, EnsureToolCallAgentStateTx(t.Context(), tx, "s1", ToolCallPosition{}))
 	require.NoError(t, tx.Commit())
 	_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
 		MsgCount: 1, NextOrdinal: 1,

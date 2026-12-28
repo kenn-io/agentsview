@@ -38,7 +38,7 @@ func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
 		return err
 	}
 	for _, id := range ids {
-		if err := refreshImageTextOccurrencesTx(tx, id); err != nil {
+		if err := RefreshImageTextOccurrencesTx(tx, id); err != nil {
 			return fmt.Errorf("backfilling image text occurrences: %w", err)
 		}
 	}
@@ -51,8 +51,8 @@ func (db *DB) BackfillImageTextOccurrences(ctx context.Context) error {
 	return tx.Commit()
 }
 
-// refreshImageTextOccurrencesTx records image locations after the final tool-result projection.
-func refreshImageTextOccurrencesTx(tx transactionQueries, sessionID string) error {
+// RefreshImageTextOccurrencesTx records image locations after the final tool-result projection.
+func RefreshImageTextOccurrencesTx(tx transactionQueries, sessionID string) error {
 	if err := refreshImageTextOccurrencesWhereTx(tx, sessionID, "", ""); err != nil {
 		return err
 	}
@@ -61,7 +61,7 @@ func refreshImageTextOccurrencesTx(tx transactionQueries, sessionID string) erro
 
 func refreshMessageDiffImageTextTx(tx transactionQueries, sessionID string, plan messageDiffPlan, useDiff bool) error {
 	if !useDiff {
-		return refreshImageTextOccurrencesTx(tx, sessionID)
+		return RefreshImageTextOccurrencesTx(tx, sessionID)
 	}
 	msgs := append([]Message(nil), plan.inserts...)
 	for _, update := range plan.updates {

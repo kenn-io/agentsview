@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -62,7 +63,7 @@ func TestArchiveProvenanceCodexPublication(t *testing.T) {
 				ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
 			}}
 			require.NoError(t, database.RegisterArchiveAttachment(t.Context(), key, "archive"))
-			require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []db.ArchiveSourceTarget{{Provenance: p, Target: "target"}}))
+			require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: p, Target: "target"}}))
 			cfg := EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
 				Machine:   device, IDPrefix: device + "~", Ephemeral: true,
@@ -108,7 +109,7 @@ func TestAttachedSourceCleanupFailureStaysPending(t *testing.T) {
 		ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
 	}}
 	require.NoError(t, database.RegisterArchiveAttachment(t.Context(), key, "archive"))
-	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []db.ArchiveSourceTarget{{Provenance: p, Target: "target"}}))
+	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: p, Target: "target"}}))
 	cfg := EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: device, IDPrefix: device + "~",
 		Ephemeral: true, ArchiveReparse: true, DiscardPendingWritesOnCancel: true, StagedCodexParseMinBytes: 1,
@@ -133,7 +134,7 @@ func TestAttachedSourceCleanupFailureStaysPending(t *testing.T) {
 	status, err = database.ArchiveAttachmentStatus(t.Context(), key)
 	require.NoError(t, err)
 	assert.Zero(t, status.Pending)
-	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "suppressed", []db.ArchiveSourceTarget{{Provenance: p, Target: "suppressed"}}))
+	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "suppressed", []rebuilddb.ArchiveSourceTarget{{Provenance: p, Target: "suppressed"}}))
 	cfg.ArchiveSessionPolicy = func(context.Context, *db.Session, string) (bool, error) { return false, nil }
 	_, err = parent.SyncAttachedSource(t.Context(), p, "suppressed", func() (EngineConfig, string, func() error, error) {
 		return cfg, path, func() error { return nil }, nil
@@ -155,7 +156,7 @@ func TestAttachedSourceRestoreDuringParseStaysPending(t *testing.T) {
 		ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
 	}}
 	require.NoError(t, database.RegisterArchiveAttachment(t.Context(), key, "archive"))
-	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []db.ArchiveSourceTarget{{Provenance: p, Target: "target"}}))
+	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: p, Target: "target"}}))
 	cfg := EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: device, IDPrefix: device + "~",
 		Ephemeral: true, ArchiveReparse: true, DiscardPendingWritesOnCancel: true,
@@ -180,7 +181,7 @@ func TestAttachedSourceRestoreDuringParseStaysPending(t *testing.T) {
 	// An upgrade parses the source while its only member is trashed. The member
 	// is restored after the parse skipped it, before the source completes.
 	require.NoError(t, database.SoftDeleteSession(t.Context(), ids[0]))
-	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "upgraded", []db.ArchiveSourceTarget{{Provenance: p, Target: "upgraded"}}))
+	require.NoError(t, database.SetArchiveAttachmentTargets(t.Context(), key, "upgraded", []rebuilddb.ArchiveSourceTarget{{Provenance: p, Target: "upgraded"}}))
 	require.NoError(t, sync("upgraded", func() error {
 		_, err := database.RestoreSession(t.Context(), ids[0])
 		return err

@@ -11,7 +11,7 @@ import (
 
 func TestFileBackedSessionCountForArchiveSource(t *testing.T) {
 	database := testDB(t)
-	write := coretest.ArchiveProvenanceWrite(t, database.DB)
+	write := archiveProvenanceWrite(t, database.DB)
 	write.Session.MessageCount = 1
 	_, err := database.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{write})
 	require.NoError(t, err)

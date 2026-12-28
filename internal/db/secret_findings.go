@@ -73,7 +73,7 @@ func (db *DB) replaceSessionSecretFindings(ctx context.Context,
 	if db.UsageOnlyStorage() {
 		err = settleUsageOnlySignalsTx(tx, sessionID)
 	} else {
-		err = replaceSecretFindingsTx(
+		err = ReplaceSecretFindingsTx(
 			tx, sessionID, findings, leakCount, rulesVersion,
 		)
 	}
@@ -83,10 +83,10 @@ func (db *DB) replaceSessionSecretFindings(ctx context.Context,
 	return true, tx.Commit()
 }
 
-// replaceSecretFindingsTx deletes all existing findings for the session,
+// ReplaceSecretFindingsTx deletes all existing findings for the session,
 // inserts the new set, and updates the sessions summary columns. Caller owns
 // the lock and transaction lifecycle.
-func replaceSecretFindingsTx(
+func ReplaceSecretFindingsTx(
 	tx transactionQueries,
 	sessionID string,
 	findings []SecretFinding,

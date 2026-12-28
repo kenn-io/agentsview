@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+
 	"go.kenn.io/agentsview/internal/db/analyticsdb"
 
 	"github.com/stretchr/testify/assert"
@@ -849,10 +851,10 @@ func TestReportingReadOnlyTouchPreservedAcrossUsageCompaction(t *testing.T) {
 	dest.SetArchiveContent(config.ArchiveContentUsage)
 	require.NoError(t, dest.CopyArchiveIdentityFrom(ctx, source.Path()))
 	require.NoError(t, dest.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
-	copied, err := dest.CopyOrphanedDataFromExcluding(ctx, source.Path(), nil)
+	copied, err := rebuilddb.New(dest.DB).CopyOrphanedDataFromExcluding(ctx, source.Path(), nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"s"}, copied)
-	require.NoError(t, dest.CopySessionMetadataFrom(ctx, source.Path()))
+	require.NoError(t, rebuilddb.New(dest.DB).CopySessionMetadataFrom(ctx, source.Path()))
 
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
 	day, err := dest.ExportReportingDay(ctx, ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})

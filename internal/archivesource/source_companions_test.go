@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/rawarchive"
 	syncer "go.kenn.io/agentsview/internal/sync"
@@ -93,9 +94,9 @@ func TestAttachedSourceRetainsContinuationsAndForks(t *testing.T) {
 	require.Len(t, sources, 3)
 	key := db.ArchiveAttachmentKey{RepositoryID: index.Info.RepositoryID, SnapshotID: index.Info.SnapshotID}
 	require.NoError(t, receiver.RegisterArchiveAttachment(t.Context(), key, index.ArchiveID))
-	targets := make([]db.ArchiveSourceTarget, 0, len(sources))
+	targets := make([]rebuilddb.ArchiveSourceTarget, 0, len(sources))
 	for _, item := range sources {
-		targets = append(targets, db.ArchiveSourceTarget{Provenance: index.provenance(item), Target: "target"})
+		targets = append(targets, rebuilddb.ArchiveSourceTarget{Provenance: index.provenance(item), Target: "target"})
 	}
 	require.NoError(t, receiver.SetArchiveAttachmentTargets(t.Context(), key, "target", targets))
 	for _, item := range sources {

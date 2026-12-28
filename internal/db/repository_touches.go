@@ -394,10 +394,10 @@ func mergeOrderedRepositoryTouches(saved, observed []export.ProjectReference, ma
 	return result
 }
 
-// copyRepositoryTouchEvidence preserves saved identities during a rebuild,
+// CopyRepositoryTouchEvidence preserves saved identities during a rebuild,
 // upgrading a local identity only when the same checkout now has a remote.
-func copyRepositoryTouchEvidence(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
-	hasTouches := oldDBHasColumn(ctx, tx, "tool_calls", "repository_touches")
+func CopyRepositoryTouchEvidence(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
+	hasTouches := OldDBHasColumn(ctx, tx, "tool_calls", "repository_touches")
 	switch {
 	case usageOnly && !hasTouches:
 		return removeUsageRebuildTouches(ctx, tx)

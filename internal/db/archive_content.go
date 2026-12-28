@@ -144,7 +144,7 @@ func ProjectSessionForStoragePolicy(
 			IsAutomatedTranscript(
 				session.UserMessageCount, messages, session.FirstMessage,
 			)
-		return sessionForStoragePolicy(session, policy), usageOnlyMessages(messages, session.Agent, false)
+		return sessionForStoragePolicy(session, policy), UsageOnlyMessages(messages, session.Agent, false)
 	case config.ArchiveContentTranscripts:
 		return session, transcriptMessages(messages)
 	default:
@@ -215,7 +215,7 @@ func (db *DB) usageMessagesForStorage(ctx context.Context, messages []Message) [
 	err := db.Reader().QueryRowContext(ctx, `SELECT agent FROM sessions WHERE id=?`, messages[0].SessionID).Scan(&agent)
 	// Preserve attribution if the session cannot yet be read; the write still
 	// validates its context and session in its own transaction.
-	return usageOnlyMessages(messages, agent, err != nil)
+	return UsageOnlyMessages(messages, agent, err != nil)
 }
 
 func (db *DB) subagentLinksForStorage(
@@ -383,7 +383,7 @@ func transcriptSubagentLinks(
 	return stored
 }
 
-func usageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Message {
+func UsageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Message {
 	if messages == nil {
 		return nil
 	}
@@ -401,7 +401,7 @@ func usageOnlyMessages(messages []Message, agent string, unknownAgent bool) []Me
 	return stored
 }
 
-const usageReplyBoundarySource = "usage_reply_boundary"
+const UsageReplyBoundarySource = "usage_reply_boundary"
 
 // usageOnlyMessage retains only content-free reply boundaries and usage facts.
 func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob bool) (Message, bool) {
@@ -409,7 +409,7 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob b
 		return Message{}, false
 	}
 	if (keepBoundaries || grokBlob) && message.Role == "user" && !message.IsSystem && message.SourceSubtype != "tool_result" {
-		boundary := Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: usageReplyBoundarySource}
+		boundary := Message{SessionID: message.SessionID, Ordinal: message.Ordinal, Role: "user", Timestamp: message.Timestamp, SourceType: UsageReplyBoundarySource}
 		if grokBlob {
 			boundary.SourceUUID = message.SourceUUID
 		}
@@ -446,7 +446,7 @@ func usageOnlyMessage(message Message, keepBoundaries, keepCodexType, grokBlob b
 }
 
 func isUsageReplyBoundary(message Message) bool {
-	return message.Role == "user" && message.Content == "" && message.Model == "" && (message.SourceType == usageReplyBoundarySource || (message.SourceUUID == "" && message.Timestamp == ""))
+	return message.Role == "user" && message.Content == "" && message.Model == "" && (message.SourceType == UsageReplyBoundarySource || (message.SourceUUID == "" && message.Timestamp == ""))
 }
 
 func usageOnlyMessageRequired(message Message) bool {
@@ -630,11 +630,11 @@ func messagesForSession(messages []Message, sessionID string) []Message {
 	return selected
 }
 
-// applyArchiveContentToCopiedSessionsTx projects sessions copied verbatim
+// ApplyArchiveContentToCopiedSessionsTx projects sessions copied verbatim
 // from another archive onto this database's storage policy. Resync copies
 // archived rows with ATTACH, so the write-time projection never sees them.
-// The SQL mirrors usageOnlyMessages and transcriptMessages column for column.
-func applyArchiveContentToCopiedSessionsTx(
+// The SQL mirrors UsageOnlyMessages and transcriptMessages column for column.
+func ApplyArchiveContentToCopiedSessionsTx(
 	ctx context.Context, tx *sql.Tx, tempIDsTable string,
 	policy config.ArchiveContent, sourceVersion int,
 ) error {
@@ -653,7 +653,7 @@ func applyArchiveContentToCopiedSessionsTx(
 	case config.ArchiveContentFull:
 		// Skip unchanged projections only when the source already carries
 		// visible metadata. Older indexes must derive it from copied dialogue.
-		if sourceVersion >= SanitizedSourceDataVersion && oldDBHasColumn(ctx, tx, "conversation_messages", "visible_digest") {
+		if sourceVersion >= SanitizedSourceDataVersion && OldDBHasColumn(ctx, tx, "conversation_messages", "visible_digest") {
 			return nil
 		}
 	case config.ArchiveContentTranscripts:
@@ -679,11 +679,11 @@ func applyArchiveContentToCopiedSessionsTx(
 	if err := refreshCopiedCodexForkDigestsTx(ctx, tx, tempIDsTable, policy == config.ArchiveContentUsage); err != nil {
 		return err
 	}
-	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil || !active {
+	if active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx}); err != nil || !active {
 		return err
 	}
 	where := "session_id IN (SELECT id FROM " + tempIDsTable + ")"
-	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, where); err != nil {
+	if err := RefreshConversationMessagesFromArchiveTx(ctx, tx, where); err != nil {
 		return err
 	}
 	return applyConversationPolicyGapsTx(ctx, tx, where)
@@ -797,7 +797,7 @@ func dropCopiedToolContentTx(
 		); err != nil {
 			return fmt.Errorf("clearing copied signals for %s: %w", id, err)
 		}
-		if err := replaceSecretFindingsTx(tx, id, nil, 0, ""); err != nil {
+		if err := ReplaceSecretFindingsTx(tx, id, nil, 0, ""); err != nil {
 			return fmt.Errorf("clearing copied findings for %s: %w", id, err)
 		}
 		if err := clearSessionFrictionTx(tx, id); err != nil {
@@ -945,7 +945,7 @@ func compactCopiedSessionsForUsageTx(
 		return fmt.Errorf("listing copied sessions: %w", err)
 	}
 	for _, id := range ids {
-		if err := clearUsageOnlyConversationTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+		if err := clearUsageOnlyConversationTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 			return err
 		}
 		if err := settleUsageOnlySignalsTx(tx, id); err != nil {

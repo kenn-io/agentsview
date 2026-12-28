@@ -134,11 +134,11 @@ func (db *DB) WaitUsageCacheBackfill(ctx context.Context) error {
 	return err
 }
 
-// restartUsageCacheBackfillIfEnabled resumes the background coverage pass
+// RestartUsageCacheBackfillIfEnabled resumes the background coverage pass
 // after maintenance stopped it, but only when this process explicitly enabled
 // it (daemon lifecycle). A CLI resync or compaction reopening the archive
 // must not kick off a full background scan on its own.
-func (db *DB) restartUsageCacheBackfillIfEnabled() error {
+func (db *DB) RestartUsageCacheBackfillIfEnabled() error {
 	if !db.isUsageBackfillEnabled() {
 		return nil
 	}

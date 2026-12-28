@@ -758,8 +758,8 @@ func TestPendingArtifactCheckpointSessionsUsesBoundedPendingOrder(t *testing.T) 
 		ManifestHash: strings.Repeat("f", 64),
 	}
 	entries = append(entries, newerAttempt, olderAttempt)
-	for start := 0; start < len(entries); start += maxArtifactImportSessionPageSize {
-		end := min(start+maxArtifactImportSessionPageSize, len(entries))
+	for start := 0; start < len(entries); start += MaxArtifactImportSessionPageSize {
+		end := min(start+MaxArtifactImportSessionPageSize, len(entries))
 		require.NoError(t, database.StageArtifactCheckpointSessions(
 			ctx, landing, entries[start:end],
 		))

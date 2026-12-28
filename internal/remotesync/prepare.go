@@ -20,6 +20,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/parser/codex"
@@ -465,7 +466,7 @@ type PreparedRemote struct {
 	committed                 bool
 	recordRebuildOutcome      func(error)
 	originMetadata            *OriginMetadataResponse
-	originMetadataCursor      db.RemoteOriginMetadataCursor
+	originMetadataCursor      rebuilddb.RemoteOriginMetadataCursor
 	originTargetDirs          string
 }
 
@@ -1470,7 +1471,7 @@ func (p *PreparedRemote) applyOriginMetadata(
 	if database == p.sync.DB && len(resp.Sessions) == 0 && (cursorUnchanged || !advanceCursor) {
 		return 0, nil
 	}
-	return database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, db.RemoteOriginMetadataSnapshot{
+	return database.ApplyRemoteOriginMetadata(ctx, p.sync.Host, rebuilddb.RemoteOriginMetadataSnapshot{
 		Available:  resp.Available,
 		DatabaseID: resp.DatabaseID,
 		Revision:   resp.Revision,

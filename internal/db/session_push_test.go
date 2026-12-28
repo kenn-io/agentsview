@@ -169,76 +169,6 @@ func TestSessionPushCreatesAndRetryPreservesCuration(t *testing.T) {
 	assert.Contains(t, stars, "snapshot")
 }
 
-func TestSessionPushConflictsDoNotOverwrite(t *testing.T) {
-	for _, kind := range []string{"hash", "origin", "unowned", "trash", "excluded", "inherited-trash", "machine-adopted"} {
-		t.Run(kind, func(t *testing.T) {
-			d := testDB(t)
-			ctx := t.Context()
-			id := "snapshot"
-			if kind == "inherited-trash" {
-				d = upgradedCodexTrash(t)
-				id = legacyTrashMissingPage
-			}
-			receipt, write := sessionPushFixture(id)
-			write.Messages = []Message{testImageMessage(id)}
-			write.Messages[0].Content = "first snapshot"
-			write.Session.UserMessageCount = 0
-			switch kind {
-			case "inherited-trash":
-				write.Session.Agent = "codex"
-			case "unowned", "excluded":
-				_, err := d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{write})
-				require.NoError(t, err)
-			default:
-				created, err := d.ApplySessionPush(ctx, receipt, write)
-				require.NoError(t, err)
-				require.True(t, created)
-			}
-			switch kind {
-			case "machine-adopted":
-				_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET machine='different-owner' WHERE id=?`, id)
-				require.NoError(t, err)
-			case "hash":
-				receipt.PayloadHash = strings.Repeat("b", 64)
-				write.Messages[0].Content = "changed snapshot"
-			case "origin":
-				receipt.SourceOrigin = "archive-b"
-			case "trash":
-				require.NoError(t, d.SoftDeleteSession(ctx, id))
-			case "excluded":
-				require.NoError(t, d.DeleteSession(ctx, id))
-			}
-			before, err := d.GetArtifactExportSession(ctx, id)
-			require.NoError(t, err)
-			dir := t.TempDir()
-			d.SetAssetsDir(dir)
-			d.SetToolResultImages(config.ToolResultImagesOffload)
-			created, err := d.ApplySessionPush(ctx, receipt, write)
-			require.ErrorIs(t, err, ErrSessionPushConflict)
-			assert.False(t, created)
-			entries, err := os.ReadDir(dir)
-			require.NoError(t, err)
-			assert.Empty(t, entries, "a rejected or unchanged push must not publish image objects")
-			after, err := d.GetArtifactExportSession(ctx, id)
-			require.NoError(t, err)
-			assert.Equal(t, before, after)
-			messages, err := d.GetAllMessages(ctx, id)
-			require.NoError(t, err)
-			if kind == "excluded" || kind == "inherited-trash" {
-				assert.Empty(t, messages)
-			} else {
-				require.Len(t, messages, 1)
-				assert.Equal(t, "first snapshot", messages[0].Content)
-			}
-			if kind == "inherited-trash" || kind == "excluded" {
-				var receipts int
-				require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_push_receipts WHERE session_id=?`, id).Scan(&receipts))
-				assert.Zero(t, receipts)
-			}
-		})
-	}
-}
-
 func TestSessionPushWriteFailuresRollBack(t *testing.T) {
 	for _, tc := range []struct {
 		name, table, message string
@@ -336,61 +266,6 @@ func TestSessionPushRejectsParentCycleWithoutSaving(t *testing.T) {
 	assert.Empty(t, entries)
 }
 
-func TestSessionPushRebuildPreservesReceiptsAndCuration(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-	source := testDB(t)
-	for _, id := range []string{"live", "trashed", "purged"} {
-		receipt, write := sessionPushFixture(id)
-		if id == "live" {
-			receipt.ExternalParentSessionID = new("launcher")
-		}
-		created, err := source.ApplySessionPush(ctx, receipt, write)
-		require.NoError(t, err)
-		require.True(t, created)
-		require.NoError(t, source.RenameSession(ctx, id, Ptr("local title")))
-		_, err = source.StarSession(ctx, id)
-		require.NoError(t, err)
-		messages, err := source.GetAllMessages(ctx, id)
-		require.NoError(t, err)
-		require.Len(t, messages, 1)
-		_, err = source.PinMessage(ctx, id, messages[0].ID, Ptr("saved note"))
-		require.NoError(t, err)
-	}
-	require.NoError(t, source.SoftDeleteSession(ctx, "trashed"))
-	require.NoError(t, source.DeleteSession(ctx, "purged"))
-	path := source.Path()
-	require.NoError(t, source.Close())
-	destination := testDB(t)
-	require.NoError(t, destination.CopySyncStateFrom(ctx, path))
-	// Receipts precede session restoration and include purged IDs.
-	for _, id := range []string{"live", "trashed", "purged"} {
-		requireSessionPushReceipt(t, destination, id)
-	}
-	require.NoError(t, destination.CopyExcludedSessionsFrom(ctx, path))
-	_, err := destination.CopyTrashedDataFrom(ctx, path)
-	require.NoError(t, err)
-	_, err = destination.CopyOrphanedDataFrom(ctx, path)
-	require.NoError(t, err)
-	require.NoError(t, destination.CopySessionMetadataFrom(ctx, path))
-	link, err := destination.GetSessionExternalParent(ctx, "live")
-	require.NoError(t, err)
-	assert.Equal(t, "launcher", link.ParentSessionID)
-	for _, id := range []string{"live", "trashed"} {
-		session, err := destination.GetArtifactExportSession(ctx, id)
-		require.NoError(t, err)
-		require.NotNil(t, session)
-		assert.Equal(t, Ptr("local title"), session.DisplayName)
-		pins, err := destination.ListPinnedMessages(ctx, id, "")
-		require.NoError(t, err)
-		require.Len(t, pins, 1)
-		assert.Equal(t, Ptr("saved note"), pins[0].Note)
-	}
-	stars, err := destination.ListStarredSessionIDs(ctx)
-	require.NoError(t, err)
-	assert.Contains(t, stars, "live")
-}
-
 func TestLoadSessionPushDataExactLiveSession(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -424,51 +299,6 @@ func TestLoadSessionPushDataExactLiveSession(t *testing.T) {
 	limits.MessageBytes = 1
 	_, _, err = d.LoadSessionPushData(ctx, "parent", limits)
 	require.ErrorIs(t, err, ErrArtifactExportLimit)
-}
-
-func TestSessionPushQueuedCleanupPreservesSnapshot(t *testing.T) {
-	for _, rebuild := range []bool{false, true} {
-		name := "immediate"
-		if rebuild {
-			name = "rebuilt-queue"
-		}
-		t.Run(name, func(t *testing.T) {
-			d := testDB(t)
-			receipt, write := sessionPushFixture("child")
-			write.Session.ParentSessionID = Ptr("historical-absent-parent")
-			write.Session.RelationshipType = "subagent"
-			_, err := d.ApplySessionPush(t.Context(), receipt, write)
-			require.NoError(t, err)
-			require.NoError(t, d.UpsertSession(t.Context(), Session{ID: "native-parent", Agent: "claude", Machine: "local"}))
-			require.NoError(t, d.InsertMessages(t.Context(), []Message{{SessionID: "native-parent", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Task", SubagentSessionID: "child"}}}}))
-			captured, err := d.SubagentChildSessionIDs(t.Context(), []string{"native-parent"})
-			require.NoError(t, err)
-			assert.Empty(t, captured, "receipt-owned children never become cleanup targets")
-			// A persisted queue may predate the receipt fence; it must also be safe.
-			require.NoError(t, d.QueueSubagentParentCleanupRepairs(t.Context(), []string{"child"}))
-			require.NoError(t, d.ReplaceSessionMessages(t.Context(), "native-parent", nil))
-			if rebuild {
-				path := d.Path()
-				require.NoError(t, d.Close())
-				d = testDB(t)
-				require.NoError(t, d.CopyArchiveIdentityFrom(t.Context(), path))
-				require.NoError(t, d.CopyAttachedArchiveStateFrom(t.Context(), path))
-				require.NoError(t, d.CopySyncStateFrom(t.Context(), path))
-				_, err = d.CopyOrphanedDataFrom(t.Context(), path)
-				require.NoError(t, err)
-			}
-			before, err := d.GetSessionFull(t.Context(), "child")
-			require.NoError(t, err)
-			require.NotNil(t, before)
-			require.Equal(t, Ptr("historical-absent-parent"), before.ParentSessionID)
-			_, err = d.RepairQueuedSubagentParentsContext(t.Context(), nil)
-			require.NoError(t, err)
-			after, err := d.GetSessionFull(t.Context(), "child")
-			require.NoError(t, err)
-			assert.Equal(t, before, after, "repair must preserve the entire accepted row")
-			requireSessionPushReceipt(t, d, "child")
-		})
-	}
 }
 
 func TestSessionPushRejectsDirectTranscriptMutation(t *testing.T) {

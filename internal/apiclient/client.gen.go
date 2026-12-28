@@ -16,6 +16,7 @@ import (
 	db "go.kenn.io/agentsview/internal/db"
 	analyticsdb "go.kenn.io/agentsview/internal/db/analyticsdb"
 	frictiondb "go.kenn.io/agentsview/internal/db/frictiondb"
+	rebuilddb "go.kenn.io/agentsview/internal/db/rebuilddb"
 	export "go.kenn.io/agentsview/internal/export"
 	kata "go.kenn.io/agentsview/internal/kata"
 	money "go.kenn.io/agentsview/internal/money"
@@ -29184,7 +29185,7 @@ type PostAPIV1DaemonRestartErrorResponseJSON503 = APIErrorResponse
 
 type PostAPIV1DaemonRestartErrorResponseJSON504 = APIErrorResponse
 
-type PostAPIV1DataCompactResponse = db.CompactResult
+type PostAPIV1DataCompactResponse = rebuilddb.CompactResult
 
 type PostAPIV1DataCompactErrorResponse = APIErrorResponse
 
@@ -33376,7 +33377,7 @@ type DBCompactEstimate struct {
 	WalBytes               int64 `json:"wal_bytes"`
 }
 
-type DBCompactResult = db.CompactResult
+type DBCompactResult = rebuilddb.CompactResult
 
 type DBConceptEvidence struct {
 	Concept            string  `json:"concept" validate:"required"`

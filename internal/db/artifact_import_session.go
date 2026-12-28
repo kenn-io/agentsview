@@ -59,7 +59,7 @@ func (db *DB) applyArtifactImportedSession(
 	write SessionBatchWrite,
 ) (ArtifactImportedSessionResult, error) {
 	var result ArtifactImportedSessionResult
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return result, err
 	}
 	if err := validateArtifactImportedSession(imported); err != nil {
@@ -111,9 +111,9 @@ func (db *DB) applyArtifactImportedSession(
 		return result, fmt.Errorf("checking artifact imported session ownership: %w", err)
 	}
 
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	write.KeepTrashedCopyOnlyOnPinLoss = true
-	messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, write, &pendingRecallRevocations)
+	messagesWritten, copyID, err := db.writeSessionBatchPreservingPinsTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, write, &pendingRecallRevocations)
 	switch {
 	case err == nil:
 		result.Written = true
@@ -155,9 +155,9 @@ func (db *DB) applyArtifactImportedSession(
 			fmt.Errorf("committing artifact imported session: %w", err)
 	}
 	if copyID != "" {
-		db.notifyUsageSessions([]string{copyID})
+		db.NotifyUsageSessions([]string{copyID})
 	}
-	pendingRecallRevocations.flush()
+	pendingRecallRevocations.Flush()
 	return result, nil
 }
 

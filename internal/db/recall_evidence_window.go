@@ -63,11 +63,11 @@ type recallEvidenceRevocationEvent struct {
 	reason    recallEvidenceRevocationReason
 }
 
-// recallEvidenceRevocationEvents buffers diagnostics until the transaction
+// RecallEvidenceRevocationEvents buffers diagnostics until the transaction
 // owner confirms its outermost commit succeeded.
-type recallEvidenceRevocationEvents []recallEvidenceRevocationEvent
+type RecallEvidenceRevocationEvents []recallEvidenceRevocationEvent
 
-func (events recallEvidenceRevocationEvents) flush() {
+func (events RecallEvidenceRevocationEvents) Flush() {
 	for _, event := range events {
 		log.Printf(
 			"recall: revoked provenance entry=%s session=%s reason=%s",
@@ -555,16 +555,16 @@ type recallEvidenceGroup struct {
 	toolUseIDs  []string
 }
 
-// reconcileRecallEvidenceForSessionTx verifies every currently trusted
+// ReconcileRecallEvidenceForSessionTx verifies every currently trusted
 // evidence selection for sessionID against messages and tool calls visible in
 // tx. Invalid selections revoke the parent entry without deleting historical
 // evidence. Structural database failures are returned so the caller's
 // transcript mutation rolls back atomically.
-func reconcileRecallEvidenceForSessionTx(
+func ReconcileRecallEvidenceForSessionTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	sessionID string,
-	pending *recallEvidenceRevocationEvents,
+	pending *RecallEvidenceRevocationEvents,
 ) error {
 	groups, err := loadTrustedRecallEvidenceGroupsTx(ctx, tx, sessionID)
 	if err != nil {
@@ -836,7 +836,7 @@ func revokeRecallEvidenceEntryTx(
 	entryID string,
 	sessionID string,
 	reason recallEvidenceRevocationReason,
-	pending *recallEvidenceRevocationEvents,
+	pending *RecallEvidenceRevocationEvents,
 ) error {
 	result, err := tx.ExecContext(ctx, `
 		UPDATE recall_entries
@@ -873,7 +873,7 @@ func revokeRecallEvidenceEntryTx(
 func reconcileAllRecallEvidenceTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	pending *recallEvidenceRevocationEvents,
+	pending *RecallEvidenceRevocationEvents,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT e.session_id
@@ -901,7 +901,7 @@ func reconcileAllRecallEvidenceTx(
 		return fmt.Errorf("reading recall evidence sessions: %w", err)
 	}
 	for _, sessionID := range sessionIDs {
-		if err := reconcileRecallEvidenceForSessionTx(
+		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx,
 			tx,
 			sessionID,

@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -135,7 +137,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, destination.Close()) })
 		destination.SetArchiveContent(config.ArchiveContentTranscripts)
 
-		copied, err := destination.CopyOrphanedDataFrom(t.Context(), sourcePath)
+		copied, err := rebuilddb.New(destination.DB).CopyOrphanedDataFrom(t.Context(), sourcePath)
 		require.NoError(t, err)
 		require.Equal(t, 6, copied)
 
@@ -218,7 +220,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, destination.Close()) })
 		destination.SetArchiveContent(config.ArchiveContentUsage)
 
-		copied, err := destination.CopyOrphanedDataFrom(t.Context(), sourcePath)
+		copied, err := rebuilddb.New(destination.DB).CopyOrphanedDataFrom(t.Context(), sourcePath)
 		require.NoError(t, err)
 		require.Equal(t, 6, copied)
 
@@ -259,7 +261,7 @@ func TestCopyOrphanedDataProjectsArchiveContent(t *testing.T) {
 		assert.Equal(t, map[int]string{1: "app"}, coretest.SavedTouchLabels(t, destination.DB, "archived"))
 		usageCopy := testDB(t)
 		usageCopy.SetArchiveContent(config.ArchiveContentUsage)
-		_, err = usageCopy.CopyOrphanedDataFrom(t.Context(), destination.Path())
+		_, err = rebuilddb.New(usageCopy.DB).CopyOrphanedDataFrom(t.Context(), destination.Path())
 		require.NoError(t, err)
 		assert.Equal(t, map[int]string{1: "app"}, coretest.SavedTouchLabels(t, usageCopy.DB, "archived"))
 		assert.NotEqual(t, "tool-use-1", messages[1].ToolCalls[0].ToolUseID)

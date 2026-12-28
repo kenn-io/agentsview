@@ -203,11 +203,11 @@ var DataVersionScopes = map[int][]parser.AgentType{
 	287: {parser.AgentAntigravity, parser.AgentAntigravityCLI},
 }
 
-// dataVersionSessionScopes optionally narrows a scoped version to sessions
+// DataVersionSessionScopes optionally narrows a scoped version to sessions
 // matching a SQL condition. A regression test must prove that sessions outside
 // the condition cannot change. transcriptContains only narrows supported
 // single-file sources; sources with other parser inputs stay eligible to reparse.
-var dataVersionSessionScopes = map[int]string{
+var DataVersionSessionScopes = map[int]string{
 	209: transcriptContains("token_usage_record"),
 	212: "(id LIKE 'antigravity-cli:implicit-%' OR id LIKE '%~antigravity-cli:implicit-%') AND message_count = 0",
 	223: "is_automated = 1 AND user_message_count <= 1 AND " + transcriptContains("planContent"),
@@ -225,8 +225,8 @@ var dataVersionSessionScopes = map[int]string{
 	283: "agent <> 'claude' OR " + transcriptContains("PowerShell"),
 }
 
-// dataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
-var dataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
+// DataVersionUsageOnlyScopes limits projection upgrades to usage-only archives.
+var DataVersionUsageOnlyScopes = map[int]bool{codexUsageClassificationDataVersion: true}
 
 // DataVersionUsageOnlyProviders adds providers that need reparsing on a version
 // only when the archive strips tool metadata under archive_content="usage".
@@ -235,7 +235,7 @@ var DataVersionUsageOnlyProviders = map[int][]parser.AgentType{
 }
 
 func versionScopedProviders(version int, usageOnly bool) []parser.AgentType {
-	if dataVersionUsageOnlyScopes[version] && !usageOnly {
+	if DataVersionUsageOnlyScopes[version] && !usageOnly {
 		return nil
 	}
 	if usageOnly {
@@ -432,7 +432,7 @@ func agentDataVersion(agent parser.AgentType, skipConditioned bool) int {
 		if !ok {
 			return version
 		}
-		if _, conditioned := dataVersionSessionScopes[version]; skipConditioned && conditioned {
+		if _, conditioned := DataVersionSessionScopes[version]; skipConditioned && conditioned {
 			continue
 		}
 		for _, provider := range providers {
@@ -517,7 +517,7 @@ func advanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
 }
 
 func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, usageOnly bool) error {
-	current, _, err := readUserVersion(ctx, tx)
+	current, _, err := ReadUserVersion(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("reading data version: %w", err)
 	}
@@ -530,7 +530,7 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 			if len(versionProviders) == 0 {
 				continue
 			}
-			_, hasCondition := dataVersionSessionScopes[version]
+			_, hasCondition := DataVersionSessionScopes[version]
 			conditioned = conditioned || hasCondition
 			for _, provider := range versionProviders {
 				agents := parser.ProviderStoredAgents(provider)
@@ -566,7 +566,7 @@ func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, u
 			}
 		}
 	}
-	return writeUserVersion(ctx, tx, max(current, target))
+	return WriteUserVersion(ctx, tx, max(current, target))
 }
 
 // invalidateAgentParseCaches deletes entries for affected agents and
@@ -619,7 +619,7 @@ func promoteUnaffectedSessions(ctx context.Context, tx *sql.Tx, current, target 
 			args = append(args, string(agent))
 		}
 		clause := "agent IN (" + strings.TrimSuffix(strings.Repeat("?,", len(agents)), ",") + ")"
-		if condition, ok := dataVersionSessionScopes[version]; ok {
+		if condition, ok := DataVersionSessionScopes[version]; ok {
 			clause += " AND COALESCE((" + condition + "), 0)"
 		}
 		affected = append(affected, "("+clause+")")

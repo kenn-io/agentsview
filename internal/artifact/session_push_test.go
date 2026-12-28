@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"hegel.dev/go/hegel"
@@ -382,7 +383,7 @@ func TestSessionPushIdentityV1(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	source.SetAssetsDir(dir)
-	_, err = source.MigrateToolImages(t.Context(), db.StripImagesFilter{}, func(mediaType string, body []byte) (string, bool, error) {
+	_, err = source.MigrateToolImages(t.Context(), rebuilddb.StripImagesFilter{}, func(mediaType string, body []byte) (string, bool, error) {
 		return assets.Put(dir, mediaType, body)
 	})
 	require.NoError(t, err)

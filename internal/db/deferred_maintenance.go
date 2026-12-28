@@ -346,7 +346,7 @@ func (db *DB) runDeferredToolCallFilesBackfill(ctx context.Context) error {
 // RunDeferredStartupRepairs runs repairs needed independently of the full pass.
 func (db *DB) RunDeferredStartupRepairs(ctx context.Context) error {
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return db.backfillIsAutomatedLocked(ctx, w)
+		return db.BackfillIsAutomatedLocked(ctx, w)
 	}); err != nil {
 		return err
 	}
@@ -447,7 +447,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 
 	// 3. O(N) backfills and metadata repairs.
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return db.backfillIsAutomatedLocked(ctx, w)
+		return db.BackfillIsAutomatedLocked(ctx, w)
 	}); err != nil {
 		return err
 	}

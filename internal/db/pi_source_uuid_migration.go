@@ -17,7 +17,7 @@ func scopeLegacyPiSourceUUIDsLocked(ctx context.Context, w *WriteHandle) error {
 		return fmt.Errorf("beginning Pi source UUID rewrite: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	version, _, err := readUserVersion(ctx, tx)
+	version, _, err := ReadUserVersion(ctx, tx)
 	if err != nil || version >= piSourceUUIDScopeVersion {
 		return err
 	}
@@ -67,7 +67,7 @@ func scopeLegacyPiSourceUUIDsLocked(ctx context.Context, w *WriteHandle) error {
 		return fmt.Errorf("scoping Pi conversation exports: %w", err)
 	}
 	for _, id := range ids {
-		if err := bumpTranscriptRevisionTx(tx, id); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, id); err != nil {
 			return err
 		}
 	}

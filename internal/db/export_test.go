@@ -9,13 +9,13 @@ import (
 var TranscriptContainsForTest = transcriptContains
 
 func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
-	previous, previousSession, previousUsageOnly, previousUsageOnlyProviders := DataVersionScopes, dataVersionSessionScopes, dataVersionUsageOnlyScopes, DataVersionUsageOnlyProviders
+	previous, previousSession, previousUsageOnly, previousUsageOnlyProviders := DataVersionScopes, DataVersionSessionScopes, DataVersionUsageOnlyScopes, DataVersionUsageOnlyProviders
 	DataVersionScopes = scopes
-	dataVersionSessionScopes = nil
-	dataVersionUsageOnlyScopes = nil
+	DataVersionSessionScopes = nil
+	DataVersionUsageOnlyScopes = nil
 	DataVersionUsageOnlyProviders = nil
 	return func() {
-		DataVersionScopes, dataVersionSessionScopes, dataVersionUsageOnlyScopes, DataVersionUsageOnlyProviders = previous, previousSession, previousUsageOnly, previousUsageOnlyProviders
+		DataVersionScopes, DataVersionSessionScopes, DataVersionUsageOnlyScopes, DataVersionUsageOnlyProviders = previous, previousSession, previousUsageOnly, previousUsageOnlyProviders
 	}
 }
 
@@ -39,7 +39,7 @@ func EmptyDataVersionScopesAfterForTest(version int) func() {
 }
 
 func InstallDataVersionSessionScopesForTest(scopes map[int]string) func() {
-	previous := dataVersionSessionScopes
-	dataVersionSessionScopes = scopes
-	return func() { dataVersionSessionScopes = previous }
+	previous := DataVersionSessionScopes
+	DataVersionSessionScopes = scopes
+	return func() { DataVersionSessionScopes = previous }
 }

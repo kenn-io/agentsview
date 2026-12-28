@@ -120,7 +120,7 @@ func (db *DB) EnsureExtractGeneration(
 	ctx context.Context, gen ExtractGeneration,
 ) (ExtractGeneration, error) {
 	var zero ExtractGeneration
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return zero, err
 	}
 	db.Mu.Lock()
@@ -206,7 +206,7 @@ func (db *DB) ActivateExtractGeneration(
 	ctx context.Context, fingerprint string,
 	scanVersions []string, quietCutoff time.Time,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if len(scanVersions) == 0 {
@@ -572,7 +572,7 @@ func refuseUncoveredEligibleSessionsTx(
 func (db *DB) RetireExtractGeneration(
 	ctx context.Context, fingerprint string, force bool,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	db.Mu.Lock()
@@ -676,7 +676,7 @@ func (db *DB) UpsertExtractProgress(
 	contentDigest := u.ContentDigest
 	unitsTotal := u.UnitsTotal
 	var zero ExtractProgress
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return zero, err
 	}
 	if unitsTotal < 0 {
@@ -808,7 +808,7 @@ func (db *DB) AdvanceExtractCursor(
 	sessionID, fingerprint, expectedDigest string,
 	cursor int,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	db.Mu.Lock()
@@ -909,7 +909,7 @@ type ExtractFailure struct {
 func (db *DB) MarkExtractProgressFailed(
 	ctx context.Context, failure ExtractFailure,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	db.Mu.Lock()
@@ -1509,7 +1509,7 @@ func (db *DB) CountExtractProjectExcludedSessions(
 func (db *DB) InsertExtractedRecallEntries(
 	ctx context.Context, entries []RecallEntry,
 ) (int, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return 0, err
 	}
 	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
@@ -1592,7 +1592,7 @@ type ExtractUnitCommit struct {
 func (db *DB) CommitExtractedUnit(
 	ctx context.Context, u ExtractUnitCommit,
 ) (int, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return 0, err
 	}
 	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {
@@ -1856,7 +1856,7 @@ func extractSessionIneligibleSQL(allowCandidates bool, projects extractProjectSc
 func (db *DB) ReconcileIneligibleExtractSessions(
 	ctx context.Context, changedSince time.Time,
 ) (int, int, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return 0, 0, err
 	}
 	db.Mu.Lock()
@@ -1935,7 +1935,7 @@ func retractExtractOutputTx(
 func (db *DB) DiscardExtractedSessionOutput(
 	ctx context.Context, failure ExtractFailure,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	db.Mu.Lock()
@@ -2163,7 +2163,7 @@ func (db *DB) RefreshExtractedSessionCoverage(
 	ctx context.Context, u ExtractCoverageRefresh,
 ) (ExtractProgress, error) {
 	var zero ExtractProgress
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return zero, err
 	}
 	if u.Session == nil {

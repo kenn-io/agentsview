@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const archiveMetadataWorktreeMappingRevisionKey = "worktree_mapping_publication_revision"
+const ArchiveMetadataWorktreeMappingRevisionKey = "worktree_mapping_publication_revision"
 
 // WorktreeMappingPublicationRevision is an O(1) change token for the complete
 // worktree mapping set. It is bumped by triggers on every mapping insert,
@@ -24,7 +24,7 @@ func (db *DB) WorktreeMappingPublicationRevision(
 	var raw string
 	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataWorktreeMappingRevisionKey,
+		ArchiveMetadataWorktreeMappingRevisionKey,
 	).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil

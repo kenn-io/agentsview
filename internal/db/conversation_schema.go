@@ -152,7 +152,7 @@ func runDeferredConversationBackfillsLocked(ctx context.Context, w *WriteHandle,
 	if err := repairWithdrawnConversationRowsTx(ctx, tx); err != nil {
 		return err
 	}
-	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx})
 	if err != nil {
 		return err
 	}
@@ -166,9 +166,9 @@ func runDeferredConversationBackfillsLocked(ctx context.Context, w *WriteHandle,
 
 const conversationExportInitializedKey = "conversation_export_initialized"
 
-// conversationExportActiveTx reports whether the archive maintains its message
+// ConversationExportActiveTx reports whether the archive maintains its message
 // projection. A cold archive skips that work until its first export.
-func conversationExportActiveTx(tx transactionQueries) (bool, error) {
+func ConversationExportActiveTx(tx transactionQueries) (bool, error) {
 	var active bool
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key=?)`, conversationExportInitializedKey).Scan(&active)
 	return active, err
@@ -217,7 +217,7 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil {
+	if active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx}); err != nil {
 		return false, err
 	} else if active {
 		if err := drainPendingConversationVisibleBackfillTx(ctx, tx, db.UsageOnlyStorage()); err != nil {
@@ -237,7 +237,7 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 // initializeConversationExportTx projects every stored message once and marks
 // the archive active, so later writes maintain the projection themselves.
 func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
-	if err := refreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
+	if err := RefreshConversationMessagesFromArchiveTx(ctx, tx, conversationArchiveFilter(usageOnly)); err != nil {
 		return err
 	}
 	if err := applyConversationPolicyGapsTx(ctx, tx, "1=1"); err != nil {
@@ -254,7 +254,7 @@ func initializeConversationExportTx(ctx context.Context, tx *sql.Tx, usageOnly b
 			if err := rows.Scan(&id); err != nil {
 				return err
 			}
-			if err := clearUsageOnlyConversationTx(contextTransaction{ctx: ctx, tx: tx}, id); err != nil {
+			if err := clearUsageOnlyConversationTx(ContextTransaction{Ctx: ctx, Tx: tx}, id); err != nil {
 				return err
 			}
 		}
@@ -286,7 +286,7 @@ func applyConversationPolicyGapsTx(ctx context.Context, tx *sql.Tx, where string
 
 const conversationCopyColumns = `session_id,message_id,ordinal,role,timestamp,source_id,digest,text_bytes,gap,deleted,removed`
 
-const refreshConversationMessagesSQL = `SELECT m.session_id,m.ordinal,m.role,m.content,` + sqliteDialogueExprM + `,COALESCE(m.timestamp,''),m.source_uuid,
+const RefreshConversationMessagesSQL = `SELECT m.session_id,m.ordinal,m.role,m.content,` + sqliteDialogueExprM + `,COALESCE(m.timestamp,''),m.source_uuid,
 	 COALESCE(c.message_id,lower(hex(randomblob(16)))),COALESCE(c.gap,''),COUNT(*) OVER (PARTITION BY m.session_id,m.source_uuid)
 	 FROM (SELECT * FROM messages WHERE role IN ('user','assistant') AND is_system=0 AND source_subtype!='tool_result' AND %s) m
 	 LEFT JOIN conversation_messages c ON c.session_id=m.session_id AND c.ordinal=m.ordinal AND c.removed=0
@@ -294,13 +294,13 @@ const refreshConversationMessagesSQL = `SELECT m.session_id,m.ordinal,m.role,m.c
 
 // Initialize exports or refresh copied rows after archive policy has changed
 // their stored content. These are the same archived messages, so keep their IDs.
-func refreshConversationMessagesFromArchiveTx(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
-	rows, err := tx.QueryContext(ctx, fmt.Sprintf(refreshConversationMessagesSQL, where), args...)
+func RefreshConversationMessagesFromArchiveTx(ctx context.Context, tx *sql.Tx, where string, args ...any) error {
+	rows, err := tx.QueryContext(ctx, fmt.Sprintf(RefreshConversationMessagesSQL, where), args...)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	queries := contextTransaction{ctx: ctx, tx: tx}
+	queries := ContextTransaction{Ctx: ctx, Tx: tx}
 	var pending []conversationRow
 	var session string
 	var fresh bool
@@ -374,17 +374,17 @@ func repairWithdrawnConversationRowsTx(ctx context.Context, tx *sql.Tx) error {
 		string(parser.AgentGemini), string(parser.AgentQwen))
 }
 
-// copyConversationRowsTx copies conversation state between archives in the
+// CopyConversationRowsTx copies conversation state between archives in the
 // same cold or active state. A rebuild takes its source's state from
 // CopyArchiveIdentityFrom before any copy, so a mismatch is a caller bug.
-func copyConversationRowsTx(ctx context.Context, tx *sql.Tx, where, sessionID string) error {
+func CopyConversationRowsTx(ctx context.Context, tx *sql.Tx, where, sessionID string) error {
 	var initialized bool
-	if oldDBHasTable(ctx, tx, "conversation_messages") {
+	if OldDBHasTable(ctx, tx, "conversation_messages") {
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM old_db.archive_metadata WHERE key=?)`, conversationExportInitializedKey).Scan(&initialized); err != nil {
 			return err
 		}
 	}
-	active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx})
+	active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx})
 	if err != nil {
 		return err
 	}
@@ -393,7 +393,7 @@ func copyConversationRowsTx(ctx context.Context, tx *sql.Tx, where, sessionID st
 	}
 	if !active {
 		// Session evidence outlives the messages a later scan rebuilds from.
-		if oldDBHasTable(ctx, tx, "conversation_session_changes") {
+		if OldDBHasTable(ctx, tx, "conversation_session_changes") {
 			return copyConversationSessionStatesTx(ctx, tx, where, sessionID)
 		}
 		return nil
@@ -405,11 +405,11 @@ func copyConversationRowsTx(ctx context.Context, tx *sql.Tx, where, sessionID st
 	return copyConversationSessionStatesTx(ctx, tx, where, sessionID)
 }
 
-func retainConversationTombstonesTx(ctx context.Context, tx *sql.Tx) error {
-	if !oldDBHasTable(ctx, tx, "conversation_messages") {
+func RetainConversationTombstonesTx(ctx context.Context, tx *sql.Tx) error {
+	if !OldDBHasTable(ctx, tx, "conversation_messages") {
 		return nil
 	}
-	if err := copyConversationRowsTx(ctx, tx, "session_id NOT IN (SELECT id FROM main.sessions) AND session_id NOT IN (SELECT source_id FROM _codex_page_metadata)", "session_id"); err != nil {
+	if err := CopyConversationRowsTx(ctx, tx, "session_id NOT IN (SELECT id FROM main.sessions) AND session_id NOT IN (SELECT source_id FROM _codex_page_metadata)", "session_id"); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE main.conversation_messages SET deleted=1,removed=1,body=NULL
@@ -441,7 +441,7 @@ func copyConversationSessionStatesTx(ctx context.Context, tx *sql.Tx, where, ses
 		return err
 	}
 	for _, s := range states {
-		if err := putConversationSessionChangeTx(contextTransaction{ctx: ctx, tx: tx}, s.id, s.gap, s.deleted); err != nil {
+		if err := putConversationSessionChangeTx(ContextTransaction{Ctx: ctx, Tx: tx}, s.id, s.gap, s.deleted); err != nil {
 			return err
 		}
 	}
@@ -472,8 +472,8 @@ func conversationMessagesTx(ctx context.Context, tx *sql.Tx, sessionID string) (
 
 // Rebuilt archives preserve opaque IDs from the old projection before matching
 // freshly parsed messages. The new database keeps its own publication counter.
-func reconcileConversationResyncTx(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
-	if oldDBHasTable(ctx, tx, "conversation_session_changes") {
+func ReconcileConversationResyncTx(ctx context.Context, tx *sql.Tx, usageOnly bool) error {
+	if OldDBHasTable(ctx, tx, "conversation_session_changes") {
 		if err := copyConversationSessionStatesTx(ctx, tx,
 			"session_id IN (SELECT source_id FROM _codex_page_metadata)",
 			"(SELECT target_id FROM _codex_page_metadata WHERE source_id=s.session_id)"); err != nil {
@@ -481,10 +481,10 @@ func reconcileConversationResyncTx(ctx context.Context, tx *sql.Tx, usageOnly bo
 		}
 	}
 
-	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil || !active {
+	if active, err := ConversationExportActiveTx(ContextTransaction{Ctx: ctx, Tx: tx}); err != nil || !active {
 		return err
 	}
-	if !oldDBHasTable(ctx, tx, "conversation_messages") {
+	if !OldDBHasTable(ctx, tx, "conversation_messages") {
 		return nil
 	}
 	// Trash was copied without reparsing, so keep its original projection and gaps.

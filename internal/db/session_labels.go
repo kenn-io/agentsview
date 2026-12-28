@@ -136,7 +136,7 @@ func (db *DB) UpdateSessionLabels(
 func (db *DB) writeSessionLabels(
 	ctx context.Context, sessionID string, next func([]string) []string,
 ) (SessionLabels, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return SessionLabels{}, err
 	}
 	sessionID, err := normalizeLabelSessionID(sessionID)
@@ -152,7 +152,7 @@ func (db *DB) writeSessionLabels(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	current, err := querySessionLabels(ctx, tx, sessionID)
+	current, err := QuerySessionLabels(ctx, tx, sessionID)
 	if err != nil {
 		return SessionLabels{}, err
 	}
@@ -202,7 +202,7 @@ func (db *DB) writeSessionLabels(
 	return result, nil
 }
 
-func querySessionLabels(
+func QuerySessionLabels(
 	ctx context.Context, q MessageRowsQuerier, sessionID string,
 ) ([]string, error) {
 	rows, err := q.QueryContext(ctx,

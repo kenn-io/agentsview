@@ -185,7 +185,7 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 			require.NoError(t, d.Reader().QueryRow(t.Context(), "SELECT count(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_source_freshness'").Scan(&freshnessIndex))
 			assert.Equal(t, 1, freshnessIndex)
 			assert.True(t, d.NeedsResync())
-			version, only, err := readUserVersion(t.Context(), d.Reader())
+			version, only, err := ReadUserVersion(t.Context(), d.Reader())
 			require.NoError(t, err)
 			_, archiveOnly := DecodeUserVersion(tc.userVersion)
 			assert.Equal(t, tc.wantVersion, version, "repair preserves source-version provenance")
@@ -258,7 +258,7 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 		if err := SetUsageCounterFillVersion(t.Context(), tx, true); err != nil {
 			return err
 		}
-		return writeUserVersion(t.Context(), tx, 168)
+		return WriteUserVersion(t.Context(), tx, 168)
 	}))
 	var version int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))

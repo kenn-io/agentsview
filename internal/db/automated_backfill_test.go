@@ -456,7 +456,7 @@ func TestBackfillIsAutomatedMatchingHashAudit(t *testing.T) {
 	_, err := d.Writer().Exec(t.Context(), `UPDATE sessions SET automation_audit = 1`)
 	require.NoError(t, err)
 	d.Mu.Lock()
-	err = d.backfillIsAutomatedLocked(t.Context(), d.Writer())
+	err = d.BackfillIsAutomatedLocked(t.Context(), d.Writer())
 	d.Mu.Unlock()
 	require.NoError(t, err)
 
@@ -484,7 +484,7 @@ func BenchmarkBackfillIsAutomatedMatchingHash(b *testing.B) {
 		require.NoError(b, err)
 		b.StartTimer()
 		d.Mu.Lock()
-		err = d.backfillIsAutomatedLocked(b.Context(), d.Writer())
+		err = d.BackfillIsAutomatedLocked(b.Context(), d.Writer())
 		d.Mu.Unlock()
 		require.NoError(b, err)
 	}
@@ -494,7 +494,7 @@ func TestBackfillIsAutomatedFreshArchiveQueryPlans(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	seedAutomationAuditRows(t, d, 2000, 64)
-	require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.Writer()))
+	require.NoError(t, d.BackfillIsAutomatedLocked(t.Context(), d.Writer()))
 	var stale int
 	require.NoError(t, d.Writer().QueryRow(t.Context(),
 		`SELECT count(*) FROM sessions WHERE automation_audit = 1`).Scan(&stale))
@@ -546,7 +546,7 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 			_, err := d.Writer().Exec(t.Context(),
 				`UPDATE sessions SET first_message = ? WHERE id = 'changed'`, reviewPrompt)
 			require.NoError(t, err)
-			require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.Writer()))
+			require.NoError(t, d.BackfillIsAutomatedLocked(t.Context(), d.Writer()))
 			session, err := d.GetSession(t.Context(), "changed")
 			require.NoError(t, err)
 			require.NotNil(t, session)
@@ -564,9 +564,9 @@ func TestBackfillIsAutomatedRechecksChangedRows(t *testing.T) {
 			if tc.name == "transcript replacement" {
 				insertMessages(t, d, userMsg("changed", 0, "Explain this function."))
 			}
-			require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.Writer()))
+			require.NoError(t, d.BackfillIsAutomatedLocked(t.Context(), d.Writer()))
 			tc.change(t, d)
-			require.NoError(t, d.backfillIsAutomatedLocked(t.Context(), d.Writer()))
+			require.NoError(t, d.BackfillIsAutomatedLocked(t.Context(), d.Writer()))
 			id := "changed"
 			if tc.name == "import" {
 				id = "imported"
@@ -664,7 +664,7 @@ func TestBackfillIsAutomatedBidirectional(t *testing.T) {
 
 	// Run backfill.
 	d.Mu.Lock()
-	err = d.backfillIsAutomatedLocked(t.Context(), d.Writer())
+	err = d.BackfillIsAutomatedLocked(t.Context(), d.Writer())
 	d.Mu.Unlock()
 	require.NoError(t, err, "first backfill run")
 
@@ -701,7 +701,7 @@ func TestBackfillIsAutomatedMarkerDoesNotHideCorruption(t *testing.T) {
 	require.NoError(t, err, "clear marker")
 
 	d.Mu.Lock()
-	err = d.backfillIsAutomatedLocked(t.Context(), d.Writer())
+	err = d.BackfillIsAutomatedLocked(t.Context(), d.Writer())
 	d.Mu.Unlock()
 	require.NoError(t, err, "first run")
 
@@ -716,7 +716,7 @@ func TestBackfillIsAutomatedMarkerDoesNotHideCorruption(t *testing.T) {
 	// Second run should repair the inconsistent row even though
 	// the current hash is already stored.
 	d.Mu.Lock()
-	err = d.backfillIsAutomatedLocked(t.Context(), d.Writer())
+	err = d.BackfillIsAutomatedLocked(t.Context(), d.Writer())
 	d.Mu.Unlock()
 	require.NoError(t, err, "second run")
 
@@ -751,7 +751,7 @@ func TestBackfillIsAutomatedRepairsFalseNegativeWithMatchingHash(t *testing.T) {
 	require.NoError(t, err, "stamp current classifier hash")
 
 	d.Mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	err = d.BackfillIsAutomatedLocked(ctx, d.Writer())
 	d.Mu.Unlock()
 	require.NoError(t, err, "backfill")
 
@@ -784,7 +784,7 @@ func TestBackfillIsAutomatedUsesFirstUserMessageWhenFirstMessageIsTitle(
 	require.NoError(t, err, "force stale is_automated=0")
 
 	d.Mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	err = d.BackfillIsAutomatedLocked(ctx, d.Writer())
 	d.Mu.Unlock()
 	require.NoError(t, err, "backfill")
 
@@ -997,7 +997,7 @@ func TestBackfillIsAutomatedBumpsLocalModifiedAt(t *testing.T) {
 	require.NoError(t, err, "clear marker")
 
 	d.Mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	err = d.BackfillIsAutomatedLocked(ctx, d.Writer())
 	d.Mu.Unlock()
 	require.NoError(t, err, "backfill run")
 
@@ -1044,7 +1044,7 @@ func TestBackfillIsAutomatedRerunsOnHashChange(t *testing.T) {
 	// runs and flips is_automated to 1.
 	SetUserAutomationPrefixes([]string{"You are analyzing an essay"})
 	d.Mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	err = d.BackfillIsAutomatedLocked(ctx, d.Writer())
 	d.Mu.Unlock()
 	require.NoError(t, err, "backfill after prefix add")
 
@@ -1061,80 +1061,13 @@ func TestBackfillIsAutomatedRerunsOnHashChange(t *testing.T) {
 	)
 	require.NoError(t, err, "force back to 0")
 	d.Mu.Lock()
-	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	err = d.BackfillIsAutomatedLocked(ctx, d.Writer())
 	d.Mu.Unlock()
 	require.NoError(t, err, "second backfill")
 	got, err = d.GetSession(ctx, "essay")
 	require.NoError(t, err, "get essay second")
 	assert.True(t, got.IsAutomated,
 		"second backfill must repair stale flag when hash unchanged")
-}
-
-// TestBackfillFixesOrphanCopyClassificationGap reproduces
-// the production bug where ResyncAll's orphan-copied rows kept
-// stale is_automated values forever. The sequence:
-//
-//  1. Old DB has a single-turn roborev session marked
-//     is_automated=0 (e.g. it predates a classifier change, or
-//     was synced from a remote with a stale binary).
-//  2. ResyncAll opens an empty temp DB. Its at-Open backfill
-//     runs on zero rows and stamps the *current* classifier
-//     hash, so future Opens skip backfill.
-//  3. CopyOrphanedDataFrom imports the orphan row verbatim,
-//     including is_automated=0.
-//  4. The stamped hash still matches. A regular backfill must
-//     nevertheless audit rows and repair the imported flag.
-//
-// This guards against treating the classifier hash as a complete
-// integrity marker.
-func TestBackfillFixesOrphanCopyClassificationGap(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-
-	// 1. Old DB with a misclassified single-turn roborev session.
-	srcPath := filepath.Join(dir, "old.db")
-	srcDB, err := Open(t.Context(), srcPath)
-	require.NoError(t, err, "Open src")
-	insertSession(t, srcDB, "stale-orphan", "proj", func(s *Session) {
-		fm := "You are a code reviewer. Review the code."
-		s.FirstMessage = &fm
-		s.MessageCount = 3
-		s.UserMessageCount = 1
-	})
-	_, err = srcDB.Writer().Exec(t.Context(),
-		"UPDATE sessions SET is_automated = 0 WHERE id = 'stale-orphan'",
-	)
-	require.NoError(t, err, "force orphan to is_automated=0")
-	srcDB.Close()
-
-	// 2. Fresh dst DB (Open's at-Open backfill ran on an empty
-	// table and stamped the current classifier hash).
-	dstPath := filepath.Join(dir, "new.db")
-	dstDB, err := Open(t.Context(), dstPath)
-	require.NoError(t, err, "Open dst")
-	defer dstDB.Close()
-
-	// 3. Copy orphan rows (mirrors ResyncAll line ~954).
-	count, err := dstDB.CopyOrphanedDataFrom(t.Context(), srcPath)
-	require.NoError(t, err, "CopyOrphanedDataFrom")
-	require.Equal(t, 1, count, "expected 1 orphan")
-
-	ctx := t.Context()
-	got, err := dstDB.GetSession(ctx, "stale-orphan")
-	require.NoError(t, err, "get orphan after copy")
-	require.False(t, got.IsAutomated,
-		"precondition: orphan row should carry stale is_automated=0")
-
-	// 4. A regular backfill must still repair the row even
-	// though the stored classifier hash already matches.
-	dstDB.Mu.Lock()
-	err = dstDB.backfillIsAutomatedLocked(ctx, dstDB.Writer())
-	dstDB.Mu.Unlock()
-	require.NoError(t, err, "backfill")
-	got, err = dstDB.GetSession(ctx, "stale-orphan")
-	require.NoError(t, err, "get orphan after backfill")
-	assert.True(t, got.IsAutomated,
-		"backfill must reclassify orphan-copied rows so they don't keep stale is_automated values")
 }
 
 // TestForceBackfillIsAutomatedRunsDespiteMatchingHash verifies
@@ -1392,7 +1325,7 @@ func TestAutomatedBackfillRefreshesSignals(t *testing.T) {
 
 	_, err = d.Writer().Exec(ctx, `UPDATE stats SET value = 'old-classifier' WHERE key = ?`, ClassifierHashKey)
 	require.NoError(t, err)
-	require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.Writer()))
+	require.NoError(t, d.BackfillIsAutomatedLocked(ctx, d.Writer()))
 
 	review, err := d.GetSessionFull(ctx, "review-to-auto")
 	require.NoError(t, err)
@@ -1469,7 +1402,7 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 		END`)
 	require.NoError(t, err)
 
-	err = d.backfillIsAutomatedLocked(ctx, d.Writer())
+	err = d.BackfillIsAutomatedLocked(ctx, d.Writer())
 	require.Error(t, err)
 
 	// Both is_automated and signals must have rolled back together.
@@ -1481,7 +1414,7 @@ func TestAutomatedBackfillSignalRefreshFailureRollsBackAndRetries(t *testing.T) 
 	_, err = d.Writer().Exec(ctx, `DROP TRIGGER fail_signal_refresh`)
 	require.NoError(t, err)
 
-	require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.Writer()))
+	require.NoError(t, d.BackfillIsAutomatedLocked(ctx, d.Writer()))
 	after, err := d.GetSessionFull(ctx, "review-retry")
 	require.NoError(t, err)
 	assert.True(t, after.IsAutomated)
@@ -1526,7 +1459,7 @@ func TestBackfillKeepsAcceptedPlanVisible(t *testing.T) {
 		t.Helper()
 		d.Mu.Lock()
 		defer d.Mu.Unlock()
-		require.NoError(t, d.backfillIsAutomatedLocked(ctx, d.Writer()))
+		require.NoError(t, d.BackfillIsAutomatedLocked(ctx, d.Writer()))
 	}
 	assertAudit := func(step string) {
 		t.Helper()

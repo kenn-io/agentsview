@@ -55,7 +55,7 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 		)
 	}
 
-	db.startWALCheckpointLoop()
+	db.StartWALCheckpointLoop()
 	return db, nil
 }
 

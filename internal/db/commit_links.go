@@ -456,13 +456,13 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 		return err
 	}
 	if refresh {
-		if err := refreshSessionCommitLinksTx(tx, sessionID); err != nil {
+		if err := RefreshSessionCommitLinksTx(tx, sessionID); err != nil {
 			return err
 		}
 	}
 	if !usageOnly {
 		if update.ReplaceFromOrdinal != nil {
-			if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
+			if err := RefreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 				return err
 			}
 		} else if err := appendSessionPromptPRLinksTx(ctx, tx, sessionID, msgs); err != nil {
@@ -472,7 +472,7 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 	return refreshIncrementalImageTextOccurrencesTx(tx, sessionID, msgs, ids)
 }
 
-func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
+func RefreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error {
 	var calls []commitCall
 	load := func(filter string, args ...any) error {
 		rows, err := tx.Query(`SELECT m.ordinal, COALESCE(t.call_index,0), COALESCE(t.tool_use_id,''),
@@ -655,7 +655,7 @@ func markCommitLinksBackfilled(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO stats(key,value) VALUES (?,1)`, commitLinksBackfillKey); err != nil {
 		return err
 	}
-	if version, _, err := readUserVersion(ctx, tx); err != nil || version < codexThreadIdentityDataVersion || version >= 170 {
+	if version, _, err := ReadUserVersion(ctx, tx); err != nil || version < codexThreadIdentityDataVersion || version >= 170 {
 		return err
 	}
 	return advanceDataVersion(ctx, tx, 170)

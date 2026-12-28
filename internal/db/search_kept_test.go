@@ -58,7 +58,7 @@ func TestSearchKeptSelections(t *testing.T) {
 }
 
 func TestSearchKeptCJKAvailability(t *testing.T) {
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS runtime is not installed")
 	}
 	d := testDB(t)
@@ -71,10 +71,10 @@ func TestSearchKeptCJKAvailability(t *testing.T) {
 	page, err := d.Search(ctx, filter)
 	require.NoError(t, err)
 	require.Len(t, page.Results, 1)
-	original := simpleFTSRuntimeConfig.fingerprint
-	t.Cleanup(func() { simpleFTSRuntimeConfig.fingerprint = original })
-	simpleFTSRuntimeConfig.fingerprint = original + "-changed"
-	_, err = d.Writer().ExecContext(ctx, `UPDATE stats SET value = ? WHERE key = ?`, simpleFTSRuntimeConfig.fingerprint, cjkFTSFingerprintStatsKey)
+	original := SimpleFTSRuntimeConfig.fingerprint
+	t.Cleanup(func() { SimpleFTSRuntimeConfig.fingerprint = original })
+	SimpleFTSRuntimeConfig.fingerprint = original + "-changed"
+	_, err = d.Writer().ExecContext(ctx, `UPDATE stats SET value = ? WHERE key = ?`, SimpleFTSRuntimeConfig.fingerprint, cjkFTSFingerprintStatsKey)
 	require.NoError(t, err)
 	require.True(t, d.HasCJKFTS(ctx))
 	page, err = d.Search(ctx, filter)
@@ -91,7 +91,7 @@ func TestSearchKeptCJKAvailability(t *testing.T) {
 
 func TestCJKRepairPublishesSearchTokenWithIndex(t *testing.T) {
 	t.Parallel()
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		t.Skip("simple FTS runtime is not installed")
 	}
 	ctx := t.Context()

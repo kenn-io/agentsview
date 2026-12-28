@@ -531,7 +531,7 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	}
 	fingerprint := ""
 	if cjk {
-		fingerprint = simpleFTSRuntimeConfig.fingerprint
+		fingerprint = SimpleFTSRuntimeConfig.fingerprint
 	}
 	return fmt.Sprintf("rank-v4|%s|%s|%s", id, token, fingerprint)
 }
@@ -1200,7 +1200,7 @@ func (db *DB) SearchSession(
 	// on the same message into a single result. tool_result_events joins in
 	// alongside it because a summary its single event repeats is not stored
 	// on the call, and the frontend renders the event content either way.
-	like := "%" + escapeLike(query) + "%"
+	like := "%" + EscapeLike(query) + "%"
 	rows, err := db.Reader().QueryContext(ctx,
 		`SELECT DISTINCT m.ordinal
 		 FROM messages m

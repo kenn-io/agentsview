@@ -18,11 +18,11 @@ func (db *DB) EnableArchiveOnly(ctx context.Context) error {
  VALUES ('archive_only', '1') ON CONFLICT(key) DO UPDATE SET value = '1'`); err != nil {
 			return err
 		}
-		version, _, err := readUserVersion(ctx, tx)
+		version, _, err := ReadUserVersion(ctx, tx)
 		if err != nil {
 			return err
 		}
-		return writeUserVersion(ctx, tx, version)
+		return WriteUserVersion(ctx, tx, version)
 	})
 }
 

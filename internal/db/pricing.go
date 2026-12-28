@@ -226,7 +226,7 @@ func (db *DB) ReconcileModelPricingContext(
 	removePatterns []string,
 	meta PricingMeta,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if len(prices) == 0 && len(removePatterns) == 0 && meta.Key == "" {
@@ -394,7 +394,7 @@ func (db *DB) DeleteModelPricing(patterns []string) error {
 func (db *DB) DeleteModelPricingContext(
 	ctx context.Context, patterns []string,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if len(patterns) == 0 {

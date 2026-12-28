@@ -631,7 +631,7 @@ func reconcileConversationRangeTx(tx transactionQueries, sessionID string, msgs 
 		// the session gap covers activity without retained message records.
 		return clearUsageOnlyConversationTx(tx, sessionID)
 	}
-	active, err := conversationExportActiveTx(tx)
+	active, err := ConversationExportActiveTx(tx)
 	if err != nil {
 		return err
 	}

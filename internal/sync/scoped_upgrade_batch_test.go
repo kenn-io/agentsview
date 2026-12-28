@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -174,7 +175,7 @@ func TestWriteBatchBulkIsolatesPrepareErrorsAndCommitsPriorWrites(t *testing.T) 
 		},
 	}
 	require.NoError(t, database.RegisterArchiveAttachment(ctx, key, "archive"))
-	require.NoError(t, database.SetArchiveAttachmentTargets(ctx, key, "target", []db.ArchiveSourceTarget{{Provenance: prov, Target: "target"}}))
+	require.NoError(t, database.SetArchiveAttachmentTargets(ctx, key, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: prov, Target: "target"}}))
 
 	injectedErr := errors.New("injected provenance error")
 	engine := NewEngine(ctx, database, EngineConfig{

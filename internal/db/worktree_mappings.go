@@ -435,17 +435,17 @@ func (db *DB) CopyWorktreeProjectMappingsFrom(ctx context.Context, sourcePath st
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if oldDBHasTable(ctx, tx, "worktree_project_mappings") {
+	if OldDBHasTable(ctx, tx, "worktree_project_mappings") {
 		layoutSelect := "'" + WorktreeMappingLayoutExplicit + "'"
-		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "layout") {
+		if OldDBHasColumn(ctx, tx, "worktree_project_mappings", "layout") {
 			layoutSelect = "layout"
 		}
 		patternSelect := "''"
-		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "pattern") {
+		if OldDBHasColumn(ctx, tx, "worktree_project_mappings", "pattern") {
 			patternSelect = "pattern"
 		}
 		originalProjectSelect := "''"
-		if oldDBHasColumn(ctx, tx, "worktree_project_mappings", "original_project") {
+		if OldDBHasColumn(ctx, tx, "worktree_project_mappings", "original_project") {
 			originalProjectSelect = "original_project"
 		}
 		if _, err := tx.ExecContext(ctx, `
@@ -530,7 +530,7 @@ func (db *DB) activeWorktreeProjectMappings(
 	ctx context.Context,
 	machine string,
 ) ([]WorktreeProjectMapping, error) {
-	return db.loadActiveWorktreeMappings(ctx, db.Reader(), strings.TrimSpace(machine))
+	return db.LoadActiveWorktreeMappings(ctx, db.Reader(), strings.TrimSpace(machine))
 }
 
 func resolveWorktreeProjectFromMapping(
@@ -570,7 +570,7 @@ type worktreeMappingSessionUpdate struct {
 	nextProject    string
 }
 
-func (db *DB) loadActiveWorktreeMappings(ctx context.Context, q MessageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
+func (db *DB) LoadActiveWorktreeMappings(ctx context.Context, q MessageRowsQuerier, machine string) ([]WorktreeProjectMapping, error) {
 	mappings, err := storedActiveWorktreeMappings(ctx, q, machine)
 	if err != nil || machine == "" {
 		return mappings, err
@@ -815,7 +815,7 @@ func (db *DB) applyWorktreeProjectMappings(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+	mappings, err := db.LoadActiveWorktreeMappings(ctx, tx, machine)
 	if err != nil {
 		return ApplyWorktreeProjectMappingsResult{}, fmt.Errorf(
 			"loading active worktree mappings: %w", err,
@@ -843,7 +843,7 @@ func (db *DB) applyWorktreeProjectMappings(
 		}
 		result.UpdatedSessions += changed
 		if changed > 0 {
-			if err := reconcileSessionProjectIdentityAggregatesTx(
+			if err := ReconcileSessionProjectIdentityAggregatesTx(
 				ctx, tx, update.id,
 				[]string{update.currentProject, update.nextProject},
 			); err != nil {
@@ -889,7 +889,7 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 	currentProject string,
 	bumpLocalModifiedAt bool,
 ) (bool, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return false, err
 	}
 	machine = strings.TrimSpace(machine)
@@ -909,7 +909,7 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	mappings, err := db.loadActiveWorktreeMappings(ctx, tx, machine)
+	mappings, err := db.LoadActiveWorktreeMappings(ctx, tx, machine)
 	if err != nil {
 		return false, fmt.Errorf("loading active worktree mappings: %w", err)
 	}
@@ -936,7 +936,7 @@ func (db *DB) applyWorktreeProjectMappingToSession(
 	}
 	if changed > 0 {
 		update := evaluation.updates[0]
-		if err := reconcileSessionProjectIdentityAggregatesTx(ctx, tx, sessionID, []string{
+		if err := ReconcileSessionProjectIdentityAggregatesTx(ctx, tx, sessionID, []string{
 			update.currentProject,
 			update.nextProject,
 		}); err != nil {
@@ -974,7 +974,7 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 	filePath string,
 	bumpLocalModifiedAt bool,
 ) (ApplyWorktreeProjectMappingsResult, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return ApplyWorktreeProjectMappingsResult{}, err
 	}
 	if filePath == "" {
@@ -1087,7 +1087,7 @@ func (db *DB) applyWorktreeProjectMappingsToSessionsByPath(
 		}
 		result.UpdatedSessions += changed
 		if changed > 0 {
-			if err := reconcileSessionProjectIdentityAggregatesTx(
+			if err := ReconcileSessionProjectIdentityAggregatesTx(
 				ctx, tx, update.id,
 				[]string{update.currentProject, update.nextProject},
 			); err != nil {

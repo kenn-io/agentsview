@@ -16,7 +16,7 @@ var ErrReplaceUnchanged = errors.New("replacement matches the stored transcript"
 func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	ctx context.Context, write SessionBatchWrite,
 ) (string, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return "", err
 	}
 	write.ReplaceMessages = true
@@ -46,8 +46,8 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 		return "", fmt.Errorf("beginning session replace: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	ctxTx := contextTransaction{ctx: ctx, tx: tx}
-	var pending recallEvidenceRevocationEvents
+	ctxTx := ContextTransaction{Ctx: ctx, Tx: tx}
+	var pending RecallEvidenceRevocationEvents
 
 	var active int
 	err = tx.QueryRowContext(ctx,
@@ -108,8 +108,8 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if copyID != "" {
 		changed = append(changed, copyID)
 	}
-	db.notifyUsageSessions(changed)
-	pending.flush()
+	db.NotifyUsageSessions(changed)
+	pending.Flush()
 	return copyID, nil
 }
 
@@ -147,7 +147,7 @@ func (prior *sessionCopyData) read(ctx context.Context, tx *sql.Tx, id string) (
 	return prior.messages, nil
 }
 
-func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries contextTransaction, src Session, prior sessionCopyData, pending *recallEvidenceRevocationEvents) (string, error) {
+func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries ContextTransaction, src Session, prior sessionCopyData, pending *RecallEvidenceRevocationEvents) (string, error) {
 	copyID := replacedSessionCopyID(src.ID, time.Now())
 	copyWrite := db.storageSessionBatchWrite(sessionCopyWrite(src, copyID, prior.messages))
 	copyWrite.UsageEvents = make([]UsageEvent, len(prior.events))
@@ -173,8 +173,8 @@ func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries
 	return copyID, nil
 }
 
-// trashLostPinsOnResyncTx keeps the original session in Trash when a rewind or parser upgrade drops a pinned message.
-func (db *DB) trashLostPinsOnResyncTx(ctx context.Context, tx *sql.Tx, sourcePath string) error {
+// TrashLostPinsOnResyncTx keeps the original session in Trash when a rewind or parser upgrade drops a pinned message.
+func (db *DB) TrashLostPinsOnResyncTx(ctx context.Context, tx *sql.Tx, sourcePath string) error {
 	// A copy absent from old_db was already made while reparsing into this database.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT n.id FROM main.sessions n
@@ -216,7 +216,7 @@ func (db *DB) trashLostPinsOnResyncTx(ctx context.Context, tx *sql.Tx, sourcePat
 
 // copyStoredSessionToTrashTx writes the session as stored in old to Trash in tx.
 func (db *DB) copyStoredSessionToTrashTx(ctx context.Context, tx *sql.Tx, old *DB, id string) error {
-	_, err := db.copyPriorSessionTx(ctx, tx, old, id, &recallEvidenceRevocationEvents{})
+	_, err := db.CopyPriorSessionTx(ctx, tx, old, id, &RecallEvidenceRevocationEvents{})
 	return err
 }
 
@@ -274,7 +274,7 @@ func copySessionPinsTx(ctx context.Context, tx *sql.Tx, pins []savedPin, toID st
 	return nil
 }
 
-func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, source *DB, id string, pending *recallEvidenceRevocationEvents) (string, error) {
+func (db *DB) CopyPriorSessionTx(ctx context.Context, tx *sql.Tx, source *DB, id string, pending *RecallEvidenceRevocationEvents) (string, error) {
 	src, err := source.GetArtifactExportSession(ctx, id)
 	if err != nil {
 		return "", err
@@ -296,5 +296,5 @@ func (db *DB) copyPriorSessionTx(ctx context.Context, tx *sql.Tx, source *DB, id
 		return "", err
 	}
 	prior.pins = slices.DeleteFunc(prior.pins, func(pin savedPin) bool { return pin.messageFound == 0 })
-	return db.writeTrashedSessionCopyTx(ctx, tx, contextTransaction{ctx: ctx, tx: tx}, *src, prior, pending)
+	return db.writeTrashedSessionCopyTx(ctx, tx, ContextTransaction{Ctx: ctx, Tx: tx}, *src, prior, pending)
 }

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
@@ -157,9 +159,9 @@ func TestSessionSummaryExportTranscriptRevisionSurvivesResync(t *testing.T) {
 				want = "8"
 			}
 			coretest.InsertMessages(t, rebuilt.DB, message)
-			_, err = rebuilt.CopyOrphanedDataFrom(t.Context(), source.Path())
+			_, err = rebuilddb.New(rebuilt.DB).CopyOrphanedDataFrom(t.Context(), source.Path())
 			require.NoError(t, err)
-			require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
+			require.NoError(t, rebuilddb.New(rebuilt.DB).CopySessionMetadataFrom(t.Context(), source.Path()))
 			result, err := rebuilt.ExportSessionSummaries(t.Context(), SessionExportOptions{})
 			require.NoError(t, err)
 			require.Len(t, result.Rows, 1)

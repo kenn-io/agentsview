@@ -664,3 +664,25 @@ func UserMsgAt(
 	m.Timestamp = ts
 	return m
 }
+
+// CollectIDs extracts session IDs for error messages.
+func CollectIDs(sessions []db.Session) []string {
+	ids := make([]string, len(sessions))
+	for i, s := range sessions {
+		ids[i] = s.ID
+	}
+	return ids
+}
+
+func InstallDataVersionScopesForTest(scopes map[int][]parser.AgentType) func() {
+	previous, previousSession, previousUsageOnly, previousUsageOnlyProviders := db.DataVersionScopes, db.DataVersionSessionScopes, db.DataVersionUsageOnlyScopes, db.DataVersionUsageOnlyProviders
+	db.DataVersionScopes = scopes
+	db.DataVersionSessionScopes = nil
+	db.DataVersionUsageOnlyScopes = nil
+	db.DataVersionUsageOnlyProviders = nil
+	return func() {
+		db.DataVersionScopes, db.DataVersionSessionScopes, db.DataVersionUsageOnlyScopes, db.DataVersionUsageOnlyProviders = previous, previousSession, previousUsageOnly, previousUsageOnlyProviders
+	}
+}
+
+const TsHour1 = "2024-01-01T01:00:00Z"

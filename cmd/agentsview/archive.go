@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/rawarchive"
 )
 
@@ -37,7 +38,7 @@ func newArchiveCommand() *cobra.Command {
 			if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
 				return err
 			}
-		} else if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+		} else if err := rebuilddb.RecoverCompactManifest(cfg.DBPath); err != nil {
 			return err
 		}
 		err = rawarchive.Copy(cmd.Context(), rawarchive.CopyOptions{
@@ -297,7 +298,7 @@ func archiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, err
 		}
 		return db.ArchiveOnlyAt(ctx, cfg.DBPath)
 	}
-	pending, err := db.CompactRecoveryPending(cfg.DBPath)
+	pending, err := rebuilddb.CompactRecoveryPending(cfg.DBPath)
 	if err != nil {
 		return false, err
 	}
@@ -307,7 +308,7 @@ func archiveModeAfterRecovery(ctx context.Context, cfg config.Config) (bool, err
 			return false, err
 		}
 		defer lock.Close()
-		if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+		if err := rebuilddb.RecoverCompactManifest(cfg.DBPath); err != nil {
 			return false, err
 		}
 		return db.ArchiveOnlyAt(ctx, cfg.DBPath)

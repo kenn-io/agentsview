@@ -14,7 +14,7 @@ func (d *DB) checkArchiveSessionProvenanceTx(ctx context.Context, tx *sql.Tx, wr
 		return err
 	}
 	p := write.ArchiveProvenance
-	if owners := d.archiveRebuildProvenance.Load(); owners != nil {
+	if owners := d.ArchiveRebuildProvenance.Load(); owners != nil {
 		if stored, ok := (*owners)[write.Session.ID]; ok {
 			if p == nil {
 				return fmt.Errorf("%w: session belongs to an attached archive", ErrArchiveSourceConflict)
@@ -35,20 +35,20 @@ func (d *DB) checkArchiveSessionProvenanceTx(ctx context.Context, tx *sql.Tx, wr
 		}
 		return nil
 	}
-	if err := archiveReceiverTx(ctx, tx); err != nil {
+	if err := ArchiveReceiverTx(ctx, tx); err != nil {
 		return err
 	}
-	if err := validateArchiveDeviceTx(ctx, tx, p.Source.DeviceID); err != nil {
+	if err := ValidateArchiveDeviceTx(ctx, tx, p.Source.DeviceID); err != nil {
 		return err
 	}
 	if p.NativeSessionID == "" || strings.Contains(p.NativeSessionID, "~") || write.Session.ID != p.Source.DeviceID+"~"+p.NativeSessionID || write.Session.Machine != p.Source.DeviceID {
 		return fmt.Errorf("%w: session does not match its source identity", ErrArchiveSourceConflict)
 	}
-	if err := checkArchiveSourceBindingTx(ctx, tx, p.ArchiveSourceProvenance); err != nil {
+	if err := CheckArchiveSourceBindingTx(ctx, tx, p.ArchiveSourceProvenance); err != nil {
 		return err
 	}
 	var member bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_attachment_sources WHERE `+archiveMembershipWhere+`)`, archiveMembershipArgs(p.ArchiveSourceProvenance)...).Scan(&member); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM archive_attachment_sources WHERE `+ArchiveMembershipWhere+`)`, ArchiveMembershipArgs(p.ArchiveSourceProvenance)...).Scan(&member); err != nil {
 		return err
 	}
 	if !member {

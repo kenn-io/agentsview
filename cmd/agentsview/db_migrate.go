@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/assets"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
 
 func newDBMigrateCommand() *cobra.Command {
@@ -19,26 +19,26 @@ func newDBMigrateCommand() *cobra.Command {
 }
 
 func previewDBMigrate(
-	ctx context.Context, cfg config.Config, filter db.StripImagesFilter,
-) (db.StripImagesReport, error) {
+	ctx context.Context, cfg config.Config, filter rebuilddb.StripImagesFilter,
+) (rebuilddb.StripImagesReport, error) {
 	database, err := openReadOnlyDB(ctx, cfg)
 	if err != nil {
-		return db.StripImagesReport{}, fmt.Errorf("opening archive for image migration preview: %w", err)
+		return rebuilddb.StripImagesReport{}, fmt.Errorf("opening archive for image migration preview: %w", err)
 	}
 	defer database.Close()
 	report, err := database.PreviewMigrateToolImages(ctx, filter)
 	if err != nil {
-		return db.StripImagesReport{}, fmt.Errorf("previewing image migration: %w", err)
+		return rebuilddb.StripImagesReport{}, fmt.Errorf("previewing image migration: %w", err)
 	}
 	return report, nil
 }
 
 func runDBMigrate(
-	ctx context.Context, cfg config.Config, filter db.StripImagesFilter,
-) (db.StripImagesReport, error) {
+	ctx context.Context, cfg config.Config, filter rebuilddb.StripImagesFilter,
+) (rebuilddb.StripImagesReport, error) {
 	database, lock, err := openWriteDB(ctx, cfg)
 	if err != nil {
-		return db.StripImagesReport{}, fmt.Errorf("opening archive for image migration: %w", err)
+		return rebuilddb.StripImagesReport{}, fmt.Errorf("opening archive for image migration: %w", err)
 	}
 	defer closeWriteDB(database, lock)
 	assetsDir := filepath.Join(cfg.DataDir, "assets")

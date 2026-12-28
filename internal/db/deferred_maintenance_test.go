@@ -327,7 +327,7 @@ func TestDaemonOpenDefersPushLinksScan(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM branch_pushes`); err != nil {
 			return err
 		}
-		return writeUserVersion(ctx, tx, 194)
+		return WriteUserVersion(ctx, tx, 194)
 	}))
 	require.NoError(t, d.Close())
 
@@ -616,7 +616,7 @@ func TestDaemonUpgradePreservesStructuredPRLinksAcrossConcurrentWrite(t *testing
 		); err != nil {
 			return err
 		}
-		return writeUserVersion(ctx, tx, 183)
+		return WriteUserVersion(ctx, tx, 183)
 	}))
 	require.NoError(t, d.Close())
 
@@ -871,7 +871,7 @@ func TestDaemonOpenScopesLegacyDevinSourceUUIDsSynchronously(t *testing.T) {
 		); err != nil {
 			return err
 		}
-		return writeUserVersion(ctx, tx, 110)
+		return WriteUserVersion(ctx, tx, 110)
 	}))
 	require.NoError(t, d.Close())
 

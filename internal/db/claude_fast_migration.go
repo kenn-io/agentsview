@@ -16,7 +16,7 @@ func restoreClaudeFastPricingLocked(ctx context.Context, w *WriteHandle) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	version, _, err := readUserVersion(ctx, tx)
+	version, _, err := ReadUserVersion(ctx, tx)
 	if err != nil || version >= 277 {
 		return err
 	}
@@ -46,7 +46,7 @@ func restoreClaudeFastPricingLocked(ctx context.Context, w *WriteHandle) error {
 		if changed[id] {
 			continue
 		}
-		if err := bumpTranscriptRevisionTx(tx, id); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, id); err != nil {
 			return err
 		}
 		changed[id] = true

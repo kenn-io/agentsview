@@ -126,7 +126,7 @@ func (db *DB) ApplyWorktreeReclassification(
 	acceptedToken string,
 	existingMappingID *int64,
 ) (WorktreeProjectMapping, WorktreeReclassificationPreview, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return WorktreeProjectMapping{}, WorktreeReclassificationPreview{}, err
 	}
 	normalized, err := normalizeWorktreeReclassificationDraft(draft)
@@ -181,7 +181,7 @@ func (db *DB) ApplyWorktreeReclassification(
 		}
 		updated += changed
 		if changed > 0 {
-			if err := reconcileSessionProjectIdentityAggregatesTx(
+			if err := ReconcileSessionProjectIdentityAggregatesTx(
 				ctx, tx, update.id,
 				[]string{update.currentProject, update.nextProject},
 			); err != nil {

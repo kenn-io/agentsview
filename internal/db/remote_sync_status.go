@@ -21,7 +21,7 @@ type RemoteSyncStatus struct {
 
 // RecordRemoteSyncOutcome retains the last success when a pass fails.
 func (db *DB) RecordRemoteSyncOutcome(ctx context.Context, host string, at time.Time, summary string) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	okKey := remoteSyncOKPrefix + host

@@ -41,7 +41,7 @@ func (db *DB) ReviewRecallEntry(
 	id string,
 	action RecallReviewAction,
 ) (RecallEntry, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return RecallEntry{}, err
 	}
 	if err := db.RequireDerivedTextStorage("recall entries"); err != nil {

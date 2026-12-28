@@ -211,7 +211,7 @@ func (r *repositoryProjectResolver) resolve(ctx context.Context, c repositoryPro
 	mappings, ok := r.mappings[c.machine]
 	if !ok {
 		var err error
-		mappings, err = r.db.loadActiveWorktreeMappings(ctx, r.tx, c.machine)
+		mappings, err = r.db.LoadActiveWorktreeMappings(ctx, r.tx, c.machine)
 		if err != nil {
 			return repositoryProjectName{}, false, err
 		}
@@ -236,7 +236,7 @@ func (r *repositoryProjectResolver) apply(ctx context.Context, c repositoryProje
 	if _, err := updateSessionProjectTx(ctx, r.tx, c.worktreeMappingSessionUpdate, true); err != nil {
 		return err
 	}
-	return reconcileSessionProjectIdentityAggregatesTx(ctx, r.tx, c.id, []string{c.currentProject, name.project})
+	return ReconcileSessionProjectIdentityAggregatesTx(ctx, r.tx, c.id, []string{c.currentProject, name.project})
 }
 
 // Resolve the effective label before publishing aggregate evidence. Snapshot
@@ -326,7 +326,7 @@ func (db *DB) PreviewRepositoryProjects(ctx context.Context, project string) (Re
 // RepairRepositoryProjects changes project metadata atomically, keeping
 // transcripts, message identities, and producer snapshots intact.
 func (db *DB) RepairRepositoryProjects(ctx context.Context, project string) (RepositoryProjectRepair, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return RepositoryProjectRepair{}, err
 	}
 	db.Mu.Lock()

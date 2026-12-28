@@ -35,8 +35,8 @@ func init() {
 		ConnectHook: configureSQLiteConnection,
 	})
 	drv := &sqlite3.SQLiteDriver{ConnectHook: configureArchiveSQLiteConnection}
-	if simpleFTSRuntimeConfig.available() {
-		drv.Extensions = []string{simpleFTSRuntimeConfig.libraryPath}
+	if SimpleFTSRuntimeConfig.Available() {
+		drv.Extensions = []string{SimpleFTSRuntimeConfig.libraryPath}
 	}
 	sql.Register(SQLiteArchiveDriverName, drv)
 	archiveSQLiteDriver = drv
@@ -65,7 +65,7 @@ func configureArchiveWriterConnection(conn *sqlite3.SQLiteConn) error {
 	if _, err := conn.Exec(fmt.Sprintf("PRAGMA journal_size_limit = %d", walJournalSizeLimitBytes), nil); err != nil {
 		return fmt.Errorf("setting journal_size_limit: %w", err)
 	}
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		return nil
 	}
 	// A new archive has no schema yet. Initialization installs the triggers
@@ -214,12 +214,12 @@ func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	}
 	if err := conn.RegisterFunc(
 		"agentsview_cjk_fts_fingerprint",
-		func() string { return simpleFTSRuntimeConfig.fingerprint },
+		func() string { return SimpleFTSRuntimeConfig.fingerprint },
 		true,
 	); err != nil {
 		return fmt.Errorf("registering CJK FTS fingerprint: %w", err)
 	}
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		return nil
 	}
 
@@ -231,7 +231,7 @@ func configureArchiveSQLiteConnection(conn *sqlite3.SQLiteConn) error {
 	defer simpleFTSJiebaMu.Unlock()
 	if _, err := conn.Exec(
 		"SELECT jieba_dict(?)",
-		[]driver.Value{simpleFTSRuntimeConfig.dictionaryPath},
+		[]driver.Value{SimpleFTSRuntimeConfig.dictionaryPath},
 	); err != nil {
 		return fmt.Errorf("configuring simple FTS5 dictionaries: %w", err)
 	}

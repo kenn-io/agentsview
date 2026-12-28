@@ -53,7 +53,7 @@ func (db *DB) SetRemoteImportDataVersion(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	key, err := remoteImportDataVersionMetadataKey(host)

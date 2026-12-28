@@ -199,7 +199,7 @@ func (db *DB) InsertMissingGenAIPricing(
 func (db *DB) writeGenAIPricing(
 	ctx context.Context, document GenAIPricingDocument, missingOnly bool,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if document.Version == "" || len(document.Data) == 0 {

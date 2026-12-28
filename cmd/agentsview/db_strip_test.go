@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -127,7 +128,7 @@ func TestDBStripCommandJSONApply(t *testing.T) {
 	require.NoError(t, cmd.Execute())
 
 	assert.True(t, strings.HasSuffix(output.String(), "\n"), "JSON output must end with a newline")
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	require.NoError(t, json.Unmarshal(output.Bytes(), &report))
 	assert.Equal(t, 1, report.Sessions)
 	assert.Equal(t, 1, report.Changed)
@@ -183,7 +184,7 @@ func TestDBStripLeavesSourceFiles(t *testing.T) {
 
 	before := "provider transcript remains byte-for-byte unchanged"
 	require.NoError(t, os.WriteFile(path, []byte(before), 0o600))
-	report, err := database.StripToolImages(t.Context(), db.StripImagesFilter{})
+	report, err := database.StripToolImages(t.Context(), rebuilddb.StripImagesFilter{})
 	require.NoError(t, err)
 	assert.Equal(t, 1, report.Changed)
 	after, err := os.ReadFile(path)
@@ -198,7 +199,7 @@ func TestStripThenCompactAccounting(t *testing.T) {
 	require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
 		largeCommandImageMessage("accounting"),
 	}))
-	report, err := database.StripToolImages(t.Context(), db.StripImagesFilter{})
+	report, err := database.StripToolImages(t.Context(), rebuilddb.StripImagesFilter{})
 	require.NoError(t, err)
 	var output strings.Builder
 	require.NoError(t, writeDBImageReport(&output, report, false, "Image strip completed."))
@@ -211,7 +212,7 @@ func TestStripThenCompactAccounting(t *testing.T) {
 	require.NoError(t, err)
 	assert.Positive(t, before.FreeListBytes)
 
-	result, err := database.Compact(t.Context(), db.CompactOptions{
+	result, err := database.Compact(t.Context(), rebuilddb.CompactOptions{
 		StagingDir: t.TempDir(),
 	})
 	require.NoError(t, err)

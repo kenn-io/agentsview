@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
@@ -45,9 +47,9 @@ func TestCopyReparsedFrustrationCounts(t *testing.T) {
 	}
 	_, err = destination.Writer().ExecContext(ctx, `UPDATE sessions SET created_at = '2030-01-01T00:00:00Z'`)
 	require.NoError(t, err)
-	_, err = destination.CopyTrashedDataFrom(ctx, source.Path())
+	_, err = rebuilddb.New(destination.DB).CopyTrashedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
-	_, err = destination.CopyOrphanedDataFrom(ctx, source.Path())
+	_, err = rebuilddb.New(destination.DB).CopyOrphanedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
 	saved, err := destination.Reader().QueryContext(ctx, `SELECT session_id, transcript_key, count FROM session_frustration_markers`)
 	require.NoError(t, err)
@@ -64,7 +66,7 @@ func TestCopyReparsedFrustrationCounts(t *testing.T) {
 	assert.Equal(t, map[string]string{"unchanged": "7|2030-01-01T00:00:00Z:1", "orphan": "7|2020-01-01T00:00:00Z:1"}, got)
 	compacted := testDB(t)
 	compacted.SetArchiveContent(config.ArchiveContentTranscripts)
-	_, err = compacted.CopyOrphanedDataFrom(ctx, source.Path())
+	_, err = rebuilddb.New(compacted.DB).CopyOrphanedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
 	var compactedCount int
 	require.NoError(t, compacted.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers WHERE session_id = 'orphan'`).Scan(&compactedCount))
@@ -73,7 +75,7 @@ func TestCopyReparsedFrustrationCounts(t *testing.T) {
 	require.NoError(t, err)
 	legacy := testDB(t)
 	coretest.InsertSession(t, legacy.DB, "unchanged", "project")
-	_, err = legacy.CopyOrphanedDataFrom(ctx, source.Path())
+	_, err = rebuilddb.New(legacy.DB).CopyOrphanedDataFrom(ctx, source.Path())
 	require.NoError(t, err)
 	var count int
 	require.NoError(t, legacy.Reader().QueryRowContext(ctx, `SELECT count(*) FROM session_frustration_markers`).Scan(&count))

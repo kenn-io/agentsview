@@ -31,6 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/httputil"
@@ -853,8 +854,8 @@ func WithMemoryRefreshRequester(fn func()) Option {
 // The daemon injects this runner so the command shares the archive-wide
 // maintenance barrier with sync and resync.
 type LocalCompactRunner func(
-	ctx context.Context, options db.CompactOptions,
-) (db.CompactResult, error)
+	ctx context.Context, options rebuilddb.CompactOptions,
+) (rebuilddb.CompactResult, error)
 
 // WithLocalCompactRunner injects the daemon-managed compact runner.
 func WithLocalCompactRunner(r LocalCompactRunner) Option {

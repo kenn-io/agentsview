@@ -238,17 +238,17 @@ func (db *DB) CopyRecallEntriesFrom(ctx context.Context, sourcePath string) erro
 		_, _ = ExecWithoutCancel(ctx, conn, "DETACH DATABASE old_db")
 	}()
 
-	if _, err := prepareCodexSessionIDMap(ctx, conn, false); err != nil {
+	if _, err := PrepareCodexSessionIDMap(ctx, conn, false); err != nil {
 		return err
 	}
-	defer func() { _, _ = ExecWithoutCancel(ctx, conn, dropCodexSessionIDMapSQL) }()
+	defer func() { _, _ = ExecWithoutCancel(ctx, conn, DropCodexSessionIDMapSQL) }()
 
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin recall copy: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	if err := copyRecallQueryEventsFromAttachedTx(ctx, tx); err != nil {
 		return err
 	}
@@ -336,7 +336,7 @@ func (db *DB) CopyRecallEntriesFrom(ctx context.Context, sourcePath string) erro
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit recall copy: %w", err)
 	}
-	pendingRecallRevocations.flush()
+	pendingRecallRevocations.Flush()
 
 	if total > copied {
 		log.Printf(
@@ -351,7 +351,7 @@ func (db *DB) CopyRecallEntriesFrom(ctx context.Context, sourcePath string) erro
 func copyRecallCorpusRevisionFromAttachedTx(
 	ctx context.Context, tx *sql.Tx,
 ) error {
-	if !oldDBHasTable(ctx, tx, "recall_corpus_state") {
+	if !OldDBHasTable(ctx, tx, "recall_corpus_state") {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -370,7 +370,7 @@ func copyRecallCorpusRevisionFromAttachedTx(
 func copyRecallQueryRevisionFromAttachedTx(
 	ctx context.Context, tx *sql.Tx,
 ) error {
-	if !oldDBHasTable(ctx, tx, "recall_query_state") {
+	if !OldDBHasTable(ctx, tx, "recall_query_state") {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -389,7 +389,7 @@ func copyRecallQueryRevisionFromAttachedTx(
 func copyRecallEmbeddingChangesFromAttachedTx(
 	ctx context.Context, tx *sql.Tx,
 ) error {
-	if !oldDBHasTable(ctx, tx, "recall_embedding_changes") {
+	if !OldDBHasTable(ctx, tx, "recall_embedding_changes") {
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -407,7 +407,7 @@ func copyRecallEmbeddingChangesFromAttachedTx(
 func copyRecallEmbeddingDeletionsFromAttachedTx(
 	ctx context.Context, tx *sql.Tx,
 ) error {
-	if oldDBHasTable(ctx, tx, "recall_embedding_deletions") {
+	if OldDBHasTable(ctx, tx, "recall_embedding_deletions") {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO main.recall_embedding_deletions (entry_id, deleted_at)
 			SELECT entry_id, deleted_at
@@ -457,7 +457,7 @@ func copyRecallEmbeddingDeletionsFromAttachedTx(
 func revokeRecallEntriesWithDroppedEvidenceTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	pending *recallEvidenceRevocationEvents,
+	pending *RecallEvidenceRevocationEvents,
 ) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT entry.id, entry.source_session_id
@@ -794,11 +794,11 @@ func (db *DB) ListRecallEntryTextCandidates(
 		return nil, err
 	}
 	q = NormalizeRecallQuery(q)
-	terms := recallQueryTerms(q.Text)
+	terms := RecallQueryTerms(q.Text)
 	if len(terms) == 0 {
 		return nil, nil
 	}
-	direct, err := db.listRecallFTSCandidates(ctx, q, terms)
+	direct, err := db.ListRecallFTSCandidates(ctx, q, terms)
 	if err == nil {
 		if len(direct) > 0 {
 			return db.mergeRecallEntryCandidatesWithEvidence(ctx, q, terms, direct)
@@ -847,7 +847,7 @@ func (db *DB) listRecallEntriesForTemporalRanking(
 	return scanRecallEntryRowsWithEvidence(ctx, db, rows)
 }
 
-func (db *DB) listRecallFTSCandidates(
+func (db *DB) ListRecallFTSCandidates(
 	ctx context.Context, q RecallQuery, terms []string,
 ) ([]RecallEntry, error) {
 	where, args := buildRecallEntryWhere(q, false)
@@ -1044,7 +1044,7 @@ func (db *DB) queryRecallEntriesLexical(
 	if q.Text != "" && lexicalText == "" {
 		return RecallPage{RecallEntries: []RecallResult{}}, nil
 	}
-	terms := recallQueryTerms(q.Text)
+	terms := RecallQueryTerms(q.Text)
 	if len(terms) == 0 {
 		q.Text = lexicalText
 		entries, err := db.listRecallEntries(ctx, q, true)
@@ -1642,7 +1642,7 @@ func buildRecallMetadataWhere(terms []string) (string, []any) {
 	preds := make([]string, 0, len(terms))
 	var args []any
 	for _, term := range terms {
-		like := "%" + escapeLike(term) + "%"
+		like := "%" + EscapeLike(term) + "%"
 		preds = append(preds, `(
 			project LIKE ? ESCAPE '\'
 			OR cwd LIKE ? ESCAPE '\'
@@ -1726,7 +1726,7 @@ func recallFTSUnavailable(err error) bool {
 		strings.Contains(msg, "unable to use function MATCH")
 }
 
-func recallQueryTerms(text string) []string {
+func RecallQueryTerms(text string) []string {
 	return corerecall.ScoringQueryTerms(text)
 }
 

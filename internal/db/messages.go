@@ -414,7 +414,7 @@ func summarizeToolCallLengthFromStateTx(ctx context.Context,
 }
 
 // A NULL coordinate means initialized without retained evidence; -1 means legacy state.
-func ensureToolCallAgentStateTx(ctx context.Context, tx *sql.Tx, sessionID string, position ToolCallPosition) error {
+func EnsureToolCallAgentStateTx(ctx context.Context, tx *sql.Tx, sessionID string, position ToolCallPosition) error {
 	var exists, uninitialized bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tool_call_occurrence_agent_state WHERE session_id=? AND message_ordinal=? AND call_index=?), EXISTS(SELECT 1 FROM tool_call_occurrence_agent_state WHERE session_id=? AND message_ordinal=? AND call_index=? AND latest_evidence_event_index=-1)`, sessionID, position.MessageOrdinal, position.CallIndex, sessionID, position.MessageOrdinal, position.CallIndex).Scan(&exists, &uninitialized); err != nil {
 		return err
@@ -650,7 +650,7 @@ func (s *MessageSnapshot) SortedUsageEventFingerprints(
 
 // LegacyVSCodeReplyAnchors reads request anchors from the publication snapshot.
 func (s *MessageSnapshot) LegacyVSCodeReplyAnchors(sessionID string) ([]LegacyVSCodeReplyAnchor, error) {
-	return loadLegacyVSCodeReplyAnchorsTx(s.tx, "main", sessionID)
+	return LoadLegacyVSCodeReplyAnchorsTx(s.tx, "main", sessionID)
 }
 
 // Close ends the snapshot. A snapshot whose context already ended has
@@ -1650,7 +1650,7 @@ func (db *DB) InsertMessagesWithToolResultImages(ctx context.Context,
 func (db *DB) insertMessages(ctx context.Context,
 	msgs []Message, policy config.ToolResultImages,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if len(msgs) == 0 {
@@ -1693,7 +1693,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	}
 	storedSessionIDs := messageSessionIDs(msgs)
 	for _, sessionID := range storedSessionIDs {
-		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
 		}
 		if !db.UsageOnlyStorage() {
@@ -1721,7 +1721,7 @@ func (db *DB) insertMessages(ctx context.Context,
 		if db.UsageOnlyStorage() {
 			err = settleUsageOnlySignalsTx(tx, sessionID)
 		} else {
-			err = invalidateSessionSignalsTx(ctx, tx, sessionID)
+			err = InvalidateSessionSignalsTx(ctx, tx, sessionID)
 		}
 		if err != nil {
 			return err
@@ -1730,7 +1730,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	db.notifyUsageSessions(sessionIDs)
+	db.NotifyUsageSessions(sessionIDs)
 	return nil
 }
 
@@ -1769,7 +1769,7 @@ func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, 
 	return msgs, insertToolResultEventsTx(tx, resolveToolResultEvents(msgs))
 }
 
-// invalidateSessionSignalsTx zeroes quality_signal_version so the
+// InvalidateSessionSignalsTx zeroes quality_signal_version so the
 // startup backfill treats the session as stale. Every transaction
 // that changes message content but refreshes derived signals and
 // secret findings through separate follow-up writes must call this:
@@ -1777,7 +1777,7 @@ func insertProjectedMessagesTx(ctx context.Context, tx *sql.Tx, msgs []Message, 
 // the zeroed version keeps the session eligible for recompute instead
 // of freezing pre-write derived data as current. Only the signal
 // update itself restores the version.
-func invalidateSessionSignalsTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
+func InvalidateSessionSignalsTx(ctx context.Context, tx *sql.Tx, sessionID string) error {
 	if _, err := tx.ExecContext(ctx,
 		"UPDATE sessions SET quality_signal_version = 0 WHERE id = ?",
 		sessionID,
@@ -1924,7 +1924,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	sessionID string, msgs []Message, update IncrementalSessionUpdate,
 	policy config.ToolResultImages,
 ) (bool, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return false, err
 	}
 	msgs, _ = db.ProjectToolResultImagesWithPolicy(msgs, policy)
@@ -1963,7 +1963,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	}
 
 	var replaced *messageRangeTotals
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 	if from := update.ReplaceFromOrdinal; from != nil {
 		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 			return false, err
@@ -2043,7 +2043,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		// re-verify it as the whole-session replacement does. Links and
 		// result updates above can change covered tool calls, so the
 		// check runs on the final rows.
-		if err := reconcileRecallEvidenceForSessionTx(
+		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx, tx, sessionID, &pendingRecallRevocations,
 		); err != nil {
 			return false, err
@@ -2070,7 +2070,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 	if db.UsageOnlyStorage() {
 		err = updateUsageOnlyAutomationTx(tx, sessionID, rawMessages)
 	} else {
-		err = updateSessionAutomationFromMessagesTx(tx, sessionID)
+		err = UpdateSessionAutomationFromMessagesTx(tx, sessionID)
 	}
 	if err != nil {
 		return false, err
@@ -2101,15 +2101,15 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 		signalsMaintained = true
 	} else if !signalsMaintained {
-		if err := invalidateSessionSignalsTx(ctx, tx, sessionID); err != nil {
+		if err := InvalidateSessionSignalsTx(ctx, tx, sessionID); err != nil {
 			return false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("committing incremental write tx: %w", err)
 	}
-	pendingRecallRevocations.flush()
-	db.notifyUsageSessions([]string{sessionID})
+	pendingRecallRevocations.Flush()
+	db.NotifyUsageSessions([]string{sessionID})
 	return signalsMaintained, nil
 }
 
@@ -2200,15 +2200,15 @@ func (db *DB) LastClaudeAssistantOrdinal(
 type savedPin struct {
 	ordinary            bool
 	timestamp           string
-	sourceUUID          string
-	role                string
+	SourceUUID          string
+	Role                string
 	content             string
 	ordinal             int
 	sourceUUIDCount     int
 	sourceIdentityCount int
 	sourceIdentityRank  int
 	legacyIdentityCount int
-	legacyIdentityRank  int
+	LegacyIdentityRank  int
 	promptIdentityCount int
 	promptIdentityRank  int
 	messageFound        int
@@ -2278,7 +2278,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	}
 	rawMessages := msgs
 	if sess != nil && db.UsageOnlyStorage() {
-		msgs = usageOnlyMessages(msgs, sess.Agent, false)
+		msgs = UsageOnlyMessages(msgs, sess.Agent, false)
 	} else {
 		msgs = db.messagesForStorage(ctx, msgs)
 	}
@@ -2307,13 +2307,13 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 			useDiff = false
 		}
 	}
-	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
+	queueGenerationBefore, queueExistedBefore, err := ArtifactExportGenerationTx(
 		tx, sessionID,
 	)
 	if err != nil {
 		return err
 	}
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
@@ -2329,7 +2329,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		return err
 	}
 	if transcriptChanged {
-		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
 		}
 	} else if !useDiff && dialogueMessagesChanged(stored, msgs) {
@@ -2338,7 +2338,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		}
 	}
 	if !db.UsageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
+		if err := RefreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
@@ -2346,21 +2346,21 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		return err
 	}
 	if !useDiff || len(plan.updates) > 0 {
-		if err := reconcileRecallEvidenceForSessionTx(
+		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx, tx, sessionID, &pendingRecallRevocations,
 		); err != nil {
 			return err
 		}
 	}
 	// A full message replacement re-normalizes every row, so clear the
-	// incremental-append marker parse-diff reads (see resetIncrementalMarkerTx).
-	if err := resetIncrementalMarkerTx(tx, sessionID); err != nil {
+	// incremental-append marker parse-diff reads (see ResetIncrementalMarkerTx).
+	if err := ResetIncrementalMarkerTx(tx, sessionID); err != nil {
 		return err
 	}
 	if db.UsageOnlyStorage() {
 		err = updateUsageOnlyAutomationTx(tx, sessionID, rawMessages)
 	} else {
-		err = updateSessionAutomationFromMessagesTx(tx, sessionID)
+		err = UpdateSessionAutomationFromMessagesTx(tx, sessionID)
 	}
 	if err != nil {
 		return err
@@ -2371,18 +2371,18 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		// The new messages invalidate any findings scanned from the old content,
 		// so clear them and reset the scan state (empty version => secrets scan
 		// --backfill re-scans). ReplaceSessionContent does not call this method;
-		// it supplies fresh findings via replaceSecretFindingsTx directly.
+		// it supplies fresh findings via ReplaceSecretFindingsTx directly.
 		if transcriptChanged {
-			if err := replaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
+			if err := ReplaceSecretFindingsTx(tx, sessionID, nil, 0, ""); err != nil {
 				return err
 			}
 		}
-		err = invalidateSessionSignalsTx(ctx, tx, sessionID)
+		err = InvalidateSessionSignalsTx(ctx, tx, sessionID)
 	}
 	if err != nil {
 		return err
 	}
-	if err := enqueueArtifactExportIfGenerationUnchangedTx(
+	if err := EnqueueArtifactExportIfGenerationUnchangedTx(
 		tx, sessionID, queueGenerationBefore, queueExistedBefore,
 	); err != nil {
 		return err
@@ -2390,8 +2390,8 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	db.notifyUsageSessions([]string{sessionID})
-	pendingRecallRevocations.flush()
+	db.NotifyUsageSessions([]string{sessionID})
+	pendingRecallRevocations.Flush()
 	return nil
 }
 
@@ -2412,7 +2412,7 @@ func replaceSessionMessagesFromTx(ctx context.Context,
 	if err := writeMessagesTx(tx, msgs); err != nil {
 		return err
 	}
-	return restorePinsTx(tx, sessionID, pins)
+	return RestorePinsTx(tx, sessionID, pins)
 }
 
 // deleteSessionMessagesFromTx deletes the session's message rows at or after
@@ -2487,17 +2487,17 @@ func replaceSessionMessagesTx(
 		return err
 	}
 
-	return restorePinsTx(tx, sessionID, pins)
+	return RestorePinsTx(tx, sessionID, pins)
 }
 
-// bumpTranscriptRevisionTx advances the transcript revision for a
+// BumpTranscriptRevisionTx advances the transcript revision for a
 // mutated existing session. Touching local_modified_at fires the
 // sync_marker trigger so push targets re-select the session.
-func bumpTranscriptRevisionTx(tx transactionQueries, sessionID string) error {
+func BumpTranscriptRevisionTx(tx transactionQueries, sessionID string) error {
 	if err := bumpTranscriptRevision(tx, sessionID, true); err != nil {
 		return err
 	}
-	return refreshSessionCommitLinksTx(tx, sessionID)
+	return RefreshSessionCommitLinksTx(tx, sessionID)
 }
 
 // bumpInsertedTranscriptRevisionTx advances the revision for a session
@@ -2508,7 +2508,7 @@ func bumpInsertedTranscriptRevisionTx(tx transactionQueries, sessionID string) e
 	if err := bumpTranscriptRevision(tx, sessionID, false); err != nil {
 		return err
 	}
-	return refreshSessionCommitLinksTx(tx, sessionID)
+	return RefreshSessionCommitLinksTx(tx, sessionID)
 }
 
 func bumpTranscriptRevision(
@@ -2714,13 +2714,13 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 			signals.ToolObservations = nil
 		}
 	}
-	queueGenerationBefore, queueExistedBefore, err := artifactExportGenerationTx(
+	queueGenerationBefore, queueExistedBefore, err := ArtifactExportGenerationTx(
 		tx, sessionID,
 	)
 	if err != nil {
 		return err
 	}
-	var pendingRecallRevocations recallEvidenceRevocationEvents
+	var pendingRecallRevocations RecallEvidenceRevocationEvents
 
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
@@ -2738,7 +2738,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 	}
 	if transcriptChanged {
-		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
 		}
 	} else if !useDiff && dialogueMessagesChanged(stored, msgs) {
@@ -2747,7 +2747,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		}
 	}
 	if !db.UsageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
+		if err := RefreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
 	}
@@ -2755,7 +2755,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 		return err
 	}
 	if !useDiff || len(plan.updates) > 0 {
-		if err := reconcileRecallEvidenceForSessionTx(
+		if err := ReconcileRecallEvidenceForSessionTx(
 			ctx, tx, sessionID, &pendingRecallRevocations,
 		); err != nil {
 			return err
@@ -2763,13 +2763,13 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	// Every message row is now the full-parse shape, so this row is no
 	// longer incremental-append skew: clear the marker parse-diff reads.
-	if err := resetIncrementalMarkerTx(tx, sessionID); err != nil {
+	if err := ResetIncrementalMarkerTx(tx, sessionID); err != nil {
 		return err
 	}
 	if db.UsageOnlyStorage() {
 		err = updateUsageOnlyAutomationTx(tx, sessionID, rawMessages)
 	} else {
-		err = updateSessionAutomationFromMessagesTx(tx, sessionID)
+		err = UpdateSessionAutomationFromMessagesTx(tx, sessionID)
 	}
 	if err != nil {
 		return err
@@ -2777,14 +2777,14 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := updateSessionSignalsTx(tx, sessionID, signals); err != nil {
 		return err
 	}
-	// replaceSecretFindingsTx is the sole writer of secret_leak_count/
+	// ReplaceSecretFindingsTx is the sole writer of secret_leak_count/
 	// secrets_rules_version (updateSessionSignalsTx leaves them untouched), so
 	// the count cannot diverge from the findings it summarizes.
-	if err := replaceSecretFindingsTx(tx, sessionID, findings,
+	if err := ReplaceSecretFindingsTx(tx, sessionID, findings,
 		signals.SecretLeakCount, signals.SecretsRulesVersion); err != nil {
 		return err
 	}
-	if err := enqueueArtifactExportIfGenerationUnchangedTx(
+	if err := EnqueueArtifactExportIfGenerationUnchangedTx(
 		tx, sessionID, queueGenerationBefore, queueExistedBefore,
 	); err != nil {
 		return err
@@ -2814,12 +2814,12 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	db.notifyUsageSessions([]string{sessionID})
-	pendingRecallRevocations.flush()
+	db.NotifyUsageSessions([]string{sessionID})
+	pendingRecallRevocations.Flush()
 	return nil
 }
 
-func updateSessionAutomationFromMessagesTx(
+func UpdateSessionAutomationFromMessagesTx(
 	tx transactionQueries, sessionID string,
 ) error {
 	want, rowAutomated, ok, err := sessionAutomationStateTx(
@@ -2947,7 +2947,7 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 	// ordered matches from history reconciliation before falling back to rank.
 	legacy := make(map[int]*savedPin)
 	for i := range pins {
-		if pins[i].messageFound != 0 && pins[i].sourceUUID == "" {
+		if pins[i].messageFound != 0 && pins[i].SourceUUID == "" {
 			legacy[pins[i].ordinal] = &pins[i]
 		}
 	}
@@ -2957,8 +2957,8 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 			if m.legacyPinOrdinal == nil || m.SourceUUID == "" || m.IsSystem {
 				continue
 			}
-			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.role == m.Role && (pin.content == m.PriorContent || m.PriorContent == "" && pin.content == m.Content) {
-				pin.sourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
+			if pin := legacy[*m.legacyPinOrdinal]; pin != nil && pin.Role == m.Role && (pin.content == m.PriorContent || m.PriorContent == "" && pin.content == m.Content) {
+				pin.SourceUUID, pin.sourceUUIDCount = m.SourceUUID, 1
 			}
 		}
 	}
@@ -2966,7 +2966,7 @@ func savePinsTx(tx transactionQueries, sessionID string, incoming []Message) ([]
 		return nil, err
 	}
 	for _, pin := range legacy {
-		if pin.ordinary && pin.sourceUUID == "" && pin.role == "assistant" {
+		if pin.ordinary && pin.SourceUUID == "" && pin.Role == "assistant" {
 			pin.content = renderedPinContent(pin, incoming)
 		}
 	}
@@ -2980,7 +2980,7 @@ func renderedPinContent(pin *savedPin, incoming []Message) string {
 	count := 0
 	for i := range incoming {
 		m := &incoming[i]
-		if m.IsSystem || m.Role != pin.role {
+		if m.IsSystem || m.Role != pin.Role {
 			continue
 		}
 		if m.Content == pin.content {
@@ -3066,7 +3066,7 @@ func MatchLegacyVSCodeReplyAnchors(old, incoming []LegacyVSCodeReplyAnchor) map[
 	return matches
 }
 
-func loadLegacyVSCodeReplyAnchorsTx(tx transactionQueries, schema, sessionID string) ([]LegacyVSCodeReplyAnchor, error) {
+func LoadLegacyVSCodeReplyAnchorsTx(tx transactionQueries, schema, sessionID string) ([]LegacyVSCodeReplyAnchor, error) {
 	rows, err := tx.Query(fmt.Sprintf(`
   SELECT a.ordinal, u.content, a.timestamp, a.source_uuid, s.agent
   FROM %[1]s.messages a
@@ -3092,22 +3092,22 @@ func loadLegacyVSCodeReplyAnchorsTx(tx transactionQueries, schema, sessionID str
 }
 
 func identifyLegacyVSCodePinsTx(tx transactionQueries, sessionID string, pins []savedPin, incoming []Message) error {
-	if !slices.ContainsFunc(pins, func(p savedPin) bool { return p.sourceUUID == "" && p.role == "assistant" && p.messageFound != 0 }) {
+	if !slices.ContainsFunc(pins, func(p savedPin) bool { return p.SourceUUID == "" && p.Role == "assistant" && p.messageFound != 0 }) {
 		return nil
 	}
-	old, err := loadLegacyVSCodeReplyAnchorsTx(tx, "main", sessionID)
+	old, err := LoadLegacyVSCodeReplyAnchorsTx(tx, "main", sessionID)
 	if err != nil {
 		return err
 	}
-	identifyLegacyVSCodePins(pins, MatchLegacyVSCodeReplyAnchors(old, legacyVSCodeReplyAnchors(incoming)))
+	IdentifyLegacyVSCodePins(pins, MatchLegacyVSCodeReplyAnchors(old, legacyVSCodeReplyAnchors(incoming)))
 	return nil
 }
 
-func identifyLegacyVSCodePins(pins []savedPin, matches map[int]string) {
+func IdentifyLegacyVSCodePins(pins []savedPin, matches map[int]string) {
 	for i := range pins {
 		pin := &pins[i]
-		if uuid := matches[pin.ordinal]; uuid != "" && pin.sourceUUID == "" && pin.role == "assistant" && pin.messageFound != 0 {
-			pin.sourceUUID, pin.sourceUUIDCount = uuid, 1
+		if uuid := matches[pin.ordinal]; uuid != "" && pin.SourceUUID == "" && pin.Role == "assistant" && pin.messageFound != 0 {
+			pin.SourceUUID, pin.sourceUUIDCount = uuid, 1
 		}
 	}
 }
@@ -3117,10 +3117,10 @@ func identifyLegacyVSCodePins(pins []savedPin, matches map[int]string) {
 func savePinsFromTx(
 	tx transactionQueries, sessionID string, fromOrdinal int,
 ) ([]savedPin, error) {
-	return savePinsFromSchemaTx(tx, "main", sessionID, fromOrdinal)
+	return SavePinsFromSchemaTx(tx, "main", sessionID, fromOrdinal)
 }
 
-func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromOrdinal int) ([]savedPin, error) {
+func SavePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromOrdinal int) ([]savedPin, error) {
 	// Save existing pins before deletion. The ON DELETE CASCADE on
 	// pinned_messages.message_id would otherwise wipe them when
 	// messages are deleted below. source_uuid comes from the joined
@@ -3207,10 +3207,10 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 	for pinRows.Next() {
 		var sp savedPin
 		if err := pinRows.Scan(
-			&sp.ordinal, &sp.sourceUUID, &sp.role, &sp.content, &sp.timestamp,
+			&sp.ordinal, &sp.SourceUUID, &sp.Role, &sp.content, &sp.timestamp,
 			&sp.messageFound, &sp.ordinary, &sp.sourceUUIDCount,
 			&sp.sourceIdentityCount, &sp.sourceIdentityRank,
-			&sp.legacyIdentityCount, &sp.legacyIdentityRank,
+			&sp.legacyIdentityCount, &sp.LegacyIdentityRank,
 			&sp.promptIdentityCount, &sp.promptIdentityRank,
 			&sp.note, &sp.createdAt,
 		); err != nil {
@@ -3224,7 +3224,7 @@ func savePinsFromSchemaTx(tx transactionQueries, schema, sessionID string, fromO
 	return pins, nil
 }
 
-func restorePinsTx(
+func RestorePinsTx(
 	tx transactionQueries, sessionID string, pins []savedPin,
 ) error {
 	// Re-attach saved pins only when the old and new message identities
@@ -3240,10 +3240,10 @@ func restorePinsTx(
 			continue
 		}
 		var err error
-		if sp.sourceUUID != "" {
+		if sp.SourceUUID != "" {
 			err = restorePinBySourceUUIDTx(tx, sessionID, sp)
 		} else {
-			err = restoreLegacyPinByRankTx(tx, sessionID, sp)
+			err = RestoreLegacyPinByRankTx(tx, sessionID, sp)
 		}
 		if err != nil {
 			return err
@@ -3269,19 +3269,19 @@ func restorePinBySourceUUIDTx(
 						AND same_uuid.source_uuid = m.source_uuid
 				) = 1`,
 			sessionID, sp.note, sp.createdAt,
-			sessionID, sp.sourceUUID,
+			sessionID, sp.SourceUUID,
 		)
 		if err != nil {
 			return fmt.Errorf(
 				"restoring unique pin uuid=%s: %w",
-				sp.sourceUUID, err,
+				sp.SourceUUID, err,
 			)
 		}
 		n, err := res.RowsAffected()
 		if err != nil {
 			return fmt.Errorf(
 				"checking restored pin uuid=%s: %w",
-				sp.sourceUUID, err,
+				sp.SourceUUID, err,
 			)
 		}
 		if n > 0 {
@@ -3322,18 +3322,18 @@ func restorePinBySourceUUIDTx(
 					AND identity_rank.ordinal <= m.ordinal
 			) = ?`,
 		sessionID, sp.note, sp.createdAt, sessionID,
-		sp.sourceUUID, sp.role, sp.content,
+		sp.SourceUUID, sp.Role, sp.content,
 		sp.sourceIdentityCount, sp.sourceIdentityRank,
 	); err != nil {
 		return fmt.Errorf(
 			"restoring ambiguous pin uuid=%s ord=%d: %w",
-			sp.sourceUUID, sp.ordinal, err,
+			sp.SourceUUID, sp.ordinal, err,
 		)
 	}
 	return nil
 }
 
-// restoreLegacyPinByRankTx re-attaches a UUID-less pin to the
+// RestoreLegacyPinByRankTx re-attaches a UUID-less pin to the
 // row holding the pin's role, content, and occurrence rank within the
 // (role, content) group, provided the group kept its size.
 // Rank follows the pinned occurrence across ordinal shifts; matching
@@ -3344,7 +3344,7 @@ func restorePinBySourceUUIDTx(
 // attachment, match by text and rank if the prompt group retains its size.
 // Splitting out an attachment can change both the path and the text.
 // Qwen stored typed and attached text joined; else use the timestamp.
-func restoreLegacyPinByRankTx(
+func RestoreLegacyPinByRankTx(
 	tx transactionQueries, sessionID string, sp savedPin,
 ) error {
 	if _, images := parser.SplitUserImageLines(sp.content); sp.promptIdentityCount > 0 && images == "" {
@@ -3370,7 +3370,7 @@ func restoreLegacyPinByRankTx(
 			SELECT ?, id, ordinal, ?, ? FROM attached WHERE size = IIF(exact, ?, 1) AND rank = IIF(exact, ?, 1)`,
 			sessionID, promptPinText(sp.content), sessionID, sp.content, sp.timestamp,
 			sessionID, sp.note, sp.createdAt, sp.promptIdentityCount, sp.promptIdentityRank,
-			sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.legacyIdentityRank,
+			sessionID, sp.note, sp.createdAt, sp.legacyIdentityCount, sp.LegacyIdentityRank,
 		)
 		if err != nil {
 			return fmt.Errorf("restoring prompt pin ord=%d: %w", sp.ordinal, err)
@@ -3403,8 +3403,8 @@ func restoreLegacyPinByRankTx(
 					AND legacy_rank.ordinal <= m.ordinal
 			) = ?`,
 		sessionID, sp.note, sp.createdAt, sessionID,
-		sp.ordinary, sp.role, sp.content,
-		sp.ordinary, sp.legacyIdentityCount, sp.ordinary, sp.legacyIdentityRank,
+		sp.ordinary, sp.Role, sp.content,
+		sp.ordinary, sp.legacyIdentityCount, sp.ordinary, sp.LegacyIdentityRank,
 	)
 	if err != nil {
 		return fmt.Errorf(
@@ -4047,7 +4047,7 @@ func (db *DB) SetToolCallSubagentSession(ctx context.Context,
 		return err
 	}
 	if changed {
-		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
+		if err := BumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
 		}
 	}
@@ -4055,7 +4055,7 @@ func (db *DB) SetToolCallSubagentSession(ctx context.Context,
 		return err
 	}
 	if changed {
-		db.notifyUsageSessions([]string{sessionID})
+		db.NotifyUsageSessions([]string{sessionID})
 	}
 	return nil
 }
@@ -4261,7 +4261,7 @@ func applyToolCallResultUpdateTx(ctx context.Context,
 	// only the call's distinct agents. Full and staged writes initialize
 	// summary state lazily on their first late result, after verifying that
 	// the stored events retain their raw metadata.
-	if err := ensureToolCallAgentStateTx(ctx, tx, sessionID, position); err != nil {
+	if err := EnsureToolCallAgentStateTx(ctx, tx, sessionID, position); err != nil {
 		return false, nil, err
 	}
 	var nextEventIndex int

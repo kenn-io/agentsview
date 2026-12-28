@@ -928,7 +928,7 @@ func configureArtifactLocalMachineTx(ctx context.Context, tx *sql.Tx, machine st
 	return populateArtifactOriginQueueTx(ctx, tx, origin, true)
 }
 
-func artifactExportGenerationTx(
+func ArtifactExportGenerationTx(
 	tx transactionQueries, sessionID string,
 ) (int64, bool, error) {
 	var generation int64
@@ -944,13 +944,13 @@ func artifactExportGenerationTx(
 	return generation, true, nil
 }
 
-func enqueueArtifactExportIfGenerationUnchangedTx(
+func EnqueueArtifactExportIfGenerationUnchangedTx(
 	tx transactionQueries,
 	sessionID string,
 	generationBefore int64,
 	existedBefore bool,
 ) error {
-	generationAfter, existsAfter, err := artifactExportGenerationTx(tx, sessionID)
+	generationAfter, existsAfter, err := ArtifactExportGenerationTx(tx, sessionID)
 	if err != nil {
 		return err
 	}

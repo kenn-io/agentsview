@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
 
 // The catalog term re-registers a directory whose accepted sources changed.
@@ -42,7 +43,7 @@ func (i *Index) register(ctx context.Context, database *archivedb.DB, cfg config
 	if status.Target == target {
 		return i.configureMachineName(ctx, database)
 	}
-	var targets []db.ArchiveSourceTarget
+	var targets []rebuilddb.ArchiveSourceTarget
 	after := ""
 	for {
 		sources, err := i.Sources(ctx, after, 128)
@@ -57,7 +58,7 @@ func (i *Index) register(ctx context.Context, database *archivedb.DB, cfg config
 			if err != nil {
 				return err
 			}
-			targets = append(targets, db.ArchiveSourceTarget{Provenance: i.provenance(source), Target: wanted, MachineLabel: source.Root.Machine})
+			targets = append(targets, rebuilddb.ArchiveSourceTarget{Provenance: i.provenance(source), Target: wanted, MachineLabel: source.Root.Machine})
 			after = source.ManifestID
 		}
 	}

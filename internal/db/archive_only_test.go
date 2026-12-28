@@ -50,23 +50,3 @@ func TestArchiveOnlyPreservesPendingRebuild(t *testing.T) {
 		})
 	}
 }
-
-func TestArchiveOnlySurvivesRebuildMetadataCopy(t *testing.T) {
-	t.Parallel()
-	source := testDB(t)
-	ctx := t.Context()
-	require.NoError(t, source.EnableArchiveOnly(ctx))
-	replacement := testDB(t)
-	require.NoError(t, replacement.CopySessionMetadataFrom(t.Context(), source.Path()))
-	require.NoError(t, replacement.setDataVersion(ctx))
-	path := replacement.Path()
-	require.NoError(t, replacement.Close())
-	reopened, err := OpenReadOnly(ctx, path)
-	require.NoError(t, err)
-	defer reopened.Close()
-	assert.False(t, reopened.NeedsResync())
-	require.ErrorIs(t, reopened.RequireSourceSync(ctx), ErrArchiveOnly)
-	var raw int
-	require.NoError(t, reopened.Reader().QueryRow(ctx, "PRAGMA user_version").Scan(&raw))
-	assert.Equal(t, (1<<20)+DataVersion, raw)
-}

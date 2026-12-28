@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/exportdb"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -206,7 +207,7 @@ func upgradeExportSchemaOwned(ctx context.Context, cfg config.Config, cause erro
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, lock.Close()) }()
-	if err := db.RecoverCompactManifest(cfg.DBPath); err != nil {
+	if err := rebuilddb.RecoverCompactManifest(cfg.DBPath); err != nil {
 		return fmt.Errorf("recovering interrupted archive compaction: %w", err)
 	}
 	return db.UpgradeExportSchemaInPlace(ctx, cfg.DBPath, cause)

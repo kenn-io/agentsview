@@ -106,21 +106,6 @@ func TestPruneConversationTombstonesRestartsOlderReaders(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestCompactPrunesConversationTombstones(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	seedConversationTombstones(t, d)
-	_, removed := conversationTombstoneCounts(t, d)
-	require.Positive(t, removed)
-
-	_, err := d.Compact(t.Context(), CompactOptions{StagingDir: t.TempDir()})
-	require.NoError(t, err)
-
-	live, removed := conversationTombstoneCounts(t, d)
-	assert.Equal(t, 2, live)
-	assert.Zero(t, removed)
-}
-
 func TestPruneConversationTombstonesFreshWalkPagesBelowFloor(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -384,7 +369,7 @@ func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 	require.NoError(t, err)
 	assert.Zero(t, n)
 	var count int
-	require.NoError(t, inactive.Reader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM archive_metadata WHERE key=?`, conversationChurnScanKey).Scan(&count))
+	require.NoError(t, inactive.Reader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM archive_metadata WHERE key=?`, ConversationChurnScanKey).Scan(&count))
 	assert.Zero(t, count)
 	for _, tc := range []struct{ raw, want string }{
 		{`{}`, "invalid conversation churn scan"},
@@ -394,28 +379,15 @@ func TestPruneChurnedConversationTombstonesState(t *testing.T) {
 			d := testDB(t)
 			seedConversationTombstones(t, d)
 			ctx := t.Context()
-			_, err := d.Writer().ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,?)`, conversationChurnScanKey, tc.raw)
+			_, err := d.Writer().ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES (?,?)`, ConversationChurnScanKey, tc.raw)
 			require.NoError(t, err)
 			_, err = d.PruneChurnedConversationTombstones(ctx)
 			require.ErrorContains(t, err, tc.want)
 			var after string
-			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, conversationChurnScanKey).Scan(&after))
+			require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT value FROM archive_metadata WHERE key = ?`, ConversationChurnScanKey).Scan(&after))
 			assert.Equal(t, tc.raw, after)
 		})
 	}
-}
-
-func TestConversationChurnScanExcludedFromRebuild(t *testing.T) {
-	t.Parallel()
-	source := testDB(t)
-	seedConversationTombstones(t, source)
-	_, err := source.PruneChurnedConversationTombstones(t.Context())
-	require.NoError(t, err)
-	rebuilt := testDB(t)
-	require.NoError(t, rebuilt.CopySessionMetadataFrom(t.Context(), source.Path()))
-	var count int
-	require.NoError(t, rebuilt.Reader().QueryRowContext(t.Context(), `SELECT COUNT(*) FROM archive_metadata WHERE key = ?`, conversationChurnScanKey).Scan(&count))
-	assert.Zero(t, count)
 }
 
 func TestPruneChurnedConversationTombstonesFloorFollowsCommittedBatches(t *testing.T) {

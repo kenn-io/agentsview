@@ -22,7 +22,7 @@ const (
 	cjkFTSSchemaVersion       = "messages-cjk-fts-v3"
 )
 
-var simpleFTSRuntimeConfig, simpleFTSRuntimeErr = discoverSimpleFTSRuntime()
+var SimpleFTSRuntimeConfig, simpleFTSRuntimeErr = discoverSimpleFTSRuntime()
 
 const schemaCJKFTSPendingSessions = `
 CREATE TABLE IF NOT EXISTS messages_cjk_fts_pending_sessions (
@@ -67,7 +67,7 @@ type simpleFTSRuntime struct {
 	fingerprint    string
 }
 
-func (c simpleFTSRuntime) available() bool {
+func (c simpleFTSRuntime) Available() bool {
 	return c.libraryPath != "" && c.dictionaryPath != "" && c.fingerprint != ""
 }
 
@@ -291,7 +291,7 @@ func ensureCJKFTS(
 		return false, fmt.Errorf("checking CJK FTS freshness ledger table: %w", err)
 	}
 
-	trackFreshness := simpleFTSRuntimeConfig.available() ||
+	trackFreshness := SimpleFTSRuntimeConfig.Available() ||
 		tableExists || pendingTableExists
 	if !trackFreshness {
 		if _, err := tx.ExecContext(
@@ -315,7 +315,7 @@ func ensureCJKFTS(
 		return false, fmt.Errorf("checking CJK FTS freshness ledger: %w", err)
 	}
 
-	if !simpleFTSRuntimeConfig.available() {
+	if !SimpleFTSRuntimeConfig.Available() {
 		if tableExists {
 			if _, err := tx.ExecContext(ctx, "DROP TABLE messages_cjk_fts"); err != nil {
 				return false, fmt.Errorf("dropping unavailable CJK FTS: %w", err)
@@ -341,7 +341,7 @@ func ensureCJKFTS(
 		return false, fmt.Errorf("reading CJK FTS fingerprint: %w", fingerprintErr)
 	}
 	current := tableExists && fingerprintErr == nil && pendingSessions == 0 &&
-		storedFingerprint == simpleFTSRuntimeConfig.fingerprint
+		storedFingerprint == SimpleFTSRuntimeConfig.fingerprint
 
 	if deferRebuild && !current {
 		hasContent := tableExists
@@ -380,7 +380,7 @@ func ensureCJKFTS(
 			INSERT INTO stats (key, value) VALUES (?, ?)
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 			cjkFTSFingerprintStatsKey,
-			simpleFTSRuntimeConfig.fingerprint,
+			SimpleFTSRuntimeConfig.fingerprint,
 		); err != nil {
 			return false, fmt.Errorf("storing CJK FTS fingerprint: %w", err)
 		}

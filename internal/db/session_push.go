@@ -31,7 +31,7 @@ const SessionPushDataVersion = 208
 func (db *DB) ApplySessionPush(
 	ctx context.Context, receipt SessionPushReceipt, write SessionBatchWrite,
 ) (bool, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return false, err
 	}
 	if receipt.SessionID == "" || receipt.SourceOrigin == "" || receipt.PayloadHash == "" {
@@ -53,7 +53,7 @@ func (db *DB) ApplySessionPush(
 		return false, fmt.Errorf("beginning session push: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	version, archiveOnly, err := readUserVersion(ctx, tx)
+	version, archiveOnly, err := ReadUserVersion(ctx, tx)
 	if err != nil {
 		return false, err
 	}
@@ -71,7 +71,7 @@ func (db *DB) ApplySessionPush(
 	}
 	// Retention includes inherited exclusions/trash for absent archive rows.
 	// Resolve it in this transaction before any image policy can publish files.
-	if err := validateRecallImportPlaceholderSessionStateWithQueryer(ctx, tx, receipt.SessionID); err != nil {
+	if err := ValidateRecallImportPlaceholderSessionStateWithQueryer(ctx, tx, receipt.SessionID); err != nil {
 		if errors.Is(err, ErrSessionExcluded) || errors.Is(err, ErrSessionTrashed) {
 			return false, fmt.Errorf("%w: %w", ErrSessionPushConflict, err)
 		}
@@ -124,8 +124,8 @@ func (db *DB) ApplySessionPush(
 	// Image offload publishes files. Decide conflicts/no-ops before any policy I/O.
 	write = db.storageImportedSessionBatchWrite(write)
 
-	var pending recallEvidenceRevocationEvents
-	queries := contextTransaction{ctx: ctx, tx: tx}
+	var pending RecallEvidenceRevocationEvents
+	queries := ContextTransaction{Ctx: ctx, Tx: tx}
 	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, &pending,
 		db.UsageOnlyStorage(), nil); err != nil {
 		if errors.Is(err, ErrSessionExcluded) || errors.Is(err, ErrSessionTrashed) {
@@ -151,8 +151,8 @@ func (db *DB) ApplySessionPush(
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("committing session push: %w", err)
 	}
-	db.notifyUsageSessions([]string{receipt.SessionID})
-	pending.flush()
+	db.NotifyUsageSessions([]string{receipt.SessionID})
+	pending.Flush()
 	return true, nil
 }
 
@@ -194,10 +194,10 @@ func checkSessionPushReservationTx(ctx context.Context, tx *sql.Tx, id string) e
 	return nil
 }
 
-// copySessionPushReceiptsTx reserves IDs before rebuild parsing and repeats
+// CopySessionPushReceiptsTx reserves IDs before rebuild parsing and repeats
 // safely during final state preservation. Different authorities never replace.
-func copySessionPushReceiptsTx(ctx context.Context, tx *sql.Tx) error {
-	if !oldDBHasTable(ctx, tx, "session_push_receipts") {
+func CopySessionPushReceiptsTx(ctx context.Context, tx *sql.Tx) error {
+	if !OldDBHasTable(ctx, tx, "session_push_receipts") {
 		return nil
 	}
 	var conflict bool

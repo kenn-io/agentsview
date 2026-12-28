@@ -302,7 +302,7 @@ func (db *DB) ingestEvalTrajectoryChunks(
 		return 0, fmt.Errorf("begin eval trajectory ingest: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := validateRecallImportPlaceholderSessionStateWithQueryer(
+	if err := ValidateRecallImportPlaceholderSessionStateWithQueryer(
 		ctx, tx, session.ID,
 	); err != nil {
 		return 0, fmt.Errorf("preparing eval session: %w", err)

@@ -219,7 +219,7 @@ func TestDialogueFTSTriggerSync(t *testing.T) {
 		{"empty", "", "reasoningneedle", "replacementneedle"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "cjk" && !simpleFTSRuntimeConfig.available() {
+			if tc.name == "cjk" && !SimpleFTSRuntimeConfig.Available() {
 				t.Skip("simple FTS5 runtime is not installed for this test process")
 			}
 			d := testDB(t)

@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
 
 func TestDBMigrateJSONRequiresYes(t *testing.T) {
@@ -43,7 +44,7 @@ func TestDBMigratePreviewClassifies(t *testing.T) {
 	cmd.SetOut(&preview)
 	require.NoError(t, cmd.Execute())
 
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	require.NoError(t, json.Unmarshal(preview.Bytes(), &report))
 	assert.Equal(t, 1, report.Sessions)
 	assert.Equal(t, 1, report.Changed)
@@ -71,7 +72,7 @@ func TestDBMigrateJSONApply(t *testing.T) {
 	cmd.SetOut(&output)
 	require.NoError(t, cmd.Execute())
 
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	require.NoError(t, json.Unmarshal(output.Bytes(), &report))
 	assert.Equal(t, 1, report.Sessions)
 	assert.Equal(t, 1, report.Changed)

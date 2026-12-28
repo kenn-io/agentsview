@@ -205,7 +205,7 @@ func (db *DB) ReplaceSessionUsageEvents(ctx context.Context,
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	db.notifyUsageSessions([]string{sessionID})
+	db.NotifyUsageSessions([]string{sessionID})
 	return nil
 }
 

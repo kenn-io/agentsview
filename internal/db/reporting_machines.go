@@ -57,7 +57,7 @@ func LoadMachineIdentities(ctx context.Context, tx *sql.Tx) (MachineIdentities, 
 	}
 	var sources []string
 	for _, table := range []string{"archive_session_provenance", "raw_archive_roots"} {
-		exists, err := txHasTable(ctx, tx, table)
+		exists, err := TxHasTable(ctx, tx, table)
 		if err != nil {
 			return ids, err
 		}

@@ -62,15 +62,15 @@ func sourceFileName(path string) string {
 	return path[strings.LastIndexAny(path, `/\`)+1:]
 }
 
-// legacyDeletionCauseSourceMissing identifies rows written before source
+// LegacyDeletionCauseSourceMissing identifies rows written before source
 // availability was separated from user deletion. It is used only to migrate
 // or copy an older archive without preserving the accidental trash state.
-const legacyDeletionCauseSourceMissing = "source_missing"
+const LegacyDeletionCauseSourceMissing = "source_missing"
 
-// subagentParentRepairQueueStateKey is the temporary JSON queue used by early
+// SubagentParentRepairQueueStateKey is the temporary JSON queue used by early
 // builds of the nested-hierarchy change. RepairQueuedSubagentParents migrates
 // it into subagent_parent_repair_queue before processing queued children.
-const subagentParentRepairQueueStateKey = "subagent_parent_repair_queue_v1"
+const SubagentParentRepairQueueStateKey = "subagent_parent_repair_queue_v1"
 
 // sessionBaseCols is the column list for standard session queries
 // (list, get). Keep in sync with scanSessionRow.
@@ -1704,14 +1704,14 @@ func purgeExcludedSessionsTx(ctx context.Context, tx *sql.Tx, permanentDelete bo
 			AND excluded.id = substr(sessions.id, 1, length(sessions.id) - 37)
 		)
 	)`
-	ids, err := sessionIDsTx(ctx, tx, excluded)
+	ids, err := SessionIDsTx(ctx, tx, excluded)
 	if err != nil {
 		return 0, err
 	}
 	if err := retainTrailerProjectsTx(ctx, tx, ids); err != nil {
 		return 0, fmt.Errorf("retaining excluded trailer projects: %w", err)
 	}
-	children, err := sessionIDsTx(ctx, tx, `id IN (
+	children, err := SessionIDsTx(ctx, tx, `id IN (
 		SELECT tc.subagent_session_id FROM tool_calls tc
 		WHERE tc.session_id IN (SELECT id FROM sessions WHERE `+excluded+`)
 		AND tc.session_id IS NOT tc.subagent_session_id)`)
@@ -1747,7 +1747,7 @@ func purgeExcludedSessionsTx(ctx context.Context, tx *sql.Tx, permanentDelete bo
 // in excluded_sessions. If the source file later becomes a real
 // conversation, sync may import it again.
 func (db *DB) DeleteParserExcludedSessions(ctx context.Context, ids []string) (int, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return 0, err
 	}
 	if len(ids) == 0 {
@@ -1860,7 +1860,7 @@ func (db *DB) EmptyPlaceholderSessionIDs(ctx context.Context, ids []string) ([]s
 // are preserved intact, and deleted rows are not added to excluded_sessions so
 // future syncs can import them if source content appears later.
 func (db *DB) DeleteEmptyPlaceholderSessions(ctx context.Context, ids []string) ([]string, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return nil, err
 	}
 	if len(ids) == 0 {
@@ -2236,7 +2236,7 @@ func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, revive
 		return result, err
 	}
 	if result.structuredPRLinksChanged && !db.UsageOnlyStorage() {
-		if err := refreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
+		if err := RefreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}
 	}
@@ -2405,12 +2405,12 @@ func (db *DB) ClearSessionSourceMissing(ctx context.Context, id string) error {
 	return nil
 }
 
-// insertSessionIfAbsent inserts a session only when no row with its id exists,
+// InsertSessionIfAbsent inserts a session only when no row with its id exists,
 // leaving any existing row untouched (ON CONFLICT DO NOTHING). It is used for
 // placeholder rows (e.g. recall import) that must never overwrite a real
 // session synced concurrently. Permanently-excluded sessions are still
 // rejected so a placeholder cannot resurrect them.
-func (db *DB) insertSessionIfAbsent(ctx context.Context, s Session) error {
+func (db *DB) InsertSessionIfAbsent(ctx context.Context, s Session) error {
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
 
@@ -2724,7 +2724,7 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 	}
 
 	delegated, err := repairSessionLinksOnce(ctx, tx, "opencode_subagent_repair_v1", func() (int, error) {
-		ids, err := linkSubagentsTx(ctx, tx, repairOpenCodeSubagentsSQL)
+		ids, err := linkSubagentsTx(ctx, tx, RepairOpenCodeSubagentsSQL)
 		return len(ids), err
 	})
 	if err != nil {
@@ -2742,7 +2742,7 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("linking subagent sessions: %w", err)
 	}
-	launched, err := applySessionExternalParents(ctx, tx)
+	launched, err := ApplySessionExternalParents(ctx, tx)
 	if err != nil {
 		return 0, err
 	}
@@ -2757,7 +2757,7 @@ func (db *DB) LinkSubagentSessionsContext(ctx context.Context) (int, error) {
 // edges were ignored. See repairLegacySelfParentedSessions.
 const selfParentRepairStateKey = "subagent_self_parent_repair_v1"
 
-// clearSelfParentedSessionsSQL repairs any session that points at itself.
+// ClearSelfParentedSessionsSQL repairs any session that points at itself.
 // The linker never writes parser_parent_session_id, so when it holds a
 // different session that is the path-derived parent the legacy linker
 // overwrote, and the row gets it back; otherwise (no parser parent, or the
@@ -2767,14 +2767,14 @@ const selfParentRepairStateKey = "subagent_self_parent_repair_v1"
 // so this only ever matches rows written by earlier builds. The
 // archive-rebuild orphan copy applies the same repair to copied rows
 // (repairCopiedSessionLinks).
-const clearSelfParentedSessionsSQL = `
+const ClearSelfParentedSessionsSQL = `
 	UPDATE sessions
 	SET parent_session_id = NULLIF(parser_parent_session_id, id),
 	friction_rules_version = '',
 	local_modified_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 	WHERE parent_session_id IS id`
 
-// repairLegacySelfParentedSessions runs clearSelfParentedSessionsSQL once
+// repairLegacySelfParentedSessions runs ClearSelfParentedSessionsSQL once
 // per archive. Earlier builds let a self-referential spawn edge resolve to
 // the session itself, and because linking now ignores those edges the
 // affected rows would never re-enter the linker. The pass is a full scan
@@ -2784,7 +2784,7 @@ const clearSelfParentedSessionsSQL = `
 // failed run retries every change.
 func repairLegacySelfParentedSessions(ctx context.Context, tx *sql.Tx) (int, error) {
 	return repairSessionLinksOnce(ctx, tx, selfParentRepairStateKey, func() (int, error) {
-		res, err := tx.ExecContext(ctx, clearSelfParentedSessionsSQL)
+		res, err := tx.ExecContext(ctx, ClearSelfParentedSessionsSQL)
 		if err != nil {
 			return 0, err
 		}
@@ -2796,7 +2796,7 @@ func repairLegacySelfParentedSessions(ctx context.Context, tx *sql.Tx) (int, err
 // Reparse cannot reach archived children whose source has disappeared.
 // Only ICodeMate's SQLite and legacy JSON stores use OpenCode parent IDs;
 // its CLI writes Claude-format JSONL transcripts.
-var repairOpenCodeSubagentsSQL = `
+var RepairOpenCodeSubagentsSQL = `
 	UPDATE sessions AS s
 	SET relationship_type = 'subagent',
 	    parser_relationship_type = 'subagent',
@@ -3082,7 +3082,7 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 		SELECT EXISTS(SELECT 1 FROM subagent_parent_repair_queue)
 		    OR EXISTS(SELECT 1 FROM subagent_parent_cleanup_queue)
 		    OR EXISTS(SELECT 1 FROM pg_sync_state WHERE key = ?)`,
-		subagentParentRepairQueueStateKey,
+		SubagentParentRepairQueueStateKey,
 	).Scan(&pending)
 	if err != nil {
 		return 0, fmt.Errorf("checking subagent parent repair queue: %w", err)
@@ -3218,7 +3218,7 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 			}
 		}
 	}
-	launched, err := applySessionExternalParents(ctx, tx)
+	launched, err := ApplySessionExternalParents(ctx, tx)
 	if err != nil {
 		return 0, err
 	}
@@ -3235,7 +3235,7 @@ func migrateLegacySubagentParentRepairQueueTx(
 	var encoded string
 	err := tx.QueryRowContext(ctx,
 		"SELECT value FROM pg_sync_state WHERE key = ?",
-		subagentParentRepairQueueStateKey,
+		SubagentParentRepairQueueStateKey,
 	).Scan(&encoded)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -3279,7 +3279,7 @@ func migrateLegacySubagentParentRepairQueueTx(
 	}
 	if _, err := tx.ExecContext(ctx,
 		"DELETE FROM pg_sync_state WHERE key = ?",
-		subagentParentRepairQueueStateKey,
+		SubagentParentRepairQueueStateKey,
 	); err != nil {
 		return fmt.Errorf("clearing legacy subagent parent repair queue: %w", err)
 	}
@@ -3680,7 +3680,7 @@ func (db *DB) SetExistingSessionDataVersions(
 func (db *DB) setSessionDataVersions(
 	ctx context.Context, ids []string, version int, requireAll bool,
 ) error {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return err
 	}
 	if len(ids) == 0 {
@@ -4269,7 +4269,7 @@ func (db *DB) UpdateSessionIncremental(ctx context.Context,
 			return err
 		}
 	} else {
-		if err := updateSessionAutomationFromMessagesTx(tx, id); err != nil {
+		if err := UpdateSessionAutomationFromMessagesTx(tx, id); err != nil {
 			return err
 		}
 	}
@@ -4279,7 +4279,7 @@ func (db *DB) UpdateSessionIncremental(ctx context.Context,
 	return nil
 }
 
-// resetIncrementalMarkerTx clears last_write_incremental after a full
+// ResetIncrementalMarkerTx clears last_write_incremental after a full
 // message re-normalization. It is the counterpart to the marker set in
 // updateSessionIncrementalTx: parse-diff reads the marker to suppress
 // benign incremental-append skew, so only a path that actually rewrites
@@ -4288,7 +4288,7 @@ func (db *DB) UpdateSessionIncremental(ctx context.Context,
 // A bare UpsertSession or an append-only write must not, or the
 // suppression self-heals prematurely and still-present skew reappears as
 // spurious drift.
-func resetIncrementalMarkerTx(tx transactionQueries, sessionID string) error {
+func ResetIncrementalMarkerTx(tx transactionQueries, sessionID string) error {
 	if _, err := tx.Exec(
 		`UPDATE sessions SET last_write_incremental = 0 WHERE id = ?`,
 		sessionID,
@@ -4404,7 +4404,7 @@ func (db *DB) UpdateSessionCwdByIdentity(ctx context.Context,
 func (db *DB) updateSessionCwd(ctx context.Context,
 	identityWhere string, identityArgs []any, cwd string,
 ) (bool, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return false, err
 	}
 	db.Mu.Lock()
@@ -4440,7 +4440,7 @@ func (db *DB) UpdateCwdByAgentPath(ctx context.Context, path, agent, cwd string)
 // UpdateCwdByAgentPathCount returns the number of source rows changed and
 // marks them stale so a later admitted parse can refresh project identity.
 func (db *DB) UpdateCwdByAgentPathCount(ctx context.Context, path, agent, cwd string) (int, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return 0, err
 	}
 	db.Mu.Lock()
@@ -5699,7 +5699,7 @@ func (db *DB) CopySessionSourceOwnershipBaselinesFrom(
 		return fmt.Errorf("starting source baseline copy transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if oldDBHasTable(ctx, tx, "local_session_source_baselines") {
+	if OldDBHasTable(ctx, tx, "local_session_source_baselines") {
 		for _, ownership := range ownerships {
 			if ownership.ID == "" || ownership.Agent == "" || ownership.FilePath == "" {
 				continue
@@ -6549,14 +6549,14 @@ func deleteSessionsTx(ctx context.Context, tx *sql.Tx, where string, args ...any
 	if err != nil {
 		return 0, err
 	}
-	ids, err := sessionIDsTx(ctx, tx, where, args...)
+	ids, err := SessionIDsTx(ctx, tx, where, args...)
 	if err != nil {
 		return 0, err
 	}
 	if err := retainTrailerProjectsTx(ctx, tx, ids); err != nil {
 		return 0, fmt.Errorf("retaining deleted trailer projects: %w", err)
 	}
-	children, err := sessionIDsTx(ctx, tx, `id IN (
+	children, err := SessionIDsTx(ctx, tx, `id IN (
 		SELECT tc.subagent_session_id FROM tool_calls tc
 		WHERE tc.session_id IN (SELECT id FROM sessions WHERE `+where+`)
 		AND tc.session_id IS NOT tc.subagent_session_id)`, args...)
@@ -6657,7 +6657,7 @@ func sessionAliasIDsTx(ctx context.Context, tx *sql.Tx, where string, args ...an
 	return aliases, nil
 }
 
-func sessionIDsTx(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]string, error) {
+func SessionIDsTx(ctx context.Context, tx *sql.Tx, where string, args ...any) ([]string, error) {
 	rows, err := tx.QueryContext(ctx,
 		"SELECT id FROM sessions WHERE "+where,
 		args...,
@@ -7128,9 +7128,9 @@ func (f PruneFilter) HasFilters() bool {
 		f.FirstMessage != ""
 }
 
-// escapeLike escapes SQL LIKE wildcard characters so user
+// EscapeLike escapes SQL LIKE wildcard characters so user
 // input is matched literally.
-func escapeLike(s string) string {
+func EscapeLike(s string) string {
 	return EscapeLikePattern(s)
 }
 
@@ -7163,7 +7163,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 	}
 	if f.Project != "" {
 		where += ` AND project LIKE ? ESCAPE '\'`
-		args = append(args, "%"+escapeLike(f.Project)+"%")
+		args = append(args, "%"+EscapeLike(f.Project)+"%")
 	}
 	if f.MaxMessages != nil {
 		where += ` AND (SELECT COUNT(*) FROM messages
@@ -7178,7 +7178,7 @@ func (db *DB) FindPruneCandidates(ctx context.Context, f PruneFilter) ([]Session
 	}
 	if f.FirstMessage != "" {
 		where += ` AND first_message LIKE ? ESCAPE '\'`
-		args = append(args, escapeLike(f.FirstMessage)+"%")
+		args = append(args, EscapeLike(f.FirstMessage)+"%")
 	}
 
 	if len(f.KeepIDs) > 0 {
@@ -7413,7 +7413,7 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	ids, err := sessionIDsTx(ctx, tx, trashedSubagentTree, id)
+	ids, err := SessionIDsTx(ctx, tx, trashedSubagentTree, id)
 	if err != nil {
 		return nil, err
 	}
@@ -7568,7 +7568,7 @@ func (db *DB) EmptyTrash(ctx context.Context) (int, error) {
 // excluded_sessions so the sync engine does not re-import
 // them. Returns count of deleted rows.
 func (db *DB) DeleteSessions(ctx context.Context, ids []string) (int, error) {
-	if err := db.requireWritable(); err != nil {
+	if err := db.RequireWritable(); err != nil {
 		return 0, err
 	}
 	if len(ids) == 0 {

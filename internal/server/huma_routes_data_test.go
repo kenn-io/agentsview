@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/server"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -329,7 +330,7 @@ func TestDataStripImagesPreviewEmptyBody(t *testing.T) {
 	te := setup(t)
 	w := te.post(t, "/api/v1/data/strip-images/preview", `{}`)
 	assertStatus(t, w, http.StatusOK)
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	decodeInto(t, w, &report)
 	assert.Equal(t, int64(0), report.Payloads)
 }
@@ -468,7 +469,7 @@ func TestDataStripImagesPreviewReportsPayloads(t *testing.T) {
 	w := te.post(t, "/api/v1/data/strip-images/preview", `{}`)
 	assertStatus(t, w, http.StatusOK)
 
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	decodeInto(t, w, &report)
 	assert.Equal(t, 1, report.Sessions, "preview should count exactly the seeded session")
 	assert.Equal(t, int64(1), report.Payloads, "preview should count exactly one image payload")
@@ -491,7 +492,7 @@ func TestDataStripImagesAppliesAndIsIdempotent(t *testing.T) {
 	// First apply: must report changed=1 and the stored row must hold the placeholder.
 	w := te.post(t, "/api/v1/data/strip-images", `{"confirmed":true}`)
 	assertStatus(t, w, http.StatusOK)
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	decodeInto(t, w, &report)
 	assert.Equal(t, 1, report.Changed, "first apply must change exactly one session")
 	// The stored row must now hold the agentsview_image placeholder, not the original data: URI.
@@ -507,7 +508,7 @@ func TestDataStripImagesAppliesAndIsIdempotent(t *testing.T) {
 	// Second apply (idempotent): sessions=0, changed=0, payloads=0 (PI-5).
 	w2 := te.post(t, "/api/v1/data/strip-images", `{"confirmed":true}`)
 	assertStatus(t, w2, http.StatusOK)
-	var report2 db.StripImagesReport
+	var report2 rebuilddb.StripImagesReport
 	decodeInto(t, w2, &report2)
 	assert.Equal(t, 0, report2.Sessions, "second apply must select no sessions (PI-5)")
 	assert.Equal(t, 0, report2.Changed, "second apply must change nothing (PI-5)")
@@ -588,7 +589,7 @@ func TestDataStripImagesIgnoresUndecodableImageBlocks(t *testing.T) {
 
 	w := te.post(t, "/api/v1/data/strip-images/preview", `{}`)
 	assertStatus(t, w, http.StatusOK)
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	decodeInto(t, w, &report)
 	assert.Equal(t, 0, report.Sessions, "non-data: URL must not be counted as a session (PI-3)")
 	assert.Equal(t, int64(0), report.Payloads, "non-data: URL must not be counted as a payload (PI-3)")
@@ -596,7 +597,7 @@ func TestDataStripImagesIgnoresUndecodableImageBlocks(t *testing.T) {
 	// Apply: must change nothing.
 	w2 := te.post(t, "/api/v1/data/strip-images", `{"confirmed":true}`)
 	assertStatus(t, w2, http.StatusOK)
-	var report2 db.StripImagesReport
+	var report2 rebuilddb.StripImagesReport
 	decodeInto(t, w2, &report2)
 	assert.Equal(t, 0, report2.Changed, "apply must change nothing for a non-data: URL block")
 	assert.Equal(t, testURLPayload, readToolCallContent(t, te, sid), "row must be unchanged (PI-3)")
@@ -614,14 +615,14 @@ func TestDataStripImagesFiltersByProjectAndBefore(t *testing.T) {
 	// Filter by project "alpha": must select exactly 2 sessions.
 	w := te.post(t, "/api/v1/data/strip-images/preview", `{"project":"alpha"}`)
 	assertStatus(t, w, http.StatusOK)
-	var rAlpha db.StripImagesReport
+	var rAlpha rebuilddb.StripImagesReport
 	decodeInto(t, w, &rAlpha)
 	assert.Equal(t, 2, rAlpha.Sessions, "project filter 'alpha' must select 2 sessions")
 
 	// Filter by project "beta": must select exactly 1 session.
 	w2 := te.post(t, "/api/v1/data/strip-images/preview", `{"project":"beta"}`)
 	assertStatus(t, w2, http.StatusOK)
-	var rBeta db.StripImagesReport
+	var rBeta rebuilddb.StripImagesReport
 	decodeInto(t, w2, &rBeta)
 	assert.Equal(t, 1, rBeta.Sessions, "project filter 'beta' must select 1 session")
 
@@ -629,14 +630,14 @@ func TestDataStripImagesFiltersByProjectAndBefore(t *testing.T) {
 	// so it must select 0 sessions, not 2.
 	w3 := te.post(t, "/api/v1/data/strip-images/preview", `{"project":" alpha"}`)
 	assertStatus(t, w3, http.StatusOK)
-	var rSpaced db.StripImagesReport
+	var rSpaced rebuilddb.StripImagesReport
 	decodeInto(t, w3, &rSpaced)
 	assert.Equal(t, 0, rSpaced.Sessions, "project filter ' alpha' (leading space) must not match 'alpha'")
 
 	// Date bound: only the session that ended before 2025-01-10 is selected.
 	w4 := te.post(t, "/api/v1/data/strip-images/preview", `{"before":"2025-01-10"}`)
 	assertStatus(t, w4, http.StatusOK)
-	var rBefore db.StripImagesReport
+	var rBefore rebuilddb.StripImagesReport
 	decodeInto(t, w4, &rBefore)
 	assert.Equal(t, 1, rBefore.Sessions, "before '2025-01-10' must select only the earlier session")
 	require.Len(t, rBefore.Projects, 1, "before filter must report one project")
@@ -646,14 +647,14 @@ func TestDataStripImagesFiltersByProjectAndBefore(t *testing.T) {
 	w5 := te.post(t, "/api/v1/data/strip-images/preview",
 		`{"project":"alpha","before":"2025-01-10"}`)
 	assertStatus(t, w5, http.StatusOK)
-	var rBoth db.StripImagesReport
+	var rBoth rebuilddb.StripImagesReport
 	decodeInto(t, w5, &rBoth)
 	assert.Equal(t, 1, rBoth.Sessions, "project and date together must select 1 session")
 
 	// A bound before every seeded session selects nothing.
 	w6 := te.post(t, "/api/v1/data/strip-images/preview", `{"before":"2024-12-31"}`)
 	assertStatus(t, w6, http.StatusOK)
-	var rNone db.StripImagesReport
+	var rNone rebuilddb.StripImagesReport
 	decodeInto(t, w6, &rNone)
 	assert.Equal(t, 0, rNone.Sessions, "a bound before every session must select nothing")
 }
@@ -730,13 +731,13 @@ func TestDataCompactEndpointUsesDaemonRunner(t *testing.T) {
 	for _, accept := range []string{"application/json", "text/event-stream"} {
 		t.Run(accept, func(t *testing.T) {
 			called := false
-			te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+			te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options rebuilddb.CompactOptions) (rebuilddb.CompactResult, error) {
 				called = true
 				assert.Empty(t, options.StagingDir)
 				if options.Progress != nil {
-					options.Progress(db.CompactProgress{Phase: "building", Bytes: 42, TotalBytes: 100})
+					options.Progress(rebuilddb.CompactProgress{Phase: "building", Bytes: 42, TotalBytes: 100})
 				}
-				return db.CompactResult{ReclaimedBytes: 42}, nil
+				return rebuilddb.CompactResult{ReclaimedBytes: 42}, nil
 			})})
 			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
 			req.Header.Set("Content-Type", "application/json")
@@ -750,7 +751,7 @@ func TestDataCompactEndpointUsesDaemonRunner(t *testing.T) {
 				assert.Contains(t, w.Body.String(), "event: done")
 				assert.Contains(t, w.Body.String(), `"reclaimed_bytes":42`)
 			} else {
-				var result db.CompactResult
+				var result rebuilddb.CompactResult
 				decodeInto(t, w, &result)
 				assert.Equal(t, int64(42), result.ReclaimedBytes)
 			}
@@ -762,10 +763,10 @@ func TestDataCompactEndpointRejectsClientStagingDir(t *testing.T) {
 	t.Parallel()
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithLocalCompactRunner(func(
-			context.Context, db.CompactOptions,
-		) (db.CompactResult, error) {
+			context.Context, rebuilddb.CompactOptions,
+		) (rebuilddb.CompactResult, error) {
 			require.FailNow(t, "client-controlled staging path must be rejected before execution")
-			return db.CompactResult{}, nil
+			return rebuilddb.CompactResult{}, nil
 		}),
 	})
 	w := te.post(t, "/api/v1/data/compact", `{"staging_dir":"/tmp/attacker"}`)
@@ -782,20 +783,20 @@ func TestDataCompactEndpointMapsErrors(t *testing.T) {
 		progress bool
 		accepts  []string
 	}{
-		{name: "compact", failure: db.ErrCompactInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
+		{name: "compact", failure: rebuilddb.ErrCompactInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
 		{name: "sync", failure: syncpkg.ErrSyncInProgress, status: http.StatusConflict, accepts: []string{"application/json"}},
 		{name: "canceled", failure: context.Canceled, status: http.StatusInternalServerError, accepts: []string{"application/json"}},
 		{name: "writer closed before progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", accepts: []string{"application/json", "text/event-stream"}},
 		{name: "writer closed after progress", failure: db.ErrWriterClosed, status: http.StatusServiceUnavailable, retry: "5", progress: true, accepts: []string{"text/event-stream"}},
-		{name: "recovery required after progress", failure: fmt.Errorf("%w: manifest kept", db.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview", progress: true, accepts: []string{"text/event-stream"}},
+		{name: "recovery required after progress", failure: fmt.Errorf("%w: manifest kept", rebuilddb.ErrCompactRecoveryRequired), status: http.StatusServiceUnavailable, retry: "5", message: "restart agentsview", progress: true, accepts: []string{"text/event-stream"}},
 	} {
 		for _, accept := range tt.accepts {
 			t.Run(tt.name+"/"+accept, func(t *testing.T) {
-				te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options db.CompactOptions) (db.CompactResult, error) {
+				te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(_ context.Context, options rebuilddb.CompactOptions) (rebuilddb.CompactResult, error) {
 					if tt.progress && options.Progress != nil {
-						options.Progress(db.CompactProgress{Phase: "pruning"})
+						options.Progress(rebuilddb.CompactProgress{Phase: "pruning"})
 					}
-					return db.CompactResult{}, tt.failure
+					return rebuilddb.CompactResult{}, tt.failure
 				})})
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
 				req.Header.Set("Content-Type", "application/json")
@@ -827,10 +828,10 @@ func TestDataCompactEndpointRejectsNonLocalhost(t *testing.T) {
 	t.Parallel()
 	te := setupWithServerOpts(t, []server.Option{
 		server.WithLocalCompactRunner(func(
-			context.Context, db.CompactOptions,
-		) (db.CompactResult, error) {
+			context.Context, rebuilddb.CompactOptions,
+		) (rebuilddb.CompactResult, error) {
 			require.FailNow(t, "non-local request must not invoke the compact runner")
-			return db.CompactResult{}, nil
+			return rebuilddb.CompactResult{}, nil
 		}),
 	})
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
@@ -845,9 +846,9 @@ func TestDataCompactEndpointRejectsNonLocalhost(t *testing.T) {
 func TestDataCompactStreamWithoutFlusherDoesNotRun(t *testing.T) {
 	t.Parallel()
 	called := false
-	te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(context.Context, db.CompactOptions) (db.CompactResult, error) {
+	te := setupWithServerOpts(t, []server.Option{server.WithLocalCompactRunner(func(context.Context, rebuilddb.CompactOptions) (rebuilddb.CompactResult, error) {
 		called = true
-		return db.CompactResult{}, nil
+		return rebuilddb.CompactResult{}, nil
 	})})
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/data/compact", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -866,7 +867,7 @@ func TestDataMigrateImages(t *testing.T) {
 	assetsDir := filepath.Join(te.dataDir, "assets")
 	w := te.post(t, "/api/v1/data/migrate-images/preview", `{}`)
 	assertStatus(t, w, http.StatusOK)
-	var preview db.StripImagesReport
+	var preview rebuilddb.StripImagesReport
 	decodeInto(t, w, &preview)
 	assert.Equal(t, 1, preview.Sessions)
 	assert.Equal(t, original, readToolCallContent(t, te, "img-a"))
@@ -877,7 +878,7 @@ func TestDataMigrateImages(t *testing.T) {
 	}
 	w = te.post(t, "/api/v1/data/migrate-images", `{"confirmed":true}`)
 	assertStatus(t, w, http.StatusOK)
-	var report db.StripImagesReport
+	var report rebuilddb.StripImagesReport
 	decodeInto(t, w, &report)
 	assert.Equal(t, 1, report.Changed)
 	assert.Contains(t, readToolCallContent(t, te, "img-a"), "asset://")

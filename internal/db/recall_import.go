@@ -243,7 +243,7 @@ func (db *DB) validateRecallImportDryRun(
 			return false, err
 		}
 	} else {
-		if err := validateRecallImportPlaceholderSessionStateWithQueryer(
+		if err := ValidateRecallImportPlaceholderSessionStateWithQueryer(
 			ctx, tx, recall.SourceSessionID,
 		); err != nil {
 			return false, err
@@ -731,7 +731,7 @@ func ensureRecallImportSessionTx(
 	m probeAcceptedRecallEntry,
 ) error {
 	session := recallImportPlaceholderSession(m)
-	if err := validateRecallImportPlaceholderSessionStateWithQueryer(
+	if err := ValidateRecallImportPlaceholderSessionStateWithQueryer(
 		ctx, tx, session.ID,
 	); err != nil {
 		return err
@@ -744,7 +744,7 @@ func ensureRecallImportSessionTx(
 	return nil
 }
 
-func validateRecallImportPlaceholderSessionStateWithQueryer(
+func ValidateRecallImportPlaceholderSessionStateWithQueryer(
 	ctx context.Context,
 	queryer SessionExportQuerier,
 	sessionID string,

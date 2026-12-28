@@ -319,7 +319,7 @@ func TestOpenMigratesLegacyRecallReviewConstraint(t *testing.T) {
 					).Scan(&ddl))
 					assert.Contains(t, strings.ToLower(ddl), "using fts5")
 				}
-				direct, err := reopened.listRecallFTSCandidates(t.Context(), RecallQuery{}, []string{"preservedmarker"})
+				direct, err := reopened.ListRecallFTSCandidates(t.Context(), RecallQuery{}, []string{"preservedmarker"})
 				require.NoError(t, err)
 				require.Len(t, direct, 1)
 				assert.Equal(t, "legacy-new", direct[0].ID)

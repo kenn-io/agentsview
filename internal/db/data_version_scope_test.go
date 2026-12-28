@@ -226,7 +226,7 @@ func TestScopedUpgradeFromOldestVersion(t *testing.T) {
 	}
 	d := testDB(t)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if err := writeUserVersion(t.Context(), tx, oldest); err != nil {
+		if err := WriteUserVersion(t.Context(), tx, oldest); err != nil {
 			return err
 		}
 		return advanceDataVersion(t.Context(), tx, DataVersion)
@@ -241,7 +241,7 @@ func TestCommitLinkUpgradeScope(t *testing.T) {
 		require.NoError(t, d.SetSessionDataVersion(t.Context(), agent, 169))
 	}
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if err := writeUserVersion(t.Context(), tx, 169); err != nil {
+		if err := WriteUserVersion(t.Context(), tx, 169); err != nil {
 			return err
 		}
 		return advanceDataVersion(t.Context(), tx, 170)
@@ -265,7 +265,7 @@ func TestImageTextCompatibilityVersion(t *testing.T) {
 	require.NoError(t, d.SetSessionDataVersion(t.Context(), "complete", 172))
 	require.NoError(t, d.SetSessionDataVersion(t.Context(), "retry", 171))
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if err := writeUserVersion(t.Context(), tx, 172); err != nil {
+		if err := WriteUserVersion(t.Context(), tx, 172); err != nil {
 			return err
 		}
 		return advanceDataVersion(t.Context(), tx, ImageTextDataVersion)
@@ -283,7 +283,7 @@ func TestUsageKeyCompatibilityVersion(t *testing.T) {
 	insertSession(t, d, "complete", "project", func(s *Session) { s.Agent = "gemini" })
 	require.NoError(t, d.SetSessionDataVersion(t.Context(), "complete", legacyVersion))
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		return writeUserVersion(t.Context(), tx, legacyVersion)
+		return WriteUserVersion(t.Context(), tx, legacyVersion)
 	}))
 	require.NoError(t, d.Close())
 
@@ -307,7 +307,7 @@ func TestEmptyScopeUpgradeKeepsEarlierPendingMarker(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "archive.db")
 	d := testDBAtPath(t, path, "empty scope upgrade")
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, previous); err != nil {
+		if err := WriteUserVersion(ctx, tx, previous); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, "INSERT INTO stats(key, value) VALUES (?, ?)", scopedUpgradePendingKey, previous)
@@ -335,7 +335,7 @@ func TestDialogueUpgradeReparsesClassifiedProviders(t *testing.T) {
 	}
 	// Keep the current schema and model the completed parser upgrade on disk.
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		return writeUserVersion(t.Context(), tx, completedVersion)
+		return WriteUserVersion(t.Context(), tx, completedVersion)
 	}))
 	require.NoError(t, d.Close())
 	reopened, err := OpenIsolated(t.Context(), path)
@@ -411,7 +411,7 @@ func TestAdvanceScopedDataVersion(t *testing.T) {
 			skips := map[string]int64{"legacy": 1, "p?agent=codebuff": 1, "p?agent=freebuff": 1, "p?agent=claude": 1}
 			require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
 			require.NoError(t, d.ReplaceSourceFailures(ctx, map[string]SourceFailure{"p?agent=freebuff": {MTimeNS: 1}, "p?agent=claude": {MTimeNS: 1}}))
-			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return writeUserVersion(ctx, tx, 130) }))
+			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return WriteUserVersion(ctx, tx, 130) }))
 			clearArtifactExportQueue(t, d)
 			err = d.Update(ctx, func(tx *sql.Tx) error {
 				if err := advanceDataVersion(ctx, tx, 131); err != nil {
@@ -474,7 +474,7 @@ func TestConditionedUpgradeInvalidatesStaleSourceCaches(t *testing.T) {
 	require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
 	require.NoError(t, d.ReplaceSourceFailures(ctx, failures))
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 130); err != nil {
+		if err := WriteUserVersion(ctx, tx, 130); err != nil {
 			return err
 		}
 		return advanceDataVersion(ctx, tx, 132)
@@ -513,7 +513,7 @@ func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
 	}
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 130); err != nil {
+		if err := WriteUserVersion(ctx, tx, 130); err != nil {
 			return err
 		}
 		return advanceDataVersion(ctx, tx, 132)
@@ -583,7 +583,7 @@ func TestCodexUsageVersionScope(t *testing.T) {
 			require.NoError(t, d.ReplaceSkippedFiles(t.Context(), skips))
 			require.NoError(t, d.ReplaceSourceFailures(t.Context(), failures))
 			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-				if err := writeUserVersion(t.Context(), tx, 203); err != nil {
+				if err := WriteUserVersion(t.Context(), tx, 203); err != nil {
 					return err
 				}
 				return advanceDataVersionForArchive(t.Context(), tx, 204, usageOnly)
@@ -622,7 +622,7 @@ func TestReplacedCurrentDataVersionScope(t *testing.T) {
 		require.NoError(t, d.SetSessionDataVersion(t.Context(), id, version-1))
 	}
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if err := writeUserVersion(t.Context(), tx, version-1); err != nil {
+		if err := WriteUserVersion(t.Context(), tx, version-1); err != nil {
 			return err
 		}
 		return advanceDataVersionForArchive(t.Context(), tx, version, false)
@@ -642,7 +642,7 @@ func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
 	}
 	require.NoError(t, d.ReplaceSkippedFiles(ctx, map[string]int64{"path?agent=codex": 1, "path?agent=antigravity": 1}))
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 202); err != nil {
+		if err := WriteUserVersion(ctx, tx, 202); err != nil {
 			return err
 		}
 		return advanceDataVersionForArchive(ctx, tx, 204, false)
@@ -683,7 +683,7 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
 		require.NoError(t, d.SetSessionDataVersion(ctx, row.id, 211))
 	}
 	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := writeUserVersion(ctx, tx, 211); err != nil {
+		if err := WriteUserVersion(ctx, tx, 211); err != nil {
 			return err
 		}
 		return advanceDataVersionForArchive(ctx, tx, 212, false)
@@ -717,7 +717,7 @@ func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
 			}
 			require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
 			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-				if err := writeUserVersion(ctx, tx, 212); err != nil {
+				if err := WriteUserVersion(ctx, tx, 212); err != nil {
 					return err
 				}
 				return advanceDataVersionForArchive(ctx, tx, 213, usageOnly)
@@ -752,7 +752,7 @@ func TestRewindVersionScope(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "example.jsonl")
 			require.NoError(t, os.WriteFile(path, []byte(text), 0o600))
 			var matched bool
-			query := "SELECT " + dataVersionSessionScopes[263] + " FROM (SELECT ? AS agent, ? AS file_path)"
+			query := "SELECT " + DataVersionSessionScopes[263] + " FROM (SELECT ? AS agent, ? AS file_path)"
 			require.NoError(t, d.Reader().QueryRow(t.Context(), query, agent, path).Scan(&matched))
 			assert.Equal(t, agent == "qwen" || text == marker, matched, agent)
 		}
