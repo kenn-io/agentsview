@@ -17,6 +17,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/tidwall/gjson"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -583,10 +584,9 @@ func decodeShelleyMessage(
 					}
 				case shelleyContentToolResult, shelleyContentWebSearchToolResult:
 					text := shelleyToolResultText(c.ToolResult)
-					quoted, _ := json.Marshal(text)
 					toolResults = append(toolResults, parser.ParsedToolResult{
 						ToolUseID:     c.ToolUseID,
-						ContentRaw:    string(quoted),
+						ContentRaw:    stringutil.QuoteJSON(text),
 						ContentLength: len(text),
 					})
 				case shelleyContentWebSearchResult:

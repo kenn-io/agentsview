@@ -774,3 +774,17 @@ func TestTrendsUseUserDialogue(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"typed", "imagepayload"}, contents)
 }
+
+func TestParseTrendTermsRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	_, err := ParseTrendTerms([]string{"seam", "\xff"})
+	require.ErrorContains(t, err, "valid UTF-8")
+}
+
+func TestTrendsKeptVariantRejectsInvalidUTF8(t *testing.T) {
+	t.Parallel()
+	// Two such term lists must not share one cache key.
+	key, err := TrendsKeptVariant([]TrendTermInput{{Term: "\xff"}}, "week")
+	require.Error(t, err)
+	assert.Empty(t, key)
+}

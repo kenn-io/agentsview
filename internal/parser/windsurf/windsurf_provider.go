@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
 	"go.kenn.io/agentsview/internal/parser/vscode"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 const (
@@ -1206,8 +1207,7 @@ func (b windsurfChatBubble) isAssistant() bool {
 }
 
 func windsurfResponseItem(content string) jsontext.Value {
-	data, _ := json.Marshal(map[string]string{"value": content})
-	return data
+	return jsontext.Value(stringutil.JSONObject([2]string{"value", content}))
 }
 
 func windsurfVirtualPath(dbPath, sessionID string) string {
