@@ -577,3 +577,18 @@ func TestWorkBuddyPromptCacheAliases(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkBuddyResultRawKeepsInvalidUTF8Output(t *testing.T) {
+	t.Parallel()
+	// A tool can print bytes that are not UTF-8, and gjson passes them on.
+	const want = "\"before \ufffd after\""
+	for name, output := range map[string]string{
+		"string":      "\"before \xff after\"",
+		"text object": "{\"type\":\"text\",\"text\":\"before \xff after\"}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, workBuddyResultRaw(gjson.Parse(output)))
+		})
+	}
+}

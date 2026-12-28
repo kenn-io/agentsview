@@ -110,7 +110,11 @@ func (h *HostedStore) GetTrendsTerms(ctx context.Context, f db.AnalyticsFilter, 
 		}
 		return fmt.Sprintf("hosted|%d|%d|%d", r.Identity, r.Selection, r.Corpus)
 	}
-	return keptAnalyticsWith(ctx, h.physical, "trends|"+analyticsdb.TrendsKeptVariant(terms, granularity), f, version, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.TrendsTermsResponse, error) {
+	variant, err := analyticsdb.TrendsKeptVariant(terms, granularity)
+	if err != nil {
+		return analyticsdb.TrendsTermsResponse{}, err
+	}
+	return keptAnalyticsWith(ctx, h.physical, "trends|"+variant, f, version, func(ctx context.Context, f db.AnalyticsFilter) (analyticsdb.TrendsTermsResponse, error) {
 		return h.physical.loadTrendsTerms(ctx, f, terms, granularity)
 	})
 }
