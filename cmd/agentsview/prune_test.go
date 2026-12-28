@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -503,7 +505,7 @@ func TestConfirm(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			in := strings.NewReader(tt.input)
 			out := &bytes.Buffer{}
-			got := confirm(in, out, "Delete?")
+			got := cli.Confirm(in, out, "Delete?")
 			assert.Equal(t, tt.want, got)
 			assert.Contains(t, out.String(), "[y/N]",
 				"prompt missing [y/N]")
@@ -548,7 +550,7 @@ func TestFormatBytes(t *testing.T) {
 	for _, tt := range tests {
 		name := fmt.Sprintf("%d_bytes", tt.input)
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, tt.want, formatBytes(tt.input),
+			assert.Equal(t, tt.want, cli.FormatBytes(tt.input),
 				"formatBytes(%d)", tt.input)
 		})
 	}
@@ -972,7 +974,7 @@ func newTestPruner(t *testing.T, d *db.DB, input string) (*Pruner, *bytes.Buffer
 
 func TestPruneHelpWarnsAboutFiles(t *testing.T) {
 	for _, args := range [][]string{{"prune", "--help"}, {"session", "prune", "--help"}} {
-		out, err := executeCommand(newRootCommand(), args...)
+		out, err := clitest.ExecuteCommand(newRootCommand(), args...)
 		require.NoError(t, err)
 		assert.Contains(t, out, "deletes the agents' original transcript files from disk")
 	}

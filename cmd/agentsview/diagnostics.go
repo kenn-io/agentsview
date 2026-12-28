@@ -9,16 +9,18 @@ import (
 	"uuid"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
 
 func newDiagnosticsCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "diagnostics", Short: "Record failures outside agent sessions", Long: "Record failures that happen outside agent sessions so they can appear in the Friction Log.", GroupID: groupData, SilenceUsage: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
+	cmd := &cobra.Command{Use: "diagnostics", Short: "Record failures outside agent sessions", Long: "Record failures that happen outside agent sessions so they can appear in the Friction Log.", GroupID: cli.GroupData, SilenceUsage: true, Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() }}
 	cmd.PersistentFlags().String("server", "", "Remote daemon URL")
 	cmd.PersistentFlags().String("server-token-file", "", "File containing bearer token")
 	cmd.PersistentFlags().Bool("pg", false, "Read from configured PostgreSQL")
-	registerFormatFlags(cmd.PersistentFlags())
+	cli.RegisterFormatFlags(cmd.PersistentFlags())
 	var source, message, at, id string
 	appendCmd := &cobra.Command{Use: "append", Short: "Append a diagnostic", Args: cobra.NoArgs, SilenceUsage: true, RunE: func(cmd *cobra.Command, _ []string) error {
 		generatedID := id == ""
@@ -37,7 +39,7 @@ func newDiagnosticsCommand() *cobra.Command {
 			}
 		}
 		e := db.DiagnosticEvent{ID: id, Source: source, Message: message, OccurredAt: occurred, OccurredAtSupplied: at != ""}
-		svc, cleanup, err := resolveWritableService(cmd)
+		svc, cleanup, err := query.ResolveWritableService(cmd)
 		if err != nil {
 			return err
 		}
@@ -53,7 +55,7 @@ func newDiagnosticsCommand() *cobra.Command {
 			}
 			return fmt.Errorf("append diagnostic %s at %s: %w", id, occurred.UTC().Format(time.RFC3339Nano), err)
 		}
-		if outputFormat(cmd) == "json" {
+		if cli.OutputFormat(cmd) == "json" {
 			return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), stored)
 		}
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", stored.ID, stored.OccurredAt.UTC().Format(time.RFC3339Nano))

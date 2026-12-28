@@ -23,6 +23,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/chromehost"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
@@ -167,7 +170,7 @@ func TestWarnStaleChromeLauncher(t *testing.T) {
 	previous := log.Writer()
 	log.SetOutput(&output)
 	t.Cleanup(func() { log.SetOutput(previous) })
-	warnStaleChromeLauncher(dir, "socket")
+	daemonctl.WarnStaleChromeLauncher(dir, "socket")
 	assert.Contains(t, output.String(), program)
 	assert.Contains(t, output.String(), "no longer exists")
 }
@@ -298,7 +301,7 @@ func TestChromeHostRelayRefusesLoosePermissions(t *testing.T) {
 			defer writeInput.Close()
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			stderr := captureStderr(t, func() {
+			stderr := clitest.CaptureStderr(t, func() {
 				err := relayChromeHost(ctx, socket, input, io.Discard)
 				require.ErrorContains(t, err, "not mode 0700")
 			})
@@ -356,7 +359,7 @@ func TestServeChromeHostRequiresSetup(t *testing.T) {
 				return setupChrome(dataDir, home, executable, assets, func(string) error { return nil })
 			})
 			srv = server.New(cfg, dbtest.OpenTestDB(t), nil, server.WithChromeSetup(setup))
-			run, err := startServerWithOptionalCaddy(ctx, cfg, srv, serveRuntimeOptions{Mode: "serve", Listener: listener})
+			run, err := daemonctl.StartServerWithOptionalCaddy(ctx, cfg, srv, daemonctl.ServeRuntimeOptions{Mode: "serve", Listener: listener})
 			require.NoError(t, err)
 			defer func() {
 				require.NoError(t, srv.Shutdown(t.Context()))
@@ -399,7 +402,7 @@ func TestChromeLongDataDirSetupAndServe(t *testing.T) {
 	srv := server.New(cfg, dbtest.OpenTestDB(t), nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	run, err := startServerWithOptionalCaddy(ctx, cfg, srv, serveRuntimeOptions{Mode: "serve", Listener: listener})
+	run, err := daemonctl.StartServerWithOptionalCaddy(ctx, cfg, srv, daemonctl.ServeRuntimeOptions{Mode: "serve", Listener: listener})
 	require.NoError(t, err)
 	conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
 	require.NoError(t, err)
@@ -474,11 +477,11 @@ func TestChromeSyncCommand(t *testing.T) {
 		{"cancel", "claude-ai", "", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dataDir := testDataDir(t)
+			dataDir := clitest.DataDir(t)
 			t.Setenv("AGENTSVIEW_AUTH_TOKEN", "")
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			ts := daemonRouteTestServer(t, map[string]http.HandlerFunc{
+			ts := runtimetest.DaemonRouteTestServer(t, map[string]http.HandlerFunc{
 				"/api/v1/import/" + tt.platform + "/sync": func(w http.ResponseWriter, r *http.Request) {
 					assert.Equal(t, http.MethodPost, r.Method)
 					assert.Equal(t, "chrome", r.URL.Query().Get("browser"))
@@ -498,8 +501,8 @@ func TestChromeSyncCommand(t *testing.T) {
 					assert.NoError(t, err)
 				},
 			})
-			registerTestRuntime(t, dataDir, ts.URL, false)
-			output := captureStderr(t, func() {
+			runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, false)
+			output := clitest.CaptureStderr(t, func() {
 				cmd := newImportCommand()
 				cmd.SetArgs([]string{"--type", tt.platform, "--sync"})
 				err := cmd.ExecuteContext(ctx)
