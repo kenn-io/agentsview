@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -127,7 +128,7 @@ func TestCodexParentInventoryBatchRetriesUnchangedForks(t *testing.T) {
 			for i, fork := range forks {
 				assert.Less(t, database.GetSessionDataVersion(t.Context(), "codex:"+fork), db.CurrentDataVersion())
 				assert.Equal(t, []string{"copied page", "new answer"}, messageContents(t, database, "codex:"+fork))
-				assert.NotContains(t, engine.skipCache, providerAgentSkipCacheKey(paths[i], parser.AgentCodex))
+				assert.NotContains(t, engine.writer.SkipCache, sessionwrite.ProviderAgentSkipCacheKey(paths[i], parser.AgentCodex))
 			}
 			// A new engine exercises persisted freshness, not just the in-memory cache.
 			engine.Close()
@@ -246,10 +247,10 @@ func TestCodexInventoryCleanupAfterCanceledRemoteWrite(t *testing.T) {
 				}
 				return func() {}, nil
 			})
-			engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
-				result := engine.writeBatchWithOutcomeContext(context.WithoutCancel(ctx), batch, mode, force)
+			engine.writeBatchOverride = func(batch []sessionwrite.PendingWrite, mode sessionwrite.Mode, force bool) (int, int, int, int) {
+				result := engine.writer.WriteBatchContext(context.WithoutCancel(ctx), batch, mode, force)
 				cancel()
-				return result.writtenSessions, result.writtenMessages, result.failedSessions, result.cwdFiltered
+				return result.WrittenSessions, result.WrittenMessages, result.FailedSessions, result.CwdFiltered
 			}
 			if route == "full" {
 				stats := engine.SyncAll(ctx, nil)

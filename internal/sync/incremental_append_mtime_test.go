@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -97,15 +98,15 @@ func TestClaudeIncrementalAppendBoundsSidecarGrowth(t *testing.T) {
 	t.Cleanup(result.retentionLease.Release)
 
 	var parsedResultBytes int64
-	for _, msg := range result.incremental.msgs {
+	for _, msg := range result.incremental.Msgs {
 		for _, toolResult := range msg.ToolResults {
 			parsedResultBytes += int64(len(toolResult.DecodedContent()))
 		}
 	}
-	for _, link := range result.incremental.links {
+	for _, link := range result.incremental.Links {
 		parsedResultBytes += int64(len(link.ResultContentRaw) + len(link.ResultContentText))
 	}
-	assert.LessOrEqual(t, parsedResultBytes, result.retentionLease.weight,
+	assert.LessOrEqual(t, parsedResultBytes, result.retentionLease.Weight,
 		"parsed sidecar content must fit inside the reservation captured before parsing")
 }
 
@@ -141,24 +142,24 @@ func TestClaudePlainAppendDoesNotReserveSplitScanWindow(t *testing.T) {
 	require.True(t, applied)
 	require.NotNil(t, result.retentionLease)
 	t.Cleanup(result.retentionLease.Release)
-	assert.Equal(t, engine.retentionBudget().retainedBytes(
-		captured.Size()-int64(len(initial))), result.retentionLease.retainedBytes,
+	assert.Equal(t, engine.writer.RetentionBudget().RetainedBytes(
+		captured.Size()-int64(len(initial))), result.retentionLease.RetainedBytes,
 		"a plain append should reserve only the captured appended bytes")
 	require.NotNil(t, result.incremental)
-	require.Len(t, result.incremental.msgs, 1)
-	assert.Equal(t, "next", result.incremental.msgs[0].Content)
+	require.Len(t, result.incremental.Msgs, 1)
+	assert.Equal(t, "next", result.incremental.Msgs[0].Content)
 }
 
 func TestClaudeSplitScanDoesNotWaitWhenBudgetCannotExtend(t *testing.T) {
 	t.Parallel()
-	budget := newParseRetentionBudget(1 << 20)
-	engine := &Engine{parseRetentionBudget: budget}
-	appendLease, err := budget.acquire(t.Context(), 1)
+	budget := sessionwrite.NewParseRetentionBudget(1 << 20)
+	engine := &Engine{writer: sessionwrite.Writer{ParseRetentionBudget: budget}}
+	appendLease, err := budget.Acquire(t.Context(), 1)
 	require.NoError(t, err)
 	t.Cleanup(appendLease.Release)
-	otherWeight := budget.capacity - appendLease.weight
-	require.True(t, budget.weighted.TryAcquire(otherWeight))
-	otherLease := &parseRetentionLease{budget: budget, weight: otherWeight}
+	otherWeight := budget.Capacity - appendLease.Weight
+	require.True(t, budget.Weighted.TryAcquire(otherWeight))
+	otherLease := &sessionwrite.ParseRetentionLease{Budget: budget, Weight: otherWeight}
 	t.Cleanup(otherLease.Release)
 
 	lease, err := engine.reserveClaudeSplitScan(
@@ -166,9 +167,9 @@ func TestClaudeSplitScanDoesNotWaitWhenBudgetCannotExtend(t *testing.T) {
 	)
 	require.ErrorIs(t, err, errSplitScanNoCapacity)
 	assert.Nil(t, lease)
-	require.True(t, budget.weighted.TryAcquire(appendLease.weight),
+	require.True(t, budget.Weighted.TryAcquire(appendLease.Weight),
 		"a failed split scan should release the append lease")
-	budget.weighted.Release(appendLease.weight)
+	budget.Weighted.Release(appendLease.Weight)
 }
 
 func (p growingIncrementalProvider) ParseIncremental(ctx context.Context, req parser.IncrementalRequest) (parser.IncrementalOutcome, parser.IncrementalStatus, error) {
@@ -219,7 +220,7 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	secondAppend := builder.String()
 	readMtime := preParseMtime.Add(time.Second)
 	grown := false
-	engine.pathRewriter = func(p string) string {
+	engine.writer.PathRewriter = func(p string) string {
 		if !grown {
 			grown = true
 			testutil.AppendFile(t, path, secondAppend[len(firstAppend):])
@@ -256,11 +257,11 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	require.Greater(t, postRead.Size(), info1.Size(),
 		"the file must have grown after the pre-parse stat")
 
-	assert.Equal(t, info1.Size(), result.incremental.fileSize)
-	assert.Equal(t, info1.ModTime().UnixNano(), result.incremental.fileMtime)
-	require.Len(t, result.incremental.msgs, 1)
-	assert.Equal(t, "next", result.incremental.msgs[0].Content)
-	require.NoError(t, engine.writeIncremental(ctx, result.incremental))
+	assert.Equal(t, info1.Size(), result.incremental.FileSize)
+	assert.Equal(t, info1.ModTime().UnixNano(), result.incremental.FileMtime)
+	require.Len(t, result.incremental.Msgs, 1)
+	assert.Equal(t, "next", result.incremental.Msgs[0].Content)
+	require.NoError(t, engine.writer.WriteIncremental(ctx, result.incremental))
 	result.retentionLease.Release()
 
 	result, applied = engine.tryProviderIncrementalAppend(
@@ -271,12 +272,12 @@ func TestIncrementalAppendStoresMtimeForTheParsedOffset(t *testing.T) {
 	)
 	require.True(t, applied, "the later append must stay incremental")
 	require.NotNil(t, result.incremental)
-	require.Len(t, result.incremental.msgs, 1)
-	assert.Equal(t, "done", result.incremental.msgs[0].Content)
-	assert.Equal(t, postRead.Size(), result.incremental.fileSize)
-	require.NoError(t, engine.writeIncremental(ctx, result.incremental))
+	require.Len(t, result.incremental.Msgs, 1)
+	assert.Equal(t, "done", result.incremental.Msgs[0].Content)
+	assert.Equal(t, postRead.Size(), result.incremental.FileSize)
+	require.NoError(t, engine.writer.WriteIncremental(ctx, result.incremental))
 	result.retentionLease.Release()
-	assert.True(t, engine.shouldSkipFile(ctx, result.incremental.sessionID, postRead))
+	assert.True(t, engine.shouldSkipFile(ctx, result.incremental.SessionID, postRead))
 }
 
 // TestIncrementalAppendUnchangedSourceStillSkips guards the ordinary append

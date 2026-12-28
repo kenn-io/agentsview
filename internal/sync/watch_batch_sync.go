@@ -452,7 +452,7 @@ func (e *Engine) applyWatchBatchLocked(
 		Phase:  PhaseDiscovering,
 		Detail: "Planning watcher batch",
 	})
-	statPath := e.stat
+	statPath := e.writer.Stat
 	if statPath == nil {
 		statPath = os.Stat
 	}
@@ -524,7 +524,7 @@ func (e *Engine) applyWatchBatchLocked(
 		// work typically reads or pushes SQLite rows, so settle deferred
 		// signal recomputes first. Without work, a flush would only undo
 		// the debounce: a live watcher batch arrives every few seconds.
-		e.signalSched.flushAllInline(ctx)
+		e.writer.SignalSched.FlushAllInline(ctx)
 		op.setPhase("post_sync")
 		if err := work(); err != nil {
 			return stats, changed, err

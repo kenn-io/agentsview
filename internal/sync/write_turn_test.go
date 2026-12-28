@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -164,7 +165,7 @@ func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
 		return release, err
 	})
 	turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
-	stats := remote.collectAndBatch(turnCtx, results, 2, 2, nil, syncWriteDefault)
+	stats := remote.collectAndBatch(turnCtx, results, 2, 2, nil, sessionwrite.ModeDefault)
 	require.True(t, stats.ProcessingComplete())
 	child, err = database.GetSession(ctx, "child")
 	require.NoError(t, err)
@@ -214,7 +215,7 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 			})
 			writeTurnFrom(turnCtx).grace = 50 * time.Millisecond
 			turnCtx = context.WithValue(turnCtx, deferGlobalLinkContextKey{}, true)
-			stats := remote.collectAndBatchWithOptions(turnCtx, results, 1, 1, nil, syncWriteDefault, collectAndBatchOptions{afterWrite: func() { written = true }})
+			stats := remote.collectAndBatchWithOptions(turnCtx, results, 1, 1, nil, sessionwrite.ModeDefault, collectAndBatchOptions{afterWrite: func() { written = true }})
 			require.True(t, written)
 			if abort {
 				require.True(t, stats.Aborted)
@@ -292,7 +293,7 @@ func TestRemoteQueuedRepairsYieldAndRetry(t *testing.T) {
 						}
 					}
 				}
-			}, syncWriteBulk)
+			}, sessionwrite.ModeBulk)
 			select {
 			case err := <-localDone:
 				require.NoError(t, err)

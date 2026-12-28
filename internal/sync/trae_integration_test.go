@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func writeTraeSyncDB(t *testing.T, path, reply string) {
@@ -174,7 +175,7 @@ func TestTraeEncryptedLayoutReportsUnsupportedSource(t *testing.T) {
 			assert.Empty(t, res.results)
 
 			var stats SyncStats
-			engine.anomalies.applyTo(&stats)
+			engine.writer.Anomalies.MergeInto(&stats.Anomalies)
 			assert.Equal(t, 1, stats.Anomalies.UnsupportedSourceLayoutsTotal)
 			assert.Equal(t, 1, stats.Anomalies.UnsupportedSourceLayoutsByAgent[string(parser.AgentTrae)])
 		})
@@ -477,14 +478,14 @@ func TestProcessFileProviderTraeSameSizeSameMtimeRewriteReparses(t *testing.T) {
 			require.NoError(t, first.err)
 			require.Len(t, first.results, 1)
 			initialHash := first.results[0].Session.File.Hash
-			written, _, failed, _ := engine.writeBatch([]pendingWrite{{sess: first.results[0].Session, msgs: first.results[0].Messages, forceReplace: first.forceReplace}}, syncWriteDefault, false)
+			written, _, failed, _ := engine.writer.WriteBatch([]sessionwrite.PendingWrite{{Sess: first.results[0].Session, Msgs: first.results[0].Messages, ForceReplace: first.forceReplace}}, sessionwrite.ModeDefault, false)
 			require.Equal(t, 1, written)
 			require.Equal(t, 0, failed)
 			info, err := os.Stat(path)
 			require.NoError(t, err)
 			rewriteTraeSyncDB(t, path, "changed reply", info.ModTime())
 			if seedCache {
-				engine.cacheSkip(first.cacheKey, first.results[0].Session.File.Mtime)
+				engine.writer.CacheSkip(first.cacheKey, first.results[0].Session.File.Mtime)
 			} else {
 				engine = NewEngine(t.Context(), database, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentTrae: {root}}, Machine: "devbox"})
 			}
@@ -516,11 +517,11 @@ func TestProcessFileProviderTraeUnchangedSecondSyncDropsStoredVirtualResults(t *
 	require.NoError(t, first.err)
 	require.Len(t, first.results, 1)
 
-	written, _, failed, _ := engine.writeBatch([]pendingWrite{{
-		sess:         first.results[0].Session,
-		msgs:         first.results[0].Messages,
-		forceReplace: first.forceReplace,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := engine.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess:         first.results[0].Session,
+		Msgs:         first.results[0].Messages,
+		ForceReplace: first.forceReplace,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -557,15 +558,15 @@ func TestProcessFileProviderTraeChangedContainerDropsUnchangedSibling(t *testing
 	require.NoError(t, first.err)
 	require.Len(t, first.results, 2)
 
-	writes := make([]pendingWrite, 0, len(first.results))
+	writes := make([]sessionwrite.PendingWrite, 0, len(first.results))
 	for _, result := range first.results {
-		writes = append(writes, pendingWrite{
-			sess:         result.Session,
-			msgs:         result.Messages,
-			forceReplace: first.forceReplace,
+		writes = append(writes, sessionwrite.PendingWrite{
+			Sess:         result.Session,
+			Msgs:         result.Messages,
+			ForceReplace: first.forceReplace,
 		})
 	}
-	written, _, failed, _ := engine.writeBatch(writes, syncWriteDefault, false)
+	written, _, failed, _ := engine.writer.WriteBatch(writes, sessionwrite.ModeDefault, false)
 	require.Equal(t, 2, written)
 	require.Equal(t, 0, failed)
 
@@ -607,15 +608,15 @@ func TestProcessFileProviderTraeWALWatcherEventDropsUnchangedSibling(t *testing.
 	require.NoError(t, first.err)
 	require.Len(t, first.results, 2)
 
-	writes := make([]pendingWrite, 0, len(first.results))
+	writes := make([]sessionwrite.PendingWrite, 0, len(first.results))
 	for _, result := range first.results {
-		writes = append(writes, pendingWrite{
-			sess:         result.Session,
-			msgs:         result.Messages,
-			forceReplace: first.forceReplace,
+		writes = append(writes, sessionwrite.PendingWrite{
+			Sess:         result.Session,
+			Msgs:         result.Messages,
+			ForceReplace: first.forceReplace,
 		})
 	}
-	written, _, failed, _ := engine.writeBatch(writes, syncWriteDefault, false)
+	written, _, failed, _ := engine.writer.WriteBatch(writes, sessionwrite.ModeDefault, false)
 	require.Equal(t, 2, written)
 	require.Equal(t, 0, failed)
 
@@ -660,11 +661,11 @@ func TestProcessFileProviderTraeRemovedWALSidecarDoesNotForceParse(t *testing.T)
 	require.NoError(t, first.err)
 	require.Len(t, first.results, 1)
 
-	written, _, failed, _ := engine.writeBatch([]pendingWrite{{
-		sess:         first.results[0].Session,
-		msgs:         first.results[0].Messages,
-		forceReplace: first.forceReplace,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := engine.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess:         first.results[0].Session,
+		Msgs:         first.results[0].Messages,
+		ForceReplace: first.forceReplace,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 

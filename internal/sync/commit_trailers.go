@@ -15,6 +15,7 @@ import (
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // ReconcileCommitTrailers discovers editor commits independently of source writes.
@@ -32,10 +33,10 @@ func (e *Engine) reconcileCommitTrailersLocked(ctx context.Context) int {
 
 // A nonpositive budget permits one repository attempt before yielding.
 func (e *Engine) reconcileCommitTrailersWithBudget(ctx context.Context, budget time.Duration) (stored int) {
-	if e.noTrailerScan || e.ephemeral || e.forceParse || e.db.ArchiveContent().UsageOnly() {
+	if e.noTrailerScan || e.ephemeral || e.writer.ForceParse || e.writer.DB.ArchiveContent().UsageOnly() {
 		return
 	}
-	repositories, err := e.db.TrailerRepositories(ctx)
+	repositories, err := e.writer.DB.TrailerRepositories(ctx)
 	if err != nil {
 		log.Printf("trailer repositories: %v", err)
 		return
@@ -47,27 +48,27 @@ func (e *Engine) reconcileCommitTrailersWithBudget(ctx context.Context, budget t
 	paths := map[string]trailerRepoTarget{}
 	refreshedIdentity := map[string]bool{}
 	for _, r := range repositories {
-		if !e.cwdFilter.allows(r.Cwd) {
+		if !e.writer.CwdFilter.Allows(r.Cwd) {
 			continue
 		}
 		surviving := e.survivingTrailerCwd(r.Machine, r.Cwd)
 		cacheKey := r.Machine + "\x00" + surviving
-		var identity projectIdentityCacheEntry
+		var identity sessionwrite.ProjectIdentityCacheEntry
 		if !refreshedIdentity[cacheKey] {
 			refreshedIdentity[cacheKey] = true
-			identity = e.refreshProjectIdentity(r.Machine, surviving)
+			identity = e.writer.RefreshProjectIdentity(r.Machine, surviving)
 		} else {
-			identity = e.cachedProjectIdentity(r.Machine, surviving)
+			identity = e.writer.CachedProjectIdentity(r.Machine, surviving)
 		}
-		if identity.gitDir == "" {
+		if identity.GitDir == "" {
 			continue
 		}
-		key := identity.repositoryPath
+		key := identity.RepositoryPath
 		if key == "" {
-			key = identity.rootPath
+			key = identity.RootPath
 		}
-		origin, _ := export.NormalizeGitRemote(identity.gitRemote)
-		paths[key] = trailerRepoTarget{rootPath: identity.rootPath, origin: origin}
+		origin, _ := export.NormalizeGitRemote(identity.GitRemote)
+		paths[key] = trailerRepoTarget{rootPath: identity.RootPath, origin: origin}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
@@ -102,10 +103,10 @@ func (e *Engine) reconcileCommitTrailersWithBudget(ctx context.Context, budget t
 // Archived sessions can name temporary subdirectories that were removed, and
 // the checkout that contained them still holds the session's commits.
 func (e *Engine) survivingTrailerCwd(machine, cwd string) string {
-	if !safeLocalAbsolutePath(cwd) {
+	if !sessionwrite.SafeLocalAbsolutePath(cwd) {
 		return cwd
 	}
-	for dir := filepath.Clean(cwd); e.mayDiscoverLocalProject(machine, dir); {
+	for dir := filepath.Clean(cwd); e.writer.MayDiscoverLocalProject(machine, dir); {
 		if _, err := os.Stat(dir); !os.IsNotExist(err) {
 			return dir
 		}
@@ -119,10 +120,10 @@ func (e *Engine) survivingTrailerCwd(machine, cwd string) string {
 }
 
 func (e *Engine) reconcileRepositoryTrailers(ctx context.Context, repo, path, origin string) (int, error) {
-	gitDir, commonDir, _ := gitDirectoryContext(path, e.mayProbeLocalPath)
-	if !e.mayProbeLocalPath(filepath.Join(gitDir, "HEAD")) ||
-		!e.mayProbeLocalPath(filepath.Join(gitDir, "commondir")) ||
-		!e.mayProbeLocalPath(filepath.Join(commonDir, "config")) {
+	gitDir, commonDir, _ := sessionwrite.GitDirectoryContext(path, e.writer.MayProbeLocalPath)
+	if !e.writer.MayProbeLocalPath(filepath.Join(gitDir, "HEAD")) ||
+		!e.writer.MayProbeLocalPath(filepath.Join(gitDir, "commondir")) ||
+		!e.writer.MayProbeLocalPath(filepath.Join(commonDir, "config")) {
 		return 0, nil
 	}
 	// A checkout whose worktree record was pruned still has a .git file
@@ -135,7 +136,7 @@ func (e *Engine) reconcileRepositoryTrailers(ctx context.Context, repo, path, or
 	if err != nil {
 		return 0, err
 	}
-	if !e.cwdFilter.empty() {
+	if !e.writer.CwdFilter.Empty() {
 		for i := range commits {
 			allowed := commits[i].Sessions[:0]
 			for _, value := range commits[i].Sessions {
@@ -144,16 +145,16 @@ func (e *Engine) reconcileRepositoryTrailers(ctx context.Context, repo, path, or
 				if !ok || !known {
 					continue
 				}
-				session, err := e.db.GetSessionFull(ctx, def.IDPrefix+id)
+				session, err := e.writer.DB.GetSessionFull(ctx, def.IDPrefix+id)
 				if err != nil {
 					return 0, err
 				}
-				if session != nil && e.cwdFilter.allows(session.Cwd) {
+				if session != nil && e.writer.CwdFilter.Allows(session.Cwd) {
 					allowed = append(allowed, value)
 				}
 			}
 			commits[i].Sessions = allowed
 		}
 	}
-	return e.db.StoreTrailerCommitLinks(ctx, repo, origin, commits)
+	return e.writer.DB.StoreTrailerCommitLinks(ctx, repo, origin, commits)
 }

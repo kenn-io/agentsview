@@ -2,16 +2,15 @@ package sync
 
 import (
 	"context"
-	"log"
 	"os"
 	"path/filepath"
 	"slices"
-	gosync "sync"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // settleUnresolvedCodexForksContextKey marks background watcher and
@@ -30,260 +29,6 @@ func shouldSettleUnresolvedCodexForks(ctx context.Context) bool {
 	return settle
 }
 
-type unresolvedCodexForkEntry struct {
-	signature verifiedSourceSignature
-	parentID  string
-	sessionID string
-	mtime     int64
-}
-
-// unresolvedCodexForkTracker remembers Codex-format forks whose replay parent
-// was absent on a completed parse so later passes can verify file stat and
-// parent-rollout absence in memory instead of re-reading and rewriting the
-// rollout forever. It also maps each missing parent thread ID to waiting child
-// paths so parent arrival wakes the child immediately.
-type unresolvedCodexForkTracker struct {
-	mu              gosync.Mutex
-	epoch           uint64
-	settled         map[verifiedSourceKey]unresolvedCodexForkEntry
-	settledPaths    map[string]int
-	waitersByParent map[string]map[verifiedSourceKey]struct{}
-	waitersLoaded   bool
-}
-
-func (t *unresolvedCodexForkTracker) currentEpoch() uint64 {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.epoch
-}
-
-func (t *unresolvedCodexForkTracker) lookup(
-	key verifiedSourceKey, sig verifiedSourceSignature,
-) (unresolvedCodexForkEntry, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	entry, ok := t.settled[key]
-	if !ok || entry.signature != sig {
-		return unresolvedCodexForkEntry{}, false
-	}
-	return entry, true
-}
-
-func (t *unresolvedCodexForkTracker) record(
-	key verifiedSourceKey,
-	sig verifiedSourceSignature,
-	epoch uint64,
-	parentID, sessionID string,
-	mtime int64,
-) {
-	if key.agent == "" || key.path == "" || parentID == "" {
-		return
-	}
-	key.path = filepath.Clean(key.path)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if epoch != t.epoch {
-		return
-	}
-	if prev, ok := t.settled[key]; ok {
-		if prev.parentID != parentID {
-			t.removeWaiterLocked(prev.parentID, key)
-		}
-	} else {
-		if t.settledPaths == nil {
-			t.settledPaths = make(map[string]int)
-		}
-		t.settledPaths[key.path]++
-	}
-	if t.settled == nil {
-		t.settled = make(map[verifiedSourceKey]unresolvedCodexForkEntry)
-	}
-	t.settled[key] = unresolvedCodexForkEntry{
-		signature: sig,
-		parentID:  parentID,
-		sessionID: sessionID,
-		mtime:     mtime,
-	}
-	t.addWaiterLocked(parentID, key)
-}
-
-func (t *unresolvedCodexForkTracker) deleteSettledLocked(key verifiedSourceKey) (unresolvedCodexForkEntry, bool) {
-	entry, ok := t.settled[key]
-	if !ok {
-		return unresolvedCodexForkEntry{}, false
-	}
-	delete(t.settled, key)
-	if count := t.settledPaths[key.path]; count <= 1 {
-		delete(t.settledPaths, key.path)
-	} else {
-		t.settledPaths[key.path] = count - 1
-	}
-	return entry, true
-}
-
-func (t *unresolvedCodexForkTracker) hasSettledPath(path string) bool {
-	if path == "" {
-		return false
-	}
-	clean := filepath.Clean(path)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.settledPaths[clean] > 0
-}
-
-func (t *unresolvedCodexForkTracker) resolve(agent parser.AgentType, path string) {
-	if agent == "" || path == "" {
-		return
-	}
-	key := verifiedSourceKey{agent: agent, path: filepath.Clean(path)}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if entry, ok := t.deleteSettledLocked(key); ok {
-		t.removeWaiterLocked(entry.parentID, key)
-		return
-	}
-	for parentID, waiters := range t.waitersByParent {
-		if _, ok := waiters[key]; ok {
-			t.removeWaiterLocked(parentID, key)
-		}
-	}
-}
-
-func (t *unresolvedCodexForkTracker) invalidate(key verifiedSourceKey) {
-	if key.agent == "" || key.path == "" {
-		return
-	}
-	key.path = filepath.Clean(key.path)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.deleteSettledLocked(key)
-}
-
-func (t *unresolvedCodexForkTracker) forgetPath(path string) {
-	if path == "" {
-		return
-	}
-	clean := filepath.Clean(path)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	for key, entry := range t.settled {
-		if key.path == clean {
-			t.removeWaiterLocked(entry.parentID, key)
-			t.deleteSettledLocked(key)
-		}
-	}
-	for parentID, waiters := range t.waitersByParent {
-		for key := range waiters {
-			if key.path == clean {
-				t.removeWaiterLocked(parentID, key)
-			}
-		}
-	}
-}
-
-func (t *unresolvedCodexForkTracker) clear() {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.epoch++
-	t.settled = nil
-	t.settledPaths = nil
-	t.waitersByParent = nil
-	t.waitersLoaded = false
-}
-
-func (t *unresolvedCodexForkTracker) addWaiterLocked(parentID string, key verifiedSourceKey) {
-	if parentID == "" {
-		return
-	}
-	if t.waitersByParent == nil {
-		t.waitersByParent = make(map[string]map[verifiedSourceKey]struct{})
-	}
-	waiters := t.waitersByParent[parentID]
-	if waiters == nil {
-		waiters = make(map[verifiedSourceKey]struct{})
-		t.waitersByParent[parentID] = waiters
-	}
-	waiters[key] = struct{}{}
-}
-
-func (t *unresolvedCodexForkTracker) removeWaiterLocked(parentID string, key verifiedSourceKey) {
-	waiters := t.waitersByParent[parentID]
-	if waiters == nil {
-		return
-	}
-	delete(waiters, key)
-	if len(waiters) == 0 {
-		delete(t.waitersByParent, parentID)
-	}
-}
-
-func (t *unresolvedCodexForkTracker) ensureWaitersLoaded(ctx context.Context, database *db.DB) {
-	t.mu.Lock()
-	loaded := t.waitersLoaded
-	epoch := t.epoch
-	t.mu.Unlock()
-	if loaded || database == nil {
-		return
-	}
-	sources, err := database.ListUnresolvedCodexForkSources(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			log.Printf("list unresolved Codex forks: %v", err)
-		}
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.waitersLoaded || t.epoch != epoch {
-		return
-	}
-	for _, src := range sources {
-		if src.Agent == "" || src.FilePath == "" || src.ParentID == "" {
-			continue
-		}
-		t.addWaiterLocked(src.ParentID, verifiedSourceKey{
-			agent: parser.AgentType(src.Agent),
-			path:  filepath.Clean(src.FilePath),
-		})
-	}
-	t.waitersLoaded = true
-}
-
-func (t *unresolvedCodexForkTracker) waitersForParent(
-	ctx context.Context, database *db.DB, parentID string,
-) []verifiedSourceKey {
-	if parentID == "" {
-		return nil
-	}
-	t.ensureWaitersLoaded(ctx, database)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	waiters := t.waitersByParent[parentID]
-	if len(waiters) == 0 {
-		return nil
-	}
-	keys := make([]verifiedSourceKey, 0, len(waiters))
-	for key := range waiters {
-		keys = append(keys, key)
-	}
-	slices.SortFunc(keys, func(a, b verifiedSourceKey) int {
-		if a.path != b.path {
-			if a.path < b.path {
-				return -1
-			}
-			return 1
-		}
-		if a.agent < b.agent {
-			return -1
-		}
-		if a.agent > b.agent {
-			return 1
-		}
-		return 0
-	})
-	return keys
-}
-
 // unresolvedCodexForkSkip short-circuits an unchanged Codex-format fork whose
 // replay parent is still absent on disk. Background watcher and reconciliation
 // passes settle it without returning a deferred retry error; explicit SyncAll
@@ -293,34 +38,34 @@ func (e *Engine) unresolvedCodexForkSkip(
 	ctx context.Context,
 	provider parser.Provider,
 	file parser.DiscoveredFile,
-	capture verifiedSourceCapture,
+	capture sessionwrite.VerifiedSourceCapture,
 	wantMtime int64,
 ) (processResult, bool) {
-	if e.archiveStore != nil {
+	if e.writer.ArchiveStore != nil {
 		return processResult{}, false
 	}
-	entry, ok := e.unresolvedCodexForks.lookup(capture.key, capture.signature)
+	entry, ok := e.writer.UnresolvedCodexForks.Lookup(capture.Key, capture.Signature)
 	if !ok {
 		return processResult{}, false
 	}
-	project, dataVersion, storedSize, storedMtime, found := e.db.GetSourceRepairStateByAgentPath(
-		ctx, capture.key.path, string(file.Agent),
+	project, dataVersion, storedSize, storedMtime, found := e.writer.DB.GetSourceRepairStateByAgentPath(
+		ctx, capture.Key.Path, string(file.Agent),
 	)
 	staleVersion := max(db.CurrentDataVersion()-1, 0)
 	if !found || parser.NeedsProjectReparse(project) ||
-		storedSize != capture.signature.size ||
+		storedSize != capture.Signature.Size ||
 		storedMtime != wantMtime ||
 		dataVersion != staleVersion {
-		e.unresolvedCodexForks.invalidate(capture.key)
+		e.writer.UnresolvedCodexForks.Invalidate(capture.Key)
 		return processResult{}, false
 	}
 	checker, ok := provider.(codex.CodexParentRolloutChecker)
 	if !ok {
 		return processResult{}, false
 	}
-	hasParent, err := checker.HasCodexParentRollout(ctx, capture.key.path, entry.parentID)
+	hasParent, err := checker.HasCodexParentRollout(ctx, capture.Key.Path, entry.ParentID)
 	if err != nil || hasParent {
-		e.unresolvedCodexForks.invalidate(capture.key)
+		e.writer.UnresolvedCodexForks.Invalidate(capture.Key)
 		return processResult{}, false
 	}
 	if shouldSettleUnresolvedCodexForks(ctx) {
@@ -336,44 +81,17 @@ func (e *Engine) unresolvedCodexForkSkip(
 		noCacheSkip:   true,
 		deferredCount: 1,
 		retryCauses: []retryCause{{
-			sessionID: entry.sessionID,
+			sessionID: entry.SessionID,
 			path:      file.Path,
-			reason:    "could not read the Codex session it was forked from (" + entry.parentID + ")",
+			reason:    "could not read the Codex session it was forked from (" + entry.ParentID + ")",
 		}},
 	}, true
-}
-
-func (e *Engine) recordUnresolvedCodexForksAfterWrite(
-	pending []pendingWrite, written []bool,
-) {
-	if e.archiveStore != nil {
-		return
-	}
-	for i, pw := range pending {
-		if i >= len(written) || !written[i] || pw.sess.CodexFork == nil {
-			continue
-		}
-		if pw.sess.CodexFork.Resolved {
-			e.unresolvedCodexForks.resolve(pw.sess.Agent, pw.sess.File.Path)
-			continue
-		}
-		if pw.verifiedStateOK && pw.sess.CodexFork.ParentID != "" {
-			e.unresolvedCodexForks.record(
-				pw.verifiedCapture.key,
-				pw.verifiedCapture.signature,
-				pw.unresolvedForkEpoch,
-				pw.sess.CodexFork.ParentID,
-				pw.sess.ID,
-				pw.verifiedMtime,
-			)
-		}
-	}
 }
 
 // appendWaitingCodexForkPaths expands a changed-path batch with any unresolved
 // Codex fork whose missing replay parent just arrived on disk.
 func (e *Engine) appendWaitingCodexForkPaths(ctx context.Context, paths []string) []string {
-	if e.pathRewriter != nil || len(paths) == 0 {
+	if e.writer.PathRewriter != nil || len(paths) == 0 {
 		return paths
 	}
 	var extra []string
@@ -386,7 +104,7 @@ func (e *Engine) appendWaitingCodexForkPaths(ctx context.Context, paths []string
 		if _, dup := seenParent[key]; dup {
 			continue
 		}
-		waiters := e.unresolvedCodexForks.waitersForParent(ctx, e.db, key)
+		waiters := e.writer.UnresolvedCodexForks.WaitersForParent(ctx, e.writer.DB, key)
 		if len(waiters) == 0 {
 			seenParent[key] = struct{}{}
 			continue
@@ -397,8 +115,8 @@ func (e *Engine) appendWaitingCodexForkPaths(ctx context.Context, paths []string
 		}
 		seenParent[key] = struct{}{}
 		for _, waiter := range waiters {
-			e.unresolvedCodexForks.invalidate(waiter)
-			childPath := waiter.path
+			e.writer.UnresolvedCodexForks.Invalidate(waiter)
+			childPath := waiter.Path
 			if slices.Contains(paths, childPath) || slices.Contains(extra, childPath) {
 				continue
 			}
@@ -471,7 +189,7 @@ func (e *Engine) isSettledUnresolvedCodexForkOnlyError(err error) bool {
 				return false
 			}
 			for _, p := range paths {
-				if !e.unresolvedCodexForks.hasSettledPath(p) {
+				if !e.writer.UnresolvedCodexForks.HasSettledPath(p) {
 					return false
 				}
 			}
@@ -494,7 +212,7 @@ func (e *Engine) isSettledUnresolvedCodexForkOnlyError(err error) bool {
 func reconciledCodexRoots(plans []providerReconciliationPlan) []string {
 	var roots []string
 	for _, p := range plans {
-		if !isCodexFormatAgent(p.agent) {
+		if !sessionwrite.IsCodexFormatAgent(p.agent) {
 			continue
 		}
 		for _, scope := range p.plan.Scopes {
@@ -523,34 +241,34 @@ func (e *Engine) collectCrossRootWaitingCodexForks(
 	seen map[string]struct{},
 	wakePaths *[]string,
 ) {
-	if e.pathRewriter != nil {
+	if e.writer.PathRewriter != nil {
 		return
 	}
 	for _, f := range files {
-		if !isCodexFormatAgent(f.Agent) {
+		if !sessionwrite.IsCodexFormatAgent(f.Agent) {
 			continue
 		}
 		key := parser.CodexSessionUUIDFromFilename(filepath.Base(f.Path))
 		if key == "" || key != parser.CodexThreadIDFromSessionKey(key) {
 			continue
 		}
-		waiters := e.unresolvedCodexForks.waitersForParent(ctx, e.db, key)
+		waiters := e.writer.UnresolvedCodexForks.WaitersForParent(ctx, e.writer.DB, key)
 		if len(waiters) == 0 {
 			continue
 		}
 		for _, waiter := range waiters {
-			if changedPathWithinAnyRoot(waiter.path, reconciledRoots) {
+			if changedPathWithinAnyRoot(waiter.Path, reconciledRoots) {
 				continue
 			}
-			e.unresolvedCodexForks.invalidate(waiter)
-			if _, dup := seen[waiter.path]; dup {
+			e.writer.UnresolvedCodexForks.Invalidate(waiter)
+			if _, dup := seen[waiter.Path]; dup {
 				continue
 			}
-			if _, err := os.Stat(waiter.path); err != nil {
+			if _, err := os.Stat(waiter.Path); err != nil {
 				continue
 			}
-			seen[waiter.path] = struct{}{}
-			*wakePaths = append(*wakePaths, waiter.path)
+			seen[waiter.Path] = struct{}{}
+			*wakePaths = append(*wakePaths, waiter.Path)
 		}
 	}
 }

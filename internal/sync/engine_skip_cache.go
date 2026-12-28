@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/trae"
 	"go.kenn.io/agentsview/internal/parser/visualstudio"
 	"go.kenn.io/agentsview/internal/parser/zcode"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func providerProcessCacheKey(
@@ -34,7 +35,7 @@ func providerProcessCacheKey(
 	if agent == "" {
 		agent = source.Provider
 	}
-	key = providerAgentSkipCacheKey(key, agent)
+	key = sessionwrite.ProviderAgentSkipCacheKey(key, agent)
 	key = providerProcessCacheKeyWithHash(
 		key, fingerprint, providerSemantics,
 	)
@@ -61,16 +62,6 @@ func appendCacheKeyParam(key, param string) string {
 		return key + "&" + param
 	}
 	return key + "?" + param
-}
-
-// providerAgentSkipCacheKey prevents providers with overlapping roots or a
-// shared on-disk format from inheriting another agent's cached source state.
-// The path stays first so remote-cache path translation remains valid.
-func providerAgentSkipCacheKey(key string, agent parser.AgentType) string {
-	if key == "" || agent == "" {
-		return key
-	}
-	return key + db.ProviderAgentSkipMarker + string(agent)
 }
 
 // SplitProviderSkipCachePath separates the filesystem path from the provider
@@ -147,11 +138,11 @@ func (e *Engine) providerSkipCacheEntryFreshInDB(ctx context.Context,
 		return true, false
 	}
 	lookupPath := providerSkipLookupPath(file, source, fingerprint)
-	if e.pathRewriter != nil {
-		lookupPath = e.pathRewriter(lookupPath)
+	if e.writer.PathRewriter != nil {
+		lookupPath = e.writer.PathRewriter(lookupPath)
 	}
 	if providerSemantics.SkipCacheFreshWithoutStoredRow {
-		storedIDs, err := e.db.ListSessionIDsByFilePath(ctx,
+		storedIDs, err := e.writer.DB.ListSessionIDsByFilePath(ctx,
 			lookupPath, string(agent),
 		)
 		if err == nil && len(storedIDs) == 0 {
@@ -198,10 +189,10 @@ func (e *Engine) shouldSkipProviderSource(ctx context.Context,
 		return false
 	}
 	lookupPath := providerSkipLookupPath(file, source, fingerprint)
-	if e.pathRewriter != nil {
-		lookupPath = e.pathRewriter(lookupPath)
+	if e.writer.PathRewriter != nil {
+		lookupPath = e.writer.PathRewriter(lookupPath)
 	}
-	storedSize, storedMtime, ok := e.db.GetFileInfoByAgentPath(ctx,
+	storedSize, storedMtime, ok := e.writer.DB.GetFileInfoByAgentPath(ctx,
 		lookupPath, string(agent),
 	)
 	if !ok {
@@ -220,7 +211,7 @@ func (e *Engine) shouldSkipProviderSource(ctx context.Context,
 	) {
 		return false
 	}
-	return e.db.GetDataVersionByAgentPath(ctx,
+	return e.writer.DB.GetDataVersionByAgentPath(ctx,
 		lookupPath, string(agent),
 	) >= db.CurrentDataVersion()
 }
@@ -328,7 +319,7 @@ func (e *Engine) shouldCacheSkip(
 		// checks run, so all Aider freshness stays on that provider-aware path.
 		return false
 	}
-	if !isOpenCodeFormatStorageAgent(file.Agent) {
+	if !sessionwrite.IsOpenCodeFormatStorageAgent(file.Agent) {
 		return true
 	}
 	if filepath.Base(file.Path) == openCodeFormatDBName(file.Agent) {
@@ -337,7 +328,7 @@ func (e *Engine) shouldCacheSkip(
 	if isOpenCodeFormatSQLiteVirtualPath(file.Agent, file.Path) {
 		return false
 	}
-	for _, dir := range e.sources().agentDirs[file.Agent] {
+	for _, dir := range e.writer.Sources().AgentDirs[file.Agent] {
 		if dir == "" {
 			continue
 		}
@@ -355,44 +346,6 @@ func (e *Engine) shouldCacheSkip(
 	return true
 }
 
-const sourceHashSkipMarker = "?source_hash="
-
-// longerCopySkipMarker keys the entry of a file that lost to a longer copy.
-const longerCopySkipMarker = "?longer_copy"
-
-// appendOnlyTranscripts reports whether an agent only ever adds to a session
-// file, rewinds and compactions included, so that of two copies the one with
-// more messages is the newer one. Other agents can drop messages from a file:
-// VS Code Copilot when a prompt is edited, Oh My Pi when it discards a failed
-// reply (discardEntryDurably in can1357/oh-my-pi at 197d70f47b60), and Codex
-// when a rollout is migrated (rollout_migration.rs in openai/codex at
-// f8cc658d4616).
-//
-// Checked in the producers' sources on 2026-12-25:
-//   - Pi rewrites a file only to upgrade its version, which keeps all messages:
-//     core/session-manager.ts in earendil-works/pi at 0c50accd9388.
-//   - Qwen Code never rewrites a chat, and a rewind is a record:
-//     services/chatRecordingService.ts in QwenLM/qwen-code at eca367e6527f.
-func appendOnlyTranscripts(agent parser.AgentType) bool {
-	return agent == parser.AgentPi || agent == parser.AgentQwen
-}
-
-// keepLongerCopy marks a write of s to yield to a longer copy, and reports
-// whether the archive already holds one. A rebuild first compares the copies it
-// reads with each other, so there it only notes the session.
-func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error) {
-	s.KeepLongerCopy()
-	stored, err := e.historyStore().GetSessionFull(ctx, s.ID)
-	if err != nil || stored == nil || stored.FilePath == nil ||
-		!s.YieldsTo(*stored.FilePath, stored.MessageCount, stored.DataVersion) {
-		return false, err
-	}
-	if e.longerArchived != nil {
-		e.longerArchived.Store(s.ID, nil)
-	}
-	return e.archiveStore == nil, nil
-}
-
 // restoreLongerCopies removes the noted sessions from a finished rebuild when
 // the archive still has the longer copy, so that the orphan copy carries that
 // one over. It compares the result, because a rebuild can miss the longer file
@@ -401,7 +354,7 @@ func (e *Engine) keepLongerCopy(ctx context.Context, s *db.Session) (bool, error
 func (e *Engine) restoreLongerCopies(ctx context.Context, rebuilt, archive *db.DB, excluded []string) error {
 	var shorter []string
 	var err error
-	e.longerArchived.Range(func(id, _ any) bool {
+	e.writer.LongerArchived.Range(func(id, _ any) bool {
 		if slices.Contains(excluded, id.(string)) {
 			return true
 		}
@@ -428,126 +381,24 @@ func (e *Engine) restoreLongerCopies(ctx context.Context, rebuilt, archive *db.D
 	return err
 }
 
-// longerCopySkipKey carries the size as a source hash, so an entry for another
-// size of the file is replaced.
-func longerCopySkipKey(path string, agent parser.AgentType, size int64) string {
-	return providerAgentSkipCacheKey(path, agent) + longerCopySkipMarker +
-		sourceHashSkipMarker + strconv.FormatInt(size, 10)
-}
-
-// cacheLongerCopyKept remembers a file whose session has a longer copy in the
-// archive. No stored row has its path, so the checks that compare a file with
-// its row would parse it again on every pass.
-func (e *Engine) cacheLongerCopyKept(pw pendingWrite) {
-	file := pw.sess.File
-	info, err := os.Stat(file.Path)
-	// The parsed time and size also cover the metadata file next to a Qwen Code
-	// subagent's transcript, so they can exceed those of the transcript. Lower
-	// ones mean that the transcript changed after it was read.
-	if err != nil || info.ModTime().UnixNano() > file.Mtime || info.Size() > file.Size {
-		return
-	}
-	e.cacheSkip(longerCopySkipKey(file.Path, pw.sess.Agent, info.Size()), info.ModTime().UnixNano())
-}
-
 // longerCopyKept reports whether file lost to a longer copy before and has not
 // changed since. A rebuild has to compare its copies again.
 func (e *Engine) longerCopyKept(file parser.DiscoveredFile) bool {
-	if !appendOnlyTranscripts(file.Agent) || e.archiveStore != nil || e.forceParseBypassesCache(file) {
+	if !sessionwrite.AppendOnlyTranscripts(file.Agent) || e.writer.ArchiveStore != nil || e.forceParseBypassesCache(file) {
 		return false
 	}
 	info, err := os.Stat(file.Path)
 	if err != nil {
 		return false
 	}
-	e.skipMu.RLock()
-	mtime, cached := e.skipCache[longerCopySkipKey(file.Path, file.Agent, info.Size())]
-	e.skipMu.RUnlock()
+	e.writer.SkipMu.RLock()
+	mtime, cached := e.writer.SkipCache[sessionwrite.LongerCopySkipKey(file.Path, file.Agent, info.Size())]
+	e.writer.SkipMu.RUnlock()
 	return cached && info.ModTime().UnixNano() == mtime
 }
 
-// normalizeSourceHashSkipCache performs the one archive-sized pass needed to
-// repair legacy duplicate source-hash entries and build the watcher-time
-// sibling index. A family with multiple hashed keys is ambiguous: same-mtime
-// rewrites are why the hash exists, so no stored key can safely be called
-// current. Drop that family so the source reparses once and establishes a
-// trustworthy key.
-func normalizeSourceHashSkipCache(
-	cache map[string]int64, fingerprints map[string]string,
-) (map[string]string, map[string]struct{}) {
-	index := make(map[string]string)
-	counts := make(map[string]int)
-	ambiguous := make(map[string]struct{})
-	for path := range cache {
-		base, _, hashed := strings.Cut(path, sourceHashSkipMarker)
-		if !hashed {
-			continue
-		}
-		counts[base]++
-		if counts[base] == 1 {
-			index[base] = path
-		}
-	}
-	for path := range cache {
-		base, _, hashed := strings.Cut(path, sourceHashSkipMarker)
-		if hashed && counts[base] > 1 {
-			delete(cache, path)
-			ambiguous[base] = struct{}{}
-			if fingerprints != nil {
-				delete(fingerprints, path)
-			}
-		}
-	}
-	for base := range index {
-		delete(cache, base)
-		if fingerprints != nil {
-			delete(fingerprints, base)
-		}
-		if counts[base] > 1 {
-			delete(index, base)
-		}
-	}
-	return index, ambiguous
-}
-
-// cacheSkip records a file so it won't be retried until its mtime changes.
-// The returned work count measures sibling-index probes and is used by the
-// cardinality regression to keep watcher-time work independent of cache size.
-func (e *Engine) cacheSkip(
-	path string, mtime int64, sourceFingerprint ...string,
-) int {
-	e.skipMu.Lock()
-	old, exists := e.skipCache[path]
-	previousSize, previouslyDirty := len(e.skipCache), e.skipCacheDirty
-	work := e.removeSkipHashSiblingsLocked(path)
-	if !exists || old != mtime {
-		e.skipCacheDirty = true
-	}
-	e.skipCache[path] = mtime
-	if exists && old == mtime && len(e.skipCache) == previousSize {
-		e.skipCacheDirty = previouslyDirty
-	}
-	if base, _, hashed := strings.Cut(path, sourceHashSkipMarker); hashed {
-		e.skipHashKeys[base] = path
-	}
-	fingerprint := ""
-	if len(sourceFingerprint) > 0 {
-		fingerprint = sourceFingerprint[0]
-	}
-	if fingerprint != "" {
-		if e.skipFingerprints == nil {
-			e.skipFingerprints = make(map[string]string)
-		}
-		e.skipFingerprints[path] = fingerprint
-	} else if e.skipFingerprints != nil {
-		delete(e.skipFingerprints, path)
-	}
-	e.skipMu.Unlock()
-	return work
-}
-
 // clearSkip removes a skip-cache entry when a file produces a valid session.
-// Its work count has the same cardinality-regression role as cacheSkip's.
+// Its work count has the same cardinality-regression role as CacheSkip's.
 func (e *Engine) clearSkip(ctx context.Context, path string) int {
 	work, err := e.clearSkipPersistent(ctx, path)
 	if err != nil {
@@ -557,28 +408,28 @@ func (e *Engine) clearSkip(ctx context.Context, path string) int {
 }
 
 func (e *Engine) clearSkipInMemory(path string) int {
-	base, _, _ := strings.Cut(path, sourceHashSkipMarker)
+	base, _, _ := strings.Cut(path, sessionwrite.SourceHashSkipMarker)
 	e.failures.Clear(base)
 	if _, suffix := SplitProviderSkipCachePath(base); suffix == "" {
-		for agent := range e.sources().providerFactories {
-			e.failures.Clear(providerAgentSkipCacheKey(base, agent))
+		for agent := range e.writer.Sources().ProviderFactories {
+			e.failures.Clear(sessionwrite.ProviderAgentSkipCacheKey(base, agent))
 		}
 	}
-	e.skipMu.Lock()
-	defer e.skipMu.Unlock()
+	e.writer.SkipMu.Lock()
+	defer e.writer.SkipMu.Unlock()
 	failurePath, _ := SplitProviderSkipCachePath(base)
 	delete(e.piebaldFailureMemo, failurePath)
-	before := len(e.skipCache)
-	work := e.removeSkipHashSiblingsLocked(path)
-	delete(e.skipCache, path)
-	delete(e.skipFingerprints, path)
+	before := len(e.writer.SkipCache)
+	work := e.writer.RemoveSkipHashSiblingsLocked(path)
+	delete(e.writer.SkipCache, path)
+	delete(e.writer.SkipFingerprints, path)
 	legacyPath := legacyProviderSkipCacheKey(path)
 	if legacyPath != "" {
-		work += e.removeSkipHashSiblingsLocked(legacyPath)
-		delete(e.skipCache, legacyPath)
-		delete(e.skipFingerprints, legacyPath)
+		work += e.writer.RemoveSkipHashSiblingsLocked(legacyPath)
+		delete(e.writer.SkipCache, legacyPath)
+		delete(e.writer.SkipFingerprints, legacyPath)
 	}
-	e.skipCacheDirty = e.skipCacheDirty || len(e.skipCache) != before
+	e.writer.SkipCacheDirty = e.writer.SkipCacheDirty || len(e.writer.SkipCache) != before
 	return work
 }
 
@@ -588,66 +439,39 @@ func (e *Engine) clearSkipPersistent(ctx context.Context, path string) (int, err
 	if e.ephemeral {
 		return work, nil
 	}
-	base, _, _ := strings.Cut(path, sourceHashSkipMarker)
-	err := e.db.DeleteSkippedFileAndPrefix(ctx,
-		base, base+sourceHashSkipMarker,
+	base, _, _ := strings.Cut(path, sessionwrite.SourceHashSkipMarker)
+	err := e.writer.DB.DeleteSkippedFileAndPrefix(ctx,
+		base, base+sessionwrite.SourceHashSkipMarker,
 	)
 	if legacyPath != "" {
-		legacyBase, _, _ := strings.Cut(legacyPath, sourceHashSkipMarker)
-		err = errors.Join(err, e.db.DeleteSkippedFileAndPrefix(ctx,
-			legacyBase, legacyBase+sourceHashSkipMarker,
+		legacyBase, _, _ := strings.Cut(legacyPath, sessionwrite.SourceHashSkipMarker)
+		err = errors.Join(err, e.writer.DB.DeleteSkippedFileAndPrefix(ctx,
+			legacyBase, legacyBase+sessionwrite.SourceHashSkipMarker,
 		))
 	}
 	return work, err
-}
-
-func (e *Engine) removeSkipHashSiblingsLocked(path string) int {
-	before := len(e.skipCache)
-	defer func() { e.skipCacheDirty = e.skipCacheDirty || len(e.skipCache) != before }()
-	if e.skipHashKeys == nil {
-		e.skipHashKeys, _ = normalizeSourceHashSkipCache(
-			e.skipCache, e.skipFingerprints,
-		)
-	}
-	base, _, hasHash := strings.Cut(path, sourceHashSkipMarker)
-	if !hasHash {
-		if sibling, ok := e.skipHashKeys[path]; ok {
-			delete(e.skipCache, sibling)
-			delete(e.skipFingerprints, sibling)
-			delete(e.skipHashKeys, path)
-		}
-		return 1
-	}
-	delete(e.skipCache, base)
-	delete(e.skipFingerprints, base)
-	if sibling, ok := e.skipHashKeys[base]; ok {
-		delete(e.skipCache, sibling)
-		delete(e.skipFingerprints, sibling)
-		delete(e.skipHashKeys, base)
-	}
-	return 2
 }
 
 // clearWatcherOverflowCaches invalidates every freshness shortcut whose
 // correctness can depend on receiving a concrete changed path. The following
 // forced discovery pass rebuilds these caches from parsed source state.
 func (e *Engine) clearWatcherOverflowCaches(ctx context.Context) {
-	e.skipMu.Lock()
-	e.skipCache = make(map[string]int64)
-	e.skipCacheDirty = true
-	e.skipFingerprints = make(map[string]string)
-	e.skipHashKeys = make(map[string]string)
-	e.skipMu.Unlock()
+	e.writer.SkipMu.Lock()
+	e.writer.SkipCache = make(map[string]int64)
+	e.writer.SkipCacheDirty = true
+	e.writer.SkipFingerprints = make(map[string]string)
+	e.writer.SkipHashKeys = make(map[string]string)
+	e.writer.SkipMu.Unlock()
 	e.ResetFailureCache(ctx)
 	if !e.ephemeral {
-		if err := e.db.ReplaceSkippedFiles(ctx, map[string]int64{}); err != nil {
+		if err := e.writer.DB.ReplaceSkippedFiles(ctx, map[string]int64{}); err != nil {
 			log.Printf("clearing skipped files after watcher overflow: %v", err)
 		}
 	}
 	e.clearTrustedOpenCodeStorageSessions()
 	e.clearTrustedSQLiteContainers()
 	e.clearVerifiedSources()
-	e.unresolvedCodexForks.clear()
+	e.writer.UnresolvedCodexForks.Clear()
 	codex.EvictAllCodexSessionIndexes()
 	// An in-place annotation rewrite leaves every title-store marker
 	// unchanged, so a lost event would otherwise keep its old title until
@@ -659,27 +483,27 @@ func (e *Engine) clearWatcherOverflowCaches(ctx context.Context) {
 // cache. Used by remote sync to pre-populate with
 // translated paths.
 func (e *Engine) InjectSkipCache(entries map[string]int64) {
-	e.skipMu.Lock()
-	defer e.skipMu.Unlock()
-	if e.skipHashKeys == nil {
-		e.skipHashKeys, _ = normalizeSourceHashSkipCache(
-			e.skipCache, e.skipFingerprints,
+	e.writer.SkipMu.Lock()
+	defer e.writer.SkipMu.Unlock()
+	if e.writer.SkipHashKeys == nil {
+		e.writer.SkipHashKeys, _ = sessionwrite.NormalizeSourceHashSkipCache(
+			e.writer.SkipCache, e.writer.SkipFingerprints,
 		)
 	}
 	incoming := make(map[string]int64, len(entries))
 	maps.Copy(incoming, entries)
-	_, ambiguous := normalizeSourceHashSkipCache(incoming, nil)
+	_, ambiguous := sessionwrite.NormalizeSourceHashSkipCache(incoming, nil)
 	for base := range ambiguous {
-		e.removeSkipHashSiblingsLocked(base + sourceHashSkipMarker)
+		e.writer.RemoveSkipHashSiblingsLocked(base + sessionwrite.SourceHashSkipMarker)
 	}
 	for path, mtime := range incoming {
-		e.removeSkipHashSiblingsLocked(path)
-		if old, exists := e.skipCache[path]; !exists || old != mtime {
-			e.skipCacheDirty = true
+		e.writer.RemoveSkipHashSiblingsLocked(path)
+		if old, exists := e.writer.SkipCache[path]; !exists || old != mtime {
+			e.writer.SkipCacheDirty = true
 		}
-		e.skipCache[path] = mtime
-		if base, _, hashed := strings.Cut(path, sourceHashSkipMarker); hashed {
-			e.skipHashKeys[base] = path
+		e.writer.SkipCache[path] = mtime
+		if base, _, hashed := strings.Cut(path, sessionwrite.SourceHashSkipMarker); hashed {
+			e.writer.SkipHashKeys[base] = path
 		}
 	}
 }
@@ -687,10 +511,10 @@ func (e *Engine) InjectSkipCache(entries map[string]int64) {
 // SnapshotSkipCache returns a copy of the in-memory skip
 // cache.
 func (e *Engine) SnapshotSkipCache() map[string]int64 {
-	e.skipMu.RLock()
-	defer e.skipMu.RUnlock()
-	out := make(map[string]int64, len(e.skipCache))
-	maps.Copy(out, e.skipCache)
+	e.writer.SkipMu.RLock()
+	defer e.writer.SkipMu.RUnlock()
+	out := make(map[string]int64, len(e.writer.SkipCache))
+	maps.Copy(out, e.writer.SkipCache)
 	return out
 }
 
@@ -699,10 +523,10 @@ func (e *Engine) SnapshotSkipCache() map[string]int64 {
 // source-missing state are omitted because those changes exist only in the
 // replacement database that will be discarded.
 func (e *Engine) SnapshotRetrySafeSkipCache() map[string]int64 {
-	e.skipMu.RLock()
-	defer e.skipMu.RUnlock()
-	out := make(map[string]int64, len(e.skipCache))
-	for key, mtime := range e.skipCache {
+	e.writer.SkipMu.RLock()
+	defer e.writer.SkipMu.RUnlock()
+	out := make(map[string]int64, len(e.writer.SkipCache))
+	for key, mtime := range e.writer.SkipCache {
 		path, _ := SplitProviderSkipCachePath(key)
 		if _, unsafe := e.retryUnsafeSkipPaths[path]; unsafe {
 			continue
@@ -716,19 +540,19 @@ func (e *Engine) markRetryUnsafeSkipSource(path string) {
 	if path == "" {
 		return
 	}
-	e.skipMu.Lock()
+	e.writer.SkipMu.Lock()
 	if e.retryUnsafeSkipPaths == nil {
 		e.retryUnsafeSkipPaths = make(map[string]struct{})
 	}
 	e.retryUnsafeSkipPaths[path] = struct{}{}
-	e.skipMu.Unlock()
+	e.writer.SkipMu.Unlock()
 }
 
 // persistSkipCache writes the in-memory skip cache to the
 // database so skipped files survive process restarts.
 // Returns the number of entries persisted.
 func (e *Engine) persistSkipCache(ctx context.Context) int {
-	return e.persistSkipCacheInto(ctx, e.db)
+	return e.persistSkipCacheInto(ctx, e.writer.DB)
 }
 
 // ResetFailureCache forgets every cached source failure and makes that durable.
@@ -745,7 +569,7 @@ func (e *Engine) ResetFailureCache(ctx context.Context) {
 // incomplete call it directly: a failed pass is exactly when new failures were
 // recorded, and it must not promote that pass's ordinary skip entries.
 func (e *Engine) flushFailureCache(ctx context.Context) {
-	e.flushFailureCacheInto(ctx, e.db)
+	e.flushFailureCacheInto(ctx, e.writer.DB)
 }
 
 func (e *Engine) flushFailureCacheInto(ctx context.Context, target *db.DB) {
@@ -767,23 +591,23 @@ func (e *Engine) persistSkipCacheInto(ctx context.Context, target *db.DB) int {
 		return 0
 	}
 	e.flushFailureCacheInto(ctx, target)
-	e.skipMu.Lock()
-	if target == e.db && !e.skipCacheDirty {
-		count := len(e.skipCache)
-		e.skipMu.Unlock()
+	e.writer.SkipMu.Lock()
+	if target == e.writer.DB && !e.writer.SkipCacheDirty {
+		count := len(e.writer.SkipCache)
+		e.writer.SkipMu.Unlock()
 		return count
 	}
-	snapshot := make(map[string]int64, len(e.skipCache))
-	maps.Copy(snapshot, e.skipCache)
-	if target == e.db {
-		e.skipCacheDirty = false
+	snapshot := make(map[string]int64, len(e.writer.SkipCache))
+	maps.Copy(snapshot, e.writer.SkipCache)
+	if target == e.writer.DB {
+		e.writer.SkipCacheDirty = false
 	}
-	e.skipMu.Unlock()
+	e.writer.SkipMu.Unlock()
 
 	if err := target.ReplaceSkippedFiles(ctx, snapshot); err != nil {
-		e.skipMu.Lock()
-		e.skipCacheDirty = true
-		e.skipMu.Unlock()
+		e.writer.SkipMu.Lock()
+		e.writer.SkipCacheDirty = true
+		e.writer.SkipMu.Unlock()
 		log.Printf("persisting skip cache: %v", err)
 	}
 	return len(snapshot)

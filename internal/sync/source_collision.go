@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // sourceCollisionID returns the raw session id to store s under. A stored
@@ -30,7 +31,7 @@ func (e *Engine) sourceCollisionID(
 	if !collisionPolicyApplies(provider) {
 		return s.ID, false, nil
 	}
-	fullID := applyIDPrefixToID(idPrefix, s.ID)
+	fullID := sessionwrite.ApplyIDPrefixToID(idPrefix, s.ID)
 	records, err := e.sessionPathRecords(ctx, fullID)
 	if err != nil {
 		return "", false, err
@@ -81,10 +82,10 @@ func (e *Engine) sourceCollisionID(
 // must resolve inside a complete mirror; absence from a partial import is not
 // evidence that the remote file is gone.
 func (e *Engine) storedSourceGone(ctx context.Context, provider parser.Provider, stored string) bool {
-	if isS3SourcePath(stored) {
+	if sessionwrite.IsS3SourcePath(stored) {
 		return false
 	}
-	if e.pathRewriter != nil {
+	if e.writer.PathRewriter != nil {
 		if !e.completeSourceMirror || e.storedPathResolver == nil {
 			return false
 		}
@@ -120,10 +121,10 @@ func (e *Engine) collisionPolicyAgents(contributors []RebuildContributor) []stri
 			agents = append(agents, string(agent))
 		}
 	}
-	sources := e.sources()
-	for agent, roots := range sources.agentDirs {
+	sources := e.writer.Sources()
+	for agent, roots := range sources.AgentDirs {
 		if len(roots) > 0 {
-			add(agent, sources.providerFactories[agent])
+			add(agent, sources.ProviderFactories[agent])
 		}
 	}
 	for _, contributor := range contributors {
@@ -146,16 +147,16 @@ func (e *Engine) collisionPolicyAgents(contributors []RebuildContributor) []stri
 // its derived ids. During a rebuild it adds the original archive's records
 // for ids the new archive has not written yet.
 func (e *Engine) sessionPathRecords(ctx context.Context, fullID string) ([]db.SessionPathRecord, error) {
-	records, err := e.db.ListSessionPathRecords(ctx, fullID)
+	records, err := e.writer.DB.ListSessionPathRecords(ctx, fullID)
 	if err != nil {
 		return nil, err
 	}
-	if index := e.archiveRebuildIndex; index != nil {
+	if index := e.writer.ArchiveRebuildIndex; index != nil {
 		seen := make(map[string]bool, len(records))
 		for _, r := range records {
 			seen[r.ID] = true
 		}
-		for _, r := range index.pathRecords[fullID] {
+		for _, r := range index.PathRecords[fullID] {
 			if !seen[r.ID] {
 				records = append(records, r)
 			}
@@ -172,7 +173,7 @@ func (e *Engine) existingAltID(
 	ctx context.Context, provider parser.Provider, records []db.SessionPathRecord,
 	fullID, rawID, lookupPath, idPrefix string,
 ) (string, bool) {
-	minted := applyIDPrefixToID(idPrefix, parser.AltSessionID(rawID, lookupPath))
+	minted := sessionwrite.ApplyIDPrefixToID(idPrefix, parser.AltSessionID(rawID, lookupPath))
 	for _, r := range records {
 		if r.ID != fullID && (r.ID == minted || e.storedSourceLivesAt(ctx, provider, r.FilePath, lookupPath)) {
 			return rawID + r.ID[len(fullID):], r.FilePath != "" && r.FilePath != lookupPath
@@ -214,9 +215,9 @@ func (e *Engine) storedSourceLivesAt(
 	if stored == "" || stored == path {
 		return stored != "" && stored == path
 	}
-	if isS3SourcePath(stored) || isS3SourcePath(path) {
+	if sessionwrite.IsS3SourcePath(stored) || sessionwrite.IsS3SourcePath(path) {
 		if provider.Definition().Type == parser.AgentCursor {
-			roots := cursor.CursorS3SourceRoots(e.sources().agentDirs[parser.AgentCursor])
+			roots := cursor.CursorS3SourceRoots(e.writer.Sources().AgentDirs[parser.AgentCursor])
 			for _, root := range roots {
 				key := cursor.CursorS3SourceKey([]string{root}, stored)
 				incomingKey := cursor.CursorS3SourceKey([]string{root}, path)
@@ -227,7 +228,7 @@ func (e *Engine) storedSourceLivesAt(
 		}
 		return false
 	}
-	if e.pathRewriter != nil {
+	if e.writer.PathRewriter != nil {
 		if !e.completeSourceMirror || e.storedPathResolver == nil {
 			return false
 		}
@@ -238,8 +239,8 @@ func (e *Engine) storedSourceLivesAt(
 		stored = resolved
 	}
 	at, live := e.providerSourcePath(ctx, provider, stored)
-	if live && e.pathRewriter != nil {
-		at = e.pathRewriter(at)
+	if live && e.writer.PathRewriter != nil {
+		at = e.writer.PathRewriter(at)
 	}
 	return live && at == path
 }

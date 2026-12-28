@@ -55,7 +55,7 @@ func TestCodexPendingOverflowKeepsHashAndAppendPath(t *testing.T) {
 	require.NoError(t, result.err)
 	require.NotNil(t, result.incremental, "missing checkpoint must preserve the normal append path")
 	assert.False(t, result.forceReplace)
-	require.NoError(t, engine.writeIncremental(t.Context(), result.incremental))
+	require.NoError(t, engine.writer.WriteIncremental(t.Context(), result.incremental))
 	after, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
 	require.NoError(t, err)
 	require.Greater(t, len(after), len(before))

@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -66,7 +67,7 @@ func TestClaudeContinuationRetentionIncludesCompanion(t *testing.T) {
 		assert.Equal(t, total, result.sourceBytes,
 			"pending writes must carry all parsed source bytes")
 		require.NotNil(t, result.retentionLease)
-		assert.Equal(t, int64(65536)+4*total, result.retentionLease.retainedBytes,
+		assert.Equal(t, int64(65536)+4*total, result.retentionLease.RetainedBytes,
 			"admission must charge both transcripts before parsing")
 	}
 }
@@ -112,11 +113,11 @@ func TestWarmNoopSyncAcquiresNoRetentionLeases(t *testing.T) {
 	e.SyncAll(ctx, nil) // cold pass parses, acquires leases
 	require.NotNil(t, e.bulkRetentionBudget,
 		"a full sync pass must run under the bulk retention budget")
-	before := e.bulkRetentionBudget.acquired.Load()
+	before := e.bulkRetentionBudget.Acquired.Load()
 	require.Positive(t, before, "cold pass must acquire bulk leases")
 	stats := e.SyncAll(ctx, nil) // warm pass: everything skips
 	require.Equal(t, 0, stats.Synced)
-	assert.Equal(t, before, e.bulkRetentionBudget.acquired.Load(),
+	assert.Equal(t, before, e.bulkRetentionBudget.Acquired.Load(),
 		"warm no-op pass must not acquire parse-retention leases")
 }
 
@@ -128,7 +129,7 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 
 			flushed := make(chan struct{})
 			engine.writeBatchOverride = func(
-				pending []pendingWrite, _ syncWriteMode, _ bool,
+				pending []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 			) (int, int, int, int) {
 				close(flushed)
 				return len(pending), 0, 0, 0
@@ -138,9 +139,9 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 			finalized := make(chan struct{})
 			func() {
 				if staged {
-					sink, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
+					sink, err := sessionwrite.NewCodexStagingSink(t.Context(), t.TempDir(), nil)
 					require.NoError(t, err)
-					runtime.SetFinalizer(sink, func(*codexStagingSink) { close(finalized) })
+					runtime.SetFinalizer(sink, func(*sessionwrite.CodexStagingSink) { close(finalized) })
 					results <- syncJob{
 						staged: sink,
 						results: []parser.ParseResult{{Session: parser.ParsedSession{
@@ -178,7 +179,7 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 				defer close(done)
 				engine.collectAndBatch(
 					t.Context(), results, batchSize+1, batchSize+1,
-					nil, syncWriteBulk,
+					nil, sessionwrite.ModeBulk,
 				)
 			}()
 			select {
@@ -214,20 +215,20 @@ func TestFullSyncPassUsesBoundedRetentionAndScavengesOnce(t *testing.T) {
 	t.Parallel()
 	e, ctx := newWarmBenchEngine(t)
 	var scavenges int
-	e.bulkRetentionBudget = newBulkParseRetentionBudget(
-		defaultBulkParseRetentionBytes,
+	e.bulkRetentionBudget = sessionwrite.NewBulkParseRetentionBudget(
+		sessionwrite.DefaultBulkParseRetentionBytes,
 	)
-	e.bulkRetentionBudget.scavenge = func() { scavenges++ }
+	e.bulkRetentionBudget.Scavenge = func() { scavenges++ }
 
 	e.SyncAll(ctx, nil) // cold pass parses every source
-	acquired := e.bulkRetentionBudget.acquired.Load()
+	acquired := e.bulkRetentionBudget.Acquired.Load()
 	require.Positive(t, acquired,
 		"full pass must admit parses through the bulk budget")
-	require.NotNil(t, e.bulkRetentionBudget.weighted,
+	require.NotNil(t, e.bulkRetentionBudget.Weighted,
 		"full pass must use byte-weighted parse admission")
-	assert.Equal(t, defaultBulkParseRetentionBytes, e.bulkRetentionBudget.capacity)
-	if e.parseRetentionBudget != nil {
-		assert.Zero(t, e.parseRetentionBudget.acquired.Load(),
+	assert.Equal(t, sessionwrite.DefaultBulkParseRetentionBytes, e.bulkRetentionBudget.Capacity)
+	if e.writer.ParseRetentionBudget != nil {
+		assert.Zero(t, e.writer.ParseRetentionBudget.Acquired.Load(),
 			"full pass must not consume the bounded daemon budget")
 	}
 	assert.Equal(t, 1, scavenges,
@@ -237,7 +238,7 @@ func TestFullSyncPassUsesBoundedRetentionAndScavengesOnce(t *testing.T) {
 	require.Equal(t, 0, stats.Synced)
 	assert.Equal(t, 1, scavenges,
 		"a warm no-op pass must not force another scavenge")
-	assert.Nil(t, e.activeRetention.Load(),
+	assert.Nil(t, e.writer.ActiveRetention.Load(),
 		"bulk budget must be uninstalled after the pass")
 }
 
@@ -247,101 +248,12 @@ func TestScopedSyncKeepsBoundedRetentionBudget(t *testing.T) {
 	cutoff := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
 	stats := e.SyncAllSince(ctx, cutoff, nil) // cutoff-scoped daemon churn
 	require.Positive(t, stats.Synced)
-	require.NotNil(t, e.parseRetentionBudget,
+	require.NotNil(t, e.writer.ParseRetentionBudget,
 		"a cutoff-scoped pass must use the bounded budget")
-	assert.Positive(t, e.parseRetentionBudget.acquired.Load(),
+	assert.Positive(t, e.writer.ParseRetentionBudget.Acquired.Load(),
 		"scoped pass parses must be admitted by the bounded budget")
 	assert.Nil(t, e.bulkRetentionBudget,
 		"a cutoff-scoped pass must not create the bulk budget")
-}
-
-func TestBulkParseRetentionBudgetBoundsConcurrentSourceWeight(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
-		first, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
-		require.NoError(t, err)
-		t.Cleanup(first.Release)
-
-		acquired := make(chan *parseRetentionLease, 1)
-		go func() {
-			second, acquireErr := budget.acquire(
-				t.Context(), defaultParseRetentionBytes,
-			)
-			if acquireErr == nil {
-				acquired <- second
-			}
-		}()
-
-		synctest.Wait()
-		assert.True(t, budget.underPressure(),
-			"second bulk parse must wait for retained capacity")
-		select {
-		case second := <-acquired:
-			second.Release()
-			require.FailNow(t, "second bulk parse admitted above the retention limit")
-		default:
-		}
-
-		first.Release()
-		synctest.Wait()
-		select {
-		case second := <-acquired:
-			second.Release()
-		default:
-			require.FailNow(t, "second bulk parse was not admitted after capacity was released")
-		}
-		assert.Equal(t, int64(2), budget.acquired.Load())
-	})
-}
-
-func TestBulkParseRetentionBudgetAdmitsWorkerPoolForMediumSources(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-
-		for range maxWorkers {
-			lease, err := budget.acquire(ctx, 6<<20)
-			require.NoError(t, err,
-				"bulk admission must preserve the full worker pool for medium sources")
-			t.Cleanup(lease.Release)
-		}
-	})
-}
-
-func TestBulkParseRetentionBudgetScavengesOncePerParseBearingPass(t *testing.T) {
-	t.Parallel()
-	budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
-	var scavenges int
-	budget.scavenge = func() { scavenges++ }
-
-	budget.scavengeIfNeeded()
-	assert.Zero(t, scavenges, "a pass with no parses must not scavenge")
-
-	lease, err := budget.acquire(
-		t.Context(), parseRetentionScavengeThreshold,
-	)
-	require.NoError(t, err)
-	lease.Release()
-	budget.scavengeIfNeeded()
-	budget.scavengeIfNeeded()
-	assert.Equal(t, 1, scavenges,
-		"one parse-bearing pass needs exactly one end-of-pass scavenge")
-}
-
-func TestBulkParseRetentionBudgetChargesUnknownSourceConservatively(t *testing.T) {
-	t.Parallel()
-	budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
-	lease, err := budget.acquire(t.Context(), 0)
-	require.NoError(t, err)
-	t.Cleanup(lease.Release)
-
-	assert.Equal(t, budget.capacity, lease.weight,
-		"an unknown source must reserve all active parse capacity")
-	assert.GreaterOrEqual(t, lease.retainedBytes, budget.pendingCapacity,
-		"an unknown source must trigger a standalone pending write")
 }
 
 func TestCollectAndBatchFlushesOnByteCap(t *testing.T) {
@@ -350,7 +262,7 @@ func TestCollectAndBatchFlushesOnByteCap(t *testing.T) {
 	t.Cleanup(engine.Close)
 	var batchLengths []int
 	engine.writeBatchOverride = func(
-		batch []pendingWrite, _ syncWriteMode, _ bool,
+		batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 	) (int, int, int, int) {
 		batchLengths = append(batchLengths, len(batch))
 		return len(batch), 0, 0, 0
@@ -359,7 +271,7 @@ func TestCollectAndBatchFlushesOnByteCap(t *testing.T) {
 	for i := range 2 {
 		results <- syncJob{
 			path:        fmt.Sprintf("/sessions/large-%d.jsonl", i),
-			sourceBytes: parseBatchBytesLimit,
+			sourceBytes: sessionwrite.ParseBatchBytesLimit,
 			results: []parser.ParseResult{{
 				Session: parser.ParsedSession{
 					ID:    fmt.Sprintf("byte-cap-%d", i),
@@ -371,7 +283,7 @@ func TestCollectAndBatchFlushesOnByteCap(t *testing.T) {
 	close(results)
 
 	stats := engine.collectAndBatch(
-		t.Context(), results, 2, 2, nil, syncWriteDefault,
+		t.Context(), results, 2, 2, nil, sessionwrite.ModeDefault,
 	)
 
 	assert.Equal(t, []int{1, 1}, batchLengths,
@@ -379,108 +291,19 @@ func TestCollectAndBatchFlushesOnByteCap(t *testing.T) {
 	assert.Equal(t, 2, stats.Synced)
 }
 
-func TestParseRetentionBudgetBoundsConcurrentSourceWeight(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		budget := newParseRetentionBudget(defaultParseRetentionBytes)
-		first, err := budget.acquire(t.Context(), 7<<20)
-		require.NoError(t, err)
-		second, err := budget.acquire(t.Context(), 7<<20)
-		require.NoError(t, err)
-		t.Cleanup(first.Release)
-		t.Cleanup(second.Release)
-
-		acquired := make(chan *parseRetentionLease, 1)
-		go func() {
-			lease, acquireErr := budget.acquire(t.Context(), 7<<20)
-			if acquireErr == nil {
-				acquired <- lease
-			}
-		}()
-
-		synctest.Wait()
-		select {
-		case lease := <-acquired:
-			lease.Release()
-			require.FailNow(t, "third parse admitted above the weighted retention limit")
-		default:
-		}
-
-		first.Release()
-		synctest.Wait()
-		select {
-		case lease := <-acquired:
-			lease.Release()
-		default:
-			require.FailNow(t, "third parse was not admitted after capacity was released")
-		}
-	})
-}
-
-func TestParseRetentionBudgetRunsOversizedSourceExclusively(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		budget := newParseRetentionBudget(defaultParseRetentionBytes)
-		oversized, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
-		require.NoError(t, err)
-		t.Cleanup(oversized.Release)
-
-		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer cancel()
-		acquired := make(chan error, 1)
-		go func() {
-			_, acquireErr := budget.acquire(ctx, 1)
-			acquired <- acquireErr
-		}()
-		synctest.Sleep(50 * time.Millisecond)
-		synctest.Wait()
-		select {
-		case err = <-acquired:
-		default:
-			require.FailNow(t, "oversized source admission did not reach its deadline")
-		}
-		require.ErrorIs(t, err, context.DeadlineExceeded)
-
-		oversized.Release()
-		lease, err := budget.acquire(t.Context(), 1)
-		require.NoError(t, err)
-		lease.Release()
-	})
-}
-
-func TestParseRetentionBudgetScavengesOnceAfterKnownLargeSource(t *testing.T) {
-	t.Parallel()
-	budget := newParseRetentionBudget(defaultParseRetentionBytes)
-	var scavenges int
-	budget.scavenge = func() { scavenges++ }
-
-	unknown, err := budget.acquire(t.Context(), 0)
-	require.NoError(t, err)
-	unknown.Release()
-	budget.scavengeIfNeeded()
-	assert.Zero(t, scavenges, "unknown sources must not force GC on every virtual event")
-
-	large, err := budget.acquire(t.Context(), parseRetentionScavengeThreshold)
-	require.NoError(t, err)
-	large.Release()
-	budget.scavengeIfNeeded()
-	budget.scavengeIfNeeded()
-	assert.Equal(t, 1, scavenges, "one large batch needs one post-write scavenge")
-}
-
 func TestCollectAndBatchRetainsParseLeaseThroughWrite(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 		t.Cleanup(engine.Close)
-		budget := newParseRetentionBudget(defaultParseRetentionBytes)
-		lease, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
+		budget := sessionwrite.NewParseRetentionBudget(sessionwrite.DefaultParseRetentionBytes)
+		lease, err := budget.Acquire(t.Context(), sessionwrite.DefaultParseRetentionBytes)
 		require.NoError(t, err)
 
 		writeEntered := make(chan struct{})
 		allowWrite := make(chan struct{})
 		engine.writeBatchOverride = func(
-			batch []pendingWrite, _ syncWriteMode, _ bool,
+			batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 		) (int, int, int, int) {
 			assert.Len(t, batch, 1)
 			close(writeEntered)
@@ -499,7 +322,7 @@ func TestCollectAndBatchRetainsParseLeaseThroughWrite(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			engine.collectAndBatch(
-				t.Context(), results, 1, 1, nil, syncWriteDefault,
+				t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 			)
 			close(done)
 		}()
@@ -510,9 +333,9 @@ func TestCollectAndBatchRetainsParseLeaseThroughWrite(t *testing.T) {
 			require.FailNow(t, "collector did not enter write")
 		}
 
-		secondAcquired := make(chan *parseRetentionLease, 1)
+		secondAcquired := make(chan *sessionwrite.ParseRetentionLease, 1)
 		go func() {
-			second, acquireErr := budget.acquire(t.Context(), 1)
+			second, acquireErr := budget.Acquire(t.Context(), 1)
 			if acquireErr == nil {
 				secondAcquired <- second
 			}
@@ -541,10 +364,10 @@ func TestArchiveCollectorReleasesParseLeaseBeforeWrite(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name string
-		mode syncWriteMode
+		mode sessionwrite.Mode
 	}{
-		{name: "default-write", mode: syncWriteDefault},
-		{name: "bulk-write", mode: syncWriteBulk},
+		{name: "default-write", mode: sessionwrite.ModeDefault},
+		{name: "bulk-write", mode: sessionwrite.ModeBulk},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -554,9 +377,9 @@ func TestArchiveCollectorReleasesParseLeaseBeforeWrite(t *testing.T) {
 				t.Cleanup(engine.Close)
 				restore := engine.beginBulkRetentionPass()
 				t.Cleanup(restore)
-				budget := engine.retentionBudget()
-				lease, err := budget.acquire(
-					t.Context(), defaultBulkParseRetentionBytes,
+				budget := engine.writer.RetentionBudget()
+				lease, err := budget.Acquire(
+					t.Context(), sessionwrite.DefaultBulkParseRetentionBytes,
 				)
 				require.NoError(t, err)
 
@@ -568,7 +391,7 @@ func TestArchiveCollectorReleasesParseLeaseBeforeWrite(t *testing.T) {
 				}
 				t.Cleanup(releaseWrite)
 				engine.writeBatchOverride = func(
-					batch []pendingWrite, _ syncWriteMode, _ bool,
+					batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 				) (int, int, int, int) {
 					assert.Len(t, batch, 1)
 					close(writeEntered)
@@ -605,19 +428,19 @@ func TestArchiveCollectorReleasesParseLeaseBeforeWrite(t *testing.T) {
 				)
 				t.Cleanup(cancel)
 				acquired := make(chan struct {
-					next *parseRetentionLease
+					next *sessionwrite.ParseRetentionLease
 					err  error
 				}, 1)
 				go func() {
-					next, acquireErr := budget.acquire(acquireCtx, 1)
+					next, acquireErr := budget.Acquire(acquireCtx, 1)
 					acquired <- struct {
-						next *parseRetentionLease
+						next *sessionwrite.ParseRetentionLease
 						err  error
 					}{next: next, err: acquireErr}
 				}()
 				synctest.Wait()
 				var acquireResult struct {
-					next *parseRetentionLease
+					next *sessionwrite.ParseRetentionLease
 					err  error
 				}
 				select {
@@ -647,19 +470,19 @@ func TestBulkCollectorBoundsPendingParsedBytesBetweenWrites(t *testing.T) {
 	t.Parallel()
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	engine.bulkRetentionBudget = newBulkParseRetentionBudget(128 << 20)
-	engine.bulkRetentionBudget.pendingCapacity = 100 << 20
+	engine.bulkRetentionBudget = sessionwrite.NewBulkParseRetentionBudget(128 << 20)
+	engine.bulkRetentionBudget.PendingCapacity = 100 << 20
 	restore := engine.beginBulkRetentionPass()
 	t.Cleanup(restore)
-	budget := engine.retentionBudget()
+	budget := engine.writer.RetentionBudget()
 
 	const sourceBytes = 15 << 20
-	first, err := budget.acquire(t.Context(), sourceBytes)
+	first, err := budget.Acquire(t.Context(), sourceBytes)
 	require.NoError(t, err)
-	second, err := budget.acquire(t.Context(), sourceBytes)
+	second, err := budget.Acquire(t.Context(), sourceBytes)
 	require.NoError(t, err)
 	results := make(chan syncJob, 2)
-	for i, lease := range []*parseRetentionLease{first, second} {
+	for i, lease := range []*sessionwrite.ParseRetentionLease{first, second} {
 		results <- syncJob{
 			path:           fmt.Sprintf("/sessions/%d.jsonl", i),
 			retentionLease: lease,
@@ -672,13 +495,13 @@ func TestBulkCollectorBoundsPendingParsedBytesBetweenWrites(t *testing.T) {
 
 	var batchLengths []int
 	engine.writeBatchOverride = func(
-		batch []pendingWrite, _ syncWriteMode, _ bool,
+		batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 	) (int, int, int, int) {
 		batchLengths = append(batchLengths, len(batch))
 		return len(batch), 0, 0, 0
 	}
 	stats := engine.collectAndBatch(
-		t.Context(), results, 2, 2, nil, syncWriteBulk,
+		t.Context(), results, 2, 2, nil, sessionwrite.ModeBulk,
 	)
 
 	assert.Equal(t, []int{1, 1}, batchLengths)
@@ -707,7 +530,7 @@ func TestCollectAndBatchReportsSubagentRepairProgress(t *testing.T) {
 			assert.Equal(t, p.SessionsDone, current.SessionsDone)
 		}
 		details = append(details, p.Detail)
-	}, syncWriteBulk)
+	}, sessionwrite.ModeBulk)
 	assert.Zero(t, stats.Failed)
 	assert.Equal(t, [][2]int{{0, 501}, {250, 501}, {500, 501}, {501, 501}}, counts)
 	assert.Contains(t, details, "Finalizing sync: saving repaired subagent relationships")
@@ -717,22 +540,22 @@ func TestCollectAndBatchReportsFinalizingOnlyBeforeBulkTerminalFlush(t *testing.
 	t.Parallel()
 	tests := []struct {
 		name       string
-		mode       syncWriteMode
+		mode       sessionwrite.Mode
 		jobs       int
 		wantPhase  Phase
 		wantDetail string
 	}{
 		{
-			name: "bulk terminal flush", mode: syncWriteBulk, jobs: 1,
+			name: "bulk terminal flush", mode: sessionwrite.ModeBulk, jobs: 1,
 			wantPhase:  PhaseFinalizing,
 			wantDetail: "Finalizing sync: committing session writes",
 		},
 		{
-			name: "bulk mid-loop flush", mode: syncWriteBulk, jobs: batchSize,
+			name: "bulk mid-loop flush", mode: sessionwrite.ModeBulk, jobs: batchSize,
 			wantPhase: PhaseSyncing,
 		},
 		{
-			name: "default terminal flush", mode: syncWriteDefault, jobs: 1,
+			name: "default terminal flush", mode: sessionwrite.ModeDefault, jobs: 1,
 			wantPhase: PhaseSyncing,
 		},
 	}
@@ -745,7 +568,7 @@ func TestCollectAndBatchReportsFinalizingOnlyBeforeBulkTerminalFlush(t *testing.
 				writeEntered := make(chan struct{})
 				allowWrite := make(chan struct{})
 				engine.writeBatchOverride = func(
-					batch []pendingWrite, _ syncWriteMode, _ bool,
+					batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 				) (int, int, int, int) {
 					close(writeEntered)
 					<-allowWrite
@@ -806,19 +629,19 @@ func TestCollectAndBatchReportsOrderedBulkFinalization(t *testing.T) {
 		t.Cleanup(engine.Close)
 		restore := engine.beginBulkRetentionPass()
 		defer restore()
-		budget := engine.retentionBudget()
+		budget := engine.writer.RetentionBudget()
 		// Parsing a source arms the end-of-pass bulk memory scavenge.
-		lease, err := budget.acquire(t.Context(), parseRetentionScavengeThreshold)
+		lease, err := budget.Acquire(t.Context(), sessionwrite.ParseRetentionScavengeThreshold)
 		require.NoError(t, err)
 
 		scavengeEntered := make(chan struct{})
 		allowScavenge := make(chan struct{})
-		budget.scavenge = func() {
+		budget.Scavenge = func() {
 			close(scavengeEntered)
 			<-allowScavenge
 		}
 		engine.writeBatchOverride = func(
-			batch []pendingWrite, _ syncWriteMode, _ bool,
+			batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 		) (int, int, int, int) {
 			return len(batch), 0, 0, 0
 		}
@@ -835,7 +658,7 @@ func TestCollectAndBatchReportsOrderedBulkFinalization(t *testing.T) {
 		go func() {
 			engine.collectAndBatch(
 				t.Context(), results, 1, 1,
-				func(p Progress) { progress <- p }, syncWriteBulk,
+				func(p Progress) { progress <- p }, sessionwrite.ModeBulk,
 			)
 			close(done)
 		}()
@@ -888,8 +711,8 @@ func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
 		DiscardPendingWritesOnCancel: true,
 	})
 	t.Cleanup(engine.Close)
-	budget := newParseRetentionBudget(defaultParseRetentionBytes)
-	lease, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
+	budget := sessionwrite.NewParseRetentionBudget(sessionwrite.DefaultParseRetentionBytes)
+	lease, err := budget.Acquire(t.Context(), sessionwrite.DefaultParseRetentionBytes)
 	require.NoError(t, err)
 
 	results := make(chan syncJob, 2)
@@ -910,7 +733,7 @@ func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	writes := 0
 	engine.writeBatchOverride = func(
-		[]pendingWrite, syncWriteMode, bool,
+		[]sessionwrite.PendingWrite, sessionwrite.Mode, bool,
 	) (int, int, int, int) {
 		writes++
 		return 1, 0, 0, 0
@@ -918,7 +741,7 @@ func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
 
 	observed := 0
 	stats := engine.collectAndBatchWithOptions(
-		ctx, results, 2, 2, nil, syncWriteDefault,
+		ctx, results, 2, 2, nil, sessionwrite.ModeDefault,
 		collectAndBatchOptions{observeResult: func(syncJob) {
 			observed++
 			if observed == 2 {
@@ -929,7 +752,7 @@ func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
 
 	assert.True(t, stats.Aborted)
 	assert.Zero(t, writes, "cancellation must not flush parsed scratch rows")
-	next, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
+	next, err := budget.Acquire(t.Context(), sessionwrite.DefaultParseRetentionBytes)
 	require.NoError(t, err, "discarded parse data must release its retention lease")
 	next.Release()
 }
@@ -937,8 +760,8 @@ func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
 func TestDrainResultsReleasesParseLeases(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		budget := newParseRetentionBudget(defaultParseRetentionBytes)
-		lease, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
+		budget := sessionwrite.NewParseRetentionBudget(sessionwrite.DefaultParseRetentionBytes)
+		lease, err := budget.Acquire(t.Context(), sessionwrite.DefaultParseRetentionBytes)
 		require.NoError(t, err)
 		results := make(chan syncJob, 1)
 		results <- syncJob{retentionLease: lease}
@@ -948,7 +771,7 @@ func TestDrainResultsReleasesParseLeases(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		next, err := budget.acquire(ctx, defaultParseRetentionBytes)
+		next, err := budget.Acquire(ctx, sessionwrite.DefaultParseRetentionBytes)
 		require.NoError(t, err)
 		next.Release()
 	})
@@ -969,7 +792,7 @@ func TestCollectAndBatchPromotesClaudeSourceAfterShutdownCancellation(t *testing
 	t.Cleanup(engine.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	engine.writeBatchOverride = func(
-		batch []pendingWrite, _ syncWriteMode, _ bool,
+		batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 	) (int, int, int, int) {
 		cancel()
 		return len(batch), 0, 0, 0
@@ -985,7 +808,7 @@ func TestCollectAndBatchPromotesClaudeSourceAfterShutdownCancellation(t *testing
 	}
 	close(results)
 
-	engine.collectAndBatch(ctx, results, 1, 2, nil, syncWriteDefault)
+	engine.collectAndBatch(ctx, results, 1, 2, nil, sessionwrite.ModeDefault)
 
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), "root"))
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), "fork"))
@@ -996,8 +819,8 @@ func TestCollectAndBatchKeepsFanoutUnderOneLeaseUntilOneWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 		t.Cleanup(engine.Close)
-		budget := newParseRetentionBudget(defaultParseRetentionBytes)
-		lease, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
+		budget := sessionwrite.NewParseRetentionBudget(sessionwrite.DefaultParseRetentionBytes)
+		lease, err := budget.Acquire(t.Context(), sessionwrite.DefaultParseRetentionBytes)
 		require.NoError(t, err)
 
 		parsed := make([]parser.ParseResult, batchSize+1)
@@ -1008,7 +831,7 @@ func TestCollectAndBatchKeepsFanoutUnderOneLeaseUntilOneWrite(t *testing.T) {
 		}
 		var batchLengths []int
 		engine.writeBatchOverride = func(
-			batch []pendingWrite, _ syncWriteMode, _ bool,
+			batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 		) (int, int, int, int) {
 			batchLengths = append(batchLengths, len(batch))
 			return len(batch), 0, 0, 0
@@ -1022,14 +845,14 @@ func TestCollectAndBatchKeepsFanoutUnderOneLeaseUntilOneWrite(t *testing.T) {
 		close(results)
 
 		stats := engine.collectAndBatch(
-			t.Context(), results, 1, 1, nil, syncWriteDefault,
+			t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 		)
 
 		assert.Equal(t, []int{batchSize + 1}, batchLengths)
 		assert.Equal(t, batchSize+1, stats.Synced)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		next, err := budget.acquire(ctx, defaultParseRetentionBytes)
+		next, err := budget.Acquire(ctx, sessionwrite.DefaultParseRetentionBytes)
 		require.NoError(t, err)
 		next.Release()
 	})
@@ -1039,11 +862,11 @@ func TestStartWorkersKeepsBulkBatchingIndependentOfParseAdmission(t *testing.T) 
 	t.Parallel()
 	tests := []struct {
 		name       string
-		mode       syncWriteMode
+		mode       sessionwrite.Mode
 		wantWrites int
 	}{
-		{name: "default", mode: syncWriteDefault, wantWrites: 2},
-		{name: "bulk", mode: syncWriteBulk, wantWrites: 1},
+		{name: "default", mode: sessionwrite.ModeDefault, wantWrites: 2},
+		{name: "bulk", mode: sessionwrite.ModeBulk, wantWrites: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1071,14 +894,14 @@ func TestStartWorkersKeepsBulkBatchingIndependentOfParseAdmission(t *testing.T) 
 					},
 				})
 				t.Cleanup(engine.Close)
-				if tt.mode == syncWriteBulk {
+				if tt.mode == sessionwrite.ModeBulk {
 					restore := engine.beginBulkRetentionPass()
 					t.Cleanup(restore)
 				}
-				engine.workerCountOverride = 2
+				engine.writer.WorkerCountOverride = 2
 				var writes int
 				engine.writeBatchOverride = func(
-					batch []pendingWrite, _ syncWriteMode, _ bool,
+					batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 				) (int, int, int, int) {
 					writes++
 					return len(batch), 0, 0, 0
@@ -1141,11 +964,11 @@ func TestStartWorkersCancellationReleasesAdmissionWaiters(t *testing.T) {
 			},
 		})
 		t.Cleanup(engine.Close)
-		engine.workerCountOverride = 2
-		budget := newParseRetentionBudget(defaultParseRetentionBytes)
-		engine.parseRetentionBudget = budget
+		engine.writer.WorkerCountOverride = 2
+		budget := sessionwrite.NewParseRetentionBudget(sessionwrite.DefaultParseRetentionBytes)
+		engine.writer.ParseRetentionBudget = budget
 
-		holder, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
+		holder, err := budget.Acquire(t.Context(), sessionwrite.DefaultParseRetentionBytes)
 		require.NoError(t, err)
 		files := make([]parser.DiscoveredFile, 2)
 		for i := range files {
@@ -1166,7 +989,7 @@ func TestStartWorkersCancellationReleasesAdmissionWaiters(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		results := engine.startWorkers(ctx, files)
 		synctest.Wait()
-		assert.True(t, budget.underPressure(),
+		assert.True(t, budget.UnderPressure(),
 			"workers must reach the admission wait before cancellation")
 		cancel()
 		synctest.Wait()
@@ -1177,7 +1000,7 @@ func TestStartWorkersCancellationReleasesAdmissionWaiters(t *testing.T) {
 			job.releaseRetention()
 		}
 		holder.Release()
-		next, err := budget.acquire(t.Context(), defaultParseRetentionBytes)
+		next, err := budget.Acquire(t.Context(), sessionwrite.DefaultParseRetentionBytes)
 		require.NoError(t, err, "canceled waiters must not leak weighted capacity")
 		next.Release()
 	})
@@ -1217,13 +1040,13 @@ func TestBulkAdmissionAdmitsWorkerPoolForSQLiteContainerMembers(t *testing.T) {
 	t.Parallel()
 	engine, files, _ := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 	synctest.Test(t, func(t *testing.T) {
-		budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
+		budget := sessionwrite.NewBulkParseRetentionBudget(sessionwrite.DefaultBulkParseRetentionBytes)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 
 		admitted := 0
-		for i := range maxWorkers {
-			lease, err := budget.acquire(
+		for i := range sessionwrite.MaxWorkers {
+			lease, err := budget.Acquire(
 				ctx, engine.parseRetentionSourceBytes(files[i]),
 			)
 			if err != nil {
@@ -1232,7 +1055,7 @@ func TestBulkAdmissionAdmitsWorkerPoolForSQLiteContainerMembers(t *testing.T) {
 			admitted++
 			t.Cleanup(lease.Release)
 		}
-		assert.Equal(t, maxWorkers, admitted,
+		assert.Equal(t, sessionwrite.MaxWorkers, admitted,
 			"members of one shared SQLite container must not serialize bulk admission")
 	})
 }
@@ -1255,7 +1078,7 @@ func TestParseRetentionChargesContainerMemberItsShare(t *testing.T) {
 func TestParseRetentionFloorsContainerMemberShareAboveZero(t *testing.T) {
 	t.Parallel()
 	// A container smaller than its membership divides to zero, which
-	// retainedBytes reads as an unknown source and charges the whole budget:
+	// RetainedBytes reads as an unknown source and charges the whole budget:
 	// the exact fault per-member sizing removes. The floor is what prevents it,
 	// so pin it with a fixture the share test's 64 MiB container cannot reach.
 	engine, files, _ := newSQLiteContainerMemberFixture(t, 32, 64)
@@ -1264,16 +1087,16 @@ func TestParseRetentionFloorsContainerMemberShareAboveZero(t *testing.T) {
 	assert.Equal(t, int64(1), charged,
 		"a member share must floor at one byte, never divide to zero")
 
-	budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
-	assert.Equal(t, parseRetentionFixedBytes+parseRetentionMultiplier, budget.weight(charged),
+	budget := sessionwrite.NewBulkParseRetentionBudget(sessionwrite.DefaultBulkParseRetentionBytes)
+	assert.Equal(t, sessionwrite.ParseRetentionFixedBytes+sessionwrite.ParseRetentionMultiplier, budget.Weight(charged),
 		"the floored share must weigh as a known small source")
-	assert.Equal(t, defaultBulkParseRetentionBytes, budget.weight(0),
+	assert.Equal(t, sessionwrite.DefaultBulkParseRetentionBytes, budget.Weight(0),
 		"a zero estimate would instead charge the whole admission capacity")
 
-	first, err := budget.acquire(t.Context(), charged)
+	first, err := budget.Acquire(t.Context(), charged)
 	require.NoError(t, err)
 	defer first.Release()
-	second, err := budget.acquire(t.Context(), charged)
+	second, err := budget.Acquire(t.Context(), charged)
 	require.NoError(t, err,
 		"a floored member share must not hold the budget exclusively")
 	second.Release()
@@ -1288,7 +1111,7 @@ func TestParseRetentionKeepsDaemonScavengeForLargeNonMembers(t *testing.T) {
 	engine, files, dbPath := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 
 	memberBytes := engine.parseRetentionSourceBytes(files[0])
-	assert.Less(t, memberBytes, parseRetentionScavengeThreshold,
+	assert.Less(t, memberBytes, sessionwrite.ParseRetentionScavengeThreshold,
 		"a member share below the threshold is what narrows daemon scavenging")
 
 	plainPath := filepath.Join(filepath.Dir(dbPath), "large.jsonl")
@@ -1298,12 +1121,12 @@ func TestParseRetentionKeepsDaemonScavengeForLargeNonMembers(t *testing.T) {
 	require.NoError(t, handle.Close())
 	plain := parser.DiscoveredFile{Path: plainPath, Agent: parser.AgentClaude}
 
-	daemon := newParseRetentionBudget(defaultParseRetentionBytes)
-	daemon.scavenge = func() {}
-	lease, err := daemon.acquire(t.Context(), engine.parseRetentionSourceBytes(plain))
+	daemon := sessionwrite.NewParseRetentionBudget(sessionwrite.DefaultParseRetentionBytes)
+	daemon.Scavenge = func() {}
+	lease, err := daemon.Acquire(t.Context(), engine.parseRetentionSourceBytes(plain))
 	require.NoError(t, err)
 	defer lease.Release()
-	assert.True(t, daemon.scavengePending.Load(),
+	assert.True(t, daemon.ScavengePending.Load(),
 		"a large non-member source must still mark a daemon scavenge")
 }
 
@@ -1322,16 +1145,16 @@ func TestParseRetentionKeepsWholeFileSourceExclusive(t *testing.T) {
 		"a plain source must keep its whole-file size")
 
 	synctest.Test(t, func(t *testing.T) {
-		budget := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
-		assert.Equal(t, defaultBulkParseRetentionBytes, budget.weight(sourceBytes))
+		budget := sessionwrite.NewBulkParseRetentionBudget(sessionwrite.DefaultBulkParseRetentionBytes)
+		assert.Equal(t, sessionwrite.DefaultBulkParseRetentionBytes, budget.Weight(sourceBytes))
 
-		first, acquireErr := budget.acquire(t.Context(), sourceBytes)
+		first, acquireErr := budget.Acquire(t.Context(), sourceBytes)
 		require.NoError(t, acquireErr)
 		t.Cleanup(first.Release)
 
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
-		_, acquireErr = budget.acquire(ctx, sourceBytes)
+		_, acquireErr = budget.Acquire(ctx, sourceBytes)
 		assert.ErrorIs(t, acquireErr, context.DeadlineExceeded,
 			"a second whole-file source must still block on the bulk budget")
 	})
@@ -1573,47 +1396,19 @@ func TestParseRetentionFallsBackToContainerSizeWithoutPass(t *testing.T) {
 		"a pass tracking no membership must keep the whole-container size")
 }
 
-func TestParseRetentionBudgetAdmissionWeights(t *testing.T) {
-	t.Parallel()
-	bulk := newBulkParseRetentionBudget(defaultBulkParseRetentionBytes)
-	daemon := newParseRetentionBudget(defaultParseRetentionBytes)
-	for _, tc := range []struct {
-		name         string
-		budget       *parseRetentionBudget
-		sourceBytes  int64
-		wantWeight   int64
-		wantRetained int64
-	}{
-		{"bulk_one_byte", bulk, 1, 65540, 65540},
-		{"bulk_six_mib", bulk, 6291456, 25231360, 25231360},
-		{"bulk_below_clamp", bulk, 67092479, 268435452, 268435452},
-		{"bulk_at_clamp", bulk, 67092480, 268435456, 268435456},
-		{"bulk_saturated", bulk, 134217728, 268435456, 268435456},
-		{"bulk_unknown", bulk, 0, 268435456, 268435456},
-		{"bulk_negative", bulk, -1, 268435456, 268435456},
-		{"daemon_sixty_four_mib", daemon, 67108864, 67108864, 67108864},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.wantWeight, tc.budget.weight(tc.sourceBytes))
-			assert.Equal(t, tc.wantRetained, tc.budget.retainedBytes(tc.sourceBytes))
-		})
-	}
-}
-
 func TestCollectAndBatchFlushesUnderestimatedParsedPayload(t *testing.T) {
-	prevPending := bulkPendingRetentionBytes
-	bulkPendingRetentionBytes = 4 << 20
-	t.Cleanup(func() { bulkPendingRetentionBytes = prevPending })
+	prevPending := sessionwrite.BulkPendingRetentionBytes
+	sessionwrite.BulkPendingRetentionBytes = 4 << 20
+	t.Cleanup(func() { sessionwrite.BulkPendingRetentionBytes = prevPending })
 
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	budget := newBulkParseRetentionBudget(8 << 20)
+	budget := sessionwrite.NewBulkParseRetentionBudget(8 << 20)
 	engine.bulkRetentionBudget = budget
-	engine.activeRetention.Store(budget)
+	engine.writer.ActiveRetention.Store(budget)
 
 	var batchSizes []int
-	engine.writeBatchOverride = func(pending []pendingWrite, _ syncWriteMode, _ bool) (int, int, int, int) {
+	engine.writeBatchOverride = func(pending []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool) (int, int, int, int) {
 		batchSizes = append(batchSizes, len(pending))
 		return len(pending), 0, 0, 0
 	}
@@ -1622,7 +1417,7 @@ func TestCollectAndBatchFlushesUnderestimatedParsedPayload(t *testing.T) {
 	bigRaw := `"` + strings.Repeat("x", 1500<<10) + `"`
 	results := make(chan syncJob, jobCount)
 	for i := range jobCount {
-		lease, err := budget.acquire(t.Context(), 1024) // severely underestimated source size
+		lease, err := budget.Acquire(t.Context(), 1024) // severely underestimated source size
 		require.NoError(t, err)
 		results <- syncJob{
 			agent:          parser.AgentClaude,
@@ -1641,7 +1436,7 @@ func TestCollectAndBatchFlushesUnderestimatedParsedPayload(t *testing.T) {
 	close(results)
 
 	stats := engine.collectAndBatchWithOptions(
-		t.Context(), results, jobCount, jobCount, nil, syncWriteBulk, collectAndBatchOptions{},
+		t.Context(), results, jobCount, jobCount, nil, sessionwrite.ModeBulk, collectAndBatchOptions{},
 	)
 	assert.Equal(t, jobCount, stats.Synced)
 	assert.GreaterOrEqual(t, len(batchSizes), 3,
@@ -1656,18 +1451,18 @@ func TestWriteBatchBulkBoundsRestoredPersistedToolResults(t *testing.T) {
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 
-	prevPending := bulkPendingRetentionBytes
-	bulkPendingRetentionBytes = 2 << 20 // writeBatchBytesLimit = 1 MiB
-	t.Cleanup(func() { bulkPendingRetentionBytes = prevPending })
-	budget := newBulkParseRetentionBudget(4 << 20)
+	prevPending := sessionwrite.BulkPendingRetentionBytes
+	sessionwrite.BulkPendingRetentionBytes = 2 << 20 // writeBatchBytesLimit = 1 MiB
+	t.Cleanup(func() { sessionwrite.BulkPendingRetentionBytes = prevPending })
+	budget := sessionwrite.NewBulkParseRetentionBudget(4 << 20)
 	engine.bulkRetentionBudget = budget
-	engine.activeRetention.Store(budget)
+	engine.writer.ActiveRetention.Store(budget)
 
 	const sessionCount = 4
 	restoredText := strings.Repeat("archived tool output line\n", 22000) // ~572 KiB per session
 	ts := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 
-	batch := make([]pendingWrite, 0, sessionCount)
+	batch := make([]sessionwrite.PendingWrite, 0, sessionCount)
 	for i := range sessionCount {
 		sid := fmt.Sprintf("restored-%d", i)
 		path := filepath.Join(t.TempDir(), sid+".jsonl")
@@ -1701,12 +1496,12 @@ func TestWriteBatchBulkBoundsRestoredPersistedToolResults(t *testing.T) {
 				Timestamp: ts.Add(time.Second).Format(time.RFC3339Nano),
 			},
 		}))
-		batch = append(batch, pendingWrite{
-			sess: parser.ParsedSession{
+		batch = append(batch, sessionwrite.PendingWrite{
+			Sess: parser.ParsedSession{
 				ID: sid, Project: "proj", Machine: "local", Agent: parser.AgentClaude,
 				File: parser.FileInfo{Path: path, Size: 512, Mtime: ts.UnixNano()},
 			},
-			msgs: []parser.ParsedMessage{
+			Msgs: []parser.ParsedMessage{
 				{
 					Ordinal: 0, Role: parser.RoleAssistant, Content: "[Bash]", HasToolUse: true, Timestamp: ts,
 					ToolCalls: []parser.ParsedToolCall{{ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash"}},
@@ -1722,15 +1517,15 @@ func TestWriteBatchBulkBoundsRestoredPersistedToolResults(t *testing.T) {
 					}},
 				},
 			},
-			forceReplace: true,
+			ForceReplace: true,
 		})
 	}
 
-	outcome := engine.writeBatchBulkWithOutcomeContext(t.Context(), batch, true)
-	require.NoError(t, outcome.err)
-	assert.Equal(t, sessionCount, outcome.writtenSessions)
-	assert.Zero(t, outcome.failedSessions)
-	assert.GreaterOrEqual(t, engine.phaseStats.Batches.Load(), int64(2),
+	outcome := engine.writer.WriteBatchBulkWithOutcomeContext(t.Context(), batch, true)
+	require.NoError(t, outcome.Err)
+	assert.Equal(t, sessionCount, outcome.WrittenSessions)
+	assert.Zero(t, outcome.FailedSessions)
+	assert.GreaterOrEqual(t, engine.writer.PhaseStats.Batches.Load(), int64(2),
 		"restored persisted tool results must flush in bounded chunks instead of one huge batch")
 
 	for i := range sessionCount {
@@ -1761,7 +1556,7 @@ func TestBulkSyncLogsPeriodicProgress(t *testing.T) {
 	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
 
-	// Full/startup sync runs with syncWriteDefault under the bulk retention pass.
+	// Full/startup sync runs with ModeDefault under the bulk retention pass.
 	finishBulk := engine.beginBulkRetentionPass()
 	results := make(chan syncJob, 3)
 	for i := range 3 {
@@ -1774,7 +1569,7 @@ func TestBulkSyncLogsPeriodicProgress(t *testing.T) {
 	close(results)
 
 	stats := engine.collectAndBatchWithOptions(
-		t.Context(), results, 3, 3, nil, syncWriteDefault,
+		t.Context(), results, 3, 3, nil, sessionwrite.ModeDefault,
 		collectAndBatchOptions{observeResult: func(syncJob) {
 			now = now.Add(15 * time.Second)
 		}},
@@ -1790,7 +1585,7 @@ func TestBulkSyncLogsPeriodicProgress(t *testing.T) {
 	single <- syncJob{agent: parser.AgentClaude, path: "/sessions/watch.jsonl", skip: true}
 	close(single)
 	engine.collectAndBatchWithOptions(
-		t.Context(), single, 1, 1, nil, syncWriteDefault,
+		t.Context(), single, 1, 1, nil, sessionwrite.ModeDefault,
 		collectAndBatchOptions{observeResult: func(syncJob) {
 			now = now.Add(60 * time.Second)
 		}},
@@ -1803,9 +1598,9 @@ func TestIncompleteStartupSyncPreservesCommittedBatchesOnRestart(t *testing.T) {
 	proj := filepath.Join(root, "proj")
 	require.NoError(t, os.MkdirAll(proj, 0o755))
 	// The pass is canceled when its first session commits. By then the
-	// workers and their result queue can hold at most maxWorkers*3 more
+	// workers and their result queue can hold at most MaxWorkers*3 more
 	// sessions, so a larger archive always leaves some unparsed.
-	const sessions = maxWorkers * 6
+	const sessions = sessionwrite.MaxWorkers * 6
 	for i := range sessions {
 		path := filepath.Join(proj, fmt.Sprintf("sess-%d.jsonl", i))
 		content := testjsonl.NewSessionBuilder().
@@ -1829,9 +1624,9 @@ func TestIncompleteStartupSyncPreservesCommittedBatchesOnRestart(t *testing.T) {
 
 	// Run a first pass that commits one session per batch and cancels after the
 	// first committed batch, simulating an interrupted startup pass.
-	prevPending := bulkPendingRetentionBytes
-	bulkPendingRetentionBytes = 1024 // force flush after each session
-	t.Cleanup(func() { bulkPendingRetentionBytes = prevPending })
+	prevPending := sessionwrite.BulkPendingRetentionBytes
+	sessionwrite.BulkPendingRetentionBytes = 1024 // force flush after each session
+	t.Cleanup(func() { sessionwrite.BulkPendingRetentionBytes = prevPending })
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -1858,7 +1653,7 @@ func TestIncompleteStartupSyncPreservesCommittedBatchesOnRestart(t *testing.T) {
 
 	// A fresh engine (simulating daemon restart) must skip the already-committed
 	// sessions and sync only the remaining ones, then clear scoped_upgrade_pending.
-	bulkPendingRetentionBytes = prevPending
+	sessionwrite.BulkPendingRetentionBytes = prevPending
 	restartedEngine := NewEngine(t.Context(), database, EngineConfig{
 		Machine:   "local",
 		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},

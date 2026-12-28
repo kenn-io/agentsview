@@ -52,7 +52,7 @@ func TestStalledCLISummaryDoesNotBlockEditorSync(t *testing.T) {
 	}, Machine: "host-a"})
 	t.Cleanup(e.Close)
 	started, release := make(chan struct{}), make(chan struct{})
-	factories := e.sources().providerFactories
+	factories := e.writer.Sources().ProviderFactories
 	factories[parser.AgentAntigravityCLI] = summaryScanFactory{factories[parser.AgentAntigravityCLI], func() { close(started); <-release }}
 	done := make(chan SyncStats, 1)
 	go func() { done <- e.SyncAll(t.Context(), nil) }()
@@ -538,7 +538,7 @@ func TestLateListingRequiresFreshPass(t *testing.T) {
 	e, release, calls := newStalledDiscoveryEngine(t)
 	var added atomic.Bool
 	root := "s3://bucket/remote-box/raw/claude"
-	e.sources().providerFactories[parser.AgentClaude] = growingDiscoveryFactory{s3ParseDiffProviderFactory{uri: root + "/proj/session.jsonl"}, release, calls, &added}
+	e.writer.Sources().ProviderFactories[parser.AgentClaude] = growingDiscoveryFactory{s3ParseDiffProviderFactory{uri: root + "/proj/session.jsonl"}, release, calls, &added}
 	require.Len(t, runDiscoveryPass(t, e).failures, 1)
 	added.Store(true)
 	close(release)
@@ -621,7 +621,7 @@ func TestSyncAllRecoversStalledProvider(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	var calls atomic.Int32
-	factories := e.sources().providerFactories
+	factories := e.writer.Sources().ProviderFactories
 	factories[parser.AgentClaude] = blockingFactory{factories[parser.AgentClaude], release, &calls}
 	first := e.SyncAll(t.Context(), nil)
 	require.Equal(t, 1, first.providerFailures)

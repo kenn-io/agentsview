@@ -309,9 +309,9 @@ func BenchmarkCodexLateToolOutputDebouncedBurst(b *testing.B) {
 
 	// Stretch the debounce window so the flush timer cannot fire inside
 	// the timed loop (same rationale as BenchmarkSyncPathsIncrementalAppend).
-	engine.signalSched.mu.Lock()
-	engine.signalSched.interval = time.Hour
-	engine.signalSched.mu.Unlock()
+	engine.writer.SignalSched.Mu.Lock()
+	engine.writer.SignalSched.Interval = time.Hour
+	engine.writer.SignalSched.Mu.Unlock()
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(b, err)

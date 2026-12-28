@@ -9,6 +9,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestValidateProviderOutcome_FreebuffException(t *testing.T) {
@@ -115,7 +116,7 @@ func TestProviderResultAdmissionKeepsIdentityOfDroppedMembers(t *testing.T) {
 	}
 	newAdmission := func() *providerResultAdmission {
 		return &providerResultAdmission{
-			engine:      &Engine{db: database},
+			engine:      &Engine{writer: sessionwrite.Writer{DB: database}},
 			ctx:         t.Context(),
 			def:         parser.AgentDef{Type: semanticTestAgent, IDPrefix: "semantic:"},
 			file:        parser.DiscoveredFile{Agent: semanticTestAgent, Path: path},

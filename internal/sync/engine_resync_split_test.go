@@ -355,7 +355,7 @@ func TestResyncSignalRecomputeFailureKeepsOriginalArchive(t *testing.T) {
 	session, err := database.GetSessionFull(t.Context(), "orphan")
 	require.NoError(t, err)
 	assert.Zero(t, session.QualitySignalVersion)
-	assert.Equal(t, database, e.db)
+	assert.Equal(t, database, e.writer.DB)
 	requireOriginalArchiveServes(t, e, database)
 }
 
@@ -372,7 +372,7 @@ func TestResyncQueuedHierarchyRepairMarksFrictionStale(t *testing.T) {
 	require.NoError(t, database.ReplaceSessionMessages(ctx, "resync-child", []db.Message{{
 		SessionID: "resync-child", Ordinal: 0, Role: "user", Content: "run the task",
 	}}))
-	_, err := e.recomputeFrictionFromDatabase(ctx, e.db, "resync-child")
+	_, err := e.recomputeFrictionFromDatabase(ctx, e.writer.DB, "resync-child")
 	require.NoError(t, err)
 	require.NoError(t, database.QueueSubagentParentCleanupRepairs(
 		ctx, []string{"resync-child"},

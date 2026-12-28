@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -34,7 +35,7 @@ func TestProcessS3SessionNamespacesIDsBySourceMachine(t *testing.T) {
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -46,10 +47,10 @@ func TestProcessS3SessionNamespacesIDsBySourceMachine(t *testing.T) {
 	require.NoError(t, res.err)
 	require.Len(t, res.results, 1)
 
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: res.results[0].Session,
-		msgs: res.results[0].Messages,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: res.results[0].Session,
+		Msgs: res.results[0].Messages,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -57,7 +58,7 @@ func TestProcessS3SessionNamespacesIDsBySourceMachine(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Equal(t, "laptop", sess.Machine)
-	assert.Equal(t, path, derefString(sess.FilePath))
+	assert.Equal(t, path, sessionwrite.DerefString(sess.FilePath))
 	raw, err := database.GetSessionFull(t.Context(), "shared-id")
 	require.NoError(t, err)
 	assert.Nil(t, raw)
@@ -81,7 +82,7 @@ func TestProcessS3CodexNamespacesIDsBySourceMachine(t *testing.T) {
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentCodex,
 		Path:        path,
@@ -93,10 +94,10 @@ func TestProcessS3CodexNamespacesIDsBySourceMachine(t *testing.T) {
 	require.NoError(t, res.err)
 	require.Len(t, res.results, 1)
 
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: res.results[0].Session,
-		msgs: res.results[0].Messages,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: res.results[0].Session,
+		Msgs: res.results[0].Messages,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -104,7 +105,7 @@ func TestProcessS3CodexNamespacesIDsBySourceMachine(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, sess)
 	assert.Equal(t, "laptop", sess.Machine)
-	assert.Equal(t, path, derefString(sess.FilePath))
+	assert.Equal(t, path, sessionwrite.DerefString(sess.FilePath))
 	raw, err := database.GetSessionFull(t.Context(), "codex:abc")
 	require.NoError(t, err)
 	assert.Nil(t, raw)
@@ -133,7 +134,7 @@ func TestProcessS3UnknownOriginOmitsStartFolder(t *testing.T) {
 				}
 				return io.NopCloser(strings.NewReader(tt.content)), nil
 			}
-			e := &Engine{db: database, machine: "central"}
+			e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 			res := e.processFile(t.Context(), parser.DiscoveredFile{Agent: tt.agent, Path: tt.path, Project: "project", Machine: tt.machine, SourceSize: int64(len(tt.content)), SourceMtime: time.Now().UnixNano()})
 			t.Cleanup(res.releaseStaged)
 			require.NoError(t, res.err)
@@ -171,7 +172,7 @@ func TestProcessS3CursorNamespacesIDsBySourceMachine(t *testing.T) {
 		return providers.S3ProviderFor(agent)
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentCursor,
 		Path:        path,
@@ -184,10 +185,10 @@ func TestProcessS3CursorNamespacesIDsBySourceMachine(t *testing.T) {
 	require.Len(t, res.results, 1)
 	assert.Equal(t, 1, providerLookups)
 
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: res.results[0].Session,
-		msgs: res.results[0].Messages,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: res.results[0].Session,
+		Msgs: res.results[0].Messages,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -196,9 +197,9 @@ func TestProcessS3CursorNamespacesIDsBySourceMachine(t *testing.T) {
 	require.NotNil(t, sess)
 	assert.Equal(t, "laptop", sess.Machine)
 	assert.Equal(t, "cursor", sess.Agent)
-	assert.Equal(t, path, derefString(sess.FilePath))
-	assert.Equal(t, objectMtime.Format(time.RFC3339Nano), derefString(sess.StartedAt))
-	assert.Equal(t, objectMtime.Format(time.RFC3339Nano), derefString(sess.EndedAt))
+	assert.Equal(t, path, sessionwrite.DerefString(sess.FilePath))
+	assert.Equal(t, objectMtime.Format(time.RFC3339Nano), sessionwrite.DerefString(sess.StartedAt))
+	assert.Equal(t, objectMtime.Format(time.RFC3339Nano), sessionwrite.DerefString(sess.EndedAt))
 	raw, err := database.GetSessionFull(t.Context(), "cursor:shared-id")
 	require.NoError(t, err)
 	assert.Nil(t, raw)
@@ -232,7 +233,7 @@ func TestProcessS3CursorForceParseBypassesUnchangedSourceShortcut(t *testing.T) 
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentCursor,
 		Path:        path,
@@ -253,7 +254,7 @@ func TestProcessS3CursorForceParseBypassesUnchangedSourceShortcut(t *testing.T) 
 
 func TestProcessFileS3UnsupportedAgent(t *testing.T) {
 	t.Parallel()
-	e := &Engine{db: openTestDB(t), machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentGrok,
 		Path:        "s3://bucket/laptop/raw/grok/proj/sess.jsonl",
@@ -338,7 +339,7 @@ func TestProcessS3CodexForkRetriesUntilParentAvailable(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	file := parser.DiscoveredFile{
 		Agent: parser.AgentCodex, Path: childPath, Machine: "laptop",
 		SourceSize: int64(len(child)), SourceMtime: mtime,
@@ -351,12 +352,12 @@ func TestProcessS3CodexForkRetriesUntilParentAvailable(t *testing.T) {
 		"Codex-format S3 retry results must remain visible to completion gates")
 	require.Len(t, first.results[0].Messages, 4)
 	fullChildID := "laptop~codex:" + childID
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess:         first.results[0].Session,
-		msgs:         first.results[0].Messages,
-		needsRetry:   first.needsRetryForSession(fullChildID),
-		forceReplace: first.forceReplace,
-	}}, syncWriteDefault, first.forceReplace)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess:         first.results[0].Session,
+		Msgs:         first.results[0].Messages,
+		NeedsRetry:   first.needsRetryForSession(fullChildID),
+		ForceReplace: first.forceReplace,
+	}}, sessionwrite.ModeDefault, first.forceReplace)
 	require.Equal(t, 1, written)
 	require.Zero(t, failed)
 	assert.Less(t, database.GetSessionDataVersion(t.Context(), fullChildID), db.CurrentDataVersion())
@@ -371,12 +372,12 @@ func TestProcessS3CodexForkRetriesUntilParentAvailable(t *testing.T) {
 	require.Len(t, second.results[0].Messages, 2)
 	assert.Equal(t, "child task", second.results[0].Messages[0].Content)
 	assert.Equal(t, 500, second.results[0].Messages[1].OutputTokens)
-	written, _, failed, _ = e.writeBatch([]pendingWrite{{
-		sess:         second.results[0].Session,
-		msgs:         second.results[0].Messages,
-		needsRetry:   second.needsRetryForSession(fullChildID),
-		forceReplace: second.forceReplace,
-	}}, syncWriteDefault, second.forceReplace)
+	written, _, failed, _ = e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess:         second.results[0].Session,
+		Msgs:         second.results[0].Messages,
+		NeedsRetry:   second.needsRetryForSession(fullChildID),
+		ForceReplace: second.forceReplace,
+	}}, sessionwrite.ModeDefault, second.forceReplace)
 	require.Equal(t, 1, written)
 	require.Zero(t, failed)
 	assert.Equal(t, db.CurrentDataVersion(), database.GetSessionDataVersion(t.Context(), fullChildID))
@@ -450,7 +451,7 @@ func TestProcessS3CodexForkOfRevertedThreadSkipsReplayedPageTurns(t *testing.T) 
 				}
 				return io.NopCloser(strings.NewReader(content)), nil
 			}
-			e := &Engine{db: openTestDB(t), machine: "central"}
+			e := &Engine{writer: sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
 			res := e.processFile(t.Context(), parser.DiscoveredFile{
 				Agent: parser.AgentCodex, Path: childPath, Machine: "laptop",
 				SourceSize: int64(len(objects[childPath])), SourceMtime: 1,
@@ -532,7 +533,7 @@ func TestProcessS3CodexForkDownloadsUsageBaseAncestor(t *testing.T) {
 				}
 				return io.NopCloser(strings.NewReader(content)), nil
 			}
-			e := &Engine{db: openTestDB(t), machine: "central"}
+			e := &Engine{writer: sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
 			res := e.processFile(t.Context(), parser.DiscoveredFile{
 				Agent: parser.AgentCodex, Path: path(childID), Machine: "laptop",
 				SourceSize: int64(len(objects[path(childID)])), SourceMtime: 1,
@@ -577,7 +578,7 @@ func TestProcessS3CodexUsesSessionIndex(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentCodex,
 		Path:        path,
@@ -612,10 +613,10 @@ func TestProcessS3CodexChangedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 		Project:     "repo",
 		Machine:     "laptop",
 		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(int64(len(content))),
-		FileMtime:   int64Ptr(mtime),
-		FileHash:    strPtr("s3:fingerprint:rollout"),
+		FilePath:    sessionwrite.StrPtr(path),
+		FileSize:    sessionwrite.Int64Ptr(int64(len(content))),
+		FileMtime:   sessionwrite.Int64Ptr(mtime),
+		FileHash:    sessionwrite.StrPtr("s3:fingerprint:rollout"),
 		SessionName: &oldTitle,
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
@@ -651,7 +652,7 @@ func TestProcessS3CodexChangedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 	}
 
 	logs := captureCompressedRolloutLog(t)
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:             parser.AgentCodex,
 		Path:              path,
@@ -708,11 +709,11 @@ func TestProcessS3CodexStoredSkipCachesSessionIndex(t *testing.T) {
 			Project:     "repo",
 			Machine:     "laptop",
 			Agent:       "codex",
-			FilePath:    strPtr(seed.path),
-			FileSize:    int64Ptr(seed.size),
-			FileMtime:   int64Ptr(mtime),
-			FileHash:    strPtr(seed.hash),
-			SessionName: strPtr(seed.title),
+			FilePath:    sessionwrite.StrPtr(seed.path),
+			FileSize:    sessionwrite.Int64Ptr(seed.size),
+			FileMtime:   sessionwrite.Int64Ptr(mtime),
+			FileHash:    sessionwrite.StrPtr(seed.hash),
+			SessionName: sessionwrite.StrPtr(seed.title),
 		}))
 		require.NoError(t, database.SetSessionDataVersion(t.Context(),
 			seed.id, db.CurrentDataVersion(),
@@ -742,7 +743,7 @@ func TestProcessS3CodexStoredSkipCachesSessionIndex(t *testing.T) {
 		return io.NopCloser(strings.NewReader(index)), nil
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	for _, file := range []parser.DiscoveredFile{
 		{
 			Agent:             parser.AgentCodex,
@@ -789,11 +790,11 @@ func TestProcessS3CodexClearedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 		Project:     "repo",
 		Machine:     "laptop",
 		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(int64(len(content))),
-		FileMtime:   int64Ptr(mtime),
-		FileHash:    strPtr("s3:fingerprint:rollout"),
-		SessionName: strPtr("Old title"),
+		FilePath:    sessionwrite.StrPtr(path),
+		FileSize:    sessionwrite.Int64Ptr(int64(len(content))),
+		FileMtime:   sessionwrite.Int64Ptr(mtime),
+		FileHash:    sessionwrite.StrPtr("s3:fingerprint:rollout"),
+		SessionName: sessionwrite.StrPtr("Old title"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"laptop~codex:"+uuid, db.CurrentDataVersion(),
@@ -827,7 +828,7 @@ func TestProcessS3CodexClearedSessionIndexTitleBypassesStoredSkip(t *testing.T) 
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:             parser.AgentCodex,
 		Path:              path,
@@ -863,11 +864,11 @@ func TestProcessS3CodexMissingSessionIndexUsesStoredSkip(t *testing.T) {
 		Project:     "repo",
 		Machine:     "laptop",
 		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(int64(len(content))),
-		FileMtime:   int64Ptr(mtime),
-		FileHash:    strPtr("s3:fingerprint:rollout"),
-		SessionName: strPtr("Old title"),
+		FilePath:    sessionwrite.StrPtr(path),
+		FileSize:    sessionwrite.Int64Ptr(int64(len(content))),
+		FileMtime:   sessionwrite.Int64Ptr(mtime),
+		FileHash:    sessionwrite.StrPtr("s3:fingerprint:rollout"),
+		SessionName: sessionwrite.StrPtr("Old title"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"laptop~codex:"+uuid, db.CurrentDataVersion(),
@@ -896,7 +897,7 @@ func TestProcessS3CodexMissingSessionIndexUsesStoredSkip(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:             parser.AgentCodex,
 		Path:              path,
@@ -940,7 +941,7 @@ func TestProcessS3ClaudeSubagentPreservesParentLayout(t *testing.T) {
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -952,10 +953,10 @@ func TestProcessS3ClaudeSubagentPreservesParentLayout(t *testing.T) {
 	require.NoError(t, res.err)
 	require.Len(t, res.results, 1)
 
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: res.results[0].Session,
-		msgs: res.results[0].Messages,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: res.results[0].Session,
+		Msgs: res.results[0].Messages,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -965,7 +966,7 @@ func TestProcessS3ClaudeSubagentPreservesParentLayout(t *testing.T) {
 	require.NotNil(t, sess.ParentSessionID)
 	assert.Equal(t, "laptop~parent-sess", *sess.ParentSessionID)
 	assert.Equal(t, "subagent", sess.RelationshipType)
-	assert.Equal(t, path, derefString(sess.FilePath))
+	assert.Equal(t, path, sessionwrite.DerefString(sess.FilePath))
 }
 
 // TestSyncClaudeS3SubagentTranscriptsContextPreservesStoredParentNamespace
@@ -1034,7 +1035,7 @@ func TestSyncClaudeS3SubagentTranscriptsContextPreservesStoredParentNamespace(
 		"the child preserves the stored parent's machine namespace")
 	require.NotNil(t, child.ParentSessionID)
 	assert.Equal(t, "laptop~parent-uuid", *child.ParentSessionID)
-	assert.Equal(t, childPath, derefString(child.FilePath))
+	assert.Equal(t, childPath, sessionwrite.DerefString(child.FilePath))
 	rawChild, err := database.GetSessionFull(
 		t.Context(), "agent-worker1")
 	require.NoError(t, err)
@@ -1093,7 +1094,7 @@ func TestSyncArchivedS3IcodemateParentPreservesChildAgentAndIDNamespace(
 		Project:  "project",
 		Machine:  "laptop",
 		Agent:    "icodemate",
-		FilePath: strPtr(parentPath),
+		FilePath: sessionwrite.StrPtr(parentPath),
 	}))
 	require.NoError(t, database.BaselineActiveSessionSourceOwnerships(
 		t.Context(), []db.SessionSourceOwnership{{
@@ -1176,10 +1177,10 @@ func TestSyncClaudeS3SubagentTranscriptsEmitsSessionsForForkTombstone(
 		Agent:            "claude",
 		ParentSessionID:  &replayID,
 		RelationshipType: "fork",
-		FilePath:         strPtr(childPath),
-		FileSize:         int64Ptr(int64(len(content))),
-		FileMtime:        int64Ptr(mtime.UnixNano()),
-		FileHash:         strPtr("s3-meta:agent-replay"),
+		FilePath:         sessionwrite.StrPtr(childPath),
+		FileSize:         sessionwrite.Int64Ptr(int64(len(content))),
+		FileMtime:        sessionwrite.Int64Ptr(mtime.UnixNano()),
+		FileHash:         sessionwrite.StrPtr("s3-meta:agent-replay"),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(), staleID, 0))
 	require.NoError(t, database.BaselineActiveSessionSourceOwnerships(
@@ -1300,7 +1301,7 @@ func TestProcessS3CodexRevertPageIsItsOwnSession(t *testing.T) {
 		}
 		return io.NopCloser(strings.NewReader(content)), nil
 	}
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	var ids []string
 	for _, uri := range uris {
 		res := e.processFile(t.Context(), parser.DiscoveredFile{
@@ -1310,9 +1311,9 @@ func TestProcessS3CodexRevertPageIsItsOwnSession(t *testing.T) {
 		t.Cleanup(res.releaseStaged)
 		require.NoError(t, res.err)
 		require.Len(t, res.results, 1)
-		written, _, failed, _ := e.writeBatch([]pendingWrite{{
-			sess: res.results[0].Session, msgs: res.results[0].Messages,
-		}}, syncWriteDefault, false)
+		written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+			Sess: res.results[0].Session, Msgs: res.results[0].Messages,
+		}}, sessionwrite.ModeDefault, false)
 		require.Equal(t, 1, written)
 		require.Zero(t, failed)
 		ids = append(ids, res.results[0].Session.ID)
@@ -1351,10 +1352,10 @@ func TestProcessS3CodexRevertPageUsesThreadIndexTitle(t *testing.T) {
 		Project:     "project",
 		Machine:     "laptop",
 		Agent:       "codex",
-		FilePath:    strPtr(path),
-		FileSize:    int64Ptr(int64(len(content))),
-		FileMtime:   int64Ptr(mtime),
-		FileHash:    strPtr("s3:fingerprint:page"),
+		FilePath:    sessionwrite.StrPtr(path),
+		FileSize:    sessionwrite.Int64Ptr(int64(len(content))),
+		FileMtime:   sessionwrite.Int64Ptr(mtime),
+		FileHash:    sessionwrite.StrPtr("s3:fingerprint:page"),
 		SessionName: &oldTitle,
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(), storedID, db.CurrentDataVersion()))
@@ -1387,7 +1388,7 @@ func TestProcessS3CodexRevertPageUsesThreadIndexTitle(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:             parser.AgentCodex,
 		Path:              path,

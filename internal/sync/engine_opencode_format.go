@@ -10,10 +10,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser/opencode"
 )
 
-func isOpenCodeFormatStorageAgent(agent parser.AgentType) bool {
-	return ingest.IsOpenCodeFormatStorageAgent(agent)
-}
-
 func openCodeFormatDBName(agent parser.AgentType) string {
 	return ingest.OpenCodeFormatDBName(agent)
 }

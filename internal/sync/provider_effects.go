@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // validateProviderOutcome rejects a provider parse outcome whose sessions,
@@ -102,7 +103,7 @@ func (a *providerResultAdmission) admit(r parser.ParseResultOutcome) error {
 		return err
 	}
 	if a.codexIdentities {
-		prepareCodexResultIdentities(r.Result.Messages, nil)
+		sessionwrite.PrepareCodexResultIdentities(r.Result.Messages, nil)
 	}
 	one := []parser.ParseResultOutcome{r}
 	applyProviderFingerprintFileInfo(a.file.Agent, a.fingerprint, one)

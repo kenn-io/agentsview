@@ -35,7 +35,7 @@ func TestCodexForkRetainsSummaryWithoutOutput(t *testing.T) {
 					messages[0].ToolCalls[0].ResultContentLength = len(output)
 					require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, messages))
 					if blocked {
-						e.blockedResultCategories = map[string]bool{"Bash": true}
+						e.writer.BlockedResultCategories = map[string]bool{"Bash": true}
 					}
 					if callState != "kept" {
 						require.NoError(t, os.WriteFile(cp, []byte(meta), 0o600))

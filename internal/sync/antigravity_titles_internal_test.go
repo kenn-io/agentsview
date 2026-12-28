@@ -17,13 +17,14 @@ import (
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
 type antigravityTitleQuerySpy struct {
 	db.Store
-	reader  sessionWriteIdentityReader
+	reader  sessionwrite.SessionWriteIdentityReader
 	queries [][]string
 }
 
@@ -42,7 +43,7 @@ func TestAntigravityUnrelatedChangedPathSkipsUnchangedStoreQueries(t *testing.T)
 	t.Cleanup(engine.Close)
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
 	spy := &antigravityTitleQuerySpy{Store: archive, reader: archive}
-	engine.archiveStore = spy
+	engine.writer.ArchiveStore = spy
 	engine.deferredNativeTitles = make(map[string]*string)
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{store}))
 	require.Equal(t, [][]string{{"antigravity:" + dbtest.AntigravityTitleID}}, spy.queries)
@@ -65,7 +66,7 @@ func TestAntigravityFramelessWALEventsDoNotRereadStore(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{transcript}))
 	spy := &antigravityTitleQuerySpy{Store: archive, reader: archive}
-	engine.archiveStore = spy
+	engine.writer.ArchiveStore = spy
 	engine.deferredNativeTitles = make(map[string]*string)
 	for _, size := range []int{0, 32} {
 		require.NoError(t, os.WriteFile(store+"-wal", make([]byte, size), 0o600))
@@ -103,7 +104,7 @@ func TestAntigravityCLIFramelessWALEventsDoNotRereadStore(t *testing.T) {
 	t.Cleanup(engine.Close)
 	require.NoError(t, engine.SyncPathsContext(t.Context(), []string{dbPath}))
 	spy := &antigravityTitleQuerySpy{Store: archive, reader: archive}
-	engine.archiveStore = spy
+	engine.writer.ArchiveStore = spy
 	engine.deferredNativeTitles = make(map[string]*string)
 	for _, size := range []int{0, 32} {
 		require.NoError(t, os.WriteFile(store+"-wal", make([]byte, size), 0o600))
@@ -179,7 +180,7 @@ func TestNativeTitleFailureDoesNotRetryOtherAgents(t *testing.T) {
 					require.NoError(t, err)
 				}
 				spy := &antigravityTitleQuerySpy{Store: archive, reader: archive}
-				engine.archiveStore = spy
+				engine.writer.ArchiveStore = spy
 				engine.deferredNativeTitles = make(map[string]*string)
 				calls := make(chan filewatch.WatchBatch, 2)
 				switch mode {

@@ -86,7 +86,7 @@ func TestCodexForkImportedResultOccurrences(t *testing.T) {
 				e := NewEngine(t.Context(), d, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}}, Machine: "fixture", IDPrefix: "fixture~", DisableFilesystemProjectDiscovery: true, StagedCodexParseMinBytes: stage, ToolResultImages: config.ToolResultImagesDrop, BlockedResultCategories: []string{"Bash"}})
 				t.Cleanup(e.Close)
 				if current == "idless" {
-					e.blockedResultCategories = nil
+					e.writer.BlockedResultCategories = nil
 					prefix = meta
 				}
 				require.NoError(t, os.WriteFile(cp, []byte(prefix), 0o600))
@@ -156,7 +156,7 @@ func TestCodexForkNativeResultIdentity(t *testing.T) {
 			rebuilt := e.ResyncAll(t.Context(), nil)
 			require.True(t, rebuilt.ArchiveRebuilt)
 			require.Zero(t, rebuilt.Failed)
-			e.blockedResultCategories = map[string]bool{"Bash": true}
+			e.writer.BlockedResultCategories = map[string]bool{"Bash": true}
 			require.NoError(t, os.WriteFile(cp, []byte(prefix), 0o600))
 			for retry := range 3 {
 				if retry == 1 {

@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -36,8 +37,8 @@ const antigravityCLITestSchema = `
 // antigravity-cli sessions from the minimal test schema above. That schema is
 // not the recognized agy baseline, so its fingerprint maps to an "agy-schema:"
 // source_version and the decode-confidence rule flags it as low confidence.
-func agyCLIUnknownSchemaAnomaly(n int) sync.AnomalyStats {
-	return sync.AnomalyStats{
+func agyCLIUnknownSchemaAnomaly(n int) sessionwrite.AnomalyStats {
+	return sessionwrite.AnomalyStats{
 		UnknownSchemaSessionsByAgent: map[string]int{"antigravity-cli": n},
 		UnknownSchemaSessionsTotal:   n,
 	}

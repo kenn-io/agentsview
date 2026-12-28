@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestClassifyOnePath_OpenHands(t *testing.T) {
@@ -35,15 +36,17 @@ func TestClassifyOnePath_OpenHands(t *testing.T) {
 	))
 
 	eng := withTestSources(&Engine{
-		db: openTestDB(t),
+		writer: sessionwrite.Writer{
+			DB: openTestDB(t),
+		},
 		providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentOpenHands: parser.ProviderMigrationProviderAuthoritative,
 		},
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+	}, &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentOpenHands: {root},
 		},
-		providerFactories: providerFactoryMap(providers.Factories()),
+		ProviderFactories: sessionwrite.ProviderFactoryMap(providers.Factories()),
 	})
 
 	tests := []struct {

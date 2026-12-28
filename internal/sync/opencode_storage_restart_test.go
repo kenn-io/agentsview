@@ -59,7 +59,7 @@ func TestOpenCodeStorageStatTrustAfterRestart(t *testing.T) {
 	engine := NewEngine(t.Context(), archive, cfg)
 	t.Cleanup(engine.Close)
 	calls := &atomic.Int64{}
-	factories := engine.sources().providerFactories
+	factories := engine.writer.Sources().ProviderFactories
 	factories[parser.AgentOpenCode] = storageCountingFactory{factories[parser.AgentOpenCode], calls}
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, 1, calls.Load())
@@ -151,7 +151,7 @@ func checkOpenCodeStorageRestartSkipsUnchangedPeers(t *testing.T, count int) int
 	t.Cleanup(engine.Close)
 	engine.SetSoleArchiveWriter(true)
 	calls := &atomic.Int64{}
-	factories := engine.sources().providerFactories
+	factories := engine.writer.Sources().ProviderFactories
 	factories[parser.AgentOpenCode] = storageCountingFactory{factories[parser.AgentOpenCode], calls}
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Synced)
 	require.EqualValues(t, count, calls.Load())
@@ -257,7 +257,7 @@ func TestOpenCodeStorageTrashedStaleRow(t *testing.T) {
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
 	calls := &atomic.Int64{}
-	factories := engine.sources().providerFactories
+	factories := engine.writer.Sources().ProviderFactories
 	factories[parser.AgentOpenCode] = storageCountingFactory{factories[parser.AgentOpenCode], calls}
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	require.NoError(t, archive.SoftDeleteSession(t.Context(), "opencode:ses"))

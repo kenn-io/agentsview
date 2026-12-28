@@ -135,7 +135,7 @@ func TestStoredSourceRankUsesPhysicalPathsWhenAvailable(t *testing.T) {
 			engine := &Engine{}
 			storedPath := stored
 			if tc.remote {
-				engine.pathRewriter = func(string) string { return "host:/sessions/duplicate.jsonl" }
+				engine.writer.PathRewriter = func(string) string { return "host:/sessions/duplicate.jsonl" }
 				storedPath = "host:/sessions/duplicate.jsonl"
 			}
 			calls := 0

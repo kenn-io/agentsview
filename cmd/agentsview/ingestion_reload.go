@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const ingestionWaitBudget = 2 * time.Second
@@ -1032,8 +1033,8 @@ func startupCatchupRetry(err error) error {
 	return startupCatchupRetryError{cause: err, retry: retry}
 }
 
-func engineSourceConfig(cfg config.Config) agentsync.SourceConfig {
-	return agentsync.SourceConfig{
+func engineSourceConfig(cfg config.Config) sessionwrite.SourceConfig {
+	return sessionwrite.SourceConfig{
 		AgentDirs:        cfg.AgentDirs,
 		SourceMachines:   cfg.SourceMachines,
 		SourceIdentities: cfg.SourceIdentities,

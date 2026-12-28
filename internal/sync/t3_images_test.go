@@ -12,11 +12,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/assets"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/t3code/t3test"
 	"go.kenn.io/agentsview/internal/testjsonl"
-	"go.kenn.io/agentsview/internal/timeutil"
 )
 
 func TestT3PromptImages(t *testing.T) {
@@ -38,7 +37,7 @@ func TestT3PromptImages(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), large, 0o600))
 	require.NoError(t, os.Symlink("good.png", filepath.Join(dir, "link.png")))
 	line := func(path string) string { return `[Attached image "screenshot.png" is saved at: ` + path + `]` }
-	e := &Engine{db: openTestDB(t), t3StatePath: state, machine: "local"}
+	e := &Engine{writer: sessionwrite.Writer{DB: openTestDB(t), T3StatePath: state, Machine: "local"}}
 	sess := parser.ParsedSession{ID: id, Agent: parser.AgentClaude, Machine: "local"}
 	for _, tc := range []struct {
 		name, path          string
@@ -65,7 +64,7 @@ func TestT3PromptImages(t *testing.T) {
 				msg.Images = []parser.MessageImage{{Reference: "inline"}}
 			}
 			messages := []parser.ParsedMessage{msg}
-			e.captureT3Images(t.Context(), tc.session, messages)
+			e.writer.CaptureT3Images(t.Context(), tc.session, messages)
 			assert.Equal(t, tc.wantImage, len(messages[0].Images) > 0)
 			assert.Equal(t, tc.wantLine, strings.Contains(messages[0].Content, text))
 		})
@@ -74,34 +73,34 @@ func TestT3PromptImages(t *testing.T) {
 		pathLine := `[Attached image "diagram "draft".png" is saved at: ` + filepath.Join(dir, "good.png") + `]`
 		dialogue := "Look\n\n" + pathLine
 		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: dialogue, DialogueText: &dialogue}}
-		e.captureT3Images(t.Context(), sess, messages)
+		e.writer.CaptureT3Images(t.Context(), sess, messages)
 		assert.Equal(t, "Look", *messages[0].DialogueText)
 		assert.True(t, strings.HasSuffix(messages[0].Content, "\n\nLook"))
 	})
 	t.Run("system message", func(t *testing.T) {
 		content := line(filepath.Join(dir, "good.png"))
 		messages := []parser.ParsedMessage{{Role: parser.RoleUser, IsSystem: true, Content: content}}
-		e.captureT3Images(t.Context(), sess, messages)
+		e.writer.CaptureT3Images(t.Context(), sess, messages)
 		assert.Equal(t, content, messages[0].Content)
 	})
 	t.Run("inline copy suppresses path", func(t *testing.T) {
 		content := line(filepath.Join(dir, "good.png"))
 		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: "![image](asset://existing.png)\n\n" + content, Images: []parser.MessageImage{{Reference: "asset://existing.png", Body: []byte("different")}}}}
-		e.captureT3Images(t.Context(), sess, messages)
+		e.writer.CaptureT3Images(t.Context(), sess, messages)
 		assert.NotContains(t, messages[0].Content, content)
 		assert.Len(t, messages[0].Images, 1)
 	})
 	t.Run("partial inline keeps paths", func(t *testing.T) {
 		content := line(filepath.Join(dir, "good.png")) + "\n" + line(filepath.Join(dir, "missing.png"))
 		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: content, Images: []parser.MessageImage{{Reference: "inline"}}}}
-		e.captureT3Images(t.Context(), sess, messages)
+		e.writer.CaptureT3Images(t.Context(), sess, messages)
 		assert.Equal(t, content, messages[0].Content)
 	})
 	t.Run("prefixed engine keeps paths", func(t *testing.T) {
 		content := line(filepath.Join(dir, "good.png"))
 		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: content}}
-		remote := &Engine{t3StatePath: state, idPrefix: "remote~"}
-		remote.captureT3Images(t.Context(), sess, messages)
+		remote := &Engine{writer: sessionwrite.Writer{T3StatePath: state, IDPrefix: "remote~"}}
+		remote.writer.CaptureT3Images(t.Context(), sess, messages)
 		assert.Equal(t, content, messages[0].Content)
 	})
 	t.Run("full and incremental sync", func(t *testing.T) {
@@ -119,7 +118,7 @@ func TestT3PromptImages(t *testing.T) {
 		d.SetAssetsDir(t.TempDir())
 		engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
 		t.Cleanup(engine.Close)
-		engine.t3StatePath = state
+		engine.writer.T3StatePath = state
 		result := engine.SyncAll(t.Context(), nil)
 		require.Zero(t, result.Failed)
 		msgs := messageContents(t, d, id)
@@ -138,16 +137,6 @@ func TestT3PromptImages(t *testing.T) {
 		assert.Contains(t, msgs[1], "asset://")
 		assert.NotContains(t, msgs[1], "is saved at")
 	})
-}
-
-func TestT3PromptImagesResyncAmbiguousMatch(t *testing.T) {
-	t.Parallel()
-	msg := parser.ParsedMessage{Role: parser.RoleUser, SourceUUID: "same", Content: "Look\n[Attached image \"image.png\" is saved at: /attachments/image.png]"}
-	saved := db.Message{Role: string(parser.RoleUser), SourceUUID: "same", Timestamp: timeutil.Format(msg.Timestamp), Content: "![image](data:image/png;base64,AAEC)\n\nLook"}
-	match, _ := matchingT3Message([]db.Message{saved}, msg)
-	require.NotNil(t, match)
-	match, _ = matchingT3Message([]db.Message{saved, saved}, msg)
-	assert.Nil(t, match)
 }
 
 func TestT3PromptImagesSurviveResync(t *testing.T) {
@@ -172,7 +161,7 @@ func TestT3PromptImagesSurviveResync(t *testing.T) {
 			d.SetAssetsDir(t.TempDir())
 			engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
 			t.Cleanup(engine.Close)
-			engine.t3StatePath = state
+			engine.writer.T3StatePath = state
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 			before := messageContents(t, d, id)
 			require.Len(t, before, 1)
@@ -182,7 +171,7 @@ func TestT3PromptImagesSurviveResync(t *testing.T) {
 				require.NoError(t, os.Remove(state))
 			}
 			if scenario == "folder moved" {
-				engine.t3StatePath = filepath.Join(t.TempDir(), "statev2.sqlite")
+				engine.writer.T3StatePath = filepath.Join(t.TempDir(), "statev2.sqlite")
 			}
 			require.Zero(t, engine.ResyncAll(t.Context(), nil).Failed)
 			after := messageContents(t, d, id)
@@ -235,7 +224,7 @@ func TestT3PromptImagesResyncRecovery(t *testing.T) {
 			d.SetAssetsDir(assets)
 			engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
 			t.Cleanup(engine.Close)
-			engine.t3StatePath = state
+			engine.writer.T3StatePath = state
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 			before := messageContents(t, d, id)
 			require.Len(t, before, 1)
@@ -295,7 +284,7 @@ func TestT3PromptImagesResyncPartialAndIdentity(t *testing.T) {
 			d.SetAssetsDir(t.TempDir())
 			engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
 			t.Cleanup(engine.Close)
-			engine.t3StatePath = state
+			engine.writer.T3StatePath = state
 			require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 			before := messageContents(t, d, id)
 			require.Len(t, before, 1)
@@ -344,7 +333,7 @@ func TestT3PromptImagesResyncPreservesSavedImageWhenOthersAppear(t *testing.T) {
 	d.SetAssetsDir(t.TempDir())
 	engine := NewEngine(t.Context(), d, EngineConfig{Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}})
 	t.Cleanup(engine.Close)
-	engine.t3StatePath = state
+	engine.writer.T3StatePath = state
 	require.Zero(t, engine.SyncAll(t.Context(), nil).Failed)
 	before := messageContents(t, d, id)
 	require.Len(t, before, 1)

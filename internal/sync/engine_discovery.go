@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/visualstudio"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func dedupeDiscoveredFiles(
@@ -58,7 +59,7 @@ func dedupeDiscoveredFilesByPreference(
 }
 
 func discoveredFileKey(file parser.DiscoveredFile) string {
-	if isCodexFormatAgent(file.Agent) {
+	if sessionwrite.IsCodexFormatAgent(file.Agent) {
 		if id := parser.CodexSessionUUIDFromFilename(filepath.Base(file.Path)); id != "" {
 			return string(file.Agent) + "\x00" +
 				discoveredFileIDPrefix(file) + "\x00" + id
@@ -68,7 +69,7 @@ func discoveredFileKey(file parser.DiscoveredFile) string {
 }
 
 func discoveredFileIDPrefix(file parser.DiscoveredFile) string {
-	if isS3SourcePath(file.Path) {
+	if sessionwrite.IsS3SourcePath(file.Path) {
 		return s3SessionIDPrefix(file.Machine)
 	}
 	return ""
@@ -77,7 +78,7 @@ func discoveredFileIDPrefix(file parser.DiscoveredFile) string {
 func preferDiscoveredFile(
 	candidate, current parser.DiscoveredFile,
 ) bool {
-	if candidate.Agent == current.Agent && isCodexFormatAgent(candidate.Agent) {
+	if candidate.Agent == current.Agent && sessionwrite.IsCodexFormatAgent(candidate.Agent) {
 		if candidate.Agent == parser.AgentCodex && candidate.ProviderSource != nil && current.ProviderSource != nil {
 			if preferred, compared := codex.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
 				return preferred
@@ -139,8 +140,8 @@ func (e *Engine) discoverProviderSources(
 	var failures []providerDiscoveryFailure
 	var permDenials []providerPermissionDenial
 
-	agents := make([]parser.AgentType, 0, len(e.sources().providerFactories))
-	for agent := range e.sources().providerFactories {
+	agents := make([]parser.AgentType, 0, len(e.writer.Sources().ProviderFactories))
+	for agent := range e.writer.Sources().ProviderFactories {
 		agents = append(agents, agent)
 	}
 	slices.SortFunc(agents, func(a, b parser.AgentType) int {
@@ -156,7 +157,7 @@ func (e *Engine) discoverProviderSources(
 		if !scope.matchesAgent(agentType) {
 			continue
 		}
-		roots := e.sources().agentDirs[agentType]
+		roots := e.writer.Sources().AgentDirs[agentType]
 		if len(roots) == 0 {
 			continue
 		}
@@ -169,7 +170,7 @@ func (e *Engine) discoverProviderSources(
 		if len(filteredRoots) == 0 {
 			continue
 		}
-		factory, ok := e.sources().providerFactories[agentType]
+		factory, ok := e.writer.Sources().ProviderFactories[agentType]
 		if !ok || factory == nil {
 			continue
 		}
@@ -186,14 +187,14 @@ func (e *Engine) discoverProviderSources(
 			continue
 		}
 		cfg := parser.ProviderConfig{
-			Roots: providerRoots, Machine: e.machine,
-			SourceMachines: e.sources().sourceMachines[agentType], PathRewriter: e.pathRewriter,
+			Roots: providerRoots, Machine: e.writer.Machine,
+			SourceMachines: e.writer.Sources().SourceMachines[agentType], PathRewriter: e.writer.PathRewriter,
 		}
 		var plan discoveryPlan
 		if agentType == parser.AgentKiro && scope != nil {
 			plan.scope = scope.roots
 		}
-		if !e.forceParse && slices.Contains(openCodeFamilySQLiteAgents, agentType) {
+		if !e.writer.ForceParse && slices.Contains(openCodeFamilySQLiteAgents, agentType) {
 			plan.capture = func() map[string]parser.SQLiteContainerState {
 				states := make(map[string]parser.SQLiteContainerState)
 				captureAgentSQLiteContainerStates(agentType, providerRoots, nil, states)
@@ -288,7 +289,7 @@ func (e *Engine) discoverProviderSources(
 				ProviderSource:  &sourceCopy,
 				ProviderProcess: true,
 			}
-			if !isS3SourcePath(sourcePath) {
+			if !sessionwrite.IsS3SourcePath(sourcePath) {
 				discovered.Machine = e.machineForProviderSource(
 					agent, source, sourcePath,
 				)
@@ -373,7 +374,7 @@ func (e *Engine) visualStudioCopilotMissingVS2026PollSources(
 		watchRoots = roots
 	}
 	for _, watchRoot := range watchRoots {
-		hints, err := e.db.ListStoredSourcePathHintsContext(ctx,
+		hints, err := e.writer.DB.ListStoredSourcePathHintsContext(ctx,
 			string(parser.AgentVSCopilot), []db.StoredSourcePathHintScope{{Path: watchRoot}},
 		)
 		if err != nil {

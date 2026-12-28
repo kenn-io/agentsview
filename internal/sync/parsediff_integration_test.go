@@ -1418,7 +1418,7 @@ func claudeAppendedAssistantLine(text, ts string) string {
 
 // appendClaudeLineAndSyncIncremental appends one raw JSONL line to a
 // Claude session source and drives a real incremental sync of it,
-// exercising the production incremental-append path (writeIncremental ->
+// exercising the production incremental-append path (WriteIncremental ->
 // WriteSessionIncremental) that sets last_write_incremental. Using the
 // real write path rather than a mutateDB-simulated flag is the point of
 // these tests: it proves the detection signal is wired end to end.
@@ -2299,7 +2299,7 @@ func TestParseDiffHermesSharedStateDBNotMaskedAsRaced(t *testing.T) {
 
 // TestParseDiffEngineRefusesWrites proves sub-item (4): the report-only
 // engine NewDiffEngine returns must refuse the write entrypoints
-// (SyncAll/ResyncAll and friends) so a forceParse engine can never be
+// (SyncAll/ResyncAll and friends) so a ForceParse engine can never be
 // driven into rewriting the archive. The refusal is a no-op (zero stats,
 // nil error) and persists nothing.
 func TestParseDiffEngineRefusesWrites(t *testing.T) {
@@ -2351,7 +2351,7 @@ func TestParseDiffEngineRefusesWrites(t *testing.T) {
 	assert.Empty(t, all,
 		"refused writes must not persist any session rows")
 
-	// The real sync engine (forceParse off) still syncs the same source,
+	// The real sync engine (ForceParse off) still syncs the same source,
 	// proving the guard is scoped to report-only engines only.
 	runSyncAndAssert(t, env.engine, sync.SyncStats{
 		TotalSessions: 1, Synced: 1,

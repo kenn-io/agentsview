@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const (
@@ -234,10 +235,10 @@ func TestMusePersonalIndexRefreshesOnlyChangedSession(t *testing.T) {
 			require.Zero(t, stats.Failed)
 			require.Equal(t, 2, stats.Synced)
 			written := 0
-			engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
+			engine.writeBatchOverride = func(batch []sessionwrite.PendingWrite, mode sessionwrite.Mode, force bool) (int, int, int, int) {
 				written += len(batch)
-				out := engine.writeBatchWithOutcomeContext(t.Context(), batch, mode, force)
-				return out.writtenSessions, out.writtenMessages, out.failedSessions, out.cwdFiltered
+				out := engine.writer.WriteBatchContext(t.Context(), batch, mode, force)
+				return out.WrittenSessions, out.WrittenMessages, out.FailedSessions, out.CwdFiltered
 			}
 			sibling, err := database.GetMessages(t.Context(), "muse-personal:"+secondID, 0, 100, true)
 			require.NoError(t, err)

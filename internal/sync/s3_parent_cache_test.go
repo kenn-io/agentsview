@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -84,7 +85,7 @@ func TestStartWorkersDownloadsSharedS3CodexParentOnce(t *testing.T) {
 	}
 	fetches := countS3Fetches(t, objects)
 
-	e := &Engine{db: openTestDB(t), machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
 	firstMessages := make(map[string]string)
 	for job := range e.startWorkers(t.Context(), files) {
 		require.NoError(t, job.err)
@@ -295,7 +296,7 @@ func TestS3CodexParentCacheRefetchesGrownParent(t *testing.T) {
 
 	ctx, closeCache := withS3CodexParentCache(t.Context())
 	t.Cleanup(closeCache)
-	e := &Engine{db: openTestDB(t), machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: openTestDB(t), Machine: "central"}}
 	assert.Equal(t, "child task "+firstChildID, firstMessage(ctx, e, firstChildID))
 
 	// The parent keeps running and is uploaded again before a later child,

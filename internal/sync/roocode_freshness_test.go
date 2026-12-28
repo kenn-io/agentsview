@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // TestRooCodeFreshBeforeFingerprintUsesCompositeStat pins the
@@ -44,16 +45,16 @@ func TestRooCodeFreshBeforeFingerprintUsesCompositeStat(t *testing.T) {
 		Project:   "test",
 		Machine:   "local",
 		Agent:     "roocode",
-		FilePath:  strPtr(historyPath),
-		FileSize:  int64Ptr(compositeSize),
-		FileMtime: int64Ptr(compositeMtime),
+		FilePath:  sessionwrite.StrPtr(historyPath),
+		FileSize:  sessionwrite.Int64Ptr(compositeSize),
+		FileMtime: sessionwrite.Int64Ptr(compositeMtime),
 	}
 	require.NoError(t, database.UpsertSession(t.Context(), sess))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		sess.ID, db.CurrentDataVersion(),
 	))
 
-	engine := &Engine{db: database, machine: "local"}
+	engine := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "local"}}
 	source := parser.SourceRef{DisplayPath: historyPath}
 	file := parser.DiscoveredFile{
 		Agent: parser.AgentRooCode,

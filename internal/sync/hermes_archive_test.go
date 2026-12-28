@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/hermes"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/parsertest/hermesfixture"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // hermesArchiveAggregateFileInfo mirrors the legacy engine helper
@@ -303,13 +304,13 @@ func TestProcessFileHermesArchiveSkipCacheUsesAggregateMtime(t *testing.T) {
 	})
 	require.NoError(t, initial.err)
 	require.NotEmpty(t, initial.results)
-	pending := make([]pendingWrite, 0, len(initial.results))
+	pending := make([]sessionwrite.PendingWrite, 0, len(initial.results))
 	for _, result := range initial.results {
-		pending = append(pending, pendingWrite{
-			sess: result.Session, msgs: result.Messages,
+		pending = append(pending, sessionwrite.PendingWrite{
+			Sess: result.Session, Msgs: result.Messages,
 		})
 	}
-	_, _, failed, _ := engine.writeBatch(pending, syncWriteDefault, true)
+	_, _, failed, _ := engine.writer.WriteBatch(pending, sessionwrite.ModeDefault, true)
 	require.Zero(t, failed)
 	engine.InjectSkipCache(map[string]int64{
 		providerProcessCacheKeyWithHash(
@@ -370,15 +371,15 @@ func TestProcessFileHermesArchivePersistsAggregateFingerprint(t *testing.T) {
 		assert.Equal(t, wantMtime, result.Session.File.Mtime)
 	}
 
-	pending := make([]pendingWrite, 0, len(res.results))
+	pending := make([]sessionwrite.PendingWrite, 0, len(res.results))
 	for _, result := range res.results {
-		pending = append(pending, pendingWrite{
-			sess:        result.Session,
-			msgs:        result.Messages,
-			usageEvents: result.UsageEvents,
+		pending = append(pending, sessionwrite.PendingWrite{
+			Sess:        result.Session,
+			Msgs:        result.Messages,
+			UsageEvents: result.UsageEvents,
 		})
 	}
-	written, _, failed, _ := engine.writeBatch(pending, syncWriteDefault, true)
+	written, _, failed, _ := engine.writer.WriteBatch(pending, sessionwrite.ModeDefault, true)
 	require.Equal(t, 0, failed)
 	require.NotZero(t, written)
 
@@ -1553,9 +1554,9 @@ func TestHermesMemberDiscoveryMigratesLegacyArchivePaths(t *testing.T) {
 	require.NoError(t, legacy.err)
 	require.Len(t, legacy.results, 1)
 	result := legacy.results[0]
-	written, _, failed, _ := engine.writeBatch([]pendingWrite{{
-		sess: result.Session, msgs: result.Messages, usageEvents: result.UsageEvents,
-	}}, syncWriteDefault, true)
+	written, _, failed, _ := engine.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: result.Session, Msgs: result.Messages, UsageEvents: result.UsageEvents,
+	}}, sessionwrite.ModeDefault, true)
 	require.Equal(t, 1, written)
 	require.Zero(t, failed)
 	require.Equal(t, stateDB, database.GetSessionFilePath(t.Context(), "hermes:child"))
@@ -1608,11 +1609,11 @@ func TestHermesSingleSessionRefreshDoesNotUnmigrateLegacySibling(t *testing.T) {
 			legacy := engine.processFile(t.Context(), parser.DiscoveredFile{Path: stateDB, Agent: agent})
 			require.NoError(t, legacy.err)
 			require.Len(t, legacy.results, 2)
-			writes := make([]pendingWrite, len(legacy.results))
+			writes := make([]sessionwrite.PendingWrite, len(legacy.results))
 			for i, result := range legacy.results {
-				writes[i] = pendingWrite{sess: result.Session, msgs: result.Messages, usageEvents: result.UsageEvents}
+				writes[i] = sessionwrite.PendingWrite{Sess: result.Session, Msgs: result.Messages, UsageEvents: result.UsageEvents}
 			}
-			written, _, failed, _ := engine.writeBatch(writes, syncWriteDefault, true)
+			written, _, failed, _ := engine.writer.WriteBatch(writes, sessionwrite.ModeDefault, true)
 			require.Equal(t, len(legacy.results), written)
 			require.Zero(t, failed)
 			childID := string(agent) + ":child"
@@ -1677,11 +1678,11 @@ func TestHermesSingleSessionRefreshOfDeletedLegacySessionIsNoOp(t *testing.T) {
 			legacy := engine.processFile(t.Context(), parser.DiscoveredFile{Path: stateDB, Agent: agent})
 			require.NoError(t, legacy.err)
 			require.Len(t, legacy.results, 2)
-			writes := make([]pendingWrite, len(legacy.results))
+			writes := make([]sessionwrite.PendingWrite, len(legacy.results))
 			for i, result := range legacy.results {
-				writes[i] = pendingWrite{sess: result.Session, msgs: result.Messages, usageEvents: result.UsageEvents}
+				writes[i] = sessionwrite.PendingWrite{Sess: result.Session, Msgs: result.Messages, UsageEvents: result.UsageEvents}
 			}
-			written, _, failed, _ := engine.writeBatch(writes, syncWriteDefault, true)
+			written, _, failed, _ := engine.writer.WriteBatch(writes, sessionwrite.ModeDefault, true)
 			require.Equal(t, len(legacy.results), written)
 			require.Zero(t, failed)
 			childID := string(agent) + ":child"

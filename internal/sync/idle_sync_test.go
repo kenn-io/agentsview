@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
@@ -41,13 +42,13 @@ func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
 				Machine:   "local",
 			})
 			t.Cleanup(engine.Close)
-			metrics := &reconciliationRuntimeMetrics{}
-			ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+			metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+			ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 			path := filepath.Join(root, "project", "changed.jsonl")
 			for range 3 {
 				require.NoError(t, engine.SyncPathsContext(ctx, []string{path}))
 			}
-			assert.Zero(t, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses,
+			assert.Zero(t, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses,
 				"watcher batches must never link the entire archive")
 			session, err := database.GetSession(t.Context(), "changed")
 			require.NoError(t, err)
@@ -90,10 +91,10 @@ func TestPollingRetriesFailedLinkWithoutNewSourceChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), groups))
 	requireGroupedChildParent(t, database, true, "unchanged sources must not suppress a failed link retry")
-	metrics := &reconciliationRuntimeMetrics{}
-	ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+	metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+	ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 	require.NoError(t, engine.ReconcileProviderRootsGrouped(ctx, groups))
-	assert.Zero(t, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses,
+	assert.Zero(t, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses,
 		"a successful retry must let polling return to idle")
 }
 
@@ -324,8 +325,8 @@ func TestEmptyReconciliationRetriesQueuedParentCleanup(t *testing.T) {
 				Machine:   "local", Emitter: emitter,
 			})
 			t.Cleanup(engine.Close)
-			metrics := &reconciliationRuntimeMetrics{}
-			ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+			metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+			ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 			reconcile := func() (SyncStats, error) {
 				if mode == "grouped" {
 					return SyncStats{}, engine.ReconcileProviderRootsGrouped(ctx, []ProviderRootsGroup{
@@ -372,7 +373,7 @@ func TestEmptyReconciliationRetriesQueuedParentCleanup(t *testing.T) {
 			case "partial":
 				assert.Zero(t, engine.LastReconciliationResult().Metrics.GlobalLinkPasses)
 			case "grouped":
-				assert.Zero(t, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses)
+				assert.Zero(t, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses)
 			}
 		})
 	}
@@ -429,8 +430,8 @@ func TestPendingParentRepairSurvivesUnreadableSource(t *testing.T) {
 			emitter.mu.Lock()
 			emitter.scopes = nil
 			emitter.mu.Unlock()
-			metrics := &reconciliationRuntimeMetrics{}
-			ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+			metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+			ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 
 			require.ErrorContains(t, reconcile(ctx), "watch root reconciliation could not read session files")
 			requireGroupedChildParent(t, database, true,
@@ -441,7 +442,7 @@ func TestPendingParentRepairSurvivesUnreadableSource(t *testing.T) {
 			}
 			require.ErrorContains(t, reconcile(ctx), "watch root reconciliation could not read session files")
 			if grouped {
-				assert.Equal(t, 1, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses)
+				assert.Equal(t, 1, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses)
 			} else {
 				assert.Zero(t, engine.LastReconciliationResult().Metrics.GlobalLinkPasses)
 			}
@@ -551,12 +552,12 @@ func TestUnchangedPollingSkipsGlobalLinking(t *testing.T) {
 	t.Cleanup(engine.Close)
 	groups := []ProviderRootsGroup{{Agent: parser.AgentClaude, Roots: []string{root}}}
 	require.NoError(t, engine.ReconcileProviderRootsGrouped(t.Context(), groups))
-	metrics := &reconciliationRuntimeMetrics{}
-	ctx := context.WithValue(t.Context(), reconciliationMetricsContextKey{}, metrics)
+	metrics := &sessionwrite.ReconciliationRuntimeMetrics{}
+	ctx := context.WithValue(t.Context(), sessionwrite.ReconciliationMetricsContextKey{}, metrics)
 	for range 3 {
 		require.NoError(t, engine.ReconcileProviderRootsGrouped(ctx, groups))
 	}
-	assert.Zero(t, metrics.snapshot(ReconciliationMetrics{}).GlobalLinkPasses,
+	assert.Zero(t, metrics.Snapshot(sessionwrite.ReconciliationMetrics{}).GlobalLinkPasses,
 		"unchanged polling must not scan archive-wide spawn edges")
 }
 

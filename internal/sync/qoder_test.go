@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestEngineClassifyQoderPaths(t *testing.T) {
@@ -182,7 +183,7 @@ func TestProcessFileQoderSameSizeSameMtimeSidecarRewriteReparses(t *testing.T) {
 			require.NoError(t, os.Chtimes(sidecarPath, initialTime, initialTime))
 
 			if tt.seedCache {
-				engine.cacheSkip(first.cacheKey, initialMtime)
+				engine.writer.CacheSkip(first.cacheKey, initialMtime)
 			}
 			if tt.freshSync {
 				engine = NewEngine(t.Context(), database, EngineConfig{
@@ -244,14 +245,14 @@ func writeProcessQoderResult(
 	result processResult,
 ) {
 	t.Helper()
-	written, _, failed, _ := engine.writeBatch(
-		[]pendingWrite{{
-			sess:         result.results[0].Session,
-			msgs:         result.results[0].Messages,
-			usageEvents:  result.results[0].UsageEvents,
-			forceReplace: result.forceReplace,
+	written, _, failed, _ := engine.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{{
+			Sess:         result.results[0].Session,
+			Msgs:         result.results[0].Messages,
+			UsageEvents:  result.results[0].UsageEvents,
+			ForceReplace: result.forceReplace,
 		}},
-		syncWriteDefault,
+		sessionwrite.ModeDefault,
 		false,
 	)
 	require.Equal(t, 0, failed)

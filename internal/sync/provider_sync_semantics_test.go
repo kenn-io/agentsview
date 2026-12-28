@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const semanticTestAgent parser.AgentType = "semantic-sync-test"
@@ -214,7 +215,7 @@ func collectSemanticTestResult(
 	}
 	close(results)
 	return engine.collectAndBatch(
-		context.Background(), results, 1, 1, nil, syncWriteDefault,
+		context.Background(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 }
 
@@ -303,7 +304,7 @@ func TestOmnigentCachedStateRestorationReparsesChangedSource(
 		initial,
 		provider.Capabilities().Sync,
 	)
-	engine.cacheSkip(initialKey, initial.MTimeNS)
+	engine.writer.CacheSkip(initialKey, initial.MTimeNS)
 	file := parser.DiscoveredFile{
 		Path: container, Agent: parser.AgentOmnigent,
 		ProviderSource: &source, ProviderProcess: true,
@@ -339,7 +340,7 @@ func TestOmnigentContainerSkipCacheEntryFreshWithoutStoredRow(t *testing.T) {
 	database := openTestDB(t)
 	container := filepath.Join(t.TempDir(), "chat.db")
 	memberPath := container + "#member"
-	engine := &Engine{db: database}
+	engine := &Engine{writer: sessionwrite.Writer{DB: database}}
 	providerSemantics := parser.ProviderSyncSemantics{
 		FingerprintHashInCacheKey:           true,
 		FingerprintHashRequiredForFreshness: true,
@@ -413,7 +414,7 @@ func TestSyncSemanticsDeclaredRowlessCacheFreshnessSkipsParse(t *testing.T) {
 		fingerprint,
 		provider.Capabilities().Sync,
 	)
-	engine.cacheSkip(cacheKey, fingerprint.MTimeNS)
+	engine.writer.CacheSkip(cacheKey, fingerprint.MTimeNS)
 
 	result := engine.processFile(t.Context(), file)
 
@@ -571,7 +572,7 @@ func TestSyncSemanticsUnchangedResultPolicies(t *testing.T) {
 		},
 	)
 	result.Session.File.Hash = "changed-hash"
-	engine := &Engine{db: database}
+	engine := &Engine{writer: sessionwrite.Writer{DB: database}}
 	file := parser.DiscoveredFile{Agent: semanticTestAgent, Path: path}
 
 	mtimeOnly := engine.dropUnchangedSharedSQLiteResults(t.Context(),
@@ -634,9 +635,11 @@ func TestOmnigentDependentSourceExpansionPreservesEngineIDPrefixing(
 		FilePath:        &childPath,
 	}))
 	engine := &Engine{
-		db:       database,
-		machine:  "local",
-		idPrefix: "remote~",
+		writer: sessionwrite.Writer{
+			DB:       database,
+			Machine:  "local",
+			IDPrefix: "remote~",
+		},
 	}
 
 	expanded, err := engine.expandOmnigentInheritedMetadataSources(
@@ -703,7 +706,7 @@ func testNonStreamedBaselineFailureRejectsCache(t *testing.T) {
 	require.NoError(t, database.CloseWriter())
 
 	stats := engine.collectAndBatch(
-		t.Context(), results, 1, 1, nil, syncWriteDefault,
+		t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 
 	require.NoError(t, database.ReopenWriter())
@@ -767,7 +770,7 @@ func testReconciliationBaselineFailureRejectsCache(
 	engine := newSemanticTestEngine(t, database, root, provider)
 	if writtenResult {
 		engine.writeBatchOverride = func(
-			batch []pendingWrite, _ syncWriteMode, _ bool,
+			batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 		) (int, int, int, int) {
 			return len(batch), 0, 0, 0
 		}
@@ -805,7 +808,7 @@ func TestBaselineFailureKeepsRowlessCacheForOtherProviders(t *testing.T) {
 	require.NoError(t, database.CloseWriter())
 
 	stats := engine.collectAndBatch(
-		t.Context(), results, 1, 1, nil, syncWriteDefault,
+		t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 
 	require.NoError(t, database.ReopenWriter())

@@ -8,15 +8,16 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
-func verifiedSourceSignatureForTest(seed int64) verifiedSourceSignature {
-	return verifiedSourceSignature{
-		size: seed + 10, mtime: seed + 20,
-		inode: seed + 30, device: seed + 40,
-		changeTime: seed + 50, sidecarSize: seed + 60,
-		sidecarMtime: seed + 70, sidecarInode: seed + 80,
-		sidecarDevice: seed + 90, sidecarChangeTime: seed + 100,
+func verifiedSourceSignatureForTest(seed int64) sessionwrite.VerifiedSourceSignature {
+	return sessionwrite.VerifiedSourceSignature{
+		Size: seed + 10, Mtime: seed + 20,
+		Inode: seed + 30, Device: seed + 40,
+		ChangeTime: seed + 50, SidecarSize: seed + 60,
+		SidecarMtime: seed + 70, SidecarInode: seed + 80,
+		SidecarDevice: seed + 90, SidecarChangeTime: seed + 100,
 	}
 }
 
@@ -128,8 +129,8 @@ func TestVerifiedSourceGateFullPassPruning(t *testing.T) {
 	e.finishVerifiedSourcePass(secondPass, true)
 
 	require.Len(t, e.verifiedSources, 1)
-	_, ok := e.verifiedSources[verifiedSourceKey{
-		agent: parser.AgentCodex, path: "archive/keep.jsonl",
+	_, ok := e.verifiedSources[sessionwrite.VerifiedSourceKey{
+		Agent: parser.AgentCodex, Path: "archive/keep.jsonl",
 	}]
 	assert.True(t, ok)
 

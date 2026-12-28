@@ -14,6 +14,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // A backup or a synced folder can hold an older copy of a session that is
@@ -256,9 +257,9 @@ func TestRestoreLongerCopiesKeepsExcludedSession(t *testing.T) {
 	}
 	engine := NewEngine(t.Context(), rebuilt, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	engine.longerArchived = &gosync.Map{}
-	engine.longerArchived.Store("pi:carried", nil)
-	engine.longerArchived.Store("pi:excluded", nil)
+	engine.writer.LongerArchived = &gosync.Map{}
+	engine.writer.LongerArchived.Store("pi:carried", nil)
+	engine.writer.LongerArchived.Store("pi:excluded", nil)
 	require.NoError(t, engine.restoreLongerCopies(t.Context(), rebuilt, archive, []string{"pi:excluded"}))
 
 	carried, err := rebuilt.GetSessionFull(t.Context(), "pi:carried")
@@ -312,19 +313,19 @@ func TestShorterCopyThatGrewAfterReadIsReadAgain(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentPi: {root}}, Machine: "local",
 	})
 	t.Cleanup(engine.Close)
-	lost := pendingWrite{sess: parser.ParsedSession{Agent: parser.AgentPi, File: parser.FileInfo{
+	lost := sessionwrite.PendingWrite{Sess: parser.ParsedSession{Agent: parser.AgentPi, File: parser.FileInfo{
 		Path: path, Size: read.Size(), Mtime: read.ModTime().UnixNano(),
 	}}}
 	file := parser.DiscoveredFile{Path: path, Agent: parser.AgentPi}
 
 	writePiCopy(t, root, id, 9)
 	require.NoError(t, os.Chtimes(path, read.ModTime(), read.ModTime()))
-	engine.cacheLongerCopyKept(lost)
+	engine.writer.CacheLongerCopyKept(lost)
 	assert.False(t, engine.longerCopyKept(file), "grown since the read")
 
 	writePiCopy(t, root, id, 2)
 	require.NoError(t, os.Chtimes(path, read.ModTime(), read.ModTime()))
-	engine.cacheLongerCopyKept(lost)
+	engine.writer.CacheLongerCopyKept(lost)
 	assert.True(t, engine.longerCopyKept(file), "unchanged since the read")
 }
 

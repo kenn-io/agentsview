@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -43,7 +44,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	cp, ok, err := database.GetParserCheckpoint(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, codexCheckpointVersion, cp.Version)
+	require.Equal(t, sessionwrite.CodexCheckpointVersion, cp.Version)
 	before, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotEmpty(t, before)
@@ -94,7 +95,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	cp, ok, err = database.GetParserCheckpoint(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.True(t, ok, "a real source change must adopt a checkpoint")
-	require.Equal(t, codexCheckpointVersion, cp.Version)
+	require.Equal(t, sessionwrite.CodexCheckpointVersion, cp.Version)
 
 	// Authoritative full-parse parity for the changed source.
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
@@ -112,10 +113,10 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	require.NoError(t, err)
 	stored, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
-	expected := toDBMessages(pendingWrite{sess: parser.ParsedSession{Agent: parser.AgentCodex}, msgs: msgs}, nil)
+	expected := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{Sess: parser.ParsedSession{Agent: parser.AgentCodex}, Msgs: msgs}, nil)
 	session, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
-	want := computeSignalsFromMessages(*session, expected).ToolObservations
+	want := sessionwrite.ComputeSignalsFromMessages(*session, expected).ToolObservations
 	for _, fact := range want {
 		call := stored[fact.MessageOrdinal].ToolCalls[fact.CallIndex]
 		require.Equal(t, new(fact.Outcome), call.ObservedOutcome)

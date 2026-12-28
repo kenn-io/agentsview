@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 const gooseSyncTestSchema = `
@@ -182,7 +183,7 @@ func TestReconcileProviderRootsGooseSkipsUnchangedSession(t *testing.T) {
 
 	writtenSessions := 0
 	engine.writeBatchOverride = func(
-		batch []pendingWrite, _ syncWriteMode, _ bool,
+		batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 	) (int, int, int, int) {
 		writtenSessions += len(batch)
 		return len(batch), 0, 0, 0

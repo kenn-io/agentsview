@@ -39,6 +39,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/stringutil"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // maxRenderedValueRunes caps rendered string values in FieldDiff;
@@ -63,7 +64,7 @@ func (e *Engine) compareStoredSession(
 	if err != nil {
 		return nil, err
 	}
-	pushLinks, err := e.db.SessionBranchPushPRLinks(ctx, stored.ID)
+	pushLinks, err := e.writer.DB.SessionBranchPushPRLinks(ctx, stored.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -79,21 +80,21 @@ func (e *Engine) compareStoredSession(
 	// body hash. Equal fingerprints prove the messages match on the
 	// compared fields without materializing full rows; only a
 	// mismatch loads them for attribution.
-	storedTokenFP, err := e.db.MessageTokenFingerprint(ctx, stored.ID)
+	storedTokenFP, err := e.writer.DB.MessageTokenFingerprint(ctx, stored.ID)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"parse-diff: message fingerprint for %s: %w",
 			stored.ID, err,
 		)
 	}
-	storedRoleTimeFP, err := e.db.MessageRoleTimeFingerprint(ctx, stored.ID)
+	storedRoleTimeFP, err := e.writer.DB.MessageRoleTimeFingerprint(ctx, stored.ID)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"parse-diff: role/time fingerprint for %s: %w",
 			stored.ID, err,
 		)
 	}
-	storedContentFP, err := e.db.MessageContentHashFingerprint(ctx, stored.ID)
+	storedContentFP, err := e.writer.DB.MessageContentHashFingerprint(ctx, stored.ID)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"parse-diff: content fingerprint for %s: %w",
@@ -121,7 +122,7 @@ func (e *Engine) compareStoredSession(
 		// attribute the mismatch to the per-message contract fields. A
 		// mismatch that lands on none of them still yields a fallback
 		// diff so a fingerprint inequality is never reported identical.
-		storedMsgs, err := e.db.GetAllMessages(ctx, stored.ID)
+		storedMsgs, err := e.writer.DB.GetAllMessages(ctx, stored.ID)
 		if err != nil {
 			return nil, fmt.Errorf(
 				"parse-diff: messages for %s: %w", stored.ID, err,
@@ -134,7 +135,7 @@ func (e *Engine) compareStoredSession(
 		)...)
 	}
 
-	storedEvents, err := e.db.GetUsageEvents(ctx, stored.ID)
+	storedEvents, err := e.writer.DB.GetUsageEvents(ctx, stored.ID)
 	if err != nil {
 		return nil, fmt.Errorf(
 			"parse-diff: usage events for %s: %w", stored.ID, err,
@@ -145,19 +146,19 @@ func (e *Engine) compareStoredSession(
 }
 
 func (e *Engine) parseDiffToolFingerprints(ctx context.Context, sessionID string) (string, string, error) {
-	if e.db.ArchiveContent().UsageOnly() {
-		msgs, err := e.db.GetAllMessages(ctx, sessionID)
+	if e.writer.DB.ArchiveContent().UsageOnly() {
+		msgs, err := e.writer.DB.GetAllMessages(ctx, sessionID)
 		if err != nil {
 			return "", "", err
 		}
 		msgs = e.parseDiffComparableMessages(msgs)
 		return messageFlagsFingerprintTwin(msgs), toolCallParseDiffFingerprintTwin(msgs), nil
 	}
-	flags, err := e.db.MessageFlagsFingerprint(ctx, sessionID)
+	flags, err := e.writer.DB.MessageFlagsFingerprint(ctx, sessionID)
 	if err != nil {
 		return "", "", fmt.Errorf("parse-diff: flags fingerprint for %s: %w", sessionID, err)
 	}
-	tools, err := e.db.ToolCallParseDiffFingerprint(ctx, sessionID)
+	tools, err := e.writer.DB.ToolCallParseDiffFingerprint(ctx, sessionID)
 	if err != nil {
 		return "", "", fmt.Errorf("parse-diff: tool-call fingerprint for %s: %w", sessionID, err)
 	}
@@ -165,7 +166,7 @@ func (e *Engine) parseDiffToolFingerprints(ctx context.Context, sessionID string
 }
 
 func (e *Engine) parseDiffComparableMessages(msgs []db.Message) []db.Message {
-	if !e.db.ArchiveContent().UsageOnly() {
+	if !e.writer.DB.ArchiveContent().UsageOnly() {
 		return msgs
 	}
 	result := slices.Clone(msgs)
@@ -268,8 +269,8 @@ func compareSessionFields(
 	// writing parser emitted nothing, so newly producing a value is
 	// real parser drift (precisely the new-field detection the tool
 	// exists to catch).
-	ts := derefString(stored.TerminationStatus)
-	tp := derefString(prepared.TerminationStatus)
+	ts := sessionwrite.DerefString(stored.TerminationStatus)
+	tp := sessionwrite.DerefString(prepared.TerminationStatus)
 	if ts != tp {
 		d := FieldDiff{
 			Field:  FieldTerminationStatus,
@@ -296,7 +297,7 @@ func compareSessionFields(
 // drift, and is marked informational exactly as termination_status is.
 //
 // The session "project" column is intentionally excluded: it is
-// overwritten in prepareSessionWrite from the mutable
+// overwritten in PrepareSessionWrite from the mutable
 // worktree_project_mappings table, so a re-parse can legitimately differ
 // from the stored value whenever those mappings changed since the last
 // sync even with an unchanged parser. Its parser-owned input, cwd, is
@@ -358,12 +359,12 @@ func appendSessionMetadataDiffs(
 	)
 	diffs = appendScalarSessionDiff(diffs, FieldGroupKey, agent, stored.GroupKey, prepared.GroupKey)
 	// parent_session_id is *string: NULL and "" are the same state
-	// (toDBSession maps "" to nil via strPtr).
+	// (toDBSession maps "" to nil via StrPtr).
 	prevLen = len(diffs)
 	diffs = appendScalarSessionDiff(
 		diffs, FieldParentSessionID, agent,
-		derefString(stored.ParentSessionID),
-		derefString(prepared.ParentSessionID),
+		sessionwrite.DerefString(stored.ParentSessionID),
+		sessionwrite.DerefString(prepared.ParentSessionID),
 	)
 	if len(diffs) > prevLen {
 		markSpawnLinkedHistory(&diffs[len(diffs)-1], stored)
@@ -451,7 +452,7 @@ func markSpawnLinkedHistory(d *FieldDiff, stored *db.Session) {
 // tryIncrementalJSONL call sites in engine_incremental.go.
 func usesIncrementalAppend(agent string) bool {
 	return agent == string(parser.AgentClaude) ||
-		isCodexFormatAgent(parser.AgentType(agent))
+		sessionwrite.IsCodexFormatAgent(parser.AgentType(agent))
 }
 
 // incrementalArtifactField reports whether a non-informational diff on
@@ -534,8 +535,8 @@ func renderNullableScalar(s string) string {
 func appendTextFieldDiff(
 	diffs []FieldDiff, field string, stored, parsed *string,
 ) []FieldDiff {
-	sv := db.SanitizeUTF8(derefString(stored))
-	pv := db.SanitizeUTF8(derefString(parsed))
+	sv := db.SanitizeUTF8(sessionwrite.DerefString(stored))
+	pv := db.SanitizeUTF8(sessionwrite.DerefString(parsed))
 	if sv == pv {
 		return diffs
 	}
@@ -1341,7 +1342,7 @@ func compareUsageEvents(
 // one parsed session. Pure function so the precedence is unit
 // testable; the caller is responsible for totals and field counts.
 //   - needsRetry: the parse was flagged transient low-fidelity.
-//   - prepared: prepareSessionWrite accepted the session (false means
+//   - prepared: PrepareSessionWrite accepted the session (false means
 //     the OpenCode archive-preserve veto fired).
 //   - hasStored / storedTrashed: archive row state.
 //   - pendingResync: stored data_version is behind the binary.
@@ -1438,10 +1439,10 @@ func parseDiffSourceRaced(
 func (e *Engine) withExternalParent(
 	ctx context.Context, prepared db.Session,
 ) (db.Session, error) {
-	if derefString(prepared.ParentSessionID) != "" {
+	if sessionwrite.DerefString(prepared.ParentSessionID) != "" {
 		return prepared, nil
 	}
-	link, err := e.db.GetSessionExternalParent(ctx, prepared.ID)
+	link, err := e.writer.DB.GetSessionExternalParent(ctx, prepared.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return prepared, nil
 	}

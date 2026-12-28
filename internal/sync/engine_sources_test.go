@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	sessionsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -62,7 +63,7 @@ func TestReconfigureSourcesAppliesWithoutNewEngine(t *testing.T) {
 	requireSessionState(t, database, "gemini:primary", false)
 
 	// Enabling the provider takes effect on the same engine.
-	engine.ReconfigureSources(sessionsync.SourceConfig{
+	engine.ReconfigureSources(sessionwrite.SourceConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentGemini: {primary}},
 	})
 	engine.SyncAll(t.Context(), nil)
@@ -70,7 +71,7 @@ func TestReconfigureSourcesAppliesWithoutNewEngine(t *testing.T) {
 	requireSessionState(t, database, "gemini:alternate", false)
 
 	// Adding a root makes its sessions discoverable.
-	engine.ReconfigureSources(sessionsync.SourceConfig{
+	engine.ReconfigureSources(sessionwrite.SourceConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentGemini: {primary, alternate},
 		},
@@ -85,7 +86,7 @@ func TestReconfigureSourcesAppliesWithoutNewEngine(t *testing.T) {
 		engine.ReconciliationRootsForAgent(string(parser.AgentGemini)))
 
 	// Disabling it again stops imports but keeps archived sessions.
-	engine.ReconfigureSources(sessionsync.SourceConfig{
+	engine.ReconfigureSources(sessionwrite.SourceConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentGemini: {primary, alternate},
 		},

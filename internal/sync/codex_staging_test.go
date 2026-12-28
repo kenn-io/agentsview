@@ -8,7 +8,6 @@ import (
 	"runtime/debug"
 	"sort"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -28,9 +28,9 @@ import (
 // without releasing it breaks every later test that measures the GC target.
 func requireNoStagedGCGuards(t *testing.T) {
 	t.Helper()
-	stagedGCMu.Lock()
-	defer stagedGCMu.Unlock()
-	require.Zero(t, stagedGCRefs,
+	sessionwrite.StagedGCMu.Lock()
+	defer sessionwrite.StagedGCMu.Unlock()
+	require.Zero(t, sessionwrite.StagedGCRefs,
 		"an earlier test left a staged GC guard held; release a discarded "+
 			"processFile result with releaseStaged and a worker job with releaseAll")
 }
@@ -38,7 +38,7 @@ func requireNoStagedGCGuards(t *testing.T) {
 func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
 	requireNoStagedGCGuards(t)
 	dir := t.TempDir()
-	sink, err := newCodexStagingSink(t.Context(), dir, nil)
+	sink, err := sessionwrite.NewCodexStagingSink(t.Context(), dir, nil)
 	require.NoError(t, err)
 
 	// SetGCPercent(-1) disables GC rather than querying it on this
@@ -46,10 +46,10 @@ func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
 	// read each transition from SetGCPercent's return value.
 	debug.SetGCPercent(200)
 	t.Cleanup(func() { debug.SetGCPercent(100) })
-	guard := beginStagedColdSync()
+	guard := sessionwrite.BeginStagedColdSync()
 	t.Cleanup(guard)
-	require.Equal(t, stagedColdSyncGCPercent,
-		debug.SetGCPercent(stagedColdSyncGCPercent),
+	require.Equal(t, sessionwrite.StagedColdSyncGCPercent,
+		debug.SetGCPercent(sessionwrite.StagedColdSyncGCPercent),
 		"the staged parse must lower the GC target")
 
 	results := make(chan syncJob, 1)
@@ -78,10 +78,10 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 	t.Cleanup(func() { debug.SetGCPercent(previousGC) })
 	results := make(chan syncJob, 2)
 	for _, id := range []string{"pending", "received"} {
-		sink, err := newCodexStagingSink(t.Context(), dir, nil)
+		sink, err := sessionwrite.NewCodexStagingSink(t.Context(), dir, nil)
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sink.Close() })
-		guard := beginStagedColdSync()
+		guard := sessionwrite.BeginStagedColdSync()
 		t.Cleanup(guard)
 		results <- syncJob{
 			staged: sink, stagedGCRelease: guard,
@@ -95,7 +95,7 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 	defer cancel()
 	observed := 0
 	stats := engine.collectAndBatchWithOptions(
-		ctx, results, 2, 2, nil, syncWriteDefault,
+		ctx, results, 2, 2, nil, sessionwrite.ModeDefault,
 		collectAndBatchOptions{observeResult: func(syncJob) {
 			observed++
 			if observed == 2 {
@@ -110,76 +110,6 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	assert.Empty(t, entries, "cancelling must remove both scratch databases")
-}
-
-func TestCodexStagingBlockedContentNeverEntersScratch(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	sink, err := newCodexStagingSink(t.Context(), dir, map[string]bool{"Bash": true})
-	require.NoError(t, err)
-	defer func() { require.NoError(t, sink.Close()) }()
-
-	sink.AppendMessage(parser.ParsedMessage{ToolCalls: []parser.ParsedToolCall{{
-		ToolUseID: "call_secret",
-		ToolName:  "exec_command",
-		Category:  "Bash",
-	}}})
-	const secret = "AKIA7QHWN2DKR4FYPLJM blocked payload"
-	sink.AppendToolResultEvent(t.Context(), "call_secret", nil, parser.ParsedToolResultEvent{
-		ToolUseID: "call_secret",
-		Source:    "function_call_output",
-		Content:   secret,
-	})
-	require.NoError(t, sink.Err())
-
-	var content string
-	var length, blanked int
-	require.NoError(t, sink.scratch.QueryRowContext(t.Context(),
-		`SELECT content, content_length, blanked FROM stage_events LIMIT 1`,
-	).Scan(&content, &length, &blanked))
-	require.Empty(t, content)
-	require.Equal(t, len(secret), length)
-	require.Equal(t, 1, blanked)
-
-	raw, err := os.ReadFile(sink.path)
-	require.NoError(t, err)
-	require.NotContains(t, string(raw), secret,
-		"blocked raw content must not be recoverable from scratch storage")
-}
-
-// TestCodexStagingDropsOrphanResultEvents pins the staged sink's
-// bounded-memory contract for tool-result events whose call never
-// registered a message-model position. parser.ParseResult carries no
-// ToolCallUpdates field, so every full-parse consumer discards such
-// events; the staged sink must not retain their content on the way to
-// being discarded, since that content is an uncloned reference into the
-// source line's backing buffer and can be arbitrarily large.
-func TestCodexStagingDropsOrphanResultEvents(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	sink, err := newCodexStagingSink(t.Context(), dir, nil)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, sink.Close()) }()
-
-	large := strings.Repeat("orphan output ", 1000)
-	sink.AppendToolResultEvent(t.Context(), "call_never_registered", nil,
-		parser.ParsedToolResultEvent{
-			ToolUseID: "call_never_registered",
-			Source:    "function_call_output",
-			Content:   large,
-		},
-	)
-	require.NoError(t, sink.Err())
-
-	assert.Empty(t, sink.ToolCallUpdates(),
-		"an orphan event must not be retained in the collecting "+
-			"sink's toolCallUpdates, which no full-parse consumer reads")
-
-	var rowCount int
-	require.NoError(t, sink.scratch.QueryRowContext(t.Context(),
-		`SELECT COUNT(*) FROM stage_events`,
-	).Scan(&rowCount))
-	assert.Zero(t, rowCount, "an orphan event must not be staged either")
 }
 
 func TestSyncSingleSessionStagedPublishesRealContent(t *testing.T) {
@@ -763,7 +693,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 	require.NotNil(t, legacySess)
 
 	// Staging parse.
-	stagedSink, err := newCodexStagingSink(t.Context(), "", map[string]bool{})
+	stagedSink, err := sessionwrite.NewCodexStagingSink(t.Context(), "", map[string]bool{})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
 	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
@@ -829,19 +759,19 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 	rowL := writeSessionRow(dbLegacy, legacySess)
 	rowS := writeSessionRow(dbStaged, stagedSess)
 
-	legacyDBMsgs := toDBMessages(pendingWrite{
-		sess: *legacySess, msgs: legacyMsgs,
+	legacyDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+		Sess: *legacySess, Msgs: legacyMsgs,
 	}, nil)
-	stagedDBMsgs := toDBMessages(pendingWrite{
-		sess: *stagedSess, msgs: stagedMsgs,
+	stagedDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+		Sess: *stagedSess, Msgs: stagedMsgs,
 	}, nil)
 
-	updateL, findingsL := computeSignalsAndSecrets(rowL, legacyDBMsgs)
+	updateL, findingsL := sessionwrite.ComputeSignalsAndSecrets(rowL, legacyDBMsgs)
 	require.NoError(t, dbLegacy.ReplaceSessionContent(t.Context(),
 		rowL.ID, legacyDBMsgs, updateL, findingsL,
 	))
 
-	positions := stagedToolCallPositions(stagedDBMsgs)
+	positions := sessionwrite.StagedToolCallPositions(stagedDBMsgs)
 	// The publish transaction resolves each summary once and runs this
 	// closure before commit, so the content-failure-aware signals and
 	// findings persist atomically with the rows they describe.
@@ -851,14 +781,14 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 		func(verdicts map[string]db.StagedToolVerdict) (
 			db.SessionSignalUpdate, []db.SecretFinding, error,
 		) {
-			update, findings := computeSignalsAndSecretsWithContentFailures(
+			update, findings := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
 				rowS, stagedDBMsgs, verdicts,
 			)
 			combined := append(
 				append([]db.SecretFinding(nil), findings...),
 				stagedSink.Findings(rowS.ID, positions)...,
 			)
-			update.SecretLeakCount = definiteFindingCount(combined)
+			update.SecretLeakCount = sessionwrite.DefiniteFindingCount(combined)
 			return update, combined, nil
 		},
 	))
@@ -928,7 +858,7 @@ func assertCodexStagedParity(t *testing.T, uuid, content string) {
 			findingsStored[i].MatchStart)
 	}
 
-	assert.Equal(t, updateL.ToolObservations, computeSignalsFromMessages(rowS, msgsS).ToolObservations)
+	assert.Equal(t, updateL.ToolObservations, sessionwrite.ComputeSignalsFromMessages(rowS, msgsS).ToolObservations)
 
 	// Signals parity: call_b fails by event status (kept in the staged
 	// model) and call_c by content heuristics (folded in through the
@@ -993,23 +923,23 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 	legacySess, legacyMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
 	require.NoError(t, err)
 	require.NotNil(t, legacySess)
-	legacyDBMsgs := toDBMessages(pendingWrite{
-		sess: *legacySess, msgs: legacyMsgs,
+	legacyDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+		Sess: *legacySess, Msgs: legacyMsgs,
 	}, blocked)
-	legacyUpdate, _ := computeSignalsAndSecrets(
+	legacyUpdate, _ := sessionwrite.ComputeSignalsAndSecrets(
 		db.Session{ID: legacySess.ID}, legacyDBMsgs,
 	)
 
 	// Staging parse with the same blocked map; resolving summaries records
 	// the per-call content-failure verdicts the publish transaction folds.
-	stagedSink, err := newCodexStagingSink(t.Context(), "", blocked)
+	stagedSink, err := sessionwrite.NewCodexStagingSink(t.Context(), "", blocked)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, stagedSink.Close()) }()
 	stagedSess, stagedMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
 	require.NoError(t, err)
 	require.NotNil(t, stagedSess)
-	stagedDBMsgs := toDBMessages(pendingWrite{
-		sess: *stagedSess, msgs: stagedMsgs,
+	stagedDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+		Sess: *stagedSess, Msgs: stagedMsgs,
 	}, blocked)
 	for _, m := range stagedDBMsgs {
 		for _, tc := range m.ToolCalls {
@@ -1022,7 +952,7 @@ func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
 			require.NoError(t, err)
 		}
 	}
-	stagedUpdate, _ := computeSignalsAndSecretsWithContentFailures(
+	stagedUpdate, _ := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
 		db.Session{ID: stagedSess.ID}, stagedDBMsgs,
 		stagedSink.ContentFailures(),
 	)

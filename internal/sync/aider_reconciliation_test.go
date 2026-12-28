@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/aider"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -305,7 +306,7 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 	require.Len(t, before.results, 2)
 	persistAiderProviderResults(t, database, before.results, func(i int, session *db.Session, version *int) {
 		*version = 270
-		session.StartedAt = strPtr([]string{"2026-06-09T14:01:00Z", "2026-06-09T15:30:00Z"}[i])
+		session.StartedAt = sessionwrite.StrPtr([]string{"2026-06-09T14:01:00Z", "2026-06-09T15:30:00Z"}[i])
 		session.EndedAt = session.StartedAt
 	})
 

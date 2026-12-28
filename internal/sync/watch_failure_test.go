@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 type reconciliationRetryRootError interface {
@@ -1074,7 +1075,7 @@ func TestReconciliationCandidateDoesNotHashStableClaudeSource(t *testing.T) {
 		Def: parser.AgentDef{Type: parser.AgentClaude, FileBased: true},
 	}
 	provider := &fingerprintCountingProvider{directStreamingProvider: base}
-	engine := &Engine{db: database}
+	engine := &Engine{writer: sessionwrite.Writer{DB: database}}
 	source := parser.SourceRef{
 		Provider: parser.AgentClaude, Key: path,
 		DisplayPath: path, FingerprintKey: path,

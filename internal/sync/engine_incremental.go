@@ -15,96 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/claude"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
-
-// incrementalUpdate holds the delta produced by an
-// incremental JSONL parse, used to partially update the
-// session row without overwriting unrelated columns.
-type incrementalUpdate struct {
-	agent               parser.AgentType
-	sessionID           string
-	project             string
-	sourceProject       string
-	machine             string
-	cwd                 string
-	recordedGitRemote   string // appended lines never carry the source's URL
-	msgs                []parser.ParsedMessage
-	links               []parser.ClaudeSubagentLink
-	toolCallUpdates     []parser.ParsedToolCallUpdate
-	messageUsageUpdates []parser.ParsedMessageTokenUsageUpdate
-	// sessionTotal is the last total the appended lines record for the whole
-	// session. nil keeps the stored one.
-	sessionTotal *parser.ParsedSessionTotal
-	// checkpoint is the machine-local parser checkpoint to persist in the
-	// same transaction as this incremental delta. nil keeps the existing
-	// checkpoint (or leaves none).
-	checkpoint           *db.ParserCheckpoint
-	checkpointBlobs      *db.ParserCheckpointBlobs
-	endedAt              time.Time
-	terminationStatus    *string
-	msgCount             int // total (old + new)
-	userMsgCount         int // total (old + new)
-	fileSize             int64
-	fileMtime            int64
-	fileHash             string
-	nextOrdinal          int
-	lastEntryUUID        string
-	totalOutputTokens    int // absolute (old + new)
-	peakContextTokens    int // absolute max(old, new)
-	hasTotalOutputTokens bool
-	hasPeakContextTokens bool
-	providerStatHash     *pendingProviderStatHash
-	// suffixReplace marks a delta that re-parses the open same-message.id
-	// assistant run from its first record. msgs replaces every stored row
-	// from replaceFromOrdinal onward; rows below it are left untouched and
-	// the write adjusts the session aggregates from the replaced range, so
-	// the count and token fields above are unused on this path.
-	suffixReplace bool
-	// replaceFromOrdinal is the ordinal of the run's merged message: the
-	// first stored ordinal the re-parsed suffix replaces.
-	replaceFromOrdinal int
-}
-
-// hasSubstantiveUserMessage reports whether the delta contains a user
-// message with non-whitespace content. Such deltas can change prompt-derived
-// heuristics, which the incremental signal maintainer does not fold; they
-// fall back to the debounced full recompute.
-func (inc *incrementalUpdate) hasSubstantiveUserMessage() bool {
-	for _, m := range inc.msgs {
-		if m.Role == parser.RoleUser &&
-			strings.TrimSpace(m.Content) != "" {
-			return true
-		}
-	}
-	return false
-}
-
-// hasCompactBoundary reports whether the delta contains a compact-boundary
-// message. Boundaries change the compaction detectors, which the incremental
-// signal maintainer does not fold; they fall back to a full recompute.
-func (inc *incrementalUpdate) hasCompactBoundary() bool {
-	for _, m := range inc.msgs {
-		if m.IsCompactBoundary {
-			return true
-		}
-	}
-	return false
-}
-
-// hasResultSubagentLink reports whether the delta carries a subagent link
-// with result content. Linked results update tool_calls.result_content
-// outside ToolCallResultUpdates, so the incremental secret scan never sees
-// them; maintenance must decline and let the debounced full recompute
-// rescan the affected call instead of stamping it current.
-func (inc *incrementalUpdate) hasResultSubagentLink() bool {
-	for _, link := range inc.links {
-		if link.HasResult && (link.ResultContentText != "" ||
-			strings.TrimSpace(link.ResultContentRaw) != "") {
-			return true
-		}
-	}
-	return false
-}
 
 // tryProviderIncrementalAppend reproduces the legacy incremental-append
 // sync path for a provider-authoritative agent that supports append-only
@@ -132,7 +44,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 	// A per-file ForceParse keeps Claude on its incremental path; Codex is the
 	// explicit exception below because a single-session refresh must rebuild
 	// head-derived metadata.
-	if e.forceParse || e.forceFullParse || file.ForceFullParse {
+	if e.writer.ForceParse || e.forceFullParse || file.ForceFullParse {
 		return processResult{}, false
 	}
 	if provider.Capabilities().Source.IncrementalAppend !=
@@ -152,8 +64,8 @@ func (e *Engine) tryProviderIncrementalAppend(
 		}, true
 	}
 	path := providerDiscoveredPath(source)
-	if isCodexFormatAgent(file.Agent) {
-		fork, err := e.db.HasCodexForkSource(ctx, string(file.Agent), e.effectiveSourcePath(path))
+	if sessionwrite.IsCodexFormatAgent(file.Agent) {
+		fork, err := e.writer.DB.HasCodexForkSource(ctx, string(file.Agent), e.writer.EffectiveSourcePath(path))
 		if err != nil {
 			return processResult{err: err}, true
 		}
@@ -173,7 +85,7 @@ func (e *Engine) tryProviderIncrementalAppend(
 	// session_index.jsonl title, so that check stays keyed to it: a fork would
 	// pay a DB lookup that can never report a change.
 	providerAgent := provider.Definition().Type
-	if isCodexFormatAgent(providerAgent) {
+	if sessionwrite.IsCodexFormatAgent(providerAgent) {
 		switch {
 		case file.ForceParse:
 			return processResult{forceReplace: true, fullParseReason: "refresh requested"}, false
@@ -188,13 +100,13 @@ func (e *Engine) tryProviderIncrementalAppend(
 	info, err := os.Stat(path)
 	if err != nil {
 		reason := ""
-		if _, stored := e.db.GetCwdByAgentPath(ctx, e.effectiveSourcePath(path), string(file.Agent)); stored {
+		if _, stored := e.writer.DB.GetCwdByAgentPath(ctx, e.writer.EffectiveSourcePath(path), string(file.Agent)); stored {
 			reason = "source stat failed"
 		}
 		return processResult{forceReplace: metaTitleChanged, fullParseReason: reason}, false
 	}
 
-	if isCodexFormatAgent(providerAgent) && info.Size() < fingerprint.Size {
+	if sessionwrite.IsCodexFormatAgent(providerAgent) && info.Size() < fingerprint.Size {
 		// Saved progress may trail the rows already stored, so the captured
 		// range cannot be trusted as an append.
 		return processResult{forceReplace: true, fullParseReason: "source shrank after fingerprint"}, false
@@ -311,12 +223,12 @@ func (e *Engine) sourceOnlyTouched(
 	if currentHash == "" {
 		return false
 	}
-	storedHash, ok := e.db.GetSessionFileHash(ctx, sessionID)
+	storedHash, ok := e.writer.DB.GetSessionFileHash(ctx, sessionID)
 	if !ok || storedHash != currentHash {
 		return false
 	}
 	changeTime, _ := filestat.ChangeTime(path, info)
-	if err := e.db.RecordSourceTouch(
+	if err := e.writer.DB.RecordSourceTouch(
 		ctx, sessionID, info.ModTime().UnixNano(), changeTime,
 	); err != nil {
 		log.Printf("recording unchanged source %s: %v", sessionID, err)
@@ -339,24 +251,24 @@ type claudeAppendState struct {
 func (e *Engine) claudeStoredAppendState(
 	ctx context.Context, inc *db.IncrementalInfo,
 ) (claudeAppendState, error) {
-	id := e.db.LastClaudeMessageID(ctx, inc.ID)
+	id := e.writer.DB.LastClaudeMessageID(ctx, inc.ID)
 	state := claudeAppendState{lastMessageID: &id}
 	var tailTimestamp string
-	terr := e.db.Reader().QueryRow(ctx, `
+	terr := e.writer.DB.Reader().QueryRow(ctx, `
 		SELECT COALESCE((SELECT NULLIF(ended_at, '') FROM sessions WHERE id = ? AND ?),
 		 (SELECT timestamp FROM messages WHERE session_id = ? AND ordinal < ? ORDER BY ordinal DESC LIMIT 1), '')`,
-		inc.ID, e.db.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal).Scan(&tailTimestamp)
+		inc.ID, e.writer.DB.ArchiveContent().UsageOnly(), inc.ID, inc.NextOrdinal).Scan(&tailTimestamp)
 	if terr != nil && !errors.Is(terr, sql.ErrNoRows) {
 		return state, parser.IncrementalFullParse("cannot read stored tail timestamp")
 	}
 	state.tailTimestamp, _ = db.ParseStoredTimestamp(tailTimestamp)
-	links, lerr := e.db.GetSessionPRLinkURLs(ctx, inc.ID)
+	links, lerr := e.writer.DB.GetSessionPRLinkURLs(ctx, inc.ID)
 	if lerr != nil {
 		return state, fmt.Errorf("read stored Claude pr links: %w", lerr)
 	}
 	state.prLinks = links
-	if !e.db.ArchiveContent().UsageOnly() {
-		name, found, nerr := e.db.GetSessionName(ctx, inc.ID)
+	if !e.writer.DB.ArchiveContent().UsageOnly() {
+		name, found, nerr := e.writer.DB.GetSessionName(ctx, inc.ID)
 		if nerr != nil {
 			return state, fmt.Errorf("read stored Claude session name: %w", nerr)
 		}
@@ -372,9 +284,9 @@ func (e *Engine) claudeStoredAppendState(
 // captured size so the parse cannot read past what was reserved. It returns
 // the new reservation size, and releases lease on error.
 func (e *Engine) reserveClaudeSidecars(
-	ctx context.Context, lease *parseRetentionLease,
+	ctx context.Context, lease *sessionwrite.ParseRetentionLease,
 	path string, start, end, retentionBytes int64, sizes *map[string]int64,
-) (*parseRetentionLease, int64, error) {
+) (*sessionwrite.ParseRetentionLease, int64, error) {
 	total, captured, err := claude.ClaudePersistedToolResultSizes(ctx, path, start, end)
 	if err != nil {
 		lease.Release()
@@ -388,7 +300,7 @@ func (e *Engine) reserveClaudeSidecars(
 	}
 	lease.Release()
 	retentionBytes += total
-	lease, err = e.retentionBudget().acquire(ctx, retentionBytes)
+	lease, err = e.writer.RetentionBudget().Acquire(ctx, retentionBytes)
 	return lease, retentionBytes, err
 }
 
@@ -403,16 +315,16 @@ var errSplitScanNoCapacity = errors.New("no retention capacity for split scan")
 // errSplitScanNoCapacity, so the caller falls back to a whole-transcript
 // parse, which waits for its own reservation holding nothing.
 func (e *Engine) reserveClaudeSplitScan(
-	lease *parseRetentionLease, offset int64,
-) (*parseRetentionLease, error) {
-	extra := e.retentionBudget().tryAcquire(
+	lease *sessionwrite.ParseRetentionLease, offset int64,
+) (*sessionwrite.ParseRetentionLease, error) {
+	extra := e.writer.RetentionBudget().TryAcquire(
 		min(claude.ClaudeSplitScanWindow, offset),
 	)
 	if extra == nil {
 		lease.Release()
 		return nil, errSplitScanNoCapacity
 	}
-	lease.absorb(extra)
+	lease.Absorb(extra)
 	return lease, nil
 }
 
@@ -447,25 +359,25 @@ func (e *Engine) tryIncrementalJSONL(
 	rebuildsPrefix bool,
 	sidecarSizes *map[string]int64,
 ) (processResult, bool) {
-	if e.forceParse || e.forceFullParse || file.ForceFullParse {
+	if e.writer.ForceParse || e.forceFullParse || file.ForceFullParse {
 		// Parse-diff and explicit full imports never produce append deltas.
 		return processResult{}, false
 	}
 	lookupPath := file.Path
-	if e.pathRewriter != nil {
-		lookupPath = e.pathRewriter(file.Path)
+	if e.writer.PathRewriter != nil {
+		lookupPath = e.writer.PathRewriter(file.Path)
 	}
-	inc, ok := e.db.GetSessionForIncremental(ctx, lookupPath, string(agent))
+	inc, ok := e.writer.DB.GetSessionForIncremental(ctx, lookupPath, string(agent))
 	if !ok {
 		reason := ""
-		if _, found := e.db.GetCwdByAgentPath(ctx, lookupPath, string(agent)); found {
+		if _, found := e.writer.DB.GetCwdByAgentPath(ctx, lookupPath, string(agent)); found {
 			reason = "no single stored session for source"
-			if _, _, active := e.db.GetFileInfoByAgentPath(ctx, lookupPath, string(agent)); !active {
+			if _, _, active := e.writer.DB.GetFileInfoByAgentPath(ctx, lookupPath, string(agent)); !active {
 				reason = "source restored"
 			}
-		} else if e.archiveRebuildIndex != nil {
+		} else if e.writer.ArchiveRebuildIndex != nil {
 			reason = "archive rebuild"
-		} else if isCodexFormatAgent(agent) {
+		} else if sessionwrite.IsCodexFormatAgent(agent) {
 			sibling, label := "", ""
 			switch {
 			case strings.HasSuffix(file.Path, ".jsonl.zst"):
@@ -474,7 +386,7 @@ func (e *Engine) tryIncrementalJSONL(
 				sibling, label = file.Path+".zst", "restored plain transcript"
 			}
 			if sibling != "" {
-				if _, found := e.db.GetCwdByAgentPath(ctx, e.effectiveSourcePath(sibling), string(agent)); found {
+				if _, found := e.writer.DB.GetCwdByAgentPath(ctx, e.writer.EffectiveSourcePath(sibling), string(agent)); found {
 					reason = label
 				}
 			}
@@ -486,7 +398,7 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 
 	if agent == parser.AgentClaude {
-		maxOrdinal := e.db.MaxOrdinal(ctx, inc.ID)
+		maxOrdinal := e.writer.DB.MaxOrdinal(ctx, inc.ID)
 		if maxOrdinal >= inc.NextOrdinal {
 			return processResult{forceReplace: true, ordinalDrift: true, fullParseReason: "stored ordinals drifted"}, false
 		}
@@ -497,10 +409,10 @@ func (e *Engine) tryIncrementalJSONL(
 
 	// A session archived before the cwd allow-list was configured
 	// must not keep growing through the append path, which bypasses
-	// the prepareSessionWrite veto. Fall back to the full parse path
+	// the PrepareSessionWrite veto. Fall back to the full parse path
 	// so the same veto applies; it also re-derives the cwd from the
 	// whole file, which covers a stored cwd that predates cwd capture.
-	if !e.cwdFilter.allows(inc.Cwd) {
+	if !e.writer.CwdFilter.Allows(inc.Cwd) {
 		return processResult{fullParseReason: "cwd filter"}, false
 	}
 
@@ -508,7 +420,7 @@ func (e *Engine) tryIncrementalJSONL(
 	// rewrite) cannot safely append from the stored offset. Force a full
 	// replacing parse so the rewrite replaces stale rows rather than appending
 	// on top of them.
-	if e.db.GetSessionDataVersion(ctx, inc.ID) <
+	if e.writer.DB.GetSessionDataVersion(ctx, inc.ID) <
 		db.CurrentDataVersion() {
 		return processResult{forceReplace: true, fullParseReason: "parser upgrade"}, false
 	}
@@ -535,7 +447,7 @@ func (e *Engine) tryIncrementalJSONL(
 	// state. Only check when both sides have a known identity
 	// (non-zero); zeros mean the data is missing or the
 	// filesystem does not expose a stable identity.
-	if e.pathRewriter == nil && inc.FileInode != 0 && inc.FileDevice != 0 {
+	if e.writer.PathRewriter == nil && inc.FileInode != 0 && inc.FileDevice != 0 {
 		curInode, curDevice := filestat.Identity(file.Path, info)
 		if curInode != 0 && curDevice != 0 &&
 			(curInode != inc.FileInode ||
@@ -547,7 +459,7 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{forceReplace: true, fullParseReason: "file truncated"}, false
 	}
 	if currentSize == inc.FileSize {
-		if isCodexFormatAgent(agent) {
+		if sessionwrite.IsCodexFormatAgent(agent) {
 			// A Codex-format rollout with no new transcript bytes can still
 			// reach the fingerprint path. Codex's composite mtime may also
 			// change when session_index.jsonl does. Let the later database
@@ -568,8 +480,8 @@ func (e *Engine) tryIncrementalJSONL(
 	// offset. Without one (including the first growth after a full parse),
 	// split the usual bootstrap hash at that offset. A longer rewrite can
 	// leave just a newline there, which the append parser would skip.
-	if (agent == parser.AgentClaude || isCodexFormatAgent(agent)) && checkpoint == nil {
-		storedHash, ok := e.db.GetSessionFileHash(ctx, inc.ID)
+	if (agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(agent)) && checkpoint == nil {
+		storedHash, ok := e.writer.DB.GetSessionFileHash(ctx, inc.ID)
 		if !ok || storedHash == "" {
 			return processResult{forceReplace: true, fullParseReason: "missing source hash"}, false
 		}
@@ -594,7 +506,7 @@ func (e *Engine) tryIncrementalJSONL(
 	// accurate. Other JSONL agents, including TraeX, keep the raw stat.
 	incMtime := info.ModTime().UnixNano()
 	if agent == parser.AgentCodex {
-		incMtime = e.codexMetadata().EffectiveMtime(file.Path, incMtime)
+		incMtime = e.writer.CodexMetadata().EffectiveMtime(file.Path, incMtime)
 	}
 
 	// Incremental parse seam: every gate above returns a lease-free decline.
@@ -607,7 +519,7 @@ func (e *Engine) tryIncrementalJSONL(
 	if rebuildsPrefix {
 		retentionBytes = readEnd
 	}
-	lease, leaseErr := e.retentionBudget().acquire(
+	lease, leaseErr := e.writer.RetentionBudget().Acquire(
 		ctx, retentionBytes,
 	)
 	if leaseErr != nil {
@@ -644,15 +556,15 @@ func (e *Engine) tryIncrementalJSONL(
 		return processResult{fullParseReason: "incremental read error"}, false
 	}
 
-	if isCodexFormatAgent(agent) {
-		prepareCodexResultIdentities(newMsgs, toolCallUpdates)
+	if sessionwrite.IsCodexFormatAgent(agent) {
+		sessionwrite.PrepareCodexResultIdentities(newMsgs, toolCallUpdates)
 	}
 	if len(toolCallUpdates) > 0 {
 		positions := make([]db.ToolCallPosition, len(toolCallUpdates))
 		for i, update := range toolCallUpdates {
 			positions[i] = db.ToolCallPosition{MessageOrdinal: update.MessageOrdinal, CallIndex: update.CallIndex}
 		}
-		missing, err := e.db.HasMissingToolResultMetadata(ctx, inc.ID, positions)
+		missing, err := e.writer.DB.HasMissingToolResultMetadata(ctx, inc.ID, positions)
 		if err != nil {
 			lease.Release()
 			return processResult{err: err}, true
@@ -683,7 +595,7 @@ func (e *Engine) tryIncrementalJSONL(
 			info = after
 			incMtime = after.ModTime().UnixNano()
 			if agent == parser.AgentCodex {
-				incMtime = e.codexMetadata().EffectiveMtime(
+				incMtime = e.writer.CodexMetadata().EffectiveMtime(
 					file.Path, incMtime,
 				)
 			}
@@ -717,7 +629,7 @@ func (e *Engine) tryIncrementalJSONL(
 			)
 			incHash = fullHash
 		}
-	} else if isCodexFormatAgent(agent) {
+	} else if sessionwrite.IsCodexFormatAgent(agent) {
 		if hash, err := ComputeFileHashPrefix(file.Path, newOffset); err == nil {
 			incHash = hash
 		}
@@ -732,14 +644,14 @@ func (e *Engine) tryIncrementalJSONL(
 	// keeps the previous checkpoint: its offset now disagrees with the
 	// committed file size, so the next gate rejects the stale state instead
 	// of resuming at a newer offset and omitting bytes.
-	if resumeOK && e.pathRewriter == nil &&
+	if resumeOK && e.writer.PathRewriter == nil &&
 		(agent == parser.AgentClaude || checkpoint != nil && len(cursor) > 0) {
 		if agent == parser.AgentClaude {
 			cursor = []byte{}
 		}
 		cpNextOrdinal := inc.NextOrdinal
 		if len(newMsgs) > 0 {
-			cpNextOrdinal = nextParsedOrdinal(inc.NextOrdinal, newMsgs)
+			cpNextOrdinal = sessionwrite.NextParsedOrdinal(inc.NextOrdinal, newMsgs)
 		}
 		anchorDigest, anchorErr := codexCheckpointAnchorDigest(
 			file.Path, newOffset,
@@ -754,7 +666,7 @@ func (e *Engine) tryIncrementalJSONL(
 			built, blobs := buildCodexCheckpoint(
 				inc.ID,
 				string(agent),
-				e.effectiveSourcePath(file.Path),
+				e.writer.EffectiveSourcePath(file.Path),
 				uint64(inode),
 				uint64(device),
 				incMtime,
@@ -783,10 +695,10 @@ func (e *Engine) tryIncrementalJSONL(
 		// what the persisted rows justify (parity with the full path, which
 		// re-derives message-derived totals from the clamped rows).
 		if msgHasOut {
-			totalOut += clampedTokens(m.OutputTokens)
+			totalOut += sessionwrite.ClampedTokens(m.OutputTokens)
 			hasTotalOut = true
 		}
-		if ctx := clampedTokens(m.ContextTokens); msgHasCtx &&
+		if ctx := sessionwrite.ClampedTokens(m.ContextTokens); msgHasCtx &&
 			(!hasPeakCtx || ctx > peakCtx) {
 			peakCtx = ctx
 			hasPeakCtx = true
@@ -794,10 +706,10 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 	for _, usageUpdate := range messageUsageUpdates {
 		if usageUpdate.HasOutputTokens {
-			totalOut += clampedTokens(usageUpdate.OutputTokens)
+			totalOut += sessionwrite.ClampedTokens(usageUpdate.OutputTokens)
 			hasTotalOut = true
 		}
-		if ctx := clampedTokens(usageUpdate.ContextTokens); usageUpdate.HasContextTokens && (!hasPeakCtx || ctx > peakCtx) {
+		if ctx := sessionwrite.ClampedTokens(usageUpdate.ContextTokens); usageUpdate.HasContextTokens && (!hasPeakCtx || ctx > peakCtx) {
 			peakCtx = ctx
 			hasPeakCtx = true
 		}
@@ -812,33 +724,33 @@ func (e *Engine) tryIncrementalJSONL(
 		if consumed > 0 {
 			return processResult{
 				sourceBytes: sourceBytes,
-				incremental: &incrementalUpdate{
-					agent:                agent,
-					sessionID:            inc.ID,
-					project:              inc.Project,
-					sourceProject:        inc.SourceProject,
-					machine:              inc.Machine,
-					cwd:                  inc.Cwd,
-					recordedGitRemote:    inc.RecordedGitRemote,
-					links:                links,
-					toolCallUpdates:      toolCallUpdates,
-					messageUsageUpdates:  messageUsageUpdates,
-					sessionTotal:         sessionTotal,
-					checkpoint:           nextCheckpoint,
-					checkpointBlobs:      nextCheckpointBlobs,
-					endedAt:              endedAt,
-					terminationStatus:    terminationStatus,
-					msgCount:             inc.MsgCount,
-					userMsgCount:         inc.UserMsgCount,
-					fileSize:             newOffset,
-					fileMtime:            incMtime,
-					fileHash:             incHash,
-					nextOrdinal:          inc.NextOrdinal,
-					lastEntryUUID:        inc.LastEntryUUID,
-					totalOutputTokens:    totalOut,
-					peakContextTokens:    peakCtx,
-					hasTotalOutputTokens: hasTotalOut,
-					hasPeakContextTokens: hasPeakCtx,
+				incremental: &sessionwrite.IncrementalUpdate{
+					Agent:                agent,
+					SessionID:            inc.ID,
+					Project:              inc.Project,
+					SourceProject:        inc.SourceProject,
+					Machine:              inc.Machine,
+					Cwd:                  inc.Cwd,
+					RecordedGitRemote:    inc.RecordedGitRemote,
+					Links:                links,
+					ToolCallUpdates:      toolCallUpdates,
+					MessageUsageUpdates:  messageUsageUpdates,
+					SessionTotal:         sessionTotal,
+					Checkpoint:           nextCheckpoint,
+					CheckpointBlobs:      nextCheckpointBlobs,
+					EndedAt:              endedAt,
+					TerminationStatus:    terminationStatus,
+					MsgCount:             inc.MsgCount,
+					UserMsgCount:         inc.UserMsgCount,
+					FileSize:             newOffset,
+					FileMtime:            incMtime,
+					FileHash:             incHash,
+					NextOrdinal:          inc.NextOrdinal,
+					LastEntryUUID:        inc.LastEntryUUID,
+					TotalOutputTokens:    totalOut,
+					PeakContextTokens:    peakCtx,
+					HasTotalOutputTokens: hasTotalOut,
+					HasPeakContextTokens: hasPeakCtx,
 				},
 				retentionLease: lease,
 			}, true
@@ -866,7 +778,7 @@ func (e *Engine) tryIncrementalJSONL(
 		first := newMsgs[0]
 		if first.Role == parser.RoleAssistant &&
 			first.ClaudeMessageID != "" &&
-			e.db.LastClaudeMessageID(ctx, inc.ID) ==
+			e.writer.DB.LastClaudeMessageID(ctx, inc.ID) ==
 				first.ClaudeMessageID {
 			// Only this work scans backward and reparses the run, so a plain
 			// append never reserves the window.
@@ -877,7 +789,7 @@ func (e *Engine) tryIncrementalJSONL(
 			runStart, verdict := claude.ClaudeSplitRunStart(
 				file.Path, inc.FileSize, first.ClaudeMessageID,
 			)
-			var update *incrementalUpdate
+			var update *sessionwrite.IncrementalUpdate
 			if verdict == claude.ClaudeSplitFound {
 				var err error
 				update, err = e.tryClaudeSplitSuffixUpdate(
@@ -893,10 +805,10 @@ func (e *Engine) tryIncrementalJSONL(
 			switch {
 			case update != nil:
 				if nextCheckpoint != nil {
-					nextCheckpoint.NextOrdinal = update.nextOrdinal
+					nextCheckpoint.NextOrdinal = update.NextOrdinal
 				}
-				update.checkpoint = nextCheckpoint
-				update.checkpointBlobs = nextCheckpointBlobs
+				update.Checkpoint = nextCheckpoint
+				update.CheckpointBlobs = nextCheckpointBlobs
 				log.Printf(
 					"incremental %s %s: appended chunk shares"+
 						" message.id with stored tail, "+
@@ -916,16 +828,16 @@ func (e *Engine) tryIncrementalJSONL(
 	}
 
 	// Reparse when the first title arrives; usage-only archives discard previews.
-	if !e.db.ArchiveContent().UsageOnly() &&
-		(agent == parser.AgentClaude || isCodexFormatAgent(agent)) && inc.FirstMessage == "" &&
-		chunkHasRealUserPrompt(agent, newMsgs) {
+	if !e.writer.DB.ArchiveContent().UsageOnly() &&
+		(agent == parser.AgentClaude || sessionwrite.IsCodexFormatAgent(agent)) && inc.FirstMessage == "" &&
+		sessionwrite.ChunkHasRealUserPrompt(agent, newMsgs) {
 		lease.Release()
 		return processResult{fullParseReason: "first real prompt after empty preview"}, false
 	}
 
-	newUserCount := countUserMsgs(newMsgs)
-	nextOrdinal := nextParsedOrdinal(inc.NextOrdinal, newMsgs)
-	lastEntryUUID := lastParsedSourceUUID(inc.LastEntryUUID, newMsgs)
+	newUserCount := sessionwrite.CountUserMsgs(newMsgs)
+	nextOrdinal := sessionwrite.NextParsedOrdinal(inc.NextOrdinal, newMsgs)
+	lastEntryUUID := sessionwrite.LastParsedSourceUUID(inc.LastEntryUUID, newMsgs)
 
 	log.Printf(
 		"incremental %s %s: %d new message(s) "+
@@ -935,34 +847,34 @@ func (e *Engine) tryIncrementalJSONL(
 
 	return processResult{
 		sourceBytes: sourceBytes,
-		incremental: &incrementalUpdate{
-			agent:                agent,
-			sessionID:            inc.ID,
-			project:              inc.Project,
-			sourceProject:        inc.SourceProject,
-			machine:              inc.Machine,
-			cwd:                  inc.Cwd,
-			recordedGitRemote:    inc.RecordedGitRemote,
-			msgs:                 newMsgs,
-			links:                links,
-			toolCallUpdates:      toolCallUpdates,
-			messageUsageUpdates:  messageUsageUpdates,
-			sessionTotal:         sessionTotal,
-			checkpoint:           nextCheckpoint,
-			checkpointBlobs:      nextCheckpointBlobs,
-			endedAt:              endedAt,
-			terminationStatus:    terminationStatus,
-			msgCount:             inc.MsgCount + len(newMsgs),
-			userMsgCount:         inc.UserMsgCount + newUserCount,
-			fileSize:             newOffset,
-			fileMtime:            incMtime,
-			fileHash:             incHash,
-			nextOrdinal:          nextOrdinal,
-			lastEntryUUID:        lastEntryUUID,
-			totalOutputTokens:    totalOut,
-			peakContextTokens:    peakCtx,
-			hasTotalOutputTokens: hasTotalOut,
-			hasPeakContextTokens: hasPeakCtx,
+		incremental: &sessionwrite.IncrementalUpdate{
+			Agent:                agent,
+			SessionID:            inc.ID,
+			Project:              inc.Project,
+			SourceProject:        inc.SourceProject,
+			Machine:              inc.Machine,
+			Cwd:                  inc.Cwd,
+			RecordedGitRemote:    inc.RecordedGitRemote,
+			Msgs:                 newMsgs,
+			Links:                links,
+			ToolCallUpdates:      toolCallUpdates,
+			MessageUsageUpdates:  messageUsageUpdates,
+			SessionTotal:         sessionTotal,
+			Checkpoint:           nextCheckpoint,
+			CheckpointBlobs:      nextCheckpointBlobs,
+			EndedAt:              endedAt,
+			TerminationStatus:    terminationStatus,
+			MsgCount:             inc.MsgCount + len(newMsgs),
+			UserMsgCount:         inc.UserMsgCount + newUserCount,
+			FileSize:             newOffset,
+			FileMtime:            incMtime,
+			FileHash:             incHash,
+			NextOrdinal:          nextOrdinal,
+			LastEntryUUID:        lastEntryUUID,
+			TotalOutputTokens:    totalOut,
+			PeakContextTokens:    peakCtx,
+			HasTotalOutputTokens: hasTotalOut,
+			HasPeakContextTokens: hasPeakCtx,
 		},
 		retentionLease: lease,
 	}, true
@@ -984,14 +896,14 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 	incMtime int64,
 	incHash string,
 	parseFn incrementalParseFunc,
-) (*incrementalUpdate, error) {
+) (*sessionwrite.IncrementalUpdate, error) {
 	// The ranged write recounts the session from stored rows. Usage-only
 	// storage drops most user rows while message counts still follow the
 	// source transcript, so those archives keep the full parse.
-	if e.db.ArchiveContent().UsageOnly() {
+	if e.writer.DB.ArchiveContent().UsageOnly() {
 		return nil, nil
 	}
-	runOrdinal, ok := e.db.LastClaudeAssistantOrdinal(ctx, inc.ID)
+	runOrdinal, ok := e.writer.DB.LastClaudeAssistantOrdinal(ctx, inc.ID)
 	if !ok {
 		return nil, nil
 	}
@@ -1001,7 +913,7 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 	// hooks require a full parse; ordinary rows keep the bounded path.
 	if inc.NextOrdinal > runOrdinal+1 {
 		var hasHook bool
-		err := e.db.Reader().QueryRow(ctx, `
+		err := e.writer.DB.Reader().QueryRow(ctx, `
 			SELECT EXISTS(SELECT 1 FROM messages
 			WHERE session_id = ? AND ordinal >= ? AND ordinal < ?
 			  AND is_system = 1 AND source_type IN ('attachment', 'system')
@@ -1045,28 +957,28 @@ func (e *Engine) tryClaudeSplitSuffixUpdate(
 		len(toolCallUpdates) > 0 || len(messageUsageUpdates) > 0 {
 		return nil, nil
 	}
-	if inc.FirstMessage == "" && chunkHasRealUserPrompt(file.Agent, suffix) {
+	if inc.FirstMessage == "" && sessionwrite.ChunkHasRealUserPrompt(file.Agent, suffix) {
 		return nil, nil
 	}
-	return &incrementalUpdate{
-		agent:              file.Agent,
-		sessionID:          inc.ID,
-		project:            inc.Project,
-		sourceProject:      inc.SourceProject,
-		machine:            inc.Machine,
-		cwd:                inc.Cwd,
-		recordedGitRemote:  inc.RecordedGitRemote,
-		msgs:               suffix,
-		links:              links,
-		sessionTotal:       sessionTotal,
-		endedAt:            endedAt,
-		terminationStatus:  terminationStatus,
-		fileSize:           newOffset,
-		fileMtime:          incMtime,
-		fileHash:           incHash,
-		nextOrdinal:        nextParsedOrdinal(runOrdinal, suffix),
-		lastEntryUUID:      lastParsedSourceUUID(inc.LastEntryUUID, suffix),
-		suffixReplace:      true,
-		replaceFromOrdinal: runOrdinal,
+	return &sessionwrite.IncrementalUpdate{
+		Agent:              file.Agent,
+		SessionID:          inc.ID,
+		Project:            inc.Project,
+		SourceProject:      inc.SourceProject,
+		Machine:            inc.Machine,
+		Cwd:                inc.Cwd,
+		RecordedGitRemote:  inc.RecordedGitRemote,
+		Msgs:               suffix,
+		Links:              links,
+		SessionTotal:       sessionTotal,
+		EndedAt:            endedAt,
+		TerminationStatus:  terminationStatus,
+		FileSize:           newOffset,
+		FileMtime:          incMtime,
+		FileHash:           incHash,
+		NextOrdinal:        sessionwrite.NextParsedOrdinal(runOrdinal, suffix),
+		LastEntryUUID:      sessionwrite.LastParsedSourceUUID(inc.LastEntryUUID, suffix),
+		SuffixReplace:      true,
+		ReplaceFromOrdinal: runOrdinal,
 	}, nil
 }

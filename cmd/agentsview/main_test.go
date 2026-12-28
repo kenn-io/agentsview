@@ -46,6 +46,7 @@ import (
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 	agentsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/docbank/document/glmocr"
 	"go.kenn.io/kit/stacktest"
@@ -3080,19 +3081,19 @@ func TestFinishInitialResyncSkipsMarkerWhenSignalsNeedBackfill(t *testing.T) {
 func TestFormatAnomalySummary(t *testing.T) {
 	tests := []struct {
 		name        string
-		anomalies   agentsync.AnomalyStats
+		anomalies   sessionwrite.AnomalyStats
 		wantEmpty   bool
 		wantContain []string
 		wantOmit    []string
 	}{
 		{
 			name:      "clean run omits the section",
-			anomalies: agentsync.AnomalyStats{},
+			anomalies: sessionwrite.AnomalyStats{},
 			wantEmpty: true,
 		},
 		{
 			name: "malformed lines only",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				MalformedLinesByAgent: map[string]int{
 					"claude": 3, "codex": 1,
 				},
@@ -3108,8 +3109,8 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "sanitize fixes only, zero categories omitted",
-			anomalies: agentsync.AnomalyStats{
-				Sanitize: agentsync.SanitizeStats{
+			anomalies: sessionwrite.AnomalyStats{
+				Sanitize: sessionwrite.SanitizeStats{
 					ControlCharsStripped: 2,
 					ModelClamped:         1,
 				},
@@ -3128,10 +3129,10 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "both sections present",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				MalformedLinesByAgent: map[string]int{"gemini": 7},
 				MalformedLinesTotal:   7,
-				Sanitize: agentsync.SanitizeStats{
+				Sanitize: sessionwrite.SanitizeStats{
 					TokensClamped:     4,
 					TimestampsBlanked: 1,
 				},
@@ -3146,7 +3147,7 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "unknown schema sessions only",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				UnknownSchemaSessionsByAgent: map[string]int{
 					"antigravity": 2, "antigravity-cli": 1,
 				},
@@ -3162,7 +3163,7 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "gen_metadata without usage only",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				GenMetadataWithoutUsageByAgent: map[string]int{
 					"antigravity": 1, "antigravity-cli": 2,
 				},
@@ -3182,14 +3183,14 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "all sections present",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				MalformedLinesByAgent:          map[string]int{"gemini": 7},
 				MalformedLinesTotal:            7,
 				UnknownSchemaSessionsByAgent:   map[string]int{"antigravity": 2},
 				UnknownSchemaSessionsTotal:     2,
 				GenMetadataWithoutUsageByAgent: map[string]int{"antigravity-cli": 3},
 				GenMetadataWithoutUsageTotal:   3,
-				Sanitize: agentsync.SanitizeStats{
+				Sanitize: sessionwrite.SanitizeStats{
 					TokensClamped:     4,
 					TimestampsBlanked: 1,
 				},
@@ -3208,7 +3209,7 @@ func TestFormatAnomalySummary(t *testing.T) {
 		},
 		{
 			name: "unsupported Trae layout only",
-			anomalies: agentsync.AnomalyStats{
+			anomalies: sessionwrite.AnomalyStats{
 				UnsupportedSourceLayoutsByAgent: map[string]int{"trae": 2},
 				UnsupportedSourceLayoutsTotal:   2,
 			},
@@ -3249,10 +3250,10 @@ func TestPrintSyncSummaryAnomalySection(t *testing.T) {
 	t.Run("non-zero anomalies print the section", func(t *testing.T) {
 		stats := agentsync.SyncStats{
 			Synced: 2,
-			Anomalies: agentsync.AnomalyStats{
+			Anomalies: sessionwrite.AnomalyStats{
 				MalformedLinesByAgent: map[string]int{"claude": 5},
 				MalformedLinesTotal:   5,
-				Sanitize: agentsync.SanitizeStats{
+				Sanitize: sessionwrite.SanitizeStats{
 					ControlCharsStripped: 2,
 				},
 			},

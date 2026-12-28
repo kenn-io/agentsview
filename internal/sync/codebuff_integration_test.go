@@ -890,7 +890,7 @@ func TestSyncCodebuffProviderStatHashSiblingDriftForcesReparse(t *testing.T) {
 
 // TestSyncCodebuffProviderStatHashRemoteStoresUnderLogicalKey pins Issue 3
 // at end-to-end behavior: a remote-import sync that wires the engine
-// with a pathRewriter mapping the on-disk chat-messages.json to a
+// with a PathRewriter mapping the on-disk chat-messages.json to a
 // canonical "host:/remote/path" key must persist the per-component
 // freshness digest under the logical key, not the physical file. A
 // regression that hashes the rewritten key (Issue 3) would compute a
@@ -1410,7 +1410,7 @@ func TestSyncCodebuffIncrementalCutoffDetectsCtimeDrift(t *testing.T) {
 // TestSyncCodebuffSingleSessionWritesProviderStatHash pins Issue 4b:
 // a single-session sync (SyncSingleSession) that writes through
 // writeSessionFull must also persist the staged
-// res.providerStatHash, mirroring the per-row persist gate in
+// res.ProviderStatHash, mirroring the per-row persist gate in
 // flushPending. Without this, single-session syncs leave
 // provider_freshness empty for Codebuff/Freebuff and the next
 // warm pass short-circuits on a coincidental size/mtime match
@@ -1459,7 +1459,7 @@ func TestSyncCodebuffSingleSessionWritesProviderStatHash(t *testing.T) {
 // forwarding method, so the engine must NOT register a hasher unless the
 // provider explicitly declares the multi-file capability. Without the
 // gate every Claude/Codex/RooCode/KiloLegacy/etc. provider would land in
-// providerStatHashers as a 0-returning stub, store a 0 digest on first
+// ProviderStatHashers as a 0-returning stub, store a 0 digest on first
 // cold sync, then short-circuit every warm pass on a 0==0 match --
 // every non-Codebuff SourceSet agent's parse left stale.
 //
@@ -1479,7 +1479,7 @@ func TestSyncEngineProviderStatHashersRegistrationIsCapabilityGated(t *testing.T
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		// No AgentDirs: the engine is registered with the default
 		// factory map but discovers nothing; that is sufficient to
-		// populate providerStatHashers at construction time.
+		// populate ProviderStatHashers at construction time.
 		Machine: "local",
 	})
 	t.Cleanup(engine.Close)

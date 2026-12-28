@@ -621,8 +621,8 @@ func TestApplyWatchBatchReportsProgressBeforeUnknownRenameStatReturns(
 			default:
 			}
 		}()
-		realStat := engine.stat
-		engine.stat = func(got string) (os.FileInfo, error) {
+		realStat := engine.writer.Stat
+		engine.writer.Stat = func(got string) (os.FileInfo, error) {
 			assert.Equal(t, path, got)
 			started <- struct{}{}
 			<-release

@@ -1,7 +1,6 @@
 package sync
 
 import (
-	"database/sql"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,40 +12,6 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
-
-func TestClaudeContinuationWriteFailureContinuesBatch(t *testing.T) {
-	t.Parallel()
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	require.NoError(t, database.Update(t.Context(), func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(t.Context(), `CREATE TRIGGER reject_claude_sources
-			BEFORE INSERT ON claude_subagent_sources
-			BEGIN SELECT RAISE(FAIL, 'reject source provenance'); END`)
-		return err
-	}))
-	root := t.TempDir()
-	batch := []pendingWrite{
-		{
-			sess: parser.ParsedSession{
-				ID: "agent-reviewer", Agent: parser.AgentClaude, Machine: "local", Project: "project",
-				ClaudeSubagentSources: []string{filepath.Join(root, "first.jsonl"), filepath.Join(root, "second.jsonl")},
-			},
-			msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "rejected"}},
-		},
-		{
-			sess: parser.ParsedSession{ID: "independent", Agent: parser.AgentClaude, Machine: "local", Project: "project"},
-			msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "saved"}},
-		},
-	}
-	outcome := engine.writeBatchWithOutcome(batch, syncWriteDefault, true)
-	require.Equal(t, 1, outcome.failedSessions)
-	require.Equal(t, 1, outcome.writtenSessions)
-	messages, err := database.GetAllMessages(t.Context(), "independent")
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "saved", messages[0].Content)
-}
 
 func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 	t.Parallel()
@@ -151,31 +116,6 @@ func TestClaudeContinuationMissingSourcePreservesArchive(t *testing.T) {
 			assert.Equal(t, "corrected", messages[0].Content)
 		})
 	}
-}
-
-func TestClaudeS3WritesDoNotRetainTemporaryContributors(t *testing.T) {
-	t.Parallel()
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	write := pendingWrite{
-		sess: parser.ParsedSession{
-			ID: "s3:agent-reviewer", Agent: parser.AgentClaude, Machine: "local", Project: "project",
-			File:                  parser.FileInfo{Path: "s3://example-bucket/project/parent/subagents/agent-reviewer.jsonl"},
-			ClaudeSubagentSources: []string{filepath.Join(t.TempDir(), "removed-materialization.jsonl")},
-		},
-		msgs: []parser.ParsedMessage{{Ordinal: 0, Role: parser.RoleUser, Content: "original"}},
-	}
-	require.Equal(t, 1, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).writtenSessions)
-	paths, err := database.GetClaudeSubagentSources(t.Context(), write.sess.ID)
-	require.NoError(t, err)
-	assert.Empty(t, paths)
-	write.msgs[0].Content = "updated"
-	require.Equal(t, 1, engine.writeBatchWithOutcome([]pendingWrite{write}, syncWriteDefault, true).writtenSessions)
-	messages, err := database.GetAllMessages(t.Context(), write.sess.ID)
-	require.NoError(t, err)
-	require.Len(t, messages, 1)
-	assert.Equal(t, "updated", messages[0].Content)
 }
 
 func TestClaudeContinuationUnlistableSiblingSubagentsPreservesArchive(t *testing.T) {

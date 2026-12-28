@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -121,7 +122,7 @@ func TestChangedPathSyncPersistsProviderFailure(t *testing.T) {
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
-		persisted[providerAgentSkipCacheKey(path, agent)])
+		persisted[sessionwrite.ProviderAgentSkipCacheKey(path, agent)])
 }
 
 func TestFailedReconciliationPersistsProviderFailure(t *testing.T) {
@@ -144,7 +145,7 @@ func TestFailedReconciliationPersistsProviderFailure(t *testing.T) {
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
-		persisted[providerAgentSkipCacheKey(path, agent)])
+		persisted[sessionwrite.ProviderAgentSkipCacheKey(path, agent)])
 }
 
 func TestSyncSingleSessionPersistsProviderFailure(t *testing.T) {
@@ -169,7 +170,7 @@ func TestSyncSingleSessionPersistsProviderFailure(t *testing.T) {
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
-		persisted[providerAgentSkipCacheKey(path, parser.AgentClaude)])
+		persisted[sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentClaude)])
 }
 
 func TestCanceledSyncSingleSessionDoesNotPersistProviderFailure(t *testing.T) {
@@ -197,7 +198,7 @@ func TestCanceledSyncSingleSessionDoesNotPersistProviderFailure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, persisted)
 	assert.False(t, engine.failures.Check(
-		providerAgentSkipCacheKey(path, parser.AgentClaude),
+		sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentClaude),
 		db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
 	), "a canceled pass must not record a failure")
 }
@@ -405,7 +406,7 @@ func TestResyncRetriesCachedSourceFailure(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	engine.failures.Record(
-		providerAgentSkipCacheKey(path, provider.Def.Type),
+		sessionwrite.ProviderAgentSkipCacheKey(path, provider.Def.Type),
 		db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
 	)
 	engine.flushFailureCache(t.Context())
@@ -437,7 +438,7 @@ func TestResetFailureCacheRetriesCachedSourceFailure(t *testing.T) {
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
 	engine.failures.Record(
-		providerAgentSkipCacheKey(path, agent),
+		sessionwrite.ProviderAgentSkipCacheKey(path, agent),
 		db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
 	)
 	engine.flushFailureCache(t.Context())
@@ -489,7 +490,7 @@ func TestWatcherOverflowRetriesCachedSourceFailure(t *testing.T) {
 		Key: path, MTimeNS: info.ModTime().UnixNano(),
 	}
 	engine.failures.Record(
-		providerAgentSkipCacheKey(path, agent),
+		sessionwrite.ProviderAgentSkipCacheKey(path, agent),
 		db.SourceFailure{MTimeNS: info.ModTime().UnixNano()},
 	)
 	engine.flushFailureCache(t.Context())
@@ -761,7 +762,7 @@ func TestAbortedContributorKeepsSourceFailures(t *testing.T) {
 	require.True(t, stats.Aborted)
 	persisted, err := database.LoadSourceFailures(t.Context())
 	require.NoError(t, err)
-	require.Contains(t, persisted, providerAgentSkipCacheKey(path, provider.Def.Type))
+	require.Contains(t, persisted, sessionwrite.ProviderAgentSkipCacheKey(path, provider.Def.Type))
 	restarted := NewEngine(t.Context(), database, cfg)
 	t.Cleanup(restarted.Close)
 	parsed := provider.parseCalls.Load()
@@ -797,7 +798,7 @@ func TestFailureCacheMissingGrokSummary(t *testing.T) {
 	require.NoError(t, os.Remove(path))
 	run := func() SyncStats {
 		return engine.collectAndBatch(t.Context(), engine.startWorkers(t.Context(), files),
-			len(files), len(files), nil, syncWriteDefault)
+			len(files), len(files), nil, sessionwrite.ModeDefault)
 	}
 	first := run()
 	require.Equal(t, 1, first.Failed)

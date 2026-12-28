@@ -101,7 +101,7 @@ func TestReconcileProviderRootsGroupedRunsSharedEpilogueOnce(t *testing.T) {
 	seedGroupedSubagentFixture(t, database)
 	// Seed a skip entry directly: persistSkipCache snapshots this map, so the
 	// skipped_files table observably distinguishes "persisted" from "deferred".
-	engine.cacheSkip(filepath.Join(rootA, "seeded-skip.jsonl"), 42)
+	engine.writer.CacheSkip(filepath.Join(rootA, "seeded-skip.jsonl"), 42)
 
 	// A single deferred pass must sync its scope but leave the epilogue to
 	// the grouped caller: no skip-cache persistence, no subagent linking.
@@ -159,7 +159,7 @@ func TestReconcileProviderRootsGroupedSkipsEpilogueOnCancellation(t *testing.T) 
 	})
 	t.Cleanup(engine.Close)
 	seedGroupedSubagentFixture(t, database)
-	engine.cacheSkip(filepath.Join(rootA, "seeded-skip.jsonl"), 42)
+	engine.writer.CacheSkip(filepath.Join(rootA, "seeded-skip.jsonl"), 42)
 
 	// Cancel while the second group's pass starts, after the first group has
 	// completed cleanly and made the epilogue eligible.
@@ -384,7 +384,7 @@ func TestReconcileProviderRootsGroupedRunsEpilogueDespiteTombstoneFailure(t *tes
 	})
 	t.Cleanup(engine.Close)
 	seedGroupedSubagentFixture(t, database)
-	engine.cacheSkip(filepath.Join(rootA, "seeded-skip.jsonl"), 42)
+	engine.writer.CacheSkip(filepath.Join(rootA, "seeded-skip.jsonl"), 42)
 
 	// A stored session whose file vanished forces the tombstone sweep to
 	// consult the spool, which the wrapper below fails.
@@ -453,7 +453,7 @@ func TestReconcileProviderRootsGroupedAttemptsEveryGroupAfterFailure(t *testing.
 		Machine: "local",
 	})
 	t.Cleanup(engine.Close)
-	engine.cacheSkip(filepath.Join(rootA, "seeded-skip.jsonl"), 42)
+	engine.writer.CacheSkip(filepath.Join(rootA, "seeded-skip.jsonl"), 42)
 
 	// Fail the first group's pass at the spool, then restore the factory so
 	// the second group runs normally.

@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/piebald"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 var (
@@ -292,19 +293,19 @@ func TestProcessFileProviderSkipsStoredFreshSource(t *testing.T) {
 	})
 	require.NoError(t, first.err)
 	require.Len(t, first.results, 1)
-	written, _, failed, _ := engine.writeBatch(
-		[]pendingWrite{{
-			sess:         first.results[0].Session,
-			msgs:         first.results[0].Messages,
-			usageEvents:  first.results[0].UsageEvents,
-			forceReplace: first.forceReplace,
+	written, _, failed, _ := engine.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{{
+			Sess:         first.results[0].Session,
+			Msgs:         first.results[0].Messages,
+			UsageEvents:  first.results[0].UsageEvents,
+			ForceReplace: first.forceReplace,
 		}},
-		syncWriteDefault,
+		sessionwrite.ModeDefault,
 		false,
 	)
 	require.Equal(t, 0, failed)
 	require.Equal(t, 1, written)
-	require.Empty(t, engine.skipCache)
+	require.Empty(t, engine.writer.SkipCache)
 
 	second := engine.processFile(t.Context(), parser.DiscoveredFile{
 		Path:  virtualPath,
@@ -375,19 +376,19 @@ func TestProcessFileProviderPiebaldSkipsStoredFreshSource(t *testing.T) {
 	})
 	require.NoError(t, first.err)
 	require.Len(t, first.results, 1)
-	written, _, failed, _ := engine.writeBatch(
-		[]pendingWrite{{
-			sess:         first.results[0].Session,
-			msgs:         first.results[0].Messages,
-			usageEvents:  first.results[0].UsageEvents,
-			forceReplace: first.forceReplace,
+	written, _, failed, _ := engine.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{{
+			Sess:         first.results[0].Session,
+			Msgs:         first.results[0].Messages,
+			UsageEvents:  first.results[0].UsageEvents,
+			ForceReplace: first.forceReplace,
 		}},
-		syncWriteDefault,
+		sessionwrite.ModeDefault,
 		false,
 	)
 	require.Equal(t, 0, failed)
 	require.Equal(t, 1, written)
-	require.Empty(t, engine.skipCache)
+	require.Empty(t, engine.writer.SkipCache)
 
 	second := engine.processFile(t.Context(), parser.DiscoveredFile{
 		Path:  virtualPath,
@@ -560,7 +561,7 @@ func TestProcessFileProviderPiebaldFailureMemoRetainsRetryAfterStatFailure(t *te
 	filePath := virtualPath
 	fileSize := fingerprint.Size
 	fileMtime := fingerprint.MTimeNS
-	require.NoError(t, engine.db.UpsertSession(t.Context(), db.Session{
+	require.NoError(t, engine.writer.DB.UpsertSession(t.Context(), db.Session{
 		ID:          "piebald:42",
 		Agent:       string(parser.AgentPiebald),
 		Project:     "fixture-project",
@@ -576,7 +577,7 @@ func TestProcessFileProviderPiebaldFailureMemoRetainsRetryAfterStatFailure(t *te
 	require.ErrorIs(t, first.err, provider.parseErr)
 	assert.False(t, first.cachedFailure)
 
-	engine.stat = func(string) (os.FileInfo, error) {
+	engine.writer.Stat = func(string) (os.FileInfo, error) {
 		return nil, errors.New("stat unavailable")
 	}
 	second := engine.processFile(t.Context(), file)
@@ -585,7 +586,7 @@ func TestProcessFileProviderPiebaldFailureMemoRetainsRetryAfterStatFailure(t *te
 	assert.True(t, engine.piebaldFailureMemo[virtualPath].retryNeeded)
 	assert.Equal(t, 2, countProcessFixtureCalls(provider.calls, "parse"))
 
-	engine.stat = os.Stat
+	engine.writer.Stat = os.Stat
 	provider.parseErr = nil
 	third := engine.processFile(t.Context(), file)
 	require.NoError(t, third.err)
@@ -718,7 +719,7 @@ func TestPiebaldFailureInvalidationRetriesUnchangedSource(t *testing.T) {
 			case "bare-path":
 				engine.clearSkipInMemory(path)
 			case "process-key":
-				engine.clearSkipInMemory(providerAgentSkipCacheKey(path, parser.AgentPiebald) + sourceHashSkipMarker + "hash")
+				engine.clearSkipInMemory(sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentPiebald) + sessionwrite.SourceHashSkipMarker + "hash")
 			}
 			require.Error(t, engine.processFile(t.Context(), file).err)
 			assert.Equal(t, 2, countProcessFixtureCalls(provider.calls, "parse"))
@@ -745,7 +746,7 @@ func TestPiebaldForcedTransientFailureAfterRestartRetainsRetry(t *testing.T) {
 	require.True(t, first.cacheFailure)
 	require.Equal(t, 1, collectProcessFixtureResult(t, engine, file, first).Failed)
 	engine.flushFailureCache(t.Context())
-	restarted := NewEngine(t.Context(), engine.db, EngineConfig{
+	restarted := NewEngine(t.Context(), engine.writer.DB, EngineConfig{
 		AgentDirs:         map[parser.AgentType][]string{parser.AgentPiebald: {root}},
 		Machine:           "devbox",
 		ProviderFactories: []parser.ProviderFactory{processFixtureFactory{provider: provider}},
@@ -909,7 +910,7 @@ func TestPiebaldTransientFailureClassesAreNotMemoized(t *testing.T) {
 	dbPath, _ := writeProcessProviderSource(t, root, "app.db")
 	virtualPath := dbPath + "#42"
 	source := processFixturePiebaldSource(virtualPath)
-	identity, err := (&Engine{stat: os.Stat}).capturePiebaldFailureIdentity(dbPath)
+	identity, err := (&Engine{writer: sessionwrite.Writer{Stat: os.Stat}}).capturePiebaldFailureIdentity(dbPath)
 	require.NoError(t, err)
 	pre := piebaldFailureLookup{
 		key:        virtualPath,
@@ -917,7 +918,9 @@ func TestPiebaldTransientFailureClassesAreNotMemoized(t *testing.T) {
 		identityOK: true,
 	}
 	engine := &Engine{
-		stat:               os.Stat,
+		writer: sessionwrite.Writer{
+			Stat: os.Stat,
+		},
 		piebaldFailureMemo: make(map[string]piebaldFailureMemoEntry),
 	}
 	for name, parseErr := range map[string]error{
@@ -963,7 +966,7 @@ func collectProcessFixtureResult(
 	}
 	close(results)
 	return engine.collectAndBatch(
-		t.Context(), results, 1, 1, nil, syncWriteDefault,
+		t.Context(), results, 1, 1, nil, sessionwrite.ModeDefault,
 	)
 }
 
@@ -1185,9 +1188,9 @@ func TestSyncSingleSessionKeepsRetryStatePerResult(t *testing.T) {
 	)
 	require.NoError(t, err)
 	assert.Equal(t, db.CurrentDataVersion(),
-		engine.db.GetSessionDataVersion(t.Context(), "cowork:current"),
+		engine.writer.DB.GetSessionDataVersion(t.Context(), "cowork:current"),
 		"a sibling retry must not leave the valid session stale")
-	assert.Less(t, engine.db.GetSessionDataVersion(t.Context(), "cowork:retry"),
+	assert.Less(t, engine.writer.DB.GetSessionDataVersion(t.Context(), "cowork:retry"),
 		db.CurrentDataVersion(),
 		"the retrying session must remain stale")
 }
@@ -1263,7 +1266,7 @@ func TestSyncSingleSessionPartialFullWritesQueueNewChild(t *testing.T) {
 			)
 			provider.Caps.Source.MultiSessionSource = parser.CapabilitySupported
 			engine := newProcessFixtureEngine(t, root, provider)
-			database := engine.db
+			database := engine.writer.DB
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 				ID: "cowork:spawner", Agent: string(parser.AgentCowork),
 				Project: "fixture-project", Machine: "devbox", FilePath: &sourcePath,
@@ -1332,7 +1335,7 @@ func TestSyncSingleSessionPartialFullWriteRepairsAttemptedSession(t *testing.T) 
 		},
 	)
 	engine := newProcessFixtureEngine(t, root, provider)
-	database := engine.db
+	database := engine.writer.DB
 	actualParent := "cowork:spawner"
 	started := "2026-01-01T00:00:00Z"
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
@@ -1436,7 +1439,7 @@ func TestProcessFileProviderAuthoritativeUsesSkipReasonCacheKey(t *testing.T) {
 	assert.True(t, res.skip)
 	assert.True(t, res.cacheSkip)
 	assert.False(t, res.noCacheSkip)
-	assert.Equal(t, providerAgentSkipCacheKey(source.FingerprintKey, parser.AgentCowork),
+	assert.Equal(t, sessionwrite.ProviderAgentSkipCacheKey(source.FingerprintKey, parser.AgentCowork),
 		res.skipCacheKey(sourcePath),
 	)
 }
@@ -1546,7 +1549,7 @@ func TestProcessFileProviderAuthoritativeStreamedValidationFailureCachesFailure(
 	assert.True(t, res.noCacheSkip)
 	// A validation failure is a stable source defect, so it caches even though its message is not a malformed-parse marker.
 	assert.True(t, res.cacheFailure, "a streamed validation failure must take the validation branch")
-	assert.Equal(t, providerAgentSkipCacheKey(sourcePath, parser.AgentCowork), res.failureCacheKey)
+	assert.Equal(t, sessionwrite.ProviderAgentSkipCacheKey(sourcePath, parser.AgentCowork), res.failureCacheKey)
 }
 
 func TestSyncSingleSessionProviderAuthoritativeBypassesProviderSkipCache(t *testing.T) {
@@ -1573,7 +1576,7 @@ func TestSyncSingleSessionProviderAuthoritativeBypassesProviderSkipCache(t *test
 		},
 	)
 	engine := newProcessFixtureEngine(t, root, provider)
-	engine.cacheSkip(source.FingerprintKey, fingerprint.MTimeNS)
+	engine.writer.CacheSkip(source.FingerprintKey, fingerprint.MTimeNS)
 
 	require.NoError(t, engine.SyncSingleSession("cowork:single"))
 
@@ -1591,9 +1594,9 @@ func TestSyncSingleSessionProviderAuthoritativeBypassesProviderSkipCache(t *test
 	assert.False(t, provider.findRequests[1].RequireFreshSource)
 	require.Len(t, provider.parseRequests, 1)
 	assert.True(t, provider.parseRequests[0].ForceParse)
-	engine.skipMu.RLock()
-	_, cached := engine.skipCache[source.FingerprintKey]
-	engine.skipMu.RUnlock()
+	engine.writer.SkipMu.RLock()
+	_, cached := engine.writer.SkipCache[source.FingerprintKey]
+	engine.writer.SkipMu.RUnlock()
 	assert.False(t, cached)
 }
 
@@ -1626,7 +1629,7 @@ func TestProcessFileClaudeCachedSourceWithoutStoredSessionSkipsParse(t *testing.
 			parser.AgentClaude: parser.ProviderMigrationProviderAuthoritative,
 		},
 	})
-	engine.cacheSkip(providerProcessCacheKey(
+	engine.writer.CacheSkip(providerProcessCacheKey(
 		parser.DiscoveredFile{Path: sourcePath, Agent: parser.AgentClaude},
 		source, fingerprint, provider.Capabilities().Sync,
 	), fingerprint.MTimeNS)
@@ -1691,7 +1694,7 @@ func TestProcessFileRowlessCachedSourceChangedHashReparses(t *testing.T) {
 				parser.DiscoveredFile{Path: sourcePath, Agent: agent},
 				source, oldFingerprint, provider.Capabilities().Sync,
 			)
-			engine.cacheSkip(oldKey, fingerprint.MTimeNS)
+			engine.writer.CacheSkip(oldKey, fingerprint.MTimeNS)
 
 			res := engine.processFile(t.Context(), parser.DiscoveredFile{
 				Path: sourcePath, Agent: agent,
@@ -1708,16 +1711,18 @@ func TestProcessFileRowlessCachedSourceChangedHashReparses(t *testing.T) {
 func TestCacheSkipRetainsOnlyLatestSourceHashKey(t *testing.T) {
 	t.Parallel()
 	engine := &Engine{
-		skipCache:        make(map[string]int64),
-		skipFingerprints: make(map[string]string),
+		writer: sessionwrite.Writer{
+			SkipCache:        make(map[string]int64),
+			SkipFingerprints: make(map[string]string),
+		},
 	}
 	const (
 		plain = "/archive/session.jsonl"
 		base  = plain + "?source_hash="
 	)
-	engine.cacheSkip(plain, 1)
-	engine.cacheSkip(base+"old", 1)
-	engine.cacheSkip(base+"new", 1)
+	engine.writer.CacheSkip(plain, 1)
+	engine.writer.CacheSkip(base+"old", 1)
+	engine.writer.CacheSkip(base+"new", 1)
 
 	assert.Equal(t, map[string]int64{base + "new": 1}, engine.SnapshotSkipCache())
 }
@@ -1781,14 +1786,14 @@ func TestProcessFileClaudeCachedStoredSessionChangedHashReparses(t *testing.T) {
 		fingerprint,
 	)
 	stored.Session.File.Hash = "old-content"
-	written, _, failed, _ := engine.writeBatch(
-		[]pendingWrite{{sess: stored.Session, msgs: stored.Messages}},
-		syncWriteDefault,
+	written, _, failed, _ := engine.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{{Sess: stored.Session, Msgs: stored.Messages}},
+		sessionwrite.ModeDefault,
 		false,
 	)
 	require.Equal(t, 1, written)
 	require.Zero(t, failed)
-	engine.cacheSkip(source.FingerprintKey, fingerprint.MTimeNS)
+	engine.writer.CacheSkip(source.FingerprintKey, fingerprint.MTimeNS)
 
 	res := engine.processFile(t.Context(), parser.DiscoveredFile{
 		Path:  sourcePath,
@@ -1832,14 +1837,14 @@ func TestProcessFileProviderDevinSkipsStoredFreshSource(t *testing.T) {
 	require.NotZero(t, storedMtime)
 	assert.GreaterOrEqual(t, storedMtime, transcriptProcessProviderMtime(t, transcriptPath))
 
-	written, _, failed, _ := engine.writeBatch(
-		[]pendingWrite{{
-			sess:         first.results[0].Session,
-			msgs:         first.results[0].Messages,
-			usageEvents:  first.results[0].UsageEvents,
-			forceReplace: first.forceReplace,
+	written, _, failed, _ := engine.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{{
+			Sess:         first.results[0].Session,
+			Msgs:         first.results[0].Messages,
+			UsageEvents:  first.results[0].UsageEvents,
+			ForceReplace: first.forceReplace,
 		}},
-		syncWriteDefault,
+		sessionwrite.ModeDefault,
 		false,
 	)
 	require.Equal(t, 0, failed)
@@ -1888,14 +1893,14 @@ func TestProcessFileProviderDevinReparsesTranscriptOnlyChange(t *testing.T) {
 	})
 	require.NoError(t, first.err)
 	require.Len(t, first.results, 1)
-	written, _, failed, _ := engine.writeBatch(
-		[]pendingWrite{{
-			sess:         first.results[0].Session,
-			msgs:         first.results[0].Messages,
-			usageEvents:  first.results[0].UsageEvents,
-			forceReplace: first.forceReplace,
+	written, _, failed, _ := engine.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{{
+			Sess:         first.results[0].Session,
+			Msgs:         first.results[0].Messages,
+			UsageEvents:  first.results[0].UsageEvents,
+			ForceReplace: first.forceReplace,
 		}},
-		syncWriteDefault,
+		sessionwrite.ModeDefault,
 		false,
 	)
 	require.Equal(t, 0, failed)
@@ -1965,14 +1970,14 @@ func TestProcessFileProviderDevinSameSizeSameMtimeTranscriptRewriteReparses(t *t
 			require.NotZero(t, initialMtime)
 			require.NotEmpty(t, initialHash)
 
-			written, _, failed, _ := engine.writeBatch(
-				[]pendingWrite{{
-					sess:         first.results[0].Session,
-					msgs:         first.results[0].Messages,
-					usageEvents:  first.results[0].UsageEvents,
-					forceReplace: first.forceReplace,
+			written, _, failed, _ := engine.writer.WriteBatch(
+				[]sessionwrite.PendingWrite{{
+					Sess:         first.results[0].Session,
+					Msgs:         first.results[0].Messages,
+					UsageEvents:  first.results[0].UsageEvents,
+					ForceReplace: first.forceReplace,
 				}},
-				syncWriteDefault,
+				sessionwrite.ModeDefault,
 				false,
 			)
 			require.Equal(t, 0, failed)
@@ -1989,7 +1994,7 @@ func TestProcessFileProviderDevinSameSizeSameMtimeTranscriptRewriteReparses(t *t
 				"test must keep size stable so hash is the only freshness signal")
 
 			if tt.seedCache {
-				engine.cacheSkip(virtualPath, initialMtime)
+				engine.writer.CacheSkip(virtualPath, initialMtime)
 			}
 			if tt.freshSync {
 				engine = NewEngine(t.Context(), database, EngineConfig{
@@ -2050,7 +2055,7 @@ func TestProcessFileProviderDevinRepeatedHashRewriteIgnoresStaleHashedCache(t *t
 	require.Contains(t, first.cacheKey, "?source_hash="+initialHash)
 	writeProcessProviderDevinResult(t, engine, first)
 
-	engine.cacheSkip(first.cacheKey, initialMtime)
+	engine.writer.CacheSkip(first.cacheKey, initialMtime)
 
 	writeProcessProviderDevinTranscript(t, transcriptPath, "Changed reply")
 	initialTime := time.Unix(0, initialMtime)
@@ -2169,14 +2174,14 @@ func writeProcessProviderDevinResult(
 	t.Helper()
 
 	require.Len(t, result.results, 1)
-	written, _, failed, _ := engine.writeBatch(
-		[]pendingWrite{{
-			sess:         result.results[0].Session,
-			msgs:         result.results[0].Messages,
-			usageEvents:  result.results[0].UsageEvents,
-			forceReplace: result.forceReplace,
+	written, _, failed, _ := engine.writer.WriteBatch(
+		[]sessionwrite.PendingWrite{{
+			Sess:         result.results[0].Session,
+			Msgs:         result.results[0].Messages,
+			UsageEvents:  result.results[0].UsageEvents,
+			ForceReplace: result.forceReplace,
 		}},
-		syncWriteDefault,
+		sessionwrite.ModeDefault,
 		false,
 	)
 	require.Equal(t, 0, failed)

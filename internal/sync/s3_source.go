@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 var (
@@ -112,7 +113,7 @@ func s3DiscoveredSessionIDWithProvider(
 	if id == "" {
 		return ""
 	}
-	return applyIDPrefixToID(s3SessionIDPrefix(file.Machine), id)
+	return sessionwrite.ApplyIDPrefixToID(s3SessionIDPrefix(file.Machine), id)
 }
 
 func (e *Engine) s3SourceMetadataChanged(ctx context.Context, file parser.DiscoveredFile) bool {
@@ -140,18 +141,18 @@ func (e *Engine) s3SourceMetadataChangedFromInfo(ctx context.Context,
 	if sessionID == "" {
 		return false, false
 	}
-	storedSize, storedMtime, ok := e.db.GetSessionFileInfo(ctx, sessionID)
+	storedSize, storedMtime, ok := e.writer.DB.GetSessionFileInfo(ctx, sessionID)
 	if !ok {
 		return true, false
 	}
-	if !providers.SharesSessionIDs(file.Agent) && e.db.GetSessionFilePath(ctx, sessionID) != file.Path {
+	if !providers.SharesSessionIDs(file.Agent) && e.writer.DB.GetSessionFilePath(ctx, sessionID) != file.Path {
 		return true, true
 	}
 	if storedSize != size || storedMtime != mtime {
 		return true, true
 	}
 	if sourceFingerprint != "" {
-		storedHash, ok := e.db.GetSessionFileHash(ctx, sessionID)
+		storedHash, ok := e.writer.DB.GetSessionFileHash(ctx, sessionID)
 		if !ok || storedHash != sourceFingerprint {
 			return true, true
 		}
@@ -162,7 +163,7 @@ func (e *Engine) s3SourceMetadataChangedFromInfo(ctx context.Context,
 // Shared-ID sources must compare metadata with the row owned by this object.
 func (e *Engine) s3StoredSessionID(ctx context.Context, file parser.DiscoveredFile, p parser.S3Provider) (string, error) {
 	if providers.SharesSessionIDs(file.Agent) {
-		records, err := e.db.ListSessionPathRecords(ctx, s3DiscoveredSessionIDWithProvider(file, p))
+		records, err := e.writer.DB.ListSessionPathRecords(ctx, s3DiscoveredSessionIDWithProvider(file, p))
 		if err != nil {
 			return "", err
 		}
@@ -331,7 +332,7 @@ func (e *Engine) s3CodexIndexSessionNameChanged(
 func (e *Engine) s3CodexStoredNameDiffers(
 	ctx context.Context, file parser.DiscoveredFile, uuid, indexTitle string,
 ) bool {
-	sessionID := applyIDPrefixToID(
+	sessionID := sessionwrite.ApplyIDPrefixToID(
 		s3SessionIDPrefix(file.Machine), "codex:"+uuid,
 	)
 	return e.codexStoredNameDiffersBySessionID(
@@ -350,18 +351,14 @@ func fetchS3CodexSessionIndexTitles(
 	return codex.ParseCodexSessionIndexTitles(rc)
 }
 
-func isS3SourcePath(path string) bool {
-	return strings.HasPrefix(path, "s3://")
-}
-
 func (e *Engine) shouldSkipFileWithPrefix(ctx context.Context,
 	prefix, sessionID string, info os.FileInfo, sourceFingerprint ...string,
 ) bool {
-	if e.forceParse {
+	if e.writer.ForceParse {
 		return false
 	}
-	fullID := applyIDPrefixToID(prefix, sessionID)
-	storedSize, storedMtime, ok := e.db.GetSessionFileInfo(ctx,
+	fullID := sessionwrite.ApplyIDPrefixToID(prefix, sessionID)
+	storedSize, storedMtime, ok := e.writer.DB.GetSessionFileInfo(ctx,
 		fullID,
 	)
 	if !ok {
@@ -372,12 +369,12 @@ func (e *Engine) shouldSkipFileWithPrefix(ctx context.Context,
 		return false
 	}
 	if len(sourceFingerprint) > 0 && sourceFingerprint[0] != "" {
-		storedHash, ok := e.db.GetSessionFileHash(ctx, fullID)
+		storedHash, ok := e.writer.DB.GetSessionFileHash(ctx, fullID)
 		if !ok || storedHash != sourceFingerprint[0] {
 			return false
 		}
 	}
-	if e.db.GetSessionDataVersion(ctx, fullID) <
+	if e.writer.DB.GetSessionDataVersion(ctx, fullID) <
 		db.CurrentDataVersion() {
 		return false
 	}
@@ -409,17 +406,17 @@ func s3RelFromRoot(root, uri string) (string, bool) {
 func (e *Engine) hydrateS3DiscoveredFile(
 	ctx context.Context, sessionID string, file *parser.DiscoveredFile,
 ) {
-	if !isS3SourcePath(file.Path) {
+	if !sessionwrite.IsS3SourcePath(file.Path) {
 		return
 	}
-	if sess, _ := e.db.GetSession(ctx, sessionID); sess != nil {
+	if sess, _ := e.writer.DB.GetSession(ctx, sessionID); sess != nil {
 		if sess.Project != "" &&
 			!parser.NeedsProjectReparse(sess.Project) {
 			file.Project = sess.Project
 		}
 	}
-	for _, root := range e.sources().agentDirs[file.Agent] {
-		if !isS3SourcePath(root) {
+	for _, root := range e.writer.Sources().AgentDirs[file.Agent] {
+		if !sessionwrite.IsS3SourcePath(root) {
 			continue
 		}
 		rel, ok := s3RelFromRoot(root, file.Path)
@@ -502,7 +499,7 @@ func (e *Engine) syncS3SubagentTranscriptsContext(ctx context.Context, parentSes
 
 	parentMachine, _ := parser.StripHostPrefix(parentSessionID)
 	parentProject := ""
-	if parent, _ := e.db.GetSession(ctx, parentSessionID); parent != nil &&
+	if parent, _ := e.writer.DB.GetSession(ctx, parentSessionID); parent != nil &&
 		parent.Project != "" &&
 		!parser.NeedsProjectReparse(parent.Project) {
 		parentProject = parent.Project
@@ -512,7 +509,7 @@ func (e *Engine) syncS3SubagentTranscriptsContext(ctx context.Context, parentSes
 		if err := ctx.Err(); err != nil {
 			return errors.Join(errs, err)
 		}
-		if !isS3SourcePath(p) {
+		if !sessionwrite.IsS3SourcePath(p) {
 			continue
 		}
 		file := parser.DiscoveredFile{

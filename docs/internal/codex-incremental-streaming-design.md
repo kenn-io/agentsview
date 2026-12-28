@@ -99,6 +99,6 @@ sequence is:
   persistence and the append/no-op decision.
 - `internal/db/messages.go` — transactional late-result updates and the
   agent-state table.
-- `internal/sync/codex_staging.go`, `internal/db/staged_content.go` — scratch
+- `internal/sync/sessionwrite/codex_staging.go`, `internal/db/staged_content.go` — scratch
   staging sink and the staged publish transaction.
 - `internal/signals/incremental.go` — the typed incremental reducer.

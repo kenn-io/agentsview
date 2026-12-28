@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func missingS3ObjectError() error {
@@ -111,7 +112,7 @@ func TestProcessS3ClaudeFetchesPersistedToolResultSidecar(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -167,7 +168,7 @@ func TestProcessS3IcodemateFetchesPersistedToolResultSidecar(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentIcodemate,
 		Path:        path,
@@ -224,7 +225,7 @@ func TestProcessS3ClaudeMissingSidecarKeepsPersistedPreview(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -277,7 +278,7 @@ func TestProcessS3ClaudeSidecarFetchErrorIsRetryable(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -328,7 +329,7 @@ func TestProcessS3ClaudeHydratedSidecarReplacesStoredPreview(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	first := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -338,10 +339,10 @@ func TestProcessS3ClaudeHydratedSidecarReplacesStoredPreview(t *testing.T) {
 		SourceMtime: time.Date(2026, 6, 24, 12, 14, 0, 0, time.UTC).UnixNano(),
 	})
 	require.NoError(t, first.err)
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: first.results[0].Session,
-		msgs: first.results[0].Messages,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: first.results[0].Session,
+		Msgs: first.results[0].Messages,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -356,11 +357,11 @@ func TestProcessS3ClaudeHydratedSidecarReplacesStoredPreview(t *testing.T) {
 	})
 	require.NoError(t, second.err)
 	require.True(t, second.forceReplace)
-	written, _, failed, _ = e.writeBatch([]pendingWrite{{
-		sess:         second.results[0].Session,
-		msgs:         second.results[0].Messages,
-		forceReplace: second.forceReplace,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ = e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess:         second.results[0].Session,
+		Msgs:         second.results[0].Messages,
+		ForceReplace: second.forceReplace,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -442,10 +443,12 @@ func TestSyncSingleSessionS3ClaudeSidecarOnlyChangeReplacesPreview(
 	}
 
 	e := withTestSources(&Engine{
-		db:      database,
-		machine: "central",
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+		writer: sessionwrite.Writer{
+			DB:      database,
+			Machine: "central",
+		},
+	}, &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {"s3://bucket/laptop/raw/claude"},
 		},
 	})
@@ -458,10 +461,10 @@ func TestSyncSingleSessionS3ClaudeSidecarOnlyChangeReplacesPreview(
 		SourceMtime: transcriptMtime.UnixNano(),
 	})
 	require.NoError(t, first.err)
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: first.results[0].Session,
-		msgs: first.results[0].Messages,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: first.results[0].Session,
+		Msgs: first.results[0].Messages,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -518,7 +521,7 @@ func TestProcessS3ClaudeMissingSidecarKeepsStoredHydratedOutput(
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	first := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -528,11 +531,11 @@ func TestProcessS3ClaudeMissingSidecarKeepsStoredHydratedOutput(
 		SourceMtime: time.Date(2026, 6, 24, 12, 17, 0, 0, time.UTC).UnixNano(),
 	})
 	require.NoError(t, first.err)
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess:         first.results[0].Session,
-		msgs:         first.results[0].Messages,
-		forceReplace: first.forceReplace,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess:         first.results[0].Session,
+		Msgs:         first.results[0].Messages,
+		ForceReplace: first.forceReplace,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -547,11 +550,11 @@ func TestProcessS3ClaudeMissingSidecarKeepsStoredHydratedOutput(
 	})
 	require.NoError(t, second.err)
 	require.True(t, second.forceReplace)
-	written, _, failed, _ = e.writeBatch([]pendingWrite{{
-		sess:         second.results[0].Session,
-		msgs:         second.results[0].Messages,
-		forceReplace: second.forceReplace,
-	}}, syncWriteDefault, false)
+	written, _, failed, _ = e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess:         second.results[0].Session,
+		Msgs:         second.results[0].Messages,
+		ForceReplace: second.forceReplace,
+	}}, sessionwrite.ModeDefault, false)
 	require.Equal(t, 1, written)
 	require.Equal(t, 0, failed)
 
@@ -598,7 +601,7 @@ func TestProcessS3ClaudeFetchesSidecarFromCustomProjectsRoot(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -657,7 +660,7 @@ func TestProcessS3ClaudeFetchesCustomRootSidecarWithSubagentsInS3Prefix(
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -718,7 +721,7 @@ func TestProcessS3ClaudeFetchesSubagentLocalPersistedToolResultSidecar(
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -779,7 +782,7 @@ func TestProcessS3ClaudeFetchesParentSidecarWithUnrelatedSubagentsAncestor(
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -840,7 +843,7 @@ func TestProcessS3ClaudeFetchesNestedSubagentLocalPersistedToolResultSidecar(
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -901,7 +904,7 @@ func TestProcessS3ClaudeFetchesSidecarWithUnrelatedToolResultsAncestor(
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,
@@ -972,7 +975,7 @@ func TestProcessS3ClaudeSubagentReadsMetaTitle(t *testing.T) {
 		}
 	}
 
-	e := &Engine{db: database, machine: "central"}
+	e := &Engine{writer: sessionwrite.Writer{DB: database, Machine: "central"}}
 	res := e.processFile(t.Context(), parser.DiscoveredFile{
 		Agent:       parser.AgentClaude,
 		Path:        path,

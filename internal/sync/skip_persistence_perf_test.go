@@ -27,7 +27,7 @@ func TestSkipPersistenceRetainsMutationsAcrossRestart(t *testing.T) {
 	// A removed source must not return on the next flush or engine restart.
 	engine.clearSkip(t.Context(), "/archive/session-0.jsonl")
 	delete(entries, "/archive/session-0.jsonl")
-	engine.cacheSkip("/archive/new.jsonl", 84)
+	engine.writer.CacheSkip("/archive/new.jsonl", 84)
 	entries["/archive/new.jsonl"] = 84
 	engine.persistSkipCache(t.Context())
 	restarted := NewEngine(t.Context(), database, EngineConfig{})

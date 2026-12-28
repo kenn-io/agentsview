@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -528,7 +529,7 @@ func TestCodexCompressedParseAdmissionAndStaging(t *testing.T) {
 				t.Helper()
 				ctx, cancel := context.WithCancel(t.Context())
 				cancel()
-				lease, err := engine.retentionBudget().acquire(ctx, -1)
+				lease, err := engine.writer.RetentionBudget().Acquire(ctx, -1)
 				defer lease.Release()
 				require.NoError(t, err, "the full budget must be available without waiting")
 				entries, err := os.ReadDir(stagingDir)
@@ -590,7 +591,7 @@ func TestCodexCompressedParseAdmissionAndStaging(t *testing.T) {
 				require.NotNil(t, result.staged, "decoded size must select scratch storage")
 				assert.NotEqual(t, output, events[0].Content, "the parsed result must not retain the tool output")
 				var stored string
-				require.NoError(t, result.staged.scratch.QueryRowContext(t.Context(),
+				require.NoError(t, result.staged.Scratch.QueryRowContext(t.Context(),
 					"SELECT content FROM stage_events WHERE tool_use_id = ?", "call-a").Scan(&stored))
 				assert.Equal(t, output, stored)
 			} else {
@@ -600,12 +601,12 @@ func TestCodexCompressedParseAdmissionAndStaging(t *testing.T) {
 			if tc.knownSize {
 				assert.Equal(t, int64(len(content)), result.sourceBytes)
 				require.NotNil(t, result.retentionLease)
-				assert.GreaterOrEqual(t, result.retentionLease.retainedBytes, int64(len(content)), "pending results must account for decoded data")
+				assert.GreaterOrEqual(t, result.retentionLease.RetainedBytes, int64(len(content)), "pending results must account for decoded data")
 			}
 			if !tc.knownSize {
 				ctx, cancel := context.WithCancel(t.Context())
 				cancel()
-				second, err := engine.retentionBudget().acquire(ctx, 1)
+				second, err := engine.writer.RetentionBudget().Acquire(ctx, 1)
 				defer second.Release()
 				require.ErrorIs(t, err, context.Canceled, "an unknown size must hold the whole budget")
 			}
@@ -617,7 +618,7 @@ func TestCodexCompressedParseAdmissionAndStaging(t *testing.T) {
 			}
 			result = processResult{} // The collector owns the lease and scratch storage now.
 			close(jobs)
-			stats := engine.collectAndBatch(t.Context(), jobs, 1, 1, nil, syncWriteDefault)
+			stats := engine.collectAndBatch(t.Context(), jobs, 1, 1, nil, sessionwrite.ModeDefault)
 			require.Zero(t, stats.Failed)
 			require.Equal(t, 1, stats.Synced)
 			assertReleased()

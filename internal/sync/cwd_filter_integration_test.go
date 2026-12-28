@@ -488,7 +488,7 @@ func TestSyncEngineCursorCwdDataVersionRefresh(t *testing.T) {
 
 // A session archived before the cwd allow-list was configured must not
 // keep receiving appended messages through the incremental JSONL path,
-// which bypasses the prepareSessionWrite veto.
+// which bypasses the PrepareSessionWrite veto.
 func TestSyncEngineCwdPrefixFilterBlocksIncrementalAppend(t *testing.T) {
 	t.Parallel()
 	if testing.Short() {

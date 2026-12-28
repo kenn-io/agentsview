@@ -10,29 +10,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
-
-func TestIsCodexFormatAgent(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		agent parser.AgentType
-		want  bool
-	}{
-		{parser.AgentCodex, true},
-		{parser.AgentTraeX, true},
-		{parser.AgentClaude, false},
-		{parser.AgentOpenCode, false},
-		// The Trae IDE agent reads VS Code state, not rollout JSONL.
-		{parser.AgentTrae, false},
-		{"", false},
-	}
-	for _, tt := range tests {
-		t.Run(string(tt.agent), func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.want, isCodexFormatAgent(tt.agent))
-		})
-	}
-}
 
 // TestDedupeTraeXPrefersDatedLayout covers the format-shaped duplicate
 // resolution: one UUID with a live dated copy and a flat archived copy folds
@@ -134,15 +113,15 @@ func TestShouldSkipProviderSourceByDBScopesCodexFormatAgent(t *testing.T) {
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
 		ID:        "codex:shared",
 		Agent:     string(parser.AgentCodex),
-		FilePath:  strPtr(path),
-		FileSize:  int64Ptr(128),
-		FileMtime: int64Ptr(456),
+		FilePath:  sessionwrite.StrPtr(path),
+		FileSize:  sessionwrite.Int64Ptr(128),
+		FileMtime: sessionwrite.Int64Ptr(456),
 	}))
 	require.NoError(t, database.SetSessionDataVersion(t.Context(),
 		"codex:shared", db.CurrentDataVersion(),
 	))
 
-	e := &Engine{db: database}
+	e := &Engine{writer: sessionwrite.Writer{DB: database}}
 	assert.False(t, e.shouldSkipProviderSourceByDB(t.Context(),
 		parser.DiscoveredFile{Agent: parser.AgentTraeX, Path: path},
 		parser.SourceFingerprint{Size: 128, MTimeNS: 456},

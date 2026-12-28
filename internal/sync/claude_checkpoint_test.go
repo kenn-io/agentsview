@@ -309,7 +309,7 @@ func TestClaudeCheckpointRemoteArchiveExcluded(t *testing.T) {
 	t.Parallel()
 	fx := newEngineFixture(t)
 	t.Cleanup(fx.engine.Close)
-	fx.engine.pathRewriter = func(path string) string { return "remote:" + path }
+	fx.engine.writer.PathRewriter = func(path string) string { return "remote:" + path }
 	path := fx.writeClaudeSession(t, "proj", "checkpoint.jsonl", "first")
 	require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
 	claudeCheckpointAppend(t, fx, path, "alpha", "a")

@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/kiro"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -79,15 +80,15 @@ func TestHandoffPreservesPassAnomalies(t *testing.T) {
 	t.Parallel()
 	var engine Engine
 	engine.syncMu.Lock()
-	engine.anomalies.recordMalformedLines("claude", "outer", 2)
-	engine.anomalies.recordUnsupportedSourceLayout("claude", "outer")
+	engine.writer.Anomalies.RecordMalformedLines("claude", "outer", 2)
+	engine.writer.Anomalies.RecordUnsupportedSourceLayout("claude", "outer")
 	liveStats := make(chan SyncStats, 1)
 	go func() {
 		engine.syncMu.LockLive()
 		defer engine.syncMu.Unlock()
-		engine.anomalies.recordMalformedLines("codex", "inner", 3)
+		engine.writer.Anomalies.RecordMalformedLines("codex", "inner", 3)
 		var stats SyncStats
-		engine.anomalies.applyTo(&stats)
+		engine.writer.Anomalies.MergeInto(&stats.Anomalies)
 		liveStats <- stats
 	}()
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
@@ -97,7 +98,7 @@ func TestHandoffPreservesPassAnomalies(t *testing.T) {
 	assert.Equal(t, 3, inner.Anomalies.MalformedLinesTotal)
 	assert.Zero(t, inner.Anomalies.UnsupportedSourceLayoutsTotal)
 	var outer SyncStats
-	engine.anomalies.applyTo(&outer)
+	engine.writer.Anomalies.MergeInto(&outer.Anomalies)
 	assert.Equal(t, 2, outer.Anomalies.MalformedLinesTotal)
 	assert.Equal(t, 1, outer.Anomalies.UnsupportedSourceLayoutsTotal)
 }
@@ -134,7 +135,7 @@ func TestHandoffRefreshesClaudeSubagentContinuations(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, messages, 3)
 	files := []parser.DiscoveredFile{{Agent: parser.AgentClaude, Path: first, ForceFullParse: true}}
-	engine.collectAndBatchWithOptions(ctx, engine.startWorkers(ctx, files), 1, 1, nil, syncWriteDefault, collectAndBatchOptions{})
+	engine.collectAndBatchWithOptions(ctx, engine.startWorkers(ctx, files), 1, 1, nil, sessionwrite.ModeDefault, collectAndBatchOptions{})
 	messages, err = archive.GetAllMessages(t.Context(), "agent-worker")
 	require.NoError(t, err)
 	require.Len(t, messages, 3)
@@ -175,7 +176,7 @@ func TestHandoffRefreshesUnparsedWindsurfMember(t *testing.T) {
 	require.Len(t, messages, 2)
 	assert.Equal(t, "live reply", messages[1].Content)
 	files := []parser.DiscoveredFile{{Agent: parser.AgentWindsurf, Path: sources[0].DisplayPath, ProviderSource: &sources[0], ProviderProcess: true, ForceFullParse: true}}
-	engine.collectAndBatchWithOptions(ctx, engine.startWorkers(ctx, files), 1, 1, nil, syncWriteDefault, collectAndBatchOptions{})
+	engine.collectAndBatchWithOptions(ctx, engine.startWorkers(ctx, files), 1, 1, nil, sessionwrite.ModeDefault, collectAndBatchOptions{})
 	messages, err = archive.GetAllMessages(t.Context(), "windsurf:handoff")
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
@@ -206,7 +207,7 @@ func liveSyncDuringSyncAll(t *testing.T) {
 		parse(ctx, req)
 	}
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parked}})
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	t.Cleanup(engine.Close)
 	t.Cleanup(releaseLater)
 	t.Cleanup(releaseFirst)
@@ -250,7 +251,7 @@ func TestReconcileTombstonesMissingFileAfterLiveHandoff(t *testing.T) {
 	started := make(chan string, 4)
 	var count atomic.Int32
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root, otherRoot}}, Machine: "local", ProviderFactories: []parser.ProviderFactory{parkedFactory(factory, started, first, later, &count)}})
-	engine.workerCountOverride = 1
+	engine.writer.WorkerCountOverride = 1
 	t.Cleanup(engine.Close)
 	t.Cleanup(releaseLater)
 	t.Cleanup(releaseFirst)
@@ -349,7 +350,7 @@ func TestHandoffKeepsPreferredKiroSession(t *testing.T) {
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	require.True(t, engine.handoffLive(ctx))
 	require.NoError(t, testutil.RequireReceiveWithin(t, done, 10*time.Second))
-	engine.collectAndBatch(ctx, engine.startWorkers(ctx, files), len(files), len(files), nil, syncWriteDefault)
+	engine.collectAndBatch(ctx, engine.startWorkers(ctx, files), len(files), len(files), nil, sessionwrite.ModeDefault)
 	messages, err := archive.GetAllMessages(t.Context(), "kiro:overlap-session")
 	require.NoError(t, err)
 	require.Len(t, messages, 2)
@@ -401,7 +402,7 @@ func TestPublicSyncKeepsPreferredKiroAfterHandoff(t *testing.T) {
 		archive := openTestDB(t)
 		roots := []string{bestRoot, oldRoot, blockRoot, blockRoot2}
 		engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentKiro: roots}, Machine: "local", ProviderFactories: []parser.ProviderFactory{wrapped}})
-		engine.workerCountOverride = 2
+		engine.writer.WorkerCountOverride = 2
 		t.Cleanup(engine.Close)
 		done := make(chan error, 1)
 		go func() {
@@ -446,21 +447,21 @@ func TestPendingWritesFlushWhileLiveWaits(t *testing.T) {
 		require.NoError(t, job.err)
 		jobs = append(jobs, syncJob{processResult: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.retentionLease})
 	}
-	ctx := engine.withPassGate(t.Context(), syncWriteDefault)
+	ctx := engine.withPassGate(t.Context(), sessionwrite.ModeDefault)
 	gate := passGateFrom(ctx)
 	gate.started = 2
 	observed := make(chan struct{}, 2)
 	written := make(chan struct{}, 2)
-	engine.writeBatchOverride = func(batch []pendingWrite, mode syncWriteMode, force bool) (int, int, int, int) {
+	engine.writeBatchOverride = func(batch []sessionwrite.PendingWrite, mode sessionwrite.Mode, force bool) (int, int, int, int) {
 		written <- struct{}{}
-		return engine.writeBatch(batch, mode, force)
+		return engine.writer.WriteBatch(batch, mode, force)
 	}
 	engine.syncMu.Lock()
 	defer engine.syncMu.Unlock()
 	finished := make(chan SyncStats, 1)
 	results <- jobs[0]
 	go func() {
-		finished <- engine.collectAndBatchWithOptions(ctx, results, 2, 2, nil, syncWriteDefault, collectAndBatchOptions{observeResult: func(syncJob) { observed <- struct{}{} }})
+		finished <- engine.collectAndBatchWithOptions(ctx, results, 2, 2, nil, sessionwrite.ModeDefault, collectAndBatchOptions{observeResult: func(syncJob) { observed <- struct{}{} }})
 	}()
 	testutil.RequireReceiveWithin(t, observed, 10*time.Second)
 	live := make(chan struct{})
@@ -657,7 +658,7 @@ func startTurnTestPass(t *testing.T, turn time.Duration) turnTestPass {
 		require.NoError(t, job.err)
 		p.jobs = append(p.jobs, syncJob{processResult: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.retentionLease})
 	}
-	ctx := engine.withPassGate(t.Context(), syncWriteDefault)
+	ctx := engine.withPassGate(t.Context(), sessionwrite.ModeDefault)
 	engine.syncMu.Lock()
 	p.unlock = sync.OnceFunc(engine.syncMu.Unlock)
 	t.Cleanup(p.unlock)
@@ -676,7 +677,7 @@ func startTurnTestPass(t *testing.T, turn time.Duration) turnTestPass {
 	p.results <- p.jobs[0]
 	go func() {
 		defer close(collected)
-		p.finished <- engine.collectAndBatchWithOptions(ctx, p.results, 3, 3, nil, syncWriteDefault, collectAndBatchOptions{observeResult: func(syncJob) { p.observed <- struct{}{} }})
+		p.finished <- engine.collectAndBatchWithOptions(ctx, p.results, 3, 3, nil, sessionwrite.ModeDefault, collectAndBatchOptions{observeResult: func(syncJob) { p.observed <- struct{}{} }})
 	}()
 	testutil.RequireReceiveWithin(t, p.observed, 10*time.Second)
 	return p

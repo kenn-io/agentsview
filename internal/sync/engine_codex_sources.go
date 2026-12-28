@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // shouldSkipCodexFingerprint reports whether a Codex-format source can be
@@ -37,10 +38,10 @@ func (e *Engine) codexFingerprintFreshness(ctx context.Context,
 	semantics parser.ProviderSyncSemantics,
 ) (fresh, metadataVerified bool) {
 	lookupPath := path
-	if e.pathRewriter != nil {
-		lookupPath = e.pathRewriter(path)
+	if e.writer.PathRewriter != nil {
+		lookupPath = e.writer.PathRewriter(path)
 	}
-	storedSize, storedMtime, ok := e.db.GetFileInfoByAgentPath(ctx,
+	storedSize, storedMtime, ok := e.writer.DB.GetFileInfoByAgentPath(ctx,
 		lookupPath, string(agent),
 	)
 	if !ok || storedMtime == 0 || storedSize != fingerprint.Size {
@@ -53,13 +54,13 @@ func (e *Engine) codexFingerprintFreshness(ctx context.Context,
 	) {
 		return false, false
 	}
-	if project, ok := e.db.GetProjectByAgentPath(ctx,
+	if project, ok := e.writer.DB.GetProjectByAgentPath(ctx,
 		lookupPath, string(agent),
 	); ok &&
 		parser.NeedsProjectReparse(project) {
 		return false, false
 	}
-	if e.db.GetDataVersionByAgentPath(ctx, lookupPath, string(agent)) <
+	if e.writer.DB.GetDataVersionByAgentPath(ctx, lookupPath, string(agent)) <
 		db.CurrentDataVersion() {
 		return false, false
 	}
@@ -83,15 +84,15 @@ func (e *Engine) codexFingerprintFreshness(ctx context.Context,
 func (e *Engine) codexIndexNeedsRefreshSince(ctx context.Context,
 	path string, cutoffNs int64,
 ) bool {
-	indexMtime := e.codexMetadata().EffectiveMtime(path, 0)
+	indexMtime := e.writer.CodexMetadata().EffectiveMtime(path, 0)
 	if indexMtime == 0 || indexMtime < cutoffNs {
 		return false
 	}
 	lookupPath := path
-	if e.pathRewriter != nil {
-		lookupPath = e.pathRewriter(path)
+	if e.writer.PathRewriter != nil {
+		lookupPath = e.writer.PathRewriter(path)
 	}
-	if _, _, ok := e.db.GetFileInfoByPath(ctx, lookupPath); !ok {
+	if _, _, ok := e.writer.DB.GetFileInfoByPath(ctx, lookupPath); !ok {
 		return false
 	}
 	return e.codexIndexSessionNameChanged(ctx, path)
@@ -111,7 +112,7 @@ func (e *Engine) codexIndexSessionNameState(
 	if uuid == "" {
 		return false, false
 	}
-	currentName, ok, err := e.codexMetadata().ReadThreadName(path, uuid)
+	currentName, ok, err := e.writer.CodexMetadata().ReadThreadName(path, uuid)
 	if err != nil {
 		return false, false
 	}
@@ -123,13 +124,13 @@ func (e *Engine) codexIndexSessionNameState(
 		// rewrite preserves the title, so the loop could never converge.
 		return false, true
 	}
-	if e.db.ArchiveContent().UsageOnly() {
+	if e.writer.DB.ArchiveContent().UsageOnly() {
 		// Usage-only archives store no titles, so a rename has nothing to
 		// refresh and the empty stored title must not read as stale.
 		return false, true
 	}
-	storedName, found, err := e.db.GetSessionName(
-		ctx, e.idPrefix+"codex:"+uuid,
+	storedName, found, err := e.writer.DB.GetSessionName(
+		ctx, e.writer.IDPrefix+"codex:"+uuid,
 	)
 	if err != nil || !found {
 		return true, true
@@ -145,10 +146,10 @@ func (e *Engine) codexCachedIndexSessionNameState(ctx context.Context,
 	path string,
 ) (changed, verified bool) {
 	lookupPath := path
-	if e.pathRewriter != nil {
-		lookupPath = e.pathRewriter(path)
+	if e.writer.PathRewriter != nil {
+		lookupPath = e.writer.PathRewriter(path)
 	}
-	if _, _, ok := e.db.GetFileInfoByPath(ctx, lookupPath); !ok {
+	if _, _, ok := e.writer.DB.GetFileInfoByPath(ctx, lookupPath); !ok {
 		return false, true
 	}
 	return e.codexIndexSessionNameState(ctx, path)
@@ -167,11 +168,11 @@ func (e *Engine) classifyCodexIndexPath(ctx context.Context,
 		return nil
 	}
 	var sessionRoots []string
-	for _, agDir := range e.sources().agentDirs[parser.AgentCodex] {
+	for _, agDir := range e.writer.Sources().AgentDirs[parser.AgentCodex] {
 		if agDir == "" {
 			continue
 		}
-		if slices.Contains(e.codexMetadata().IndexFiles(agDir), path) {
+		if slices.Contains(e.writer.CodexMetadata().IndexFiles(agDir), path) {
 			sessionRoots = append(sessionRoots, agDir)
 		} else if sessions := codex.CodexLabeledIndexSessions(agDir, path); sessions != "" {
 			sessionRoots = append(sessionRoots, sessions)
@@ -209,14 +210,14 @@ func (e *Engine) codexIndexRenamedRawIDs(ctx context.Context,
 	if e.codexStoredNameDiffers(ctx, uuid, title) {
 		rawIDs = append(rawIDs, uuid)
 	}
-	threadSessionID := e.idPrefix + "codex:" + uuid
-	pageIDs, err := e.db.CodexRevertPageSessionIDs(ctx, threadSessionID)
+	threadSessionID := e.writer.IDPrefix + "codex:" + uuid
+	pageIDs, err := e.writer.DB.CodexRevertPageSessionIDs(ctx, threadSessionID)
 	if err != nil {
 		log.Printf("codex index rename: listing revert pages of %s: %v", threadSessionID, err)
 		return rawIDs
 	}
 	for _, id := range pageIDs {
-		raw := strings.TrimPrefix(id, e.idPrefix+"codex:")
+		raw := strings.TrimPrefix(id, e.writer.IDPrefix+"codex:")
 		if parser.CodexThreadIDFromSessionKey(raw) != uuid {
 			continue
 		}
@@ -271,17 +272,17 @@ func (e *Engine) pickPreferredCodexIndexDiscoveredFile(ctx context.Context,
 				break
 			}
 		}
-		storedPath := e.db.GetSessionFilePath(ctx, e.idPrefix+"codex:"+uuid)
+		storedPath := e.writer.DB.GetSessionFilePath(ctx, e.writer.IDPrefix+"codex:"+uuid)
 		if uuid != "" && storedPath != "" {
 			storedPath = filepath.Clean(storedPath)
 			for _, candidate := range candidates {
-				if filepath.Clean(e.effectiveSourcePath(candidate.Path)) == storedPath {
+				if filepath.Clean(e.writer.EffectiveSourcePath(candidate.Path)) == storedPath {
 					return candidate
 				}
 			}
 		}
 	}
-	return pickPreferredCodexDiscoveredFile(ctx, e.db, candidates)
+	return pickPreferredCodexDiscoveredFile(ctx, e.writer.DB, candidates)
 }
 
 // codexSourceFileForUUID resolves a Codex session UUID to its on-disk
@@ -294,13 +295,13 @@ func (e *Engine) pickPreferredCodexIndexDiscoveredFile(ctx context.Context,
 func (e *Engine) codexSourceFileForUUID(
 	ctx context.Context, root, uuid string,
 ) string {
-	factory, ok := e.sources().providerFactories[parser.AgentCodex]
+	factory, ok := e.writer.Sources().ProviderFactories[parser.AgentCodex]
 	if !ok || factory == nil {
 		return ""
 	}
 	provider := factory.NewProvider(parser.ProviderConfig{
 		Roots:   []string{root},
-		Machine: e.machine,
+		Machine: e.writer.Machine,
 	})
 	source, found, err := provider.FindSource(
 		ctx,
@@ -322,13 +323,13 @@ func (e *Engine) codexSourceFileForUUID(
 func (e *Engine) codexPinnedProviderSource(
 	agent parser.AgentType, path string,
 ) *parser.SourceRef {
-	factory, ok := e.sources().providerFactories[agent]
+	factory, ok := e.writer.Sources().ProviderFactories[agent]
 	if !ok || factory == nil {
 		return nil
 	}
 	provider := factory.NewProvider(parser.ProviderConfig{
-		Roots:   e.sources().agentDirs[agent],
-		Machine: e.machine,
+		Roots:   e.writer.Sources().AgentDirs[agent],
+		Machine: e.writer.Machine,
 	})
 	pinner, ok := provider.(interface {
 		SourceRefForPath(string) (parser.SourceRef, bool)
@@ -351,7 +352,7 @@ func (e *Engine) codexStoredNameDiffers(
 	ctx context.Context, uuid, indexTitle string,
 ) bool {
 	return e.codexStoredNameDiffersBySessionID(
-		ctx, e.idPrefix+"codex:"+uuid, indexTitle, false,
+		ctx, e.writer.IDPrefix+"codex:"+uuid, indexTitle, false,
 	)
 }
 
@@ -360,10 +361,10 @@ func (e *Engine) codexStoredNameDiffersBySessionID(
 	sessionID, indexTitle string,
 	missingDiffers bool,
 ) bool {
-	if e.db.ArchiveContent().UsageOnly() {
+	if e.writer.DB.ArchiveContent().UsageOnly() {
 		return false
 	}
-	storedName, found, err := e.db.GetSessionName(ctx, sessionID)
+	storedName, found, err := e.writer.DB.GetSessionName(ctx, sessionID)
 	if err != nil || !found {
 		return missingDiffers
 	}
@@ -385,7 +386,7 @@ func pickPreferredCodexDiscoveredFile(ctx context.Context,
 	); id != "" {
 		sessionID := "codex:" + id
 		for _, candidate := range candidates {
-			storedPath := database.GetSessionFilePath(ctx, applyIDPrefixToID(
+			storedPath := database.GetSessionFilePath(ctx, sessionwrite.ApplyIDPrefixToID(
 				discoveredFileIDPrefix(candidate), sessionID,
 			))
 			if storedPath == "" {
@@ -417,7 +418,7 @@ func dedupeDiscoveredFilesPreferNewestCodex(
 func preferNewestCodexDiscoveredFile(
 	candidate, current parser.DiscoveredFile,
 ) bool {
-	if candidate.Agent == current.Agent && isCodexFormatAgent(candidate.Agent) {
+	if candidate.Agent == current.Agent && sessionwrite.IsCodexFormatAgent(candidate.Agent) {
 		if candidate.Agent == parser.AgentCodex && candidate.ProviderSource != nil && current.ProviderSource != nil {
 			if preferred, compared := codex.PreferLabeledCodexSource(*candidate.ProviderSource, *current.ProviderSource); compared {
 				return preferred
@@ -451,7 +452,7 @@ func (e *Engine) expandCodexProviderDuplicates(
 	}
 	out := files
 	for _, f := range files {
-		if !isCodexFormatAgent(f.Agent) {
+		if !sessionwrite.IsCodexFormatAgent(f.Agent) {
 			continue
 		}
 		pather, resolved := pathers[f.Agent]
@@ -493,12 +494,12 @@ func (e *Engine) expandCodexProviderDuplicates(
 func (e *Engine) codexUUIDPathLister(
 	agent parser.AgentType, scope *rootSyncScope,
 ) func(string) []string {
-	factory, ok := e.sources().providerFactories[agent]
+	factory, ok := e.writer.Sources().ProviderFactories[agent]
 	if !ok || factory == nil {
 		return nil
 	}
-	roots := make([]string, 0, len(e.sources().agentDirs[agent]))
-	for _, root := range e.sources().agentDirs[agent] {
+	roots := make([]string, 0, len(e.writer.Sources().AgentDirs[agent]))
+	for _, root := range e.writer.Sources().AgentDirs[agent] {
 		if root == "" || !scope.includes(root) {
 			continue
 		}
@@ -509,8 +510,8 @@ func (e *Engine) codexUUIDPathLister(
 	}
 	provider := factory.NewProvider(parser.ProviderConfig{
 		Roots:          roots,
-		Machine:        e.machine,
-		SourceMachines: e.sources().sourceMachines[agent],
+		Machine:        e.writer.Machine,
+		SourceMachines: e.writer.Sources().SourceMachines[agent],
 	})
 	lister, ok := provider.(interface {
 		AllSourcePathsForUUID(string) []string

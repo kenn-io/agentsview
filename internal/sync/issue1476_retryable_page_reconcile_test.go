@@ -212,7 +212,7 @@ func TestSyncWatchBatchThenRunDeferredPathExecutesPlannedRoot(t *testing.T) {
 	assert.Equal(t, []string{path}, retry.WatchRetryBatch().Paths)
 	assert.Empty(t, retry.WatchRetryBatch().ReconcileRoots,
 		"a successful root must not be retried solely because the path is deferred")
-	stored, dbErr := engine.db.GetSession(t.Context(), "root-session")
+	stored, dbErr := engine.writer.DB.GetSession(t.Context(), "root-session")
 	require.NoError(t, dbErr)
 	require.NotNil(t, stored, "root reconciliation must discover, parse, and write the root session")
 }

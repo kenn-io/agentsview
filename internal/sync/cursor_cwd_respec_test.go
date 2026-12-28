@@ -9,8 +9,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
-	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestCursorSourceCwdDecisionUsesGenericStates(t *testing.T) {
@@ -84,15 +84,15 @@ func TestCursorSourceCwdDecisionUsesGenericStates(t *testing.T) {
 			State: parser.SourceCwdUnavailable,
 		},
 	})
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: parser.ParsedSession{
+	written, _, failed, _ := e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: parser.ParsedSession{
 			ID: "cursor:session", Agent: parser.AgentCursor,
 			Cwd: "", File: parser.FileInfo{Path: path, Mtime: 2},
 		},
-		sourceCwdResolution: decision.resolution,
-		sourceCwdStored:     decision.storedCwd,
-		sourceCwdStoredOK:   decision.storedOK,
-	}}, syncWriteDefault, false)
+		SourceCwdResolution: decision.resolution,
+		SourceCwdStored:     decision.storedCwd,
+		SourceCwdStoredOK:   decision.storedOK,
+	}}, sessionwrite.ModeDefault, false)
 	assert.Equal(t, 1, written)
 	assert.Zero(t, failed)
 	stored, err := d.GetSession(t.Context(), "cursor:session")
@@ -101,69 +101,21 @@ func TestCursorSourceCwdDecisionUsesGenericStates(t *testing.T) {
 	assert.Equal(t, "/work/a", stored.Cwd)
 
 	parsedPath := "cursor-project/agent-transcripts/parsed.jsonl"
-	written, _, failed, _ = e.writeBatch([]pendingWrite{{
-		sess: parser.ParsedSession{
+	written, _, failed, _ = e.writer.WriteBatch([]sessionwrite.PendingWrite{{
+		Sess: parser.ParsedSession{
 			ID: "cursor:parsed", Agent: parser.AgentCursor, Cwd: "/parsed",
 			File: parser.FileInfo{Path: parsedPath, Mtime: 3},
 		},
-		sourceCwdResolution: parser.SourceCwdResolution{
+		SourceCwdResolution: parser.SourceCwdResolution{
 			State: parser.SourceCwdUnavailable,
 		},
-	}}, syncWriteDefault, false)
+	}}, sessionwrite.ModeDefault, false)
 	assert.Equal(t, 1, written)
 	assert.Zero(t, failed)
 	parsed, err := d.GetSession(t.Context(), "cursor:parsed")
 	require.NoError(t, err)
 	require.NotNil(t, parsed)
 	assert.Equal(t, "/parsed", parsed.Cwd)
-}
-
-func TestUnavailableCursorCwdPreservesArchivedProjectAttribution(t *testing.T) {
-	t.Parallel()
-	d := dbtest.OpenTestDB(t)
-	e := NewEngine(t.Context(), d, EngineConfig{Machine: "local"})
-	t.Cleanup(func() { e.Close() })
-	ctx := t.Context()
-	workspaceRoot := t.TempDir()
-	workspace := filepath.Join(workspaceRoot, "work", "a")
-	path := "cursor-project/agent-transcripts/session.jsonl"
-	const sessionID = "cursor:archived-project"
-	require.NoError(t, d.UpsertSession(ctx, db.Session{
-		ID: sessionID, Agent: string(parser.AgentCursor), Machine: "local",
-		Project: "mapped_project", Cwd: workspace, FilePath: &path,
-	}))
-	require.NoError(t, d.UpsertProjectIdentityObservationWithSnapshotProject(
-		ctx, export.ProjectIdentityObservation{
-			SessionID: sessionID, Project: "mapped_project", Machine: "local",
-			RootPath: workspaceRoot, GitRemote: "https://example.com/project.git",
-			RemoteResolution: export.ProjectResolutionResolved,
-		}, "mapped_project",
-	))
-	snapshots, err := d.ListSessionProjectIdentitySnapshotsByID(
-		ctx, []string{sessionID},
-	)
-	require.NoError(t, err)
-	require.Contains(t, snapshots, sessionID)
-
-	written, _, failed, _ := e.writeBatch([]pendingWrite{{
-		sess: parser.ParsedSession{
-			ID: sessionID, Agent: parser.AgentCursor, Project: "decoded_hint",
-			File: parser.FileInfo{Path: path, Mtime: 2},
-		},
-		sourceCwdResolution: parser.SourceCwdResolution{
-			State: parser.SourceCwdUnavailable,
-		},
-		sourceCwdStored:   workspace,
-		sourceCwdStoredOK: true,
-	}}, syncWriteDefault, false)
-	require.Equal(t, 1, written)
-	require.Zero(t, failed)
-
-	stored, err := d.GetSession(ctx, sessionID)
-	require.NoError(t, err)
-	require.NotNil(t, stored)
-	assert.Equal(t, workspace, stored.Cwd)
-	assert.Equal(t, "mapped_project", stored.Project)
 }
 
 func TestFilteredCursorCwdReconciliationScopesSourceIdentity(t *testing.T) {

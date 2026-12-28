@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/jsonutil"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -380,7 +381,7 @@ type Importer struct {
 	Progress                 syncpkg.ProgressFunc
 	Targets                  TargetSet
 	Root                     string
-	OriginMetadata           syncpkg.OriginMetadataProvider
+	OriginMetadata           sessionwrite.OriginMetadataProvider
 	// Only HTTP preparation establishes complete export coverage. Full and
 	// RequireComplete control parsing, not which source files were transferred.
 	completeSourceMirror      bool

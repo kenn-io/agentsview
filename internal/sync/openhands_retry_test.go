@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/openhands"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestProcessFileOpenHandsUsesSnapshotMtimeForRetryCache(t *testing.T) {
@@ -41,17 +42,20 @@ func TestProcessFileOpenHandsUsesSnapshotMtimeForRetryCache(t *testing.T) {
 	oldDirMtime := dirInfo.ModTime()
 
 	engine := withTestSources(&Engine{
-		db:      dbtest.OpenTestDB(t),
-		machine: "local",
+		writer: sessionwrite.Writer{
+			DB:        dbtest.OpenTestDB(t),
+			Machine:   "local",
+			SkipCache: map[string]int64{sessionDir: oldDirMtime.UnixNano()},
+		},
+
 		providerMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentOpenHands: parser.ProviderMigrationProviderAuthoritative,
 		},
-		skipCache: map[string]int64{sessionDir: oldDirMtime.UnixNano()},
-	}, &engineSources{
-		agentDirs: map[parser.AgentType][]string{
+	}, &sessionwrite.SourceSet{
+		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentOpenHands: {root},
 		},
-		providerFactories: providerFactoryMap(providers.Factories()),
+		ProviderFactories: sessionwrite.ProviderFactoryMap(providers.Factories()),
 	})
 
 	dbtest.WriteTestFile(t, eventPath, []byte(`{

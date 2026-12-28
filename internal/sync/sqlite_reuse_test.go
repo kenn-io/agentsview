@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func countSQLiteQueryPreparations(t *testing.T, database *sql.DB) *atomic.Int64 {
@@ -70,10 +71,10 @@ func TestReconciliationSpoolReusesSQL(t *testing.T) {
 
 func TestCodexStagingReusesSQL(t *testing.T) {
 	t.Parallel()
-	sink, err := newCodexStagingSink(t.Context(), t.TempDir(), nil)
+	sink, err := sessionwrite.NewCodexStagingSink(t.Context(), t.TempDir(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, sink.Close()) })
-	preparations := countSQLiteQueryPreparations(t, sink.scratch)
+	preparations := countSQLiteQueryPreparations(t, sink.Scratch)
 
 	for i := range 22 {
 		id := fmt.Sprintf("call-%d", i)
@@ -91,10 +92,10 @@ func TestCodexStagingReusesSQL(t *testing.T) {
 	}
 	assert.Zero(t, preparations.Load(), "later results must reuse the compiled deduplication lookup")
 	var count int
-	require.NoError(t, sink.scratch.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM stage_events`).Scan(&count))
+	require.NoError(t, sink.Scratch.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM stage_events`).Scan(&count))
 	assert.Equal(t, 22, count)
 	var content string
-	require.NoError(t, sink.scratch.QueryRowContext(t.Context(),
+	require.NoError(t, sink.Scratch.QueryRowContext(t.Context(),
 		`SELECT content FROM stage_events WHERE tool_use_id = 'call-21'`).Scan(&content))
 	assert.Equal(t, "tool result 21", content)
 }

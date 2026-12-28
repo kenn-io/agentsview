@@ -36,16 +36,16 @@ func TestCodexSidecarSignatureCoversAliasHomeIndexes(t *testing.T) {
 	require.NoError(t, os.WriteFile(primaryIndex, []byte("{}\n"), 0o600))
 	before, latest, ok := codexSidecarSignature(session, metadata)
 	require.True(t, ok)
-	assert.Equal(t, before.sidecarMtime, latest)
-	assert.Zero(t, before.sidecarAliases, "no alias index yet")
-	assert.NotZero(t, before.sidecarMtime, "primary index is fingerprinted")
+	assert.Equal(t, before.SidecarMtime, latest)
+	assert.Zero(t, before.SidecarAliases, "no alias index yet")
+	assert.NotZero(t, before.SidecarMtime, "primary index is fingerprinted")
 
 	aliasIndex := filepath.Join(alias, parser.CodexSessionIndexFilename)
 	require.NoError(t, os.WriteFile(aliasIndex, []byte("{}\n"), 0o600))
 	withAlias, _, ok := codexSidecarSignature(session, metadata)
 	require.True(t, ok)
-	assert.NotZero(t, withAlias.sidecarAliases)
-	assert.Equal(t, before.sidecarMtime, withAlias.sidecarMtime,
+	assert.NotZero(t, withAlias.SidecarAliases)
+	assert.Equal(t, before.SidecarMtime, withAlias.SidecarMtime,
 		"primary fields do not change when an alias index appears")
 
 	// A title written in the second home changes the signature.
@@ -55,8 +55,8 @@ func TestCodexSidecarSignatureCoversAliasHomeIndexes(t *testing.T) {
 	require.NoError(t, os.Chtimes(aliasIndex, later, later))
 	renamed, latest, ok := codexSidecarSignature(session, metadata)
 	require.True(t, ok)
-	assert.NotEqual(t, withAlias.sidecarAliases, renamed.sidecarAliases)
-	assert.Equal(t, withAlias.sidecarMtime, renamed.sidecarMtime)
+	assert.NotEqual(t, withAlias.SidecarAliases, renamed.SidecarAliases)
+	assert.Equal(t, withAlias.SidecarMtime, renamed.SidecarMtime)
 	// The trusted mtime follows the newest index in any home, matching
 	// what the archive stores through CodexEffectiveMtime.
 	assert.Equal(t, later.UnixNano(), latest)

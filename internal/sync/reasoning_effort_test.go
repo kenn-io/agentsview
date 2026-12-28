@@ -7,13 +7,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func TestReasoningEffortNativeConversionAndDiff(t *testing.T) {
 	t.Parallel()
-	rows := toDBMessages(pendingWrite{
-		sess: parser.ParsedSession{ID: "sync-session"},
-		msgs: []parser.ParsedMessage{
+	rows := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+		Sess: parser.ParsedSession{ID: "sync-session"},
+		Msgs: []parser.ParsedMessage{
 			{
 				Ordinal:         0,
 				Role:            parser.RoleAssistant,
