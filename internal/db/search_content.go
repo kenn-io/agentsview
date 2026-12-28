@@ -1872,7 +1872,7 @@ var ErrSearchRebuilding = errors.New(SearchRebuildReason + ". Try again when it 
 
 // FTSUnavailableError returns the rebuild reason when a pending repair blocks search.
 func (db *DB) FTSUnavailableError(fallback error) error {
-	if db != nil && db.BlockingSearchRepairPending() {
+	if db.BlockingSearchRepairPending() {
 		return ErrSearchRebuilding
 	}
 	return fallback

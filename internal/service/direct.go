@@ -1133,6 +1133,9 @@ func (b *directBackend) Search(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if b.local == nil {
+			return nil, ErrSearchUnavailable
+		}
 		return nil, b.local.FTSUnavailableError(ErrSearchUnavailable)
 	}
 	// Match the HTTP handler's clampLimit semantics: <=0 -> default,
