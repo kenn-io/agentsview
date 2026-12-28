@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/remotesync"
+	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 // serveZstdLevel is chosen from the benchmark in bench_test.go; the pull
@@ -129,6 +130,12 @@ func serveOp(ctx context.Context, op Op, cfg config.Config, req serveRequest, ou
 			return err
 		}
 		return json.MarshalWrite(out, metaResp)
+	case OpDirectoryIdentities:
+		identities, err := syncpkg.ResolveDirectoryIdentities(ctx, req.Directories, cfg.ScanProtectedPaths)
+		if err != nil {
+			return err
+		}
+		return json.MarshalWrite(out, identities)
 	default:
 		return fmt.Errorf("unknown remote-sync operation %q", op)
 	}

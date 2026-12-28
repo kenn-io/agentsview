@@ -1450,6 +1450,7 @@ func (p *PreparedRemote) applyActiveOriginMetadata(
 	if updated > 0 {
 		stats.ArchiveChanged = true
 	}
+	p.applyDirectoryIdentities(ctx, stats)
 }
 
 // applyOriginMetadata returns how many sessions' project details changed.

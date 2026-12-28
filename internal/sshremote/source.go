@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"sync"
 
+	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/remotesync"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -216,6 +217,17 @@ func (s *Source) OriginMetadata(
 		return json.UnmarshalRead(r, &resp)
 	})
 	return resp, err
+}
+
+// DirectoryIdentities implements remotesync.DirectoryIdentitySource.
+func (s *Source) DirectoryIdentities(
+	ctx context.Context, dirs []string,
+) (map[string]db.RemoteOriginSessionIdentity, error) {
+	var identities map[string]db.RemoteOriginSessionIdentity
+	err := s.call(ctx, OpDirectoryIdentities, serveRequest{Directories: dirs}, func(r io.Reader) error {
+		return json.UnmarshalRead(r, &identities)
+	})
+	return identities, err
 }
 
 // startArchive starts the archive and waits for its first byte. A remote

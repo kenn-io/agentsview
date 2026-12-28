@@ -222,8 +222,17 @@ When the remote has a local AgentsView archive, HTTP and SSH remote sync also
 fetch originating-machine session project identity snapshots (Git remote,
 worktree relationship, and repository project label) incrementally by revision
 and apply them to imported sessions without probing the collector's local
-filesystem. Remotes without an archive or running an older AgentsView continue
-syncing transcripts with unresolved project identity as before.
+filesystem. HTTP remotes running an older AgentsView continue syncing
+transcripts with unresolved project identity as before.
+
+An SSH remote does not need an archive for this. After each import, the
+collector sends the remote the working directories of sessions that still have
+no known repository, and the remote reads their Git metadata. Sessions in a
+linked worktree are filed under its repository, including sessions imported
+before. A deleted worktree resolves while another worktree beside it still
+belongs to the same repository; otherwise the session keeps its folder name.
+Directories without a repository are checked again when the set of unresolved
+directories changes, or with `--full`.
 
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or
@@ -340,8 +349,9 @@ removed, the install still succeeds. If another collector's cleanup removes a
 binary right after a sync picked it, that sync installs it again and carries on.
 
 Each sync runs a short `agentsview remote-sync serve` process per step: target
-resolution, manifest, and archive. Each process reads its own configuration
-read-only, writes only temporary SQLite snapshots that it removes before
+resolution, saved project identities, manifest, archive, and, when sessions have
+no known repository, a Git lookup of their working directories. Each process
+reads its own configuration read-only, writes only temporary SQLite snapshots that it removes before
 exiting, and then ends. Nothing stays running on the remote. AgentsView
 compresses responses with zstd and turns off ssh compression so the stream is
 not compressed twice.

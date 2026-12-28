@@ -44,7 +44,7 @@ func newRemoteSyncCommand() *cobra.Command {
 			return nil
 		},
 	}
-	serve.Flags().StringVar(&opName, "op", "", "operation: targets, manifest, or archive")
+	serve.Flags().StringVar(&opName, "op", "", "operation: targets, manifest, archive, origin-metadata, or directory-identities")
 	_ = serve.MarkFlagRequired("op")
 	cmd.AddCommand(serve)
 	return cmd

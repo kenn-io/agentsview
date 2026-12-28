@@ -664,6 +664,16 @@ func isInvalidPathBase(name string) bool {
 	return false
 }
 
+// FindGitRepoRoot returns the repository root that owns cwd and whether Git
+// metadata links cwd to it as a worktree. It returns "" when cwd may not be
+// probed or has no repository.
+func FindGitRepoRoot(ctx context.Context, cwd string) (root string, linked bool) {
+	if !ProbeGitRootForCwd(cwd) {
+		return "", false
+	}
+	return findGitRepoRootCtx(ctx, cwd)
+}
+
 // findGitRepoRootCtx walks upward from cwd to find the enclosing git
 // repository root. Supports both standard repos (.git directory)
 // and linked worktrees/submodules (.git file). When cwd no longer
