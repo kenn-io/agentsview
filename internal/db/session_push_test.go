@@ -1,36 +1,26 @@
-package db
+package db_test
 
 import (
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func sessionPushFixture(id string) (SessionPushReceipt, SessionBatchWrite) {
-	return SessionPushReceipt{
-		SessionID: id, SourceOrigin: "push-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", PayloadHash: strings.Repeat("a", 64),
-	}, SessionBatchWrite{
-		Session:     Session{ID: id, Project: "project", Machine: "source-machine", Agent: "claude", MessageCount: 1, UserMessageCount: 1},
-		Messages:    []Message{{SessionID: id, Ordinal: 0, Role: "user", Content: "first snapshot", ContentLength: 14}},
-		UsageEvents: []UsageEvent{{SessionID: id, Source: "session", Model: "model", InputTokens: 10, OutputTokens: 3}},
-		DataVersion: CurrentDataVersion(), ReplaceMessages: true,
-	}
-}
-
 func TestSessionPushRejectsArchiveOnly(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	require.NoError(t, d.EnableArchiveOnly(ctx))
-	receipt, write := sessionPushFixture("snapshot")
+	receipt, write := coretest.SessionPushFixture("snapshot")
 	created, err := d.ApplySessionPush(ctx, receipt, write)
-	require.ErrorIs(t, err, ErrArchiveOnly)
+	require.ErrorIs(t, err, db.ErrArchiveOnly)
 	assert.False(t, created)
 	stored, err := d.GetSession(ctx, "snapshot")
 	require.NoError(t, err)
@@ -42,16 +32,16 @@ func TestSessionPushRejectsArchiveOnly(t *testing.T) {
 
 func TestSessionPushRejectsArchiveAwaitingRebuild(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	_, err := d.Writer().ExecContext(t.Context(), "PRAGMA user_version = 175")
 	require.NoError(t, err)
-	receipt, write := sessionPushFixture("snapshot")
+	receipt, write := coretest.SessionPushFixture("snapshot")
 	_, err = d.ApplySessionPush(t.Context(), receipt, write)
-	require.ErrorIs(t, err, ErrSessionPushNeedsUpgrade)
+	require.ErrorIs(t, err, db.ErrSessionPushNeedsUpgrade)
 	stored, err := d.GetSession(t.Context(), "snapshot")
 	require.NoError(t, err)
 	assert.Nil(t, stored)
-	_, err = d.Writer().ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", SessionPushDataVersion))
+	_, err = d.Writer().ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.SessionPushDataVersion))
 	require.NoError(t, err)
 	created, err := d.ApplySessionPush(t.Context(), receipt, write)
 	require.NoError(t, err)
@@ -61,14 +51,14 @@ func TestSessionPushRejectsArchiveAwaitingRebuild(t *testing.T) {
 func TestSessionPushTranscriptsArchiveInvalidatesDiscardedToolSignals(t *testing.T) {
 	for _, policy := range []config.ArchiveContent{config.ArchiveContentFull, config.ArchiveContentTranscripts} {
 		t.Run(string(policy), func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			d.SetArchiveContent(policy)
 			d.SetToolResultImages(config.ToolResultImagesDrop)
-			receipt, write := sessionPushFixture("snapshot")
-			write.Messages = []Message{{SessionID: "snapshot", Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Read", InputJSON: `{"path":"sample"}`, ResultContent: "error: failed"}}}}
+			receipt, write := coretest.SessionPushFixture("snapshot")
+			write.Messages = []db.Message{{SessionID: "snapshot", Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Read", InputJSON: `{"path":"sample"}`, ResultContent: "error: failed"}}}}
 			write.Messages[0].Content = "answer\x00 retained"
-			write.Messages[0].ToolCalls = append(write.Messages[0].ToolCalls, testImageMessage("snapshot").ToolCalls[0])
-			write.Signals = SessionSignalUpdate{ToolFailureSignalCount: 1, ToolRetryCount: 1, QualitySignals: QualitySignals{Version: CurrentQualitySignalVersion}}
+			write.Messages[0].ToolCalls = append(write.Messages[0].ToolCalls, coretest.TestImageMessage("snapshot").ToolCalls[0])
+			write.Signals = db.SessionSignalUpdate{ToolFailureSignalCount: 1, ToolRetryCount: 1, QualitySignals: db.QualitySignals{Version: db.CurrentQualitySignalVersion}}
 			created, err := d.ApplySessionPush(t.Context(), receipt, write)
 			require.NoError(t, err)
 			require.True(t, created)
@@ -92,21 +82,11 @@ func TestSessionPushTranscriptsArchiveInvalidatesDiscardedToolSignals(t *testing
 				assert.NotContains(t, messages[0].ToolCalls[1].ResultContent, "data:image/")
 				assert.Equal(t, 1, stored.ToolFailureSignalCount)
 				assert.Equal(t, 1, stored.ToolRetryCount)
-				assert.Equal(t, CurrentQualitySignalVersion, stored.QualitySignalVersion)
+				assert.Equal(t, db.CurrentQualitySignalVersion, stored.QualitySignalVersion)
 			}
-			requireSessionPushReceipt(t, d, "snapshot")
+			coretest.RequireSessionPushReceipt(t, d, "snapshot")
 		})
 	}
-}
-
-func requireSessionPushReceipt(t *testing.T, d *DB, id string) {
-	t.Helper()
-	var origin, hash string
-	require.NoError(t, d.Reader().QueryRowContext(t.Context(),
-		`SELECT source_origin, payload_hash FROM session_push_receipts WHERE session_id = ?`, id,
-	).Scan(&origin, &hash))
-	assert.Equal(t, "push-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", origin)
-	assert.Equal(t, strings.Repeat("a", 64), hash)
 }
 
 func TestSessionPushWriteFailuresRollBack(t *testing.T) {
@@ -117,8 +97,8 @@ func TestSessionPushWriteFailuresRollBack(t *testing.T) {
 		{"parent", "session_external_parents", "parent write failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := testDB(t)
-			receipt, write := sessionPushFixture("snapshot")
+			d := coretest.Open(t)
+			receipt, write := coretest.SessionPushFixture("snapshot")
 			if tc.name == "parent" {
 				receipt.ExternalParentSessionID = new("parent")
 			}
@@ -146,12 +126,12 @@ func TestSessionPushWriteFailuresRollBack(t *testing.T) {
 func TestSessionPushParentWithExistingLinks(t *testing.T) {
 	for _, mode := range []string{"sender", "receiver", "receiver wins"} {
 		t.Run(mode, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			ctx := t.Context()
-			insertSession(t, d, "local-spawner", "project")
-			insertSession(t, d, "launcher", "project")
-			require.NoError(t, d.InsertMessages(ctx, []Message{{SessionID: "local-spawner", Ordinal: 0, Role: "assistant", ToolCalls: []ToolCall{{ToolName: "Task", SubagentSessionID: "snapshot"}}}}))
-			receipt, write := sessionPushFixture("snapshot")
+			coretest.InsertSession(t, d, "local-spawner", "project")
+			coretest.InsertSession(t, d, "launcher", "project")
+			require.NoError(t, d.InsertMessages(ctx, []db.Message{{SessionID: "local-spawner", Ordinal: 0, Role: "assistant", ToolCalls: []db.ToolCall{{ToolName: "Task", SubagentSessionID: "snapshot"}}}}))
+			receipt, write := coretest.SessionPushFixture("snapshot")
 			if mode != "sender" {
 				_, err := d.SetSessionExternalParent(ctx, "snapshot", "launcher")
 				require.NoError(t, err)
@@ -160,7 +140,7 @@ func TestSessionPushParentWithExistingLinks(t *testing.T) {
 			case "sender":
 				receipt.ExternalParentSessionID = new("launcher")
 			case "receiver wins":
-				insertSession(t, d, "source-parent", "project")
+				coretest.InsertSession(t, d, "source-parent", "project")
 				_, err := d.SetSessionExternalParent(ctx, "source-parent", "snapshot")
 				require.NoError(t, err)
 				receipt.ExternalParentSessionID = new("source-parent")
@@ -174,26 +154,26 @@ func TestSessionPushParentWithExistingLinks(t *testing.T) {
 			assert.True(t, link.Applied)
 			session, err := d.GetSession(ctx, "snapshot")
 			require.NoError(t, err)
-			assert.Equal(t, Ptr("launcher"), session.ParentSessionID)
+			assert.Equal(t, coretest.Ptr("launcher"), session.ParentSessionID)
 		})
 	}
 }
 
 func TestSessionPushRejectsParentCycleWithoutSaving(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
+	d := coretest.Open(t)
 	ctx := t.Context()
 	dir := t.TempDir()
 	d.SetAssetsDir(dir)
 	d.SetToolResultImages(config.ToolResultImagesOffload)
-	insertSession(t, d, "parent", "proj")
+	coretest.InsertSession(t, d, "parent", "proj")
 	_, err := d.SetSessionExternalParent(ctx, "parent", "snapshot")
 	require.NoError(t, err)
-	receipt, write := sessionPushFixture("snapshot")
-	write.Messages = []Message{testImageMessage("snapshot")}
+	receipt, write := coretest.SessionPushFixture("snapshot")
+	write.Messages = []db.Message{coretest.TestImageMessage("snapshot")}
 	receipt.ExternalParentSessionID = new("parent")
 	created, err := d.ApplySessionPush(ctx, receipt, write)
-	require.ErrorIs(t, err, ErrSessionPushConflict)
+	require.ErrorIs(t, err, db.ErrSessionPushConflict)
 	assert.False(t, created)
 	session, err := d.GetSession(ctx, "snapshot")
 	require.NoError(t, err)
@@ -209,18 +189,18 @@ func TestSessionPushRejectsParentCycleWithoutSaving(t *testing.T) {
 func TestSessionPushLauncherParentEditableAfterNativeSpawnReference(t *testing.T) {
 	for _, action := range []string{"clear", "move"} {
 		t.Run(action, func(t *testing.T) {
-			d := testDB(t)
+			d := coretest.Open(t)
 			ctx := t.Context()
-			insertSession(t, d, "first-parent", "proj")
-			insertSession(t, d, "second-parent", "proj")
-			receipt, write := sessionPushFixture("child")
+			coretest.InsertSession(t, d, "first-parent", "proj")
+			coretest.InsertSession(t, d, "second-parent", "proj")
+			receipt, write := coretest.SessionPushFixture("child")
 			receipt.ExternalParentSessionID = new("first-parent")
 			_, err := d.ApplySessionPush(ctx, receipt, write)
 			require.NoError(t, err)
 			link, err := d.GetSessionExternalParent(ctx, "child")
 			require.NoError(t, err)
 			require.True(t, link.Applied)
-			_, err = d.WriteSessionBatchAtomic(ctx, []SessionBatchWrite{{Session: Session{ID: "spawner", Agent: "claude", Machine: "local", MessageCount: 1}, Messages: []Message{{SessionID: "spawner", Role: "assistant", HasToolUse: true, ToolCalls: []ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "child"}}}}, ReplaceMessages: true}})
+			_, err = d.WriteSessionBatchAtomic(ctx, []db.SessionBatchWrite{{Session: db.Session{ID: "spawner", Agent: "claude", Machine: "local", MessageCount: 1}, Messages: []db.Message{{SessionID: "spawner", Role: "assistant", HasToolUse: true, ToolCalls: []db.ToolCall{{ToolName: "Agent", Category: "Task", SubagentSessionID: "child"}}}}, ReplaceMessages: true}})
 			require.NoError(t, err)
 			if action == "clear" {
 				_, err = d.ClearSessionExternalParent(ctx, "child")
@@ -252,10 +232,10 @@ func TestSessionPushKeepsAcceptedPlanVisible(t *testing.T) {
 			{"pasted", "", true},
 		} {
 			t.Run(string(policy)+"/"+tc.name, func(t *testing.T) {
-				d := testDB(t)
+				d := coretest.Open(t)
 				d.SetArchiveContent(policy)
-				receipt, write := sessionPushFixture("snapshot")
-				write.Session.FirstMessage = Ptr(prompt)
+				receipt, write := coretest.SessionPushFixture("snapshot")
+				write.Session.FirstMessage = coretest.Ptr(prompt)
 				write.Messages[0].Content = prompt
 				write.Messages[0].ContentLength = len(prompt)
 				write.Messages[0].SourceSubtype = tc.subtype

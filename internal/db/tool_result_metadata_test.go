@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"fmt"
@@ -7,15 +7,17 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestLateResultBatchWithinSQLiteVariableLimit(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "project-a")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "project-a")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
-		ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "exec_command", Category: "Bash"}},
+		ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "exec_command", Category: "Bash"}},
 	})
 	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
@@ -27,14 +29,14 @@ func TestLateResultBatchWithinSQLiteVariableLimit(t *testing.T) {
 
 	// All events belong to one call and one summary participant. Chunking
 	// must preserve the first occurrence and the latest result across batches.
-	events := make([]ToolResultEvent, 350)
+	events := make([]db.ToolResultEvent, 350)
 	for i := range events {
-		events[i] = ToolResultEvent{Content: fmt.Sprintf("result %d", i), Source: "function_call_output"}
+		events[i] = db.ToolResultEvent{Content: fmt.Sprintf("result %d", i), Source: "function_call_output"}
 	}
-	_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+	_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 		MsgCount: 1, NextOrdinal: 1,
-		ToolCallResultUpdates: []ToolCallResultUpdate{{
-			ToolUseID: "call", Position: ToolCallPosition{}, Events: events,
+		ToolCallResultUpdates: []db.ToolCallResultUpdate{{
+			ToolUseID: "call", Position: db.ToolCallPosition{}, Events: events,
 		}},
 	})
 	require.NoError(t, err)
@@ -57,19 +59,19 @@ func TestLateResultBatchWithinSQLiteVariableLimit(t *testing.T) {
 
 func TestLateResultAgentBackfillWithinSQLiteVariableLimit(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "project-a")
-	events := make([]ToolResultEvent, 350)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "project-a")
+	events := make([]db.ToolResultEvent, 350)
 	for i := range events {
-		events[i] = ToolResultEvent{
+		events[i] = db.ToolResultEvent{
 			AgentID: fmt.Sprintf("agent-%03d", i), Content: "original",
 			Source: "wait_output", EventIndex: i,
 		}
-		PrepareToolResultEvent(&events[i])
+		db.PrepareToolResultEvent(&events[i])
 	}
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
-		ToolCalls: []ToolCall{{ToolUseID: "call", ToolName: "wait_agent", ResultEvents: events}},
+		ToolCalls: []db.ToolCall{{ToolUseID: "call", ToolName: "wait_agent", ResultEvents: events}},
 	})
 	conn, err := d.Writer().Conn(t.Context())
 	require.NoError(t, err)
@@ -79,11 +81,11 @@ func TestLateResultAgentBackfillWithinSQLiteVariableLimit(t *testing.T) {
 	}))
 	require.NoError(t, conn.Close())
 
-	_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+	_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 		MsgCount: 1, NextOrdinal: 1,
-		ToolCallResultUpdates: []ToolCallResultUpdate{{
-			ToolUseID: "call", Position: ToolCallPosition{},
-			Events: []ToolResultEvent{{AgentID: "agent-000", Content: "updated", Source: "wait_output"}},
+		ToolCallResultUpdates: []db.ToolCallResultUpdate{{
+			ToolUseID: "call", Position: db.ToolCallPosition{},
+			Events: []db.ToolResultEvent{{AgentID: "agent-000", Content: "updated", Source: "wait_output"}},
 		}},
 	})
 	require.NoError(t, err)
@@ -128,22 +130,22 @@ func TestWriteSessionIncrementalPreservesRawResultContract(t *testing.T) {
 		{"blocked_whitespace", []string{"useful", " \t"}, true, "", 6, 2, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			d := testDB(t)
-			insertSession(t, d, "s1", "proj")
-			insertMessages(t, d, Message{
+			d := coretest.Open(t)
+			coretest.InsertSession(t, d, "s1", "proj")
+			coretest.InsertMessages(t, d, db.Message{
 				SessionID: "s1", Ordinal: 0, Role: "assistant",
-				HasToolUse: true, ToolCalls: []ToolCall{{
+				HasToolUse: true, ToolCalls: []db.ToolCall{{
 					SessionID: "s1",
 					ToolName:  "exec_command", Category: "Bash", ToolUseID: "call",
 				}},
 			})
 			for _, content := range tt.contents {
-				_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+				_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 					MsgCount: 1, NextOrdinal: 1,
 					BlockedResultCategories: map[string]bool{"Bash": tt.blocked},
-					ToolCallResultUpdates: []ToolCallResultUpdate{{
-						ToolUseID: "call", Position: ToolCallPosition{},
-						Events: []ToolResultEvent{{ToolUseID: "call", Source: "function_call_output", Content: content, ContentLength: len(content)}},
+					ToolCallResultUpdates: []db.ToolCallResultUpdate{{
+						ToolUseID: "call", Position: db.ToolCallPosition{},
+						Events: []db.ToolResultEvent{{ToolUseID: "call", Source: "function_call_output", Content: content, ContentLength: len(content)}},
 					}},
 				})
 				require.NoError(t, err)
@@ -158,7 +160,7 @@ func TestWriteSessionIncrementalPreservesRawResultContract(t *testing.T) {
 			assert.Len(t, call.ResultEvents, tt.wantCount)
 			tx, err := d.Writer().Begin(t.Context())
 			require.NoError(t, err)
-			facts, err := (signalTxQuery{tx: tx, sessionID: "s1"}).ToolCallsByPosition(t.Context(), []ToolCallPosition{{}})
+			facts, err := db.NewSignalTxQueryForTest(tx, "s1").ToolCallsByPosition(t.Context(), []db.ToolCallPosition{{}})
 			require.NoError(t, err)
 			require.Len(t, facts, 1)
 			assert.Equal(t, tt.wantUnknown, facts[0].ResultContentUnknown)
@@ -169,21 +171,21 @@ func TestWriteSessionIncrementalPreservesRawResultContract(t *testing.T) {
 
 func TestLateResultKeepsRawAnonymousParticipation(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
-		HasToolUse: true, ToolCalls: []ToolCall{{
+		HasToolUse: true, ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "exec_command", Category: "Bash", ToolUseID: "call",
 		}},
 	})
-	for _, event := range []ToolResultEvent{{AgentID: "a", Content: "named"}, {Content: "\x01"}} {
-		_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+	for _, event := range []db.ToolResultEvent{{AgentID: "a", Content: "named"}, {Content: "\x01"}} {
+		_, err := d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 			MsgCount: 1, NextOrdinal: 1,
-			ToolCallResultUpdates: []ToolCallResultUpdate{{
-				ToolUseID: "call", Position: ToolCallPosition{},
-				Events: []ToolResultEvent{event},
+			ToolCallResultUpdates: []db.ToolCallResultUpdate{{
+				ToolUseID: "call", Position: db.ToolCallPosition{},
+				Events: []db.ToolResultEvent{event},
 			}},
 		})
 		require.NoError(t, err)
@@ -198,35 +200,35 @@ func TestLateResultKeepsRawAnonymousParticipation(t *testing.T) {
 
 func TestLateResultRequiresMetadataForArchivedEvents(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	insertMessages(t, d, Message{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
-		HasToolUse: true, ToolCalls: []ToolCall{{
+		HasToolUse: true, ToolCalls: []db.ToolCall{{
 			SessionID: "s1",
 			ToolName:  "exec_command", Category: "Bash", ToolUseID: "call",
 			ResultContent: "old",
-			ResultEvents:  []ToolResultEvent{{ToolUseID: "call", Content: "old", ContentLength: 3}},
+			ResultEvents:  []db.ToolResultEvent{{ToolUseID: "call", Content: "old", ContentLength: 3}},
 		}},
 	})
-	missing, err := d.HasMissingToolResultMetadata(t.Context(), "s1", []ToolCallPosition{{}})
+	missing, err := d.HasMissingToolResultMetadata(t.Context(), "s1", []db.ToolCallPosition{{}})
 	require.NoError(t, err)
 	assert.True(t, missing, "the source must be reparsed before a late update")
-	missing, err = d.HasMissingToolResultMetadata(t.Context(), "s1", []ToolCallPosition{{MessageOrdinal: 1}})
+	missing, err = d.HasMissingToolResultMetadata(t.Context(), "s1", []db.ToolCallPosition{{MessageOrdinal: 1}})
 	require.NoError(t, err)
 	assert.False(t, missing, "other call occurrences do not force a reparse")
 	tx, err := d.Writer().Begin(t.Context())
 	require.NoError(t, err)
-	require.NoError(t, EnsureToolCallAgentStateTx(t.Context(), tx, "s1", ToolCallPosition{}))
+	require.NoError(t, db.EnsureToolCallAgentStateTx(t.Context(), tx, "s1", db.ToolCallPosition{}))
 	require.NoError(t, tx.Commit())
-	_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+	_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 		MsgCount: 1, NextOrdinal: 1,
-		ToolCallResultUpdates: []ToolCallResultUpdate{{
-			ToolUseID: "call", Position: ToolCallPosition{},
-			Events: []ToolResultEvent{{Content: "new"}},
+		ToolCallResultUpdates: []db.ToolCallResultUpdate{{
+			ToolUseID: "call", Position: db.ToolCallPosition{},
+			Events: []db.ToolResultEvent{{Content: "new"}},
 		}},
 	})
-	require.ErrorIs(t, err, ErrToolResultMetadataMissing)
+	require.ErrorIs(t, err, db.ErrToolResultMetadataMissing)
 	msgs, err := d.GetAllMessages(t.Context(), "s1")
 	require.NoError(t, err)
 	require.Len(t, msgs, 1)
@@ -237,38 +239,38 @@ func TestLateResultRequiresMetadataForArchivedEvents(t *testing.T) {
 
 func TestLateResultIdentitySurvivesTranscriptReplacement(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s1", "proj")
-	event := ToolResultEvent{ToolUseID: "call", Content: "x\x01", ContentLength: 2}
-	PrepareToolResultEvent(&event)
-	call := ToolCall{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "s1", "proj")
+	event := db.ToolResultEvent{ToolUseID: "call", Content: "x\x01", ContentLength: 2}
+	db.PrepareToolResultEvent(&event)
+	call := db.ToolCall{
 		SessionID: "s1",
 		ToolName:  "exec_command", Category: "Bash", ToolUseID: "call",
 		ResultContent: "x\x01", ResultContentLength: 2,
-		ResultEvents: []ToolResultEvent{event},
+		ResultEvents: []db.ToolResultEvent{event},
 	}
-	SanitizeToolCall(&call)
-	require.NoError(t, d.ReplaceSessionContent(t.Context(), "s1", []Message{{
+	db.SanitizeToolCall(&call)
+	require.NoError(t, d.ReplaceSessionContent(t.Context(), "s1", []db.Message{{
 		SessionID: "s1", Ordinal: 0, Role: "assistant",
-		HasToolUse: true, ToolCalls: []ToolCall{call},
-	}}, SessionSignalUpdate{}, nil))
-	missing, err := d.HasMissingToolResultMetadata(t.Context(), "s1", []ToolCallPosition{{}})
+		HasToolUse: true, ToolCalls: []db.ToolCall{call},
+	}}, db.SessionSignalUpdate{}, nil))
+	missing, err := d.HasMissingToolResultMetadata(t.Context(), "s1", []db.ToolCallPosition{{}})
 	require.NoError(t, err)
 	assert.False(t, missing, "known raw metadata allows incremental append")
 	msgs, err := d.GetAllMessages(t.Context(), "s1")
 	require.NoError(t, err)
 	rev, err := d.TranscriptRevision(t.Context(), "s1")
 	require.NoError(t, err)
-	require.NoError(t, d.ReplaceSessionContent(t.Context(), "s1", msgs, SessionSignalUpdate{}, nil))
+	require.NoError(t, d.ReplaceSessionContent(t.Context(), "s1", msgs, db.SessionSignalUpdate{}, nil))
 	after, err := d.TranscriptRevision(t.Context(), "s1")
 	require.NoError(t, err)
 	assert.Equal(t, rev, after, "replacing the same stored transcript preserves revision")
 	for _, content := range []string{"x\x02", "x\x01"} {
-		_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, IncrementalSessionUpdate{
+		_, err = d.WriteSessionIncremental(t.Context(), "s1", nil, db.IncrementalSessionUpdate{
 			MsgCount: 1, NextOrdinal: 1,
-			ToolCallResultUpdates: []ToolCallResultUpdate{{
-				ToolUseID: "call", Position: ToolCallPosition{},
-				Events: []ToolResultEvent{{Content: content}},
+			ToolCallResultUpdates: []db.ToolCallResultUpdate{{
+				ToolUseID: "call", Position: db.ToolCallPosition{},
+				Events: []db.ToolResultEvent{{Content: content}},
 			}},
 		})
 		require.NoError(t, err)
@@ -283,19 +285,19 @@ func TestLateResultIdentitySurvivesTranscriptReplacement(t *testing.T) {
 
 func TestRepeatedResultFillsMissingSubagentIdentity(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "parent", "project-a")
-	events := []ToolResultEvent{
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "parent", "project-a")
+	events := []db.ToolResultEvent{
 		{Content: "done", Source: "tool_result", EventIndex: 0},
 		{Content: "done", Source: "tool_result", EventIndex: 1},
 		{Content: "done", Source: "tool_result", EventIndex: 2, SubagentSessionID: "agent-other"},
 	}
 	for i := range events {
-		PrepareToolResultEvent(&events[i])
+		db.PrepareToolResultEvent(&events[i])
 	}
-	insertMessages(t, d, Message{
+	coretest.InsertMessages(t, d, db.Message{
 		SessionID: "parent", Ordinal: 0, Role: "assistant",
-		ToolCalls: []ToolCall{{
+		ToolCalls: []db.ToolCall{{
 			ToolUseID: "call", ToolName: "Agent", Category: "Task", ResultEvents: events,
 		}},
 	})
@@ -305,10 +307,10 @@ func TestRepeatedResultFillsMissingSubagentIdentity(t *testing.T) {
 		child   string
 		changed bool
 	}{{"", false}, {"agent-child", true}, {"agent-child", false}} {
-		_, err = d.WriteSessionIncremental(t.Context(), "parent", nil, IncrementalSessionUpdate{
+		_, err = d.WriteSessionIncremental(t.Context(), "parent", nil, db.IncrementalSessionUpdate{
 			MsgCount: 1, NextOrdinal: 1,
-			ToolCallResultUpdates: []ToolCallResultUpdate{{
-				ToolUseID: "call", Events: []ToolResultEvent{{
+			ToolCallResultUpdates: []db.ToolCallResultUpdate{{
+				ToolUseID: "call", Events: []db.ToolResultEvent{{
 					Content: "done", Source: "tool_result", SubagentSessionID: step.child,
 				}},
 			}},

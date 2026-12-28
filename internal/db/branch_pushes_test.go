@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"context"
@@ -11,15 +11,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 )
 
 func TestBranchPushLinks(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	seedArtifactOrigin(t, d)
-	insertSession(t, d, "push-session", "project-a")
-	insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+	d := coretest.Open(t)
+	coretest.SeedArtifactOrigin(t, d)
+	coretest.InsertSession(t, d, "push-session", "project-a")
+	coretest.InsertMessages(t, d, coretest.CommitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
 	_, err := d.Writer().ExecContext(t.Context(), `DELETE FROM artifact_export_queue`)
 	require.NoError(t, err)
 	lookup := func(ctx context.Context, repo, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
@@ -37,19 +39,19 @@ func TestBranchPushLinks(t *testing.T) {
 	assert.Equal(t, 42, links[0].Number)
 	var encoded string
 	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT pr_links FROM sessions WHERE id=?`, "push-session").Scan(&encoded))
-	assert.Equal(t, links, DecodePRLinks(encoded))
+	assert.Equal(t, links, db.DecodePRLinks(encoded))
 	exported, err := d.GetArtifactExportSession(t.Context(), "push-session")
 	require.NoError(t, err)
 	require.Len(t, exported.PRLinks, 1)
 	assert.Equal(t, 42, exported.PRLinks[0].Number)
-	assert.Equal(t, []string{"push-session"}, artifactExportQueueIDs(t, d))
+	assert.Equal(t, []string{"push-session"}, coretest.ArtifactExportQueueIDs(t, d))
 }
 
 func TestBranchPushQuotedExecutable(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "push-session", "project-a")
-	insertMessages(t, d, commitMessages("push-session", `{"command":"\"/usr/bin/git\" push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "push-session", "project-a")
+	coretest.InsertMessages(t, d, coretest.CommitMessages("push-session", `{"command":"\"/usr/bin/git\" push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
 	require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2023-01-01T00:00:00Z"}}, nil
 	}))
@@ -61,12 +63,12 @@ func TestBranchPushQuotedExecutable(t *testing.T) {
 
 func TestBranchPushLateResultAndReplacement(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	seedArtifactOrigin(t, d)
-	insertSession(t, d, "push-session", "project-a")
-	insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "")...)
+	d := coretest.Open(t)
+	coretest.SeedArtifactOrigin(t, d)
+	coretest.InsertSession(t, d, "push-session", "project-a")
+	coretest.InsertMessages(t, d, coretest.CommitMessages("push-session", `{"command":"git push --porcelain"}`, "")...)
 	output := "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678"
-	_, err := d.WriteSessionIncremental(t.Context(), "push-session", nil, IncrementalSessionUpdate{MsgCount: 3, NextOrdinal: 3, ToolCallResultUpdates: []ToolCallResultUpdate{{ToolUseID: "commit-call", Position: ToolCallPosition{MessageOrdinal: 2}, Events: []ToolResultEvent{{Source: "tool_result", Content: output}}}}})
+	_, err := d.WriteSessionIncremental(t.Context(), "push-session", nil, db.IncrementalSessionUpdate{MsgCount: 3, NextOrdinal: 3, ToolCallResultUpdates: []db.ToolCallResultUpdate{{ToolUseID: "commit-call", Position: db.ToolCallPosition{MessageOrdinal: 2}, Events: []db.ToolResultEvent{{Source: "tool_result", Content: output}}}}})
 	require.NoError(t, err)
 	lookup := func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) {
 		return []gitlog.HeadBranchPR{{URL: "https://github.com/example/project/pull/42", Repository: "example/project", Number: 42, CreatedAt: "2023-01-01T00:00:00Z"}}, nil
@@ -75,11 +77,11 @@ func TestBranchPushLateResultAndReplacement(t *testing.T) {
 	links, err := d.SessionBranchPushPRLinks(t.Context(), "push-session")
 	require.NoError(t, err)
 	require.Len(t, links, 1)
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "push-session", commitMessages("push-session", `{"command":"git push --porcelain"}`, output)))
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "push-session", coretest.CommitMessages("push-session", `{"command":"git push --porcelain"}`, output)))
 	links, err = d.SessionBranchPushPRLinks(t.Context(), "push-session")
 	require.NoError(t, err)
 	require.Len(t, links, 1)
-	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "push-session", commitMessages("push-session", `{"command":"true"}`, "")))
+	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "push-session", coretest.CommitMessages("push-session", `{"command":"true"}`, "")))
 	links, err = d.SessionBranchPushPRLinks(t.Context(), "push-session")
 	require.NoError(t, err)
 	assert.Empty(t, links)
@@ -90,16 +92,16 @@ func TestBranchPushLateResultAndReplacement(t *testing.T) {
 
 func TestBranchPushUpgrade(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "push-session", "project-a")
-	insertMessages(t, d, commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "push-session", "project-a")
+	coretest.InsertMessages(t, d, coretest.CommitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
 	_, err := d.Writer().ExecContext(t.Context(), `DELETE FROM branch_pushes`)
 	require.NoError(t, err)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if err := WriteUserVersion(t.Context(), tx, 194); err != nil {
+		if err := db.WriteUserVersion(t.Context(), tx, 194); err != nil {
 			return err
 		}
-		return d.upgradePRLinksTx(t.Context(), tx)
+		return d.UpgradePRLinksTxForTest(t.Context(), tx)
 	}))
 	var count int
 	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes`).Scan(&count))
@@ -108,8 +110,8 @@ func TestBranchPushUpgrade(t *testing.T) {
 
 func TestBranchPushResolvePending(t *testing.T) {
 	t.Run("older groups are not starved", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push-session", "project-a")
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "push-session", "project-a")
 		for i := range 250 {
 			_, err := d.Writer().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES(?,?,?,?)`, "push-session", "example/project", fmt.Sprintf("old-%03d", i), "2024-01-01T00:00:00Z")
 			require.NoError(t, err)
@@ -138,8 +140,8 @@ func TestBranchPushResolvePending(t *testing.T) {
 		assert.Zero(t, pending)
 	})
 	t.Run("lookup uses pending snapshot", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push-session", "project-a")
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "push-session", "project-a")
 		_, err := d.Writer().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at) VALUES('push-session','example/project','feature','2024-01-01T00:00:00Z')`)
 		require.NoError(t, err)
 		called := 0
@@ -163,9 +165,9 @@ func TestBranchPushResolvePending(t *testing.T) {
 
 func TestBranchPushUsageOnlyDropsEvidence(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "usage", "project-a")
-	insertMessages(t, d, commitMessages("usage", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "usage", "project-a")
+	coretest.InsertMessages(t, d, coretest.CommitMessages("usage", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")...)
 	var count int
 	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes`).Scan(&count))
 	require.Equal(t, 1, count)
@@ -179,15 +181,15 @@ func TestBranchPushUsageOnlyDropsEvidence(t *testing.T) {
 
 func TestBranchPushSplitOutput(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "push-session", "project-a")
-	messages := commitMessages("push-session", `{"cmd":"git push --porcelain"}`, "Chunk ID: a\nProcess running with session ID 7\nFinal output:\nTo https://github.com/example/")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "push-session", "project-a")
+	messages := coretest.CommitMessages("push-session", `{"cmd":"git push --porcelain"}`, "Chunk ID: a\nProcess running with session ID 7\nFinal output:\nTo https://github.com/example/")
 	messages[2].ToolCalls[0].ToolName = "exec_command"
-	poll := commitMessages("push-session", `{"session_id":7}`, "Chunk ID: b\nProcess exited with code 0\nFinal output:\nproject.git\n \trefs/heads/a:refs/heads/feature\tabc1234..def5678\n")[2]
+	poll := coretest.CommitMessages("push-session", `{"session_id":7}`, "Chunk ID: b\nProcess exited with code 0\nFinal output:\nproject.git\n \trefs/heads/a:refs/heads/feature\tabc1234..def5678\n")[2]
 	poll.Ordinal = 3
 	poll.ToolCalls[0].ToolName = "write_stdin"
 	poll.ToolCalls[0].ToolUseID = "poll"
-	insertMessages(t, d, append(messages, poll)...)
+	coretest.InsertMessages(t, d, append(messages, poll)...)
 	var repo, branch string
 	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT repo,branch FROM branch_pushes WHERE session_id='push-session'`).Scan(&repo, &branch))
 	assert.Equal(t, "example/project", repo)
@@ -196,11 +198,11 @@ func TestBranchPushSplitOutput(t *testing.T) {
 
 func TestBranchPushMissingTimeCreatesNoEvidence(t *testing.T) {
 	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "push-session", "project-a")
-	msgs := commitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "push-session", "project-a")
+	msgs := coretest.CommitMessages("push-session", `{"command":"git push --porcelain"}`, "To https://github.com/example/project.git\n \tHEAD:refs/heads/feature\tabc1234..def5678")
 	msgs[2].Timestamp = ""
-	insertMessages(t, d, msgs...)
+	coretest.InsertMessages(t, d, msgs...)
 	var count int
 	require.NoError(t, d.Reader().QueryRowContext(t.Context(), `SELECT count(*) FROM branch_pushes`).Scan(&count))
 	assert.Zero(t, count)
@@ -213,24 +215,24 @@ func TestBranchPushCommandCandidates(t *testing.T) {
 		`{"command":["bash","-lc","git -C '/r' push"]}`,
 		`{"command":"git -C \"$DIR\" push --porcelain"}`,
 	} {
-		assert.True(t, commitLinkCandidate(input, "Bash", "Bash"))
+		assert.True(t, db.CommitLinkCandidateForTest(input, "Bash", "Bash"))
 	}
 }
 
-func seedPendingBranchPush(t *testing.T, d *DB, session, branch, callAt, attemptedAt string) {
+func seedPendingBranchPush(t *testing.T, d *db.DB, session, branch, callAt, attemptedAt string) {
 	t.Helper()
 	_, err := d.Writer().ExecContext(t.Context(), `INSERT INTO branch_pushes(session_id,repo,branch,call_at,attempted_at) VALUES(?,?,?,?,?)`, session, "example/project", branch, callAt, attemptedAt)
 	require.NoError(t, err)
 }
 
 func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
-	d := testDB(t)
-	insertSession(t, d, "push", "project-a")
-	insertSession(t, d, "other", "project-a")
+	d := coretest.Open(t)
+	coretest.InsertSession(t, d, "push", "project-a")
+	coretest.InsertSession(t, d, "other", "project-a")
 	for i := range 250 {
-		seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), tsZero, "")
+		seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), coretest.TsZero, "")
 	}
-	seedPendingBranchPush(t, d, "other", "old-000", tsZero, "")
+	seedPendingBranchPush(t, d, "other", "old-000", coretest.TsZero, "")
 	failure := errors.New("refused")
 	for range 3 {
 		err := d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, failure })
@@ -254,7 +256,7 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 	assert.Len(t, links, 1)
 	for cycle := range 2 {
 		for i := range 100 {
-			seedPendingBranchPush(t, d, "push", fmt.Sprintf("arrival-%d-%03d", cycle, i), tsHour1, "")
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("arrival-%d-%03d", cycle, i), coretest.TsHour1, "")
 		}
 		seen = nil
 		err = d.ResolveBranchPushes(t.Context(), func(_ context.Context, _, branch string, _ []time.Time) ([]gitlog.HeadBranchPR, error) {
@@ -271,10 +273,10 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, links, 2)
 	t.Run("recent untried push", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push", "project-a")
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "push", "project-a")
 		for i := range 250 {
-			seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), tsZero, "")
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), coretest.TsZero, "")
 		}
 		require.NoError(t, d.ResolveBranchPushes(t.Context(), func(context.Context, string, string, []time.Time) ([]gitlog.HeadBranchPR, error) { return nil, nil }))
 		seedPendingBranchPush(t, d, "push", "recent", "2025-01-03T00:00:00Z", "")
@@ -289,8 +291,8 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		assert.Equal(t, "old-101", seen[2])
 	})
 	t.Run("recent push on an untried branch", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push", "project-a")
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "push", "project-a")
 		seedPendingBranchPush(t, d, "push", "oldest", "2024-01-01T00:00:00Z", "")
 		seedPendingBranchPush(t, d, "push", "pushed-again", "2024-01-02T00:00:00Z", "")
 		for i := range 100 {
@@ -307,8 +309,8 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		assert.Equal(t, "pushed-again", seen[1])
 	})
 	t.Run("recent push with fractional seconds", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push", "project-a")
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "push", "project-a")
 		seedPendingBranchPush(t, d, "push", "oldest", "2024-01-01T00:00:00Z", "")
 		for i := range 100 {
 			seedPendingBranchPush(t, d, "push", fmt.Sprintf("middle-%03d", i), "2025-01-01T00:00:00.1Z", "")
@@ -324,10 +326,10 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		assert.Equal(t, "recent", seen[1])
 	})
 	t.Run("recent failed push", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push", "project-a")
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "push", "project-a")
 		for i := range 150 {
-			seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), tsZero, "2025-01-01T00:00:00Z")
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("old-%03d", i), coretest.TsZero, "2025-01-01T00:00:00Z")
 		}
 		seedPendingBranchPush(t, d, "push", "recent", "2025-01-03T00:00:00Z", "")
 		failure := errors.New("refused")
@@ -344,11 +346,11 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		assert.Equal(t, "recent", seen[1])
 	})
 	t.Run("remaining retry with fractional seconds", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push", "project-a")
-		seedPendingBranchPush(t, d, "push", "reserved", tsZero, "2025-01-01T00:00:00Z")
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "push", "project-a")
+		seedPendingBranchPush(t, d, "push", "reserved", coretest.TsZero, "2025-01-01T00:00:00Z")
 		for i := range 98 {
-			seedPendingBranchPush(t, d, "push", fmt.Sprintf("new-%03d", i), tsZero, "")
+			seedPendingBranchPush(t, d, "push", fmt.Sprintf("new-%03d", i), coretest.TsZero, "")
 		}
 		seedPendingBranchPush(t, d, "push", "older", "2025-01-01T00:00:00.1Z", "2025-01-02T00:00:00Z")
 		seedPendingBranchPush(t, d, "push", "newer", "2025-01-01T00:00:00.11Z", "2025-01-02T00:00:00Z")
@@ -362,12 +364,12 @@ func TestBranchPushFailedLookupsYieldToNewPushes(t *testing.T) {
 		assert.Equal(t, "newer", seen[99])
 	})
 	t.Run("ordering and deadline", func(t *testing.T) {
-		d := testDB(t)
-		insertSession(t, d, "push", "project-a")
-		seedPendingBranchPush(t, d, "push", "retry-c", tsZero, "2025-01-01T00:00:00Z")
-		seedPendingBranchPush(t, d, "push", "retry-b", tsZero, "2025-01-01T00:00:01Z")
-		seedPendingBranchPush(t, d, "push", "retry-a", tsZero, "2025-01-01T00:00:02Z")
-		seedPendingBranchPush(t, d, "push", "pushed-again", tsZero, "2025-01-01T00:00:01Z")
+		d := coretest.Open(t)
+		coretest.InsertSession(t, d, "push", "project-a")
+		seedPendingBranchPush(t, d, "push", "retry-c", coretest.TsZero, "2025-01-01T00:00:00Z")
+		seedPendingBranchPush(t, d, "push", "retry-b", coretest.TsZero, "2025-01-01T00:00:01Z")
+		seedPendingBranchPush(t, d, "push", "retry-a", coretest.TsZero, "2025-01-01T00:00:02Z")
+		seedPendingBranchPush(t, d, "push", "pushed-again", coretest.TsZero, "2025-01-01T00:00:01Z")
 		seedPendingBranchPush(t, d, "push", "pushed-again", "2025-01-03T00:00:00Z", "")
 		seedPendingBranchPush(t, d, "push", "fresh", "2025-01-02T00:00:00Z", "")
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)

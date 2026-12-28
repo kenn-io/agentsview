@@ -1,4 +1,4 @@
-package db
+package db_test
 
 import (
 	"database/sql"
@@ -8,129 +8,18 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
-
-const legacyMessagesAndToolCallsSchema = `
-CREATE TABLE messages (
-    id             INTEGER PRIMARY KEY,
-    session_id     TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    ordinal        INTEGER NOT NULL,
-    role           TEXT NOT NULL,
-    content        TEXT NOT NULL,
-    timestamp      TEXT,
-    has_thinking   INTEGER NOT NULL DEFAULT 0,
-    has_tool_use   INTEGER NOT NULL DEFAULT 0,
-    content_length INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(session_id, ordinal)
-);
-CREATE TABLE tool_calls (
-    id         INTEGER PRIMARY KEY,
-    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    tool_name  TEXT NOT NULL,
-    category   TEXT NOT NULL
-);`
-
-const preParentLegacySchema = `
-CREATE TABLE sessions (
-    id          TEXT PRIMARY KEY,
-    project     TEXT NOT NULL,
-    machine     TEXT NOT NULL DEFAULT 'local',
-    agent       TEXT NOT NULL DEFAULT 'claude',
-    first_message TEXT,
-    started_at  TEXT,
-    ended_at    TEXT,
-    message_count INTEGER NOT NULL DEFAULT 0,
-    file_path   TEXT,
-    file_size   INTEGER,
-    file_mtime  INTEGER,
-    file_hash   TEXT,
-    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);` + legacyMessagesAndToolCallsSchema
-
-const v06LegacySchema = `
-CREATE TABLE sessions (
-    id          TEXT PRIMARY KEY,
-    project     TEXT NOT NULL,
-    machine     TEXT NOT NULL DEFAULT 'local',
-    agent       TEXT NOT NULL DEFAULT 'claude',
-    first_message TEXT,
-    started_at  TEXT,
-    ended_at    TEXT,
-    message_count INTEGER NOT NULL DEFAULT 0,
-    user_message_count INTEGER NOT NULL DEFAULT 0,
-    file_path   TEXT,
-    file_size   INTEGER,
-    file_mtime  INTEGER,
-    file_hash   TEXT,
-    parent_session_id TEXT,
-    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE TABLE messages (
-    id             INTEGER PRIMARY KEY,
-    session_id     TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    ordinal        INTEGER NOT NULL,
-    role           TEXT NOT NULL,
-    content        TEXT NOT NULL,
-    timestamp      TEXT,
-    has_thinking   INTEGER NOT NULL DEFAULT 0,
-    has_tool_use   INTEGER NOT NULL DEFAULT 0,
-    content_length INTEGER NOT NULL DEFAULT 0,
-    UNIQUE(session_id, ordinal)
-);
-CREATE TABLE tool_calls (
-    id         INTEGER PRIMARY KEY,
-    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-    tool_name  TEXT NOT NULL,
-    category   TEXT NOT NULL,
-    tool_use_id TEXT,
-    input_json TEXT,
-    skill_name TEXT,
-    result_content_length INTEGER
-);
-CREATE TABLE insights (
-    id          INTEGER PRIMARY KEY,
-    type        TEXT NOT NULL,
-    date_from   TEXT NOT NULL,
-    date_to     TEXT NOT NULL,
-    project     TEXT,
-    agent       TEXT NOT NULL,
-    model       TEXT,
-    prompt      TEXT,
-    content     TEXT NOT NULL,
-    created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE INDEX idx_insights_lookup
-    ON insights(type, date_from, project);`
-
-const legacyArchiveRows = `
-INSERT INTO sessions (
-    id, project, machine, agent, first_message, message_count,
-    file_path, file_size, file_mtime, file_hash
-) VALUES (
-    'legacy-session', 'project-a', 'local', 'claude',
-    'archived prompt', 1, '/archive/session.jsonl', 128, 42, 'legacy-hash'
-);
-INSERT INTO messages (
-    id, session_id, ordinal, role, content, has_tool_use, content_length
-) VALUES (
-    1, 'legacy-session', 0, 'assistant', 'archived answer', 1, 15
-);
-INSERT INTO tool_calls (
-    id, message_id, session_id, tool_name, category
-) VALUES (
-    1, 1, 'legacy-session', 'Read', 'Read'
-);`
 
 func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
+	conn, err := sql.Open("sqlite3", db.MakeDSN(path, false))
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
 
-	_, err = conn.ExecContext(t.Context(), v06LegacySchema)
+	_, err = conn.ExecContext(t.Context(), coretest.V06LegacySchema)
 	require.NoError(t, err, "create legacy schema")
 	_, err = conn.ExecContext(t.Context(), `
 		INSERT INTO sessions (
@@ -140,12 +29,12 @@ func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
 		)`)
 	require.NoError(t, err, "insert legacy child")
 	_, err = conn.ExecContext(t.Context(), fmt.Sprintf(
-		"PRAGMA user_version = %d", DataVersion,
+		"PRAGMA user_version = %d", db.DataVersion,
 	))
 	require.NoError(t, err, "set current data version")
 	require.NoError(t, conn.Close(), "close legacy database")
 
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.NoError(t, err, "open migrated database")
 	defer d.Close()
 
@@ -161,11 +50,11 @@ func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
 func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
+	conn, err := sql.Open("sqlite3", db.MakeDSN(path, false))
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
 
-	_, err = conn.ExecContext(t.Context(), v06LegacySchema)
+	_, err = conn.ExecContext(t.Context(), coretest.V06LegacySchema)
 	require.NoError(t, err, "create legacy schema")
 	_, err = conn.ExecContext(t.Context(), `
 		INSERT INTO sessions (
@@ -179,16 +68,16 @@ func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) 
 		END;`)
 	require.NoError(t, err, "prepare failing legacy migration")
 	_, err = conn.ExecContext(t.Context(), fmt.Sprintf(
-		"PRAGMA user_version = %d", DataVersion,
+		"PRAGMA user_version = %d", db.DataVersion,
 	))
 	require.NoError(t, err, "set current data version")
 	require.NoError(t, conn.Close(), "close legacy database")
 
-	d, err := Open(t.Context(), path)
+	d, err := db.Open(t.Context(), path)
 	require.ErrorContains(t, err, "injected parser parent backfill failure")
 	require.Nil(t, d)
 
-	conn, err = sql.Open("sqlite3", MakeDSN(path, false))
+	conn, err = sql.Open("sqlite3", db.MakeDSN(path, false))
 	require.NoError(t, err, "reopen failed migration")
 	conn.SetMaxOpenConns(1)
 	var columnCount int
@@ -202,7 +91,7 @@ func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) 
 	require.NoError(t, err, "remove injected migration failure")
 	require.NoError(t, conn.Close(), "close failed migration database")
 
-	d, err = Open(t.Context(), path)
+	d, err = db.Open(t.Context(), path)
 	require.NoError(t, err, "retry migration")
 	defer d.Close()
 
@@ -218,21 +107,21 @@ func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) 
 func TestLegacySchemaAddsArtifactImportAuthorityNonDestructively(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
+	conn, err := sql.Open("sqlite3", db.MakeDSN(path, false))
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
-	_, err = conn.ExecContext(t.Context(), preParentLegacySchema)
+	_, err = conn.ExecContext(t.Context(), coretest.PreParentLegacySchema)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), legacyArchiveRows)
+	_, err = conn.ExecContext(t.Context(), coretest.LegacyArchiveRows)
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", DataVersion))
+	_, err = conn.ExecContext(t.Context(), fmt.Sprintf("PRAGMA user_version = %d", db.DataVersion))
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 
-	database, err := Open(t.Context(), path)
+	database, err := db.Open(t.Context(), path)
 	require.NoError(t, err)
 	defer database.Close()
-	requireSessionExists(t, database, "legacy-session")
+	coretest.RequireSessionExists(t, database, "legacy-session")
 
 	for _, table := range []string{
 		"artifact_import_queue",
@@ -249,33 +138,12 @@ func TestLegacySchemaAddsArtifactImportAuthorityNonDestructively(t *testing.T) {
 	}
 }
 
-func requireIndexColumns(
-	t *testing.T, d *DB, index string, want []string,
-) {
-	t.Helper()
-
-	rows, err := d.Reader().Query(t.Context(), `
-		SELECT name FROM pragma_index_info(?) WHERE name IS NOT NULL ORDER BY seqno
-	`, index)
-	require.NoError(t, err)
-	defer rows.Close()
-
-	var got []string
-	for rows.Next() {
-		var column string
-		require.NoError(t, rows.Scan(&column))
-		got = append(got, column)
-	}
-	require.NoError(t, rows.Err())
-	assert.Equal(t, want, got)
-}
-
 func TestToolResultMetadataMigrationPreservesArchivedEvents(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
+	conn, err := sql.Open("sqlite3", db.MakeDSN(path, false))
 	require.NoError(t, err)
-	_, err = conn.ExecContext(t.Context(), preParentLegacySchema+`
+	_, err = conn.ExecContext(t.Context(), coretest.PreParentLegacySchema+`
  CREATE TABLE tool_result_events (
  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL,
  tool_call_message_ordinal INTEGER NOT NULL, call_index INTEGER NOT NULL DEFAULT 0,
@@ -288,7 +156,7 @@ func TestToolResultMetadataMigrationPreservesArchivedEvents(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
 	for range 2 {
-		d, err := Open(t.Context(), path)
+		d, err := db.Open(t.Context(), path)
 		require.NoError(t, err)
 		var content string
 		var digest []byte
