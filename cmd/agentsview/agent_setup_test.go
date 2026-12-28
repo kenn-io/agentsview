@@ -343,6 +343,7 @@ func TestAgentSetupForwardsShellVariables(t *testing.T) {
 		assert.NotContains(t, server.EnvVars, "AGENTSVIEW_CURSOR_ADMIN_API_KEY")
 		assert.Subset(t, server.EnvVars, []string{"CUSTOM_VAR", "AGENTSVIEW_AUTH_TOKEN", "PGPASSWORD", "PG_PASSWORD"})
 		assert.Subset(t, server.EnvVars, []string{"AGENTSVIEW_EMBEDDINGS_ENDPOINT", "AGENTSVIEW_MEMORY_SERVER"})
+		assert.Subset(t, server.EnvVars, []string{"AGENTSVIEW_SIGNING_URL", "AGENTSVIEW_SIGNING_KEY_ID", "AGENTSVIEW_SIGNING_KEY_FILE"})
 		return got
 	}
 
