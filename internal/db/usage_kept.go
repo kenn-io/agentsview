@@ -17,10 +17,7 @@ func newDailyUsageMemo() kept.Memo[DailyUsageResult] {
 // dailyUsageVersion reads the archive change tokens from one SQLite snapshot
 // after the generation that pricing changes and reopens advance.
 func (db *DB) dailyUsageVersion(ctx context.Context) string {
-	var generation uint64
-	if db.sessionStatsFacts != nil {
-		generation = db.sessionStatsFacts.Generation()
-	}
+	generation := db.cacheGeneration.Load()
 	var id, usage, project string
 	var cursor int64
 	err := db.Reader().QueryRowContext(ctx, `SELECT

@@ -314,27 +314,25 @@ END;
 // concurrent HTTP handler goroutines can safely read while
 // Reopen/CloseConnections swap the underlying *sql.DB.
 type DB struct {
-	path                 string
-	writer               atomic.Pointer[sql.DB]
-	reader               atomic.Pointer[sql.DB]
-	reads                readRegistry
-	UsageCache           *usageCacheManager
-	activityMemo         activityCandidateMemo
-	activityKept         kept.Memo[activityKept]
-	analyticsKept        kept.Reads[any]
+	path       string
+	writer     atomic.Pointer[sql.DB]
+	reader     atomic.Pointer[sql.DB]
+	reads      readRegistry
+	UsageCache *usageCacheManager
+	analyticsState
+	followers []Follower
+	// cacheGeneration advances when a pricing change or a reopen makes kept
+	// results stale.
+	cacheGeneration      atomic.Uint64
 	searchKept           kept.Reads[SearchPage]
 	afterSearchRead      func()
 	conversationTestHook func()
 	repairBatchHook      func()
 	trendsDisk           kept.Disk
 	trendsDiskOnce       sync.Once
-	dashboardFlights     kept.Flights[dashboardPartsResult]
-	dashboardMemo        dashboardPartsMemo
 	usageKept            kept.Memo[DailyUsageResult]
 	usageFlights         kept.Flights[DailyUsageResult]
 	heldFills            readerLane // analytics fills running past their requests
-	sessionStatsFacts    *sessionStatsFactsMemo
-	frustrationMemo      FrustrationMarkerMemo
 	usageRollupMu        sync.Mutex
 	usageRollupReaders   int
 	usageRollupIdle      chan struct{}
@@ -348,7 +346,6 @@ type DB struct {
 	// background backfill (the daemon lifecycle). Reopen restarts a pass
 	// only then, so CLI resyncs never trigger an unrequested archive scan.
 	usageBackfillEnabled bool
-	prewarmZones         prewarmZones
 	usageNotifyWork      func() (func(), bool)
 	// Mu serializes writes. Hold it while you use Writer.
 	Mu        sync.Mutex
@@ -745,7 +742,7 @@ func (db *DB) requireWritable() error {
 func (db *DB) SetCustomPricing(p map[string]config.CustomModelRate) {
 	db.customPricing = p
 	db.effectivePricing = nil
-	db.invalidateSessionStatsFacts()
+	db.pricingChanged()
 	db.usageKept.DeleteSlots(func(string) bool { return true })
 	db.pricingConfigGen.Add(1)
 }
@@ -761,7 +758,7 @@ func (db *DB) SetEffectivePricing(
 		rates.Bands = append([]export.PricingBand(nil), rates.Bands...)
 		db.effectivePricing[model] = rates
 	}
-	db.invalidateSessionStatsFacts()
+	db.pricingChanged()
 	db.usageKept.DeleteSlots(func(string) bool { return true })
 	db.pricingConfigGen.Add(1)
 }
@@ -776,7 +773,7 @@ func (db *DB) SetEmptyCatalogPricing(
 		rates.Bands = append([]export.PricingBand(nil), rates.Bands...)
 		db.emptyCatalogPricing[model] = rates
 	}
-	db.invalidateSessionStatsFacts()
+	db.pricingChanged()
 	db.usageKept.DeleteSlots(func(string) bool { return true })
 	db.pricingConfigGen.Add(1)
 }
@@ -940,7 +937,9 @@ func (db *DB) holdFill() (func(), bool) {
 
 // cancelHeldFills stops held fills so they release their connections.
 func (db *DB) cancelHeldFills() {
-	db.analyticsKept.CancelHeld()
+	for _, f := range db.followers {
+		f.CancelHeld()
+	}
 }
 
 func (db *DB) tryAcquireBulkRead() (func(), bool) {
@@ -1861,6 +1860,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		UsageCache: newUsageCacheManager(path),
 		usageKept:  newDailyUsageMemo(),
 	}
+	db.followArchive()
 	db.dataStale.Store(dataStale)
 	db.UsageCache.attachArchive(db)
 	db.reader.Store(reader)
@@ -5444,10 +5444,8 @@ func openAndInitDSN(
 		deferToolIndex:     options.deferToolIndex,
 		searchRepairQueued: make(chan struct{}, 1),
 		usageKept:          newDailyUsageMemo(),
-		activityKept:       newActivityKeptMemo(),
-		sessionStatsFacts:  newSessionStatsFactsMemo(),
 	}
-	db.analyticsKept.Hold = db.holdFill
+	db.followArchive()
 	var reader *sql.DB
 	if readerDSN != "" {
 		reader = db.openReaderDSN(readerDSN)
@@ -6013,12 +6011,10 @@ func (db *DB) CloseContext(ctx context.Context) error {
 		defer cancel()
 	}
 	db.StopUsageCacheBackfill()
-	flightErr := errors.Join(
-		db.analyticsKept.Stop(ctx),
-		db.searchKept.Stop(ctx),
-		db.dashboardFlights.Stop(ctx),
-		db.usageFlights.Stop(ctx),
-	)
+	flightErr := errors.Join(db.searchKept.Stop(ctx), db.usageFlights.Stop(ctx))
+	for _, f := range db.followers {
+		flightErr = errors.Join(flightErr, f.Stop(ctx))
+	}
 	// A detached fill can reach the cache after its last query. Finish or
 	// prevent lazy initialization before disabling disk access.
 	db.trendsDiskOnce.Do(func() {})
@@ -6381,13 +6377,9 @@ func (db *DB) reopenLockedWithBarrier(keepWriterBarrier bool) error {
 	retired := append([]*sql.DB(nil), db.retired...)
 	oldWriter := db.writer.Swap(writer)
 	var oldReader *sql.DB
-	db.activityKept.DeleteSlots(func(string) bool { return true })
-	db.analyticsKept.Clear()
 	db.searchKept.Clear()
 	db.usageKept.DeleteSlots(func(string) bool { return true })
-	db.activityMemo.swap(func() {
-		db.frustrationMemo.Swap(func() { db.sessionStatsFacts.Swap(func() { oldReader = db.reader.Swap(reader) }) })
-	})
+	db.swapReader(func() { oldReader = db.reader.Swap(reader) })
 	// Reopen fully restores the writer pool, so clear any writer-closed barrier
 	// a prior CloseWriter set unless the caller keeps it. Without the clear a
 	// resync swap that ran behind the worker write barrier would reopen the

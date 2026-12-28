@@ -32,11 +32,9 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 	db := &DB{
 		path: path, UsageCache: newUsageCacheManager(path),
 		usageKept:          newDailyUsageMemo(),
-		activityKept:       newActivityKeptMemo(),
-		sessionStatsFacts:  newSessionStatsFactsMemo(),
 		searchRepairQueued: make(chan struct{}, 1),
 	}
-	db.analyticsKept.Hold = db.holdFill
+	db.followArchive()
 	reader := db.openReader(path)
 	// Start the pool cleaner before a test makes its first read inside synctest.
 	if err := reader.PingContext(context.Background()); err != nil {
