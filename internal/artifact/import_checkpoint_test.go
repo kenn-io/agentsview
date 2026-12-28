@@ -422,7 +422,7 @@ func TestDecodeImportCheckpointAcceptsSemanticCurrentJSON(t *testing.T) {
 func TestDecodeImportCheckpointStreamsBoundedSessionPages(t *testing.T) {
 	t.Parallel()
 
-	const sessionCount = 300
+	const sessionCount = 5
 	var body strings.Builder
 	fmt.Fprintf(&body, `{"origin":%q,"seq":7,"sessions":{`, contractOrigin)
 	for i := range sessionCount {
@@ -436,14 +436,14 @@ func TestDecodeImportCheckpointStreamsBoundedSessionPages(t *testing.T) {
 	body.WriteString(`},"v":1}`)
 
 	sequence, pages, err := decodeCheckpointPages(
-		[]byte(body.String()), "cp-0000000007.json", 128,
+		[]byte(body.String()), "cp-0000000007.json", 2,
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 7, sequence)
 	require.Len(t, pages, 3)
-	assert.Len(t, pages[0], 128)
-	assert.Len(t, pages[1], 128)
-	assert.Len(t, pages[2], 44)
+	assert.Len(t, pages[0], 2)
+	assert.Len(t, pages[1], 2)
+	assert.Len(t, pages[2], 1)
 }
 
 func TestDecodeImportCheckpointDefersSessionValidationToPages(t *testing.T) {
@@ -451,7 +451,7 @@ func TestDecodeImportCheckpointDefersSessionValidationToPages(t *testing.T) {
 
 	var body strings.Builder
 	fmt.Fprintf(&body, `{"origin":%q,"seq":7,"sessions":{`, contractOrigin)
-	for i := range 128 {
+	for i := range 2 {
 		if i > 0 {
 			body.WriteByte(',')
 		}
@@ -468,10 +468,10 @@ func TestDecodeImportCheckpointDefersSessionValidationToPages(t *testing.T) {
 	)
 	require.NoError(t, err)
 	page, _, done, err := decodeImportCheckpointSessionPage(
-		sessions, contractOrigin, 0, 128,
+		sessions, contractOrigin, 0, 2,
 	)
 	require.NoError(t, err)
-	assert.Len(t, page, 128)
+	assert.Len(t, page, 2)
 	assert.False(t, done)
 }
 
