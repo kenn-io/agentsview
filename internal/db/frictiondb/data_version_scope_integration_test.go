@@ -23,7 +23,7 @@ func TestFxRetryEvidenceUpgradePreservesSessionIdentity(t *testing.T) {
 	ctx := t.Context()
 	assert.Equal(t, []parser.AgentType{parser.AgentFx}, db.ScopedDataVersionProviders(oldVersion, newVersion))
 	database := dbtest.OpenTestDB(t)
-	root := filepath.Join("..", "parser", "testdata", "fx-retry")
+	root := filepath.Join("..", "..", "parser", "testdata", "fx-retry")
 	cfg := sync.EngineConfig{
 		Machine: "local", AgentDirs: map[parser.AgentType][]string{parser.AgentFx: {root}}, FrictionEnabled: true,
 	}

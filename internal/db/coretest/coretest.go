@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	_ "time/tzdata" // Windows has no zone database, and -trimpath hides the one in GOROOT.
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
