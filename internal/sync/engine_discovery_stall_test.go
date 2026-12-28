@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -279,12 +280,12 @@ func TestStalledOpenCodeCaptureDoesNotBlockSync(t *testing.T) {
 		AgentDirs: map[parser.AgentType][]string{parser.AgentOpenCode: roots}, Machine: "host-a",
 	})
 	t.Cleanup(e.Close)
-	old, stat := providerDiscoveryStallTimeout, statSQLiteContainerState
-	t.Cleanup(func() { providerDiscoveryStallTimeout, statSQLiteContainerState = old, stat })
+	old, stat := providerDiscoveryStallTimeout, sourcefile.StatSQLiteContainerState
+	t.Cleanup(func() { providerDiscoveryStallTimeout, sourcefile.StatSQLiteContainerState = old, stat })
 	providerDiscoveryStallTimeout = time.Second
 	release := make(chan struct{})
 	var calls atomic.Int32
-	statSQLiteContainerState = func(path string) (parser.SQLiteContainerState, bool) {
+	sourcefile.StatSQLiteContainerState = func(path string) (parser.SQLiteContainerState, bool) {
 		calls.Add(1)
 		<-release
 		return stat(path)

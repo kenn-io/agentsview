@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -141,13 +142,13 @@ func TestRemoteReplacementRepairsChildrenAfterQueueDrained(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "parent.jsonl")
 	results := make(chan syncJob, 2)
 	job := syncJob{agent: parser.AgentZencoder, path: path, machine: "remote"}
-	result := processResult{forceReplace: true, results: []parser.ParseResult{{
+	result := sourcefile.Result{ForceReplace: true, Results: []parser.ParseResult{{
 		Session:  parser.ParsedSession{ID: parent, Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}},
 		Messages: []parser.ParsedMessage{{Role: parser.RoleAssistant, Content: "Finished without a subagent."}},
 	}}}
-	job.processResult = result
+	job.Result = result
 	results <- job
-	results <- syncJob{skip: true}
+	results <- syncJob{Skip: true}
 	close(results)
 	attempts := 0
 	turnCtx := WithWriteTurn(ctx, func(ctx context.Context) (func(), error) {
@@ -187,8 +188,8 @@ func TestRemoteQueuedRepairLinksWrittenSession(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "child.jsonl")
 			results := make(chan syncJob, 1)
 			job := syncJob{agent: parser.AgentZencoder, path: path, machine: "remote"}
-			result := processResult{results: []parser.ParseResult{{Session: parser.ParsedSession{ID: "child", Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}}
-			job.processResult = result
+			result := sourcefile.Result{Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: "child", Project: "project", Machine: "remote", Agent: parser.AgentZencoder, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}}
+			job.Result = result
 			results <- job
 			close(results)
 			pass, cancel := context.WithCancel(ctx)

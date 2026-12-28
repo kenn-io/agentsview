@@ -370,7 +370,7 @@ func TestSyncCodebuffPerEventWorkIsCardinalityIndependent(t *testing.T) {
 		// source. Each digest still matches the current stat snapshot,
 		// so providerSourceFreshBeforeFingerprint short-circuits
 		// through the production digest arm (stored == digest plus
-		// providerFreshDigestSourceCurrentInDB) and provider.Fingerprint
+		// ProviderFreshDigestSourceCurrentInDB) and provider.Fingerprint
 		// is not called. A regression that lets the freshness gate
 		// fall through on unchanged sessions surfaces here as a
 		// non-zero call count for either archive — both must remain
@@ -520,7 +520,7 @@ func TestSyncCodebuffMetaOnlySessionKeepsCounts(t *testing.T) {
 
 // TestSyncCodebuffMetaOnlyDriftReparsesSession pins the roborev LOW
 // carryover at internal/parser/codebuff/codebuff_provider.go:194 and the matching
-// freshness gate in processProviderFile (internal/sync/engine_process_file.go): a
+// freshness gate in ProcessProviderFile (internal/sync/sourcefile/process.go): a
 // future regression that drops chat-meta.json from the composite stat would
 // silently orphan rows whose only on-disk change is a meta touch. The
 // stat-only freshness gate must observe the meta-only mtime bump and
@@ -571,7 +571,7 @@ func TestSyncCodebuffMetaOnlyDriftReparsesSession(t *testing.T) {
 
 // TestSyncCodebuffRunStateOnlyDriftReparsesSession pins the run-state.json
 // leg of the freshness composite trio at internal/parser/codebuff/codebuff_provider.go:196
-// and processProviderFile in engine_process_file.go: a future regression that drops
+// and ProcessProviderFile in engine_process_file.go: a future regression that drops
 // run-state.json from the composite stat would silently orphan rows whose
 // only on-disk change is a run-state touch (e.g. when the upstream agent
 // accumulates credits without appending to chat-messages.json). The

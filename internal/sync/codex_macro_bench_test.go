@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -477,7 +478,7 @@ func BenchmarkMacroCodexStagedParseMemoryGates(b *testing.B) {
 					closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
 					defer closeStaged()
 					sess, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
-						b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
+						b.Context(), syncfixture.NewCodexTestProvider(b, cfg), cfg.Machine, source, staged,
 					)
 					require.NoError(b, err)
 					require.NotNil(b, sess)
@@ -647,7 +648,7 @@ func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
 			closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
 			defer closeStaged()
 			sess, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
-				b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
+				b.Context(), syncfixture.NewCodexTestProvider(b, cfg), cfg.Machine, source, staged,
 			)
 			require.NoError(b, err)
 			require.NotNil(b, sess)

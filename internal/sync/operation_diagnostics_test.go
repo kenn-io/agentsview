@@ -220,7 +220,7 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureOperationLogs(t)
-			engine := &Engine{}
+			engine := bareEngine(&Engine{})
 			entered, release := make(chan struct{}), make(chan struct{})
 			done := make(chan error, 1)
 			go func() {
@@ -261,7 +261,7 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureOperationLogs(t)
-		engine := &Engine{}
+		engine := bareEngine(&Engine{})
 		waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
 		defer waiter.finish(t.Context(), nil)
 		engine.syncMu.Lock()
@@ -298,7 +298,7 @@ func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
 
 func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 	logs := captureOperationLogs(t)
-	engine := &Engine{}
+	engine := bareEngine(&Engine{})
 	waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
 	defer waiter.finish(t.Context(), nil)
 	logs.take()
@@ -329,7 +329,7 @@ func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 func TestSyncOperationHeartbeatReportsOwnerAndStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureOperationLogs(t)
-		engine := &Engine{}
+		engine := bareEngine(&Engine{})
 		owner := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "watcher"})
 		engine.syncMu.Lock()
 		owner.acquiredLock()
@@ -395,7 +395,7 @@ func TestSyncOperationHeartbeatReportsOwnerAndStops(t *testing.T) {
 func TestSyncOperationYieldPreservesOwnershipTimingAndCounters(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureOperationLogs(t)
-		engine := &Engine{}
+		engine := bareEngine(&Engine{})
 		ctx := t.Context()
 		owner := engine.beginSyncOperation(ctx, syncOperationScope{kind: "grouped_reconciliation", roots: 2})
 		engine.syncMu.Lock()
@@ -497,7 +497,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logs := captureOperationLogs(t)
-			engine := &Engine{}
+			engine := bareEngine(&Engine{})
 			engine.operationDiagnostics.reportAfter = reportEveryOperation
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
@@ -590,7 +590,7 @@ func TestSyncOperationQuickOperationsWriteNothing(t *testing.T) {
 func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		logs := captureOperationLogs(t)
-		engine := &Engine{}
+		engine := bareEngine(&Engine{})
 		op := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})
 		op.acquiredLock()
 		time.Sleep(45 * time.Second)
@@ -605,7 +605,7 @@ func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
 }
 
 func TestHandoffLiveReportsLiveWorkToItsOwnOperation(t *testing.T) {
-	var engine Engine
+	engine := bareEngine(&Engine{})
 	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	logs := captureOperationLogs(t)
 	pass := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})

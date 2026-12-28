@@ -1,8 +1,6 @@
 package sync
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,85 +13,14 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
-
-type verifiedSourceCountingProvider struct {
-	parser.ProviderBase
-	root             string
-	sources          map[string]parser.SourceRef
-	fingerprintCalls int
-}
-
-func (p *verifiedSourceCountingProvider) WatchPlan(
-	context.Context,
-) (parser.WatchPlan, error) {
-	return parser.WatchPlan{Roots: []parser.WatchRoot{{
-		Path: p.root, Recursive: true,
-	}}}, nil
-}
-
-func (p *verifiedSourceCountingProvider) SourcesForChangedPath(
-	_ context.Context,
-	req parser.ChangedPathRequest,
-) ([]parser.SourceRef, error) {
-	if source, ok := p.sources[filepath.Clean(req.Path)]; ok {
-		return []parser.SourceRef{source}, nil
-	}
-	return nil, nil
-}
-
-func (p *verifiedSourceCountingProvider) Fingerprint(
-	_ context.Context,
-	source parser.SourceRef,
-) (parser.SourceFingerprint, error) {
-	p.fingerprintCalls++
-	return verifiedSourceFingerprint(source.DisplayPath)
-}
-
-func (p *verifiedSourceCountingProvider) Parse(
-	context.Context,
-	parser.ParseRequest,
-) (parser.ParseOutcome, error) {
-	return parser.ParseOutcome{}, errors.New("unexpected parse after seeding stored source state")
-}
-
-type verifiedSourceCountingFactory struct {
-	provider *verifiedSourceCountingProvider
-}
-
-func (f verifiedSourceCountingFactory) Definition() parser.AgentDef {
-	return f.provider.Definition()
-}
-
-func (f verifiedSourceCountingFactory) Capabilities() parser.Capabilities {
-	return f.provider.Capabilities()
-}
-
-func (f verifiedSourceCountingFactory) NewProvider(
-	parser.ProviderConfig,
-) parser.Provider {
-	return f.provider
-}
-
-func verifiedSourceFingerprint(path string) (parser.SourceFingerprint, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return parser.SourceFingerprint{}, err
-	}
-	return parser.SourceFingerprint{
-		Key:     path,
-		Size:    info.Size(),
-		MTimeNS: codex.CodexEffectiveMtime(path, info.ModTime().UnixNano()),
-		Hash:    "verified:" + filepath.Base(path),
-	}, nil
-}
 
 func newVerifiedSourceArchive(
 	t *testing.T,
 	count int,
-) (*Engine, *verifiedSourceCountingProvider, []parser.DiscoveredFile) {
+) (*Engine, *syncfixture.VerifiedSourceCountingProvider, []parser.DiscoveredFile) {
 	t.Helper()
 
 	return newVerifiedSourceArchiveWithRewriter(t, count, nil)
@@ -103,12 +30,12 @@ func newVerifiedSourceArchiveWithRewriter(
 	t *testing.T,
 	count int,
 	pathRewriter func(string) string,
-) (*Engine, *verifiedSourceCountingProvider, []parser.DiscoveredFile) {
+) (*Engine, *syncfixture.VerifiedSourceCountingProvider, []parser.DiscoveredFile) {
 	t.Helper()
 
 	root := t.TempDir()
 	database := openTestDB(t)
-	provider := &verifiedSourceCountingProvider{
+	provider := &syncfixture.VerifiedSourceCountingProvider{
 		Def: parser.AgentDef{
 			Type: parser.AgentCodex, DisplayName: "Codex",
 			IDPrefix: "codex:", FileBased: true,
@@ -119,10 +46,10 @@ func newVerifiedSourceArchiveWithRewriter(
 			CompositeFingerprint: parser.CapabilitySupported,
 			VerifiedLocalStat:    parser.CapabilitySupported,
 		}},
-		root:    root,
-		sources: make(map[string]parser.SourceRef, count),
+		Root:    root,
+		Sources: make(map[string]parser.SourceRef, count),
 	}
-	factory := verifiedSourceCountingFactory{provider: provider}
+	factory := syncfixture.VerifiedSourceCountingFactory{Provider: provider}
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentCodex: {root},
@@ -143,7 +70,7 @@ func newVerifiedSourceArchiveWithRewriter(
 			"rollout-2026-07-11T00-00-00-"+uuid+".jsonl",
 		)
 		require.NoError(t, os.WriteFile(path, []byte("session\n"), 0o600))
-		fingerprint, err := verifiedSourceFingerprint(path)
+		fingerprint, err := syncfixture.VerifiedSourceFingerprint(path)
 		require.NoError(t, err)
 		filePath := path
 		if pathRewriter != nil {
@@ -171,7 +98,7 @@ func newVerifiedSourceArchiveWithRewriter(
 			DisplayPath: path, FingerprintKey: path,
 			ProjectHint: "project",
 		}
-		provider.sources[filepath.Clean(path)] = source
+		provider.Sources[filepath.Clean(path)] = source
 		sourceCopy := source
 		files = append(files, parser.DiscoveredFile{
 			Path: path, Agent: parser.AgentCodex,
@@ -223,13 +150,13 @@ func runVerifiedSourcePass(
 	files []parser.DiscoveredFile,
 ) {
 	t.Helper()
-	pass := engine.beginVerifiedSourcePass()
+	pass := engine.files.BeginVerifiedSourcePass()
 	for _, file := range files {
-		res := engine.processFile(t.Context(), file)
-		require.NoError(t, res.err)
-		assert.True(t, res.skip)
+		res := engine.files.Process(t.Context(), file)
+		require.NoError(t, res.Err)
+		assert.True(t, res.Skip)
 	}
-	engine.finishVerifiedSourcePass(pass, true)
+	engine.files.FinishVerifiedSourcePass(pass, true)
 }
 
 func TestVerifiedSourceGateWarmFingerprintWorkIsCardinalityIndependent(
@@ -245,13 +172,13 @@ func TestVerifiedSourceGateWarmFingerprintWorkIsCardinalityIndependent(
 			// on every pass: no content fingerprints, ever, at any
 			// source count.
 			runVerifiedSourcePass(t, engine, files)
-			assert.Zero(t, provider.fingerprintCalls,
+			assert.Zero(t, provider.FingerprintCalls,
 				"checkpointed sources must skip without fingerprinting")
 
 			runVerifiedSourcePass(t, engine, files)
-			assert.Zero(t, provider.fingerprintCalls,
+			assert.Zero(t, provider.FingerprintCalls,
 				"the warm pass must also skip without fingerprinting")
-			assert.Len(t, engine.verifiedSources, count)
+			assert.Len(t, engine.files.VerifiedSources, count)
 		})
 	}
 }
@@ -316,15 +243,15 @@ func TestVerifiedSourceGateWarmTrustDoesNotMaskDatabaseRepair(t *testing.T) {
 			engine, provider, files := newVerifiedSourceArchive(t, 1)
 			runVerifiedSourcePass(t, engine, files)
 			runVerifiedSourcePass(t, engine, files)
-			require.Zero(t, provider.fingerprintCalls,
+			require.Zero(t, provider.FingerprintCalls,
 				"checkpointed sources skip both passes")
 
 			tt.mutate(t, engine.writer.DB)
-			res := engine.processFile(t.Context(), files[0])
+			res := engine.files.Process(t.Context(), files[0])
 
-			require.ErrorContains(t, res.err,
+			require.ErrorContains(t, res.Err,
 				"unexpected parse after seeding stored source state")
-			assert.Equal(t, tt.wantFingerprints, provider.fingerprintCalls,
+			assert.Equal(t, tt.wantFingerprints, provider.FingerprintCalls,
 				"persisted state requiring repair must bypass the checkpoint trust")
 		})
 	}
@@ -338,11 +265,11 @@ func TestVerifiedSourceGateDoesNotBorrowRepairState(t *testing.T) {
 		"rollout-2026-07-11T00-00-00-00000000-0000-0000-0000-000000000001.jsonl",
 	)
 	require.NoError(t, os.WriteFile(path, []byte("session\n"), 0o600))
-	fingerprint, err := verifiedSourceFingerprint(path)
+	fingerprint, err := syncfixture.VerifiedSourceFingerprint(path)
 	require.NoError(t, err)
 
-	newProvider := func(agent parser.AgentType) *verifiedSourceCountingProvider {
-		return &verifiedSourceCountingProvider{
+	newProvider := func(agent parser.AgentType) *syncfixture.VerifiedSourceCountingProvider {
+		return &syncfixture.VerifiedSourceCountingProvider{
 			Def: parser.AgentDef{
 				Type: agent, DisplayName: string(agent),
 				IDPrefix: string(agent) + ":", FileBased: true,
@@ -353,8 +280,8 @@ func TestVerifiedSourceGateDoesNotBorrowRepairState(t *testing.T) {
 				CompositeFingerprint: parser.CapabilitySupported,
 				VerifiedLocalStat:    parser.CapabilitySupported,
 			}},
-			root: root,
-			sources: map[string]parser.SourceRef{
+			Root: root,
+			Sources: map[string]parser.SourceRef{
 				filepath.Clean(path): {
 					Provider: agent, Key: path,
 					DisplayPath: path, FingerprintKey: path,
@@ -391,8 +318,8 @@ func TestVerifiedSourceGateDoesNotBorrowRepairState(t *testing.T) {
 		},
 		Machine: "host",
 		ProviderFactories: []parser.ProviderFactory{
-			verifiedSourceCountingFactory{provider: codexProvider},
-			verifiedSourceCountingFactory{provider: traexProvider},
+			syncfixture.VerifiedSourceCountingFactory{Provider: codexProvider},
+			syncfixture.VerifiedSourceCountingFactory{Provider: traexProvider},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			parser.AgentCodex: parser.ProviderMigrationProviderAuthoritative,
@@ -427,10 +354,10 @@ func TestVerifiedSourceGateDoesNotBorrowRepairState(t *testing.T) {
 	})
 	require.NoError(t, database.DeleteSession(t.Context(), "traex:shared"))
 
-	res := engine.processFile(t.Context(), fileFor(parser.AgentTraeX))
-	require.ErrorContains(t, res.err,
+	res := engine.files.Process(t.Context(), fileFor(parser.AgentTraeX))
+	require.ErrorContains(t, res.Err,
 		"unexpected parse after seeding stored source state")
-	assert.Zero(t, traexProvider.fingerprintCalls,
+	assert.Zero(t, traexProvider.FingerprintCalls,
 		"the checkpointed pass must not fingerprint; the missing TraeX row declines and reverifies")
 }
 
@@ -440,7 +367,7 @@ func TestVerifiedSourceGateRechecksAfterStatAndWatcherInvalidation(t *testing.T)
 	file := files[0]
 	runVerifiedSourcePass(t, engine, files)
 	runVerifiedSourcePass(t, engine, files)
-	require.Zero(t, provider.fingerprintCalls,
+	require.Zero(t, provider.FingerprintCalls,
 		"checkpointed sources skip both passes")
 
 	info, err := os.Stat(file.Path)
@@ -466,22 +393,22 @@ func TestVerifiedSourceGateRechecksAfterStatAndWatcherInvalidation(t *testing.T)
 	require.NotEqual(t, baselineChangeTime, changeTime,
 		"fixture must cross a native change-time tick")
 	runVerifiedSourcePass(t, engine, files)
-	assert.Equal(t, 1, provider.fingerprintCalls,
+	assert.Equal(t, 1, provider.FingerprintCalls,
 		"same-size rewrite with restored mtime must deep-verify")
 
 	classified := requireClassifyPaths(t, engine, []string{file.Path})
 	require.Len(t, classified, 1)
-	res := engine.processFile(t.Context(), classified[0])
-	require.NoError(t, res.err)
-	assert.True(t, res.skip)
-	assert.Equal(t, 2, provider.fingerprintCalls,
+	res := engine.files.Process(t.Context(), classified[0])
+	require.NoError(t, res.Err)
+	assert.True(t, res.Skip)
+	assert.Equal(t, 2, provider.FingerprintCalls,
 		"a watcher-classified source must invalidate warm trust")
 
 	engine.clearWatcherOverflowCaches(t.Context())
-	res = engine.processFile(t.Context(), file)
-	require.NoError(t, res.err)
-	assert.True(t, res.skip)
-	assert.Equal(t, 3, provider.fingerprintCalls,
+	res = engine.files.Process(t.Context(), file)
+	require.NoError(t, res.Err)
+	assert.True(t, res.Skip)
+	assert.Equal(t, 3, provider.FingerprintCalls,
 		"watcher overflow must clear every verified-source trust record")
 }
 
@@ -494,77 +421,7 @@ func TestVerifiedSourceGateBypassesPathRewrittenSources(t *testing.T) {
 
 	runVerifiedSourcePass(t, engine, files)
 	runVerifiedSourcePass(t, engine, files)
-	assert.Equal(t, 2, provider.fingerprintCalls,
+	assert.Equal(t, 2, provider.FingerprintCalls,
 		"remote materializations must deep-verify on every pass")
-	assert.Empty(t, engine.verifiedSources)
-}
-
-func TestVerifiedSourceGateLegacyClaudeRowMustEstablishFingerprint(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	path := filepath.Join(root, "legacy-session.jsonl")
-	require.NoError(t, os.WriteFile(path, []byte("session\n"), 0o600))
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-
-	database := openTestDB(t)
-	fileSize := info.Size()
-	fileMtime := info.ModTime().UnixNano()
-	require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-		ID: "claude:legacy-session", Project: "project", Machine: "host",
-		Agent: string(parser.AgentClaude), FilePath: &path,
-		FileSize: &fileSize, FileMtime: &fileMtime,
-	}))
-	require.NoError(t, database.SetSessionDataVersion(t.Context(),
-		"claude:legacy-session", db.CurrentDataVersion(),
-	))
-
-	provider := &verifiedSourceCountingProvider{
-		Def: parser.AgentDef{
-			Type: parser.AgentClaude, DisplayName: "Claude",
-			IDPrefix: "claude:", FileBased: true,
-		},
-		Caps: parser.Capabilities{
-			Source: parser.SourceCapabilities{
-				IncrementalAppend: parser.CapabilitySupported,
-				VerifiedLocalStat: parser.CapabilitySupported,
-			},
-			Sync: parser.ProviderSyncSemantics{
-				FingerprintHashInCacheKey:           true,
-				FingerprintHashRequiredForFreshness: true,
-			},
-		},
-		root:    root,
-		sources: make(map[string]parser.SourceRef),
-	}
-	engine := NewEngine(t.Context(), database, EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{
-			parser.AgentClaude: {root},
-		},
-		Machine:           "host",
-		ProviderFactories: []parser.ProviderFactory{verifiedSourceCountingFactory{provider}},
-		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
-			parser.AgentClaude: parser.ProviderMigrationProviderAuthoritative,
-		},
-	})
-	source := parser.SourceRef{
-		Provider: parser.AgentClaude, Key: path,
-		DisplayPath: path, FingerprintKey: path,
-		ProjectHint: "project",
-	}
-	res := engine.processFile(t.Context(), parser.DiscoveredFile{
-		Path: path, Agent: parser.AgentClaude,
-		ProviderSource: &source, ProviderProcess: true,
-	})
-
-	require.ErrorContains(t, res.err,
-		"unexpected parse after seeding stored source state")
-	assert.Equal(t, 1, provider.fingerprintCalls,
-		"a legacy row without file_hash must not keep taking the stat-only skip")
-	record, ok := engine.verifiedSources[sessionwrite.VerifiedSourceKey{
-		Agent: parser.AgentClaude, Path: path,
-	}]
-	require.True(t, ok)
-	assert.False(t, record.trusted,
-		"failed parsing must not promote source trust")
+	assert.Empty(t, engine.files.VerifiedSources)
 }

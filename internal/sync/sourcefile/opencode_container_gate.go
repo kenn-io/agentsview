@@ -1,0 +1,1014 @@
+// ABOUTME: Container-level freshness gate for OpenCode-family shared
+// ABOUTME: SQLite databases, skipping per-session re-parse on idle syncs.
+package sourcefile
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json/v2"
+	"fmt"
+	"log"
+	"maps"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/parser/opencode"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+)
+
+const SqliteContainerSyncStatePrefix = "sqlite-container:"
+
+// OpenCodeFamilySQLiteAgents lists the agents whose sessions live in a
+// shared OpenCode-format SQLite container.
+var OpenCodeFamilySQLiteAgents = []parser.AgentType{
+	parser.AgentOpenCode,
+	parser.AgentKilo,
+	parser.AgentMiMoCode,
+	parser.AgentIcodemate,
+}
+
+var StatSQLiteContainerState = parser.StatSQLiteContainerState
+
+var (
+	OpenCodeContainerDigestVerifyInterval = parser.SQLiteContainerDigestVerifyInterval
+	OpenCodeContainerDigestVerifyNow      = time.Now
+)
+
+// SqliteContainerSourceForFile maps a discovered file to its shared SQLite
+// container path and session ID, or ok=false when the file is not one of the
+// shared-SQLite sources that can gate-skip before fingerprinting.
+func SqliteContainerSourceForFile(
+	file parser.DiscoveredFile,
+) (dbPath, sessionID string, ok bool) {
+	dbName := OpenCodeFormatDBName(file.Agent)
+	if dbName == "" {
+		return "", "", false
+	}
+	if file.Agent == parser.AgentOpenCode {
+		return parser.ParseOpenCodeSQLiteVirtualPath(file.Path)
+	}
+	return parser.ParseVirtualSourcePathForBase(file.Path, dbName)
+}
+
+// SqliteContainerPathForResultPath maps a processed result path back to its
+// container. Result paths arrive without an agent, so every family DB name is
+// tried.
+func SqliteContainerPathForResultPath(path string) string {
+	if dbPath, _, ok := parser.ParseOpenCodeSQLiteVirtualPath(path); ok {
+		return dbPath
+	}
+	for _, agent := range OpenCodeFamilySQLiteAgents {
+		if agent == parser.AgentOpenCode {
+			continue
+		}
+		dbPath, _, ok := parser.ParseVirtualSourcePathForBase(
+			path, OpenCodeFormatDBName(agent),
+		)
+		if ok {
+			return dbPath
+		}
+	}
+	return ""
+}
+
+// trustedSQLiteContainer is a container's state at the end of the last pass
+// that verified every one of its discovered sessions. Per-session membership
+// is checked against the persistent archive's canonical source path instead
+// of retaining an archive-sized Go set: a newly unshadowed SQLite row still
+// has its storage JSON path in the archive and therefore cannot gate-skip.
+type trustedSQLiteContainer struct {
+	state parser.SQLiteContainerState
+}
+
+// SqliteContainerPass tracks one sync pass's view of every OpenCode-family
+// SQLite container it discovered. captured and sessions are written once
+// before workers start and are read-only afterwards; completed and failed
+// are touched only by the single collectAndBatch goroutine, so no locking
+// is needed during the pass.
+type SqliteContainerPass struct {
+	Captured         map[string]parser.SQLiteContainerState
+	discovered       map[string]int
+	Completed        map[string]int
+	Failed           map[string]bool
+	FullDigestListed map[string]bool
+	Poisoned         bool
+}
+
+func AddSQLiteContainerState(
+	states map[string]parser.SQLiteContainerState, dbPath string,
+) {
+	if dbPath == "" {
+		return
+	}
+	if _, seen := states[dbPath]; seen {
+		return
+	}
+	state, ok := StatSQLiteContainerState(dbPath)
+	if !ok {
+		state = parser.SQLiteContainerState{}
+	}
+	states[dbPath] = state
+}
+
+// OpenCodeContainerPathForChangedPathEvent maps a changed-path event to the
+// shared SQLite container it names for one OpenCode-family agent, or ""
+// when the agent has no container or the event is not a container write.
+func OpenCodeContainerPathForChangedPathEvent(
+	agent parser.AgentType,
+	roots []string,
+	path string,
+) string {
+	if OpenCodeFormatDBName(agent) == "" {
+		return ""
+	}
+	for _, dir := range roots {
+		if dir == "" || strings.HasPrefix(dir, "s3://") {
+			continue
+		}
+		if container := OpenCodeContainerPathForEvent(agent, dir, path); container != "" {
+			return container
+		}
+	}
+	return ""
+}
+
+// StoredMemberFreshnessPager pages stored freshness for one shared container
+// in ascending virtual-path order, translating each folded row into the
+// coverage authority the provider's changed-path merge consumes: a listed
+// member whose carried session-row watermark is at or below the row's
+// covered-through watermark is provably unchanged and is omitted from the
+// listing, so a one-session write flows one candidate into the sync pipeline
+// while peak memory stays one page — never the container's full membership.
+//
+// The covered-through watermark is the session metadata watermark
+// recovered from the stored child digest (storedSessionRowWatermarkNS),
+// keeping the comparison per-session and like-for-like: a session
+// row that advances past its own stored metadata watermark is always kept,
+// wherever other sessions' watermarks or its own child timestamps sit. Rows
+// behind the current data version are not emitted at all — a version rewrite
+// must keep the source — and sessions with no stored row are kept by the
+// merge's absent-row rule.
+//
+// A project move or child edit can leave the session timestamp unchanged.
+// Both can wait until the daily audit. A restart or manual sync can reuse
+// the last complete check for five minutes, even after a project move.
+// OpenCode has no 15-minute reconciliation pass. Actively
+// watched sessions also poll the per-session composite for child edits.
+func (fp *Processor) StoredMemberFreshnessPager(
+	container, idPrefix string,
+	coverage func(db.VirtualContainerMemberFreshness) (int64, bool),
+) parser.StoredMemberFreshnessPager {
+	if coverage == nil {
+		current := db.CurrentDataVersion()
+		coverage = func(row db.VirtualContainerMemberFreshness) (int64, bool) {
+			return storedSessionRowWatermarkNS(row), row.DataVersion >= current
+		}
+	}
+	return func(
+		ctx context.Context, afterPath string, limit int,
+	) ([]parser.StoredMemberFreshness, bool, error) {
+		var rows []parser.StoredMemberFreshness
+		// Withheld rows shrink the emitted page below the raw page, so keep
+		// reading raw pages — advancing by the raw cursor, not the emitted
+		// one — until something is vouchable or the container is exhausted.
+		// Returning an empty page with done=false instead would read as
+		// exhaustion to the merge cursor, silently un-covering every stored
+		// member past the first all-stale page.
+		for {
+			page, done, err := fp.Writer.DB.ListVirtualContainerMemberFreshnessPage(
+				ctx, container, idPrefix, afterPath, limit,
+			)
+			if err != nil {
+				return nil, false, err
+			}
+			for _, row := range page {
+				// Trashed and excluded members are never rewritten, so their version and hash stay stale.
+				if row.Trashed || row.Excluded {
+					rows = append(rows, parser.StoredMemberFreshness{
+						Path: row.Path, Suppressed: true,
+					})
+					continue
+				}
+				coveredThrough, eligible := coverage(row.VirtualContainerMemberFreshness)
+				if !eligible {
+					continue
+				}
+				rows = append(rows, parser.StoredMemberFreshness{
+					Path:             row.Path,
+					CoveredThroughNS: coveredThrough,
+					FingerprintHash:  row.Hash,
+				})
+			}
+			if done || len(rows) > 0 {
+				return rows, done, nil
+			}
+			if len(page) == 0 {
+				// The page contract returns done for an empty page; treat a
+				// violation as exhaustion rather than spinning on it.
+				return rows, true, nil
+			}
+			afterPath = page[len(page)-1].Path
+		}
+	}
+}
+
+// storedSessionRowWatermarkNS resolves the stored value a carried session-row
+// watermark is compared against, like-for-like: the session metadata
+// watermark recovered from the stored child digest. Comparing against the
+// stored composite MTimeNS instead would over-skip — a composite dominated by
+// a newer child timestamp would hide a title or directory update
+// whose stamp lands below it. Rows without a parseable
+// digest (pre-digest fingerprints, future digest versions) fall back to the
+// composite, the conservative pre-digest behavior that self-heals on the
+// row's next reparse.
+func storedSessionRowWatermarkNS(
+	member db.VirtualContainerMemberFreshness,
+) int64 {
+	if metadata, ok := opencode.OpenCodeChildDigestMetadataWatermarkNS(
+		member.Hash,
+	); ok {
+		return metadata
+	}
+	return member.MTimeNS
+}
+
+// SqliteContainerListsWatermarkOnly returns discovery's bounded listing policy.
+// A recently verified container reuses its deadline across workers; a recent
+// verification permits timestamp-only checks after writes. Missing state and
+// replacement containers fall back to the full composite listing.
+func (fp *Processor) SqliteContainerListsWatermarkOnly(
+	preStates map[string]parser.SQLiteContainerState,
+) func(string) bool {
+	if len(preStates) == 0 || fp.Writer.ForceParse || fp.ForceFullParse {
+		return nil
+	}
+	return func(dbPath string) bool {
+		dbPath = filepath.Clean(dbPath)
+		state, ok := preStates[dbPath]
+		if !ok {
+			return false
+		}
+		fp.ContainerMu.Lock()
+		trusted, ok := fp.trustedSQLiteContainers[dbPath]
+		verifiedAt, verified := fp.DigestVerifiedAt[dbPath]
+		fp.ContainerMu.Unlock()
+		if !ok || sqliteContainerStateReplaced(trusted.state, state) {
+			return false
+		}
+		return verified && openCodeContainerDigestVerificationCurrent(verifiedAt, OpenCodeContainerDigestVerifyNow())
+	}
+}
+
+type SqliteContainerVerification struct {
+	Version               int                         `json:"version"`
+	State                 parser.SQLiteContainerState `json:"state"`
+	ObservedChangeCounter uint32                      `json:"observed_change_counter,omitzero"`
+	VerifiedAt            time.Time                   `json:"verified_at"`
+}
+
+// PrepareSQLiteContainerVerification consumes each captured container's
+// durable authority before the pass processes it, so an interrupted or failed
+// pass leaves the record revoked. Reads use the reader; a write transaction
+// opens only when some record still holds authority to consume.
+func (fp *Processor) PrepareSQLiteContainerVerification(ctx context.Context, states map[string]parser.SQLiteContainerState) error {
+	if len(states) == 0 || fp.Writer.DB == nil || fp.Ephemeral || fp.Writer.DB.ReadOnly() || fp.Writer.PathRewriter != nil {
+		return nil
+	}
+	records, consumable, err := loadSQLiteContainerVerifications(states, func(key string) (string, error) {
+		return fp.Writer.DB.GetSyncState(ctx, key)
+	})
+	if err == nil && consumable {
+		err = fp.Writer.DB.Update(ctx, func(tx *sql.Tx) error {
+			var loadErr error
+			records, _, loadErr = loadSQLiteContainerVerifications(states, func(key string) (string, error) {
+				return db.GetSyncStateTx(ctx, tx, key)
+			})
+			if loadErr != nil {
+				return loadErr
+			}
+			for path, record := range records {
+				if record.State == (parser.SQLiteContainerState{}) {
+					continue
+				}
+				revoked, err := json.Marshal(SqliteContainerVerification{Version: 1, VerifiedAt: record.VerifiedAt})
+				if err != nil {
+					return err
+				}
+				if err := db.SetSyncStateTx(ctx, tx, SqliteContainerSyncStatePrefix+path, string(revoked)); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	if err != nil {
+		return fmt.Errorf("preparing SQLite container verification: %w", err)
+	}
+	fp.applySQLiteContainerVerifications(states, records)
+	return nil
+}
+
+// RevokeSQLiteContainerVerification withdraws skip authority for the captured
+// containers without running a pass, keeping their verification history.
+func (fp *Processor) RevokeSQLiteContainerVerification(ctx context.Context, states map[string]parser.SQLiteContainerState) error {
+	err := fp.PrepareSQLiteContainerVerification(ctx, states)
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	for path := range states {
+		delete(fp.trustedSQLiteContainers, path)
+	}
+	return err
+}
+
+// loadSQLiteContainerVerifications returns a record for every captured
+// container with stored verification. Unusable records load as the zero
+// record, which grants nothing. consumable reports whether any record still
+// holds skip authority.
+func loadSQLiteContainerVerifications(
+	states map[string]parser.SQLiteContainerState,
+	get func(key string) (string, error),
+) (map[string]SqliteContainerVerification, bool, error) {
+	records := make(map[string]SqliteContainerVerification, len(states))
+	consumable := false
+	for path := range states {
+		raw, err := get(SqliteContainerSyncStatePrefix + path)
+		if err != nil {
+			return nil, false, err
+		}
+		if raw == "" {
+			continue
+		}
+		records[path] = SqliteContainerVerification{}
+		var record SqliteContainerVerification
+		if err := json.Unmarshal([]byte(raw), &record); err != nil {
+			log.Printf("decoding SQLite container verification for %s: %v", path, err)
+			continue
+		}
+		if record.Version != 1 || record.VerifiedAt.IsZero() || record.VerifiedAt.After(OpenCodeContainerDigestVerifyNow()) {
+			continue
+		}
+		records[path] = record
+		if record.State != (parser.SQLiteContainerState{}) {
+			consumable = true
+		}
+	}
+	return records, consumable, nil
+}
+
+// applySQLiteContainerVerifications replaces in-memory trust for the captured
+// containers with what their durable records allow.
+func (fp *Processor) applySQLiteContainerVerifications(
+	states map[string]parser.SQLiteContainerState,
+	records map[string]SqliteContainerVerification,
+) {
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	for path, state := range states {
+		// Untimed legacy trust has no durable digest authority to consume.
+		if _, recorded := records[path]; !recorded && fp.DigestVerifiedAt[path].IsZero() && state != (parser.SQLiteContainerState{}) {
+			continue
+		}
+		delete(fp.trustedSQLiteContainers, path)
+		delete(fp.DigestVerifiedAt, path)
+		if record, valid := records[path]; valid && !record.VerifiedAt.IsZero() {
+			if fp.DigestVerifiedAt == nil {
+				fp.DigestVerifiedAt = make(map[string]time.Time)
+			}
+			fp.DigestVerifiedAt[path] = record.VerifiedAt
+			if !sqliteContainerStateReplaced(record.State, state) && state.DBChangeCounter >= record.ObservedChangeCounter {
+				if fp.trustedSQLiteContainers == nil {
+					fp.trustedSQLiteContainers = make(map[string]trustedSQLiteContainer)
+				}
+				fp.trustedSQLiteContainers[path] = trustedSQLiteContainer{state: record.State}
+			}
+		}
+	}
+}
+
+func openCodeContainerDigestVerificationCurrent(verifiedAt, now time.Time) bool {
+	return !verifiedAt.IsZero() && now.Sub(verifiedAt) >= 0 &&
+		now.Sub(verifiedAt) < OpenCodeContainerDigestVerifyInterval
+}
+
+// LapsedDigestVerificationContainers returns the containers among the
+// discovered files whose verification history requires a complete check after
+// authority was revoked or the deadline expired, and whose pass listed full digests. The
+// listing requirement keeps the exemption consistent with what discovery
+// produced: a pass that crossed the interval boundary after listing
+// watermark-only has no digest findings to process and could not refresh
+// the stamp, so its sessions stay behind the cutoff until the next pass
+// lists the digest form. A container with no stamp stays subject to the
+// cutoff: without a valid persisted stamp there is no verification deadline,
+// and exempting it would turn every quick sync into container-sized work.
+func (fp *Processor) LapsedDigestVerificationContainers(
+	files []parser.DiscoveredFile,
+) map[string]bool {
+	var due map[string]bool
+	now := OpenCodeContainerDigestVerifyNow()
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	pass := fp.ContainerPass
+	if pass == nil {
+		return nil
+	}
+	for _, f := range files {
+		dbPath, _, ok := SqliteContainerSourceForFile(f)
+		if !ok {
+			continue
+		}
+		if !pass.FullDigestListed[dbPath] {
+			continue
+		}
+		verifiedAt, stamped := fp.DigestVerifiedAt[dbPath]
+		_, authority := fp.trustedSQLiteContainers[dbPath]
+		if !stamped || (authority && openCodeContainerDigestVerificationCurrent(verifiedAt, now)) {
+			continue
+		}
+		if due == nil {
+			due = make(map[string]bool)
+		}
+		due[dbPath] = true
+	}
+	return due
+}
+
+func sqliteContainerStateReplaced(
+	previous, current parser.SQLiteContainerState,
+) bool {
+	// Without both identity components, a replacement cannot be
+	// distinguished from an in-place transaction. Fail closed rather than
+	// allowing a stale verification timestamp to authorize watermark-only
+	// discovery on platforms whose path stat has no stable identity.
+	if previous.DBInode == 0 || previous.DBDevice == 0 ||
+		current.DBInode == 0 || current.DBDevice == 0 {
+		return true
+	}
+	if previous.DBInode != current.DBInode ||
+		previous.DBDevice != current.DBDevice {
+		return true
+	}
+	// A rollback of SQLite's transaction counter is evidence of an in-place
+	// restore. Normal committed writes advance it, so retain the fast path for
+	// ordinary in-place changes while rejecting stale verification after a
+	// restore that preserved the file identity.
+	return current.DBChangeCounter < previous.DBChangeCounter
+}
+
+func OpenCodeContainerPathForEvent(
+	agent parser.AgentType,
+	root string,
+	path string,
+) string {
+	path = filepath.Clean(path)
+	for _, dbPath := range ResolveOpenCodeFormatSource(agent, filepath.Clean(root)).DBPaths {
+		if path == dbPath || path == dbPath+"-wal" || path == dbPath+"-shm" {
+			return dbPath
+		}
+	}
+	return ""
+}
+
+// BeginSQLiteContainerPass starts a pass's gate bookkeeping from the
+// discovered files and the pre-discovery container captures. files must be
+// the pre-filter discovery set: promotion requires seeing a completion for
+// every discovered session, so an mtime-cutoff or scope filter that drops
+// sessions from processing keeps the container untrusted. A discovered
+// container with no pre-discovery capture is marked failed and can neither
+// gate-skip nor be promoted this pass.
+//
+// It runs AFTER discovery, so each captured container is re-stat'ed here
+// and compared against its pre-discovery capture. A mismatch means the
+// container changed inside the capture-discovery window: the discovered
+// session set may already include that change, so gating against the
+// pre-discovery state would skip it while it still matches the trusted
+// state. Such containers are failed for the pass — no skips, no promotion
+// — and the next pass re-verifies them by content.
+func (fp *Processor) BeginSQLiteContainerPass(
+	files []parser.DiscoveredFile,
+	preStates map[string]parser.SQLiteContainerState,
+) {
+	if fp.Writer.ForceParse {
+		fp.ContainerMu.Lock()
+		fp.ContainerPass = nil
+		fp.ContainerMu.Unlock()
+		return
+	}
+	fp.BeginStreamingSQLiteContainerPass(preStates)
+	for _, file := range files {
+		fp.NoteSQLiteContainerDiscovery(file)
+	}
+	fp.FinishStreamingSQLiteContainerDiscovery()
+}
+
+func (fp *Processor) BeginStreamingSQLiteContainerPass(
+	preStates map[string]parser.SQLiteContainerState,
+) {
+	if fp.Writer.ForceParse {
+		fp.ContainerMu.Lock()
+		fp.ContainerPass = nil
+		fp.ContainerMu.Unlock()
+		return
+	}
+	pass := &SqliteContainerPass{
+		Captured:         make(map[string]parser.SQLiteContainerState, len(preStates)),
+		discovered:       make(map[string]int),
+		Completed:        make(map[string]int),
+		Failed:           make(map[string]bool),
+		FullDigestListed: make(map[string]bool),
+	}
+	for path, state := range preStates {
+		pass.Captured[path] = state
+		if state == (parser.SQLiteContainerState{}) {
+			pass.Failed[path] = true
+		}
+	}
+	fp.ContainerMu.Lock()
+	fp.ContainerPass = pass
+	fp.ContainerMu.Unlock()
+}
+
+func (fp *Processor) NoteSQLiteContainerDiscovery(file parser.DiscoveredFile) {
+	dbPath, _, ok := SqliteContainerSourceForFile(file)
+	if !ok {
+		return
+	}
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	pass := fp.ContainerPass
+	if pass == nil {
+		return
+	}
+	pass.discovered[dbPath]++
+	if file.ProviderSource != nil &&
+		opencode.SourceUsesOpenCodeCompositeMTime(*file.ProviderSource) {
+		pass.FullDigestListed[dbPath] = true
+	}
+	if _, captured := pass.Captured[dbPath]; !captured {
+		pass.Failed[dbPath] = true
+	}
+}
+
+func (fp *Processor) UnNoteSQLiteContainerDiscovery(file parser.DiscoveredFile) {
+	dbPath, _, ok := SqliteContainerSourceForFile(file)
+	if !ok {
+		return
+	}
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	pass := fp.ContainerPass
+	if pass == nil || pass.discovered[dbPath] == 0 {
+		return
+	}
+	pass.discovered[dbPath]--
+}
+
+// SqliteContainerDiscoveredMembers returns how many sessions this pass
+// discovered in the shared SQLite container backing the file, or 0 when the
+// file is not a container member or no pass is tracking membership. A zero
+// answer leaves the caller on the whole-container size, which is what the
+// engine charged before per-member sizing existed.
+func (fp *Processor) SqliteContainerDiscoveredMembers(file parser.DiscoveredFile) int {
+	dbPath, _, ok := SqliteContainerSourceForFile(file)
+	if !ok {
+		return 0
+	}
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	pass := fp.ContainerPass
+	if pass == nil {
+		return 0
+	}
+	return pass.discovered[dbPath]
+}
+
+func (fp *Processor) FinishStreamingSQLiteContainerDiscovery() {
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	pass := fp.ContainerPass
+	if pass != nil {
+		for dbPath, pre := range pass.Captured {
+			if post, ok := StatSQLiteContainerState(dbPath); ok &&
+				post == pre {
+				continue
+			}
+			pass.Failed[dbPath] = true
+		}
+	}
+}
+
+// sqliteContainerSourceFresh reports whether a discovered file belongs to a
+// container whose current state matches the last trusted state AND
+// whose session ID was part of that verified pass, in which case the
+// session is unchanged and skips before fingerprinting. The membership
+// check covers hybrid roots, where the discoverable row set can grow (a
+// removed storage JSON stops shadowing its same-ID row) without the
+// container state changing; such a row was never verified and must parse.
+func (fp *Processor) sqliteContainerSourceFresh(ctx context.Context, file parser.DiscoveredFile) bool {
+	if fp.ForceParseRequested(file) {
+		return false
+	}
+	// Rehydration keeps the candidate path for archive identity, so gate the
+	// source that the provider resolved for this pass.
+	if file.ProviderSource != nil {
+		if path := ProviderDiscoveredPath(*file.ProviderSource); path != "" {
+			file.Path = path
+		}
+	}
+	dbPath, sessionID, ok := SqliteContainerSourceForFile(file)
+	if !ok {
+		return false
+	}
+	fp.ContainerMu.Lock()
+	pass := fp.ContainerPass
+	if pass == nil {
+		fp.ContainerMu.Unlock()
+		return false
+	}
+	current, ok := pass.Captured[dbPath]
+	if !ok || pass.Failed[dbPath] {
+		fp.ContainerMu.Unlock()
+		return false
+	}
+	// A full digest listing is the authoritative verification for this pass.
+	// It must reach the per-session fingerprint path even when a prior
+	// watermark pass promoted the same container state to trusted; otherwise
+	// child-only edits remain hidden behind the container-level skip.
+	if pass.FullDigestListed[dbPath] {
+		fp.ContainerMu.Unlock()
+		return false
+	}
+	if verifiedAt, timed := fp.DigestVerifiedAt[dbPath]; timed && !openCodeContainerDigestVerificationCurrent(verifiedAt, OpenCodeContainerDigestVerifyNow()) {
+		fp.ContainerMu.Unlock()
+		return false
+	}
+	trusted, ok := fp.trustedSQLiteContainers[dbPath]
+	fp.ContainerMu.Unlock()
+	if !ok || current != trusted.state {
+		return false
+	}
+	fullID := sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, string(file.Agent)+":"+sessionID)
+	return fp.Writer.DB.GetSessionDataVersion(ctx, fullID) >= db.CurrentDataVersion() &&
+		fp.Writer.DB.GetSessionFilePath(ctx, fullID) == fp.Writer.EffectiveSourcePath(file.Path)
+}
+
+// watermarkOnlySQLiteSourceFresh reports whether a shared-container session
+// whose source carries only the session-row watermark is already covered by
+// its stored session metadata watermark, compared like-for-like:
+// the stored value is recovered from the persisted child digest, falling
+// back to the stored composite MTimeNS for rows without a parseable digest.
+// A session-row watermark at or below the stored metadata watermark proves
+// the session row did not advance, so the parse is skipped
+// without resolving the child digest. What the watermark cannot see — any
+// child edit or project move that leaves the session row untouched — is
+// deliberately deferred to the next full-discovery pass, whose carried
+// digest still catches it (see StoredMemberFreshnessPager for the full
+// contract). That keeps per-event work bounded by the changed batch instead
+// of the archive.
+func (fp *Processor) watermarkOnlySQLiteSourceFresh(ctx context.Context,
+	source parser.SourceRef,
+	file parser.DiscoveredFile,
+) (int64, bool) {
+	if fp.ForceParseRequested(file) {
+		return 0, false
+	}
+	watermark, ok := opencode.SourceWatermarkOnlyMTimeNS(source)
+	if !ok {
+		return 0, false
+	}
+	// The skip is only sound while the pass's container capture is valid. A
+	// trusted full discovery lists watermark-only sources; if the container
+	// changes between that listing and the pass's recapture check, the
+	// capture is invalidated and a concurrent child-only write may hide
+	// beneath an unchanged metadata watermark — those sources must fall
+	// through to Fingerprint and resolve the full digest instead.
+	if dbPath, _, ok := SqliteContainerSourceForFile(file); !ok ||
+		!fp.SqliteContainerPassCaptureValid(dbPath) {
+		return 0, false
+	}
+	lookupPath := ProviderDiscoveredPath(source)
+	if lookupPath == "" {
+		return 0, false
+	}
+	if fp.Writer.PathRewriter != nil {
+		lookupPath = fp.Writer.PathRewriter(lookupPath)
+	}
+	_, storedMtime, found := fp.Writer.DB.GetFileInfoByPath(ctx, lookupPath)
+	if !found {
+		return 0, false
+	}
+	limit := storedMtime
+	if hash, ok := fp.Writer.DB.GetFileHashByPath(ctx, lookupPath); ok {
+		if metadata, parsed := opencode.OpenCodeChildDigestMetadataWatermarkNS(
+			hash,
+		); parsed {
+			limit = metadata
+		}
+	}
+	if limit < watermark {
+		return 0, false
+	}
+	if fp.Writer.DB.GetDataVersionByPath(ctx, lookupPath) < db.CurrentDataVersion() {
+		return 0, false
+	}
+	return storedMtime, true
+}
+
+// SqliteContainerPassCaptureValid reports whether the current pass still
+// holds a live capture for the container: one was taken before discovery,
+// the post-discovery recapture matched it, and no processing failure has
+// poisoned the container since. Watermark-only skips require this — an
+// invalidated capture means the container changed while the pass was
+// listing it, and the watermark cannot see what that change touched.
+func (fp *Processor) SqliteContainerPassCaptureValid(dbPath string) bool {
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	pass := fp.ContainerPass
+	if pass == nil || pass.Failed[dbPath] {
+		return false
+	}
+	_, ok := pass.Captured[dbPath]
+	return ok
+}
+
+// SqliteContainerPassCaptureStillCurrent rechecks the pre-discovery capture at
+// a reconciliation source-state boundary. Page refresh happens before source
+// resolution, so this second check closes the window in which a container can
+// change after refresh but before its carried digest is applied.
+func (fp *Processor) SqliteContainerPassCaptureStillCurrent(dbPath string) bool {
+	fp.ContainerMu.Lock()
+	pass := fp.ContainerPass
+	if pass == nil || pass.Failed[dbPath] {
+		fp.ContainerMu.Unlock()
+		return false
+	}
+	before, ok := pass.Captured[dbPath]
+	fp.ContainerMu.Unlock()
+	if !ok {
+		return false
+	}
+	after, ok := StatSQLiteContainerState(dbPath)
+	if ok && after == before {
+		return true
+	}
+	fp.ContainerMu.Lock()
+	if fp.ContainerPass == pass {
+		pass.Failed[dbPath] = true
+	}
+	fp.ContainerMu.Unlock()
+	return false
+}
+
+// NoteSQLiteContainerResult records a processed file's outcome for
+// promotion bookkeeping. Skips count as completions: a skipped session was
+// either gate-skipped against an already-trusted state or individually
+// verified fresh.
+func (fp *Processor) NoteSQLiteContainerResult(path string, ok bool) {
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	pass := fp.ContainerPass
+	if pass == nil {
+		return
+	}
+	dbPath := SqliteContainerPathForResultPath(path)
+	if dbPath == "" {
+		return
+	}
+	if ok {
+		pass.Completed[dbPath]++
+	} else {
+		pass.Failed[dbPath] = true
+	}
+}
+
+// PoisonSQLiteContainerPass blocks every promotion for the current pass.
+// Used when a batched DB write fails, because batch failures cannot be
+// attributed to individual sessions.
+func (fp *Processor) PoisonSQLiteContainerPass() {
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	if fp.ContainerPass != nil {
+		fp.ContainerPass.Poisoned = true
+	}
+}
+
+// FinishSQLiteContainerPass promotes the pass's captured container states
+// to trusted for every container whose discovered sessions all completed
+// without errors, retries, or write failures. Promotion requires at least
+// one discovered session: a captured container with no listed sessions
+// has verified nothing. Trusting it would gate-skip changes that were
+// never parsed. incomplete marks passes that
+// must never promote (changed-path subsets, whose discovery covers only
+// the changed sessions).
+//
+// Failures revoke authority while preserving the original age for quick-sync
+// recovery; only a complete successful digest pass renews verification.
+//
+// fullDiscovery marks passes whose discovery covered every configured
+// root (full syncs, as opposed to changed-path or scoped-root passes).
+// Such a pass is authoritative for which rows are discoverable, so a
+// trusted container it discovered no sources for — fully shadowed by
+// storage JSONs, or gone — loses its trusted entry. Per-session archive-path
+// checks protect newly re-exposed rows; removing the unused container trust
+// here also keeps the compact state map aligned with current discovery.
+func (fp *Processor) FinishSQLiteContainerPass(ctx context.Context, incomplete, fullDiscovery bool) {
+	records := make(map[string]SqliteContainerVerification)
+	verifiedAt := OpenCodeContainerDigestVerifyNow()
+	var discovered map[string]int
+	defer func() {
+		if (len(records) == 0 && discovered == nil) || fp.Writer.DB == nil || fp.Ephemeral || fp.Writer.DB.ReadOnly() || fp.Writer.PathRewriter != nil {
+			return
+		}
+		err := fp.Writer.DB.Update(ctx, func(tx *sql.Tx) error {
+			mayWrite := func(key string) (bool, error) {
+				raw, err := db.GetSyncStateTx(ctx, tx, key)
+				if err != nil {
+					return false, err
+				}
+				var header struct {
+					Version int `json:"version"`
+				}
+				if json.Unmarshal([]byte(raw), &header) == nil && header.Version > 1 {
+					return false, nil
+				}
+				return true, nil
+			}
+			if discovered != nil {
+				keys, err := db.ListSyncStateKeysByPrefixTx(ctx, tx, SqliteContainerSyncStatePrefix)
+				if err != nil {
+					return err
+				}
+				for _, key := range keys {
+					if discovered[strings.TrimPrefix(key, SqliteContainerSyncStatePrefix)] == 0 {
+						writable, err := mayWrite(key)
+						if err != nil {
+							return err
+						}
+						if !writable {
+							continue
+						}
+						if err := db.DeleteSyncStateTx(ctx, tx, key); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			for path, record := range records {
+				writable, err := mayWrite(SqliteContainerSyncStatePrefix + path)
+				if err != nil {
+					return err
+				}
+				if !writable {
+					continue
+				}
+				raw, err := json.Marshal(record)
+				if err != nil {
+					return err
+				}
+				if err := db.SetSyncStateTx(ctx, tx, SqliteContainerSyncStatePrefix+path, string(raw)); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			log.Printf("writing SQLite container verification: %v", err)
+		}
+	}()
+	fp.ContainerMu.Lock()
+	pass := fp.ContainerPass
+	if pass == nil || pass.Poisoned {
+		fp.ContainerPass = nil
+		if pass != nil {
+			fp.clearDigestVerificationForPass(pass)
+		}
+		fp.ContainerMu.Unlock()
+		return
+	}
+	fp.ContainerMu.Unlock()
+
+	// A write after capture only blocks promotion or advancement. Prior
+	// trust stays valid: its state no longer matches the container, so it
+	// cannot gate-skip, and the next preparation still checks identity and
+	// counter rollback. Incomplete passes never promote, so skip the re-stat.
+	var changedDuringPass map[string]struct{}
+	if !incomplete {
+		changedDuringPass = fp.sqliteContainerChangedDuringPass(pass)
+	}
+
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	if fp.ContainerPass != pass {
+		return
+	}
+	fp.ContainerPass = nil
+	if pass.Poisoned {
+		fp.clearDigestVerificationForPass(pass)
+		return
+	}
+	if fullDiscovery && !incomplete {
+		discovered = maps.Clone(pass.discovered)
+		for dbPath := range fp.trustedSQLiteContainers {
+			if pass.discovered[dbPath] == 0 {
+				delete(fp.trustedSQLiteContainers, dbPath)
+			}
+		}
+		for dbPath := range fp.DigestVerifiedAt {
+			if pass.discovered[dbPath] == 0 {
+				delete(fp.DigestVerifiedAt, dbPath)
+			}
+		}
+	}
+	for dbPath := range pass.Failed {
+		delete(fp.trustedSQLiteContainers, dbPath)
+	}
+	for dbPath, state := range pass.Captured {
+		if pass.Failed[dbPath] {
+			continue
+		}
+		_, changed := changedDuringPass[dbPath]
+		settled := !incomplete && !changed
+		if trusted, ok := fp.trustedSQLiteContainers[dbPath]; ok && (!settled || !pass.FullDigestListed[dbPath]) {
+			if settled && pass.discovered[dbPath] > 0 && pass.Completed[dbPath] == pass.discovered[dbPath] {
+				trusted.state = state
+				fp.trustedSQLiteContainers[dbPath] = trusted
+			}
+			if at := fp.DigestVerifiedAt[dbPath]; !at.IsZero() && trusted.state.DBInode != 0 && trusted.state.DBDevice != 0 {
+				// Partial passes record writes without granting whole-container skip authority.
+				records[dbPath] = SqliteContainerVerification{Version: 1, State: trusted.state, ObservedChangeCounter: state.DBChangeCounter, VerifiedAt: at}
+			}
+			continue
+		}
+		if !settled {
+			continue
+		}
+		if pass.discovered[dbPath] == 0 ||
+			pass.Completed[dbPath] != pass.discovered[dbPath] {
+			// Out of scope, cutoff-filtered, or deferred: promotion is
+			// unearned, but nothing observed the container changing.
+			continue
+		}
+		if fp.trustedSQLiteContainers == nil {
+			fp.trustedSQLiteContainers = make(map[string]trustedSQLiteContainer)
+		}
+		fp.trustedSQLiteContainers[dbPath] = trustedSQLiteContainer{
+			state: state,
+		}
+		if pass.FullDigestListed[dbPath] {
+			if fp.DigestVerifiedAt == nil {
+				fp.DigestVerifiedAt = make(map[string]time.Time)
+			}
+			fp.DigestVerifiedAt[dbPath] = verifiedAt
+		}
+		if at, ok := fp.DigestVerifiedAt[dbPath]; ok {
+			if state.DBInode == 0 || state.DBDevice == 0 {
+				state = parser.SQLiteContainerState{}
+			}
+			records[dbPath] = SqliteContainerVerification{Version: 1, State: state, VerifiedAt: at}
+		}
+	}
+}
+
+// sqliteContainerChangedDuringPass rechecks captured containers without
+// holding ContainerMu during filesystem I/O.
+func (fp *Processor) sqliteContainerChangedDuringPass(
+	pass *SqliteContainerPass,
+) map[string]struct{} {
+	fp.ContainerMu.Lock()
+	captures := maps.Clone(pass.Captured)
+	failures := make(map[string]struct{})
+	fp.ContainerMu.Unlock()
+
+	for dbPath, captured := range captures {
+		current, ok := StatSQLiteContainerState(dbPath)
+		if !ok || current != captured {
+			failures[dbPath] = struct{}{}
+		}
+	}
+	return failures
+}
+
+// clearDigestVerificationForPass revokes skip authority while preserving history
+// for containers whose capture or discovery was invalid. Failed discoveries
+// may have no captured entry, so both maps are part of the invalidation set.
+func (fp *Processor) clearDigestVerificationForPass(pass *SqliteContainerPass) {
+	for dbPath := range pass.Captured {
+		delete(fp.trustedSQLiteContainers, dbPath)
+	}
+	for dbPath := range pass.Failed {
+		delete(fp.trustedSQLiteContainers, dbPath)
+	}
+}
+
+// ClearTrustedSQLiteContainers drops every trusted container state. Called
+// by resync, which rebuilds the archive from scratch and must re-verify
+// every session against it.
+func (fp *Processor) ClearTrustedSQLiteContainers() {
+	fp.ContainerMu.Lock()
+	defer fp.ContainerMu.Unlock()
+	fp.trustedSQLiteContainers = nil
+	fp.DigestVerifiedAt = nil
+	fp.ContainerPass = nil
+}

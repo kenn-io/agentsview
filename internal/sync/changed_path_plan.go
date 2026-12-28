@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 // ChangedPathPlan is the bounded import projection for a set of physical
@@ -258,10 +259,10 @@ func (e *Engine) resolveClaudeDuplicateAttribution(
 	preferredFiles := e.dedupeClaudeDiscoveredFiles(ctx, expanded)
 	preferredBySession := make(map[string]parser.DiscoveredFile)
 	for _, file := range preferredFiles {
-		if !isClaudeFormatTranscriptFile(file) {
+		if !sourcefile.IsClaudeFormatTranscriptFile(file) {
 			continue
 		}
-		sessionID := claudeSessionIDFromPath(file.Path)
+		sessionID := sourcefile.ClaudeSessionIDFromPath(file.Path)
 		if sessionID == "" {
 			continue
 		}
@@ -272,10 +273,10 @@ func (e *Engine) resolveClaudeDuplicateAttribution(
 	}
 	for path, attribution := range plan.attribution {
 		for i, file := range attribution.files {
-			if !isClaudeFormatTranscriptFile(file) {
+			if !sourcefile.IsClaudeFormatTranscriptFile(file) {
 				continue
 			}
-			sessionID := claudeSessionIDFromPath(file.Path)
+			sessionID := sourcefile.ClaudeSessionIDFromPath(file.Path)
 			key := claudeDiscoveredFileKey(file, sessionID)
 			preferred, ok := preferredBySession[key]
 			if ok {
@@ -323,23 +324,23 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if !isClaudeFormatTranscriptFile(file) {
+		if !sourcefile.IsClaudeFormatTranscriptFile(file) {
 			continue
 		}
 		provider := providers[file.Agent]
 		if provider == nil {
 			continue
 		}
-		sessionID := claudeSessionIDFromPath(file.Path)
+		sessionID := sourcefile.ClaudeSessionIDFromPath(file.Path)
 		if sessionID == "" {
 			continue
 		}
 		idPrefix := e.writer.IDPrefix
 		if sessionwrite.IsS3SourcePath(file.Path) {
-			idPrefix = s3SessionIDPrefix(file.Machine)
+			idPrefix = sourcefile.S3SessionIDPrefix(file.Machine)
 		}
 		fullID := sessionwrite.ApplyIDPrefixToID(
-			idPrefix, claudeFormatArchiveSessionID(file.Agent, sessionID),
+			idPrefix, sourcefile.ClaudeFormatArchiveSessionID(file.Agent, sessionID),
 		)
 		sessionKey := discoveredFileIDPrefix(file) + "\x00" + fullID
 		if _, seen := seenSessions[sessionKey]; seen {
@@ -353,11 +354,11 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 		}
 		physicalStoredPath := storedPath
 		if e.writer.PathRewriter != nil {
-			if e.storedPathResolver == nil {
+			if e.files.StoredPathResolver == nil {
 				continue
 			}
 			var resolved bool
-			physicalStoredPath, resolved = e.storedPathResolver(storedPath)
+			physicalStoredPath, resolved = e.files.StoredPathResolver(storedPath)
 			if !resolved {
 				continue
 			}
@@ -394,7 +395,7 @@ func (e *Engine) expandAffectedClaudeDuplicateCandidates(
 func (e *Engine) sortedAuthoritativeProviderAgents() []parser.AgentType {
 	agents := make([]parser.AgentType, 0, len(e.writer.Sources().ProviderFactories))
 	for agent := range e.writer.Sources().ProviderFactories {
-		if e.providerMigrationModes[agent] == parser.ProviderMigrationProviderAuthoritative {
+		if e.files.ProviderMigrationModes[agent] == parser.ProviderMigrationProviderAuthoritative {
 			agents = append(agents, agent)
 		}
 	}
@@ -426,7 +427,7 @@ func (e *Engine) addPhysicalStoredSourceHints(
 	if !ok {
 		return false, nil
 	}
-	scopes := storedSourceDBHintScopes(resolver.StoredSourceHintScopes(*request))
+	scopes := sourcefile.StoredSourceDBHintScopes(resolver.StoredSourceHintScopes(*request))
 	if len(scopes) == 0 {
 		return true, nil
 	}
@@ -443,10 +444,10 @@ func (e *Engine) addPhysicalStoredSourceHints(
 	}
 	physical := make([]string, 0, len(stored))
 	for _, storedPath := range stored {
-		if e.storedPathResolver == nil {
+		if e.files.StoredPathResolver == nil {
 			return false, nil
 		}
-		path, translated := e.storedPathResolver(storedPath)
+		path, translated := e.files.StoredPathResolver(storedPath)
 		if !translated {
 			return false, nil
 		}
@@ -464,7 +465,7 @@ func (e *Engine) changedPathDiscoveredFile(
 	provider parser.Provider,
 	source parser.SourceRef,
 ) (parser.DiscoveredFile, bool) {
-	path := providerDiscoveredPath(source)
+	path := sourcefile.ProviderDiscoveredPath(source)
 	if path == "" {
 		return parser.DiscoveredFile{}, false
 	}
@@ -478,7 +479,7 @@ func (e *Engine) changedPathDiscoveredFile(
 		ProviderSource: &sourceCopy, ProviderProcess: true,
 	}
 	if !sessionwrite.IsS3SourcePath(path) {
-		file.Machine = e.machineForProviderSource(agent, source, path)
+		file.Machine = e.files.MachineForProviderSource(agent, source, path)
 	}
 	return file, true
 }
@@ -643,7 +644,7 @@ func (e *Engine) discoverChangedPathFallbackProviders(
 	selected = slices.Compact(selected)
 	discovery := changedPathFallbackDiscovery{counts: make(map[parser.AgentType]int, len(selected))}
 	for _, agent := range selected {
-		if e.providerMigrationModes[agent] != parser.ProviderMigrationProviderAuthoritative {
+		if e.files.ProviderMigrationModes[agent] != parser.ProviderMigrationProviderAuthoritative {
 			return changedPathFallbackDiscovery{}, fmt.Errorf("fallback provider %s is not authoritative", agent)
 		}
 		factory := e.writer.Sources().ProviderFactories[agent]

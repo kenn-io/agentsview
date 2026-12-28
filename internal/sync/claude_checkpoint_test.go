@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/testutil"
 )
@@ -35,7 +36,7 @@ func requireClaudeCheckpointHash(t *testing.T, fx *engineFixture, path string) {
 	require.NotNil(t, sess.FileHash)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	hash, err := ComputeFileHashPrefix(path, info.Size())
+	hash, err := sourcefile.ComputeFileHashPrefix(path, info.Size())
 	require.NoError(t, err)
 	assert.Equal(t, hash, *sess.FileHash)
 	cp, ok, err := fx.db.GetParserCheckpoint(ctx, "checkpoint")
@@ -62,10 +63,10 @@ func TestClaudeCheckpointAppendHashesOnlyNewBytes(t *testing.T) {
 			require.Equal(t, 1, fx.engine.SyncAll(t.Context(), nil).Synced)
 			info, err := os.Stat(path)
 			require.NoError(t, err)
-			original := codexResumeHashFn
-			t.Cleanup(func() { codexResumeHashFn = original })
+			original := sourcefile.CodexResumeHashFn
+			t.Cleanup(func() { sourcefile.CodexResumeHashFn = original })
 			var offsets []int64
-			codexResumeHashFn = func(path string, offset, size int64, state []byte) ([]byte, string, error) {
+			sourcefile.CodexResumeHashFn = func(path string, offset, size int64, state []byte) ([]byte, string, error) {
 				offsets = append(offsets, offset)
 				return original(path, offset, size, state)
 			}
@@ -74,10 +75,10 @@ func TestClaudeCheckpointAppendHashesOnlyNewBytes(t *testing.T) {
 			requireClaudeCheckpointHash(t, fx, path)
 			info, err = os.Stat(path)
 			require.NoError(t, err)
-			before := fx.engine.contentCheckBytes.Load()
+			before := fx.engine.files.ContentCheckBytes.Load()
 			offsets = nil
 			claudeCheckpointAppend(t, fx, path, "resumed", "b")
-			assert.Equal(t, before, fx.engine.contentCheckBytes.Load())
+			assert.Equal(t, before, fx.engine.files.ContentCheckBytes.Load())
 			assert.Equal(t, []int64{info.Size()}, offsets)
 			requireClaudeCheckpointHash(t, fx, path)
 			sess, err := fx.db.GetSessionFull(t.Context(), "checkpoint")
@@ -102,7 +103,7 @@ func TestClaudeCheckpointFullFallbackThenSameStatRewrite(t *testing.T) {
 	// Edit outside the checkpoint's trailing anchor, then force a full parse.
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.Greater(t, len(raw)-strings.Index(string(raw), "OLD-MARKER"), codexCheckpointAnchorSize)
+	require.Greater(t, len(raw)-strings.Index(string(raw), "OLD-MARKER"), sourcefile.CodexCheckpointAnchorSize)
 	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(raw), "OLD-MARKER", "NEW-MARKER", 1)), 0o600))
 	testutil.AppendFile(t, path, "{\"type\":\"custom-title\",\"customTitle\":\"renamed\",\"sessionId\":\"checkpoint\"}\n")
 	fx.engine.SyncPaths([]string{path})
@@ -217,7 +218,7 @@ func TestClaudeCheckpointFallbacks(t *testing.T) {
 			require.NotNil(t, sess.FileHash)
 			info, err = os.Stat(path)
 			require.NoError(t, err)
-			hash, err := ComputeFileHashPrefix(path, info.Size())
+			hash, err := sourcefile.ComputeFileHashPrefix(path, info.Size())
 			require.NoError(t, err)
 			assert.Equal(t, hash, *sess.FileHash)
 			assert.False(t, sess.LastWriteIncremental)
@@ -259,11 +260,11 @@ func TestClaudeCheckpointlessGrowthFallbacks(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(path, []byte(strings.Replace(string(raw), "amber", "violet", 1)), 0o600))
 			if kind == "prefix hash read fails" {
-				original := codexResumeHashFn
+				original := sourcefile.CodexResumeHashFn
 				called := false
 				func() {
-					defer func() { codexResumeHashFn = original }()
-					codexResumeHashFn = func(string, int64, int64, []byte) ([]byte, string, error) {
+					defer func() { sourcefile.CodexResumeHashFn = original }()
+					sourcefile.CodexResumeHashFn = func(string, int64, int64, []byte) ([]byte, string, error) {
 						called = true
 						return nil, "", errors.New("prefix read failed")
 					}
@@ -323,7 +324,7 @@ func TestClaudeCheckpointRemoteArchiveExcluded(t *testing.T) {
 	require.NotNil(t, sess.FileHash)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	hash, err := ComputeFileHashPrefix(path, info.Size())
+	hash, err := sourcefile.ComputeFileHashPrefix(path, info.Size())
 	require.NoError(t, err)
 	assert.Equal(t, hash, *sess.FileHash)
 }
@@ -351,7 +352,7 @@ func requireBlockAlignedState(t *testing.T, path string, state []byte) {
 	n, ok := db.SHA256StateOffset(state)
 	require.True(t, ok)
 	require.Zero(t, n%sha256.BlockSize)
-	want, _, err := codexResumeHash(path, 0, n, nil)
+	want, _, err := sourcefile.CodexResumeHash(path, 0, n, nil)
 	require.NoError(t, err)
 	assert.Equal(t, want, state)
 }
@@ -372,14 +373,14 @@ func TestClaudeCheckpointRestrictedArchives(t *testing.T) {
 			claudeCheckpointAppend(t, fx, path, "bootstrap", "a")
 			requireClaudeCheckpointHash(t, fx, path)
 
-			original := codexResumeHashFn
-			t.Cleanup(func() { codexResumeHashFn = original })
+			original := sourcefile.CodexResumeHashFn
+			t.Cleanup(func() { sourcefile.CodexResumeHashFn = original })
 			var hashed int64
-			codexResumeHashFn = func(path string, offset, size int64, state []byte) ([]byte, string, error) {
+			sourcefile.CodexResumeHashFn = func(path string, offset, size int64, state []byte) ([]byte, string, error) {
 				hashed += size - offset
 				return original(path, offset, size, state)
 			}
-			before := fx.engine.contentCheckBytes.Load()
+			before := fx.engine.files.ContentCheckBytes.Load()
 			for i, appendLine := range []func(){
 				func() {
 					appendPaddedLine(t, path, claudeNoteHead, marker, 63)
@@ -393,7 +394,7 @@ func TestClaudeCheckpointRestrictedArchives(t *testing.T) {
 				appendLine()
 				grown, err := os.Stat(path)
 				require.NoError(t, err)
-				assert.Equal(t, before, fx.engine.contentCheckBytes.Load(), "append %d", i)
+				assert.Equal(t, before, fx.engine.files.ContentCheckBytes.Load(), "append %d", i)
 				assert.LessOrEqual(t, hashed, grown.Size()-info.Size()+sha256.BlockSize, "append %d", i)
 				requireClaudeCheckpointHash(t, fx, path)
 				if i > 0 {
@@ -435,9 +436,9 @@ func TestClaudeCheckpointRestrictedReplacesFullModeState(t *testing.T) {
 	require.True(t, ok)
 	assert.NotContains(t, string(blobs.HashState), "SOURCE-MARKER-7f3a")
 
-	before := fx.engine.contentCheckBytes.Load()
+	before := fx.engine.files.ContentCheckBytes.Load()
 	claudeCheckpointAppend(t, fx, path, "resumed", "b")
-	assert.Equal(t, before, fx.engine.contentCheckBytes.Load())
+	assert.Equal(t, before, fx.engine.files.ContentCheckBytes.Load())
 	requireClaudeCheckpointHash(t, fx, path)
 }
 
@@ -466,9 +467,9 @@ func TestClaudeCheckpointRestrictedBlockBoundary(t *testing.T) {
 				require.True(t, ok)
 				require.Zero(t, cp.Offset%sha256.BlockSize)
 				requireClaudeCheckpointHash(t, fx, path)
-				before := fx.engine.contentCheckBytes.Load()
+				before := fx.engine.files.ContentCheckBytes.Load()
 				claudeCheckpointAppend(t, fx, path, "resumed", "b")
-				assert.Equal(t, before, fx.engine.contentCheckBytes.Load())
+				assert.Equal(t, before, fx.engine.files.ContentCheckBytes.Load())
 				requireClaudeCheckpointHash(t, fx, path)
 				return
 			}
@@ -484,16 +485,16 @@ func TestClaudeCheckpointRestrictedBlockBoundary(t *testing.T) {
 			require.GreaterOrEqual(t, int64(at), cp.Offset-cp.Offset%sha256.BlockSize)
 			copy(raw[at:], "SOURCE-MARKER-0000")
 			require.NoError(t, os.WriteFile(path, raw, 0o600))
-			cp.TailAnchorDigest, err = codexCheckpointAnchorDigest(path, cp.Offset)
+			cp.TailAnchorDigest, err = sourcefile.CodexCheckpointAnchorDigest(path, cp.Offset)
 			require.NoError(t, err)
 			blobs, ok, err := fx.db.GetParserCheckpointBlobs(ctx, "checkpoint")
 			require.NoError(t, err)
 			require.True(t, ok)
 			require.NoError(t, fx.db.UpsertParserCheckpoint(ctx, *cp, blobs))
 
-			before := fx.engine.contentCheckBytes.Load()
+			before := fx.engine.files.ContentCheckBytes.Load()
 			claudeCheckpointAppend(t, fx, path, "after rewrite", "b")
-			assert.Greater(t, fx.engine.contentCheckBytes.Load(), before)
+			assert.Greater(t, fx.engine.files.ContentCheckBytes.Load(), before)
 			sess, err := fx.db.GetSessionFull(ctx, "checkpoint")
 			require.NoError(t, err)
 			require.NotNil(t, sess)
@@ -523,12 +524,12 @@ func TestClaudeCheckpointFullArchiveResumesBlockAlignedState(t *testing.T) {
 	blobs, ok, err := fx.db.GetParserCheckpointBlobs(ctx, "checkpoint")
 	require.NoError(t, err)
 	require.True(t, ok)
-	blobs.HashState, _, err = codexResumeHash(path, 0, cp.Offset-cp.Offset%sha256.BlockSize, nil)
+	blobs.HashState, _, err = sourcefile.CodexResumeHash(path, 0, cp.Offset-cp.Offset%sha256.BlockSize, nil)
 	require.NoError(t, err)
 	require.NoError(t, fx.db.UpsertParserCheckpoint(ctx, *cp, blobs))
 
-	before := fx.engine.contentCheckBytes.Load()
+	before := fx.engine.files.ContentCheckBytes.Load()
 	claudeCheckpointAppend(t, fx, path, "resumed", "b")
-	assert.Equal(t, before, fx.engine.contentCheckBytes.Load())
+	assert.Equal(t, before, fx.engine.files.ContentCheckBytes.Load())
 	requireClaudeCheckpointHash(t, fx, path)
 }

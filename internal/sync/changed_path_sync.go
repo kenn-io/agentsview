@@ -54,8 +54,8 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	options ChangedPathSyncOptions,
 	onProgress ProgressFunc,
 ) (result ChangedPathSyncResult, retErr error) {
-	if e.sourceSyncErr != nil {
-		return ChangedPathSyncResult{}, e.sourceSyncErr
+	if e.files.SourceSyncErr != nil {
+		return ChangedPathSyncResult{}, e.files.SourceSyncErr
 	}
 	ctx = e.parsePolicyContext(ctx)
 	result = ChangedPathSyncResult{
@@ -146,7 +146,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	}()
 	defer e.syncMu.Unlock()
 	defer e.clearCurrentProgress()
-	e.resetS3CodexIndexCache()
+	e.files.ResetS3CodexIndexCache()
 	e.writer.Anomalies.Reset()
 	processErr := errors.Join(fallback.incomplete...)
 
@@ -166,11 +166,11 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 		}
 	}()
 	preContainerStates := e.captureSQLiteContainerStates(physicalPaths)
-	if err := e.prepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
+	if err := e.files.PrepareSQLiteContainerVerification(ctx, preContainerStates); err != nil {
 		result.Stats = SyncStats{Aborted: true}
 		return result, err
 	}
-	e.beginSQLiteContainerPass(files, preContainerStates)
+	e.files.BeginSQLiteContainerPass(files, preContainerStates)
 	processingCtx := context.WithValue(ctx, deferGlobalLinkContextKey{}, true)
 	processingCtx = claude.WithClaudeSubagentIndex(processingCtx, claude.NewLazyClaudeSubagentIndex())
 	processingCtx = parser.WithProjectRootMemo(processingCtx)
@@ -190,7 +190,7 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 			observeResult: func(job syncJob) {
 				result.FilesProcessed++
 				affectedSessionIDs.observe(job, e.writer.IDPrefix)
-				if !job.cachedSkip {
+				if !job.CachedSkip {
 					return
 				}
 				key := changedPathSourceKey(parser.DiscoveredFile{
@@ -230,11 +230,11 @@ func (e *Engine) SyncChangedPathPlanWithOptionsContext(
 	// poison the whole capture; a clean plan subset keeps its verification
 	// age and, being partial, never promotes.
 	if ctx.Err() != nil || processErr != nil || !stats.ProcessingComplete() {
-		e.poisonSQLiteContainerPass()
+		e.files.PoisonSQLiteContainerPass()
 	}
-	e.finishSQLiteContainerPass(ctx, true, false)
-	if !e.ephemeral {
-		e.persistSkipCache(ctx)
+	e.files.FinishSQLiteContainerPass(ctx, true, false)
+	if !e.files.Ephemeral {
+		e.files.PersistSkipCache(ctx)
 	}
 	processingComplete := stats.ProcessingComplete()
 	release()

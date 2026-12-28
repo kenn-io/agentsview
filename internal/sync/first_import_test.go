@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -220,11 +221,11 @@ func TestEmitFirstImportRefreshesSkipsEmitAfterCancel(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		var emitted atomic.Int32
-		engine := &Engine{
+		engine := bareEngine(&Engine{
 			emitter: emitterFunc(func(string) {
 				emitted.Add(1)
 			}),
-		}
+		})
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 
@@ -487,7 +488,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 		writeFirstImportClaudeSession(t, project, i, time.Unix(1700000000+int64(i), 0))
 	}
 	forgeRoot := t.TempDir()
-	forgePath := writeProcessProviderForgeDB(t, forgeRoot)
+	forgePath := syncfixture.WriteForgeDB(t, forgeRoot)
 	forge, err := sql.Open("sqlite3", forgePath)
 	require.NoError(t, err)
 	forgeTx, err := forge.BeginTx(t.Context(), nil)
@@ -628,7 +629,7 @@ func TestScopedUpgradeRefreshesRecentFilesFirst(t *testing.T) {
 func TestScopedUpgradeDoesNotRetryFailedDatabaseSource(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	path := writeProcessProviderForgeDB(t, root)
+	path := syncfixture.WriteForgeDB(t, root)
 	source, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	defer source.Close()
@@ -753,7 +754,7 @@ func TestSortDiscoveredFilesByMtime(t *testing.T) {
 func TestScopedUpgradePrioritizesChangedCurrentDatabaseSource(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	path := writeProcessProviderForgeDB(t, root)
+	path := syncfixture.WriteForgeDB(t, root)
 	source, err := sql.Open("sqlite3", path)
 	require.NoError(t, err)
 	defer source.Close()
@@ -870,10 +871,10 @@ func TestScopedUpgradeFlushesWithinScanWindow(t *testing.T) {
 	const total = 252
 	results := make(chan syncJob, total)
 	for i := range total {
-		job := syncJob{skip: true}
+		job := syncJob{Skip: true}
 		if i == 0 || i == 100 || i == 200 {
 			path := filepath.Join(t.TempDir(), fmt.Sprintf("%d.jsonl", i))
-			job = syncJob{results: []parser.ParseResult{{Session: parser.ParsedSession{ID: fmt.Sprintf("session-%d", i), Project: "project", Machine: "local", Agent: parser.AgentClaude, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}, agent: parser.AgentClaude, path: path, machine: "local"}
+			job = syncJob{Results: []parser.ParseResult{{Session: parser.ParsedSession{ID: fmt.Sprintf("session-%d", i), Project: "project", Machine: "local", Agent: parser.AgentClaude, File: parser.FileInfo{Path: path, Size: 1, Mtime: 1}}}}, agent: parser.AgentClaude, path: path, machine: "local"}
 		}
 		results <- job
 	}

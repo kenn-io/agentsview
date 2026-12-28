@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestCodexOrdinaryForkLinkSurvivesSyncAndUpgrade(t *testing.T) {
@@ -20,13 +21,13 @@ func TestCodexOrdinaryForkLinkSurvivesSyncAndUpgrade(t *testing.T) {
 		child  = "a1000000-0000-4000-8000-000000000002"
 	)
 	root := t.TempDir()
-	writeCodexRollout(t, root, "10", "rollout-2026-09-10T10-00-00-"+parent+".jsonl",
+	syncfixture.WriteCodexRollout(t, root, "10", "rollout-2026-09-10T10-00-00-"+parent+".jsonl",
 		`{"timestamp":"2026-09-10T10:00:00Z","type":"session_meta","payload":{"id":"`+parent+`","cwd":"/synthetic/project","originator":"codex_cli_rs","timestamp":"2026-09-10T10:00:00Z"}}
 {"timestamp":"2026-09-10T10:00:01Z","type":"turn_context","payload":{"turn_id":"synthetic-parent-turn","model":"gpt-5"}}
 {"timestamp":"2026-09-10T10:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Synthetic parent prompt"}]}}
 {"timestamp":"2026-09-10T10:00:03Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Synthetic parent answer"}]}}
 `)
-	writeCodexRollout(t, root, "10", "rollout-2026-09-10T10-00-00-"+child+".jsonl",
+	syncfixture.WriteCodexRollout(t, root, "10", "rollout-2026-09-10T10-00-00-"+child+".jsonl",
 		`{"timestamp":"2026-09-10T10:00:00Z","type":"session_meta","payload":{"id":"`+child+`","cwd":"/synthetic/project","originator":"codex_cli_rs","timestamp":"2026-09-10T10:00:00Z","forked_from_id":"`+parent+`","history_mode":"paginated","history_base":{"thread_id":"`+parent+`","end_ordinal_exclusive":4}}}
 {"timestamp":"2026-09-10T10:00:01Z","type":"turn_context","payload":{"turn_id":"synthetic-child-turn","model":"gpt-5"}}
 {"timestamp":"2026-09-10T10:00:02Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Synthetic child prompt"}]}}

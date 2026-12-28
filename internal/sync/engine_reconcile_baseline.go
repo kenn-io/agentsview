@@ -243,3 +243,21 @@ func (e *Engine) revokeRejectedReconciliationBaselines(
 	}
 	return errors.Join(sourceErr, ownershipErr)
 }
+
+func (e *Engine) cacheClaudeRowlessFreshness(
+	ctx context.Context, job syncJob,
+) bool {
+	if job.ClaudeRowlessFreshnessKey == "" || job.Mtime == 0 ||
+		job.NoCacheSkip {
+		return false
+	}
+	if !e.files.ClaudeSourceHasOnlyPreservedStaleForks(
+		ctx, e.writer.EffectiveSourcePath(job.path),
+	) {
+		return false
+	}
+	e.writer.CacheSkip(
+		job.ClaudeRowlessFreshnessKey, job.Mtime, job.SourceFingerprint,
+	)
+	return true
+}

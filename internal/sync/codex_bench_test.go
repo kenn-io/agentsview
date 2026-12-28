@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/filestat"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -91,7 +92,7 @@ func BenchmarkCodexCheckpointAppendResume(b *testing.B) {
 
 	// Per append the source reads are bounded: the anchor window (twice)
 	// plus the tail (fingerprint resume, parse, committed-prefix resume).
-	b.SetBytes(int64(len(tail)) + 2*codexCheckpointAnchorSize)
+	b.SetBytes(int64(len(tail)) + 2*sourcefile.CodexCheckpointAnchorSize)
 	b.ReportAllocs()
 	b.ResetTimer()
 	b.StartTimer()
@@ -124,18 +125,18 @@ func runCodexCheckpointAppendReads(
 		Path:  path,
 		Agent: parser.AgentCodex,
 	}
-	res, err := engine.codexCheckpointFingerprint(ctx, source, file)
+	res, err := engine.files.CodexCheckpointFingerprint(ctx, source, file)
 	if err != nil {
 		return parser.IncrementalOutcome{}, err
 	}
-	if res.decision != codexCheckpointAppend {
+	if res.Decision != sourcefile.CodexCheckpointAppend {
 		return parser.IncrementalOutcome{}, fmt.Errorf(
-			"checkpoint gate decided %d, want append", res.decision,
+			"checkpoint gate decided %d, want append", res.Decision,
 		)
 	}
 	outcome, status, err := provider.ParseIncremental(ctx, parser.IncrementalRequest{
 		Source:       source,
-		Fingerprint:  res.fingerprint,
+		Fingerprint:  res.Fingerprint,
 		SessionID:    "codex:" + codexSyncBenchmarkUUID,
 		Offset:       cp.Offset,
 		StartOrdinal: startOrdinal,
@@ -153,11 +154,11 @@ func runCodexCheckpointAppendReads(
 		)
 	}
 	// The engine's remaining checkpoint work for the append.
-	state, hash, err := codexResumeHash(path, cp.Offset, cp.Offset+outcome.ConsumedBytes, blobs.HashState)
+	state, hash, err := sourcefile.CodexResumeHash(path, cp.Offset, cp.Offset+outcome.ConsumedBytes, blobs.HashState)
 	if err != nil {
 		return outcome, err
 	}
-	anchorDigest, err := codexCheckpointAnchorDigest(
+	anchorDigest, err := sourcefile.CodexCheckpointAnchorDigest(
 		path, cp.Offset+outcome.ConsumedBytes,
 	)
 	if err != nil {
@@ -169,7 +170,7 @@ func runCodexCheckpointAppendReads(
 	}
 	inode, device := filestat.Identity(path, info)
 	changeTime, _ := filestat.ChangeTime(path, info)
-	built, _ := buildCodexCheckpoint(
+	built, _ := sourcefile.BuildCodexCheckpoint(
 		"codex:"+codexSyncBenchmarkUUID,
 		"codex",
 		path,

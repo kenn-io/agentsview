@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testutil"
 )
 
@@ -41,7 +42,7 @@ func TestTombstoneOwnershipPagesHonorPassTurn(t *testing.T) {
 	live := lockLiveOnce(engine)
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	calls := 0
-	engine.lstat = func(path string) (os.FileInfo, error) {
+	engine.files.Lstat = func(path string) (os.FileInfo, error) {
 		calls++
 		if calls == 1 {
 			select {
@@ -141,7 +142,7 @@ func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
 	live := lockLiveOnce(engine)
 	require.Eventually(t, engine.syncMu.liveWaiting, 10*time.Second, time.Millisecond)
 	checked := false
-	engine.lstat = func(path string) (os.FileInfo, error) {
+	engine.files.Lstat = func(path string) (os.FileInfo, error) {
 		checked = true
 		select {
 		case <-live:
@@ -159,7 +160,7 @@ func TestDrainedMissingPathDoesNotHandOffAgain(t *testing.T) {
 func TestYieldedTombstoneWithholdsMissingAggregateMember(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	stateDB := writeHermesArchiveStateDB(t, root)
+	stateDB := syncfixture.WriteHermesArchiveStateDB(t, root)
 	database := openTestDB(t)
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "hermes:child", Agent: "hermes", Project: "project", Machine: "local", FilePath: &stateDB}))
 	require.NoError(t, database.BaselineActiveSessionSourcePaths(t.Context(), "local", []db.SessionSourcePath{{Agent: "hermes", FilePath: stateDB}}))

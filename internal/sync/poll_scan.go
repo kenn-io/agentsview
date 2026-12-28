@@ -196,7 +196,7 @@ func (e *Engine) PollProviderRootsGrouped(
 		}
 		if err := e.syncPollScanPaths(ctx, changed[key]); err != nil {
 			errs = append(errs, fmt.Errorf("%s %s: %w", key.agent, key.root, err))
-			if e.isSettledUnresolvedCodexForkOnlyError(err) {
+			if e.files.IsSettledUnresolvedCodexForkOnlyError(err) {
 				// Every changed file was processed; only tracked unresolved
 				// Codex forks whose parents are verified absent remain. Keeping
 				// the snapshot avoids re-syncing unchanged siblings while still
@@ -215,7 +215,7 @@ func (e *Engine) PollProviderRootsGrouped(
 		if epilogueErr == nil && ctx.Err() == nil {
 			keep := make(map[pollScanKey][]pollScanRow, len(afterRecon))
 			for i, group := range reconcile {
-				if groupErrs[i] != nil && !e.isSettledUnresolvedCodexForkOnlyError(groupErrs[i]) {
+				if groupErrs[i] != nil && !e.files.IsSettledUnresolvedCodexForkOnlyError(groupErrs[i]) {
 					continue
 				}
 				for _, root := range group.Roots {

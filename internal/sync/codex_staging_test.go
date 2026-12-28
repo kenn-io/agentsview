@@ -6,10 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"sort"
 	"strconv"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,9 +15,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/parser"
-	"go.kenn.io/agentsview/internal/parser/codex"
-	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -54,8 +51,8 @@ func TestDrainResultsReleasesStagedScratchAndGCGuard(t *testing.T) {
 
 	results := make(chan syncJob, 1)
 	results <- syncJob{
-		staged:          sink,
-		stagedGCRelease: guard,
+		Staged:          sink,
+		StagedGCRelease: guard,
 	}
 	drainResults(results, 1)
 
@@ -84,8 +81,8 @@ func TestCancelledCollectorReleasesReceivedAndPendingStagedResults(t *testing.T)
 		guard := sessionwrite.BeginStagedColdSync()
 		t.Cleanup(guard)
 		results <- syncJob{
-			staged: sink, stagedGCRelease: guard,
-			results: []parser.ParseResult{{
+			Staged: sink, StagedGCRelease: guard,
+			Results: []parser.ParseResult{{
 				Session: parser.ParsedSession{ID: id, Agent: parser.AgentCodex},
 			}},
 		}
@@ -196,7 +193,7 @@ func TestParseDiffLargeCodexDoesNotStagePlaceholders(t *testing.T) {
 func TestCodexStreamingParseParityWithLegacy(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
-	assertCodexStagedParity(t, uuid, codexParityTranscript(uuid))
+	syncfixture.AssertCodexStagedParity(t, uuid, syncfixture.CodexParityTranscript(uuid))
 
 	// The base fixture pins the absolute classification: call_b fails by
 	// status and call_c by content heuristics, so both paths must see
@@ -208,7 +205,7 @@ func TestCodexStreamingParseParityWithLegacy(t *testing.T) {
 		day, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
 	)
 	require.NoError(t, os.WriteFile(
-		path, []byte(codexParityTranscript(uuid)), 0o644,
+		path, []byte(syncfixture.CodexParityTranscript(uuid)), 0o644,
 	))
 	database := openTestDB(t)
 	engine := NewEngine(t.Context(), database, EngineConfig{
@@ -230,28 +227,14 @@ func TestCodexStreamingParseParityWithLegacy(t *testing.T) {
 	require.Equal(t, 1, sess.SecretLeakCount)
 }
 
-// codexParityTranscript is the deterministic dual-path fixture: a session
+// CodexParityTranscript is the deterministic dual-path fixture: a session
 // meta, one token-counted turn with a secret-bearing output, a
 // status-errored output, and a status-less content-failure output.
 // writeCodexParityRoot writes the dual-path fixture into a fresh codex
 // session root and returns the root path.
 func writeCodexParityRoot(t *testing.T, uuid string) string {
 	t.Helper()
-	return writeCodexTranscriptRoot(t, uuid, codexParityTranscript(uuid))
-}
-
-func writeCodexTranscriptRoot(t *testing.T, uuid, transcript string) string {
-	t.Helper()
-	root := t.TempDir()
-	day := filepath.Join(root, "2024", "01", "01")
-	require.NoError(t, os.MkdirAll(day, 0o755))
-	path := filepath.Join(
-		day, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
-	)
-	require.NoError(t, os.WriteFile(
-		path, []byte(transcript), 0o644,
-	))
-	return root
+	return syncfixture.WriteCodexTranscriptRoot(t, uuid, syncfixture.CodexParityTranscript(uuid))
 }
 
 // syncCodexParityEngine builds an engine over the fixture root with the
@@ -274,53 +257,6 @@ func syncCodexParityEngine(
 	require.Equal(t, 1, stats.Synced)
 	engine.FlushSignals()
 	return engine
-}
-
-func codexParityTranscript(uuid string) string {
-	return testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs",
-			"2024-01-01T10:00:00Z",
-		),
-		testjsonl.CodexTurnContextJSON(
-			"gpt-5.4", "2024-01-01T10:00:01Z",
-		),
-		testjsonl.CodexMsgJSON("user", "run the suite", "2024-01-01T10:00:02Z"),
-		testjsonl.CodexMsgJSON(
-			"assistant", "running", "2024-01-01T10:00:03Z",
-		),
-		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"exec_command", "call_a", nil, "2024-01-01T10:00:04Z",
-		),
-		testjsonl.CodexFunctionCallOutputJSON(
-			"call_a",
-			"build passed AKIA7QHWN2DKR4FYPLJM",
-			"2024-01-01T10:00:05Z",
-		),
-		testjsonl.CodexTokenCountJSON(
-			"2024-01-01T10:00:06Z", 120, 40, 80,
-		),
-		testjsonl.CodexMsgJSON("user", "again", "2024-01-01T10:00:07Z"),
-		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"exec_command", "call_b", nil, "2024-01-01T10:00:08Z",
-		),
-		// A status-carrying output keeps the failure classification
-		// status-driven: the staged in-memory model omits event content
-		// (content heuristics arrive with the streaming signal reducer),
-		// so parity here pins the status-based path.
-		`{"timestamp":"2024-01-01T10:00:09Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call_b","status":"errored","output":[{"type":"input_text","text":"command not found"}]}}`,
-		// A status-less output whose failure lives only in the content
-		// heuristics: the streaming reducer must classify it identically.
-		testjsonl.CodexMsgJSON("user", "third", "2024-01-01T10:00:10Z"),
-		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"exec_command", "call_c", nil, "2024-01-01T10:00:11Z",
-		),
-		testjsonl.CodexFunctionCallOutputJSON(
-			"call_c",
-			"bash: python3: command not found",
-			"2024-01-01T10:00:12Z",
-		),
-	)
 }
 
 // TestCodexEngineStagedSyncParity syncs the same transcript through two
@@ -374,8 +310,8 @@ func TestCodexEngineStagedSyncParity(t *testing.T) {
 		t.Context(), sessionID,
 	)
 	require.NoError(t, err)
-	sortFindings(findingsL)
-	sortFindings(findingsS)
+	syncfixture.SortFindings(findingsL)
+	syncfixture.SortFindings(findingsS)
 	require.Len(t, findingsS, len(findingsL))
 	for i := range findingsL {
 		require.Equal(t, findingsL[i].RuleName, findingsS[i].RuleName)
@@ -443,7 +379,7 @@ func TestCodexStagedToolResultSummaryStorage(t *testing.T) {
 				lines = append(lines, testjsonl.CodexFunctionCallOutputJSON("call_a", output, "2026-07-10T07:00:03Z"))
 			}
 			database := openTestDB(t)
-			syncCodexParityEngine(t, database, writeCodexTranscriptRoot(t, uuid, testjsonl.JoinJSONL(lines...)), 1)
+			syncCodexParityEngine(t, database, syncfixture.WriteCodexTranscriptRoot(t, uuid, testjsonl.JoinJSONL(lines...)), 1)
 			var stored string
 			var length, events int
 			require.NoError(t, database.Reader().QueryRow(t.Context(), `SELECT COALESCE(result_content, ''), result_content_length FROM tool_calls WHERE session_id = ? AND tool_use_id = 'call_a'`, "codex:"+uuid).Scan(&stored, &length))
@@ -502,10 +438,10 @@ func TestCodexEngineStagedSanitizesToolResultContent(t *testing.T) {
 	legacyDB := openTestDB(t)
 	stagedDB := openTestDB(t)
 	syncCodexParityEngine(
-		t, legacyDB, writeCodexTranscriptRoot(t, uuid, transcript), 0,
+		t, legacyDB, syncfixture.WriteCodexTranscriptRoot(t, uuid, transcript), 0,
 	)
 	syncCodexParityEngine(
-		t, stagedDB, writeCodexTranscriptRoot(t, uuid, transcript), 1,
+		t, stagedDB, syncfixture.WriteCodexTranscriptRoot(t, uuid, transcript), 1,
 	)
 
 	assertStored := func(t *testing.T, database *db.DB) []db.Message {
@@ -572,7 +508,7 @@ func TestCodexEngineStagedSubagentEventIDPrefix(t *testing.T) {
 		database := openTestDB(t)
 		engine := NewEngine(t.Context(), database, EngineConfig{
 			AgentDirs: map[parser.AgentType][]string{
-				parser.AgentCodex: {writeCodexTranscriptRoot(t, uuid, transcript)},
+				parser.AgentCodex: {syncfixture.WriteCodexTranscriptRoot(t, uuid, transcript)},
 			},
 			Machine:                  "remote",
 			IDPrefix:                 "remote-host~",
@@ -656,314 +592,6 @@ func TestCodexEngineResyncBulkStagedParity(t *testing.T) {
 	}
 }
 
-// assertCodexStagedParity runs one transcript through the collecting and
-// staging parse paths and asserts the parser projections and stored DB
-// projections agree field by field. It is shared by the deterministic
-// parity test and the perturbation table so every variant gets the full
-// dual-path comparison.
-func assertCodexStagedParity(t *testing.T, uuid, content string) {
-	t.Helper()
-
-	root := t.TempDir()
-	day := filepath.Join(root, "2024", "01", "01")
-	require.NoError(t, os.MkdirAll(day, 0o755))
-	path := filepath.Join(
-		day, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
-	)
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-
-	cfg := parser.ProviderConfig{
-		Roots:   []string{root},
-		Machine: "local",
-	}
-	provider, ok := providers.New(parser.AgentCodex, cfg)
-	require.True(t, ok)
-	source, found, err := provider.FindSource(
-		t.Context(), parser.FindSourceRequest{
-			FullSessionID: "codex:" + uuid,
-		},
-	)
-	require.NoError(t, err)
-	require.True(t, found)
-
-	// Legacy collecting parse.
-	legacySink := codex.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, legacyCursor, legacyHash, legacyAnchor, legacyRetry, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
-	require.NoError(t, err)
-	require.NotNil(t, legacySess)
-
-	// Staging parse.
-	stagedSink, err := sessionwrite.NewCodexStagingSink(t.Context(), "", map[string]bool{})
-	require.NoError(t, err)
-	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, stagedCursor, stagedHash, stagedAnchor, stagedRetry, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
-	require.NoError(t, err)
-	require.NotNil(t, stagedSess)
-
-	// Parser-level parity: metadata, cursor, hash state, anchor digest.
-	assert.Equal(t, legacyCursor, stagedCursor)
-	assert.Equal(t, legacyHash, stagedHash)
-	assert.Equal(t, legacyAnchor, stagedAnchor)
-	assert.Equal(t, legacyRetry, stagedRetry)
-	assert.Equal(t, legacySess.ID, stagedSess.ID)
-	assert.Equal(t, legacySess.MessageCount, stagedSess.MessageCount)
-	require.Len(t, stagedMsgs, len(legacyMsgs))
-	for i := range legacyMsgs {
-		assert.Equal(t, legacyMsgs[i].Role, stagedMsgs[i].Role)
-		assert.Equal(t, legacyMsgs[i].Content, stagedMsgs[i].Content)
-		assert.Equal(t, legacyMsgs[i].HasToolUse, stagedMsgs[i].HasToolUse)
-		assert.Equal(t, legacyMsgs[i].ContextTokens,
-			stagedMsgs[i].ContextTokens)
-		require.Len(t, stagedMsgs[i].ToolCalls,
-			len(legacyMsgs[i].ToolCalls))
-		for j := range legacyMsgs[i].ToolCalls {
-			lc, sc := legacyMsgs[i].ToolCalls[j],
-				stagedMsgs[i].ToolCalls[j]
-			assert.Equal(t, lc.ToolUseID, sc.ToolUseID)
-			assert.Equal(t, lc.Category, sc.Category)
-			require.Len(t, sc.ResultEvents, len(lc.ResultEvents))
-			for k := range lc.ResultEvents {
-				le, se := lc.ResultEvents[k], sc.ResultEvents[k]
-				assert.Equal(t, le.AgentID, se.AgentID)
-				assert.Equal(t, le.Status, se.Status)
-				assert.Equal(t, le.Source, se.Source)
-				assert.NotEqual(t, le.Content, se.Content,
-					"staged events carry placeholders, never content")
-			}
-		}
-	}
-
-	// Database projections.
-	dbLegacy := openTestDB(t)
-	dbStaged := openTestDB(t)
-	writeSessionRow := func(database *db.DB, sess *parser.ParsedSession) db.Session {
-		var started *string
-		if !sess.StartedAt.IsZero() {
-			s := sess.StartedAt.Format(time.RFC3339Nano)
-			started = &s
-		}
-		row := db.Session{
-			ID:               sess.ID,
-			Project:          sess.Project,
-			Machine:          sess.Machine,
-			Agent:            string(sess.Agent),
-			FirstMessage:     &sess.FirstMessage,
-			StartedAt:        started,
-			MessageCount:     sess.MessageCount,
-			UserMessageCount: sess.UserMessageCount,
-			IsAutomated:      false,
-		}
-		require.NoError(t, database.UpsertSession(t.Context(), row))
-		return row
-	}
-	rowL := writeSessionRow(dbLegacy, legacySess)
-	rowS := writeSessionRow(dbStaged, stagedSess)
-
-	legacyDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
-		Sess: *legacySess, Msgs: legacyMsgs,
-	}, nil)
-	stagedDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
-		Sess: *stagedSess, Msgs: stagedMsgs,
-	}, nil)
-
-	updateL, findingsL := sessionwrite.ComputeSignalsAndSecrets(rowL, legacyDBMsgs)
-	require.NoError(t, dbLegacy.ReplaceSessionContent(t.Context(),
-		rowL.ID, legacyDBMsgs, updateL, findingsL,
-	))
-
-	positions := sessionwrite.StagedToolCallPositions(stagedDBMsgs)
-	// The publish transaction resolves each summary once and runs this
-	// closure before commit, so the content-failure-aware signals and
-	// findings persist atomically with the rows they describe.
-	require.NoError(t, dbStaged.ReplaceSessionContentStaged(
-		t.Context(), rowS.ID, stagedDBMsgs, stagedSink,
-		map[string]bool{},
-		func(verdicts map[string]db.StagedToolVerdict) (
-			db.SessionSignalUpdate, []db.SecretFinding, error,
-		) {
-			update, findings := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
-				rowS, stagedDBMsgs, verdicts,
-			)
-			combined := append(
-				append([]db.SecretFinding(nil), findings...),
-				stagedSink.Findings(rowS.ID, positions)...,
-			)
-			update.SecretLeakCount = sessionwrite.DefiniteFindingCount(combined)
-			return update, combined, nil
-		},
-	))
-
-	msgsL, err := dbLegacy.GetAllMessages(t.Context(), rowL.ID)
-	require.NoError(t, err)
-	msgsS, err := dbStaged.GetAllMessages(t.Context(), rowS.ID)
-	require.NoError(t, err)
-	require.Len(t, msgsS, len(msgsL))
-	for i := range msgsL {
-		require.Equal(t, msgsL[i].Ordinal, msgsS[i].Ordinal)
-		assert.Equal(t, msgsL[i].Role, msgsS[i].Role)
-		assert.Equal(t, msgsL[i].Content, msgsS[i].Content)
-		assert.Equal(t, msgsL[i].HasToolUse, msgsS[i].HasToolUse)
-		assert.Equal(t, msgsL[i].ContextTokens, msgsS[i].ContextTokens)
-		assert.Equal(t, msgsL[i].OutputTokens, msgsS[i].OutputTokens)
-		require.Len(t, msgsS[i].ToolCalls, len(msgsL[i].ToolCalls))
-		for j := range msgsL[i].ToolCalls {
-			lc, sc := msgsL[i].ToolCalls[j], msgsS[i].ToolCalls[j]
-			assert.Equal(t, lc.ToolUseID, sc.ToolUseID)
-			assert.Equal(t, lc.Category, sc.Category)
-			assert.Equal(t, lc.InputJSON, sc.InputJSON)
-			assert.Equal(t, lc.ResultContent, sc.ResultContent,
-				"summaries must match byte for byte")
-			assert.Equal(t, lc.ResultContentLength, sc.ResultContentLength)
-			assert.Equal(t, lc.ObservedOutcome, sc.ObservedOutcome)
-			assert.Equal(t, lc.ObservedRepeat, sc.ObservedRepeat)
-			assert.Equal(t, lc.SequenceEnding, sc.SequenceEnding)
-			require.Len(t, sc.ResultEvents, len(lc.ResultEvents))
-			for k := range lc.ResultEvents {
-				le, se := lc.ResultEvents[k], sc.ResultEvents[k]
-				assert.Equal(t, le.ToolUseID, se.ToolUseID)
-				assert.Equal(t, le.AgentID, se.AgentID)
-				assert.Equal(t, le.Source, se.Source)
-				assert.Equal(t, le.Status, se.Status)
-				assert.Equal(t, le.Content, se.Content)
-				assert.Equal(t, le.ContentLength, se.ContentLength)
-				assert.Equal(t, le.EventIndex, se.EventIndex)
-			}
-		}
-	}
-
-	// Findings parity.
-	findingsStored, err := dbStaged.SessionSecretFindings(
-		t.Context(), rowS.ID,
-	)
-	require.NoError(t, err)
-	findingsLegacy, err := dbLegacy.SessionSecretFindings(
-		t.Context(), rowL.ID,
-	)
-	require.NoError(t, err)
-	sortFindings(findingsLegacy)
-	sortFindings(findingsStored)
-	require.Len(t, findingsStored, len(findingsLegacy))
-	for i := range findingsLegacy {
-		assert.Equal(t, findingsLegacy[i].RuleName,
-			findingsStored[i].RuleName)
-		assert.Equal(t, findingsLegacy[i].LocationKind,
-			findingsStored[i].LocationKind)
-		assert.Equal(t, findingsLegacy[i].MessageOrdinal,
-			findingsStored[i].MessageOrdinal)
-		assert.Equal(t, findingsLegacy[i].CallIndex,
-			findingsStored[i].CallIndex)
-		assert.Equal(t, findingsLegacy[i].EventIndex,
-			findingsStored[i].EventIndex)
-		assert.Equal(t, findingsLegacy[i].MatchStart,
-			findingsStored[i].MatchStart)
-	}
-
-	assert.Equal(t, updateL.ToolObservations, sessionwrite.ComputeSignalsFromMessages(rowS, msgsS).ToolObservations)
-
-	// Signals parity: call_b fails by event status (kept in the staged
-	// model) and call_c by content heuristics (folded in through the
-	// streaming reducer), so both classification paths must agree.
-	sessL, err := dbLegacy.GetSessionFull(t.Context(), rowL.ID)
-	require.NoError(t, err)
-	sessS, err := dbStaged.GetSessionFull(t.Context(), rowS.ID)
-	require.NoError(t, err)
-	assert.Equal(t, sessL.ToolFailureSignalCount,
-		sessS.ToolFailureSignalCount)
-	assert.Equal(t, sessL.ConsecutiveFailureMax,
-		sessS.ConsecutiveFailureMax)
-	assert.Equal(t, sessL.FinalFailureStreak, sessS.FinalFailureStreak)
-	assert.Equal(t, sessL.SecretLeakCount, sessS.SecretLeakCount)
-}
-
-// TestCodexStagedBlockedCategorySignalParity pins the blocked-category
-// parity: a blocked Bash call whose status-less output contains a failure
-// marker must not be classified as a content failure. The legacy path
-// blanks the summary before computing signals, so the staged summary
-// resolver must evaluate its verdict against empty content too.
-func TestCodexStagedBlockedCategorySignalParity(t *testing.T) {
-	t.Parallel()
-	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b09"
-	blocked := map[string]bool{"Bash": true}
-	content := testjsonl.JoinJSONL(
-		testjsonl.CodexSessionMetaJSON(
-			uuid, "/workspace/project-a", "codex_cli_rs",
-			"2024-01-01T10:00:00Z",
-		),
-		testjsonl.CodexMsgJSON("user", "run it", "2024-01-01T10:00:01Z"),
-		testjsonl.CodexFunctionCallWithCallIDJSON(
-			"exec_command", "call_a", nil, "2024-01-01T10:00:02Z",
-		),
-		testjsonl.CodexFunctionCallOutputJSON(
-			"call_a", "command not found", "2024-01-01T10:00:03Z",
-		),
-	)
-
-	root := t.TempDir()
-	day := filepath.Join(root, "2024", "01", "01")
-	require.NoError(t, os.MkdirAll(day, 0o755))
-	path := filepath.Join(
-		day, "rollout-2024-01-01T10-00-00-"+uuid+".jsonl",
-	)
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
-
-	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
-	provider, ok := providers.New(parser.AgentCodex, cfg)
-	require.True(t, ok)
-	source, found, err := provider.FindSource(
-		t.Context(), parser.FindSourceRequest{
-			FullSessionID: "codex:" + uuid,
-		},
-	)
-	require.NoError(t, err)
-	require.True(t, found)
-
-	// Legacy collecting parse: the blocked map blanks Bash content, so the
-	// status-less "command not found" output is not a content failure.
-	legacySink := codex.NewCodexCollectingSink(0)
-	legacySess, legacyMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, legacySink)
-	require.NoError(t, err)
-	require.NotNil(t, legacySess)
-	legacyDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
-		Sess: *legacySess, Msgs: legacyMsgs,
-	}, blocked)
-	legacyUpdate, _ := sessionwrite.ComputeSignalsAndSecrets(
-		db.Session{ID: legacySess.ID}, legacyDBMsgs,
-	)
-
-	// Staging parse with the same blocked map; resolving summaries records
-	// the per-call content-failure verdicts the publish transaction folds.
-	stagedSink, err := sessionwrite.NewCodexStagingSink(t.Context(), "", blocked)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, stagedSink.Close()) }()
-	stagedSess, stagedMsgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, stagedSink)
-	require.NoError(t, err)
-	require.NotNil(t, stagedSess)
-	stagedDBMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
-		Sess: *stagedSess, Msgs: stagedMsgs,
-	}, blocked)
-	for _, m := range stagedDBMsgs {
-		for _, tc := range m.ToolCalls {
-			if tc.ToolUseID == "" {
-				continue
-			}
-			_, _, err := stagedSink.ResolveSummary(
-				t.Context(), tc.ToolUseID,
-			)
-			require.NoError(t, err)
-		}
-	}
-	stagedUpdate, _ := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
-		db.Session{ID: stagedSess.ID}, stagedDBMsgs,
-		stagedSink.ContentFailures(),
-	)
-
-	assert.Equal(t, legacyUpdate.ToolFailureSignalCount,
-		stagedUpdate.ToolFailureSignalCount,
-		"blocked-category failure signals must match the legacy path")
-	assert.Zero(t, legacyUpdate.ToolFailureSignalCount,
-		"a blocked output with a failure marker must never be a content failure")
-}
-
 func TestCodexFrictionRespectsArchivePolicyAfterAppend(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -987,7 +615,7 @@ func TestCodexFrictionRespectsArchivePolicyAfterAppend(t *testing.T) {
 					testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", "call_a", nil, "2024-01-01T10:00:02Z"),
 					output,
 				)
-				root := writeCodexTranscriptRoot(t, uuid, content)
+				root := syncfixture.WriteCodexTranscriptRoot(t, uuid, content)
 				path := filepath.Join(root, "2024", "01", "01", "rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
 				database := openTestDB(t)
 				engine := NewEngine(t.Context(), database, EngineConfig{
@@ -1039,32 +667,13 @@ func TestCodexFrictionRespectsArchivePolicyAfterAppend(t *testing.T) {
 	}
 }
 
-func sortFindings(findings []db.SecretFinding) {
-	sort.Slice(findings, func(i, j int) bool {
-		a, b := findings[i], findings[j]
-		if a.MessageOrdinal != b.MessageOrdinal {
-			return a.MessageOrdinal < b.MessageOrdinal
-		}
-		if a.LocationKind != b.LocationKind {
-			return a.LocationKind < b.LocationKind
-		}
-		if a.MatchStart != b.MatchStart {
-			return a.MatchStart < b.MatchStart
-		}
-		if a.MatchIndex != b.MatchIndex {
-			return a.MatchIndex < b.MatchIndex
-		}
-		return a.RuleName < b.RuleName
-	})
-}
-
 func TestCodexStagedStableSnapshotCountsMalformedTail(t *testing.T) {
 	t.Parallel()
 	for _, threshold := range []int64{1, 1 << 30} {
 		t.Run(strconv.FormatInt(threshold, 10), func(t *testing.T) {
 			t.Parallel()
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d02"
-			root := writeCodexTranscriptRoot(t, uuid, testjsonl.JoinJSONL(
+			root := syncfixture.WriteCodexTranscriptRoot(t, uuid, testjsonl.JoinJSONL(
 				testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project-a", "codex_cli_rs", "2026-07-10T07:00:00Z"),
 				testjsonl.CodexMsgJSON("user", "hello", "2026-07-10T07:00:01Z"),
 			)+`{"type":`)
@@ -1085,55 +694,6 @@ func TestCodexStagedStableSnapshotCountsMalformedTail(t *testing.T) {
 	}
 }
 
-func TestCodexStagedParseCancellation(t *testing.T) {
-	t.Parallel()
-	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122d03"
-	fixture := testjsonl.NewSessionBuilder().AddCodexMeta("2026-07-10T07:00:00Z", uuid, "/workspace/project-a", "codex_cli_rs").AddCodexMessage("2026-07-10T07:00:01Z", "user", "run the command")
-	for i := range 3 {
-		id := fmt.Sprintf("call_%d", i)
-		fixture.AddRaw(testjsonl.CodexFunctionCallWithCallIDJSON("exec_command", id, nil, "2026-07-10T07:00:02Z"))
-		fixture.AddRaw(testjsonl.CodexFunctionCallOutputJSON(id, "command finished", "2026-07-10T07:00:03Z"))
-	}
-	root := writeCodexTranscriptRoot(t, uuid, fixture.String())
-	paths, err := filepath.Glob(filepath.Join(root, "2024", "01", "01", "*.jsonl"))
-	require.NoError(t, err)
-	require.Len(t, paths, 1)
-	info, err := os.Stat(paths[0])
-	require.NoError(t, err)
-	stage := t.TempDir()
-	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
-		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
-		Machine:   "local", Ephemeral: true, StagedCodexParseMinBytes: 1,
-		CodexStagingDir: stage, DisableFilesystemProjectDiscovery: true,
-	})
-	t.Cleanup(engine.Close)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	storedEvents := 0
-	engine.codexStagedEventHook = func() {
-		storedEvents++
-		if storedEvents == 1 {
-			cancel()
-		}
-	}
-	result := engine.processFile(ctx, parser.DiscoveredFile{Agent: parser.AgentCodex, Path: paths[0], SourceSize: info.Size()})
-	defer result.releaseStaged()
-	defer result.retentionLease.Release()
-	require.Equal(t, 1, storedEvents, "cancel after the parser stores its first result event")
-	require.ErrorIs(t, result.err, context.Canceled)
-	entries, err := os.ReadDir(stage)
-	require.NoError(t, err)
-	assert.Empty(t, entries, "cancellation releases scratch storage")
-}
-
-// newCodexTestProvider builds the Codex provider a staged parse reads through.
-func newCodexTestProvider(tb testing.TB, cfg parser.ProviderConfig) parser.Provider {
-	tb.Helper()
-	provider, ok := providers.New(parser.AgentCodex, cfg)
-	require.True(tb, ok)
-	return provider
-}
-
 func TestCodexStagedRewindReusedCallID(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
@@ -1150,7 +710,7 @@ func TestCodexStagedRewindReusedCallID(t *testing.T) {
 	)
 	load := func(threshold int64) []db.Message {
 		database := openTestDB(t)
-		syncCodexParityEngine(t, database, writeCodexTranscriptRoot(t, uuid, transcript), threshold)
+		syncCodexParityEngine(t, database, syncfixture.WriteCodexTranscriptRoot(t, uuid, transcript), threshold)
 		msgs, err := database.GetAllMessages(t.Context(), "codex:"+uuid)
 		require.NoError(t, err)
 		return msgs
@@ -1193,7 +753,7 @@ func TestCodexWaitOutcomeParity(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/staged=%t", tc.statuses, threshold == 1), func(t *testing.T) {
 				ctx := t.Context()
 				database := openTestDB(t)
-				engine := syncCodexParityEngine(t, database, writeCodexTranscriptRoot(t, uuid, transcript), threshold)
+				engine := syncCodexParityEngine(t, database, syncfixture.WriteCodexTranscriptRoot(t, uuid, transcript), threshold)
 				_, err := engine.BackfillFriction(ctx)
 				require.NoError(t, err)
 				session, err := database.GetSessionFull(ctx, sessionID)

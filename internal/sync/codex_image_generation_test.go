@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -86,7 +87,7 @@ func TestCodexGeneratedImageUpgradeReparsesUnchangedSource(t *testing.T) {
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b08"
 	png := testjsonl.SolidPNGBase64(2, 2, color.RGBA{G: 180, A: 255})
 	root := t.TempDir()
-	writeCodexRollout(t, root, "01", "rollout-2024-01-01T10-00-00-"+uuid+".jsonl", testjsonl.JoinJSONL(
+	syncfixture.WriteCodexRollout(t, root, "01", "rollout-2024-01-01T10-00-00-"+uuid+".jsonl", testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(uuid, "/workspace/project", "user", "2024-01-01T10:00:00Z"),
 		testjsonl.CodexMsgJSON("user", "draw a green square", "2024-01-01T10:00:01Z"),
 		testjsonl.CodexImageGenerationCallJSON("ig_1", "A green square", png, "2024-01-01T10:00:02Z"),

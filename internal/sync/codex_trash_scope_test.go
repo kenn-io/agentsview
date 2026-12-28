@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestLegacyCodexTrashScopeSurvivesReturningPage(t *testing.T) {
@@ -22,9 +23,9 @@ func TestLegacyCodexTrashScopeSurvivesReturningPage(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			root, archived := t.TempDir(), t.TempDir()
-			headPath := writeCodexUsagePage(t, root, 0, true, true)
-			writeCodexUsagePage(t, root, 1, true, true)
-			missingPath := writeCodexUsagePage(t, root, 2, true, true)
+			headPath := syncfixture.WriteCodexUsagePage(t, root, 0, true, true)
+			syncfixture.WriteCodexUsagePage(t, root, 1, true, true)
+			missingPath := syncfixture.WriteCodexUsagePage(t, root, 2, true, true)
 			missingBytes, err := os.ReadFile(missingPath)
 			require.NoError(t, err)
 			require.NoError(t, os.Remove(missingPath))
@@ -79,8 +80,8 @@ func TestLegacyCodexTrashRestorePreservesArchivedPage(t *testing.T) {
 			t.Parallel()
 			ctx := t.Context()
 			root := t.TempDir()
-			writeCodexUsagePage(t, root, 0, true, true)
-			missingPath := writeCodexUsagePage(t, root, 2, true, true)
+			syncfixture.WriteCodexUsagePage(t, root, 0, true, true)
+			missingPath := syncfixture.WriteCodexUsagePage(t, root, 2, true, true)
 			require.NoError(t, os.Remove(missingPath))
 			database := openTestDB(t)
 			thread, page := paginationSessionID(0), paginationSessionID(2)

@@ -20,7 +20,7 @@ type passGate struct {
 }
 
 func (e *Engine) withPassGate(ctx context.Context, mode sessionwrite.Mode) context.Context {
-	if e.writer.ForceParse || e.forceFullParse || mode != sessionwrite.ModeDefault || firstImportFromContext(ctx) != nil || ctx.Value(noHandoffKey{}) != nil {
+	if e.writer.ForceParse || e.files.ForceFullParse || mode != sessionwrite.ModeDefault || firstImportFromContext(ctx) != nil || ctx.Value(noHandoffKey{}) != nil {
 		return ctx
 	}
 	if ctx.Value(handoffPassKey{}) == nil {

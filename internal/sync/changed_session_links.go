@@ -46,13 +46,13 @@ func (e *Engine) SetSubagentLinkRetryExclusive(pending bool) {
 }
 
 func (ids changedSessionLinks) observe(job syncJob, prefix string) {
-	if job.incremental != nil {
-		ids[job.incremental.SessionID] = struct{}{}
+	if job.Incremental != nil {
+		ids[job.Incremental.SessionID] = struct{}{}
 	}
-	for _, parsed := range job.results {
+	for _, parsed := range job.Results {
 		ids[sessionwrite.ApplyIDPrefixToID(prefix, parsed.Session.ID)] = struct{}{}
 	}
-	for _, id := range job.excludedSessionIDs {
+	for _, id := range job.ExcludedSessionIDs {
 		ids[sessionwrite.ApplyIDPrefixToID(prefix, id)] = struct{}{}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 
 	"github.com/stretchr/testify/assert"
@@ -16,7 +17,7 @@ func TestStagedImportHonorsDisabledSignalRecomputation(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122e01"
 	database := openTestDB(t)
-	root := writeCodexTranscriptRoot(t, uuid, codexParityTranscript(uuid))
+	root := syncfixture.WriteCodexTranscriptRoot(t, uuid, syncfixture.CodexParityTranscript(uuid))
 	engine := NewEngine(t.Context(), database, EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentCodex: {root}},
 		Machine:   "local", Ephemeral: true,

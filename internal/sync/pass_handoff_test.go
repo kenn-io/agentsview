@@ -78,7 +78,7 @@ func parkedFactory(factory parser.ProviderFactory, started chan string, first, l
 
 func TestHandoffPreservesPassAnomalies(t *testing.T) {
 	t.Parallel()
-	var engine Engine
+	engine := bareEngine(&Engine{})
 	engine.syncMu.Lock()
 	engine.writer.Anomalies.RecordMalformedLines("claude", "outer", 2)
 	engine.writer.Anomalies.RecordUnsupportedSourceLayout("claude", "outer")
@@ -443,9 +443,9 @@ func TestPendingWritesFlushWhileLiveWaits(t *testing.T) {
 	for _, name := range []string{"first", "second"} {
 		writeGroupedClaudeFixture(t, root, name)
 		path := filepath.Join(root, "project", name+".jsonl")
-		job := engine.processFile(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
-		require.NoError(t, job.err)
-		jobs = append(jobs, syncJob{processResult: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.retentionLease})
+		job := engine.files.Process(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
+		require.NoError(t, job.Err)
+		jobs = append(jobs, syncJob{Result: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.RetentionLease})
 	}
 	ctx := engine.withPassGate(t.Context(), sessionwrite.ModeDefault)
 	gate := passGateFrom(ctx)
@@ -654,9 +654,9 @@ func startTurnTestPass(t *testing.T, turn time.Duration) turnTestPass {
 	for _, name := range []string{"first", "second", "third"} {
 		writeGroupedClaudeFixture(t, root, name)
 		path := filepath.Join(root, "project", name+".jsonl")
-		job := engine.processFile(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
-		require.NoError(t, job.err)
-		p.jobs = append(p.jobs, syncJob{processResult: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.retentionLease})
+		job := engine.files.Process(t.Context(), parser.DiscoveredFile{Agent: parser.AgentClaude, Path: path})
+		require.NoError(t, job.Err)
+		p.jobs = append(p.jobs, syncJob{Result: job, agent: parser.AgentClaude, path: path, machine: "local", retentionLease: job.RetentionLease})
 	}
 	ctx := engine.withPassGate(t.Context(), sessionwrite.ModeDefault)
 	engine.syncMu.Lock()

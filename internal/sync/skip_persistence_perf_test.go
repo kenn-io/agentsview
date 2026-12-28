@@ -19,17 +19,17 @@ func TestSkipPersistenceRetainsMutationsAcrossRestart(t *testing.T) {
 		entries[fmt.Sprintf("/archive/session-%d.jsonl", i)] = 42
 	}
 	engine.InjectSkipCache(entries)
-	require.Equal(t, size, engine.persistSkipCache(t.Context()))
-	require.Equal(t, size, engine.persistSkipCache(t.Context()))
+	require.Equal(t, size, engine.files.PersistSkipCache(t.Context()))
+	require.Equal(t, size, engine.files.PersistSkipCache(t.Context()))
 	got, err := database.LoadSkippedFiles(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, entries, got)
 	// A removed source must not return on the next flush or engine restart.
-	engine.clearSkip(t.Context(), "/archive/session-0.jsonl")
+	engine.files.ClearSkip(t.Context(), "/archive/session-0.jsonl")
 	delete(entries, "/archive/session-0.jsonl")
 	engine.writer.CacheSkip("/archive/new.jsonl", 84)
 	entries["/archive/new.jsonl"] = 84
-	engine.persistSkipCache(t.Context())
+	engine.files.PersistSkipCache(t.Context())
 	restarted := NewEngine(t.Context(), database, EngineConfig{})
 	t.Cleanup(restarted.Close)
 	assert.Equal(t, entries, restarted.SnapshotSkipCache())
@@ -43,12 +43,12 @@ func BenchmarkPersistUnchangedSkipCache(b *testing.B) {
 		entries[fmt.Sprintf("/archive/session-%d.jsonl", i)] = 42
 	}
 	engine.InjectSkipCache(entries)
-	require.Equal(b, 10000, engine.persistSkipCache(b.Context()))
+	require.Equal(b, 10000, engine.files.PersistSkipCache(b.Context()))
 	got, err := database.LoadSkippedFiles(b.Context())
 	require.NoError(b, err)
 	require.Len(b, got, 10000)
 	b.ReportAllocs()
 	for b.Loop() {
-		require.Equal(b, 10000, engine.persistSkipCache(b.Context()))
+		require.Equal(b, 10000, engine.files.PersistSkipCache(b.Context()))
 	}
 }

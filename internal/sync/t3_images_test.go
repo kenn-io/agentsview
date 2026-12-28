@@ -37,7 +37,7 @@ func TestT3PromptImages(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "large.png"), large, 0o600))
 	require.NoError(t, os.Symlink("good.png", filepath.Join(dir, "link.png")))
 	line := func(path string) string { return `[Attached image "screenshot.png" is saved at: ` + path + `]` }
-	e := &Engine{writer: sessionwrite.Writer{DB: openTestDB(t), T3StatePath: state, Machine: "local"}}
+	e := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: openTestDB(t), T3StatePath: state, Machine: "local"}})
 	sess := parser.ParsedSession{ID: id, Agent: parser.AgentClaude, Machine: "local"}
 	for _, tc := range []struct {
 		name, path          string
@@ -99,7 +99,7 @@ func TestT3PromptImages(t *testing.T) {
 	t.Run("prefixed engine keeps paths", func(t *testing.T) {
 		content := line(filepath.Join(dir, "good.png"))
 		messages := []parser.ParsedMessage{{Role: parser.RoleUser, Content: content}}
-		remote := &Engine{writer: sessionwrite.Writer{T3StatePath: state, IDPrefix: "remote~"}}
+		remote := bareEngine(&Engine{writer: &sessionwrite.Writer{T3StatePath: state, IDPrefix: "remote~"}})
 		remote.writer.CaptureT3Images(t.Context(), sess, messages)
 		assert.Equal(t, content, messages[0].Content)
 	})

@@ -95,7 +95,7 @@ sequence is:
 
 - `internal/parser/codex/codex.go`, `codex_cursor.go`, `codex_provider.go` —
   single-pass hash/anchor, cursor codec, fork replay gate.
-- `internal/sync/checkpoint.go`, `internal/db/checkpoint.go` — checkpoint
+- `internal/sync/sourcefile/checkpoint.go`, `internal/db/checkpoint.go` — checkpoint
   persistence and the append/no-op decision.
 - `internal/db/messages.go` — transactional late-result updates and the
   agent-state table.

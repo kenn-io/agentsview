@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 func TestWatcherLinkWorkDoesNotScaleWithArchive(t *testing.T) {
@@ -587,19 +588,19 @@ func TestCanceledChangedPathBatchRetriesLinksOnUnchangedPoll(t *testing.T) {
 				blockedPath := filepath.Join(blockedRoot, "blocked.jsonl")
 				require.NoError(t, os.WriteFile(blockedPath, []byte("{}\n"), 0o600))
 				source := parser.SourceRef{Provider: blockerAgent, Key: blockedPath, DisplayPath: blockedPath, FingerprintKey: blockedPath}
-				blocker := &directStreamingProvider{
+				blocker := &syncfixture.StreamingProvider{
 					Def: parser.AgentDef{Type: blockerAgent, FileBased: true},
 					Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 						DiscoverSources: parser.CapabilitySupported, StreamingDiscovery: parser.CapabilitySupported,
 						WatchSources: parser.CapabilitySupported, FindSource: parser.CapabilitySupported,
 					}},
-					source: &source, parseRelease: make(chan struct{}),
+					Source: &source, ParseRelease: make(chan struct{}),
 				}
 				engine := NewEngine(t.Context(), database, EngineConfig{
 					AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}, blockerAgent: {blockedRoot}},
 					Machine:   "local",
 					ProviderFactories: append(providers.Factories(),
-						directStreamingFactory{provider: blocker}),
+						syncfixture.StreamingFactory{Provider: blocker}),
 					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 						blockerAgent: parser.ProviderMigrationProviderAuthoritative,
 					},

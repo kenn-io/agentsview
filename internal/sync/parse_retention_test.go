@@ -21,6 +21,8 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -30,46 +32,6 @@ import (
 type parseRetentionFinalizerMarker struct {
 	value bool
 	_     [16]byte
-}
-
-func TestClaudeContinuationRetentionIncludesCompanion(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	paths := make([]string, 2)
-	var total int64
-	sizes := make([]int64, 2)
-	for i, parent := range []string{"first-parent", "second-parent"} {
-		path := filepath.Join(root, "project", parent, "subagents", "agent-reviewer.jsonl")
-		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-		content := testjsonl.NewSessionBuilder().
-			AddClaudeUser(fmt.Sprintf("2026-08-05T03:%02d:00Z", 40+i*2), "review").
-			AddClaudeAssistant(fmt.Sprintf("2026-08-05T03:%02d:00Z", 41+i*2), strings.Repeat("reply ", 1+i*10000)).String()
-		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-		paths[i], sizes[i] = path, int64(len(content))
-		total += sizes[i]
-	}
-	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
-		Machine:   "local",
-		AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}},
-	})
-	t.Cleanup(engine.Close)
-	for i, path := range paths {
-		result, used := engine.processProviderFile(t.Context(), parser.DiscoveredFile{
-			Path: path, Agent: parser.AgentClaude, SourceSize: sizes[i], ForceParse: true,
-		})
-		require.True(t, used)
-		require.NoError(t, result.err)
-		t.Cleanup(result.retentionLease.Release)
-		require.Len(t, result.results, 1)
-		assert.Len(t, result.results[0].Messages, 4)
-		assert.Equal(t, sizes[i], result.results[0].Session.File.Size,
-			"stored source size still describes the selected transcript")
-		assert.Equal(t, total, result.sourceBytes,
-			"pending writes must carry all parsed source bytes")
-		require.NotNil(t, result.retentionLease)
-		assert.Equal(t, int64(65536)+4*total, result.retentionLease.RetainedBytes,
-			"admission must charge both transcripts before parsing")
-	}
 }
 
 // newWarmBenchEngine builds a small already-synced Claude archive and
@@ -143,8 +105,8 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 					require.NoError(t, err)
 					runtime.SetFinalizer(sink, func(*sessionwrite.CodexStagingSink) { close(finalized) })
 					results <- syncJob{
-						staged: sink,
-						results: []parser.ParseResult{{Session: parser.ParsedSession{
+						Staged: sink,
+						Results: []parser.ParseResult{{Session: parser.ParsedSession{
 							ID: "first", Agent: parser.AgentCodex,
 						}}},
 					}
@@ -155,7 +117,7 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 					close(finalized)
 				})
 				results <- syncJob{
-					results: []parser.ParseResult{{
+					Results: []parser.ParseResult{{
 						Session: parser.ParsedSession{
 							ID: "first", Agent: parser.AgentClaude,
 							ClaudeLinearParse: &marker.value,
@@ -165,7 +127,7 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 			}()
 			for i := 1; i < batchSize; i++ {
 				results <- syncJob{
-					results: []parser.ParseResult{{
+					Results: []parser.ParseResult{{
 						Session: parser.ParsedSession{
 							ID:    fmt.Sprintf("session-%d", i),
 							Agent: parser.AgentClaude,
@@ -200,7 +162,7 @@ func TestBulkCollectorReleasesFlushedParsedBatch(t *testing.T) {
 			}, 2*time.Second, 10*time.Millisecond,
 				"flushed parsed batch remained live while the collector awaited more results")
 
-			results <- syncJob{err: errors.New("finish")}
+			results <- syncJob{Err: errors.New("finish")}
 			close(results)
 			select {
 			case <-done:
@@ -271,8 +233,8 @@ func TestCollectAndBatchFlushesOnByteCap(t *testing.T) {
 	for i := range 2 {
 		results <- syncJob{
 			path:        fmt.Sprintf("/sessions/large-%d.jsonl", i),
-			sourceBytes: sessionwrite.ParseBatchBytesLimit,
-			results: []parser.ParseResult{{
+			SourceBytes: sessionwrite.ParseBatchBytesLimit,
+			Results: []parser.ParseResult{{
 				Session: parser.ParsedSession{
 					ID:    fmt.Sprintf("byte-cap-%d", i),
 					Agent: parser.AgentClaude,
@@ -314,7 +276,7 @@ func TestCollectAndBatchRetainsParseLeaseThroughWrite(t *testing.T) {
 		results <- syncJob{
 			path:           "/sessions/one.jsonl",
 			retentionLease: lease,
-			results: []parser.ParseResult{{
+			Results: []parser.ParseResult{{
 				Session: parser.ParsedSession{ID: "one", Agent: parser.AgentClaude},
 			}},
 		}
@@ -402,7 +364,7 @@ func TestArchiveCollectorReleasesParseLeaseBeforeWrite(t *testing.T) {
 				results <- syncJob{
 					path:           "/sessions/one.jsonl",
 					retentionLease: lease,
-					results: []parser.ParseResult{{
+					Results: []parser.ParseResult{{
 						Session: parser.ParsedSession{
 							ID: "one", Agent: parser.AgentClaude,
 						},
@@ -486,7 +448,7 @@ func TestBulkCollectorBoundsPendingParsedBytesBetweenWrites(t *testing.T) {
 		results <- syncJob{
 			path:           fmt.Sprintf("/sessions/%d.jsonl", i),
 			retentionLease: lease,
-			results: []parser.ParseResult{{Session: parser.ParsedSession{
+			Results: []parser.ParseResult{{Session: parser.ParsedSession{
 				ID: fmt.Sprintf("session-%d", i), Agent: parser.AgentClaude,
 			}}},
 		}
@@ -578,7 +540,7 @@ func TestCollectAndBatchReportsFinalizingOnlyBeforeBulkTerminalFlush(t *testing.
 				for i := range tt.jobs {
 					results <- syncJob{
 						path: fmt.Sprintf("/sessions/%03d.jsonl", i),
-						results: []parser.ParseResult{{Session: parser.ParsedSession{
+						Results: []parser.ParseResult{{Session: parser.ParsedSession{
 							ID: fmt.Sprintf("session-%03d", i), Agent: parser.AgentClaude,
 						}}},
 					}
@@ -648,7 +610,7 @@ func TestCollectAndBatchReportsOrderedBulkFinalization(t *testing.T) {
 		results := make(chan syncJob, 1)
 		results <- syncJob{
 			path: "/sessions/one.jsonl", retentionLease: lease,
-			results: []parser.ParseResult{{Session: parser.ParsedSession{
+			Results: []parser.ParseResult{{Session: parser.ParsedSession{
 				ID: "one", Agent: parser.AgentClaude,
 			}}},
 		}
@@ -717,14 +679,14 @@ func TestCollectAndBatchDiscardsPendingResultAfterCancellation(t *testing.T) {
 
 	results := make(chan syncJob, 2)
 	results <- syncJob{
-		results: []parser.ParseResult{{
+		Results: []parser.ParseResult{{
 			Session: parser.ParsedSession{ID: "one", Agent: parser.AgentClaude},
 		}},
 		path:           "/sessions/one.jsonl",
 		retentionLease: lease,
 	}
 	results <- syncJob{
-		results: []parser.ParseResult{{
+		Results: []parser.ParseResult{{
 			Session: parser.ParsedSession{ID: "two", Agent: parser.AgentClaude},
 		}},
 		path: "/sessions/two.jsonl",
@@ -799,7 +761,7 @@ func TestCollectAndBatchPromotesClaudeSourceAfterShutdownCancellation(t *testing
 	}
 	results := make(chan syncJob, 1)
 	results <- syncJob{
-		results: []parser.ParseResult{
+		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{ID: "root", Agent: parser.AgentClaude}},
 			{Session: parser.ParsedSession{ID: "fork", Agent: parser.AgentClaude}},
 		},
@@ -840,7 +802,7 @@ func TestCollectAndBatchKeepsFanoutUnderOneLeaseUntilOneWrite(t *testing.T) {
 		results <- syncJob{
 			path:           "/sessions/data.sqlite3",
 			retentionLease: lease,
-			results:        parsed,
+			Results:        parsed,
 		}
 		close(results)
 
@@ -873,9 +835,9 @@ func TestStartWorkersKeepsBulkBatchingIndependentOfParseAdmission(t *testing.T) 
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				const agent parser.AgentType = "retention-test"
-				provider := &directStreamingProvider{
+				provider := &syncfixture.StreamingProvider{
 					Def: parser.AgentDef{Type: agent},
-					parseOutcome: parser.ParseOutcome{
+					ParseOutcome: parser.ParseOutcome{
 						Results: []parser.ParseResultOutcome{{
 							Result: parser.ParseResult{Session: parser.ParsedSession{
 								ID: "retention-test:session", Agent: agent,
@@ -887,7 +849,7 @@ func TestStartWorkersKeepsBulkBatchingIndependentOfParseAdmission(t *testing.T) 
 				engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 					Machine: "local",
 					ProviderFactories: []parser.ProviderFactory{
-						directStreamingFactory{provider},
+						syncfixture.StreamingFactory{Provider: provider},
 					},
 					ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 						agent: parser.ProviderMigrationProviderAuthoritative,
@@ -945,9 +907,9 @@ func TestStartWorkersCancellationReleasesAdmissionWaiters(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const agent parser.AgentType = "retention-cancel-test"
-		provider := &directStreamingProvider{
+		provider := &syncfixture.StreamingProvider{
 			Def: parser.AgentDef{Type: agent},
-			parseOutcome: parser.ParseOutcome{
+			ParseOutcome: parser.ParseOutcome{
 				Results: []parser.ParseResultOutcome{{
 					Result: parser.ParseResult{Session: parser.ParsedSession{
 						ID: "retention-cancel-test:session", Agent: agent,
@@ -958,7 +920,7 @@ func TestStartWorkersCancellationReleasesAdmissionWaiters(t *testing.T) {
 		}
 		engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{
 			Machine:           "local",
-			ProviderFactories: []parser.ProviderFactory{directStreamingFactory{provider}},
+			ProviderFactories: []parser.ProviderFactory{syncfixture.StreamingFactory{Provider: provider}},
 			ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 				agent: parser.ProviderMigrationProviderAuthoritative,
 			},
@@ -996,7 +958,7 @@ func TestStartWorkersCancellationReleasesAdmissionWaiters(t *testing.T) {
 
 		for range files {
 			job := <-results
-			require.ErrorIs(t, job.err, context.Canceled)
+			require.ErrorIs(t, job.Err, context.Canceled)
 			job.releaseRetention()
 		}
 		holder.Release()
@@ -1024,15 +986,15 @@ func newSQLiteContainerMemberFixture(
 	t.Cleanup(engine.Close)
 
 	files := make([]parser.DiscoveredFile, members)
-	engine.beginStreamingSQLiteContainerPass(nil)
+	engine.files.BeginStreamingSQLiteContainerPass(nil)
 	for i := range files {
 		files[i] = parser.DiscoveredFile{
 			Path:  parser.VirtualSourcePath(dbPath, fmt.Sprintf("ses-%03d", i)),
 			Agent: parser.AgentMiMoCode,
 		}
-		engine.noteSQLiteContainerDiscovery(files[i])
+		engine.files.NoteSQLiteContainerDiscovery(files[i])
 	}
-	engine.finishStreamingSQLiteContainerDiscovery()
+	engine.files.FinishStreamingSQLiteContainerDiscovery()
 	return engine, files, dbPath
 }
 
@@ -1047,7 +1009,7 @@ func TestBulkAdmissionAdmitsWorkerPoolForSQLiteContainerMembers(t *testing.T) {
 		admitted := 0
 		for i := range sessionwrite.MaxWorkers {
 			lease, err := budget.Acquire(
-				ctx, engine.parseRetentionSourceBytes(files[i]),
+				ctx, engine.files.ParseRetentionSourceBytes(files[i]),
 			)
 			if err != nil {
 				break
@@ -1064,12 +1026,12 @@ func TestParseRetentionChargesContainerMemberItsShare(t *testing.T) {
 	t.Parallel()
 	engine, files, _ := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 
-	assert.Equal(t, int64(1048576), engine.parseRetentionSourceBytes(files[0]),
+	assert.Equal(t, int64(1048576), engine.files.ParseRetentionSourceBytes(files[0]),
 		"a member must be charged its share of the container, not the whole file")
 
 	var total int64
 	for _, file := range files {
-		total += engine.parseRetentionSourceBytes(file)
+		total += engine.files.ParseRetentionSourceBytes(file)
 	}
 	assert.Equal(t, int64(67108864), total,
 		"member shares must sum back to the container they partition")
@@ -1083,7 +1045,7 @@ func TestParseRetentionFloorsContainerMemberShareAboveZero(t *testing.T) {
 	// so pin it with a fixture the share test's 64 MiB container cannot reach.
 	engine, files, _ := newSQLiteContainerMemberFixture(t, 32, 64)
 
-	charged := engine.parseRetentionSourceBytes(files[0])
+	charged := engine.files.ParseRetentionSourceBytes(files[0])
 	assert.Equal(t, int64(1), charged,
 		"a member share must floor at one byte, never divide to zero")
 
@@ -1110,7 +1072,7 @@ func TestParseRetentionKeepsDaemonScavengeForLargeNonMembers(t *testing.T) {
 	// non-member source must still mark a scavenge.
 	engine, files, dbPath := newSQLiteContainerMemberFixture(t, 64<<20, 64)
 
-	memberBytes := engine.parseRetentionSourceBytes(files[0])
+	memberBytes := engine.files.ParseRetentionSourceBytes(files[0])
 	assert.Less(t, memberBytes, sessionwrite.ParseRetentionScavengeThreshold,
 		"a member share below the threshold is what narrows daemon scavenging")
 
@@ -1123,7 +1085,7 @@ func TestParseRetentionKeepsDaemonScavengeForLargeNonMembers(t *testing.T) {
 
 	daemon := sessionwrite.NewParseRetentionBudget(sessionwrite.DefaultParseRetentionBytes)
 	daemon.Scavenge = func() {}
-	lease, err := daemon.Acquire(t.Context(), engine.parseRetentionSourceBytes(plain))
+	lease, err := daemon.Acquire(t.Context(), engine.files.ParseRetentionSourceBytes(plain))
 	require.NoError(t, err)
 	defer lease.Release()
 	assert.True(t, daemon.ScavengePending.Load(),
@@ -1140,7 +1102,7 @@ func TestParseRetentionKeepsWholeFileSourceExclusive(t *testing.T) {
 	require.NoError(t, handle.Close())
 	plain := parser.DiscoveredFile{Path: plainPath, Agent: parser.AgentClaude}
 
-	sourceBytes := engine.parseRetentionSourceBytes(plain)
+	sourceBytes := engine.files.ParseRetentionSourceBytes(plain)
 	assert.Equal(t, int64(67108864), sourceBytes,
 		"a plain source must keep its whole-file size")
 
@@ -1169,7 +1131,7 @@ func TestParseRetentionIgnoresNonFamilyVirtualPath(t *testing.T) {
 	require.NoError(t, handle.Truncate(67108864)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 
-	assert.Equal(t, int64(67108864), engine.parseRetentionSourceBytes(
+	assert.Equal(t, int64(67108864), engine.files.ParseRetentionSourceBytes(
 		parser.DiscoveredFile{
 			Path:  parser.VirtualSourcePath(otherPath, "ses-1"),
 			Agent: parser.AgentMiMoCode,
@@ -1186,7 +1148,7 @@ func TestParseRetentionKeepsCodexSourceBytesForStagingThreshold(t *testing.T) {
 	require.NoError(t, handle.Truncate(67108864)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
 	require.NoError(t, handle.Close())
 
-	assert.Equal(t, int64(67108864), engine.parseRetentionSourceBytes(
+	assert.Equal(t, int64(67108864), engine.files.ParseRetentionSourceBytes(
 		parser.DiscoveredFile{Path: codexPath, Agent: parser.AgentCodex}),
 		"the Codex staging threshold input must keep the whole-file size")
 }
@@ -1200,7 +1162,7 @@ func TestParseRetentionChargesPromotedStorageShadowWholeSize(t *testing.T) {
 	promoted := files[0]
 	promoted.ProviderSource = &parser.SourceRef{DisplayPath: storagePath}
 
-	assert.Equal(t, int64(4096), engine.parseRetentionSourceBytes(promoted),
+	assert.Equal(t, int64(4096), engine.files.ParseRetentionSourceBytes(promoted),
 		"a member promoted to its storage shadow is charged the shadow, not a container share")
 }
 
@@ -1294,23 +1256,23 @@ func TestProcessProviderFileUsesResolvedSourceAfterStaleMetadataDiscard(t *testi
 	before := parser.SQLiteContainerState{
 		DBInode: 1, DBDevice: 2, DBChangeCounter: 3,
 	}
-	engine.beginStreamingSQLiteContainerPass(map[string]parser.SQLiteContainerState{
+	engine.files.BeginStreamingSQLiteContainerPass(map[string]parser.SQLiteContainerState{
 		dbPath: before,
 	})
-	engine.noteSQLiteContainerDiscovery(parser.DiscoveredFile{
+	engine.files.NoteSQLiteContainerDiscovery(parser.DiscoveredFile{
 		Agent: parser.AgentMiMoCode,
 		Path:  virtualPath,
 	})
 	for i := range 63 {
-		engine.noteSQLiteContainerDiscovery(parser.DiscoveredFile{
+		engine.files.NoteSQLiteContainerDiscovery(parser.DiscoveredFile{
 			Agent: parser.AgentMiMoCode,
 			Path:  parser.VirtualSourcePath(dbPath, fmt.Sprintf("sibling-%02d", i)),
 		})
 	}
 
-	origStat := statSQLiteContainerState
-	t.Cleanup(func() { statSQLiteContainerState = origStat })
-	statSQLiteContainerState = func(path string) (parser.SQLiteContainerState, bool) {
+	origStat := sourcefile.StatSQLiteContainerState
+	t.Cleanup(func() { sourcefile.StatSQLiteContainerState = origStat })
+	sourcefile.StatSQLiteContainerState = func(path string) (parser.SQLiteContainerState, bool) {
 		if path == dbPath {
 			changed := before
 			changed.DBChangeCounter++
@@ -1327,15 +1289,15 @@ func TestProcessProviderFileUsesResolvedSourceAfterStaleMetadataDiscard(t *testi
 	}})
 	job, ok := <-results
 	require.True(t, ok)
-	require.NoError(t, job.err)
-	assert.Equal(t, int64(64<<20), job.sourceBytes,
+	require.NoError(t, job.Err)
+	assert.Equal(t, int64(64<<20), job.SourceBytes,
 		"a source resolved after stale metadata discard must size from the resolved path")
 	assert.Equal(t, shadowPath, job.containerResultPath(),
 		"container completion must use the resolved source path")
-	engine.noteSQLiteContainerResult(job.containerResultPath(), true)
-	engine.containerMu.Lock()
-	completed := engine.containerPass.completed[dbPath]
-	engine.containerMu.Unlock()
+	engine.files.NoteSQLiteContainerResult(job.containerResultPath(), true)
+	engine.files.ContainerMu.Lock()
+	completed := engine.files.ContainerPass.Completed[dbPath]
+	engine.files.ContainerMu.Unlock()
 	assert.Zero(t, completed,
 		"a storage shadow must not count as a completed SQLite member")
 	job.releaseAll()
@@ -1370,30 +1332,10 @@ func TestRehydrateStorageShadowRemovesSQLiteMembership(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, rehydrated, 1)
-	assert.Equal(t, 63, engine.sqliteContainerDiscoveredMembers(files[0]),
+	assert.Equal(t, 63, engine.files.SqliteContainerDiscoveredMembers(files[0]),
 		"a storage-promoted candidate must leave the remaining SQLite member count")
-	assert.Equal(t, int64(64<<20), engine.parseRetentionSourceBytes(rehydrated[0]),
+	assert.Equal(t, int64(64<<20), engine.files.ParseRetentionSourceBytes(rehydrated[0]),
 		"a storage-promoted candidate must keep its resolved file size")
-}
-
-func TestParseRetentionFallsBackToContainerSizeWithoutPass(t *testing.T) {
-	t.Parallel()
-	dbPath := filepath.Join(t.TempDir(), "mimocode.db")
-	handle, err := os.Create(dbPath)
-	require.NoError(t, err)
-	require.NoError(t, handle.Truncate(67108864)) //nolint:kennlint // benchtest: sparse file at the large-source threshold
-	require.NoError(t, handle.Close())
-
-	engine := NewEngine(t.Context(), openTestDB(t), EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-	require.Nil(t, engine.containerPass)
-
-	assert.Equal(t, int64(67108864), engine.parseRetentionSourceBytes(
-		parser.DiscoveredFile{
-			Path:  parser.VirtualSourcePath(dbPath, "ses-001"),
-			Agent: parser.AgentMiMoCode,
-		}),
-		"a pass tracking no membership must keep the whole-container size")
 }
 
 func TestCollectAndBatchFlushesUnderestimatedParsedPayload(t *testing.T) {
@@ -1422,9 +1364,9 @@ func TestCollectAndBatchFlushesUnderestimatedParsedPayload(t *testing.T) {
 		results <- syncJob{
 			agent:          parser.AgentClaude,
 			path:           fmt.Sprintf("/sessions/s-%d.jsonl", i),
-			sourceBytes:    1024,
+			SourceBytes:    1024,
 			retentionLease: lease,
-			results: []parser.ParseResult{{
+			Results: []parser.ParseResult{{
 				Session: parser.ParsedSession{ID: fmt.Sprintf("s-%d", i), Agent: parser.AgentClaude},
 				Messages: []parser.ParsedMessage{{
 					Role:        parser.RoleUser,
@@ -1443,97 +1385,6 @@ func TestCollectAndBatchFlushesUnderestimatedParsedPayload(t *testing.T) {
 		"underestimated sources with large parsed payloads must flush before accumulating in pending: %v", batchSizes)
 	for _, n := range batchSizes {
 		assert.LessOrEqual(t, n, 2, "each flushed batch must stay within pending payload budget")
-	}
-}
-
-func TestWriteBatchBulkBoundsRestoredPersistedToolResults(t *testing.T) {
-	database := openTestDB(t)
-	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
-	t.Cleanup(engine.Close)
-
-	prevPending := sessionwrite.BulkPendingRetentionBytes
-	sessionwrite.BulkPendingRetentionBytes = 2 << 20 // writeBatchBytesLimit = 1 MiB
-	t.Cleanup(func() { sessionwrite.BulkPendingRetentionBytes = prevPending })
-	budget := sessionwrite.NewBulkParseRetentionBudget(4 << 20)
-	engine.bulkRetentionBudget = budget
-	engine.writer.ActiveRetention.Store(budget)
-
-	const sessionCount = 4
-	restoredText := strings.Repeat("archived tool output line\n", 22000) // ~572 KiB per session
-	ts := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-
-	batch := make([]sessionwrite.PendingWrite, 0, sessionCount)
-	for i := range sessionCount {
-		sid := fmt.Sprintf("restored-%d", i)
-		path := filepath.Join(t.TempDir(), sid+".jsonl")
-		require.NoError(t, database.UpsertSession(t.Context(), db.Session{
-			ID: sid, Project: "proj", Machine: "local", Agent: string(parser.AgentClaude),
-			FilePath: new(path), MessageCount: 2,
-		}))
-		require.NoError(t, database.InsertMessages(t.Context(), []db.Message{
-			{
-				SessionID: sid, Ordinal: 0, Role: "assistant", Content: "[Bash]", HasToolUse: true,
-				Timestamp: ts.Format(time.RFC3339Nano),
-				ToolCalls: []db.ToolCall{{
-					ToolUseID:           "toolu_1",
-					ToolName:            "Bash",
-					Category:            "Bash",
-					ResultContent:       restoredText,
-					ResultContentLength: len(restoredText),
-					ResultEvents: []db.ToolResultEvent{{
-						ToolUseID:           "toolu_1",
-						Source:              "tool_result",
-						Content:             restoredText,
-						ContentLength:       len(restoredText),
-						EventIndex:          0,
-						Timestamp:           ts.Add(time.Second).Format(time.RFC3339Nano),
-						SummaryParticipates: new(true),
-					}},
-				}},
-			},
-			{
-				SessionID: sid, Ordinal: 1, Role: "user", Content: "",
-				Timestamp: ts.Add(time.Second).Format(time.RFC3339Nano),
-			},
-		}))
-		batch = append(batch, sessionwrite.PendingWrite{
-			Sess: parser.ParsedSession{
-				ID: sid, Project: "proj", Machine: "local", Agent: parser.AgentClaude,
-				File: parser.FileInfo{Path: path, Size: 512, Mtime: ts.UnixNano()},
-			},
-			Msgs: []parser.ParsedMessage{
-				{
-					Ordinal: 0, Role: parser.RoleAssistant, Content: "[Bash]", HasToolUse: true, Timestamp: ts,
-					ToolCalls: []parser.ParsedToolCall{{ToolUseID: "toolu_1", ToolName: "Bash", Category: "Bash"}},
-				},
-				{
-					Ordinal: 1, Role: parser.RoleUser, Timestamp: ts.Add(time.Second),
-					ToolResults: []parser.ParsedToolResult{{
-						ToolUseID:                 "toolu_1",
-						Source:                    "tool_result",
-						ContentRaw:                `"<persisted-output>placeholder</persisted-output>"`,
-						ContentLength:             len("<persisted-output>placeholder</persisted-output>"),
-						PersistedOutputUnresolved: true,
-					}},
-				},
-			},
-			ForceReplace: true,
-		})
-	}
-
-	outcome := engine.writer.WriteBatchBulkWithOutcomeContext(t.Context(), batch, true)
-	require.NoError(t, outcome.Err)
-	assert.Equal(t, sessionCount, outcome.WrittenSessions)
-	assert.Zero(t, outcome.FailedSessions)
-	assert.GreaterOrEqual(t, engine.writer.PhaseStats.Batches.Load(), int64(2),
-		"restored persisted tool results must flush in bounded chunks instead of one huge batch")
-
-	for i := range sessionCount {
-		msgs, err := database.GetAllMessages(t.Context(), fmt.Sprintf("restored-%d", i))
-		require.NoError(t, err)
-		require.Len(t, msgs, 1)
-		require.Len(t, msgs[0].ToolCalls, 1)
-		assert.Equal(t, restoredText, msgs[0].ToolCalls[0].ResultContent)
 	}
 }
 
@@ -1563,7 +1414,7 @@ func TestBulkSyncLogsPeriodicProgress(t *testing.T) {
 		results <- syncJob{
 			agent: parser.AgentClaude,
 			path:  fmt.Sprintf("/sessions/skip-%d.jsonl", i),
-			skip:  true,
+			Skip:  true,
 		}
 	}
 	close(results)
@@ -1582,7 +1433,7 @@ func TestBulkSyncLogsPeriodicProgress(t *testing.T) {
 	// Non-bulk watcher syncs must not emit periodic bulk progress lines.
 	logBuf.Reset()
 	single := make(chan syncJob, 1)
-	single <- syncJob{agent: parser.AgentClaude, path: "/sessions/watch.jsonl", skip: true}
+	single <- syncJob{agent: parser.AgentClaude, path: "/sessions/watch.jsonl", Skip: true}
 	close(single)
 	engine.collectAndBatchWithOptions(
 		t.Context(), single, 1, 1, nil, sessionwrite.ModeDefault,

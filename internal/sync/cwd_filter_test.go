@@ -17,13 +17,13 @@ import (
 )
 
 // exclusionGateJob builds a syncJob whose parse supersedes the
-// archived "stale" row (via excludedSessionIDs) with a replacement
+// archived "stale" row (via ExcludedSessionIDs) with a replacement
 // session recorded at the given cwd.
 func exclusionGateJob(cwd string) syncJob {
 	return syncJob{
 		path:               "/src/session.jsonl",
-		excludedSessionIDs: []string{"stale"},
-		results: []parser.ParseResult{
+		ExcludedSessionIDs: []string{"stale"},
+		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{
 				ID:      "replacement",
 				Agent:   parser.AgentClaude,
@@ -114,7 +114,7 @@ func TestCollectAndBatchKeepsAllowedSourceSiblingCurrent(t *testing.T) {
 	results <- syncJob{
 		agent: parser.AgentCowork,
 		path:  "/src/shared.jsonl",
-		results: []parser.ParseResult{
+		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{
 				ID: "cowork:allowed", Agent: parser.AgentCowork,
 				Machine: "local", Project: "proj", Cwd: "/allowed/repo",
@@ -167,7 +167,7 @@ func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 			agent:   parser.AgentClaude,
 			path:    path,
 			machine: "local",
-			results: []parser.ParseResult{
+			Results: []parser.ParseResult{
 				{Session: parser.ParsedSession{
 					ID: "replacement-allowed", Agent: parser.AgentClaude,
 					Machine: "local", Project: "proj", Cwd: "/allowed/new",
@@ -179,7 +179,7 @@ func TestCollectAndBatchBaselinesAllowedMissingMemberForMixedCwdSource(
 					File: parser.FileInfo{Path: path},
 				}},
 			},
-			sourceMissingMembers: []sessionwrite.SourceMissingMember{{
+			SourceMissingMembers: []sessionwrite.SourceMissingMember{{
 				SessionID: "stale-allowed",
 				FilePath:  path,
 				Machine:   "local",
@@ -243,12 +243,12 @@ func TestCollectAndBatchCancellationRevokesRejectedMissingMemberBaseline(
 	results := make(chan syncJob, 2)
 	results <- syncJob{
 		agent: parser.AgentClaude, path: path, machine: "local",
-		sourceMissingMembers: []sessionwrite.SourceMissingMember{
+		SourceMissingMembers: []sessionwrite.SourceMissingMember{
 			{SessionID: allowedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 			{SessionID: rejectedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 		},
 	}
-	results <- syncJob{err: context.Canceled}
+	results <- syncJob{Err: context.Canceled}
 	close(results)
 
 	stats := engine.collectAndBatch(
@@ -321,7 +321,7 @@ func TestCollectAndBatchFailureRevokesOnlyRejectedMissingMemberBaseline(
 	results := make(chan syncJob, 1)
 	results <- syncJob{
 		agent: parser.AgentClaude, path: path, machine: "local",
-		sourceMissingMembers: []sessionwrite.SourceMissingMember{
+		SourceMissingMembers: []sessionwrite.SourceMissingMember{
 			{SessionID: failingID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 			{SessionID: rejectedID, Machine: "local", FilePath: path, Agent: parser.AgentClaude},
 		},

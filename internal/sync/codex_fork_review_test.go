@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -103,7 +104,7 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 					if tc.shortened {
 						ordinal = 1
 					}
-					assert.Contains(t, storedRepositoryTouches(t, d, "codex:"+forkReviewChild)[ordinal], "example.com/app")
+					assert.Contains(t, syncfixture.StoredRepositoryTouches(t, d, "codex:"+forkReviewChild)[ordinal], "example.com/app")
 				}
 				if tc.name == "full to usage shortened tracked" {
 					date := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
@@ -145,7 +146,7 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, usage)
 				assert.Equal(t, 5, usage.TotalOutputTokens)
-				assert.Contains(t, storedRepositoryTouches(t, d, "codex:"+forkReviewChild)[1], "example.com/app")
+				assert.Contains(t, syncfixture.StoredRepositoryTouches(t, d, "codex:"+forkReviewChild)[1], "example.com/app")
 			})
 		}
 	})

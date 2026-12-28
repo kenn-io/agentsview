@@ -2040,7 +2040,7 @@ func TestParseDiffPresenceSweepKeepsMixedProviderRetryCoverage(t *testing.T) {
 	}
 	job := syncJob{
 		path: sourcePath,
-		results: []parser.ParseResult{
+		Results: []parser.ParseResult{
 			{Session: parser.ParsedSession{
 				ID:      current.ID,
 				Agent:   parser.AgentClaude,
@@ -2060,11 +2060,11 @@ func TestParseDiffPresenceSweepKeepsMixedProviderRetryCoverage(t *testing.T) {
 				},
 			}},
 		},
-		retrySessionIDs: map[string]bool{
+		RetrySessionIDs: map[string]bool{
 			retry.ID: true,
 		},
 	}
-	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
@@ -2118,9 +2118,9 @@ func TestParseDiffPresenceSweepSkipsIncompleteProviderResults(t *testing.T) {
 	}
 	job := syncJob{
 		path:                  sourcePath,
-		suppressPresenceSweep: true,
+		SuppressPresenceSweep: true,
 	}
-	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
@@ -2176,9 +2176,9 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSource(t *testing.T) {
 	}
 	job := syncJob{
 		path: firstPath,
-		err:  errors.New("bad virtual session"),
+		Err:  errors.New("bad virtual session"),
 	}
-	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
@@ -2238,9 +2238,9 @@ func TestParseDiffProviderVirtualSQLiteErrorUsesExactSourceOpenClaw(
 	}
 	job := syncJob{
 		path: firstPath,
-		err:  errors.New("bad OpenClaw virtual session"),
+		Err:  errors.New("bad OpenClaw virtual session"),
 	}
-	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string
@@ -2297,7 +2297,7 @@ func TestParseDiffProviderVirtualSQLitePresenceUsesExactSource(t *testing.T) {
 		parseDiffSourceKey(parser.AgentOpenCode, secondPath): {second},
 	}
 	job := syncJob{path: firstPath}
-	engine := &Engine{writer: sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}}
+	engine := bareEngine(&Engine{writer: &sessionwrite.Writer{DB: dbtest.OpenTestDB(t)}})
 	report := &ParseDiffReport{FieldCounts: map[string]int{}}
 	visited := map[string]bool{}
 	var presencePaths []string

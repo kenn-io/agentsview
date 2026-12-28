@@ -301,10 +301,10 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 	database := openTestDB(t)
 	path := writeAiderHistory(t)
 	file := parser.DiscoveredFile{Agent: parser.AgentAider, Path: path}
-	before := newAiderProviderTestEngine(database, path, false).processFile(t.Context(), file)
-	require.NoError(t, before.err)
-	require.Len(t, before.results, 2)
-	persistAiderProviderResults(t, database, before.results, func(i int, session *db.Session, version *int) {
+	before := newAiderProviderTestEngine(database, path, false).files.Process(t.Context(), file)
+	require.NoError(t, before.Err)
+	require.Len(t, before.Results, 2)
+	persistAiderProviderResults(t, database, before.Results, func(i int, session *db.Session, version *int) {
 		*version = 270
 		session.StartedAt = sessionwrite.StrPtr([]string{"2026-06-09T14:01:00Z", "2026-06-09T15:30:00Z"}[i])
 		session.EndedAt = session.StartedAt
@@ -317,7 +317,7 @@ func TestAiderLocalTimeUpgradeReparsesUnchangedHistory(t *testing.T) {
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
 	want := []string{"2026-06-09T05:01:00Z", "2026-06-09T06:30:00Z"}
-	for i, run := range before.results {
+	for i, run := range before.Results {
 		after, err := database.GetSessionFull(t.Context(), run.Session.ID)
 		require.NoError(t, err)
 		require.NotNil(t, after)

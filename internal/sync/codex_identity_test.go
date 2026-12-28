@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -30,7 +31,7 @@ func writeCodexIdentityRollouts(t *testing.T) (root, pathA, pathB string) {
 	root = t.TempDir()
 	const ts = "2025-10-20T19:00:00Z"
 	metaA := testjsonl.CodexSessionMetaJSON(identityThreadA, "/work/project-a", "codex_cli_rs", ts)
-	pathA = writeCodexRollout(t, root, "01", "rollout-2025-10-20T12-00-00-"+identityThreadA+".jsonl", testjsonl.JoinJSONL(
+	pathA = syncfixture.WriteCodexRollout(t, root, "01", "rollout-2025-10-20T12-00-00-"+identityThreadA+".jsonl", testjsonl.JoinJSONL(
 		metaA,
 		testjsonl.CodexMsgJSON("user", "first question", ts),
 		testjsonl.CodexMsgJSON("assistant", "first answer", ts),
@@ -43,7 +44,7 @@ func writeCodexIdentityRollouts(t *testing.T) (root, pathA, pathB string) {
 		testjsonl.CodexMsgJSON("user", "fifth question", ts),
 		testjsonl.CodexMsgJSON("assistant", "fifth answer", ts),
 	))
-	pathB = writeCodexRollout(t, root, "01", "rollout-2025-10-20T12-09-52-"+identityThreadB+".jsonl", testjsonl.JoinJSONL(
+	pathB = syncfixture.WriteCodexRollout(t, root, "01", "rollout-2025-10-20T12-09-52-"+identityThreadB+".jsonl", testjsonl.JoinJSONL(
 		testjsonl.CodexSessionMetaJSON(identityThreadB, "/work/project-b", "codex_cli_rs", ts),
 		metaA,
 		testjsonl.CodexMsgJSON("user", "other question", ts),
@@ -113,7 +114,7 @@ func TestCodexThreadIdentityUpgradePreservesTranscriptMetadata(t *testing.T) {
 						require.NoError(t, os.Rename(storedPath, pathB))
 						dirs = append(dirs, filepath.Dir(pathB))
 					case "chain":
-						pathC = writeCodexRollout(t, root, "01", "rollout-2025-10-20T12-10-00-"+threadC+".jsonl", testjsonl.JoinJSONL(
+						pathC = syncfixture.WriteCodexRollout(t, root, "01", "rollout-2025-10-20T12-10-00-"+threadC+".jsonl", testjsonl.JoinJSONL(
 							testjsonl.CodexSessionMetaJSON(threadC, "/work/project-c", "codex_cli_rs", ts),
 							testjsonl.CodexSessionMetaJSON(identityThreadB, "/work/project-b", "codex_cli_rs", ts),
 							testjsonl.CodexMsgJSON("user", "third thread", ts),

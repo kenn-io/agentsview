@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // TestClaudeForcedReparseKeepsArchivedToolResultAfterSidecarDeleted covers a
@@ -37,9 +38,9 @@ func TestClaudeForcedReparseKeepsArchivedToolResultAfterSidecarDeleted(
 		`{"type":"user","timestamp":"2024-01-01T00:00:00Z","uuid":"u1","message":{"content":"run it"}}`,
 		`{"type":"assistant","timestamp":"2024-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"make logs"}}]}}`,
 		`{"type":"user","timestamp":"2024-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"toolu_1","content":` +
-			mustSyncJSONString(t, placeholder) +
+			syncfixture.JSONString(t, placeholder) +
 			`}]},"toolUseResult":{"persistedOutputPath":` +
-			mustSyncJSONString(t, sidecarPath) + `}}`,
+			syncfixture.JSONString(t, sidecarPath) + `}}`,
 	}, "\n") + "\n"
 	require.NoError(t, os.WriteFile(sessionPath, []byte(content), 0o644))
 
