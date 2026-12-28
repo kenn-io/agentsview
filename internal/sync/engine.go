@@ -13459,7 +13459,8 @@ func (e *Engine) reconcileProviderHistoryContext(
 		ArchiveContent:          e.db.ArchiveContent(),
 	}
 	var prior *ingest.PriorSession
-	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) {
+	if candidate.Parsed.Session.KeepStoredGroupKey || ingest.IsEmptiedTranscript(candidate) ||
+		agent == parser.AgentGrok || agent == parser.AgentQwenPaw {
 		store := e.historyStore()
 		stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
 		if err != nil {
@@ -13526,20 +13527,6 @@ func (e *Engine) reconcileProviderHistoryContext(
 				// transcript with the same session ID, even after the 5.x file
 				// is removed from disk.
 				return ingest.HistoryResult{Action: ingest.HistoryPreserve}, nil
-			}
-		case parser.AgentGrok, parser.AgentQwenPaw:
-			store := e.historyStore()
-			stored, err := store.GetSessionFull(ctx, candidate.Session.ID)
-			if err != nil {
-				return ingest.HistoryResult{}, err
-			}
-			if stored != nil {
-				prior = &ingest.PriorSession{
-					Session: *stored,
-					LoadMessages: func(ctx context.Context) ([]db.Message, error) {
-						return store.GetAllMessages(ctx, candidate.Session.ID)
-					},
-				}
 			}
 		case parser.AgentOpenClaw:
 			path := candidate.Parsed.Session.File.Path

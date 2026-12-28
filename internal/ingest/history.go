@@ -120,16 +120,10 @@ func ReconcileProviderHistory(
 		return mergeQwenPawHistory(ctx, candidate, prior, options)
 	}
 	if IsEmptiedTranscript(candidate) {
-		// Codebuff can report a message count without any archived rows.
-		if err := prior.loadMessages(ctx); err != nil {
-			return HistoryResult{}, err
-		}
-		if len(prior.Messages) > 0 {
-			result.Candidate.Session = prior.Session
-			result.Candidate.Messages = prior.Messages
-			result.Action = HistoryPreserve
-			result.PriorContributed = true
-			return result, ctx.Err()
+		if err := prior.loadMessages(ctx); err != nil || len(prior.Messages) > 0 {
+			result.Candidate.Session, result.Candidate.Messages = prior.Session, prior.Messages
+			result.Action, result.PriorContributed = HistoryPreserve, true
+			return result, cmp.Or(err, ctx.Err())
 		}
 	}
 	// Icodemate uses OpenCode storage for its VSCode-extension path and the
