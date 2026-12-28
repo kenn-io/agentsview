@@ -3,7 +3,6 @@ package rawsynccmd
 import (
 	"bytes"
 	"encoding/json"
-	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -127,15 +126,6 @@ func hermesDiagnosticCases() []hermesDiagnosticCase {
 	}
 }
 
-func captureLog(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(previous) })
-	return &buf
-}
-
 // Backfill and watch report a skipped Hermes root only as incomplete
 // discovery, without local paths. The discovery warning on stderr names the
 // root and what to change, while JSON output stays free of local paths.
@@ -160,7 +150,7 @@ func TestRawSyncHermesSkippedRootWarnsOnStderr(t *testing.T) {
 			require.NoError(t, err)
 			want := tc.warning(root)
 
-			logs := captureLog(t)
+			logs := clitest.CaptureLogOutput(t)
 			var output bytes.Buffer
 			err = runRawSyncBackfillAttempt(t.Context(), &output, backfill, checkpoint, spec,
 				[]parser.Provider{selected[0].Provider}, &acceptingRawSyncBackfillTransport{})
