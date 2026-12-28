@@ -2,7 +2,6 @@ package sync
 
 import (
 	"fmt"
-	"log"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync/syncfixture"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 // Archives can hold thousands of forks whose parents were deleted. A pass logs
@@ -29,16 +29,13 @@ func TestSyncLogsBoundedRetryCauses(t *testing.T) {
 		DisableFilesystemProjectDiscovery: true,
 	})
 	t.Cleanup(engine.Close)
-	var logs summaryLogBuffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
+	logs := testutil.CaptureLog(t)
 
 	stats := engine.SyncAll(t.Context(), nil)
 
 	require.Equal(t, forks, stats.Deferred)
 	var perSession, summaries []string
-	for line := range strings.Lines(logs.take()) {
+	for line := range strings.Lines(logs.Take()) {
 		switch {
 		case strings.Contains(line, "sync: session needs retry: "):
 			perSession = append(perSession, line)

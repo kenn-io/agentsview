@@ -3,7 +3,6 @@ package sync
 import (
 	"context"
 	"errors"
-	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -26,19 +25,6 @@ import (
 // positive threshold is not enough: a quick operation can measure zero
 // elapsed time where the clock is coarse, as on Windows.
 const reportEveryOperation = -time.Nanosecond
-
-func captureOperationLogs(t *testing.T) *summaryLogBuffer {
-	t.Helper()
-	output, flags := log.Writer(), log.Flags()
-	buffer := &summaryLogBuffer{}
-	log.SetOutput(buffer)
-	log.SetFlags(0)
-	t.Cleanup(func() {
-		log.SetOutput(output)
-		log.SetFlags(flags)
-	})
-	return buffer
-}
 
 func operationLogRecords(t *testing.T, output string) []map[string]string {
 	t.Helper()
@@ -92,11 +78,11 @@ func TestRecoveryDiagnosticsAccumulateAcrossPages(t *testing.T) {
 			})
 			t.Cleanup(engine.Close)
 			engine.operationDiagnostics.reportAfter = reportEveryOperation
-			logs := captureOperationLogs(t)
+			logs := testutil.CaptureLog(t)
 
 			require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(t.Context(), nil, true))
 
-			records := operationLogRecords(t, logs.take())
+			records := operationLogRecords(t, logs.Take())
 			require.NotEmpty(t, records, "recovery must log its operation and cumulative progress")
 			id := records[0]["operation"]
 			_, err := strconv.ParseUint(id, 10, 64)
@@ -145,7 +131,7 @@ func TestReconciliationDiagnosticsIncludeNativeTitleFailures(t *testing.T) {
 			require.NoError(t, engine.SyncPathsContext(t.Context(), paths))
 			require.NoError(t, os.WriteFile(store, []byte("not a database"), 0o600))
 			engine.operationDiagnostics.reportAfter = reportEveryOperation
-			logs := captureOperationLogs(t)
+			logs := testutil.CaptureLog(t)
 
 			if tc.name == "scoped" {
 				stats, _, err := engine.ReconcileWatchRootsWithStats(t.Context(), roots, false, nil)
@@ -159,7 +145,7 @@ func TestReconciliationDiagnosticsIncludeNativeTitleFailures(t *testing.T) {
 				require.Equal(t, 1, engine.LastSyncStats().Failed)
 			}
 
-			records := operationLogRecords(t, logs.take())
+			records := operationLogRecords(t, logs.Take())
 			require.NotEmpty(t, records)
 			id := records[0]["operation"]
 			assert.Equal(t, []map[string]string{
@@ -187,13 +173,13 @@ func TestWatcherDiagnosticsPreservePostSyncError(t *testing.T) {
 	})
 	t.Cleanup(engine.Close)
 	engine.operationDiagnostics.reportAfter = reportEveryOperation
-	logs := captureOperationLogs(t)
+	logs := testutil.CaptureLog(t)
 	sentinel := errors.New("post-sync work failed")
 	_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{
 		Paths: []string{filepath.Join(root, "project", ids[0]+".jsonl")},
 	}, nil, func() error { return sentinel })
 	require.ErrorIs(t, err, sentinel)
-	records := operationLogRecords(t, logs.take())
+	records := operationLogRecords(t, logs.Take())
 	require.NotEmpty(t, records)
 	id := records[0]["operation"]
 	assert.Equal(t, []map[string]string{
@@ -219,7 +205,7 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 		{name: "try lock", run: (*Engine).TryRunExclusive, wantKind: "sync.(*Engine).TryRunExclusive"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			logs := captureOperationLogs(t)
+			logs := testutil.CaptureLog(t)
 			engine := bareEngine(&Engine{})
 			entered, release := make(chan struct{}), make(chan struct{})
 			done := make(chan error, 1)
@@ -238,7 +224,7 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 			waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
 			defer waiter.finish(t.Context(), nil)
 			waiter.writeLog(t.Context(), "heartbeat", nil)
-			records := operationLogRecords(t, logs.take())
+			records := operationLogRecords(t, logs.Take())
 			require.Len(t, records, 1)
 			ownerID, err := strconv.ParseUint(records[0]["active_operation"], 10, 64)
 			require.NoError(t, err)
@@ -260,7 +246,7 @@ func TestMaintenanceLockOwnersAppearInWaitingDiagnostics(t *testing.T) {
 
 func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logs := captureOperationLogs(t)
+		logs := testutil.CaptureLog(t)
 		engine := bareEngine(&Engine{})
 		waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
 		defer waiter.finish(t.Context(), nil)
@@ -284,7 +270,7 @@ func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
 		require.NoError(t, <-done)
 		waiter.writeLog(t.Context(), "heartbeat", nil)
 
-		records := operationLogRecords(t, logs.take())
+		records := operationLogRecords(t, logs.Take())
 		require.Len(t, records, 3)
 		first, second := records[0]["active_operation"], records[1]["active_operation"]
 		require.NotEqual(t, "0", first)
@@ -297,11 +283,11 @@ func TestQueuedMaintenanceRegistersAsNewLockOwner(t *testing.T) {
 }
 
 func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
-	logs := captureOperationLogs(t)
+	logs := testutil.CaptureLog(t)
 	engine := bareEngine(&Engine{})
 	waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
 	defer waiter.finish(t.Context(), nil)
-	logs.take()
+	logs.Take()
 	require.NoError(t, engine.RunExclusive(func() error {
 		waiter.writeLog(t.Context(), "heartbeat", nil)
 		assert.False(t, engine.syncMu.TryLock())
@@ -309,7 +295,7 @@ func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 		return nil
 	}))
 	waiter.writeLog(t.Context(), "heartbeat", nil)
-	records := operationLogRecords(t, logs.take())
+	records := operationLogRecords(t, logs.Take())
 	require.NotEmpty(t, records)
 	ownerID, err := strconv.ParseUint(records[0]["active_operation"], 10, 64)
 	require.NoError(t, err)
@@ -328,24 +314,24 @@ func TestEngineLockOwnershipSurvivesFailedTryAndClearsOnRelease(t *testing.T) {
 
 func TestSyncOperationHeartbeatReportsOwnerAndStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logs := captureOperationLogs(t)
+		logs := testutil.CaptureLog(t)
 		engine := bareEngine(&Engine{})
 		owner := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "watcher"})
 		engine.syncMu.Lock()
 		owner.acquiredLock()
 		synctest.Wait()
-		logs.take()
+		logs.Take()
 
 		time.Sleep(29 * time.Second)
 		synctest.Wait()
-		assert.Empty(t, logs.take(), "short operations need no heartbeat")
+		assert.Empty(t, logs.Take(), "short operations need no heartbeat")
 
 		waiter := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "reconciliation"})
 		synctest.Wait()
-		logs.take()
+		logs.Take()
 		time.Sleep(30 * time.Second)
 		synctest.Wait()
-		records := operationLogRecords(t, logs.take())
+		records := operationLogRecords(t, logs.Take())
 		var waiting []map[string]string
 		for _, record := range records {
 			if record["kind"] == "reconciliation" {
@@ -374,10 +360,10 @@ func TestSyncOperationHeartbeatReportsOwnerAndStops(t *testing.T) {
 		waiter.pageProgress(Progress{Phase: PhaseSyncing, SessionsDone: 256})
 		waiter.beginPage()
 		waiter.pageProgress(Progress{Phase: PhaseSyncing, SessionsDone: 4})
-		logs.take()
+		logs.Take()
 		time.Sleep(30 * time.Second)
 		synctest.Wait()
-		output := logs.take()
+		output := logs.Take()
 		assert.Contains(t, output, "lock_wait=30s running=30s")
 		assert.Contains(t, output, "sources_done=260 sources_total=260")
 		assert.NotContains(t, output, "active_operation=")
@@ -385,16 +371,16 @@ func TestSyncOperationHeartbeatReportsOwnerAndStops(t *testing.T) {
 
 		waiter.finish(t.Context(), nil)
 		engine.syncMu.Unlock()
-		logs.take()
+		logs.Take()
 		time.Sleep(time.Minute)
 		synctest.Wait()
-		assert.Empty(t, logs.take(), "finished operations must stop their observers")
+		assert.Empty(t, logs.Take(), "finished operations must stop their observers")
 	})
 }
 
 func TestSyncOperationYieldPreservesOwnershipTimingAndCounters(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logs := captureOperationLogs(t)
+		logs := testutil.CaptureLog(t)
 		engine := bareEngine(&Engine{})
 		ctx := t.Context()
 		owner := engine.beginSyncOperation(ctx, syncOperationScope{kind: "grouped_reconciliation", roots: 2})
@@ -403,7 +389,7 @@ func TestSyncOperationYieldPreservesOwnershipTimingAndCounters(t *testing.T) {
 		owner.beginReconciliation()
 		owner.recordStats(SyncStats{Synced: 2})
 		synctest.Wait()
-		logs.take()
+		logs.Take()
 
 		// Yield the lock: ownership clears and the running clock stops.
 		owner.beforeYield()
@@ -411,7 +397,7 @@ func TestSyncOperationYieldPreservesOwnershipTimingAndCounters(t *testing.T) {
 		assert.Nil(t, engine.operationDiagnostics.active.Load(), "yield must clear the active operation")
 		time.Sleep(30 * time.Second)
 		synctest.Wait()
-		output := logs.take()
+		output := logs.Take()
 		records := operationLogRecords(t, output)
 		var heartbeats []map[string]string
 		for _, record := range records {
@@ -425,10 +411,10 @@ func TestSyncOperationYieldPreservesOwnershipTimingAndCounters(t *testing.T) {
 		// While the lock is yielded, a waiting operation sees no holder.
 		waiter := engine.beginSyncOperation(ctx, syncOperationScope{kind: "reconciliation"})
 		synctest.Wait()
-		logs.take()
+		logs.Take()
 		time.Sleep(30 * time.Second)
 		synctest.Wait()
-		records = operationLogRecords(t, logs.take())
+		records = operationLogRecords(t, logs.Take())
 		var waiting []map[string]string
 		for _, record := range records {
 			if record["operation"] == strconv.FormatUint(waiter.id, 10) && record["state"] == "heartbeat" {
@@ -448,7 +434,7 @@ func TestSyncOperationYieldPreservesOwnershipTimingAndCounters(t *testing.T) {
 		other.finish(ctx, nil)
 		engine.syncMu.Unlock()
 		assert.Nil(t, engine.operationDiagnostics.active.Load(), "finishing must clear the active operation")
-		logs.take()
+		logs.Take()
 
 		// Reacquiring restores ownership, and later work reported through
 		// the active operation still lands on this operation. Waiters see
@@ -457,14 +443,14 @@ func TestSyncOperationYieldPreservesOwnershipTimingAndCounters(t *testing.T) {
 		owner.afterYield()
 		assert.Same(t, owner, engine.operationDiagnostics.active.Load(), "reacquiring must restore the active operation")
 		waiter.writeLog(ctx, "heartbeat", nil)
-		records = operationLogRecords(t, logs.take())
+		records = operationLogRecords(t, logs.Take())
 		require.Len(t, records, 1)
 		assert.Equal(t, strconv.FormatUint(owner.id, 10), records[0]["active_operation"], "reacquired pass owns the lock again")
 		assert.Equal(t, "grouped_reconciliation", records[0]["active_kind"], "reacquired pass reports its own kind")
 		engine.operationDiagnostics.active.Load().recordStats(SyncStats{Synced: 3})
 		owner.finish(ctx, nil)
 		engine.syncMu.Unlock()
-		output = logs.take()
+		output = logs.Take()
 		records = operationLogRecords(t, output)
 		var finished []map[string]string
 		for _, record := range records {
@@ -496,7 +482,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 		{name: "success", wantCalled: true, wantPhase: "processing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			logs := captureOperationLogs(t)
+			logs := testutil.CaptureLog(t)
 			engine := bareEngine(&Engine{})
 			engine.operationDiagnostics.reportAfter = reportEveryOperation
 			ctx, cancel := context.WithCancel(t.Context())
@@ -511,7 +497,7 @@ func TestSyncOperationCancellationKeepsExclusiveWorkUnchanged(t *testing.T) {
 			})
 			require.ErrorIs(t, err, tc.wantError)
 			assert.Equal(t, tc.wantCalled, called)
-			records := operationLogRecords(t, logs.take())
+			records := operationLogRecords(t, logs.Take())
 			require.NotEmpty(t, records)
 			id := records[0]["operation"]
 			finished := map[string]string{
@@ -558,12 +544,12 @@ func TestRecoveryDiagnosticCountFailureDoesNotAbortSync(t *testing.T) {
 		}
 		return &diagnosticCountFailureSpool{reconciliationSpoolStore: spool}, nil
 	}
-	logs := captureOperationLogs(t)
+	logs := testutil.CaptureLog(t)
 	require.NoError(t, engine.ReconcileWatchRootsAfterLostEvents(t.Context(), nil, true))
 	session, err := database.GetSession(t.Context(), ids[0])
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assert.Contains(t, logs.take(), "sources_done=1 sources_total=0 total_known=false updated=1")
+	assert.Contains(t, logs.Take(), "sources_done=1 sources_total=0 total_known=false updated=1")
 }
 
 func TestSyncOperationQuickOperationsWriteNothing(t *testing.T) {
@@ -575,7 +561,7 @@ func TestSyncOperationQuickOperationsWriteNothing(t *testing.T) {
 		Machine:   "local",
 	})
 	t.Cleanup(engine.Close)
-	logs := captureOperationLogs(t)
+	logs := testutil.CaptureLog(t)
 	_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{
 		Paths: []string{filepath.Join(root, "project", ids[0]+".jsonl")},
 	}, nil, nil)
@@ -584,12 +570,12 @@ func TestSyncOperationQuickOperationsWriteNothing(t *testing.T) {
 	session, err := database.GetSession(t.Context(), ids[0])
 	require.NoError(t, err)
 	require.NotNil(t, session)
-	assert.Empty(t, operationLogRecords(t, logs.take()), "routine operations must not log")
+	assert.Empty(t, operationLogRecords(t, logs.Take()), "routine operations must not log")
 }
 
 func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		logs := captureOperationLogs(t)
+		logs := testutil.CaptureLog(t)
 		engine := bareEngine(&Engine{})
 		op := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})
 		op.acquiredLock()
@@ -597,7 +583,7 @@ func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
 		synctest.Wait()
 		op.finish(t.Context(), nil)
 		var states []string
-		for _, record := range operationLogRecords(t, logs.take()) {
+		for _, record := range operationLogRecords(t, logs.Take()) {
 			states = append(states, record["state"])
 		}
 		assert.Equal(t, []string{"heartbeat", "finished"}, states)
@@ -607,7 +593,7 @@ func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
 func TestHandoffLiveReportsLiveWorkToItsOwnOperation(t *testing.T) {
 	engine := bareEngine(&Engine{})
 	engine.operationDiagnostics.reportAfter = reportEveryOperation
-	logs := captureOperationLogs(t)
+	logs := testutil.CaptureLog(t)
 	pass := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})
 	engine.syncMu.Lock()
 	pass.acquiredLock()
@@ -630,7 +616,7 @@ func TestHandoffLiveReportsLiveWorkToItsOwnOperation(t *testing.T) {
 	pass.finish(t.Context(), nil)
 	engine.syncMu.Unlock()
 	updated := make(map[string]string)
-	for _, record := range operationLogRecords(t, logs.take()) {
+	for _, record := range operationLogRecords(t, logs.Take()) {
 		updated[record["kind"]] = record["updated"]
 	}
 	assert.Equal(t, map[string]string{"watcher": "7", "full_sync": "3"}, updated)
@@ -643,7 +629,7 @@ func TestHandoffLiveDrainKeepsWatcherWorkOutOfPass(t *testing.T) {
 	engine := NewEngine(t.Context(), archive, EngineConfig{AgentDirs: map[parser.AgentType][]string{parser.AgentClaude: {root}}, Machine: "local"})
 	t.Cleanup(engine.Close)
 	engine.operationDiagnostics.reportAfter = reportEveryOperation
-	logs := captureOperationLogs(t)
+	logs := testutil.CaptureLog(t)
 	sink := filewatch.NewEventSink(32, 4096)
 	done := make(chan error, 1)
 	sink.OfferFlush(&filewatch.FlushWork{Batch: filewatch.WatchBatch{Paths: []string{filepath.Join(root, "project", "drained.jsonl")}}, Done: done})
@@ -666,7 +652,7 @@ func TestHandoffLiveDrainKeepsWatcherWorkOutOfPass(t *testing.T) {
 	engine.operationDiagnostics.active.Load().recordStats(SyncStats{Synced: 1})
 	finishPass()
 
-	records := operationLogRecords(t, logs.take())
+	records := operationLogRecords(t, logs.Take())
 	require.Len(t, records, 1)
 	assert.Equal(t, "full_sync", records[0]["kind"])
 	assert.Equal(t, "3", records[0]["updated"], "the drained batch must not count toward the pass")

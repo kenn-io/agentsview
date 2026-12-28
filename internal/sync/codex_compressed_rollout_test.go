@@ -49,17 +49,6 @@ func newCompressedRolloutEngine(t *testing.T, database *db.DB, root string, cfg 
 	return e
 }
 
-func compressedRolloutTexts(t *testing.T, database *db.DB, id string) []string {
-	t.Helper()
-	messages, err := database.GetAllMessages(t.Context(), id)
-	require.NoError(t, err)
-	texts := make([]string, 0, len(messages))
-	for _, m := range messages {
-		texts = append(texts, m.Content)
-	}
-	return texts
-}
-
 // Codex compresses a rollout that has not changed for a week to
 // rollout-<ts>-<uuid>.jsonl.zst and removes the plain file, keeping the
 // file's modification time. A resumed thread is unpacked back to the plain
@@ -133,7 +122,7 @@ func TestCodexCompressedRolloutStoresSameMessagesAsPlain(t *testing.T) {
 	syncfixture.WriteCodexRollout(t, plainRoot, "01", compressedRolloutPlain, content)
 	plainDB := openTestDB(t)
 	newCompressedRolloutEngine(t, plainDB, plainRoot, EngineConfig{}).SyncAll(t.Context(), nil)
-	want := compressedRolloutTexts(t, plainDB, compressedRolloutSession)
+	want := syncfixture.MessageContents(t, plainDB, compressedRolloutSession)
 	require.Equal(t, []string{"one", "two", "three"}, want)
 
 	for _, run := range codexCompressedRuns {
@@ -143,7 +132,7 @@ func TestCodexCompressedRolloutStoresSameMessagesAsPlain(t *testing.T) {
 			database := openTestDB(t)
 			e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
 			run.run(t, e)
-			assert.Equal(t, want, compressedRolloutTexts(t, database, compressedRolloutSession))
+			assert.Equal(t, want, syncfixture.MessageContents(t, database, compressedRolloutSession))
 			assert.Equal(t, compressed, codexSessionFilePath(t, database, compressedRolloutSession))
 
 			// A cold sync has no stored fingerprint, so the engine keeps the
@@ -175,13 +164,13 @@ func TestCodexPlainRolloutWinsUntilCompressed(t *testing.T) {
 	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
 
 	e.SyncAll(t.Context(), nil)
-	require.Equal(t, []string{"one", "two"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	require.Equal(t, []string{"one", "two"}, syncfixture.MessageContents(t, database, compressedRolloutSession))
 	assert.Equal(t, plain, codexSessionFilePath(t, database, compressedRolloutSession))
 	assert.Equal(t, 1, countCodexSessions(t, database), "one rollout in two forms is one session")
 
 	require.NoError(t, os.Remove(plain))
 	e.SyncAll(t.Context(), nil)
-	assert.Equal(t, []string{"one", "two"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	assert.Equal(t, []string{"one", "two"}, syncfixture.MessageContents(t, database, compressedRolloutSession))
 	assert.Equal(t, compressed, codexSessionFilePath(t, database, compressedRolloutSession))
 	assert.Equal(t, 1, countCodexSessions(t, database))
 }
@@ -196,7 +185,7 @@ func TestCodexChangedPathPrefersPlainOverCompressed(t *testing.T) {
 	database := openTestDB(t)
 	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
 	e.SyncAll(t.Context(), nil)
-	require.Equal(t, []string{"one", "new answer"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	require.Equal(t, []string{"one", "new answer"}, syncfixture.MessageContents(t, database, compressedRolloutSession))
 
 	plan, err := e.PlanChangedPathsContext(t.Context(), []string{compressed})
 	require.NoError(t, err)
@@ -204,7 +193,7 @@ func TestCodexChangedPathPrefersPlainOverCompressed(t *testing.T) {
 	assert.Equal(t, plain, plan.Files[0].Path)
 	_, err = e.SyncChangedPathPlanContext(t.Context(), plan, nil)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"one", "new answer"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	assert.Equal(t, []string{"one", "new answer"}, syncfixture.MessageContents(t, database, compressedRolloutSession))
 	assert.Equal(t, plain, codexSessionFilePath(t, database, compressedRolloutSession))
 }
 
@@ -223,7 +212,7 @@ func TestCodexCompressionAfterSyncKeepsArchiveAndSkipsUnchangedFile(t *testing.T
 	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
 
 	e.SyncAll(t.Context(), nil)
-	require.Equal(t, []string{"one", "two", "three"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	require.Equal(t, []string{"one", "two", "three"}, syncfixture.MessageContents(t, database, compressedRolloutSession))
 
 	info, err := os.Stat(plain)
 	require.NoError(t, err)
@@ -233,13 +222,13 @@ func TestCodexCompressionAfterSyncKeepsArchiveAndSkipsUnchangedFile(t *testing.T
 
 	stats := e.SyncAll(t.Context(), nil)
 	assert.Equal(t, 1, stats.Synced, "the compressed file is parsed once")
-	assert.Equal(t, []string{"one", "two", "three"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	assert.Equal(t, []string{"one", "two", "three"}, syncfixture.MessageContents(t, database, compressedRolloutSession))
 	assert.Equal(t, compressed, codexSessionFilePath(t, database, compressedRolloutSession))
 
 	stats = e.SyncAll(t.Context(), nil)
 	assert.Equal(t, 0, stats.Synced, "an unchanged compressed file is not parsed again")
 	assert.Equal(t, 1, stats.Skipped)
-	assert.Equal(t, []string{"one", "two", "three"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	assert.Equal(t, []string{"one", "two", "three"}, syncfixture.MessageContents(t, database, compressedRolloutSession))
 }
 
 // TestCodexCompressedRolloutThatGrewAddsMessages: the compressed file holds
@@ -255,14 +244,14 @@ func TestCodexCompressedRolloutThatGrewAddsMessages(t *testing.T) {
 	e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
 
 	e.SyncAll(t.Context(), nil)
-	require.Equal(t, []string{"one", "two"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+	require.Equal(t, []string{"one", "two"}, syncfixture.MessageContents(t, database, compressedRolloutSession))
 
 	logs := syncfixture.CaptureCompressedRolloutLog(t)
 	compressed := writeCompressedCodexRollout(t, root, "01", codexCompressedName, compressedRolloutContent(one, two, three, four))
 	require.NoError(t, os.Remove(plain))
 	e.SyncAll(t.Context(), nil)
 	assert.Equal(t, []string{"one", "two", "three", "four"},
-		compressedRolloutTexts(t, database, compressedRolloutSession))
+		syncfixture.MessageContents(t, database, compressedRolloutSession))
 	assert.Contains(t, logs.String(), "full parse codex "+compressed+": compressed transcript")
 }
 
@@ -281,7 +270,7 @@ func TestCodexTruncatedCompressedRolloutKeepsArchive(t *testing.T) {
 			database := openTestDB(t)
 			e := newCompressedRolloutEngine(t, database, root, EngineConfig{})
 			e.SyncAll(t.Context(), nil)
-			require.Equal(t, []string{"one", "two", "three"}, compressedRolloutTexts(t, database, compressedRolloutSession))
+			require.Equal(t, []string{"one", "two", "three"}, syncfixture.MessageContents(t, database, compressedRolloutSession))
 
 			whole := zstdCompressString(t, content)
 			compressed := filepath.Join(filepath.Dir(plain), codexCompressedName)
@@ -290,7 +279,7 @@ func TestCodexTruncatedCompressedRolloutKeepsArchive(t *testing.T) {
 
 			logs := syncfixture.CaptureCompressedRolloutLog(t)
 			run.run(t, e)
-			assert.Equal(t, []string{"one", "two", "three"}, compressedRolloutTexts(t, database, compressedRolloutSession),
+			assert.Equal(t, []string{"one", "two", "three"}, syncfixture.MessageContents(t, database, compressedRolloutSession),
 				"a file that cannot be read must not touch the archive")
 			assert.Equal(t, plain, codexSessionFilePath(t, database, compressedRolloutSession),
 				"the path moves only when the compressed file was read")
@@ -376,11 +365,11 @@ func TestCodexDuplicatePreferenceAcrossRoots(t *testing.T) {
 			})
 			t.Cleanup(e.Close)
 			require.Zero(t, e.SyncAll(t.Context(), nil).Failed)
-			require.Equal(t, wantTexts, compressedRolloutTexts(t, database, compressedRolloutSession))
+			require.Equal(t, wantTexts, syncfixture.MessageContents(t, database, compressedRolloutSession))
 			require.Equal(t, wantPath, codexSessionFilePath(t, database, compressedRolloutSession))
 
 			require.NoError(t, e.ReconcileWatchRoots(t.Context(), roots, false))
-			assert.Equal(t, wantTexts, compressedRolloutTexts(t, database, compressedRolloutSession))
+			assert.Equal(t, wantTexts, syncfixture.MessageContents(t, database, compressedRolloutSession))
 			assert.Equal(t, wantPath, codexSessionFilePath(t, database, compressedRolloutSession))
 
 			for _, paths := range [][]string{{compressed}, {compressed, plain}, {plain, compressed}} {
@@ -390,7 +379,7 @@ func TestCodexDuplicatePreferenceAcrossRoots(t *testing.T) {
 				assert.Equal(t, wantPath, plan.Files[0].Path)
 				_, err = e.SyncChangedPathPlanContext(t.Context(), plan, nil)
 				require.NoError(t, err)
-				assert.Equal(t, wantTexts, compressedRolloutTexts(t, database, compressedRolloutSession))
+				assert.Equal(t, wantTexts, syncfixture.MessageContents(t, database, compressedRolloutSession))
 				assert.Equal(t, wantPath, codexSessionFilePath(t, database, compressedRolloutSession))
 			}
 		})
