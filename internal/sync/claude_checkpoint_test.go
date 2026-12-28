@@ -55,7 +55,9 @@ func requireClaudeCheckpointHash(t *testing.T, fx *engineFixture, path string) {
 }
 
 func TestClaudeCheckpointAppendHashesOnlyNewBytes(t *testing.T) {
-	for _, padding := range []int{10 << 10, 2 << 20} {
+	// The larger transcript exceeds the 128 KiB before the end that an append
+	// verifies again.
+	for _, padding := range []int{10 << 10, 160 << 10} {
 		t.Run(strconv.Itoa(padding), func(t *testing.T) {
 			fx := newEngineFixture(t)
 			t.Cleanup(fx.engine.Close)
