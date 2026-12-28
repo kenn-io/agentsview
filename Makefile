@@ -413,7 +413,7 @@ test-message-usage-counters: pricing-snapshot ensure-embed-dir
 # unrelated TestActiveAppendGrowth case.
 .PHONY: test-scoped-upgrade-startup
 test-scoped-upgrade-startup: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db/... ./internal/archivedb ./internal/server ./cmd/agentsview ./internal/sync ./internal/parser/... -run '^(TestScopedUpgradePrioritizesChangedCurrentDatabaseSource|TestScopedUpgradeSkipsUnchangedZCode|TestScopedUpgradeFlushesWithinScanWindow|TestScopedUpgradeRefreshesRecentFilesFirst|TestScopedUpgradeDoesNotRetryFailedDatabaseSource|TestSortDiscoveredFilesByMtime|TestDiscoveredFileWatermarkCutoffRequiresLiveCapture|TestFirstImportRefreshesWhileOlderSessionsAreWritten|TestFirstImportNewestWaveSurvivesListingFailure|TestSyncPiebaldSingleBulkAndIncremental|TestSyncPiebaldLegacySchema|TestOpenCodeSQLiteDiscoveryMtime|TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta|TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges|TestSyncWorkerStreamsSessionRefresh|TestWorkerSyncRelaysSessionRefreshBeforeCompletion|TestArchiveResyncState|TestScopedUpgradePending|TestScopedUpgradeWaitsForAuthoritativeFullPass|TestScopedUpgradePendingAllowsReadCatchup|TestScopedUpgradeDiagnosticRejectsWriterHandoff|TestScopedUpgradeSessionSyncRejectsWriterHandoff|TestScopedUpgradeFreshnessStatusAndHeader|TestScopedUpgradeQueryErrorKeepsFreshnessWarning|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageRefreshesSubagentTranscripts|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestServeLegacyImageTextAfterRestart|TestServeRestartServesSessionsBeforeStartupSync|TestServeSkipInitialSyncStillReparsesStaleArchive|TestSessionUsageResolvesMissingIDsBySyncStatus|TestSessionUsageWaitPendingFallback)$$' -count=1
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db/... ./internal/archivedb ./internal/server ./cmd/agentsview ./internal/cli/... ./internal/sync ./internal/parser/... -run '^(TestScopedUpgradePrioritizesChangedCurrentDatabaseSource|TestScopedUpgradeSkipsUnchangedZCode|TestScopedUpgradeFlushesWithinScanWindow|TestScopedUpgradeRefreshesRecentFilesFirst|TestScopedUpgradeDoesNotRetryFailedDatabaseSource|TestSortDiscoveredFilesByMtime|TestDiscoveredFileWatermarkCutoffRequiresLiveCapture|TestFirstImportRefreshesWhileOlderSessionsAreWritten|TestFirstImportNewestWaveSurvivesListingFailure|TestSyncPiebaldSingleBulkAndIncremental|TestSyncPiebaldLegacySchema|TestOpenCodeSQLiteDiscoveryMtime|TestOpenCodeProviderSQLiteFingerprintUsesDiscoveryMeta|TestZCodeFingerprintTracksDBMtimeForUsageOnlyChanges|TestSyncWorkerStreamsSessionRefresh|TestWorkerSyncRelaysSessionRefreshBeforeCompletion|TestArchiveResyncState|TestScopedUpgradePending|TestScopedUpgradeWaitsForAuthoritativeFullPass|TestScopedUpgradePendingAllowsReadCatchup|TestScopedUpgradeDiagnosticRejectsWriterHandoff|TestScopedUpgradeSessionSyncRejectsWriterHandoff|TestScopedUpgradeFreshnessStatusAndHeader|TestScopedUpgradeQueryErrorKeepsFreshnessWarning|TestLocalDailyUsageWarnsForScopedUpgrade|TestLocalSessionUsageRefreshesSubagentTranscripts|TestLocalSessionUsageStaleArchiveReturnsStoredUsage|TestServeLegacyImageTextAfterRestart|TestServeRestartServesSessionsBeforeStartupSync|TestServeSkipInitialSyncStillReparsesStaleArchive|TestSessionUsageResolvesMissingIDsBySyncStatus|TestSessionUsageWaitPendingFallback)$$' -count=1
 
 .PHONY: test-tool-substring-upgrade
 test-tool-substring-upgrade: pricing-snapshot ensure-embed-dir
@@ -426,7 +426,7 @@ test-scoped-upgrade-frontend:
 
 .PHONY: test-cursor-account-reporting
 test-cursor-account-reporting: pricing-snapshot ensure-embed-dir
-	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db/... ./internal/archivedb ./cmd/agentsview ./internal/cursorusage -run '^(TestCursorAccount|TestCursorSync|TestExportReportingCursorAccount|TestListDailyUsageUsers|TestFetchAllUsageEvents|TestListUsageEventsRejectsNonNumericUserID|TestAccountUsageAgentMigrationPreservesCursorRows|TestOpenReadOnlyDBRejectsStaleArchive)' -count=1
+	go test $(GO_TEST_P_FLAG) -tags "fts5" ./internal/db/... ./internal/archivedb ./cmd/agentsview ./internal/cli/... ./internal/cursorusage -run '^(TestCursorAccount|TestCursorSync|TestExportReportingCursorAccount|TestListDailyUsageUsers|TestFetchAllUsageEvents|TestListUsageEventsRejectsNonNumericUserID|TestAccountUsageAgentMigrationPreservesCursorRows|TestOpenReadOnlyDBRejectsStaleArchive)' -count=1
 
 # Reproducible synthetic ingest, steady-state sync, and analytics measurements.
 .PHONY: perf-sim
@@ -476,7 +476,7 @@ bench-backends: pricing-snapshot ensure-embed-dir
 # aggregation, secret scanning, signal analysis). For a local comparison,
 # run this target before and after a change, then compare the outputs with
 # `go run ./cmd/benchgate -old old.txt -new new.txt`.
-BENCH_GATE_PACKAGES ?= ./internal/sync ./internal/db/... ./internal/secrets \
+BENCH_GATE_PACKAGES ?= ./internal/sync ./internal/sync/sessionwrite ./internal/sync/sourcefile ./internal/db/... ./internal/secrets \
 	./internal/requestsign \
 	./internal/signals ./internal/rawcheckpoint
 # Count must stay >= 5: benchgate's time gate needs at least 5

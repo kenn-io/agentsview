@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
+	"go.kenn.io/agentsview/internal/testutil"
 )
 
 func fidelityLine(t *testing.T, v any) string {
@@ -179,7 +180,7 @@ func TestCodexFidelityAppendMatchesFullParse(t *testing.T) {
 				})
 				t.Cleanup(engine.Close)
 				require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
-				appendFile(t, path, testjsonl.JoinJSONL(lines[split:]...))
+				testutil.AppendFile(t, path, testjsonl.JoinJSONL(lines[split:]...))
 				require.NoError(t, engine.SyncPathsContext(t.Context(), []string{path}))
 
 				messages, err := database.GetAllMessages(t.Context(), "codex:"+uuid)

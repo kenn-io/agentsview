@@ -263,7 +263,7 @@ func TestPGHybridScopeFiltersBothLegs(t *testing.T) {
 	}
 }
 
-// TestPGHybridRRFOrderParity pins that the page order equals what db.RRFMerge
+// TestPGHybridRRFOrderParity pins that the page order equals what searchdb.RRFMerge
 // produces for the two legs' known ranks: the doubly-ranked unit leads, then a
 // tie between the two single-leg units breaks by ascending fusion key (the
 // message key sorts before the unit key), independent of session recency.
@@ -306,7 +306,7 @@ func TestPGHybridRRFOrderParity(t *testing.T) {
 		want[i] = keyToSession[u.Unit.Key]
 	}
 	require.Equal(t, want, hybridSessionIDs(page),
-		"page order must match db.RRFMerge over the two legs")
+		"page order must match searchdb.RRFMerge over the two legs")
 }
 
 // hybridSessionIDs projects a page's matches to session IDs in order.

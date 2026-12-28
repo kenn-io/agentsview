@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/parser"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 func (im Importer) ImportExtracted(
@@ -308,7 +309,7 @@ func translateRemoteCacheToTemp(
 ) map[string]int64 {
 	translated := make(map[string]int64, len(remoteCache))
 	for remoteKey, mtime := range remoteCache {
-		remotePath, suffix := syncpkg.SplitProviderSkipCachePath(remoteKey)
+		remotePath, suffix := sourcefile.SplitProviderSkipCachePath(remoteKey)
 		remotePath, memberSuffix := splitHermesMemberPath(remotePath)
 		for i, rd := range remoteDirs {
 			if rel, ok := remoteArchiveRel(rd, remotePath); ok {
@@ -356,7 +357,7 @@ func remoteTempSkipCache(
 ) map[string]int64 {
 	remoteCache := make(map[string]int64, len(snapshot))
 	for localKey, mtime := range snapshot {
-		localPath, suffix := syncpkg.SplitProviderSkipCachePath(localKey)
+		localPath, suffix := sourcefile.SplitProviderSkipCachePath(localKey)
 		remotePath, ok := tempPathToRemotePath(
 			localPath, paths.remoteDirs, paths.localDirs,
 		)

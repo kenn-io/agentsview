@@ -11,50 +11,13 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
-
-const shelleyTestSchema = `
-CREATE TABLE conversations (
-	conversation_id TEXT PRIMARY KEY,
-	slug TEXT,
-	user_initiated BOOLEAN NOT NULL DEFAULT TRUE,
-	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	cwd TEXT,
-	archived BOOLEAN NOT NULL DEFAULT FALSE,
-	parent_conversation_id TEXT,
-	model TEXT,
-	current_generation INTEGER NOT NULL DEFAULT 1
-);
-CREATE TABLE messages (
-	message_id TEXT PRIMARY KEY,
-	conversation_id TEXT NOT NULL,
-	sequence_id INTEGER NOT NULL,
-	type TEXT NOT NULL,
-	llm_data TEXT,
-	user_data TEXT,
-	usage_data TEXT,
-	display_data TEXT,
-	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	generation INTEGER NOT NULL DEFAULT 1,
-	excluded_from_context BOOLEAN NOT NULL DEFAULT FALSE
-);
-`
-
-// shelleyMsg is a minimal message fixture for the integration DB.
-type shelleyMsg struct {
-	seq      int
-	msgType  string
-	llmData  string
-	usageDat string
-	created  string
-}
 
 var (
 	shelleyMainTemplateOnce  stdlibsync.Once
@@ -62,30 +25,16 @@ var (
 	errShelleyMainTemplate   error
 )
 
-func createShelleyDB(t *testing.T, dir string) string {
-	t.Helper()
-	dbPath := filepath.Join(dir, "shelley.db")
-	copySQLiteSchemaTemplate(
-		t, dbPath, "shelley", &shelleySchemaOnce,
-		&shelleySchemaBytes, &errShelleySchema,
-		shelleyTestSchema,
-	)
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err, "open shelley test db")
-	defer db.Close()
-	return dbPath
-}
-
 func createShelleyMainDB(t *testing.T, dir string) string {
 	t.Helper()
 
 	shelleyMainTemplateOnce.Do(func() {
 		templateDir := t.TempDir()
 
-		dbPath := createShelleyDB(t, templateDir)
-		seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
+		dbPath := syncenv.CreateShelleyDB(t, templateDir)
+		syncenv.SeedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
 			"claude-sonnet-4-6", "", true,
-			"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+			"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", syncenv.MainConvoMsgs())
 		shelleyMainTemplateBytes, errShelleyMainTemplate = os.ReadFile(dbPath)
 	})
 	require.NoError(t, errShelleyMainTemplate, "build Shelley main fixture")
@@ -95,44 +44,6 @@ func createShelleyMainDB(t *testing.T, dir string) string {
 	require.NoError(t, os.WriteFile(dbPath, shelleyMainTemplateBytes, 0o600),
 		"copy Shelley main fixture")
 	return dbPath
-}
-
-func seedShelleyConvo(
-	t *testing.T, dbPath, id, slug, cwd, model, parent string,
-	userInitiated bool, created, updated string, msgs []shelleyMsg,
-) {
-	t.Helper()
-
-	db, err := sql.Open("sqlite3", dbPath)
-	require.NoError(t, err)
-	defer db.Close()
-	_, err = db.ExecContext(t.Context(),
-		`INSERT INTO conversations
-			(conversation_id, slug, user_initiated, created_at,
-			 updated_at, cwd, parent_conversation_id, model)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, slug, userInitiated, created, updated, cwd,
-		nullIfEmpty(parent), nullIfEmpty(model),
-	)
-	require.NoError(t, err, "insert conversation %s", id)
-	for _, m := range msgs {
-		_, err = db.ExecContext(t.Context(),
-			`INSERT INTO messages
-				(message_id, conversation_id, sequence_id, type,
-				 llm_data, usage_data, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			id+"-m"+string(rune('0'+m.seq)), id, m.seq, m.msgType,
-			nullIfEmpty(m.llmData), nullIfEmpty(m.usageDat), m.created,
-		)
-		require.NoError(t, err, "insert message %s/%d", id, m.seq)
-	}
-}
-
-func nullIfEmpty(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
 }
 
 func newShelleyEngine(t *testing.T, dirs ...string) (*sync.Engine, *archivedb.DB) {
@@ -145,31 +56,6 @@ func newShelleyEngine(t *testing.T, dirs ...string) (*sync.Engine, *archivedb.DB
 		Machine: "local",
 	})
 	return engine, database
-}
-
-func mainConvoMsgs() []shelleyMsg {
-	return []shelleyMsg{
-		{
-			1, "user",
-			`{"Role":0,"Content":[{"Type":2,"Text":"hello shelley"}]}`,
-			"", "2026-06-15T10:00:00Z",
-		},
-		{
-			2, "agent",
-			`{"Role":1,"Content":[{"Type":2,"Text":"hi"},` +
-				`{"ID":"toolu_x","Type":5,"ToolName":"bash","ToolInput":{"cmd":"ls"}}]}`,
-			`{"input_tokens":500,"cache_read_input_tokens":0,` +
-				`"cache_creation_input_tokens":0,"output_tokens":50,` +
-				`"model":"claude-sonnet-4-6"}`,
-			"2026-06-15T10:00:05Z",
-		},
-		{
-			3, "tool",
-			`{"Role":0,"Content":[{"Type":6,"ToolUseID":"toolu_x",` +
-				`"ToolResult":[{"Type":2,"Text":"file1"}]}]}`,
-			"", "2026-06-15T10:00:06Z",
-		},
-	}
 }
 
 func TestSyncSingleSessionShelleyUsesVirtualSourcePath(t *testing.T) {
@@ -256,15 +142,15 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 				t.Parallel()
 				dir := t.TempDir()
 				path := createShelleyMainDB(t, dir)
-				seedShelleyConvo(t, path, "cGONE1", "gone", "/home/u/dev/app",
+				syncenv.SeedShelleyConvo(t, path, "cGONE1", "gone", "/home/u/dev/app",
 					"claude-sonnet-4-6", "", true,
-					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", syncenv.MainConvoMsgs())
 				// A rebuild needs at least one live session to swap archives.
 				liveDir := t.TempDir()
-				livePath := createShelleyDB(t, liveDir)
-				seedShelleyConvo(t, livePath, "cLIVE", "live", "/home/u/dev/app",
+				livePath := syncenv.CreateShelleyDB(t, liveDir)
+				syncenv.SeedShelleyConvo(t, livePath, "cLIVE", "live", "/home/u/dev/app",
 					"claude-sonnet-4-6", "", true,
-					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", mainConvoMsgs())
+					"2026-06-15T10:00:00Z", "2026-06-15T10:00:06Z", syncenv.MainConvoMsgs())
 				engine, database := newShelleyEngine(t, dir, liveDir)
 				require.Equal(t, 3, engine.SyncAll(t.Context(), nil).Synced)
 
@@ -273,7 +159,7 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 					sess, err := database.GetSessionFull(t.Context(), id)
 					require.NoError(t, err)
 					require.NotNil(t, sess)
-					assertSessionMessageCount(t, database, id, 2)
+					syncenv.AssertSessionMessageCount(t, database, id, 2)
 					return sess
 				}
 				deleteShelleyConvo(t, path, "cGONE1")
@@ -282,7 +168,7 @@ func TestShelleyEmptyDBPreservesSessions(t *testing.T) {
 
 				if reset == "recreated" {
 					require.NoError(t, os.Remove(path))
-					createShelleyDB(t, dir)
+					syncenv.CreateShelleyDB(t, dir)
 				} else {
 					deleteShelleyConvo(t, path, "cMAIN1")
 				}
@@ -324,28 +210,28 @@ func TestShelleySyncAllAndResyncAllArchiveBehavior(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	dbPath := createShelleyMainDB(t, dir)
-	seedShelleyConvo(t, dbPath, "cAUX1", "aux", "/home/u/dev/app",
+	syncenv.SeedShelleyConvo(t, dbPath, "cAUX1", "aux", "/home/u/dev/app",
 		"claude-sonnet-4-6", "", true,
-		"2026-06-15T10:01:00Z", "2026-06-15T10:01:10Z", []shelleyMsg{
+		"2026-06-15T10:01:00Z", "2026-06-15T10:01:10Z", []syncenv.ShelleyMsg{
 			{
-				1, "user", `{"Role":0,"Content":[{"Type":2,"Text":"second"}]}`,
-				"", "2026-06-15T10:01:00Z",
+				Seq: 1, MsgType: "user", LlmData: `{"Role":0,"Content":[{"Type":2,"Text":"second"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:01:00Z",
 			},
 			{
-				2, "agent", `{"Role":1,"Content":[{"Type":2,"Text":"ok"}]}`,
-				"", "2026-06-15T10:01:10Z",
+				Seq: 2, MsgType: "agent", LlmData: `{"Role":1,"Content":[{"Type":2,"Text":"ok"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:01:10Z",
 			},
 		})
-	seedShelleyConvo(t, dbPath, "cGONE1", "gone", "/home/u/dev/app",
+	syncenv.SeedShelleyConvo(t, dbPath, "cGONE1", "gone", "/home/u/dev/app",
 		"claude-sonnet-4-6", "", true,
-		"2026-06-15T09:00:00Z", "2026-06-15T09:00:10Z", []shelleyMsg{
+		"2026-06-15T09:00:00Z", "2026-06-15T09:00:10Z", []syncenv.ShelleyMsg{
 			{
-				1, "user", `{"Role":0,"Content":[{"Type":2,"Text":"old work"}]}`,
-				"", "2026-06-15T09:00:00Z",
+				Seq: 1, MsgType: "user", LlmData: `{"Role":0,"Content":[{"Type":2,"Text":"old work"}]}`,
+				UsageDat: "", Created: "2026-06-15T09:00:00Z",
 			},
 			{
-				2, "agent", `{"Role":1,"Content":[{"Type":2,"Text":"old reply"}]}`,
-				"", "2026-06-15T09:00:10Z",
+				Seq: 2, MsgType: "agent", LlmData: `{"Role":1,"Content":[{"Type":2,"Text":"old reply"}]}`,
+				UsageDat: "", Created: "2026-06-15T09:00:10Z",
 			},
 		})
 
@@ -354,9 +240,9 @@ func TestShelleySyncAllAndResyncAllArchiveBehavior(t *testing.T) {
 	require.False(t, stats.Aborted, "sync aborted: %+v", stats)
 	assert.Equal(t, 3, stats.Synced, "synced count")
 
-	assertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
-	assertSessionMessageCount(t, database, "shelley:cAUX1", 2)
-	assertSessionMessageCount(t, database, "shelley:cGONE1", 2)
+	syncenv.AssertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
+	syncenv.AssertSessionMessageCount(t, database, "shelley:cAUX1", 2)
+	syncenv.AssertSessionMessageCount(t, database, "shelley:cGONE1", 2)
 	assertToolCallCount(t, database, "shelley:cMAIN1", 1)
 	assertMessageContent(t, database, "shelley:cAUX1", "second", "ok")
 
@@ -378,8 +264,8 @@ func TestShelleySyncAllAndResyncAllArchiveBehavior(t *testing.T) {
 	assert.False(t, stats.Aborted, "resync aborted: %+v", stats)
 	assert.NotZero(t, stats.Synced, "resync should re-parse fresh")
 
-	assertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
-	assertSessionMessageCount(t, database, "shelley:cAUX1", 2)
+	syncenv.AssertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
+	syncenv.AssertSessionMessageCount(t, database, "shelley:cAUX1", 2)
 	gone, err := database.GetSession(t.Context(), "shelley:cGONE1")
 	require.NoError(t, err)
 	require.NotNil(t, gone, "removed conversation should survive resync")
@@ -441,17 +327,17 @@ func TestSyncShelleyRemotePathRewriterSkip(t *testing.T) {
 func TestSyncShelleyForceReplaceOnInPlaceUpdate(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	dbPath := createShelleyDB(t, dir)
-	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
+	dbPath := syncenv.CreateShelleyDB(t, dir)
+	syncenv.SeedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
 		"claude-sonnet-4-6", "", true,
-		"2026-06-15T10:00:00Z", "2026-06-15T10:00:10Z", []shelleyMsg{
+		"2026-06-15T10:00:00Z", "2026-06-15T10:00:10Z", []syncenv.ShelleyMsg{
 			{
-				1, "user", `{"Role":0,"Content":[{"Type":2,"Text":"q"}]}`,
-				"", "2026-06-15T10:00:00Z",
+				Seq: 1, MsgType: "user", LlmData: `{"Role":0,"Content":[{"Type":2,"Text":"q"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:00:00Z",
 			},
 			{
-				2, "agent", `{"Role":1,"Content":[{"Type":2,"Text":"first answer"}]}`,
-				"", "2026-06-15T10:00:10Z",
+				Seq: 2, MsgType: "agent", LlmData: `{"Role":1,"Content":[{"Type":2,"Text":"first answer"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:00:10Z",
 			},
 		})
 
@@ -476,7 +362,7 @@ func TestSyncShelleyForceReplaceOnInPlaceUpdate(t *testing.T) {
 
 	require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
 	// Replaced, not appended: still two messages, new content.
-	assertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
+	syncenv.AssertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
 	assertMessageContent(t, database, "shelley:cMAIN1", "q", "second answer")
 }
 
@@ -489,11 +375,11 @@ func TestSyncShelleyForceReplaceOnInPlaceUpdate(t *testing.T) {
 func TestSyncShelleyStoresRealTimestamp(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	dbPath := createShelleyDB(t, dir)
+	dbPath := syncenv.CreateShelleyDB(t, dir)
 	const updatedAt = "2026-06-15T10:00:05Z"
-	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
+	syncenv.SeedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
 		"claude-sonnet-4-6", "", true,
-		"2026-06-15T10:00:00Z", updatedAt, mainConvoMsgs())
+		"2026-06-15T10:00:00Z", updatedAt, syncenv.MainConvoMsgs())
 
 	engine, database := newShelleyEngine(t, dir)
 	require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
@@ -515,17 +401,17 @@ func TestSyncShelleyStoresRealTimestamp(t *testing.T) {
 func TestSyncShelleySameSecondInPlaceRewrite(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	dbPath := createShelleyDB(t, dir)
-	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
+	dbPath := syncenv.CreateShelleyDB(t, dir)
+	syncenv.SeedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
 		"claude-sonnet-4-6", "", true,
-		"2026-06-15T10:00:00Z", "2026-06-15T10:00:10Z", []shelleyMsg{
+		"2026-06-15T10:00:00Z", "2026-06-15T10:00:10Z", []syncenv.ShelleyMsg{
 			{
-				1, "user", `{"Role":0,"Content":[{"Type":2,"Text":"q"}]}`,
-				"", "2026-06-15T10:00:00Z",
+				Seq: 1, MsgType: "user", LlmData: `{"Role":0,"Content":[{"Type":2,"Text":"q"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:00:00Z",
 			},
 			{
-				2, "agent", `{"Role":1,"Content":[{"Type":2,"Text":"partial"}]}`,
-				"", "2026-06-15T10:00:10Z",
+				Seq: 2, MsgType: "agent", LlmData: `{"Role":1,"Content":[{"Type":2,"Text":"partial"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:00:10Z",
 			},
 		})
 
@@ -556,7 +442,7 @@ func TestSyncShelleySameSecondInPlaceRewrite(t *testing.T) {
 
 	require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
 	// Detected via the content fingerprint: replaced, not skipped.
-	assertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
+	syncenv.AssertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
 	assertMessageContent(
 		t, database, "shelley:cMAIN1", "q", "the full streamed answer",
 	)
@@ -595,17 +481,17 @@ func TestSyncShelleySameSecondInPlaceRewrite(t *testing.T) {
 func TestSyncShelleySameSecondMetadataRewrite(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	dbPath := createShelleyDB(t, dir)
-	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
+	dbPath := syncenv.CreateShelleyDB(t, dir)
+	syncenv.SeedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
 		"claude-sonnet-4-6", "", true,
-		"2026-06-15T10:00:00Z", "2026-06-15T10:00:10Z", []shelleyMsg{
+		"2026-06-15T10:00:00Z", "2026-06-15T10:00:10Z", []syncenv.ShelleyMsg{
 			{
-				1, "user", `{"Role":0,"Content":[{"Type":2,"Text":"q"}]}`,
-				"", "2026-06-15T10:00:00Z",
+				Seq: 1, MsgType: "user", LlmData: `{"Role":0,"Content":[{"Type":2,"Text":"q"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:00:00Z",
 			},
 			{
-				2, "agent", `{"Role":1,"Content":[{"Type":2,"Text":"answer"}]}`,
-				"", "2026-06-15T10:00:10Z",
+				Seq: 2, MsgType: "agent", LlmData: `{"Role":1,"Content":[{"Type":2,"Text":"answer"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:00:10Z",
 			},
 		})
 
@@ -658,17 +544,17 @@ func TestSyncShelleySameSecondMetadataRewrite(t *testing.T) {
 func TestSyncShelleyLengthPreservingRewrite(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	dbPath := createShelleyDB(t, dir)
-	seedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
+	dbPath := syncenv.CreateShelleyDB(t, dir)
+	syncenv.SeedShelleyConvo(t, dbPath, "cMAIN1", "main", "/home/u/dev/app",
 		"claude-sonnet-4-6", "", true,
-		"2026-06-15T10:00:00Z", "2026-06-15T10:00:10Z", []shelleyMsg{
+		"2026-06-15T10:00:00Z", "2026-06-15T10:00:10Z", []syncenv.ShelleyMsg{
 			{
-				1, "user", `{"Role":0,"Content":[{"Type":2,"Text":"q"}]}`,
-				"", "2026-06-15T10:00:00Z",
+				Seq: 1, MsgType: "user", LlmData: `{"Role":0,"Content":[{"Type":2,"Text":"q"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:00:00Z",
 			},
 			{
-				2, "agent", `{"Role":1,"Content":[{"Type":2,"Text":"answer aaaa"}]}`,
-				"", "2026-06-15T10:00:10Z",
+				Seq: 2, MsgType: "agent", LlmData: `{"Role":1,"Content":[{"Type":2,"Text":"answer aaaa"}]}`,
+				UsageDat: "", Created: "2026-06-15T10:00:10Z",
 			},
 		})
 
@@ -688,6 +574,6 @@ func TestSyncShelleyLengthPreservingRewrite(t *testing.T) {
 	require.NoError(t, conn.Close())
 
 	require.False(t, engine.SyncAll(t.Context(), nil).Aborted)
-	assertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
+	syncenv.AssertSessionMessageCount(t, database, "shelley:cMAIN1", 2)
 	assertMessageContent(t, database, "shelley:cMAIN1", "q", "answer bbbb")
 }

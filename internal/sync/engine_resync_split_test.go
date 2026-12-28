@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -52,7 +53,7 @@ func newResyncSplitEngine(t *testing.T) (*Engine, *archivedb.DB, string) {
 }
 
 func newResyncFailureEngine(t *testing.T) (
-	*Engine, *archivedb.DB, *directStreamingProvider, string, string,
+	*Engine, *archivedb.DB, *syncfixture.StreamingProvider, string, string,
 ) {
 	t.Helper()
 	root := t.TempDir()
@@ -68,17 +69,17 @@ func newResyncFailureEngine(t *testing.T) (
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	started := time.Unix(1704067200, 0)
-	provider := &directStreamingProvider{
+	provider := &syncfixture.StreamingProvider{
 		Def: parser.AgentDef{Type: agent, FileBased: true},
 		Caps: parser.Capabilities{Source: parser.SourceCapabilities{
 			DiscoverSources:    parser.CapabilitySupported,
 			StreamingDiscovery: parser.CapabilitySupported,
 			WatchSources:       parser.CapabilitySupported,
 		}},
-		source:        &source,
-		fingerprint:   parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()},
-		allowDiscover: true,
-		parseOutcome: parser.ParseOutcome{
+		Source:            &source,
+		SourceFingerprint: parser.SourceFingerprint{Key: path, MTimeNS: info.ModTime().UnixNano()},
+		AllowDiscover:     true,
+		ParseOutcome: parser.ParseOutcome{
 			Results: []parser.ParseResultOutcome{{
 				Result: parser.ParseResult{Session: parser.ParsedSession{
 					ID: "resync-failure", Agent: agent,
@@ -95,7 +96,7 @@ func newResyncFailureEngine(t *testing.T) (
 		AgentDirs: map[parser.AgentType][]string{agent: {root}},
 		Machine:   "local",
 		ProviderFactories: []parser.ProviderFactory{
-			directStreamingFactory{provider: provider},
+			syncfixture.StreamingFactory{Provider: provider},
 		},
 		ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 			agent: parser.ProviderMigrationProviderAuthoritative,
@@ -112,7 +113,7 @@ func TestAbortedResyncKeepsSourceFailures(t *testing.T) {
 		t.Run(map[bool]string{false: "resync-all", true: "resync-build"}[useBuild], func(t *testing.T) {
 			t.Parallel()
 			engine, database, provider, root, path := newResyncFailureEngine(t)
-			provider.parseErr = errors.New("malformed source")
+			provider.ParseErr = errors.New("malformed source")
 
 			var stats SyncStats
 			if useBuild {
@@ -124,34 +125,34 @@ func TestAbortedResyncKeepsSourceFailures(t *testing.T) {
 			}
 			require.True(t, stats.Aborted)
 
-			parsed := provider.parseCalls.Load()
-			next := engine.processFile(t.Context(), parser.DiscoveredFile{
+			parsed := provider.ParseCalls.Load()
+			next := engine.files.Process(t.Context(), parser.DiscoveredFile{
 				Path: path, Agent: provider.Def.Type,
-				ProviderSource: provider.source, ProviderProcess: true,
+				ProviderSource: provider.Source, ProviderProcess: true,
 			})
-			require.NoError(t, next.err)
-			assert.True(t, next.skip)
-			assert.True(t, next.cachedFailure)
-			assert.Equal(t, parsed, provider.parseCalls.Load(),
+			require.NoError(t, next.Err)
+			assert.True(t, next.Skip)
+			assert.True(t, next.CachedFailure)
+			assert.Equal(t, parsed, provider.ParseCalls.Load(),
 				"the pass after an aborted resync must not reparse the broken source")
 
 			restarted := NewEngine(t.Context(), database, EngineConfig{
 				AgentDirs: map[parser.AgentType][]string{provider.Def.Type: {root}},
 				Machine:   "local",
 				ProviderFactories: []parser.ProviderFactory{
-					directStreamingFactory{provider: provider},
+					syncfixture.StreamingFactory{Provider: provider},
 				},
 				ProviderMigrationModes: map[parser.AgentType]parser.ProviderMigrationMode{
 					provider.Def.Type: parser.ProviderMigrationProviderAuthoritative,
 				},
 			})
 			t.Cleanup(restarted.Close)
-			afterRestart := restarted.processFile(t.Context(), parser.DiscoveredFile{
+			afterRestart := restarted.files.Process(t.Context(), parser.DiscoveredFile{
 				Path: path, Agent: provider.Def.Type,
-				ProviderSource: provider.source, ProviderProcess: true,
+				ProviderSource: provider.Source, ProviderProcess: true,
 			})
-			require.NoError(t, afterRestart.err)
-			assert.True(t, afterRestart.cachedFailure,
+			require.NoError(t, afterRestart.Err)
+			assert.True(t, afterRestart.CachedFailure,
 				"the failure must survive a restart after the aborted resync")
 		})
 	}
@@ -160,21 +161,21 @@ func TestAbortedResyncKeepsSourceFailures(t *testing.T) {
 func TestCanceledResyncDoesNotRecordSourceFailure(t *testing.T) {
 	t.Parallel()
 	engine, _, provider, _, path := newResyncFailureEngine(t)
-	provider.parseErr = errors.New("malformed source")
+	provider.ParseErr = errors.New("malformed source")
 	ctx, cancel := context.WithCancel(t.Context())
-	provider.parseCancel = cancel
+	provider.ParseCancel = cancel
 
 	_, stats, err := engine.ResyncBuild(ctx, nil)
 	require.ErrorIs(t, err, context.Canceled)
 	assert.True(t, stats.Aborted)
 
-	provider.parseCancel = nil
-	next := engine.processFile(t.Context(), parser.DiscoveredFile{
+	provider.ParseCancel = nil
+	next := engine.files.Process(t.Context(), parser.DiscoveredFile{
 		Path: path, Agent: provider.Def.Type,
-		ProviderSource: provider.source, ProviderProcess: true,
+		ProviderSource: provider.Source, ProviderProcess: true,
 	})
-	require.Error(t, next.err)
-	assert.False(t, next.cachedFailure,
+	require.Error(t, next.Err)
+	assert.False(t, next.CachedFailure,
 		"a failure seen while the pass was being canceled may be an artifact of cancellation")
 }
 
@@ -357,7 +358,7 @@ func TestResyncSignalRecomputeFailureKeepsOriginalArchive(t *testing.T) {
 	session, err := database.GetSessionFull(t.Context(), "orphan")
 	require.NoError(t, err)
 	assert.Zero(t, session.QualitySignalVersion)
-	assert.Equal(t, database, e.db)
+	assert.Equal(t, database, e.writer.DB)
 	requireOriginalArchiveServes(t, e, database)
 }
 
@@ -374,7 +375,7 @@ func TestResyncQueuedHierarchyRepairMarksFrictionStale(t *testing.T) {
 	require.NoError(t, database.ReplaceSessionMessages(ctx, "resync-child", []db.Message{{
 		SessionID: "resync-child", Ordinal: 0, Role: "user", Content: "run the task",
 	}}))
-	_, err := e.recomputeFrictionFromDatabase(ctx, e.db, "resync-child")
+	_, err := e.recomputeFrictionFromDatabase(ctx, e.writer.DB, "resync-child")
 	require.NoError(t, err)
 	require.NoError(t, database.QueueSubagentParentCleanupRepairs(
 		ctx, []string{"resync-child"},

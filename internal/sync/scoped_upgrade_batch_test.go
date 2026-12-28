@@ -2,17 +2,14 @@ package sync
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
@@ -96,9 +93,9 @@ func TestSyncAllScopedUpgradeBatchesInPlaceUpdates(t *testing.T) {
 	upgrade := engine.SyncAll(ctx, nil)
 	require.Zero(t, upgrade.Failed)
 	require.Equal(t, sessionCount, upgrade.Synced)
-	assert.GreaterOrEqual(t, engine.phaseStats.Batches.Load(), int64(1),
+	assert.GreaterOrEqual(t, engine.writer.PhaseStats.Batches.Load(), int64(1),
 		"scoped upgrade should write via WriteSessionBatchContext")
-	assert.Equal(t, int64(sessionCount), engine.phaseStats.BatchedWrites.Load(),
+	assert.Equal(t, int64(sessionCount), engine.writer.PhaseStats.BatchedWrites.Load(),
 		"every upgraded session should be written in a batch")
 
 	// Verify every session reached CurrentDataVersion and kept its message rowids.
@@ -148,8 +145,8 @@ func TestSyncAllForceParseAfterCacheBatchesRemoteImport(t *testing.T) {
 	stats := engine.SyncAllForceParseAfterCache(ctx, nil)
 	require.Zero(t, stats.Failed)
 	assert.Equal(t, sessionCount, stats.Synced)
-	assert.Equal(t, int64(1), engine.phaseStats.Batches.Load())
-	assert.Equal(t, int64(sessionCount), engine.phaseStats.BatchedWrites.Load())
+	assert.Equal(t, int64(1), engine.writer.PhaseStats.Batches.Load())
+	assert.Equal(t, int64(sessionCount), engine.writer.PhaseStats.BatchedWrites.Load())
 
 	for _, id := range wantIDs {
 		messages, err := database.GetAllMessages(ctx, id)
@@ -157,113 +154,5 @@ func TestSyncAllForceParseAfterCacheBatchesRemoteImport(t *testing.T) {
 		require.Len(t, messages, 2, id)
 		assert.Equal(t, "Check the report", messages[0].Content)
 		assert.Equal(t, "Checked the report", messages[1].Content)
-	}
-}
-
-func TestWriteBatchBulkIsolatesPrepareErrorsAndCommitsPriorWrites(t *testing.T) {
-	t.Parallel()
-	ctx := t.Context()
-
-	database := openTestDB(t)
-	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
-	prov := db.ArchiveSourceProvenance{
-		Attachment: key,
-		ManifestID: "manifest",
-		Source: db.ArchiveSourceIdentity{
-			ArchiveID: "archive", DeviceID: device, RootID: "root", SourceKey: "source",
-		},
-	}
-	require.NoError(t, database.RegisterArchiveAttachment(ctx, key, "archive"))
-	require.NoError(t, database.SetArchiveAttachmentTargets(ctx, key, "target", []rebuilddb.ArchiveSourceTarget{{Provenance: prov, Target: "target"}}))
-
-	injectedErr := errors.New("injected provenance error")
-	engine := NewEngine(ctx, database, EngineConfig{
-		Machine:  device,
-		IDPrefix: device + "~",
-		ArchiveWriteProvenance: func(_ *db.Session, native string) (db.ArchiveSessionProvenance, error) {
-			if native == "batch-bad-2" {
-				return db.ArchiveSessionProvenance{}, injectedErr
-			}
-			return db.ArchiveSessionProvenance{ArchiveSourceProvenance: prov, NativeSessionID: native}, nil
-		},
-	})
-	t.Cleanup(engine.Close)
-
-	now := time.Date(2026, 8, 1, 10, 0, 0, 0, time.UTC)
-	makePending := func(id string) pendingWrite {
-		return pendingWrite{
-			sess: parser.ParsedSession{
-				ID:               id,
-				Project:          "sample-proj",
-				Machine:          device,
-				Agent:            parser.AgentCodex,
-				StartedAt:        now,
-				EndedAt:          now.Add(time.Second),
-				MessageCount:     2,
-				UserMessageCount: 1,
-				File:             parser.FileInfo{Path: "/tmp/" + id + ".jsonl", Size: 64},
-			},
-			msgs: []parser.ParsedMessage{
-				{Ordinal: 0, Role: parser.RoleUser, Content: "hello " + id, Timestamp: now},
-				{Ordinal: 1, Role: parser.RoleAssistant, Content: "reply " + id, Timestamp: now.Add(time.Second)},
-			},
-		}
-	}
-
-	batch := []pendingWrite{
-		makePending("batch-good-1"),
-		makePending("batch-bad-2"),
-		makePending("batch-good-3"),
-	}
-	outcome := engine.writeBatchBulkWithOutcomeContext(ctx, batch, false)
-	require.ErrorIs(t, outcome.err, injectedErr)
-	assert.Equal(t, 2, outcome.writtenSessions, "valid sessions before and after the prepare error must commit")
-	assert.Equal(t, 1, outcome.failedSessions)
-
-	good1, err := database.GetSession(ctx, device+"~batch-good-1")
-	require.NoError(t, err)
-	assert.NotNil(t, good1)
-	bad2, err := database.GetSession(ctx, device+"~batch-bad-2")
-	require.NoError(t, err)
-	assert.Nil(t, bad2)
-	good3, err := database.GetSession(ctx, device+"~batch-good-3")
-	require.NoError(t, err)
-	assert.NotNil(t, good3)
-}
-
-func TestQwenUsageWriteFailurePreservesMessageBilling(t *testing.T) {
-	t.Parallel()
-	for _, mode := range []string{"full", "default"} {
-		t.Run(mode, func(t *testing.T) {
-			t.Parallel()
-			ctx := t.Context()
-			d := openTestDB(t)
-			engine := NewEngine(ctx, d, EngineConfig{Machine: "local"})
-			t.Cleanup(engine.Close)
-			const usage = `{"input_tokens":100}`
-			pw := pendingWrite{
-				sess: parser.ParsedSession{ID: "qwen:turn", Agent: parser.AgentQwen, Machine: "local", MessageCount: 1},
-				msgs: []parser.ParsedMessage{{Role: parser.RoleAssistant, Content: "Done", TokenUsage: []byte(usage)}},
-			}
-			require.NoError(t, engine.writeSessionFull(pw))
-			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, `CREATE TRIGGER fail_usage BEFORE INSERT ON usage_events BEGIN SELECT RAISE(ABORT, 'usage failed'); END`)
-				return err
-			}))
-
-			pw.msgs[0].TokenUsage = nil
-			pw.usageEvents = []parser.ParsedUsageEvent{{Source: "qwen", InputTokens: 100, OccurredAt: "2026-12-15T23:59:52Z"}}
-			if mode == "full" {
-				require.ErrorContains(t, engine.writeSessionFull(pw), "usage failed")
-			} else {
-				outcome := engine.writeBatchWithOutcomeContext(ctx, []pendingWrite{pw}, syncWriteDefault, true)
-				require.Equal(t, 1, outcome.failedSessions)
-			}
-			msgs, err := d.GetMessages(ctx, pw.sess.ID, 0, 1, true)
-			require.NoError(t, err)
-			require.Len(t, msgs, 1)
-			assert.JSONEq(t, usage, string(msgs[0].TokenUsage))
-		})
 	}
 }

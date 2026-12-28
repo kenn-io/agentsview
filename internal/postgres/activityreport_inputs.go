@@ -83,7 +83,7 @@ type pgActivityUsageRow struct {
 	ordinal, cacheCreate1h                                      int32
 	ordinalValid, costValid, copilotReported, pricingTimeAbsent bool
 	// costRecorded marks a harness-recorded cost, which prices the row only
-	// when the catalog cannot (see db.ReportedCostForPricing).
+	// when the catalog cannot (see usagedb.ReportedCostForPricing).
 	costRecorded bool
 }
 

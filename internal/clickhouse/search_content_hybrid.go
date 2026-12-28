@@ -23,7 +23,7 @@ type hybridDisplay struct {
 	matchedWords int
 }
 
-// hybridLeg is one rank-ordered fusion leg: entries for db.RRFMerge plus
+// hybridLeg is one rank-ordered fusion leg: entries for searchdb.RRFMerge plus
 // each key's display info.
 type hybridLeg struct {
 	ranked  []searchdb.RankedUnit
@@ -38,7 +38,7 @@ const maxHybridKeywordBatches = 4
 // the PostgreSQL store: the vector and keyword rankings are each over-fetched
 // to k, the vector leg filtered to sessions passing the metadata scope,
 // keyword message hits resolved to their containing units, and the two legs
-// fused at unit granularity with db.RRFMerge. The keyword leg is the mirror's
+// fused at unit granularity with searchdb.RRFMerge. The keyword leg is the mirror's
 // recency-ordered term-AND ILIKE ranking, the same substitution the
 // PostgreSQL store makes for BM25. The caller has already validated the
 // filter before selecting either hybrid leg.

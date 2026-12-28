@@ -19,6 +19,10 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -98,25 +102,26 @@ func TestPGRawRuntimeClosedBeforeReadinessNeverStarts(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	clitest.RunHelperProcess()
 	if handled, code := rawderive.RunParserChild(os.Args[1:]); handled {
 		os.Exit(code)
 	}
 	// Match the default daemon fixtures; replacement tests set their own versions.
-	version = "test"
+	buildinfo.Version = "test"
 	if os.Getenv("AGENTSVIEW_TEST_REAL_CLI") == "1" {
-		startBackgroundServeForTransport = ensureBackgroundServe
+		daemonctl.StartBackgroundServeForTransport = daemonctl.EnsureBackgroundServe
 		disableExternalNetworkForRealCLITest()
 		if os.Getenv("AGENTSVIEW_TEST_FIXED_PRICING") == "1" {
 			// Restart fixtures exercise real syncs, which share a lock with
 			// pricing refresh. Serve fixed catalogs so a slow external fetch
 			// cannot hold that lock past the fixture's HTTP deadline.
-			catalog.Transport = pricingCatalogTransport{}
+			catalog.Transport = clitest.PricingCatalogTransport{}
 		}
 		// Tests wait for these children, so poll quickly for startup.
-		atomic.StoreInt64(&startProbeTickNanos, int64(20*time.Millisecond))
+		atomic.StoreInt64(&runtimestate.StartProbeTickNanos, int64(20*time.Millisecond))
 		for name, target := range map[string]*time.Duration{
 			testStartupSyncGraceVar: &deferredStartupSyncGracePeriod,
-			testServeDrainVar:       &serveDrainTimeout,
+			clitest.ServeDrainVar:   &daemonctl.ServeDrainTimeout,
 		} {
 			if value := os.Getenv(name); value != "" {
 				var err error
@@ -128,10 +133,7 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
-	// Serve fixed pricing catalogs for in-process tests so push and usage
-	// paths never stall on external HTTPS fetches.
-	catalog.Transport = pricingCatalogTransport{}
-	os.Exit(runWithTestRuntimeRoot(m))
+	os.Exit(clitest.RunTests(m))
 }
 
 func TestShellNoDaemonDoesNotLeakIntoTests(t *testing.T) {
@@ -140,10 +142,10 @@ func TestShellNoDaemonDoesNotLeakIntoTests(t *testing.T) {
 		"TestDoSyncSkipsRedundantDaemonInitialSync",
 	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^("+strings.Join(tests, "|")+")$", "-test.timeout=2m", "-test.v")
-	isolateCLISources(t, home)
+	clitest.IsolateCLISources(t, home)
 	for _, entry := range os.Environ() {
 		key, _, _ := strings.Cut(entry, "=")
-		if strings.HasPrefix(key, "AGENTSVIEW_") || key == testRuntimeRootVar {
+		if strings.HasPrefix(key, "AGENTSVIEW_") || key == clitest.RuntimeRootVar {
 			continue
 		}
 		cmd.Env = append(cmd.Env, entry)
@@ -192,7 +194,7 @@ func isLoopbackTestHost(host string) bool {
 // whose environment a test builds by hand.
 func testRuntimeRootEnv() []string {
 	return []string{
-		testRuntimeRootVar + "=" + os.Getenv(testRuntimeRootVar),
+		clitest.RuntimeRootVar + "=" + os.Getenv(clitest.RuntimeRootVar),
 		"XDG_RUNTIME_DIR=" + os.Getenv("XDG_RUNTIME_DIR"),
 	}
 }
@@ -201,41 +203,11 @@ func testRuntimeRootEnv() []string {
 // child processes, for tests that wait for a deferred sync to run.
 const testStartupSyncGraceVar = "AGENTSVIEW_TEST_STARTUP_SYNC_GRACE"
 
-// testServeDrainVar shortens the wait for open requests when a real CLI child
-// process stops serving, for tests that keep a request open on purpose.
-const testServeDrainVar = "AGENTSVIEW_TEST_SERVE_DRAIN"
-
-// Some helpers strip AGENTSVIEW_* from child environments.
-const testRuntimeRootVar = "AVTEST_RUNTIME_ROOT"
-
-// runWithTestRuntimeRoot points XDG_RUNTIME_DIR at one short private directory
+// runWithRuntimeRoot points XDG_RUNTIME_DIR at one short private directory
 // shared with helper child processes, which inherit the environment. Serve
 // tests with long t.TempDir data dirs put the Chrome host socket there, and
 // removing it at exit cleans up after children that tests kill. It also clears
 // the shell's daemon setting; individual tests may set their own.
-func runWithTestRuntimeRoot(m *testing.M) int {
-	if os.Getenv(testRuntimeRootVar) != "" {
-		return m.Run()
-	}
-	if err := os.Unsetenv("AGENTSVIEW_NO_DAEMON"); err != nil {
-		panic(err)
-	}
-	root, err := os.MkdirTemp("", "av")
-	if err != nil {
-		panic(err)
-	}
-	defer func() {
-		if err := os.RemoveAll(root); err != nil {
-			panic(err)
-		}
-	}()
-	for key, value := range map[string]string{testRuntimeRootVar: root, "XDG_RUNTIME_DIR": root} {
-		if err := os.Setenv(key, value); err != nil {
-			panic(err)
-		}
-	}
-	return m.Run()
-}
 
 func TestPGRawRuntimeReadinessFailureCleansBeforeReturn(t *testing.T) {
 	for _, watch := range []bool{false, true} {
@@ -245,7 +217,7 @@ func TestPGRawRuntimeReadinessFailureCleansBeforeReturn(t *testing.T) {
 			cfg := config.Config{DataDir: dir, DBPath: filepath.Join(dir, "sessions.db"), Host: "invalid host", Port: 12345, NoBrowser: true, PG: config.PGConfig{URL: "postgres://user@127.0.0.1:1/archive", AllowInsecure: true}}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			startup := replicaServeStartup{cfg: cfg, ctx: ctx, srv: server.New(cfg, nil, nil), rtOpts: serveRuntimeOptions{Mode: "pg-serve", RequestedPort: cfg.Port}, cleanup: func() { cleaned.Store(true) }}
+			startup := replicaServeStartup{cfg: cfg, ctx: ctx, srv: server.New(cfg, nil, nil), rtOpts: daemonctl.ServeRuntimeOptions{Mode: "pg-serve", RequestedPort: cfg.Port}, cleanup: func() { cleaned.Store(true) }}
 			if watch {
 				require.NoError(t, attachReplicaServeWatch(&startup, cancel, pgReplica{}, nil, &ReplicaPushConfig{}))
 			}

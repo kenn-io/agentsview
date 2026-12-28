@@ -14,7 +14,13 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
+	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/storage"
 )
@@ -79,7 +85,7 @@ type replicaServeExtras interface {
 // replicaVectorPushSource returns the vectors.db push source to attach for
 // this target, or nil when the vector push phase is gated off: the target
 // opts out via push_vectors=false, the caller passed --no-vectors, or
-// [vector] is disabled (newVectorPushSource itself returns nil then). A nil
+// [vector] is disabled (NewVectorPushSource itself returns nil then). A nil
 // source leaves the pusher's vector phase skipped.
 func replicaVectorPushSource(
 	appCfg config.Config, target storage.ConfiguredReplica, cfg ReplicaPushConfig,
@@ -87,7 +93,7 @@ func replicaVectorPushSource(
 	if !target.Target.PushVectors || cfg.NoVectors {
 		return nil
 	}
-	return newVectorPushSource(appCfg)
+	return vectors.NewVectorPushSource(appCfg)
 }
 
 func runReplicaPush(
@@ -120,7 +126,7 @@ func runReplicaPush(
 		}
 	}
 
-	applyClassifierConfig(appCfg)
+	cli.ApplyClassifierConfig(appCfg)
 	ctx, stop := signal.NotifyContext(
 		ctx, os.Interrupt,
 	)
@@ -129,7 +135,7 @@ func runReplicaPush(
 	// --embed builds in this process, so it never auto-starts a daemon; a
 	// live daemon still wins the writer and rejects the request.
 	appCfg.NoDaemonAutostart = cfg.Embed
-	writer, cleanup, err := resolveArchiveWriteBackend(ctx, appCfg, transportIntentArchiveWrite)
+	writer, cleanup, err := resolveArchiveWriteBackend(ctx, appCfg, daemonctl.IntentArchiveWrite)
 	if err != nil {
 		return fmt.Errorf("opening writer: %w", err)
 	}
@@ -457,8 +463,8 @@ func runReplicaStatus(
 		return err
 	}
 
-	applyClassifierConfig(appCfg)
-	database, err := openReadOnlyDB(ctx, appCfg)
+	cli.ApplyClassifierConfig(appCfg)
+	database, err := daemonctl.OpenReadOnlyDB(ctx, appCfg)
 	if err != nil {
 		log.Printf(
 			"warning: reading local %s status watermark: %v",
@@ -621,8 +627,8 @@ func loadReplicaServeConfig(cmd *cobra.Command) (config.Config, string, error) {
 type replicaServeStartup struct {
 	cfg                  config.Config
 	ctx                  context.Context
-	warmer               *queryWarmer
-	rtOpts               serveRuntimeOptions
+	warmer               *vectors.QueryWarmer
+	rtOpts               daemonctl.ServeRuntimeOptions
 	srv                  *server.Server
 	cleanup              func()
 	startStoreBackground func()
@@ -637,7 +643,7 @@ func prepareReplicaServeImpl(
 	watch *ReplicaPushConfig, pprof bool,
 ) (replicaServeStartup, error) {
 	name := backend.Name()
-	if err := validateServeConfig(appCfg); err != nil {
+	if err := managedcaddy.ValidateServeConfig(appCfg); err != nil {
 		return replicaServeStartup{}, fmt.Errorf("invalid serve config: %w", err)
 	}
 
@@ -661,7 +667,7 @@ func prepareReplicaServeImpl(
 		}
 	}
 
-	applyClassifierConfig(appCfg)
+	cli.ApplyClassifierConfig(appCfg)
 	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
 	store, err := backend.OpenServeStore(ctx, target.Target)
 	if err != nil {
@@ -669,7 +675,7 @@ func prepareReplicaServeImpl(
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
 	}
 	cleanupStore := func() { _ = store.Close() }
-	if err := applyRequiredCursorSecret(store, appCfg); err != nil {
+	if err := daemonctl.ApplyRequiredCursorSecret(store, appCfg); err != nil {
 		stop()
 		cleanupStore()
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
@@ -677,7 +683,7 @@ func prepareReplicaServeImpl(
 	if len(appCfg.CustomModelPricing) > 0 {
 		store.SetCustomPricing(appCfg.CustomModelPricing)
 	}
-	warmer := newQueryWarmer(ctx)
+	warmer := vectors.NewQueryWarmer(ctx)
 	// Defer store background work (schema maintenance, concurrent index
 	// builds, and usage warm-up) until after HTTP binds and passes readiness.
 	var startStoreBackground func()
@@ -689,7 +695,7 @@ func prepareReplicaServeImpl(
 	var listener net.Listener
 	cleanup := func() {
 		stop()
-		warmer.wait()
+		warmer.Wait()
 		// The server closes the listener when it shuts down; this covers a
 		// startup that fails before serving.
 		if listener != nil {
@@ -704,17 +710,17 @@ func prepareReplicaServeImpl(
 		}
 		cleanupStore()
 	}
-	if err := wireReplicaVectorSearch(ctx, appCfg, backend, store, name+" serve", warmer); err != nil {
+	if err := vectors.WireReplicaVectorSearch(ctx, appCfg, backend, store, name+" serve", warmer); err != nil {
 		cleanup()
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
 	}
 
-	rtOpts := serveRuntimeOptions{
+	rtOpts := daemonctl.ServeRuntimeOptions{
 		Mode:          name + "-serve",
 		BasePath:      basePath,
 		RequestedPort: appCfg.Port,
 	}
-	appCfg, listener, err = claimServeRuntimeConfig(ctx, appCfg, rtOpts)
+	appCfg, listener, err = daemonctl.ClaimServeRuntimeConfig(ctx, appCfg, rtOpts)
 	if err != nil {
 		cleanup()
 		return replicaServeStartup{}, fmt.Errorf("%s serve: %w", name, err)
@@ -723,9 +729,9 @@ func prepareReplicaServeImpl(
 
 	opts := []server.Option{
 		server.WithVersion(server.VersionInfo{
-			Version:                    version,
-			Commit:                     commit,
-			BuildDate:                  buildDate,
+			Version:                    buildinfo.Version,
+			Commit:                     buildinfo.Commit,
+			BuildDate:                  buildinfo.BuildDate,
 			ReadOnly:                   true,
 			InsightGenerationAvailable: supportsInsightGeneration(store),
 		}),
@@ -771,16 +777,16 @@ func runReplicaServe(ctx context.Context, backend storage.Replica, appCfg config
 	setupLogFile(appCfg.DataDir)
 	if appCfg.RequireAuth {
 		if err := appCfg.EnsureAuthToken(); err != nil {
-			fatal("%s serve: generating auth token: %v", name, err)
+			cli.Fatal("%s serve: generating auth token: %v", name, err)
 		}
 	}
 
 	startup, err := prepareReplicaServe(ctx, backend, appCfg, basePath, watch, pprof)
 	if err != nil {
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 	if err := runPreparedReplicaServe(name, startup); err != nil {
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 }
 
@@ -793,7 +799,7 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 	rtOpts := startup.rtOpts
 	srv := startup.srv
 
-	rt, err := startServerWithOptionalCaddy(
+	rt, err := daemonctl.StartServerWithOptionalCaddy(
 		ctx,
 		appCfg,
 		srv,
@@ -816,7 +822,7 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 	// daemon. ReadOnly=true marks it as a replica serve (read-only)
 	// so clients can select an appropriate transport.
 	if writeReplicaServeRuntimeRecord(name, rt) {
-		defer RemoveDaemonRuntime(rt.Cfg.DataDir)
+		defer runtimestate.RemoveDaemonRuntime(rt.Cfg.DataDir)
 	}
 
 	if rt.Cfg.RequireAuth && rt.Cfg.AuthToken != "" {
@@ -829,19 +835,19 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 	if rt.PublicURL == rt.LocalURL {
 		fmt.Printf(
 			"agentsview %s (%s) at %s\n",
-			version, mode,
+			buildinfo.Version, mode,
 			rt.LocalURL,
 		)
 	} else {
 		fmt.Printf(
 			"agentsview %s (%s) listening at %s, browser URL: %s\n",
-			version, mode,
+			buildinfo.Version, mode,
 			rt.LocalURL,
 			rt.PublicURL,
 		)
 	}
 
-	if err := waitForServerRuntime(ctx, srv, rt); err != nil {
+	if err := daemonctl.WaitForServerRuntime(ctx, srv, rt); err != nil {
 		return fmt.Errorf("%s serve: %w", name, err)
 	}
 	if startup.joinWorker != nil {
@@ -850,13 +856,13 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 	return nil
 }
 
-func writeReplicaServeRuntimeRecord(name string, rt *serveRuntime) bool {
-	if _, sfErr := writeDaemonRuntimeWithAuth(
-		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, true,
+func writeReplicaServeRuntimeRecord(name string, rt *daemonctl.ServeRuntime) bool {
+	if _, sfErr := daemonctl.WriteDaemonRuntimeWithAuth(
+		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, buildinfo.Version, rt.PublicURL, true,
 		rt.Cfg.RequireAuth,
 		rt.Caddy.Pid(),
 	); sfErr != nil {
-		reportRuntimeRecordWrite(
+		daemonctl.ReportRuntimeRecordWrite(
 			os.Stdout, sfErr,
 			name+" serve daemon may not be discoverable by CLI", "",
 		)
@@ -887,27 +893,15 @@ func resolvePushProjects(
 		exclude = nil
 	}
 	if cfg.ProjectsFlag != "" {
-		projects = splitProjectList(cfg.ProjectsFlag)
+		projects = cli.SplitProjectList(cfg.ProjectsFlag)
 		exclude = nil
 	}
 	if cfg.ExcludeProjects != "" {
-		exclude = splitProjectList(cfg.ExcludeProjects)
+		exclude = cli.SplitProjectList(cfg.ExcludeProjects)
 		projects = nil
 	}
 	if err := storage.ValidateProjectFilters(projects, exclude); err != nil {
 		return nil, nil, err
 	}
 	return projects, exclude, nil
-}
-
-func splitProjectList(s string) []string {
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }

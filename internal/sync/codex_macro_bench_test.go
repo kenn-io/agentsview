@@ -21,6 +21,8 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -472,12 +474,12 @@ func BenchmarkMacroCodexStagedParseMemoryGates(b *testing.B) {
 				func() {
 					peak := pollPeakLiveHeap()
 					start := time.Now()
-					staged, err := newCodexStagingSink(b.Context(), "", nil)
+					staged, err := sessionwrite.NewCodexStagingSink(b.Context(), "", nil)
 					require.NoError(b, err)
 					closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
 					defer closeStaged()
 					sess, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
-						b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
+						b.Context(), syncfixture.NewCodexTestProvider(b, cfg), cfg.Machine, source, staged,
 					)
 					require.NoError(b, err)
 					require.NotNil(b, sess)
@@ -493,24 +495,24 @@ func BenchmarkMacroCodexStagedParseMemoryGates(b *testing.B) {
 						UserMessageCount: sess.UserMessageCount,
 					}
 					require.NoError(b, database.UpsertSession(b.Context(), row))
-					dbMsgs := toDBMessages(pendingWrite{
-						sess: *sess, msgs: msgs,
+					dbMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+						Sess: *sess, Msgs: msgs,
 					}, nil)
-					positions := stagedToolCallPositions(dbMsgs)
+					positions := sessionwrite.StagedToolCallPositions(dbMsgs)
 					require.NoError(b, database.ReplaceSessionContentStaged(
 						b.Context(), row.ID, dbMsgs, staged,
 						map[string]bool{},
 						func(verdicts map[string]db.StagedToolVerdict) (
 							db.SessionSignalUpdate, []db.SecretFinding, error,
 						) {
-							update, findings := computeSignalsAndSecretsWithContentFailures(
+							update, findings := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
 								row, dbMsgs, verdicts,
 							)
 							combined := append(
 								append([]db.SecretFinding(nil), findings...),
 								staged.Findings(row.ID, positions)...,
 							)
-							update.SecretLeakCount = definiteFindingCount(combined)
+							update.SecretLeakCount = sessionwrite.DefiniteFindingCount(combined)
 							return update, combined, nil
 						},
 					))
@@ -642,12 +644,12 @@ func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
 	for b.Loop() {
 		func() {
 			peak := pollPeakLiveHeap()
-			staged, err := newCodexStagingSink(b.Context(), "", nil)
+			staged, err := sessionwrite.NewCodexStagingSink(b.Context(), "", nil)
 			require.NoError(b, err)
 			closeStaged := sync.OnceFunc(func() { _ = staged.Close() })
 			defer closeStaged()
 			sess, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
-				b.Context(), newCodexTestProvider(b, cfg), cfg.Machine, source, staged,
+				b.Context(), syncfixture.NewCodexTestProvider(b, cfg), cfg.Machine, source, staged,
 			)
 			require.NoError(b, err)
 			require.NotNil(b, sess)
@@ -663,24 +665,24 @@ func BenchmarkMacroCodexStaged64MBLine(b *testing.B) {
 				UserMessageCount: sess.UserMessageCount,
 			}
 			require.NoError(b, database.UpsertSession(b.Context(), row))
-			dbMsgs := toDBMessages(pendingWrite{
-				sess: *sess, msgs: msgs,
+			dbMsgs := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{
+				Sess: *sess, Msgs: msgs,
 			}, nil)
-			positions := stagedToolCallPositions(dbMsgs)
+			positions := sessionwrite.StagedToolCallPositions(dbMsgs)
 			require.NoError(b, database.ReplaceSessionContentStaged(
 				b.Context(), row.ID, dbMsgs, staged,
 				map[string]bool{},
 				func(verdicts map[string]db.StagedToolVerdict) (
 					db.SessionSignalUpdate, []db.SecretFinding, error,
 				) {
-					update, findings := computeSignalsAndSecretsWithContentFailures(
+					update, findings := sessionwrite.ComputeSignalsAndSecretsWithContentFailures(
 						row, dbMsgs, verdicts,
 					)
 					combined := append(
 						append([]db.SecretFinding(nil), findings...),
 						staged.Findings(row.ID, positions)...,
 					)
-					update.SecretLeakCount = definiteFindingCount(combined)
+					update.SecretLeakCount = sessionwrite.DefiniteFindingCount(combined)
 					return update, combined, nil
 				},
 			))

@@ -24,7 +24,7 @@ type pgHybridDisplay struct {
 	matchedWords int
 }
 
-// pgHybridLeg is one rank-ordered fusion leg: entries for db.RRFMerge plus each
+// pgHybridLeg is one rank-ordered fusion leg: entries for searchdb.RRFMerge plus each
 // key's display info.
 type pgHybridLeg struct {
 	ranked  []searchdb.RankedUnit
@@ -37,11 +37,11 @@ type pgHybridLeg struct {
 // keyword rankings are each over-fetched to k, the vector leg filtered down to
 // sessions passing the filter's metadata scope, keyword message hits resolved
 // to their containing units, and the two rank-ordered leg lists fused at unit
-// granularity with db.RRFMerge. Returned matches are enriched with
+// granularity with searchdb.RRFMerge. Returned matches are enriched with
 // session/message metadata via the same lookup semantic search uses, ordered
 // by fused score descending, up to f.Limit. A unit whose message no longer
 // exists gives its place to the next one. The caller (SearchContent)
-// has already run db.ValidateSemanticFilter before selecting either hybrid leg.
+// has already run searchdb.ValidateSemanticFilter before selecting either hybrid leg.
 func (s *Store) searchContentHybridPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {

@@ -189,7 +189,7 @@ type SearchRequest struct {
 	Limit      int    `json:"limit,omitempty"`
 }
 
-// SessionSearchResult mirrors db.SearchPage for transport: ranked
+// SessionSearchResult mirrors searchdb.SearchPage for transport: ranked
 // session hits plus the next pagination cursor.
 type SessionSearchResult struct {
 	Results    []searchdb.SearchResult `json:"results"`

@@ -748,7 +748,7 @@ func TestResyncAllCursorIDEKeepsArchivedTranscriptOverGapResult(t *testing.T) {
 
 	// Wipe one bubble, then rebuild the archive. During the rebuild e.db is
 	// the fresh database, so the truncation guard must verify against the
-	// original archive (archiveStore); admitting the gap transcript there
+	// original archive (ArchiveStore); admitting the gap transcript there
 	// would put the session into the rebuild and the orphan copy would
 	// never rescue the fuller original.
 	writer, err := sql.Open("sqlite3", dbPath)

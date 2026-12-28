@@ -2594,7 +2594,7 @@ func (s *Store) GetAnalyticsTopSessions(
 // GetAnalyticsSignals returns aggregated session signal data.
 // Mirrors the SQLite implementation: select per-session signal
 // columns, apply analytics filters, then hand the rows to the
-// shared db.AggregateSignals so the response shape stays
+// shared analyticsdb.AggregateSignals so the response shape stays
 // identical across stores. Signals stay session-scoped under a
 // model filter (totals are session-level aggregates over sessions
 // that used the model, not re-attributed per model); see the

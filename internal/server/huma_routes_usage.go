@@ -212,7 +212,7 @@ func usagePairwiseRequestFromInput(
 	}, nil
 }
 
-// usageFilterFromInput validates and builds a db.UsageFilter via the
+// usageFilterFromInput validates and builds a usagedb.UsageFilter via the
 // shared service validator (the single source of truth, also used by the
 // usage-summary seam method), mapping a validation failure to HTTP 400.
 func (s *Server) usageFilterFromInput(

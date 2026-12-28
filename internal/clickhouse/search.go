@@ -525,7 +525,7 @@ func contentLookup(f db.ContentSearchFilter) string {
 }
 
 // collectContentSubstringPass lists the rows holding the exact text or, when
-// matched is set, the ranked rows that pass it; see db.WordRankedSQL.
+// matched is set, the ranked rows that pass it; see searchdb.WordRankedSQL.
 func (s *Store) collectContentSubstringPass(
 	ctx context.Context, f db.ContentSearchFilter, words searchdb.ContentWords, all bool, lookup, matched string,
 ) ([]db.ContentMatch, error) {

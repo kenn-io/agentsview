@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // ErrUnifiedRebuildAborted reports that the atomic local and HTTP rebuild was
@@ -131,7 +132,7 @@ func (ops rebuildOperations) withDefaults() rebuildOperations {
 	return ops
 }
 
-func phaseSnapshot(name string, stats *PhaseStats) RebuildPhaseStats {
+func phaseSnapshot(name string, stats *sessionwrite.PhaseStats) RebuildPhaseStats {
 	return RebuildPhaseStats{
 		Contributor:    name,
 		PrepNanos:      stats.PrepNanos.Load(),
@@ -159,7 +160,7 @@ func mergeSyncStats(dst *SyncStats, src SyncStats) {
 	dst.Aborted = dst.Aborted || src.Aborted
 	dst.mergeCauses(src)
 	dst.RebuildPhases = append(dst.RebuildPhases, src.RebuildPhases...)
-	dst.Anomalies.merge(src.Anomalies)
+	dst.Anomalies.Merge(src.Anomalies)
 	dst.filesOK += src.filesOK
 	dst.filesDiscovered += src.filesDiscovered
 	dst.nonContainerDiscovered += src.nonContainerDiscovered

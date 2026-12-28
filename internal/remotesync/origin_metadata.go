@@ -9,7 +9,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // OriginMetadataRequest requests originating-machine session identity snapshots
@@ -90,7 +90,7 @@ type originMetadataLookup struct {
 	byFilePath map[string]db.RemoteOriginSessionIdentity
 }
 
-func newOriginMetadataLookup(sessions []db.RemoteOriginSessionIdentity) syncpkg.OriginMetadataProvider {
+func newOriginMetadataLookup(sessions []db.RemoteOriginSessionIdentity) sessionwrite.OriginMetadataProvider {
 	if len(sessions) == 0 {
 		return nil
 	}

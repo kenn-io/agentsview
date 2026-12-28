@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
@@ -36,7 +37,7 @@ func commandImageMessage(sessionID string) db.Message {
 }
 
 func TestDBStripCommandControls(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	cmd := newDBStripCommand()
 	cmd.SetArgs(nil)
 	err := cmd.Execute()
@@ -87,7 +88,7 @@ func TestDBStripCommandControls(t *testing.T) {
 }
 
 func TestDBImageCommandsRefuseEmptyFilters(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	seedCommandArchive(t)
 
 	for _, tt := range []struct {
@@ -114,7 +115,7 @@ func TestDBImageCommandsRefuseEmptyFilters(t *testing.T) {
 }
 
 func TestDBStripCommandJSONApply(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	seedCommandArchive(t)
 	require.NoError(t, os.WriteFile(
 		filepath.Join(dataDir, "config.toml"),
@@ -140,7 +141,7 @@ func TestDBStripCommandJSONApply(t *testing.T) {
 }
 
 func TestDBStripCommandRefreshesSecretFindings(t *testing.T) {
-	testDataDir(t)
+	clitest.DataDir(t)
 	cfg, err := config.LoadReadOnly()
 	require.NoError(t, err)
 	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))

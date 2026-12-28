@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/storage"
 	"go.kenn.io/agentsview/internal/vector"
@@ -34,7 +37,7 @@ type replicaEmbedder struct {
 	backend  storage.Replica
 	target   storage.ReplicaTarget
 	database *archivedb.DB
-	source   *vectorPushSource
+	source   *vectors.VectorPushSource
 
 	// buildOnPrepare builds once in PrepareExport for a one-shot push, writing
 	// build progress to out.
@@ -49,11 +52,11 @@ type replicaEmbedder struct {
 	resolveRetry   time.Duration
 	retryResolveAt time.Time
 	lastStartErr   string
-	serving        vectorServing
+	serving        vectors.VectorServing
 	cancel         context.CancelFunc
 
 	emitterMu    sync.RWMutex
-	scheduler    *embedScheduler
+	scheduler    *vectors.EmbedScheduler
 	recallNotify func()
 }
 
@@ -81,7 +84,7 @@ func newReplicaEmbedder(
 		out: io.Discard,
 	}
 	if appCfg.Vector.Enabled {
-		e.source = &vectorPushSource{cfg: appCfg}
+		e.source = &vectors.VectorPushSource{Cfg: appCfg}
 	}
 	return e, nil
 }
@@ -92,7 +95,7 @@ func (e *replicaEmbedder) resolve(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		e.source = &vectorPushSource{cfg: cfg, adopted: !e.appCfg.Vector.Enabled}
+		e.source = &vectors.VectorPushSource{Cfg: cfg, Adopted: !e.appCfg.Vector.Enabled}
 	}
 	return nil
 }
@@ -101,7 +104,7 @@ func (e *replicaEmbedder) Emit(_ string) {
 	e.emitterMu.RLock()
 	scheduler, recallNotify := e.scheduler, e.recallNotify
 	e.emitterMu.RUnlock()
-	if scheduler != nil && e.source.cfg.Vector.Embed.RunAfterSyncEnabled() {
+	if scheduler != nil && e.source.Cfg.Vector.Embed.RunAfterSyncEnabled() {
 		scheduler.Notify()
 	}
 	if recallNotify != nil {
@@ -142,11 +145,11 @@ func (e *replicaEmbedder) startScheduler(ctx context.Context) error {
 			return err
 		}
 	}
-	// Check the lock without waiting: setupVectorServing retries for
+	// Check the lock without waiting: SetupVectorServing retries for
 	// several seconds, which would stall every push while a direct build
 	// runs.
-	lock, err := tryAcquireNamedLock(e.source.cfg.DataDir, vectorsWriteLockFile)
-	if _, held := errors.AsType[writeOwnerLockHeldError](err); held {
+	lock, err := runtimestate.TryAcquireNamedLock(e.source.Cfg.DataDir, runtimestate.VectorsWriteLockFile)
+	if _, held := errors.AsType[runtimestate.WriteOwnerLockHeldError](err); held {
 		return errEmbedWriteLockHeld
 	}
 	if err != nil {
@@ -155,7 +158,7 @@ func (e *replicaEmbedder) startScheduler(ctx context.Context) error {
 	if err := lock.Close(); err != nil {
 		return err
 	}
-	serving, err := setupVectorServing(ctx, e.source.cfg, e.database, nil)
+	serving, err := vectors.SetupVectorServing(ctx, e.source.Cfg, e.database, nil)
 	if err != nil {
 		return err
 	}
@@ -178,8 +181,8 @@ func (e *replicaEmbedder) startScheduler(ctx context.Context) error {
 
 func (e *replicaEmbedder) build(ctx context.Context) error {
 	fmt.Fprintln(e.out, "\nBuilding embeddings...")
-	if err := runEmbeddingsBuildDirect(ctx, e.out, e.source.cfg, vector.BuildRequest{
-		IncludeAutomated: e.source.cfg.Vector.IncludeAutomated,
+	if err := vectors.RunEmbeddingsBuildDirect(ctx, e.out, e.source.Cfg, vector.BuildRequest{
+		IncludeAutomated: e.source.Cfg.Vector.IncludeAutomated,
 	}); err != nil {
 		return fmt.Errorf("building embeddings: %w", err)
 	}
@@ -187,13 +190,13 @@ func (e *replicaEmbedder) build(ctx context.Context) error {
 }
 
 func (e *replicaEmbedder) resolveRecipe(ctx context.Context) (config.Config, error) {
-	applyClassifierConfig(e.appCfg)
+	cli.ApplyClassifierConfig(e.appCfg)
 	store, err := e.backend.OpenStore(ctx, e.target)
 	if err != nil {
 		return config.Config{}, fmt.Errorf("opening %s: %w", e.backend.DisplayName(), err)
 	}
 	defer func() { _ = store.Close() }()
-	return adoptReplicaVectorConfig(ctx, e.appCfg, e.backend, store)
+	return vectors.AdoptReplicaVectorConfig(ctx, e.appCfg, e.backend, store)
 }
 
 // PlannedGeneration reports the generation a one-shot push builds, so the
@@ -208,7 +211,7 @@ func (e *replicaEmbedder) PlannedGeneration(
 	if err := e.resolve(ctx); err != nil {
 		return storage.VectorGenerationInfo{}, false, err
 	}
-	return e.source.configuredGeneration(), true, nil
+	return e.source.ConfiguredGeneration(), true, nil
 }
 
 // PrepareExport builds once for a one-shot push. The replica calls it only
@@ -240,7 +243,7 @@ func (e *replicaEmbedder) BeginExport(
 		return export, ok, err
 	}
 	active := export.Generation().Fingerprint
-	recipe := e.source.configuredGeneration().Fingerprint
+	recipe := e.source.ConfiguredGeneration().Fingerprint
 	if active == recipe {
 		return export, true, nil
 	}

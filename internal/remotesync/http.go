@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // RemoteSyncLifecycle observes the preparation and atomic rebuild work for one
@@ -133,7 +134,7 @@ func (hs RemoteSync) recordOutcome(ctx context.Context, err error) {
 }
 
 func (hs RemoteSync) importRoot(
-	ctx context.Context, targets TargetSet, root string, originMetadata syncpkg.OriginMetadataProvider,
+	ctx context.Context, targets TargetSet, root string, originMetadata sessionwrite.OriginMetadataProvider,
 ) (SyncStats, error) {
 	stats, err := Importer{
 		Host:                    hs.Host,

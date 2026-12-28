@@ -16,9 +16,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/storage"
@@ -53,7 +56,7 @@ func TestReplicaWatchCollectsScheduledHostsBeforePush(t *testing.T) {
 	defer cancel()
 	pushed := make(chan bool, 1)
 	backend := &localArchiveWriteBackend{appCfg: cfg, database: database, watchHooks: &archivePushWatchHooks{
-		startWatcher: func(config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions) (func(), func(), []string) {
+		startWatcher: func(config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions) (func(), func(), []string) {
 			return func() {}, func() {}, nil
 		},
 		newReplicaPusher: func(*syncpkg.Engine) *replicaPusher {
@@ -86,7 +89,7 @@ func TestWatchStartupFullPreservesManualHost(t *testing.T) {
 	runRemoteHostSync = func(_ context.Context, _ config.Config, _ *archivedb.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
 		return remotesync.SyncStats{}, &net.DNSError{Err: "unreachable", Name: host.Host}
 	}
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
 	rebuilt, err := pgWatchStartupSync(cfg, database, cfg.RemoteHosts[1:], new(remoteFullPulls))(t.Context(), engine, true)
 	require.NoError(t, err)
@@ -126,7 +129,7 @@ func TestReplicaWatchJoinsRemoteWorkerOnShutdown(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		backend := &localArchiveWriteBackend{appCfg: cfg, database: database, watchHooks: &archivePushWatchHooks{
-			startWatcher: func(config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions) (func(), func(), []string) {
+			startWatcher: func(config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions) (func(), func(), []string) {
 				return func() {}, func() {}, nil
 			},
 			newReplicaPusher: func(*syncpkg.Engine) *replicaPusher {
@@ -161,7 +164,7 @@ func TestWatchStartupStalledFirstHostDoesNotBlockHealthyHost(t *testing.T) {
 	}
 	old := runRemoteHostSync
 	t.Cleanup(func() { runRemoteHostSync = old })
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
 	synctest.Test(t, func(t *testing.T) {
 		runRemoteHostSync = func(ctx context.Context, _ config.Config, database *archivedb.DB, host config.RemoteHost, _ bool, _ syncpkg.ProgressFunc) (remotesync.SyncStats, error) {
@@ -197,7 +200,7 @@ func TestWatchStartupRetainedCleanupBlocksFollowingHost(t *testing.T) {
 		}
 		return remotesync.SyncStats{}, nil
 	}
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
 	startup := pgWatchStartupSync(cfg, database, hosts, new(remoteFullPulls))
 	_, err := startup(t.Context(), engine, false)
@@ -220,7 +223,7 @@ func TestWatchStartupAbortedRebuildHoldsCollection(t *testing.T) {
 		calls++
 		return remotesync.SyncStats{}, nil
 	}
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
 	_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{{Host: "scheduled"}}, new(remoteFullPulls))(t.Context(), engine, true)
 	require.ErrorIs(t, err, syncpkg.ErrUnifiedRebuildAborted)
@@ -233,9 +236,9 @@ func TestWatchStartupAbortedRebuildHoldsCollection(t *testing.T) {
 func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: t.TempDir()}
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
-	emitter := &scopedEmitter{scopes: make(chan string, 1)}
+	emitter := &clitest.ScopedEmitter{Scopes: make(chan string, 1)}
 	attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, config.RemoteHost{Host: "fixture"}, func(context.Context, config.Config, *archivedb.DB, config.RemoteHost, bool) (remotesync.SyncStats, error) {
 		return remotesync.SyncStats{ArchiveChanged: true}, errors.New("partial import")
 	})
@@ -243,7 +246,7 @@ func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
 	require.ErrorContains(t, err, "partial import")
 	assert.True(t, changed)
 	select {
-	case scope := <-emitter.scopes:
+	case scope := <-emitter.Scopes:
 		assert.Equal(t, "sessions", scope)
 	default:
 		require.FailNow(t, "partial change did not notify")
@@ -253,7 +256,7 @@ func TestRemotePartialChangeNotifiesOnError(t *testing.T) {
 func TestScheduledRemotePullHasAttemptTimeout(t *testing.T) {
 	database := dbtest.OpenTestDB(t)
 	cfg := config.Config{DataDir: t.TempDir()}
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
 	synctest.Test(t, func(t *testing.T) {
 		attempt := remoteHostSyncFunc(t.Context(), cfg, database, engine, config.RemoteHost{Host: "fixture"}, func(ctx context.Context, _ config.Config, _ *archivedb.DB, _ config.RemoteHost, _ bool) (remotesync.SyncStats, error) {
@@ -283,7 +286,7 @@ func TestWatchStartupFullPullSurvivesRetryAndDeferredRebuild(t *testing.T) {
 			}
 			return remotesync.SyncStats{}, nil
 		}
-		engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+		engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 		defer engine.Close()
 		fullPulls := new(remoteFullPulls)
 		_, err := pgWatchStartupSync(cfg, database, []config.RemoteHost{host}, fullPulls)(t.Context(), engine, true)

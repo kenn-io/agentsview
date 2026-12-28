@@ -311,7 +311,7 @@ func TestResyncAbortsWhenLabeledLocalSourceDisappearsAlongsideHealthyContributor
 	require.NoError(t, err)
 	require.NotNil(t, local)
 	require.Equal(t, "archive-host", local.Machine)
-	engine.sources().sourceMachines[parser.AgentClaude][localRoot] = "renamed-archive-host"
+	engine.writer.Sources().SourceMachines[parser.AgentClaude][localRoot] = "renamed-archive-host"
 	require.NoError(t, os.Remove(localPath))
 
 	stats, err := engine.ResyncAllWithOptions(t.Context(), nil, options)
@@ -764,7 +764,7 @@ func TestSyncThenRunWithRebuildRejectsIncompleteContributor(t *testing.T) {
 				},
 				AfterFailure: func(_ *Engine, active *archivedb.DB) error {
 					afterFailureCalls++
-					assert.Same(t, engine.db, active)
+					assert.Same(t, engine.writer.DB, active)
 					return nil
 				},
 			}}}, nil, nil

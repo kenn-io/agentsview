@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestAntigravityModelNormalizationUpgradeReparsesInPlace(t *testing.T) {
@@ -94,7 +95,7 @@ func TestAntigravityModelNormalizationUpgradeReparsesInPlace(t *testing.T) {
 			require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced)
 
 			assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), sessionID))
-			msgs := fetchMessages(t, reopened, sessionID)
+			msgs := syncenv.FetchMessages(t, reopened, sessionID)
 			require.Len(t, msgs, 4)
 			assert.Equal(t, "gemini-4-neon", msgs[1].Model)
 			assert.Equal(t, "high", msgs[1].ReasoningEffort)
@@ -194,7 +195,7 @@ func TestAntigravityVersionlessDisplayModelUpgradeReparsesInPlace(t *testing.T) 
 			require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced)
 
 			assert.Equal(t, source, reopened.GetSessionFilePath(t.Context(), sessionID))
-			msgs := fetchMessages(t, reopened, sessionID)
+			msgs := syncenv.FetchMessages(t, reopened, sessionID)
 			require.Len(t, msgs, 4)
 			assert.Equal(t, "gemini-4-neon", msgs[1].Model)
 			assert.Equal(t, "high", msgs[1].ReasoningEffort)

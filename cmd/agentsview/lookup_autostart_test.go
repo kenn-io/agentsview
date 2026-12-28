@@ -15,6 +15,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -37,7 +41,7 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 		{name: "no-autostart-same-version", mode: "background", sameVersion: true, noAutostart: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, dataDir := isolateServeTestHome(t)
+			_, dataDir := runtimetest.IsolateServeTestHome(t)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "")
 			t.Setenv(testStartupSyncGraceVar, "100ms")
 			require.NoError(t, os.MkdirAll(dataDir, 0o700))
@@ -51,7 +55,7 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Join(cfg.AgentDirs[parser.AgentClaude][0], "-home-proj0"), 0o700))
 			database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 			require.NoError(t, err)
-			seedUsageSession(t, database, "stored", "project", "claude", 42)
+			clitest.SeedUsageSession(t, database, "stored", "project", "claude", 42)
 			if tc.archiveOnly {
 				require.NoError(t, database.EnableArchiveOnly(t.Context()))
 			}
@@ -59,10 +63,10 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			t.Cleanup(func() {
 				ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 30*time.Second)
 				defer cancel()
-				_, err := stopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
+				_, err := daemonctl.StopWritableDaemonsForUpdate(ctx, config.Config{DataDir: dataDir})
 				assert.NoError(t, err)
 			})
-			var old *DaemonRuntime
+			var old *runtimestate.DaemonRuntime
 			if tc.mode != "" {
 				startRestartFixture(t, dataDir, tc.mode, "--no-sync")
 				old = waitForRestartRuntime(t, dataDir)
@@ -72,10 +76,10 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 						record.Version = "1.0.0"
 					}
 					if tc.legacy {
-						delete(record.Metadata, runtimePersistent)
-						delete(record.Metadata, runtimeIdleTimeout)
+						delete(record.Metadata, runtimestate.RuntimePersistent)
+						delete(record.Metadata, runtimestate.RuntimeIdleTimeout)
 					}
-					_, err = runtimeStore(dataDir).Write(record)
+					_, err = runtimestate.RuntimeStore(dataDir).Write(record)
 					require.NoError(t, err)
 				}
 			}
@@ -113,7 +117,7 @@ func TestLookupAutostartCollectsLaterSessions(t *testing.T) {
 			writeRestartSession(t, cfg, "later-session")
 			base := fmt.Sprintf("http://127.0.0.1:%d", current.Port)
 			require.Eventually(t, func() bool {
-				rt := FindDaemonRuntime(t.Context(), dataDir)
+				rt := runtimestate.FindDaemonRuntime(t.Context(), dataDir)
 				if rt == nil || rt.Record.PID != current.Record.PID {
 					return false
 				}

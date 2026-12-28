@@ -68,7 +68,7 @@ func (e *Engine) recomputeFrictionFromDatabase(
 // ReviewFrictionSession recomputes one session's findings. The caller holds
 // whatever lock serializes it with sync.
 func (e *Engine) ReviewFrictionSession(ctx context.Context, sessionID string) error {
-	_, err := e.recomputeFrictionFromDatabase(ctx, e.db, sessionID)
+	_, err := e.recomputeFrictionFromDatabase(ctx, e.writer.DB, sessionID)
 	return err
 }
 
@@ -126,19 +126,19 @@ func (e *Engine) backfillFriction(
 	var total int
 	err := exclusive(func() error {
 		// Usage-only archives settle empty findings without reading transcripts.
-		if e.disableSignalRecompute && !e.db.ArchiveContent().UsageOnly() {
+		if e.writer.DisableSignalRecompute && !e.writer.DB.ArchiveContent().UsageOnly() {
 			return nil
 		}
 		var err error
-		total, err = e.db.CountStaleFrictionSessions(ctx)
+		total, err = e.writer.DB.CountStaleFrictionSessions(ctx)
 		if err != nil || total > 0 {
 			return err
 		}
-		state, err := e.db.FrictionBackfillState(ctx)
+		state, err := e.writer.DB.FrictionBackfillState(ctx)
 		if err != nil || state == "completed" {
 			return err
 		}
-		return e.db.MarkFrictionBackfill(ctx, "completed", 0, 0, "")
+		return e.writer.DB.MarkFrictionBackfill(ctx, "completed", 0, 0, "")
 	})
 	if err != nil || total == 0 {
 		return 0, err
@@ -151,7 +151,7 @@ func (e *Engine) backfillFriction(
 		var ids []string
 		err := exclusive(func() error {
 			var err error
-			ids, err = e.db.StaleFrictionSessions(ctx, frictionBackfillPage+len(failed))
+			ids, err = e.writer.DB.StaleFrictionSessions(ctx, frictionBackfillPage+len(failed))
 			return err
 		})
 		if err != nil {
@@ -171,7 +171,7 @@ func (e *Engine) backfillFriction(
 			var applied bool
 			err := exclusive(func() error {
 				var err error
-				applied, err = e.recomputeFrictionFromDatabase(ctx, e.db, id)
+				applied, err = e.recomputeFrictionFromDatabase(ctx, e.writer.DB, id)
 				return err
 			})
 			switch {
@@ -184,7 +184,7 @@ func (e *Engine) backfillFriction(
 		}
 	}
 	err = exclusive(func() error {
-		remaining, err := e.db.CountStaleFrictionSessions(ctx)
+		remaining, err := e.writer.DB.CountStaleFrictionSessions(ctx)
 		if err != nil {
 			return err
 		}
@@ -195,7 +195,7 @@ func (e *Engine) backfillFriction(
 		if lastErr != nil {
 			detail = lastErr.Error()
 		}
-		return e.db.MarkFrictionBackfill(ctx, state, total, processed, detail)
+		return e.writer.DB.MarkFrictionBackfill(ctx, state, total, processed, detail)
 	})
 	if err != nil {
 		return processed, err

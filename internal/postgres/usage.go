@@ -983,7 +983,7 @@ func pgUsageLookupModel(model string, ts sql.NullTime) string {
 	return model
 }
 
-// pgCatalogPricesAt returns a db.ReportedCostForPricing probe for a
+// pgCatalogPricesAt returns a usagedb.ReportedCostForPricing probe for a
 // PostgreSQL usage row.
 func pgCatalogPricesAt(
 	pricing *export.PricingResolver, model string, pricingTS sql.NullTime,

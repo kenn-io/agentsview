@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/claude"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 // claudeFullParseCounter wraps the Claude provider factory and counts
@@ -119,11 +120,11 @@ func claudeSplitFactory(t *testing.T) parser.ProviderFactory {
 func newClaudeSplitTestEnv(
 	t *testing.T, factory parser.ProviderFactory,
 	archive config.ArchiveContent,
-) (*testEnv, string) {
+) (*syncenv.Env, string) {
 	t.Helper()
 	dir := t.TempDir()
-	env := &testEnv{claudeDir: dir, db: dbtest.OpenTestDB(t)}
-	env.engine = sync.NewEngine(t.Context(), env.db, sync.EngineConfig{
+	env := &syncenv.Env{ClaudeDir: dir, DB: dbtest.OpenTestDB(t)}
+	env.Engine = sync.NewEngine(t.Context(), env.DB, sync.EngineConfig{
 		AgentDirs: map[parser.AgentType][]string{
 			parser.AgentClaude: {dir},
 		},
@@ -131,7 +132,7 @@ func newClaudeSplitTestEnv(
 		ArchiveContent:    archive,
 		ProviderFactories: []parser.ProviderFactory{factory},
 	})
-	t.Cleanup(env.engine.Close)
+	t.Cleanup(env.Engine.Close)
 	return env, dir
 }
 
@@ -287,7 +288,7 @@ type splitSessionSnapshot struct {
 
 func snapshotSplitMessages(t *testing.T, database *archivedb.DB, sessionID string) []splitMessageSnapshot {
 	t.Helper()
-	msgs := fetchMessages(t, database, sessionID)
+	msgs := syncenv.FetchMessages(t, database, sessionID)
 	out := make([]splitMessageSnapshot, 0, len(msgs))
 	for _, m := range msgs {
 		var toolUses []string
@@ -348,8 +349,8 @@ func TestClaudeIncrementalSplitMatchesFullParse(t *testing.T) {
 func testClaudeSplitMatchesFullParse(
 	t *testing.T, archive config.ArchiveContent,
 	lines []string, splitAfter int,
-	beforeAppend ...func(*testEnv),
-) (*testEnv, string) {
+	beforeAppend ...func(*syncenv.Env),
+) (*syncenv.Env, string) {
 	t.Helper()
 	incrementalEnv, incrementalDir := newClaudeSplitTestEnv(t, claudeSplitFactory(t), archive)
 	fullEnv, fullDir := newClaudeSplitTestEnv(t, claudeSplitFactory(t), archive)
@@ -363,28 +364,28 @@ func testClaudeSplitMatchesFullParse(
 	path := filepath.Join(incrementalDir, proj, file)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(initial), 0o644))
-	incrementalEnv.engine.SyncAll(t.Context(), nil)
+	incrementalEnv.Engine.SyncAll(t.Context(), nil)
 	for _, prepare := range beforeAppend {
 		prepare(incrementalEnv)
 	}
 	appendClaudeSplitLines(t, path, strings.TrimSuffix(rest, "\n"))
-	incrementalEnv.engine.SyncPaths([]string{path})
+	incrementalEnv.Engine.SyncPaths([]string{path})
 
 	// Baseline: one full parse of the finished transcript.
 	fullPath := filepath.Join(fullDir, proj, file)
 	require.NoError(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
 	require.NoError(t, os.WriteFile(fullPath, []byte(initial+rest), 0o644))
-	fullEnv.engine.SyncAll(t.Context(), nil)
+	fullEnv.Engine.SyncAll(t.Context(), nil)
 
 	sessionID := strings.TrimSuffix(file, ".jsonl")
 	assert.Equal(t,
-		snapshotSplitMessages(t, fullEnv.db, sessionID),
-		snapshotSplitMessages(t, incrementalEnv.db, sessionID),
+		snapshotSplitMessages(t, fullEnv.DB, sessionID),
+		snapshotSplitMessages(t, incrementalEnv.DB, sessionID),
 		"stored rows differ from a full parse",
 	)
 	assert.Equal(t,
-		snapshotSplitSession(t, fullEnv.db, sessionID),
-		snapshotSplitSession(t, incrementalEnv.db, sessionID),
+		snapshotSplitSession(t, fullEnv.DB, sessionID),
+		snapshotSplitSession(t, incrementalEnv.DB, sessionID),
 		"session aggregates differ from a full parse",
 	)
 	return incrementalEnv, path
@@ -407,16 +408,16 @@ func TestClaudeIncrementalSplitReparsesOnlyTheOpenRun(t *testing.T) {
 		0o644,
 	))
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	require.Equal(t, int64(1), counter.full.Load(), "initial sync full-parses once")
 
 	counter.full.Store(0)
 	appendClaudeSplitLines(t, path, shape.lines[shape.splitAfter:]...)
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	assert.Zero(t, counter.full.Load(),
 		"finishing one response must not re-parse the whole transcript")
-	msgs := fetchMessages(t, env.db, "split")
+	msgs := syncenv.FetchMessages(t, env.DB, "split")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Hello world", msgs[1].Content)
 }
@@ -441,20 +442,20 @@ func TestClaudeIncrementalSplitStaysOnRunInDAGSession(t *testing.T) {
 	require.NoError(t, os.WriteFile(
 		path, []byte(strings.Join(lines[:2], "\n")+"\n"), 0o644,
 	))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	var linear bool
-	require.NoError(t, env.db.Reader().QueryRow(t.Context(),
+	require.NoError(t, env.DB.Reader().QueryRow(t.Context(),
 		`SELECT claude_linear_parse FROM sessions WHERE id = ?`, "dag",
 	).Scan(&linear))
 	require.False(t, linear, "the fixture must be stored as a DAG parse")
 
 	counter.full.Store(0)
 	appendClaudeSplitLines(t, path, lines[2:]...)
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	assert.Zero(t, counter.full.Load(),
 		"a DAG session must not re-parse the whole transcript")
-	msgs := fetchMessages(t, env.db, "dag")
+	msgs := syncenv.FetchMessages(t, env.DB, "dag")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Hello world", msgs[1].Content)
 }
@@ -476,15 +477,15 @@ func TestClaudeIncrementalSameIDAfterToolResultAppends(t *testing.T) {
 		[]byte(strings.Join(shape.lines[:shape.splitAfter], "\n")+"\n"),
 		0o644,
 	))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	counter.full.Store(0)
 	appendClaudeSplitLines(t, path, shape.lines[shape.splitAfter:]...)
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	assert.Zero(t, counter.full.Load(),
 		"a same-id record after a tool_result is a plain append")
-	msgs := fetchMessages(t, env.db, "parallel")
+	msgs := syncenv.FetchMessages(t, env.DB, "parallel")
 	require.Len(t, msgs, 3, "the two tool calls stay separate messages")
 	assert.Equal(t, "m", msgs[1].ClaudeMessageID)
 	assert.Equal(t, "m", msgs[2].ClaudeMessageID)
@@ -506,27 +507,27 @@ func TestClaudeIncrementalSplitLeavesEarlierRowsInPlace(t *testing.T) {
 		[]byte(strings.Join(shape.lines[:shape.splitAfter], "\n")+"\n"),
 		0o644,
 	))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	before := fetchMessages(t, env.db, "kept")
+	before := syncenv.FetchMessages(t, env.DB, "kept")
 	require.Len(t, before, 3)
-	_, err := env.db.PinMessage(t.Context(), "kept", before[1].ID, nil)
+	_, err := env.DB.PinMessage(t.Context(), "kept", before[1].ID, nil)
 	require.NoError(t, err)
 
 	counter.full.Store(0)
 	appendClaudeSplitLines(t, path, shape.lines[shape.splitAfter:]...)
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 
 	assert.Zero(t, counter.full.Load(),
 		"finishing one response must not re-parse the whole transcript")
-	after := fetchMessages(t, env.db, "kept")
+	after := syncenv.FetchMessages(t, env.DB, "kept")
 	require.Len(t, after, 3)
 	for i := range 2 {
 		assert.Equal(t, before[i].ID, after[i].ID,
 			"row at ordinal %d below the run was rewritten", before[i].Ordinal)
 	}
 	assert.Equal(t, "Reading done", after[2].Content)
-	pins, err := env.db.ListPinnedMessages(t.Context(), "kept", "")
+	pins, err := env.DB.ListPinnedMessages(t.Context(), "kept", "")
 	require.NoError(t, err)
 	require.Len(t, pins, 1)
 	assert.Equal(t, before[1].ID, pins[0].MessageID)
@@ -547,28 +548,28 @@ func TestClaudeIncrementalToolUseRunIsNotReparsedEverySync(t *testing.T) {
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:01Z","uuid":"a1","parentUuid":"u1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Work"}],"usage":{"input_tokens":10,"output_tokens":1},"stop_reason":"tool_use"}}`,
 	}, "\n")+"\n"), 0o644))
 
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	counter.full.Store(0)
 	appendClaudeSplitLines(t, path,
 		`{"type":"assistant","timestamp":"2024-01-01T10:00:02Z","uuid":"a2","parentUuid":"a1","message":{"id":"m","model":"claude-sonnet-4-20250514","content":[{"type":"text","text":"Working"},{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/tmp/x"}}],"usage":{"input_tokens":10,"output_tokens":2},"stop_reason":"tool_use"}}`,
 	)
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 	assert.Zero(t, counter.full.Load(), "finishing the run stays incremental")
 
 	// The stored cursor must now cover the completed run, so an unchanged
 	// re-sync neither re-detects the split nor re-reads the run.
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 	assert.Zero(t, counter.full.Load(), "unchanged re-sync stays incremental")
 
 	// The run is archived and a later tool result is applied to its call.
 	appendClaudeSplitLines(t, path,
 		`{"type":"user","timestamp":"2024-01-01T10:00:03Z","uuid":"r1","parentUuid":"a2","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]}}`,
 	)
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 	assert.Zero(t, counter.full.Load(), "later append stays incremental")
 
-	msgs := fetchMessages(t, env.db, "tool-use")
+	msgs := syncenv.FetchMessages(t, env.DB, "tool-use")
 	require.Len(t, msgs, 2, "user plus the merged tool_use run")
 	assert.Contains(t, msgs[1].Content, "Working")
 	require.Len(t, msgs[1].ToolCalls, 1)
@@ -597,14 +598,14 @@ func TestClaudeIncrementalSplitPropagatesReParseFailure(t *testing.T) {
 		[]byte(strings.Join(shape.lines[:shape.splitAfter], "\n")+"\n"),
 		0o644,
 	))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
 	appendClaudeSplitLines(t, path, shape.lines[shape.splitAfter:]...)
-	env.engine.SyncPaths([]string{path})
+	env.Engine.SyncPaths([]string{path})
 	assert.Equal(t, int64(2), factory.calls.Load(),
 		"the window parse and the run re-parse both ran")
 
-	msgs := fetchMessages(t, env.db, "split")
+	msgs := syncenv.FetchMessages(t, env.DB, "split")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "Hello", msgs[1].Content,
 		"a failed re-parse must not advance the stored run")
@@ -622,12 +623,12 @@ func TestClaudeIncrementalSplitBeyondWindowFallsBack(t *testing.T) {
 	path := filepath.Join(dir, "proj", "split-large.jsonl")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 	require.NoError(t, os.WriteFile(path, []byte(strings.Join(lines[:shape.splitAfter], "\n")+"\n"), 0o644))
-	require.Equal(t, 1, env.engine.SyncAll(t.Context(), nil).Synced)
+	require.Equal(t, 1, env.Engine.SyncAll(t.Context(), nil).Synced)
 	counter.full.Store(0)
 	appendClaudeSplitLines(t, path, lines[shape.splitAfter:]...)
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
 	assert.Equal(t, int64(1), counter.full.Load())
-	msgs := fetchMessages(t, env.db, "split-large")
+	msgs := syncenv.FetchMessages(t, env.DB, "split-large")
 	require.Len(t, msgs, 2)
 	assert.Equal(t, large+" done", msgs[1].Content)
 }

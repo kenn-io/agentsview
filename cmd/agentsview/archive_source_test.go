@@ -19,6 +19,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/querytest"
+	"go.kenn.io/agentsview/internal/cli/rawsynccmd"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -52,7 +58,7 @@ func TestArchiveSourceDaemonRemoteSyncIncludesAttachedHistory(t *testing.T) {
 		{name: "remote only", offline: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			cfg.Host = "127.0.0.1"
 			cfg.ArchiveSources = []config.ArchiveSource{source}
 			if tc.offline {
@@ -65,7 +71,7 @@ func TestArchiveSourceDaemonRemoteSyncIncludesAttachedHistory(t *testing.T) {
 				URL: remote.URL, Token: "remote-token",
 			}}
 			database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-			engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+			engine := sync.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 			t.Cleanup(engine.Close)
 			attached, err := archivesource.NewManager(t.Context(), cfg, database, engine, nil)
 			require.NoError(t, err)
@@ -119,10 +125,10 @@ func TestArchiveSourceDaemonRemoteSyncIncludesAttachedHistory(t *testing.T) {
 }
 
 func TestDaemonIngestionWakeIncludesAttachedHistory(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := sync.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
 	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
@@ -141,10 +147,10 @@ func TestDaemonIngestionWakeIncludesAttachedHistory(t *testing.T) {
 }
 
 func TestForegroundSyncAfterIdlePauseImportsAttachedHistory(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := sync.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
 	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
@@ -184,19 +190,19 @@ type attachedDaemon struct {
 	database  *archivedb.DB
 	ingestion *daemonIngestion
 	attached  *archivesource.Manager
-	tr        transport
+	tr        daemonctl.Transport
 }
 
 // newAttachedDaemon serves a started daemon with an attached archive whose
 // import fails while another session holds the archived ID.
 func newAttachedDaemon(t *testing.T, remoteHosts ...config.RemoteHost) attachedDaemon {
 	t.Helper()
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 	cfg.RemoteHosts = remoteHosts
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := sync.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
 	ingestion := newDaemonIngestion(t.Context(), cfg, engine, database, server.NewIdleTracker(0, func() {}), nil)
@@ -208,7 +214,7 @@ func newAttachedDaemon(t *testing.T, remoteHosts ...config.RemoteHost) attachedD
 	ingestion.OpenWatcherDispatch()
 	dbtest.SeedSession(t, database, attachedSessionID, "project")
 	ts := serveIngestionArchive(t, cfg, database, engine, ingestion, server.WithArchiveSources(attached))
-	return attachedDaemon{cfg, database, ingestion, attached, transport{URL: ts.URL}}
+	return attachedDaemon{cfg, database, ingestion, attached, daemonctl.Transport{URL: ts.URL}}
 }
 
 func TestChangesOnlySyncRetriesAttachedHistory(t *testing.T) {
@@ -259,12 +265,12 @@ func TestChangesOnlyRemoteSyncReachesHostsBeforeAttachedFailure(t *testing.T) {
 }
 
 func TestSessionUsageWaitFindsLateAttachedHistory(t *testing.T) {
-	shortenSessionUsagePoll(t)
-	cfg := testConfigWithClaudeFixture(t)
+	querytest.ShortenSessionUsagePoll(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.Host = "127.0.0.1"
 	cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := sync.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	engine.SyncAll(t.Context(), nil)
 	require.True(t, engine.StartupReconciled())
@@ -304,7 +310,7 @@ func TestSessionUsageWaitFindsLateAttachedHistory(t *testing.T) {
 	ts.Listener = ln
 	ts.Start()
 	t.Cleanup(ts.Close)
-	out, _, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: id, Wait: true, NoSync: true})
+	out, _, err := query.HTTPSessionUsageData(t.Context(), ts.URL, "", query.SessionUsageQuery{SessionID: id, Wait: true, NoSync: true})
 	require.NoError(t, err)
 	require.NotNil(t, out)
 	assert.Equal(t, id, out.SessionID)
@@ -313,10 +319,10 @@ func TestSessionUsageWaitFindsLateAttachedHistory(t *testing.T) {
 
 func TestAttachedSourcesDrainAfterRebuildWithDeferredFork(t *testing.T) {
 	source := archiveSourceCommandFixture(t)
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{source}
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := sync.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	t.Cleanup(engine.Close)
 	attached, err := archivesource.NewManager(t.Context(), cfg, database, engine, nil)
 	require.NoError(t, err)
@@ -335,7 +341,7 @@ func TestDirectResyncDrainsAttachedHistoryWithDeferredFork(t *testing.T) {
 	const parent = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 	const child = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const timestamp = "2026-09-01T10:00:00Z"
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 	root := t.TempDir()
 	cfg.AgentDirs[parser.AgentCodex] = []string{root}
@@ -384,7 +390,7 @@ func TestArchiveSourceNoSyncDaemonManualSync(t *testing.T) {
 		{name: "remote only", remote: true, onlyRemote: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			cfg.Host = "127.0.0.1"
 			cfg.AuthToken = "receiver-token"
 			cfg.RequireAuth = true
@@ -415,7 +421,7 @@ func TestArchiveSourceNoSyncDaemonManualSync(t *testing.T) {
 			httpServer.Config.Handler = srv.Handler()
 			httpServer.Start()
 			t.Cleanup(httpServer.Close)
-			tr := transport{URL: httpServer.URL}
+			tr := daemonctl.Transport{URL: httpServer.URL}
 			if !tc.full {
 				// CLI startup reconciliation must not scan a --no-sync daemon.
 				req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
@@ -454,7 +460,7 @@ func TestArchiveSourceNoSyncDaemonManualSync(t *testing.T) {
 }
 
 func TestArchiveSourceWorkerRebuildAfterStartupSchemaUpgrade(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	database, err := archivedb.Wrap(db.Open(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	engine := sync.NewEngine(t.Context(), database, workerEngineConfig(cfg))
@@ -466,9 +472,9 @@ func TestArchiveSourceWorkerRebuildAfterStartupSchemaUpgrade(t *testing.T) {
 	}))
 	require.NoError(t, database.Close())
 	// The daemon upgrades schema before handing a read-only archive to its worker.
-	database, lock, err := openWriteDB(t.Context(), cfg)
+	database, lock, err := daemonctl.OpenWriteDB(t.Context(), cfg)
 	require.NoError(t, err)
-	closeWriteDB(database, lock)
+	daemonctl.CloseWriteDB(database, lock)
 	var output bytes.Buffer
 	require.NoError(t, runSyncWorkerContext(t.Context(), cfg, syncWorkerRequest{Mode: "resync-build"}, &output))
 	assert.Equal(t, 3, decodeSingleResult(t, &output).Synced)
@@ -507,7 +513,7 @@ func archiveSourceCommandFixture(t *testing.T) config.ArchiveSource {
 
 func TestArchiveSourceDirectSyncAndWorkerRebuild(t *testing.T) {
 	source := archiveSourceCommandFixture(t)
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{source}
 	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
@@ -517,7 +523,7 @@ func TestArchiveSourceDirectSyncAndWorkerRebuild(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 4, stats.Synced, "the command result includes attached history")
 	// The actual raw capture audit queues only the three local sources.
-	providers, _, err := rawSyncProvidersAndRoots(t.Context(), cfg)
+	providers, _, err := rawsynccmd.RawSyncProvidersAndRoots(t.Context(), cfg)
 	require.NoError(t, err)
 	checkpoint, err := rawcheckpoint.Open(t.Context(), filepath.Join(t.TempDir(), "checkpoint.db"))
 	require.NoError(t, err)
@@ -562,14 +568,14 @@ func TestArchiveSourceDirectSyncAndWorkerRebuild(t *testing.T) {
 
 func TestArchiveSourceSessionRefreshReportsRequiredCommand(t *testing.T) {
 	source := archiveSourceCommandFixture(t)
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{source}
 	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), cfg.DBPath))
 	require.NoError(t, err)
 	defer database.Close()
 	_, _, err = runLocalSyncResult(t.Context(), cfg, database, false)
 	require.NoError(t, err)
-	engine := sync.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := sync.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	defer engine.Close()
 	backend := service.NewDirectBackend(database, engine)
 	const id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~saved"
@@ -585,7 +591,7 @@ func TestArchiveSourceSessionRefreshReportsRequiredCommand(t *testing.T) {
 }
 
 func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "access denied", http.StatusForbidden)
 	}))
@@ -597,7 +603,7 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 	for _, mode := range []string{"direct", "worker", "missing archive", "folder", "fanout"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
-			cfg := testConfigWithClaudeFixture(t)
+			cfg := clitest.ConfigWithClaudeFixture(t)
 			cfg.AgentDirs[parser.AgentClaude] = append(cfg.AgentDirs[parser.AgentClaude], "s3://bucket/sessions")
 			cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 			database, lock := openTestWriteDB(t, cfg)
@@ -606,7 +612,7 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 				cfg.ArchiveSources[0].Repository = filepath.Join(t.TempDir(), "missing")
 				switch mode {
 				case "folder":
-					_, err = runLocalAndArtifactFolderSync(ctx, cfg, database, SyncConfig{Target: t.TempDir()})
+					_, err = runLocalAndArtifactFolderSync(ctx, cfg, database, syncutil.Config{Target: t.TempDir()})
 				case "fanout":
 					_, err = runLocalSyncWithRebuild(ctx, cfg, database, false, nil,
 						func() (sync.RebuildOptions, sync.RebuildCleanup, error) { return sync.RebuildOptions{}, nil, nil },
@@ -623,7 +629,7 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 			if mode == "direct" {
 				_, err = runLocalSync(ctx, cfg, database, false)
 			} else {
-				engine := sync.NewEngine(ctx, database, localSyncEngineConfig(cfg))
+				engine := sync.NewEngine(ctx, database, syncutil.EngineConfig(cfg))
 				t.Cleanup(engine.Close)
 				attached, setupErr := archivesource.NewManager(ctx, cfg, database, engine, nil)
 				require.NoError(t, setupErr)
@@ -657,14 +663,14 @@ func TestAttachedSourcesDrainAfterS3ListingFailure(t *testing.T) {
 }
 
 func TestLocalFolderListingSummary(t *testing.T) {
-	isolateDirectCLISources(t)
+	clitest.IsolateDirectCLISources(t)
 	t.Setenv("AWS_S3_ENDPOINT", "invalid://example.com")
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.AgentDirs[parser.AgentClaude] = append(cfg.AgentDirs[parser.AgentClaude], "s3://bucket/sessions")
 	database, _ := openTestWriteDB(t, cfg)
 	var err error
-	out := captureStdout(t, func() {
-		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, SyncConfig{Target: t.TempDir()})
+	out := clitest.CaptureStdout(t, func() {
+		_, err = runLocalAndArtifactFolderSync(t.Context(), cfg, database, syncutil.Config{Target: t.TempDir()})
 	})
 	assert.Contains(t, out, "Sync incomplete: 3 sessions synced")
 	require.ErrorContains(t, err, "s3://bucket/sessions")

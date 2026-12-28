@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -1431,7 +1432,7 @@ func (p *PreparedRemote) fetchOriginMetadata(ctx context.Context) {
 	p.originMetadata = &resp
 }
 
-func (p *PreparedRemote) originMetadataProvider() syncpkg.OriginMetadataProvider {
+func (p *PreparedRemote) originMetadataProvider() sessionwrite.OriginMetadataProvider {
 	if p == nil || p.originMetadata == nil || !p.originMetadata.Available {
 		return nil
 	}

@@ -17,7 +17,7 @@ import (
 // sidebar-child exclusion), routes the survivors through the same
 // subordinate penalty hybrid uses, enriches the anchor messages in one
 // query, and returns them in rank order truncated to f.Limit. The caller has
-// already run db.ValidateSemanticFilter and confirmed a searcher is wired.
+// already run searchdb.ValidateSemanticFilter and confirmed a searcher is wired.
 func (s *Store) searchContentSemantic(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {

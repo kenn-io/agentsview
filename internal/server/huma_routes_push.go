@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/storage"
@@ -161,7 +162,7 @@ type daemonPushRequest struct {
 	// request's fresh pusher can promote to generation-wide when the active
 	// generation id has changed (see storage.PushOptions).
 	LastReconciledVectorGeneration int64                       `json:"last_reconciled_vector_generation,omitzero"`
-	WatchBatch                     *syncpkg.WatchBatch         `json:"watch_batch,omitempty"`
+	WatchBatch                     *filewatch.WatchBatch       `json:"watch_batch,omitempty"`
 	WatchRecovery                  *syncpkg.WatchRecoveryScope `json:"watch_recovery,omitempty"`
 }
 
@@ -422,7 +423,7 @@ func (p *pushTurn) take(ctx context.Context, onWait func()) (func(), error) {
 type pushSyncScope struct {
 	full         bool
 	noSourceSync bool
-	batch        *syncpkg.WatchBatch
+	batch        *filewatch.WatchBatch
 	recovery     *syncpkg.WatchRecoveryScope
 }
 

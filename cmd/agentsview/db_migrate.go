@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 )
@@ -21,7 +22,7 @@ func newDBMigrateCommand() *cobra.Command {
 func previewDBMigrate(
 	ctx context.Context, cfg config.Config, filter rebuilddb.StripImagesFilter,
 ) (rebuilddb.StripImagesReport, error) {
-	database, err := openReadOnlyDB(ctx, cfg)
+	database, err := daemonctl.OpenReadOnlyDB(ctx, cfg)
 	if err != nil {
 		return rebuilddb.StripImagesReport{}, fmt.Errorf("opening archive for image migration preview: %w", err)
 	}
@@ -36,11 +37,11 @@ func previewDBMigrate(
 func runDBMigrate(
 	ctx context.Context, cfg config.Config, filter rebuilddb.StripImagesFilter,
 ) (rebuilddb.StripImagesReport, error) {
-	database, lock, err := openWriteDB(ctx, cfg)
+	database, lock, err := daemonctl.OpenWriteDB(ctx, cfg)
 	if err != nil {
 		return rebuilddb.StripImagesReport{}, fmt.Errorf("opening archive for image migration: %w", err)
 	}
-	defer closeWriteDB(database, lock)
+	defer daemonctl.CloseWriteDB(database, lock)
 	assetsDir := filepath.Join(cfg.DataDir, "assets")
 	put := func(mediaType string, body []byte) (string, bool, error) {
 		return assets.Put(assetsDir, mediaType, body)

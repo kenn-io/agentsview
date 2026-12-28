@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 func TestAntigravityStructuredPromptUpgradeReparsesUnchangedSource(t *testing.T) {
@@ -68,7 +69,7 @@ func TestAntigravityStructuredPromptUpgradeReparsesUnchangedSource(t *testing.T)
 			upgraded := sync.NewEngine(t.Context(), reopened, config)
 			t.Cleanup(upgraded.Close)
 			require.Equal(t, 1, upgraded.SyncAll(t.Context(), nil).Synced)
-			assert.Equal(t, []string{prompt}, antigravityCLIMessageContents(fetchMessages(t, reopened, sessionID)))
+			assert.Equal(t, []string{prompt}, antigravityCLIMessageContents(syncenv.FetchMessages(t, reopened, sessionID)))
 			after, err := reopened.GetSessionFull(t.Context(), sessionID)
 			require.NoError(t, err)
 			require.NotNil(t, after.FirstMessage)

@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 )
 
 func TestOutputFormat_Resolves(t *testing.T) {
@@ -27,9 +28,9 @@ func TestOutputFormat_Resolves(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			cmd := &cobra.Command{Use: "x"}
-			registerFormatFlags(cmd.Flags())
+			cli.RegisterFormatFlags(cmd.Flags())
 			require.NoError(t, cmd.ParseFlags(tt.args))
-			assert.Equal(t, tt.want, outputFormat(cmd))
+			assert.Equal(t, tt.want, cli.OutputFormat(cmd))
 		})
 	}
 }
@@ -37,7 +38,7 @@ func TestOutputFormat_Resolves(t *testing.T) {
 func TestOutputFormat_RejectsInvalid(t *testing.T) {
 	t.Parallel()
 	cmd := &cobra.Command{Use: "x"}
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	err := cmd.ParseFlags([]string{"--format", "yaml"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must be human or json")
@@ -79,7 +80,7 @@ func TestMachineOutputCommands_AcceptFormatAndJSON(t *testing.T) {
 				require.NoError(t, err, "command %q should exist", path)
 				require.NoError(t, cmd.ParseFlags(args),
 					"command %q should accept %v", path, args)
-				assert.Equal(t, "json", outputFormat(cmd),
+				assert.Equal(t, "json", cli.OutputFormat(cmd),
 					"command %q with %v should resolve json", path, args)
 			}
 		})

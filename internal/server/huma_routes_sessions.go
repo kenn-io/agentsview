@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/listingdb"
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/launch"
 	"go.kenn.io/agentsview/internal/money"
@@ -42,7 +43,6 @@ import (
 	"go.kenn.io/agentsview/internal/shellquote"
 	"go.kenn.io/agentsview/internal/signals"
 	"go.kenn.io/agentsview/internal/stringutil"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/kit/consolewindow"
 	"go.kenn.io/kit/textcut"
 )
@@ -552,7 +552,7 @@ func (s *Server) humaGetMessages(
 
 // splitTrimmedNonEmpty splits s on commas, trims surrounding whitespace from
 // each part, and drops empty parts. This matches the CLI's `session search
-// --in` convention (cmd/agentsview/session_search.go) so a trailing or
+// --in` convention (internal/cli/query/session_search.go) so a trailing or
 // doubled comma (e.g. "user,") narrows the filter by one intended value
 // instead of silently adding a spurious "" element that matches nothing.
 func splitTrimmedNonEmpty(s string) []string {
@@ -772,7 +772,7 @@ type sessionUsageResponse struct {
 	Cost              money.Money `json:"cost"`
 	HasCost           bool        `json:"has_cost"`
 	// CostUSD is a deprecated compatibility alias for
-	// Cost.Microdollars/1e6; see db.SessionUsage.CostUSD.
+	// Cost.Microdollars/1e6; see usagedb.SessionUsage.CostUSD.
 	CostUSD        *float64                        `json:"cost_usd,omitempty"`
 	CostSource     export.CostSource               `json:"cost_source,omitempty"`
 	AICredits      float64                         `json:"ai_credits,omitzero"`
@@ -790,7 +790,7 @@ type sessionUsageResponse struct {
 	// only with breakdown=true and when a row carries a recorded cost.
 	RecordedCost *usagedb.SessionRecordedCost `json:"recorded_cost,omitempty"`
 	// SessionTotal is the usage total the agent recorded for the session
-	// as a whole; see db.SessionUsage.SessionTotal.
+	// as a whole; see usagedb.SessionUsage.SessionTotal.
 	SessionTotal        *db.SessionUsageTotal `json:"session_total,omitempty"`
 	ServerRunning       bool                  `json:"server_running"`
 	RollupCost          *money.Money          `json:"rollup_cost,omitempty"`
@@ -1702,7 +1702,7 @@ func (s *Server) humaEvents(ctx context.Context, in *eventsInput) (*huma.StreamR
 			var unsub func()
 			sub, unsub = s.broadcaster.Subscribe()
 			defer unsub()
-			defer s.holdSyncInterval(syncpkg.LiveInterval)()
+			defer s.holdSyncInterval(filewatch.LiveInterval)()
 		}
 		type tick struct {
 			id     string

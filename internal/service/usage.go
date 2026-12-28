@@ -204,7 +204,7 @@ type UsageInputError struct {
 func (e *UsageInputError) Error() string { return e.Msg }
 
 // BuildUsageFilter validates a UsageRequest and maps it to a
-// db.UsageFilter. It is the single source of truth for usage filter
+// usagedb.UsageFilter. It is the single source of truth for usage filter
 // validation, shared by the usage summary seam method and the server's
 // comparison/top-sessions handlers. Unless NoDefaultRange is set,
 // dates default to the last 30 days through today in the report's timezone.
@@ -392,7 +392,7 @@ type UnsupportedUsage struct {
 const MaxHourlyUsageDays = 31
 
 // BuildHourlyUsageFilter validates a UsageRequest for hourly aggregation and
-// maps it to a bounded db.UsageFilter. Omitted from/to default to today in the
+// maps it to a bounded usagedb.UsageFilter. Omitted from/to default to today in the
 // requested timezone; ranges exceeding MaxHourlyUsageDays return UsageInputError.
 func BuildHourlyUsageFilter(req UsageRequest, groups ModelGroups) (usagedb.UsageFilter, error) {
 	normalized := req
@@ -797,8 +797,8 @@ func foldBranchTotals(daily []usagedb.DailyUsageEntry) ([]BranchTotal, error) {
 	for _, v := range m {
 		out = append(out, *v)
 	}
-	// BranchTotal is not db.BranchBreakdown, so this comparator is a copy;
-	// keep its ordering in sync with db.SortBranchBreakdowns.
+	// BranchTotal is not usagedb.BranchBreakdown, so this comparator is a copy;
+	// keep its ordering in sync with usagedb.SortBranchBreakdowns.
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Cost.Microdollars != out[j].Cost.Microdollars {
 			return out[i].Cost.Microdollars > out[j].Cost.Microdollars

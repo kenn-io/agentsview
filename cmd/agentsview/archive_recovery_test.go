@@ -18,19 +18,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawarchive"
 )
 
 func TestArchiveModeRecoversInterruptedCompaction(t *testing.T) {
 	if os.Getenv("AGENTSVIEW_COMPACT_SYNC_HELPER") == "1" {
-		doSync(t.Context(), SyncConfig{Host: "host-a.example", Full: true})
+		doSync(t.Context(), syncutil.Config{Host: "host-a.example", Full: true})
 		return
 	}
 	for _, entry := range []string{"serve", "archive", "watch", "backfill", "sync"} {
 		for _, primary := range []string{"missing", "unreadable"} {
 			t.Run(entry+"/"+primary, func(t *testing.T) {
-				cfg := testConfigWithClaudeFixture(t)
+				cfg := clitest.ConfigWithClaudeFixture(t)
 				t.Setenv("AGENTSVIEW_DATA_DIR", cfg.DataDir)
 				database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), cfg.DBPath))
 				require.NoError(t, err)
@@ -81,7 +84,7 @@ func TestArchiveModeRecoversInterruptedCompaction(t *testing.T) {
 				}
 				switch entry {
 				case "serve":
-					enabled, err := archiveModeAfterRecovery(t.Context(), cfg)
+					enabled, err := daemonctl.ArchiveModeAfterRecovery(t.Context(), cfg)
 					require.NoError(t, err)
 					assert.True(t, enabled)
 				case "archive":

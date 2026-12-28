@@ -15,6 +15,9 @@ import (
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/codex"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -25,7 +28,7 @@ import (
 // parse is already required.
 func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122b05"
-	root := writeCodexParityRoot(t, uuid)
+	root := syncfixture.WriteCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
 
 	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "bootstrap.db")))
@@ -44,7 +47,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	cp, ok, err := database.GetParserCheckpoint(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, codexCheckpointVersion, cp.Version)
+	require.Equal(t, sessionwrite.CodexCheckpointVersion, cp.Version)
 	before, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotEmpty(t, before)
@@ -95,7 +98,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	cp, ok, err = database.GetParserCheckpoint(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.True(t, ok, "a real source change must adopt a checkpoint")
-	require.Equal(t, codexCheckpointVersion, cp.Version)
+	require.Equal(t, sessionwrite.CodexCheckpointVersion, cp.Version)
 
 	// Authoritative full-parse parity for the changed source.
 	cfg := parser.ProviderConfig{Roots: []string{root}, Machine: "local"}
@@ -108,15 +111,15 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 	require.True(t, found)
 	collecting := codex.NewCodexCollectingSink(0)
 	_, msgs, _, _, _, _, err := codex.ParseCodexSessionStreaming(
-		t.Context(), newCodexTestProvider(t, cfg), cfg.Machine, source, collecting,
+		t.Context(), syncfixture.NewCodexTestProvider(t, cfg), cfg.Machine, source, collecting,
 	)
 	require.NoError(t, err)
 	stored, err := database.GetAllMessages(t.Context(), sessionID)
 	require.NoError(t, err)
-	expected := toDBMessages(pendingWrite{sess: parser.ParsedSession{Agent: parser.AgentCodex}, msgs: msgs}, nil)
+	expected := sessionwrite.ToDBMessages(sessionwrite.PendingWrite{Sess: parser.ParsedSession{Agent: parser.AgentCodex}, Msgs: msgs}, nil)
 	session, err := database.GetSessionFull(t.Context(), sessionID)
 	require.NoError(t, err)
-	want := computeSignalsFromMessages(*session, expected).ToolObservations
+	want := sessionwrite.ComputeSignalsFromMessages(*session, expected).ToolObservations
 	for _, fact := range want {
 		call := stored[fact.MessageOrdinal].ToolCalls[fact.CallIndex]
 		require.Equal(t, new(fact.Outcome), call.ObservedOutcome)
@@ -143,7 +146,7 @@ func TestCodexCheckpointAdoptionIsLazyForUpgradedArchive(t *testing.T) {
 func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c07"
-	root := writeCodexParityRoot(t, uuid)
+	root := syncfixture.WriteCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
 
 	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "bootstrap-skip.db")))
@@ -178,7 +181,7 @@ func TestCodexCheckpointMissingHonorsMatchingSkipEntry(t *testing.T) {
 		Path: path, Agent: parser.AgentCodex,
 		ProviderSource: &source, ProviderProcess: true,
 	}
-	cacheKey := providerProcessCacheKey(
+	cacheKey := sourcefile.ProviderProcessCacheKey(
 		file, source, fingerprint, provider.Capabilities().Sync,
 	)
 	engine.InjectSkipCache(map[string]int64{cacheKey: fingerprint.MTimeNS})
@@ -204,7 +207,7 @@ func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T)
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c11"
-			root := writeCodexParityRoot(t, uuid)
+			root := syncfixture.WriteCodexParityRoot(t, uuid)
 			path := filepath.Join(root, "2024", "01", "01",
 				"rollout-2024-01-01T10-00-00-"+uuid+".jsonl")
 			database := openTestDB(t)
@@ -261,7 +264,7 @@ func TestCodexCheckpointDeviceChangeVerifiesContentBeforeReparsing(t *testing.T)
 func TestCodexCheckpointInvalidIsDiscardedOnNextSourceChange(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c08"
-	root := writeCodexParityRoot(t, uuid)
+	root := syncfixture.WriteCodexParityRoot(t, uuid)
 	sessionID := "codex:" + uuid
 	path := filepath.Join(
 		root, "2024", "01", "01",
@@ -314,7 +317,7 @@ func TestCodexCheckpointInvalidIsDiscardedOnNextSourceChange(t *testing.T) {
 func TestCodexCheckpointAuditDeepVerifiesDespiteWarmGates(t *testing.T) {
 	t.Parallel()
 	const uuid = "019eb791-cf7d-75c1-8439-9ed74c122c09"
-	root := writeCodexParityRoot(t, uuid)
+	root := syncfixture.WriteCodexParityRoot(t, uuid)
 
 	database, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "audit-cp.db")))
 	require.NoError(t, err)
@@ -461,13 +464,13 @@ func TestCodexIncrementalResumeHashFailureRetainsCheckpoint(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
-	orig := codexResumeHashFn
-	codexResumeHashFn = func(
+	orig := sourcefile.CodexResumeHashFn
+	sourcefile.CodexResumeHashFn = func(
 		string, int64, int64, []byte,
 	) ([]byte, string, error) {
 		return nil, "", errors.New("injected resume failure")
 	}
-	t.Cleanup(func() { codexResumeHashFn = orig })
+	t.Cleanup(func() { sourcefile.CodexResumeHashFn = orig })
 
 	require.Equal(t, 1, engine.SyncAll(t.Context(), nil).Synced)
 	cp, ok, err := database.GetParserCheckpoint(t.Context(), sessionID)
@@ -481,14 +484,14 @@ func TestCodexIncrementalResumeHashFailureRetainsCheckpoint(t *testing.T) {
 	// hash, while the disposable checkpoint remains at its previous offset.
 	storedHash, hasHash := database.GetFileHashByAgentPath(t.Context(), path, "codex")
 	require.True(t, hasHash)
-	actualHash, err := ComputeFileHash(path)
+	actualHash, err := sourcefile.ComputeFileHash(path)
 	require.NoError(t, err)
 	require.Equal(t, actualHash, storedHash)
 
 	// Lazy checkpoint adoption leaves an unchanged source on the stat-digest
 	// fast path. Restoring the hasher alone must not rewrite the session or
 	// advance the stale checkpoint.
-	codexResumeHashFn = orig
+	sourcefile.CodexResumeHashFn = orig
 	unchanged := engine.SyncAll(t.Context(), nil)
 	require.Zero(t, unchanged.Failed)
 	require.Zero(t, unchanged.Synced)
@@ -522,7 +525,7 @@ func TestCodexIncrementalResumeHashFailureRetainsCheckpoint(t *testing.T) {
 	)
 	storedHash, hasHash = database.GetFileHashByAgentPath(t.Context(), path, "codex")
 	require.True(t, hasHash)
-	actualHash, err = ComputeFileHash(path)
+	actualHash, err = sourcefile.ComputeFileHash(path)
 	require.NoError(t, err)
 	require.Equal(t, actualHash, storedHash)
 	require.Equal(t, storedHash, fixed.Hash)

@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/agentsview/internal/parser/warp"
 	"go.kenn.io/agentsview/internal/parser/windsurf"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -2354,7 +2355,7 @@ func TestHTTPSyncFailedRebuildDoesNotCacheDiscardedParserExclusion(t *testing.T)
 	failedCache, err := database.LoadRemoteSkippedFiles(t.Context(), hs.Host)
 	require.NoError(t, err)
 	for key := range failedCache {
-		path, _ := syncpkg.SplitProviderSkipCachePath(key)
+		path, _ := sourcefile.SplitProviderSkipCachePath(key)
 		assert.NotEqual(t, stalePath, path,
 			"a parser exclusion committed only to the discarded database is not retry-safe")
 	}

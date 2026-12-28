@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 // seedCodebuffSingleSession mirrors createCodebuffSingleSession (which lives
@@ -82,9 +83,9 @@ func TestSyncCodebuffWriteFailureDoesNotPersistStatHash(t *testing.T) {
 	// Inject a transient archive-write failure: discovery and parse run
 	// normally, but every pending row fails to commit (written=0, failed=n),
 	// so outcome.written[i] stays false and the flush digest gate skips the
-	// recordProviderStatHash persist for every row in the batch.
+	// RecordProviderStatHash persist for every row in the batch.
 	engine.writeBatchOverride = func(
-		batch []pendingWrite, _ syncWriteMode, _ bool,
+		batch []sessionwrite.PendingWrite, _ sessionwrite.Mode, _ bool,
 	) (int, int, int, int) {
 		return 0, 0, len(batch), 0
 	}

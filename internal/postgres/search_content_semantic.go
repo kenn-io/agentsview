@@ -14,13 +14,13 @@ import (
 // over-fetches ranked hits from the wired VectorSearcher, keeps hits whose
 // session passes the filter's metadata scope (the sidebar-child exclusion is
 // lifted -- f.Scope governs subordinate-unit visibility instead, dropping hits
-// db.ScopeExcludes rules out), routes the survivors through the same RRF merge
-// hybrid uses as a one-leg fusion (db.ApplySubordinatePenalty, so subordinate
+// searchdb.ScopeExcludes rules out), routes the survivors through the same RRF merge
+// hybrid uses as a one-leg fusion (searchdb.ApplySubordinatePenalty, so subordinate
 // units are penalized identically while matches keep the searcher's own
 // scores), enriches surviving anchor (session_id, ordinal) pairs with
 // session/message metadata in one query, and returns them in the fused order,
 // truncated to f.Limit. The caller (SearchContent) has already run
-// db.ValidateSemanticFilter and confirmed a searcher is wired.
+// searchdb.ValidateSemanticFilter and confirmed a searcher is wired.
 func (s *Store) searchContentSemanticPG(
 	ctx context.Context, f db.ContentSearchFilter,
 ) (db.ContentSearchPage, error) {

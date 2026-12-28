@@ -23,7 +23,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivedb"
@@ -32,6 +31,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/friction/filing"
 	"go.kenn.io/agentsview/internal/friction/review"
 	"go.kenn.io/agentsview/internal/httputil"
@@ -154,7 +154,7 @@ type Server struct {
 	onDemandClosed        bool
 	sessions              service.SessionService
 	broadcaster           *Broadcaster
-	syncInterval          *sync.IntervalOverride
+	syncInterval          *filewatch.IntervalOverride
 	mux                   *http.ServeMux
 	api                   huma.API
 	httpSrv               *http.Server
@@ -624,12 +624,12 @@ func WithBroadcaster(b *Broadcaster) Option {
 // WithSyncIntervalOverride lets connected change-stream subscribers and open
 // web UIs shorten the minimum interval between watcher-triggered syncs that
 // share override.
-func WithSyncIntervalOverride(override *sync.IntervalOverride) Option {
+func WithSyncIntervalOverride(override *filewatch.IntervalOverride) Option {
 	return func(s *Server) { s.syncInterval = override }
 }
 
 // holdSyncInterval keeps watcher-triggered syncs at most d apart until the
-// returned release runs; sync.LiveInterval asks for each watcher's live
+// returned release runs; filewatch.LiveInterval asks for each watcher's live
 // interval. A server without a shared override holds nothing.
 func (s *Server) holdSyncInterval(d time.Duration) (release func()) {
 	if s.syncInterval == nil {

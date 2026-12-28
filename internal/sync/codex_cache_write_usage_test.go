@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/money"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -46,18 +47,18 @@ func codexCacheWriteRollout(uuid string, input, output, cached, cacheWrite int) 
 func TestCodexCacheWriteTokensPriceAtCacheWriteRate(t *testing.T) {
 	sessions := filepath.Join(t.TempDir(), "sessions")
 	require.NoError(t, os.MkdirAll(sessions, 0o755))
-	env := setupSingleAgentTestEnvWithDirs(t, parser.AgentCodex, []string{sessions})
-	seedCodexCacheWritePricing(t, env.db)
+	env := syncenv.SetupAgentDirs(t, parser.AgentCodex, []string{sessions})
+	seedCodexCacheWritePricing(t, env.DB)
 
 	syncRollout := func(t *testing.T, uuid string, input, output, cached, cacheWrite int) *usagedb.SessionUsage {
 		t.Helper()
-		path := env.writeCodexSession(
+		path := env.WriteCodexSession(
 			t, filepath.Join("2026", "09", "15"),
 			"rollout-2026-09-15T10-00-00-"+uuid+".jsonl",
 			codexCacheWriteRollout(uuid, input, output, cached, cacheWrite),
 		)
-		require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-		usage, err := env.db.GetSessionUsage(t.Context(), "codex:"+uuid, true)
+		require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+		usage, err := env.DB.GetSessionUsage(t.Context(), "codex:"+uuid, true)
 		require.NoError(t, err)
 		require.NotNil(t, usage)
 		require.True(t, usage.HasCost)
@@ -76,7 +77,7 @@ func TestCodexCacheWriteTokensPriceAtCacheWriteRate(t *testing.T) {
 		assert.Equal(t, 40000, row.CacheReadInputTokens)
 		assert.Equal(t, 10000, row.OutputTokens)
 
-		daily, err := env.db.GetDailyUsage(t.Context(), usagedb.UsageFilter{
+		daily, err := env.DB.GetDailyUsage(t.Context(), usagedb.UsageFilter{
 			From: "2026-09-15", To: "2026-09-15", Agent: "codex",
 		})
 		require.NoError(t, err)

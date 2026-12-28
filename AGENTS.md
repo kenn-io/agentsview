@@ -23,7 +23,7 @@ service.
   schema, and session writes in the core; see
   [Archive packages](docs/agents/storage.md#archive-packages).
 - **Single-process daemon (`cmd/agentsview/`, `internal/sync/`,
-  `internal/parser/`, `internal/server/`):** Session discovery, file watching,
+  `internal/filewatch/`, `internal/parser/`, `internal/server/`):** Session discovery, file watching,
   fallback polling, incremental parsing, usage-cache backfill, and the
   HTTP/SSE API share one process. The embedded Svelte 5 UI (`frontend/`), CLI
   commands, MCP tools, and Tauri desktop app (`desktop/`) talk to this daemon

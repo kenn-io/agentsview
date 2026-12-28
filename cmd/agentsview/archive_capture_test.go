@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/rawarchive"
@@ -18,7 +19,7 @@ import (
 )
 
 func TestArchiveCapturePortableSource(t *testing.T) {
-	data := testDataDir(t)
+	data := clitest.DataDir(t)
 	database, err := archivedb.Wrap(db.OpenIsolatedContext(t.Context(), filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	defer database.Close()

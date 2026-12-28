@@ -1,0 +1,670 @@
+package sourcefile
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+
+	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+)
+
+func (fp *Processor) providerSourceSessionIDsForForceReplace(
+	ctx context.Context,
+	provider parser.Provider,
+	source parser.SourceRef,
+) ([]string, error) {
+	members, err := fp.providerSourceSessionOwnershipsForForceReplace(
+		ctx, provider, source,
+	)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(members))
+	for _, member := range members {
+		ids = append(ids, member.SessionID)
+	}
+	return ids, nil
+}
+
+type preservedSessionIDProvider interface {
+	PreservedSessionIDs(parser.SourceRef) []string
+}
+
+func providerPreservedSessionIDs(
+	provider parser.Provider, source parser.SourceRef,
+) []string {
+	preserved, ok := provider.(preservedSessionIDProvider)
+	if !ok {
+		return nil
+	}
+	return preserved.PreservedSessionIDs(source)
+}
+
+// providerSourceSessionOwnershipsForForceReplace lists the stored active
+// sessions owned by a force-replaced source, paired with the exact stored
+// file path each row is tracked under, so callers can either hard-delete
+// them as parser exclusions or tombstone their exact source ownership.
+func (fp *Processor) providerSourceSessionOwnershipsForForceReplace(
+	ctx context.Context,
+	provider parser.Provider,
+	source parser.SourceRef,
+) ([]sessionwrite.SourceMissingMember, error) {
+	agent := provider.Definition().Type
+	root := ""
+	for _, candidate := range []string{source.DisplayPath, source.FingerprintKey, source.Key} {
+		if candidate != "" {
+			root = candidate
+			break
+		}
+	}
+	if root == "" {
+		return nil, nil
+	}
+	scopes := []parser.StoredSourceHintScope{{Path: root}}
+	if resolver, ok := provider.(parser.StoredSourceHintScopeProvider); ok {
+		if resolved := resolver.StoredSourceHintScopes(parser.ChangedPathRequest{Path: root}); len(resolved) > 0 {
+			scopes = resolved
+		}
+	}
+	if fp.Writer.PathRewriter != nil {
+		for i := range scopes {
+			scopes[i].Path = fp.Writer.PathRewriter(scopes[i].Path)
+		}
+	}
+	sourcePaths, err := fp.Writer.DB.ListStoredSourcePathHintsContext(ctx,
+		string(agent), StoredSourceDBHintScopes(scopes),
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"list provider force-replace source hints: %w", err,
+		)
+	}
+	seen := make(map[string]struct{})
+	var members []sessionwrite.SourceMissingMember
+	var sessionIDs []string
+	for _, sourcePath := range sourcePaths {
+		pathIDs, err := fp.Writer.DB.ListSessionIDsByFilePath(ctx, sourcePath, string(agent))
+		if err != nil {
+			return nil, fmt.Errorf(
+				"list provider force-replace sessions for %s: %w",
+				sourcePath, err,
+			)
+		}
+		for _, id := range pathIDs {
+			if _, ok := seen[id]; ok {
+				continue
+			}
+			seen[id] = struct{}{}
+			members = append(members, sessionwrite.SourceMissingMember{
+				SessionID: id,
+				FilePath:  sourcePath,
+				Agent:     agent,
+				Machine: fp.MachineForProviderSource(
+					agent, source, sourcePath,
+				),
+			})
+			sessionIDs = append(sessionIDs, id)
+		}
+	}
+	storedMachines, err := fp.Writer.DB.ListSessionMachinesByID(ctx, sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"list provider force-replace session machines: %w", err,
+		)
+	}
+	for i := range members {
+		if machine, exists := storedMachines[members[i].SessionID]; exists {
+			members[i].Machine = machine
+		}
+	}
+	return members, nil
+}
+
+func (fp *Processor) providerSourceMissingSessionOwnershipsForCompleteResultWithPreserved(
+	ctx context.Context,
+	provider parser.Provider,
+	source parser.SourceRef,
+	preservedSessionIDs []string,
+	results []parser.ParseResult,
+) ([]sessionwrite.SourceMissingMember, error) {
+	emitted := make(map[string]struct{}, len(results))
+	for _, result := range results {
+		id := sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, result.Session.ID)
+		if id != "" {
+			emitted[id] = struct{}{}
+		}
+	}
+	for _, id := range preservedSessionIDs {
+		if id := sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, id); id != "" {
+			emitted[id] = struct{}{}
+		}
+	}
+	stored, err := fp.providerSourceSessionOwnershipsForForceReplace(
+		ctx, provider, source,
+	)
+	if err != nil {
+		return nil, err
+	}
+	missing := make([]sessionwrite.SourceMissingMember, 0, len(stored))
+	for _, member := range stored {
+		if _, present := emitted[member.SessionID]; present {
+			continue
+		}
+		missing = append(missing, member)
+	}
+	return missing, nil
+}
+
+// CompleteMultiSessionSourceMissingMembers lists active sessions under an
+// exact source path that a complete authoritative parse did not emit. This is
+// used by new multi-session providers whose current parser owns the complete
+// membership set, unlike Claude's separate legacy-only stale-fork cleanup.
+func (fp *Processor) CompleteMultiSessionSourceMissingMembers(
+	ctx context.Context,
+	agent parser.AgentType,
+	sourcePath string,
+	excludedSessionIDs []string,
+	results []parser.ParseResult,
+) ([]sessionwrite.SourceMissingMember, error) {
+	type membershipReader interface {
+		ListSessionWriteIdentitiesByID(
+			context.Context, []string,
+		) (map[string]db.SessionWriteIdentity, error)
+		ListSessionIDsByFilePath(context.Context, string, string) ([]string, error)
+		ListSessionMachinesByID(
+			context.Context, []string,
+		) (map[string]string, error)
+	}
+	reader := membershipReader(fp.Writer.DB)
+	if fp.Writer.ArchiveStore != nil {
+		archived, ok := fp.Writer.ArchiveStore.(membershipReader)
+		if !ok {
+			return nil, fmt.Errorf(
+				"archive %T does not support %s source membership lookup",
+				fp.Writer.ArchiveStore, agent,
+			)
+		}
+		reader = archived
+	}
+	present := make(map[string]struct{}, len(results)+len(excludedSessionIDs))
+	paths := make(map[string]struct{}, 1)
+	emittedIDs := make([]string, 0, len(results))
+	for _, result := range results {
+		if id := sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, result.Session.ID); id != "" {
+			present[id] = struct{}{}
+			emittedIDs = append(emittedIDs, id)
+		}
+		path := result.Session.File.Path
+		if path == "" {
+			continue
+		}
+		if fp.Writer.PathRewriter != nil {
+			path = fp.Writer.PathRewriter(path)
+		}
+		paths[path] = struct{}{}
+	}
+	if len(paths) == 0 && sourcePath != "" {
+		paths[fp.Writer.EffectiveSourcePath(sourcePath)] = struct{}{}
+	}
+	storedIdentities, err := reader.ListSessionWriteIdentitiesByID(ctx, emittedIDs)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"list stored %s source identities: %w", agent, err,
+		)
+	}
+	for _, identity := range storedIdentities {
+		if identity.Agent == string(agent) && identity.FilePath != "" {
+			paths[identity.FilePath] = struct{}{}
+		}
+	}
+	for _, id := range fp.Writer.ApplyIDPrefixToSessionIDs(excludedSessionIDs) {
+		present[id] = struct{}{}
+	}
+
+	var members []sessionwrite.SourceMissingMember
+	var sessionIDs []string
+	for path := range paths {
+		storedIDs, err := reader.ListSessionIDsByFilePath(ctx, path, string(agent))
+		if err != nil {
+			return nil, fmt.Errorf(
+				"list %s sessions for complete source %s: %w",
+				agent, path, err,
+			)
+		}
+		for _, id := range storedIDs {
+			if _, ok := present[id]; ok {
+				continue
+			}
+			members = append(members, sessionwrite.SourceMissingMember{
+				SessionID: id,
+				FilePath:  path,
+				Agent:     agent,
+			})
+			sessionIDs = append(sessionIDs, id)
+		}
+	}
+	if len(members) == 0 {
+		return nil, nil
+	}
+	storedMachines, err := reader.ListSessionMachinesByID(ctx, sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"list stored %s session machines: %w", agent, err,
+		)
+	}
+	for i := range members {
+		members[i].Machine = storedMachines[members[i].SessionID]
+	}
+	return members, nil
+}
+
+// codebuffSourceMissingMembers lists stored sessions a complete Codebuff
+// transcript parse no longer emits, such as a subagent whose agent block was
+// removed. Codebuff and Freebuff share one provider and a transcript's
+// classification can change, so both stored agent labels are checked. A row
+// whose other-classification counterpart is emitted is a reclassification,
+// not a missing member; applyCodebuffClassificationPolicies replaces it.
+func (fp *Processor) codebuffSourceMissingMembers(
+	ctx context.Context,
+	sourcePath string,
+	excludedSessionIDs []string,
+	results []parser.ParseResult,
+) ([]sessionwrite.SourceMissingMember, error) {
+	emitted := make(map[string]struct{}, len(results))
+	for _, result := range results {
+		if id := sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, result.Session.ID); id != "" {
+			emitted[id] = struct{}{}
+		}
+	}
+	var missing []sessionwrite.SourceMissingMember
+	for _, agent := range []parser.AgentType{
+		parser.AgentCodebuff, parser.AgentFreebuff,
+	} {
+		members, err := fp.CompleteMultiSessionSourceMissingMembers(
+			ctx, agent, sourcePath, excludedSessionIDs, results,
+		)
+		if err != nil {
+			return nil, err
+		}
+		for _, member := range members {
+			counterpart, ok := fp.codebuffCounterpartID(member.SessionID)
+			if ok {
+				if _, reclassified := emitted[counterpart]; reclassified {
+					continue
+				}
+			}
+			missing = append(missing, member)
+		}
+	}
+	return missing, nil
+}
+
+// codebuffCounterpartID returns the stored ID the same Codebuff transcript
+// session carries under the other classification: a codebuff: ID maps to its
+// freebuff: twin and back. Subagent IDs embed the parent's full ID, so the
+// swap covers them too.
+func (fp *Processor) codebuffCounterpartID(storedID string) (string, bool) {
+	id := strings.TrimPrefix(storedID, fp.Writer.IDPrefix)
+	codebuffPrefix := string(parser.AgentCodebuff) + ":"
+	freebuffPrefix := string(parser.AgentFreebuff) + ":"
+	if rest, ok := strings.CutPrefix(id, codebuffPrefix); ok {
+		return sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, freebuffPrefix+rest), true
+	}
+	if rest, ok := strings.CutPrefix(id, freebuffPrefix); ok {
+		return sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, codebuffPrefix+rest), true
+	}
+	return "", false
+}
+
+// applyCodebuffClassificationPolicies keeps one live classification per
+// Codebuff session. Parent and subagent sessions share one transcript path, so
+// decisions are made per session ID. A counterpart under the other
+// classification that the user trashed or deleted suppresses the new row;
+// a live counterpart is replaced.
+func (fp *Processor) applyCodebuffClassificationPolicies(
+	ctx context.Context, filePath string, res *Result,
+) {
+	lookupPath := filePath
+	if fp.Writer.PathRewriter != nil {
+		lookupPath = fp.Writer.PathRewriter(filePath)
+	}
+	live := make(map[string]struct{})
+	var failed []error
+	for _, agent := range []parser.AgentType{
+		parser.AgentCodebuff, parser.AgentFreebuff,
+	} {
+		ids, err := fp.Writer.DB.ListSessionIDsByFilePath(ctx, lookupPath, string(agent))
+		if err != nil {
+			// One retry absorbs a transient read failure.
+			ids, err = fp.Writer.DB.ListSessionIDsByFilePath(ctx, lookupPath, string(agent))
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", agent, err))
+			continue
+		}
+		for _, id := range ids {
+			live[id] = struct{}{}
+		}
+	}
+	if len(failed) > 0 {
+		// Without both lookups the engine could restore a trashed session
+		// under its other classification or leave both classifications live.
+		res.Err = fmt.Errorf(
+			"list session IDs by file path %q: %w",
+			lookupPath, errors.Join(failed...),
+		)
+		res.NoCacheSkip = true
+		res.Results = res.Results[:0]
+		return
+	}
+
+	excluded := make(map[string]struct{}, len(res.ExcludedSessionIDs))
+	for _, id := range fp.Writer.ApplyIDPrefixToSessionIDs(res.ExcludedSessionIDs) {
+		excluded[id] = struct{}{}
+	}
+	addExclusion := func(id string) {
+		if _, ok := excluded[id]; ok {
+			return
+		}
+		excluded[id] = struct{}{}
+		res.ExcludedSessionIDs = append(res.ExcludedSessionIDs, id)
+	}
+	kept := res.Results[:0]
+	for _, result := range res.Results {
+		currentID := sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, result.Session.ID)
+		counterpart, ok := fp.codebuffCounterpartID(currentID)
+		if !ok {
+			kept = append(kept, result)
+			continue
+		}
+		if fp.Writer.DB.IsSessionExcluded(ctx, counterpart) ||
+			fp.Writer.DB.IsSessionTrashed(ctx, counterpart) {
+			// Keep a trashed current ID trashed rather than converting it to
+			// a parser deletion; the upsert's trash guard already hides it.
+			if !fp.Writer.DB.IsSessionTrashed(ctx, currentID) {
+				addExclusion(currentID)
+			}
+			continue
+		}
+		if _, stale := live[counterpart]; stale {
+			addExclusion(counterpart)
+		}
+		kept = append(kept, result)
+	}
+	res.Results = kept
+}
+
+// claudeSourceMissingSessionOwnershipsForCompleteResult lists stored active
+// Claude fork sessions written by an older parser version under this
+// transcript's exact stored path that a complete full parse no longer derives
+// from it. The stale data version and fork relationship together prove the row
+// is a legacy DAG branch artifact rather than a current parser presence
+// regression. Such rows can never be re-stamped by re-parsing the file, so
+// they pin the path's minimum data_version at a stale value and defeat the
+// unchanged-source skip on every sweep. Tombstoning them as source-missing
+// lets the skip converge; a later parse that re-emits an ID revives the row.
+// Unlike the provider-scope variant above, the lookup is bound to the results'
+// own file paths: a Claude source scope must never widen to sibling
+// transcripts, whose sessions are legitimately absent from this parse.
+func (fp *Processor) claudeSourceMissingSessionOwnershipsForCompleteResult(
+	ctx context.Context,
+	sourcePath string,
+	excludedSessionIDs []string,
+	results []parser.ParseResult,
+) ([]sessionwrite.SourceMissingMember, error) {
+	present := make(map[string]struct{}, len(results))
+	paths := make(map[string]struct{}, 1)
+	for _, result := range results {
+		// A truncated Claude parse may omit later DAG branches that have not
+		// finished writing; skip stale-fork tombstoning for both local and S3.
+		if result.Session.IsTruncated {
+			return nil, nil
+		}
+		if id := sessionwrite.ApplyIDPrefixToID(fp.Writer.IDPrefix, result.Session.ID); id != "" {
+			present[id] = struct{}{}
+		}
+		path := result.Session.File.Path
+		if path == "" {
+			continue
+		}
+		if fp.Writer.PathRewriter != nil {
+			path = fp.Writer.PathRewriter(path)
+		}
+		paths[path] = struct{}{}
+	}
+	if len(paths) == 0 && sourcePath != "" {
+		paths[fp.Writer.EffectiveSourcePath(sourcePath)] = struct{}{}
+	}
+	// Excluded IDs are owned by the parser-exclusion deletion path.
+	for _, id := range fp.Writer.ApplyIDPrefixToSessionIDs(excludedSessionIDs) {
+		present[id] = struct{}{}
+	}
+	if index := fp.Writer.ArchiveRebuildIndex; index != nil {
+		return index.MissingMembers(paths, present), nil
+	}
+	var members []sessionwrite.SourceMissingMember
+	var sessionIDs []string
+	for path := range paths {
+		storedIDs, err := fp.Writer.DB.ListStaleForkSessionIDsByFilePath(ctx,
+			path, string(parser.AgentClaude),
+		)
+		if err != nil {
+			return nil, fmt.Errorf(
+				"list stale claude fork sessions for %s: %w", path, err,
+			)
+		}
+		for _, id := range storedIDs {
+			if _, ok := present[id]; ok {
+				continue
+			}
+			members = append(members, sessionwrite.SourceMissingMember{
+				SessionID: id,
+				FilePath:  path,
+				Agent:     parser.AgentClaude,
+			})
+			sessionIDs = append(sessionIDs, id)
+		}
+	}
+	if len(members) == 0 {
+		return nil, nil
+	}
+	storedMachines, err := fp.Writer.DB.ListSessionMachinesByID(ctx, sessionIDs)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"list stored claude session machines: %w", err,
+		)
+	}
+	for i := range members {
+		members[i].Machine = storedMachines[members[i].SessionID]
+	}
+	return members, nil
+}
+
+func LoadArchiveRebuildIndex(ctx context.Context,
+	archive *archivedb.DB, collisionAgents []string,
+) (*sessionwrite.ArchiveRebuildIndex, error) {
+	ownerships, err := archive.ListStaleForkSessionOwnerships(ctx,
+		string(parser.AgentClaude),
+	)
+	if err != nil {
+		return nil, err
+	}
+	records, err := archive.ListSessionPathRecordsForAgents(ctx, collisionAgents)
+	if err != nil {
+		return nil, err
+	}
+	index := &sessionwrite.ArchiveRebuildIndex{
+		ByPath:      make(map[string][]db.SessionSourceOwnership),
+		PathRecords: make(map[string][]sourcedb.SessionPathRecord),
+	}
+	for _, record := range records {
+		base := parser.BaseSessionID(record.ID)
+		index.PathRecords[base] = append(index.PathRecords[base], record)
+	}
+	for _, ownership := range ownerships {
+		index.ByPath[ownership.FilePath] = append(
+			index.ByPath[ownership.FilePath], ownership,
+		)
+	}
+	return index, nil
+}
+
+// claudeSourceNeedsStaleForkReconciliation reports whether a freshness skip
+// would strand an actionable legacy fork on this exact stored source path.
+// Forks rejected by the CWD filter are intentionally preserved and do not
+// require another parse. A read error still defeats freshness so cleanup can
+// retry instead of silently preserving stale data.
+func (fp *Processor) claudeSourceNeedsStaleForkReconciliation(
+	ctx context.Context, path string,
+) bool {
+	storedIDs, err := fp.Writer.DB.ListStaleForkSessionIDsByFilePath(ctx,
+		path, string(parser.AgentClaude),
+	)
+	if err != nil {
+		return true
+	}
+	for _, id := range storedIDs {
+		allowed, err := fp.MissingMemberTombstoneAllowed(ctx, id)
+		if err != nil || allowed {
+			return true
+		}
+	}
+	return false
+}
+
+// ClaudeSourceHasOnlyPreservedStaleForks reports whether every active Claude
+// row at path is a stale legacy fork that the current CWD filter intentionally
+// preserves. Such rows must not keep an otherwise unchanged source permanently
+// stale: the filter decision is re-evaluated on every pass, so a later engine
+// with a broader filter will resume reconciliation instead of inheriting a
+// durable cache exemption. Any lookup error fails closed and reparses.
+func (fp *Processor) ClaudeSourceHasOnlyPreservedStaleForks(
+	ctx context.Context, path string,
+) bool {
+	return fp.claudeSourceStaleRowsArePreservedForks(ctx, path, false)
+}
+
+// claudeSourceStaleRowsArePreservedForks verifies that every stale row under
+// path is a legacy fork rejected by the current CWD filter. When
+// allowCurrentRows is true, current primary or fork rows may share the source.
+func (fp *Processor) claudeSourceStaleRowsArePreservedForks(
+	ctx context.Context, path string, allowCurrentRows bool,
+) bool {
+	staleIDs, err := fp.Writer.DB.ListStaleForkSessionIDsByFilePath(ctx,
+		path, string(parser.AgentClaude),
+	)
+	if err != nil || len(staleIDs) == 0 {
+		return false
+	}
+	activeIDs, err := fp.Writer.DB.ListSessionIDsByFilePath(ctx,
+		path, string(parser.AgentClaude),
+	)
+	if err != nil || len(activeIDs) < len(staleIDs) {
+		return false
+	}
+	stale := make(map[string]struct{}, len(staleIDs))
+	for _, id := range staleIDs {
+		stale[id] = struct{}{}
+	}
+	for _, id := range activeIDs {
+		if _, ok := stale[id]; !ok {
+			if !allowCurrentRows {
+				return false
+			}
+			session, err := fp.Writer.DB.GetSession(ctx, id)
+			if err != nil || session == nil ||
+				session.DataVersion < db.CurrentDataVersion() {
+				return false
+			}
+			continue
+		}
+		allowed, err := fp.MissingMemberTombstoneAllowed(ctx, id)
+		if err != nil || allowed {
+			return false
+		}
+	}
+	return true
+}
+
+// claudeSourceFreshWithoutPrimary verifies an unchanged Claude source through
+// exact-path metadata when its canonical primary session is absent and only
+// CWD-rejected stale forks remain. The stale forks' old data versions and file
+// metadata are ignored only when a current-content-, data-version-, and
+// CWD-filter-keyed marker proves the parser completed cleanly without producing
+// an admitted primary row.
+func (fp *Processor) claudeSourceFreshWithoutPrimary(
+	ctx context.Context,
+	lookupPath string,
+	physicalPath string,
+	info os.FileInfo,
+	sourceFingerprint string,
+) (fresh, contentVerified bool) {
+	if !fp.ClaudeSourceHasOnlyPreservedStaleForks(ctx, lookupPath) {
+		return false, false
+	}
+	project, ok := fp.Writer.DB.GetProjectByAgentPath(ctx,
+		lookupPath, string(parser.AgentClaude),
+	)
+	if !ok || project == "" || parser.NeedsProjectReparse(project) {
+		return false, false
+	}
+	currentHash := sourceFingerprint
+	if currentHash == "" {
+		var err error
+		currentHash, err = fp.contentCheckHash(physicalPath, info.Size())
+		if err != nil {
+			return false, false
+		}
+	}
+	if !fp.ClaudeRowlessFreshnessMarked(
+		lookupPath, physicalPath, currentHash, info.ModTime().UnixNano(),
+	) {
+		return false, false
+	}
+	return true, true
+}
+
+func (fp *Processor) ClaudeRowlessFreshnessCacheKey(
+	path, contentHash string,
+) string {
+	if path == "" || contentHash == "" {
+		return ""
+	}
+	prefixes := append([]string(nil), fp.Writer.CwdFilter.Prefixes...)
+	slices.Sort(prefixes)
+	filterHash := sha256.Sum256([]byte(strings.Join(prefixes, "\x00")))
+	return sessionwrite.ProviderAgentSkipCacheKey(path, parser.AgentClaude) +
+		sessionwrite.SourceHashSkipMarker + contentHash +
+		"&data_version=" + strconv.Itoa(db.AgentCacheDataVersion(parser.AgentClaude)) +
+		"&cwd_filter=" + hex.EncodeToString(filterHash[:])
+}
+
+func (fp *Processor) ClaudeRowlessFreshnessMarked(
+	lookupPath, physicalPath, contentHash string,
+	mtime int64,
+) bool {
+	paths := []string{lookupPath}
+	if physicalPath != lookupPath {
+		paths = append(paths, physicalPath)
+	}
+	fp.Writer.SkipMu.RLock()
+	defer fp.Writer.SkipMu.RUnlock()
+	for _, path := range paths {
+		key := fp.ClaudeRowlessFreshnessCacheKey(path, contentHash)
+		cachedMtime, cached := fp.Writer.SkipCache[key]
+		if key != "" && cached && cachedMtime == mtime {
+			return true
+		}
+	}
+	return false
+}

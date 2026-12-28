@@ -33,6 +33,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/remotesync"
@@ -859,7 +860,7 @@ func TestRunRemoteSyncRequestFullNamesUnreadableFile(t *testing.T) {
 				Machine:   "local",
 			}
 			if !tc.noRetry {
-				cfg.OnRebuildDeferred = func(syncpkg.WatchBatch) bool { return true }
+				cfg.OnRebuildDeferred = func(filewatch.WatchBatch) bool { return true }
 			}
 			engine := syncpkg.NewEngine(t.Context(), f.db, cfg)
 			prepared := &fakePreparedHTTPRebuild{}

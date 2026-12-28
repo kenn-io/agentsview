@@ -63,7 +63,7 @@ func TestReconcileProviderRootsDescendantDoesNotClaimSiblingScope(t *testing.T) 
 	// projB may treat that as deletion proof.
 	require.NoError(t, os.Remove(siblingDeleted))
 	rec := &lstatRecorder{}
-	engine.lstat = rec.stat
+	engine.files.Lstat = rec.stat
 
 	require.NoError(t, engine.ReconcileProviderRoots(
 		t.Context(), parser.AgentClaude, []string{projectA},
@@ -164,7 +164,7 @@ func TestReconcileProviderRootsProofBoundedTombstoneWithinDescendant(t *testing.
 	require.NoError(t, os.Remove(outOfProof))
 	provider.sourcesByRoot[root] = nil
 	rec := &lstatRecorder{}
-	engine.lstat = rec.stat
+	engine.files.Lstat = rec.stat
 
 	require.NoError(t, engine.ReconcileProviderRoots(
 		t.Context(), agent, []string{scoped},

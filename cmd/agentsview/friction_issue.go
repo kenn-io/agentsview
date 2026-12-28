@@ -13,6 +13,9 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction/filing"
@@ -57,7 +60,7 @@ func newFrictionFileCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if format != "human" && format != "json" {
-				return cliValidationError(errors.New("--format must be human or json"), "")
+				return cli.ValidationError(errors.New("--format must be human or json"), "")
 			}
 			target, err := resolveFrictionIssueTarget(cmd)
 			if err != nil {
@@ -99,7 +102,7 @@ func newFrictionLinkCommand() *cobra.Command {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Linked %s to %s\n",
-				sanitizeTerminal(args[0]), sanitizeTerminal(issue.QualifiedID))
+				cli.SanitizeTerminal(args[0]), cli.SanitizeTerminal(issue.QualifiedID))
 			return err
 		},
 	}
@@ -122,7 +125,7 @@ func newFrictionUnlinkCommand() *cobra.Command {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Removed the Kata link for %s; the issue is unchanged.\n",
-				sanitizeTerminal(args[0]))
+				cli.SanitizeTerminal(args[0]))
 			return err
 		},
 	}
@@ -131,11 +134,11 @@ func newFrictionUnlinkCommand() *cobra.Command {
 // resolveFrictionIssueTarget follows friction run: --server, else a running
 // (or auto-started) daemon, else the local archive (AGENTSVIEW_NO_DAEMON=1).
 func resolveFrictionIssueTarget(cmd *cobra.Command) (frictionIssueTarget, error) {
-	if pgReadRequested(cmd) {
+	if query.PgReadRequested(cmd) {
 		return frictionIssueTarget{}, errors.New("--pg is read-only; file from the hub's daemon or with --server")
 	}
 	if remote, _ := cmd.Flags().GetString("server"); strings.TrimSpace(remote) != "" {
-		token, err := explicitServerToken(cmd)
+		token, err := query.ExplicitServerToken(cmd)
 		if err != nil {
 			return frictionIssueTarget{}, err
 		}
@@ -145,11 +148,11 @@ func resolveFrictionIssueTarget(cmd *cobra.Command) (frictionIssueTarget, error)
 	if err != nil {
 		return frictionIssueTarget{}, fmt.Errorf("loading config: %w", err)
 	}
-	tr, err := ensureTransportContext(cmd.Context(), &cfg, transportIntentArchiveWrite, 0)
+	tr, err := daemonctl.EnsureTransport(cmd.Context(), &cfg, daemonctl.IntentArchiveWrite, 0)
 	if err != nil {
 		return frictionIssueTarget{}, err
 	}
-	if tr.Mode == transportHTTP {
+	if tr.Mode == daemonctl.TransportHTTP {
 		return frictionIssueHTTPTarget(tr.URL, cfg.AuthToken)
 	}
 	if err := cfg.Kata.Validate(); err != nil {
@@ -165,7 +168,7 @@ func resolveFrictionIssueTarget(cmd *cobra.Command) (frictionIssueTarget, error)
 	if err != nil {
 		return frictionIssueTarget{}, err
 	}
-	database, lock, err := openWriteDB(cmd.Context(), cfg)
+	database, lock, err := daemonctl.OpenWriteDB(cmd.Context(), cfg)
 	if err != nil {
 		return frictionIssueTarget{}, fmt.Errorf("opening database: %w", err)
 	}
@@ -174,7 +177,7 @@ func resolveFrictionIssueTarget(cmd *cobra.Command) (frictionIssueTarget, error)
 			Kata: conn, Store: database,
 			PublicURL: strings.TrimRight(publicURL, "/"),
 		},
-		cleanup: func() { closeWriteDB(database, lock) },
+		cleanup: func() { daemonctl.CloseWriteDB(database, lock) },
 	}, nil
 }
 
@@ -295,8 +298,8 @@ func frictionIssueOutput(l frictiondb.FrictionIssueLink) *service.FrictionIssueV
 func printFrictionFile(w io.Writer, out frictionFileOutput) error {
 	if p := out.Preview; p != nil {
 		_, err := fmt.Fprintf(w, "Title:    %s\nPriority: %d\nLabels:   %s\n\n%s",
-			sanitizeTerminal(p.Title), p.Priority, sanitizeTerminal(strings.Join(p.Labels, ", ")),
-			sanitizeTerminal(p.Body))
+			cli.SanitizeTerminal(p.Title), p.Priority, cli.SanitizeTerminal(strings.Join(p.Labels, ", ")),
+			cli.SanitizeTerminal(p.Body))
 		return err
 	}
 	if out.Issue == nil {
@@ -310,6 +313,6 @@ func printFrictionFile(w io.Writer, out frictionFileOutput) error {
 	if out.Issue.WebURL != "" {
 		line += ": " + out.Issue.WebURL
 	}
-	_, err := fmt.Fprintln(w, sanitizeTerminal(line))
+	_, err := fmt.Fprintln(w, cli.SanitizeTerminal(line))
 	return err
 }

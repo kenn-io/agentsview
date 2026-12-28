@@ -10,8 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
@@ -50,7 +50,7 @@ func seedFileableDigest(t *testing.T, d *archivedb.DB) string {
 }
 
 func TestFrictionFileLinkUnlinkThroughDaemon(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 	fp := seedFileableDigest(t, d)
@@ -121,7 +121,7 @@ func TestFrictionFileLocalWithoutDaemon(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			dataDir := testDataDir(t)
+			dataDir := clitest.DataDir(t)
 			t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 			d := dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
 			fp := seedFileableDigest(t, d)

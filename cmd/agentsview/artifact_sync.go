@@ -16,6 +16,9 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/server"
@@ -85,7 +88,7 @@ func dialLoopbackDaemon(
 	return nil, dialErr
 }
 
-func validateArtifactSyncConfig(cfg SyncConfig) error {
+func validateArtifactSyncConfig(cfg syncutil.Config) error {
 	if cfg.Target != "" && cfg.Host != "" {
 		return errors.New("--target cannot be combined with --host")
 	}
@@ -96,7 +99,7 @@ func runArtifactFolderSync(
 	ctx context.Context,
 	appCfg config.Config,
 	database *archivedb.DB,
-	cfg SyncConfig,
+	cfg syncutil.Config,
 ) (artifact.SyncResult, error) {
 	result, err := runArtifactSyncCLI(ctx, database, artifact.SyncOptions{
 		DataDir:        appCfg.DataDir,
@@ -128,7 +131,7 @@ func newDaemonArtifactExchangeRunner(
 				ctx,
 				appCfg,
 				database,
-				SyncConfig{Target: request.Target, Full: request.Full},
+				syncutil.Config{Target: request.Target, Full: request.Full},
 			)
 			return err
 		}
@@ -146,7 +149,7 @@ func newDaemonArtifactExchangeRunner(
 
 func runDaemonArtifactExchange(
 	ctx context.Context,
-	tr transport,
+	tr daemonctl.Transport,
 	authToken string,
 	target string,
 	full bool,
@@ -164,7 +167,7 @@ func runDaemonArtifactExchange(
 		_, err := api.PostAPIV1ArtifactsExchangeWithResponse(ctx, &apiclient.PostAPIV1ArtifactsExchangeRequestOptions{Body: &apiclient.ArtifactExchangeRequest{Target: target, Full: new(full)}})
 		return err
 	}, func(_ context.Context, req *http.Request) error {
-		req.Header.Set("Origin", daemonOriginURL(baseURL))
+		req.Header.Set("Origin", daemonctl.DaemonOriginURL(baseURL))
 		if authToken != "" {
 			req.Header.Set("Authorization", "Bearer "+authToken)
 		}
@@ -215,7 +218,7 @@ func validatedLoopbackDaemonURL(rawURL string) (string, error) {
 		(ip == nil || !ip.IsLoopback()) {
 		return "", errors.New("daemon endpoint is not loopback")
 	}
-	return daemonOriginURL(rawURL), nil
+	return daemonctl.DaemonOriginURL(rawURL), nil
 }
 
 func daemonRequestBasePath(rawURL string) string {
@@ -230,7 +233,7 @@ func runLocalAndArtifactFolderSync(
 	ctx context.Context,
 	appCfg config.Config,
 	database *archivedb.DB,
-	cfg SyncConfig,
+	cfg syncutil.Config,
 ) (artifact.SyncResult, error) {
 	_, stats, err := runLocalSyncResult(
 		ctx,
@@ -337,7 +340,7 @@ func printArtifactSyncSummary(w io.Writer, result artifact.SyncResult) {
 		if omission.SessionID != "" {
 			reason = omission.SessionID + ": " + reason
 		}
-		fmt.Fprintf(w, "  Skipped %s\n", sanitizeTerminal(reason))
+		fmt.Fprintf(w, "  Skipped %s\n", cli.SanitizeTerminal(reason))
 	}
 	if result.More {
 		fmt.Fprintln(

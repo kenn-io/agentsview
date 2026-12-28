@@ -243,8 +243,8 @@ func TestReconcileCommitTrailersProtectedGitConfig(t *testing.T) {
 			require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "editor", Agent: "claude", Project: "project-a", Machine: "local", Cwd: cwd}))
 			engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local", ScanProtectedPaths: tt.allow})
 			t.Cleanup(engine.Close)
-			engine.goos = "darwin"
-			engine.homeDir = home
+			engine.writer.Goos = "darwin"
+			engine.writer.HomeDir = home
 			engine.ReconcileCommitTrailers(t.Context())
 			found, err := database.CommitSessionLinks(t.Context(), []string{sha}, "")
 			require.NoError(t, err)
@@ -391,12 +391,12 @@ func TestReconcileCommitTrailersRepositoryErrors(t *testing.T) {
 	require.NoError(t, database.UpsertSession(t.Context(), db.Session{ID: "editor", Agent: "claude", Project: "project-a", Machine: "local", Cwd: repo}))
 	engine := NewEngine(t.Context(), database, EngineConfig{Machine: "local"})
 	t.Cleanup(engine.Close)
-	identity := engine.cachedProjectIdentity("local", repo)
-	require.NotEmpty(t, identity.gitDir)
+	identity := engine.writer.CachedProjectIdentity("local", repo)
+	require.NotEmpty(t, identity.GitDir)
 	require.NoError(t, os.WriteFile(filepath.Join(repo, ".git", "HEAD"), []byte("invalid HEAD\n"), 0o600))
 	before := time.Now()
 	assert.Zero(t, engine.reconcileCommitTrailersWithBudget(t.Context(), 0))
-	attempt, ok := engine.trailerScanAttempts[identity.repositoryPath]
+	attempt, ok := engine.trailerScanAttempts[identity.RepositoryPath]
 	require.True(t, ok, "failed scans must yield their turn")
 	assert.False(t, attempt.Before(before))
 	assert.False(t, attempt.After(time.Now()))

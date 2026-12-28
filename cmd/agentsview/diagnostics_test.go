@@ -9,14 +9,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/server"
 )
 
 func TestDiagnosticsAppendLocalAndServer(t *testing.T) {
-	dataDir := testDataDir(t)
+	dataDir := clitest.DataDir(t)
 	t.Setenv("AGENTSVIEW_NO_DAEMON", "1")
 	path := filepath.Join(dataDir, "sessions.db")
 	require.NoError(t, dbtest.OpenTestDBAt(t, path).Close())

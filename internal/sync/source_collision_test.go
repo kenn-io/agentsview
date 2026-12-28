@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -25,26 +26,26 @@ func geminiCollisionSession(sessionID string, messages int) string {
 	for i := range messages {
 		id := "m" + string(rune('a'+i))
 		if i%2 == 0 {
-			msgs = append(msgs, testjsonl.GeminiUserMsg(id, tsEarly, "question "+id))
+			msgs = append(msgs, testjsonl.GeminiUserMsg(id, syncenv.TsEarly, "question "+id))
 		} else {
-			msgs = append(msgs, testjsonl.GeminiAssistantMsg(id, tsEarlyS5, "answer "+id, nil))
+			msgs = append(msgs, testjsonl.GeminiAssistantMsg(id, syncenv.TsEarlyS5, "answer "+id, nil))
 		}
 	}
-	return testjsonl.GeminiSessionJSON(sessionID, "collisionhash", tsEarly, tsEarlyS5, msgs)
+	return testjsonl.GeminiSessionJSON(sessionID, "collisionhash", syncenv.TsEarly, syncenv.TsEarlyS5, msgs)
 }
 
 // collisionEnv syncs two Gemini files that record the same session id, the
 // first in its own pass, and returns the stored path of each. The second file
 // sorts first so a rebuild discovers the files in the other order.
-func collisionEnv(t *testing.T, firstMessages, secondMessages int) (env *testEnv, first, second string) {
+func collisionEnv(t *testing.T, firstMessages, secondMessages int) (env *syncenv.Env, first, second string) {
 	t.Helper()
-	env = setupTestEnv(t)
-	first = env.writeGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T10-05-first.json"),
+	env = syncenv.Setup(t)
+	first = env.WriteGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T10-05-first.json"),
 		geminiCollisionSession("shared-session", firstMessages))
-	env.engine.SyncAll(t.Context(), nil)
-	second = env.writeGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T10-00-second.json"),
+	env.Engine.SyncAll(t.Context(), nil)
+	second = env.WriteGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T10-00-second.json"),
 		geminiCollisionSession("shared-session", secondMessages))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 	return env, first, second
 }
 
@@ -63,7 +64,7 @@ func assertCollisionPair(t *testing.T, database *archivedb.DB, basePath string, 
 	base := requireStoredSession(t, database, collisionBaseID)
 	require.NotNil(t, base.FilePath)
 	assert.Equal(t, basePath, *base.FilePath)
-	assertSessionMessageCount(t, database, collisionBaseID, baseCount)
+	syncenv.AssertSessionMessageCount(t, database, collisionBaseID, baseCount)
 
 	altID := parser.AltSessionID(collisionBaseID, altPath)
 	alt := requireStoredSession(t, database, altID)
@@ -72,7 +73,7 @@ func assertCollisionPair(t *testing.T, database *archivedb.DB, basePath string, 
 	require.NotNil(t, alt.ParentSessionID)
 	assert.Equal(t, collisionBaseID, *alt.ParentSessionID)
 	assert.Equal(t, string(parser.RelContinuation), alt.RelationshipType)
-	assertSessionMessageCount(t, database, altID, altCount)
+	syncenv.AssertSessionMessageCount(t, database, altID, altCount)
 }
 
 // Two files that record one session id are both kept. The file stored first
@@ -91,13 +92,13 @@ func TestSyncKeepsBothFilesWhenSessionIDsCollide(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			env, first, second := collisionEnv(t, tt.first, tt.second)
-			assertCollisionPair(t, env.db, first, tt.first, second, tt.second)
+			assertCollisionPair(t, env.DB, first, tt.first, second, tt.second)
 
 			// Later syncs and edits keep each file on its own id.
-			env.writeGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", filepath.Base(second)),
+			env.WriteGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", filepath.Base(second)),
 				geminiCollisionSession("shared-session", tt.second+2))
-			env.engine.SyncAll(t.Context(), nil)
-			assertCollisionPair(t, env.db, first, tt.first, second, tt.second+2)
+			env.Engine.SyncAll(t.Context(), nil)
+			assertCollisionPair(t, env.DB, first, tt.first, second, tt.second+2)
 		})
 	}
 }
@@ -105,21 +106,21 @@ func TestSyncKeepsBothFilesWhenSessionIDsCollide(t *testing.T) {
 // A fresh archive that discovers both files in one pass keeps both.
 func TestSyncKeepsBothCollidingFilesInOnePass(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	paths := make([]string, 0, 2)
 	for i, name := range []string{"session-2026-01-01T10-00-a.json", "session-2026-01-01T10-05-b.json"} {
-		paths = append(paths, env.writeGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", name),
+		paths = append(paths, env.WriteGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", name),
 			geminiCollisionSession("shared-session", 2*i+1)))
 	}
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	base := requireStoredSession(t, env.db, collisionBaseID)
+	base := requireStoredSession(t, env.DB, collisionBaseID)
 	require.NotNil(t, base.FilePath)
 	altPath := paths[0]
 	if *base.FilePath == paths[0] {
 		altPath = paths[1]
 	}
-	alt := requireStoredSession(t, env.db, parser.AltSessionID(collisionBaseID, altPath))
+	alt := requireStoredSession(t, env.DB, parser.AltSessionID(collisionBaseID, altPath))
 	assert.Equal(t, 4, base.MessageCount+alt.MessageCount)
 }
 
@@ -130,27 +131,27 @@ func TestMissingOwnerKeepsSessionID(t *testing.T) {
 	for _, tombstoned := range []bool{false, true} {
 		t.Run(map[bool]string{false: "not yet marked", true: "marked missing"}[tombstoned], func(t *testing.T) {
 			t.Parallel()
-			env := setupTestEnv(t)
+			env := syncenv.Setup(t)
 			dir := filepath.Join("tmp", "collisionhash", "chats")
-			owner := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
+			owner := env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
 				geminiCollisionSession("shared-session", 5))
-			env.engine.SyncAll(t.Context(), nil)
+			env.Engine.SyncAll(t.Context(), nil)
 			require.NoError(t, os.Remove(owner))
 			if tombstoned {
-				require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{owner}))
-				require.NotNil(t, requireStoredSession(t, env.db, collisionBaseID).SourceMissingAt)
+				require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{owner}))
+				require.NotNil(t, requireStoredSession(t, env.DB, collisionBaseID).SourceMissingAt)
 			}
 			paths := []string{
-				env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-00-a.json"), geminiCollisionSession("shared-session", 1)),
-				env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-05-b.json"), geminiCollisionSession("shared-session", 3)),
+				env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-00-a.json"), geminiCollisionSession("shared-session", 1)),
+				env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-05-b.json"), geminiCollisionSession("shared-session", 3)),
 			}
-			env.engine.SyncAll(t.Context(), nil)
+			env.Engine.SyncAll(t.Context(), nil)
 
-			base := requireStoredSession(t, env.db, collisionBaseID)
+			base := requireStoredSession(t, env.DB, collisionBaseID)
 			assert.Equal(t, owner, *base.FilePath)
-			assertSessionMessageCount(t, env.db, collisionBaseID, 5)
-			assertSessionMessageCount(t, env.db, parser.AltSessionID(collisionBaseID, paths[0]), 1)
-			assertSessionMessageCount(t, env.db, parser.AltSessionID(collisionBaseID, paths[1]), 3)
+			syncenv.AssertSessionMessageCount(t, env.DB, collisionBaseID, 5)
+			syncenv.AssertSessionMessageCount(t, env.DB, parser.AltSessionID(collisionBaseID, paths[0]), 1)
+			syncenv.AssertSessionMessageCount(t, env.DB, parser.AltSessionID(collisionBaseID, paths[1]), 3)
 		})
 	}
 }
@@ -197,7 +198,7 @@ func TestMovedSourceRootKeepsSessionID(t *testing.T) {
 					initial.SyncAll(t.Context(), nil)
 					initial.Close()
 					baseID := string(agent) + ":shared"
-					assertSessionMessageCount(t, database, baseID, 2)
+					syncenv.AssertSessionMessageCount(t, database, baseID, 2)
 					_, err := database.StarSession(t.Context(), baseID)
 					require.NoError(t, err)
 					if length == "copy" {
@@ -222,11 +223,11 @@ func TestMovedSourceRootKeepsSessionID(t *testing.T) {
 					base := requireStoredSession(t, database, baseID)
 					if length == "shorter" || length == "copy" {
 						assert.Equal(t, oldPath, *base.FilePath)
-						assertSessionMessageCount(t, database, baseID, 2)
-						assertSessionMessageCount(t, database, parser.AltSessionID(baseID, newPath), count)
+						syncenv.AssertSessionMessageCount(t, database, baseID, 2)
+						syncenv.AssertSessionMessageCount(t, database, parser.AltSessionID(baseID, newPath), count)
 					} else {
 						assert.Equal(t, newPath, *base.FilePath)
-						assertSessionMessageCount(t, database, baseID, count)
+						syncenv.AssertSessionMessageCount(t, database, baseID, count)
 						records, err := database.ListSessionPathRecords(t.Context(), baseID)
 						require.NoError(t, err)
 						assert.Len(t, records, 1, "moving the root must not duplicate the session")
@@ -244,18 +245,18 @@ func TestMovedSourceRootKeepsSessionID(t *testing.T) {
 // stored under; another file with that id is not treated as its move.
 func TestReusedOwnerPathKeepsSessionID(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	dir := filepath.Join("tmp", "collisionhash", "chats")
-	owner := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
+	owner := env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
 		geminiCollisionSession("shared-session", 5))
-	env.engine.SyncAll(t.Context(), nil)
-	env.writeGeminiSession(t, filepath.Join(dir, filepath.Base(owner)), geminiCollisionSession("other-session", 2))
-	other := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-00-new.json"),
+	env.Engine.SyncAll(t.Context(), nil)
+	env.WriteGeminiSession(t, filepath.Join(dir, filepath.Base(owner)), geminiCollisionSession("other-session", 2))
+	other := env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-00-new.json"),
 		geminiCollisionSession("shared-session", 1))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{other}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{other}))
 
-	assertSessionMessageCount(t, env.db, collisionBaseID, 5)
-	assertSessionMessageCount(t, env.db, parser.AltSessionID(collisionBaseID, other), 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, collisionBaseID, 5)
+	syncenv.AssertSessionMessageCount(t, env.DB, parser.AltSessionID(collisionBaseID, other), 1)
 }
 
 // A rebuild keeps the previous owner on the base id even when it discovers
@@ -263,19 +264,19 @@ func TestReusedOwnerPathKeepsSessionID(t *testing.T) {
 func TestResyncKeepsCollisionOwner(t *testing.T) {
 	t.Parallel()
 	env, first, second := collisionEnv(t, 1, 5)
-	starred, err := env.db.StarSession(t.Context(), collisionBaseID)
+	starred, err := env.DB.StarSession(t.Context(), collisionBaseID)
 	require.NoError(t, err)
 	require.True(t, starred)
 	// A third file the rebuild sees first must not take the base id either.
-	third := env.writeGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T09-00-third.json"),
+	third := env.WriteGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T09-00-third.json"),
 		geminiCollisionSession("shared-session", 3))
 
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
 
-	assertCollisionPair(t, env.db, first, 1, second, 5)
-	assertSessionMessageCount(t, env.db, parser.AltSessionID(collisionBaseID, third), 3)
-	ids, err := env.db.ListStarredSessionIDs(t.Context())
+	assertCollisionPair(t, env.DB, first, 1, second, 5)
+	syncenv.AssertSessionMessageCount(t, env.DB, parser.AltSessionID(collisionBaseID, third), 3)
+	ids, err := env.DB.ListStarredSessionIDs(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, ids, collisionBaseID)
 }
@@ -287,28 +288,28 @@ func TestResyncMeetingNewFileKeepsStoredOwner(t *testing.T) {
 	for _, deleted := range []bool{false, true} {
 		t.Run(map[bool]string{false: "stored", true: "deleted"}[deleted], func(t *testing.T) {
 			t.Parallel()
-			env := setupTestEnv(t)
+			env := syncenv.Setup(t)
 			dir := filepath.Join("tmp", "collisionhash", "chats")
-			owner := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-05-owner.json"),
+			owner := env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-05-owner.json"),
 				geminiCollisionSession("shared-session", 5))
-			env.engine.SyncAll(t.Context(), nil)
+			env.Engine.SyncAll(t.Context(), nil)
 			if deleted {
-				require.NoError(t, env.db.DeleteSession(t.Context(), collisionBaseID))
+				require.NoError(t, env.DB.DeleteSession(t.Context(), collisionBaseID))
 			} else {
-				starred, err := env.db.StarSession(t.Context(), collisionBaseID)
+				starred, err := env.DB.StarSession(t.Context(), collisionBaseID)
 				require.NoError(t, err)
 				require.True(t, starred)
 			}
-			newcomer := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-new.json"),
+			newcomer := env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-new.json"),
 				geminiCollisionSession("shared-session", 1))
 
-			stats := env.engine.ResyncAll(t.Context(), nil)
+			stats := env.Engine.ResyncAll(t.Context(), nil)
 			require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
 
-			assertSessionMessageCount(t, env.db, parser.AltSessionID(collisionBaseID, newcomer), 1)
-			base, err := env.db.GetSessionFull(t.Context(), collisionBaseID)
+			syncenv.AssertSessionMessageCount(t, env.DB, parser.AltSessionID(collisionBaseID, newcomer), 1)
+			base, err := env.DB.GetSessionFull(t.Context(), collisionBaseID)
 			require.NoError(t, err)
-			alt, err := env.db.GetSessionFull(t.Context(), parser.AltSessionID(collisionBaseID, owner))
+			alt, err := env.DB.GetSessionFull(t.Context(), parser.AltSessionID(collisionBaseID, owner))
 			require.NoError(t, err)
 			assert.Nil(t, alt, "the stored file never moves to a derived id")
 			if deleted {
@@ -317,7 +318,7 @@ func TestResyncMeetingNewFileKeepsStoredOwner(t *testing.T) {
 			}
 			require.NotNil(t, base)
 			assert.Equal(t, owner, *base.FilePath)
-			ids, err := env.db.ListStarredSessionIDs(t.Context())
+			ids, err := env.DB.ListStarredSessionIDs(t.Context())
 			require.NoError(t, err)
 			assert.Contains(t, ids, collisionBaseID)
 		})
@@ -332,11 +333,11 @@ func TestCollidingFileDeletionMarksOnlyItsRow(t *testing.T) {
 		t.Parallel()
 		env, first, second := collisionEnv(t, 5, 1)
 		require.NoError(t, os.Remove(second))
-		require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{second}))
+		require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{second}))
 
-		alt := requireStoredSession(t, env.db, parser.AltSessionID(collisionBaseID, second))
+		alt := requireStoredSession(t, env.DB, parser.AltSessionID(collisionBaseID, second))
 		assert.NotNil(t, alt.SourceMissingAt)
-		base := requireStoredSession(t, env.db, collisionBaseID)
+		base := requireStoredSession(t, env.DB, collisionBaseID)
 		assert.Nil(t, base.SourceMissingAt)
 		assert.Equal(t, first, *base.FilePath)
 	})
@@ -344,14 +345,14 @@ func TestCollidingFileDeletionMarksOnlyItsRow(t *testing.T) {
 		t.Parallel()
 		env, first, second := collisionEnv(t, 3, 5)
 		require.NoError(t, os.Remove(first))
-		require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{first}))
-		env.writeGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", filepath.Base(second)),
+		require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{first}))
+		env.WriteGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", filepath.Base(second)),
 			geminiCollisionSession("shared-session", 7))
-		env.engine.SyncAll(t.Context(), nil)
+		env.Engine.SyncAll(t.Context(), nil)
 
-		base := requireStoredSession(t, env.db, collisionBaseID)
+		base := requireStoredSession(t, env.DB, collisionBaseID)
 		assert.NotNil(t, base.SourceMissingAt)
-		assertCollisionPair(t, env.db, first, 3, second, 7)
+		assertCollisionPair(t, env.DB, first, 3, second, 7)
 	})
 }
 
@@ -370,21 +371,21 @@ func TestUserDeletedBaseKeepsCollidingFileSeparate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			env, _, second := collisionEnv(t, 5, 1)
-			require.NoError(t, tt.remove(env.db))
+			require.NoError(t, tt.remove(env.DB))
 			altID := parser.AltSessionID(collisionBaseID, second)
 			for _, sync := range []func(){
-				func() { env.engine.SyncAll(t.Context(), nil) },
-				func() { env.engine.ResyncAll(t.Context(), nil) },
+				func() { env.Engine.SyncAll(t.Context(), nil) },
+				func() { env.Engine.ResyncAll(t.Context(), nil) },
 			} {
 				sync()
-				alt := requireStoredSession(t, env.db, altID)
+				alt := requireStoredSession(t, env.DB, altID)
 				assert.Nil(t, alt.DeletedAt)
-				assertSessionMessageCount(t, env.db, altID, 1)
-				index, err := env.db.GetSidebarSessionIndex(t.Context(), db.SessionFilter{})
+				syncenv.AssertSessionMessageCount(t, env.DB, altID, 1)
+				index, err := env.DB.GetSidebarSessionIndex(t.Context(), db.SessionFilter{})
 				require.NoError(t, err)
 				require.Len(t, index.Sessions, 1)
 				assert.Equal(t, altID, index.Sessions[0].ID)
-				base, err := env.db.GetSessionFull(t.Context(), collisionBaseID)
+				base, err := env.DB.GetSessionFull(t.Context(), collisionBaseID)
 				require.NoError(t, err)
 				if base != nil {
 					assert.NotNil(t, base.DeletedAt)
@@ -401,30 +402,30 @@ func TestUserDeletedDerivedSessionStaysExcluded(t *testing.T) {
 	t.Parallel()
 	env, first, second := collisionEnv(t, 5, 1)
 	altID := parser.AltSessionID(collisionBaseID, second)
-	require.NoError(t, env.db.DeleteSession(t.Context(), altID))
+	require.NoError(t, env.DB.DeleteSession(t.Context(), altID))
 	require.NoError(t, os.Remove(first))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	alt, err := env.db.GetSessionFull(t.Context(), altID)
+	alt, err := env.DB.GetSessionFull(t.Context(), altID)
 	require.NoError(t, err)
 	assert.Nil(t, alt)
-	base := requireStoredSession(t, env.db, collisionBaseID)
+	base := requireStoredSession(t, env.DB, collisionBaseID)
 	assert.Equal(t, first, *base.FilePath)
-	assertSessionMessageCount(t, env.db, collisionBaseID, 5)
+	syncenv.AssertSessionMessageCount(t, env.DB, collisionBaseID, 5)
 }
 
 // A file that shrinks in place still replaces its own transcript.
 func TestSyncAcceptsSameSourceShrinking(t *testing.T) {
 	t.Parallel()
 	rel := filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T10-00-same.json")
-	env := setupTestEnv(t)
-	env.writeGeminiSession(t, rel, geminiCollisionSession("shrinking-session", 5))
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "gemini:shrinking-session", 5)
+	env := syncenv.Setup(t)
+	env.WriteGeminiSession(t, rel, geminiCollisionSession("shrinking-session", 5))
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "gemini:shrinking-session", 5)
 
-	env.writeGeminiSession(t, rel, geminiCollisionSession("shrinking-session", 1))
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "gemini:shrinking-session", 1)
+	env.WriteGeminiSession(t, rel, geminiCollisionSession("shrinking-session", 1))
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "gemini:shrinking-session", 1)
 }
 
 // A derived session follows its file when the provider moves it: a second
@@ -438,26 +439,26 @@ func TestDerivedSessionFollowsProviderMove(t *testing.T) {
 		t.Run(map[bool]string{false: "kept", true: "deleted"}[deleted], func(t *testing.T) {
 			t.Parallel()
 			cursorDir := t.TempDir()
-			env := setupTestEnv(t, WithCursorDirs([]string{cursorDir}))
+			env := syncenv.Setup(t, WithCursorDirs([]string{cursorDir}))
 			txt := "user:\nHello\nassistant:\nHi\n"
-			env.writeCursorSession(t, cursorDir, "Users-alice-code-one", "shared.txt", txt)
-			env.engine.SyncAll(t.Context(), nil)
-			second := env.writeCursorSession(t, cursorDir, "Users-alice-code-two", "shared.txt", txt)
-			env.engine.SyncAll(t.Context(), nil)
+			env.WriteCursorSession(t, cursorDir, "Users-alice-code-one", "shared.txt", txt)
+			env.Engine.SyncAll(t.Context(), nil)
+			second := env.WriteCursorSession(t, cursorDir, "Users-alice-code-two", "shared.txt", txt)
+			env.Engine.SyncAll(t.Context(), nil)
 			altID := parser.AltSessionID(baseID, second)
-			requireStoredSession(t, env.db, altID)
+			requireStoredSession(t, env.DB, altID)
 			if deleted {
-				require.NoError(t, env.db.DeleteSession(t.Context(), altID))
+				require.NoError(t, env.DB.DeleteSession(t.Context(), altID))
 			}
 
-			jsonl := env.writeCursorSession(t, cursorDir, "Users-alice-code-two", "shared.jsonl",
+			jsonl := env.WriteCursorSession(t, cursorDir, "Users-alice-code-two", "shared.jsonl",
 				`{"role":"user","message":{"content":"Corrected question"}}`+"\n")
-			env.engine.SyncAll(t.Context(), nil)
+			env.Engine.SyncAll(t.Context(), nil)
 
-			moved, err := env.db.GetSessionFull(t.Context(), parser.AltSessionID(baseID, jsonl))
+			moved, err := env.DB.GetSessionFull(t.Context(), parser.AltSessionID(baseID, jsonl))
 			require.NoError(t, err)
 			assert.Nil(t, moved, "no second derived id for the moved file")
-			alt, err := env.db.GetSessionFull(t.Context(), altID)
+			alt, err := env.DB.GetSessionFull(t.Context(), altID)
 			require.NoError(t, err)
 			if deleted {
 				assert.Nil(t, alt, "the deleted session stays deleted")
@@ -466,7 +467,7 @@ func TestDerivedSessionFollowsProviderMove(t *testing.T) {
 			require.NotNil(t, alt)
 			assert.Equal(t, jsonl, *alt.FilePath)
 			assert.Equal(t, 1, alt.MessageCount)
-			messages, err := env.db.GetAllMessages(t.Context(), altID)
+			messages, err := env.DB.GetAllMessages(t.Context(), altID)
 			require.NoError(t, err)
 			require.Len(t, messages, 1, "the moved source replaces the old transcript")
 			assert.Equal(t, "Corrected question", messages[0].Content)
@@ -480,34 +481,34 @@ func TestResyncFollowsMoveOfMissingDerivedSession(t *testing.T) {
 	t.Parallel()
 	const baseID = "cursor:shared"
 	cursorDir := t.TempDir()
-	env := setupTestEnv(t, WithCursorDirs([]string{cursorDir}))
+	env := syncenv.Setup(t, WithCursorDirs([]string{cursorDir}))
 	txt := "user:\nHello\nassistant:\nHi\n"
-	env.writeCursorSession(t, cursorDir, "Users-alice-code-one", "shared.txt", txt)
-	env.engine.SyncAll(t.Context(), nil)
-	second := env.writeCursorSession(t, cursorDir, "Users-alice-code-two", "shared.txt", txt)
-	env.engine.SyncAll(t.Context(), nil)
+	env.WriteCursorSession(t, cursorDir, "Users-alice-code-one", "shared.txt", txt)
+	env.Engine.SyncAll(t.Context(), nil)
+	second := env.WriteCursorSession(t, cursorDir, "Users-alice-code-two", "shared.txt", txt)
+	env.Engine.SyncAll(t.Context(), nil)
 	altID := parser.AltSessionID(baseID, second)
-	starred, err := env.db.StarSession(t.Context(), altID)
+	starred, err := env.DB.StarSession(t.Context(), altID)
 	require.NoError(t, err)
 	require.True(t, starred)
 	require.NoError(t, os.Remove(second))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{second}))
-	require.NotNil(t, requireStoredSession(t, env.db, altID).SourceMissingAt)
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{second}))
+	require.NotNil(t, requireStoredSession(t, env.DB, altID).SourceMissingAt)
 
-	jsonl := env.writeCursorSession(t, cursorDir, "Users-alice-code-two", "shared.jsonl",
+	jsonl := env.WriteCursorSession(t, cursorDir, "Users-alice-code-two", "shared.jsonl",
 		`{"role":"user","message":{"content":"Hello"}}`+"\n"+
 			`{"role":"assistant","message":{"content":"Hi"}}`+"\n"+
 			`{"role":"user","message":{"content":"More"}}`+"\n")
-	stats := env.engine.ResyncAll(t.Context(), nil)
+	stats := env.Engine.ResyncAll(t.Context(), nil)
 	require.False(t, stats.Aborted, "ResyncAll aborted: %v", stats.Warnings)
 
-	moved, err := env.db.GetSessionFull(t.Context(), parser.AltSessionID(baseID, jsonl))
+	moved, err := env.DB.GetSessionFull(t.Context(), parser.AltSessionID(baseID, jsonl))
 	require.NoError(t, err)
 	assert.Nil(t, moved, "no second derived id for the moved file")
-	alt := requireStoredSession(t, env.db, altID)
+	alt := requireStoredSession(t, env.DB, altID)
 	assert.Equal(t, jsonl, *alt.FilePath)
 	assert.Equal(t, 3, alt.MessageCount)
-	ids, err := env.db.ListStarredSessionIDs(t.Context())
+	ids, err := env.DB.ListStarredSessionIDs(t.Context())
 	require.NoError(t, err)
 	assert.Contains(t, ids, altID)
 }
@@ -516,23 +517,23 @@ func TestResyncFollowsMoveOfMissingDerivedSession(t *testing.T) {
 // own id once the deleted session's file is gone; the deleted one stays hidden.
 func TestNewFileReusingDeletedSessionIDStaysVisible(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	dir := filepath.Join("tmp", "collisionhash", "chats")
-	owner := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
+	owner := env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
 		geminiCollisionSession("shared-session", 5))
-	env.engine.SyncAll(t.Context(), nil)
-	require.NoError(t, env.db.DeleteSession(t.Context(), collisionBaseID))
+	env.Engine.SyncAll(t.Context(), nil)
+	require.NoError(t, env.DB.DeleteSession(t.Context(), collisionBaseID))
 	require.NoError(t, os.Remove(owner))
-	newcomer := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-00-new.json"),
+	newcomer := env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-00-new.json"),
 		geminiCollisionSession("shared-session", 1))
 
 	for _, sync := range []func(){
-		func() { env.engine.SyncAll(t.Context(), nil) },
-		func() { env.engine.ResyncAll(t.Context(), nil) },
+		func() { env.Engine.SyncAll(t.Context(), nil) },
+		func() { env.Engine.ResyncAll(t.Context(), nil) },
 	} {
 		sync()
-		assertSessionMessageCount(t, env.db, parser.AltSessionID(collisionBaseID, newcomer), 1)
-		base, err := env.db.GetSessionFull(t.Context(), collisionBaseID)
+		syncenv.AssertSessionMessageCount(t, env.DB, parser.AltSessionID(collisionBaseID, newcomer), 1)
+		base, err := env.DB.GetSessionFull(t.Context(), collisionBaseID)
 		require.NoError(t, err)
 		assert.Nil(t, base)
 	}
@@ -542,28 +543,28 @@ func TestNewFileReusingDeletedSessionIDStaysVisible(t *testing.T) {
 // with that id, so nothing deleted before upgrading comes back.
 func TestDeletionWithoutRecordedFileHidesEveryFile(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
+	env := syncenv.Setup(t)
 	dir := filepath.Join("tmp", "collisionhash", "chats")
-	env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
+	env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T09-00-owner.json"),
 		geminiCollisionSession("shared-session", 5))
-	env.engine.SyncAll(t.Context(), nil)
-	require.NoError(t, env.db.DeleteSession(t.Context(), collisionBaseID))
-	require.NoError(t, env.db.Update(t.Context(), func(tx *sql.Tx) error {
+	env.Engine.SyncAll(t.Context(), nil)
+	require.NoError(t, env.DB.DeleteSession(t.Context(), collisionBaseID))
+	require.NoError(t, env.DB.Update(t.Context(), func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(t.Context(), "UPDATE excluded_sessions SET file_path = NULL WHERE id = ?", collisionBaseID)
 		return err
 	}))
-	newcomer := env.writeGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-00-new.json"),
+	newcomer := env.WriteGeminiSession(t, filepath.Join(dir, "session-2026-01-01T10-00-new.json"),
 		geminiCollisionSession("shared-session", 1))
 
 	for _, sync := range []func(){
-		func() { env.engine.SyncAll(t.Context(), nil) },
-		func() { env.engine.ResyncAll(t.Context(), nil) },
+		func() { env.Engine.SyncAll(t.Context(), nil) },
+		func() { env.Engine.ResyncAll(t.Context(), nil) },
 	} {
 		sync()
-		alt, err := env.db.GetSessionFull(t.Context(), parser.AltSessionID(collisionBaseID, newcomer))
+		alt, err := env.DB.GetSessionFull(t.Context(), parser.AltSessionID(collisionBaseID, newcomer))
 		require.NoError(t, err)
 		assert.Nil(t, alt)
-		base, err := env.db.GetSessionFull(t.Context(), collisionBaseID)
+		base, err := env.DB.GetSessionFull(t.Context(), collisionBaseID)
 		require.NoError(t, err)
 		assert.Nil(t, base)
 	}
@@ -573,18 +574,18 @@ func TestDeletionWithoutRecordedFileHidesEveryFile(t *testing.T) {
 // arrives with the same id gets its own id.
 func TestPathlessOwnerKeepsSessionID(t *testing.T) {
 	t.Parallel()
-	env := setupTestEnv(t)
-	require.NoError(t, env.db.UpsertSession(t.Context(), db.Session{
+	env := syncenv.Setup(t)
+	require.NoError(t, env.DB.UpsertSession(t.Context(), db.Session{
 		ID: collisionBaseID, Project: "p", Machine: "local", Agent: string(parser.AgentGemini), MessageCount: 7,
 	}))
-	other := env.writeGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T10-00-new.json"),
+	other := env.WriteGeminiSession(t, filepath.Join("tmp", "collisionhash", "chats", "session-2026-01-01T10-00-new.json"),
 		geminiCollisionSession("shared-session", 1))
-	env.engine.SyncAll(t.Context(), nil)
+	env.Engine.SyncAll(t.Context(), nil)
 
-	base := requireStoredSession(t, env.db, collisionBaseID)
+	base := requireStoredSession(t, env.DB, collisionBaseID)
 	assert.Nil(t, base.FilePath)
 	assert.Equal(t, 7, base.MessageCount)
-	assertSessionMessageCount(t, env.db, parser.AltSessionID(collisionBaseID, other), 1)
+	syncenv.AssertSessionMessageCount(t, env.DB, parser.AltSessionID(collisionBaseID, other), 1)
 }
 
 // A Cursor file outside the cwd allow-list never takes part in ownership: an
@@ -593,13 +594,13 @@ func TestPathlessOwnerKeepsSessionID(t *testing.T) {
 func TestCwdFilteredFileDoesNotClaimSessionID(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaces := cursorWorkspaceTempDir(t)
+	workspaces := syncenv.CursorWorkspaceTempDir(t)
 	keep, drop := filepath.Join(workspaces, "keep"), filepath.Join(workspaces, "drop")
 	const sessionID = "12121212-3434-4565-8787-abababababab"
 	paths := make(map[string]string)
 	for _, workspace := range []string{keep, drop} {
 		require.NoError(t, os.MkdirAll(workspace, 0o755))
-		path := filepath.Join(root, encodeCursorProjectDir(workspace), "agent-transcripts", sessionID+".jsonl")
+		path := filepath.Join(root, syncenv.EncodeCursorProjectDir(workspace), "agent-transcripts", sessionID+".jsonl")
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, []byte(`{"role":"user","message":{"content":"hello"}}`+"\n"), 0o644))
 		paths[workspace] = path
@@ -631,14 +632,14 @@ func TestCwdFilteredFileDoesNotClaimSessionID(t *testing.T) {
 func TestCwdFilteredDerivedSessionKeepsItsID(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	workspaces := cursorWorkspaceTempDir(t)
+	workspaces := syncenv.CursorWorkspaceTempDir(t)
 	keep, drop := filepath.Join(workspaces, "keep"), filepath.Join(workspaces, "drop")
 	const sessionID = "56565656-7878-4989-8a8a-cdcdcdcdcdcd"
 	paths := make(map[string]string)
 	database := dbtest.OpenTestDB(t)
 	for _, workspace := range []string{keep, drop} {
 		require.NoError(t, os.MkdirAll(workspace, 0o755))
-		path := filepath.Join(root, encodeCursorProjectDir(workspace), "agent-transcripts", sessionID+".jsonl")
+		path := filepath.Join(root, syncenv.EncodeCursorProjectDir(workspace), "agent-transcripts", sessionID+".jsonl")
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
 		require.NoError(t, os.WriteFile(path, []byte(`{"role":"user","message":{"content":"hello"}}`+"\n"), 0o644))
 		paths[workspace] = path

@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/kit/tui/termtext"
@@ -26,10 +27,10 @@ func newFrictionGroupsCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if format != "table" && format != "json" {
-				return cliValidationError(errors.New("--format must be table or json"), "")
+				return cli.ValidationError(errors.New("--format must be table or json"), "")
 			}
 			if limit < 1 || limit > frictiondb.MaxFrictionListLimit {
-				return cliValidationError(fmt.Errorf("--limit must be between 1 and %d", frictiondb.MaxFrictionListLimit), "")
+				return cli.ValidationError(fmt.Errorf("--limit must be between 1 and %d", frictiondb.MaxFrictionListLimit), "")
 			}
 			fs, cleanup, err := resolveFrictionService(cmd)
 			if err != nil {

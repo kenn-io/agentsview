@@ -14,8 +14,14 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
+	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/query"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
+	"go.kenn.io/agentsview/internal/cli/vectors"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/pricingrefresh"
@@ -56,11 +62,11 @@ type archiveWriteBackend interface {
 type archivePushWatchHooks struct {
 	startArchiveNotifications func(context.Context, func()) (stop, open func())
 	startWatcher              func(
-		config.Config, *syncpkg.Engine, syncpkg.WatchCallback, syncpkg.WatcherOptions,
+		config.Config, *syncpkg.Engine, filewatch.WatchCallback, filewatch.WatcherOptions,
 	) (func(), func(), []string)
 	newLoop func(
 		string, time.Duration, time.Duration,
-		func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+		func(context.Context, pushReason, *filewatch.WatchBatch) error,
 	) (*pushLoop, func())
 	replicaPush func(
 		context.Context, pushReason, ReplicaPushConfig,
@@ -106,8 +112,8 @@ func startArchivePushWatcher(
 	hooks *archivePushWatchHooks,
 	cfg config.Config,
 	engine *syncpkg.Engine,
-	callback syncpkg.WatchCallback,
-	options syncpkg.WatcherOptions,
+	callback filewatch.WatchCallback,
+	options filewatch.WatcherOptions,
 ) (func(), func(), []string, func(context.Context) error) {
 	if hooks != nil && hooks.startWatcher != nil {
 		stop, open, unwatched := hooks.startWatcher(cfg, engine, callback, options)
@@ -121,7 +127,7 @@ func newArchivePushLoop(
 	hooks *archivePushWatchHooks,
 	label string,
 	debounce, interval time.Duration,
-	push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+	push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 ) (*pushLoop, func()) {
 	if hooks != nil && hooks.newLoop != nil {
 		return hooks.newLoop(label, debounce, interval, push)
@@ -132,8 +138,8 @@ func newArchivePushLoop(
 
 func archivePushWatchWatcherOptions(
 	notifyCoverageDegraded func([]string) error, poller unwatchedRootPoller,
-) syncpkg.WatcherOptions {
-	return syncpkg.WatcherOptions{
+) filewatch.WatcherOptions {
+	return filewatch.WatcherOptions{
 		OnCoverageDegraded: func(roots []string) error {
 			// Degraded coverage needs both owners: the poller reconciles
 			// the affected roots authoritatively (including tombstoning
@@ -150,7 +156,7 @@ func archivePushWatchWatcherOptions(
 			}
 			return notifyCoverageDegraded(roots)
 		},
-		OnPollingRequired: func(obligation syncpkg.PollingObligation) error {
+		OnPollingRequired: func(obligation filewatch.PollingObligation) error {
 			return poller.AddObligation(syncObligationToPoller(obligation))
 		},
 		OnPollingReleased: poller.RemoveObligation,
@@ -173,7 +179,7 @@ func completeReplicaWatchPush(
 }
 
 func notifyPushForWatchBatch(
-	ctx context.Context, loop *pushLoop, batch syncpkg.WatchBatch,
+	ctx context.Context, loop *pushLoop, batch filewatch.WatchBatch,
 ) error {
 	if !watchBatchNeedsPushAck(batch) {
 		loop.NotifyBatch(batch)
@@ -192,7 +198,7 @@ func notifyPushForWatchBatchWithConfig(
 	ctx context.Context,
 	loop *pushLoop,
 	cfg config.Config,
-	batch syncpkg.WatchBatch,
+	batch filewatch.WatchBatch,
 ) error {
 	if watchBatchIsAffirmativelyNonData(ctx, cfg, batch) {
 		return nil
@@ -209,7 +215,7 @@ type watchPathRelevanceProvider struct {
 func watchBatchIsAffirmativelyNonData(
 	ctx context.Context,
 	cfg config.Config,
-	batch syncpkg.WatchBatch,
+	batch filewatch.WatchBatch,
 ) bool {
 	if ctx.Err() != nil || len(batch.Paths) == 0 || batch.FullSync ||
 		batch.LostEvents || len(batch.ReconcileRoots) > 0 ||
@@ -300,12 +306,12 @@ func configuredWatchPathRelevanceProviders(
 	return found, nil
 }
 
-func watchBatchNeedsPushAck(batch syncpkg.WatchBatch) bool {
+func watchBatchNeedsPushAck(batch filewatch.WatchBatch) bool {
 	if batch.FullSync || len(batch.ReconcileRoots) > 0 {
 		return true
 	}
 	for _, rename := range batch.Renames {
-		if rename.ItemType != syncpkg.ItemIsFile {
+		if rename.ItemType != filewatch.ItemIsFile {
 			return true
 		}
 	}
@@ -317,18 +323,18 @@ var errNoWritableDaemon = errors.New("no writable agentsview daemon is running; 
 func resolveArchiveWriteBackend(
 	ctx context.Context,
 	appCfg config.Config,
-	intent transportIntent,
+	intent daemonctl.TransportIntent,
 ) (archiveWriteBackend, func(), error) {
 	if appCfg.HostedRawMode() {
 		return nil, nil, config.ErrHostedRawMode
 	}
-	tr, err := ensureTransportContext(
+	tr, err := daemonctl.EnsureTransport(
 		ctx, &appCfg, intent, 0,
 	)
 	if err != nil {
 		return nil, nil, err
 	}
-	if tr.Mode == transportHTTP && !tr.ReadOnly {
+	if tr.Mode == daemonctl.TransportHTTP && !tr.ReadOnly {
 		if tr.Runtime != nil && tr.Runtime.NoSync {
 			appCfg.NoSync = true
 		}
@@ -337,20 +343,20 @@ func resolveArchiveWriteBackend(
 			tr:     tr,
 		}, func() {}, nil
 	}
-	if tr.Mode != transportHTTP && tr.DirectReadOnly {
+	if tr.Mode != daemonctl.TransportHTTP && tr.DirectReadOnly {
 		return nil, nil, errors.New(
 			"local daemon owns the SQLite archive but is not " +
 				"responding; refusing to write directly",
 		)
 	}
 	if appCfg.RequireDaemon {
-		if tr.Mode == transportHTTP {
+		if tr.Mode == daemonctl.TransportHTTP {
 			return nil, nil, fmt.Errorf("daemon at %s is read-only: %w", tr.URL, db.ErrReadOnly)
 		}
 		return nil, nil, errNoWritableDaemon
 	}
 
-	database, writeLock, err := openWriteDB(ctx, appCfg)
+	database, writeLock, err := daemonctl.OpenWriteDB(ctx, appCfg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -359,7 +365,7 @@ func resolveArchiveWriteBackend(
 		database: database,
 	}
 	return backend, func() {
-		closeWriteDB(database, writeLock)
+		daemonctl.CloseWriteDB(database, writeLock)
 	}, nil
 }
 
@@ -379,7 +385,7 @@ func requireDaemonSourceSync(ctx context.Context, cfg config.Config) error {
 
 type daemonArchiveWriteBackend struct {
 	appCfg     config.Config
-	tr         transport
+	tr         daemonctl.Transport
 	watchHooks *archivePushWatchHooks
 }
 
@@ -477,7 +483,7 @@ func (b daemonArchiveWriteBackend) ReplicaPush(
 	if cfg.Embed {
 		return storage.PushResult{}, errEmbedNeedsLocalArchive
 	}
-	operation, err := replicaPushOperation(backend.Name())
+	operation, err := query.ReplicaPushOperation(backend.Name())
 	if err != nil {
 		return storage.PushResult{}, err
 	}
@@ -514,7 +520,7 @@ func (b daemonArchiveWriteBackend) ReplicaPush(
 	if cfg.NoSourceSync {
 		request.NoSourceSync = new(true)
 	}
-	return postDaemonPush[storage.PushResult](
+	return query.PostDaemonPush[storage.PushResult](
 		ctx, b.tr, b.appCfg.AuthToken, operation, request, onProgress,
 	)
 }
@@ -542,7 +548,7 @@ func (b daemonArchiveWriteBackend) ReplicaPushWatch(
 	ready := false
 	push := func(
 		pctx context.Context, reason pushReason, full bool,
-		batch *syncpkg.WatchBatch,
+		batch *filewatch.WatchBatch,
 	) error {
 		cfg.Health.start()
 		err := vectors.push(
@@ -597,7 +603,7 @@ func (b daemonArchiveWriteBackend) watchPushWriter() func(
 		if used.CompareAndSwap(false, true) {
 			return b, func() {}, nil
 		}
-		return resolveArchiveWriteBackend(ctx, b.appCfg, transportIntentLongLived)
+		return resolveArchiveWriteBackend(ctx, b.appCfg, daemonctl.IntentLongLived)
 	}
 }
 
@@ -662,7 +668,7 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 		}
 		embedder.buildOnPrepare = true
 		embedder.out = os.Stdout
-		defer closeVectorPushSource(embedder)
+		defer vectors.CloseVectorPushSource(embedder)
 		// Adopt the published recipe before the local sync, so a missing
 		// or ambiguous recipe fails before any session work.
 		if err := embedder.resolve(ctx); err != nil {
@@ -674,11 +680,11 @@ func (b *localArchiveWriteBackend) ReplicaPush(
 		vectorSource = embedder
 	} else {
 		vectorSource = replicaVectorPushSource(b.appCfg, target, cfg)
-		defer closeVectorPushSource(vectorSource)
+		defer vectors.CloseVectorPushSource(vectorSource)
 	}
 	session := archivepush.ReplicaSession{
 		Connect: func(c context.Context) (storage.Pusher, error) {
-			applyClassifierConfig(b.appCfg)
+			cli.ApplyClassifierConfig(b.appCfg)
 			return backend.NewPusher(
 				c, target.Target, b.database,
 				replicaPusherOptions(target, projects, excludeProjects, vectorSource),
@@ -792,7 +798,7 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 	if b.watchHooks != nil && b.watchHooks.newReplicaPusher != nil {
 		pusher = b.watchHooks.newReplicaPusher(engine)
 		if embedder != nil {
-			defer closeVectorPushSource(embedder)
+			defer vectors.CloseVectorPushSource(embedder)
 		}
 	} else {
 		// One vectors.db adapter for the watch loop's lifetime: connect runs on
@@ -806,11 +812,11 @@ func (b *localArchiveWriteBackend) ReplicaPushWatch(
 		} else {
 			vectorSource = replicaVectorPushSource(b.appCfg, target, cfg)
 		}
-		defer closeVectorPushSource(vectorSource)
+		defer vectors.CloseVectorPushSource(vectorSource)
 		pusher = b.newReplicaPusher(
 			backend,
 			func(c context.Context) (storage.Pusher, error) {
-				applyClassifierConfig(b.appCfg)
+				cli.ApplyClassifierConfig(b.appCfg)
 				return backend.NewPusher(
 					c, target.Target, b.database,
 					replicaPusherOptions(target, projects, exclude, vectorSource),
@@ -946,7 +952,7 @@ func (b *localArchiveWriteBackend) startWatchEngine(
 		warnMissingDirs(b.appCfg.ResolveDirs(def.Type), string(def.Type))
 	}
 	cleanResyncTemp(b.appCfg.DBPath)
-	cfg := localSyncEngineConfig(b.appCfg)
+	cfg := syncutil.EngineConfig(b.appCfg)
 	cfg.Emitter = emitter
 	return syncpkg.NewEngine(ctx, b.database, cfg), nil
 }
@@ -956,8 +962,8 @@ func (b *localArchiveWriteBackend) startWatchEngine(
 // only the archive.
 func ignoreWatchBatch(
 	push func(context.Context, pushReason, bool) error,
-) func(context.Context, pushReason, bool, *syncpkg.WatchBatch) error {
-	return func(ctx context.Context, reason pushReason, full bool, _ *syncpkg.WatchBatch) error {
+) func(context.Context, pushReason, bool, *filewatch.WatchBatch) error {
+	return func(ctx context.Context, reason pushReason, full bool, _ *filewatch.WatchBatch) error {
 		return push(ctx, reason, full)
 	}
 }

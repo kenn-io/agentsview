@@ -1017,7 +1017,7 @@ const chSnapshotMessageRecordedCost = "m_recorded_cost"
 // not a price: it is moved out of cost_microdollars into
 // recorded_cost_microdollars, so price keys and the SQL sums treat the row as
 // computed, and Go decides per row whether the recorded cost prices it
-// (db.ReportedCostForPricing). chUsageRawSQL applies the same split. A
+// (usagedb.ReportedCostForPricing). chUsageRawSQL applies the same split. A
 // message's recorded cost comes from messageRecordedCost, an expression over
 // messageFrom, and its cost_microdollars stays NULL.
 func clickUsageNormalizedQueryFrom(ctes, messageWhere, eventWhere, messageFrom, messageRecordedCost, eventFrom, currentVersion, revision string) string {

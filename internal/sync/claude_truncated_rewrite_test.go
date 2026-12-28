@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 	"go.kenn.io/agentsview/internal/testjsonl"
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
@@ -123,8 +124,8 @@ func TestClaudeTruncatedRewritePreservesArchiveAndSurvivesRemovalRestart(t *test
 
 func TestClaudeTruncatedRewriteRetriesWhenFileCompletes(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 
 	lines := []string{
 		testjsonl.ClaudeEntryJSON("user", "first", "2026-01-01T00:00:00Z", "u1", ""),
@@ -132,14 +133,14 @@ func TestClaudeTruncatedRewriteRetriesWhenFileCompletes(t *testing.T) {
 		testjsonl.ClaudeEntryJSON("user", "second", "2026-01-01T00:00:02Z", "u2", "a1"),
 		claudeUsageAssistantJSON("a2", "u2", "m2", "2026-01-01T00:00:03Z", "answer two", 10),
 	}
-	path := env.writeClaudeSession(t, "proj", "retry-complete.jsonl", testjsonl.JoinJSONL(lines...))
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "retry-complete", 4)
+	path := env.WriteClaudeSession(t, "proj", "retry-complete.jsonl", testjsonl.JoinJSONL(lines...))
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "retry-complete", 4)
 
 	// Incomplete rewrite is preserved.
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[0], lines[1])+lines[2][:32]), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	assertSessionMessageCount(t, env.db, "retry-complete", 4)
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	syncenv.AssertSessionMessageCount(t, env.DB, "retry-complete", 4)
 
 	// Completing the rewrite with additional turns updates the archive.
 	completed := append(append([]string(nil), lines...),
@@ -147,12 +148,12 @@ func TestClaudeTruncatedRewriteRetriesWhenFileCompletes(t *testing.T) {
 		claudeUsageAssistantJSON("a3", "u3", "m3", "2026-01-01T00:00:05Z", "answer three", 10),
 	)
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(completed...)), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
 
-	assertMessageContent(t, env.db, "retry-complete",
+	assertMessageContent(t, env.DB, "retry-complete",
 		"first", "answer one", "second", "answer two", "third", "answer three",
 	)
-	sess, err := env.db.GetSessionFull(t.Context(), "retry-complete")
+	sess, err := env.DB.GetSessionFull(t.Context(), "retry-complete")
 	require.NoError(t, err)
 	assert.False(t, sess.IsTruncated)
 	assert.Equal(t, db.CurrentDataVersion(), sess.DataVersion)
@@ -276,8 +277,8 @@ func TestClaudeTruncatedRewriteGrowthPastOldSizeDoesNotSplice(t *testing.T) {
 
 func TestClaudeTruncatedFullParseAcceptsNewerStreamingUsage(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 
 	first := testjsonl.ClaudeEntryJSON("user", "question", "2026-01-01T00:00:00Z", "u1", "")
 	part := claudeUsageAssistantJSON("a1", "u1", "m1", "2026-01-01T00:00:01Z", "partial", 10)
@@ -285,10 +286,10 @@ func TestClaudeTruncatedFullParseAcceptsNewerStreamingUsage(t *testing.T) {
 	nextUser := testjsonl.ClaudeEntryJSON("user", "later", "2026-01-01T00:00:03Z", "u2", "a2")
 	nextReply := claudeUsageAssistantJSON("a3", "u2", "m2", "2026-01-01T00:00:04Z", "reply", 15)
 
-	path := env.writeClaudeSession(t, "proj", "newer-chunk.jsonl", testjsonl.JoinJSONL(first, part))
-	env.engine.SyncAll(t.Context(), nil)
+	path := env.WriteClaudeSession(t, "proj", "newer-chunk.jsonl", testjsonl.JoinJSONL(first, part))
+	env.Engine.SyncAll(t.Context(), nil)
 
-	usage, err := env.db.GetSessionUsage(t.Context(), "newer-chunk", false)
+	usage, err := env.DB.GetSessionUsage(t.Context(), "newer-chunk", false)
 	require.NoError(t, err)
 	require.Equal(t, 10, usage.TotalOutputTokens)
 
@@ -297,25 +298,25 @@ func TestClaudeTruncatedFullParseAcceptsNewerStreamingUsage(t *testing.T) {
 	tmp := path + ".tmp"
 	require.NoError(t, os.WriteFile(tmp, []byte(testjsonl.JoinJSONL(first, part, last)+nextUser[:32]), 0o644))
 	require.NoError(t, os.Rename(tmp, path))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
 
-	usage, err = env.db.GetSessionUsage(t.Context(), "newer-chunk", false)
+	usage, err = env.DB.GetSessionUsage(t.Context(), "newer-chunk", false)
 	require.NoError(t, err)
 	assert.Equal(t, 20, usage.TotalOutputTokens)
 
 	// Completing the torn next line must not drop "later".
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(first, part, last, nextUser, nextReply)), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	assertMessageContent(t, env.db, "newer-chunk", "question", "partial", "later", "reply")
-	usage, err = env.db.GetSessionUsage(t.Context(), "newer-chunk", false)
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	assertMessageContent(t, env.DB, "newer-chunk", "question", "partial", "later", "reply")
+	usage, err = env.DB.GetSessionUsage(t.Context(), "newer-chunk", false)
 	require.NoError(t, err)
 	assert.Equal(t, 35, usage.TotalOutputTokens)
 }
 
 func TestClaudeTruncatedRewriteAcceptsCompleteEditsAndBranchChanges(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 
 	orig := []string{
 		testjsonl.ClaudeEntryJSON("user", "first", "2026-01-01T00:00:00Z", "u1", ""),
@@ -325,38 +326,38 @@ func TestClaudeTruncatedRewriteAcceptsCompleteEditsAndBranchChanges(t *testing.T
 		testjsonl.ClaudeEntryJSON("user", "third", "2026-01-01T00:00:04Z", "u3", "a2"),
 		claudeUsageAssistantJSON("a3", "u3", "m3", "2026-01-01T00:00:05Z", "answer three", 10),
 	}
-	path := env.writeClaudeSession(t, "proj", "edit-branch.jsonl", testjsonl.JoinJSONL(orig...))
-	env.engine.SyncAll(t.Context(), nil)
-	assertSessionMessageCount(t, env.db, "edit-branch", 6)
+	path := env.WriteClaudeSession(t, "proj", "edit-branch.jsonl", testjsonl.JoinJSONL(orig...))
+	env.Engine.SyncAll(t.Context(), nil)
+	syncenv.AssertSessionMessageCount(t, env.DB, "edit-branch", 6)
 
 	// A complete shorter edit (trailing newline, not truncated) replaces the archive.
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(orig[0], orig[1])), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	assertMessageContent(t, env.db, "edit-branch", "first", "answer one")
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	assertMessageContent(t, env.DB, "edit-branch", "first", "answer one")
 
 	// Restore 6 messages, then write a valid branch change.
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(orig...)), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	assertSessionMessageCount(t, env.db, "edit-branch", 6)
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	syncenv.AssertSessionMessageCount(t, env.DB, "edit-branch", 6)
 
 	branchUser := testjsonl.ClaudeEntryJSON("user", "branch prompt", "2026-01-01T00:00:06Z", "u2-alt", "a1")
 	branchReply := claudeUsageAssistantJSON("a2-alt", "u2-alt", "m2-alt", "2026-01-01T00:00:07Z", "branch answer", 12)
 	// Even while a4 is half-written, the diverged branch prompt is not an
 	// unchanged prefix of the old transcript, so it is accepted.
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(orig[0], orig[1], branchUser)+branchReply[:32]), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	assertMessageContent(t, env.db, "edit-branch", "first", "answer one", "branch prompt")
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	assertMessageContent(t, env.DB, "edit-branch", "first", "answer one", "branch prompt")
 
 	// Finishing the branch reply completes cleanly without dropping it.
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(orig[0], orig[1], branchUser, branchReply)), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	assertMessageContent(t, env.db, "edit-branch", "first", "answer one", "branch prompt", "branch answer")
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	assertMessageContent(t, env.DB, "edit-branch", "first", "answer one", "branch prompt", "branch answer")
 }
 
 func TestClaudeStoredTruncatedSessionCompletesWithoutDroppingLine(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 
 	line1 := testjsonl.ClaudeUserJSON("first", "2026-01-01T00:00:00Z")
 	line2 := testjsonl.ClaudeAssistantJSON("answer", "2026-01-01T00:00:01Z")
@@ -364,27 +365,27 @@ func TestClaudeStoredTruncatedSessionCompletesWithoutDroppingLine(t *testing.T) 
 	line4 := testjsonl.ClaudeAssistantJSON("NEW four", "2026-01-01T00:00:03Z")
 
 	// First sync sees a brand-new truncated file (no prior archive to preserve).
-	path := env.writeClaudeSession(t, "proj", "new-truncated.jsonl", testjsonl.JoinJSONL(line1, line2)+line3[:32])
-	env.engine.SyncAll(t.Context(), nil)
-	assertMessageContent(t, env.db, "new-truncated", "first", "answer")
-	sess, err := env.db.GetSessionFull(t.Context(), "new-truncated")
+	path := env.WriteClaudeSession(t, "proj", "new-truncated.jsonl", testjsonl.JoinJSONL(line1, line2)+line3[:32])
+	env.Engine.SyncAll(t.Context(), nil)
+	assertMessageContent(t, env.DB, "new-truncated", "first", "answer")
+	sess, err := env.DB.GetSessionFull(t.Context(), "new-truncated")
 	require.NoError(t, err)
 	assert.True(t, sess.IsTruncated)
 
 	// Completing line3 and appending line4 must not skip line3 by starting
 	// incremental append at the stale byte offset that included line3[:32].
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(line1, line2, line3, line4)), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	assertMessageContent(t, env.db, "new-truncated", "first", "answer", "NEW three", "NEW four")
-	sess, err = env.db.GetSessionFull(t.Context(), "new-truncated")
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	assertMessageContent(t, env.DB, "new-truncated", "first", "answer", "NEW three", "NEW four")
+	sess, err = env.DB.GetSessionFull(t.Context(), "new-truncated")
 	require.NoError(t, err)
 	assert.False(t, sess.IsTruncated)
 }
 
 func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 
 	// Build a large-gap DAG fork (> forkThreshold turns on the first branch) so
 	// Claude emits both the main session and a separate fork session.
@@ -402,11 +403,11 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 		testjsonl.ClaudeEntryJSON("user", "fork prompt", "2026-01-01T00:01:00Z", "f1", "a1"),
 		claudeUsageAssistantJSON("fa1", "f1", "mf1", "2026-01-01T00:01:01Z", "fork reply", 10),
 	}
-	path := env.writeClaudeSession(t, "proj", "forked.jsonl", testjsonl.JoinJSONL(lines...))
-	env.engine.SyncAll(t.Context(), nil)
+	path := env.WriteClaudeSession(t, "proj", "forked.jsonl", testjsonl.JoinJSONL(lines...))
+	env.Engine.SyncAll(t.Context(), nil)
 
 	forkID := "forked-f1"
-	forkSess, err := env.db.GetSessionFull(t.Context(), forkID)
+	forkSess, err := env.DB.GetSessionFull(t.Context(), forkID)
 	require.NoError(t, err)
 	require.NotNil(t, forkSess, "expected DAG fork session")
 	assert.Nil(t, forkSess.SourceMissingAt)
@@ -414,11 +415,11 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 	// Demote the fork below CurrentDataVersion so stale-fork cleanup selects
 	// it whenever a non-truncated parse omits it. SyncAll above already
 	// baselined the active source ownership for both sessions.
-	require.NoError(t, env.db.SetSessionDataVersion(
+	require.NoError(t, env.DB.SetSessionDataVersion(
 		t.Context(), forkID, db.CurrentDataVersion()-1,
 	))
 	require.NotNil(t, forkSess.FilePath)
-	staleIDs, err := env.db.ListStaleForkSessionIDsByFilePath(
+	staleIDs, err := env.DB.ListStaleForkSessionIDsByFilePath(
 		t.Context(), *forkSess.FilePath, forkSess.Agent,
 	)
 	require.NoError(t, err)
@@ -427,23 +428,23 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 	// Truncated rewrite cuts the file off before the fork branch.
 	torn := testjsonl.JoinJSONL(lines[0], lines[1]) + lines[2][:32]
 	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
 
 	// Both main and fork sessions remain intact and active (not tombstoned).
-	assertSessionMessageCount(t, env.db, "forked", 10)
-	forkSess, err = env.db.GetSessionFull(t.Context(), forkID)
+	syncenv.AssertSessionMessageCount(t, env.DB, "forked", 10)
+	forkSess, err = env.DB.GetSessionFull(t.Context(), forkID)
 	require.NoError(t, err)
 	require.NotNil(t, forkSess)
 	assert.Nil(t, forkSess.SourceMissingAt)
-	assertMessageContent(t, env.db, forkID, "fork prompt", "fork reply")
+	assertMessageContent(t, env.DB, forkID, "fork prompt", "fork reply")
 
 	// A complete rewrite omitting the stale fork tombstones it once its source
 	// ownership baseline is re-established, confirming the fixture exercises
 	// stale-fork cleanup when the parse is not truncated.
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[0], lines[1])), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	env.engine.SyncAll(t.Context(), nil)
-	forkSess, err = env.db.GetSessionFull(t.Context(), forkID)
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	env.Engine.SyncAll(t.Context(), nil)
+	forkSess, err = env.DB.GetSessionFull(t.Context(), forkID)
 	require.NoError(t, err)
 	require.NotNil(t, forkSess)
 	assert.NotNil(t, forkSess.SourceMissingAt)
@@ -451,9 +452,9 @@ func TestClaudeTruncatedRewriteDoesNotTombstoneDAGForks(t *testing.T) {
 
 func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	env.db.SetArchiveContent(config.ArchiveContentTranscripts)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	env.DB.SetArchiveContent(config.ArchiveContentTranscripts)
+	t.Cleanup(env.Engine.Close)
 
 	lines := []string{
 		testjsonl.ClaudeEntryJSON("user", "run command", "2026-01-01T00:00:00Z", "u1", ""),
@@ -462,10 +463,10 @@ func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testi
 		testjsonl.ClaudeEntryJSON("user", "follow up", "2026-01-01T00:00:03Z", "u3", "u2"),
 		claudeUsageAssistantJSON("a2", "u3", "m2", "2026-01-01T00:00:04Z", "later reply kept", 15),
 	}
-	path := env.writeClaudeSession(t, "proj", "transcripts-tools.jsonl", testjsonl.JoinJSONL(lines...))
-	env.engine.SyncAll(t.Context(), nil)
+	path := env.WriteClaudeSession(t, "proj", "transcripts-tools.jsonl", testjsonl.JoinJSONL(lines...))
+	env.Engine.SyncAll(t.Context(), nil)
 
-	msgs, err := env.db.GetAllMessages(t.Context(), "transcripts-tools")
+	msgs, err := env.DB.GetAllMessages(t.Context(), "transcripts-tools")
 	require.NoError(t, err)
 	require.Len(t, msgs, 4)
 	assert.NotContains(t, msgs[1].Content, "secretarg")
@@ -475,9 +476,9 @@ func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testi
 	// must still match the freshly parsed unredacted prefix.
 	torn := testjsonl.JoinJSONL(lines[0], lines[1], lines[2]) + lines[3][:24]
 	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
 
-	msgs, err = env.db.GetAllMessages(t.Context(), "transcripts-tools")
+	msgs, err = env.DB.GetAllMessages(t.Context(), "transcripts-tools")
 	require.NoError(t, err)
 	require.Len(t, msgs, 4)
 	assert.Equal(t, "later reply kept", msgs[3].Content)
@@ -485,26 +486,26 @@ func TestClaudeTruncatedRewritePreservesTranscriptsArchiveWithToolCalls(t *testi
 
 func TestClaudeTruncatedRewriteCutInsideFinalToolResultPreservesOutputAndSearch(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 
 	lines := []string{
 		testjsonl.ClaudeEntryJSON("user", "run build", "2026-01-01T00:00:00Z", "u1", ""),
 		`{"type":"assistant","timestamp":"2026-01-01T00:00:01Z","uuid":"a1","parentUuid":"u1","message":{"model":"claude-sonnet-4-20250514","content":[{"type":"tool_use","id":"tu1","name":"Bash","input":{"command":"make build"}}],"usage":{"input_tokens":100,"output_tokens":10}}}`,
 		`{"type":"user","timestamp":"2026-01-01T00:00:02Z","uuid":"u2","parentUuid":"a1","message":{"content":[{"type":"tool_result","tool_use_id":"tu1","content":"build output with uniqueresultmarker"}]}}`,
 	}
-	path := env.writeClaudeSession(t, "proj", "final-tool-result.jsonl", testjsonl.JoinJSONL(lines...))
-	env.engine.SyncAll(t.Context(), nil)
+	path := env.WriteClaudeSession(t, "proj", "final-tool-result.jsonl", testjsonl.JoinJSONL(lines...))
+	env.Engine.SyncAll(t.Context(), nil)
 
 	assertToolResultIntact := func(label string) {
 		t.Helper()
-		msgs, err := env.db.GetAllMessages(t.Context(), "final-tool-result")
+		msgs, err := env.DB.GetAllMessages(t.Context(), "final-tool-result")
 		require.NoError(t, err, label)
 		require.Len(t, msgs, 2, label)
 		require.Len(t, msgs[1].ToolCalls, 1, label)
 		assert.Contains(t, msgs[1].ToolCalls[0].ResultContent, "uniqueresultmarker", label)
 
-		page, err := env.db.SearchContent(t.Context(), db.ContentSearchFilter{
+		page, err := env.DB.SearchContent(t.Context(), db.ContentSearchFilter{
 			Pattern:        "uniqueresultmarker",
 			Sources:        []string{"tool_result"},
 			IncludeOneShot: true,
@@ -519,15 +520,15 @@ func TestClaudeTruncatedRewriteCutInsideFinalToolResultPreservesOutputAndSearch(
 	// message count at 2, while file_size shrinks below the archive.
 	torn := testjsonl.JoinJSONL(lines[0], lines[1]) + lines[2][:40]
 	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
 
 	assertToolResultIntact("after rewrite cut inside final tool_result")
 }
 
 func TestClaudeTruncatedRewriteCutInsideLaterWebSearchPreservesSearchCount(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 
 	lines := []string{
 		testjsonl.ClaudeEntryJSON("user", "search docs", "2026-01-01T00:00:00Z", "u1", ""),
@@ -538,12 +539,12 @@ func TestClaudeTruncatedRewriteCutInsideLaterWebSearchPreservesSearchCount(t *te
 		testjsonl.ClaudeEntryJSON("user", "summarize", "2026-01-01T00:00:05Z", "u4", "u3"),
 		claudeUsageAssistantJSON("a3", "u4", "msg_done", "2026-01-01T00:00:06Z", "final search summary", 12),
 	}
-	path := env.writeClaudeSession(t, "proj", "split-websearch.jsonl", testjsonl.JoinJSONL(lines...))
-	env.engine.SyncAll(t.Context(), nil)
+	path := env.WriteClaudeSession(t, "proj", "split-websearch.jsonl", testjsonl.JoinJSONL(lines...))
+	env.Engine.SyncAll(t.Context(), nil)
 
 	assertSearchArchiveIntact := func(label string) {
 		t.Helper()
-		msgs, err := env.db.GetAllMessages(t.Context(), "split-websearch")
+		msgs, err := env.DB.GetAllMessages(t.Context(), "split-websearch")
 		require.NoError(t, err, label)
 		require.Len(t, msgs, 5, label)
 		assert.Equal(t, int64(5), usagefacts.ParseTokenUsage(string(msgs[1].TokenUsage)).WebSearchRequests, label)
@@ -557,36 +558,36 @@ func TestClaudeTruncatedRewriteCutInsideLaterWebSearchPreservesSearchCount(t *te
 	// response-wide web_search_requests from 5 to 2 on a1 and a2.
 	torn := testjsonl.JoinJSONL(lines[0], lines[1], lines[2], lines[3]) + lines[4][:40]
 	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
 
 	assertSearchArchiveIntact("after rewrite cut inside second WebSearch result")
 }
 
 func TestClaudeTruncatedRewriteStartingWithUsagePreservesArchive(t *testing.T) {
 	t.Parallel()
-	env := setupSingleAgentTestEnv(t, parser.AgentClaude)
-	t.Cleanup(env.engine.Close)
+	env := syncenv.SetupAgent(t, parser.AgentClaude)
+	t.Cleanup(env.Engine.Close)
 
 	lines := []string{
 		testjsonl.ClaudeEntryJSON("user", "/usage", "2026-01-01T00:00:00Z", "u1", ""),
 		testjsonl.ClaudeEntryJSON("user", "real prompt after usage", "2026-01-01T00:00:01Z", "u2", "u1"),
 		claudeUsageAssistantJSON("a1", "u2", "m1", "2026-01-01T00:00:02Z", "real reply", 10),
 	}
-	path := env.writeClaudeSession(t, "proj", "usage-prefix.jsonl", testjsonl.JoinJSONL(lines...))
-	env.engine.SyncAll(t.Context(), nil)
-	assertMessageContent(t, env.db, "usage-prefix", "/usage", "real prompt after usage", "real reply")
+	path := env.WriteClaudeSession(t, "proj", "usage-prefix.jsonl", testjsonl.JoinJSONL(lines...))
+	env.Engine.SyncAll(t.Context(), nil)
+	assertMessageContent(t, env.DB, "usage-prefix", "/usage", "real prompt after usage", "real reply")
 
 	// Rewrite stops inside the second prompt: must not exclude/delete the
 	// archived session as a /usage-only probe.
 	torn := testjsonl.JoinJSONL(lines[0]) + lines[1][:24]
 	require.NoError(t, os.WriteFile(path, []byte(torn), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	assertMessageContent(t, env.db, "usage-prefix", "/usage", "real prompt after usage", "real reply")
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	assertMessageContent(t, env.DB, "usage-prefix", "/usage", "real prompt after usage", "real reply")
 
 	// A complete rewrite containing only /usage still excludes the session.
 	require.NoError(t, os.WriteFile(path, []byte(testjsonl.JoinJSONL(lines[0])), 0o644))
-	require.NoError(t, env.engine.SyncPathsContext(t.Context(), []string{path}))
-	sess, err := env.db.GetSessionFull(t.Context(), "usage-prefix")
+	require.NoError(t, env.Engine.SyncPathsContext(t.Context(), []string{path}))
+	sess, err := env.DB.GetSessionFull(t.Context(), "usage-prefix")
 	require.NoError(t, err)
 	assert.Nil(t, sess)
 }

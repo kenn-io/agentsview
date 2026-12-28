@@ -18,10 +18,13 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/syncutil"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/postgres"
 	"go.kenn.io/agentsview/internal/server"
@@ -33,13 +36,13 @@ import (
 const attachedPushSession = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa~saved"
 
 func TestArchiveSourcesDrainAfterWatcherStartupFailure(t *testing.T) {
-	cfg := testConfigWithClaudeFixture(t)
+	cfg := clitest.ConfigWithClaudeFixture(t)
 	cfg.ArchiveSources = []config.ArchiveSource{archiveSourceCommandFixture(t)}
 	database := dbtest.OpenTestDBAt(t, cfg.DBPath)
-	engine := syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+	engine := syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 	t.Cleanup(engine.Close)
-	watcher, err := syncpkg.NewWatcherWithCallback(0, 0,
-		func(context.Context, syncpkg.WatchBatch) error { return nil }, nil, syncpkg.WatcherOptions{})
+	watcher, err := filewatch.NewWatcherWithCallback(0, 0,
+		func(context.Context, filewatch.WatchBatch) error { return nil }, nil, filewatch.WatcherOptions{})
 	require.NoError(t, err)
 	t.Cleanup(watcher.Stop)
 	// A backend startup failure closes the watcher before returning its error.
@@ -98,7 +101,7 @@ func TestArchiveSourceDaemonPushDrainsBeforeCopy(t *testing.T) {
 		for _, mode := range []string{"on-demand", "shared", "full-runner"} {
 			for _, offline := range []bool{false, true} {
 				t.Run(name+"/"+mode+"/offline="+strconv.FormatBool(offline), func(t *testing.T) {
-					cfg := testConfigWithClaudeFixture(t)
+					cfg := clitest.ConfigWithClaudeFixture(t)
 					cfg.Host = "127.0.0.1"
 					cfg.NoSync = mode == "on-demand"
 					cfg.ArchiveSources = []config.ArchiveSource{source}
@@ -129,7 +132,7 @@ func TestArchiveSourceDaemonPushDrainsBeforeCopy(t *testing.T) {
 					}
 					var engine *syncpkg.Engine
 					if !cfg.NoSync {
-						engine = syncpkg.NewEngine(t.Context(), database, localSyncEngineConfig(cfg))
+						engine = syncpkg.NewEngine(t.Context(), database, syncutil.EngineConfig(cfg))
 						t.Cleanup(engine.Close)
 						manager, err := archivesource.NewManager(t.Context(), cfg, database, engine, nil)
 						require.NoError(t, err)
@@ -183,7 +186,7 @@ func TestArchiveSourceDirectPushWithOfflineAttachment(t *testing.T) {
 			{name: "local-write-failure", localError: true},
 		} {
 			t.Run(name+"/"+mode.name, func(t *testing.T) {
-				cfg := testConfigWithClaudeFixture(t)
+				cfg := clitest.ConfigWithClaudeFixture(t)
 				cfg.ArchiveSources = []config.ArchiveSource{source}
 				database := dbtest.OpenTestDBAt(t, cfg.DBPath)
 				_, _, err := runLocalSyncResult(t.Context(), cfg, database, false)
@@ -341,7 +344,7 @@ func TestArchiveSourcePushWatchStartupAllowsOfflineHistory(t *testing.T) {
 	}
 	require.True(t, lane.syncStartup(t.Context()), "offline history must not pause pushes from a current archive")
 	called := false
-	require.NoError(t, lane.push(t.Context(), reasonStartup, nil, func(ctx context.Context, _ pushReason, _ bool, _ *syncpkg.WatchBatch) error {
+	require.NoError(t, lane.push(t.Context(), reasonStartup, nil, func(ctx context.Context, _ pushReason, _ bool, _ *filewatch.WatchBatch) error {
 		called = true
 		messages, err := backend.database.GetAllMessages(ctx, attachedPushSession)
 		require.NoError(t, err)
@@ -370,7 +373,7 @@ func TestArchiveSourcePushWatchPublishesWritesBeforeLinkFailure(t *testing.T) {
 			BEGIN SELECT RAISE(FAIL, 'injected attached link failure'); END`)
 		return err
 	}))
-	emitter := &scopedEmitter{scopes: make(chan string, 8)}
+	emitter := &clitest.ScopedEmitter{Scopes: make(chan string, 8)}
 	engine, err := backend.startWatchEngine(t.Context(), emitter)
 	require.NoError(t, err)
 	t.Cleanup(engine.Close)
@@ -394,8 +397,8 @@ func TestArchiveSourcePushWatchPublishesWritesBeforeLinkFailure(t *testing.T) {
 	queued, _ := pushLoopPendingState(loop)
 	assert.True(t, queued, "committed history must queue a push even while linking is pending")
 	var scopes []string
-	for len(emitter.scopes) > 0 {
-		scopes = append(scopes, <-emitter.scopes)
+	for len(emitter.Scopes) > 0 {
+		scopes = append(scopes, <-emitter.Scopes)
 	}
 	assert.Contains(t, scopes, "sessions", "consumers must hear about the committed transcript")
 

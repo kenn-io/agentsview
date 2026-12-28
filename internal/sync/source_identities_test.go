@@ -147,10 +147,10 @@ func TestSourceIdentitiesArrivingAfterTheirSessionsApplyOnEveryPass(t *testing.T
 		// that rebuild is discarded, the archive must still take the file.
 		"pass after an aborted rebuild": func(t *testing.T, engine *Engine, _ string) {
 			t.Helper()
-			archive := engine.db
-			engine.db = openTestDB(t)
+			archive := engine.writer.DB
+			engine.writer.DB = openTestDB(t)
 			engine.RefreshSourceIdentities(t.Context())
-			engine.db = archive
+			engine.writer.DB = archive
 			engine.RefreshSourceIdentities(t.Context())
 		},
 	}

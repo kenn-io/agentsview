@@ -50,7 +50,7 @@ func TestSessionAnnotationWritesDuringSync(t *testing.T) {
 						replacement = openTestDB(t)
 						databases = append(databases, replacement)
 						// In-process rebuilds temporarily point the engine at the replacement.
-						fx.engine.db = replacement
+						fx.engine.writer.DB = replacement
 					} else {
 						held := make(chan struct{})
 						exclusive := make(chan error, 1)

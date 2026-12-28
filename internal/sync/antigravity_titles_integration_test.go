@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -530,7 +531,7 @@ func TestAntigravityCLIUnreadableAnnotationsKeepStoredTitle(t *testing.T) {
 			// A transcript change reparses the session, which reads its title. The
 			// watcher path must not fail the batch, which would block pushes.
 			writeAntigravityCLIConversationByID(t, root, id, "hello again")
-			_, err := engine.SyncWatchBatchThenRun(t.Context(), sync.WatchBatch{Paths: []string{conversation}}, nil, nil)
+			_, err := engine.SyncWatchBatchThenRun(t.Context(), filewatch.WatchBatch{Paths: []string{conversation}}, nil, nil)
 			require.NoError(t, err, "an unreadable annotation must not fail the watch batch")
 			assert.Equal(t, new("Saved title"), nativeStoredTitle(t, archive, "antigravity-cli:"+id),
 				"a reparse must not clear the name while annotations cannot be read")

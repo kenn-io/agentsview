@@ -1103,7 +1103,7 @@ type CHUsageAggregateRow struct {
 }
 
 // applyRecordedCost makes a harness-recorded cost the row's price when
-// db.ReportedCostForPricing keeps it: the catalog has no rate for the model
+// usagedb.ReportedCostForPricing keeps it: the catalog has no rate for the model
 // and the cost is above zero. It then counts as a reported cost and nothing
 // on the row is billed from tokens. It reports whether it kept the cost.
 func (r *CHUsageAggregateRow) applyRecordedCost(pricing *export.PricingResolver) bool {
@@ -1163,7 +1163,7 @@ func chUsageLookupModel(model, ts string) string {
 	return model
 }
 
-// chCatalogPricesAt returns a db.ReportedCostForPricing probe for a
+// chCatalogPricesAt returns a usagedb.ReportedCostForPricing probe for a
 // ClickHouse usage row.
 func chCatalogPricesAt(
 	pricing *export.PricingResolver, model, pricingTS string,

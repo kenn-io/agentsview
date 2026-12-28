@@ -65,9 +65,9 @@ func benchCodexQuietAppendSignals(b *testing.B, turns int) {
 
 	// Disable the debounce so every append pays the full inline
 	// signals+secrets maintenance; nothing is amortized across iterations.
-	engine.signalSched.mu.Lock()
-	engine.signalSched.interval = 0
-	engine.signalSched.mu.Unlock()
+	engine.writer.SignalSched.Mu.Lock()
+	engine.writer.SignalSched.Interval = 0
+	engine.writer.SignalSched.Mu.Unlock()
 
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(b, err)

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/syncfixture"
 )
 
 // Both collecting and scratch-streaming Codex writes must pass the archive's
@@ -21,7 +22,7 @@ func TestArchivePolicySuppressesCodexPublication(t *testing.T) {
 		t.Run(map[int64]string{0: "collecting", 1: "staged"}[threshold], func(t *testing.T) {
 			t.Parallel()
 			const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
-			root := writeCodexParityRoot(t, id)
+			root := syncfixture.WriteCodexParityRoot(t, id)
 			database := openTestDB(t)
 			var observed []string
 			engine := NewEngine(t.Context(), database, EngineConfig{
@@ -56,7 +57,7 @@ func TestArchiveProvenanceCodexPublication(t *testing.T) {
 			t.Parallel()
 			const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 			const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-			root := writeCodexParityRoot(t, id)
+			root := syncfixture.WriteCodexParityRoot(t, id)
 			database := openTestDB(t)
 			key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
 			p := db.ArchiveSourceProvenance{Attachment: key, ManifestID: "manifest", Source: db.ArchiveSourceIdentity{
@@ -102,7 +103,7 @@ func TestAttachedSourceCleanupFailureStaysPending(t *testing.T) {
 	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	root := writeCodexParityRoot(t, id)
+	root := syncfixture.WriteCodexParityRoot(t, id)
 	database := openTestDB(t)
 	key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
 	p := db.ArchiveSourceProvenance{Attachment: key, ManifestID: "manifest", Source: db.ArchiveSourceIdentity{
@@ -149,7 +150,7 @@ func TestAttachedSourceRestoreDuringParseStaysPending(t *testing.T) {
 	t.Parallel()
 	const id = "019eb791-cf7d-75c1-8439-9ed74c122b13"
 	const device = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	root := writeCodexParityRoot(t, id)
+	root := syncfixture.WriteCodexParityRoot(t, id)
 	database := openTestDB(t)
 	key := db.ArchiveAttachmentKey{RepositoryID: "repository", SnapshotID: "snapshot"}
 	p := db.ArchiveSourceProvenance{Attachment: key, ManifestID: "manifest", Source: db.ArchiveSourceIdentity{

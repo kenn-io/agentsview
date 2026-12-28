@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
+	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/rawarchive"
@@ -20,7 +21,7 @@ import (
 func TestArchiveCommandsRequireDedicatedTargetBeforeOpening(t *testing.T) {
 	ctx := t.Context()
 	const owner = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	sourceData := testDataDir(t)
+	sourceData := clitest.DataDir(t)
 	dbtest.WriteTestFile(t, filepath.Join(sourceData, "telemetry-install-id"), []byte(owner))
 	source, err := archivedb.Wrap(db.OpenIsolatedContext(ctx, filepath.Join(sourceData, "sessions.db")))
 	require.NoError(t, err)

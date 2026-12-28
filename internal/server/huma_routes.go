@@ -16,7 +16,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
-
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -225,6 +224,8 @@ var schemaPrefixes = map[string]string{
 	"db/analyticsdb":    "Db",
 	"db/exportdb":       "Db",
 	"launch":            "",
+	"filewatch":         "Sync",
+	"sync/sessionwrite": "Sync",
 	"publish":           "",
 	"db/frictiondb":     "Db",
 }

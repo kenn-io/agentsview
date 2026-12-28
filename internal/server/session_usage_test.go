@@ -443,7 +443,7 @@ func TestHandleSessionUsage_SubagentRefreshFailureUsesArchivedUsage(t *testing.T
 
 // TestHandleSessionUsage_BreakdownRoundTripsWebSearchRequests pins that the
 // REST breakdown rows carry `web_search_requests`, matching the CLI/local
-// (db.SessionUsageBreakdownEntry) shape documented in docs/session-api.md.
+// (usagedb.SessionUsageBreakdownEntry) shape documented in docs/session-api.md.
 // Before this fix, sessionUsageBreakdownResponse had no field to copy it
 // into, so the REST endpoint silently dropped the count on every row.
 func TestHandleSessionUsage_BreakdownRoundTripsWebSearchRequests(t *testing.T) {

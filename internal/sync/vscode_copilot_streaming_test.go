@@ -11,11 +11,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 )
 
 const growingCopilotStart = `{"kind":0,"v":{"version":3,"sessionId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","creationDate":1786000235709,"requests":[{"requestId":"r1","timestamp":1786000291425,"message":{"text":"What is the newest release?"},"response":[]}]}}
@@ -31,14 +32,14 @@ func TestVSCodeCopilotGrowingResponsePins(t *testing.T) {
 	for _, agent := range []parser.AgentType{parser.AgentVSCodeCopilot, parser.AgentPositron} {
 		for _, tc := range []struct {
 			name                        string
-			mode                        syncWriteMode
+			mode                        sessionwrite.Mode
 			watcher, legacy, fullResync bool
 		}{
 			{name: "ordinary"},
-			{name: "bulk", mode: syncWriteBulk},
+			{name: "bulk", mode: sessionwrite.ModeBulk},
 			{name: "watcher", watcher: true},
 			{name: "legacy/ordinary", legacy: true},
-			{name: "legacy/bulk", mode: syncWriteBulk, legacy: true},
+			{name: "legacy/bulk", mode: sessionwrite.ModeBulk, legacy: true},
 			{name: "legacy/full-resync", legacy: true, fullResync: true},
 		} {
 			t.Run(string(agent)+"/"+tc.name, func(t *testing.T) {
@@ -157,11 +158,11 @@ func TestVSCodeCopilotRewind(t *testing.T) {
 func reopenCopilotUpgrade(t *testing.T, engine *Engine, path, id string, version int) *archivedb.DB {
 	t.Helper()
 	ctx := t.Context()
-	hash, err := ComputeFileHash(path)
+	hash, err := sourcefile.ComputeFileHash(path)
 	require.NoError(t, err)
 	info, err := os.Stat(path)
 	require.NoError(t, err)
-	require.NoError(t, engine.db.Update(ctx, func(tx *sql.Tx) error {
+	require.NoError(t, engine.writer.DB.Update(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, "UPDATE sessions SET file_hash = ?, file_size = ?, file_mtime = ?, data_version = ? WHERE id = ?", hash, info.Size(), info.ModTime().UnixNano(), version, id); err != nil {
 			return err
 		}
@@ -169,8 +170,8 @@ func reopenCopilotUpgrade(t *testing.T, engine *Engine, path, id string, version
 		return err
 	}))
 	engine.Close()
-	dbPath := engine.db.Path()
-	require.NoError(t, engine.db.Close())
+	dbPath := engine.writer.DB.Path()
+	require.NoError(t, engine.writer.DB.Close())
 	database, err := archivedb.Wrap(db.OpenIsolated(ctx, dbPath))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
