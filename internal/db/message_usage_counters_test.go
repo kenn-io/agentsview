@@ -45,11 +45,11 @@ func TestOpenFillsMessageUsageCountersOnOlderArchive(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
 
 	assert.Equal(t, []coretest.StoredUsageCounters{
-		{0, 0},
-		{250, 3},
-		{0, 0},
+		{OutputTokens: 0, WebSearchRequests: 0},
+		{OutputTokens: 250, WebSearchRequests: 3},
+		{OutputTokens: 0, WebSearchRequests: 0},
 		// A cut-off blob still yields the output tokens read before the cut.
-		{40, 0},
+		{OutputTokens: 40, WebSearchRequests: 0},
 	}, coretest.ReadStoredUsageCounters(t, d, "s"))
 }
 
