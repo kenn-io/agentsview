@@ -100,7 +100,7 @@ func (e *Engine) originSessionProject(
 }
 
 func (e *Engine) snapshotProjectForWrite(ctx context.Context, pw pendingWrite, s db.Session) string {
-	if !pw.sourceIdentityUnverified && e.hasOriginIdentities(s.Machine) {
+	if !pw.sourceIdentityUnverified && !pw.sess.RecordedProject && e.hasOriginIdentities(s.Machine) {
 		if proj, ok := e.originSessionProject(ctx, s.Machine, pw.sess.ID, s.ID, s.FilePath); ok {
 			return proj
 		}

@@ -42,11 +42,14 @@ design.
 The remote side is two hidden subcommands of the normal agentsview binary,
 `agentsview remote-sync probe` and `agentsview remote-sync serve --op <op>`
 (`targets`, `manifest`, `archive`, `origin-metadata`, or
-`directory-identities`), run over SSH for one operation at a time. Each `serve` process loads configuration with `config.LoadReadOnly()`,
-resolves its own allowed targets fresh, authorizes the request against them,
+`directory-identities`), run over SSH for one operation at a time. Each `serve`
+process loads configuration with `config.LoadReadOnly()`, resolves its own
+allowed targets fresh, authorizes manifest and archive requests against them,
 streams a zstd-compressed response, and exits; it never opens or creates
-`sessions.db` (one exception below), never creates the data directory, and
-never starts a daemon or watcher.
+`sessions.db` (one exception below), never creates the data directory, and never
+starts a daemon or watcher. `directory-identities` accepts any folder, because
+sessions run outside the agent directories; it returns only the Git identity of
+each one.
 
 `serve` refuses with a `forbidden` error when an existing local database is
 archive-only, the same check the HTTP remote-sync routes make, so a seeded or

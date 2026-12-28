@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/remotesync"
 	"go.kenn.io/agentsview/internal/shellquote"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
@@ -182,6 +183,18 @@ func TestSSHSourceResolvesDeletedDirectories(t *testing.T) {
 	alive := t3Worktree(t, home, repo, "t3-alive")
 	lost := t3Worktree(t, home, repo, "t3-lost")
 	require.NoError(t, os.RemoveAll(lost)) // still listed by the repository
+	nested := filepath.Join(repo, ".claude", "worktrees", "nested")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "nested", nested)
+	require.NoError(t, os.RemoveAll(filepath.Join(repo, ".claude")))
+	// Listed under this name, but for a folder elsewhere.
+	elsewhere := filepath.Join(home, "elsewhere", "t3-namesake")
+	gitIn(t, repo, "worktree", "add", "-q", "-b", "namesake", elsewhere)
+	namesake := filepath.Join(filepath.Dir(alive), "t3-namesake")
+	bare := filepath.Join(home, "shared", "widgets.git")
+	gitIn(t, home, "clone", "-q", "--bare", repo, bare)
+	gitIn(t, bare, "remote", "set-url", "origin", widgetsRemote)
+	bareAlive := filepath.Join(home, "bare", "bare-alive")
+	gitIn(t, bare, "worktree", "add", "-q", "-b", "bare-alive", bareAlive)
 	unlisted := t3Worktree(t, home, repo, "t3-unlisted")
 	gitIn(t, repo, "worktree", "remove", unlisted)
 
@@ -193,6 +206,9 @@ func TestSSHSourceResolvesDeletedDirectories(t *testing.T) {
 		{"folder of the main checkout", filepath.Join(repo, "build"), "widgets", repo, repo, "main", export.WorktreeMain},
 		{"listed worktree", lost, "widgets", repo, lost, "", export.WorktreeLinked},
 		{"folder of a listed worktree", filepath.Join(lost, "cmd", "tool"), "widgets", repo, lost, "", export.WorktreeLinked},
+		{"listed worktree inside its repository", filepath.Join(nested, "cmd"), "widgets", repo, nested, "", export.WorktreeLinked},
+		{"folder of a live worktree of a bare repository", filepath.Join(bareAlive, "build", "tmp"), "widgets", bare, bareAlive, "bare-alive", export.WorktreeLinked},
+		{"namesake of a listed worktree", namesake, "t3_namesake", "", "", "", export.WorktreeUnknown},
 		// Its neighbors belong to widgets, but nothing shows that it did.
 		{"unlisted worktree", unlisted, "t3_unlisted", "", "", "", export.WorktreeUnknown},
 	} {
@@ -293,6 +309,8 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 	worktree := t3Worktree(t, env.ssh.Home, repo, "t3-rebuild")
 	path := filepath.Join(env.ssh.Home, ".claude", "projects", "worktree", "wt.jsonl")
 	writeClaudeSessionIn(t, path, worktree, "fix the login page")
+	// Codex records a remote URL, which outranks an older path in a rebuild.
+	codexPath := writeCodexSessionIn(t, filepath.Join(env.ssh.Home, ".codex"), worktree)
 
 	env.rebuild(t)
 	session := env.sessionAt(t, path)
@@ -302,9 +320,39 @@ func TestSSHSourceNamesProjectsInFullRebuild(t *testing.T) {
 	// With the worktree gone, only the archive still knows its repository.
 	gitIn(t, repo, "worktree", "remove", worktree)
 	env.rebuild(t)
-	session = env.sessionAt(t, path)
-	assert.Equal(t, "widgets", session.Project)
-	assert.Equal(t, repo, env.snapshotOf(t, session).RepositoryPath)
+	for _, path := range []string{path, codexPath} {
+		session = env.sessionAt(t, path)
+		assert.Equal(t, "widgets", session.Project, path)
+		snapshot := env.snapshotOf(t, session)
+		assert.Equal(t, repo, snapshot.RepositoryPath, path)
+		assert.Equal(t, export.WorktreeLinked, snapshot.WorktreeRelationship, path)
+	}
+}
+
+func TestSSHSourceRebuildUsesCurrentRunLabel(t *testing.T) {
+	testutil.IsolateGit(t)
+	env := newSourceEnv(t)
+	worktree := t3Worktree(t, env.ssh.Home, widgetsRepo(t, env.ssh.Home), "t3-label")
+	runHome := filepath.Join(env.ssh.Home, ".codex", "sessions", "runs", "case", ".codex-run-v1-test")
+	path := writeCodexSessionIn(t, runHome, worktree)
+	label := filepath.Join(runHome, parser.CodexRunMetadataFilename)
+	for _, name := range []string{"old-label", "new-label"} {
+		writeRemoteFile(t, label, `{"label":"`+name+`"}`)
+		env.rebuild(t)
+		assert.Equal(t, name, env.sessionAt(t, path).Project)
+	}
+}
+
+func writeCodexSessionIn(t *testing.T, codexHome, cwd string) string {
+	t.Helper()
+	const id = "0198c0de-0000-7000-8000-00000000c0df"
+	path := filepath.Join(codexHome, "sessions", "2026", "12", "01", "rollout-2026-12-01T10-00-00-"+id+".jsonl")
+	writeRemoteFile(t, path, testjsonl.JoinJSONL(
+		testjsonl.CodexSessionMetaWithFieldsJSON(id, cwd, "codex_cli_rs", "2026-12-01T10:00:00Z",
+			map[string]any{"git": map[string]any{"repository_url": widgetsRemote}}),
+		testjsonl.CodexMsgJSON("user", "fix the login page", "2026-12-01T10:00:01Z"),
+	))
+	return path
 }
 
 func writeRemoteFile(t *testing.T, path, body string) {

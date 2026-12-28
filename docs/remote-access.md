@@ -226,18 +226,19 @@ filesystem. Remotes running an older AgentsView continue syncing
 transcripts with unresolved project identity as before.
 
 An SSH remote does not need an archive for this. After an import or a full
-rebuild, the collector sends the remote the working directories of sessions
-that still have no verified checkout, and the remote reads their Git metadata.
-Sessions in a linked worktree are filed under its repository, including
-sessions imported before. A project name or Git remote that the agent recorded
-itself is kept.
+rebuild, the collector sends the remote the working directories of sessions that
+still have no verified checkout, and the remote reads their Git metadata.
+Sessions in a linked worktree are filed under its repository, including sessions
+imported before. A project name that the agent recorded itself is kept. A
+session that recorded a different Git remote than its directory has now is left
+unchanged.
 
-A deleted worktree resolves only while its repository still lists it and
-another worktree of that repository exists beside it. Otherwise the session
-keeps its folder name. Directories without a repository are checked again when
-the set of unresolved directories changes, or with `--full`. If AgentsView is
-installed on the remote's `PATH`, it must be new enough to support the lookup;
-with an older one, sessions sync without it.
+A deleted worktree resolves only while its repository still lists it and is
+found beside or around it. Otherwise the session keeps its folder name.
+Directories without a repository are checked again when the set of unresolved
+sessions changes, or with `--full`. If AgentsView is installed on the remote's
+`PATH`, it must be new enough to support the lookup; with an older one, sessions
+sync without it.
 
 The daemon on the remote machine must bind to a non-loopback interface by
 setting `host = "0.0.0.0"` with `require_auth = true` in its `config.toml`, or

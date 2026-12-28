@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -23,36 +24,45 @@ func ResolveDirectoryIdentities(
 	}
 	// Deleted directories under one parent share its sibling scan.
 	ctx = parser.WithProjectRootMemo(ctx)
-	e := &Engine{
-		scanProtectedPaths: scanProtectedPaths,
-		homeDir:            userHomeDirOrEmpty(),
-		goos:               runtime.GOOS,
+	r := &directoryResolver{
+		Engine: &Engine{
+			scanProtectedPaths: scanProtectedPaths,
+			homeDir:            userHomeDirOrEmpty(),
+			goos:               runtime.GOOS,
+		},
+		deletedWorktrees: make(map[string][]string),
 	}
 	identities := make(map[string]db.RemoteOriginSessionIdentity, len(dirs))
 	for _, dir := range dirs {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if identity, ok := e.directoryIdentity(ctx, dir); ok {
+		if identity, ok := r.directoryIdentity(ctx, dir); ok {
 			identities[dir] = identity
 		}
 	}
 	return identities, nil
 }
 
-func (e *Engine) directoryIdentity(
+// directoryResolver uses an engine's local Git discovery without an archive.
+type directoryResolver struct {
+	*Engine
+	deletedWorktrees map[string][]string // by repository path
+}
+
+func (r *directoryResolver) directoryIdentity(
 	ctx context.Context, dir string,
 ) (db.RemoteOriginSessionIdentity, bool) {
-	if !e.mayDiscoverLocalProject("", dir) {
+	if !r.mayDiscoverLocalProject("", dir) {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
 	project := parser.ExtractProjectFromCwdWithBranchContext(ctx, dir, "")
 	if project == "" {
 		return db.RemoteOriginSessionIdentity{}, false
 	}
-	obs, ok := e.verifiedCheckout(dir)
+	obs, ok := r.verifiedCheckout(dir)
 	if !ok {
-		obs, ok = e.missingDirectoryCheckout(ctx, filepath.Clean(dir))
+		obs, ok = r.missingDirectoryCheckout(ctx, filepath.Clean(dir))
 	}
 	if !ok {
 		return db.RemoteOriginSessionIdentity{}, false
@@ -75,8 +85,8 @@ func (e *Engine) directoryIdentity(
 
 // verifiedCheckout returns the checkout holding dir. A checkout whose Git
 // metadata may not be read is not verified.
-func (e *Engine) verifiedCheckout(dir string) (export.ProjectIdentityObservation, bool) {
-	obs, ok := e.projectIdentityObservation(db.Session{Project: "checkout", Machine: "local", Cwd: dir})
+func (r *directoryResolver) verifiedCheckout(dir string) (export.ProjectIdentityObservation, bool) {
+	obs, ok := r.projectIdentityObservation(db.Session{Project: "checkout", Machine: "local", Cwd: dir})
 	return obs, ok && (obs.WorktreeRelationship == export.WorktreeMain ||
 		obs.WorktreeRelationship == export.WorktreeLinked)
 }
@@ -84,10 +94,10 @@ func (e *Engine) verifiedCheckout(dir string) (export.ProjectIdentityObservation
 // missingDirectoryCheckout resolves a deleted directory: a folder removed from
 // a surviving checkout, or a deleted worktree that its repository still lists.
 // Surviving neighbors alone do not show which repository a folder belonged to.
-func (e *Engine) missingDirectoryCheckout(
+func (r *directoryResolver) missingDirectoryCheckout(
 	ctx context.Context, dir string,
 ) (export.ProjectIdentityObservation, bool) {
-	missing, parent := "", dir
+	parent := dir
 	for {
 		if _, err := os.Stat(parent); err == nil {
 			break
@@ -96,33 +106,100 @@ func (e *Engine) missingDirectoryCheckout(
 		if next == parent {
 			return export.ProjectIdentityObservation{}, false
 		}
-		missing, parent = parent, next
+		parent = next
 	}
-	if missing == "" {
+	if parent == dir {
 		return export.ProjectIdentityObservation{}, false
 	}
-	root, linked := parser.FindGitRepoRoot(ctx, dir)
-	if root == "" {
-		return export.ProjectIdentityObservation{}, false
+	surviving, survives := r.verifiedCheckout(parent)
+	var neighbor export.ProjectIdentityObservation
+	neighborOK := false
+	if root, _ := parser.FindGitRepoRoot(ctx, dir); root != "" {
+		neighbor, neighborOK = r.verifiedCheckout(root)
 	}
-	repository, ok := e.verifiedCheckout(root)
-	if !ok {
-		return export.ProjectIdentityObservation{}, false
+	// A worktree folder can sit inside its own repository, so a listed
+	// worktree comes before the checkout around it.
+	for _, repository := range []struct {
+		obs export.ProjectIdentityObservation
+		ok  bool
+	}{{surviving, survives}, {neighbor, neighborOK}} {
+		if !repository.ok {
+			continue
+		}
+		worktree := r.deletedWorktreeHolding(repository.obs.RepositoryPath, dir)
+		if worktree == "" {
+			continue
+		}
+		// The repository's own checkout says nothing about the lost one.
+		obs := repository.obs
+		obs.RootPath, obs.WorktreeRootPath = worktree, worktree
+		obs.WorktreeName = filepath.Base(worktree)
+		obs.WorktreeRelationship = export.WorktreeLinked
+		obs.CheckoutState, obs.GitBranch = export.CheckoutUnknown, ""
+		return obs, true
 	}
-	// A parent in the main checkout is no proof against a worktree folder kept
-	// inside the repository, so a listed worktree takes precedence there.
-	if surviving, ok := e.verifiedCheckout(parent); ok &&
-		surviving.RepositoryPath == repository.RepositoryPath &&
-		(!linked || surviving.WorktreeRelationship == export.WorktreeLinked) {
+	// Worktrees of another repository beside dir contradict the checkout
+	// around them, such as a home directory kept in Git.
+	if survives && (!neighborOK || neighbor.RepositoryPath == surviving.RepositoryPath) {
 		return surviving, true
 	}
-	if !linked {
-		return export.ProjectIdentityObservation{}, false
+	return export.ProjectIdentityObservation{}, false
+}
+
+// deletedWorktreeHolding returns the deleted worktree of repository that held
+// dir, by the checkout paths Git records for its linked worktrees.
+func (r *directoryResolver) deletedWorktreeHolding(repository, dir string) string {
+	worktrees, ok := r.deletedWorktrees[repository]
+	if !ok {
+		worktrees = r.listDeletedWorktrees(repository)
+		r.deletedWorktrees[repository] = worktrees
 	}
-	// The repository's own checkout says nothing about the lost one.
-	repository.RootPath, repository.WorktreeRootPath = missing, missing
-	repository.WorktreeName = filepath.Base(missing)
-	repository.WorktreeRelationship = export.WorktreeLinked
-	repository.CheckoutState, repository.GitBranch = export.CheckoutUnknown, ""
-	return repository, true
+	dir = resolveExistingPathPrefix(dir)
+	holding := ""
+	for _, worktree := range worktrees {
+		if len(worktree) > len(holding) && lexicalPathContains(worktree, dir) {
+			holding = worktree
+		}
+	}
+	return holding
+}
+
+func (r *directoryResolver) listDeletedWorktrees(repository string) []string {
+	commonDir := filepath.Join(repository, ".git")
+	if _, err := os.Stat(commonDir); err != nil {
+		commonDir = repository // a bare repository is its own Git directory
+	}
+	entriesDir := filepath.Join(commonDir, "worktrees")
+	if !r.mayProbeLocalPath(entriesDir) {
+		return nil
+	}
+	entries, err := os.ReadDir(entriesDir)
+	if err != nil {
+		return nil
+	}
+	var worktrees []string
+	for _, entry := range entries {
+		entryDir := filepath.Join(entriesDir, entry.Name())
+		pointer := filepath.Join(entryDir, "gitdir")
+		if !r.mayProbeLocalPath(pointer) {
+			continue
+		}
+		data, err := os.ReadFile(pointer)
+		if err != nil {
+			continue
+		}
+		gitFile := strings.TrimSpace(string(data))
+		if !filepath.IsAbs(gitFile) {
+			gitFile = filepath.Join(entryDir, gitFile)
+		}
+		worktree := filepath.Dir(gitFile)
+		if !r.mayProbeLocalPath(worktree) {
+			continue
+		}
+		if _, err := os.Stat(worktree); err == nil {
+			continue
+		}
+		worktrees = append(worktrees, resolveExistingPathPrefix(worktree))
+	}
+	return worktrees
 }

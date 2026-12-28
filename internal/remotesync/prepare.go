@@ -837,9 +837,11 @@ func (p *PreparedRemote) RebuildContributor(
 		p.commitReady = err == nil && stats.ProcessingComplete()
 		// Copying historical metadata follows the import, so the lookup waits
 		// until the rebuilt archive is active.
-		p.resolveAfterRebuild = func() {
-			var stats SyncStats
-			p.applyDirectoryIdentities(ctx, &stats)
+		if p.commitReady {
+			p.resolveAfterRebuild = func() {
+				var stats SyncStats
+				p.applyDirectoryIdentities(ctx, &stats)
+			}
 		}
 		if p.mirrorImport != nil {
 			pendingStats := &p.mirrorImport.pending.Stats

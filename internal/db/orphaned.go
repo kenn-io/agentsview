@@ -1429,6 +1429,17 @@ func (d *DB) CopyExcludedSessionsFrom(
 	return nil
 }
 
+// keepSyncedCheckoutSQL matches a synced session whose archived row holds the
+// checkout verified on its own machine. A rebuild here cannot verify it again,
+// so the remote URL that the transcript records must not replace it.
+const keepSyncedCheckoutSQL = `(
+	instr(session_project_identity_snapshots.session_id, '~') > 0
+	AND session_project_identity_snapshots.recorded_git_remote != ''
+	AND excluded.recorded_git_remote = session_project_identity_snapshots.recorded_git_remote
+	AND excluded.worktree_relationship IN ('main_worktree', 'linked_worktree')
+	AND session_project_identity_snapshots.worktree_relationship IN ('', 'unknown')
+)`
+
 const keepRebuiltLinkedWorktreeSQL = `NOT (
 	session_project_identity_snapshots.path_exact = 1
 	AND session_project_identity_snapshots.worktree_relationship = 'linked_worktree'
@@ -1847,7 +1858,10 @@ func (d *DB) CopySessionMetadataFrom(
 			LEFT JOIN _codex_page_metadata mapped ON mapped.source_id = snapshot.session_id
 			WHERE COALESCE(mapped.target_id, snapshot.session_id) IN (SELECT id FROM main.sessions)
 			ON CONFLICT(session_id) DO UPDATE SET
-				project = excluded.project,
+				-- The rebuilt row already took over the archived label, unless
+				-- the transcript now records another one.
+				project = CASE WHEN `+keepSyncedCheckoutSQL+`
+					THEN session_project_identity_snapshots.project ELSE excluded.project END,
 				machine = excluded.machine,
 				root_path = excluded.root_path,
 				git_remote = excluded.git_remote,
@@ -1891,6 +1905,7 @@ func (d *DB) CopySessionMetadataFrom(
 				(session_project_identity_snapshots.path_exact = 1 OR NOT excluded.path_exact)
 				AND session_project_identity_snapshots.recorded_git_remote != ''
 				AND (excluded.recorded_git_remote = '' OR excluded.recorded_git_remote = session_project_identity_snapshots.recorded_git_remote)
+				AND NOT `+keepSyncedCheckoutSQL+`
 			) AND NOT (
 				-- Preserve a freshly discovered live checkout remote on the
 				-- same checkout when the repository was renamed or gained a

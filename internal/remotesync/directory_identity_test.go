@@ -147,3 +147,56 @@ func TestDirectoryIdentitiesVerifyRecordedCheckoutFolder(t *testing.T) {
 	assert.Equal(t, "/work/widgets", snapshots[session.ID].RepositoryPath)
 	assert.Len(t, source.asked, 1, "a verified checkout is not looked up again")
 }
+
+func TestDirectoryIdentitiesReplaceEveryFolderName(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, project, cwd, branch, want string }{
+		{"branch left in the name", "widgets_feat_login", "/work/widgets-feat-login", "feat/login", "widgets"},
+		{"worktree of a subfolder", "wt", "/work/wt/cmd", "", "widgets"},
+		{"unnormalized folder", "feature-one", "/work/feature-one", "", "widgets"},
+		{"name from the agent", "nightly-review", "/work/wt/cmd", "", "nightly-review"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			items := directoryIdentityItems(t.Context(),
+				[]db.RemoteSessionDirectory{{SessionID: "s", Cwd: tt.cwd, Project: tt.project, GitBranch: tt.branch}},
+				map[string]db.RemoteOriginSessionIdentity{tt.cwd: linkedCheckout("widgets", "")})
+			require.Len(t, items, 1)
+			assert.Equal(t, tt.want, items[0].Project)
+		})
+	}
+}
+
+// An older session can keep a folder unresolved because it recorded another
+// repository there. That must not hide the folder from a newer session.
+func TestDirectoryIdentitiesResolveNewSessionInReusedFolder(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	const widgets = "https://example.com/acme/widgets.git"
+	database := dbtest.OpenTestDB(t)
+	add := func(id, recorded string) {
+		t.Helper()
+		session := db.Session{ID: "devbox~" + id, Project: "wt", Machine: "devbox", Agent: "codex", Cwd: "/work/wt"}
+		require.NoError(t, database.UpsertSessionWithProjectIdentity(ctx, session,
+			export.WithRecordedGitRemote(export.ProjectIdentityObservation{
+				SessionID: session.ID, Project: "wt", Machine: "devbox", RootPath: "/work/wt",
+			}, recorded), "wt"))
+	}
+	source := &directoryLookup{found: map[string]db.RemoteOriginSessionIdentity{"/work/wt": linkedCheckout("widgets", widgets)}}
+	prepared := &PreparedRemote{sync: RemoteSync{Host: "devbox", DB: database, Source: source}}
+
+	add("old", "https://example.com/acme/gadgets.git")
+	for range 2 {
+		_, err := prepared.resolveDirectoryIdentities(ctx)
+		require.NoError(t, err)
+	}
+	require.Len(t, source.asked, 1)
+	add("new", widgets)
+	_, err := prepared.resolveDirectoryIdentities(ctx)
+	require.NoError(t, err)
+
+	snapshots, err := database.ListSessionProjectIdentitySnapshotsByID(ctx, []string{"devbox~old", "devbox~new"})
+	require.NoError(t, err)
+	assert.Equal(t, "/work/widgets", snapshots["devbox~new"].RepositoryPath)
+	assert.Empty(t, snapshots["devbox~old"].RepositoryPath)
+}

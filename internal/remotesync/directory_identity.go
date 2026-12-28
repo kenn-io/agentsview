@@ -52,7 +52,7 @@ func (p *PreparedRemote) resolveDirectoryIdentities(ctx context.Context) (int, e
 		return 0, err
 	}
 	dirs := sessionDirectories(sessions)
-	key := directorySetKey(dirs)
+	key := unresolvedKey(sessions)
 	if key == asked && !p.sync.Full {
 		return 0, nil
 	}
@@ -81,7 +81,7 @@ func (p *PreparedRemote) resolveDirectoryIdentities(ctx context.Context) (int, e
 			if err != nil {
 				return updated, err
 			}
-			key = directorySetKey(sessionDirectories(remaining))
+			key = unresolvedKey(remaining)
 		}
 	}
 	if key == asked {
@@ -97,7 +97,6 @@ func directoryIdentityItems(
 	sessions []db.RemoteSessionDirectory,
 	identities map[string]db.RemoteOriginSessionIdentity,
 ) []db.RemoteOriginSessionIdentity {
-	lexical := parser.WithoutFilesystemProjectDiscovery(ctx)
 	var items []db.RemoteOriginSessionIdentity
 	for _, session := range sessions {
 		item, ok := identities[session.Cwd]
@@ -106,8 +105,7 @@ func directoryIdentityItems(
 		}
 		item.SessionID = session.SessionID
 		// Some agents name the project themselves, such as a run label.
-		if session.Project != parser.ExtractProjectFromCwdWithBranchContext(
-			lexical, session.Cwd, session.GitBranch) {
+		if !namedAfterFolder(ctx, session, item.WorktreeRootPath) {
 			item.Project = session.Project
 		}
 		// The branch recorded with the session outlives the checkout's HEAD.
@@ -119,15 +117,32 @@ func directoryIdentityItems(
 	return items
 }
 
+// namedAfterFolder reports whether the session's project is what its folder or
+// worktree path alone yields. Parsers differ in which of the two they use, and
+// in whether they strip the branch from it.
+func namedAfterFolder(ctx context.Context, session db.RemoteSessionDirectory, worktree string) bool {
+	ctx = parser.WithoutFilesystemProjectDiscovery(ctx)
+	project := parser.NormalizeName(session.Project)
+	for _, path := range []string{session.Cwd, worktree} {
+		for _, branch := range []string{session.GitBranch, ""} {
+			if project == parser.ExtractProjectFromCwdWithBranchContext(ctx, path, branch) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // recordedAnotherRepository reports whether the directory now holds a
-// different repository than the one the session recorded.
+// different repository than the one the session recorded. A repository without
+// a remote does not contradict the recorded one.
 func recordedAnotherRepository(recorded, found string) bool {
 	recordedKey, ok := export.NormalizeGitRemote(recorded)
 	if !ok {
 		return false
 	}
 	foundKey, ok := export.NormalizeGitRemote(found)
-	return !ok || foundKey != recordedKey
+	return ok && foundKey != recordedKey
 }
 
 func (p *PreparedRemote) applyDirectoryIdentities(ctx context.Context, stats *SyncStats) {
@@ -149,11 +164,19 @@ func sessionDirectories(sessions []db.RemoteSessionDirectory) []string {
 	return slices.Compact(dirs)
 }
 
-// directorySetKey is empty for no directories, like a host never asked.
-func directorySetKey(dirs []string) string {
-	if len(dirs) == 0 {
+// unresolvedKey identifies what a lookup could not settle. It covers recorded
+// remotes too: a folder can stay unresolved only because an older session
+// recorded another repository there, which says nothing about a new session.
+// It is empty for no sessions, like a host never asked.
+func unresolvedKey(sessions []db.RemoteSessionDirectory) string {
+	if len(sessions) == 0 {
 		return ""
 	}
-	sum := sha256.Sum256([]byte(strings.Join(dirs, "\x00")))
+	entries := make([]string, 0, len(sessions))
+	for _, session := range sessions {
+		entries = append(entries, session.Cwd+"\x00"+session.RecordedGitRemote)
+	}
+	slices.Sort(entries)
+	sum := sha256.Sum256([]byte(strings.Join(slices.Compact(entries), "\x00\x00")))
 	return hex.EncodeToString(sum[:])
 }
