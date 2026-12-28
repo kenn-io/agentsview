@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/query"
 	"go.kenn.io/agentsview/internal/cli/querytest"
@@ -55,12 +56,12 @@ func TestScopedConfigPGVectorConsumersAdoptDeploymentRecipe(t *testing.T) {
 			cmd.SetContext(t.Context())
 			resolve := query.ResolveService
 			if args[0] == "mcp" {
-				resolve = resolveMCPService
+				resolve = agenttools.ResolveMCPService
 			}
 			var cleanup func()
 			var err error
 			if args[0] == "doctor" {
-				_, cleanup, err = resolveDoctorMemoryService(cmd, doctorMemorySelection(cmd))
+				_, cleanup, err = agenttools.ResolveDoctorMemoryService(cmd, agenttools.DoctorMemorySelection(cmd))
 			} else {
 				_, cleanup, err = resolve(cmd)
 			}
@@ -96,13 +97,13 @@ func TestScopedConfigPGDeploymentEmbeddingsValidation(t *testing.T) {
 			querytest.StubPGReadStore(t, dbtest.OpenTestDBAt(t, filepath.Join(t.TempDir(), "pg.db")))
 			resolve := query.ResolveService
 			if args[0] == "mcp" {
-				resolve = resolveMCPService
+				resolve = agenttools.ResolveMCPService
 			}
 			cmd := parseCommand(t, args)
 			var cleanup func()
 			var err error
 			if args[0] == "doctor" {
-				_, cleanup, err = resolveDoctorMemoryService(cmd, doctorMemorySelection(cmd))
+				_, cleanup, err = agenttools.ResolveDoctorMemoryService(cmd, agenttools.DoctorMemorySelection(cmd))
 			} else {
 				_, cleanup, err = resolve(cmd)
 			}

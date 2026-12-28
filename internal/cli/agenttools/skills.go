@@ -1,6 +1,6 @@
 // ABOUTME: `skills` command group: install and list the AgentsView skill
 // ABOUTME: files that teach coding-agent harnesses to search session history.
-package main
+package agenttools
 
 import (
 	"context"
@@ -30,7 +30,7 @@ import (
 // documented on skills.TargetDir.
 const skillFileName = "SKILL.md"
 
-func newSkillsCommand() *cobra.Command {
+func NewSkillsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "skills",
 		Short: "Install and list AgentsView skills for coding-agent harnesses",

@@ -1,4 +1,4 @@
-package main
+package agenttools
 
 import (
 	"bytes"
@@ -33,14 +33,14 @@ import (
 )
 
 func TestMemorySessionStartUsesPluginEnvironment(t *testing.T) {
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
+	original := RunMemorySessionStart
+	t.Cleanup(func() { RunMemorySessionStart = original })
 	t.Setenv("AGENTSVIEW_MEMORY_MODE", "hosted-contributor")
 	t.Setenv("AGENTSVIEW_MEMORY_TARGET", "team")
 
-	var got memorySessionStartRequest
-	runMemorySessionStart = func(
-		_ context.Context, req memorySessionStartRequest,
+	var got MemorySessionStartRequest
+	RunMemorySessionStart = func(
+		_ context.Context, req MemorySessionStartRequest,
 	) error {
 		got = req
 		return nil
@@ -48,21 +48,21 @@ func TestMemorySessionStartUsesPluginEnvironment(t *testing.T) {
 
 	_, err := clitest.ExecuteCommand(newRootCommand(), "memory", "session-start")
 	require.NoError(t, err)
-	assert.Equal(t, memorySessionStartRequest{
-		Mode: memoryModeHostedContributor, Target: "team",
+	assert.Equal(t, MemorySessionStartRequest{
+		Mode: MemoryModeHostedContributor, Target: "team",
 	}, got)
 }
 
 func TestMemoryContributorIgnoresMCPReadTargetEnvironment(t *testing.T) {
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
+	original := RunMemorySessionStart
+	t.Cleanup(func() { RunMemorySessionStart = original })
 	t.Setenv("AGENTSVIEW_MEMORY_MODE", "hosted-contributor")
 	t.Setenv("AGENTSVIEW_MEMORY_TARGET", "team")
 	t.Setenv("AGENTSVIEW_MEMORY_PG", "true")
 
-	var got memorySessionStartRequest
-	runMemorySessionStart = func(
-		_ context.Context, req memorySessionStartRequest,
+	var got MemorySessionStartRequest
+	RunMemorySessionStart = func(
+		_ context.Context, req MemorySessionStartRequest,
 	) error {
 		got = req
 		return nil
@@ -70,20 +70,20 @@ func TestMemoryContributorIgnoresMCPReadTargetEnvironment(t *testing.T) {
 
 	_, err := clitest.ExecuteCommand(newRootCommand(), "memory", "session-start")
 	require.NoError(t, err)
-	assert.Equal(t, memorySessionStartRequest{
-		Mode: memoryModeHostedContributor, Target: "team",
+	assert.Equal(t, MemorySessionStartRequest{
+		Mode: MemoryModeHostedContributor, Target: "team",
 	}, got)
 }
 
 func TestMemorySessionStartExplicitFlagsOverridePluginEnvironment(t *testing.T) {
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
+	original := RunMemorySessionStart
+	t.Cleanup(func() { RunMemorySessionStart = original })
 	t.Setenv("AGENTSVIEW_MEMORY_MODE", "hosted-reader")
 	t.Setenv("AGENTSVIEW_MEMORY_SERVER", "https://wrong.example")
 
-	var got memorySessionStartRequest
-	runMemorySessionStart = func(
-		_ context.Context, req memorySessionStartRequest,
+	var got MemorySessionStartRequest
+	RunMemorySessionStart = func(
+		_ context.Context, req MemorySessionStartRequest,
 	) error {
 		got = req
 		return nil
@@ -92,14 +92,14 @@ func TestMemorySessionStartExplicitFlagsOverridePluginEnvironment(t *testing.T) 
 	_, err := clitest.ExecuteCommand(newRootCommand(), "memory", "session-start",
 		"--mode", "local")
 	require.NoError(t, err)
-	assert.Equal(t, memorySessionStartRequest{Mode: memoryModeLocal}, got)
+	assert.Equal(t, MemorySessionStartRequest{Mode: MemoryModeLocal}, got)
 }
 
 func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
-	runMemorySessionStart = func(
-		context.Context, memorySessionStartRequest,
+	original := RunMemorySessionStart
+	t.Cleanup(func() { RunMemorySessionStart = original })
+	RunMemorySessionStart = func(
+		context.Context, MemorySessionStartRequest,
 	) error {
 		return errors.New("remote unavailable")
 	}
@@ -114,9 +114,9 @@ func TestMemorySessionStartHookReportsFailureWithoutBlocking(t *testing.T) {
 }
 
 func TestMemorySessionStartHookPointsCompactedSessionToHistory(t *testing.T) {
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
-	runMemorySessionStart = func(context.Context, memorySessionStartRequest) error {
+	original := RunMemorySessionStart
+	t.Cleanup(func() { RunMemorySessionStart = original })
+	RunMemorySessionStart = func(context.Context, MemorySessionStartRequest) error {
 		return errors.New("refresh failed")
 	}
 	// Codex sends a null transcript_path when it keeps no rollout file.
@@ -324,15 +324,15 @@ func TestMemoryPluginWarnsAboutStandaloneHook(t *testing.T) {
 }
 
 func TestMemorySessionStartUsesBoundedContext(t *testing.T) {
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
+	original := RunMemorySessionStart
+	t.Cleanup(func() { RunMemorySessionStart = original })
 
 	var called bool
-	runMemorySessionStart = func(
-		ctx context.Context, req memorySessionStartRequest,
+	RunMemorySessionStart = func(
+		ctx context.Context, req MemorySessionStartRequest,
 	) error {
 		called = true
-		assert.Equal(t, memoryModeLocal, req.Mode)
+		assert.Equal(t, MemoryModeLocal, req.Mode)
 		deadline, ok := ctx.Deadline()
 		require.True(t, ok)
 		remaining := time.Until(deadline)
@@ -347,12 +347,12 @@ func TestMemorySessionStartUsesBoundedContext(t *testing.T) {
 }
 
 func TestMemorySessionStartDisableSwitchSkipsRequest(t *testing.T) {
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
+	original := RunMemorySessionStart
+	t.Cleanup(func() { RunMemorySessionStart = original })
 	t.Setenv("AGENTSVIEW_DISABLE_AUTO_SYNC", "1")
 
-	runMemorySessionStart = func(
-		context.Context, memorySessionStartRequest,
+	RunMemorySessionStart = func(
+		context.Context, MemorySessionStartRequest,
 	) error {
 		require.Fail(t, "disabled automatic sync must not request a refresh")
 		return nil
@@ -373,13 +373,13 @@ func TestMemorySessionStartDisableSwitchSkipsRequest(t *testing.T) {
 }
 
 func TestMemorySessionStartDispatchesHostedModes(t *testing.T) {
-	original := runMemorySessionStart
-	t.Cleanup(func() { runMemorySessionStart = original })
+	original := RunMemorySessionStart
+	t.Cleanup(func() { RunMemorySessionStart = original })
 	t.Setenv("AGENTSVIEW_SERVER_TOKEN", "reader-token")
 
-	var got []memorySessionStartRequest
-	runMemorySessionStart = func(
-		_ context.Context, req memorySessionStartRequest,
+	var got []MemorySessionStartRequest
+	RunMemorySessionStart = func(
+		_ context.Context, req MemorySessionStartRequest,
 	) error {
 		got = append(got, req)
 		return nil
@@ -393,11 +393,11 @@ func TestMemorySessionStartDispatchesHostedModes(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, got, 2)
-	assert.Equal(t, memorySessionStartRequest{
-		Mode: memoryModeHostedContributor, Target: "team",
+	assert.Equal(t, MemorySessionStartRequest{
+		Mode: MemoryModeHostedContributor, Target: "team",
 	}, got[0])
-	assert.Equal(t, memorySessionStartRequest{
-		Mode: memoryModeHostedReader, Server: "https://memory.example",
+	assert.Equal(t, MemorySessionStartRequest{
+		Mode: MemoryModeHostedReader, Server: "https://memory.example",
 		ServerToken: "reader-token",
 	}, got[1])
 }
@@ -418,10 +418,10 @@ func TestMemorySessionStartRejectsInvalidModeFlags(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			original := runMemorySessionStart
-			t.Cleanup(func() { runMemorySessionStart = original })
-			runMemorySessionStart = func(
-				context.Context, memorySessionStartRequest,
+			original := RunMemorySessionStart
+			t.Cleanup(func() { RunMemorySessionStart = original })
+			RunMemorySessionStart = func(
+				context.Context, MemorySessionStartRequest,
 			) error {
 				require.Fail(t, "invalid mode flags must fail before dispatch")
 				return nil
@@ -455,21 +455,21 @@ func TestRunMemorySessionStartUsesRoleOwner(t *testing.T) {
 		return nil
 	}
 	checkMemoryHostedReader = func(
-		_ context.Context, req memorySessionStartRequest,
+		_ context.Context, req MemorySessionStartRequest,
 	) error {
 		calls = append(calls, "reader:"+req.Server)
 		return nil
 	}
 
 	require.NoError(t, executeMemorySessionStart(t.Context(),
-		memorySessionStartRequest{Mode: memoryModeLocal, Hook: true}))
+		MemorySessionStartRequest{Mode: MemoryModeLocal, Hook: true}))
 	require.NoError(t, executeMemorySessionStart(t.Context(),
-		memorySessionStartRequest{
-			Mode: memoryModeHostedContributor, Target: "team",
+		MemorySessionStartRequest{
+			Mode: MemoryModeHostedContributor, Target: "team",
 		}))
 	require.NoError(t, executeMemorySessionStart(t.Context(),
-		memorySessionStartRequest{
-			Mode: memoryModeHostedReader, Server: "https://memory.example",
+		MemorySessionStartRequest{
+			Mode: MemoryModeHostedReader, Server: "https://memory.example",
 		}))
 
 	assert.Equal(t, []string{
@@ -526,7 +526,7 @@ machine_name = "laptop"
 	}
 
 	require.NoError(t, checkHostedReaderAvailability(t.Context(),
-		memorySessionStartRequest{Mode: memoryModeHostedReader, PG: true}))
+		MemorySessionStartRequest{Mode: MemoryModeHostedReader, PG: true}))
 	assert.True(t, called)
 }
 
@@ -543,8 +543,8 @@ func TestHostedReaderChecksExplicitServerWithToken(t *testing.T) {
 	}
 
 	require.NoError(t, checkHostedReaderAvailability(t.Context(),
-		memorySessionStartRequest{
-			Mode: memoryModeHostedReader, Server: "https://memory.example/base",
+		MemorySessionStartRequest{
+			Mode: MemoryModeHostedReader, Server: "https://memory.example/base",
 			ServerToken: "reader-token",
 		}))
 }
@@ -554,9 +554,9 @@ func TestMemoryRefreshSchedulerCoalescesBurst(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		queue := newMemoryRefreshQueue()
+		queue := NewMemoryRefreshQueue()
 		var runs atomic.Int32
-		go runMemoryRefreshScheduler(ctx, queue.requests, time.Second, func() {
+		go RunMemoryRefreshScheduler(ctx, queue.Requests, time.Second, func() {
 			runs.Add(1)
 		})
 

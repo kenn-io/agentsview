@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/cli/clitest"
 	"go.kenn.io/agentsview/internal/cli/daemonctl"
 	"go.kenn.io/agentsview/internal/cli/exportcmd"
@@ -337,9 +338,9 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 		t.Setenv("AGENTSVIEW_DATA_DIR", dir)
 		t.Setenv("AGENTSVIEW_RAW_SYNC_HOSTED", "true")
 
-		cmd := newMemoryCommand()
+		cmd := agenttools.NewMemoryCommand()
 		start := time.Now()
-		err := recordLaunchParent(t.Context(), cmd, "claude:child", "claude:parent", start)
+		err := agenttools.RecordLaunchParent(t.Context(), cmd, "claude:child", "claude:parent", start)
 		require.NoError(t, err)
 
 		_, err = os.Stat(service.PendingLauncherPath(dir, "claude:child"))

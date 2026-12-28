@@ -1,4 +1,4 @@
-package main
+package agenttools
 
 import (
 	"encoding/json"
@@ -749,7 +749,7 @@ func TestAgentSetupInstallsSessionStartHook(t *testing.T) {
 		t.Run(fmt.Sprintf("%s mcp=%t", tc.agent, tc.mcp), func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			setupHooks = agentsetup.Hooks
+			SetupHooks = agentsetup.Hooks
 			clitest.FakeAgent(t, tc.agent, "")
 			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("PATH"), "agentsview"+clitest.ExeSuffix()), []byte("#!/bin/sh\n"), 0o755))
 			path := filepath.Join(home, tc.config)
@@ -848,7 +848,7 @@ func TestHookCommandReturnsPathLinkNotBareName(t *testing.T) {
 	}
 	running := func() (string, error) { return self, nil }
 	found := func(string) (string, error) { return link, nil }
-	require.Equal(t, link, hookCommand(running, found))
+	require.Equal(t, link, HookCommand(running, found))
 }
 
 func TestAgentSetupRewritesBareSessionStartHook(t *testing.T) {
@@ -859,7 +859,7 @@ func TestAgentSetupRewritesBareSessionStartHook(t *testing.T) {
 		t.Run(tc.agent, func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			setupHooks = agentsetup.Hooks
+			SetupHooks = agentsetup.Hooks
 			clitest.FakeAgent(t, tc.agent, "")
 			clitest.PutSelfOnPath(t)
 			link := filepath.Join(os.Getenv("PATH"), "agentsview"+clitest.ExeSuffix())
@@ -926,7 +926,7 @@ func setupNamedHookExecutable(t *testing.T, home string) {
 	t.Helper()
 	executable := filepath.Join(home, "agentsview"+clitest.ExeSuffix())
 	require.NoError(t, os.WriteFile(executable, []byte("#!/bin/sh\n"), 0o700))
-	setupHooks = func(agent string, opts agenthook.InstallOptions) agentsetup.Item {
+	SetupHooks = func(agent string, opts agenthook.InstallOptions) agentsetup.Item {
 		opts.Executable = executable
 		return agentsetup.Hooks(agent, opts)
 	}

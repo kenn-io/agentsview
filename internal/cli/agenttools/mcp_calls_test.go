@@ -1,4 +1,4 @@
-package main
+package agenttools
 
 import (
 	"bytes"
@@ -82,7 +82,7 @@ func TestMCPStdioWarnsWhenCallLogConfigFails(t *testing.T) {
 	oldInput := os.Stdin
 	os.Stdin = input
 	t.Cleanup(func() { os.Stdin = oldInput; _ = input.Close() })
-	cmd := newMCPCommand()
+	cmd := NewMCPCommand()
 	cmd.SetArgs([]string{"--server", srv.URL})
 	cmd.SetContext(t.Context())
 	var warnings bytes.Buffer

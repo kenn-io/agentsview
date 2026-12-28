@@ -1,4 +1,4 @@
-package main
+package agenttools
 
 import (
 	"bytes"
@@ -336,10 +336,10 @@ func TestCaptureLaunchParentWriteRetryPolicy(t *testing.T) {
 
 func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		original := runMemorySessionStart
-		t.Cleanup(func() { runMemorySessionStart = original })
+		original := RunMemorySessionStart
+		t.Cleanup(func() { RunMemorySessionStart = original })
 		database := stubLaunchArchive(t)
-		runMemorySessionStart = func(ctx context.Context, _ memorySessionStartRequest) error {
+		RunMemorySessionStart = func(ctx context.Context, _ MemorySessionStartRequest) error {
 			_, err := database.GetSessionExternalParent(ctx, clitest.ChildSessionID)
 			require.ErrorIs(t, err, sql.ErrNoRows)
 			<-ctx.Done()
@@ -377,11 +377,11 @@ func TestMemorySessionStartCaptureHasOwnDeadline(t *testing.T) {
 func TestMemorySessionStartKeepsEditDuringRefresh(t *testing.T) {
 	t.Setenv("AGENTSVIEW_DISABLE_AUTO_SYNC", "0")
 	synctest.Test(t, func(t *testing.T) {
-		original := runMemorySessionStart
-		t.Cleanup(func() { runMemorySessionStart = original })
+		original := RunMemorySessionStart
+		t.Cleanup(func() { RunMemorySessionStart = original })
 		database := stubLaunchArchive(t)
 		backend := service.NewDirectBackend(database, nil).(service.SessionAnnotator)
-		runMemorySessionStart = func(ctx context.Context, _ memorySessionStartRequest) error {
+		RunMemorySessionStart = func(ctx context.Context, _ MemorySessionStartRequest) error {
 			time.Sleep(time.Millisecond)
 			_, err := backend.SetSessionParent(ctx, clitest.ChildSessionID, "claude:chosen")
 			require.NoError(t, err)

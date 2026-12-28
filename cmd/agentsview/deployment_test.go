@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/cli"
+	"go.kenn.io/agentsview/internal/cli/agenttools"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/mcpdiscovery"
@@ -174,12 +175,12 @@ func TestMCPDeploymentTokenDoesNotOpenNetworkBind(t *testing.T) {
 	t.Setenv("AGENTSVIEW_EMBEDDINGS_ENDPOINT", "http://127.0.0.1:30000/v1")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.toml"), []byte("[vector]\nenabled=false\n"), 0o600))
 
-	cmd := newMCPCommand()
+	cmd := agenttools.NewMCPCommand()
 	cmd.SetContext(t.Context())
 	require.NoError(t, cmd.ParseFlags([]string{"--http", "0.0.0.0:0"}))
 	require.ErrorContains(t, cmd.RunE(cmd, nil), "--http-allow-insecure")
 
-	cmd = newMCPCommand()
+	cmd = agenttools.NewMCPCommand()
 	ctx, cancel := context.WithCancel(t.Context())
 	cmd.SetContext(ctx)
 	require.NoError(t, cmd.ParseFlags([]string{"--http", "0.0.0.0:0", "--http-allow-insecure"}))

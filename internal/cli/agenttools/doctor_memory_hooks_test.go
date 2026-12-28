@@ -1,4 +1,4 @@
-package main
+package agenttools
 
 import (
 	"bytes"
@@ -28,7 +28,7 @@ func TestDoctorMemoryForeignHookDiagnostics(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			setDoctorMemoryTestEnvironment(t, home)
-			setupHooks = agentsetup.Hooks
+			SetupHooks = agentsetup.Hooks
 			clitest.FakeAgent(t, "claude", "")
 			path, before := writeForeignMemoryHookFixture(t, home, tc.ownedCount > 0)
 

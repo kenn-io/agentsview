@@ -1,6 +1,6 @@
 // ABOUTME: Fast lifecycle entry points used by conversation-memory packages.
 // ABOUTME: SessionStart dispatches bounded local or hosted owner work.
-package main
+package agenttools
 
 import (
 	"context"
@@ -34,20 +34,20 @@ import (
 
 const (
 	memorySessionStartTimeout = 1900 * time.Millisecond
-	memoryRefreshDebounce     = 250 * time.Millisecond
+	MemoryRefreshDebounce     = 250 * time.Millisecond
 	memoryHookInputTimeout    = 6 * time.Second
 )
 
-type memorySessionStartMode string
+type MemorySessionStartMode string
 
 const (
-	memoryModeLocal             memorySessionStartMode = "local"
-	memoryModeHostedContributor memorySessionStartMode = "hosted-contributor"
-	memoryModeHostedReader      memorySessionStartMode = "hosted-reader"
+	MemoryModeLocal             MemorySessionStartMode = "local"
+	MemoryModeHostedContributor MemorySessionStartMode = "hosted-contributor"
+	MemoryModeHostedReader      MemorySessionStartMode = "hosted-reader"
 )
 
-type memorySessionStartRequest struct {
-	Mode        memorySessionStartMode
+type MemorySessionStartRequest struct {
+	Mode        MemorySessionStartMode
 	Target      string
 	Server      string
 	ServerToken string
@@ -56,16 +56,16 @@ type memorySessionStartRequest struct {
 }
 
 var (
-	runMemorySessionStart             = executeMemorySessionStart
+	RunMemorySessionStart             = executeMemorySessionStart
 	requestMemoryLocalRefresh         = requestLocalMemoryRefresh
 	requestMemoryContributorRefresh   = requestHostedContributorRefresh
 	checkMemoryHostedReader           = checkHostedReaderAvailability
 	probeMemoryHostedReaderHTTP       = probeHostedReaderHTTP
 	probeMemoryHostedReaderPostgreSQL = probeHostedReaderPostgreSQL
-	notifyMemoryReplicaWatch          = notifyReplicaWatchLifecycle
+	notifyMemoryReplicaWatch          = runtimestate.NotifyReplicaWatchLifecycle
 )
 
-func newMemoryCommand() *cobra.Command {
+func NewMemoryCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "memory",
 		Short: "Manage conversation-memory integration",
@@ -112,7 +112,7 @@ func newMemorySessionStartCommand() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&mode, "mode", string(memoryModeLocal),
+	cmd.Flags().StringVar(&mode, "mode", string(MemoryModeLocal),
 		"Lifecycle role: local, hosted-contributor, or hosted-reader")
 	cmd.Flags().StringVar(&target, "target", "",
 		"Named PostgreSQL target for a hosted lifecycle role")
@@ -135,7 +135,7 @@ func runMemorySessionStartCommand(
 	started := time.Now()
 	err := applyMemorySessionEnv(cmd)
 	mode, _ := cmd.Flags().GetString("mode")
-	if err == nil && memorySessionStartMode(strings.TrimSpace(mode)) == memoryModeHostedReader {
+	if err == nil && MemorySessionStartMode(strings.TrimSpace(mode)) == MemoryModeHostedReader {
 		err = query.ApplySavedRemote(cmd)
 	}
 	target, _ := cmd.Flags().GetString("target")
@@ -146,8 +146,8 @@ func runMemorySessionStartCommand(
 	if strings.TrimSpace(pluginRoot) != "" {
 		reportMemoryPluginConflicts(cmd.Context(), cmd.ErrOrStderr(), pluginRoot)
 	}
-	req := memorySessionStartRequest{
-		Mode:   memorySessionStartMode(strings.TrimSpace(mode)),
+	req := MemorySessionStartRequest{
+		Mode:   MemorySessionStartMode(strings.TrimSpace(mode)),
 		Target: strings.TrimSpace(target),
 		Server: strings.TrimSpace(server),
 		PG:     pg,
@@ -160,7 +160,7 @@ func runMemorySessionStartCommand(
 	// The hint runs even when the refresh settings are rejected, since the
 	// search tool doesn't read them.
 	if hook {
-		defer runSessionStartHook(cmd, started, err == nil && req.Mode != memoryModeHostedReader)
+		defer runSessionStartHook(cmd, started, err == nil && req.Mode != MemoryModeHostedReader)
 	}
 	if err != nil {
 		return err
@@ -182,7 +182,7 @@ func runMemorySessionStartCommand(
 		cmd.Context(), memorySessionStartTimeout,
 	)
 	defer cancel()
-	return runMemorySessionStart(ctx, req)
+	return RunMemorySessionStart(ctx, req)
 }
 
 // runSessionStartHook reads the SessionStart input once for the compaction
@@ -286,7 +286,7 @@ func applyMemorySessionEnv(cmd *cobra.Command) error {
 	// Hosted contributors can use AGENTSVIEW_MEMORY_PG for the MCP read
 	// target while their hook still wakes the existing push owner. Only a
 	// hosted-reader lifecycle probe consumes read-target environment values.
-	if memorySessionStartMode(strings.TrimSpace(mode)) != memoryModeHostedReader {
+	if MemorySessionStartMode(strings.TrimSpace(mode)) != MemoryModeHostedReader {
 		return nil
 	}
 	readTargets := []envFlag{
@@ -347,21 +347,21 @@ func reportMemoryPluginConflicts(ctx context.Context, out io.Writer, pluginRoot 
 	}
 }
 
-func (r memorySessionStartRequest) validate(tokenFileSet bool) error {
+func (r MemorySessionStartRequest) validate(tokenFileSet bool) error {
 	switch r.Mode {
-	case memoryModeLocal:
+	case MemoryModeLocal:
 		if r.Target != "" || r.Server != "" || tokenFileSet || r.PG {
 			return errors.New(
 				"memory session-start: local mode does not accept hosted target flags",
 			)
 		}
-	case memoryModeHostedContributor:
+	case MemoryModeHostedContributor:
 		if r.Server != "" || tokenFileSet || r.PG {
 			return errors.New(
 				"memory session-start: hosted-contributor mode accepts only --target",
 			)
 		}
-	case memoryModeHostedReader:
+	case MemoryModeHostedReader:
 		if (r.Server != "") == r.PG {
 			return errors.New(
 				"memory session-start: hosted-reader mode requires exactly one of --server or --pg",
@@ -387,14 +387,14 @@ func (r memorySessionStartRequest) validate(tokenFileSet bool) error {
 }
 
 func executeMemorySessionStart(
-	ctx context.Context, req memorySessionStartRequest,
+	ctx context.Context, req MemorySessionStartRequest,
 ) error {
 	switch req.Mode {
-	case memoryModeLocal:
+	case MemoryModeLocal:
 		return requestMemoryLocalRefresh(ctx, req.Hook)
-	case memoryModeHostedContributor:
+	case MemoryModeHostedContributor:
 		return requestMemoryContributorRefresh(ctx, req.Target)
-	case memoryModeHostedReader:
+	case MemoryModeHostedReader:
 		return checkMemoryHostedReader(ctx, req)
 	default:
 		return fmt.Errorf("memory session-start: unsupported mode %q", req.Mode)
@@ -421,7 +421,7 @@ func requestHostedContributorRefresh(
 }
 
 func checkHostedReaderAvailability(
-	ctx context.Context, req memorySessionStartRequest,
+	ctx context.Context, req MemorySessionStartRequest,
 ) error {
 	if req.Server != "" {
 		if err := probeMemoryHostedReaderHTTP(
@@ -555,22 +555,22 @@ func postMemoryRefresh(ctx context.Context, baseURL, token string) error {
 	)
 }
 
-type memoryRefreshQueue struct {
-	requests chan struct{}
+type MemoryRefreshQueue struct {
+	Requests chan struct{}
 }
 
-func newMemoryRefreshQueue() *memoryRefreshQueue {
-	return &memoryRefreshQueue{requests: make(chan struct{}, 1)}
+func NewMemoryRefreshQueue() *MemoryRefreshQueue {
+	return &MemoryRefreshQueue{Requests: make(chan struct{}, 1)}
 }
 
-func (q *memoryRefreshQueue) Notify() {
+func (q *MemoryRefreshQueue) Notify() {
 	select {
-	case q.requests <- struct{}{}:
+	case q.Requests <- struct{}{}:
 	default:
 	}
 }
 
-func runMemoryRefreshScheduler(
+func RunMemoryRefreshScheduler(
 	ctx context.Context,
 	requests <-chan struct{},
 	debounce time.Duration,
