@@ -58,7 +58,7 @@ func TestUsageCacheInitialProbeDoesNotOverwriteNewIdentity(t *testing.T) {
 	}
 	newID := "new"
 	reader.engine.usageSourceDatabaseID.Store(&newID)
-	reader.engine.usageCache.retireExceptAsync(newID)
+	reader.engine.UsageCache.retireExceptAsync(newID)
 	release()
 	select {
 	case got := <-done:
@@ -112,10 +112,10 @@ func TestUsageCacheReaderChangesSourceGeneration(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, want, got)
 	require.Equal(t, streams, source.streams.Load())
-	reader.engine.usageCache.mu.Lock()
-	count := len(reader.engine.usageCache.generations)
-	_, retained := reader.engine.usageCache.generations[id+"|timeline-b"]
-	reader.engine.usageCache.mu.Unlock()
+	reader.engine.UsageCache.mu.Lock()
+	count := len(reader.engine.UsageCache.generations)
+	_, retained := reader.engine.UsageCache.generations[id+"|timeline-b"]
+	reader.engine.UsageCache.mu.Unlock()
 	require.Equal(t, 1, count)
 	require.True(t, retained)
 }
@@ -136,7 +136,7 @@ func TestUsageCacheRewindAfterInterruptedDeletion(t *testing.T) {
 	got, err := reader.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
-	cache, err := reader.engine.usageCache.Generation(t.Context(), id)
+	cache, err := reader.engine.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	require.NoError(t, cache.fill.deleteNotificationSessions([]string{"rollup-race"}, 20, 0))
 	require.NoError(t, reader.Close())
@@ -309,7 +309,7 @@ func TestDailyUsageFactsDoesNotDeduplicateSourceUUIDWithoutAgent(t *testing.T) {
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 		SkipSessionCounts: true,
 	}
-	legacy, err := database.getDailyUsageLegacy(t.Context(), filter)
+	legacy, err := database.GetDailyUsageLegacy(t.Context(), filter)
 	require.NoError(t, err)
 	facts, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
@@ -332,7 +332,7 @@ func TestUsageWindowMemoPreparesOncePerPredicate(t *testing.T) {
 	}
 	for _, filter := range filters {
 		want := getDailyUsageLegacyForRollupTest(t, database, filter)
-		got, err := database.getDailyUsageUncached(ctx, filter)
+		got, err := database.GetDailyUsageUncached(ctx, filter)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	}
@@ -341,7 +341,7 @@ func TestUsageWindowMemoPreparesOncePerPredicate(t *testing.T) {
 	for _, minimum := range []int{55296, 55297} {
 		filter := UsageFilter{From: "2024-06-01", To: "2024-07-31", Timezone: "America/Chicago", MinUserMessages: minimum}
 		want := getDailyUsageLegacyForRollupTest(t, database, filter)
-		got, err := database.getDailyUsageUncached(ctx, filter)
+		got, err := database.GetDailyUsageUncached(ctx, filter)
 		require.NoError(t, err)
 		assert.Equal(t, want, got)
 	}
@@ -360,7 +360,7 @@ func TestUsageWindowMemoSeparatesCursorPreparation(t *testing.T) {
 	// Exercise the memo boundary directly; Pairwise only reads daily usage.
 	_, err := database.sharedUsageWindow(ctx, usageWindowKey(filter, usageQueryKindToken, false), filter, usageQueryKindToken, false)
 	require.NoError(t, err)
-	daily, err := database.getDailyUsageUncached(ctx, filter)
+	daily, err := database.GetDailyUsageUncached(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, 17, daily.Totals.InputTokens)
 	assert.Equal(t, int32(2), prepares.Load(), "daily usage needs its own preparation to include Cursor")
@@ -374,21 +374,21 @@ func TestUsageWindowMemoRecapturesAfterInstallChange(t *testing.T) {
 	var prepares atomic.Int32
 	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
 	ctx := WithUsageWindowMemo(t.Context())
-	first, err := database.getDailyUsageUncached(ctx, filter)
+	first, err := database.GetDailyUsageUncached(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, first)
 	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_installs SET install_revision = install_revision + 1 WHERE id = (SELECT MIN(id) FROM usage_rollup_installs)`)
+	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_installs SET install_revision = install_revision + 1 WHERE id = (SELECT MIN(id) FROM usage_rollup_installs)`)
 	require.NoError(t, err)
-	second, err := database.getDailyUsageUncached(ctx, filter)
+	second, err := database.GetDailyUsageUncached(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, second)
 	assert.Equal(t, int32(2), prepares.Load())
 	// The recapture bypassed the memo, so this read prepares a new shared window.
-	third, err := database.getDailyUsageUncached(ctx, filter)
+	third, err := database.GetDailyUsageUncached(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, third)
 	assert.Equal(t, int32(3), prepares.Load())
@@ -428,7 +428,7 @@ func TestUsageWindowMemoSharesConcurrentSides(t *testing.T) {
 		readers.Go(func() {
 			side := filter
 			side.Model = model
-			daily, err := database.getDailyUsageUncached(ctx, side)
+			daily, err := database.GetDailyUsageUncached(ctx, side)
 			done <- result{model, daily, err}
 		})
 	}
@@ -453,14 +453,14 @@ func TestUsageWindowMemoRecapturesAfterGenerationRetirement(t *testing.T) {
 	var prepares atomic.Int32
 	database.SetUsageWindowPrepareForTest(func(context.Context) { prepares.Add(1) })
 	ctx := WithUsageWindowMemo(t.Context())
-	first, err := database.getDailyUsageUncached(ctx, filter)
+	first, err := database.GetDailyUsageUncached(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, first)
 	assert.Equal(t, int32(1), prepares.Load())
 
 	require.NoError(t, database.SetDatabaseIDForTest(t.Context(), "replacement-database-id"))
-	require.NoError(t, database.usageCache.RetireExcept("replacement-database-id"))
-	second, err := database.getDailyUsageUncached(ctx, filter)
+	require.NoError(t, database.UsageCache.RetireExcept("replacement-database-id"))
+	second, err := database.GetDailyUsageUncached(ctx, filter)
 	require.NoError(t, err)
 	assert.Equal(t, want, second)
 	assert.Equal(t, int32(2), prepares.Load())

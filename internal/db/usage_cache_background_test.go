@@ -41,7 +41,7 @@ func TestUsageCacheBackfillNewestFirstAndResumesInstalledCoverage(t *testing.T) 
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	activity, err := database.usageBackfillActivity(t.Context())
@@ -89,7 +89,7 @@ func TestUsageCacheBackfillPicksUpSourceChangedDuringPass(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	var mutations atomic.Int32
@@ -147,7 +147,7 @@ func TestUsageCacheBackfillPublishesStableCoverageWhileNewestSessionChanges(
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	var mutations atomic.Int32
@@ -178,7 +178,7 @@ func TestUsageCacheBackfillPublishesStableCoverageWhileNewestSessionChanges(
 	}
 	require.Positive(t, mutations.Load())
 
-	metadata := readUsageCacheMetadata(t, cache.db)
+	metadata := readUsageCacheMetadata(t, cache.DB)
 	assert.NotEmpty(t, metadata[usageCacheMetadataBackfillCompletedAt])
 	daily, err := database.GetDailyUsage(t.Context(), UsageFilter{
 		From: "2026-08-01", To: "2026-08-01", Timezone: "UTC",
@@ -218,7 +218,7 @@ func TestUsageCacheBackfillBatchesNewestSessionsFirst(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	var extracted [][]string
@@ -261,7 +261,7 @@ func TestUsageCacheBackfillRewarmsEightRecentExplicitTimezones(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	oldestKey := ""
@@ -273,7 +273,7 @@ func TestUsageCacheBackfillRewarmsEightRecentExplicitTimezones(t *testing.T) {
 		if index == 1 {
 			oldestKey = identity.Key
 		}
-		_, err = cache.db.ExecContext(t.Context(), `INSERT INTO usage_rollup_timezones(
+		_, err = cache.DB.ExecContext(t.Context(), `INSERT INTO usage_rollup_timezones(
 			timezone_key, timezone_name, interval_fingerprint, last_requested_at
 		) VALUES (?, ?, ?, ?)`, identity.Key, identity.Name,
 			identity.IntervalFingerprint,
@@ -288,7 +288,7 @@ func TestUsageCacheBackfillRewarmsEightRecentExplicitTimezones(t *testing.T) {
 	assert.Equal(t, 9, usageCacheCount(t, cache, "usage_rollup_installs"),
 		"the local zone plus eight explicit zones should be warmed")
 	var oldestInstalls int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT COUNT(*)
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*)
 		FROM usage_rollup_installs i JOIN usage_rollup_timezones tz
 		  ON tz.id = i.timezone_id
 		WHERE tz.timezone_key = ?`, oldestKey).Scan(&oldestInstalls))
@@ -304,7 +304,7 @@ func TestUsageCacheBackfillObserverAttachesToActivePass(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	cache.fill.observer.beforeExtract = func([]usageSourceVersion) {
@@ -341,7 +341,7 @@ func TestUsageCacheBackfillSweepsHardDeletionTombstones(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, usageCacheCount(t, cache, "usage_cached_sessions"))
@@ -367,7 +367,7 @@ func TestUsageCacheBackfillContinuesWhenSessionIsDeletedDuringRollup(t *testing.
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindActivity)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	deleted := make(chan error, 1)
@@ -388,7 +388,7 @@ func TestUsageCacheBackfillContinuesWhenSessionIsDeletedDuringRollup(t *testing.
 	require.NoError(t, <-deleted)
 	assert.Zero(t, usageCacheCount(t, cache, "usage_cached_sessions"))
 	assert.Zero(t, usageCacheCount(t, cache, "usage_rollup_installs"))
-	assert.NotEmpty(t, readUsageCacheMetadata(t, cache.db)[usageCacheMetadataBackfillCompletedAt])
+	assert.NotEmpty(t, readUsageCacheMetadata(t, cache.DB)[usageCacheMetadataBackfillCompletedAt])
 }
 
 func TestUsageMatchingCountDiscoversWritesAfterCompletedBackfill(t *testing.T) {
@@ -418,20 +418,20 @@ func TestUsageCacheIncrementalVacuumThreshold(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 
 	ran, err := cache.incrementalVacuum(t.Context(), 16, 8)
 	require.NoError(t, err)
 	assert.False(t, ran)
-	_, err = cache.db.ExecContext(t.Context(), `CREATE TABLE vacuum_fixture(value BLOB)`)
+	_, err = cache.DB.ExecContext(t.Context(), `CREATE TABLE vacuum_fixture(value BLOB)`)
 	require.NoError(t, err)
-	_, err = cache.db.ExecContext(t.Context(),
+	_, err = cache.DB.ExecContext(t.Context(),
 		`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i < 24)
 		 INSERT INTO vacuum_fixture SELECT zeroblob(4096) FROM n`)
 	require.NoError(t, err)
-	_, err = cache.db.ExecContext(t.Context(), `DELETE FROM vacuum_fixture`)
+	_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM vacuum_fixture`)
 	require.NoError(t, err)
 	ran, err = cache.incrementalVacuum(t.Context(), 16, 8)
 	require.NoError(t, err)
@@ -463,7 +463,7 @@ func TestCloseConnectionsStopsUsageCacheBackfill(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	started := make(chan struct{})
@@ -530,7 +530,7 @@ func TestUsageCacheBackfillRebuildsRollupsInvalidatedByLaterBatches(t *testing.T
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(
+	cache, err := database.UsageCache.Generation(
 		t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 
@@ -541,7 +541,7 @@ func TestUsageCacheBackfillRebuildsRollupsInvalidatedByLaterBatches(t *testing.T
 		usageCacheCount(t, cache, "usage_rollup_installs"),
 		"backfill must rebuild rollups its later batches invalidated")
 	var missing int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT count(*)
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*)
 		FROM usage_cached_sessions c
 		WHERE NOT EXISTS (
 			SELECT 1 FROM usage_rollup_installs i
@@ -600,7 +600,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 			setUsageModelPrice(t, database, "model", 1_500_000)
 			snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
 			require.NoError(t, err)
-			cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+			cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 			require.NoError(t, err)
 
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -651,7 +651,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 			assert.Equal(t, int64(sessionCount)*costPerSession, daily.Totals.TotalCost.Microdollars)
 			require.NoError(t, database.WaitUsageCacheBackfill(ctx))
 			var rows, stale int
-			require.NoError(t, cache.db.QueryRowContext(ctx, `SELECT count(*),
+			require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT count(*),
 				count(CASE WHEN estimated_cost_microdollars != ? THEN 1 END)
 				FROM usage_daily_rollups`, costPerSession).Scan(&rows, &stale))
 			assert.Equal(t, sessionCount, rows)
@@ -688,7 +688,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 		setUsageModelPrice(t, database, "model", 1_000_000)
 		snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
 		require.NoError(t, err)
-		cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+		cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 		require.NoError(t, err)
 
 		var newestBuilds atomic.Int64
@@ -710,7 +710,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 
 		// Inspect persisted rows before any foreground read can repair them.
 		var rows, stale int
-		require.NoError(t, cache.db.QueryRowContext(ctx, `SELECT count(*),
+		require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT count(*),
 			count(CASE WHEN estimated_cost_microdollars != 2 THEN 1 END)
 			FROM usage_daily_rollups`).Scan(&rows, &stale))
 		assert.Equal(t, sessionCount-2, rows, "dedup peers remain in exception groups")
@@ -725,7 +725,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 		setUsageModelPrice(t, database, "model", 1_000_000)
 		snapshot, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindToken)
 		require.NoError(t, err)
-		cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+		cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 		require.NoError(t, err)
 
 		var changed atomic.Bool
@@ -746,7 +746,7 @@ func TestRewarmUsageCacheStopsOldPricesBeforeAllHistoryRead(t *testing.T) {
 
 		// Read persisted rows directly so a foreground read cannot repair stale prices.
 		var rows, stale int
-		require.NoError(t, cache.db.QueryRowContext(ctx, `SELECT count(*),
+		require.NoError(t, cache.DB.QueryRowContext(ctx, `SELECT count(*),
 			count(CASE WHEN estimated_cost_microdollars != 2 THEN 1 END)
 			FROM usage_daily_rollups`).Scan(&rows, &stale))
 		assert.Equal(t, sessionCount, rows)
@@ -779,7 +779,7 @@ func TestRewarmUsageCacheRerunsAfterActivePassWithNewPrices(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 
 	// Give the first re-warm stale prices so it reaches the build hook.
@@ -801,7 +801,7 @@ func TestRewarmUsageCacheRerunsAfterActivePassWithNewPrices(t *testing.T) {
 	require.NoError(t, database.WaitUsageCacheBackfill(t.Context()))
 	cache.rollup.observer = usageRollupObserver{}
 
-	rows, err := cache.db.QueryContext(t.Context(),
+	rows, err := cache.DB.QueryContext(t.Context(),
 		`SELECT DISTINCT estimated_cost_microdollars FROM usage_daily_rollups`)
 	require.NoError(t, err)
 	defer rows.Close()
@@ -847,11 +847,11 @@ func TestUsageBackfillJournalCapture(t *testing.T) {
 	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
 	id, err := database.GetDatabaseID(t.Context())
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), id)
+	cache, err := database.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	capture := func() (usageQuerySnapshot, bool) {
 		var seq int64
-		require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`, usageCacheMetadataNextRollupRevision).Scan(&seq))
+		require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`, usageCacheMetadataNextRollupRevision).Scan(&seq))
 		snapshot, locations, _, delta, err := database.captureUsageBackfill(t.Context(), cache, id, seq)
 		require.NoError(t, err)
 		require.Len(t, locations, 2)
@@ -860,11 +860,11 @@ func TestUsageBackfillJournalCapture(t *testing.T) {
 	snapshot, delta := capture()
 	require.True(t, delta)
 	require.Empty(t, snapshot.Sessions)
-	_, err = cache.db.ExecContext(t.Context(), `INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES ('marker', NULL, '1')`)
+	_, err = cache.DB.ExecContext(t.Context(), `INSERT INTO sqlite_stat1(tbl, idx, stat) VALUES ('marker', NULL, '1')`)
 	require.NoError(t, err)
 	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
 	var markers int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'marker'`).Scan(&markers))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'marker'`).Scan(&markers))
 	assert.Equal(t, 1, markers)
 	require.NoError(t, database.InsertMessages(t.Context(), []Message{{
 		SessionID: "two", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-11T09:00:00Z", Model: "model",
@@ -872,18 +872,18 @@ func TestUsageBackfillJournalCapture(t *testing.T) {
 	}}))
 	current, err := database.captureUsageQuery(t.Context(), UsageFilter{}, usageQueryKindActivity)
 	require.NoError(t, err)
-	_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_revision = ? WHERE timezone_key = ?`, current.ChangeRevision, usageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
+	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_revision = ? WHERE timezone_key = ?`, current.ChangeRevision, usageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
 	require.NoError(t, err)
 	snapshot, delta = capture()
 	require.False(t, delta)
 	require.Len(t, snapshot.Sessions, 3)
 	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'marker'`).Scan(&markers))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM sqlite_stat1 WHERE tbl = 'marker'`).Scan(&markers))
 	assert.Zero(t, markers)
 	snapshot, delta = capture()
 	require.True(t, delta)
 	require.Empty(t, snapshot.Sessions)
-	_, err = cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'one'`)
+	_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id = 'one'`)
 	require.NoError(t, err)
 	snapshot, delta = capture()
 	require.False(t, delta)
@@ -894,7 +894,7 @@ func TestUsageBackfillJournalCapture(t *testing.T) {
 	require.False(t, delta)
 	require.Len(t, snapshot.Sessions, 2)
 	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
-	_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_revision = NULL`)
+	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_timezones SET change_revision = NULL`)
 	require.NoError(t, err)
 	snapshot, delta = capture()
 	require.False(t, delta)
@@ -910,7 +910,7 @@ func TestUsageBackfillCaptureStopsAfterFirstPendingSession(t *testing.T) {
 		require.NoError(t, database.runUsageCacheBackfill(t.Context()))
 		id, err := database.GetDatabaseID(t.Context())
 		require.NoError(t, err)
-		cache, err := database.usageCache.Generation(t.Context(), id)
+		cache, err := database.UsageCache.Generation(t.Context(), id)
 		require.NoError(t, err)
 
 		var reads int
@@ -920,11 +920,11 @@ func TestUsageBackfillCaptureStopsAfterFirstPendingSession(t *testing.T) {
 				return id
 			}, false)
 		}
-		_, err = cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id IN ('one', 'two');
+		_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id IN ('one', 'two');
 					ALTER TABLE usage_rollup_invalidations RENAME TO counted_invalidations;
 					CREATE VIEW usage_rollup_invalidations AS SELECT timezone_id, count_pending(session_id) AS session_id FROM counted_invalidations`)
 		require.NoError(t, err)
-		conn, err := cache.db.Conn(t.Context())
+		conn, err := cache.DB.Conn(t.Context())
 		require.NoError(t, err)
 		require.NoError(t, conn.Raw(register))
 		require.NoError(t, conn.Close())
@@ -947,9 +947,9 @@ func TestUsageBackfillCaptureExternalSource(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, reader.Close()) })
 	_, err = reader.GetDailyUsage(t.Context(), UsageFilter{})
 	require.NoError(t, err)
-	cache, err := reader.engine.usageCache.Generation(t.Context(), id)
+	cache, err := reader.engine.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
-	zone, err := readUsageZoneCoverage(t.Context(), cache.db, usageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
+	zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor((UsageFilter{}).Location(), nil).Key)
 	require.NoError(t, err)
 	require.True(t, zone.revision.Valid)
 	snapshot, _, _, delta, err := reader.engine.captureUsageBackfill(t.Context(), cache, id, 0)
@@ -961,13 +961,13 @@ func TestUsageBackfillCaptureExternalSource(t *testing.T) {
 
 func capturedUsageBackfillCoverage(t *testing.T, database *DB, snapshot usageQuerySnapshot, installSeq int64) ([]*time.Location, []usageZoneCoverage) {
 	t.Helper()
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	locations, err := usageBackfillLocations(t.Context(), cache, snapshot.location)
 	require.NoError(t, err)
 	zones := make([]usageZoneCoverage, len(locations))
 	for i, location := range locations {
-		zones[i], err = readUsageZoneCoverage(t.Context(), cache.db, usageTimezoneIdentityFor(location, nil).Key)
+		zones[i], err = readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(location, nil).Key)
 		require.NoError(t, err)
 		zones[i].installSeq = installSeq
 		zones[i].resetEpoch = snapshot.resetEpoch
@@ -996,10 +996,10 @@ func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
 	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
 	id, err := database.GetDatabaseID(t.Context())
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), id)
+	cache, err := database.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	var originalTokens int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT r.input_tokens
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT r.input_tokens
 		FROM usage_daily_rollups r JOIN usage_rollup_installs i ON i.id = r.rollup_install_id
 		WHERE i.session_id = 'one'`).Scan(&originalTokens))
 	require.Equal(t, 10, originalTokens)
@@ -1009,7 +1009,7 @@ func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
 	}}))
 	require.NoError(t, database.runUsageCacheBackfill(t.Context()))
 	// Read the installed rows before a foreground query can repair the cache.
-	rows, err := cache.db.QueryContext(t.Context(), `SELECT i.session_id, e.input_tokens
+	rows, err := cache.DB.QueryContext(t.Context(), `SELECT i.session_id, e.input_tokens
 		FROM usage_rollup_exceptions e JOIN usage_rollup_installs i ON i.id = e.rollup_install_id
 		WHERE e.claude_message_id = 'shared' AND e.claude_request_id = 'request'
 		ORDER BY i.session_id`)
@@ -1029,6 +1029,6 @@ func TestUsageBackfillAppendSharedIdentity(t *testing.T) {
 	assert.Equal(t, []string{"one", "two"}, sessions)
 	assert.Equal(t, []int{10, 20}, tokens)
 	var invalidations int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_rollup_invalidations`).Scan(&invalidations))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_rollup_invalidations`).Scan(&invalidations))
 	assert.Zero(t, invalidations)
 }

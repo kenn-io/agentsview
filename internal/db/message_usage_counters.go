@@ -51,7 +51,7 @@ func addMessageUsageCounters(ctx context.Context, w *WriteHandle, progress OpenP
 		return err
 	}
 	if pending {
-		if err := setUsageCounterFillVersion(ctx, tx, true); err != nil {
+		if err := SetUsageCounterFillVersion(ctx, tx, true); err != nil {
 			return err
 		}
 	}
@@ -71,7 +71,7 @@ func usageCounterFillPending(row rowScanner) (bool, error) {
 	return pending, err
 }
 
-func setUsageCounterFillVersion(ctx context.Context, tx *sql.Tx, on bool) error {
+func SetUsageCounterFillVersion(ctx context.Context, tx *sql.Tx, on bool) error {
 	var version int
 	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
@@ -118,7 +118,7 @@ func fillMessageUsageCounterBatch(ctx context.Context, w *WriteHandle) (bool, er
 		if _, err = tx.ExecContext(ctx, `DELETE FROM stats WHERE key='usage_counter_fill_cursor'`); err != nil {
 			return false, err
 		}
-		if err = setUsageCounterFillVersion(ctx, tx, false); err != nil {
+		if err = SetUsageCounterFillVersion(ctx, tx, false); err != nil {
 			return false, err
 		}
 	} else {

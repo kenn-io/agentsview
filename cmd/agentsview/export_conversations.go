@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 )
 
 func newExportConversationsCommand() *cobra.Command {
@@ -115,7 +116,7 @@ func newConversationMessageCommand() *cobra.Command {
 }
 
 func newConversationSessionCommand() *cobra.Command {
-	var options db.ConversationSessionOptions
+	var options exportdb.ConversationSessionOptions
 	command := &cobra.Command{
 		Use: "session SESSION_ID", Short: "Write one whole session as JSON lines",
 		Long: "Write one session from a single archive snapshot as JSON lines: " +
@@ -184,7 +185,7 @@ func exportConversationMessage(command *cobra.Command, options db.ConversationMe
 
 // exportConversationSession writes one session from the read-only archive,
 // building a cold archive's projection first, as the changes listing does.
-func exportConversationSession(command *cobra.Command, options db.ConversationSessionOptions, write func(any) error) error {
+func exportConversationSession(command *cobra.Command, options exportdb.ConversationSessionOptions, write func(any) error) error {
 	database, err := openConversationExportDB(command)
 	if err != nil {
 		return err
@@ -307,7 +308,7 @@ func writeConversationExportError(command *cobra.Command, cause error) error {
 	case errors.Is(cause, db.ErrConversationReconciliationRequired):
 		code, result.Error = sessionExportCursorResetExitCode, "reconciliation_required"
 		result.Message = "conversation checkpoint belongs to another archive generation or predates pruned deletions; reconcile from a new changes walk"
-	case errors.Is(cause, db.ErrConversationSessionNotFound):
+	case errors.Is(cause, exportdb.ErrConversationSessionNotFound):
 		code, result.Error = conversationSessionNotFoundExitCode, "session_not_found"
 		result.Message = "the archive has no record of this session"
 	case errors.Is(cause, db.ErrConversationRevisionChanged):

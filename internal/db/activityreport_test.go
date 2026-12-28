@@ -918,8 +918,8 @@ func TestLoadActivityReportUsageCandidatesBoundsFilteredWorkingSet(t *testing.T)
 	require.Len(t, candidates, 2,
 		"the working set contains the candidate and its Claude peer only")
 	assert.ElementsMatch(t, []string{"candidate", "snapshot-peer"}, []string{
-		candidates[0].scan.sessionID,
-		candidates[1].scan.sessionID,
+		candidates[0].Scan.SessionID,
+		candidates[1].Scan.SessionID,
 	})
 
 	// Returning only matching rows is insufficient: scanning unrelated usage
@@ -998,49 +998,49 @@ func TestSortActivityReportUsageCandidatesMatchesStableSort(t *testing.T) {
 		"2026-06-16T10:00:00.5Z", "2026-06-16T09:59:59Z", "", "bad",
 	}
 	rng := rand.New(rand.NewPCG(1, 2))
-	candidates := make([]activityReportUsageCandidate, 500)
+	candidates := make([]ActivityReportUsageCandidate, 500)
 	for i := range candidates {
 		ts := stamps[rng.IntN(len(stamps))]
 		parsed, err := ParseTimestamp(ts)
-		candidates[i] = activityReportUsageCandidate{
-			scan: dailyUsageScanRow{
-				sessionID:   []string{"a", "b", "c"}[rng.IntN(3)],
-				ts:          ts,
+		candidates[i] = ActivityReportUsageCandidate{
+			Scan: DailyUsageScanRow{
+				SessionID:   []string{"a", "b", "c"}[rng.IntN(3)],
+				Ts:          ts,
 				usageSource: []string{"message", "event"}[rng.IntN(2)],
 				// providerID is not a sort key; it identifies each candidate.
 				providerID: strconv.Itoa(i),
 			},
-			ts: parsed, validTS: err == nil, ordinal: int64(rng.IntN(3)),
+			Ts: parsed, ValidTS: err == nil, ordinal: int64(rng.IntN(3)),
 		}
 	}
 	want := slices.Clone(candidates)
 	sort.SliceStable(want, func(i, j int) bool {
 		a, b := want[i], want[j]
-		if a.validTS && b.validTS {
-			if !a.ts.Equal(b.ts) {
-				return a.ts.Before(b.ts)
+		if a.ValidTS && b.ValidTS {
+			if !a.Ts.Equal(b.Ts) {
+				return a.Ts.Before(b.Ts)
 			}
 		} else {
-			if a.validTS != b.validTS {
-				return a.validTS
+			if a.ValidTS != b.ValidTS {
+				return a.ValidTS
 			}
-			if a.scan.ts != b.scan.ts {
-				return a.scan.ts < b.scan.ts
+			if a.Scan.Ts != b.Scan.Ts {
+				return a.Scan.Ts < b.Scan.Ts
 			}
 		}
-		if a.scan.sessionID != b.scan.sessionID {
-			return a.scan.sessionID < b.scan.sessionID
+		if a.Scan.SessionID != b.Scan.SessionID {
+			return a.Scan.SessionID < b.Scan.SessionID
 		}
 		if a.ordinal != b.ordinal {
 			return a.ordinal < b.ordinal
 		}
-		return compareDailyUsageSemantic(a.scan, b.scan) < 0
+		return compareDailyUsageSemantic(a.Scan, b.Scan) < 0
 	})
 	sortActivityReportUsageCandidates(candidates)
-	providers := func(cs []activityReportUsageCandidate) []string {
+	providers := func(cs []ActivityReportUsageCandidate) []string {
 		out := make([]string, len(cs))
 		for i, c := range cs {
-			out[i] = c.scan.providerID
+			out[i] = c.Scan.providerID
 		}
 		return out
 	}
@@ -1111,10 +1111,10 @@ func TestSQLiteActivityReportRowStatusCanonicalizesKimiAliasByTimestamp(t *testi
 			})
 
 			cost, priced, contributes, err := sqliteActivityReportRowStatus(
-				dailyUsageScanRow{
+				DailyUsageScanRow{
 					usageSource: "provider",
 					model:       "daimon-kimi-code",
-					ts:          tt.timestamp,
+					Ts:          tt.timestamp,
 					pricingTS:   tt.timestamp,
 					inputTokens: 1_000_000,
 				},
@@ -1156,10 +1156,10 @@ func TestSQLiteActivityReportRowStatusPrefersExactCustomKimiAlias(t *testing.T) 
 	})
 
 	cost, priced, contributes, err := sqliteActivityReportRowStatus(
-		dailyUsageScanRow{
+		DailyUsageScanRow{
 			usageSource: "provider",
 			model:       "daimon-kimi-code",
-			ts:          "2026-07-19T00:00:00Z",
+			Ts:          "2026-07-19T00:00:00Z",
 			pricingTS:   "2026-07-19T00:00:00Z",
 			inputTokens: 1_000_000,
 		},
@@ -1518,7 +1518,7 @@ func TestGetActivityReport_ExcludesIneligibleUsage(t *testing.T) {
 		TokenUsage: jsontext.Value(`{"input_tokens":1000,"output_tokens":500}`),
 	})
 	// Ineligible: a synthetic-model message carrying real token_usage.
-	// usageMessageEligibility drops m.model == '<synthetic>', so these
+	// UsageMessageEligibility drops m.model == '<synthetic>', so these
 	// tokens must NOT leak into the day totals even though the blob is
 	// non-empty.
 	insertMessages(t, d, Message{
@@ -1817,7 +1817,7 @@ func forceReaderVarLimit(t *testing.T, d *DB, limit int) {
 // under that limit.
 func forceReaderLimit(t *testing.T, d *DB, category, limit int) {
 	t.Helper()
-	reader := d.rawReader()
+	reader := d.RawReader()
 	reader.SetMaxOpenConns(1)
 	reader.SetMaxIdleConns(1)
 	conn, err := reader.Conn(t.Context())
@@ -1837,7 +1837,7 @@ func forceReaderLimit(t *testing.T, d *DB, category, limit int) {
 // SQLite 999-variable limit on the reader pool, then builds a report whose
 // candidate set exceeds it. The usage fetch binds each id chunk twice (the
 // message-where and usage-event-where subqueries) plus two time bounds, so a
-// generic maxSQLVars chunk would emit 2*maxSQLVars+2 = 1002 variables and fail
+// generic MaxSQLVars chunk would emit 2*MaxSQLVars+2 = 1002 variables and fail
 // on such builds. The fetch must instead chunk small enough to stay within the
 // limit while still aggregating usage across every chunk.
 func TestGetActivityReport_ManySessionsWithinSQLiteVarLimit(t *testing.T) {

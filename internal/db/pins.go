@@ -56,7 +56,7 @@ func scanPinnedRowWithContent(rs rowScanner) (PinnedMessage, error) {
 func (db *DB) PinMessage(ctx context.Context,
 	sessionID string, messageID int64, note *string,
 ) (int64, error) {
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		// A usage archive stores no free text, and a note is free text.
 		note = nil
 	}

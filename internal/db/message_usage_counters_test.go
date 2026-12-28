@@ -156,7 +156,7 @@ func TestMessageUsageCounterFillResumesByCursor(t *testing.T) {
  CREATE TABLE counter_updates(id INTEGER);
  CREATE TRIGGER count_counter_updates AFTER UPDATE ON messages BEGIN INSERT INTO counter_updates VALUES(new.id); END;`)
 	require.NoError(t, err)
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return SetUsageCounterFillVersion(t.Context(), tx, true) }))
 	_, err = w.Exec(t.Context(), `CREATE TRIGGER abort_counter_update BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'test rollback'); END`)
 	require.NoError(t, err)
 	_, err = fillMessageUsageCounterBatch(t.Context(), w)
@@ -217,7 +217,7 @@ func TestSearchRepairPrecedesUsageCounterFill(t *testing.T) {
 	_, err := d.Writer().Exec(t.Context(), `INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0);
  CREATE TRIGGER abort_counter_fill BEFORE UPDATE ON messages BEGIN SELECT RAISE(ABORT, 'fill failed'); END;`)
 	require.NoError(t, err)
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return SetUsageCounterFillVersion(t.Context(), tx, true) }))
 	d.messageFTSRepairPending.Store(true)
 	err = d.RepairMessageFTS(t.Context())
 	require.ErrorContains(t, err, "filling message usage counters")
@@ -241,7 +241,7 @@ func TestUsageCounterFillAfterArchiveSwap(t *testing.T) {
 	insertMessages(t, next, m)
 	_, err = next.Writer().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 	require.NoError(t, err)
-	require.NoError(t, next.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
+	require.NoError(t, next.Update(t.Context(), func(tx *sql.Tx) error { return SetUsageCounterFillVersion(t.Context(), tx, true) }))
 	require.NoError(t, next.Close())
 	require.NoError(t, d.CloseConnections(t.Context()))
 	require.NoError(t, os.Rename(replacement, path))
@@ -254,60 +254,6 @@ func TestUsageCounterFillAfterArchiveSwap(t *testing.T) {
 	var version int
 	require.NoError(t, d.Reader().QueryRow(t.Context(), `PRAGMA user_version`).Scan(&version))
 	assert.False(t, isUsageCounterFillVersion(version))
-}
-
-func TestUsageCounterReadsMatchWhilePending(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "s", "proj", func(s *Session) {
-		s.Agent = "claude"
-		s.StartedAt = Ptr("2026-06-16T10:00:00Z")
-		s.EndedAt = Ptr("2026-06-16T10:02:00Z")
-		s.UserMessageCount = 1
-	})
-	first := asstMsg("s", 0, "first")
-	first.Timestamp = "2026-06-16T10:00:30Z"
-	first.Model = "claude-sonnet-4-20250514"
-	first.ClaudeMessageID, first.ClaudeRequestID = "message", "request"
-	first.TokenUsage = jsontext.Value(`{"input_tokens":20,"output_tokens":12,"server_tool_use":{"web_search_requests":2}}`)
-	second := asstMsg("s", 1, "second")
-	second.Timestamp = "2026-06-16T10:01:00Z"
-	second.Model = first.Model
-	second.ClaudeMessageID, second.ClaudeRequestID = first.ClaudeMessageID, first.ClaudeRequestID
-	second.TokenUsage = jsontext.Value(`{"output_tokens":7,"server_tool_use":{"web_search_requests":3}}`)
-	insertMessages(t, d, first, second)
-	wantLegacy, err := d.getDailyUsageLegacy(t.Context(), UsageFilter{})
-	require.NoError(t, err)
-	_, err = d.Writer().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0, usage_web_search_requests=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
-	require.NoError(t, err)
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
-	date := time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC)
-	capture := func() (any, any, any, any, any) {
-		all, err := d.getDailyUsageUncached(t.Context(), UsageFilter{})
-		require.NoError(t, err)
-		bounded, err := d.getDailyUsageUncached(t.Context(), UsageFilter{From: "2026-06-16", To: "2026-06-16"})
-		require.NoError(t, err)
-		rows, err := d.GetSessionUsageRows(t.Context(), []string{"s"})
-		require.NoError(t, err)
-		report, err := d.BuildActivityReportArtifacts(t.Context(), AnalyticsFilter{Timezone: "UTC"}, dayQuery(t, "2026-06-16", "UTC"), nil)
-		require.NoError(t, err)
-		day, err := d.ExportReportingDay(t.Context(), ReportingExportOptions{Date: date, Now: date.Add(48 * time.Hour)})
-		require.NoError(t, err)
-		return all, bounded, rows, report, day
-	}
-	a, b, c, report, day := capture()
-	assert.Equal(t, 12, a.(DailyUsageResult).Totals.OutputTokens)
-	legacy, err := d.getDailyUsageLegacy(t.Context(), UsageFilter{})
-	require.NoError(t, err)
-	assert.Equal(t, 12, legacy.Totals.OutputTokens)
-	assert.Equal(t, wantLegacy.Totals.TotalCost, legacy.Totals.TotalCost)
-	require.NoError(t, d.RepairMessageFTS(t.Context()))
-	a2, b2, c2, report2, day2 := capture()
-	assert.Equal(t, a, a2)
-	assert.Equal(t, b, b2)
-	assert.Equal(t, c, c2)
-	assert.Equal(t, report, report2)
-	assert.Equal(t, day, day2)
 }
 
 func TestUsageCounterFillRejectsFutureVersionCollision(t *testing.T) {
@@ -337,7 +283,7 @@ func TestUsageCounterFillYieldsToUsage(t *testing.T) {
 		insertMessages(t, d, m)
 		_, err := d.Writer().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 		require.NoError(t, err)
-		require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
+		require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return SetUsageCounterFillVersion(t.Context(), tx, true) }))
 		started, release := make(chan struct{}, 1), make(chan struct{})
 		d.SetUsageWindowPrepareForTest(func(ctx context.Context) {
 			select {
@@ -350,7 +296,7 @@ func TestUsageCounterFillYieldsToUsage(t *testing.T) {
 			}
 		})
 		usageDone := make(chan error, 1)
-		go func() { _, err := d.getDailyUsageUncached(t.Context(), UsageFilter{}); usageDone <- err }()
+		go func() { _, err := d.GetDailyUsageUncached(t.Context(), UsageFilter{}); usageDone <- err }()
 		select {
 		case <-started:
 		case <-time.After(5 * time.Second):
@@ -397,16 +343,16 @@ func TestUsageCounterFillYieldsToDailyUsageAssembly(t *testing.T) {
 	insertMessages(t, d, m)
 	_, err := d.Writer().Exec(t.Context(), `UPDATE messages SET usage_output_tokens=0; INSERT INTO stats(key, value) VALUES('usage_counter_fill_cursor', 0)`)
 	require.NoError(t, err)
-	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return setUsageCounterFillVersion(t.Context(), tx, true) }))
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error { return SetUsageCounterFillVersion(t.Context(), tx, true) }))
 	started, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
 	var armed atomic.Bool
-	d.usageCache.usageWindowObserver.afterRead = func(bool) { armed.Store(true) }
-	d.rawReader().SetMaxOpenConns(2)
-	conn1, err := d.rawReader().Conn(t.Context())
+	d.UsageCache.usageWindowObserver.afterRead = func(bool) { armed.Store(true) }
+	d.RawReader().SetMaxOpenConns(2)
+	conn1, err := d.RawReader().Conn(t.Context())
 	require.NoError(t, err)
-	conn2, err := d.rawReader().Conn(t.Context())
+	conn2, err := d.RawReader().Conn(t.Context())
 	require.NoError(t, err)
 	for _, conn := range []*sql.Conn{conn1, conn2} {
 		require.NoError(t, conn.Raw(func(raw any) error {

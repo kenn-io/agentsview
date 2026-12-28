@@ -19,7 +19,7 @@ type usageDailyFactsBucket struct {
 }
 
 type usageDailyFactsSessionCost struct {
-	estimated     map[usageCostAllocationKey]money.Money
+	estimated     map[UsageCostAllocationKey]money.Money
 	authoritative *money.Money
 }
 
@@ -32,7 +32,7 @@ func (db *DB) GetDailyUsage(
 	return db.keptDailyUsage(ctx, filter)
 }
 
-func (db *DB) getDailyUsageUncached(
+func (db *DB) GetDailyUsageUncached(
 	ctx context.Context, filter UsageFilter,
 ) (DailyUsageResult, error) {
 	defer db.holdUsageRollup()()
@@ -89,7 +89,7 @@ func (db *DB) assembleDailyUsageFacts(
 	ctx context.Context, filter UsageFilter, facts usageFactsResult,
 	resolver *export.PricingResolver,
 ) (DailyUsageResult, error) {
-	accum := make(map[usageCostAllocationKey]*usageDailyFactsBucket)
+	accum := make(map[UsageCostAllocationKey]*usageDailyFactsBucket)
 	unpriced := UnpricedUsage{}
 	sessionCosts := make(map[string]usageDailyFactsSessionCost)
 	projectLabels := make(map[string]struct{})
@@ -97,10 +97,10 @@ func (db *DB) assembleDailyUsageFacts(
 	var totalSavings money.Money
 
 	for _, group := range facts.Groups {
-		key := usageCostAllocationKey{
-			date: group.Date, project: group.Project, agent: group.Agent,
-			machine: group.Machine, model: group.Model,
-			providerID: group.ProviderID,
+		key := UsageCostAllocationKey{
+			Date: group.Date, Project: group.Project, Agent: group.Agent,
+			Machine: group.Machine, Model: group.Model,
+			ProviderID: group.ProviderID,
 		}
 		// Cursor groups carry no session, so they have no branch to attribute.
 		if filter.BranchBreakdowns && group.SessionID != "" {
@@ -120,7 +120,7 @@ func (db *DB) assembleDailyUsageFacts(
 		groupCost := money.Money{Microdollars: group.CostMicrodollars}
 		session := sessionCosts[group.SessionID]
 		if session.estimated == nil {
-			session.estimated = make(map[usageCostAllocationKey]money.Money)
+			session.estimated = make(map[UsageCostAllocationKey]money.Money)
 		}
 		var addErr error
 		session.estimated[key], addErr = money.Add(session.estimated[key], groupCost)
@@ -148,7 +148,7 @@ func (db *DB) assembleDailyUsageFacts(
 			return DailyUsageResult{}, fmt.Errorf("recording daily usage pricing: %w", err)
 		}
 		if missing && group.hasTokens() {
-			facts.PairwiseEvidence.AddUnpriced(unpriced, group.SessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
+			facts.PairwiseEvidence.AddUnpriced(unpriced, group.SessionID, key.Date, key.Model, key.Project, key.Agent, key.gitBranch, key.branchAttributed)
 		}
 	}
 
@@ -162,7 +162,7 @@ func (db *DB) assembleDailyUsageFacts(
 		costs := session.estimated
 		if session.authoritative != nil {
 			delete(unpriced, sessionID)
-			costs = allocateUsageCostByKey(*session.authoritative, session.estimated)
+			costs = AllocateUsageCostByKey(*session.authoritative, session.estimated)
 			resolver.RecordUnattributedReported()
 		}
 		for key, cost := range costs {
@@ -187,7 +187,7 @@ func (db *DB) assembleDailyUsageFacts(
 	totals.CopilotUnpricedModels = unpriced.CreditModels()
 	totals.CacheSavings = totalSavings
 	for key, bucket := range accum {
-		totals.CopilotAICredits += AICreditsFromCost(key.agent, bucket.cost)
+		totals.CopilotAICredits += AICreditsFromCost(key.Agent, bucket.cost)
 	}
 
 	var sessionCounts UsageSessionCounts
@@ -222,13 +222,13 @@ func (db *DB) assembleDailyUsageFacts(
 		for key, bucket := range accum {
 			t := UsageTotals{InputTokens: bucket.input, OutputTokens: bucket.output, CacheCreationTokens: bucket.cacheWrite, CacheReadTokens: bucket.cacheRead}
 			t.TotalCost = bucket.cost
-			sides.AddBucket(key.model, key.project, t)
+			sides.AddBucket(key.Model, key.Project, t)
 		}
 		for _, id := range sessionIDs {
 			for key, cost := range sessionCosts[id].estimated {
-				sides.AddEstimate(key.model, cost)
+				sides.AddEstimate(key.Model, cost)
 				if id != usageDayTotalsSessionID && id != usageRollupCursorSessionID {
-					facts.SideMemberships = append(facts.SideMemberships, usageSideMembership{id, key.model, key.project})
+					facts.SideMemberships = append(facts.SideMemberships, usageSideMembership{id, key.Model, key.Project})
 				}
 			}
 		}
@@ -270,7 +270,7 @@ func recordUsageFactsPricing(
 }
 
 func buildDailyUsageFactsEntries(
-	accum map[usageCostAllocationKey]*usageDailyFactsBucket,
+	accum map[UsageCostAllocationKey]*usageDailyFactsBucket,
 	breakdowns, branchBreakdowns bool,
 ) ([]DailyUsageEntry, UsageTotals, error) {
 	type dayFacts struct {
@@ -280,7 +280,7 @@ func buildDailyUsageFactsEntries(
 	anyBreakdowns := breakdowns || branchBreakdowns
 	days := make(map[string]*dayFacts)
 	for key, bucket := range accum {
-		day := days[key.date]
+		day := days[key.Date]
 		if day == nil {
 			day = &dayFacts{models: make(map[string]usageDailyFactsBucket)}
 			if anyBreakdowns {
@@ -289,30 +289,30 @@ func buildDailyUsageFactsEntries(
 				day.machines = make(map[string]usageDailyFactsBucket)
 				day.branches = make(map[usageDailyBranchKey]usageDailyFactsBucket)
 			}
-			days[key.date] = day
+			days[key.Date] = day
 		}
 		var err error
-		day.models[key.model], err = addUsageDailyFactsBucket(day.models[key.model], *bucket)
+		day.models[key.Model], err = addUsageDailyFactsBucket(day.models[key.Model], *bucket)
 		if err != nil {
 			return nil, UsageTotals{}, err
 		}
 		if breakdowns {
-			day.projects[key.project], err = addUsageDailyFactsBucket(
-				day.projects[key.project], *bucket)
+			day.projects[key.Project], err = addUsageDailyFactsBucket(
+				day.projects[key.Project], *bucket)
 			if err == nil {
-				day.agents[key.agent], err = addUsageDailyFactsBucket(
-					day.agents[key.agent], *bucket)
+				day.agents[key.Agent], err = addUsageDailyFactsBucket(
+					day.agents[key.Agent], *bucket)
 			}
 			if err == nil {
-				day.machines[key.machine], err = addUsageDailyFactsBucket(
-					day.machines[key.machine], *bucket)
+				day.machines[key.Machine], err = addUsageDailyFactsBucket(
+					day.machines[key.Machine], *bucket)
 			}
 			if err != nil {
 				return nil, UsageTotals{}, err
 			}
 		}
 		if branchBreakdowns && key.branchAttributed {
-			branch := usageDailyBranchKey{project: key.project, branch: key.gitBranch}
+			branch := usageDailyBranchKey{project: key.Project, branch: key.gitBranch}
 			day.branches[branch], err = addUsageDailyFactsBucket(
 				day.branches[branch], *bucket)
 			if err != nil {

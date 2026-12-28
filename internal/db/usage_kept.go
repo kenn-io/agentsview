@@ -28,7 +28,7 @@ func (db *DB) dailyUsageVersion(ctx context.Context) string {
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), '0'),
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), '0'),
 		COALESCE((SELECT MAX(id) FROM cursor_usage_events), 0)`,
-		archiveMetadataDatabaseIDKey, archiveMetadataUsageChangeRevisionKey,
+		ArchiveMetadataDatabaseIDKey, ArchiveMetadataUsageChangeRevisionKey,
 		archiveMetadataProjectIdentityRevisionKey,
 	).Scan(&id, &usage, &project, &cursor)
 	if err != nil || strings.TrimSpace(id) == "" || cursor < 0 {
@@ -53,7 +53,7 @@ func (db *DB) keptDailyUsage(ctx context.Context, filter UsageFilter) (DailyUsag
 		return DailyUsageResult{}, err
 	}
 	if version == "" {
-		return db.getDailyUsageUncached(ctx, filter)
+		return db.GetDailyUsageUncached(ctx, filter)
 	}
 	// Reads.Do cannot guard the put by version, carry the request's window
 	// memo into a flight, or bypass flights for progress streams.
@@ -64,7 +64,7 @@ func (db *DB) keptDailyUsage(ctx context.Context, filter UsageFilter) (DailyUsag
 		full.PairwiseSides = filter.PairwiseSides || filter.Breakdowns
 		build := func(ctx context.Context) (DailyUsageResult, error) {
 			ctx = context.WithValue(ctx, usageWindowVersionKey{}, version)
-			result, err := db.getDailyUsageUncached(ctx, full)
+			result, err := db.GetDailyUsageUncached(ctx, full)
 			if err != nil {
 				return DailyUsageResult{}, err
 			}

@@ -254,7 +254,7 @@ func sessionsInWindowWhere(f StatsFilter, from, to time.Time, includeSubagents b
 	// the two paths can't drift.
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
 	if to.Sub(from) > analyticsDateIndexMaxWindow {
-		// Keep the same wide-window scan plan as buildWhereWithDate.
+		// Keep the same wide-window scan plan as BuildWhereWithDate.
 		dateCol = "+" + dateCol
 	}
 	window, args := statsWindowSQL(dateCol, from, to)
@@ -1106,14 +1106,14 @@ func collectClaudeSessionIDs(rows []sessionStatsRow) []string {
 	return out
 }
 
-func accumulateStatsUsage(rows []usageScanRow, ids []string, facts sessionStatsFactsByID, resolver *export.PricingResolver, memo *usageRateMemo) error {
+func accumulateStatsUsage(rows []usageScanRow, ids []string, facts sessionStatsFactsByID, resolver *export.PricingResolver, memo *UsageRateMemo) error {
 	bills := map[string]*money.Money{}
 	seen := make(map[activity.UsageDedupToken]struct{})
-	err := forEachUsageCreditInRows(rows, ids, resolver, memo, func(c sessionUsageCredit) error {
+	err := forEachUsageCreditInRows(rows, ids, resolver, memo, func(c SessionUsageCredit) error {
 		if len(ids) > 1 && !activity.KeepSessionUsageRow(seen, c.row.UsageIdentity()) {
 			return nil
 		}
-		f := facts.session(c.owner)
+		f := facts.session(c.Owner)
 		if c.outputTokens != 0 {
 			f.models[c.row.model] += int64(c.outputTokens)
 		}
@@ -1126,7 +1126,7 @@ func accumulateStatsUsage(rows []usageScanRow, ids []string, facts sessionStatsF
 		totals.cacheCreateT += int64(c.cacheCreationInputTokens)
 		totals.cacheReadT += int64(c.cacheReadInputTokens)
 		if c.authoritative != nil {
-			bills[c.owner] = c.authoritative
+			bills[c.Owner] = c.authoritative
 		}
 		var err error
 		totals.dollarsSpent, err = money.Add(totals.dollarsSpent, c.cost)
@@ -1508,10 +1508,10 @@ func (db *DB) computeOutcomeStats(
 	// rollback window closes, so writerClosed remains the authority even when the
 	// snapshot is non-nil. Fall back to the read-only cache while either barrier
 	// is active so analytics never persists git stats that a rollback can discard.
-	if writer := db.rawWriter(); !db.ReadOnly() && !db.WriterClosed() && writer != nil {
+	if writer := db.RawWriter(); !db.ReadOnly() && !db.WriterClosed() && writer != nil {
 		cache = git.NewCache(writer)
 	} else {
-		cache = git.NewReadOnlyCache(db.rawReader())
+		cache = git.NewReadOnlyCache(db.RawReader())
 	}
 	out := &StatsOutcomeStats{}
 	contributed := false

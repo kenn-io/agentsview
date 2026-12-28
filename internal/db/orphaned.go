@@ -338,7 +338,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 	if err := reconcileTranscriptRevisionsTx(ctx, tx); err != nil {
 		return nil, fmt.Errorf("reconciling transcript revisions: %w", err)
 	}
-	if err := reconcileConversationResyncTx(ctx, tx, d.usageOnlyStorage()); err != nil {
+	if err := reconcileConversationResyncTx(ctx, tx, d.UsageOnlyStorage()); err != nil {
 		return nil, fmt.Errorf("reconciling conversation identities: %w", err)
 	}
 	if count > 0 {
@@ -368,7 +368,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 		); err != nil {
 			return nil, fmt.Errorf("projecting orphaned data: %w", err)
 		}
-		if !d.usageOnlyStorage() {
+		if !d.UsageOnlyStorage() {
 			for _, id := range ids {
 				if err := refreshSessionPromptPRLinksTx(ctx, tx, id); err != nil {
 					return nil, fmt.Errorf("refreshing orphaned prompt PR links: %w", err)
@@ -379,7 +379,7 @@ func (d *DB) CopyOrphanedDataFromExcluding(
 			return nil, err
 		}
 	}
-	if err := copyResyncFrustrationMarkers(ctx, tx, d.usageOnlyStorage()); err != nil {
+	if err := copyResyncFrustrationMarkers(ctx, tx, d.UsageOnlyStorage()); err != nil {
 		return nil, fmt.Errorf("copying frustration markers: %w", err)
 	}
 	if err := retainConversationTombstonesTx(ctx, tx); err != nil {
@@ -543,7 +543,7 @@ func (d *DB) CopyTrashedDataFrom(ctx context.Context, sourcePath string) ([]stri
 	); err != nil {
 		return nil, fmt.Errorf("projecting trashed data: %w", err)
 	}
-	if !d.usageOnlyStorage() {
+	if !d.UsageOnlyStorage() {
 		for _, id := range ids {
 			if err := refreshSessionPromptPRLinksTx(ctx, tx, id); err != nil {
 				return nil, fmt.Errorf("refreshing trashed prompt PR links: %w", err)
@@ -1574,7 +1574,7 @@ func (d *DB) CopySessionMetadataFrom(
 	// RenameSession (user action) or a pre-feature import — the latter being
 	// acceptable to treat as a user rename since there is no lossless heuristic
 	// to separate them without name_source.
-	if hasDisplayName && !d.usageOnlyStorage() {
+	if hasDisplayName && !d.UsageOnlyStorage() {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE main.sessions
 			SET display_name = old_s.display_name
@@ -2226,7 +2226,7 @@ func (d *DB) CopySessionMetadataFrom(
 		}
 	}
 
-	if d.usageOnlyStorage() {
+	if d.UsageOnlyStorage() {
 		// Pin notes are free text, which a usage archive does not store.
 		if _, err := tx.ExecContext(ctx,
 			"UPDATE main.pinned_messages SET note = NULL",
@@ -2237,7 +2237,7 @@ func (d *DB) CopySessionMetadataFrom(
 	if err := restoreBranchPushLinksTx(ctx, tx); err != nil {
 		return err
 	}
-	if err := copyRepositoryTouchEvidence(ctx, tx, d.usageOnlyStorage()); err != nil {
+	if err := copyRepositoryTouchEvidence(ctx, tx, d.UsageOnlyStorage()); err != nil {
 		return fmt.Errorf("copying repository touches: %w", err)
 	}
 	if sourceVersion >= projectIdentitySourceSnapshotDataVersion &&

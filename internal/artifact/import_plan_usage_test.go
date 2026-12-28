@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -173,7 +174,7 @@ func TestArtifactImportReportsCodexCloudChatUnderAccount(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, archive := range []*archivedb.DB{source, destination} {
-		day, err := archive.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+		day, err := archive.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{
 			Date:          time.Date(2026, 6, 14, 0, 0, 0, 0, time.UTC),
 			Now:           time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC),
 			SchemaVersion: 7,
@@ -220,7 +221,7 @@ func exportCodexCloudCopies(t *testing.T, source, destination *archivedb.DB) exp
 	recordAllImportEntries(t, coordinator, store, contractOrigin)
 	_, err = coordinator.Finalize(t.Context())
 	require.NoError(t, err)
-	day, err := destination.ExportReportingDay(t.Context(), db.ReportingExportOptions{
+	day, err := destination.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{
 		Date:          time.Date(2026, 6, 14, 0, 0, 0, 0, time.UTC),
 		Now:           time.Date(2026, 6, 16, 0, 0, 0, 0, time.UTC),
 		SchemaVersion: 7,

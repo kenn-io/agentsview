@@ -220,7 +220,7 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 	if active, err := conversationExportActiveTx(contextTransaction{ctx: ctx, tx: tx}); err != nil {
 		return false, err
 	} else if active {
-		if err := drainPendingConversationVisibleBackfillTx(ctx, tx, db.usageOnlyStorage()); err != nil {
+		if err := drainPendingConversationVisibleBackfillTx(ctx, tx, db.UsageOnlyStorage()); err != nil {
 			return false, err
 		}
 		return false, tx.Commit()
@@ -228,7 +228,7 @@ func (db *DB) EnsureConversationExportInitialized(ctx context.Context) (bool, er
 	if db.conversationTestHook != nil {
 		db.conversationTestHook()
 	}
-	if err := initializeConversationExportTx(ctx, tx, db.usageOnlyStorage()); err != nil {
+	if err := initializeConversationExportTx(ctx, tx, db.UsageOnlyStorage()); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()

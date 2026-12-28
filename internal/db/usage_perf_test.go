@@ -27,15 +27,15 @@ func BenchmarkRealDBUsagePayload(b *testing.B) {
 	if path == "" {
 		b.Skip("set REAL_DB to the sessions.db path to run")
 	}
-	reader, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
+	reader, err := sql.Open(SQLiteUsageDriverName, MakeDSN(path, true))
 	require.NoError(b, err, "open reader")
 	reader.SetMaxOpenConns(4)
 	defer reader.Close()
 	d := &DB{path: path}
 	d.reader.Store(reader)
-	d.usageCache = newUsageCacheManager(filepath.Join(b.TempDir(), "sessions.db"))
-	d.usageCache.attachArchive(d)
-	defer d.usageCache.Close()
+	d.UsageCache = newUsageCacheManager(filepath.Join(b.TempDir(), "sessions.db"))
+	d.UsageCache.attachArchive(d)
+	defer d.UsageCache.Close()
 	ctx := b.Context()
 	tz := "America/New_York"
 
@@ -83,18 +83,18 @@ func BenchmarkRealDBUsagePerf(b *testing.B) {
 		b.Skip("set REAL_DB to the sessions.db path to run")
 	}
 
-	// makeDSN(path, true) sets mode=ro: this connection cannot write.
+	// MakeDSN(path, true) sets mode=ro: this connection cannot write.
 	// No Open(), so no migrations / drops touch the archive.
-	reader, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
+	reader, err := sql.Open(SQLiteUsageDriverName, MakeDSN(path, true))
 	require.NoError(b, err, "open reader")
 	reader.SetMaxOpenConns(4) // matches production reader pool
 	defer reader.Close()
 
 	d := &DB{path: path}
 	d.reader.Store(reader)
-	d.usageCache = newUsageCacheManager(filepath.Join(b.TempDir(), "sessions.db"))
-	d.usageCache.attachArchive(d)
-	defer d.usageCache.Close()
+	d.UsageCache = newUsageCacheManager(filepath.Join(b.TempDir(), "sessions.db"))
+	d.UsageCache.attachArchive(d)
+	defer d.UsageCache.Close()
 	ctx := b.Context()
 	tz := "America/New_York"
 
@@ -234,17 +234,17 @@ func BenchmarkRealDBUsageRollupOracle(b *testing.B) {
 	if path == "" {
 		b.Skip("set REAL_DB to a protected sessions.db clone")
 	}
-	reader, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
+	reader, err := sql.Open(SQLiteUsageDriverName, MakeDSN(path, true))
 	require.NoError(b, err, "open protected reader")
 	reader.SetMaxOpenConns(4)
 	b.Cleanup(func() { require.NoError(b, reader.Close()) })
 
 	database := &DB{path: path}
 	database.reader.Store(reader)
-	database.usageCache = newUsageCacheManager(
+	database.UsageCache = newUsageCacheManager(
 		filepath.Join(b.TempDir(), "sessions.db"))
-	database.usageCache.attachArchive(database)
-	b.Cleanup(func() { require.NoError(b, database.usageCache.Close()) })
+	database.UsageCache.attachArchive(database)
+	b.Cleanup(func() { require.NoError(b, database.UsageCache.Close()) })
 
 	now := time.Now()
 	filters := []struct {
@@ -279,18 +279,18 @@ func BenchmarkRealDBUsageRollupOracle(b *testing.B) {
 				discoveryElapsed := time.Since(discoveryStart)
 
 				legacyStart := time.Now()
-				legacy, legacyErr := database.getDailyUsageLegacy(ctx, tc.filter)
+				legacy, legacyErr := database.GetDailyUsageLegacy(ctx, tc.filter)
 				require.NoError(b, legacyErr, "legacy usage")
 				legacyElapsed := time.Since(legacyStart)
 
-				cache, cacheErr := database.usageCache.Generation(
+				cache, cacheErr := database.UsageCache.Generation(
 					ctx, snapshot.DatabaseID)
 				require.NoError(b, cacheErr, "open usage cache")
 				clearUsageFactsBenchmarkCache(b, cache)
 				var before, after runtime.MemStats
 				runtime.ReadMemStats(&before)
 				coldStart := time.Now()
-				rollup, rollupErr := database.getDailyUsageUncached(ctx, tc.filter)
+				rollup, rollupErr := database.GetDailyUsageUncached(ctx, tc.filter)
 				require.NoError(b, rollupErr, "rollup usage")
 				coldElapsed := time.Since(coldStart)
 				runtime.ReadMemStats(&after)
@@ -303,7 +303,7 @@ func BenchmarkRealDBUsageRollupOracle(b *testing.B) {
 					"rollup and legacy results must be byte-equivalent")
 
 				warmStart := time.Now()
-				warm, warmErr := database.getDailyUsageUncached(ctx, tc.filter)
+				warm, warmErr := database.GetDailyUsageUncached(ctx, tc.filter)
 				require.NoError(b, warmErr, "warm rollup usage")
 				warmElapsed := time.Since(warmStart)
 				warmJSON, marshalErr := json.Marshal(warm)

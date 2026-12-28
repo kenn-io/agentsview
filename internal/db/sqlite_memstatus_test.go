@@ -16,7 +16,7 @@ func TestSQLiteMemoryStatisticsAreOff(t *testing.T) {
 	// An open archive holds page cache and compiled statements, so SQLite
 	// reports a nonzero total here whenever it still counts allocations.
 	var sessions int
-	require.NoError(t, d.rawWriter().QueryRowContext(
+	require.NoError(t, d.RawWriter().QueryRowContext(
 		t.Context(), "SELECT count(*) FROM sessions",
 	).Scan(&sessions))
 

@@ -138,7 +138,7 @@ func TestAnalyticsMetadataIndexLifecycle(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, reader.Close()) })
 
-			chunk := make([]string, maxSQLVars)
+			chunk := make([]string, MaxSQLVars)
 			for i := range chunk {
 				chunk[i] = fmt.Sprintf("s-%d", i)
 			}

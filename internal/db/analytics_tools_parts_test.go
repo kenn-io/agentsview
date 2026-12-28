@@ -40,7 +40,7 @@ func TestToolsAndSignalsSkipBusyWriter(t *testing.T) {
 				d.Mu.Lock()
 				release = d.Mu.Unlock
 			} else {
-				conn, err := d.rawWriter().Conn(ctx)
+				conn, err := d.RawWriter().Conn(ctx)
 				require.NoError(t, err)
 				release = func() { _ = conn.Close() }
 			}

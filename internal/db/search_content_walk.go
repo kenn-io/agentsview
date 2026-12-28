@@ -108,7 +108,7 @@ const (
 
 // contentSessions incrementally lists a scope within the caller's snapshot.
 type contentSessions struct {
-	q                    sessionExportQuerier
+	q                    SessionExportQuerier
 	where                string
 	args                 []any
 	items                []contentSession
@@ -118,7 +118,7 @@ type contentSessions struct {
 	lastJD               float64
 }
 
-func newContentSessions(ctx context.Context, q sessionExportQuerier, f ContentSearchFilter) (*contentSessions, error) {
+func newContentSessions(ctx context.Context, q SessionExportQuerier, f ContentSearchFilter) (*contentSessions, error) {
 	where, args := contentScopeWhere(f)
 	s := &contentSessions{q: q, where: where, args: args, page: contentSessionPage, first: true}
 	wide := false

@@ -34,7 +34,7 @@ func TestArchiveFTSAndSessionSearchWaitForCapacity(t *testing.T) {
 				searcher = &fakeVectorSearcher{hits: []VectorHit{{SessionID: "s1"}}}
 				d.SetVectorSearcher(searcher)
 				recorder = &readinessConnector{
-					dsn: makeDSN(d.Path(), true),
+					dsn: MakeDSN(d.Path(), true),
 					match: func(string, []driver.NamedValue) bool {
 						return searcher.calls > 0
 					},

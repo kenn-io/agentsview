@@ -177,7 +177,7 @@ func (db *DB) walMaintenanceTick(ctx context.Context, diag *walDiagnostics) {
 		}
 	}
 
-	if reader := db.rawReader(); reader != nil {
+	if reader := db.RawReader(); reader != nil {
 		current := reader.Stats()
 		waits, waited := readerPoolWaitDelta(diag.readerStats, current)
 		diag.readerStats = current

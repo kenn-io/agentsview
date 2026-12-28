@@ -176,7 +176,7 @@ func keepMachineList(parts []string, known map[string]bool) bool {
 // ResolveMachineFilterWithMetadata reuses labels and aliases already read for a catalog response.
 func ResolveMachineFilterWithMetadata(ctx context.Context, store MachineStore, machine string, labels, aliases map[string]string) (string, error) {
 	machine = strings.TrimSpace(machine)
-	parts := splitCSV(CanonicalMachineFilter(machine, aliases))
+	parts := SplitCSV(CanonicalMachineFilter(machine, aliases))
 	known := knownMachineIDs(labels, aliases)
 	// Confirm identities absent from metadata against retained session rows.
 	var unconfirmed []string

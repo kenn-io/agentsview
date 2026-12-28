@@ -162,11 +162,11 @@ func (db *DB) readConversationChurnState(ctx context.Context) (state conversatio
 		return
 	}
 	defer func() { _ = tx.Rollback() }()
-	generation, err = sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
+	generation, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
 	if err != nil {
 		return
 	}
-	head, err = archiveJournalRevision(ctx, tx, conversationRevisionKey, "conversation publication")
+	head, err = ArchiveJournalRevision(ctx, tx, ConversationRevisionKey, "conversation publication")
 	if err != nil {
 		return
 	}

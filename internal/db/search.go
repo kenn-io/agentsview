@@ -524,7 +524,7 @@ func (db *DB) searchVersion(ctx context.Context, cjk bool) string {
 	err := db.Reader().QueryRowContext(ctx, `SELECT
 		(SELECT value FROM archive_metadata WHERE key = ?),
 		(SELECT value FROM archive_metadata WHERE key = 'search_history_token')`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	).Scan(&id, &token)
 	if err != nil || strings.TrimSpace(id) == "" || token == "" {
 		return ""

@@ -57,7 +57,7 @@ func TestFilterMatrixAnalytics(t *testing.T) {
 				{"blank-csv", AnalyticsFilter{Machine: " , ", Agent: " , ", Model: " , "}, base, []any{}},
 				{"project", AnalyticsFilter{Project: "team,tools"}, base + " AND (s.project = ? OR (s.project IN (?,?) AND NOT EXISTS (SELECT 1 FROM sessions WHERE project = ? AND deleted_at IS NULL)))", []any{"team,tools", "team", "tools", "team,tools"}},
 				{"branch", AnalyticsFilter{GitBranch: EncodeBranchFilterToken("team,tools", "topic")}, base + " AND (s.project = ? AND s.git_branch = ?)", []any{"team,tools", "topic"}},
-				{"empty-branch", AnalyticsFilter{GitBranch: EncodeBranchFilterToken("alpha", "") + branchListSep + EncodeBranchFilterToken("alpha", "unknown")}, base + " AND ((s.project = ? AND s.git_branch = ?) OR (s.project = ? AND s.git_branch = ?))", []any{"alpha", "", "alpha", "unknown"}},
+				{"empty-branch", AnalyticsFilter{GitBranch: EncodeBranchFilterToken("alpha", "") + BranchListSep + EncodeBranchFilterToken("alpha", "unknown")}, base + " AND ((s.project = ? AND s.git_branch = ?) OR (s.project = ? AND s.git_branch = ?))", []any{"alpha", "", "alpha", "unknown"}},
 				{"agent", AnalyticsFilter{Agent: "codex"}, base + " AND s.agent = ?", []any{"codex"}},
 				{"model", AnalyticsFilter{Model: " a, b "}, base + " AND " + model, []any{"a", "b"}},
 				{"minimum", AnalyticsFilter{MinUserMessages: 3}, base + " AND s.user_message_count >= ?", []any{3}},
@@ -86,7 +86,7 @@ func TestFilterMatrixAnalytics(t *testing.T) {
 				})
 			}
 			b := NewQueryBuilder(d.dialect, 2)
-			f := AnalyticsFilter{Machine: " laptop,server", Project: "team,tools", GitBranch: EncodeBranchFilterToken("team,tools", "main") + branchListSep + EncodeBranchFilterToken("other", "topic"), Agent: "codex,claude", Model: "model-a, model-b", MinUserMessages: 2, IncludeSubagents: true, IncludeForks: true, ExcludeOneShot: true, ActiveSince: "2026-06-01T00:00:00Z", Termination: "clean,awaiting_user"}
+			f := AnalyticsFilter{Machine: " laptop,server", Project: "team,tools", GitBranch: EncodeBranchFilterToken("team,tools", "main") + BranchListSep + EncodeBranchFilterToken("other", "topic"), Agent: "codex,claude", Model: "model-a, model-b", MinUserMessages: 2, IncludeSubagents: true, IncludeForks: true, ExcludeOneShot: true, ActiveSince: "2026-06-01T00:00:00Z", Termination: "clean,awaiting_user"}
 			dates := []string{"s.started_at >= " + b.Add("from"), "s.started_at <= " + b.Add("to")}
 			modelSQL := "EXISTS (SELECT 1 FROM messages m WHERE m.session_id = s.id AND m.model IN (?,?))"
 			term := "(s.termination_status = 'clean' OR s.termination_status = 'awaiting_user')"

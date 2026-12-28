@@ -463,7 +463,7 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 	if err != nil {
 		return err
 	}
-	if !db.usageOnlyStorage() {
+	if !db.UsageOnlyStorage() {
 		if err := queueRetainedPRLinkBackfillTx(ctx, tx); err != nil {
 			return err
 		}
@@ -515,7 +515,7 @@ func (db *DB) upgradePRLinksOptionsTx(ctx context.Context, tx *sql.Tx, deferBack
 			return fmt.Errorf("copying structured PR links: %w", err)
 		}
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		return nil
 	}
 	if version < promptPRLinksDataVersion {
@@ -663,7 +663,7 @@ func (db *DB) backfillPRLinksBatch(ctx context.Context) (bool, error) {
 		defer func() { _ = tx.Rollback() }()
 
 		// Step 1: derive prompt and tool-call PR links.
-		if !db.usageOnlyStorage() {
+		if !db.UsageOnlyStorage() {
 			// Lock before reading the cursor, as buildToolSubstringBatch does.
 			if _, err := tx.ExecContext(ctx, `UPDATE stats SET value = value WHERE key = ?`, prLinksBackfillStateKey); err != nil {
 				return false, err

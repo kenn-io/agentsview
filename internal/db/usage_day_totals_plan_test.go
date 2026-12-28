@@ -67,13 +67,13 @@ func TestUsageDayTotalsOwnerLookupSeeksDates(t *testing.T) {
 	seedJournaledUsage(t, database, "session")
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Project: "project"}
 	cache := warmJournaledUsage(t, database, filter)
-	original := cache.db
-	recorder := &usagePlanConnector{base: original.Driver(), dsn: makeDSN(cache.path, false)}
-	cache.db = sql.OpenDB(recorder)
-	cache.db.SetMaxOpenConns(1)
+	original := cache.DB
+	recorder := &usagePlanConnector{base: original.Driver(), dsn: MakeDSN(cache.path, false)}
+	cache.DB = sql.OpenDB(recorder)
+	cache.DB.SetMaxOpenConns(1)
 	defer func() {
-		require.NoError(t, cache.db.Close())
-		cache.db = original
+		require.NoError(t, cache.DB.Close())
+		cache.DB = original
 	}()
 	for _, bounds := range []struct{ from, to string }{
 		{"2026-08-10", "2026-08-10"},
@@ -88,7 +88,7 @@ func TestUsageDayTotalsOwnerLookupSeeksDates(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 100, got.Totals.InputTokens)
 			assert.Zero(t, recorder.dailyRollupOps, "Summary with no authoritative installs must skip reading usage_daily_rollups")
-			conn, err := cache.db.Conn(t.Context())
+			conn, err := cache.DB.Conn(t.Context())
 			require.NoError(t, err)
 			defer conn.Close()
 			require.Len(t, recorder.queries, 2, "Summary must execute authoritative and exception owner discovery")

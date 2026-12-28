@@ -5166,7 +5166,7 @@ func TestOpenRejectsArchiveWhoseFTSModuleIsUnavailable(t *testing.T) {
 	// a trigger fires ("no such module: fts5"). This process cannot drop
 	// its own fts5 module, so point the stored definition at a module
 	// name nothing registers; SQLite reports the same failure mode.
-	raw, err := sql.Open("sqlite3", makeDSN(path, false))
+	raw, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	for _, stmt := range []string{
 		"PRAGMA writable_schema=ON",
@@ -8600,7 +8600,7 @@ func TestOpenMigratesColumnsWithoutDrop(t *testing.T) {
 
 	// Create a database with the pre-branch schema: sessions
 	// table lacks display_name and deleted_at columns.
-	conn, err := sql.Open("sqlite3", makeDSN(path, false))
+	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
 	requireNoError(t, err, "opening legacy db")
 	conn.SetMaxOpenConns(1)
 
@@ -8729,7 +8729,7 @@ func TestOpenBackfillsLegacyTokenCoverageFlags(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy-token-flags.db")
 
-	conn, err := sql.Open("sqlite3", makeDSN(path, false))
+	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
 	requireNoError(t, err, "opening legacy db")
 	conn.SetMaxOpenConns(1)
 
@@ -10228,7 +10228,7 @@ func TestCopySessionMetadataScrubsProjectIdentityGitRemoteCredentials(t *testing
 
 	oldDB, err := Open(ctx, oldPath)
 	requireNoError(t, err, "open old")
-	_, err = oldDB.rawWriter().ExecContext(ctx, `
+	_, err = oldDB.RawWriter().ExecContext(ctx, `
 		INSERT INTO project_identity_observations (
 			project, machine, root_path, git_remote, git_remote_name,
 			worktree_name, worktree_root_path, observed_at,
@@ -10304,7 +10304,7 @@ func TestCopySessionMetadataKeepsIdentityRevisionMonotonic(t *testing.T) {
 	oldPath := filepath.Join(dir, "old.db")
 	oldDB, err := Open(ctx, oldPath)
 	requireNoError(t, err, "open old")
-	_, err = oldDB.rawWriter().ExecContext(ctx, `
+	_, err = oldDB.RawWriter().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, '1')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -10336,7 +10336,7 @@ func TestCopySessionMetadataKeepsWorktreeMappingRevisionMonotonic(t *testing.T) 
 	oldPath := filepath.Join(dir, "old.db")
 	oldDB, err := Open(ctx, oldPath)
 	requireNoError(t, err, "open old")
-	_, err = oldDB.rawWriter().ExecContext(ctx, `
+	_, err = oldDB.RawWriter().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, '1')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -10346,7 +10346,7 @@ func TestCopySessionMetadataKeepsWorktreeMappingRevisionMonotonic(t *testing.T) 
 	requireNoError(t, oldDB.Close(), "close old")
 
 	fresh := testDB(t)
-	_, err = fresh.rawWriter().ExecContext(ctx, `
+	_, err = fresh.RawWriter().ExecContext(ctx, `
 		INSERT INTO archive_metadata (key, value)
 		VALUES (?, '5')
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value`,

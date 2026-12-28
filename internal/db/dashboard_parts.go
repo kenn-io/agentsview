@@ -134,7 +134,7 @@ type dashboardPartsResult struct {
 func (db *DB) dashboardSessions(ctx context.Context, f AnalyticsFilter) ([]dashboardSession, map[string]string, error) {
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(s.started_at, ''), s.created_at)"
-	where, args := f.buildWhereWithDate(dateCol, true, "s.id")
+	where, args := f.BuildWhereWithDate(dateCol, true, "s.id")
 	rows, err := db.Reader().QueryContext(ctx, `SELECT s.id, `+dateCol+`, s.agent, s.message_count, s.transcript_revision || '|' || COALESCE(s.trends_generation, '') || '|' || s.message_count FROM sessions s WHERE `+where+` ORDER BY s.id`, args...)
 	if err != nil {
 		return nil, nil, err
@@ -163,7 +163,7 @@ func (db *DB) dashboardSessions(ctx context.Context, f AnalyticsFilter) ([]dashb
 }
 
 func (db *DB) dashboardParts(ctx context.Context, f AnalyticsFilter) ([]dashboardSession, map[string]kept.Part[dashboardPart], bool, error) {
-	if db.readOnly || db.usageOnlyStorage() || f.Model != "" || f.HasTimeFilter() || f.Timezone == "Local" || f.ActiveSince != "" || TerminationUsesTime(f.Termination) {
+	if db.readOnly || db.UsageOnlyStorage() || f.Model != "" || f.HasTimeFilter() || f.Timezone == "Local" || f.ActiveSince != "" || TerminationUsesTime(f.Termination) {
 		return nil, nil, false, nil
 	}
 	db.trendsPartsDisk()

@@ -42,11 +42,11 @@ func TestClearHostSourcesPreservesCachedUsage(t *testing.T) {
 	require.NoError(t, d.Reader().QueryRow(ctx, `SELECT file_mtime FROM sessions WHERE id='session'`).Scan(&mtime))
 	assert.False(t, mtime.Valid)
 	require.NoError(t, d.Close())
-	require.NoError(t, RelabelCopiedUsageRollups(ctx, usageCacheGenerationPath(path, usageCacheFormatVersion, id), path))
+	require.NoError(t, RelabelCopiedUsageRollups(ctx, UsageCacheGenerationPath(path, UsageCacheFormatVersion, id), path))
 	d, err = Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
-	cache, err := d.usageCache.Generation(ctx, id)
+	cache, err := d.UsageCache.Generation(ctx, id)
 	require.NoError(t, err)
 	var extracted []usageSourceVersion
 	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }

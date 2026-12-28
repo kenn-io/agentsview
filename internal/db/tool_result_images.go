@@ -635,7 +635,7 @@ func (db *DB) ProjectToolResultImages(messages []Message) ([]Message, ToolImageS
 
 // ProjectToolResultImagesWithPolicy applies the image policy to retained content.
 func (db *DB) ProjectToolResultImagesWithPolicy(messages []Message, policy config.ToolResultImages) ([]Message, ToolImageStats) {
-	if !db.usageOnlyStorage() {
+	if !db.UsageOnlyStorage() {
 		assetsDir := db.AssetsDir()
 		if policy == config.ToolResultImagesDrop {
 			assetsDir = ""

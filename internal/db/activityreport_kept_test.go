@@ -188,7 +188,7 @@ func TestActivityReportKeptManyFacts(t *testing.T) {
 	insertMessages(t, d, Message{SessionID: "past", Ordinal: 258, Role: "assistant", Content: "more", Timestamp: "2026-06-14T10:02:00Z", Model: "kept-model", TokenUsage: []byte(`{"output_tokens":17}`)})
 	after := keptActivityBuild(t, d, f, q, true)
 	assert.Equal(t, 773, after.Report.Totals.OutputTokens)
-	start, end := activityReportRangeBoundsUTC(q)
+	start, end := ActivityReportRangeBoundsUTC(q)
 	sessions, ids, err := d.activityReportSessions(t.Context(), f, start, end)
 	require.NoError(t, err)
 	raw := rawUsageActivityBackend{activityReportBackend{
@@ -582,7 +582,7 @@ func TestActivityReportKeptReadOnlyAndSwappedArchives(t *testing.T) {
 	keptActivitySession(t, next, "replacement", "project-a", "2026-06-14")
 	_, err = next.Writer().ExecContext(t.Context(), `
 		UPDATE archive_metadata SET value = ? WHERE key = ?`,
-		databaseID, archiveMetadataDatabaseIDKey)
+		databaseID, ArchiveMetadataDatabaseIDKey)
 	require.NoError(t, err)
 	nextVersion, nextRevision, err := next.activityKeptVersion(t.Context())
 	require.NoError(t, err)
@@ -619,11 +619,11 @@ func TestActivityOngoingUsageClock(t *testing.T) {
 	assert.Zero(t, empty.Report.Totals.OutputTokens)
 	id, err := d.GetDatabaseID(t.Context())
 	require.NoError(t, err)
-	cache, release, err := d.usageCache.acquireGeneration(t.Context(), id)
+	cache, release, err := d.UsageCache.acquireGeneration(t.Context(), id)
 	require.NoError(t, err)
 	defer release()
-	cache.db.SetMaxOpenConns(1)
-	conn, err := cache.db.Conn(t.Context())
+	cache.DB.SetMaxOpenConns(1)
+	conn, err := cache.DB.Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(func(op int, table, _, _ string) int {
@@ -643,7 +643,7 @@ func TestActivityOngoingUsageClock(t *testing.T) {
 	q.EffectiveEnd = time.Date(2026, 6, 14, 10, 1, 0, 0, time.UTC)
 	boundaryHit := keptActivityBuild(t, d, f, q, true)
 	assert.Zero(t, boundaryHit.Report.Totals.OutputTokens)
-	conn, err = cache.db.Conn(t.Context())
+	conn, err = cache.DB.Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {
 		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(nil)

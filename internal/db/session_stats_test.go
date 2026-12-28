@@ -100,7 +100,7 @@ func Test_loadSessionsInWindow_DateIndexWindow(t *testing.T) {
 
 	// Observe date evaluations on the actual loader query. An indexed empty
 	// window skips the old row; a scan evaluates its date predicate.
-	d.rawReader().SetMaxOpenConns(1)
+	d.RawReader().SetMaxOpenConns(1)
 	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	var evaluations int
@@ -313,7 +313,7 @@ func seedModelMessages(
 		m.OutputTokens = p.tokens
 		m.HasOutputTokens = true
 		// model_mix's eligibility filter (mirrors
-		// usageMessageEligibility) requires token_usage != ''. Stamp a
+		// UsageMessageEligibility) requires token_usage != ''. Stamp a
 		// minimal JSON blob so these fixtures qualify; the contents
 		// don't matter to model_mix, which sums output_tokens.
 		m.TokenUsage = jsontext.Value(
@@ -3033,7 +3033,7 @@ func TestGetSessionStatsReleasesBulkLaneBeforeOutcomeLookups(t *testing.T) {
 				id: "outcome-lane", agent: "claude", userMsgs: 5,
 				startedAt: hoursAgo(5), cwd: statsOutcomeRepo(t),
 			})
-			writer := d.rawWriter()
+			writer := d.RawWriter()
 			conn, err := writer.Conn(t.Context())
 			require.NoError(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -3057,7 +3057,7 @@ func TestGetSessionStatsReleasesBulkLaneBeforeOutcomeLookups(t *testing.T) {
 			require.Eventually(t, func() bool {
 				return writer.Stats().WaitCount > waits
 			}, 10*time.Second, 10*time.Millisecond)
-			assert.Zero(t, d.rawReader().Stats().InUse)
+			assert.Zero(t, d.RawReader().Stats().InUse)
 			for range bulkReadSlots {
 				release, err := d.AcquireBulkRead(ctx)
 				require.NoError(t, err)
@@ -3448,7 +3448,7 @@ func TestGetSessionStats_OutcomeStatsUnionsCheckouts(t *testing.T) {
 				assert.Equal(t, &StatsOutcomeStats{ReposActive: tc.active, Commits: 3, LOCAdded: 4, FilesChanged: 3}, stats.OutcomeStats)
 			}
 			var entries int
-			require.NoError(t, d.rawReader().QueryRowContext(t.Context(), "SELECT count(*) FROM git_cache").Scan(&entries))
+			require.NoError(t, d.RawReader().QueryRowContext(t.Context(), "SELECT count(*) FROM git_cache").Scan(&entries))
 			wantLogs := 2
 			if tc.linked {
 				wantLogs = 1
@@ -3597,7 +3597,7 @@ func TestAccumulateToolMixBindsEachSessionOnce(t *testing.T) {
 	}
 	forceReaderVarLimit(t, d, len(ids))
 
-	require.NoError(t, accumulateToolMix(t.Context(), d.rawReader(), facts, ids))
+	require.NoError(t, accumulateToolMix(t.Context(), d.RawReader(), facts, ids))
 	for _, id := range ids {
 		assert.Equal(t, 1, facts.session(id).tools["Read"], id)
 	}

@@ -139,7 +139,7 @@ func TestOpenReadOnlyReaderRefusesWritesAtSQLiteLevel(t *testing.T) {
 	path := createClosedTestDB(t, tempDBPath(t, "sessions.db"), nil)
 	readonly := openReadOnlyTestDB(t, path)
 
-	_, err := readonly.rawReader().ExecContext(t.Context(),
+	_, err := readonly.RawReader().ExecContext(t.Context(),
 		`INSERT INTO stats (key, value) VALUES ('ro_probe', 1)`)
 	require.Error(t, err,
 		"a read-only reader connection must refuse writes")
@@ -147,7 +147,7 @@ func TestOpenReadOnlyReaderRefusesWritesAtSQLiteLevel(t *testing.T) {
 		"the refusal must be SQLite's readonly-database error, got: %v", err)
 }
 
-// TestOpenPathWithSpecialCharacters pins makeDSN's path escaping: SQLite
+// TestOpenPathWithSpecialCharacters pins MakeDSN's path escaping: SQLite
 // percent-decodes file: URI paths and splits params at `?`, so a directory
 // name containing a space and a literal %-hex sequence ("%41") would, raw,
 // be decoded to a different path ("weArd dir") and fail to open. Both the
@@ -174,7 +174,7 @@ func TestOpenPathWithSpecialCharacters(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "x", got)
 
-	_, err = readonly.rawReader().ExecContext(t.Context(),
+	_, err = readonly.RawReader().ExecContext(t.Context(),
 		`INSERT INTO stats (key, value) VALUES ('ro_probe', 1)`)
 	require.Error(t, err,
 		"a read-only reader connection must refuse writes")
@@ -205,7 +205,7 @@ func TestOpenReadOnlyNonWALJournalMode(t *testing.T) {
 	assert.Equal(t, "delete-mode", got)
 
 	require.ErrorIs(t, readonly.SetSyncState(t.Context(), "journal_probe", "x"), ErrReadOnly)
-	_, err = readonly.rawReader().ExecContext(t.Context(),
+	_, err = readonly.RawReader().ExecContext(t.Context(),
 		`INSERT INTO stats (key, value) VALUES ('ro_probe', 1)`)
 	require.Error(t, err,
 		"a read-only reader connection must refuse writes")

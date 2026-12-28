@@ -375,7 +375,7 @@ func holdDiagnosticTransaction(t *testing.T, d *DB) *sql.Tx {
 
 func holdDiagnosticRows(t *testing.T, d *DB) *sql.Rows {
 	t.Helper()
-	rows, err := d.rawReader().QueryContext(t.Context(), "SELECT id FROM sessions")
+	rows, err := d.RawReader().QueryContext(t.Context(), "SELECT id FROM sessions")
 	require.NoError(t, err)
 	require.True(t, rows.Next())
 	t.Cleanup(func() { _ = rows.Close() })

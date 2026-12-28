@@ -497,7 +497,7 @@ func TestGetTrendsTermsSQLiteTimestampFallback(t *testing.T) {
 		s.UserMessageCount = 1
 	})
 	insertMessages(t, d, Message{SessionID: "s2", Role: "user", Content: "seam", Timestamp: invalid})
-	_, err := d.rawWriter().ExecContext(ctx, `UPDATE sessions SET created_at = ? WHERE id = ?`, created, "s2")
+	_, err := d.RawWriter().ExecContext(ctx, `UPDATE sessions SET created_at = ? WHERE id = ?`, created, "s2")
 	require.NoError(t, err)
 	terms, err := ParseTrendTerms([]string{"seam"})
 	require.NoError(t, err)
@@ -759,7 +759,7 @@ func TestTrendsUseUserDialogue(t *testing.T) {
 		Message{SessionID: "dialogue", Ordinal: 0, Role: "user", Content: "imagepayload typed", Timestamp: "2024-06-01T09:00:00Z"},
 		Message{SessionID: "dialogue", Ordinal: 1, Role: "assistant", Content: "imagepayload", Timestamp: "2024-06-01T09:00:00Z"},
 	)
-	_, err := d.rawWriter().ExecContext(t.Context(), `UPDATE messages SET dialogue_text = 'typed' WHERE session_id = 'dialogue' AND ordinal = 0`)
+	_, err := d.RawWriter().ExecContext(t.Context(), `UPDATE messages SET dialogue_text = 'typed' WHERE session_id = 'dialogue' AND ordinal = 0`)
 	require.NoError(t, err)
 	terms, err := ParseTrendTerms([]string{"imagepayload"})
 	require.NoError(t, err)

@@ -125,11 +125,11 @@ type CursorAccountHour struct {
 	Preserve bool
 }
 
-const cursorAccountHoursQuery = `SELECT account_user_id, hour_start FROM cursor_account_polls WHERE hour_start >= ? AND hour_start < ?`
+const CursorAccountHoursQuery = `SELECT account_user_id, hour_start FROM cursor_account_polls WHERE hour_start >= ? AND hour_start < ?`
 
 // CursorAccountHours returns account-hours with a recorded poll within a range.
 func (db *DB) CursorAccountHours(ctx context.Context, start, end time.Time) ([]CursorAccountHour, error) {
-	rows, err := db.Reader().Query(ctx, cursorAccountHoursQuery, start.Unix(), end.Unix()+1)
+	rows, err := db.Reader().Query(ctx, CursorAccountHoursQuery, start.Unix(), end.Unix()+1)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ const cursorFingerprintLen = sha256.Size * 2
 
 var (
 	cursorAccountKeyMatch          = fmt.Sprintf(`dedup_key != '' AND dedup_key IN (SELECT value FROM json_each(?3) UNION SELECT substr(value,1,%[1]d) FROM json_each(?3) WHERE substr(value,%[2]d,1) = ':') AND (dedup_key IN (SELECT value FROM json_each(?3)) OR (conversation_id != '' AND substr(dedup_key,1,%[1]d) || ':' || conversation_id IN (SELECT value FROM json_each(?3))))`, cursorFingerprintLen, cursorFingerprintLen+1)
-	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + reportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND ` + cursorAccountKeyMatch + ` AND account_polled_at < ? ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`
+	cursorAccountPreviousPollQuery = `INSERT INTO cursor_account_polls(account_user_id,hour_start,polled_at) SELECT account_user_id, ` + ReportingCursorHour + `, ? FROM cursor_usage_events WHERE account_user_id != '' AND account_user_id != ? AND ` + cursorAccountKeyMatch + ` AND account_polled_at < ? ON CONFLICT(account_user_id,hour_start) DO UPDATE SET polled_at = max(polled_at,excluded.polled_at)`
 	cursorAccountAssignQuery       = `UPDATE cursor_usage_events SET account_user_id = ?, account_polled_at = ? WHERE ` + cursorAccountKeyMatch + ` AND account_polled_at < ?`
 )
 
@@ -165,7 +165,7 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 		for _, hour := range hours {
 			if hour.Preserve {
 				var prior string
-				if err := tx.QueryRowContext(ctx, `SELECT max(COALESCE((SELECT polled_at FROM cursor_account_polls WHERE account_user_id=? AND hour_start=?),''), COALESCE((SELECT max(account_polled_at) FROM cursor_usage_events WHERE agent='cursor' AND account_user_id=? AND occurred_at >= ? AND occurred_at < ? AND `+reportingCursorHour+` = ?),''))`, hour.UserID, hour.Start.Unix(), hour.UserID, hour.Start.Add(-time.Second).UTC().Format(time.RFC3339), hour.Start.Add(time.Hour+time.Second).UTC().Format(time.RFC3339), hour.Start.Unix()).Scan(&prior); err != nil {
+				if err := tx.QueryRowContext(ctx, `SELECT max(COALESCE((SELECT polled_at FROM cursor_account_polls WHERE account_user_id=? AND hour_start=?),''), COALESCE((SELECT max(account_polled_at) FROM cursor_usage_events WHERE agent='cursor' AND account_user_id=? AND occurred_at >= ? AND occurred_at < ? AND `+ReportingCursorHour+` = ?),''))`, hour.UserID, hour.Start.Unix(), hour.UserID, hour.Start.Add(-time.Second).UTC().Format(time.RFC3339), hour.Start.Add(time.Hour+time.Second).UTC().Format(time.RFC3339), hour.Start.Unix()).Scan(&prior); err != nil {
 					return err
 				}
 				priorPolls[hour] = prior
@@ -184,7 +184,7 @@ func (db *DB) RecordCursorAccountPoll(ctx context.Context, assignments map[strin
 			}
 		}
 		for hour, prior := range priorPolls {
-			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_polled_at=? WHERE agent='cursor' AND account_user_id=? AND account_polled_at != '' AND account_polled_at >= ? AND account_polled_at < ? AND occurred_at >= ? AND occurred_at < ? AND `+reportingCursorHour+` = ?`, stamp, hour.UserID, prior, stamp, hour.Start.Add(-time.Second).UTC().Format(time.RFC3339), hour.Start.Add(time.Hour+time.Second).UTC().Format(time.RFC3339), hour.Start.Unix()); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE cursor_usage_events SET account_polled_at=? WHERE agent='cursor' AND account_user_id=? AND account_polled_at != '' AND account_polled_at >= ? AND account_polled_at < ? AND occurred_at >= ? AND occurred_at < ? AND `+ReportingCursorHour+` = ?`, stamp, hour.UserID, prior, stamp, hour.Start.Add(-time.Second).UTC().Format(time.RFC3339), hour.Start.Add(time.Hour+time.Second).UTC().Format(time.RFC3339), hour.Start.Unix()); err != nil {
 				return fmt.Errorf("preserving unresolved Cursor account usage: %w", err)
 			}
 		}

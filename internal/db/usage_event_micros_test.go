@@ -38,7 +38,7 @@ func TestBoundedUsageFindsOffsetAndUnparsedEventTimes(t *testing.T) {
 		got, err := d.GetDailyUsage(ctx, filter)
 		require.NoError(t, err, day)
 		assert.Equal(t, want, got.Totals.InputTokens, "daily usage on %s", day)
-		legacy, err := d.getDailyUsageLegacy(ctx, filter)
+		legacy, err := d.GetDailyUsageLegacy(ctx, filter)
 		require.NoError(t, err, day)
 		assert.Equal(t, want, legacy.Totals.InputTokens, "legacy daily usage on %s", day)
 	}

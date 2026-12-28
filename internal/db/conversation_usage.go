@@ -200,7 +200,7 @@ func drainPendingConversationUsageKeyBackfillTx(ctx context.Context, tx *sql.Tx)
 func backfillUsageSessionChangesTx(ctx context.Context, tx *sql.Tx) error {
 	var base int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key=?),0)`,
-		archiveMetadataUsageChangeRevisionKey).Scan(&base); err != nil {
+		ArchiveMetadataUsageChangeRevisionKey).Scan(&base); err != nil {
 		return fmt.Errorf("reading usage change revision: %w", err)
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO usage_session_changes(session_id,revision)
@@ -215,7 +215,7 @@ func backfillUsageSessionChangesTx(ctx context.Context, tx *sql.Tx) error {
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO archive_metadata(key,value) VALUES(?,?)
 	 ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-		archiveMetadataUsageChangeRevisionKey, strconv.FormatInt(base+added, 10))
+		ArchiveMetadataUsageChangeRevisionKey, strconv.FormatInt(base+added, 10))
 	if err != nil {
 		return fmt.Errorf("advancing usage change revision: %w", err)
 	}

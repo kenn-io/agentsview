@@ -29,12 +29,12 @@ var deferredPartialIndexSpecs = []struct {
 	{
 		"idx_messages_reporting_hour",
 		`CREATE INDEX IF NOT EXISTS idx_messages_reporting_hour
-		 ON messages(` + reportingUTCHour + `)`,
+		 ON messages(` + ReportingUTCHour + `)`,
 	},
 	{
 		"idx_tool_result_events_reporting_hour",
 		`CREATE INDEX IF NOT EXISTS idx_tool_result_events_reporting_hour
-		 ON tool_result_events(` + reportingUTCHour + `)
+		 ON tool_result_events(` + ReportingUTCHour + `)
 		 WHERE source = 'tool_execution' AND status IN ('completed', 'errored')`,
 	},
 	{
@@ -470,7 +470,7 @@ func (db *DB) RunDeferredMaintenance(ctx context.Context) error {
 		return err
 	}
 	if err := db.runDeferredWriterStep(ctx, func(w *WriteHandle) error {
-		return runDeferredConversationBackfillsLocked(ctx, w, db.usageOnlyStorage())
+		return runDeferredConversationBackfillsLocked(ctx, w, db.UsageOnlyStorage())
 	}); err != nil {
 		return err
 	}

@@ -331,7 +331,7 @@ func TestCopySyncStateAcceptsDatabaseWithoutArtifactImportTables(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	sourcePath := filepath.Join(dir, "old.db")
-	source, err := sql.Open("sqlite3", makeDSN(sourcePath, false))
+	source, err := sql.Open("sqlite3", MakeDSN(sourcePath, false))
 	require.NoError(t, err)
 	_, err = source.ExecContext(t.Context(), `CREATE TABLE pg_sync_state (
 		key TEXT PRIMARY KEY,

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -83,7 +84,7 @@ func TestCodexSymlinkCheckoutUpgrade(t *testing.T) {
 	assert.Equal(t, source, database.GetSessionFilePath(ctx, "codex:"+id))
 	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", "this-machine"))
 	database.SetReportingMachine("this-machine")
-	page, err := database.ExportSessionSummaries(ctx, db.SessionExportOptions{Fields: []string{"id", "project_root"}, Limit: 10})
+	page, err := database.ExportSessionSummaries(ctx, exportdb.SessionExportOptions{Fields: []string{"id", "project_root"}, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
 	assert.Equal(t, checkout, page.Rows[0].ProjectRoot)

@@ -208,19 +208,19 @@ func (db *DB) captureUsageSnapshot(ctx context.Context, filter UsageFilter, capt
 	snapshot.location = filter.Location()
 	if err := tx.QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	).Scan(&snapshot.DatabaseID); err != nil {
 		return usageQuerySnapshot{}, fmt.Errorf("reading usage snapshot database id: %w", err)
 	}
-	snapshot.PricingRows, snapshot.PricingDigest, err = db.snapshotPricing(ctx, tx, snapshot.DatabaseID)
+	snapshot.PricingRows, snapshot.PricingDigest, err = db.SnapshotPricing(ctx, tx, snapshot.DatabaseID)
 	if err != nil {
 		return usageQuerySnapshot{}, err
 	}
-	snapshot.ChangeRevision, err = archiveJournalRevision(ctx, tx, archiveMetadataUsageChangeRevisionKey, "usage change")
+	snapshot.ChangeRevision, err = ArchiveJournalRevision(ctx, tx, ArchiveMetadataUsageChangeRevisionKey, "usage change")
 	if err != nil {
 		return usageQuerySnapshot{}, err
 	}
-	snapshot.PricingIdentity = usagePricingIdentityWithDigest(snapshot.PricingDigest)
+	snapshot.PricingIdentity = UsagePricingIdentityWithDigest(snapshot.PricingDigest)
 
 	if err := capture(ctx, tx, &snapshot); err != nil {
 		return usageQuerySnapshot{}, err
@@ -247,8 +247,8 @@ type usagePricingEntry struct {
 	digest string
 }
 
-// snapshotPricing returns the pricing catalog and its digest as seen by tx.
-func (db *DB) snapshotPricing(ctx context.Context, tx *sql.Tx, databaseID string) ([]export.EffectivePricingRow, string, error) {
+// SnapshotPricing returns the pricing catalog and its digest as seen by tx.
+func (db *DB) SnapshotPricing(ctx context.Context, tx *sql.Tx, databaseID string) ([]export.EffectivePricingRow, string, error) {
 	configGen := db.pricingConfigGen.Load()
 	var revision int64
 	if err := tx.QueryRowContext(ctx,

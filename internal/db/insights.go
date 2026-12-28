@@ -95,7 +95,7 @@ func buildInsightFilter(
 // InsightGenerationAvailable reports whether this archive can persist a
 // generated insight. Check before invoking an agent, not only when saving.
 func (db *DB) InsightGenerationAvailable() bool {
-	return !db.ReadOnly() && !db.usageOnlyStorage()
+	return !db.ReadOnly() && !db.UsageOnlyStorage()
 }
 
 // InsertInsight inserts an insight and returns its ID.

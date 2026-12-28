@@ -584,9 +584,9 @@ func (cur SessionCursor) resolvedKeys() []SessionCursorKey {
 func (db *DB) EncodeCursor(c SessionCursor) string {
 	data, _ := json.Marshal(c)
 
-	db.cursorMu.RLock()
-	mac := hmac.New(sha256.New, db.cursorSecret)
-	db.cursorMu.RUnlock()
+	db.CursorMu.RLock()
+	mac := hmac.New(sha256.New, db.CursorSecret)
+	db.CursorMu.RUnlock()
 
 	mac.Write(data)
 	sig := mac.Sum(nil)
@@ -627,9 +627,9 @@ func (db *DB) DecodeCursor(s string) (SessionCursor, error) {
 		return SessionCursor{}, fmt.Errorf("%w: invalid signature encoding: %w", ErrInvalidCursor, err)
 	}
 
-	db.cursorMu.RLock()
-	mac := hmac.New(sha256.New, db.cursorSecret)
-	db.cursorMu.RUnlock()
+	db.CursorMu.RLock()
+	mac := hmac.New(sha256.New, db.CursorSecret)
+	db.CursorMu.RUnlock()
 
 	mac.Write(data)
 	expectedSig := mac.Sum(nil)
@@ -664,7 +664,7 @@ type SessionFilter struct {
 	// StartFolders matches exact stored paths on the supplied local machines.
 	StartFolders        []string
 	StartFolderMachines []string
-	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
+	// GitBranch is a BranchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch string
 	// GitBranchExact matches one raw branch name in any project. It is ANDed
 	// with GitBranch when both are set.
@@ -2235,12 +2235,12 @@ func (db *DB) upsertSessionTx(ctx context.Context, tx *sql.Tx, s Session, revive
 	if err != nil {
 		return result, err
 	}
-	if result.structuredPRLinksChanged && !db.usageOnlyStorage() {
+	if result.structuredPRLinksChanged && !db.UsageOnlyStorage() {
 		if err := refreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		if err := settleUsageOnlySessionTx(tx, s.ID); err != nil {
 			return result, err
 		}
@@ -2259,7 +2259,7 @@ type sessionUpsertResult struct {
 
 type sessionWriter interface {
 	sqlContextExecer
-	sessionExportQuerier
+	SessionExportQuerier
 }
 
 func upsertSessionExec(
@@ -2442,7 +2442,7 @@ func (db *DB) insertSessionIfAbsent(ctx context.Context, s Session) error {
 
 // childUsageBatchSize bounds parent_session_id IN (...) chunks for SQLite.
 // Overridable in tests to exercise multi-chunk boundaries with small fixtures.
-var childUsageBatchSize = maxSQLVars
+var childUsageBatchSize = MaxSQLVars
 
 const childUsageCols = `id, parent_session_id, relationship_type, agent,
 	user_message_count, total_output_tokens, peak_context_tokens,
@@ -2960,7 +2960,7 @@ func linkSubagentSessionsForSessionsTx(ctx context.Context, tx *sql.Tx, ids []st
 
 	// Each id binds twice (once per UNION branch), so halve the chunk to
 	// stay within SQLite's bind-variable limit.
-	err := QueryChunkedSize(ids, maxSQLVars/2, func(chunk []string) error {
+	err := QueryChunkedSize(ids, MaxSQLVars/2, func(chunk []string) error {
 		ph, args := InPlaceholders(chunk)
 		allArgs := append(append([]any{}, args...), args...)
 		linked, err := linkSubagentsTx(ctx, tx, linkSubagentSessionsForSessionsQuery(ph), allArgs...)
@@ -3119,12 +3119,12 @@ func (db *DB) RepairQueuedSubagentParentsContext(
 			SELECT session_id FROM subagent_parent_repair_queue
 			UNION
 			SELECT session_id FROM subagent_parent_cleanup_queue
-			ORDER BY session_id LIMIT ?`, maxSQLVars/2)
+			ORDER BY session_id LIMIT ?`, MaxSQLVars/2)
 			if err != nil {
 				return nil, fmt.Errorf("listing queued subagent parent repairs: %w", err)
 			}
 			defer rows.Close()
-			ids := make([]string, 0, maxSQLVars/2)
+			ids := make([]string, 0, MaxSQLVars/2)
 			for rows.Next() {
 				var id string
 				if err := rows.Scan(&id); err != nil {
@@ -3425,7 +3425,7 @@ func (db *DB) RefreshNativeSessionName(ctx context.Context, id string, sessionNa
 }
 
 func (db *DB) refreshSessionName(ctx context.Context, id string, sessionName *string, includeTrashed bool) error {
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		sessionName = nil
 	}
 	if sessionName != nil {
@@ -3452,7 +3452,7 @@ func (db *DB) refreshSessionName(ctx context.Context, id string, sessionName *st
 	if err != nil {
 		return err
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		if err := clearUsageOnlyTextTx(tx, id); err != nil {
 			return err
 		}
@@ -4013,7 +4013,7 @@ func (db *DB) GetSessionForIncremental(ctx context.Context,
 	if fd.Valid {
 		info.FileDevice = fd.Int64
 	}
-	info.UsageTargetsExact = !db.usageOnlyStorage() || (codexUsageAgent(agent) && storedDataVersion >= codexUsageClassificationDataVersion)
+	info.UsageTargetsExact = !db.UsageOnlyStorage() || (codexUsageAgent(agent) && storedDataVersion >= codexUsageClassificationDataVersion)
 	if info.UsageTargetsExact && pendingUsageOrdinal.Valid {
 		ordinal := int(pendingUsageOrdinal.Int64)
 		info.PendingUsageOrdinal = &ordinal
@@ -4261,7 +4261,7 @@ func (db *DB) UpdateSessionIncremental(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		if err := updateUsageOnlyAutomationTx(tx, id, nil); err != nil {
 			return err
 		}
@@ -7478,7 +7478,7 @@ func (db *DB) RestoreSessionIDs(ctx context.Context, id string) ([]string, error
 // RenameSession sets or clears the display_name for a session.
 // Pass nil to clear a custom name (reverts to session_name or first_message).
 func (db *DB) RenameSession(ctx context.Context, id string, displayName *string) error {
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		displayName = nil
 	}
 	db.Mu.Lock()
@@ -7498,7 +7498,7 @@ func (db *DB) RenameSession(ctx context.Context, id string, displayName *string)
 	if err != nil {
 		return err
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		if err := clearUsageOnlyTextTx(tx, id); err != nil {
 			return err
 		}

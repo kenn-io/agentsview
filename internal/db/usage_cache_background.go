@@ -211,13 +211,13 @@ func (db *DB) runUsageCacheBackfill(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cache, release, err := db.usageCache.acquireGeneration(ctx, databaseID)
+	cache, release, err := db.UsageCache.acquireGeneration(ctx, databaseID)
 	if err != nil {
 		return err
 	}
 	defer release()
 	var installSeq int64
-	err = cache.db.QueryRowContext(ctx, `
+	err = cache.DB.QueryRowContext(ctx, `
 		SELECT CAST(value AS INTEGER) FROM usage_cache_metadata WHERE key = ?`,
 		usageCacheMetadataNextRollupRevision).Scan(&installSeq)
 	if err != nil {
@@ -237,7 +237,7 @@ func (db *DB) captureUsageBackfill(ctx context.Context, cache *usageCache, datab
 	if err != nil {
 		return usageQuerySnapshot{}, nil, nil, false, err
 	}
-	tx, err := cache.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := cache.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return usageQuerySnapshot{}, nil, nil, false, err
 	}
@@ -309,7 +309,7 @@ func (db *DB) runUsageCacheBackfillWithCoverage(
 	ctx context.Context, started time.Time, snapshot usageQuerySnapshot, installSeq int64,
 	locations []*time.Location, zones []usageZoneCoverage, delta bool,
 ) error {
-	cache, release, err := db.usageCache.acquireGeneration(ctx, snapshot.DatabaseID)
+	cache, release, err := db.UsageCache.acquireGeneration(ctx, snapshot.DatabaseID)
 	if err != nil {
 		return err
 	}
@@ -470,7 +470,7 @@ func (cache *usageCache) recordUsageTimezoneRequestAt(
 	ctx context.Context, identity usageTimezoneIdentity, requestedAt time.Time,
 ) error {
 	var stamp string
-	err := cache.db.QueryRowContext(ctx, `SELECT last_requested_at
+	err := cache.DB.QueryRowContext(ctx, `SELECT last_requested_at
 		FROM usage_rollup_timezones WHERE timezone_key = ?`, identity.Key).Scan(&stamp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -506,7 +506,7 @@ func usageBackfillLocations(
 	// the zone added last instead of to whatever order SQLite returns.
 	// Timestamps omit trailing zeroes, so .1Z sorts after .11Z as text.
 	// Remove the UTC suffix to put the earlier fraction first.
-	rows, err := cache.db.QueryContext(ctx, `SELECT timezone_name
+	rows, err := cache.DB.QueryContext(ctx, `SELECT timezone_name
 		FROM usage_rollup_timezones
 		WHERE timezone_key != ? AND timezone_name NOT IN ('', 'Local')
 		ORDER BY rtrim(last_requested_at, 'Z') DESC, id DESC LIMIT 8`, localIdentity.Key)
@@ -622,9 +622,9 @@ func (cache *usageCache) sweepDeletionJournal(ctx context.Context, archive *DB) 
 		return nil
 	}
 	var raw string
-	if err := cache.db.QueryRowContext(ctx, `
+	if err := cache.DB.QueryRowContext(ctx, `
 		SELECT value FROM usage_cache_metadata WHERE key = ?`,
-		usageCacheMetadataDeletionRevision,
+		UsageCacheMetadataDeletionRevision,
 	).Scan(&raw); err != nil {
 		return err
 	}
@@ -690,7 +690,7 @@ func (cache *usageCache) sweepDeletionJournal(ctx context.Context, archive *DB) 
 	if _, err := conn.ExecContext(ctx, `
 		UPDATE usage_cache_metadata
 		SET value = MAX(CAST(value AS INTEGER), ?)
-		WHERE key = ?`, through, usageCacheMetadataDeletionRevision,
+		WHERE key = ?`, through, UsageCacheMetadataDeletionRevision,
 	); err != nil {
 		return err
 	}
@@ -709,7 +709,7 @@ func (cache *usageCache) incrementalVacuum(
 		return false, errors.New("invalid usage cache vacuum bounds")
 	}
 	var freelist int
-	if err := cache.db.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&freelist); err != nil {
+	if err := cache.DB.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&freelist); err != nil {
 		return false, err
 	}
 	if freelist <= threshold {

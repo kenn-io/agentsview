@@ -60,9 +60,9 @@ func BenchmarkUsageColdAllHistory(b *testing.B) {
 		run++
 		runDir := filepath.Join(dir, strconv.Itoa(run))
 		require.NoError(b, os.Mkdir(runDir, 0o700))
-		require.NoError(b, database.usageCache.Close())
-		database.usageCache = newUsageCacheManager(filepath.Join(runDir, "sessions.db"))
-		database.usageCache.attachArchive(database)
+		require.NoError(b, database.UsageCache.Close())
+		database.UsageCache = newUsageCacheManager(filepath.Join(runDir, "sessions.db"))
+		database.UsageCache.attachArchive(database)
 		b.StartTimer()
 		result, err := database.GetDailyUsage(ctx, filter)
 		require.NoError(b, err)

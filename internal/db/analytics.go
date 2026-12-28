@@ -22,9 +22,9 @@ import (
 	"go.kenn.io/kit/textcut"
 )
 
-// maxSQLVars is the maximum bind variables per IN clause to stay
+// MaxSQLVars is the maximum bind variables per IN clause to stay
 // within SQLite's default SQLITE_MAX_VARIABLE_NUMBER (999).
-const maxSQLVars = 500
+const MaxSQLVars = 500
 
 // analyticsDateIndexMaxWindow matches 90 days, the widest short range preset
 // in the UI (frontend/src/lib/components/shared/rangeSelection.ts).
@@ -72,12 +72,12 @@ func InPlaceholders(ids []string) (string, []any) {
 }
 
 // QueryChunked executes a callback for each chunk of IDs,
-// splitting at maxSQLVars to avoid SQLite bind-variable limits.
+// splitting at MaxSQLVars to avoid SQLite bind-variable limits.
 func QueryChunked(
 	ids []string,
 	fn func(chunk []string) error,
 ) error {
-	return QueryChunkedSize(ids, maxSQLVars, fn)
+	return QueryChunkedSize(ids, MaxSQLVars, fn)
 }
 
 // QueryChunkedSize executes ID batches in order, stopping on the first error.
@@ -106,7 +106,7 @@ type AnalyticsFilter struct {
 	Machine        string // optional machine filter
 	Project        string // optional project filter
 	ExcludeProject string
-	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
+	// GitBranch is a BranchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch        string
 	Agent            string // optional agent filter
 	Model            string // optional model filter
@@ -310,7 +310,7 @@ func sqliteAnalyticsMinuteKey() string {
 func (f AnalyticsFilter) buildWhere(
 	dateCol string,
 ) (string, []any) {
-	return f.buildWhereWithDate(dateCol, true, "sessions.id")
+	return f.BuildWhereWithDate(dateCol, true, "sessions.id")
 }
 
 // buildWhereWithoutDate returns common analytics predicates
@@ -318,7 +318,7 @@ func (f AnalyticsFilter) buildWhere(
 // date windows against message timestamps should use this to
 // avoid pre-filtering by the parent session timestamp.
 func (f AnalyticsFilter) buildWhereWithoutDate() (string, []any) {
-	return f.buildWhereWithDate("", false, "sessions.id")
+	return f.BuildWhereWithDate("", false, "sessions.id")
 }
 
 // CSVFilterValues splits a comma-separated filter and drops blank entries.
@@ -404,7 +404,7 @@ func (db *DB) summaryMessageStats(
 	return scope.StatsBySession(output), nil
 }
 
-func (f AnalyticsFilter) buildWhereWithDate(dateCol string, includeDate bool, sessionIDExpr string) (string, []any) {
+func (f AnalyticsFilter) BuildWhereWithDate(dateCol string, includeDate bool, sessionIDExpr string) (string, []any) {
 	b := NewQueryBuilder(SQLiteQueryDialect(), 0)
 	var dates []string
 	if includeDate {
@@ -667,7 +667,7 @@ func sqliteAnalyticsWhereSQL(
 	sessionIDExpr string,
 	includeTime bool,
 ) (string, []any) {
-	where, args := f.buildWhereWithDate(
+	where, args := f.BuildWhereWithDate(
 		dateCol, true, sessionIDExpr,
 	)
 	modifier, _ := f.sqliteTimeModifier()
@@ -730,7 +730,7 @@ func (db *DB) filteredSessionIDs(
 	}
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(s.started_at, ''), s.created_at)"
-	where, args := f.buildWhereWithDate(
+	where, args := f.BuildWhereWithDate(
 		dateCol, true, "s.id",
 	)
 
@@ -1184,7 +1184,7 @@ func (db *DB) getAnalyticsActivityFilteredByModelTime(
 ) (ActivityResponse, error) {
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
-	where, args := f.buildWhereWithDate(dateCol, true, "sessions.id")
+	where, args := f.BuildWhereWithDate(dateCol, true, "sessions.id")
 	var timeIDs map[string]bool
 	if f.HasTimeFilter() {
 		var err error
@@ -1316,7 +1316,7 @@ func (db *DB) GetAnalyticsActivity(
 	}
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(s.started_at, ''), s.created_at)"
-	where, args := f.buildWhereWithDate(dateCol, true, "s.id")
+	where, args := f.BuildWhereWithDate(dateCol, true, "s.id")
 	if modelPred, modelArgs := sqliteAnalyticsCSVPredicate(
 		"m.model", f.Model,
 	); modelPred != "" {
@@ -1443,7 +1443,7 @@ func (db *DB) queryAnalyticsTools(ctx context.Context, q string, args []any) (*s
 	return queryAnalyticsTools(ctx, db.Reader(), q, args)
 }
 
-func queryAnalyticsTools(ctx context.Context, querier sessionExportQuerier, q string, args []any) (*sql.Rows, error) {
+func queryAnalyticsTools(ctx context.Context, querier SessionExportQuerier, q string, args []any) (*sql.Rows, error) {
 	rows, err := querier.QueryContext(ctx, q, args...)
 	sqliteErr, ok := errors.AsType[sqlite3.Error](err)
 	if !ok || sqliteErr.Code != sqlite3.ErrError {
@@ -1993,7 +1993,7 @@ func (db *DB) GetAnalyticsHourOfWeek(
 	}
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(s.started_at, ''), s.created_at)"
-	where, args := f.buildWhereWithDate(dateCol, true, "s.id")
+	where, args := f.BuildWhereWithDate(dateCol, true, "s.id")
 
 	query := `SELECT ` + dateCol + `, m.timestamp
 		FROM sessions s
@@ -2052,7 +2052,7 @@ func (db *DB) analyticsModelCandidateSessionIDs(
 ) ([]string, error) {
 	loc := f.location()
 	dateCol := "COALESCE(NULLIF(started_at, ''), created_at)"
-	where, args := f.buildWhereWithDate(dateCol, true, "sessions.id")
+	where, args := f.BuildWhereWithDate(dateCol, true, "sessions.id")
 
 	rows, err := db.Reader().QueryContext(ctx, `SELECT id, `+dateCol+`
 		FROM sessions
@@ -4342,7 +4342,7 @@ func (db *DB) populateFrustrationMarkers(
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(ids) > 0 && !db.readOnly && !db.usageOnlyStorage() {
+	if len(ids) > 0 && !db.readOnly && !db.UsageOnlyStorage() {
 		if err := db.storeFrustrationMarkers(ctx, generation, ids, idx, rows); err != nil {
 			log.Printf("storing frustration markers: %v", err)
 			return ctx.Err()

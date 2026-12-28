@@ -187,7 +187,7 @@ func TestSplitBranchFilterTokens(t *testing.T) {
 		},
 		{
 			name: "drops blank and separator-less tokens",
-			in:   branchListSep + EncodeBranchFilterToken("alpha", "main") + branchListSep + "noseparator",
+			in:   BranchListSep + EncodeBranchFilterToken("alpha", "main") + BranchListSep + "noseparator",
 			want: []BranchInfo{branchInfoForTest("alpha", "main")},
 		},
 		{

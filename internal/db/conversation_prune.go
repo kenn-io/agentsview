@@ -57,10 +57,10 @@ func (db *DB) PruneExpiredConversationTombstones(ctx context.Context, now time.T
 	expired := false
 	if err := db.Update(ctx, func(tx *sql.Tx) error {
 		var err error
-		if generation, err = sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id"); err != nil {
+		if generation, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id"); err != nil {
 			return err
 		}
-		if head, err = archiveJournalRevision(ctx, tx, conversationRevisionKey, "conversation publication"); err != nil {
+		if head, err = ArchiveJournalRevision(ctx, tx, ConversationRevisionKey, "conversation publication"); err != nil {
 			return err
 		}
 		var raw string
@@ -103,8 +103,8 @@ func putConversationPruneMarkTx(ctx context.Context, tx *sql.Tx, head int64, now
 	return err
 }
 
-func requireConversationGenerationTx(ctx context.Context, tx sessionExportQuerier, generation string) error {
-	current, err := sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
+func requireConversationGenerationTx(ctx context.Context, tx SessionExportQuerier, generation string) error {
+	current, err := SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
 	if err != nil {
 		return err
 	}
@@ -178,7 +178,7 @@ func (db *DB) scanConversationTombstones(ctx context.Context, through int64, gen
 		return 0, 0, "", err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if current, err = sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id"); err != nil {
+	if current, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id"); err != nil {
 		return 0, 0, "", err
 	}
 	if generation != "" && current != generation {

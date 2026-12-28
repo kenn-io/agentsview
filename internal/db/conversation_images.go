@@ -77,10 +77,10 @@ func conversationImages(ctx context.Context, dir, role, content string) []Conver
 	return result
 }
 
-// readConversationMessageBody reads a message's text in mode and, when images
+// ReadConversationMessageBody reads a message's text in mode and, when images
 // is set, lists the images in its stored content. It reads nothing when
 // neither is needed.
-func (db *DB) readConversationMessageBody(ctx context.Context, tx *sql.Tx, mode, sessionID string, change *ConversationChange, images bool) (string, []ConversationImage, error) {
+func (db *DB) ReadConversationMessageBody(ctx context.Context, tx *sql.Tx, mode, sessionID string, change *ConversationChange, images bool) (string, []ConversationImage, error) {
 	images = images && change.Gap != "archive_content_excluded"
 	if change.Digest == "" && !images {
 		return "", nil, nil

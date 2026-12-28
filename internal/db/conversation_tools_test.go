@@ -676,29 +676,3 @@ func TestConversationRepositoriesCursorKeepsFlag(t *testing.T) {
 		})
 	}
 }
-
-func TestConversationRepositoriesReplayKeepsSummaryRevision(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	toolSession(t, d, "chat", ToolCall{ToolName: "Read", ToolUseID: "call", RepositoryTouches: []export.ProjectReference{
-		{DisplayLabel: "app", Identity: &export.ProjectIdentity{Key: "app", Kind: export.ProjectKindGitRemote}},
-	}})
-	summaries, _, checkpoint := toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true})
-	old := summaries["chat"]
-	var streamed ConversationSessionChange
-	err := d.ExportConversationSession(t.Context(), ConversationSessionOptions{SessionID: "chat", ToolSummaries: true, Repositories: true}, func(record any) error {
-		if change, ok := record.(ConversationSessionChange); ok && change.Type == "tool_summary" {
-			streamed = change
-		}
-		return nil
-	})
-	require.NoError(t, err)
-	require.Equal(t, old.Revision, streamed.Revision)
-	require.Len(t, streamed.Repositories, 1)
-	assert.Equal(t, "app", streamed.Repositories[0].DisplayLabel)
-	summaries, _, _ = toolSummaryChanges(t, d, ConversationExportOptions{ToolSummaries: true, Repositories: true, Checkpoint: checkpoint})
-	replayed := summaries["chat"]
-	assert.Equal(t, old.Revision, replayed.Revision)
-	require.Len(t, replayed.Repositories, 1)
-	assert.Equal(t, "app", replayed.Repositories[0].DisplayLabel)
-}

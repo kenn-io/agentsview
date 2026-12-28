@@ -74,7 +74,7 @@ func conversationCopySelect(ctx context.Context, tx *sql.Tx) string {
 }
 
 // Empty mode preserves the existing stored-content wire format and cursors.
-func conversationTextMode(mode string) (string, error) {
+func ConversationTextMode(mode string) (string, error) {
 	switch mode {
 	case "", "stored":
 		return "", nil
@@ -85,7 +85,7 @@ func conversationTextMode(mode string) (string, error) {
 	}
 }
 
-func requireConversationTextSchema(ctx context.Context, tx *sql.Tx, mode string) error {
+func RequireConversationTextSchema(ctx context.Context, tx *sql.Tx, mode string) error {
 	if mode != "visible" {
 		return nil
 	}
@@ -101,7 +101,7 @@ func requireConversationTextSchema(ctx context.Context, tx *sql.Tx, mode string)
 	return nil
 }
 
-func conversationColumnsForMode(mode string) string {
+func ConversationColumnsForMode(mode string) string {
 	if mode == "visible" {
 		return `session_id,message_id,CAST(revision AS TEXT),ordinal,role,NULLIF(timestamp,''),deleted,
 		 CASE WHEN gap='archive_content_excluded' THEN gap WHEN visible_gap!='' THEN visible_gap ELSE gap END,
@@ -161,13 +161,13 @@ END;`
 // conversationSessionFields selects the optional fields of a visible
 // export's session context. machines is nil unless machine IDs were requested.
 type conversationSessionFields struct {
-	machines     *machineIdentities
+	Machines     *MachineIdentities
 	displayNames bool
 }
 
-// conversationSessionFieldsTx validates a request for optional session fields
+// ConversationSessionFieldsTx validates a request for optional session fields
 // and loads what they need. Only visible exports carry session context.
-func conversationSessionFieldsTx(ctx context.Context, tx *sql.Tx, mode string, machines, displayNames bool) (conversationSessionFields, error) {
+func ConversationSessionFieldsTx(ctx context.Context, tx *sql.Tx, mode string, machines, displayNames bool) (conversationSessionFields, error) {
 	fields := conversationSessionFields{displayNames: displayNames}
 	if (machines || displayNames) && mode != "visible" {
 		return fields, errors.New("machine IDs and display names require visible text mode")
@@ -175,14 +175,14 @@ func conversationSessionFieldsTx(ctx context.Context, tx *sql.Tx, mode string, m
 	if !machines {
 		return fields, nil
 	}
-	ids, err := loadMachineIdentities(ctx, tx)
+	ids, err := LoadMachineIdentities(ctx, tx)
 	if err != nil {
 		return fields, fmt.Errorf("reading machine identities: %w", err)
 	}
-	if ids.local == "" {
+	if ids.Local == "" {
 		return fields, errors.New("machine IDs require recorded installation identity; run agentsview source sync first")
 	}
-	fields.machines = &ids
+	fields.Machines = &ids
 	return fields, nil
 }
 
@@ -201,8 +201,8 @@ func attachConversationSessions(ctx context.Context, tx *sql.Tx, archiveID strin
 				return err
 			}
 			session = &ConversationSession{Agent: meta.Agent, Automation: meta.ActivityCategory()}
-			if fields.machines != nil {
-				session.MachineID = fields.machines.origin(machine, archiveID)
+			if fields.Machines != nil {
+				session.MachineID = fields.Machines.Origin(machine, archiveID)
 			}
 			if fields.displayNames {
 				session.DisplayName = secrets.Redact(SanitizeUTF8(name))

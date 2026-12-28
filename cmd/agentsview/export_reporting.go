@@ -10,7 +10,7 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -94,7 +94,7 @@ func newExportHourCommand(deps exportReportingDeps) *cobra.Command {
 			defer cleanup()
 			day, err := database.ExportReportingDay(
 				cmd.Context(),
-				db.ReportingExportOptions{
+				exportdb.ReportingExportOptions{
 					Date:          hourStart.Truncate(24 * time.Hour),
 					Now:           now,
 					SchemaVersion: flags.schemaVersion,
@@ -144,7 +144,7 @@ func newExportDayCommand(deps exportReportingDeps) *cobra.Command {
 			defer cleanup()
 			day, err := database.ExportReportingDay(
 				cmd.Context(),
-				db.ReportingExportOptions{
+				exportdb.ReportingExportOptions{
 					Date: date, Now: deps.now(), SchemaVersion: flags.schemaVersion,
 					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine,
 					StartFolders: flags.startFolders,
@@ -206,7 +206,7 @@ func newExportDigestCommand(deps exportReportingDeps) *cobra.Command {
 			now := deps.now()
 			days, err := database.ExportReportingDigest(
 				cmd.Context(),
-				db.ReportingDigestExportOptions{
+				exportdb.ReportingDigestExportOptions{
 					From: from, To: to, Now: now, SchemaVersion: flags.schemaVersion,
 					ProjectKeys: flags.projectKeys, Bucket: flags.bucket, ByMachine: flags.byMachine, StartFolders: flags.startFolders,
 				},

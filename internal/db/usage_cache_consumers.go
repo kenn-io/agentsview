@@ -86,7 +86,7 @@ type usageWindowObserver struct {
 
 // SetUsageWindowPrepareForTest observes preparations. Call before starting reads.
 func (db *DB) SetUsageWindowPrepareForTest(beforePrepare func(context.Context)) {
-	db.usageCache.usageWindowObserver.beforePrepare = beforePrepare
+	db.UsageCache.usageWindowObserver.beforePrepare = beforePrepare
 }
 
 type (
@@ -147,8 +147,8 @@ func (db *DB) sharedUsageWindow(ctx context.Context, key string, filter UsageFil
 }
 
 func (db *DB) prepareUsageWindow(ctx context.Context, filter UsageFilter, kind usageQueryKind, cursor, journal bool, report func(string)) (usagePreparedWindow, error) {
-	if db.usageCache.usageWindowObserver.beforePrepare != nil {
-		db.usageCache.usageWindowObserver.beforePrepare(ctx)
+	if db.UsageCache.usageWindowObserver.beforePrepare != nil {
+		db.UsageCache.usageWindowObserver.beforePrepare(ctx)
 	}
 	if report == nil {
 		report = func(string) {}
@@ -178,11 +178,11 @@ func (db *DB) prepareUsageWindow(ctx context.Context, filter UsageFilter, kind u
 		if err != nil {
 			return usagePreparedWindow{}, err
 		}
-		cache, release, err := db.usageCache.acquireGeneration(ctx, observedID)
+		cache, release, err := db.UsageCache.acquireGeneration(ctx, observedID)
 		if err != nil {
 			return usagePreparedWindow{}, err
 		}
-		err = cache.db.QueryRowContext(ctx, `SELECT MAX(COALESCE((SELECT MAX(change_revision) FROM usage_rollup_timezones), 0), CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER)), CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER), CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER)`, usageCacheMetadataSourceMutation, usageCacheMetadataCursorHighWaterMark, usageCacheMetadataResetEpoch).Scan(&latestClaim, &accounts, &observedEpoch)
+		err = cache.DB.QueryRowContext(ctx, `SELECT MAX(COALESCE((SELECT MAX(change_revision) FROM usage_rollup_timezones), 0), CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER)), CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER), CAST((SELECT value FROM usage_cache_metadata WHERE key = ?) AS INTEGER)`, UsageCacheMetadataSourceMutation, usageCacheMetadataCursorHighWaterMark, usageCacheMetadataResetEpoch).Scan(&latestClaim, &accounts, &observedEpoch)
 		release()
 		if err != nil {
 			return usagePreparedWindow{}, err
@@ -197,7 +197,7 @@ func (db *DB) prepareUsageWindow(ctx context.Context, filter UsageFilter, kind u
 	}
 	timings := usageRollupRequestTimings{capture: time.Since(started), candidates: len(snapshot.Versions)}
 	report("Checking the usage cache for this report")
-	cache, release, err := db.usageCache.acquireGeneration(ctx, snapshot.DatabaseID)
+	cache, release, err := db.UsageCache.acquireGeneration(ctx, snapshot.DatabaseID)
 	if err != nil {
 		return usagePreparedWindow{}, err
 	}
@@ -253,7 +253,7 @@ func (db *DB) prepareUsageWindow(ctx context.Context, filter UsageFilter, kind u
 func (cache *usageCache) usageActivityWindowReady(
 	ctx context.Context, filter UsageFilter, snapshot usageQuerySnapshot,
 ) (bool, error) {
-	zone, err := readUsageZoneCoverage(ctx, cache.db,
+	zone, err := readUsageZoneCoverage(ctx, cache.DB,
 		usageTimezoneIdentityFor(filter.Location(), nil).Key)
 	if err != nil {
 		return false, err
@@ -261,12 +261,12 @@ func (cache *usageCache) usageActivityWindowReady(
 	if !zone.revision.Valid || zone.foreignPricing || zone.pricing != snapshot.PricingIdentity {
 		return false, nil
 	}
-	lost, err := usageSessionsWithoutRollup(ctx, cache.db, zone.id, usageDeferredRefreshLimit+1)
+	lost, err := usageSessionsWithoutRollup(ctx, cache.DB, zone.id, usageDeferredRefreshLimit+1)
 	if err != nil {
 		return false, err
 	}
 	ids := usageSourceVersionIDs(snapshot.Versions)
-	cached, err := readUsageCachedSessions(ctx, cache.db, ids)
+	cached, err := readUsageCachedSessions(ctx, cache.DB, ids)
 	if err != nil {
 		return false, err
 	}
@@ -292,7 +292,7 @@ func (cache *usageCache) usageRefreshReady(
 		return true, nil
 	}
 	var stored int64
-	if err := cache.db.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER)
+	if err := cache.DB.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER)
 		FROM usage_cache_metadata WHERE key = ?`,
 		usageCacheMetadataCursorHighWaterMark).Scan(&stored); err != nil {
 		return false, err
@@ -300,7 +300,7 @@ func (cache *usageCache) usageRefreshReady(
 	if stored != cursorHighWater {
 		return false, nil
 	}
-	installed, found, err := readInstalledUsageCursor(ctx, cache.db, zoneID)
+	installed, found, err := readInstalledUsageCursor(ctx, cache.DB, zoneID)
 	return found && installed >= cursorHighWater, err
 }
 
@@ -487,7 +487,7 @@ func (db *DB) runUsageCacheWindow(
 		}
 		snapshot := prepared.snapshot
 		resolver := export.NewPricingResolverWithDigest(snapshot.PricingRows, snapshot.PricingDigest)
-		cache, release, err := db.usageCache.acquireGeneration(ctx, snapshot.DatabaseID)
+		cache, release, err := db.UsageCache.acquireGeneration(ctx, snapshot.DatabaseID)
 		if err != nil {
 			if errors.Is(err, errUsageCacheSourceChanged) {
 				lastErr = err
@@ -515,7 +515,7 @@ func (db *DB) runUsageCacheWindow(
 			}
 			release()
 			timings.logIfSlow(started)
-			if observe := db.usageCache.usageWindowObserver.afterRead; observe != nil {
+			if observe := db.UsageCache.usageWindowObserver.afterRead; observe != nil {
 				observe(prepared.journaled)
 			}
 			return updated, resolver, nil

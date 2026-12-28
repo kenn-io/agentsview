@@ -180,7 +180,7 @@ func TestSignalsFrustrationMemoCanceled(t *testing.T) {
 	rows, err := d.signalRows(t.Context(), AnalyticsFilter{})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
-	reader := d.rawReader()
+	reader := d.RawReader()
 	reader.SetMaxOpenConns(1)
 	conn, err := reader.Conn(t.Context())
 	require.NoError(t, err)
@@ -273,8 +273,8 @@ func TestSignalsFrustrationReadOnlyStoredReuseAndLegacyFallback(t *testing.T) {
 			require.NoError(t, err)
 			defer ro.Close()
 			if stored {
-				ro.rawReader().SetMaxOpenConns(1)
-				conn, err := ro.rawReader().Conn(ctx)
+				ro.RawReader().SetMaxOpenConns(1)
+				conn, err := ro.RawReader().Conn(ctx)
 				require.NoError(t, err)
 				var sqlite *sqlite3.SQLiteConn
 				require.NoError(t, conn.Raw(func(raw any) error {
@@ -366,7 +366,7 @@ func TestSignalsFrustrationCanceledWhileSaving(t *testing.T) {
 			var blocked func() bool
 			var release func()
 			if blocker == "connection" {
-				writer := d.rawWriter()
+				writer := d.RawWriter()
 				conn, err := writer.Conn(t.Context())
 				require.NoError(t, err)
 				waits := writer.Stats().WaitCount

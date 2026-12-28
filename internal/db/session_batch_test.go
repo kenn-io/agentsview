@@ -228,7 +228,7 @@ func TestWriteSessionBatchInsertSkipsRedundantModifiedTouch(t *testing.T) {
 
 func fillTestSnapshot(t *testing.T, d *DB, query string, args ...any) [][]any {
 	t.Helper()
-	rows, err := d.rawReader().QueryContext(t.Context(), query, args...)
+	rows, err := d.RawReader().QueryContext(t.Context(), query, args...)
 	require.NoError(t, err)
 	defer rows.Close()
 	cols, err := rows.Columns()
@@ -337,7 +337,7 @@ func TestWriteSessionBatchAtomicFillsEmptyToolResults(t *testing.T) {
 func fillTestMessageID(t *testing.T, d *DB, sessionID string, ordinal int) int64 {
 	t.Helper()
 	var id int64
-	require.NoError(t, d.rawReader().QueryRowContext(t.Context(),
+	require.NoError(t, d.RawReader().QueryRowContext(t.Context(),
 		`SELECT id FROM messages WHERE session_id = ? AND ordinal = ?`,
 		sessionID, ordinal,
 	).Scan(&id))
@@ -582,7 +582,7 @@ func TestWriteSessionBatchAtomicCompletesOnlyEmptySourceIdentitiesAndModels(t *t
 func extendTestExportActive(t *testing.T, d *DB) bool {
 	t.Helper()
 	var active bool
-	require.NoError(t, d.rawReader().QueryRowContext(t.Context(),
+	require.NoError(t, d.RawReader().QueryRowContext(t.Context(),
 		`SELECT EXISTS(SELECT 1 FROM archive_metadata WHERE key = ?)`,
 		conversationExportInitializedKey,
 	).Scan(&active))

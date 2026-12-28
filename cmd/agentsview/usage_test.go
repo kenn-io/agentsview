@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -2527,7 +2528,7 @@ func TestCursorSyncUnresolvedMemberPreservesExport(t *testing.T) {
 			t.Cleanup(server.Close)
 			require.NoError(t, syncCursorUsage(t, server.URL, "--since", "2026-07-28", "--until", "2026-07-28"))
 			database = dbtest.OpenTestDBAt(t, filepath.Join(dataDir, "sessions.db"))
-			day, err := database.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: hour.Truncate(24 * time.Hour), Now: hour.Add(48 * time.Hour), SchemaVersion: 6, ByMachine: true})
+			day, err := database.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{Date: hour.Truncate(24 * time.Hour), Now: hour.Add(48 * time.Hour), SchemaVersion: 6, ByMachine: true})
 			require.NoError(t, err)
 			assert.EqualValues(t, 17, day.Hours[10].Machines["cursor-account:12"].Usage.Totals.OutputTokens)
 			if tc.storedB {

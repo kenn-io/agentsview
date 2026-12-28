@@ -309,7 +309,7 @@ func TestPruneConversationTombstonesStopsOnReplacedArchive(t *testing.T) {
 	var floor int64
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
 		var err error
-		floor, err = archiveJournalRevision(t.Context(), tx, conversationPrunedRevisionKey, "conversation pruned")
+		floor, err = ArchiveJournalRevision(t.Context(), tx, conversationPrunedRevisionKey, "conversation pruned")
 		return err
 	}))
 	assert.Zero(t, floor)

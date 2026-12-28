@@ -30,6 +30,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/money"
@@ -41,17 +42,17 @@ import (
 )
 
 type exportSessionsDocument struct {
-	Type          string                 `json:"type"`
-	SchemaVersion int                    `json:"schema_version"`
-	ArchiveID     string                 `json:"archive_id"`
-	DatabaseID    string                 `json:"database_id"`
-	Cursor        exportSessionsCursor   `json:"cursor"`
-	Pricing       map[string]any         `json:"pricing"`
-	Projects      map[string]any         `json:"projects"`
-	Sessions      []db.SessionSummaryRow `json:"sessions"`
-	Rows          []db.SessionSummaryRow `json:"rows"`
-	Error         string                 `json:"error"`
-	Message       string                 `json:"message"`
+	Type          string                       `json:"type"`
+	SchemaVersion int                          `json:"schema_version"`
+	ArchiveID     string                       `json:"archive_id"`
+	DatabaseID    string                       `json:"database_id"`
+	Cursor        exportSessionsCursor         `json:"cursor"`
+	Pricing       map[string]any               `json:"pricing"`
+	Projects      map[string]any               `json:"projects"`
+	Sessions      []exportdb.SessionSummaryRow `json:"sessions"`
+	Rows          []exportdb.SessionSummaryRow `json:"rows"`
+	Error         string                       `json:"error"`
+	Message       string                       `json:"message"`
 }
 
 type exportSessionsCursor struct {
@@ -177,7 +178,7 @@ func TestExportSessionsNDJSONEmitsMetaThenRows(t *testing.T) {
 	assert.Empty(t, meta.Sessions)
 
 	for _, line := range lines[1:] {
-		var row db.SessionSummaryRow
+		var row exportdb.SessionSummaryRow
 		require.NoError(t, json.Unmarshal([]byte(line), &row))
 		assert.NotEmpty(t, row.ID)
 	}
@@ -285,8 +286,8 @@ func TestExportSessionsAllJSONPreservesCostOnlyReportedPricingAcrossPages(
 func TestBuildExportSessionsOutputMarksCrossPageProjectConflictAmbiguous(t *testing.T) {
 	t.Parallel()
 	const projectKey = "pl1:sha256:project"
-	page := func(identityKey string) db.SessionExportResult {
-		return db.SessionExportResult{Projects: map[string]export.ProjectMapEntry{
+	page := func(identityKey string) exportdb.SessionExportResult {
+		return exportdb.SessionExportResult{Projects: map[string]export.ProjectMapEntry{
 			projectKey: {
 				ProjectKey: projectKey,
 				Resolution: export.ProjectResolutionResolved,
@@ -297,7 +298,7 @@ func TestBuildExportSessionsOutputMarksCrossPageProjectConflictAmbiguous(t *test
 		}}
 	}
 
-	got := buildExportSessionsOutput([]db.SessionExportResult{
+	got := buildExportSessionsOutput([]exportdb.SessionExportResult{
 		page("p1:sha256:first"), page("p1:sha256:second"),
 	})
 
@@ -1840,16 +1841,16 @@ func TestExportLocalityCLI(t *testing.T) {
 func TestWriteExportSessionNDJSONRowsParallelOrder(t *testing.T) {
 	t.Parallel()
 	const count = 12
-	rows := make([]db.SessionSummaryRow, count)
+	rows := make([]exportdb.SessionSummaryRow, count)
 	for i := range rows {
-		rows[i] = db.SessionSummaryRow{
+		rows[i] = exportdb.SessionSummaryRow{
 			ID:                 fmt.Sprintf("session-%04d", i),
 			TranscriptRevision: strconv.Itoa(i),
 			Agent:              "claude",
 			MessageCount:       i + 1,
 		}
 	}
-	pages := []db.SessionExportResult{
+	pages := []exportdb.SessionExportResult{
 		{Rows: rows[0:5]},
 		{Rows: rows[5:9]},
 		{Rows: rows[9:12]},

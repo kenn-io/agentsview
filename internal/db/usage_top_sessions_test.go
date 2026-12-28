@@ -114,7 +114,7 @@ func TestUsageTopSessionsLoadsOnlyReturnedMetadata(t *testing.T) {
 
 func observeUsageTopSessionsMetadata(t *testing.T, database *DB, prefix string, pure bool, loaded *[]string) {
 	t.Helper()
-	database.rawReader().SetMaxOpenConns(1)
+	database.RawReader().SetMaxOpenConns(1)
 	conn, err := database.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(driverConn any) error {
@@ -328,7 +328,7 @@ func TestUsageTopSessionsUngroupedRenameKeepsEmptyInstalledLabel(t *testing.T) {
 	filter := UsageFilter{Timezone: "UTC", TopSessionsByGroup: true}
 	cache := warmJournaledUsage(t, database, filter)
 	var label string
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT group_label FROM usage_rollup_installs WHERE session_id='ungrouped'`).Scan(&label))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT group_label FROM usage_rollup_installs WHERE session_id='ungrouped'`).Scan(&label))
 	assert.Empty(t, label)
 	renamed := "Renamed report · run"
 	require.NoError(t, database.RefreshSessionName(t.Context(), "ungrouped", &renamed))
@@ -337,7 +337,7 @@ func TestUsageTopSessionsUngroupedRenameKeepsEmptyInstalledLabel(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, renamed, got[0].SessionName)
 	assert.Empty(t, got[0].GroupLabel)
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT group_label FROM usage_rollup_installs WHERE session_id='ungrouped'`).Scan(&label))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT group_label FROM usage_rollup_installs WHERE session_id='ungrouped'`).Scan(&label))
 	assert.Empty(t, label)
 }
 

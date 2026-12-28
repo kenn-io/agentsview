@@ -18,7 +18,7 @@ func TestSessionStatsFactsDeletionKeepsCountSnapshot(t *testing.T) {
 	writer, err := OpenIsolated(t.Context(), d.Path())
 	require.NoError(t, err)
 	defer writer.Close()
-	d.rawReader().SetMaxOpenConns(1)
+	d.RawReader().SetMaxOpenConns(1)
 	entered, resume := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(resume) }) }
@@ -77,7 +77,7 @@ func TestSessionStatsFactsReadOnlyBeforeJournalUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	path := d.Path()
 	require.NoError(t, d.Close())
-	legacy, err := sql.Open("sqlite3", makeDSN(path, false))
+	legacy, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	_, err = legacy.ExecContext(t.Context(), usageChangeJournalTriggerDropsSQL+`DROP TABLE usage_session_changes; DELETE FROM archive_metadata WHERE key='usage_change_revision';`)
 	require.NoError(t, err)

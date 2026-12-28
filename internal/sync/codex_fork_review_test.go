@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/testjsonl"
@@ -108,7 +109,7 @@ func TestCodexForkTouchRecovery(t *testing.T) {
 				}
 				if tc.name == "full to usage shortened tracked" {
 					date := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
-					day, err := d.ExportReportingDay(t.Context(), db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
+					day, err := d.ExportReportingDay(t.Context(), exportdb.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true})
 					require.NoError(t, err)
 					require.Len(t, day.Hours[10].Usage.ByProject, 1)
 					entry := day.Hours[10].Joint.Projects[day.Hours[10].Usage.ByProject[0].ProjectKey]

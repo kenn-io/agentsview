@@ -102,7 +102,7 @@ func TestUsageCacheFormat(t *testing.T) {
 				JOIN usage_rollup_timezones z ON z.id=i.timezone_id WHERE z.timezone_name='UTC'
 				ORDER BY i.session_id, d.local_date, d.reported_model, d.provider_id, d.rate_hash, d.band_threshold`,
 		} {
-			rows := usageSpoolFactValues(t, cache.db, query)
+			rows := usageSpoolFactValues(t, cache.DB, query)
 			require.NotEmpty(t, rows)
 			result = append(result, rows)
 		}
@@ -117,5 +117,5 @@ func TestUsageCacheFormat(t *testing.T) {
 	encoded, err := json.Marshal([][][][]any{before, after})
 	require.NoError(t, err)
 	digest := hexSHA256(encoded)
-	require.NoError(t, checkUsageCacheFormatRecords(os.DirFS("testdata/usage-cache-format-digests"), usageCacheFormatVersion, digest))
+	require.NoError(t, checkUsageCacheFormatRecords(os.DirFS("testdata/usage-cache-format-digests"), UsageCacheFormatVersion, digest))
 }

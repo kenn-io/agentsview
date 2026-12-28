@@ -27,7 +27,7 @@ func BuildSessionExclusionCountsSQL(f SessionFilter, dialect QueryDialect) (stri
 	f = f.withSelectionDefaults(f.IDs != nil || f.HasAnnotationFilter())
 	b := NewQueryBuilder(dialect, 0)
 	count := func(filter SessionFilter) string {
-		return "(SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + buildSessionFilterWithBuilder(filter, b, "") + ")"
+		return "(SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + BuildSessionFilterWithBuilder(filter, b, "") + ")"
 	}
 	visible := count(f)
 	oneShot, automated := "0", "0"
@@ -89,7 +89,7 @@ func buildSessionExclusionChildrenSQL(f SessionFilter, dialect QueryDialect) (st
 	included := f.IncludeChildren
 	f.IncludeChildren, f.ExcludeOneShot, f.ExcludeAutomated = true, false, false
 	b := NewQueryBuilder(dialect, 0)
-	where := buildSessionFilterWithBuilder(f, b, "")
+	where := BuildSessionFilterWithBuilder(f, b, "")
 	if included {
 		return "SELECT " + dialect.SignedAggregate("COUNT(*)") + " FROM sessions WHERE " + where, b.Args()
 	}

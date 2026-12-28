@@ -172,7 +172,7 @@ func TestSessionStatsFactsSnapshotAndReaderSwap(t *testing.T) {
 			seedStatsFacts(t, d)
 			_, err := d.GetSessionStats(t.Context(), factsFilter)
 			require.NoError(t, err)
-			d.rawReader().SetMaxOpenConns(1)
+			d.RawReader().SetMaxOpenConns(1)
 			entered, resume := make(chan struct{}), make(chan struct{})
 			var once, resumeOnce sync.Once
 			release := func() { resumeOnce.Do(func() { close(resume) }) }
@@ -291,7 +291,7 @@ func TestSessionStatsFactsWarmSkipsTranscriptReads(t *testing.T) {
 			require.NoError(t, err)
 			want, err := d.GetSessionStats(t.Context(), factsFilter)
 			require.NoError(t, err)
-			d.rawReader().SetMaxOpenConns(1)
+			d.RawReader().SetMaxOpenConns(1)
 			conn, err := d.Reader().Conn(t.Context())
 			require.NoError(t, err)
 			require.NoError(t, conn.Raw(func(raw any) error {
@@ -329,7 +329,7 @@ func TestSessionStatsFactsWriteReadsOnlyChangedSession(t *testing.T) {
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), "codex", statsFactMessages("codex", 50)))
 	_, err := d.GetSessionStats(t.Context(), factsFilter)
 	require.NoError(t, err)
-	d.rawReader().SetMaxOpenConns(1)
+	d.RawReader().SetMaxOpenConns(1)
 	reads := map[string]int{}
 	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)

@@ -30,7 +30,7 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 	}
 
 	db := &DB{
-		path: path, usageCache: newUsageCacheManager(path),
+		path: path, UsageCache: newUsageCacheManager(path),
 		usageKept:          newDailyUsageMemo(),
 		activityKept:       newActivityKeptMemo(),
 		sessionStatsFacts:  newSessionStatsFactsMemo(),
@@ -44,12 +44,12 @@ func OpenPreparedTestDB(path string) (*DB, error) {
 		reader.Close()
 		return nil, fmt.Errorf("opening prepared test reader: %w", err)
 	}
-	db.usageCache.attachArchive(db)
+	db.UsageCache.attachArchive(db)
 	db.writer.Store(writer)
 	db.reader.Store(reader)
 
-	db.cursorSecret = make([]byte, 32)
-	if _, err := rand.Read(db.cursorSecret); err != nil {
+	db.CursorSecret = make([]byte, 32)
+	if _, err := rand.Read(db.CursorSecret); err != nil {
 		writer.Close()
 		reader.Close()
 		return nil, fmt.Errorf(

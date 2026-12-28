@@ -456,7 +456,7 @@ func TestHourlyCursorFactsQuerySeeksTimestampIndex(t *testing.T) {
 		ANALYZE sqlite_master;`)
 	require.NoError(t, err)
 	// Refresh reader connection schema/stat cache.
-	_, err = cache.db.ExecContext(t.Context(), `ANALYZE sqlite_master`)
+	_, err = cache.DB.ExecContext(t.Context(), `ANALYZE sqlite_master`)
 	require.NoError(t, err)
 
 	minPadMs, maxPadMs, ok := hourlyPaddedMillisBounds("2026-08-10", "2026-08-10", time.UTC)
@@ -467,7 +467,7 @@ func TestHourlyCursorFactsQuerySeeksTimestampIndex(t *testing.T) {
 				usageQuerySnapshot{CursorHighWater: 100, exactAccountRevision: exact},
 				minPadMs, maxPadMs, true,
 			)
-			rows, err := cache.db.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
+			rows, err := cache.DB.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
 			require.NoError(t, err)
 			defer rows.Close()
 			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
@@ -484,7 +484,7 @@ func TestHourlyWindowSessionsDetectsStaleFactRevisions(t *testing.T) {
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC", Breakdowns: true}
 	cache := warmJournaledUsage(t, database, filter)
 
-	conn, err := cache.db.Conn(t.Context())
+	conn, err := cache.DB.Conn(t.Context())
 	require.NoError(t, err)
 	defer conn.Close()
 

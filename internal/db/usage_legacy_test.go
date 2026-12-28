@@ -55,7 +55,7 @@ func TestDailyUsageFactsMatchesLegacy(t *testing.T) {
 				if journaled {
 					warmJournaledUsage(t, database, test.filter)
 				}
-				legacy, err := database.getDailyUsageLegacy(
+				legacy, err := database.GetDailyUsageLegacy(
 					t.Context(), test.filter,
 				)
 				require.NoError(t, err)

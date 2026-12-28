@@ -664,7 +664,7 @@ func (db *DB) ArtifactImportedManifestHashes(
 	if len(unique) == 0 {
 		return result, nil
 	}
-	const gidChunkSize = maxSQLVars - 1 // origin occupies one bind variable.
+	const gidChunkSize = MaxSQLVars - 1 // origin occupies one bind variable.
 	for start := 0; start < len(unique); start += gidChunkSize {
 		if err := func() error {
 			chunk := unique[start:min(start+gidChunkSize, len(unique))]

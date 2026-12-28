@@ -177,7 +177,7 @@ func TestAnalyticsSummaryReturnsFirstReadError(t *testing.T) {
 				t.Cleanup(func() { require.NoError(t, reader.Close()) })
 				d = reader
 			}
-			d.rawReader().SetMaxOpenConns(1)
+			d.RawReader().SetMaxOpenConns(1)
 			conn, err := d.Reader().Conn(t.Context())
 			require.NoError(t, err)
 			// Both serving and cold read-only queries must return errors
@@ -5573,7 +5573,7 @@ func TestGetAnalyticsSkillsPreservesSubMinuteLastUsedAt(t *testing.T) {
 func TestGetAnalyticsToolsChunksSessionsAtMaxSQLVars(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	ids := make([]string, maxSQLVars+1)
+	ids := make([]string, MaxSQLVars+1)
 	for n := range ids {
 		ids[n] = fmt.Sprintf("chunk-%d", n)
 		insertSession(t, d, ids[n], "window", func(s *Session) { s.StartedAt = new("2025-06-01T12:00:00Z") })
@@ -5682,7 +5682,7 @@ func TestGetAnalyticsTopSessionsEmptyDateWindowWork(t *testing.T) {
 			// non-NULL text starts. A date-index seek uses stored expression
 			// values; an archive-wide ranking walk evaluates each old row.
 			// Register only on the reader, leaving the stored index intact.
-			d.rawReader().SetMaxOpenConns(1)
+			d.RawReader().SetMaxOpenConns(1)
 			conn, err := d.Reader().Conn(t.Context())
 			require.NoError(t, err)
 			var evaluations int

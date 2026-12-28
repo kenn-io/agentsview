@@ -226,7 +226,7 @@ func settleUsageOnlySignalsTx(
 // records the current signal version. It also heals compact archives created
 // before usage-only writes persisted that terminal state.
 func (db *DB) SettleUsageOnlySignals(ctx context.Context, sessionID string) error {
-	if !db.usageOnlyStorage() {
+	if !db.UsageOnlyStorage() {
 		return fmt.Errorf(
 			"settling usage-only signals for %s on a full-content database",
 			sessionID,
@@ -264,7 +264,7 @@ func (db *DB) UpdateSessionSignals(ctx context.Context,
 		return fmt.Errorf("beginning tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		err = settleUsageOnlySignalsTx(tx, sessionID)
 	} else {
 		if db.ArchiveContent().OmitsToolContent() {

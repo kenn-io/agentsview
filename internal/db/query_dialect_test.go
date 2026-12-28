@@ -25,7 +25,7 @@ func encodeBranchFilterTokensForTest(branches ...BranchInfo) string {
 		tokens = append(tokens,
 			EncodeBranchFilterToken(branch.Project, branch.Branch))
 	}
-	return strings.Join(tokens, branchListSep)
+	return strings.Join(tokens, BranchListSep)
 }
 
 func TestBuildSessionFilterSQLRendersEquivalentDialectFilters(t *testing.T) {
@@ -281,8 +281,8 @@ func branchPairClauseArgsForTest(
 
 func TestBranchPairClauseArgsAcceptsBranchNamesAndLegacyPairs(t *testing.T) {
 	t.Parallel()
-	tokens := "main" + branchListSep +
-		EncodeBranchFilterToken("alpha", "legacy") + branchListSep +
+	tokens := "main" + BranchListSep +
+		EncodeBranchFilterToken("alpha", "legacy") + BranchListSep +
 		NoBranchFilterToken
 
 	got, args := branchPairClauseArgsForTest("project", "git_branch", tokens, nil)
@@ -297,7 +297,7 @@ func TestBranchPairClauseArgsTreatsLegacyPrintableSentinelsAsBranchNames(t *test
 	t.Parallel()
 	got, args := branchPairClauseArgsForTest(
 		"project", "git_branch",
-		"__agentsview_no_branch__"+branchListSep+
+		"__agentsview_no_branch__"+BranchListSep+
 			"__agentsview_no_branch_match__",
 		nil,
 	)
@@ -321,7 +321,7 @@ func TestBranchPairClauseArgsMalformedTokenFailsClosed(t *testing.T) {
 func TestBranchPairClauseArgsNoMatchDiscardsEarlierBindings(t *testing.T) {
 	t.Parallel()
 	got, args := branchPairClauseArgsForTest(
-		"project", "git_branch", "main"+branchListSep+NoBranchMatchToken,
+		"project", "git_branch", "main"+BranchListSep+NoBranchMatchToken,
 		[]any{"existing"},
 	)
 

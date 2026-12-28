@@ -131,7 +131,7 @@ type ContentSearchFilter struct {
 	// so a live conversation cannot fill the result page. Empty entries are
 	// ignored; unknown IDs are a no-op.
 	ExcludeSessionIDs []string
-	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
+	// GitBranch is a BranchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch string
 
 	// Scope governs visibility for terms, semantic, hybrid, and explicit lexical searches:
@@ -310,7 +310,7 @@ func BuildContentScopeSQL(
 	// Activity belongs to each candidate, while metadata filters select the parent tree.
 	sf.ExcludeActiveSince = time.Time{}
 	b := NewQueryBuilder(dialect, 0)
-	where := buildSessionFilterWithBuilder(sf, b, "")
+	where := BuildSessionFilterWithBuilder(sf, b, "")
 	if !f.ExcludeActiveSince.IsZero() {
 		where += " AND " + b.ExcludeActiveSincePredicate(f.ExcludeActiveSince)
 	}
@@ -3008,7 +3008,7 @@ func UniqueSessionIDs(hits []VectorHit) []string {
 	return ids
 }
 
-// semanticAllowedSessionIDs runs one query per maxSQLVars-sized chunk of ids
+// semanticAllowedSessionIDs runs one query per MaxSQLVars-sized chunk of ids
 // returning activity eligibility for ids passing the other metadata filters
 // (project, agent, date range, one-shot/automated, ...), reusing the same
 // SessionFilter mapping sessionScopeSubquery uses so the two paths cannot
@@ -3098,8 +3098,8 @@ type semanticHitInfo struct {
 
 // enrichHitsChunk is the max hits enrichSemanticHits binds per VALUES CTE
 // query. Each hit binds 2 params (session_id, ordinal), so this halves the
-// shared maxSQLVars chunk to keep 2*chunk within SQLite's 999-variable limit.
-const enrichHitsChunk = maxSQLVars / 2
+// shared MaxSQLVars chunk to keep 2*chunk within SQLite's 999-variable limit.
+const enrichHitsChunk = MaxSQLVars / 2
 
 // enrichSemanticHits looks up session/message metadata for hits' (session_id,
 // ordinal) pairs via a "WITH hits(session_id, ordinal) AS (VALUES ...)" CTE

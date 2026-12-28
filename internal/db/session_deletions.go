@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const archiveMetadataSessionDeletionRevisionKey = "session_deletion_publication_revision"
+const ArchiveMetadataSessionDeletionRevisionKey = "session_deletion_publication_revision"
 
 // Install after column migrations so older archives gain the referenced columns first.
 const sessionClassificationJournalTriggerSQL = `
@@ -33,17 +33,17 @@ END;`
 // SessionDeletionPublicationRevision is an O(1) change token for hard
 // session deletions and repairs, advanced by triggers.
 func (db *DB) SessionDeletionPublicationRevision(ctx context.Context) (int64, error) {
-	return db.archiveJournalRevision(ctx, archiveMetadataSessionDeletionRevisionKey, "session deletion publication")
+	return db.archiveJournalRevision(ctx, ArchiveMetadataSessionDeletionRevisionKey, "session deletion publication")
 }
 
 func (db *DB) archiveJournalRevision(ctx context.Context, key, description string) (int64, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return archiveJournalRevision(ctx, db.Reader(), key, description)
+	return ArchiveJournalRevision(ctx, db.Reader(), key, description)
 }
 
-func archiveJournalRevision(ctx context.Context, q sessionExportQuerier, key, description string) (int64, error) {
+func ArchiveJournalRevision(ctx context.Context, q SessionExportQuerier, key, description string) (int64, error) {
 	var raw string
 	err := q.QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
@@ -137,10 +137,10 @@ func (db *DB) loadSessionJournalChanges(
 			description, afterRevision, throughRevision,
 		)
 	}
-	return loadSessionJournalChanges(ctx, db.Reader(), table, description, afterRevision, throughRevision)
+	return LoadSessionJournalChanges(ctx, db.Reader(), table, description, afterRevision, throughRevision)
 }
 
-func loadSessionJournalChanges(ctx context.Context, q sessionExportQuerier, table, description string, afterRevision, throughRevision int64) ([]string, error) {
+func LoadSessionJournalChanges(ctx context.Context, q SessionExportQuerier, table, description string, afterRevision, throughRevision int64) ([]string, error) {
 	if afterRevision == throughRevision {
 		return nil, nil
 	}

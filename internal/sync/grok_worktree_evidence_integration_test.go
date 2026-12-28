@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -109,7 +110,7 @@ func TestGrokWorktreeRepositoryEvidenceSurvivesExport(t *testing.T) {
 		}
 	}
 
-	result, err := database.ExportSessionSummaries(t.Context(), db.SessionExportOptions{Limit: 100, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
+	result, err := database.ExportSessionSummaries(t.Context(), exportdb.SessionExportOptions{Limit: 100, Filter: db.SessionFilter{IncludeChildren: true, Flat: true}})
 	require.NoError(t, err)
 	refs := make(map[string]export.ProjectReference)
 	for _, row := range result.Rows {

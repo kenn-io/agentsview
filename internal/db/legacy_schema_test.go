@@ -149,7 +149,7 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "legacy.db")
-			conn, err := sql.Open("sqlite3", makeDSN(path, false))
+			conn, err := sql.Open("sqlite3", MakeDSN(path, false))
 			require.NoError(t, err)
 			conn.SetMaxOpenConns(1)
 
@@ -255,7 +255,7 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 	}
 	d := testDB(t)
 	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-		if err := setUsageCounterFillVersion(t.Context(), tx, true); err != nil {
+		if err := SetUsageCounterFillVersion(t.Context(), tx, true); err != nil {
 			return err
 		}
 		return writeUserVersion(t.Context(), tx, 168)
@@ -268,7 +268,7 @@ func TestOpenLegacySchemasPreservesArchiveAndRequestsResync(t *testing.T) {
 func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sql.Open("sqlite3", makeDSN(path, false))
+	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
 
@@ -303,7 +303,7 @@ func TestParserParentSessionIDMigrationBackfillsCurrentParent(t *testing.T) {
 func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sql.Open("sqlite3", makeDSN(path, false))
+	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
 
@@ -330,7 +330,7 @@ func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) 
 	require.ErrorContains(t, err, "injected parser parent backfill failure")
 	require.Nil(t, d)
 
-	conn, err = sql.Open("sqlite3", makeDSN(path, false))
+	conn, err = sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err, "reopen failed migration")
 	conn.SetMaxOpenConns(1)
 	var columnCount int
@@ -360,7 +360,7 @@ func TestParserParentSessionIDMigrationRollsBackWhenBackfillFails(t *testing.T) 
 func TestLegacySchemaAddsArtifactImportAuthorityNonDestructively(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sql.Open("sqlite3", makeDSN(path, false))
+	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
 	_, err = conn.ExecContext(t.Context(), preParentLegacySchema)
@@ -434,7 +434,7 @@ func requireLegacyRepairIndexes(t *testing.T, d *DB) {
 func TestToolResultMetadataMigrationPreservesArchivedEvents(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy.db")
-	conn, err := sql.Open("sqlite3", makeDSN(path, false))
+	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), preParentLegacySchema+`
  CREATE TABLE tool_result_events (

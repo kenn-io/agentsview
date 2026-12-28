@@ -48,7 +48,7 @@ func TestVisibleExportChecksPendingBackfillOnce(t *testing.T) {
 	require.NoError(t, err)
 
 	recorder := &readinessConnector{
-		dsn: makeDSN(d.Path(), true),
+		dsn: MakeDSN(d.Path(), true),
 		match: func(_ string, args []driver.NamedValue) bool {
 			return len(args) == 1 && args[0].Value == conversationVisibleBackfillPendingKey
 		},

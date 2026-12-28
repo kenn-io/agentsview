@@ -493,7 +493,7 @@ func TestImportAcceptedRecallEntriesJSONLNeverCommitsStaleEvidenceSnapshot(
 	messages[1].SourceUUID = "source-4"
 	insertMessages(t, d, messages...)
 
-	external, err := sql.Open(SQLiteArchiveDriverName, makeDSN(d.Path(), false))
+	external, err := sql.Open(SQLiteArchiveDriverName, MakeDSN(d.Path(), false))
 	require.NoError(t, err)
 	defer external.Close()
 	_, err = external.ExecContext(t.Context(), `PRAGMA busy_timeout = 5000`)
@@ -530,7 +530,7 @@ func TestImportAcceptedRecallEntriesJSONLNeverCommitsStaleEvidenceSnapshot(
 			earlyOutcome = &outcome
 			return true
 		default:
-			return d.rawWriter().Stats().InUse > 0
+			return d.RawWriter().Stats().InUse > 0
 		}
 	}, 5*time.Second, 10*time.Millisecond,
 		"import should reach or safely abort its writer transaction")

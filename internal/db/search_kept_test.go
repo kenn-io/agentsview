@@ -234,7 +234,7 @@ func TestSearchKeptDiskPages(t *testing.T) {
 	var id, token string
 	require.NoError(t, d.Reader().QueryRowContext(ctx, `SELECT
 		(SELECT value FROM archive_metadata WHERE key = ?),
-		(SELECT value FROM archive_metadata WHERE key = 'search_history_token')`, archiveMetadataDatabaseIDKey).Scan(&id, &token))
+		(SELECT value FROM archive_metadata WHERE key = 'search_history_token')`, ArchiveMetadataDatabaseIDKey).Scan(&id, &token))
 	oldPage, err := json.Marshal(SearchPage{Results: []SearchResult{{SessionID: "old"}}})
 	require.NoError(t, err)
 	normalized := filter

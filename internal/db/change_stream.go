@@ -151,27 +151,27 @@ type changeStreamRevisions struct {
 func changeStreamRevisionsTx(ctx context.Context, tx *sql.Tx) (changeStreamRevisions, error) {
 	var heads changeStreamRevisions
 	var err error
-	heads.archiveID, err = sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
+	heads.archiveID, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
 	if err != nil {
 		return heads, err
 	}
-	heads.databaseID, err = sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
+	heads.databaseID, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
 	if err != nil {
 		return heads, err
 	}
-	heads.conversation, err = archiveJournalRevision(ctx, tx, conversationRevisionKey, "conversation publication")
+	heads.conversation, err = ArchiveJournalRevision(ctx, tx, ConversationRevisionKey, "conversation publication")
 	if err != nil {
 		return heads, err
 	}
-	heads.usage, err = archiveJournalRevision(ctx, tx, archiveMetadataUsageChangeRevisionKey, "usage change")
+	heads.usage, err = ArchiveJournalRevision(ctx, tx, ArchiveMetadataUsageChangeRevisionKey, "usage change")
 	if err != nil {
 		return heads, err
 	}
-	heads.messageUsage, err = archiveJournalRevision(ctx, tx, conversationUsageRevisionKey, "conversation usage")
+	heads.messageUsage, err = ArchiveJournalRevision(ctx, tx, conversationUsageRevisionKey, "conversation usage")
 	if err != nil {
 		return heads, err
 	}
-	heads.pruned, err = archiveJournalRevision(ctx, tx, conversationPrunedRevisionKey, "conversation pruned")
+	heads.pruned, err = ArchiveJournalRevision(ctx, tx, conversationPrunedRevisionKey, "conversation pruned")
 	return heads, err
 }
 
@@ -195,12 +195,12 @@ func (db *DB) ReadChangeStreamHead(ctx context.Context) (ChangeStreamHead, error
 	if err != nil {
 		return ChangeStreamHead{}, err
 	}
-	machines, err := loadMachineIdentities(ctx, tx)
+	machines, err := LoadMachineIdentities(ctx, tx)
 	if err != nil {
 		return ChangeStreamHead{}, fmt.Errorf("reading machine identities: %w", err)
 	}
 	return ChangeStreamHead{
-		ArchiveID: heads.archiveID, DatabaseID: heads.databaseID, Head: head, LocalMachineID: machines.local,
+		ArchiveID: heads.archiveID, DatabaseID: heads.databaseID, Head: head, LocalMachineID: machines.Local,
 	}, tx.Commit()
 }
 
@@ -519,17 +519,17 @@ func (db *DB) readChangeStreamSessionsTx(
 	if len(ids) == 0 {
 		return sessions, usage, nil
 	}
-	machines, err := loadMachineIdentities(ctx, tx)
+	machines, err := LoadMachineIdentities(ctx, tx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading machine identities: %w", err)
 	}
 	observations := map[string]export.ProjectIdentityObservation{}
 	var live []string
-	for start := 0; start < len(ids); start += maxSQLVars {
-		chunk := ids[start:min(start+maxSQLVars, len(ids))]
+	for start := 0; start < len(ids); start += MaxSQLVars {
+		chunk := ids[start:min(start+MaxSQLVars, len(ids))]
 		// Trashed sessions keep their record, so they keep their origin too.
 		err := readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine, _ string, _ bool) {
-			if origin := machines.origin(machine, heads.archiveID); origin != "" {
+			if origin := machines.Origin(machine, heads.archiveID); origin != "" {
 				sessions[index[id]].MachineID = &origin
 			}
 		})
@@ -550,19 +550,19 @@ func (db *DB) readChangeStreamSessionsTx(
 		return sessions, usage, nil
 	}
 
-	scope, err := loadExportArchiveScope(ctx, tx)
+	scope, err := LoadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return nil, nil, err
 	}
 	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
-	refs, err := loadExportProjectReferences(ctx, tx, live, scope, memo)
+	refs, err := LoadExportProjectReferences(ctx, tx, live, scope, memo)
 	if err != nil {
 		return nil, nil, err
 	}
 	for _, id := range live {
 		ref, ok := refs[id]
 		if !ok {
-			ref = resolveExportProjectRef(observations[id], scope, memo)
+			ref = ResolveExportProjectRef(observations[id], scope, memo)
 		}
 		sessions[index[id]].Project = &ref
 	}
@@ -615,28 +615,28 @@ func (db *DB) computeChangeStreamUsageTx(
 	resolver := export.NewPricingResolver(pricing)
 	for start := 0; start < len(ids); start += MaxSessionLimit {
 		chunk := ids[start:min(start+MaxSessionLimit, len(ids))]
-		accum := make(map[string]*sessionExportUsageAccum, len(chunk))
+		accum := make(map[string]*SessionExportUsageAccum, len(chunk))
 		for _, id := range chunk {
-			accum[id] = newSessionExportUsageAccum()
+			accum[id] = NewSessionExportUsageAccum()
 			usage[id] = &changeStreamSessionUsage{messages: map[int64]*changeStreamTally{}}
 		}
 		contributions := map[string][]changeStreamCreditCost{}
-		err := forEachSessionUsageCredit(ctx, tx, chunk, resolver, func(credit sessionUsageCredit) error {
-			a, ok := accum[credit.owner]
-			session, found := usage[credit.owner]
+		err := forEachSessionUsageCredit(ctx, tx, chunk, resolver, func(credit SessionUsageCredit) error {
+			a, ok := accum[credit.Owner]
+			session, found := usage[credit.Owner]
 			if !ok || !found {
 				return nil
 			}
-			if err := a.add(credit); err != nil {
+			if err := a.Add(credit); err != nil {
 				return err
 			}
 			if !credit.contributes {
 				return nil
 			}
 			// A row credited to another session's totals has no message there.
-			attributed := credit.row.messageOrdinal.Valid && credit.row.sessionID == credit.owner
+			attributed := credit.row.messageOrdinal.Valid && credit.row.sessionID == credit.Owner
 			ordinal := credit.row.messageOrdinal.Int64
-			contributions[credit.owner] = append(contributions[credit.owner],
+			contributions[credit.Owner] = append(contributions[credit.Owner],
 				changeStreamCreditCost{ordinal: ordinal, attributed: attributed, cost: credit.cost})
 			if !attributed {
 				return nil
@@ -673,7 +673,7 @@ func (db *DB) computeChangeStreamUsageTx(
 					return err
 				}
 			}
-			totals := a.modelUsage()
+			totals := a.ModelUsage()
 			session.models = totals.Models
 			session.total = ChangeStreamUsage{
 				InputTokens:         totals.InputTokens,
@@ -717,7 +717,7 @@ func readChangeStreamSessionRowsTx(
 	fn func(ChangeStreamSession, export.ProjectIdentityObservation),
 ) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,agent,is_automated,relationship_type='subagent',project,machine,
-		NULLIF(started_at,''),`+sessionExportLastActivityExprFor("sessions")+`,message_count
+		NULLIF(started_at,''),`+SessionExportLastActivityExprFor("sessions")+`,message_count
 		FROM sessions WHERE deleted_at IS NULL AND id IN (`+placeholderList(len(ids))+`)`, stringArgs(ids)...)
 	if err != nil {
 		return fmt.Errorf("reading changed sessions: %w", err)
@@ -736,7 +736,7 @@ func readChangeStreamSessionRowsTx(
 		session.Agent = meta.Agent
 		session.Automation = meta.ActivityCategory()
 		session.Models = []string{}
-		session.StartedAt = nullStringPtr(startedAt)
+		session.StartedAt = NullStringPtr(startedAt)
 		session.LastActivityAt = &lastActivity
 		fn(session, obs)
 	}

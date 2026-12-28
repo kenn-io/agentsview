@@ -23,18 +23,18 @@ func TestVerifyUsageRollupQueryChecksEveryChunk(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	tx, err := cache.db.BeginTx(t.Context(), nil)
+	tx, err := cache.DB.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer tx.Rollback()
 	_, err = tx.ExecContext(t.Context(), `INSERT INTO usage_rollup_timezones
 		(id, timezone_key, timezone_name, interval_fingerprint, last_requested_at) VALUES (1, 'UTC', 'UTC', '', '')`)
 	require.NoError(t, err)
 	installs := make(map[string]usageRollupInstall)
-	for i := range maxSQLVars + 2 {
+	for i := range MaxSQLVars + 2 {
 		sessionID := "session-" + strconv.Itoa(i)
-		if i == maxSQLVars+1 {
+		if i == MaxSQLVars+1 {
 			sessionID = usageRollupCursorSessionID
 			snapshot.CursorHighWater = 1
 		} else {
@@ -55,7 +55,7 @@ func TestVerifyUsageRollupQueryChecksEveryChunk(t *testing.T) {
 		installs[sessionID] = install
 	}
 	require.NoError(t, tx.Commit())
-	conn, err := cache.db.Conn(t.Context())
+	conn, err := cache.DB.Conn(t.Context())
 	require.NoError(t, err)
 	defer conn.Close()
 	_, err = verifyUsageRollupQuery(
@@ -208,10 +208,10 @@ func countUsageRollupExceptionRows(t *testing.T, database *DB) int {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	var count int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(),
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(),
 		`SELECT COUNT(*) FROM usage_rollup_exceptions`).Scan(&count))
 	return count
 }
@@ -350,9 +350,9 @@ func TestUsageRollupWarmReadDoesNotScanFacts(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), filter, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	_, err = cache.db.ExecContext(t.Context(), `DROP TABLE usage_facts`)
+	_, err = cache.DB.ExecContext(t.Context(), `DROP TABLE usage_facts`)
 	require.NoError(t, err, "make any facts access fail")
 
 	got, err := database.GetDailyUsage(t.Context(), filter)
@@ -368,9 +368,9 @@ func TestUsageRollupCrossIdentityQueriesUseIndexes(t *testing.T) {
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), UsageFilter{}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
-	conn, err := cache.db.Conn(t.Context())
+	conn, err := cache.DB.Conn(t.Context())
 	require.NoError(t, err)
 	defer conn.Close()
 	_, err = conn.ExecContext(t.Context(), `CREATE TEMP TABLE IF NOT EXISTS
@@ -608,7 +608,7 @@ func TestUsageRollupQueryRejectsDifferentInstallOrPricing(t *testing.T) {
 	filter := UsageFilter{From: "2026-08-10", To: "2026-08-10", Timezone: "UTC"}
 	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	fills, err := cache.fill.Ensure(t.Context(), snapshot.Versions, 0)
 	require.NoError(t, err)
@@ -616,19 +616,19 @@ func TestUsageRollupQueryRejectsDifferentInstallOrPricing(t *testing.T) {
 	installs, _, err := cache.rollup.Ensure(t.Context(), snapshot, fills, resolver)
 	require.NoError(t, err)
 	required := installs["session-a"]
-	_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_installs
+	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_installs
 		SET install_revision = install_revision + 1 WHERE id = ?`, required.ID)
 	require.NoError(t, err)
 
 	_, err = cache.usageRollupQuery(t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
-	_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_installs
+	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_installs
 		SET install_revision = ? WHERE id = ?`,
 		required.InstallRevision-1, required.ID)
 	require.NoError(t, err)
 	_, err = cache.usageRollupQuery(t.Context(), usagePreparedWindow{snapshot: snapshot, installs: installs}, filter, resolver, 0)
 	require.ErrorIs(t, err, errUsageCacheSourceChanged)
-	_, err = cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_installs
+	_, err = cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_installs
 		SET install_revision = ?, pricing_hash = 'changed' WHERE id = ?`,
 		required.InstallRevision, required.ID)
 	require.NoError(t, err)
@@ -640,7 +640,7 @@ func getDailyUsageLegacyForRollupTest(
 	t *testing.T, database *DB, filter UsageFilter,
 ) DailyUsageResult {
 	t.Helper()
-	daily, err := database.getDailyUsageLegacy(t.Context(), filter)
+	daily, err := database.GetDailyUsageLegacy(t.Context(), filter)
 	require.NoError(t, err)
 	return daily
 }
@@ -653,7 +653,7 @@ func getDailyUsageRollupForTest(
 	snapshot, err := database.captureUsageQuery(
 		t.Context(), filter, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	fills, err := cache.fill.Ensure(
 		t.Context(), snapshot.Versions, snapshot.CursorHighWater)
@@ -697,9 +697,9 @@ func TestUsageRollupInstallWaitsForHeldCacheWriteLock(t *testing.T) {
 	}}))
 	databaseID, err := database.GetDatabaseID(ctx)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(ctx, databaseID)
+	cache, err := database.UsageCache.Generation(ctx, databaseID)
 	require.NoError(t, err)
-	baselineInUse := cache.db.Stats().InUse
+	baselineInUse := cache.DB.Stats().InUse
 
 	// Hold the cache write lock on a separate connection while the
 	// query runs: the rollup install must wait it out through the busy
@@ -726,7 +726,7 @@ func TestUsageRollupInstallWaitsForHeldCacheWriteLock(t *testing.T) {
 	}()
 	<-rollupStarted
 	require.Eventually(t, func() bool {
-		return cache.db.Stats().InUse > baselineInUse
+		return cache.DB.Stats().InUse > baselineInUse
 	}, time.Second, time.Millisecond,
 		"rollup query did not acquire a cache connection")
 	_, err = held.ExecContext(ctx, `COMMIT`)

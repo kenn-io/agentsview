@@ -40,9 +40,9 @@ func (db *DB) SessionSourceRevision(ctx context.Context, id string) (SessionSour
 	}
 	// PostgreSQL stores timestamps at microsecond precision.
 	result.CreatedAt = created.UTC().Truncate(time.Microsecond)
-	result.SourceArchiveID, err = sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
+	result.SourceArchiveID, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
 	if err == nil {
-		result.SourceDatabaseGeneration, err = sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
+		result.SourceDatabaseGeneration, err = SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
 	}
 	if errors.Is(err, ErrArchiveIDMissing) || errors.Is(err, ErrDatabaseIDMissing) {
 		return result, false, fmt.Errorf("%w: %w", ErrSessionRevisionUnavailable, err)

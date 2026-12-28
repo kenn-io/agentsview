@@ -65,7 +65,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 	if err != nil {
 		return "", err
 	}
-	if transcriptMessagesEqual(stored, write.Messages) && (!db.usageOnlyStorage() || write.Session.MessageCount >= src.MessageCount) {
+	if transcriptMessagesEqual(stored, write.Messages) && (!db.UsageOnlyStorage() || write.Session.MessageCount >= src.MessageCount) {
 		return "", ErrReplaceUnchanged
 	}
 
@@ -77,7 +77,7 @@ func (db *DB) ReplaceSessionKeepingTrashedCopy(
 		write.PlanUsage = prior.plan
 	}
 	if _, err := db.writeOneSessionBatchTx(
-		ctx, tx, ctxTx, write, &pending, db.usageOnlyStorage(), &prior,
+		ctx, tx, ctxTx, write, &pending, db.UsageOnlyStorage(), &prior,
 	); err != nil {
 		return "", err
 	}
@@ -156,7 +156,7 @@ func (db *DB) writeTrashedSessionCopyTx(ctx context.Context, tx *sql.Tx, queries
 		copyWrite.UsageEvents[i] = ev
 	}
 	copyWrite.PlanUsage = prior.plan
-	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, copyWrite, pending, db.usageOnlyStorage(), nil); err != nil {
+	if _, err := db.writeOneSessionBatchTx(ctx, tx, queries, copyWrite, pending, db.UsageOnlyStorage(), nil); err != nil {
 		return "", fmt.Errorf("writing replaced session copy: %w", err)
 	}
 	if externalParent := prior.parent; externalParent.SessionID != "" {

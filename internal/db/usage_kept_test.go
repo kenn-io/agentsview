@@ -87,7 +87,7 @@ func TestDailyUsageKeptWriteDuringRead(t *testing.T) {
 	started, resume := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(resume) })
 	defer release()
-	database.usageCache.usageWindowObserver.afterRead = func(bool) {
+	database.UsageCache.usageWindowObserver.afterRead = func(bool) {
 		if reads.Add(1) == 1 {
 			close(started)
 			<-resume
@@ -464,7 +464,7 @@ func TestDailyUsageKeptPartialDoesNotShareExactFlight(t *testing.T) {
 	release := sync.OnceFunc(func() { close(resume) })
 	defer release()
 	var first atomic.Bool
-	database.usageCache.usageWindowObserver.afterRead = func(bool) {
+	database.UsageCache.usageWindowObserver.afterRead = func(bool) {
 		if first.CompareAndSwap(false, true) {
 			close(started)
 			<-resume

@@ -41,7 +41,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 				t.Cleanup(func() {
 					require.NoError(t, database.Close())
 				})
-				return database.rawWriter()
+				return database.RawWriter()
 			},
 		},
 		{
@@ -53,7 +53,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 				t.Cleanup(func() {
 					require.NoError(t, database.Close())
 				})
-				return database.rawReader()
+				return database.RawReader()
 			},
 		},
 		{
@@ -70,7 +70,7 @@ func TestSQLiteConnectionMemoryPragmas(t *testing.T) {
 				t.Cleanup(func() {
 					require.NoError(t, readonly.Close())
 				})
-				return readonly.rawReader()
+				return readonly.RawReader()
 			},
 		},
 	}
@@ -92,7 +92,7 @@ func TestReaderPoolDoesNotRetainReadAheadConnections(t *testing.T) {
 		require.NoError(t, database.Close())
 	})
 
-	reader := database.rawReader()
+	reader := database.RawReader()
 	require.Equal(t, readerMaxOpenConns, reader.Stats().MaxOpenConnections)
 
 	connections := make([]*sql.Conn, 0, readerMaxOpenConns)
@@ -115,7 +115,7 @@ func TestQuickReadKeepsAReaderWhileAnalyticsFillThePool(t *testing.T) {
 	t.Parallel()
 	database := testDB(t)
 	seedSearchSession(t, database, "summary", "project", [][2]string{{"user", "needle"}})
-	reader := database.rawReader()
+	reader := database.RawReader()
 	for _, lane := range []struct {
 		slots   int
 		acquire func(context.Context) (func(), error)

@@ -7,45 +7,45 @@ import (
 	"go.kenn.io/agentsview/internal/money"
 )
 
-// usageCostAllocationKey is the daily usage breakdown granularity used when
+// UsageCostAllocationKey is the daily usage breakdown granularity used when
 // distributing an authoritative session total.
-type usageCostAllocationKey struct {
-	date             string
-	project          string
-	agent            string
-	machine          string
-	model            string
-	providerID       string
+type UsageCostAllocationKey struct {
+	Date             string
+	Project          string
+	Agent            string
+	Machine          string
+	Model            string
+	ProviderID       string
 	gitBranch        string
 	branchAttributed bool
 }
 
 func sortedUsageCostAllocationKeys(
-	estimated map[usageCostAllocationKey]money.Money,
-) []usageCostAllocationKey {
-	keys := make([]usageCostAllocationKey, 0, len(estimated))
+	estimated map[UsageCostAllocationKey]money.Money,
+) []UsageCostAllocationKey {
+	keys := make([]UsageCostAllocationKey, 0, len(estimated))
 	for key := range estimated {
 		keys = append(keys, key)
 	}
 	sort.Slice(keys, func(i, j int) bool {
 		a, b := keys[i], keys[j]
-		if a.date != b.date {
-			return a.date < b.date
+		if a.Date != b.Date {
+			return a.Date < b.Date
 		}
-		if a.project != b.project {
-			return a.project < b.project
+		if a.Project != b.Project {
+			return a.Project < b.Project
 		}
-		if a.agent != b.agent {
-			return a.agent < b.agent
+		if a.Agent != b.Agent {
+			return a.Agent < b.Agent
 		}
-		if a.machine != b.machine {
-			return a.machine < b.machine
+		if a.Machine != b.Machine {
+			return a.Machine < b.Machine
 		}
-		if a.providerID != b.providerID {
-			return a.providerID < b.providerID
+		if a.ProviderID != b.ProviderID {
+			return a.ProviderID < b.ProviderID
 		}
-		if a.model != b.model {
-			return a.model < b.model
+		if a.Model != b.Model {
+			return a.Model < b.Model
 		}
 		if a.gitBranch != b.gitBranch {
 			return a.gitBranch < b.gitBranch
@@ -55,17 +55,17 @@ func sortedUsageCostAllocationKeys(
 	return keys
 }
 
-func allocateUsageCostByKey(
+func AllocateUsageCostByKey(
 	total money.Money,
-	estimated map[usageCostAllocationKey]money.Money,
-) map[usageCostAllocationKey]money.Money {
+	estimated map[UsageCostAllocationKey]money.Money,
+) map[UsageCostAllocationKey]money.Money {
 	keys := sortedUsageCostAllocationKeys(estimated)
 	weights := make([]money.Money, len(keys))
 	for i, key := range keys {
 		weights[i] = estimated[key]
 	}
 	costs := export.AllocateCostByWeight(total, weights)
-	allocated := make(map[usageCostAllocationKey]money.Money, len(keys))
+	allocated := make(map[UsageCostAllocationKey]money.Money, len(keys))
 	for i, key := range keys {
 		allocated[key] = costs[i]
 	}

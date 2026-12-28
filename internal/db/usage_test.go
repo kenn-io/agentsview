@@ -105,7 +105,7 @@ func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			resolver := pricingBandTestResolver()
-			_, _, _, _, cost, _, _, err := dailyUsageAmounts(dailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := dailyUsageAmounts(DailyUsageScanRow{
 				messageOrdinal: tt.messageOrdinal,
 				usageSource:    tt.usageSource,
 				model:          "banded-model",
@@ -127,7 +127,7 @@ func TestDailyUsageAmountsPricingBandRequestScope(t *testing.T) {
 func TestDailyUsageAmountsPricingBandSavings(t *testing.T) {
 	t.Parallel()
 	resolver := pricingBandTestResolver()
-	_, _, _, _, cost, savings, _, err := dailyUsageAmounts(dailyUsageScanRow{
+	_, _, _, _, cost, savings, _, err := dailyUsageAmounts(DailyUsageScanRow{
 		messageOrdinal:           sql.NullInt64{Int64: 1, Valid: true},
 		usageSource:              "usage-event",
 		model:                    "banded-model",
@@ -144,7 +144,7 @@ func TestDailyUsageAmountsPricingBandSavings(t *testing.T) {
 func TestDailyUsageAmountsPricingBandApplicationCounts(t *testing.T) {
 	t.Parallel()
 	resolver := pricingBandTestResolver()
-	rows := []dailyUsageScanRow{
+	rows := []DailyUsageScanRow{
 		{
 			messageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
 			usageSource:    "usage-event",
@@ -210,7 +210,7 @@ func TestDailyUsageAmountsRecordsChargedLookup(t *testing.T) {
 				ModelPattern: "model-a",
 				Rates:        export.ModelRates{OutputPerMTok: money.Money{Microdollars: 1_000_000}},
 			}})
-			_, _, _, _, cost, _, _, err := dailyUsageAmounts(dailyUsageScanRow{
+			_, _, _, _, cost, _, _, err := dailyUsageAmounts(DailyUsageScanRow{
 				usageSource: "session", model: "model-a", providerID: "positai",
 				outputTokens: 1_000_000, cost: tt.reported, costSource: "provider-reported",
 			}, resolver)
@@ -245,7 +245,7 @@ func TestSessionRowCostPricingBandRequestScope(t *testing.T) {
 func TestSQLiteActivityReportRowStatusPricingBandRequestScope(t *testing.T) {
 	t.Parallel()
 	resolver := pricingBandTestResolver()
-	cost, priced, contributes, err := sqliteActivityReportRowStatus(dailyUsageScanRow{
+	cost, priced, contributes, err := sqliteActivityReportRowStatus(DailyUsageScanRow{
 		messageOrdinal: sql.NullInt64{Int64: 1, Valid: true},
 		usageSource:    "usage-event",
 		model:          "banded-model",
@@ -1129,10 +1129,10 @@ func TestGetDailyUsageSkipsCursorUsageEventsForExcludeOneShot(t *testing.T) {
 	assert.Zero(t, result.SessionCounts.Total, "cursor rows should not count as sessions")
 	databaseID, err := d.GetDatabaseID(ctx)
 	require.NoError(t, err)
-	cache, err := d.usageCache.Generation(ctx, databaseID)
+	cache, err := d.UsageCache.Generation(ctx, databaseID)
 	require.NoError(t, err)
 	var cursorFacts int
-	require.NoError(t, cache.db.QueryRowContext(ctx,
+	require.NoError(t, cache.DB.QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM cursor_usage_facts`).Scan(&cursorFacts))
 	assert.Zero(t, cursorFacts,
 		"a filtered request must not copy unrelated Cursor history")
@@ -4059,7 +4059,7 @@ func BenchmarkGetDailyUsageSnapshotWindows(b *testing.B) {
 func BenchmarkGetDailyUsageSnapshotAutomaticIndexOff(b *testing.B) {
 	d := testDB(b)
 	seedDailyUsageSnapshotBenchmark(b, d)
-	reader := d.rawReader()
+	reader := d.RawReader()
 	reader.SetMaxOpenConns(1)
 	_, err := reader.ExecContext(b.Context(), "PRAGMA automatic_index = OFF")
 	require.NoError(b, err)
@@ -4125,7 +4125,7 @@ func BenchmarkUsageRollup(b *testing.B) {
 		ctx, windows[len(windows)-1].filter, usageQueryKindToken)
 	require.NoError(b, err, "capture all-history snapshot")
 	require.Len(b, allSnapshot.Sessions, 505)
-	cache, err := database.usageCache.Generation(ctx, allSnapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(ctx, allSnapshot.DatabaseID)
 	require.NoError(b, err)
 
 	for _, window := range windows {
@@ -4227,7 +4227,7 @@ func BenchmarkUsageRollup(b *testing.B) {
 				ctx, window.filter, usageQueryKindToken)
 			require.NoError(b, captureErr)
 			resolver := export.NewPricingResolver(snapshot.PricingRows)
-			conn, connErr := cache.db.Conn(ctx)
+			conn, connErr := cache.DB.Conn(ctx)
 			require.NoError(b, connErr)
 			defer conn.Close()
 			identity := usageTimezoneIdentityFor(
@@ -4339,7 +4339,7 @@ func requireDailyUsageBenchmarkResult(
 func requireUsageFactsCount(tb testing.TB, cache *usageCache, want int) {
 	tb.Helper()
 	var got int
-	require.NoError(tb, cache.db.QueryRowContext(tb.Context(), `SELECT COUNT(*) FROM usage_facts`).Scan(&got))
+	require.NoError(tb, cache.DB.QueryRowContext(tb.Context(), `SELECT COUNT(*) FROM usage_facts`).Scan(&got))
 	require.Equal(tb, want, got, "usage facts")
 }
 
@@ -4349,7 +4349,7 @@ func usageRollupExceptionMetrics(
 	tb.Helper()
 	identity := usageTimezoneIdentityFor(filter.Location(), nil)
 	var rows, groups int64
-	require.NoError(tb, cache.db.QueryRowContext(tb.Context(), `SELECT COUNT(*),
+	require.NoError(tb, cache.DB.QueryRowContext(tb.Context(), `SELECT COUNT(*),
 		COUNT(DISTINCT e.group_kind || char(0) || e.group_key)
 		FROM usage_rollup_exceptions e
 		JOIN usage_rollup_installs i ON i.id = e.rollup_install_id
@@ -4374,7 +4374,7 @@ func usageCacheDiskBytes(path string) int64 {
 
 func clearUsageFactsBenchmarkCache(tb testing.TB, cache *usageCache) {
 	tb.Helper()
-	_, err := cache.db.ExecContext(tb.Context(), `
+	_, err := cache.DB.ExecContext(tb.Context(), `
 		DELETE FROM usage_rollup_timezones;
 		DELETE FROM usage_cached_sessions;
 		DELETE FROM cursor_usage_facts;
@@ -4526,11 +4526,11 @@ func seedDailyUsageSnapshotBenchmark(tb testing.TB, d *DB) {
 	}
 
 	var messageRows, recordedMessages, duplicateRequests int
-	require.NoError(tb, d.rawWriter().QueryRowContext(tb.Context(),
+	require.NoError(tb, d.RawWriter().QueryRowContext(tb.Context(),
 		`SELECT COUNT(*) FROM messages`).Scan(&messageRows))
-	require.NoError(tb, d.rawWriter().QueryRowContext(tb.Context(),
+	require.NoError(tb, d.RawWriter().QueryRowContext(tb.Context(),
 		`SELECT SUM(message_count) FROM sessions`).Scan(&recordedMessages))
-	require.NoError(tb, d.rawWriter().QueryRowContext(tb.Context(), `
+	require.NoError(tb, d.RawWriter().QueryRowContext(tb.Context(), `
 		SELECT COUNT(*) FROM (
 			SELECT claude_message_id, claude_request_id
 			FROM messages
@@ -5405,7 +5405,7 @@ func TestCostUSDFromCost(t *testing.T) {
 // cost to the agent template (e.g. "base2-deepseek") rather than the
 // agent name so the per-model breakdown in the usage report stays
 // granular. The row's template-attributed Model passes the
-// usageEventEligibility filter (non-empty ue.model) and the authoritative
+// UsageEventEligibility filter (non-empty ue.model) and the authoritative
 // reported Cost flows into TotalCost at the daily-usage level. The
 // per-model and per-agent breakdown shapes are aggregator internals
 // covered by other tests; this pins only the cost-flow contract.
@@ -5912,10 +5912,10 @@ func TestDailyUsageAmountsPrefersExactCustomKimiAlias(t *testing.T) {
 		},
 	})
 
-	_, _, _, _, cost, _, _, err := dailyUsageAmounts(dailyUsageScanRow{
+	_, _, _, _, cost, _, _, err := dailyUsageAmounts(DailyUsageScanRow{
 		usageSource: "provider",
 		model:       "kimi-for-coding",
-		ts:          "2026-07-19T00:00:00Z",
+		Ts:          "2026-07-19T00:00:00Z",
 		inputTokens: 1_000_000,
 	}, resolver)
 
@@ -6164,14 +6164,14 @@ func TestDailyUnpricedSessionCosts(t *testing.T) {
 	result, err := d.GetDailyUsage(ctx, f)
 	require.NoError(t, err)
 	assert.Empty(t, result.UnpricedModels)
-	legacy, err := d.getDailyUsageLegacy(ctx, f)
+	legacy, err := d.GetDailyUsageLegacy(ctx, f)
 	require.NoError(t, err)
 	assert.Equal(t, legacy.UnpricedModels, result.UnpricedModels)
 	f.Model = "custom-unknown"
 	result, err = d.GetDailyUsage(ctx, f)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"custom-unknown"}, result.UnpricedModels)
-	legacy, err = d.getDailyUsageLegacy(ctx, f)
+	legacy, err = d.GetDailyUsageLegacy(ctx, f)
 	require.NoError(t, err)
 	assert.Equal(t, legacy.UnpricedModels, result.UnpricedModels)
 	assert.Equal(t, legacy.Daily, result.Daily)
@@ -6211,7 +6211,7 @@ func TestMixedRecordedAndUnpricedUsage(t *testing.T) {
 				require.NoError(t, d.ReplaceSessionUsageEvents(ctx, id, events))
 			}
 			f := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC"}
-			legacy, err := d.getDailyUsageLegacy(ctx, f)
+			legacy, err := d.GetDailyUsageLegacy(ctx, f)
 			require.NoError(t, err)
 			require.Equal(t, []string{missing.Model}, legacy.UnpricedModels)
 			warmJournaledUsage(t, d, f)

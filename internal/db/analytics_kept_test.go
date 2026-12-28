@@ -164,7 +164,7 @@ func TestAnalyticsKeptSelectionAndArchiveIdentity(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.EqualValues(t, 5, calls.Load())
-	_, err := d.Writer().ExecContext(ctx, `UPDATE archive_metadata SET value = 'another-generation' WHERE key = ?`, archiveMetadataDatabaseIDKey)
+	_, err := d.Writer().ExecContext(ctx, `UPDATE archive_metadata SET value = 'another-generation' WHERE key = ?`, ArchiveMetadataDatabaseIDKey)
 	require.NoError(t, err)
 	_, err = d.GetAnalyticsTools(ctx, filters[0])
 	require.NoError(t, err)

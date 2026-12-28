@@ -113,7 +113,7 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrit
 		write.Signals.ToolObservations = []ToolObservation{}
 	}
 	write.Session, write.Messages = db.sessionAndMessagesForStorage(write.Session, write.Messages)
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		write.Signals = usageOnlySignalUpdate()
 		write.Findings = nil
 		write.SkipSignalUpdates = false
@@ -123,13 +123,13 @@ func (db *DB) storageSessionBatchWrite(write SessionBatchWrite) SessionBatchWrit
 
 func (db *DB) storageImportedSessionBatchWrite(write SessionBatchWrite) SessionBatchWrite {
 	write = db.storageSessionBatchWrite(write)
-	if !db.usageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
+	if !db.UsageOnlyStorage() && db.ArchiveContent().OmitsToolContent() {
 		// The sender's signals were computed from content this archive discards.
 		write.Signals = SessionSignalUpdate{}
 		write.Findings = nil
 		write.SkipSignalUpdates = false
 	}
-	if !db.usageOnlyStorage() && db.importedSignals != nil {
+	if !db.UsageOnlyStorage() && db.importedSignals != nil {
 		signals, findings := db.importedSignals(write.Session, write.Messages)
 		if db.ArchiveContent().OmitsToolContent() {
 			signals = SessionSignalUpdate{SecretLeakCount: signals.SecretLeakCount, SecretsRulesVersion: signals.SecretsRulesVersion}
@@ -380,11 +380,11 @@ func (db *DB) writeSessionBatchPreservingPinsTx(ctx context.Context, tx *sql.Tx,
 		}
 	}
 	if count == 0 {
-		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), nil)
+		n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), nil)
 		return n, "", err
 	}
 	var prior sessionCopyData
-	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.usageOnlyStorage(), &prior)
+	n, err := db.writeOneSessionBatchTx(ctx, tx, queries, write, pending, db.UsageOnlyStorage(), &prior)
 	if err != nil || len(prior.pins) == 0 {
 		return n, "", err
 	}

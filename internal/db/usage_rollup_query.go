@@ -81,7 +81,7 @@ func (cache *usageCache) withVerifiedUsageRead(
 	read func(conn *sql.Conn, timezoneID int64, snapshot *usageQuerySnapshot) error,
 ) (usageQuerySnapshot, bool, error) {
 	snapshot := prepared.snapshot
-	conn, err := cache.db.Conn(ctx)
+	conn, err := cache.DB.Conn(ctx)
 	if err != nil {
 		return usageQuerySnapshot{}, false, err
 	}
@@ -211,7 +211,7 @@ func verifyUsageRollupQueryWithOptions(
 		}
 	}
 	current := make(map[int64]usageRollupInstall, len(installIDs))
-	// Each statement binds at most maxSQLVars IDs plus the timezone, within the repo's bind limit.
+	// Each statement binds at most MaxSQLVars IDs plus the timezone, within the repo's bind limit.
 	// SQLite's INTEGER column affinity matches the text binds to the id column.
 	err := QueryChunked(installIDs, func(chunk []string) error {
 		placeholders, args := InPlaceholders(chunk)
@@ -289,7 +289,7 @@ func verifyForwardUsageRollupSessions(
 		BuildUsageSessionFilter(filter, b, "")
 		filterArgCount = len(b.Args())
 	}
-	chunkSize := max(1, maxSQLVars-filterArgCount-1)
+	chunkSize := max(1, MaxSQLVars-filterArgCount-1)
 	found := make(map[string]forwardInstall, len(changedIDs))
 	err = QueryChunkedSize(changedIDs, chunkSize, func(chunk []string) error {
 		b := NewQueryBuilder(SQLiteQueryDialect(), 0)
@@ -338,7 +338,7 @@ func verifyForwardUsageRollupSessions(
 	if err != nil {
 		return err
 	}
-	pricing := newUsagePricingIdentities(resolver)
+	pricing := NewUsagePricingIdentities(resolver)
 	sessionIndex := make(map[string]int, len(snapshot.Sessions))
 	for i, session := range snapshot.Sessions {
 		sessionIndex[session.ID] = i
@@ -356,7 +356,7 @@ func verifyForwardUsageRollupSessions(
 			return fmt.Errorf("%w: usage rollup session %s changed before read",
 				errUsageCacheSourceChanged, sessionID)
 		}
-		expectedHash, err := pricing.forEncoded(item.pricingInputs)
+		expectedHash, err := pricing.ForEncoded(item.pricingInputs)
 		if err != nil {
 			return err
 		}
@@ -628,7 +628,7 @@ func (cache *usageCache) usageRollupActivityQuery(
 	resolver *export.PricingResolver,
 ) (map[string]UsageSessionInfo, bool, error) {
 	snapshot := prepared.snapshot
-	conn, err := cache.db.Conn(ctx)
+	conn, err := cache.DB.Conn(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -789,7 +789,7 @@ func aggregateUsageRollupExceptions(
 		group *usageFactsGroup
 	}
 	authoritative := make(map[string]authoritativeCandidate)
-	rateMemo := newUsageRateMemo(resolver)
+	rateMemo := NewUsageRateMemo(resolver)
 	for _, fact := range survivors {
 		priced, err := priceUsageFactWithMemo(usagePriceInput{
 			Fact: fact.Fact, Timestamp: fact.Fact.RawTimestamp,

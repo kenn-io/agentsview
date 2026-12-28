@@ -287,7 +287,7 @@ var statsUsageSeed = maphash.MakeSeed()
 
 func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []string, roots map[string]bool, facts sessionStatsFactsByID) error {
 	var resolver *export.PricingResolver
-	var memo *usageRateMemo
+	var memo *UsageRateMemo
 	load := func(chunk []string) ([]usageScanRow, error) {
 		if resolver == nil {
 			pricing, err := db.loadPricingMapFrom(ctx, tx)
@@ -295,7 +295,7 @@ func (db *DB) loadStatsUsage(ctx context.Context, tx *sql.Tx, ids, missing []str
 				return nil, err
 			}
 			resolver = export.NewPricingResolver(pricing)
-			memo = newUsageRateMemo(resolver)
+			memo = NewUsageRateMemo(resolver)
 		}
 		return querySessionExportUsageForSessions(ctx, tx, chunk, nil)
 	}

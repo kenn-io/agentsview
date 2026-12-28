@@ -92,7 +92,7 @@ func (db *DB) ArchiveContent() config.ArchiveContent {
 	return archiveContentRanks[db.archiveContent.Load()]
 }
 
-func (db *DB) usageOnlyStorage() bool {
+func (db *DB) UsageOnlyStorage() bool {
 	return db.ArchiveContent().UsageOnly()
 }
 
@@ -107,7 +107,7 @@ var ErrArchiveContentExcluded = errors.New(
 // leaves them behind, and accepting them only to lose them later would be
 // worse than refusing up front.
 func (db *DB) RequireDerivedTextStorage(kind string) error {
-	if !db.usageOnlyStorage() {
+	if !db.UsageOnlyStorage() {
 		return nil
 	}
 	return fmt.Errorf(
@@ -831,7 +831,7 @@ func prepareCopiedUsageTouches(ctx context.Context, tx *sql.Tx, inCopied string)
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(calls) == 0 {
 		return err
 	}
-	scope, err := loadExportArchiveScope(ctx, tx)
+	scope, err := LoadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -1114,7 +1114,7 @@ func redactCopiedUnrecoverableToolRenderings(content string, calls []ToolCall) s
 // toolCallResultUpdatesForStorage applies the same projection to late results
 // as to result events carried by newly inserted messages.
 func (db *DB) toolCallResultUpdatesForStorage(updates []ToolCallResultUpdate) []ToolCallResultUpdate {
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		return nil
 	}
 	if !db.ArchiveContent().OmitsToolContent() {

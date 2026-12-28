@@ -428,7 +428,7 @@ func bumpIncrementalTranscriptRevisionTx(ctx context.Context, tx transactionQuer
 			ids = append(ids, result.ToolUseID)
 		}
 	}
-	for chunk := range slices.Chunk(ids, maxSQLVars-1) {
+	for chunk := range slices.Chunk(ids, MaxSQLVars-1) {
 		if refresh {
 			break
 		}
@@ -515,7 +515,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 	if err != nil {
 		return err
 	}
-	for chunk := range slices.Chunk(ids, maxSQLVars-1) {
+	for chunk := range slices.Chunk(ids, MaxSQLVars-1) {
 		placeholders, args := InPlaceholders(chunk)
 		if err := load(`t.id IN `+placeholders, args...); err != nil {
 			return err
@@ -567,7 +567,7 @@ func refreshSessionCommitLinksTx(tx transactionQueries, sessionID string) error 
 		if err != nil {
 			return err
 		}
-		for chunk := range slices.Chunk(pollIDs, maxSQLVars-1) {
+		for chunk := range slices.Chunk(pollIDs, MaxSQLVars-1) {
 			placeholders, args := InPlaceholders(chunk)
 			if err := load(`t.id IN `+placeholders, args...); err != nil {
 				return err

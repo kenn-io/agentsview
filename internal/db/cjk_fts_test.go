@@ -344,7 +344,7 @@ func TestCJKFTSTableCanBeDroppedWithoutExtension(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	raw, err := sql.Open("sqlite3", makeDSN(path, false))
+	raw, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, raw.Close()) })
 	_, err = raw.ExecContext(t.Context(), "DROP TABLE messages_cjk_fts")
@@ -364,7 +364,7 @@ func TestCJKFTSRebuildsAfterLegacyWriter(t *testing.T) {
 	})
 
 	// The other writer has the text fold the indexes need, but not the CJK index.
-	raw, err := sql.Open(sqliteUsageDriverName, makeDSN(path, false))
+	raw, err := sql.Open(SQLiteUsageDriverName, MakeDSN(path, false))
 	require.NoError(t, err)
 	tx, err := raw.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
@@ -524,7 +524,7 @@ func TestCJKFTSJiebaConfigurationSerializesWithQueries(t *testing.T) {
 			for range iterations {
 				if openConnections {
 					conn, err := sql.Open(
-						SQLiteArchiveDriverName, makeDSN(path, true),
+						SQLiteArchiveDriverName, MakeDSN(path, true),
 					)
 					if err == nil {
 						err = conn.PingContext(t.Context())

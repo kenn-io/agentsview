@@ -33,7 +33,7 @@ func assertUsageDayTotals(t *testing.T, cache *usageCache) {
     extra AS (SELECT %[1]s FROM usage_day_totals EXCEPT SELECT %[1]s FROM expected)
     SELECT (SELECT COUNT(*) FROM missing)+(SELECT COUNT(*) FROM extra)+(SELECT COUNT(*) FROM usage_day_totals WHERE row_count<=0)`, strings.Join(columns, ", "))
 	var differences int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), query).Scan(&differences))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), query).Scan(&differences))
 	assert.Zero(t, differences)
 }
 
@@ -48,7 +48,7 @@ func TestUsageDayTotalsNotificationDuringReadStaysJournaled(t *testing.T) {
 	fills, err := cache.fill.Ensure(t.Context(), captured.Versions, 0)
 	require.NoError(t, err)
 	var reads []bool
-	database.usageCache.usageWindowObserver.afterRead = func(journaled bool) {
+	database.UsageCache.usageWindowObserver.afterRead = func(journaled bool) {
 		reads = append(reads, journaled)
 	}
 	installed := false
@@ -72,14 +72,14 @@ func TestUsageDayTotalsNotificationDuringReadStaysJournaled(t *testing.T) {
 		database.usageBackfillEnabled = false
 		database.usageBackfillMu.Unlock()
 		var agent string
-		require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT baked_agent FROM usage_rollup_installs WHERE session_id='session'`).Scan(&agent))
+		require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT baked_agent FROM usage_rollup_installs WHERE session_id='session'`).Scan(&agent))
 		require.Equal(t, "claude", agent)
 	}
-	got, err := database.getDailyUsageUncached(t.Context(), filter)
+	got, err := database.GetDailyUsageUncached(t.Context(), filter)
 	require.NoError(t, err)
 	require.True(t, installed)
 	assert.Equal(t, []bool{true}, reads, "a notification conflict must retry without a full-window preparation")
-	want, err := database.getDailyUsageLegacy(t.Context(), filter)
+	want, err := database.GetDailyUsageLegacy(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, 100, got.Totals.InputTokens)
 	assert.Equal(t, mustUsageJSON(t, want), mustUsageJSON(t, got))
@@ -98,7 +98,7 @@ func CheckUsageDayTotalsFiltersMatchLegacy(t *testing.T, database *DB) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := filter
 			tc.change(&f)
-			want, err := database.getDailyUsageLegacy(t.Context(), f)
+			want, err := database.GetDailyUsageLegacy(t.Context(), f)
 			require.NoError(t, err)
 			got, err := database.GetDailyUsage(t.Context(), f)
 			require.NoError(t, err)
@@ -127,7 +127,7 @@ func CheckUsageDayTotalsFiltersMatchLegacy(t *testing.T, database *DB) {
 	} {
 		prepared, err := database.prepareUsageWindow(t.Context(), tc.filter, usageQueryKindDayTotals, true, true, nil)
 		require.NoError(t, err)
-		conn, err := cache.db.Conn(t.Context())
+		conn, err := cache.DB.Conn(t.Context())
 		require.NoError(t, err)
 		identity := usageTimezoneIdentityFor(prepared.snapshot.location, prepared.snapshot.Intervals)
 		timezoneID, err := verifyPreparedUsageRollup(t.Context(), conn, identity.Key, prepared)
@@ -150,12 +150,12 @@ func TestUsageDayTotalsInstallDelete(t *testing.T) {
 	filter := UsageFilter{Timezone: "UTC", Breakdowns: true}
 	cache := warmJournaledUsage(t, database, filter)
 	assertUsageDayTotals(t, cache)
-	_, err := cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id='session'`)
+	_, err := cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE session_id='session'`)
 	require.NoError(t, err)
 	assertUsageDayTotals(t, cache)
 	got, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
-	want, err := database.getDailyUsageLegacy(t.Context(), filter)
+	want, err := database.GetDailyUsageLegacy(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, mustUsageJSON(t, want), mustUsageJSON(t, got))
 	assertUsageDayTotals(t, cache)
@@ -186,17 +186,17 @@ func TestUsageDayTotalsDeleteFirstPricingTimestamp(t *testing.T) {
 	_, err = database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
 	var hashes, timestamps int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT COUNT(DISTINCT rate_hash), COUNT(DISTINCT pricing_timestamp) FROM usage_daily_rollups`).Scan(&hashes, &timestamps))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(DISTINCT rate_hash), COUNT(DISTINCT pricing_timestamp) FROM usage_daily_rollups`).Scan(&hashes, &timestamps))
 	require.Equal(t, 1, hashes, "both effective periods must contribute to the same totals key")
 	require.Equal(t, 2, timestamps)
 	var firstTimestamp string
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT pricing_timestamp FROM usage_day_totals`).Scan(&firstTimestamp))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT pricing_timestamp FROM usage_day_totals`).Scan(&firstTimestamp))
 	require.Equal(t, "2026-08-10T23:30:00Z", firstTimestamp)
 
 	require.NoError(t, database.DeleteSession(t.Context(), "first"))
 	got, err := database.GetDailyUsage(t.Context(), filter)
 	require.NoError(t, err)
-	want, err := database.getDailyUsageLegacy(t.Context(), filter)
+	want, err := database.GetDailyUsageLegacy(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, 200, got.Totals.InputTokens)
 	assert.Equal(t, int64(200), got.Totals.TotalCost.Microdollars)
@@ -235,7 +235,7 @@ func TestUsageDayTotalsHistoricalRateCollisionMatchesLegacy(t *testing.T) {
 			warmJournaledUsage(t, database, filter)
 			got, err := database.GetDailyUsage(t.Context(), filter)
 			require.NoError(t, err)
-			want, err := database.getDailyUsageLegacy(t.Context(), filter)
+			want, err := database.GetDailyUsageLegacy(t.Context(), filter)
 			require.NoError(t, err)
 			assert.Equal(t, 2_000_000, got.Totals.InputTokens)
 			assert.Equal(t, money.MustParseDollars("3.1"), got.Totals.TotalCost)
@@ -301,7 +301,7 @@ func TestUsageDayTotalsReasoningOnly(t *testing.T) {
 	}}))
 	filter := UsageFilter{From: "2026-05-20", To: "2026-05-20", Timezone: "UTC", Breakdowns: true}
 	warmJournaledUsage(t, d, filter)
-	result, err := d.getDailyUsageUncached(t.Context(), filter)
+	result, err := d.GetDailyUsageUncached(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"custom-unknown"}, result.UnpricedModels)
 }

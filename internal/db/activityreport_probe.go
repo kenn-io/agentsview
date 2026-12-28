@@ -24,7 +24,7 @@ func (db *DB) ActivityReportSourceProbe(
 		COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata
 			WHERE key = ?), 0),
 		COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata
-			WHERE key = ?), 0)`, archiveMetadataProjectIdentityRevisionKey, archiveMetadataUsageChangeRevisionKey).Scan(
+			WHERE key = ?), 0)`, archiveMetadataProjectIdentityRevisionKey, ArchiveMetadataUsageChangeRevisionKey).Scan(
 		&probe.SessionCount, &probe.MaxSessionModified, &probe.MaxDataVersion,
 		&probe.MaxMessageID, &probe.MaxUsageID, &probe.MaxPricingUpdated,
 		&probe.ProjectIdentityGeneration, &probe.UsageChangeRevision,

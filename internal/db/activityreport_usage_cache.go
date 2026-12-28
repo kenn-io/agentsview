@@ -40,7 +40,7 @@ func (db *DB) prepareActivityUsageWindow(
 		return activityUsageWindow{}, err
 	}
 	snapshot.CursorHighWater = 0 // Activity has no Cursor usage.
-	cache, release, err := db.usageCache.acquireGeneration(ctx, snapshot.DatabaseID)
+	cache, release, err := db.UsageCache.acquireGeneration(ctx, snapshot.DatabaseID)
 	if err != nil {
 		return activityUsageWindow{}, err
 	}
@@ -171,7 +171,7 @@ func (db *DB) activityReportCachedUsage(
 			survivors++
 		}
 	}
-	rateMemo := newUsageRateMemo(rateResolver)
+	rateMemo := NewUsageRateMemo(rateResolver)
 	out := make([]activity.UsageRow, 0, survivors)
 	for k, fact := range facts {
 		if !mask[k] {
@@ -292,13 +292,13 @@ func (db *DB) loadActivityUsageFacts(
 	if err != nil {
 		return nil, fmt.Errorf("encoding activity usage session IDs: %w", err)
 	}
-	cache, release, err := db.usageCache.acquireGeneration(ctx, window.databaseID)
+	cache, release, err := db.UsageCache.acquireGeneration(ctx, window.databaseID)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 	read := func(ctx context.Context, query string, ids []byte) ([]*activityUsageFact, error) {
-		rows, err := cache.db.QueryContext(ctx, query, string(ids), lowerBound, upperBound)
+		rows, err := cache.DB.QueryContext(ctx, query, string(ids), lowerBound, upperBound)
 		if err != nil {
 			return nil, fmt.Errorf("querying activity usage facts: %w", err)
 		}

@@ -45,11 +45,11 @@ CREATE TABLE model_pricing (
  output_per_mtok REAL NOT NULL DEFAULT 0, cache_creation_per_mtok REAL NOT NULL DEFAULT 0,
  cache_read_per_mtok REAL NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
 );`
-	_, err := d.rawWriter().ExecContext(t.Context(), legacyDDL)
+	_, err := d.RawWriter().ExecContext(t.Context(), legacyDDL)
 	require.NoError(t, err)
 
 	insertSession(t, d, "money-migration", "project")
-	_, err = d.rawWriter().ExecContext(t.Context(), `
+	_, err = d.RawWriter().ExecContext(t.Context(), `
 INSERT INTO usage_events (id, session_id, source, model, cost_usd, dedup_key)
 VALUES (41, 'money-migration', 'provider', 'model', 0.0123456, 'usage-key'),
        (42, 'money-migration', 'provider', 'model', NULL, 'usage-null'),
@@ -76,24 +76,24 @@ VALUES ('model', 3, 15, 3.75, 0.3, '2026-07-21T12:00:00Z');`)
 	assertSQLiteColumnAbsent(t, d, "model_pricing", "input_per_mtok")
 
 	var usageID, usageCost int64
-	require.NoError(t, d.rawWriter().QueryRowContext(t.Context(),
+	require.NoError(t, d.RawWriter().QueryRowContext(t.Context(),
 		`SELECT id, cost_microdollars FROM usage_events WHERE dedup_key = 'usage-key'`,
 	).Scan(&usageID, &usageCost))
 	assert.Equal(t, int64(41), usageID)
 	assert.Equal(t, int64(12_346), usageCost)
 	var halfCost int64
-	require.NoError(t, d.rawWriter().QueryRowContext(t.Context(),
+	require.NoError(t, d.RawWriter().QueryRowContext(t.Context(),
 		`SELECT cost_microdollars FROM usage_events WHERE dedup_key = 'usage-half'`,
 	).Scan(&halfCost))
 	assert.Equal(t, int64(1), halfCost)
 	var nullCount int
-	require.NoError(t, d.rawWriter().QueryRowContext(t.Context(),
+	require.NoError(t, d.RawWriter().QueryRowContext(t.Context(),
 		`SELECT count(*) FROM usage_events WHERE id = 42 AND cost_microdollars IS NULL`,
 	).Scan(&nullCount))
 	assert.Equal(t, 1, nullCount)
 
 	var cursorID, charged, fee int64
-	require.NoError(t, d.rawWriter().QueryRowContext(t.Context(), `
+	require.NoError(t, d.RawWriter().QueryRowContext(t.Context(), `
 SELECT id, charged_microdollars, cursor_token_fee_microdollars
 FROM cursor_usage_events
 WHERE dedup_key = '720d8f006c8bba8791ff4da76e520f1e7de38ffea7549e728fa351412187ba82'`,
@@ -119,14 +119,14 @@ WHERE dedup_key = '720d8f006c8bba8791ff4da76e520f1e7de38ffea7549e728fa351412187b
 		CursorTokenFee: fractionalFee,
 	}}))
 	var cursorCount int
-	require.NoError(t, d.rawWriter().QueryRowContext(t.Context(),
+	require.NoError(t, d.RawWriter().QueryRowContext(t.Context(),
 		`SELECT count(*) FROM cursor_usage_events`,
 	).Scan(&cursorCount))
 	assert.Equal(t, 2, cursorCount,
 		"refetched migrated events must deduplicate after cent quantization")
 
 	var input, output, creation, read int64
-	require.NoError(t, d.rawWriter().QueryRowContext(t.Context(), `
+	require.NoError(t, d.RawWriter().QueryRowContext(t.Context(), `
 SELECT input_microdollars_per_mtok, output_microdollars_per_mtok,
        cache_creation_microdollars_per_mtok, cache_read_microdollars_per_mtok
 FROM model_pricing WHERE model_pattern = 'model'`,
@@ -144,7 +144,7 @@ func TestOpenLegacyMoneySchemaCreatesUsablePricingBands(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	path := d.Path()
-	_, err := d.rawWriter().ExecContext(t.Context(), `
+	_, err := d.RawWriter().ExecContext(t.Context(), `
 DROP TABLE model_pricing_bands;
 DROP TABLE model_pricing;
 CREATE TABLE model_pricing (
@@ -190,7 +190,7 @@ func TestOpenLegacyMoneyFailurePreservesPricingBandSchema(t *testing.T) {
 	d := testDB(t)
 	path := d.Path()
 	insertSession(t, d, "invalid-open-money-migration", "project")
-	_, err := d.rawWriter().ExecContext(t.Context(), `
+	_, err := d.RawWriter().ExecContext(t.Context(), `
 DROP TABLE model_pricing_bands;
 DROP TABLE model_pricing;
 CREATE TABLE model_pricing (
@@ -242,7 +242,7 @@ SELECT input_per_mtok FROM model_pricing WHERE model_pattern = 'legacy-model'`,
 func TestMigrateMoneyColumnsRejectsInvalidLegacyValueWithoutChangingSchema(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	_, err := d.rawWriter().ExecContext(t.Context(), `
+	_, err := d.RawWriter().ExecContext(t.Context(), `
 DROP TABLE usage_events;
 CREATE TABLE usage_events (
  id INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -255,7 +255,7 @@ CREATE TABLE usage_events (
 );`)
 	require.NoError(t, err)
 	insertSession(t, d, "invalid-money-migration", "project")
-	_, err = d.rawWriter().ExecContext(t.Context(), `
+	_, err = d.RawWriter().ExecContext(t.Context(), `
 INSERT INTO usage_events (session_id, source, model, cost_usd)
 VALUES ('invalid-money-migration', 'provider', 'model', -0.01)`)
 	require.NoError(t, err)
@@ -272,7 +272,7 @@ func TestMigrateMoneyColumnsRejectsMixedSchemaWithoutDiscardingMicrodollars(
 ) {
 	d := testDB(t)
 	insertSession(t, d, "mixed-money-migration", "project")
-	_, err := d.rawWriter().ExecContext(t.Context(), `
+	_, err := d.RawWriter().ExecContext(t.Context(), `
 ALTER TABLE usage_events ADD COLUMN cost_usd REAL;
 INSERT INTO usage_events (
     session_id, source, model, cost_microdollars, cost_usd, dedup_key
@@ -286,7 +286,7 @@ INSERT INTO usage_events (
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ambiguous money schema for usage_events")
 	var cost int64
-	require.NoError(t, d.rawWriter().QueryRowContext(t.Context(), `
+	require.NoError(t, d.RawWriter().QueryRowContext(t.Context(), `
 SELECT cost_microdollars FROM usage_events WHERE dedup_key = 'mixed-money'`,
 	).Scan(&cost))
 	assert.Equal(t, int64(123), cost)
@@ -311,7 +311,7 @@ func TestMigrateMoneyColumnsRejectsPartialLegacyColumnSets(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			d := testDB(t)
-			_, err := d.rawWriter().ExecContext(t.Context(), tt.alter)
+			_, err := d.RawWriter().ExecContext(t.Context(), tt.alter)
 			require.NoError(t, err)
 
 			err = migrateMoneyColumnsLocked(t.Context(), d.Writer())
@@ -326,7 +326,7 @@ func TestMigrateMoneyColumnsRejectsPartialLegacyColumnSets(t *testing.T) {
 func assertSQLiteMoneyColumn(t *testing.T, d *DB, table, column, wantType string) {
 	t.Helper()
 	var gotType string
-	err := d.rawWriter().QueryRowContext(t.Context(),
+	err := d.RawWriter().QueryRowContext(t.Context(),
 		`SELECT type FROM pragma_table_info(?) WHERE name = ?`, table, column,
 	).Scan(&gotType)
 	require.NoError(t, err)
@@ -336,7 +336,7 @@ func assertSQLiteMoneyColumn(t *testing.T, d *DB, table, column, wantType string
 func assertSQLiteColumnAbsent(t *testing.T, d *DB, table, column string) {
 	t.Helper()
 	var count int
-	require.NoError(t, d.rawWriter().QueryRowContext(t.Context(),
+	require.NoError(t, d.RawWriter().QueryRowContext(t.Context(),
 		`SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, table, column,
 	).Scan(&count))
 	assert.Zero(t, count)

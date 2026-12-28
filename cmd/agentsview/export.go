@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -82,7 +83,7 @@ type exportSessionsOutput struct {
 	Cursor        exportSessionsOutputCursor        `json:"cursor"`
 	Pricing       any                               `json:"pricing"`
 	Projects      map[string]export.ProjectMapEntry `json:"projects"`
-	Sessions      []db.SessionSummaryRow            `json:"sessions"`
+	Sessions      []exportdb.SessionSummaryRow      `json:"sessions"`
 }
 
 type exportSessionsMetaOutput struct {
@@ -361,7 +362,7 @@ func runExportSessions(cmd *cobra.Command, cfg exportSessionsConfig) error {
 			}
 		}
 		var err error
-		if cfg.fieldList, err = db.ParseSessionExportFields(cfg.Fields); err != nil {
+		if cfg.fieldList, err = exportdb.ParseSessionExportFields(cfg.Fields); err != nil {
 			return err
 		}
 	}
@@ -478,7 +479,7 @@ const exportNDJSONBatchRows = 256
 // a bounded parallel batch pipeline and buffer pool so large --all NDJSON
 // exports stay parallel without copying rows or holding the full output in RAM.
 func writeExportSessionNDJSONPages(
-	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult,
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []exportdb.SessionExportResult,
 	encodeRow exportSessionRowEncoder,
 ) error {
 	return writeExportSessionNDJSONPagesWith(
@@ -486,9 +487,9 @@ func writeExportSessionNDJSONPages(
 	)
 }
 
-type exportSessionRowEncoder func(*jsontext.Encoder, *db.SessionSummaryRow) error
+type exportSessionRowEncoder func(*jsontext.Encoder, *exportdb.SessionSummaryRow) error
 
-func encodeExportSessionRow(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
+func encodeExportSessionRow(enc *jsontext.Encoder, row *exportdb.SessionSummaryRow) error {
 	return json.MarshalEncode(enc, row)
 }
 
@@ -496,7 +497,7 @@ func encodeExportSessionRow(enc *jsontext.Encoder, row *db.SessionSummaryRow) er
 // and projects metadata describe model_usage and project, so they appear only
 // when those fields are requested.
 func writeExportSessionsFields(
-	bw *bufio.Writer, enc *jsontext.Encoder, pages []db.SessionExportResult, cfg exportSessionsConfig,
+	bw *bufio.Writer, enc *jsontext.Encoder, pages []exportdb.SessionExportResult, cfg exportSessionsConfig,
 ) error {
 	meta, err := json.Marshal(buildExportSessionsMeta(pages))
 	if err != nil {
@@ -513,8 +514,8 @@ func writeExportSessionsFields(
 		}
 		return true
 	}
-	encodeRow := func(enc *jsontext.Encoder, row *db.SessionSummaryRow) error {
-		return db.EncodeSessionSummaryFields(enc, row, cfg.fieldList)
+	encodeRow := func(enc *jsontext.Encoder, row *exportdb.SessionSummaryRow) error {
+		return exportdb.EncodeSessionSummaryFields(enc, row, cfg.fieldList)
 	}
 	if cfg.Format == "ndjson" {
 		if err := writeJSONObjectMembers(enc, meta, keepMeta); err != nil {
@@ -596,7 +597,7 @@ func copyJSONObjectMembers(enc *jsontext.Encoder, object []byte, keep func(strin
 func writeExportSessionNDJSONPagesWith(
 	bw *bufio.Writer,
 	enc *jsontext.Encoder,
-	pages []db.SessionExportResult,
+	pages []exportdb.SessionExportResult,
 	parallelThreshold, workers, batchRows int,
 	encodeRow exportSessionRowEncoder,
 ) error {
@@ -620,7 +621,7 @@ func writeExportSessionNDJSONPagesWith(
 		err error
 	}
 	type batchJob struct {
-		rows []db.SessionSummaryRow
+		rows []exportdb.SessionSummaryRow
 		done chan encodedBatch
 	}
 
@@ -839,8 +840,8 @@ func validateExportSessionsCursorFlags(flags *pflag.FlagSet) error {
 
 func collectExportSessionPages(
 	ctx context.Context, database *archivedb.DB, cfg exportSessionsConfig,
-) ([]db.SessionExportResult, error) {
-	opts := db.SessionExportOptions{
+) ([]exportdb.SessionExportResult, error) {
+	opts := exportdb.SessionExportOptions{
 		SchemaVersion:   cfg.SchemaVersion,
 		Filter:          exportSessionsFilter(cfg),
 		StartFolders:    cfg.StartFolders,
@@ -865,7 +866,7 @@ func collectExportSessionPages(
 	if err != nil {
 		return nil, err
 	}
-	pages := []db.SessionExportResult{result}
+	pages := []exportdb.SessionExportResult{result}
 	return pages, nil
 }
 
@@ -898,7 +899,7 @@ func exportSessionsFilter(cfg exportSessionsConfig) db.SessionFilter {
 }
 
 func buildExportSessionsMeta(
-	pages []db.SessionExportResult,
+	pages []exportdb.SessionExportResult,
 ) exportSessionsMetaOutput {
 	if len(pages) == 1 {
 		page := pages[0]
@@ -946,7 +947,7 @@ func buildExportSessionsMeta(
 		if page.Projects != nil {
 			for key, next := range page.Projects {
 				if existing, ok := meta.Projects[key]; ok {
-					meta.Projects[key] = db.MergeSessionProjectCatalogEntry(
+					meta.Projects[key] = exportdb.MergeSessionProjectCatalogEntry(
 						existing, next,
 					)
 					continue
@@ -962,21 +963,21 @@ func buildExportSessionsMeta(
 }
 
 func buildExportSessionsOutput(
-	pages []db.SessionExportResult,
+	pages []exportdb.SessionExportResult,
 ) exportSessionsOutput {
 	meta := buildExportSessionsMeta(pages)
-	var sessions []db.SessionSummaryRow
+	var sessions []exportdb.SessionSummaryRow
 	if len(pages) == 1 {
 		sessions = pages[0].Rows
 		if sessions == nil {
-			sessions = []db.SessionSummaryRow{}
+			sessions = []exportdb.SessionSummaryRow{}
 		}
 	} else {
 		totalRows := 0
 		for i := range pages {
 			totalRows += len(pages[i].Rows)
 		}
-		sessions = make([]db.SessionSummaryRow, 0, totalRows)
+		sessions = make([]exportdb.SessionSummaryRow, 0, totalRows)
 		for i := range pages {
 			sessions = append(sessions, pages[i].Rows...)
 		}
@@ -1233,7 +1234,7 @@ func mergeExportSessionsStringSets(a, b []string) []string {
 }
 
 func isExportSessionsCursorReset(err error) bool {
-	return errors.Is(err, db.ErrSessionExportCursorReset) ||
+	return errors.Is(err, exportdb.ErrSessionExportCursorReset) ||
 		errors.Is(err, db.ErrInvalidCursor)
 }
 

@@ -80,7 +80,7 @@ func TestPendingProjectIdentityStatusAndProgress(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pending", status.State)
 	assert.Equal(t, 1, status.TotalItems)
-	d.rawReader().SetMaxOpenConns(1)
+	d.RawReader().SetMaxOpenConns(1)
 	conn, err := d.Reader().Conn(ctx)
 	require.NoError(t, err)
 	require.NoError(t, conn.Raw(func(raw any) error {

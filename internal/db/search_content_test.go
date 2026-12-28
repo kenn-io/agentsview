@@ -97,8 +97,8 @@ func TestHybridFTSProbeStopsAtDeadline(t *testing.T) {
 	requireFTS(t, d)
 	searcher := &fakeVectorSearcher{}
 	d.SetVectorSearcher(searcher)
-	d.rawReader().SetMaxOpenConns(1)
-	conn, err := d.rawReader().Conn(t.Context())
+	d.RawReader().SetMaxOpenConns(1)
+	conn, err := d.RawReader().Conn(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, conn.Close()) })
 	previous := contentScanTimeout
@@ -1747,9 +1747,9 @@ func TestContentScanDeadlineReleasesActiveReader(t *testing.T) {
 		msgs[i] = [2]string{"user", "needle"}
 	}
 	seedSearchSession(t, d, "s1", "project", msgs)
-	d.rawReader().SetMaxIdleConns(0)
-	d.rawReader().SetMaxOpenConns(1)
-	d.rawReader().SetMaxIdleConns(1)
+	d.RawReader().SetMaxIdleConns(0)
+	d.RawReader().SetMaxOpenConns(1)
+	d.RawReader().SetMaxIdleConns(1)
 	previous := contentScanTimeout
 	contentScanTimeout = time.Second
 	t.Cleanup(func() { contentScanTimeout = previous })
@@ -1780,7 +1780,7 @@ func TestContentScanDeadlineReleasesActiveReader(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		require.FailNow(t, "search did not reach the reader")
 	}
-	assert.Positive(t, d.rawReader().Stats().InUse)
+	assert.Positive(t, d.RawReader().Stats().InUse)
 	select {
 	case err := <-done:
 		require.FailNow(t, "search returned before its deadline", "%v", err)
@@ -1790,10 +1790,10 @@ func TestContentScanDeadlineReleasesActiveReader(t *testing.T) {
 	require.ErrorIs(t, <-done, context.DeadlineExceeded)
 	waitCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	conn, err = d.rawReader().Conn(waitCtx)
+	conn, err = d.RawReader().Conn(waitCtx)
 	require.NoError(t, err)
 	require.NoError(t, conn.Close())
-	assert.Zero(t, d.rawReader().Stats().InUse)
+	assert.Zero(t, d.RawReader().Stats().InUse)
 	var releases []func()
 	defer func() {
 		for _, release := range releases {

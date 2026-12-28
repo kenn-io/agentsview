@@ -212,7 +212,7 @@ CROSS JOIN sessions s ON s.id = p.session_id
 WHERE ` + sessionWhere
 	}
 
-	eventWhere := usageEventEligibility + `
+	eventWhere := UsageEventEligibility + `
 	AND p.uncaptured_turns > 0`
 	eventWhere, args = f.appendUsageBranchFilterClauses(eventWhere, args, "ue.model")
 	eventWhere, args = appendUsageColumnBounds(

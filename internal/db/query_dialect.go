@@ -43,7 +43,7 @@ type QueryDialect struct {
 	trueLiteral        string
 	falseLiteral       string
 	dateStartExpr      func(func(string) string) string
-	dateEndExpr        func(func(string) string) string
+	DateEndExpr        func(func(string) string) string
 	rawActivityExpr    func(func(string) string) string
 	instantExpr        func(string) string
 	dateParam          func(string) string
@@ -91,14 +91,14 @@ type QueryDialect struct {
 	// orphanPredicate renders the "parent row is missing" test used by
 	// BuildCanonicalRootWhere. Nil uses the configured parent relation.
 	orphanPredicate func(sessionAlias, parentAlias string) string
-	// nonEmptyPredicate overrides the default "message_count > 0" check when a
+	// NonEmptyPredicate overrides the default "message_count > 0" check when a
 	// caller wants to prevent SQLite's planner from driving a broad scan off
 	// idx_sessions_message_count.
-	nonEmptyPredicate func(col string) string
-	// dateEndGTE overrides "dateEndExpr(q) >= dateParam(ts)" so callers can
+	NonEmptyPredicate func(col string) string
+	// DateEndGTE overrides "dateEndExpr(q) >= dateParam(ts)" so callers can
 	// emit an index-friendly equivalent on SQLite without changing other
 	// dialects or existing query shapes.
-	dateEndGTE func(q func(string) string, b *QueryBuilder, ts string) string
+	DateEndGTE func(q func(string) string, b *QueryBuilder, ts string) string
 }
 
 // Position renders substring position syntax and panics for unsupported dialects.
@@ -213,7 +213,7 @@ func (d QueryDialect) lastActivity() string {
 	if d.rawActivityExpr != nil {
 		return d.rawActivityExpr(q)
 	}
-	return d.dateEndExpr(q)
+	return d.DateEndExpr(q)
 }
 
 func (d QueryDialect) instant(expr string) string {
@@ -237,10 +237,10 @@ func SQLiteQueryDialect() QueryDialect {
 		},
 		rawActivityExpr: sqliteLastActivity,
 		instantExpr:     sqliteInstant,
-		dateEndExpr: func(q func(string) string) string {
+		DateEndExpr: func(q func(string) string) string {
 			return "julianday(" + sqliteLastActivity(q) + ")"
 		},
-		dateEndGTE: func(q func(string) string, b *QueryBuilder, ts string) string {
+		DateEndGTE: func(q func(string) string, b *QueryBuilder, ts string) string {
 			if t, err := time.Parse(time.RFC3339Nano, ts); err == nil {
 				ts = t.UTC().Format(time.RFC3339Nano)
 			}
@@ -282,7 +282,7 @@ func PostgresQueryDialect() QueryDialect {
 			return "COALESCE(" + q("started_at") + ", " +
 				q("created_at") + ")"
 		},
-		dateEndExpr: func(q func(string) string) string {
+		DateEndExpr: func(q func(string) string) string {
 			return "COALESCE(" + q("ended_at") +
 				", (SELECT MAX(m.timestamp) FROM messages m" +
 				" WHERE m.session_id = " + outerSessionID(q) +
@@ -352,7 +352,7 @@ func ClickHouseQueryDialect() QueryDialect {
 		dateStartExpr: func(q func(string) string) string {
 			return "COALESCE(" + q("started_at") + ", " + q("created_at") + ")"
 		},
-		dateEndExpr: func(q func(string) string) string {
+		DateEndExpr: func(q func(string) string) string {
 			return "COALESCE(" + q("ended_at") + ", " + q("last_message_at") +
 				", " + q("started_at") + ", " + q("created_at") + ")"
 		},
@@ -667,7 +667,7 @@ func BuildSessionFilterSQL(
 	f SessionFilter, dialect QueryDialect,
 ) (string, []any) {
 	b := NewQueryBuilder(dialect, 0)
-	where := buildSessionFilterWithBuilder(f, b, "")
+	where := BuildSessionFilterWithBuilder(f, b, "")
 	return where, b.Args()
 }
 
@@ -842,20 +842,20 @@ func BuildCanonicalRootWhere(dialect QueryDialect, sessionAlias string, includeO
 }
 
 func (d QueryDialect) nonEmptyPredicateSQL(col string) string {
-	if d.nonEmptyPredicate != nil {
-		return d.nonEmptyPredicate(col)
+	if d.NonEmptyPredicate != nil {
+		return d.NonEmptyPredicate(col)
 	}
 	return col + " > 0"
 }
 
 func (b *QueryBuilder) dateEndGTEPredicate(q func(string) string, ts string) string {
-	if b.dialect.dateEndGTE != nil {
-		return b.dialect.dateEndGTE(q, b, ts)
+	if b.dialect.DateEndGTE != nil {
+		return b.dialect.DateEndGTE(q, b, ts)
 	}
-	return b.dialect.dateEndExpr(q) + " >= " + b.dialect.dateParam(b.Add(ts))
+	return b.dialect.DateEndExpr(q) + " >= " + b.dialect.dateParam(b.Add(ts))
 }
 
-func buildSessionFilterWithBuilder(
+func BuildSessionFilterWithBuilder(
 	f SessionFilter, b *QueryBuilder, qualifier string,
 ) string {
 	q := func(col string) string {
@@ -1037,7 +1037,7 @@ func sessionFilterPredicates(
 	}
 	if f.Machine != "" {
 		preds = append(preds,
-			b.MachinePredicate(q("id"), q("machine"), splitCSV(f.Machine)))
+			b.MachinePredicate(q("id"), q("machine"), SplitCSV(f.Machine)))
 	}
 	if len(f.StartFolders) > 0 {
 		preds = append(preds, inPredicate(q("start_cwd"), f.StartFolders, b))
@@ -1058,7 +1058,7 @@ func sessionFilterPredicates(
 	}
 	if f.Agent != "" {
 		preds = append(preds,
-			inPredicate(q("agent"), splitCSV(f.Agent), b))
+			inPredicate(q("agent"), SplitCSV(f.Agent), b))
 	}
 	if f.Date != "" {
 		start, end := sessionDateBoundary(f.Date, f.Timezone, false), sessionDateBoundary(f.Date, f.Timezone, true)
@@ -1338,7 +1338,7 @@ func (b *QueryBuilder) ValuesPredicate(col string, values []string, include bool
 	return col + listOp + "(" + strings.Join(placeholders, ",") + ")"
 }
 
-func splitCSV(s string) []string {
+func SplitCSV(s string) []string {
 	parts := strings.Split(s, ",")
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
@@ -1353,7 +1353,7 @@ func splitCSV(s string) []string {
 // carry project or branch names containing commas.
 const (
 	branchFilterSep = "\x1f"
-	branchListSep   = "\x1e"
+	BranchListSep   = "\x1e"
 
 	// NoBranchFilterToken is the plain branch-name filter value for sessions
 	// whose branch is empty. Empty itself means no active filter in URLs/stores.
@@ -1387,11 +1387,11 @@ func BranchFilterToken(project, branch string) (string, error) {
 	return EncodeBranchFilterToken(project, branch), nil
 }
 
-// SplitBranchFilterTokens decodes a branchListSep-joined list of
+// SplitBranchFilterTokens decodes a BranchListSep-joined list of
 // EncodeBranchFilterToken values into (project, branch) pairs, dropping blank or
 // separator-less tokens. Shared across backends so they decode identically.
 func SplitBranchFilterTokens(s string) []BranchInfo {
-	parts := strings.Split(s, branchListSep)
+	parts := strings.Split(s, BranchListSep)
 	out := make([]BranchInfo, 0, len(parts))
 	for _, p := range parts {
 		project, branch, ok := strings.Cut(p, branchFilterSep)
@@ -1414,7 +1414,7 @@ func RewriteQualifiedBranchFilterProjects(
 	tokens string,
 	rewrite func(string) (string, error),
 ) (string, error) {
-	parts := strings.Split(tokens, branchListSep)
+	parts := strings.Split(tokens, BranchListSep)
 	for i, token := range parts {
 		project, branch, qualified := strings.Cut(token, branchFilterSep)
 		if !qualified {
@@ -1426,7 +1426,7 @@ func RewriteQualifiedBranchFilterProjects(
 		}
 		parts[i] = EncodeBranchFilterToken(rewritten, branch)
 	}
-	return strings.Join(parts, branchListSep), nil
+	return strings.Join(parts, BranchListSep), nil
 }
 
 // IntersectBranchFilterTokens ANDs two branch include lists. Two values match
@@ -1445,8 +1445,8 @@ func IntersectBranchFilterTokens(left, right string) string {
 	}
 	var out []string
 	seen := make(map[string]bool)
-	for l := range strings.SplitSeq(left, branchListSep) {
-		for r := range strings.SplitSeq(right, branchListSep) {
+	for l := range strings.SplitSeq(left, BranchListSep) {
+		for r := range strings.SplitSeq(right, BranchListSep) {
 			value, ok := intersectBranchFilterValue(l, r)
 			if ok && !seen[value] {
 				seen[value] = true
@@ -1457,7 +1457,7 @@ func IntersectBranchFilterTokens(left, right string) string {
 	if len(out) == 0 {
 		return NoBranchMatchToken
 	}
-	return strings.Join(out, branchListSep)
+	return strings.Join(out, BranchListSep)
 }
 
 func intersectBranchFilterValue(left, right string) (string, bool) {
@@ -1502,14 +1502,14 @@ func splitBranchFilterValue(value string) (project, branch string, qualified boo
 func BranchPairPredicate(
 	projectCol, branchCol, tokens string, placeholder func(string) string,
 ) string {
-	for token := range strings.SplitSeq(tokens, branchListSep) {
+	for token := range strings.SplitSeq(tokens, BranchListSep) {
 		if token == NoBranchMatchToken {
 			return "1 = 0"
 		}
 	}
 
-	parts := make([]string, 0, strings.Count(tokens, branchListSep)+1)
-	for token := range strings.SplitSeq(tokens, branchListSep) {
+	parts := make([]string, 0, strings.Count(tokens, BranchListSep)+1)
+	for token := range strings.SplitSeq(tokens, BranchListSep) {
 		if token == "" {
 			continue
 		}

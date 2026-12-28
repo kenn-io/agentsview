@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -57,7 +58,7 @@ func TestArtifactSyncPreservesReportingRepositoryTouch(t *testing.T) {
 	_, err = SyncWithRepository(ctx, destination, repoB, SyncOptions{Target: target, Origin: "destination-machine"})
 	require.NoError(t, err)
 	date := time.Date(2026, 7, 28, 0, 0, 0, 0, time.UTC)
-	opts := db.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
+	opts := exportdb.ReportingExportOptions{Date: date, Now: date.Add(24 * time.Hour), SchemaVersion: export.ReportingTouchSchemaVersion, ByMachine: true}
 	var summaries []string
 	for _, archive := range []*archivedb.DB{source, destination} {
 		day, err := archive.ExportReportingDay(ctx, opts)

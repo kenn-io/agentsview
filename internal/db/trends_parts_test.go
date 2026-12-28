@@ -45,7 +45,7 @@ func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
 	invalid := "invalid"
 	insertSession(t, d, "created", "project", func(s *Session) { s.StartedAt = &invalid })
 	insertSession(t, d, "invalid", "project", func(s *Session) { s.StartedAt = &invalid })
-	_, err := d.rawWriter().ExecContext(t.Context(), `UPDATE sessions SET created_at = CASE id WHEN 'created' THEN '2025-03-08T12:00:00Z' ELSE 'invalid' END WHERE id IN ('created', 'invalid')`)
+	_, err := d.RawWriter().ExecContext(t.Context(), `UPDATE sessions SET created_at = CASE id WHEN 'created' THEN '2025-03-08T12:00:00Z' ELSE 'invalid' END WHERE id IN ('created', 'invalid')`)
 	require.NoError(t, err)
 	insertMessages(t, d,
 		Message{SessionID: "started", Ordinal: 0, Role: "user", Content: "message", Timestamp: "2025-03-11T01:00:00+02:00"},
@@ -54,7 +54,7 @@ func TestVisitTrendMessagesTimestampFallback(t *testing.T) {
 		Message{SessionID: "created", Role: "user", Content: "created", Timestamp: invalid},
 		Message{SessionID: "invalid", Role: "user", Content: "invalid", Timestamp: invalid},
 	)
-	_, err = d.rawWriter().ExecContext(t.Context(), `UPDATE messages SET timestamp = NULL WHERE session_id = 'started' AND ordinal = 2`)
+	_, err = d.RawWriter().ExecContext(t.Context(), `UPDATE messages SET timestamp = NULL WHERE session_id = 'started' AND ordinal = 2`)
 	require.NoError(t, err)
 	got := map[string]string{}
 	err = d.VisitTrendMessages(t.Context(), AnalyticsFilter{Timezone: "UTC"}, []string{"started", "created", "invalid"}, func(_, content string, ts time.Time) {

@@ -65,15 +65,15 @@ func DecodeSignedActivityReportToken(secret []byte, token string) ([]byte, error
 }
 
 func (db *DB) EncodeActivityReportToken(payload []byte) (string, error) {
-	db.cursorMu.RLock()
-	secret := append([]byte(nil), db.cursorSecret...)
-	db.cursorMu.RUnlock()
+	db.CursorMu.RLock()
+	secret := append([]byte(nil), db.CursorSecret...)
+	db.CursorMu.RUnlock()
 	return EncodeSignedActivityReportToken(secret, payload)
 }
 
 func (db *DB) DecodeActivityReportToken(token string) ([]byte, error) {
-	db.cursorMu.RLock()
-	secret := append([]byte(nil), db.cursorSecret...)
-	db.cursorMu.RUnlock()
+	db.CursorMu.RLock()
+	secret := append([]byte(nil), db.CursorSecret...)
+	db.CursorMu.RUnlock()
 	return DecodeSignedActivityReportToken(secret, token)
 }

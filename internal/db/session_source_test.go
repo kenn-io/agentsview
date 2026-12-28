@@ -32,7 +32,7 @@ func TestSessionSource(t *testing.T) {
 }
 
 func TestSessionSourceMissingIdentity(t *testing.T) {
-	for _, key := range []string{archiveMetadataArchiveIDKey, archiveMetadataDatabaseIDKey} {
+	for _, key := range []string{ArchiveMetadataArchiveIDKey, ArchiveMetadataDatabaseIDKey} {
 		t.Run(key, func(t *testing.T) {
 			d := testSessionExportDB(t)
 			insertExportSession(t, d, Session{ID: "source", Project: "demo"})
@@ -59,7 +59,7 @@ func TestSessionSourceIdentityChanges(t *testing.T) {
 	again, _, err := d.SessionSourceRevision(ctx, "source")
 	require.NoError(t, err)
 	require.Equal(t, before, again)
-	for _, key := range []string{archiveMetadataArchiveIDKey, archiveMetadataDatabaseIDKey} {
+	for _, key := range []string{ArchiveMetadataArchiveIDKey, ArchiveMetadataDatabaseIDKey} {
 		_, err = d.Writer().ExecContext(ctx, "UPDATE archive_metadata SET value='another-identity' WHERE key=?", key)
 		require.NoError(t, err)
 		after, found, err := d.SessionSourceRevision(ctx, "source")

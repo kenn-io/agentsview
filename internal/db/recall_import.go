@@ -286,7 +286,7 @@ func newRecallImportDryRunProjection() *recallImportDryRunProjection {
 
 func (p *recallImportDryRunProjection) validateSupersession(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	recall RecallEntry,
 ) error {
 	targetID := recall.SupersedesEntryID
@@ -311,7 +311,7 @@ func (p *recallImportDryRunProjection) add(recall RecallEntry) {
 
 func recallImportEntryExistsWithQueryer(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	id string,
 ) (bool, error) {
 	var duplicate bool
@@ -325,7 +325,7 @@ func recallImportEntryExistsWithQueryer(
 
 func validateRecallImportSupersessionWithQueryer(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	recall RecallEntry,
 ) error {
 	if recall.SupersedesEntryID == "" {
@@ -338,7 +338,7 @@ func validateRecallImportSupersessionWithQueryer(
 
 func rejectUnverifiedRecallImportTrustedSupersession(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	recall RecallEntry,
 ) error {
 	if recall.SupersedesEntryID == "" {
@@ -530,7 +530,7 @@ func normalizeProbeToolUseIDs(ids []string) []string {
 
 func requireRecallImportSessionWithQueryer(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	m probeAcceptedRecallEntry,
 ) error {
 	var exists bool
@@ -550,7 +550,7 @@ func requireRecallImportSessionWithQueryer(
 
 func requireRecallImportEvidenceWithQueryer(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	recall RecallEntry,
 ) error {
 	if len(recall.Evidence) == 0 {
@@ -593,7 +593,7 @@ func requireRecallImportEvidenceWithQueryer(
 
 func bindVerifiedRecallImportEvidenceWithQueryer(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	recall *RecallEntry,
 ) error {
 	if len(recall.Evidence) == 0 {
@@ -639,7 +639,7 @@ func bindVerifiedRecallImportEvidenceWithQueryer(
 
 func requireRecallEvidenceRangeWithQueryer(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	evidence RecallEvidence,
 ) error {
 	want := evidence.MessageEndOrdinal - evidence.MessageStartOrdinal + 1
@@ -669,7 +669,7 @@ func requireRecallEvidenceRangeWithQueryer(
 
 func requireRecallEvidenceToolUseWithQueryer(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	evidence RecallEvidence,
 ) error {
 	var got int
@@ -746,7 +746,7 @@ func ensureRecallImportSessionTx(
 
 func validateRecallImportPlaceholderSessionStateWithQueryer(
 	ctx context.Context,
-	queryer sessionExportQuerier,
+	queryer SessionExportQuerier,
 	sessionID string,
 ) error {
 	var excluded bool

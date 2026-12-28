@@ -65,7 +65,7 @@ type hourlyUsageKey struct {
 type hourlyWindowMeta struct{ start, end, date string }
 
 type hourlySessionCost struct {
-	hourlyEstimated map[usageCostAllocationKey]map[hourlyUsageKey]money.Money
+	hourlyEstimated map[UsageCostAllocationKey]map[hourlyUsageKey]money.Money
 	authoritative   *money.Money
 }
 
@@ -148,10 +148,10 @@ func (b *HourlyUsageBuilder) Add(
 		}
 	} else {
 		key := hourlyUsageKey{hourKey, agent}
-		dk := usageCostAllocationKey{date: meta.date, project: project, agent: agent, machine: machine, model: model, providerID: providerID}
+		dk := UsageCostAllocationKey{Date: meta.date, Project: project, Agent: agent, Machine: machine, Model: model, ProviderID: providerID}
 		sc := b.sessionCosts[sessionID]
 		if sc.hourlyEstimated == nil {
-			sc.hourlyEstimated = make(map[usageCostAllocationKey]map[hourlyUsageKey]money.Money)
+			sc.hourlyEstimated = make(map[UsageCostAllocationKey]map[hourlyUsageKey]money.Money)
 		}
 		byHour := sc.hourlyEstimated[dk]
 		if byHour == nil {
@@ -186,7 +186,7 @@ func (b *HourlyUsageBuilder) allocateSession(ctx context.Context, sc hourlySessi
 	}
 	// Allocate across daily groups first (matching GetDailyUsage), then divide
 	// each daily allocation across its hours so hourly sums match daily totals.
-	dailyEstimated := make(map[usageCostAllocationKey]money.Money, len(sc.hourlyEstimated))
+	dailyEstimated := make(map[UsageCostAllocationKey]money.Money, len(sc.hourlyEstimated))
 	for dk, hourMap := range sc.hourlyEstimated {
 		var sum money.Money
 		for _, cost := range hourMap {
@@ -604,7 +604,7 @@ func aggregateHourlyUsageFacts(
 		survivors = slices.Concat(plain, general)
 	}
 
-	rateMemo := newUsageRateMemo(resolver)
+	rateMemo := NewUsageRateMemo(resolver)
 	// Resolve winning authoritative session costs upfront so ordinary sessions
 	// fold directly into hourly buckets without per-session allocation maps.
 	type authoritativeCandidate struct {
@@ -683,11 +683,11 @@ func hourlyUsageFactTime(fact usageRollupFact) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func recordHourlyFactPricing(resolver *export.PricingResolver, fact usageRollupFact, priced usagePriceResult, memo *usageRateMemo) error {
+func recordHourlyFactPricing(resolver *export.PricingResolver, fact usageRollupFact, priced usagePriceResult, memo *UsageRateMemo) error {
 	if resolver == nil {
 		return nil
 	}
-	rate, _ := memo.resolve(fact.Fact.ProviderID, fact.Model, fact.Fact.RawTimestamp)
+	rate, _ := memo.Resolve(fact.Fact.ProviderID, fact.Model, fact.Fact.RawTimestamp)
 	if priced.Reported > 0 {
 		resolver.RecordResolvedCounts(fact.Model, priced.PricedModel, rate.Catalog, priced.Reported, 0, 0, nil)
 	}

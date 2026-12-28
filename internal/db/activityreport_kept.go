@@ -131,7 +131,7 @@ func (db *DB) keptActivityChangesValid(ctx context.Context, oldRevision int64, r
 		if err != nil {
 			return false, err
 		}
-		rangeStartUTC, rangeEndUTC := activityReportRangeBoundsUTC(q)
+		rangeStartUTC, rangeEndUTC := ActivityReportRangeBoundsUTC(q)
 		usageLowerBound := PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
 		usageUpperBound := PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 		where, args := activityReportSessionSelectionWhere(
@@ -165,7 +165,7 @@ func (db *DB) keptActivityChangesValid(ctx context.Context, oldRevision int64, r
 			FROM json_each(?) changed
 			JOIN messages m ON m.session_id = changed.value
 			JOIN sessions s ON s.id = m.session_id
-			WHERE `+usageMessageEligibility+`
+			WHERE `+UsageMessageEligibility+`
 				AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') >= ?
 				AND COALESCE(NULLIF(m.timestamp, ''), s.started_at, '') <= ?
 				AND `+activityReportClaudePeerPredicate("(SELECT value FROM json_each(?))")+`)`,

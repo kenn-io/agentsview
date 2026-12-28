@@ -373,9 +373,9 @@ func TestRewindCopyNotifications(t *testing.T) {
 			_, err = d.PinMessage(ctx, id, msgs[1].ID, Ptr("local note"))
 			require.NoError(t, err)
 			fill := &usageFillCoordinator{archive: d, ctx: ctx}
-			old := d.usageCache
-			d.usageCache = &usageCacheManager{generations: map[string]*usageCache{"test": {fill: fill}}}
-			defer func() { d.usageCache = old }()
+			old := d.UsageCache
+			d.UsageCache = &usageCacheManager{generations: map[string]*usageCache{"test": {fill: fill}}}
+			defer func() { d.UsageCache = old }()
 			write = messageCountWrite(id, 1)
 			write.Session.Machine = "peer"
 			write.KeepTrashedCopyOnlyOnPinLoss = path != "artifact"

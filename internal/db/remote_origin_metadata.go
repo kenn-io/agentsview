@@ -117,7 +117,7 @@ func LoadLocalOriginMetadataFromPath(
 	if info.IsDir() || info.Size() == 0 {
 		return RemoteOriginMetadataSnapshot{}, nil
 	}
-	conn, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, true))
+	conn, err := sql.Open(SQLiteArchiveDriverName, MakeDSN(path, true))
 	if err != nil {
 		return RemoteOriginMetadataSnapshot{}, fmt.Errorf("opening origin metadata database: %w", err)
 	}
@@ -181,7 +181,7 @@ func loadLocalOriginMetadataTx(
 	var currentRev int64
 	if hasArchiveMeta {
 		databaseID, err = readArchiveMetadataFallbackTx(
-			ctx, tx, archiveMetadataDatabaseIDKey, archiveMetadataArchiveIDKey,
+			ctx, tx, ArchiveMetadataDatabaseIDKey, ArchiveMetadataArchiveIDKey,
 		)
 		if err != nil {
 			return RemoteOriginMetadataSnapshot{}, err

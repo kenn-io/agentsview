@@ -70,7 +70,7 @@ func (db *DB) replaceSessionSecretFindings(ctx context.Context,
 			return false, nil
 		}
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		err = settleUsageOnlySignalsTx(tx, sessionID)
 	} else {
 		err = replaceSecretFindingsTx(

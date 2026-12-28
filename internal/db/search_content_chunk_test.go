@@ -9,7 +9,7 @@ import (
 )
 
 // TestSemanticAllowedSessionIDsOverSQLiteVarLimit lowers the reader pool's
-// SQLite bind-variable limit to just above one maxSQLVars chunk plus the
+// SQLite bind-variable limit to just above one MaxSQLVars chunk plus the
 // filter's own arguments (tighter than SQLite's older 999 default some builds
 // compile against; see forceReaderVarLimit in activityreport_test.go), then
 // asks semanticAllowedSessionIDs to scope more session IDs than that limit
@@ -19,7 +19,7 @@ import (
 // filter-passing sessions.
 func TestSemanticAllowedSessionIDsOverSQLiteVarLimit(t *testing.T) {
 	t.Parallel()
-	const varLimit = maxSQLVars + 16
+	const varLimit = MaxSQLVars + 16
 	d := testDB(t)
 	ctx := t.Context()
 	forceReaderVarLimit(t, d, varLimit)

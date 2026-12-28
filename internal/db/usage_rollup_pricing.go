@@ -67,35 +67,35 @@ func decodeUsagePricingInputs(encoded string) ([]usagePricingInput, error) {
 	return inputs, nil
 }
 
-// usagePricingIdentities memoizes per Ensure call; most sessions share few input sets.
-type usagePricingIdentities struct {
+// UsagePricingIdentities memoizes per Ensure call; most sessions share few input sets.
+type UsagePricingIdentities struct {
 	resolver     *export.PricingResolver
 	fingerprints map[usagePricingInput]string
 	byEncoded    map[string]string
 }
 
-func newUsagePricingIdentities(
+func NewUsagePricingIdentities(
 	resolver *export.PricingResolver,
-) *usagePricingIdentities {
-	return &usagePricingIdentities{
+) *UsagePricingIdentities {
+	return &UsagePricingIdentities{
 		resolver:     resolver,
 		fingerprints: make(map[usagePricingInput]string),
 		byEncoded:    make(map[string]string),
 	}
 }
 
-func (p *usagePricingIdentities) forInputs(
+func (p *UsagePricingIdentities) forInputs(
 	inputs []usagePricingInput,
 ) (string, string, error) {
 	encoded, err := encodeUsagePricingInputs(inputs)
 	if err != nil {
 		return "", "", fmt.Errorf("encoding usage pricing inputs: %w", err)
 	}
-	identity, err := p.forEncoded(encoded)
+	identity, err := p.ForEncoded(encoded)
 	return encoded, identity, err
 }
 
-func (p *usagePricingIdentities) forEncoded(encoded string) (string, error) {
+func (p *UsagePricingIdentities) ForEncoded(encoded string) (string, error) {
 	if identity, ok := p.byEncoded[encoded]; ok {
 		return identity, nil
 	}

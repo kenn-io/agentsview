@@ -98,13 +98,13 @@ func BenchmarkUsageDayTotalsUncached(b *testing.B) {
 	} {
 		b.Run(w.name, func(b *testing.B) {
 			filter := UsageFilter{From: w.from, To: w.to, Timezone: "UTC", Breakdowns: true, SkipSessionCounts: true}
-			got, err := d.getDailyUsageUncached(b.Context(), filter)
+			got, err := d.GetDailyUsageUncached(b.Context(), filter)
 			require.NoError(b, err)
 			require.Positive(b, got.Totals.InputTokens)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
-				res, err := d.getDailyUsageUncached(b.Context(), filter)
+				res, err := d.GetDailyUsageUncached(b.Context(), filter)
 				b.StopTimer()
 				require.NoError(b, err)
 				require.Equal(b, got.Totals.TotalCost, res.Totals.TotalCost)

@@ -7,7 +7,7 @@ import (
 )
 
 const (
-	archiveMetadataUsageChangeRevisionKey     = "usage_change_revision"
+	ArchiveMetadataUsageChangeRevisionKey     = "usage_change_revision"
 	archiveMetadataUsagePricingRevisionKey    = "usage_pricing_revision"
 	archiveMetadataAnalyticsChangeRevisionKey = "analytics_change_revision"
 	archiveMetadataSearchChangeRevisionKey    = "search_change_revision"
@@ -37,7 +37,7 @@ func bumpSearchChangeRevisionTx(tx transactionQueries) error {
 var usageChangeJournalTriggerDropsSQL, usageChangeJournalTriggerSQL = usageChangeJournalSQL()
 
 func usageChangeJournalSQL() (string, string) {
-	counterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", archiveMetadataUsageChangeRevisionKey)
+	counterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", ArchiveMetadataUsageChangeRevisionKey)
 	analyticsCounterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", archiveMetadataAnalyticsChangeRevisionKey)
 	searchCounterBody := strings.ReplaceAll(counterTemplate, "{{counter}}", archiveMetadataSearchChangeRevisionKey)
 	const pricingRevisionBody = `
@@ -215,7 +215,7 @@ func dashboardTriggerSQL() string {
 // writes. Revision 0 means no history. Readers must pair it with database_id
 // because rebuilt archives restart the counter.
 func (db *DB) UsageChangeRevision(ctx context.Context) (int64, error) {
-	return db.archiveJournalRevision(ctx, archiveMetadataUsageChangeRevisionKey, "usage change")
+	return db.archiveJournalRevision(ctx, ArchiveMetadataUsageChangeRevisionKey, "usage change")
 }
 
 // LoadUsageChanges returns the IDs with a latest usage change in

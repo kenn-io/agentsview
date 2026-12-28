@@ -135,7 +135,7 @@ type UsageFilter struct {
 	// over the legacy comma-separated string field.
 	ProjectLabels        []string
 	ExcludeProjectLabels []string
-	// GitBranch is a branchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
+	// GitBranch is a BranchListSep-joined list of opaque (project, branch) tokens (EncodeBranchFilterToken).
 	GitBranch          string
 	Model              string // "" for all; supports comma-separated
 	ExcludeProject     string // comma-separated projects to exclude
@@ -322,7 +322,7 @@ func LoadLocationOr(name string, fallback *time.Location) *time.Location {
 	return actual.(*time.Location)
 }
 
-// usageMessageEligibility is the WHERE-clause fragment that selects
+// UsageMessageEligibility is the WHERE-clause fragment that selects
 // messages eligible for usage / cost aggregation. Every usage query
 // (GetDailyUsage, GetUsageSessionCounts, GetTopSessionsByCost) MUST
 // reference this constant so the set of counted messages stays
@@ -337,7 +337,7 @@ func LoadLocationOr(name string, fallback *time.Location) *time.Location {
 // a blanket exclusion: a fork session can legitimately contribute
 // unique-keyed messages that should still be counted (see
 // TestDailyTopSessionsAndSessionCountsDedupClaudeKeyVariants).
-const usageMessageEligibility = `
+const UsageMessageEligibility = `
     m.token_usage != ''
     AND m.model != ''
     AND m.model != '<synthetic>'
@@ -348,7 +348,7 @@ const usageMessageSourceEligibility = `
     AND m.model != ''
     AND m.model != '<synthetic>'`
 
-// usageMatchingMessageEligibility is usageMessageEligibility with the
+// usageMatchingMessageEligibility is UsageMessageEligibility with the
 // token-presence requirement removed and the model-presence requirement
 // relaxed to a role check. GetUsageMatchingSessionCount counts sessions
 // that have usage-shaped activity even when the agent (e.g. Copilot)
@@ -356,7 +356,7 @@ const usageMessageSourceEligibility = `
 // model name, so it must not gate on m.token_usage or m.model != ” the
 // way every token/cost query does; Model/ExcludeModel filters are applied
 // separately and still narrow the match when set. Do not reuse this for
-// usageRowQuery or its callers — see the usageMessageEligibility doc
+// usageRowQuery or its callers — see the UsageMessageEligibility doc
 // comment above.
 const usageMatchingMessageEligibility = `
     m.role = 'assistant'
@@ -367,7 +367,7 @@ const usageMatchingMessageSourceEligibility = `
     m.role = 'assistant'
     AND m.model != '<synthetic>'`
 
-const usageEventEligibility = `
+const UsageEventEligibility = `
     ue.model != ''
     AND s.deleted_at IS NULL`
 
@@ -748,11 +748,11 @@ func (r usageScanRow) UsageIdentity() activity.UsageIdentity {
 	}
 }
 
-type dailyUsageScanRow struct {
-	sessionID                string
+type DailyUsageScanRow struct {
+	SessionID                string
 	messageOrdinal           sql.NullInt64
 	usageSource              string
-	ts                       string
+	Ts                       string
 	pricingTS                string
 	model                    string
 	providerID               string
@@ -766,8 +766,8 @@ type dailyUsageScanRow struct {
 	cost                     sql.NullInt64
 	costStatus               string
 	costSource               string
-	claudeMessageID          string
-	claudeRequestID          string
+	ClaudeMessageID          string
+	ClaudeRequestID          string
 	sourceUUID               string
 	usageDedupKey            string
 	project                  string
@@ -776,11 +776,11 @@ type dailyUsageScanRow struct {
 	gitBranch                string
 }
 
-func (r dailyUsageScanRow) UsageIdentity() activity.UsageIdentity {
+func (r DailyUsageScanRow) UsageIdentity() activity.UsageIdentity {
 	return activity.UsageIdentity{
 		UsageSource: r.usageSource, Agent: r.agent,
-		ClaudeMessageID: r.claudeMessageID,
-		ClaudeRequestID: r.claudeRequestID,
+		ClaudeMessageID: r.ClaudeMessageID,
+		ClaudeRequestID: r.ClaudeRequestID,
 		SourceUUID:      r.sourceUUID, UsageDedupKey: r.usageDedupKey,
 	}
 }
@@ -833,8 +833,8 @@ WHERE 1=1`
 
 func usageRowSelect() string {
 	return usageRowSelectFromRows(usageRowsSQLWithWhere(
-		usageMessageEligibility,
-		usageEventEligibility,
+		UsageMessageEligibility,
+		UsageEventEligibility,
 	))
 }
 
@@ -1016,10 +1016,10 @@ func usageRowsSQLForBounds(
 	if !b.bounded() {
 		var messageArgs []any
 		messageWhere, messageArgs := f.appendUsageBranchFilterClauses(
-			usageMessageEligibility, messageArgs, "m.model")
+			UsageMessageEligibility, messageArgs, "m.model")
 		var eventArgs []any
 		eventWhere, eventArgs := f.appendUsageBranchFilterClauses(
-			usageEventEligibility, eventArgs, "ue.model")
+			UsageEventEligibility, eventArgs, "ue.model")
 		rowsSQL := dailyUsageRowsSQLWithWhere(messageWhere, eventWhere)
 		args := make([]any, 0, len(messageArgs)+len(eventArgs))
 		args = append(args, messageArgs...)
@@ -1028,7 +1028,7 @@ func usageRowsSQLForBounds(
 	}
 
 	return usageBoundedRowsSQL(
-		f, b, usageMessageSourceEligibility, usageMessageEligibility)
+		f, b, usageMessageSourceEligibility, UsageMessageEligibility)
 }
 
 // usageBoundedRowsSQL builds the bounded-branch CTE row source shared by
@@ -1070,7 +1070,7 @@ func usageBoundedRowsSQL(
 	messageFallbackWhere, messageFallbackArgs = appendUsageColumnBounds(
 		messageFallbackWhere, "s.started_at", b, messageFallbackArgs)
 
-	eventFallbackWhere := usageEventEligibility +
+	eventFallbackWhere := UsageEventEligibility +
 		"\n\tAND ue.occurred_at IS NULL"
 	var eventFallbackArgs []any
 	eventFallbackWhere, eventFallbackArgs = f.appendUsageBranchFilterClauses(
@@ -1445,7 +1445,7 @@ func usageSnapshotDuplicateRequestsSQL(b usageBounds) (string, []any) {
 // bounds as usageRowsSQLForBounds's message branches so the ranked rows are
 // exactly the row source's Claude rows for those requests.
 func usageSnapshotClaudeMessageRowsSQL(b usageBounds) (string, []any) {
-	where := usageMessageEligibility + `
+	where := UsageMessageEligibility + `
 	AND m.claude_message_id != ''
 	AND (m.claude_message_id, m.claude_request_id) IN (
 		SELECT claude_message_id, claude_request_id FROM usage_snapshot_dups
@@ -1507,19 +1507,19 @@ func scanUsageRow(rows *sql.Rows) (usageScanRow, error) {
 	return r, err
 }
 
-func scanDailyUsageRow(rows *sql.Rows) (dailyUsageScanRow, error) {
+func scanDailyUsageRow(rows *sql.Rows) (DailyUsageScanRow, error) {
 	return scanDailyUsageRowWithBreakdowns(rows, false, false)
 }
 
 func scanDailyUsageRowWithBreakdowns(
 	rows *sql.Rows, includeBreakdowns, includeBranchBreakdowns bool,
-) (dailyUsageScanRow, error) {
-	var r dailyUsageScanRow
+) (DailyUsageScanRow, error) {
+	var r DailyUsageScanRow
 	dest := []any{
-		&r.sessionID,
+		&r.SessionID,
 		&r.messageOrdinal,
 		&r.usageSource,
-		&r.ts,
+		&r.Ts,
 		&r.pricingTS,
 		&r.model,
 		&r.providerID,
@@ -1533,8 +1533,8 @@ func scanDailyUsageRowWithBreakdowns(
 		&r.cost,
 		&r.costStatus,
 		&r.costSource,
-		&r.claudeMessageID,
-		&r.claudeRequestID,
+		&r.ClaudeMessageID,
+		&r.ClaudeRequestID,
 		&r.sourceUUID,
 		&r.usageDedupKey,
 		&r.project,
@@ -1599,7 +1599,7 @@ func scanRowWebSearchRequests(r usageScanRow) int {
 	return int(r.tokenUsage().WebSearchRequests)
 }
 
-func dailyUsageRowWebSearchRequests(r dailyUsageScanRow) int {
+func dailyUsageRowWebSearchRequests(r DailyUsageScanRow) int {
 	if r.webSearchRequests.Valid {
 		return max(int(r.webSearchRequests.Int64), 0)
 	}
@@ -1671,7 +1671,7 @@ func usagePricingTimestamp(ts string) time.Time {
 }
 
 func dailyUsageAmounts(
-	r dailyUsageScanRow, pricing *export.PricingResolver,
+	r DailyUsageScanRow, pricing *export.PricingResolver,
 ) (
 	inputTok, outputTok, cacheCrTok, cacheRdTok int,
 	cost, savings money.Money,
@@ -1714,7 +1714,7 @@ func dailyUsageAmounts(
 }
 
 func dailyUsageRowTokens(
-	r dailyUsageScanRow,
+	r DailyUsageScanRow,
 ) (inputTok, outputTok, cacheCrTok, cacheRdTok, reasoningTok int) {
 	fact, _ := dailyUsageFact(r)
 	return int(fact.InputTokens), int(fact.OutputTokens),
@@ -1722,14 +1722,14 @@ func dailyUsageRowTokens(
 		int(fact.ReasoningTokens)
 }
 
-func dailyUsageFact(r dailyUsageScanRow) (usagefacts.Fact, bool) {
+func dailyUsageFact(r DailyUsageScanRow) (usagefacts.Fact, bool) {
 	if r.usageSource == "message" {
 		return usagefacts.FromMessage(usagefacts.MessageInput{
 			Ordinal: int(r.messageOrdinal.Int64), Role: "assistant",
 			Timestamp: r.pricingTS, Model: r.model, ProviderID: r.providerID,
 			TokenUsage:      r.tokenJSON,
-			ClaudeMessageID: r.claudeMessageID,
-			ClaudeRequestID: r.claudeRequestID,
+			ClaudeMessageID: r.ClaudeMessageID,
+			ClaudeRequestID: r.ClaudeRequestID,
 			SourceUUID:      r.sourceUUID,
 		})
 	}
@@ -1744,7 +1744,7 @@ func dailyUsageFact(r dailyUsageScanRow) (usagefacts.Fact, bool) {
 		reportedCost = &value
 	}
 	return usagefacts.FromEvent(usagefacts.EventInput{
-		AccountBilling: r.sessionID == "",
+		AccountBilling: r.SessionID == "",
 		MessageOrdinal: ordinal, Source: r.usageSource,
 		Timestamp: r.pricingTS, Model: r.model, ProviderID: r.providerID,
 		CostStatus: r.costStatus, CostSource: r.costSource,
@@ -2182,7 +2182,7 @@ func (db *DB) loadPricingMap(
 }
 
 func (db *DB) loadPricingMapFrom(
-	ctx context.Context, q sessionExportQuerier,
+	ctx context.Context, q SessionExportQuerier,
 ) ([]export.EffectivePricingRow, error) {
 	prices, err := listModelPricingFrom(ctx, q)
 	if err != nil {
@@ -2240,7 +2240,7 @@ func (db *DB) loadPricingMapFrom(
 }
 
 func genAIEffectivePricingRow(
-	ctx context.Context, q sessionExportQuerier,
+	ctx context.Context, q SessionExportQuerier,
 ) (export.EffectivePricingRow, error) {
 	stored, err := getGenAIPricingFrom(ctx, q)
 	if err != nil {
@@ -2386,13 +2386,13 @@ func AddUsageBucket[K comparable](m map[K]UsageBucket, key K, b UsageBucket) err
 	return nil
 }
 
-// getDailyUsageLegacy is the wide-row test oracle for the facts-backed path.
+// GetDailyUsageLegacy is the wide-row test oracle for the facts-backed path.
 // Production callers enter through GetDailyUsage in usage_cache_daily.go.
 // It scans messages with non-empty token_usage JSON blobs,
 // parses them in Go (faster than SQLite's json_extract per row),
 // joins against an in-memory pricing map, and buckets by
 // local date.
-func (db *DB) getDailyUsageLegacy(
+func (db *DB) GetDailyUsageLegacy(
 	ctx context.Context, f UsageFilter,
 ) (DailyUsageResult, error) {
 	loc := f.Location()
@@ -2426,11 +2426,11 @@ func (db *DB) getDailyUsageLegacy(
 	defer rows.Close()
 
 	type sessionCost struct {
-		estimated     map[usageCostAllocationKey]money.Money
+		estimated     map[UsageCostAllocationKey]money.Money
 		authoritative *money.Money
 	}
 
-	accum := make(map[usageCostAllocationKey]*UsageBucket)
+	accum := make(map[UsageCostAllocationKey]*UsageBucket)
 	unpriced := UnpricedUsage{}
 	sessionCosts := make(map[string]sessionCost)
 	useAuthoritativeCost := !f.HasModelFilter()
@@ -2458,7 +2458,7 @@ func (db *DB) getDailyUsageLegacy(
 				fmt.Errorf("scanning daily usage row: %w", scanErr)
 		}
 
-		date := LocalDate(r.ts, loc)
+		date := LocalDate(r.Ts, loc)
 		if f.From != "" && date < f.From {
 			continue
 		}
@@ -2472,9 +2472,9 @@ func (db *DB) getDailyUsageLegacy(
 			continue
 		}
 
-		if seenSessions != nil && r.sessionID != "" {
-			if _, ok := seenSessions[r.sessionID]; !ok {
-				seenSessions[r.sessionID] = UsageSessionInfo{
+		if seenSessions != nil && r.SessionID != "" {
+			if _, ok := seenSessions[r.SessionID]; !ok {
+				seenSessions[r.SessionID] = UsageSessionInfo{
 					Project: r.project,
 					Agent:   r.agent,
 				}
@@ -2502,10 +2502,10 @@ func (db *DB) getDailyUsageLegacy(
 		if branchAttributed {
 			gitBranch = r.gitBranch
 		}
-		key := usageCostAllocationKey{
-			date: date, project: r.project,
-			agent: r.agent, machine: r.machine, model: r.model,
-			providerID: r.providerID,
+		key := UsageCostAllocationKey{
+			Date: date, Project: r.project,
+			Agent: r.agent, Machine: r.machine, Model: r.model,
+			ProviderID: r.providerID,
 			gitBranch:  gitBranch, branchAttributed: branchAttributed,
 		}
 		b, ok := accum[key]
@@ -2519,11 +2519,11 @@ func (db *DB) getDailyUsageLegacy(
 		b.CacheRd += cacheRdTok
 
 		if missing {
-			unpriced.Add(r.sessionID, key.date, key.model, key.project, key.agent, key.gitBranch, key.branchAttributed)
+			unpriced.Add(r.SessionID, key.Date, key.Model, key.Project, key.Agent, key.gitBranch, key.branchAttributed)
 		}
-		sc := sessionCosts[r.sessionID]
+		sc := sessionCosts[r.SessionID]
 		if sc.estimated == nil {
-			sc.estimated = make(map[usageCostAllocationKey]money.Money)
+			sc.estimated = make(map[UsageCostAllocationKey]money.Money)
 		}
 		sc.estimated[key], priceErr = money.Add(sc.estimated[key], cost)
 		if priceErr != nil {
@@ -2536,7 +2536,7 @@ func (db *DB) getDailyUsageLegacy(
 			sc.authoritative = &v
 			rateResolver.RecordUnattributedReported()
 		}
-		sessionCosts[r.sessionID] = sc
+		sessionCosts[r.SessionID] = sc
 	}
 	if err := rows.Err(); err != nil {
 		return DailyUsageResult{},
@@ -2551,7 +2551,7 @@ func (db *DB) getDailyUsageLegacy(
 		sc := sessionCosts[sessionID]
 		if sc.authoritative != nil {
 			delete(unpriced, sessionID)
-			costs := allocateUsageCostByKey(*sc.authoritative, sc.estimated)
+			costs := AllocateUsageCostByKey(*sc.authoritative, sc.estimated)
 			for key, cost := range costs {
 				b := accum[key]
 				if b == nil {
@@ -2600,7 +2600,7 @@ func (db *DB) getDailyUsageLegacy(
 		}
 		dm := make(map[dateModelKey]*modelAccum)
 		for key, b := range accum {
-			dmk := dateModelKey{date: key.date, model: key.model}
+			dmk := dateModelKey{date: key.Date, model: key.Model}
 			ma, ok := dm[dmk]
 			if !ok {
 				ma = &modelAccum{}
@@ -2715,7 +2715,7 @@ func (db *DB) getDailyUsageLegacy(
 
 		var aiCredits float64
 		for key, b := range accum {
-			aiCredits += AICreditsFromCost(key.agent, b.Cost)
+			aiCredits += AICreditsFromCost(key.Agent, b.Cost)
 		}
 		if aiCredits > 0 {
 			totals.CopilotAICredits = aiCredits
@@ -2764,7 +2764,7 @@ func (db *DB) getDailyUsageLegacy(
 	}
 	days := make(map[string]*dayMaps, 64)
 	for key, b := range accum {
-		dm, ok := days[key.date]
+		dm, ok := days[key.Date]
 		if !ok {
 			dm = &dayMaps{
 				models:   make(map[string]UsageBucket, 4),
@@ -2773,25 +2773,25 @@ func (db *DB) getDailyUsageLegacy(
 				machines: make(map[string]UsageBucket, 4),
 				branches: make(map[branchMapKey]UsageBucket, 8),
 			}
-			days[key.date] = dm
+			days[key.Date] = dm
 		}
-		if err := AddUsageBucket(dm.models, key.model, *b); err != nil {
+		if err := AddUsageBucket(dm.models, key.Model, *b); err != nil {
 			return DailyUsageResult{}, err
 		}
 		if f.Breakdowns {
-			if err := AddUsageBucket(dm.projects, key.project, *b); err != nil {
+			if err := AddUsageBucket(dm.projects, key.Project, *b); err != nil {
 				return DailyUsageResult{}, err
 			}
-			if err := AddUsageBucket(dm.agents, key.agent, *b); err != nil {
+			if err := AddUsageBucket(dm.agents, key.Agent, *b); err != nil {
 				return DailyUsageResult{}, err
 			}
-			if err := AddUsageBucket(dm.machines, key.machine, *b); err != nil {
+			if err := AddUsageBucket(dm.machines, key.Machine, *b); err != nil {
 				return DailyUsageResult{}, err
 			}
 		}
 		if f.BranchBreakdowns && key.branchAttributed {
 			if err := AddUsageBucket(dm.branches, branchMapKey{
-				project: key.project,
+				project: key.Project,
 				branch:  key.gitBranch,
 			}, *b); err != nil {
 				return DailyUsageResult{}, err
@@ -2961,7 +2961,7 @@ func (db *DB) getDailyUsageLegacy(
 
 	var aiCredits float64
 	for key, b := range accum {
-		aiCredits += AICreditsFromCost(key.agent, b.Cost)
+		aiCredits += AICreditsFromCost(key.Agent, b.Cost)
 	}
 	if aiCredits > 0 {
 		totals.CopilotAICredits = aiCredits
@@ -3207,7 +3207,7 @@ func (db *DB) getTopSessionsByCostLegacy(
 		}
 
 		// Post-query date filter (same as GetDailyUsage).
-		date := LocalDate(r.ts, loc)
+		date := LocalDate(r.Ts, loc)
 		if f.From != "" && date < f.From {
 			continue
 		}
@@ -3226,11 +3226,11 @@ func (db *DB) getTopSessionsByCostLegacy(
 			return nil, priceErr
 		}
 
-		sa, ok := accum[r.sessionID]
+		sa, ok := accum[r.SessionID]
 		if !ok {
 			sa = &sessAccum{}
-			accum[r.sessionID] = sa
-			order = append(order, r.sessionID)
+			accum[r.SessionID] = sa
+			order = append(order, r.SessionID)
 		}
 		sa.unpriced = sa.unpriced || missing
 		sa.inputTokens += inputTok
@@ -3804,7 +3804,7 @@ func NewUsageSessionCounts(
 // getUsageSessionCountsLegacy is the wide-row test oracle. Sessions spanning
 // multiple days count
 // once. Soft-deleted sessions are excluded via
-// usageMessageEligibility.
+// UsageMessageEligibility.
 //
 // Like GetDailyUsage and GetTopSessionsByCost, this query pads
 // the UTC bounds by +/-14h and applies a post-query LocalDate
@@ -3853,7 +3853,7 @@ func (db *DB) getUsageSessionCountsLegacy(
 		}
 
 		// Post-query date filter (same as GetDailyUsage).
-		date := LocalDate(r.ts, loc)
+		date := LocalDate(r.Ts, loc)
 		if f.From != "" && date < f.From {
 			continue
 		}
@@ -3867,8 +3867,8 @@ func (db *DB) getUsageSessionCountsLegacy(
 			continue
 		}
 
-		if _, ok := seen[r.sessionID]; !ok {
-			seen[r.sessionID] = sessInfo{
+		if _, ok := seen[r.SessionID]; !ok {
+			seen[r.SessionID] = sessInfo{
 				project: r.project,
 				agent:   r.agent,
 			}
@@ -3934,7 +3934,7 @@ func (db *DB) getUsageMatchingSessionCountLegacy(
 		if err != nil {
 			return 0, fmt.Errorf("scanning matching usage session: %w", err)
 		}
-		date := LocalDate(r.ts, loc)
+		date := LocalDate(r.Ts, loc)
 		if date == "" {
 			continue
 		}
@@ -3944,7 +3944,7 @@ func (db *DB) getUsageMatchingSessionCountLegacy(
 		if f.To != "" && date > f.To {
 			continue
 		}
-		seen[r.sessionID] = struct{}{}
+		seen[r.SessionID] = struct{}{}
 	}
 	if err := rows.Err(); err != nil {
 		return 0, fmt.Errorf("iterating matching usage sessions: %w", err)

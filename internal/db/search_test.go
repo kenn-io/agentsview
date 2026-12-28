@@ -586,7 +586,7 @@ func TestSearchSnippetsAfterPaginationAndRecencyMatchPosition(t *testing.T) {
 				insertSession(t, d, id, "project-a")
 				insertMessages(t, d, userMsg(id, 0, index.content))
 			}
-			d.rawReader().SetMaxOpenConns(1)
+			d.RawReader().SetMaxOpenConns(1)
 			conn, err := d.Reader().Conn(t.Context())
 			require.NoError(t, err)
 			// Snippets load user message bodies directly from messages after pagination.
@@ -858,7 +858,7 @@ func recordBatchReads(t *testing.T, d *DB) *readinessConnector {
 func recordReads(t *testing.T, d *DB, parts ...string) *readinessConnector {
 	t.Helper()
 	recorder := &readinessConnector{
-		dsn: makeDSN(d.Path(), true),
+		dsn: MakeDSN(d.Path(), true),
 		match: func(q string, _ []driver.NamedValue) bool {
 			return !slices.ContainsFunc(parts, func(part string) bool {
 				return !strings.Contains(q, part)
@@ -1116,7 +1116,7 @@ func TestSearchRecencyWalkFilteredSnapshot(t *testing.T) {
 	require.NoError(t, err)
 	var writeErr error
 	writes := 0
-	recorder := &readinessConnector{dsn: makeDSN(d.Path(), true), match: func(q string, _ []driver.NamedValue) bool {
+	recorder := &readinessConnector{dsn: MakeDSN(d.Path(), true), match: func(q string, _ []driver.NamedValue) bool {
 		if strings.Contains(q, "page AS MATERIALIZED") && writes == 0 {
 			writes++
 			_, writeErr = d.Writer().ExecContext(t.Context(), `UPDATE messages SET content = 'changed' WHERE session_id = 'tie-a'`)
@@ -1239,7 +1239,7 @@ func TestSearchRecencyNameBoundResults(t *testing.T) {
 // recordOpeningReads reports which values search matches with LIKE.
 func recordOpeningReads(t *testing.T, d *DB) map[string]bool {
 	t.Helper()
-	d.rawReader().SetMaxOpenConns(1)
+	d.RawReader().SetMaxOpenConns(1)
 	conn, err := d.Reader().Conn(t.Context())
 	require.NoError(t, err)
 	read := map[string]bool{}
@@ -1396,7 +1396,7 @@ func searchPlan(t *testing.T, d *DB, f SearchFilter) []string {
 	var query string
 	var values []any
 	recorder := &readinessConnector{
-		dsn: makeDSN(d.Path(), true),
+		dsn: MakeDSN(d.Path(), true),
 		match: func(q string, args []driver.NamedValue) bool {
 			if !strings.Contains(q, "page AS MATERIALIZED") {
 				return false

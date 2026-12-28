@@ -72,7 +72,7 @@ const (
 	// installs and Cursor usage facts so daily-total and hourly reads avoid
 	// full-table scans.
 	// Version 26 rechecks coverage that may still include trashed sessions.
-	usageCacheFormatVersion = 26
+	UsageCacheFormatVersion = 26
 	// Formats 21 through 25 are audited sources for format 26.
 	usageCacheUpgradeFrom               = 21
 	usageCacheUpgradeTo                 = 26
@@ -83,13 +83,13 @@ const (
 
 	usageCacheMetadataKind                = "cache_kind"
 	usageCacheMetadataFormatVersion       = "format_version"
-	usageCacheMetadataSourceDatabaseID    = "source_database_id"
+	UsageCacheMetadataSourceDatabaseID    = "source_database_id"
 	usageCacheMetadataNextInstallRevision = "next_install_revision"
 	usageCacheMetadataNextRollupRevision  = "next_rollup_install_revision"
-	usageCacheMetadataDeletionRevision    = "deletion_revision"
+	UsageCacheMetadataDeletionRevision    = "deletion_revision"
 	usageCacheMetadataCursorHighWaterMark = "cursor_high_water_mark"
 	usageCacheMetadataResetEpoch          = "reset_epoch"
-	usageCacheMetadataSourceMutation      = "source_mutation_revision"
+	UsageCacheMetadataSourceMutation      = "source_mutation_revision"
 	usageCacheMetadataBackfillCompletedAt = "backfill_completed_at"
 	usageCacheMetadataRetirementProtocol  = "retirement_protocol_version"
 )
@@ -445,7 +445,7 @@ const usageCacheAccountTotalsSQL = `CREATE TABLE usage_rollup_account_totals (
 ) WITHOUT ROWID;`
 
 type usageCache struct {
-	db         *sql.DB
+	DB         *sql.DB
 	writer     *sql.DB
 	path       string
 	temporary  bool
@@ -465,7 +465,7 @@ func (cache *usageCache) writeDB() *sql.DB {
 	if cache.writer != nil {
 		return cache.writer
 	}
-	return cache.db
+	return cache.DB
 }
 
 func (cache *usageCache) closeHandles() error {
@@ -473,8 +473,8 @@ func (cache *usageCache) closeHandles() error {
 	if cache.writer != nil {
 		writerErr = cache.writer.Close()
 	}
-	if cache.db != nil {
-		dbErr = cache.db.Close()
+	if cache.DB != nil {
+		dbErr = cache.DB.Close()
 	}
 	return errors.Join(writerErr, dbErr)
 }
@@ -522,7 +522,7 @@ func (m *usageCacheManager) attachArchive(archive *DB) {
 	m.archive = archive
 }
 
-func usageCacheGenerationPath(
+func UsageCacheGenerationPath(
 	archivePath string, formatVersion int, databaseID string,
 ) string {
 	digest := sha256.Sum256([]byte(databaseID))
@@ -535,22 +535,22 @@ func usageCacheGenerationPath(
 // UsageCacheFiles returns supported generation paths for an archive identity.
 func UsageCacheFiles(archivePath, databaseID string) []string {
 	var paths []string
-	for version := usageCacheUpgradeFrom; version <= usageCacheFormatVersion; version++ {
-		paths = append(paths, usageCacheGenerationPath(archivePath, version, databaseID))
+	for version := usageCacheUpgradeFrom; version <= UsageCacheFormatVersion; version++ {
+		paths = append(paths, UsageCacheGenerationPath(archivePath, version, databaseID))
 	}
 	return paths
 }
 
 // UsableCopiedUsageCache reports whether a cache can seed the copied archive.
 func UsableCopiedUsageCache(ctx context.Context, path, databaseID string) (bool, error) {
-	probe := probeUsageCache(ctx, path)
+	probe := ProbeUsageCache(ctx, path)
 	if probe.Err != nil {
 		if unusableUsageCache(probe.Err, false) {
 			return false, nil
 		}
 		return false, probe.Err
 	}
-	if !probe.Recognized || probe.SourceDatabaseID != databaseID || probe.FormatVersion < usageCacheUpgradeFrom || probe.FormatVersion > usageCacheFormatVersion || probe.RetirementProtocolVersion != usageCacheRetirementProtocolVersion || filepath.Base(path) != filepath.Base(usageCacheGenerationPath(path, probe.FormatVersion, databaseID)) || (probe.FormatVersion == usageCacheFormatVersion && !probe.Compatible) {
+	if !probe.Recognized || probe.SourceDatabaseID != databaseID || probe.FormatVersion < usageCacheUpgradeFrom || probe.FormatVersion > UsageCacheFormatVersion || probe.RetirementProtocolVersion != usageCacheRetirementProtocolVersion || filepath.Base(path) != filepath.Base(UsageCacheGenerationPath(path, probe.FormatVersion, databaseID)) || (probe.FormatVersion == UsageCacheFormatVersion && !probe.Compatible) {
 		return false, nil
 	}
 	return true, nil
@@ -573,7 +573,7 @@ func RelabelCopiedUsageRollups(ctx context.Context, path, archivePath string) (r
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, conn.Close()) }()
-	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS copied_archive`, makeDSN(archivePath, true)); err != nil {
+	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS copied_archive`, MakeDSN(archivePath, true)); err != nil {
 		return err
 	}
 	tx, err := conn.BeginTx(ctx, nil)
@@ -677,9 +677,9 @@ func (m *usageCacheManager) acquireGeneration(
 	return cache, release, nil
 }
 
-// acquireExistingGeneration returns an already-open generation for databaseID
+// AcquireExistingGeneration returns an already-open generation for databaseID
 // without creating or opening any cache files on disk.
-func (m *usageCacheManager) acquireExistingGeneration(
+func (m *usageCacheManager) AcquireExistingGeneration(
 	databaseID string,
 ) (*usageCache, func(), bool) {
 	if m == nil {
@@ -757,10 +757,10 @@ func (cache *usageCache) beginRetirement() <-chan struct{} {
 func (m *usageCacheManager) openPersistentGeneration(
 	ctx context.Context, databaseID string,
 ) (*usageCache, error) {
-	path := usageCacheGenerationPath(
-		m.archivePath, usageCacheFormatVersion, databaseID,
+	path := UsageCacheGenerationPath(
+		m.archivePath, UsageCacheFormatVersion, databaseID,
 	)
-	lease, err := acquireUsageCacheLease(path)
+	lease, err := AcquireUsageCacheLease(path)
 	if err != nil {
 		return nil, err
 	}
@@ -770,7 +770,7 @@ func (m *usageCacheManager) openPersistentGeneration(
 			_ = lease.Close()
 		}
 	}()
-	probe := probeUsageCache(ctx, path)
+	probe := ProbeUsageCache(ctx, path)
 	if probe.Err != nil {
 		return nil, probe.Err
 	}
@@ -816,7 +816,7 @@ func usageCacheLeasePath(path string) string {
 	return path + ".lease"
 }
 
-func acquireUsageCacheLease(path string) (*flock.Flock, error) {
+func AcquireUsageCacheLease(path string) (*flock.Flock, error) {
 	lease := flock.New(
 		usageCacheLeasePath(path), flock.SetPermissions(0o600),
 	)
@@ -927,14 +927,14 @@ func initializeUsageCache(
 	defer func() { _ = tx.Rollback() }()
 	metadata := []struct{ key, value string }{
 		{usageCacheMetadataKind, usageCacheKind},
-		{usageCacheMetadataFormatVersion, strconv.Itoa(usageCacheFormatVersion)},
-		{usageCacheMetadataSourceDatabaseID, databaseID},
+		{usageCacheMetadataFormatVersion, strconv.Itoa(UsageCacheFormatVersion)},
+		{UsageCacheMetadataSourceDatabaseID, databaseID},
 		{usageCacheMetadataNextInstallRevision, "1"},
 		{usageCacheMetadataNextRollupRevision, "1"},
-		{usageCacheMetadataDeletionRevision, "0"},
+		{UsageCacheMetadataDeletionRevision, "0"},
 		{usageCacheMetadataCursorHighWaterMark, "0"},
 		{usageCacheMetadataResetEpoch, "0"},
-		{usageCacheMetadataSourceMutation, "0"},
+		{UsageCacheMetadataSourceMutation, "0"},
 		{usageCacheMetadataBackfillCompletedAt, ""},
 		{
 			usageCacheMetadataRetirementProtocol,
@@ -961,7 +961,7 @@ func initializeUsageCache(
 	}
 	failed = false
 	return &usageCache{
-		db: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
+		DB: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
 	}, nil
 }
 
@@ -982,12 +982,12 @@ func openUsageCache(
 		return nil, err
 	}
 	return &usageCache{
-		db: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
+		DB: database, writer: writer, path: path, temporary: temporary, databaseID: databaseID,
 	}, nil
 }
 
 func openUsageCacheDatabase(ctx context.Context, path string) (*sql.DB, error) {
-	database, err := sql.Open(sqliteUsageDriverName, makeDSN(path, false))
+	database, err := sql.Open(SQLiteUsageDriverName, MakeDSN(path, false))
 	if err != nil {
 		return nil, fmt.Errorf("opening usage cache %s: %w", path, err)
 	}
@@ -1005,7 +1005,7 @@ func openUsageCacheDatabase(ctx context.Context, path string) (*sql.DB, error) {
 // cancellation instead of racing on SQLite's busy timeout or occupying reader
 // pool slots.
 func openUsageCacheWriter(ctx context.Context, path string) (*sql.DB, error) {
-	database, err := sql.Open(sqliteUsageDriverName, makeDSN(path, false))
+	database, err := sql.Open(SQLiteUsageDriverName, MakeDSN(path, false))
 	if err != nil {
 		return nil, fmt.Errorf("opening usage cache writer %s: %w", path, err)
 	}
@@ -1018,7 +1018,7 @@ func openUsageCacheWriter(ctx context.Context, path string) (*sql.DB, error) {
 	return database, nil
 }
 
-func probeUsageCache(ctx context.Context, path string) usageCacheProbe {
+func ProbeUsageCache(ctx context.Context, path string) usageCacheProbe {
 	return probeUsageCacheWithBusyTimeout(ctx, path, 0)
 }
 
@@ -1037,7 +1037,7 @@ func probeUsageCacheWithBusyTimeout(
 		return probe
 	}
 	probe.Exists = true
-	dsn := strings.Replace(makeDSN(path, true), "_busy_timeout=5000",
+	dsn := strings.Replace(MakeDSN(path, true), "_busy_timeout=5000",
 		"_busy_timeout="+strconv.Itoa(busyTimeoutMillis), 1)
 	database, err := sql.Open("sqlite3", dsn)
 	if err != nil {
@@ -1095,7 +1095,7 @@ func probeUsageCacheWithBusyTimeout(
 	probe.FormatVersion, _ = strconv.Atoi(formatText)
 	sourceErr := database.QueryRowContext(ctx,
 		`SELECT value FROM usage_cache_metadata WHERE key = ?`,
-		usageCacheMetadataSourceDatabaseID,
+		UsageCacheMetadataSourceDatabaseID,
 	).Scan(&probe.SourceDatabaseID)
 	if sourceErr != nil && !errors.Is(sourceErr, sql.ErrNoRows) {
 		probe.Err = fmt.Errorf("reading usage cache source database id: %w", sourceErr)
@@ -1112,7 +1112,7 @@ func probeUsageCacheWithBusyTimeout(
 		return probe
 	}
 	probe.RetirementProtocolVersion, _ = strconv.Atoi(retirementProtocolText)
-	if probe.FormatVersion == usageCacheFormatVersion && probe.SourceDatabaseID != "" &&
+	if probe.FormatVersion == UsageCacheFormatVersion && probe.SourceDatabaseID != "" &&
 		probe.RetirementProtocolVersion == usageCacheRetirementProtocolVersion {
 		probe.Compatible, probe.Err = usageCacheSchemaComplete(ctx, database)
 	}
@@ -1309,17 +1309,17 @@ func retireUsageCacheGeneration(
 	if !locked {
 		return false, nil
 	}
-	probe := probeUsageCache(ctx, path)
+	probe := ProbeUsageCache(ctx, path)
 	if probe.Err != nil {
 		return false, probe.Err
 	}
 	if !probe.Recognized || probe.SourceDatabaseID == "" ||
 		probe.FormatVersion < usageCacheRetirementProtocolFormat ||
-		probe.FormatVersion > usageCacheFormatVersion ||
+		probe.FormatVersion > UsageCacheFormatVersion ||
 		probe.RetirementProtocolVersion != usageCacheRetirementProtocolVersion {
 		return false, nil
 	}
-	expectedPath := usageCacheGenerationPath(
+	expectedPath := UsageCacheGenerationPath(
 		archivePath, probe.FormatVersion, probe.SourceDatabaseID,
 	)
 	if filepath.Clean(expectedPath) != filepath.Clean(path) {

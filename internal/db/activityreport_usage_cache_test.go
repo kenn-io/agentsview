@@ -45,7 +45,7 @@ func TestActivityReportCachedUsageSignedCosts(t *testing.T) {
 	q.Partial = true
 	q.EffectiveEnd = time.Date(2026, 6, 16, 12, 0, 0, 0, time.UTC)
 	f := AnalyticsFilter{Timezone: "UTC", IncludeSubagents: true, IncludeForks: true}
-	start, end := activityReportRangeBoundsUTC(q)
+	start, end := ActivityReportRangeBoundsUTC(q)
 	sessions, ids, err := d.activityReportSessions(t.Context(), f, start, end)
 	require.NoError(t, err)
 	raw := rawUsageActivityBackend{activityReportBackend{
@@ -221,7 +221,7 @@ func TestActivityReportCachedUsageMatchesRawUsage(t *testing.T) {
 		t.Helper()
 		filter.Timezone = q.Loc.String()
 		filter.IncludeSubagents, filter.IncludeForks = true, true
-		rangeStart, rangeEnd := activityReportRangeBoundsUTC(q)
+		rangeStart, rangeEnd := ActivityReportRangeBoundsUTC(q)
 		lower := PaddedUTCBound(q.RangeStart.UTC().Format(time.RFC3339), -14)
 		upper := PaddedUTCBound(q.RangeEnd.UTC().Format(time.RFC3339), 14)
 		sessions, ids, err := d.activityReportSessions(ctx, filter, rangeStart, rangeEnd)
@@ -326,12 +326,12 @@ func TestActivityReportWithoutCandidatesLeavesUsageCacheEmpty(t *testing.T) {
 	require.NoError(t, err)
 	databaseID, err := d.GetDatabaseID(ctx)
 	require.NoError(t, err)
-	cache, release, err := d.usageCache.acquireGeneration(ctx, databaseID)
+	cache, release, err := d.UsageCache.acquireGeneration(ctx, databaseID)
 	require.NoError(t, err)
 	defer release()
 	cachedSessions := func() int {
 		var n int
-		require.NoError(t, cache.db.QueryRowContext(ctx,
+		require.NoError(t, cache.DB.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM usage_cached_sessions`).Scan(&n))
 		return n
 	}

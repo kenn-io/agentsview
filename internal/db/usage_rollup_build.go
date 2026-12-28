@@ -121,7 +121,7 @@ func priceUsageFact(
 }
 
 func priceUsageFactWithMemo(
-	input usagePriceInput, resolver *export.PricingResolver, memo *usageRateMemo,
+	input usagePriceInput, resolver *export.PricingResolver, memo *UsageRateMemo,
 ) (usagePriceResult, error) {
 	model := input.ReportedModel
 	if model == "" {
@@ -134,7 +134,7 @@ func priceUsageFactWithMemo(
 		hasMemoRate    bool
 	)
 	if memo != nil {
-		rate, _ = memo.resolve(input.ProviderID, model, input.Timestamp)
+		rate, _ = memo.Resolve(input.ProviderID, model, input.Timestamp)
 		hasMemoRate = true
 	} else {
 		canonicalModel = usageLookupModel(model, input.Timestamp)
@@ -555,7 +555,7 @@ func scanCursorUsageFactRow(rows *sql.Rows, loc *time.Location) (usageRollupFact
 
 func loadCursorUsageRollupBuild(
 	ctx context.Context, conn *sql.Conn, after int64,
-	snapshot usageQuerySnapshot, pricing *usagePricingIdentities,
+	snapshot usageQuerySnapshot, pricing *UsagePricingIdentities,
 ) (usageRollupBuild, error) {
 	// External accounts replace a whole generation; their IDs do not bound it.
 	where, args := "source_id > ? AND source_id <= ?", []any{after, snapshot.CursorHighWater}
@@ -752,7 +752,7 @@ func (b *usageAccountTotalsBuilder) result() []usageAccountTotal {
 func buildUsageRollupSessions(
 	facts []usageRollupFact, sessions map[string]usageQuerySession,
 	versions map[string]usageSourceVersion, fills map[string]usageFillResult,
-	location *time.Location, pricing *usagePricingIdentities,
+	location *time.Location, pricing *UsagePricingIdentities,
 	cross usageDedupIdentitySet,
 ) ([]usageRollupBuild, error) {
 	if location == nil {

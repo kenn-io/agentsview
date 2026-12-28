@@ -151,10 +151,10 @@ func usagePricingIdentity(rows []export.EffectivePricingRow) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return usagePricingIdentityWithDigest(digest), nil
+	return UsagePricingIdentityWithDigest(digest), nil
 }
 
-func usagePricingIdentityWithDigest(digest string) string {
+func UsagePricingIdentityWithDigest(digest string) string {
 	identity := digest + "\x00" + pricingpkg.BillingPolicyVersion() + "\x00" + usageSessionPricingIdentityVersion + "\x00" + usageZonePricingIdentityVersion
 	if aliases := pricingpkg.ConfiguredAliasesDigest(); aliases != "" {
 		identity += "\x00" + aliases
@@ -265,12 +265,12 @@ func (c *usageRollupCoordinator) Ensure(
 		ctx = context.Background()
 	}
 	identity := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
-	conn, err := c.cache.db.Conn(ctx)
+	conn, err := c.cache.DB.Conn(ctx)
 	if err != nil {
 		return nil, usageRollupMetrics{}, err
 	}
 	installs, stale, err := readUsageRollupInstalls(
-		ctx, conn, identity, snapshot, fills, newUsagePricingIdentities(resolver))
+		ctx, conn, identity, snapshot, fills, NewUsagePricingIdentities(resolver))
 	err = errors.Join(err, conn.Close())
 	if err != nil {
 		return nil, usageRollupMetrics{}, err
@@ -437,7 +437,7 @@ func (c *usageRollupCoordinator) ensureBatches(
 					close(turns[i+1])
 					continue
 				}
-				conn, err := c.cache.db.Conn(c.ctx)
+				conn, err := c.cache.DB.Conn(c.ctx)
 				close(acquired[i+1])
 				var built map[string]usageRollupInstall
 				var measured usageRollupMetrics
@@ -488,7 +488,7 @@ func (c *usageRollupCoordinator) ensureNow(
 	canInstall func() bool,
 ) (map[string]usageRollupInstall, usageRollupMetrics, error) {
 	identity := usageTimezoneIdentityFor(snapshot.location, snapshot.Intervals)
-	pricing := newUsagePricingIdentities(resolver)
+	pricing := NewUsagePricingIdentities(resolver)
 	var err error
 	var metrics usageRollupMetrics
 	currentFills := maps.Clone(fills)
@@ -522,7 +522,7 @@ func (c *usageRollupCoordinator) ensureNow(
 func (c *usageRollupCoordinator) ensureAttempt(
 	ctx context.Context, conn *sql.Conn, identity usageTimezoneIdentity,
 	snapshot usageQuerySnapshot, fills map[string]usageFillResult,
-	pricing *usagePricingIdentities, catalogHash string, canInstall func() bool,
+	pricing *UsagePricingIdentities, catalogHash string, canInstall func() bool,
 ) (map[string]usageRollupInstall, bool, usageRollupMetrics, error) {
 	if c.observer.beforeAttempt != nil {
 		c.observer.beforeAttempt(fills)
@@ -663,7 +663,7 @@ func readCurrentUsageFillResults(
 func readUsageRollupInstalls(
 	ctx context.Context, conn *sql.Conn, identity usageTimezoneIdentity,
 	snapshot usageQuerySnapshot, fills map[string]usageFillResult,
-	pricing *usagePricingIdentities,
+	pricing *UsagePricingIdentities,
 ) (map[string]usageRollupInstall, map[string]bool, error) {
 	query := `SELECT i.id, i.session_id,
 		i.fact_install_revision, i.install_revision, i.source_change_revision, i.cached_at,
@@ -683,7 +683,7 @@ func readUsageRollupInstalls(
 	for _, version := range snapshot.Versions {
 		scope = append(scope, version.SessionID)
 	}
-	if len(scope) < maxSQLVars {
+	if len(scope) < MaxSQLVars {
 		placeholders, scopeArgs := InPlaceholders(scope)
 		query += ` AND i.session_id IN ` + placeholders
 		args = append(args, scopeArgs...)
@@ -720,7 +720,7 @@ func readUsageRollupInstalls(
 	if cursor, ok := installs[usageRollupCursorSessionID]; ok && snapshot.exactAccountRevision {
 		// A full account generation prices its totals at build time, so a
 		// changed lookup rebuilds it like a session.
-		expected, err := pricing.forEncoded(pricingInputs[usageRollupCursorSessionID])
+		expected, err := pricing.ForEncoded(pricingInputs[usageRollupCursorSessionID])
 		if err != nil {
 			return nil, nil, err
 		}
@@ -750,7 +750,7 @@ func readUsageRollupInstalls(
 			continue
 		}
 		// Only this session's own lookups decide pricing staleness.
-		expected, err := pricing.forEncoded(pricingInputs[version.SessionID])
+		expected, err := pricing.ForEncoded(pricingInputs[version.SessionID])
 		if err != nil {
 			return nil, nil, err
 		}

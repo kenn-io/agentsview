@@ -169,7 +169,7 @@ func TestBranchPushRebuildKeepsMappedCodexEvidence(t *testing.T) {
 	require.NoError(t, err)
 	_, err = source.Writer().ExecContext(t.Context(), `DROP INDEX idx_tool_calls_skill; ALTER TABLE tool_calls DROP COLUMN skill_name`)
 	require.NoError(t, err)
-	needsRepair, err := needsSchemaRepair(t.Context(), source.rawReader())
+	needsRepair, err := needsSchemaRepair(t.Context(), source.RawReader())
 	require.NoError(t, err)
 	require.True(t, needsRepair)
 	require.NoError(t, repairLegacySchemaBeforeInit(t.Context(), source.Writer(), nil))

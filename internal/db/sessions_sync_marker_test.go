@@ -581,7 +581,7 @@ func TestMirrorPushCutoffWaitsForWorkerHandoff(t *testing.T) {
 		stamp := "2026-07-03T00:00:00.000Z"
 
 		require.NoError(t, database.CloseWriter())
-		child, err := sql.Open(SQLiteArchiveDriverName, makeDSN(database.path, false))
+		child, err := sql.Open(SQLiteArchiveDriverName, MakeDSN(database.path, false))
 		require.NoError(t, err)
 		defer child.Close()
 		tx, err := child.BeginTx(ctx, nil)

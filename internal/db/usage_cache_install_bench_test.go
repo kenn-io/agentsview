@@ -38,7 +38,7 @@ func benchmarkUsageCacheInstallSpoolSessions(b *testing.B, fingerprintBytes int)
 	require.NoError(b, err)
 	b.Cleanup(func() { require.NoError(b, cache.closeHandles()) })
 
-	conn, err := cache.db.Conn(ctx)
+	conn, err := cache.DB.Conn(ctx)
 	require.NoError(b, err)
 	b.Cleanup(func() { require.NoError(b, conn.Close()) })
 

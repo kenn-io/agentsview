@@ -42,7 +42,7 @@ type ConversationSkillUse struct {
 	Calls int    `json:"calls"`
 }
 
-const conversationToolChangeType = "tool_summary"
+const ConversationToolChangeType = "tool_summary"
 
 // conversationToolRevisionKey counts tool journal entries. It is separate from
 // the publication revision, so the journal changes no message or session
@@ -65,7 +65,7 @@ func conversationToolChangesTx(ctx context.Context, tx *sql.Tx, after, through i
 	defer rows.Close()
 	var changes []ConversationChange
 	for rows.Next() {
-		change := ConversationChange{Type: conversationToolChangeType}
+		change := ConversationChange{Type: ConversationToolChangeType}
 		if err := rows.Scan(&change.SessionID, &change.Revision, &change.Deleted, &change.Gap); err != nil {
 			return nil, false, err
 		}
@@ -202,7 +202,7 @@ func ensureConversationToolSchema(ctx context.Context, tx *sql.Tx, deferBackfill
 // its own journal revision, so a walk can page between any two of them.
 // The triggers journal every later session, so later opens find nothing to add.
 func journalConversationToolSessionsTx(ctx context.Context, tx *sql.Tx) error {
-	base, err := archiveJournalRevision(ctx, tx, conversationToolRevisionKey, "conversation tool")
+	base, err := ArchiveJournalRevision(ctx, tx, conversationToolRevisionKey, "conversation tool")
 	if err != nil {
 		return err
 	}
@@ -223,7 +223,7 @@ func journalConversationToolSessionsTx(ctx context.Context, tx *sql.Tx) error {
 
 // A read-only open does not migrate, so an archive last written by an older
 // version has no journal to read.
-func requireConversationToolSchema(ctx context.Context, tx *sql.Tx) error {
+func RequireConversationToolSchema(ctx context.Context, tx *sql.Tx) error {
 	var present bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_tool_changes')`).Scan(&present); err != nil {
 		return err
@@ -234,14 +234,14 @@ func requireConversationToolSchema(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-// attachConversationToolSummaries computes the summary of each live tool
+// AttachConversationToolSummaries computes the summary of each live tool
 // summary change from the stored calls. A session under the usage storage
 // policy keeps its gap and gets no summary: its calls were removed, so their
 // absence is not a count of zero.
-func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []ConversationChange, now time.Time, repositories bool) error {
+func AttachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []ConversationChange, now time.Time, repositories bool) error {
 	var ids []string
 	for _, change := range changes {
-		if change.Type == conversationToolChangeType && !change.Deleted && change.Gap == "" {
+		if change.Type == ConversationToolChangeType && !change.Deleted && change.Gap == "" {
 			ids = append(ids, change.SessionID)
 		}
 	}
@@ -300,7 +300,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 	touchColumn, order := "NULL", ""
 	if repositories {
 		touchColumn = "tc.repository_touches"
-		order = " ORDER BY " + repositoryTouchOrderSQL("tc")
+		order = " ORDER BY " + RepositoryTouchOrderSQL("tc")
 	}
 	rows, err = tx.QueryContext(ctx, `SELECT tc.session_id,tc.category,
 		 CASE WHEN `+NotWithdrawnSQL("m")+` THEN TRIM(COALESCE(tc.skill_name,'')) ELSE '' END,
@@ -331,7 +331,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 		c.row.SubagentStart, c.row.SubagentEnd = subagentStart.String, subagentEnd.String
 		calls[sessionID] = append(calls[sessionID], c)
 		if touches.Valid {
-			refs, err := decodeArtifactRepositoryTouches(touches.String)
+			refs, err := DecodeArtifactRepositoryTouches(touches.String)
 			if err != nil {
 				return err
 			}
@@ -354,7 +354,7 @@ func attachConversationToolSummaries(ctx context.Context, tx *sql.Tx, changes []
 	for i := range changes {
 		change := &changes[i]
 		session := sessions[change.SessionID]
-		if change.Type != conversationToolChangeType || change.Deleted || change.Gap != "" || session == nil {
+		if change.Type != ConversationToolChangeType || change.Deleted || change.Gap != "" || session == nil {
 			continue
 		}
 		sessionCalls := calls[change.SessionID]

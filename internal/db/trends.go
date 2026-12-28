@@ -109,7 +109,7 @@ func (db *DB) trendsTerms(ctx context.Context, f AnalyticsFilter, terms []TrendT
 		}
 	}()
 	loc := f.location()
-	where, args := f.TrendsSessionFilter().buildWhereWithDate("", false, "s.id")
+	where, args := f.TrendsSessionFilter().BuildWhereWithDate("", false, "s.id")
 	from, to := f.messageWindowBoundsUTC()
 	if sessionWindow, wargs := sqliteTrendSessionWindow(f); sessionWindow != "" {
 		// Filter sessions before walking their messages.

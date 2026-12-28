@@ -131,7 +131,7 @@ const metadataIndexHasOrdinalSQL = `SELECT EXISTS (
 	SELECT 1 FROM pragma_index_info('idx_messages_analytics_metadata') WHERE name = 'ordinal')`
 
 // queryFileActivity forces the metadata index only when it covers the query.
-func queryFileActivity(ctx context.Context, querier sessionExportQuerier, q string, args []any) (*sql.Rows, error) {
+func queryFileActivity(ctx context.Context, querier SessionExportQuerier, q string, args []any) (*sql.Rows, error) {
 	var covered bool
 	if err := querier.QueryRowContext(ctx, metadataIndexHasOrdinalSQL).Scan(&covered); err != nil {
 		return nil, err

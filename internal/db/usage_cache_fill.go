@@ -143,7 +143,7 @@ func (c *usageFillCoordinator) Ensure(
 	results := make(map[string]usageFillResult, len(versions))
 	waiting := make(map[string]*usageFillCall)
 	owned := make([]usageSourceVersion, 0, len(versions))
-	cachedSessions, err := readUsageCachedSessions(ctx, c.cache.db, usageSourceVersionIDs(versions))
+	cachedSessions, err := readUsageCachedSessions(ctx, c.cache.DB, usageSourceVersionIDs(versions))
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +281,7 @@ func (c *usageFillCoordinator) fillSessionsDetached(
 	}
 	pending := slices.Clone(versions)
 	for sourceAttempt := 1; sourceAttempt <= usageFillMaxAttempts; sourceAttempt++ {
-		epoch, err := readUsageResetEpoch(ctx, c.cache.db)
+		epoch, err := readUsageResetEpoch(ctx, c.cache.DB)
 		if err != nil {
 			return nil, err
 		}
@@ -349,7 +349,7 @@ func (c *usageFillCoordinator) captureFillInstallExpectations(ctx context.Contex
 	versions []usageSourceVersion,
 ) (map[string]usageFillInstallExpectation, error) {
 	expected := make(map[string]usageFillInstallExpectation, len(versions))
-	cachedSessions, err := readUsageCachedSessions(ctx, c.cache.db, usageSourceVersionIDs(versions))
+	cachedSessions, err := readUsageCachedSessions(ctx, c.cache.DB, usageSourceVersionIDs(versions))
 	if err != nil {
 		return nil, err
 	}
@@ -372,7 +372,7 @@ func (c *usageFillCoordinator) FillBackground(
 ) (map[string]usageFillResult, error) {
 	results := make(map[string]usageFillResult, len(versions))
 	pending := make([]usageSourceVersion, 0, len(versions))
-	cachedSessions, err := readUsageCachedSessions(ctx, c.cache.db, usageSourceVersionIDs(versions))
+	cachedSessions, err := readUsageCachedSessions(ctx, c.cache.DB, usageSourceVersionIDs(versions))
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +428,7 @@ func newUsageFactSpool(ctx context.Context) (*usageFactSpool, error) {
 		_ = os.Remove(path)
 		return nil, fmt.Errorf("closing usage fact spool: %w", err)
 	}
-	database, err := sql.Open("sqlite3", makeDSN(path, false))
+	database, err := sql.Open("sqlite3", MakeDSN(path, false))
 	if err != nil {
 		_ = os.Remove(path)
 		return nil, err
@@ -522,14 +522,14 @@ func (c *usageFillCoordinator) extractSessions(
 	var databaseID string
 	if err := tx.QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	).Scan(&databaseID); err != nil {
 		return nil, nil, err
 	}
 	if databaseID != c.cache.databaseID {
 		return nil, nil, fmt.Errorf("%w during session fill", errUsageCacheSourceChanged)
 	}
-	if spool.changeRevision, err = archiveJournalRevision(ctx, tx, archiveMetadataUsageChangeRevisionKey, "usage change"); err != nil {
+	if spool.changeRevision, err = ArchiveJournalRevision(ctx, tx, ArchiveMetadataUsageChangeRevisionKey, "usage change"); err != nil {
 		return nil, nil, err
 	}
 	ids := usageSourceVersionIDs(versions)
@@ -567,7 +567,7 @@ func (c *usageFillCoordinator) extractSessions(
 	// Pin one cache snapshot for cached sessions and append checks. This connection
 	// writes only the disposable spool; WAL lets cache writers keep progressing.
 	if _, err := spool.db.ExecContext(ctx,
-		`ATTACH DATABASE ? AS comparison`, makeDSN(c.cache.path, true),
+		`ATTACH DATABASE ? AS comparison`, MakeDSN(c.cache.path, true),
 	); err != nil {
 		return nil, nil, fmt.Errorf("attaching usage fact comparison: %w", err)
 	}
@@ -1234,7 +1234,7 @@ func (c *usageFillCoordinator) recheckSourceVersions(
 	var databaseID string
 	if err := tx.QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	).Scan(&databaseID); err != nil {
 		return nil, 0, err
 	}
@@ -1249,7 +1249,7 @@ func (c *usageFillCoordinator) recheckSourceVersions(
 	if err != nil {
 		return nil, 0, err
 	}
-	revision, err := archiveJournalRevision(ctx, tx, archiveMetadataUsageChangeRevisionKey, "usage change")
+	revision, err := ArchiveJournalRevision(ctx, tx, ArchiveMetadataUsageChangeRevisionKey, "usage change")
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1537,7 +1537,7 @@ func (c *usageFillCoordinator) ensureCursor(ctx context.Context, target int64) e
 
 func (c *usageFillCoordinator) cursorHighWater(ctx context.Context) (int64, error) {
 	var text string
-	if err := c.cache.db.QueryRowContext(ctx,
+	if err := c.cache.DB.QueryRowContext(ctx,
 		`SELECT value FROM usage_cache_metadata WHERE key = ?`,
 		usageCacheMetadataCursorHighWaterMark,
 	).Scan(&text); err != nil {
@@ -1622,7 +1622,7 @@ func (c *usageFillCoordinator) readCursorBatch(
 	var databaseID string
 	if err := archiveTx.QueryRowContext(ctx, `
 		SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	).Scan(&databaseID); err != nil {
 		return nil, false, fmt.Errorf("reading Cursor source database ID: %w", err)
 	}
@@ -1800,14 +1800,14 @@ func (m *usageCacheManager) NotifyCursorUsage() {
 }
 
 func (db *DB) notifyUsageSessions(sessionIDs []string) {
-	if db.usageCache != nil && len(sessionIDs) > 0 {
-		db.usageCache.NotifySessions(sessionIDs)
+	if db.UsageCache != nil && len(sessionIDs) > 0 {
+		db.UsageCache.NotifySessions(sessionIDs)
 	}
 }
 
 func (db *DB) notifyCursorUsage() {
-	if db.usageCache != nil {
-		db.usageCache.NotifyCursorUsage()
+	if db.UsageCache != nil {
+		db.UsageCache.NotifyCursorUsage()
 	}
 }
 
@@ -1949,7 +1949,7 @@ func (c *usageFillCoordinator) processNotificationBatch(
 		for index, id := range ids {
 			requested[index].SessionID = id
 		}
-		epoch, err := readUsageResetEpoch(c.ctx, c.cache.db)
+		epoch, err := readUsageResetEpoch(c.ctx, c.cache.DB)
 		if err != nil {
 			if c.ctx.Err() == nil {
 				log.Printf("usage cache notification epoch: %v", err)
@@ -2041,7 +2041,7 @@ func (c *usageFillCoordinator) deleteNotificationSessions(ids []string, revision
 }
 
 func recordUsageSourceMutation(ctx context.Context, conn *sql.Conn, revision int64) error {
-	_, err := conn.ExecContext(ctx, `UPDATE usage_cache_metadata SET value = MAX(CAST(value AS INTEGER), ?) WHERE key = ?`, revision, usageCacheMetadataSourceMutation)
+	_, err := conn.ExecContext(ctx, `UPDATE usage_cache_metadata SET value = MAX(CAST(value AS INTEGER), ?) WHERE key = ?`, revision, UsageCacheMetadataSourceMutation)
 	return err
 }
 

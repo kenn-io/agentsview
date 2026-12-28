@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	sqliteUsageDriverName   = "agentsview_sqlite3"
+	SQLiteUsageDriverName   = "agentsview_sqlite3"
 	SQLiteArchiveDriverName = "agentsview_archive_sqlite3"
 )
 
@@ -31,7 +31,7 @@ var simpleFTSJiebaMu sync.Mutex
 var archiveSQLiteDriver *sqlite3.SQLiteDriver
 
 func init() {
-	sql.Register(sqliteUsageDriverName, &sqlite3.SQLiteDriver{
+	sql.Register(SQLiteUsageDriverName, &sqlite3.SQLiteDriver{
 		ConnectHook: configureSQLiteConnection,
 	})
 	drv := &sqlite3.SQLiteDriver{ConnectHook: configureArchiveSQLiteConnection}
@@ -89,7 +89,7 @@ func configureArchiveWriterConnection(conn *sqlite3.SQLiteConn) error {
 }
 
 func openArchiveWriter(path string) *sql.DB {
-	return openArchiveWriterDSN(makeDSN(path, false))
+	return openArchiveWriterDSN(MakeDSN(path, false))
 }
 
 func openArchiveWriterDSN(dsn string) *sql.DB {
@@ -117,7 +117,7 @@ func (c *archiveReaderConnector) Connect(context.Context) (driver.Conn, error) {
 
 func (db *DB) openReader(path string) *sql.DB {
 	// Serving readers repeatedly execute the same session and transcript SQL.
-	return db.openReaderDSN(makeDSN(path, true) + "&_stmt_cache_size=64")
+	return db.openReaderDSN(MakeDSN(path, true) + "&_stmt_cache_size=64")
 }
 
 func (db *DB) openReaderDSN(dsn string) *sql.DB {

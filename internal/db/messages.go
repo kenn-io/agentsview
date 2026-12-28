@@ -1687,7 +1687,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	rawMessages := msgs
 	msgs = db.messagesForStorage(ctx, msgs)
 
-	msgs, err = insertProjectedMessagesTx(ctx, tx, msgs, db.usageOnlyStorage())
+	msgs, err = insertProjectedMessagesTx(ctx, tx, msgs, db.UsageOnlyStorage())
 	if err != nil {
 		return err
 	}
@@ -1696,7 +1696,7 @@ func (db *DB) insertMessages(ctx context.Context,
 		if err := bumpTranscriptRevisionTx(tx, sessionID); err != nil {
 			return err
 		}
-		if !db.usageOnlyStorage() {
+		if !db.UsageOnlyStorage() {
 			if err := appendSessionPromptPRLinksTx(ctx, tx, sessionID, messagesForSession(msgs, sessionID)); err != nil {
 				return err
 			}
@@ -1708,7 +1708,7 @@ func (db *DB) insertMessages(ctx context.Context,
 	sessionIDs := messageSessionIDs(rawMessages)
 	for _, sessionID := range sessionIDs {
 		var err error
-		if db.usageOnlyStorage() {
+		if db.UsageOnlyStorage() {
 			err = updateUsageOnlyAutomationTx(
 				tx, sessionID, messagesForSession(rawMessages, sessionID),
 			)
@@ -1718,7 +1718,7 @@ func (db *DB) insertMessages(ctx context.Context,
 		if err != nil {
 			return err
 		}
-		if db.usageOnlyStorage() {
+		if db.UsageOnlyStorage() {
 			err = settleUsageOnlySignalsTx(tx, sessionID)
 		} else {
 			err = invalidateSessionSignalsTx(ctx, tx, sessionID)
@@ -1968,7 +1968,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 			return false, err
 		}
-		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.usageOnlyStorage(), *from); err != nil {
+		if err := reconcileConversationRangeTx(tx, sessionID, msgs, true, db.UsageOnlyStorage(), *from); err != nil {
 			return false, err
 		}
 		removed, err := messageRangeTotalsTx(ctx, tx, sessionID, *from)
@@ -1980,7 +1980,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 		replaced = &removed
 	} else {
-		if err := reconcileConversationMessagesTx(tx, sessionID, msgs, false, db.usageOnlyStorage()); err != nil {
+		if err := reconcileConversationMessagesTx(tx, sessionID, msgs, false, db.UsageOnlyStorage()); err != nil {
 			return false, err
 		}
 		if err := writeMessagesTx(tx, msgs); err != nil {
@@ -2034,7 +2034,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 		}
 	}
 	if transcriptChanged {
-		if err := bumpIncrementalTranscriptRevisionTx(ctx, tx, sessionID, msgs, update, db.usageOnlyStorage()); err != nil {
+		if err := bumpIncrementalTranscriptRevisionTx(ctx, tx, sessionID, msgs, update, db.UsageOnlyStorage()); err != nil {
 			return false, err
 		}
 	}
@@ -2067,7 +2067,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 			return false, err
 		}
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		err = updateUsageOnlyAutomationTx(tx, sessionID, rawMessages)
 	} else {
 		err = updateSessionAutomationFromMessagesTx(tx, sessionID)
@@ -2095,7 +2095,7 @@ func (db *DB) writeSessionIncremental(ctx context.Context,
 			signalsMaintained = true
 		}
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		if err := settleUsageOnlySignalsTx(tx, sessionID); err != nil {
 			return false, err
 		}
@@ -2277,7 +2277,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 		return err
 	}
 	rawMessages := msgs
-	if sess != nil && db.usageOnlyStorage() {
+	if sess != nil && db.UsageOnlyStorage() {
 		msgs = usageOnlyMessages(msgs, sess.Agent, false)
 	} else {
 		msgs = db.messagesForStorage(ctx, msgs)
@@ -2318,7 +2318,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
+	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.UsageOnlyStorage()); err != nil {
 		return err
 	}
 	if useDiff {
@@ -2337,7 +2337,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 			return err
 		}
 	}
-	if !db.usageOnlyStorage() {
+	if !db.UsageOnlyStorage() {
 		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
@@ -2357,7 +2357,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	if err := resetIncrementalMarkerTx(tx, sessionID); err != nil {
 		return err
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		err = updateUsageOnlyAutomationTx(tx, sessionID, rawMessages)
 	} else {
 		err = updateSessionAutomationFromMessagesTx(tx, sessionID)
@@ -2365,7 +2365,7 @@ func (db *DB) replaceSessionMessages(ctx context.Context,
 	if err != nil {
 		return err
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		err = settleUsageOnlySignalsTx(tx, sessionID)
 	} else {
 		// The new messages invalidate any findings scanned from the old content,
@@ -2668,7 +2668,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	}
 	rawMessages := msgs
 	msgs = db.messagesForStorage(ctx, msgs)
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		signals = usageOnlySignalUpdate()
 		findings = nil
 	}
@@ -2725,7 +2725,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := carryRepositoryTouches(tx, sessionID, msgs); err != nil {
 		return err
 	}
-	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.usageOnlyStorage()); err != nil {
+	if err := reconcileReplacedConversationTx(tx, sessionID, msgs, plan, useDiff, db.UsageOnlyStorage()); err != nil {
 		return err
 	}
 	if useDiff {
@@ -2746,7 +2746,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 			return err
 		}
 	}
-	if !db.usageOnlyStorage() {
+	if !db.UsageOnlyStorage() {
 		if err := refreshSessionPromptPRLinksTx(ctx, tx, sessionID); err != nil {
 			return err
 		}
@@ -2766,7 +2766,7 @@ func (db *DB) replaceSessionContent(ctx context.Context,
 	if err := resetIncrementalMarkerTx(tx, sessionID); err != nil {
 		return err
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		err = updateUsageOnlyAutomationTx(tx, sessionID, rawMessages)
 	} else {
 		err = updateSessionAutomationFromMessagesTx(tx, sessionID)

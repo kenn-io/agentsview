@@ -10,7 +10,7 @@ import (
 
 func (db *DB) trendsPartsDisk() {
 	db.trendsDiskOnce.Do(func() {
-		if db.readOnly || db.usageOnlyStorage() || db.Path() == "" {
+		if db.readOnly || db.UsageOnlyStorage() || db.Path() == "" {
 			return
 		}
 		sum := sha256.Sum256([]byte(db.Path()))
@@ -51,7 +51,7 @@ func sqliteTrendSessionWindow(f AnalyticsFilter) (string, []any) {
 }
 
 func (db *DB) TrendSessionVersions(ctx context.Context, f AnalyticsFilter) (map[string]string, error) {
-	where, args := f.TrendsSessionFilter().buildWhereWithDate("", false, "s.id")
+	where, args := f.TrendsSessionFilter().BuildWhereWithDate("", false, "s.id")
 	return ScanTrendVersions(db.Reader().QueryContext(ctx, `SELECT s.id, s.transcript_revision || '|' || COALESCE(s.trends_generation, '') || '|' || s.created_at || '|' || COALESCE(s.started_at, '') FROM sessions s WHERE `+where, args...))
 }
 

@@ -268,7 +268,7 @@ func TestLoadProjectIdentityPublicationDeltaReturnsRowsAndTombstones(
 			ObservedAt:       observedAt.Add(time.Hour),
 		},
 	))
-	_, err = d.rawWriter().ExecContext(ctx, `
+	_, err = d.RawWriter().ExecContext(ctx, `
 		DELETE FROM project_identity_observations
 		WHERE project = ? AND machine = ? AND root_path = ? AND git_remote = ?`,
 		"beta", "local", "/workspace/beta", "https://example.com/beta.git",
@@ -451,9 +451,9 @@ func TestProjectObservationDatabaseIDReadOnlyExisting(t *testing.T) {
 func TestProjectObservationDatabaseIDMissingDoesNotCreate(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	_, err := d.rawWriter().ExecContext(t.Context(), `
+	_, err := d.RawWriter().ExecContext(t.Context(), `
 		DELETE FROM archive_metadata WHERE key = ?`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	)
 	require.NoError(t, err)
 
@@ -461,9 +461,9 @@ func TestProjectObservationDatabaseIDMissingDoesNotCreate(t *testing.T) {
 	require.ErrorIs(t, err, ErrDatabaseIDMissing)
 
 	var count int
-	require.NoError(t, d.rawReader().QueryRowContext(t.Context(), `
+	require.NoError(t, d.RawReader().QueryRowContext(t.Context(), `
 		SELECT COUNT(*) FROM archive_metadata
-		WHERE key = ?`, archiveMetadataDatabaseIDKey).Scan(&count))
+		WHERE key = ?`, ArchiveMetadataDatabaseIDKey).Scan(&count))
 	assert.Zero(t, count)
 }
 
@@ -524,7 +524,7 @@ func TestProjectObservationMigrationStripsStoredGitRemoteCredentials(t *testing.
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "test.db")
 	d := testDBAtPath(t, path, "credential migration seed")
-	_, err := d.rawWriter().ExecContext(t.Context(), `
+	_, err := d.RawWriter().ExecContext(t.Context(), `
 		INSERT INTO project_identity_observations (
 			project, machine, root_path, git_remote, git_remote_name,
 			worktree_name, worktree_root_path, observed_at,
@@ -537,7 +537,7 @@ func TestProjectObservationMigrationStripsStoredGitRemoteCredentials(t *testing.
 		projectIdentitySHA("git_remote\n"+"example.com/acme/app"),
 	)
 	require.NoError(t, err)
-	_, err = d.rawWriter().ExecContext(t.Context(), `DELETE FROM stats WHERE key = ?`,
+	_, err = d.RawWriter().ExecContext(t.Context(), `DELETE FROM stats WHERE key = ?`,
 		projectIdentityRemoteScrubCompletedKey)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
@@ -610,10 +610,10 @@ func TestListProjectIdentityObservationsChunksLargeLabelLists(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 
-	// Cross the maxSQLVars chunk boundary and include duplicate labels that
+	// Cross the MaxSQLVars chunk boundary and include duplicate labels that
 	// straddle it, proving chunked queries return each row exactly once and
 	// preserve the single-query (project, machine, ...) ordering.
-	const labelCount = maxSQLVars + 50
+	const labelCount = MaxSQLVars + 50
 	labels := make([]string, 0, 2*labelCount)
 	var sb strings.Builder
 	sb.WriteString(`INSERT INTO project_identity_observations
@@ -630,9 +630,9 @@ func TestListProjectIdentityObservationsChunksLargeLabelLists(t *testing.T) {
 	}
 	_, err := d.Writer().Exec(ctx, sb.String(), args...)
 	require.NoError(t, err, "seed chunked observations")
-	// Force a limit between one chunk (maxSQLVars) and the label count, so an
+	// Force a limit between one chunk (MaxSQLVars) and the label count, so an
 	// unchunked lookup fails whatever SQLite's compiled-in default is.
-	forceReaderVarLimit(t, d, maxSQLVars+20)
+	forceReaderVarLimit(t, d, MaxSQLVars+20)
 
 	// Reverse the (duplicated) label list to prove the lookup sorts it
 	// before partitioning into chunks.
@@ -1725,7 +1725,7 @@ func TestProjectIdentityMapLegacyFallbackClosesRowsBeforeMappingLookup(t *testin
 	d := testDB(t)
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	reader := d.rawReader()
+	reader := d.RawReader()
 	oldMaxOpen := reader.Stats().MaxOpenConnections
 	reader.SetMaxOpenConns(1)
 	t.Cleanup(func() { reader.SetMaxOpenConns(oldMaxOpen) })

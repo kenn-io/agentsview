@@ -691,7 +691,7 @@ func (db *DB) buildCompactCandidate(ctx context.Context, op *compactOperation, e
 // for the barrier. The candidate is then switched to WAL mode so installing it
 // does not rewrite its header on the first writable open.
 func (db *DB) vacuumIntoCandidate(ctx context.Context, candidatePath string) error {
-	maint, err := sql.Open("sqlite3", makeDSN(db.Path(), false))
+	maint, err := sql.Open("sqlite3", MakeDSN(db.Path(), false))
 	if err != nil {
 		return fmt.Errorf("open maintenance connection: %w", err)
 	}
@@ -710,7 +710,7 @@ func (db *DB) vacuumIntoCandidate(ctx context.Context, candidatePath string) err
 	if err := maint.Close(); err != nil {
 		return fmt.Errorf("close maintenance connection: %w", err)
 	}
-	candidate, err := sql.Open("sqlite3", makeDSN(candidatePath, false))
+	candidate, err := sql.Open("sqlite3", MakeDSN(candidatePath, false))
 	if err != nil {
 		return fmt.Errorf("open compacted archive for WAL conversion: %w", err)
 	}
@@ -981,7 +981,7 @@ func (db *DB) cleanupCommittedCompact(op *compactOperation) {
 // one deliberately kept the barrier up (an uncertain on-disk state awaiting
 // startup recovery), nothing may write and nothing is restarted.
 func (db *DB) restoreCompactServices() {
-	if db.writerClosed.Load() || db.rawWriter() == nil {
+	if db.writerClosed.Load() || db.RawWriter() == nil {
 		return
 	}
 	db.startWALCheckpointLoop()
@@ -1075,11 +1075,11 @@ func (db *DB) captureVerification(ctx context.Context) (archiveVerification, err
 	if err != nil {
 		return archiveVerification{}, err
 	}
-	schemaHash, err := schemaHash(ctx, db.rawReader())
+	schemaHash, err := schemaHash(ctx, db.RawReader())
 	if err != nil {
 		return archiveVerification{}, err
 	}
-	counts, err := tableCountsDB(ctx, db.rawReader())
+	counts, err := tableCountsDB(ctx, db.RawReader())
 	if err != nil {
 		return archiveVerification{}, err
 	}
@@ -1550,7 +1550,7 @@ func compactRecoveryFileState(
 }
 
 func verifyArchiveFile(ctx context.Context, path string, expected archiveVerification) error {
-	conn, err := sql.Open(sqliteUsageDriverName, makeDSN(path, true))
+	conn, err := sql.Open(SQLiteUsageDriverName, MakeDSN(path, true))
 	if err != nil {
 		return err
 	}

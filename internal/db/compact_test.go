@@ -154,7 +154,7 @@ func TestCompactAbortRecoveryState(t *testing.T) {
 			// time out after the prepared manifest is already durable, routing into
 			// the abort path.
 			require.NoError(t, database.CheckpointWALTruncateWithRetry(t.Context()))
-			rows, err := database.rawReader().QueryContext(t.Context(),
+			rows, err := database.RawReader().QueryContext(t.Context(),
 				`SELECT value FROM compact_manifest_probe`,
 			)
 			require.NoError(t, err)
@@ -341,7 +341,7 @@ func TestCompactKeepsGitCacheReadOnlyBetweenInstallAndCommit(t *testing.T) {
 	compactTestHookAfterInstall = func() {
 		require.True(t, database.WriterClosed(),
 			"the compaction barrier must remain active before commit")
-		require.NotNil(t, database.rawWriter(),
+		require.NotNil(t, database.RawWriter(),
 			"the installed archive must already have a reopened writer pool")
 		stats, statsErr = database.GetSessionStats(t.Context(), StatsFilter{
 			Since: "28d", IncludeGitOutcomes: true,
@@ -441,7 +441,7 @@ func TestCompactRollbackHoldsReadsUntilOriginalReopens(t *testing.T) {
 		}
 		go func() {
 			defer func() { _ = held.Rollback() }()
-			closedPool := database.rawReader()
+			closedPool := database.RawReader()
 			if !assert.Eventually(t, func() bool {
 				return closedPool.PingContext(t.Context()) != nil
 			}, 10*time.Second, time.Millisecond, "rollback never closed the reader pool") {
@@ -914,7 +914,7 @@ func TestCompactRejectsCorruptCandidate(t *testing.T) {
 				matches, err := filepath.Glob(filepath.Join(staging, "*", compactCandidateName))
 				require.NoError(t, err)
 				require.Len(t, matches, 1)
-				candidate, err := sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
+				candidate, err := sql.Open(SQLiteUsageDriverName, MakeDSN(matches[0], true))
 				require.NoError(t, err)
 				var root, pageSize int64
 				require.NoError(t, candidate.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_master WHERE name = ?`, tc.root).Scan(&root))
@@ -944,7 +944,7 @@ func TestCompactRejectsCorruptCandidate(t *testing.T) {
 				if tc.read == "" {
 					return
 				}
-				candidate, err = sql.Open(sqliteUsageDriverName, makeDSN(matches[0], true))
+				candidate, err = sql.Open(SQLiteUsageDriverName, MakeDSN(matches[0], true))
 				require.NoError(t, err)
 				defer candidate.Close()
 				var count int

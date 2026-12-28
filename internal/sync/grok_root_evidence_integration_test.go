@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/exportdb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/sync"
@@ -53,7 +54,7 @@ func TestGrokSymlinkCheckoutUpgrade(t *testing.T) {
 	require.Equal(t, 1, engine.SyncAll(ctx, nil).Synced)
 	require.NoError(t, database.SetSyncState(ctx, "artifact_local_installation_id", "this-machine"))
 	database.SetReportingMachine("this-machine")
-	page, err := database.ExportSessionSummaries(ctx, db.SessionExportOptions{Fields: []string{"id", "project_root"}, Limit: 10})
+	page, err := database.ExportSessionSummaries(ctx, exportdb.SessionExportOptions{Fields: []string{"id", "project_root"}, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, page.Rows, 1)
 	assert.Equal(t, "grok:session", page.Rows[0].ID)

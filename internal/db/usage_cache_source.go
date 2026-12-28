@@ -124,8 +124,8 @@ func NewUsageCacheReader(directory string, source UsageCacheSource) (*UsageCache
 		log.Printf("creating persistent usage cache directory: %v; using temporary storage", err)
 	}
 	engine := &DB{usageSource: source}
-	engine.usageCache = newUsageCacheManager(filepath.Join(directory, "source"))
-	engine.usageCache.attachArchive(engine)
+	engine.UsageCache = newUsageCacheManager(filepath.Join(directory, "source"))
+	engine.UsageCache.attachArchive(engine)
 	// Warm passes belong to the reader, not to the request that queued them,
 	// so they start from Background and end when Close cancels them.
 	warmCtx, warmCancel := context.WithCancel(context.Background())
@@ -157,7 +157,7 @@ func (reader *UsageCacheReader) Close() error {
 	reader.warmMu.Unlock()
 	<-idle
 	reader.flushWarmRequests(context.Background())
-	return reader.engine.usageCache.Close()
+	return reader.engine.UsageCache.Close()
 }
 
 // DeferWork makes reads that would fill or rebuild much of the cache return
@@ -186,7 +186,7 @@ func (reader *UsageCacheReader) warmUnready(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cache, release, err := reader.engine.usageCache.acquireGeneration(ctx, id)
+	cache, release, err := reader.engine.UsageCache.acquireGeneration(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -213,12 +213,12 @@ func (reader *UsageCacheReader) LoadReadiness(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cache, release, err := reader.engine.usageCache.acquireGeneration(ctx, id)
+	cache, release, err := reader.engine.UsageCache.acquireGeneration(ctx, id)
 	if err != nil {
 		return err
 	}
 	defer release()
-	rows, err := cache.db.QueryContext(ctx, `SELECT timezone_key FROM usage_rollup_timezones WHERE change_revision IS NOT NULL`)
+	rows, err := cache.DB.QueryContext(ctx, `SELECT timezone_key FROM usage_rollup_timezones WHERE change_revision IS NOT NULL`)
 	if err != nil {
 		return err
 	}
@@ -246,7 +246,7 @@ func (reader *UsageCacheReader) ResetEpoch(ctx context.Context) (int64, error) {
 	if databaseID == nil {
 		return 0, ErrUsageCacheWarming
 	}
-	manager := reader.engine.usageCache
+	manager := reader.engine.UsageCache
 	manager.mu.Lock()
 	cache := manager.generations[*databaseID]
 	if cache == nil {
@@ -259,7 +259,7 @@ func (reader *UsageCacheReader) ResetEpoch(ctx context.Context) (int64, error) {
 		return 0, ErrUsageCacheWarming
 	}
 	defer release()
-	return readUsageResetEpoch(ctx, cache.db)
+	return readUsageResetEpoch(ctx, cache.DB)
 }
 
 func (reader *UsageCacheReader) readContext(ctx context.Context) context.Context {
@@ -302,7 +302,7 @@ func (reader *UsageCacheReader) GetDailyUsage(ctx context.Context, filter UsageF
 	if reader.DeferRead(filter) {
 		return DailyUsageResult{}, ErrUsageCacheWarming
 	}
-	result, err := reader.engine.getDailyUsageUncached(reader.readContext(ctx), filter)
+	result, err := reader.engine.GetDailyUsageUncached(reader.readContext(ctx), filter)
 	return result, reader.deferred(filter, err)
 }
 
@@ -473,7 +473,7 @@ func (reader *UsageCacheReader) flushWarmRequests(parent context.Context) {
 	var release func()
 	var err error
 	if id != nil {
-		cache, release, err = reader.engine.usageCache.acquireGeneration(ctx, *id)
+		cache, release, err = reader.engine.UsageCache.acquireGeneration(ctx, *id)
 	} else {
 		err = ErrUsageSourceUnavailable
 	}
@@ -564,7 +564,7 @@ func (reader *UsageCacheReader) runWarm(idle chan struct{}) {
 			continue
 		}
 		ctx := context.WithValue(reader.warmCtx, usageWarmCheckpointKey{}, reader.waitForDirectReads)
-		_, err := reader.engine.getDailyUsageUncached(ctx, UsageFilter{Timezone: timezone})
+		_, err := reader.engine.GetDailyUsageUncached(ctx, UsageFilter{Timezone: timezone})
 		if err == nil {
 			err = reader.LoadReadiness(ctx)
 		}
@@ -602,12 +602,12 @@ func (db *DB) captureExternalUsage(ctx context.Context, filter UsageFilter, ids 
 	if err != nil {
 		return usageQuerySnapshot{}, err
 	}
-	cache, release, err := db.usageCache.acquireGeneration(ctx, databaseID)
+	cache, release, err := db.UsageCache.acquireGeneration(ctx, databaseID)
 	if err != nil {
 		return usageQuerySnapshot{}, err
 	}
 	defer release()
-	epoch, err := readUsageResetEpoch(ctx, cache.db)
+	epoch, err := readUsageResetEpoch(ctx, cache.DB)
 	if err != nil {
 		return usageQuerySnapshot{}, err
 	}
@@ -623,7 +623,7 @@ func (db *DB) captureExternalUsage(ctx context.Context, filter UsageFilter, ids 
 		current := db.usageSourceDatabaseID.Load()
 		if snapshot.DatabaseID != "" && current != nil && *current == databaseID {
 			db.usageSourceDatabaseID.Store(&snapshot.DatabaseID)
-			db.usageCache.retireExceptAsync(snapshot.DatabaseID)
+			db.UsageCache.retireExceptAsync(snapshot.DatabaseID)
 		}
 		return snapshot, errUsageCacheSourceChanged
 	}
@@ -632,7 +632,7 @@ func (db *DB) captureExternalUsage(ctx context.Context, filter UsageFilter, ids 
 	snapshot.location = filter.Location()
 	snapshot.Intervals = usageQueryIntervals(filter)
 	snapshot.PricingDigest, err = export.EffectivePricingDigest(snapshot.PricingRows)
-	snapshot.PricingIdentity = usagePricingIdentityWithDigest(snapshot.PricingDigest)
+	snapshot.PricingIdentity = UsagePricingIdentityWithDigest(snapshot.PricingDigest)
 	for i := range snapshot.Versions {
 		snapshot.Versions[i].CapturePricingDigest = snapshot.PricingDigest
 	}
@@ -747,7 +747,7 @@ func (c *usageFillCoordinator) extractExternalSessions(ctx context.Context, vers
 // Account sources can update or delete existing IDs. Replace their facts and
 // invalidate both removed and arriving identities in the same transaction.
 func (c *usageFillCoordinator) replaceExternalAccounts(ctx context.Context, target int64) error {
-	epoch, err := readUsageResetEpoch(ctx, c.cache.db)
+	epoch, err := readUsageResetEpoch(ctx, c.cache.DB)
 	if err != nil {
 		return err
 	}
@@ -874,7 +874,7 @@ func (db *DB) captureExternalJournaledUsageWindow(ctx context.Context, filter Us
 // A complete source capture permits removal of stale deleted owners before
 // its first global coverage claim. Bounded windows retain their own proof.
 func (cache *usageCache) sweepAbsentUsageOwners(ctx context.Context, snapshot usageQuerySnapshot) error {
-	rows, err := cache.db.QueryContext(ctx, `SELECT session_id FROM usage_cached_sessions`)
+	rows, err := cache.DB.QueryContext(ctx, `SELECT session_id FROM usage_cached_sessions`)
 	if err != nil {
 		return err
 	}

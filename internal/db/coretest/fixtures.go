@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json/jsontext"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -251,5 +253,304 @@ func UserMsg(sid string, ordinal int, content string) db.Message {
 		Content:       content,
 		ContentLength: len(content),
 		Timestamp:     TsZero,
+	}
+}
+
+// DayQuery resolves a single-day "day" Query for date/tz against a fixed
+// far-future now, so the candidate range is the full local day and the
+// report is never partial regardless of the wall clock.
+func DayQuery(t *testing.T, date, tz string) activity.Query {
+	t.Helper()
+	now, err := time.Parse(time.RFC3339, "2030-01-01T00:00:00Z")
+	require.NoError(t, err)
+	q, err := activity.ResolveQuery(
+		activity.QueryInput{Preset: "day", Date: date, Timezone: tz}, now)
+	require.NoError(t, err)
+	return q
+}
+
+func InsertExportSession(t *testing.T, d *db.DB, s db.Session) {
+	t.Helper()
+	if s.Machine == "" {
+		s.Machine = DefaultMachine
+	}
+	if s.Agent == "" {
+		s.Agent = DefaultAgent
+	}
+	if s.MessageCount == 0 {
+		s.MessageCount = 1
+	}
+	require.NoError(t, d.UpsertSession(t.Context(), s), "upsert export session %s", s.ID)
+}
+
+func RemoveVisibleProjectionColumns(t *testing.T, path string) {
+	t.Helper()
+	raw, err := sql.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, raw.Close()) })
+	_, err = raw.ExecContext(t.Context(), `DROP TRIGGER conversation_visible_revise;
+ALTER TABLE conversation_messages DROP COLUMN visible_digest;
+ALTER TABLE conversation_messages DROP COLUMN visible_text_bytes;
+ALTER TABLE conversation_messages DROP COLUMN visible_gap;`)
+	require.NoError(t, err)
+	require.NoError(t, raw.Close())
+}
+
+// RepositoryTouchRefs resolves observations as sync does for this archive.
+func RepositoryTouchRefs(t *testing.T, d *db.DB, observations ...export.ProjectIdentityObservation) []export.ProjectReference {
+	t.Helper()
+	scope, err := d.RepositoryTouchScope(t.Context())
+	require.NoError(t, err)
+	refs := make([]export.ProjectReference, 0, len(observations))
+	for _, obs := range observations {
+		ref, ok := export.RepositoryTouchReference(obs, scope)
+		require.True(t, ok)
+		refs = append(refs, ref)
+	}
+	return refs
+}
+
+func RepositoryTouchRefsWithRoot(t *testing.T, d *db.DB, observations ...export.ProjectIdentityObservation) []export.ProjectReference {
+	t.Helper()
+	scope, err := d.RepositoryTouchScope(t.Context())
+	require.NoError(t, err)
+	refs := RepositoryTouchRefs(t, d, observations...)
+	for i, obs := range observations {
+		if refs[i].Identity != nil && refs[i].Identity.Kind == export.ProjectKindGitRemote {
+			if original := export.ResolveProjectReferenceFromObservation(obs, scope); original.Identity != nil {
+				refs[i].Identity.RootKey = original.Identity.RootKey
+			}
+		}
+	}
+	return refs
+}
+
+// RootPlanUsage is a usage root with a final row, one group, a newer
+// "left out" outcome, and live capture coverage.
+func RootPlanUsage() *db.SessionPlanUsage {
+	return &db.SessionPlanUsage{
+		HasPlanUsage:    true,
+		DataAsOf:        "2026-10-02T09:30:00Z",
+		DataStatus:      "available",
+		UsageSource:     "wham",
+		WeeklyPercent:   new(2.25),
+		FiveHourPercent: new(12.5),
+		Credits:         new("0E-10"),
+		Groups: []db.SessionPlanUsageGroup{{
+			Model: "gpt-6", ReasoningEffort: "high", Speed: "standard", ProductExperience: "codex",
+			WeeklyPercent: new(2.25), Credits: new("1.5"),
+		}},
+		Final:           true,
+		OutcomeKind:     "left_out",
+		OutcomeAt:       "2026-10-03T08:00:00Z",
+		HasCoverage:     true,
+		LastCaptureAt:   "2026-10-01T12:30:00Z",
+		UncapturedTurns: 2,
+	}
+}
+
+func SeedMessage(
+	t *testing.T, d *db.DB, sid string, ordinal int, role, ts, model string,
+) {
+	t.Helper()
+	InsertMessages(t, d, db.Message{
+		SessionID: sid,
+		Ordinal:   ordinal,
+		Role:      role,
+		Content:   "x",
+		Timestamp: ts,
+		Model:     model,
+	})
+}
+
+// SeedPlanUsageCountSessions writes sessions that cover each plan usage
+// count rule:
+//
+//   - codex-cloud:plan-a (project alpha, machine m1): plan-only, assistant
+//     messages gpt-5-codex at 2026-09-10T10:01Z and gpt-5-mini at
+//     2026-09-12T23:30Z; capture missed turns, which must not make it
+//     partly captured.
+//   - codex-cloud:plan-nomsg (project beta, machine m2): plan-only, no
+//     assistant message, started 2026-09-11T05:00Z.
+//   - codex-cloud:partly (project alpha): an assistant message and a
+//     gpt-5-codex usage event at 2026-09-10T12:00Z, 2 turns not captured.
+//   - codex-cloud:full (project alpha): an assistant message and a usage
+//     event, every turn captured.
+//   - claude-a (project alpha): token messages, no plan usage row.
+//   - claude-idle (project alpha): no assistant message, no plan usage row.
+func SeedPlanUsageCountSessions(t *testing.T, d *db.DB) {
+	t.Helper()
+	session := func(id, agent, project, machine, started string) db.Session {
+		return db.Session{
+			ID: id, Project: project, Machine: machine, Agent: agent,
+			StartedAt: &started, EndedAt: &started, CreatedAt: started,
+			MessageCount: 4, UserMessageCount: 2, DataVersion: 1,
+		}
+	}
+	msg := func(id string, ordinal int, role, model, ts string) db.Message {
+		return db.Message{SessionID: id, Ordinal: ordinal, Role: role, Content: role, Model: model, Timestamp: ts}
+	}
+	userTurns := func(id, ts string) []db.Message {
+		return []db.Message{msg(id, 0, "user", "", ts), msg(id, 1, "user", "", ts)}
+	}
+	captured := func(id string) []db.Message {
+		return append(userTurns(id, "2026-09-10T11:00:00Z"),
+			msg(id, 2, "assistant", "gpt-5-codex", "2026-09-10T12:00:00Z"))
+	}
+	event := func(id, model, ts string) db.UsageEvent {
+		return db.UsageEvent{
+			SessionID: id, Source: "codex-cloud-request", Model: model,
+			InputTokens: 100, OutputTokens: 10, OccurredAt: ts, DedupKey: id + ts,
+		}
+	}
+	coverage := func(uncaptured int) *db.SessionPlanUsage {
+		return &db.SessionPlanUsage{HasCoverage: true, LastCaptureAt: "2026-09-12T00:00:00Z", UncapturedTurns: uncaptured}
+	}
+	planA := append(userTurns("codex-cloud:plan-a", "2026-09-10T10:00:00Z"),
+		msg("codex-cloud:plan-a", 2, "assistant", "gpt-5-codex", "2026-09-10T10:01:00Z"),
+		msg("codex-cloud:plan-a", 3, "assistant", "gpt-5-mini", "2026-09-12T23:30:00Z"))
+	planAUsage := RootPlanUsage()
+	planAUsage.UncapturedTurns = 3
+	claudeMessages := append(userTurns("claude-a", "2026-09-10T09:00:00Z"),
+		msg("claude-a", 2, "assistant", "claude-sonnet-4", "2026-09-10T09:01:00Z"))
+	claudeMessages[2].TokenUsage = []byte(`{"input_tokens":5,"output_tokens":7}`)
+
+	_, err := d.WriteSessionBatch([]db.SessionBatchWrite{
+		{
+			Session:  session("codex-cloud:plan-a", "codex-cloud", "alpha", "m1", "2026-09-10T10:00:00Z"),
+			Messages: planA, PlanUsage: planAUsage, ReplaceMessages: true, DataVersion: 1,
+		},
+		{
+			Session:   session("codex-cloud:plan-nomsg", "codex-cloud", "beta", "m2", "2026-09-11T05:00:00Z"),
+			Messages:  userTurns("codex-cloud:plan-nomsg", "2026-09-11T05:00:00Z"),
+			PlanUsage: RootPlanUsage(), ReplaceMessages: true, DataVersion: 1,
+		},
+		{
+			Session:     session("codex-cloud:partly", "codex-cloud", "alpha", "m1", "2026-09-10T11:00:00Z"),
+			Messages:    captured("codex-cloud:partly"),
+			UsageEvents: []db.UsageEvent{event("codex-cloud:partly", "gpt-5-codex", "2026-09-10T12:00:00Z")},
+			PlanUsage:   coverage(2), ReplaceMessages: true, DataVersion: 1,
+		},
+		{
+			Session:     session("codex-cloud:full", "codex-cloud", "alpha", "m1", "2026-09-10T11:00:00Z"),
+			Messages:    captured("codex-cloud:full"),
+			UsageEvents: []db.UsageEvent{event("codex-cloud:full", "gpt-5-codex", "2026-09-10T12:00:00Z")},
+			PlanUsage:   coverage(0), ReplaceMessages: true, DataVersion: 1,
+		},
+		{
+			Session:  session("claude-a", "claude", "alpha", "m1", "2026-09-10T09:00:00Z"),
+			Messages: claudeMessages, ReplaceMessages: true, DataVersion: 1,
+		},
+		{
+			Session:  session("claude-idle", "claude", "alpha", "m1", "2026-09-10T09:00:00Z"),
+			Messages: userTurns("claude-idle", "2026-09-10T09:00:00Z"), ReplaceMessages: true, DataVersion: 1,
+		},
+	})
+	require.NoError(t, err)
+}
+
+func SeedTouchSession(t *testing.T, d *db.DB, id, agent, project, cwd string, snap export.ProjectIdentityObservation, turns [][]export.ProjectReference) {
+	t.Helper()
+	ctx := t.Context()
+	InsertSession(t, d, id, project, func(s *db.Session) {
+		s.Agent, s.Machine, s.Cwd = agent, "local", cwd
+		s.StartedAt, s.EndedAt = new("2026-07-28T12:00:00Z"), new("2026-07-28T12:05:00Z")
+	})
+	snap.SessionID, snap.Machine = id, "local"
+	require.NoError(t, d.UpsertProjectIdentityObservation(ctx, snap))
+	msgs := make([]db.Message, 0, len(turns)*2)
+	for i, touches := range turns {
+		uOrd, aOrd := i*2, i*2+1
+		uTS := fmt.Sprintf("2026-07-28T12:%02d:00Z", uOrd)
+		aTS := fmt.Sprintf("2026-07-28T12:%02d:00Z", aOrd)
+		msgs = append(msgs, db.Message{SessionID: id, Ordinal: uOrd, Role: "user", Timestamp: uTS})
+		m := db.Message{
+			SessionID: id, Ordinal: aOrd, Role: "assistant", Timestamp: aTS,
+			Model: "model-a", TokenUsage: jsontext.Value(fmt.Sprintf(`{"output_tokens":%d}`, (i+1)*10)),
+		}
+		if len(touches) > 0 {
+			m.ToolCalls = []db.ToolCall{{ToolUseID: fmt.Sprintf("t%d", i), ToolName: "Edit", Category: "Edit", RepositoryTouches: touches}}
+		}
+		msgs = append(msgs, m)
+	}
+	require.NoError(t, d.ReplaceSessionMessages(ctx, id, msgs))
+}
+
+const TestLocalInstallation = "0123456789abcdef0123456789abcdef"
+
+const TestRemoteInstallation = "fedcba9876543210fedcba9876543210"
+
+func TestSessionExportDB(t *testing.T) *db.DB {
+	t.Helper()
+	d := Open(t)
+	require.NoError(t, d.SetDatabaseIDForTest(
+		t.Context(), "session-export-db"),
+		"set session export database id")
+	return d
+}
+
+func TimedCall(category, toolUseID, started, completed string) db.ToolCall {
+	return db.ToolCall{ToolName: category, Category: category, ToolUseID: toolUseID, ResultEvents: []db.ToolResultEvent{
+		{ToolUseID: toolUseID, Source: "tool_execution", Status: "started", Timestamp: started, EventIndex: 0},
+		{ToolUseID: toolUseID, Source: "tool_execution", Status: "completed", Timestamp: completed, EventIndex: 1},
+	}}
+}
+
+func TimingInsertToolResultEvent(
+	t *testing.T, d *db.DB, sessionID string, messageOrdinal, callIndex int,
+	toolUseID, status, timestamp string, eventIndex int,
+) {
+	t.Helper()
+	_, err := d.Writer().ExecContext(t.Context(), `
+		INSERT INTO tool_result_events
+			(session_id, tool_call_message_ordinal, call_index,
+			 tool_use_id, source, status, content, timestamp, event_index)
+		VALUES (?, ?, ?, ?, 'tool_execution', ?, '', ?, ?)
+	`, sessionID, messageOrdinal, callIndex, toolUseID, status, timestamp,
+		eventIndex)
+	require.NoError(t, err, "timingInsertToolResultEvent %s/%d", sessionID,
+		eventIndex)
+}
+
+func ToolSession(t *testing.T, d *db.DB, id string, calls ...db.ToolCall) {
+	t.Helper()
+	started, ended := "2026-03-01T10:00:00Z", "2026-03-01T11:00:00Z"
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
+		ID: id, Project: "sample", Machine: "local", Agent: "claude", StartedAt: &started, EndedAt: &ended,
+	}))
+	require.NoError(t, d.InsertMessages(t.Context(), []db.Message{
+		{SessionID: id, Ordinal: 0, Role: "user", Content: "Run the checks.", SourceUUID: id + "-ask", Timestamp: started},
+		{
+			SessionID: id, Ordinal: 1, Role: "assistant", Content: "Running them.", SourceUUID: id + "-reply",
+			Timestamp: "2026-03-01T10:00:05Z", HasToolUse: true, ToolCalls: calls,
+		},
+	}))
+}
+
+// ToolSummaryChanges walks to the checkpoint in pages of limit and returns the
+// tool summary changes by session, failing on a session listed twice.
+func ToolSummaryChanges(t *testing.T, d *db.DB, opts db.ConversationExportOptions) (map[string]db.ConversationChange, []db.ConversationChange, string) {
+	t.Helper()
+	summaries := map[string]db.ConversationChange{}
+	var others []db.ConversationChange
+	for {
+		page, err := d.ExportConversationChanges(t.Context(), opts)
+		require.NoError(t, err)
+		if opts.Limit > 0 {
+			require.LessOrEqual(t, len(page.Changes), opts.Limit, "summaries count toward the page limit")
+		}
+		for _, change := range page.Changes {
+			if change.Type != "tool_summary" {
+				others = append(others, change)
+				continue
+			}
+			require.NotContains(t, summaries, change.SessionID, "one walk lists a session's summary once")
+			summaries[change.SessionID] = change
+		}
+		if page.Checkpoint != "" {
+			return summaries, others, page.Checkpoint
+		}
+		require.NotEmpty(t, page.NextCursor)
+		opts.Checkpoint, opts.Cursor = "", page.NextCursor
 	}
 }

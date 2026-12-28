@@ -236,7 +236,7 @@ func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
 			named := install(newYork)
 			current := install(anonymous)
 			require.Equal(t, "local:", current[:len("local:")])
-			_, err := cache.db.ExecContext(t.Context(), `UPDATE usage_rollup_timezones
+			_, err := cache.DB.ExecContext(t.Context(), `UPDATE usage_rollup_timezones
 				SET timezone_key = 'local:old' WHERE timezone_key = ?`, current)
 			require.NoError(t, err)
 			install(anonymous)
@@ -247,7 +247,7 @@ func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
 			require.Equal(t, 3, usageCacheCount(t, cache, "usage_rollup_days"))
 
 			snapshot.location = tt.local
-			zone, err := readUsageZoneCoverage(t.Context(), cache.db, usageTimezoneIdentityFor(snapshot.location, nil).Key)
+			zone, err := readUsageZoneCoverage(t.Context(), cache.DB, usageTimezoneIdentityFor(snapshot.location, nil).Key)
 			require.NoError(t, err)
 			require.NoError(t, runCapturedUsageBackfill(t, database, snapshot, zone.installSeq))
 			locations, err := usageBackfillLocations(t.Context(), cache, tt.local)
@@ -260,7 +260,7 @@ func TestUsageCacheBackfillPrunesStaleLocalTimezones(t *testing.T) {
 			assert.Equal(t, tt.wantZones, names)
 			installsFor := func(key string) int {
 				var count int
-				require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT COUNT(*)
+				require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*)
 					FROM usage_rollup_installs i JOIN usage_rollup_timezones tz
 					  ON tz.id = i.timezone_id
 					WHERE tz.timezone_key = ?`, key).Scan(&count))
@@ -380,7 +380,7 @@ func TestUsageRollupSameZoneBuildsRunOneAtATime(t *testing.T) {
 			if tc.abandoned {
 				<-abandonedCall.done
 				var installed int
-				require.NoError(t, cache.db.QueryRowContext(t.Context(),
+				require.NoError(t, cache.DB.QueryRowContext(t.Context(),
 					`SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`,
 					batch.Sessions[0].ID).Scan(&installed))
 				assert.Zero(t, installed, "the abandoned chunk must leave its session uninstalled")
@@ -1104,7 +1104,7 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 				require.False(t, accountBuilt.Load(), "the deferred flight must not build account totals")
 				require.Zero(t, accountLoads.Load(), "the deferred flight must not load account totals")
 				var accounts int
-				require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&accounts))
+				require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&accounts))
 				require.Zero(t, accounts)
 				unblock[backgroundIndex]()
 				select {
@@ -1115,7 +1115,7 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 				}
 				require.True(t, accountBuilt.Load())
 				require.Equal(t, int32(1), accountLoads.Load())
-				require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&accounts))
+				require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&accounts))
 				require.Equal(t, 1, accounts)
 			})
 		}
@@ -1163,7 +1163,7 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 		seedUsageSnapshotSession(t, database, "other-session", "project-a", "2026-08-10T10:00:00Z", 0, 10, "model-a")
 		_, _, _ = prepareUsageRollupTest(t, reader.engine)
 		var accounts int
-		require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&accounts))
+		require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&accounts))
 		require.Zero(t, accounts, "the concurrent fill must invalidate the account rollup")
 		unblock()
 		select {
@@ -1178,7 +1178,7 @@ func TestUsageRollupDeferredAccountBuilds(t *testing.T) {
 		_, _, err = cache.rollup.Ensure(t.Context(), snapshot, fills, resolver)
 		require.NoError(t, err)
 		require.True(t, rebuiltAccount.Load(), "the background build must install account totals")
-		require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&accounts))
+		require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM usage_rollup_installs WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&accounts))
 		require.Equal(t, 1, accounts)
 	})
 }
@@ -1209,10 +1209,10 @@ func TestUsageRollupCursorAppendsOnlyNewEvents(t *testing.T) {
 	require.NoError(t, err)
 	snapshot, err := database.captureUsageQuery(t.Context(), filter, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	var installID int64
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT id FROM usage_rollup_installs
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT id FROM usage_rollup_installs
 		WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&installID))
 	var builtRows []int
 	cache.rollup.observer.beforeInstall = func(builds []usageRollupBuild) {
@@ -1230,7 +1230,7 @@ func TestUsageRollupCursorAppendsOnlyNewEvents(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []int{1}, builtRows, "only the new event should be built")
 	var appendedInstallID int64
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT id FROM usage_rollup_installs
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT id FROM usage_rollup_installs
 		WHERE session_id = ?`, usageRollupCursorSessionID).Scan(&appendedInstallID))
 	assert.Equal(t, installID, appendedInstallID)
 	assert.Equal(t, 30, daily.Totals.InputTokens)
@@ -1238,15 +1238,15 @@ func TestUsageRollupCursorAppendsOnlyNewEvents(t *testing.T) {
 
 	// Compare every stored exception column except the install ID with a full rebuild.
 	readRows := func() [][]any {
-		return usageSpoolFactValues(t, cache.db, `SELECT e.* FROM usage_rollup_exceptions e
+		return usageSpoolFactValues(t, cache.DB, `SELECT e.* FROM usage_rollup_exceptions e
 			JOIN usage_rollup_installs i ON i.id = e.rollup_install_id
 			WHERE i.session_id = ? ORDER BY e.fact_index, e.group_kind, e.group_key`, usageRollupCursorSessionID)
 	}
 	appendedRows := readRows()
 	require.Len(t, appendedRows, 2)
-	_, err = cache.db.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE id = ?`, installID)
+	_, err = cache.DB.ExecContext(t.Context(), `DELETE FROM usage_rollup_installs WHERE id = ?`, installID)
 	require.NoError(t, err)
-	rebuilt, err := database.getDailyUsageUncached(t.Context(), filter)
+	rebuilt, err := database.GetDailyUsageUncached(t.Context(), filter)
 	require.NoError(t, err)
 	assert.Equal(t, []int{1, 2}, builtRows)
 	assert.Equal(t, appendedRows, readRows())
@@ -1264,15 +1264,15 @@ func TestUsageRollupOlderCursorBuildCannotReplaceNewerEvents(t *testing.T) {
 	oldSnapshot, err := database.captureUsageQuery(
 		t.Context(), filter, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), oldSnapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), oldSnapshot.DatabaseID)
 	require.NoError(t, err)
 	oldFills, err := cache.fill.Ensure(
 		t.Context(), nil, oldSnapshot.CursorHighWater)
 	require.NoError(t, err)
-	conn, err := cache.db.Conn(t.Context())
+	conn, err := cache.DB.Conn(t.Context())
 	require.NoError(t, err)
 	defer conn.Close()
-	pricing := newUsagePricingIdentities(export.NewPricingResolver(oldSnapshot.PricingRows))
+	pricing := NewUsagePricingIdentities(export.NewPricingResolver(oldSnapshot.PricingRows))
 	oldBuild, err := loadCursorUsageRollupBuild(
 		t.Context(), conn, 0, oldSnapshot, pricing)
 	require.NoError(t, err)
@@ -1354,13 +1354,13 @@ func TestUsageRollupInstallReadScopesToSnapshotBatch(t *testing.T) {
 	batch.Sessions = snapshot.Sessions[:1]
 	batch.Versions = snapshot.Versions[:1]
 	require.Equal(t, batch.Sessions[0].ID, batch.Versions[0].SessionID)
-	conn, err := cache.db.Conn(t.Context())
+	conn, err := cache.DB.Conn(t.Context())
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close()) })
 	installs, stale, err := readUsageRollupInstalls(
 		t.Context(), conn,
 		usageTimezoneIdentityFor(batch.location, batch.Intervals),
-		batch, fills, newUsagePricingIdentities(
+		batch, fills, NewUsagePricingIdentities(
 			export.NewPricingResolver(batch.PricingRows)))
 	require.NoError(t, err)
 	assert.Empty(t, stale, "the batch was installed by the preceding Ensure")
@@ -1378,7 +1378,7 @@ func prepareUsageRollupTest(
 		From: "2026-08-10", To: "2026-08-10", Timezone: "UTC",
 	}, usageQueryKindToken)
 	require.NoError(t, err)
-	cache, err := database.usageCache.Generation(t.Context(), snapshot.DatabaseID)
+	cache, err := database.UsageCache.Generation(t.Context(), snapshot.DatabaseID)
 	require.NoError(t, err)
 	fills, err := cache.fill.Ensure(
 		t.Context(), snapshot.Versions, snapshot.CursorHighWater,

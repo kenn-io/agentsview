@@ -75,7 +75,7 @@ func TestToolSubstringReadOnlyScansWhenIndexModuleUnavailable(t *testing.T) {
 	require.NoError(t, d.Close())
 
 	// Simulate an unavailable tool index module; the message FTS tables remain available.
-	raw, err := sql.Open("sqlite3", makeDSN(path, false))
+	raw, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = raw.Close() })
 	for _, stmt := range []string{
@@ -119,7 +119,7 @@ func TestToolSubstringSelectivityBoundsSizing(t *testing.T) {
  INSERT INTO tool_result_events(session_id,tool_call_message_ordinal,tool_use_id,source,status,content,content_length,event_index)
  SELECT 's',0,'','stdout','success',CASE WHEN i=1 THEN 'needle' ELSE 'other' END,6,i FROM n`)
 	require.NoError(t, err)
-	reader := d.rawReader()
+	reader := d.RawReader()
 	reader.SetMaxOpenConns(1)
 	conn, err := reader.Conn(ctx)
 	require.NoError(t, err)
@@ -941,7 +941,7 @@ func TestRegexRequiredLiteralPrefiltersToolSources(t *testing.T) {
 	f := ContentSearchFilter{Pattern: `\brare-needle`, Mode: "regex", Limit: 50, Sources: []string{"messages", "thinking", "tool_input", "tool_result"}}
 	countMessagesForSubstringIndex(t, d, "s1")
 	// Observe the queries prepared by the public search path on its reader.
-	reader := d.rawReader()
+	reader := d.RawReader()
 	reader.SetMaxOpenConns(1)
 	conn, err := reader.Conn(ctx)
 	require.NoError(t, err)
@@ -1054,7 +1054,7 @@ func TestRegexToolSubstringIndexMatchesScan(t *testing.T) {
 	seedToolSubstringRows(t, d, "RareNeedle ToolOnly abcx input", "RareNeedle ToolOnly abcyz result", "RareNeedle ToolOnly abcx event")
 	seedSearchSession(t, d, "outside", "proj", [][2]string{{"assistant", "ToolOnly outside"}})
 	f := ContentSearchFilter{Pattern: "RareNeedle.*", Mode: "regex", Limit: 2, Sources: []string{"messages", "thinking", "tool_input", "tool_result"}}
-	reader := d.rawReader()
+	reader := d.RawReader()
 	reader.SetMaxOpenConns(1)
 	conn, err := reader.Conn(ctx)
 	require.NoError(t, err)
@@ -1805,7 +1805,7 @@ func TestSubstringCandidatesLookUpOnce(t *testing.T) {
 	ctx := t.Context()
 	seedSearchSession(t, d, "tools", "proj", [][2]string{{"assistant", "running"}})
 	seedToolSubstringRows(t, d, "review agent", "review agent", "review agent")
-	reader := d.openReaderDSN(makeDSN(d.Path(), true))
+	reader := d.openReaderDSN(MakeDSN(d.Path(), true))
 	original := d.reader.Swap(reader)
 	defer func() {
 		d.reader.Store(original)

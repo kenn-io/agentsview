@@ -318,7 +318,7 @@ type DB struct {
 	writer               atomic.Pointer[sql.DB]
 	reader               atomic.Pointer[sql.DB]
 	reads                readRegistry
-	usageCache           *usageCacheManager
+	UsageCache           *usageCacheManager
 	activityMemo         activityCandidateMemo
 	activityKept         kept.Memo[activityKept]
 	analyticsKept        kept.Reads[any]
@@ -399,15 +399,15 @@ type DB struct {
 	extractAllowCandidateFindings atomic.Bool
 	extractProjects               atomic.Pointer[extractProjectScope]
 
-	cursorMu     sync.RWMutex
-	cursorSecret []byte
+	CursorMu     sync.RWMutex
+	CursorSecret []byte
 
 	customPricing       map[string]config.CustomModelRate
 	effectivePricing    map[string]export.ModelRates
 	emptyCatalogPricing map[string]export.ModelRates
-	// reportingMachine overrides the installation identity that per-machine
+	// ReportingMachine overrides the installation identity that per-machine
 	// reporting exports name as local. See SetReportingMachine.
-	reportingMachine string
+	ReportingMachine string
 	// pricingConfigGen advances whenever the in-memory pricing above
 	// changes, so usagePricing never serves rows built from older inputs.
 	pricingConfigGen atomic.Uint64
@@ -720,9 +720,9 @@ func (w *WriteHandle) Close() error {
 // Reader returns a guarded facade for the current read-only connection pool.
 func (db *DB) Reader() *ReadHandle { return &ReadHandle{owner: db} }
 
-func (db *DB) rawReader() *sql.DB { return db.reader.Load() }
+func (db *DB) RawReader() *sql.DB { return db.reader.Load() }
 
-func (db *DB) rawWriter() *sql.DB { return db.writer.Load() }
+func (db *DB) RawWriter() *sql.DB { return db.writer.Load() }
 
 // Writer returns a guarded facade for the current write connection pool.
 func (db *DB) Writer() *WriteHandle { return &WriteHandle{owner: db} }
@@ -787,21 +787,21 @@ func (db *DB) SetEmptyCatalogPricing(
 // attributed there; the new host's own sessions carry the identity named here.
 // Empty keeps the installation identity.
 func (db *DB) SetReportingMachine(machine string) {
-	db.reportingMachine = machine
+	db.ReportingMachine = machine
 }
 
 // SetCursorSecret updates the secret key used for cursor signing.
 func (db *DB) SetCursorSecret(secret []byte) {
-	db.cursorMu.Lock()
-	defer db.cursorMu.Unlock()
-	db.cursorSecret = append([]byte(nil), secret...)
+	db.CursorMu.Lock()
+	defer db.CursorMu.Unlock()
+	db.CursorSecret = append([]byte(nil), secret...)
 }
 
 // sqliteSynchronous is how writable connections flush to disk. NORMAL keeps an
 // archive intact through a power loss; test binaries turn flushing off.
 var sqliteSynchronous = "NORMAL"
 
-// makeDSN builds a SQLite connection string with shared pragmas.
+// MakeDSN builds a SQLite connection string with shared pragmas.
 //
 // Both branches emit a file: URI. mattn/go-sqlite3 forwards the `_`-prefixed
 // pragma params either way, but it only honors mode=ro when the DSN carries
@@ -817,7 +817,7 @@ var sqliteSynchronous = "NORMAL"
 // PRAGMA journal_mode=WAL is a write, so with mode=ro honored it would fail
 // outright on a database left in a non-WAL journal mode. Read-only
 // connections just adopt whatever journal mode the file already has.
-func makeDSN(path string, readOnly bool) string {
+func MakeDSN(path string, readOnly bool) string {
 	params := url.Values{}
 	params.Set("_busy_timeout", "5000")
 	params.Set("_foreign_keys", "ON")
@@ -1178,9 +1178,9 @@ func OpenEmptyReadOnly(ctx context.Context) (*DB, error) {
 // instead of creating cache databases or leases beside the archive. Call it
 // before the first usage query; generations already opened keep their storage.
 func (db *DB) UseTemporaryUsageCache() {
-	db.usageCache.mu.Lock()
-	defer db.usageCache.mu.Unlock()
-	db.usageCache.temporaryOnly = true
+	db.UsageCache.mu.Lock()
+	defer db.UsageCache.mu.Unlock()
+	db.UsageCache.temporaryOnly = true
 }
 
 var emptyArchiveSequence atomic.Uint64
@@ -1714,7 +1714,7 @@ func UpgradeExportSchemaInPlace(ctx context.Context, path string, cause error) (
 		return fmt.Errorf("upgrading database schema: %s is empty", path)
 	}
 
-	writer, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, false))
+	writer, err := sql.Open(SQLiteArchiveDriverName, MakeDSN(path, false))
 	if err != nil {
 		return fmt.Errorf("opening schema upgrade writer: %w", err)
 	}
@@ -1787,8 +1787,8 @@ func initializeSchemaUpgradeMetadata(ctx context.Context, tx *sql.Tx) error {
 		key   string
 		value string
 	}{
-		{archiveMetadataDatabaseIDKey, databaseID},
-		{archiveMetadataArchiveIDKey, archiveID},
+		{ArchiveMetadataDatabaseIDKey, databaseID},
+		{ArchiveMetadataArchiveIDKey, archiveID},
 		{archiveMetadataArchiveSaltKey, hex.EncodeToString(random)},
 	} {
 		if _, err := tx.ExecContext(ctx, `
@@ -1831,7 +1831,7 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 		)
 	}
 
-	reader, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, true))
+	reader, err := sql.Open(SQLiteArchiveDriverName, MakeDSN(path, true))
 	if err != nil {
 		return nil, fmt.Errorf("opening read-only reader: %w", err)
 	}
@@ -1858,14 +1858,14 @@ func OpenReadOnly(ctx context.Context, path string) (*DB, error) {
 	}
 	db := &DB{
 		path: path, readOnly: true, scopedUpgradeReadable: pending && !fullRebuild,
-		usageCache: newUsageCacheManager(path),
+		UsageCache: newUsageCacheManager(path),
 		usageKept:  newDailyUsageMemo(),
 	}
 	db.dataStale.Store(dataStale)
-	db.usageCache.attachArchive(db)
+	db.UsageCache.attachArchive(db)
 	db.reader.Store(reader)
-	db.cursorSecret = make([]byte, 32)
-	if _, err := rand.Read(db.cursorSecret); err != nil {
+	db.CursorSecret = make([]byte, 32)
+	if _, err := rand.Read(db.CursorSecret); err != nil {
 		reader.Close()
 		return nil, fmt.Errorf(
 			"generating cursor secret: %w", err,
@@ -2157,7 +2157,7 @@ func probeDatabase(ctx context.Context, path string, includeScoped bool) (schema
 			"checking database file: %w", err,
 		)
 	}
-	conn, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, true))
+	conn, err := sql.Open(SQLiteArchiveDriverName, MakeDSN(path, true))
 	if err != nil {
 		return false, false, false, fmt.Errorf(
 			"probing schema: %w", err,
@@ -3619,7 +3619,7 @@ func (db *DB) migrateColumns(ctx context.Context, progress OpenProgressFunc, def
 	if err := scopeLegacyDevinSourceUUIDsLocked(ctx, w); err != nil {
 		return err
 	}
-	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.usageOnlyStorage()); err != nil {
+	if err := ensureConversationSchemaOptionsLocked(ctx, w, deferWork, db.UsageOnlyStorage()); err != nil {
 		return err
 	}
 	if err := restoreClaudeFastPricingLocked(ctx, w); err != nil {
@@ -4466,7 +4466,7 @@ func (db *DB) backfillIsAutomatedLocked(ctx context.Context, w *WriteHandle) err
 		)
 	}
 	matchingHash := stored == current
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		if err := applyUsageOnlyMetadataAutomation(ctx, w, matchingHash); err != nil {
 			return err
 		}
@@ -4908,7 +4908,7 @@ func (db *DB) deferredMaintenanceNeededLocked(ctx context.Context, w *WriteHandl
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_sessions_signals_pending')
 		OR NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'idx_tool_calls_category_file_path')
 		OR NOT `+toolCallFilesReady+`
-		OR NOT `+reportingHourIndexesPresent,
+		OR NOT `+ReportingHourIndexesPresent,
 		deferredMaintenanceStatsKey, sessionGitBranchBackfillStatsKey, toolCallReadFilePathBackfillStatsKey,
 		dialogueDedupeCursorKey, conversationVisibleBackfillPendingKey, conversationUsageKeyBackfillPendingKey,
 		conversationWithdrawnRepairedKey).Scan(&needed); err != nil {
@@ -5440,7 +5440,7 @@ func openAndInitDSN(
 	}
 
 	db := &DB{
-		path: path, usageCache: newUsageCacheManager(path),
+		path: path, UsageCache: newUsageCacheManager(path),
 		deferToolIndex:     options.deferToolIndex,
 		searchRepairQueued: make(chan struct{}, 1),
 		usageKept:          newDailyUsageMemo(),
@@ -5454,12 +5454,12 @@ func openAndInitDSN(
 	} else {
 		reader = db.openReader(path)
 	}
-	db.usageCache.attachArchive(db)
+	db.UsageCache.attachArchive(db)
 	db.writer.Store(writer)
 	db.reader.Store(reader)
 
-	db.cursorSecret = make([]byte, 32)
-	if _, err := rand.Read(db.cursorSecret); err != nil {
+	db.CursorSecret = make([]byte, 32)
+	if _, err := rand.Read(db.CursorSecret); err != nil {
 		writer.Close()
 		reader.Close()
 		return nil, fmt.Errorf(
@@ -5886,7 +5886,7 @@ func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfil
 		if err := backfillSessionPRLinksTx(ctx, tx); err != nil {
 			return err
 		}
-		return advanceDataVersionForArchive(ctx, tx, dataVersion, db.usageOnlyStorage())
+		return advanceDataVersionForArchive(ctx, tx, dataVersion, db.UsageOnlyStorage())
 	})
 }
 
@@ -6024,14 +6024,14 @@ func (db *DB) CloseContext(ctx context.Context) error {
 	db.trendsDiskOnce.Do(func() {})
 	db.trendsDisk.Close()
 	var cacheErr error
-	if db.usageCache != nil {
-		cacheErr = db.usageCache.Close()
+	if db.UsageCache != nil {
+		cacheErr = db.UsageCache.Close()
 	}
 	db.stopWALCheckpointLoop()
 	db.Mu.Lock()
 	db.connMu.Lock()
-	w := db.rawWriter()
-	r := db.rawReader()
+	w := db.RawWriter()
+	r := db.RawReader()
 	retired := db.retired
 	db.retired = nil
 	undrained := db.undrainedPools
@@ -6220,12 +6220,12 @@ func (db *DB) closeConnectionsLocked(ctx context.Context) error {
 	// every other pool.
 	closed = append(closed, db.undrainedPools...)
 	db.undrainedPools = nil
-	r := db.rawReader()
+	r := db.RawReader()
 	errs = append(errs, r.Close())
 	closed = append(closed, r)
 	// The writer pool is nil when a worker maintenance pass has it closed.
 	// Guard the close so this lifecycle path can never nil-deref.
-	w := db.rawWriter()
+	w := db.RawWriter()
 	if w != nil {
 		errs = append(errs, w.Close())
 		closed = append(closed, w)
@@ -6275,7 +6275,7 @@ func checkpointWALWithoutWriter(ctx context.Context, path string) error {
 		}
 		return fmt.Errorf("stat wal before final checkpoint: %w", err)
 	}
-	conn, err := sql.Open(SQLiteArchiveDriverName, makeDSN(path, false))
+	conn, err := sql.Open(SQLiteArchiveDriverName, MakeDSN(path, false))
 	if err != nil {
 		return fmt.Errorf("opening final checkpoint connection: %w", err)
 	}
@@ -6327,7 +6327,7 @@ func drainPoolContext(ctx context.Context, p *sql.DB) bool {
 
 // Reopen closes and reopens both connections to the same
 // path. Used after an atomic file swap to pick up the new
-// database contents. Preserves cursorSecret.
+// database contents. Preserves CursorSecret.
 func (db *DB) Reopen() error {
 	if db.readOnly {
 		return ErrReadOnly
@@ -6351,7 +6351,7 @@ func (db *DB) finishReopen() error {
 	if err != nil {
 		return fmt.Errorf("reading reopened database ID: %w", err)
 	}
-	if err := db.usageCache.RetireExcept(databaseID); err != nil {
+	if err := db.UsageCache.RetireExcept(databaseID); err != nil {
 		return fmt.Errorf("retiring old usage cache generation: %w", err)
 	}
 	return db.restartUsageCacheBackfillIfEnabled()
@@ -6605,7 +6605,7 @@ func (db *DB) SetSyncStatesForDatabase(
 		var current string
 		if err := tx.QueryRowContext(ctx,
 			`SELECT value FROM archive_metadata WHERE key = ?`,
-			archiveMetadataDatabaseIDKey,
+			ArchiveMetadataDatabaseIDKey,
 		).Scan(&current); err != nil {
 			return fmt.Errorf("reading database id: %w", err)
 		}

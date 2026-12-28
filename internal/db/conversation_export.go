@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/agentsview/internal/secrets"
 )
 
-const conversationRevisionKey = "conversation_publication_revision"
+const ConversationRevisionKey = "conversation_publication_revision"
 
 var (
 	ErrConversationReconciliationRequired = errors.New("conversation reconciliation required")
@@ -153,7 +153,7 @@ func scanConversationChange(row rowScanner, change *ConversationChange) error {
 // snapshot; rows changed beyond the cycle's upper bound appear next cycle.
 func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationExportOptions) (ConversationExportResult, error) {
 	var result ConversationExportResult
-	mode, err := conversationTextMode(opts.TextMode)
+	mode, err := ConversationTextMode(opts.TextMode)
 	if err != nil {
 		return result, err
 	}
@@ -184,7 +184,7 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 			return result, fmt.Errorf("%w: invalid conversation position", ErrInvalidCursor)
 		}
 	}
-	if err := db.prepareConversationExport(ctx, mode); err != nil {
+	if err := db.PrepareConversationExport(ctx, mode); err != nil {
 		return result, err
 	}
 	tx, err := db.Reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -192,26 +192,26 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		return result, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := requireConversationTextSchema(ctx, tx, mode); err != nil {
+	if err := RequireConversationTextSchema(ctx, tx, mode); err != nil {
 		return result, err
 	}
 	result.SchemaVersion, result.Changes = 1, []ConversationChange{}
-	result.ArchiveID, result.DatabaseID, err = conversationArchiveIdentity(ctx, tx)
+	result.ArchiveID, result.DatabaseID, err = ConversationArchiveIdentity(ctx, tx)
 	if err != nil {
 		return result, err
 	}
 	// After the identity check: a cold archive gains the journal from the
 	// writable open that builds its index.
 	if opts.ToolSummaries {
-		if err := requireConversationToolSchema(ctx, tx); err != nil {
+		if err := RequireConversationToolSchema(ctx, tx); err != nil {
 			return result, err
 		}
 	}
 	var current int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key = ?), 0)`, conversationRevisionKey).Scan(&current); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key = ?), 0)`, ConversationRevisionKey).Scan(&current); err != nil {
 		return result, err
 	}
-	pruned, err := archiveJournalRevision(ctx, tx, conversationPrunedRevisionKey, "conversation pruned")
+	pruned, err := ArchiveJournalRevision(ctx, tx, conversationPrunedRevisionKey, "conversation pruned")
 	if err != nil {
 		return result, err
 	}
@@ -224,7 +224,7 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	if opts.Cursor == "" {
 		position.Through = current
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT 'message',`+conversationColumnsForMode(mode)+`,revision AS publication_revision
+	rows, err := tx.QueryContext(ctx, `SELECT 'message',`+ConversationColumnsForMode(mode)+`,revision AS publication_revision
 		FROM conversation_messages WHERE revision > ? AND revision <= ?
 		UNION ALL SELECT 'session',session_id,'',CAST(revision AS TEXT),0,'',NULL,deleted,gap,'',0,revision
 		FROM conversation_session_changes WHERE revision > ? AND revision <= ?
@@ -267,7 +267,7 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		// A walk that starts asking, or starts over, reads the journal through
 		// its current head.
 		if opts.Cursor == "" || position.ToolThrough == 0 {
-			position.ToolThrough, err = archiveJournalRevision(ctx, tx, conversationToolRevisionKey, "conversation tool")
+			position.ToolThrough, err = ArchiveJournalRevision(ctx, tx, conversationToolRevisionKey, "conversation tool")
 			if err != nil {
 				return result, err
 			}
@@ -287,17 +287,17 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 			result.Changes, more = append(result.Changes, summaries...), remaining
 		}
 	}
-	fields, err := conversationSessionFieldsTx(ctx, tx, mode, opts.Machines, opts.DisplayNames)
+	fields, err := ConversationSessionFieldsTx(ctx, tx, mode, opts.Machines, opts.DisplayNames)
 	if err != nil {
 		return result, err
 	}
-	if fields.machines != nil {
-		result.LocalMachineID = fields.machines.local
+	if fields.Machines != nil {
+		result.LocalMachineID = fields.Machines.Local
 	}
-	if err := db.attachConversationMetadata(ctx, tx, result.ArchiveID, result.Changes, mode, fields); err != nil {
+	if err := db.AttachConversationMetadata(ctx, tx, result.ArchiveID, result.Changes, mode, fields); err != nil {
 		return result, err
 	}
-	if err := attachConversationToolSummaries(ctx, tx, result.Changes, time.Now().UTC(), opts.Repositories); err != nil {
+	if err := AttachConversationToolSummaries(ctx, tx, result.Changes, time.Now().UTC(), opts.Repositories); err != nil {
 		return result, err
 	}
 	if opts.Locality {
@@ -305,7 +305,7 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 		for _, change := range result.Changes {
 			ids = append(ids, change.SessionID)
 		}
-		values, err := conversationLocalities(ctx, tx, db, result.ArchiveID, ids)
+		values, err := ConversationLocalities(ctx, tx, db, result.ArchiveID, ids)
 		if err != nil {
 			return result, err
 		}
@@ -333,9 +333,9 @@ func (db *DB) ExportConversationChanges(ctx context.Context, opts ConversationEx
 	return result, nil
 }
 
-// prepareConversationExport builds the index on demand and asks read-only
+// PrepareConversationExport builds the index on demand and asks read-only
 // callers to initialize a pending visible projection through the writer owner.
-func (db *DB) prepareConversationExport(ctx context.Context, mode string) error {
+func (db *DB) PrepareConversationExport(ctx context.Context, mode string) error {
 	if db.readOnly {
 		if mode != "visible" {
 			return nil
@@ -356,8 +356,8 @@ func (db *DB) prepareConversationExport(ctx context.Context, mode string) error 
 	return err
 }
 
-func conversationLocalities(ctx context.Context, tx *sql.Tx, db *DB, archiveID string, sessionIDs []string) (map[string]string, error) {
-	identities, err := loadMachineIdentities(ctx, tx)
+func ConversationLocalities(ctx context.Context, tx *sql.Tx, db *DB, archiveID string, sessionIDs []string) (map[string]string, error) {
+	identities, err := LoadMachineIdentities(ctx, tx)
 	if err != nil {
 		return nil, err
 	}
@@ -368,14 +368,14 @@ func conversationLocalities(ctx context.Context, tx *sql.Tx, db *DB, archiveID s
 	err = QueryChunked(sessionIDs, func(chunk []string) error {
 		return readChangeStreamSessionMachinesTx(ctx, tx, chunk, func(id, machine, agent string, live bool) {
 			if live {
-				values[id] = identities.locality(agent, machine, archiveID, db.reportingMachine)
+				values[id] = identities.Locality(agent, machine, archiveID, db.ReportingMachine)
 			}
 		})
 	})
 	return values, err
 }
 
-func conversationArchiveIdentity(ctx context.Context, tx *sql.Tx) (string, string, error) {
+func ConversationArchiveIdentity(ctx context.Context, tx *sql.Tx) (string, string, error) {
 	for _, table := range []string{"conversation_messages", "conversation_session_changes"} {
 		var present bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
@@ -387,15 +387,15 @@ func conversationArchiveIdentity(ctx context.Context, tx *sql.Tx) (string, strin
 			return "", "", &SchemaUpgradeRequiredError{Table: table, Column: "session_id"}
 		}
 	}
-	if _, err := sessionExportMetadataValue(ctx, tx, "conversation_export_initialized",
+	if _, err := SessionExportMetadataValue(ctx, tx, "conversation_export_initialized",
 		ErrConversationInitializationRequired, "conversation export initialization"); err != nil {
 		return "", "", err
 	}
-	archiveID, err := sessionExportMetadataValue(ctx, tx, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
+	archiveID, err := SessionExportMetadataValue(ctx, tx, ArchiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id")
 	if err != nil {
 		return "", "", err
 	}
-	databaseID, err := sessionExportMetadataValue(ctx, tx, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
+	databaseID, err := SessionExportMetadataValue(ctx, tx, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id")
 	return archiveID, databaseID, err
 }
 
@@ -403,12 +403,12 @@ func conversationArchiveIdentity(ctx context.Context, tx *sql.Tx) (string, strin
 // Project evidence and the body are resolved in the same archive snapshot.
 func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessageOptions) (ConversationMessage, error) {
 	var result ConversationMessage
-	mode, err := conversationTextMode(opts.TextMode)
+	mode, err := ConversationTextMode(opts.TextMode)
 	if err != nil {
 		return result, err
 	}
 	result.TextMode = mode
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		return result, fmt.Errorf("%w: conversation text is unavailable under archive_content=usage", ErrArchiveContentExcluded)
 	}
 	if opts.DatabaseID == "" || opts.SessionID == "" || opts.MessageID == "" || opts.Revision == "" {
@@ -421,7 +421,7 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 		return result, errors.New("offset must be nonnegative and max bytes must be at least 4")
 	}
 	if mode == "visible" {
-		if err := db.prepareConversationExport(ctx, mode); err != nil {
+		if err := db.PrepareConversationExport(ctx, mode); err != nil {
 			return result, err
 		}
 	}
@@ -430,10 +430,10 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 		return result, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := requireConversationTextSchema(ctx, tx, mode); err != nil {
+	if err := RequireConversationTextSchema(ctx, tx, mode); err != nil {
 		return result, err
 	}
-	result.ArchiveID, result.DatabaseID, err = conversationArchiveIdentity(ctx, tx)
+	result.ArchiveID, result.DatabaseID, err = ConversationArchiveIdentity(ctx, tx)
 	if err != nil {
 		return result, err
 	}
@@ -441,11 +441,11 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 		return ConversationMessage{}, ErrConversationReconciliationRequired
 	}
 	result.SchemaVersion, result.Type = 1, "message"
-	err = scanConversationChange(tx.QueryRowContext(ctx, `SELECT `+conversationColumnsForMode(mode)+` FROM conversation_messages WHERE session_id = ? AND message_id = ?`, opts.SessionID, opts.MessageID), &result.ConversationChange)
+	err = scanConversationChange(tx.QueryRowContext(ctx, `SELECT `+ConversationColumnsForMode(mode)+` FROM conversation_messages WHERE session_id = ? AND message_id = ?`, opts.SessionID, opts.MessageID), &result.ConversationChange)
 	if errors.Is(err, sql.ErrNoRows) {
 		// A revision at or below the pruned floor was listed, then removed and
 		// pruned; report it as superseded, as its tombstone would have.
-		pruned, perr := archiveJournalRevision(ctx, tx, conversationPrunedRevisionKey, "conversation pruned")
+		pruned, perr := ArchiveJournalRevision(ctx, tx, conversationPrunedRevisionKey, "conversation pruned")
 		if perr != nil {
 			return result, perr
 		}
@@ -460,12 +460,12 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 		return ConversationMessage{}, ErrConversationRevisionChanged
 	}
 	changes := []ConversationChange{result.ConversationChange}
-	if err := db.attachConversationMetadata(ctx, tx, result.ArchiveID, changes, mode, conversationSessionFields{}); err != nil {
+	if err := db.AttachConversationMetadata(ctx, tx, result.ArchiveID, changes, mode, conversationSessionFields{}); err != nil {
 		return ConversationMessage{}, err
 	}
 	result.Project, result.Session = changes[0].Project, changes[0].Session
 	result.Offset, result.NextOffset = opts.Offset, opts.Offset
-	content, images, err := db.readConversationMessageBody(ctx, tx, mode, opts.SessionID, &result.ConversationChange, opts.Images)
+	content, images, err := db.ReadConversationMessageBody(ctx, tx, mode, opts.SessionID, &result.ConversationChange, opts.Images)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ConversationMessage{}, ErrConversationRevisionChanged
 	} else if err != nil {
@@ -507,7 +507,7 @@ func (db *DB) GetConversationMessage(ctx context.Context, opts ConversationMessa
 	return result, nil
 }
 
-func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiveID string, changes []ConversationChange, mode string, fields conversationSessionFields) error {
+func (db *DB) AttachConversationMetadata(ctx context.Context, tx *sql.Tx, archiveID string, changes []ConversationChange, mode string, fields conversationSessionFields) error {
 	if len(changes) == 0 {
 		return nil
 	}
@@ -525,12 +525,12 @@ func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiv
 			return err
 		}
 	}
-	scope, err := loadExportArchiveScope(ctx, tx)
+	scope, err := LoadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
 	memo := make(map[export.ProjectIdentityObservation]export.ProjectReference, 32)
-	refs, err := loadExportProjectReferences(ctx, tx, ids, scope, memo)
+	refs, err := LoadExportProjectReferences(ctx, tx, ids, scope, memo)
 	if err != nil {
 		return err
 	}
@@ -544,7 +544,7 @@ func (db *DB) attachConversationMetadata(ctx context.Context, tx *sql.Tx, archiv
 			if err := tx.QueryRowContext(ctx, `SELECT project, machine FROM sessions WHERE id = ?`, changes[i].SessionID).Scan(&obs.Project, &obs.Machine); err != nil {
 				return err
 			}
-			ref = resolveExportProjectRef(obs, scope, memo)
+			ref = ResolveExportProjectRef(obs, scope, memo)
 			refs[changes[i].SessionID] = ref
 		}
 		changes[i].Project = ref
@@ -585,7 +585,7 @@ func conversationRowFromMessage(m Message) (conversationRow, bool) {
 	if m.IsSystem || m.Role != "user" && m.Role != "assistant" || m.SourceSubtype == "tool_result" {
 		return conversationRow{}, false
 	}
-	row := conversationRow{Type: "message", SessionID: m.SessionID, Ordinal: m.Ordinal, Role: m.Role, Timestamp: optionalStringPtr(m.Timestamp), sourceID: m.SourceUUID}
+	row := conversationRow{Type: "message", SessionID: m.SessionID, Ordinal: m.Ordinal, Role: m.Role, Timestamp: OptionalStringPtr(m.Timestamp), sourceID: m.SourceUUID}
 	switch {
 	case m.DialogueText == nil:
 		row.visibleGap = "visible_text_unavailable"
@@ -862,7 +862,7 @@ func putConversationRowsTx(tx transactionQueries, rows []conversationRow, fresh 
 	var revision int64
 	if fresh {
 		if err := tx.QueryRow(`INSERT INTO archive_metadata(key,value) VALUES(?,?)
-		 ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+CAST(excluded.value AS INTEGER) RETURNING CAST(value AS INTEGER)`, conversationRevisionKey, len(rows)).Scan(&revision); err != nil {
+		 ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+CAST(excluded.value AS INTEGER) RETURNING CAST(value AS INTEGER)`, ConversationRevisionKey, len(rows)).Scan(&revision); err != nil {
 			return err
 		}
 		revision -= int64(len(rows))
@@ -907,7 +907,7 @@ func putConversationSessionChangeTx(tx transactionQueries, sessionID, gap string
 	}
 	var revision int64
 	if err := tx.QueryRow(`INSERT INTO archive_metadata(key,value) VALUES(?,'1')
-	 ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1 RETURNING CAST(value AS INTEGER)`, conversationRevisionKey).Scan(&revision); err != nil {
+	 ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1 RETURNING CAST(value AS INTEGER)`, ConversationRevisionKey).Scan(&revision); err != nil {
 		return err
 	}
 	_, err := tx.Exec(`INSERT INTO conversation_session_changes(session_id,revision,gap,deleted) VALUES(?,?,?,?)

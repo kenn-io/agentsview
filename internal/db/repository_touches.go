@@ -51,9 +51,9 @@ func markRepositoryTouchesReadOnly(refs []export.ProjectReference) []export.Proj
 	return marked
 }
 
-// repositoryTouchOrderSQL keeps first-touch order consistent across exports.
+// RepositoryTouchOrderSQL keeps first-touch order consistent across exports.
 // Both callers join messages as m; the tool-call alias is supplied by the caller.
-func repositoryTouchOrderSQL(callAlias string) string {
+func RepositoryTouchOrderSQL(callAlias string) string {
 	return callAlias + ".session_id,m.ordinal,COALESCE(" + callAlias + ".call_index,0)," + callAlias + ".id"
 }
 
@@ -79,9 +79,9 @@ func DecodeRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	return refs, nil
 }
 
-// decodeArtifactRepositoryTouches removes local root keys from remote references
+// DecodeArtifactRepositoryTouches removes local root keys from remote references
 // and withholds the rest of their local evidence.
-func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, error) {
+func DecodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, error) {
 	refs, err := DecodeRepositoryTouches(raw)
 	for i := range refs {
 		refs[i].PathExact = false
@@ -95,7 +95,7 @@ func decodeArtifactRepositoryTouches(raw string) ([]export.ProjectReference, err
 }
 
 func (db *DB) RepositoryTouchScope(ctx context.Context) (export.IdentityScope, error) {
-	return loadExportArchiveScope(ctx, db.Reader())
+	return LoadExportArchiveScope(ctx, db.Reader())
 }
 
 // LoadCodexForkRepositoryTouches restores evidence only for retained fork history.
@@ -424,7 +424,7 @@ func copyUsageRepositoryTouchRows(ctx context.Context, tx *sql.Tx) error {
 	if len(calls) == 0 {
 		return removeUsageRebuildTouches(ctx, tx)
 	}
-	scope, err := loadExportArchiveScope(ctx, tx)
+	scope, err := LoadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -602,7 +602,7 @@ func copyUsageTouchesToFullRows(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	scope, err := loadExportArchiveScope(ctx, tx)
+	scope, err := LoadExportArchiveScope(ctx, tx)
 	if err != nil {
 		return err
 	}

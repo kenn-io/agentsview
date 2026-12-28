@@ -36,7 +36,7 @@ func TestUsageCacheUpgradeRechecksTrashedSessions(t *testing.T) {
 	require.NoError(t, database.Close())
 
 	// Version 25 could claim the deletion revision while retaining both installs.
-	old := usageCacheGenerationPath(path, 25, id)
+	old := UsageCacheGenerationPath(path, 25, id)
 	require.NoError(t, os.Rename(cache.path, old))
 	raw := openRawUsageCacheTestDB(t, old)
 	_, err = raw.ExecContext(ctx, `UPDATE usage_cache_metadata SET value='25' WHERE key='format_version';
@@ -65,7 +65,7 @@ func TestUsageCacheUpgradePreservesWarmFacts(t *testing.T) {
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	cache, err := database.usageCache.Generation(t.Context(), id)
+	cache, err := database.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	var extracted []usageSourceVersion
 	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
@@ -79,18 +79,18 @@ func TestUsageCacheUpgradePreservesWarmFacts(t *testing.T) {
 	assertUsageMatchesFresh(t, fresh, database)
 	assert.Empty(t, extracted)
 	assert.Zero(t, installed)
-	assert.Equal(t, facts, usageSpoolFactValues(t, cache.db, factsQuery))
-	assert.Equal(t, revisions, usageSpoolFactValues(t, cache.db, revisionsQuery))
-	probe := probeUsageCache(t.Context(), cache.path)
+	assert.Equal(t, facts, usageSpoolFactValues(t, cache.DB, factsQuery))
+	assert.Equal(t, revisions, usageSpoolFactValues(t, cache.DB, revisionsQuery))
+	probe := ProbeUsageCache(t.Context(), cache.path)
 	require.NoError(t, probe.Err)
 	assert.True(t, probe.Compatible)
 	var vacuum int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `PRAGMA auto_vacuum`).Scan(&vacuum))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `PRAGMA auto_vacuum`).Scan(&vacuum))
 	assert.Equal(t, 2, vacuum)
 	assert.NoFileExists(t, old)
-	freshCache, err := fresh.usageCache.Generation(t.Context(), id)
+	freshCache, err := fresh.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
-	assertUsageCacheSchema(t, freshCache.db, cache.db)
+	assertUsageCacheSchema(t, freshCache.DB, cache.DB)
 	for _, db := range []*DB{database, fresh} {
 		require.NoError(t, db.InsertMessages(t.Context(), []Message{{SessionID: "one", Ordinal: 1, Role: "assistant", Timestamp: "2026-08-10T23:40:00Z", Model: "journal-model", TokenUsage: []byte(`{"input_tokens":50}`)}}))
 		require.NoError(t, db.SoftDeleteSession(t.Context(), "two"))
@@ -170,7 +170,7 @@ func TestUsageCacheUpgradeRejectsInvalidCandidate(t *testing.T) {
 			assert.False(t, seeded)
 			if variant == "cancelled" {
 				require.ErrorIs(t, err, context.Canceled)
-				_, _, err = publishUsageCache(ctx, archive, usageCacheGenerationPath(archive, usageCacheFormatVersion, id), id)
+				_, _, err = publishUsageCache(ctx, archive, UsageCacheGenerationPath(archive, UsageCacheFormatVersion, id), id)
 				require.ErrorIs(t, err, context.Canceled)
 				candidates, err := filepath.Glob(filepath.Join(filepath.Dir(archive), ".usage-cache-init-*"))
 				require.NoError(t, err)
@@ -182,7 +182,7 @@ func TestUsageCacheUpgradeRejectsInvalidCandidate(t *testing.T) {
 				opened, err := manager.Generation(t.Context(), id)
 				require.NoError(t, err)
 				assert.False(t, opened.temporary)
-				assert.True(t, probeUsageCache(t.Context(), opened.path).Compatible)
+				assert.True(t, ProbeUsageCache(t.Context(), opened.path).Compatible)
 			}
 		})
 	}
@@ -212,10 +212,10 @@ func copyUsageFixtureNamed(t *testing.T, format int, prefix string) (string, str
 	archive := filepath.Join(dir, "archive.db")
 	cache := filepath.Join(dir, "cache.db")
 	db := openRawUsageCacheTestDB(t, cache)
-	id := readUsageCacheMetadata(t, db)[usageCacheMetadataSourceDatabaseID]
+	id := readUsageCacheMetadata(t, db)[UsageCacheMetadataSourceDatabaseID]
 	require.NotEmpty(t, id)
 	require.NoError(t, db.Close())
-	old := usageCacheGenerationPath(archive, format, id)
+	old := UsageCacheGenerationPath(archive, format, id)
 	require.NoError(t, os.Rename(cache, old))
 	return archive, old, id
 }
@@ -231,31 +231,31 @@ func TestUsageCacheUpgradeSkipsCorruptNewer(t *testing.T) {
 
 	_, old23, _ := copyUsageFixture(t, 23)
 	newer := openRawUsageCacheTestDB(t, old23)
-	_, err := newer.ExecContext(t.Context(), `UPDATE usage_cache_metadata SET value = ? WHERE key = ?`, id, usageCacheMetadataSourceDatabaseID)
+	_, err := newer.ExecContext(t.Context(), `UPDATE usage_cache_metadata SET value = ? WHERE key = ?`, id, UsageCacheMetadataSourceDatabaseID)
 	require.NoError(t, err)
 	var root, pageSize int64
 	require.NoError(t, newer.QueryRowContext(t.Context(), `SELECT rootpage FROM sqlite_schema WHERE name='usage_facts'`).Scan(&root))
 	require.NoError(t, newer.QueryRowContext(t.Context(), `PRAGMA page_size`).Scan(&pageSize))
 	require.NoError(t, newer.Close())
-	newerPath := usageCacheGenerationPath(archive, 23, id)
+	newerPath := UsageCacheGenerationPath(archive, 23, id)
 	require.NoError(t, os.Rename(old23, newerPath))
 	file, err := os.OpenFile(newerPath, os.O_WRONLY, 0)
 	require.NoError(t, err)
 	_, err = file.WriteAt([]byte{0xff, 0xff, 0xff, 0xff}, (root-1)*pageSize)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
-	probe := probeUsageCache(t.Context(), newerPath)
+	probe := ProbeUsageCache(t.Context(), newerPath)
 	require.NoError(t, probe.Err)
 	require.True(t, probe.Recognized)
 
 	database, err := Open(t.Context(), archive)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	cache, err := database.usageCache.Generation(t.Context(), id)
+	cache, err := database.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	assert.False(t, cache.temporary)
 	var got int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_facts`).Scan(&got))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_facts`).Scan(&got))
 	assert.Equal(t, facts, got)
 	var extracted []usageSourceVersion
 	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted = append(extracted, versions...) }
@@ -275,15 +275,15 @@ func TestUsageCacheUpgradeReleasedFacts(t *testing.T) {
 	database, err := Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, database.Close()) })
-	cache, err := database.usageCache.Generation(t.Context(), id)
+	cache, err := database.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	var got int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_facts`).Scan(&got))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_facts`).Scan(&got))
 	assert.Equal(t, facts, got)
 	var zones int
-	require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_rollup_timezones`).Scan(&zones))
+	require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM usage_rollup_timezones`).Scan(&zones))
 	assert.Zero(t, zones)
-	assert.Empty(t, readUsageCacheMetadata(t, cache.db)[usageCacheMetadataBackfillCompletedAt])
+	assert.Empty(t, readUsageCacheMetadata(t, cache.DB)[usageCacheMetadataBackfillCompletedAt])
 	var extracted []string
 	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
 		for _, version := range versions {
@@ -303,9 +303,9 @@ func TestUsageCacheUpgradeReleasedFacts(t *testing.T) {
 	assert.Equal(t, 100, result.Totals.OutputTokens)
 	assert.EqualValues(t, 300, result.Totals.TotalCost.Microdollars)
 	assert.Empty(t, extracted)
-	freshCache, err := fresh.usageCache.Generation(t.Context(), id)
+	freshCache, err := fresh.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
-	assertUsageCacheSchema(t, freshCache.db, cache.db)
+	assertUsageCacheSchema(t, freshCache.DB, cache.DB)
 }
 
 func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
@@ -317,7 +317,7 @@ func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
 				_, err := db.ExecContext(t.Context(), `DROP INDEX usage_facts_claude_identity; `+usageCacheClaudeIdentityIndexSQL+` UPDATE usage_cache_metadata SET value='22' WHERE key='format_version'`)
 				require.NoError(t, err)
 				require.NoError(t, db.Close())
-				require.NoError(t, os.Rename(old, usageCacheGenerationPath(path, 22, id)))
+				require.NoError(t, os.Rename(old, UsageCacheGenerationPath(path, 22, id)))
 			}
 			freshPath, freshOld, _ := copyUsageFixtureNamed(t, 21, "costs-")
 			require.NoError(t, os.Remove(freshOld))
@@ -340,7 +340,7 @@ func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
 					require.NoError(t, db.ReplaceSessionMessages(t.Context(), message.SessionID, []Message{message}))
 				}
 			}
-			cache, err := database.usageCache.Generation(t.Context(), id)
+			cache, err := database.UsageCache.Generation(t.Context(), id)
 			require.NoError(t, err)
 			var extracted []string
 			cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) {
@@ -351,7 +351,7 @@ func TestUsageCacheUpgradeRecordedCosts(t *testing.T) {
 			got := assertUsageMatchesFresh(t, fresh, database)
 			assert.EqualValues(t, 19201, got.Totals.TotalCost.Microdollars)
 			assert.ElementsMatch(t, []string{"recorded-event", "exact-event", "recorded-message", "unpriced-message"}, extracted)
-			rows := usageSpoolFactValues(t, cache.db, `SELECT 0, s.session_id, f.cost_status FROM usage_facts f JOIN usage_cached_sessions s ON s.id=f.cached_session_id WHERE s.session_id IN ('recorded-event', 'exact-event', 'recorded-message', 'unpriced-message') ORDER BY s.session_id`)
+			rows := usageSpoolFactValues(t, cache.DB, `SELECT 0, s.session_id, f.cost_status FROM usage_facts f JOIN usage_cached_sessions s ON s.id=f.cached_session_id WHERE s.session_id IN ('recorded-event', 'exact-event', 'recorded-message', 'unpriced-message') ORDER BY s.session_id`)
 			assert.Equal(t, [][]any{{"exact-event", "exact"}, {"recorded-event", "recorded"}, {"recorded-message", "recorded"}, {"unpriced-message", "recorded"}}, rows)
 		})
 	}
@@ -390,7 +390,7 @@ func TestUsableCopiedUsageCache(t *testing.T) {
 			id, err := database.GetDatabaseID(t.Context())
 			require.NoError(t, err)
 			require.NoError(t, database.Close())
-			cachePath := usageCacheGenerationPath(archivePath, usageCacheFormatVersion, id)
+			cachePath := UsageCacheGenerationPath(archivePath, UsageCacheFormatVersion, id)
 			if kind == "unrelated" {
 				require.NoError(t, os.Remove(cachePath))
 			}
@@ -425,8 +425,8 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	require.NoError(t, err)
 	require.NoError(t, database.Close())
 
-	v25Path := usageCacheGenerationPath(archivePath, usageCacheFormatVersion, id)
-	v24Path := usageCacheGenerationPath(archivePath, 24, id)
+	v25Path := UsageCacheGenerationPath(archivePath, UsageCacheFormatVersion, id)
+	v24Path := UsageCacheGenerationPath(archivePath, 24, id)
 	require.NoError(t, os.Rename(v25Path, v24Path))
 	raw := openRawUsageCacheTestDB(t, v24Path)
 	_, err = raw.ExecContext(t.Context(), `DROP INDEX usage_rollup_installs_authoritative; DROP INDEX cursor_usage_facts_timestamp; UPDATE usage_cache_metadata SET value='24' WHERE key='format_version'`)
@@ -436,7 +436,7 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	reopened, err := Open(t.Context(), archivePath)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
-	cache, err := reopened.usageCache.Generation(t.Context(), id)
+	cache, err := reopened.UsageCache.Generation(t.Context(), id)
 	require.NoError(t, err)
 	var extracted int
 	cache.fill.observer.beforeExtract = func(versions []usageSourceVersion) { extracted += len(versions) }
@@ -450,7 +450,7 @@ func TestUsageCacheUpgradeV24ToV25AddsAuthoritativeIndexWithoutRebuild(t *testin
 	assert.Zero(t, installed, "v24 -> v25 upgrade must not rebuild rollups")
 	for _, idx := range []string{"usage_rollup_installs_authoritative", "cursor_usage_facts_timestamp"} {
 		var hasIndex bool
-		require.NoError(t, cache.db.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?)`, idx).Scan(&hasIndex))
+		require.NoError(t, cache.DB.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='index' AND name=?)`, idx).Scan(&hasIndex))
 		assert.True(t, hasIndex, "expected upgraded index %s", idx)
 	}
 }

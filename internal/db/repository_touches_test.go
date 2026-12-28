@@ -23,7 +23,7 @@ func TestArtifactRepositoryTouchesWithholdExactPath(t *testing.T) {
 	refs[0].PathExact = true
 	raw, err := json.Marshal(refs)
 	require.NoError(t, err)
-	shared, err := decodeArtifactRepositoryTouches(string(raw))
+	shared, err := DecodeArtifactRepositoryTouches(string(raw))
 	require.NoError(t, err)
 	require.Len(t, shared, 1)
 	assert.False(t, shared[0].PathExact)

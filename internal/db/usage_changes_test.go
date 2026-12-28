@@ -440,7 +440,7 @@ func TestUsageChangeJournalPersistsForOtherWriters(t *testing.T) {
 	insertSession(t, d, "external", "project-a")
 	before, err := d.UsageChangeRevision(ctx)
 	require.NoError(t, err)
-	other, err := sql.Open("sqlite3", makeDSN(d.Path(), false))
+	other, err := sql.Open("sqlite3", MakeDSN(d.Path(), false))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, other.Close()) })
 	_, err = other.ExecContext(ctx, `UPDATE sessions SET machine = 'machine-b' WHERE id = 'external'`)
@@ -476,7 +476,7 @@ func TestUsageChangeJournalUpgradeJournalsExistingSessions(t *testing.T) {
 	insertSession(t, d, "existing", "project-a")
 	path := d.Path()
 	require.NoError(t, d.Close())
-	old, err := sql.Open("sqlite3", makeDSN(path, false))
+	old, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, old.Close()) })
 	_, err = old.ExecContext(ctx, usageChangeJournalTriggerDropsSQL+`
@@ -515,7 +515,7 @@ func TestUsageChangeJournalSurvivesCanceledMigration(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
 	insertSession(t, d, "external", "project-a")
-	other, err := sql.Open("sqlite3", makeDSN(d.Path(), false))
+	other, err := sql.Open("sqlite3", MakeDSN(d.Path(), false))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, other.Close()) })
 	// Recreate an older schema so cancellation occurs during a column migration.

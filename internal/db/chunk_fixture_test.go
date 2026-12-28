@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const chunkedAnalyticsFixtureSessionCount = maxSQLVars + 1
+const chunkedAnalyticsFixtureSessionCount = MaxSQLVars + 1
 
 var (
 	chunkedAnalyticsOnce sync.Once

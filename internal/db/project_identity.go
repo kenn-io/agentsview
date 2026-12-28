@@ -17,8 +17,8 @@ import (
 )
 
 const (
-	archiveMetadataDatabaseIDKey              = "database_id"
-	archiveMetadataArchiveIDKey               = "archive_id"
+	ArchiveMetadataDatabaseIDKey              = "database_id"
+	ArchiveMetadataArchiveIDKey               = "archive_id"
 	archiveMetadataArchiveSaltKey             = "archive_salt"
 	archiveMetadataProjectIdentityRevisionKey = "project_identity_publication_revision"
 )
@@ -334,7 +334,7 @@ func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) er
 		SELECT key, value, created_at, updated_at
 		FROM identity_source.archive_metadata
 		WHERE key IN (?, ?, ?)`,
-		archiveMetadataArchiveIDKey, archiveMetadataArchiveSaltKey, conversationExportInitializedKey,
+		ArchiveMetadataArchiveIDKey, archiveMetadataArchiveSaltKey, conversationExportInitializedKey,
 	)
 	if err != nil {
 		return fmt.Errorf("reading archive identity source: %w", err)
@@ -356,7 +356,7 @@ func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) er
 	if err := rows.Close(); err != nil {
 		return fmt.Errorf("closing archive identity source rows: %w", err)
 	}
-	if strings.TrimSpace(metadata[archiveMetadataArchiveIDKey].value) == "" {
+	if strings.TrimSpace(metadata[ArchiveMetadataArchiveIDKey].value) == "" {
 		return ErrArchiveIDMissing
 	}
 	if _, err := validateArchiveSalt(
@@ -371,7 +371,7 @@ func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) er
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, key := range []string{
-		archiveMetadataArchiveIDKey,
+		ArchiveMetadataArchiveIDKey,
 		archiveMetadataArchiveSaltKey,
 		conversationExportInitializedKey,
 	} {
@@ -396,7 +396,7 @@ func (db *DB) CopyArchiveIdentityFrom(ctx context.Context, sourcePath string) er
 	}
 
 	for _, key := range []string{
-		archiveMetadataArchiveIDKey,
+		ArchiveMetadataArchiveIDKey,
 		archiveMetadataArchiveSaltKey,
 	} {
 		var persisted string
@@ -453,7 +453,7 @@ func databaseIDAndUsagePricingRevisionFrom(ctx context.Context, conn interface {
 	err := conn.QueryRowContext(ctx, `SELECT
 		COALESCE((SELECT value FROM archive_metadata WHERE key = ?), ''),
 		COALESCE((SELECT CAST(value AS INTEGER) FROM archive_metadata WHERE key = ?), 0)`,
-		archiveMetadataDatabaseIDKey, archiveMetadataUsagePricingRevisionKey,
+		ArchiveMetadataDatabaseIDKey, archiveMetadataUsagePricingRevisionKey,
 	).Scan(&id, &pricingRevision)
 	if err != nil {
 		return "", 0, fmt.Errorf("reading database id: %w", err)
@@ -482,7 +482,7 @@ func (db *DB) GetOrCreateDatabaseID(ctx context.Context) (string, error) {
 
 	err = db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	).Scan(&id)
 	if err == nil && strings.TrimSpace(id) != "" {
 		return id, nil
@@ -501,14 +501,14 @@ func (db *DB) GetOrCreateDatabaseID(ctx context.Context) (string, error) {
 			value = excluded.value,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE trim(archive_metadata.value) = ''`,
-		archiveMetadataDatabaseIDKey, id,
+		ArchiveMetadataDatabaseIDKey, id,
 	); err != nil {
 		return "", fmt.Errorf("creating database id: %w", err)
 	}
 	var persisted string
 	if err := db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataDatabaseIDKey,
+		ArchiveMetadataDatabaseIDKey,
 	).Scan(&persisted); err != nil {
 		return "", fmt.Errorf("rereading database id: %w", err)
 	}
@@ -522,7 +522,7 @@ func (db *DB) GetArchiveID(ctx context.Context) (string, error) {
 	var id string
 	err := db.Reader().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataArchiveIDKey,
+		ArchiveMetadataArchiveIDKey,
 	).Scan(&id)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -557,7 +557,7 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 
 	err = db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataArchiveIDKey,
+		ArchiveMetadataArchiveIDKey,
 	).Scan(&id)
 	if err == nil && strings.TrimSpace(id) != "" {
 		return id, nil
@@ -576,14 +576,14 @@ func (db *DB) GetOrCreateArchiveID(ctx context.Context) (string, error) {
 			value = excluded.value,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		WHERE trim(archive_metadata.value) = ''`,
-		archiveMetadataArchiveIDKey, id,
+		ArchiveMetadataArchiveIDKey, id,
 	); err != nil {
 		return "", fmt.Errorf("creating archive id: %w", err)
 	}
 	var persisted string
 	if err := db.Writer().QueryRowContext(ctx,
 		`SELECT value FROM archive_metadata WHERE key = ?`,
-		archiveMetadataArchiveIDKey,
+		ArchiveMetadataArchiveIDKey,
 	).Scan(&persisted); err != nil {
 		return "", fmt.Errorf("rereading archive id: %w", err)
 	}
@@ -674,7 +674,7 @@ func (db *DB) SetDatabaseIDForTest(ctx context.Context, id string) error {
 		ON CONFLICT(key) DO UPDATE SET
 			value = excluded.value,
 			updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
-		archiveMetadataDatabaseIDKey, id,
+		ArchiveMetadataDatabaseIDKey, id,
 	)
 	if err != nil {
 		return fmt.Errorf("setting database id: %w", err)
@@ -697,7 +697,7 @@ func (db *DB) SetArchiveIdentityForTest(ctx context.Context, id, salt string) er
 	db.Mu.Lock()
 	defer db.Mu.Unlock()
 	for key, value := range map[string]string{
-		archiveMetadataArchiveIDKey: id, archiveMetadataArchiveSaltKey: salt,
+		ArchiveMetadataArchiveIDKey: id, archiveMetadataArchiveSaltKey: salt,
 	} {
 		if _, err := db.Writer().ExecContext(ctx, `
 			INSERT INTO archive_metadata (key, value)
@@ -875,12 +875,12 @@ func (db *DB) upsertSessionWithProjectIdentity(ctx context.Context,
 	if err != nil {
 		return sessionUpsertResult{}, err
 	}
-	if result.structuredPRLinksChanged && !db.usageOnlyStorage() {
+	if result.structuredPRLinksChanged && !db.UsageOnlyStorage() {
 		if err := refreshSessionPromptPRLinksTx(ctx, tx, s.ID); err != nil {
 			return result, err
 		}
 	}
-	if db.usageOnlyStorage() {
+	if db.UsageOnlyStorage() {
 		if err := settleUsageOnlySessionTx(tx, s.ID); err != nil {
 			return sessionUpsertResult{}, err
 		}
@@ -2011,7 +2011,7 @@ func scrubProjectIdentityGitRemoteCredentialsTx(
 // observations for the given raw project labels, or every stored
 // observation when labels is nil. Rows are ordered by (project, machine,
 // root_path, git_remote). Label lists of any size are supported: labels
-// are sorted, deduplicated, and split into maxSQLVars-sized chunks so the
+// are sorted, deduplicated, and split into MaxSQLVars-sized chunks so the
 // IN list never exceeds SQLite's bind-variable limit. Because project is
 // the leading ORDER BY key, the chunks partition the sorted label list
 // into disjoint ranges, and SQLite's default BINARY collation matches
@@ -2021,12 +2021,12 @@ func (db *DB) ListProjectIdentityObservations(
 	ctx context.Context,
 	labels []string,
 ) ([]export.ProjectIdentityObservation, error) {
-	return db.listProjectIdentityObservationsFrom(ctx, db.Reader(), labels)
+	return db.ListProjectIdentityObservationsFrom(ctx, db.Reader(), labels)
 }
 
-func (db *DB) listProjectIdentityObservationsFrom(
+func (db *DB) ListProjectIdentityObservationsFrom(
 	ctx context.Context,
-	q sessionExportQuerier,
+	q SessionExportQuerier,
 	labels []string,
 ) ([]export.ProjectIdentityObservation, error) {
 	if ctx == nil {
@@ -2061,7 +2061,7 @@ func (db *DB) listProjectIdentityObservationsFrom(
 // within SQLite's bind-variable budget.
 func listProjectIdentityObservationsChunk(
 	ctx context.Context,
-	q sessionExportQuerier,
+	q SessionExportQuerier,
 	labels []string,
 ) ([]export.ProjectIdentityObservation, error) {
 	query := `SELECT source_archive_id, source_archive_salt,
@@ -2144,21 +2144,21 @@ func (db *DB) ListSessionProjectIdentitySnapshotsByID(
 	return db.listSessionProjectIdentitySnapshots(ctx, sessionIDs)
 }
 
-type exportArchiveIdentity struct {
-	databaseID string
-	scope      export.IdentityScope
+type ExportArchiveIdentity struct {
+	DatabaseID string
+	Scope      export.IdentityScope
 }
 
-func loadExportArchiveScope(
-	ctx context.Context, q sessionExportQuerier,
+func LoadExportArchiveScope(
+	ctx context.Context, q SessionExportQuerier,
 ) (export.IdentityScope, error) {
-	archiveID, err := sessionExportMetadataValue(
-		ctx, q, archiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id",
+	archiveID, err := SessionExportMetadataValue(
+		ctx, q, ArchiveMetadataArchiveIDKey, ErrArchiveIDMissing, "archive id",
 	)
 	if err != nil {
 		return export.IdentityScope{}, err
 	}
-	archiveSalt, err := sessionExportMetadataValue(
+	archiveSalt, err := SessionExportMetadataValue(
 		ctx, q, archiveMetadataArchiveSaltKey, ErrArchiveSaltMissing, "archive salt",
 	)
 	if err != nil {
@@ -2171,23 +2171,23 @@ func loadExportArchiveScope(
 	return export.IdentityScope{ArchiveID: archiveID, ArchiveSalt: archiveSalt}, nil
 }
 
-func loadExportArchiveIdentity(
-	ctx context.Context, q sessionExportQuerier,
-) (exportArchiveIdentity, error) {
-	databaseID, err := sessionExportMetadataValue(
-		ctx, q, archiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id",
+func LoadExportArchiveIdentity(
+	ctx context.Context, q SessionExportQuerier,
+) (ExportArchiveIdentity, error) {
+	databaseID, err := SessionExportMetadataValue(
+		ctx, q, ArchiveMetadataDatabaseIDKey, ErrDatabaseIDMissing, "database id",
 	)
 	if err != nil {
-		return exportArchiveIdentity{}, err
+		return ExportArchiveIdentity{}, err
 	}
-	scope, err := loadExportArchiveScope(ctx, q)
+	scope, err := LoadExportArchiveScope(ctx, q)
 	if err != nil {
-		return exportArchiveIdentity{}, err
+		return ExportArchiveIdentity{}, err
 	}
-	return exportArchiveIdentity{databaseID: databaseID, scope: scope}, nil
+	return ExportArchiveIdentity{DatabaseID: databaseID, Scope: scope}, nil
 }
 
-func resolveExportProjectRef(
+func ResolveExportProjectRef(
 	obs export.ProjectIdentityObservation,
 	scope export.IdentityScope,
 	memo map[export.ProjectIdentityObservation]export.ProjectReference,
@@ -2206,36 +2206,36 @@ func resolveExportProjectRef(
 	return ref
 }
 
-// loadExportProjectReferences loads session_project_identity_snapshots in
+// LoadExportProjectReferences loads session_project_identity_snapshots in
 // bounded chunks using only the columns needed by ResolveProjectReferenceFromObservation
 // and resolves each row through memo. Sessions without a snapshot are omitted.
-func loadExportProjectReferences(
+func LoadExportProjectReferences(
 	ctx context.Context,
-	q sessionExportQuerier,
+	q SessionExportQuerier,
 	sessionIDs []string,
 	scope export.IdentityScope,
 	memo map[export.ProjectIdentityObservation]export.ProjectReference,
 ) (map[string]export.ProjectReference, error) {
-	loaded, err := loadExportProjectReferencesWithDetails(ctx, q, sessionIDs, scope, memo, false)
-	return loaded.references, err
+	loaded, err := LoadExportProjectReferencesWithDetails(ctx, q, sessionIDs, scope, memo, false)
+	return loaded.References, err
 }
 
 type exportProjectReferences struct {
-	references   map[string]export.ProjectReference
-	observations map[string]export.ProjectIdentityObservation
+	References   map[string]export.ProjectReference
+	Observations map[string]export.ProjectIdentityObservation
 }
 
-func loadExportProjectReferencesWithDetails(
+func LoadExportProjectReferencesWithDetails(
 	ctx context.Context,
-	q sessionExportQuerier,
+	q SessionExportQuerier,
 	sessionIDs []string,
 	scope export.IdentityScope,
 	memo map[export.ProjectIdentityObservation]export.ProjectReference,
 	includeObservations bool,
 ) (exportProjectReferences, error) {
-	out := exportProjectReferences{references: make(map[string]export.ProjectReference, len(sessionIDs))}
+	out := exportProjectReferences{References: make(map[string]export.ProjectReference, len(sessionIDs))}
 	if includeObservations {
-		out.observations = make(map[string]export.ProjectIdentityObservation, len(sessionIDs))
+		out.Observations = make(map[string]export.ProjectIdentityObservation, len(sessionIDs))
 	}
 	if len(sessionIDs) == 0 {
 		return out, nil
@@ -2270,16 +2270,16 @@ func loadExportProjectReferencesWithDetails(
 			}
 			var withheld bool
 			if !pathExact {
-				full := resolveExportProjectRef(obs, scope, memo)
+				full := ResolveExportProjectRef(obs, scope, memo)
 				withheld = full.Resolution == export.ProjectResolutionResolved && full.Identity != nil
 				obs.RootPath, obs.RepositoryPath, obs.WorktreeRootPath = "", "", ""
 			}
 			if includeObservations {
-				out.observations[obs.SessionID] = obs
+				out.Observations[obs.SessionID] = obs
 			}
-			ref := resolveExportProjectRef(obs, scope, memo)
+			ref := ResolveExportProjectRef(obs, scope, memo)
 			ref.PathWithheld = withheld
-			out.references[obs.SessionID] = ref
+			out.References[obs.SessionID] = ref
 		}
 		if err := rows.Err(); err != nil {
 			return fmt.Errorf("iterating session project identity snapshots: %w", err)
@@ -2291,7 +2291,7 @@ func loadExportProjectReferencesWithDetails(
 
 func (db *DB) listSessionProjectIdentitySnapshotsFrom(
 	ctx context.Context,
-	q sessionExportQuerier,
+	q SessionExportQuerier,
 	sessionIDs []string,
 ) (map[string]export.ProjectIdentityObservation, error) {
 	out := make(map[string]export.ProjectIdentityObservation, len(sessionIDs))
@@ -2490,7 +2490,7 @@ func (db *DB) ListPublishableSessionProjectIdentitySnapshots(
 	if sessionIDs == nil {
 		return query(nil)
 	}
-	chunkSize := max(maxSQLVars-len(projects)-len(excludeProjects), 1)
+	chunkSize := max(MaxSQLVars-len(projects)-len(excludeProjects), 1)
 	var out []export.ProjectIdentityObservation
 	err := QueryChunkedSize(sessionIDs, chunkSize, func(ids []string) error {
 		rows, err := query(ids)

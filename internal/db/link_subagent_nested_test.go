@@ -1090,8 +1090,8 @@ func TestLinkSubagentSessionsForSessionsChunksLargeBatches(t *testing.T) {
 
 	// Front-load enough filler ids that the real spawner lands in a later
 	// chunk.
-	ids := make([]string, 0, maxSQLVars+1)
-	for i := range maxSQLVars {
+	ids := make([]string, 0, MaxSQLVars+1)
+	for i := range MaxSQLVars {
 		ids = append(ids, "no-such-session-"+strconv.Itoa(i))
 	}
 	ids = append(ids, "spawner")
@@ -1121,7 +1121,7 @@ func TestParentRepairCountsExcludeRolledBackChunks(t *testing.T) {
 				insertMessages(t, d, edge)
 			}
 			ids := []string{"a-child"}
-			for i := range maxSQLVars {
+			for i := range MaxSQLVars {
 				ids = append(ids, "m-empty-"+strconv.Itoa(i))
 			}
 			ids = append(ids, "z-child")

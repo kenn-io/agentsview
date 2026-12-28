@@ -407,7 +407,7 @@ func TestArtifactExportQueueRejectionColumnMigration(t *testing.T) {
 	require.Len(t, claims, 1)
 	require.NoError(t, database.Close())
 
-	conn, err := sql.Open("sqlite3", makeDSN(path, false))
+	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	_, err = conn.ExecContext(t.Context(), artifactSessionQueueTriggerDropsSQL)
 	require.NoError(t, err)
@@ -2177,7 +2177,7 @@ func TestReplaceSessionUsageEventsEnqueuesArtifactExport(t *testing.T) {
 func TestArtifactSessionTriggersSurviveLegacySchemaMigration(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "legacy-artifact.db")
-	conn, err := sql.Open("sqlite3", makeDSN(path, false))
+	conn, err := sql.Open("sqlite3", MakeDSN(path, false))
 	require.NoError(t, err)
 	conn.SetMaxOpenConns(1)
 	_, err = conn.ExecContext(t.Context(), preParentLegacySchema)

@@ -22,7 +22,7 @@ func seedUpgradedUsageCache(ctx context.Context, archivePath, candidate, databas
 		return false, err
 	}
 	for version := usageCacheUpgradeTo - 1; version >= usageCacheUpgradeFrom; version-- {
-		path := usageCacheGenerationPath(archivePath, version, databaseID)
+		path := UsageCacheGenerationPath(archivePath, version, databaseID)
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			continue
 		} else if err != nil {
@@ -47,12 +47,12 @@ func seedUpgradedUsageCache(ctx context.Context, archivePath, candidate, databas
 }
 
 func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID, oldPath string, from int) (bool, error) {
-	lease, err := acquireUsageCacheLease(oldPath)
+	lease, err := AcquireUsageCacheLease(oldPath)
 	if err != nil {
 		return false, err
 	}
 	defer lease.Close()
-	probe := probeUsageCache(ctx, oldPath)
+	probe := ProbeUsageCache(ctx, oldPath)
 	if probe.Err != nil {
 		if unusableUsageCache(probe.Err, false) {
 			log.Printf("warning: rebuilding unusable usage cache: %v", probe.Err)
@@ -64,7 +64,7 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 		log.Printf("warning: rebuilding incompatible usage cache %s", oldPath)
 		return false, nil
 	}
-	source, err := sql.Open("sqlite3", makeDSN(oldPath, true))
+	source, err := sql.Open("sqlite3", MakeDSN(oldPath, true))
 	if err != nil {
 		return false, err
 	}
@@ -91,7 +91,7 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 	}
 	defer conn.Close()
 	if from <= 22 {
-		if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_archive`, makeDSN(archivePath, true)); err != nil {
+		if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS usage_archive`, MakeDSN(archivePath, true)); err != nil {
 			return false, fmt.Errorf("opening archive for cache upgrade: %w", err)
 		}
 	}
@@ -157,7 +157,7 @@ func seedUsageCacheFrom(ctx context.Context, archivePath, candidate, databaseID,
 	if err := db.Close(); err != nil {
 		return false, err
 	}
-	upgraded := probeUsageCache(ctx, candidate)
+	upgraded := ProbeUsageCache(ctx, candidate)
 	if upgraded.Err != nil {
 		return false, upgraded.Err
 	}
