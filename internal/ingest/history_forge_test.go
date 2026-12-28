@@ -409,3 +409,18 @@ func TestReconcileProviderHistoryForgeUsageOnlyMixedSummaries(t *testing.T) {
 		}
 	})
 }
+
+func TestReconcileProviderHistoryForgeKeepsReportedTotals(t *testing.T) {
+	t.Parallel()
+	// Forge reports session totals even when no message has usage.
+	result, err := ingest.ReconcileProviderHistory(t.Context(), ingest.Candidate{
+		Session: db.Session{ID: "forge:one", Agent: "forge", TotalOutputTokens: 42, HasTotalOutputTokens: true, PeakContextTokens: 7, HasPeakContextTokens: true},
+		Messages: []db.Message{
+			{Role: "user", Content: "p1"}, {Role: "system", Content: "s1", IsSystem: true, IsCompactBoundary: true}, {Role: "assistant", Content: "a2"},
+		},
+		Parsed: parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentForge}},
+	}, &ingest.PriorSession{Messages: []db.Message{{Role: "user", Content: "p1"}, {Role: "assistant", Content: "a1"}}}, ingest.ContentOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, 42, result.Candidate.Session.TotalOutputTokens)
+	assert.Equal(t, 7, result.Candidate.Session.PeakContextTokens)
+}

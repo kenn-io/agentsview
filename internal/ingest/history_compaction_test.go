@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -40,11 +41,11 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 				for step := range 24 {
 					switch n := random.IntN(10); {
 					case n < 5: // A turn. Some prompts and replies repeat.
-						prompt, answer := fmt.Sprintf("p%d", step), fmt.Sprintf("a%d", step)
+						prompt, answer := fmt.Sprintf("prompt %d.", step), fmt.Sprintf("reply %d.", step)
 						if random.IntN(3) == 0 {
 							prompt = "continue"
-						} else if summaries > 0 && random.IntN(6) == 0 {
-							prompt = "summary 1"
+						} else if at := slices.IndexFunc(source, func(m db.Message) bool { return m.IsCompactBoundary }); at >= 0 && random.IntN(6) == 0 {
+							prompt = source[at].Content // quotes the summary
 						}
 						if random.IntN(4) == 0 {
 							answer = "Done."
@@ -75,7 +76,7 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 								Session:  db.Session{ID: "one", Agent: string(tc.agent)},
 								Messages: slices.Clone(source),
 								Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: tc.agent}},
-							}, &ingest.PriorSession{Session: db.Session{DataVersion: db.CurrentDataVersion()}, Messages: archive}, ingest.ContentOptions{ArchiveContent: policy})
+							}, &ingest.PriorSession{Messages: archive}, ingest.ContentOptions{ArchiveContent: policy})
 							require.NoError(t, err)
 							_, stored := db.ProjectSessionForStoragePolicy(result.Candidate.Session, result.Candidate.Messages, policy)
 							require.True(t, read == 0 || sameContents(archive, stored), "seed %d step %d: a second read changed the archive", seed, step)
@@ -97,7 +98,8 @@ func TestCompactedArchiveKeepsEveryTextAndToken(t *testing.T) {
 							require.False(t, m.IsCompactBoundary && m.Content == "", "seed %d step %d: blank summary", seed, step)
 						}
 						for text := range seen {
-							require.True(t, texts[text], "seed %d step %d: lost %q", seed, step, text)
+							// CodeWhale can cut the end off a prompt that it keeps.
+							require.True(t, texts[text] || texts[text+"."], "seed %d step %d: lost %q", seed, step, text)
 						}
 					}
 				}
@@ -156,6 +158,9 @@ func compactCodeWhale(random *rand.Rand, source []db.Message, text string) []db.
 	copies := slices.DeleteFunc(slices.Clone(source[:tail]), func(m db.Message) bool {
 		return m.Role != "user" || random.IntN(2) == 0
 	})
+	if len(copies) > 0 && random.IntN(2) == 0 {
+		copies[0].Content = strings.TrimSuffix(copies[0].Content, ".")
+	}
 	return slices.Concat(copies, source[tail:], []db.Message{compactionSummary(text, 0)})
 }
 

@@ -13,10 +13,6 @@ import (
 	"go.kenn.io/agentsview/internal/usagefacts"
 )
 
-// compactionSummaryDataVersion is the first data version that recognizes the
-// summaries of Forge and CodeWhale. Older archives hold them as prompts.
-const compactionSummaryDataVersion = 288
-
 // maxCodeWhaleMovedFront is how many messages CodeWhale moves to the front of
 // the copies it keeps.
 const maxCodeWhaleMovedFront = 3
@@ -58,7 +54,7 @@ func reconcileCompactedArchive(
 		})
 	}
 
-	if prior.Session.DataVersion < compactionSummaryDataVersion {
+	if !slices.ContainsFunc(archived, isCompactBoundary) {
 		archived = markPromptSummaries(archived, fresh)
 	}
 	history := newCompactionHistory(archived, fresh)
@@ -69,8 +65,8 @@ func reconcileCompactedArchive(
 	} else {
 		// Compare what the archive would store, so that a changed content
 		// policy does not make every message look new.
-		stored := compactionKeys(candidate.Session, archived, options)
-		source := compactionKeys(candidate.Session, fresh, options)
+		stored := compactionKeys(candidate.Session, archived, options, copiesInFront)
+		source := compactionKeys(candidate.Session, fresh, options, copiesInFront)
 		kept := source[last+1:]
 		if usageOnly {
 			kept = slices.DeleteFunc(slices.Clone(kept), func(key string) bool { return !strings.HasPrefix(key, assistantKey) })
@@ -122,8 +118,16 @@ func reconcileCompactedArchive(
 		return HistoryResult{}, err
 	}
 	if !copiesInFront { // CodeWhale records no usage per message.
+		reported := candidate.Session
 		if err := ApplySessionTokenTotalsFromMessagesContext(ctx, &candidate.Session, merged); err != nil {
 			return HistoryResult{}, err
+		}
+		// Forge can report totals for a session whose messages have no usage.
+		if !candidate.Session.HasTotalOutputTokens {
+			candidate.Session.TotalOutputTokens, candidate.Session.HasTotalOutputTokens = reported.TotalOutputTokens, reported.HasTotalOutputTokens
+		}
+		if !candidate.Session.HasPeakContextTokens {
+			candidate.Session.PeakContextTokens, candidate.Session.HasPeakContextTokens = reported.PeakContextTokens, reported.HasPeakContextTokens
 		}
 	}
 	return HistoryResult{Candidate: candidate, Action: HistoryMerge, PriorContributed: true}, ctx.Err()
@@ -140,9 +144,9 @@ func lastCompactBoundary(messages []db.Message) int {
 	return -1
 }
 
-// markPromptSummaries turns the prompts that hold a summary into summaries. Only
-// an archive from before they were recognized needs this. In a newer one, such a
-// prompt quotes a summary.
+// markPromptSummaries turns the prompts that hold a summary into summaries. An
+// archive from before they were recognized needs this. An archive that has a
+// summary is newer, and such a prompt in it quotes one.
 func markPromptSummaries(archived, fresh []db.Message) []db.Message {
 	archived = slices.Clone(archived)
 	next := 0
@@ -276,10 +280,11 @@ func (h *compactionHistory) firstNew(stored, source []string) int {
 	return start
 }
 
-// compactionKeys identifies each message by its role, text and tool calls. Forge
-// copies the last removed reasoning into the first reply it keeps, so reasoning
-// is left out. A usage archive has no text, so there the model and tokens count.
-func compactionKeys(session db.Session, messages []db.Message, options ContentOptions) []string {
+// compactionKeys identifies each message by its role, text and tool calls. The
+// reasoning counts for CodeWhale only, because Forge copies the last removed
+// reasoning into the first reply it keeps. A usage archive has no text, so there
+// the model and tokens count.
+func compactionKeys(session db.Session, messages []db.Message, options ContentOptions, reasoning bool) []string {
 	usageOnly := options.ArchiveContent.UsageOnly()
 	if !usageOnly {
 		_, messages = db.ProjectSessionForStoragePolicy(session, messages, options.ArchiveContent)
@@ -296,6 +301,9 @@ func compactionKeys(session db.Session, messages []db.Message, options ContentOp
 			text = fmt.Sprintf("%s %d %d %d", db.SanitizeUTF8(m.Model), usage.InputTokens, usage.OutputTokens, usage.CacheReadTokens)
 		}
 		key.WriteString(m.Role + "\x00" + strings.TrimSpace(text))
+		if reasoning && m.HasThinking {
+			key.WriteString("\x00" + db.SanitizeUTF8(m.ThinkingText))
+		}
 		for _, call := range m.ToolCalls {
 			key.WriteString("\x00" + call.ToolUseID)
 		}
@@ -336,7 +344,7 @@ func repeatedRun(segment, kept []string) int {
 func unsyncedCopies(stored []string, segment int, copies []string) int {
 	current := stored[segment:]
 	for from := range copies {
-		if from > 0 && (!strings.HasPrefix(copies[from-1], userKey) || !slices.Contains(stored, copies[from-1])) {
+		if from > 0 && !isOlderPrompt(stored, copies[from-1]) {
 			break
 		}
 		for at := range current {
@@ -367,6 +375,13 @@ func unsyncedCopies(stored []string, segment int, copies []string) int {
 		end--
 	}
 	return end
+}
+
+// isOlderPrompt reports whether the archive has a kept prompt. CodeWhale cuts the
+// oldest one that it keeps to the room that is left.
+func isOlderPrompt(stored []string, kept string) bool {
+	return strings.HasPrefix(kept, userKey) &&
+		slices.ContainsFunc(stored, func(key string) bool { return strings.HasPrefix(key, kept) })
 }
 
 // copiedToEnd returns how many copies repeat archived to its end, or 0. Messages

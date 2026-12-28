@@ -43,7 +43,6 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 
 	for _, tc := range []struct {
 		name               string
-		priorDataVersion   int
 		prior, fresh, want []db.Message
 		wantUserCount      int
 	}{
@@ -78,25 +77,37 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 			want:  []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), user("p3"), user("rules"), reply("Done."), user("p4"), reply("Done."), note("n1"), user("p5")},
 		},
 		{
-			name:             "an archived reply omitted from copies repeats at the same ordinal in older archive",
-			priorDataVersion: 285,
-			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
-			fresh:            []db.Message{user("p1"), note("n1"), user("p3"), reply("Done.")},
-			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("Done.")},
+			name:  "an archived reply omitted from copies repeats at the same ordinal in older archive",
+			prior: []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
+			fresh: []db.Message{user("p1"), note("n1"), user("p3"), reply("Done.")},
+			want:  []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("Done.")},
 		},
 		{
-			name:             "an archived reply omitted from copies repeats at the same ordinal in current archive",
-			priorDataVersion: 286,
-			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
-			fresh:            []db.Message{user("p1"), note("n1"), user("p3"), reply("Done.")},
-			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("Done.")},
+			name:  "an archived reply omitted from copies repeats at the same ordinal in current archive",
+			prior: []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
+			fresh: []db.Message{user("p1"), note("n1"), user("p3"), reply("Done.")},
+			want:  []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("Done.")},
 		},
 		{
-			name:             "an archived reply omitted from copies repeats at a later ordinal in older archive",
-			priorDataVersion: 285,
-			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
-			fresh:            []db.Message{user("p1"), note("n1"), user("p3"), reply("a3"), user("p4"), reply("Done.")},
-			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("a3"), user("p4"), reply("Done.")},
+			name:  "an archived reply omitted from copies repeats at a later ordinal in older archive",
+			prior: []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done.")},
+			fresh: []db.Message{user("p1"), note("n1"), user("p3"), reply("a3"), user("p4"), reply("Done.")},
+			want:  []db.Message{user("p1"), reply("a1"), user("p2"), reply("Done."), note("n1"), user("p3"), reply("a3"), user("p4"), reply("Done.")},
+		},
+		{
+			name:  "the oldest kept prompt is cut short",
+			prior: []db.Message{user("p1 is long"), reply("a1"), user("p2"), reply("a2")},
+			fresh: []db.Message{user("p1 is"), user("p2"), reply("a2"), note("n1"), user("p3")},
+			want:  []db.Message{user("p1 is long"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3")},
+		},
+		{
+			name:  "a repeated turn with other reasoning",
+			prior: []db.Message{user("p1"), reply("a1"), user("continue"), {Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "one"}},
+			fresh: []db.Message{user("continue"), {Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "two"}, note("n1")},
+			want: []db.Message{
+				user("p1"), reply("a1"), user("continue"), {Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "one"},
+				user("continue"), {Role: "assistant", Content: "Done.", HasThinking: true, ThinkingText: "two"}, note("n1"),
+			},
 		},
 		{
 			name:  "a new summary with the text of an earlier one",
@@ -105,82 +116,72 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 			want:  []db.Message{user("p1"), reply("a1"), note("n1"), user("p2"), reply("a2"), note("n2"), user("p3"), reply("a3"), note("n1"), user("p4")},
 		},
 		{
-			name:             "an archived reply omitted from copies repeats after a new summary",
-			priorDataVersion: 286,
-			prior:            []db.Message{user("p1"), reply("a1"), note("n1"), user("p2"), reply("Done.")},
-			fresh:            []db.Message{user("p1"), note("n2"), user("p3"), reply("Done.")},
-			want:             []db.Message{user("p1"), reply("a1"), note("n1"), user("p2"), reply("Done."), note("n2"), user("p3"), reply("Done.")},
+			name:  "an archived reply omitted from copies repeats after a new summary",
+			prior: []db.Message{user("p1"), reply("a1"), note("n1"), user("p2"), reply("Done.")},
+			fresh: []db.Message{user("p1"), note("n2"), user("p3"), reply("Done.")},
+			want:  []db.Message{user("p1"), reply("a1"), note("n1"), user("p2"), reply("Done."), note("n2"), user("p3"), reply("Done.")},
 		},
 		{
-			name:             "earlier prompt repeating after a later matched turn in the same segment",
-			priorDataVersion: 286,
-			prior:            []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2")},
-			fresh:            []db.Message{user("p1"), user("p2"), reply("a2"), user("continue"), reply("a3"), note("n1"), user("p3")},
-			want:             []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2"), user("continue"), reply("a3"), note("n1"), user("p3")},
-			wantUserCount:    5,
+			name:          "earlier prompt repeating after a later matched turn in the same segment",
+			prior:         []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2")},
+			fresh:         []db.Message{user("p1"), user("p2"), reply("a2"), user("continue"), reply("a3"), note("n1"), user("p3")},
+			want:          []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2"), user("continue"), reply("a3"), note("n1"), user("p3")},
+			wantUserCount: 5,
 		},
 		{
-			name:             "earlier prompt and reply repeating after an unsynced reply",
-			priorDataVersion: 286,
-			prior:            []db.Message{user("p1"), user("continue"), reply("Done."), user("p2")},
-			fresh:            []db.Message{user("p1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n1"), user("p3")},
-			want:             []db.Message{user("p1"), user("continue"), reply("Done."), user("p2"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n1"), user("p3")},
-			wantUserCount:    6,
+			name:          "earlier prompt and reply repeating after an unsynced reply",
+			prior:         []db.Message{user("p1"), user("continue"), reply("Done."), user("p2")},
+			fresh:         []db.Message{user("p1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n1"), user("p3")},
+			want:          []db.Message{user("p1"), user("continue"), reply("Done."), user("p2"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n1"), user("p3")},
+			wantUserCount: 6,
 		},
 		{
-			name:             "earlier prompt repeated with new reply when later turns are omitted",
-			priorDataVersion: 286,
-			prior:            []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2")},
-			fresh:            []db.Message{user("p1"), user("continue"), reply("a3"), note("n1"), user("p3")},
-			want:             []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2"), user("continue"), reply("a3"), note("n1"), user("p3")},
-			wantUserCount:    5,
+			name:          "earlier prompt repeated with new reply when later turns are omitted",
+			prior:         []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2")},
+			fresh:         []db.Message{user("p1"), user("continue"), reply("a3"), note("n1"), user("p3")},
+			want:          []db.Message{user("p1"), user("continue"), reply("a1"), user("p2"), reply("a2"), user("continue"), reply("a3"), note("n1"), user("p3")},
+			wantUserCount: 5,
 		},
 		{
-			name:             "successive summaries repeating earlier prompt and reply after matched turn",
-			priorDataVersion: 286,
-			prior:            []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2")},
-			fresh:            []db.Message{user("p1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n2"), user("p3")},
-			want:             []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n2"), user("p3")},
-			wantUserCount:    5,
+			name:          "successive summaries repeating earlier prompt and reply after matched turn",
+			prior:         []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2")},
+			fresh:         []db.Message{user("p1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n2"), user("p3")},
+			want:          []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n2"), user("p3")},
+			wantUserCount: 5,
 		},
 		{
-			name:             "successive summaries repeating earlier prompt and reply when current segment is omitted",
-			priorDataVersion: 286,
-			prior:            []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2")},
-			fresh:            []db.Message{user("continue"), reply("Done."), note("n2"), user("p3")},
-			want:             []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n2"), user("p3")},
-			wantUserCount:    5,
+			name:          "successive summaries repeating earlier prompt and reply when current segment is omitted",
+			prior:         []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2")},
+			fresh:         []db.Message{user("continue"), reply("Done."), note("n2"), user("p3")},
+			want:          []db.Message{user("p1"), user("continue"), reply("Done."), note("n1"), user("p2"), reply("a2"), user("continue"), reply("Done."), note("n2"), user("p3")},
+			wantUserCount: 5,
 		},
 		{
-			name:             "successive summaries repeating earlier prompt before a new turn when current segment is omitted",
-			priorDataVersion: 286,
-			prior:            []db.Message{user("p1"), user("continue"), reply("a1"), note("n1"), user("p2"), reply("a2")},
-			fresh:            []db.Message{user("continue"), user("p3"), reply("a4"), note("n2"), user("p4")},
-			want:             []db.Message{user("p1"), user("continue"), reply("a1"), note("n1"), user("p2"), reply("a2"), user("p3"), reply("a4"), note("n2"), user("p4")},
-			wantUserCount:    5,
+			name:          "successive summaries repeating earlier prompt before a new turn when current segment is omitted",
+			prior:         []db.Message{user("p1"), user("continue"), reply("a1"), note("n1"), user("p2"), reply("a2")},
+			fresh:         []db.Message{user("continue"), user("p3"), reply("a4"), note("n2"), user("p4")},
+			want:          []db.Message{user("p1"), user("continue"), reply("a1"), note("n1"), user("p2"), reply("a2"), user("p3"), reply("a4"), note("n2"), user("p4")},
+			wantUserCount: 5,
 		},
 		{
-			name:             "checkpoint that an older version stored as a prompt",
-			priorDataVersion: 285,
-			prior:            []db.Message{user("p1"), user("n1\n" + deepseektui.CodeWhaleCheckpointMark), reply("a2")},
-			fresh:            []db.Message{user("p1"), note("n1"), reply("a2"), user("p3")},
-			want:             []db.Message{user("p1"), note("n1"), reply("a2"), user("p3")},
+			name:  "checkpoint that an older version stored as a prompt",
+			prior: []db.Message{user("p1"), user("n1\n" + deepseektui.CodeWhaleCheckpointMark), reply("a2")},
+			fresh: []db.Message{user("p1"), note("n1"), reply("a2"), user("p3")},
+			want:  []db.Message{user("p1"), note("n1"), reply("a2"), user("p3")},
 		},
 		{
-			name:             "older archive with prompt checkpoint fills missing tool output and preserves history and undo",
-			priorDataVersion: 285,
-			prior:            []db.Message{user("p1"), reply("a1"), call("dig", ""), user("n1\n" + deepseektui.CodeWhaleCheckpointMark), user("p2"), reply("a2")},
-			fresh:            []db.Message{user("p1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
-			want:             []db.Message{user("p1"), reply("a1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
-			wantUserCount:    2,
+			name:          "older archive with prompt checkpoint fills missing tool output and preserves history and undo",
+			prior:         []db.Message{user("p1"), reply("a1"), call("dig", ""), user("n1\n" + deepseektui.CodeWhaleCheckpointMark), user("p2"), reply("a2")},
+			fresh:         []db.Message{user("p1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
+			want:          []db.Message{user("p1"), reply("a1"), call("dig", "a hole"), note("n1"), user("p2 edited")},
+			wantUserCount: 2,
 		},
 		{
-			name:             "known checkpoint with only pre-earlier-checkpoint copies stays idempotent",
-			priorDataVersion: 286,
-			prior:            []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3"), reply("a3"), note("n2"), user("p4")},
-			fresh:            []db.Message{user("p1"), user("p2"), note("n2"), user("p4"), reply("a4")},
-			want:             []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3"), reply("a3"), note("n2"), user("p4"), reply("a4")},
-			wantUserCount:    4,
+			name:          "known checkpoint with only pre-earlier-checkpoint copies stays idempotent",
+			prior:         []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3"), reply("a3"), note("n2"), user("p4")},
+			fresh:         []db.Message{user("p1"), user("p2"), note("n2"), user("p4"), reply("a4")},
+			want:          []db.Message{user("p1"), reply("a1"), user("p2"), reply("a2"), note("n1"), user("p3"), reply("a3"), note("n2"), user("p4"), reply("a4")},
+			wantUserCount: 4,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -190,13 +191,11 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 				Parsed:   parser.ParseResult{Session: parser.ParsedSession{Agent: parser.AgentDeepSeekTUI}},
 			}
 			prior := tc.prior
-			priorVersion := tc.priorDataVersion
 			for range 2 { // Reading the same source again must not change the result.
 				result, err := ingest.ReconcileProviderHistory(
 					t.Context(),
 					candidate,
 					&ingest.PriorSession{
-						Session:  db.Session{DataVersion: priorVersion},
 						Messages: prior,
 					},
 					ingest.ContentOptions{},
@@ -212,7 +211,6 @@ func TestReconcileProviderHistoryCodeWhaleCompaction(t *testing.T) {
 					assert.Equal(t, tc.wantUserCount, result.Candidate.Session.UserMessageCount)
 				}
 				prior = result.Candidate.Messages
-				priorVersion = 286
 			}
 		})
 	}
