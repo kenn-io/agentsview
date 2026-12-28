@@ -2202,10 +2202,6 @@ func TestListOpenCodeSessionWatermarkMeta(t *testing.T) {
 		"watermark must exclude project and child times")
 }
 
-// TestOpenCodeChildDigestMetadataWatermarkNS pins the digest round-trip the
-// watcher's like-for-like comparison depends on: the session/project times a
-// digest embeds must come back out as the metadata watermark, and every
-// other hash shape must be rejected so callers fall back to the composite.
 func TestOpenCodeChildDigestMetadataWatermarkNS(t *testing.T) {
 	t.Parallel()
 	agg := openCodeChildAggregate{
@@ -2219,8 +2215,8 @@ func TestOpenCodeChildDigestMetadataWatermarkNS(t *testing.T) {
 	}
 	got, ok := OpenCodeChildDigestMetadataWatermarkNS(agg.digest(true))
 	require.True(t, ok, "digest must round-trip its metadata watermark")
-	assert.Equal(t, int64(1700000070000)*1_000_000, got,
-		"metadata watermark must be MAX(session, project), not the composite")
+	assert.Equal(t, agg.sessionTime*1_000_000, got,
+		"an older digest must use the session time even when the project time is later")
 
 	for _, hash := range []string{
 		"",
