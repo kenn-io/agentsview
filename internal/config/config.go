@@ -1250,8 +1250,6 @@ func (a ArchiveContent) UsageOnly() bool {
 // The SSH transport takes no URL or Token and uses Destination, or Host when
 // Destination is empty, as the ssh destination. A zero/empty Interval disables
 // periodic remote sync for this host.
-//
-//nolint:recvcheck // Value encoding and pointer decoding intentionally implement distinct interfaces.
 type RemoteHost struct {
 	Host      string          `toml:"host" json:"host"`
 	Transport RemoteTransport `toml:"transport,omitempty" json:"transport,omitempty"`

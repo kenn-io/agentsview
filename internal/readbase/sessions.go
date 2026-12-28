@@ -38,7 +38,7 @@ type SessionsBackend interface {
 	SessionColumns(bool) string
 	// ScanSessions reports terminal rows.Err().
 	ScanSessions(*sql.Rows, bool, bool) ([]db.Session, error)
-	EncodeCursor(db.SessionCursor) string
+	EncodeCursor(db.SessionCursor) (string, error)
 	DecodeCursor(string) (db.SessionCursor, error)
 	SidebarSQL(db.SessionFilter, db.QueryDialect) (string, []any)
 	SessionSQL(bool) string
@@ -115,7 +115,10 @@ func (s Sessions) ListSessions(ctx context.Context, f db.SessionFilter) (db.Sess
 		return db.SessionPage{}, err
 	}
 	exclusions.LoadChildren(ctx, s.backend, f, dialect, total)
-	page := db.BuildSessionPage(sessions, total, f, rs, s.backend.EncodeCursor)
+	page, err := db.BuildSessionPage(sessions, total, f, rs, s.backend.EncodeCursor)
+	if err != nil {
+		return db.SessionPage{}, err
+	}
 	if err := db.LoadSessionModels(ctx, s.backend, dialect, page.Sessions); err != nil {
 		return db.SessionPage{}, err
 	}
@@ -307,9 +310,12 @@ func (s Sessions) getSidebarSessionIndexPage(ctx context.Context, f db.SessionFi
 	}
 	if len(ids) > f.Limit {
 		ids = ids[:f.Limit]
-		index.NextCursor = s.backend.EncodeCursor(db.SessionCursor{
+		index.NextCursor, err = s.backend.EncodeCursor(db.SessionCursor{
 			EndedAt: activities[f.Limit-1], ID: ids[f.Limit-1], Total: index.Total,
 		})
+		if err != nil {
+			return db.SidebarSessionIndex{}, err
+		}
 	}
 	query, args = queries.SidebarTreePageSQL(f, dialect, ids)
 	treeRows, err := s.backend.QueryContext(ctx, query, args...)

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/parser"
+	"go.kenn.io/agentsview/internal/stringutil"
 )
 
 type zedDocMeta struct {
@@ -194,10 +195,9 @@ func zedExtractToolResults(v any) []parser.ParsedToolResult {
 	results := make([]parser.ParsedToolResult, 0, len(keys))
 	for _, key := range keys {
 		text := zedToolResultText(agent[key])
-		quoted, _ := json.Marshal(text)
 		results = append(results, parser.ParsedToolResult{
 			ToolUseID:     key,
-			ContentRaw:    string(quoted),
+			ContentRaw:    stringutil.QuoteJSON(text),
 			ContentLength: len(text),
 		})
 	}
