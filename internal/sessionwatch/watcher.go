@@ -337,12 +337,8 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 	changed, parentChanged := false, false
 	if tree {
 		changed, parentChanged = checkTree()
-	} else if count, dbVersion, ok := w.db.GetSessionVersion(ctx,
-		sessionID,
-	); ok && (count != *lastCount ||
-		dbVersion != *lastDBVersion) {
-		*lastCount = count
-		*lastDBVersion = dbVersion
+	} else if count, dbVersion, ok := w.db.GetSessionVersion(ctx, sessionID); ok && (count != *lastCount || dbVersion != *lastDBVersion) {
+		*lastCount, *lastDBVersion = count, dbVersion
 		parentChanged = true
 	}
 	if parentChanged {
@@ -373,6 +369,7 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		return changed
 	}
 
+	newer := mtime > *lastFileMtime
 	if mtime != *lastFileMtime {
 		*sourcePath = w.engine.FindSourceFile(ctx, sessionID)
 		*lastFileMtime = mtime
@@ -385,14 +382,18 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		return changed
 	}
 	refresh, delay := w.engine.SyncSingleSessionContext, syncFallbackDelay()
+	var next time.Time
 	if agent, ok := parser.AgentByPrefix(sessionID); ok && ingest.IsOpenCodeFormatSQLiteVirtualPath(agent.Type, *sourcePath) {
-		// Give separately committed text time to arrive before consuming the message timestamp.
 		refresh, delay = w.engine.RefreshSessionWithSubagentsContext, min(delay, time.Second)
+		// A newer message may still be waiting for its text when the previous refresh is due.
+		if newer {
+			next = time.Now()
+		}
 	}
 	if time.Since(*fileMtimeChangedAt) < delay {
 		return changed
 	}
-	*fileMtimeChangedAt = time.Time{}
+	*fileMtimeChangedAt = next
 	if err := refresh(ctx, sessionID); err != nil {
 		log.Printf("watch sync error: %v", err)
 		return changed
@@ -403,8 +404,7 @@ func (w *Watcher) checkDBForChanges(ctx context.Context,
 		return changed || after
 	}
 	if count, dbVersion, ok := w.db.GetSessionVersion(ctx, sessionID); ok && (count != *lastCount || dbVersion != *lastDBVersion) {
-		*lastCount = count
-		*lastDBVersion = dbVersion
+		*lastCount, *lastDBVersion = count, dbVersion
 		return true
 	}
 	return changed
