@@ -605,7 +605,7 @@ func TestSyncOperationSlowOperationReportsOnlyHeartbeatAndFinish(t *testing.T) {
 }
 
 func TestHandoffLiveReportsLiveWorkToItsOwnOperation(t *testing.T) {
-	var engine Engine
+	engine := bareEngine(&Engine{})
 	engine.operationDiagnostics.reportAfter = reportEveryOperation
 	logs := captureOperationLogs(t)
 	pass := engine.beginSyncOperation(t.Context(), syncOperationScope{kind: "full_sync"})

@@ -1,6 +1,6 @@
 // Package syncfixture has the fake providers and session files that the tests
-// of the sync engine and its parts share. It must not import those packages, so
-// that their internal tests can use it.
+// of the sync engine and its parts share. It must not import internal/sync or
+// sourcefile, so that their internal tests can use it.
 package syncfixture
 
 import (
