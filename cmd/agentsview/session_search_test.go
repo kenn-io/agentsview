@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/kit/tui/termtext"
@@ -920,7 +921,7 @@ func TestSessionSearchRebuilding(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		err := executeCLIWithLegacyFlagCompat([]string{"session", "search", "deploy", tc.mode, "--server", ts.URL}, &stdout, &stderr)
 		require.Error(t, err)
-		assert.Equal(t, cliUnavailableExitCode, reportCLIError(err, &stderr))
+		assert.Equal(t, cli.UnavailableExitCode, cli.ReportError(err, &stderr))
 		assert.Contains(t, stderr.String(), tc.display+"\n")
 		assert.Contains(t, stderr.String(), "hint: "+tc.hint+"\n")
 	}

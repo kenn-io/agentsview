@@ -9,6 +9,7 @@ import (
 	"io"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -22,14 +23,14 @@ func newSecretsCommand() *cobra.Command {
 			"Findings are redacted by default, and revealing values requires an explicit option.",
 		Example: "  agentsview secrets list --json\n" +
 			"  agentsview secrets scan --help",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
 	}
-	registerFormatFlags(cmd.PersistentFlags())
+	cli.RegisterFormatFlags(cmd.PersistentFlags())
 	cmd.AddCommand(newSecretsListCommand())
 	cmd.AddCommand(newSecretsScanCommand())
 	return cmd
@@ -56,7 +57,7 @@ Findings from candidate rules are hidden by 'secrets list' unless you pass
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := rejectBlankFilters(cmd,
+			if err := cli.RejectBlankFilters(cmd,
 				"project", "agent", "date-from", "date-to",
 			); err != nil {
 				return err
@@ -70,7 +71,7 @@ Findings from candidate rules are hidden by 'secrets list' unless you pass
 				return err
 			}
 			defer cleanup()
-			jsonOut := outputFormat(cmd) == "json"
+			jsonOut := cli.OutputFormat(cmd) == "json"
 			sum, err := svc.ScanSecrets(cmd.Context(), service.SecretScanInput{
 				Backfill: backfill, Project: project, Agent: agent,
 				DateFrom: dateFrom, DateTo: dateTo,
@@ -133,7 +134,7 @@ func newSecretsListCommand() *cobra.Command {
 			switch confidence {
 			case "", secrets.ConfidenceDefinite, secrets.ConfidenceCandidate, "all":
 			default:
-				return cliValidationError(fmt.Errorf("invalid --confidence %q", confidence), "use definite, candidate, or all")
+				return cli.ValidationError(fmt.Errorf("invalid --confidence %q", confidence), "use definite, candidate, or all")
 			}
 			svc, cleanup, err := resolveService(cmd)
 			if err != nil {
@@ -154,7 +155,7 @@ func newSecretsListCommand() *cobra.Command {
 					"WARNING: --reveal prints full secret values; "+
 						"this terminal/session may itself be recorded.")
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), res)
 			}
 			return printSecretFindingsHuman(cmd.OutOrStdout(), res)
@@ -184,9 +185,9 @@ func printSecretFindingsHuman(w io.Writer, res *service.SecretFindingList) error
 		"SESSION", "PROJECT", "RULE", "LOCATION", "VALUE")
 	for _, f := range res.Findings {
 		fmt.Fprintf(w, "%s  %s  %s  %s  %s\n",
-			padCell(sanitizeTerminal(f.SessionID), 40), padCell(sanitizeTerminal(f.Project), 16),
-			padCell(sanitizeTerminal(f.RuleName), 22), padCell(sanitizeTerminal(f.LocationKind), 18),
-			sanitizeTerminal(f.RedactedMatch))
+			cli.PadCell(cli.SanitizeTerminal(f.SessionID), 40), cli.PadCell(cli.SanitizeTerminal(f.Project), 16),
+			cli.PadCell(cli.SanitizeTerminal(f.RuleName), 22), cli.PadCell(cli.SanitizeTerminal(f.LocationKind), 18),
+			cli.SanitizeTerminal(f.RedactedMatch))
 	}
 	if res.NextCursor != 0 {
 		fmt.Fprintf(w, "\nMore results: --cursor %d\n", res.NextCursor)

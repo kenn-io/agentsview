@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -136,7 +137,7 @@ func TestResolveServiceSessionID(t *testing.T) {
 		wantGets   []string
 	}{
 		{name: "registry order", ids: []string{"copilot:abc", "codex:abc"}, want: "codex:abc"},
-		{name: "missing", wantErr: errSessionNotFound},
+		{name: "missing", wantErr: cli.ErrSessionNotFound},
 		{name: "old server", rawErr: service.ErrRawLookupUnsupported, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 		{name: "trashed exact", rawErr: db.ErrSessionTrashed, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 		{name: "old server empty", rawErr: service.ErrRawLookupAmbiguousEmpty, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
@@ -145,7 +146,7 @@ func TestResolveServiceSessionID(t *testing.T) {
 		{name: "host alias precedes exact", ids: []string{"codex:abc", "host~abc"}, getDetails: map[string]*service.SessionDetail{"abc": {}}, want: "abc", wantGets: []string{"abc"}},
 		{name: "ambiguous host alias", ids: []string{"codex:abc", "host~abc"}, getErr: lookupErr, wantErr: lookupErr, wantGets: []string{"abc"}},
 		{name: "exact and host", ids: []string{"codex:abc", "host~codex:abc"}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"codex:abc"}},
-		{name: "host copy only", ids: []string{"host~codex:abc"}, wantErr: errSessionNotFound, wantGets: []string{"codex:abc"}},
+		{name: "host copy only", ids: []string{"host~codex:abc"}, wantErr: cli.ErrSessionNotFound, wantGets: []string{"codex:abc"}},
 		{name: "mapped alias", ids: []string{"opaque-public-id"}, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 		{name: "capped", ids: capped, getDetails: map[string]*service.SessionDetail{"codex:abc": {}}, want: "codex:abc", wantGets: []string{"abc", "openclaude:abc", "cowork:abc", "codex:abc"}},
 	} {

@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -1646,7 +1647,7 @@ func TestSessionUsage_MissingReturnsNotFoundWithoutPrinting(t *testing.T) {
 		out, code, err := sessionUsageDataForCommand(cmd, "codex:missing")
 		require.NoError(t, err)
 		assert.Nil(t, out)
-		assert.Equal(t, tokenUseExitNotFound, code)
+		assert.Equal(t, cli.TokenUseExitNotFound, code)
 	})
 	assert.Empty(t, stderr)
 }
@@ -1677,7 +1678,7 @@ func TestSessionUsage_ServerFlagUsesHTTP(t *testing.T) {
 		"/api/v1/sessions/sync",
 		"/api/v1/sessions/remote-session/usage",
 	}, reqs.RequestPath)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, "remote-session", out.SessionID)
 	assert.Equal(t, "remote-project", out.Project)
 	assert.Equal(t, 42, out.TotalOutputTokens)
@@ -1700,7 +1701,7 @@ func TestSessionUsage_NoSyncPreservesAuthenticatedResolution(t *testing.T) {
 	out, code, err := sessionUsageDataForCommand(cmd, rawID)
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, canonicalID, out.SessionID)
 	assert.Equal(t, 42, out.TotalOutputTokens)
 	assert.Equal(t, "breakdown=true&subagents=true", reqs.UsageQuery)
@@ -1730,7 +1731,7 @@ func TestSessionUsage_NoSyncAutostartDefersSourceSync(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, out)
 	assert.True(t, started)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Empty(t, reqs.SyncInput.ID)
 	assert.Equal(t, "breakdown=true&subagents=true", reqs.UsageQuery)
 }
@@ -1746,15 +1747,15 @@ func TestSessionUsage_NoSyncDiscoveredDaemon(t *testing.T) {
 		{
 			"subagent usage", http.StatusOK,
 			`{"session_id":"codex:parent","total_output_tokens":24,"has_token_data":true,"subagent_count":2}`,
-			tokenUseExitOK, false,
+			cli.TokenUseExitOK, false,
 		},
 		{
 			"no data", http.StatusOK,
 			`{"session_id":"codex:parent","has_token_data":false,"has_cost":false}`,
-			tokenUseExitNoTokenData, false,
+			cli.TokenUseExitNoTokenData, false,
 		},
-		{"missing", http.StatusNotFound, "", tokenUseExitNotFound, false},
-		{"unauthorized", http.StatusUnauthorized, "", tokenUseExitErr, true},
+		{"missing", http.StatusNotFound, "", cli.TokenUseExitNotFound, false},
+		{"unauthorized", http.StatusUnauthorized, "", cli.TokenUseExitErr, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := newAgentDataDir(t)
@@ -1788,7 +1789,7 @@ func TestSessionUsage_NoSyncDiscoveredDaemon(t *testing.T) {
 				"/api/v1/sessions/codex:parent",
 				"/api/v1/sessions/codex:parent/usage",
 			}, paths)
-			if tc.code == tokenUseExitOK {
+			if tc.code == cli.TokenUseExitOK {
 				require.NotNil(t, out)
 				assert.Equal(t, 24, out.TotalOutputTokens)
 				assert.Equal(t, 2, out.SubagentCount)
@@ -1806,9 +1807,9 @@ func TestSessionUsage_NoSyncLocalAttributionAndMissingData(t *testing.T) {
 		output   int
 		children int
 	}{
-		{"subagent usage", "claude:parent-only", false, tokenUseExitOK, 24, 1},
-		{"own only", "claude:parent-only", true, tokenUseExitNoTokenData, 0, 0},
-		{"missing", "claude:missing", false, tokenUseExitNotFound, 0, 0},
+		{"subagent usage", "claude:parent-only", false, cli.TokenUseExitOK, 24, 1},
+		{"own only", "claude:parent-only", true, cli.TokenUseExitNoTokenData, 0, 0},
+		{"missing", "claude:missing", false, cli.TokenUseExitNotFound, 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := newAgentDataDir(t)
@@ -1824,7 +1825,7 @@ func TestSessionUsage_NoSyncLocalAttributionAndMissingData(t *testing.T) {
 			})
 			require.NoError(t, err)
 			assert.Equal(t, tc.code, code)
-			if tc.code == tokenUseExitNotFound {
+			if tc.code == cli.TokenUseExitNotFound {
 				assert.Nil(t, out)
 				return
 			}
@@ -1876,7 +1877,7 @@ func TestSessionUsageRemoteCombinedAPIVersionRequirements(t *testing.T) {
 					assert.Contains(t, err.Error(), tc.wantErrorAlso)
 				}
 				assert.Nil(t, out)
-				assert.Equal(t, tokenUseExitErr, code)
+				assert.Equal(t, cli.TokenUseExitErr, code)
 				assert.Equal(t, []string{"/api/v1/version"}, reqs.RequestPath)
 				assert.Empty(t, reqs.SyncInput.ID)
 				assert.Empty(t, reqs.UsagePath)
@@ -1884,7 +1885,7 @@ func TestSessionUsageRemoteCombinedAPIVersionRequirements(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, out)
-			assert.Equal(t, tokenUseExitOK, code)
+			assert.Equal(t, cli.TokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			assert.Empty(t, reqs.SyncInput.ID)
 			assert.NotContains(t, reqs.RequestPath, "/api/v1/sessions/sync")
@@ -1911,7 +1912,7 @@ func TestSessionUsage_ServerFlagOwnOnlySkipsSubagents(t *testing.T) {
 		"--own-only must not ask the daemon for subagent usage")
 	assert.Empty(t, reqs.SyncInput.ID, "--own-only reads archived usage over HTTP")
 	assert.NotContains(t, reqs.RequestPath, "/api/v1/sessions/sync")
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 }
 
 // seedSubagentOnlyUsage seeds a parent session with no usage of its own and
@@ -1952,8 +1953,8 @@ func TestSessionUsage_LocalSubagentInclusionToggle(t *testing.T) {
 		wantTokens    int
 		wantTokenData bool
 	}{
-		{"default includes", nil, tokenUseExitOK, 1, 24, true},
-		{"own-only excludes", []string{"--own-only"}, tokenUseExitNoTokenData, 0, 0, false},
+		{"default includes", nil, cli.TokenUseExitOK, 1, 24, true},
+		{"own-only excludes", []string{"--own-only"}, cli.TokenUseExitNoTokenData, 0, 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dataDir := newAgentDataDir(t)
@@ -1990,7 +1991,7 @@ func TestSessionUsage_PGFlagIncludesSubagentUsage(t *testing.T) {
 	out, code, err := sessionUsageDataForCommand(cmd, "claude:pg-parent")
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, 1, out.SubagentCount)
 	assert.Equal(t, 42, out.TotalOutputTokens)
 }
@@ -2004,7 +2005,7 @@ func TestSessionUsageNoSyncUsesReadOnlyDaemonWithMalformedLocalArchive(t *testin
 	out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, 42, out.TotalOutputTokens)
 	assert.NotContains(t, *paths, "/api/v1/sessions/sync")
 }
@@ -2059,7 +2060,7 @@ func TestSessionUsage_UsesDiscoveredDaemon(t *testing.T) {
 			out, code, err := sessionUsageDataForCommand(cmd, "remote-session")
 			require.NoError(t, err)
 			require.NotNil(t, out)
-			assert.Equal(t, tokenUseExitOK, code)
+			assert.Equal(t, cli.TokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			assert.NoFileExists(t, filepath.Join(dataDir, "sessions.db"))
 			if tc.readOnly {
@@ -2166,7 +2167,7 @@ func TestSessionUsage_ServerFlagResolvesBareID(t *testing.T) {
 	out, code, err := sessionUsageDataForCommand(cmd, bareID)
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, canonicalID, out.SessionID)
 	assert.Equal(t, "/api/v1/sessions/"+canonicalID+"/usage", reqs.UsagePath)
 	assert.Equal(t, []string{"/api/v1/version", "/api/v1/session-ids/resolve", "/api/v1/sessions/" + canonicalID + "/usage"}, reqs.RequestPath)
@@ -2190,7 +2191,7 @@ func TestSessionUsage_ServerFlagResolvesKimiRawID(t *testing.T) {
 	out, code, err := sessionUsageDataForCommand(cmd, rawID)
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, canonicalID, out.SessionID)
 	assert.Equal(t, "/api/v1/sessions/"+canonicalID+"/usage", reqs.UsagePath)
 }
@@ -2302,7 +2303,7 @@ func TestSessionUsage_ServerHTTPClientHasTimeout(t *testing.T) {
 	require.ErrorAs(t, err, &netErr)
 	assert.True(t, netErr.Timeout(), "expected client timeout error, got %v", err)
 	assert.Nil(t, out)
-	assert.Equal(t, tokenUseExitErr, code)
+	assert.Equal(t, cli.TokenUseExitErr, code)
 }
 
 func TestSessionUsage_ConfiguredPGWithoutFlagUsesSQLite(t *testing.T) {
@@ -2320,7 +2321,7 @@ func TestSessionUsage_ConfiguredPGWithoutFlagUsesSQLite(t *testing.T) {
 	out, code, err := sessionUsageDataForCommand(cmd, "local-session")
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, "local-session", out.SessionID)
 	assert.Equal(t, "local-project", out.Project)
 	assert.Equal(t, 24, out.TotalOutputTokens)
@@ -2343,7 +2344,7 @@ func TestSessionUsage_PGFlagUsesPGStore(t *testing.T) {
 	require.NotNil(t, out)
 	assert.True(t, stub.Opened, "expected session usage --pg to open PG store")
 	assert.Equal(t, "postgres://example.test/agentsview", stub.PG.URL)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, "pg-session", out.SessionID)
 	assert.Equal(t, "pg-project", out.Project)
 	assert.Equal(t, 42, out.TotalOutputTokens)
@@ -2366,7 +2367,7 @@ func TestSessionUsage_PGFlagResolvesBareSessionID(t *testing.T) {
 	out, code, err := sessionUsageDataForCommand(cmd, bareID)
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, storedID, out.SessionID)
 	assert.Equal(t, "pg-project", out.Project)
 	assert.Equal(t, 42, out.TotalOutputTokens)
@@ -2388,7 +2389,7 @@ func TestSessionUsage_PGFlagResolvesColonBearingRawSessionID(t *testing.T) {
 	out, code, err := sessionUsageDataForCommand(cmd, rawID)
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, storedID, out.SessionID)
 	assert.Equal(t, "pg-project", out.Project)
 	assert.Equal(t, 84, out.TotalOutputTokens)
@@ -2687,30 +2688,30 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 		{
 			name: "startup ingestion pending", id: "absent",
 			statusBody: `{"archive_stale":false,"startup_pending":true,"stats":{}}`,
-			wantErr:    "session usage is not ready", wantCode: tokenUseExitErr,
+			wantErr:    "session usage is not ready", wantCode: cli.TokenUseExitErr,
 			resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "idle catch-up pending", id: "absent",
 			statusBody: `{"sync_pending":true,"archive_stale":false,"startup_pending":false,"stats":{}}`,
-			wantErr:    "session usage is not ready", wantCode: tokenUseExitErr,
+			wantErr:    "session usage is not ready", wantCode: cli.TokenUseExitErr,
 			resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "archive rebuild pending", id: "absent",
 			statusBody: `{"archive_stale":true,"startup_pending":false,"stats":{}}`,
-			wantErr:    "session usage is not ready", wantCode: tokenUseExitErr,
+			wantErr:    "session usage is not ready", wantCode: cli.TokenUseExitErr,
 			resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "scoped parser upgrade pending", id: "absent",
 			statusBody: `{"archive_stale":false,"upgrade_pending":true,"writes_paused":true,"startup_pending":false,"stats":{}}`,
-			wantErr:    "parser upgrades", wantCode: tokenUseExitErr,
+			wantErr:    "parser upgrades", wantCode: cli.TokenUseExitErr,
 			resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "still absent after clear status", id: "absent",
-			statusBody: clearStatus, wantCode: tokenUseExitNotFound,
+			statusBody: clearStatus, wantCode: cli.TokenUseExitNotFound,
 			resolveLookups: 2, wantStatusChecks: 1,
 		},
 		{
@@ -2718,20 +2719,20 @@ func TestSessionUsageResolvesMissingIDsBySyncStatus(t *testing.T) {
 			statusCode: http.StatusServiceUnavailable,
 			statusBody: `{"title":"Service Unavailable","status":503,"detail":"status unavailable"}`,
 			wantErr:    "checking sync status:", wantErrAlso: "503",
-			wantCode: tokenUseExitErr, resolveLookups: 1, wantStatusChecks: 1,
+			wantCode: cli.TokenUseExitErr, resolveLookups: 1, wantStatusChecks: 1,
 		},
 		{
 			name: "imported after clear status", id: "remote-session",
-			statusBody: clearStatus, imported: true, wantCode: tokenUseExitOK,
+			statusBody: clearStatus, imported: true, wantCode: cli.TokenUseExitOK,
 			resolveLookups: 2, wantStatusChecks: 1,
 		},
 		{
 			name: "no-sync skips status", id: "absent", statusBody: clearStatus,
-			noSync: true, wantCode: tokenUseExitNotFound, resolveLookups: 1,
+			noSync: true, wantCode: cli.TokenUseExitNotFound, resolveLookups: 1,
 		},
 		{
 			name: "own-only skips status", id: "absent", statusBody: clearStatus,
-			ownOnly: true, wantCode: tokenUseExitNotFound, resolveLookups: 1,
+			ownOnly: true, wantCode: cli.TokenUseExitNotFound, resolveLookups: 1,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2824,7 +2825,7 @@ func TestSessionUsageIncompleteRefreshReturnsAvailableUsage(t *testing.T) {
 	})
 	assert.Equal(t, 42, out.TotalOutputTokens)
 	assert.True(t, out.RefreshIncomplete)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Contains(t, stderr, "warning: couldn't refresh usage; saved totals may be out of date")
 	assert.Contains(t, stderr, reason)
 }
@@ -2904,12 +2905,12 @@ func TestSessionUsageWait(t *testing.T) {
 				if tc.missingForever {
 					assert.Equal(t, sessionUsageWaitTimeout, time.Since(started))
 					assert.Nil(t, out)
-					assert.Equal(t, tokenUseExitNotFound, code)
+					assert.Equal(t, cli.TokenUseExitNotFound, code)
 					assert.Zero(t, syncs)
 					return
 				}
 				require.NotNil(t, out)
-				assert.Equal(t, tokenUseExitOK, code)
+				assert.Equal(t, cli.TokenUseExitOK, code)
 				assert.Equal(t, 42, out.TotalOutputTokens)
 				assert.False(t, out.RefreshIncomplete)
 				assert.Equal(t, tc.wantSyncs, syncs)
@@ -2957,7 +2958,7 @@ func TestSessionUsageWaitRefreshRetry(t *testing.T) {
 			out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
 			require.NoError(t, err)
 			require.NotNil(t, out)
-			assert.Equal(t, tokenUseExitOK, code)
+			assert.Equal(t, cli.TokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			assert.Equal(t, tc.incomplete, out.RefreshIncomplete)
 			assert.GreaterOrEqual(t, syncs, tc.minSyncs)
@@ -3062,7 +3063,7 @@ func TestSessionUsageWaitPendingFallback(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, out)
-			assert.Equal(t, tokenUseExitOK, code)
+			assert.Equal(t, cli.TokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			assert.True(t, out.RefreshIncomplete)
 		})
@@ -3095,7 +3096,7 @@ func TestSessionUsageWaitMissingAfterStatusChanges(t *testing.T) {
 			})
 			out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "codex:absent", Wait: true, NoSync: true})
 			require.ErrorContains(t, err, "waiting for session usage")
-			assert.Equal(t, tokenUseExitErr, code)
+			assert.Equal(t, cli.TokenUseExitErr, code)
 			assert.Nil(t, out)
 		})
 	}
@@ -3127,7 +3128,7 @@ func TestSessionUsageWaitMissingLookupTimesOut(t *testing.T) {
 	})
 	out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "codex:absent", Wait: true, NoSync: true})
 	require.ErrorContains(t, err, "waiting for session usage")
-	assert.Equal(t, tokenUseExitErr, code)
+	assert.Equal(t, cli.TokenUseExitErr, code)
 	assert.Nil(t, out)
 }
 
@@ -3164,7 +3165,7 @@ func TestSessionUsageWaitRetriesTransientErrors(t *testing.T) {
 			out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "codex:remote-session", Wait: true, NoSync: true})
 			require.NoError(t, err)
 			require.NotNil(t, out)
-			assert.Equal(t, tokenUseExitOK, code)
+			assert.Equal(t, cli.TokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			assert.False(t, out.WaitIncomplete)
 		})
@@ -3242,7 +3243,7 @@ func TestSessionUsageWaitArchiveOnly(t *testing.T) {
 			out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "remote-session", Wait: true, OwnOnly: tc.ownOnly, NoSync: tc.noSync})
 			require.NoError(t, err)
 			require.NotNil(t, out)
-			assert.Equal(t, tokenUseExitOK, code)
+			assert.Equal(t, cli.TokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			assert.GreaterOrEqual(t, statuses, 2)
 			if tc.ownOnly || tc.noSync {
@@ -3514,7 +3515,7 @@ func TestSessionUsageArchiveOnlyWaitIncomplete(t *testing.T) {
 					assert.Equal(t, sessionUsageWaitTimeout, time.Since(started))
 					require.NoError(t, err)
 					require.NotNil(t, out)
-					assert.Equal(t, tokenUseExitOK, code)
+					assert.Equal(t, cli.TokenUseExitOK, code)
 					assert.Equal(t, 42, out.TotalOutputTokens)
 					assert.True(t, out.WaitIncomplete)
 					assert.False(t, out.RefreshIncomplete)
@@ -3568,7 +3569,7 @@ func TestSessionUsageWaitKnownSessionRefreshesDuringCatchup(t *testing.T) {
 	out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, 42, out.TotalOutputTokens)
 	assert.False(t, out.RefreshIncomplete)
 	assert.Equal(t, "remote-session", reqs.SyncInput.ID)
@@ -3615,7 +3616,7 @@ func TestSessionUsageWaitContinuesAfterStartupFailure(t *testing.T) {
 			out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
 			require.NoError(t, err)
 			require.NotNil(t, out)
-			assert.Equal(t, tokenUseExitOK, code)
+			assert.Equal(t, cli.TokenUseExitOK, code)
 			assert.Equal(t, 42, out.TotalOutputTokens)
 			assert.False(t, out.RefreshIncomplete)
 			assert.Equal(t, 1, starts)
@@ -3660,7 +3661,7 @@ func TestSessionUsageWaitStartupFailureAtDeadline(t *testing.T) {
 				}
 				require.NoError(t, err)
 				require.NotNil(t, out)
-				assert.Equal(t, tokenUseExitOK, code)
+				assert.Equal(t, cli.TokenUseExitOK, code)
 				assert.Equal(t, 42, out.TotalOutputTokens)
 				assert.True(t, out.RefreshIncomplete)
 			})
@@ -3707,7 +3708,7 @@ func TestSessionUsageWaitProceedsWhenStartupCompletesDuringDrain(t *testing.T) {
 	out, code, err := httpSessionUsageData(ctx, ts.URL, "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, 42, out.TotalOutputTokens)
 	assert.False(t, out.RefreshIncomplete)
 	select {
@@ -3745,7 +3746,7 @@ func TestSessionUsageWaitCapsStartedRefresh(t *testing.T) {
 	out, code, err := httpSessionUsageData(t.Context(), ts.URL, "", sessionUsageQuery{SessionID: "remote-session", Wait: true})
 	require.NoError(t, err)
 	require.NotNil(t, out)
-	assert.Equal(t, tokenUseExitOK, code)
+	assert.Equal(t, cli.TokenUseExitOK, code)
 	assert.Equal(t, 42, out.TotalOutputTokens)
 	assert.True(t, out.RefreshIncomplete)
 	select {

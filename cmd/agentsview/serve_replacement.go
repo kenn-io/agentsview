@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -235,13 +236,13 @@ func decideCompatibleServeDaemonReplacement(
 		decision.Reason = "replacement requested with --replace"
 		return decision
 	}
-	if shouldReplaceDaemonRuntime(rt, version) {
+	if shouldReplaceDaemonRuntime(rt, buildinfo.Version) {
 		decision.Action = serveReplacementAuto
 		decision.Reason = serveDaemonVersionMismatchReason(rt)
 		return decision
 	}
 	// A zero timeout keeps the daemon alive, but doesn't make it persistent.
-	if opts.TakeOverBackground && rt.replaceableByForeground() && rt.Record.Version == version {
+	if opts.TakeOverBackground && rt.replaceableByForeground() && rt.Record.Version == buildinfo.Version {
 		decision.Action = serveReplacementAuto
 		decision.Reason = "background daemon; foreground server takes over"
 		return decision
@@ -263,7 +264,7 @@ func decideIncompatibleServeDaemonReplacement(
 		decision.Reason = "replacement requested with --replace"
 		return decision
 	}
-	if shouldReplaceIncompatibleDaemonRuntime(rt, version) {
+	if shouldReplaceIncompatibleDaemonRuntime(rt, buildinfo.Version) {
 		decision.Action = serveReplacementAuto
 		decision.Reason = serveDaemonVersionMismatchReason(rt)
 		return decision
@@ -386,8 +387,8 @@ func serveDaemonVersion(rt *DaemonRuntime) string {
 }
 
 func serveCurrentVersion() string {
-	if version == "" {
+	if buildinfo.Version == "" {
 		return "(unknown)"
 	}
-	return version
+	return buildinfo.Version
 }

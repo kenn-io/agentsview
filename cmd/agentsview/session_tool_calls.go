@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/kit/tui/termtext"
 )
@@ -38,7 +39,7 @@ func newSessionToolCallsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), list)
 			}
 			return printToolCallsHuman(cmd.OutOrStdout(), list)

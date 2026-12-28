@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 )
@@ -38,11 +39,11 @@ func newSessionLabelCommand() *cobra.Command {
 			id, labels := args[0], args[1:]
 			switch {
 			case clearAll && (replace || len(labels) > 0 || len(remove) > 0):
-				return cliUsageError(errors.New("--clear cannot be combined with labels, --replace, or --remove"), commandHelpHint(cmd))
+				return cli.UsageError(errors.New("--clear cannot be combined with labels, --replace, or --remove"), cli.HelpHint(cmd))
 			case replace && len(remove) > 0:
-				return cliUsageError(errors.New("--replace cannot be combined with --remove"), commandHelpHint(cmd))
+				return cli.UsageError(errors.New("--replace cannot be combined with --remove"), cli.HelpHint(cmd))
 			case !clearAll && !replace && len(labels) == 0 && len(remove) == 0:
-				return cliUsageError(errors.New("give labels to add, --remove, --replace, or --clear"), commandHelpHint(cmd))
+				return cli.UsageError(errors.New("give labels to add, --remove, --replace, or --clear"), cli.HelpHint(cmd))
 			}
 			annotator, cleanup, err := resolveSessionAnnotator(cmd)
 			if err != nil {
@@ -55,7 +56,7 @@ func newSessionLabelCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), result)
 			}
 			printSessionLabelsHuman(cmd.OutOrStdout(), result)
@@ -94,7 +95,7 @@ func newSessionParentCommand() *cobra.Command {
 				parentID = strings.TrimSpace(args[1])
 			}
 			if clearAll == (parentID != "") {
-				return cliUsageError(errors.New("give either a parent session id or --clear"), commandHelpHint(cmd))
+				return cli.UsageError(errors.New("give either a parent session id or --clear"), cli.HelpHint(cmd))
 			}
 			annotator, cleanup, err := resolveSessionAnnotator(cmd)
 			if err != nil {
@@ -105,7 +106,7 @@ func newSessionParentCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), link)
 			}
 			printSessionParentHuman(cmd.OutOrStdout(), id, link, clearAll)
@@ -141,10 +142,10 @@ func resolveSessionAnnotatorContext(
 
 func printSessionLabelsHuman(w io.Writer, labels *db.SessionLabels) {
 	if len(labels.Labels) == 0 {
-		fmt.Fprintf(w, "%s: (no labels)\n", sanitizeTerminal(labels.SessionID))
+		fmt.Fprintf(w, "%s: (no labels)\n", cli.SanitizeTerminal(labels.SessionID))
 	} else {
-		fmt.Fprintf(w, "%s: %s\n", sanitizeTerminal(labels.SessionID),
-			sanitizeTerminal(strings.Join(labels.Labels, ", ")))
+		fmt.Fprintf(w, "%s: %s\n", cli.SanitizeTerminal(labels.SessionID),
+			cli.SanitizeTerminal(strings.Join(labels.Labels, ", ")))
 	}
 	if !labels.SessionFound {
 		fmt.Fprintln(w, "note: session not synced yet; labels apply once it is")
@@ -156,16 +157,16 @@ func printSessionParentHuman(
 ) {
 	if cleared {
 		if link.ParentSessionID == "" {
-			fmt.Fprintf(w, "%s: no launcher parent to remove\n", sanitizeTerminal(id))
+			fmt.Fprintf(w, "%s: no launcher parent to remove\n", cli.SanitizeTerminal(id))
 			return
 		}
-		fmt.Fprintf(w, "%s: removed parent %s\n", sanitizeTerminal(id),
-			sanitizeTerminal(link.ParentSessionID))
+		fmt.Fprintf(w, "%s: removed parent %s\n", cli.SanitizeTerminal(id),
+			cli.SanitizeTerminal(link.ParentSessionID))
 		return
 	}
-	fmt.Fprintf(w, "%s: parent %s (%s)\n", sanitizeTerminal(id),
-		sanitizeTerminal(link.ParentSessionID),
-		sanitizeTerminal(link.RelationshipType))
+	fmt.Fprintf(w, "%s: parent %s (%s)\n", cli.SanitizeTerminal(id),
+		cli.SanitizeTerminal(link.ParentSessionID),
+		cli.SanitizeTerminal(link.RelationshipType))
 	switch {
 	case !link.SessionFound:
 		fmt.Fprintln(w, "note: link stored; applies after both sessions sync")

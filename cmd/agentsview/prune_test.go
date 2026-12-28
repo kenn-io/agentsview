@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -503,7 +504,7 @@ func TestConfirm(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			in := strings.NewReader(tt.input)
 			out := &bytes.Buffer{}
-			got := confirm(in, out, "Delete?")
+			got := cli.Confirm(in, out, "Delete?")
 			assert.Equal(t, tt.want, got)
 			assert.Contains(t, out.String(), "[y/N]",
 				"prompt missing [y/N]")

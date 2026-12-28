@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -60,7 +61,7 @@ func newRawSyncBackfillCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg.Format = outputFormat(cmd)
+			cfg.Format = cli.OutputFormat(cmd)
 			appCfg, err := config.LoadReadOnlyFor(config.ScopeLocal)
 			if errors.Is(err, config.ErrRawSyncHostedEnv) || errors.Is(err, config.ErrRawSyncConfig) {
 				return fmt.Errorf("raw-sync backfill: %w", err)
@@ -96,7 +97,7 @@ func newRawSyncBackfillCommand() *cobra.Command {
 	cmd.Flags().StringVar(&cfg.RunID, "run-id", "", "Stable migration run ID")
 	cmd.Flags().StringArrayVar(&cfg.Providers, "provider", nil, "Configured provider to backfill (repeatable)")
 	cmd.Flags().IntVar(&cfg.BatchSize, "batch-size", defaultRawSyncBackfillBatch, "Maximum source and upload work per batch (1-512)")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }
 
@@ -611,7 +612,7 @@ func rawSyncBackfillResultError(cause error, emitted bool) error {
 	}
 	err := errors.New("raw-sync backfill incomplete")
 	if emitted {
-		return withSilentExitCode(err, rawSyncBackfillExitCode)
+		return cli.WithSilentExitCode(err, cli.RawSyncBackfillExitCode)
 	}
-	return withExitCode(err, rawSyncBackfillExitCode)
+	return cli.WithExitCode(err, cli.RawSyncBackfillExitCode)
 }

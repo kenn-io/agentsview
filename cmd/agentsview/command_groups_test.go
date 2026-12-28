@@ -10,6 +10,7 @@ import (
 	"github.com/google/shlex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 )
 
 // Literal public paths protect the registration boundary, including subtrees
@@ -240,7 +241,7 @@ func FuzzCommandGroupsCatalogCompatibility(f *testing.F) {
 func TestCommandGroupsSelfLaunchedCommandsAreCanonical(t *testing.T) {
 	isolateDeploymentEnv(t)
 	t.Setenv("AGENTSVIEW_MODE", "pg-serve")
-	pgServe, err := deploymentArgs(nil)
+	pgServe, err := cli.DeploymentArgs(nil)
 	require.NoError(t, err)
 	for _, args := range [][]string{pgServe, pgServiceKind.Args, clickHouseServiceKind.Args} {
 		cmd, rest, err := newRootCommand().Find(args)

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	gitdb "go.kenn.io/agentsview/internal/db/git"
 )
@@ -55,11 +56,11 @@ func newWhyCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "why <path>[:<start>[-<end>]]",
 		Short:   "Find recorded sessions and prompts behind file lines or a commit",
-		GroupID: groupData,
+		GroupID: cli.GroupData,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if (len(args) == 1) == cmd.Flags().Changed("commit") {
-				return cliUsageError(errors.New("provide exactly one path or --commit SHA"), "")
+				return cli.UsageError(errors.New("provide exactly one path or --commit SHA"), "")
 			}
 			result := whyResult{}
 			shas := []string{commit}
@@ -98,16 +99,16 @@ func newWhyCommand() *cobra.Command {
 					}
 				}
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), result)
 			}
-			w := &errWriter{w: cmd.OutOrStdout()}
+			w := &cli.ErrWriter{W: cmd.OutOrStdout()}
 			for _, c := range result.Commits {
 				header := commit
 				if c.Lines != nil {
 					header = fmt.Sprintf("%.12s  %s  (%d line%s)", c.SHA, c.Subject, *c.Lines, pluralSuffix(*c.Lines))
 				}
-				fmt.Fprintln(w, sanitizeTerminal(header))
+				fmt.Fprintln(w, cli.SanitizeTerminal(header))
 				if len(c.Links) == 0 {
 					fmt.Fprintln(w, "  No recorded session.")
 				}
@@ -135,12 +136,12 @@ func newWhyCommand() *cobra.Command {
 						line += "  " + link.ToolUseID
 					}
 					if link.Missing {
-						fmt.Fprintln(w, sanitizeTerminal(line+"  (deleted or in trash)"))
+						fmt.Fprintln(w, cli.SanitizeTerminal(line+"  (deleted or in trash)"))
 						continue
 					}
-					fmt.Fprintln(w, sanitizeTerminal(line))
+					fmt.Fprintln(w, cli.SanitizeTerminal(line))
 					if link.Turn != nil {
-						turn := sanitizeTerminal(link.Turn.Text)
+						turn := cli.SanitizeTerminal(link.Turn.Text)
 						if link.Turn.Heuristic {
 							turn += " (estimated)"
 						}
@@ -153,7 +154,7 @@ func newWhyCommand() *cobra.Command {
 			if result.Uncommitted != nil && *result.Uncommitted > 0 {
 				fmt.Fprintf(w, "%d selected lines are not committed yet.\n", *result.Uncommitted)
 			}
-			return w.err
+			return w.Err
 		},
 	}
 	cmd.Flags().StringVar(&commit, "commit", "", "Commit SHA or prefix")
@@ -161,6 +162,6 @@ func newWhyCommand() *cobra.Command {
 	cmd.Flags().String("server", "", "Remote daemon URL")
 	cmd.Flags().String("server-token-file", "", "File containing bearer token for explicit --server requests")
 	cmd.Flags().Bool("pg", false, "Read session data from configured PostgreSQL")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }

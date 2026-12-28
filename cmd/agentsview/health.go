@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
 	"go.kenn.io/kit/textcut"
@@ -105,7 +106,7 @@ func runHealthDetail(
 }
 
 func healthSessionNotFoundError(sessionID string) error {
-	return withCLIHint(fmt.Errorf("%w: %s", errSessionNotFound, sessionID),
+	return cli.WithHint(fmt.Errorf("%w: %s", cli.ErrSessionNotFound, sessionID),
 		"Run `agentsview session list --json` to find a session ID, then retry `agentsview health <id>`.")
 }
 
@@ -195,7 +196,7 @@ func resolveSessionMatches(
 	}
 	if exact != "" {
 		for _, m := range matches {
-			if m != exact && shortID(m) == partial {
+			if m != exact && cli.ShortID(m) == partial {
 				return "", ambiguousMatchErr(partial, matches)
 			}
 		}
@@ -226,12 +227,12 @@ func printHealthList(w io.Writer, sessions []db.Session) {
 	for _, s := range sessions {
 		rows = append(rows, []string{
 			shortDate(sessionDisplayTime(s)),
-			truncate(sanitizeTerminal(s.Agent), 10),
+			truncate(cli.SanitizeTerminal(s.Agent), 10),
 			gradeCell(s.HealthGrade),
 			outcomeCell(s.Outcome),
 			strconv.Itoa(s.MessageCount),
 			strconv.Itoa(s.ToolFailureSignalCount),
-			truncate(sanitizeTerminal(s.Project), 30),
+			truncate(cli.SanitizeTerminal(s.Project), 30),
 			s.ID,
 		})
 	}
@@ -239,14 +240,14 @@ func printHealthList(w io.Writer, sessions []db.Session) {
 }
 
 func printHealthDetail(w io.Writer, s db.Session) {
-	fmt.Fprintf(w, "Session:  %s\n", sanitizeTerminal(s.ID))
-	fmt.Fprintf(w, "Project:  %s\n", nonEmpty(sanitizeTerminal(s.Project), "(none)"))
-	fmt.Fprintf(w, "Agent:    %s\n", nonEmpty(sanitizeTerminal(s.Agent), "(unknown)"))
+	fmt.Fprintf(w, "Session:  %s\n", cli.SanitizeTerminal(s.ID))
+	fmt.Fprintf(w, "Project:  %s\n", nonEmpty(cli.SanitizeTerminal(s.Project), "(none)"))
+	fmt.Fprintf(w, "Agent:    %s\n", nonEmpty(cli.SanitizeTerminal(s.Agent), "(unknown)"))
 	if s.GitBranch != "" {
-		fmt.Fprintf(w, "Branch:   %s\n", sanitizeTerminal(s.GitBranch))
+		fmt.Fprintf(w, "Branch:   %s\n", cli.SanitizeTerminal(s.GitBranch))
 	}
 	if s.Cwd != "" {
-		fmt.Fprintf(w, "Cwd:      %s\n", sanitizeTerminal(s.Cwd))
+		fmt.Fprintf(w, "Cwd:      %s\n", cli.SanitizeTerminal(s.Cwd))
 	}
 	fmt.Fprintf(w, "Started:  %s\n", longDate(strDeref(s.StartedAt)))
 	fmt.Fprintf(w, "Ended:    %s\n", longDate(strDeref(s.EndedAt)))
@@ -398,21 +399,4 @@ func truncate(s string, n int) string {
 		return textcut.PrefixBytes(s, n)
 	}
 	return textcut.PrefixBytes(s, n-1) + "…"
-}
-
-func shortID(id string) string {
-	if i := strings.LastIndex(id, "~"); i >= 0 {
-		id = id[i+1:]
-	}
-	if len(id) <= 8 {
-		return id
-	}
-	return id[:8]
-}
-
-func writeJSON(w io.Writer, v any) {
-	enc := jsontext.NewEncoder(w, jsontext.WithIndent("  "))
-	if err := json.MarshalEncode(enc, v); err != nil {
-		fatal("encoding json: %v", err)
-	}
 }

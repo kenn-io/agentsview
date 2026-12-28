@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction/filing"
@@ -57,7 +58,7 @@ func newFrictionFileCommand() *cobra.Command {
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if format != "human" && format != "json" {
-				return cliValidationError(errors.New("--format must be human or json"), "")
+				return cli.ValidationError(errors.New("--format must be human or json"), "")
 			}
 			target, err := resolveFrictionIssueTarget(cmd)
 			if err != nil {
@@ -99,7 +100,7 @@ func newFrictionLinkCommand() *cobra.Command {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Linked %s to %s\n",
-				sanitizeTerminal(args[0]), sanitizeTerminal(issue.QualifiedID))
+				cli.SanitizeTerminal(args[0]), cli.SanitizeTerminal(issue.QualifiedID))
 			return err
 		},
 	}
@@ -122,7 +123,7 @@ func newFrictionUnlinkCommand() *cobra.Command {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Removed the Kata link for %s; the issue is unchanged.\n",
-				sanitizeTerminal(args[0]))
+				cli.SanitizeTerminal(args[0]))
 			return err
 		},
 	}
@@ -295,8 +296,8 @@ func frictionIssueOutput(l db.FrictionIssueLink) *service.FrictionIssueView {
 func printFrictionFile(w io.Writer, out frictionFileOutput) error {
 	if p := out.Preview; p != nil {
 		_, err := fmt.Fprintf(w, "Title:    %s\nPriority: %d\nLabels:   %s\n\n%s",
-			sanitizeTerminal(p.Title), p.Priority, sanitizeTerminal(strings.Join(p.Labels, ", ")),
-			sanitizeTerminal(p.Body))
+			cli.SanitizeTerminal(p.Title), p.Priority, cli.SanitizeTerminal(strings.Join(p.Labels, ", ")),
+			cli.SanitizeTerminal(p.Body))
 		return err
 	}
 	if out.Issue == nil {
@@ -310,6 +311,6 @@ func printFrictionFile(w io.Writer, out frictionFileOutput) error {
 	if out.Issue.WebURL != "" {
 		line += ": " + out.Issue.WebURL
 	}
-	_, err := fmt.Fprintln(w, sanitizeTerminal(line))
+	_, err := fmt.Fprintln(w, cli.SanitizeTerminal(line))
 	return err
 }

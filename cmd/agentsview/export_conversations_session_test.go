@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/assets"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
@@ -53,7 +54,7 @@ func TestExportConversationSessionReportsUnknownSession(t *testing.T) {
 
 	stdout, stderr, err := executeExportSessionsCommand(newRootCommand(), "export", "conversations", "session", "missing")
 	require.Error(t, err)
-	assert.Equal(t, conversationSessionNotFoundExitCode, exitCodeFromError(err))
+	assert.Equal(t, cli.ConversationSessionNotFoundExitCode, cli.ExitCode(err))
 	assert.Empty(t, stdout)
 	assert.JSONEq(t, `{"error":"session_not_found","message":"the archive has no record of this session"}`, stderr)
 }

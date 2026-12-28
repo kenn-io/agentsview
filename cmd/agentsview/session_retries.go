@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -23,10 +24,10 @@ func newSessionRetriesCommand() *cobra.Command {
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cmd.Flags().Changed("server") || cmd.Flags().Changed("server-token-file") || pgReadRequested(cmd) {
-				return cliUsageError(errors.New("session retries reads the local SQLite archive only"), "")
+				return cli.UsageError(errors.New("session retries reads the local SQLite archive only"), "")
 			}
 			if filter.Limit < 1 || filter.Limit > db.MaxSessionLimit {
-				return cliUsageError(fmt.Errorf("--limit must be between 1 and %d", db.MaxSessionLimit), "")
+				return cli.UsageError(fmt.Errorf("--limit must be between 1 and %d", db.MaxSessionLimit), "")
 			}
 			query := filter
 			if len(args) > 0 {
@@ -37,22 +38,22 @@ func newSessionRetriesCommand() *cobra.Command {
 			if since != "" {
 				query.Since, err = db.ParseWindowPoint(since, now)
 				if err != nil {
-					return cliUsageError(fmt.Errorf("--since: %w", err), "")
+					return cli.UsageError(fmt.Errorf("--since: %w", err), "")
 				}
 			}
 			if until != "" {
 				query.Until, err = db.ParseWindowPoint(until, now)
 				if err != nil {
-					return cliUsageError(fmt.Errorf("--until: %w", err), "")
+					return cli.UsageError(fmt.Errorf("--until: %w", err), "")
 				}
 			}
 			for _, bound := range []time.Time{query.Since, query.Until} {
 				if !bound.IsZero() && !time.Unix(0, bound.UnixNano()).Equal(bound) {
-					return cliUsageError(errors.New("retry window is outside the supported nanosecond timestamp range"), "")
+					return cli.UsageError(errors.New("retry window is outside the supported nanosecond timestamp range"), "")
 				}
 			}
 			if !query.Since.IsZero() && !query.Until.IsZero() && !query.Since.Before(query.Until) {
-				return cliUsageError(errors.New("--since must be earlier than --until"), "")
+				return cli.UsageError(errors.New("--since must be earlier than --until"), "")
 			}
 			return runSessionRetries(cmd, query, group)
 		},
@@ -83,11 +84,11 @@ func runSessionRetries(cmd *cobra.Command, filter db.CodexRetryFilter, group boo
 		if err != nil {
 			return err
 		}
-		if outputFormat(cmd) == "json" {
+		if cli.OutputFormat(cmd) == "json" {
 			return json.MarshalEncode(jsontext.NewEncoder(out), groups)
 		}
 		for _, item := range groups {
-			if _, err := fmt.Fprintf(out, "%d\t%s\t%s\n", item.Count, time.Duration(item.TotalWaitNS), sanitizeTerminal(item.Reason)); err != nil {
+			if _, err := fmt.Fprintf(out, "%d\t%s\t%s\n", item.Count, time.Duration(item.TotalWaitNS), cli.SanitizeTerminal(item.Reason)); err != nil {
 				return err
 			}
 		}
@@ -97,13 +98,13 @@ func runSessionRetries(cmd *cobra.Command, filter db.CodexRetryFilter, group boo
 	if err != nil {
 		return err
 	}
-	if outputFormat(cmd) == "json" {
+	if cli.OutputFormat(cmd) == "json" {
 		return json.MarshalEncode(jsontext.NewEncoder(out), events)
 	}
 	for _, event := range events {
 		if _, err := fmt.Fprintf(out, "%s\t%s\t%s\t%d/%d\t%s\t%s\n", event.OccurredAt.Format(time.RFC3339Nano),
-			sanitizeTerminal(event.SessionID), sanitizeTerminal(event.TurnID), event.Retries, event.MaxRetries,
-			time.Duration(event.WaitNS), sanitizeTerminal(event.Reason)); err != nil {
+			cli.SanitizeTerminal(event.SessionID), cli.SanitizeTerminal(event.TurnID), event.Retries, event.MaxRetries,
+			time.Duration(event.WaitNS), cli.SanitizeTerminal(event.Reason)); err != nil {
 			return err
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/timeutil"
@@ -45,12 +46,12 @@ func newDBImageCommand(
 				return errors.New("--project must not be empty")
 			}
 			if cmd.Flags().Changed("before") && !timeutil.IsValidDate(before) {
-				return cliValidationError(
+				return cli.ValidationError(
 					fmt.Errorf("invalid --before %q", before),
 					"use a valid calendar date as YYYY-MM-DD",
 				)
 			}
-			jsonOutput := outputFormat(cmd) == "json"
+			jsonOutput := cli.OutputFormat(cmd) == "json"
 			if jsonOutput && !yes && !dryRun {
 				return fmt.Errorf("--format json requires --yes for db %s --images", name)
 			}
@@ -81,7 +82,7 @@ func newDBImageCommand(
 					fmt.Fprintln(cmd.ErrOrStderr(),
 						"Migrated images require a backup of the assets directory beside the archive.")
 				}
-				if !confirm(cmd.InOrStdin(), cmd.ErrOrStderr(),
+				if !cli.Confirm(cmd.InOrStdin(), cmd.ErrOrStderr(),
 					fmt.Sprintf("%s images from %d sessions?", verb, report.Sessions)) {
 					fmt.Fprintln(cmd.ErrOrStderr(), "Aborted.")
 					return nil
@@ -115,7 +116,7 @@ func newDBImageCommand(
 	cmd.Flags().StringVar(&before, "before", "", "Sessions that ended before this date (YYYY-MM-DD)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Report matching rows without changing the archive")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Skip the confirmation prompt")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	return cmd
 }
 

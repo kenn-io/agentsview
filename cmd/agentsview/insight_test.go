@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -292,8 +293,8 @@ func TestInsightGenerateCommand_DefaultTimezone(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"session", []string{"--type", "agent_analysis", "--session-id", "session-1"}, localTimezone()},
-		{"session with blank zone", []string{"--type", "agent_analysis", "--session-id", "session-1", "--timezone", "   "}, localTimezone()},
+		{"session", []string{"--type", "agent_analysis", "--session-id", "session-1"}, cli.LocalTimezone()},
+		{"session with blank zone", []string{"--type", "agent_analysis", "--session-id", "session-1", "--timezone", "   "}, cli.LocalTimezone()},
 		{"date range", []string{"--date-from", "2026-09-01", "--date-to", "2026-09-15"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -653,7 +654,7 @@ func TestInsightRejectedValuesExitWithValidationCode(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"invalid timezone: Nope/Nowhere"}`))
 		}))
 		t.Cleanup(srv.Close)
-		want := cliValidationExitCode
+		want := cli.ValidationExitCode
 		if status == http.StatusInternalServerError {
 			want = 1
 		}
@@ -665,7 +666,7 @@ func TestInsightRejectedValuesExitWithValidationCode(t *testing.T) {
 				var stdout, stderr bytes.Buffer
 				err := executeCLIWithLegacyFlagCompat(append(args, "--server", srv.URL), &stdout, &stderr)
 				require.Error(t, err)
-				assert.Equal(t, want, reportCLIError(err, &stderr))
+				assert.Equal(t, want, cli.ReportError(err, &stderr))
 				assert.Empty(t, stdout.String())
 				assert.Contains(t, stderr.String(), "invalid timezone: Nope/Nowhere")
 			})

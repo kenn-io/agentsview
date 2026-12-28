@@ -12,6 +12,7 @@ import (
 	"sync"
 	"syscall"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/kit/daemon"
 )
 
@@ -43,7 +44,7 @@ func installReplicaWatchLifecycle(
 
 	record := daemon.NewRuntimeRecord(
 		"agentsview-"+backend+"-watch",
-		version,
+		buildinfo.Version,
 		daemon.Endpoint{
 			Network: "signal", Address: strconv.Itoa(os.Getpid()),
 		},

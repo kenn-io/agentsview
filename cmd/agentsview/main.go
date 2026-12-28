@@ -23,8 +23,9 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/gofrs/flock"
-	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/codexcloud"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -47,15 +48,20 @@ import (
 	"go.kenn.io/kit/atomicfile"
 )
 
+// The linker sets these with -X main.version and so on, which works only for
+// variables that start as constants. init hands them to buildinfo, where the
+// rest of the program reads them.
 var (
-	version   = "dev"
-	commit    = "unknown"
-	buildDate = ""
-	// distribution names who ships this binary, set at link time: a package
-	// manager such as "homebrew", or "kenn" for official direct downloads.
-	// Empty for source builds.
+	version      = "dev"
+	commit       = "unknown"
+	buildDate    = ""
 	distribution = ""
 )
+
+func init() {
+	buildinfo.Version, buildinfo.Commit = version, commit
+	buildinfo.BuildDate, buildinfo.Distribution = buildDate, distribution
+}
 
 const (
 	periodicSyncInterval        = 15 * time.Minute
@@ -109,17 +115,8 @@ func main() {
 	err := executeCLI()
 	stopOpenTelemetry()
 	if err != nil {
-		os.Exit(reportCLIError(err, os.Stderr))
+		os.Exit(cli.ReportError(err, os.Stderr))
 	}
-}
-
-// reportCLIError prints a failed command's error unless the command already
-// reported it, and returns the process exit code.
-func reportCLIError(err error, stderr io.Writer) int {
-	if !isSilentExitError(err) {
-		writeCLIDiagnostic(stderr, err)
-	}
-	return exitCodeFromError(err)
 }
 
 // warnMissingDirs prints a warning to stderr for each
@@ -195,7 +192,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		if hosted {
 			return err
 		}
-		fatal("reading archive mode: %v", err)
+		cli.Fatal("reading archive mode: %v", err)
 	}
 	if archiveOnly {
 		cfg.NoSync = true
@@ -204,14 +201,14 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	applyServeMemoryLimit(debug.SetMemoryLimit)
 
 	if err := managedcaddy.ValidateServeConfig(cfg); err != nil {
-		fatal("invalid serve config: %v", err)
+		cli.Fatal("invalid serve config: %v", err)
 	}
 
 	// Remote sync archive endpoints always require bearer auth, even when
 	// general API auth is disabled. Ensure a token exists before publishing
 	// startup state so daemon probes and remote collectors share one token.
 	if err := ensureServeAuthToken(&cfg); err != nil {
-		fatal("Failed to generate auth token: %v", withCLIHint(err, "check write permissions for AGENTSVIEW_DATA_DIR and the configured auth token file; run `agentsview serve --help`"))
+		cli.Fatal("Failed to generate auth token: %v", cli.WithHint(err, "check write permissions for AGENTSVIEW_DATA_DIR and the configured auth token file; run `agentsview serve --help`"))
 	}
 	if cfg.RequireAuth {
 		// Startup output may be captured by service managers or log files,
@@ -229,7 +226,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		},
 	)
 	if err != nil {
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 	if !cont {
 		return nil
@@ -276,7 +273,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	releaseOwnerLock, err := acquireServeDaemonOwnerLock(ctx, cfg)
 	if err != nil {
-		fatal("opening writable database: %v", err)
+		cli.Fatal("opening writable database: %v", err)
 	}
 	ownerLockManagedByShutdown := false
 	defer func() {
@@ -298,7 +295,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		})
 	})
 	if err != nil {
-		fatal("opening writable database: %v", err)
+		cli.Fatal("opening writable database: %v", err)
 	}
 	databaseProgress.Finish()
 	runtimeRecordDataDir := ""
@@ -318,7 +315,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if !hosted && !startupRebuild && !cfg.NoSync && !archiveOnly && skipInitialSync {
 		pending, pendingErr := database.ScopedUpgradePending(ctx)
 		if pendingErr != nil {
-			fatal("checking scoped upgrade before startup: %v", pendingErr)
+			cli.Fatal("checking scoped upgrade before startup: %v", pendingErr)
 		}
 		if pending {
 			skipInitialSync = false
@@ -369,7 +366,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	vectorServe, err := newDeferredLiveVectorServing(ctx, cfg, database, idleTracker, opts.ReloadConfig)
 	if err != nil {
-		fatal("setting up vector index: %v", err)
+		cli.Fatal("setting up vector index: %v", err)
 	}
 	defer func() {
 		if cerr := vectorServe.Close(); cerr != nil {
@@ -381,7 +378,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	extractSched, err := setupRecallExtraction(ctx, cfg, database, idleTracker)
 	if err != nil {
-		fatal("setting up recall extraction: %v", err)
+		cli.Fatal("setting up recall extraction: %v", err)
 	}
 	if extractSched != nil {
 		if cfg.Recall.Extract.Enabled {
@@ -394,7 +391,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 
 	imageTextManager, err := setupDaemonImageText(cfg, database)
 	if err != nil {
-		fatal("setting up image text: %v", err)
+		cli.Fatal("setting up image text: %v", err)
 	}
 
 	var ingestion *daemonIngestion
@@ -459,7 +456,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		}
 		attachedSources, err = archivesource.NewManager(ctx, cfg, database, engine, ingestion.FlushPending)
 		if err != nil {
-			fatal("configuring archive sources: %v", err)
+			cli.Fatal("configuring archive sources: %v", err)
 		}
 		ingestion.attached = attachedSources
 		defer attachedSources.Close()
@@ -674,7 +671,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		cfg, restartPort, startupProgress.SetCaddyProcess,
 	)
 	if prepErr != nil {
-		fatal("%v", prepErr)
+		cli.Fatal("%v", prepErr)
 	}
 	// The server closes this listener when it shuts down; this covers the
 	// returns before it starts serving.
@@ -687,9 +684,9 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		server.WithCodexCloudStatus(codexCloudStatus),
 		server.WithRawCaptureStatus(rawSyncBoard),
 		server.WithVersion(server.VersionInfo{
-			Version:   version,
-			Commit:    commit,
-			BuildDate: buildDate,
+			Version:   buildinfo.Version,
+			Commit:    buildinfo.Commit,
+			BuildDate: buildinfo.BuildDate,
 			ReadOnly:  database.ReadOnly(),
 		}),
 		server.WithDataDir(cfg.DataDir),
@@ -884,7 +881,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 		if errors.Is(err, context.Canceled) {
 			return nil
 		}
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 	startScreenClaimMigration()
 
@@ -895,7 +892,7 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	// on-demand sync against our live DB.
 	if recordPath, sfErr := writeDaemonRuntimeWithAuthAndNoSync(
 		&daemonLifetime{Persistent: rt.Cfg.PersistentDaemon, IdleTimeout: effectiveDaemonIdleTimeout(rt.Cfg)},
-		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, false,
+		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, buildinfo.Version, rt.PublicURL, false,
 		rt.Cfg.RequireAuth, rt.Cfg.NoSync, restartExplicitPort,
 		rt.Caddy.Pid(),
 	); sfErr != nil {
@@ -1010,13 +1007,13 @@ func runServe(ctx context.Context, cfg config.Config, opts serveOptions, restart
 	if rt.PublicURL == rt.LocalURL {
 		fmt.Printf(
 			"agentsview %s listening at %s (started in %s)\n",
-			version, rt.LocalURL,
+			buildinfo.Version, rt.LocalURL,
 			time.Since(start).Round(time.Millisecond),
 		)
 	} else {
 		fmt.Printf(
 			"agentsview %s listening at %s, browser URL: %s (started in %s)\n",
-			version, rt.LocalURL, rt.PublicURL,
+			buildinfo.Version, rt.LocalURL, rt.PublicURL,
 			time.Since(start).Round(time.Millisecond),
 		)
 	}
@@ -1229,7 +1226,7 @@ func runStartupSyncViaWorker(
 	resyncAnnounced := false
 	syncAnnounced := false
 	progressShown := false
-	terminal := isTerminalWriter(os.Stdout)
+	terminal := cli.IsTerminalWriter(os.Stdout)
 	databaseProgress := newResyncProgressPrinter(os.Stdout, time.Now)
 	onLine := func(l workerLine) {
 		if l.Progress == nil {
@@ -1871,8 +1868,8 @@ func telemetryOptions(cfg config.Config) telemetry.Options {
 		InstallationID:   cfg.InstallationID,
 		InstalledAt:      cfg.InstallationCreatedAt,
 		ScreenClaimsPath: cfg.TelemetryScreenClaimsPath(),
-		Version:          version,
-		Commit:           commit,
+		Version:          buildinfo.Version,
+		Commit:           buildinfo.Commit,
 	}
 	for _, def := range parser.Registry {
 		opts.AgentTypes = append(opts.AgentTypes, string(def.Type))
@@ -1945,17 +1942,6 @@ func runDailyTelemetryPings(ctx context.Context, interval time.Duration, cfg con
 		case <-ticker.C:
 		}
 	}
-}
-
-func mustLoadConfig(cmd *cobra.Command) config.Config {
-	cfg, err := config.LoadPFlags(cmd.Flags())
-	if err != nil {
-		fatal("loading config: %v", withCLIHint(err, configRecoveryHint))
-	}
-	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
-		fatal("creating data dir: %v", withCLIHint(err, "check write permissions for AGENTSVIEW_DATA_DIR, or select a writable directory with that variable"))
-	}
-	return cfg
 }
 
 // maxLogSize is the threshold at which the debug log file is
@@ -2088,7 +2074,7 @@ func openDBWithOpener(
 	if err := clearUsageOnlyVectors(ctx, cfg); err != nil {
 		return nil, err
 	}
-	applyClassifierConfig(cfg)
+	cli.ApplyClassifierConfig(cfg)
 	options := append(localArchiveOpenOptions(cfg), opts...)
 	database, err := open(ctx, cfg.DBPath, cfg.ArchiveContent, progress, options...)
 	if err != nil {
@@ -2144,7 +2130,7 @@ func openReadOnlyDBAllowScoped(ctx context.Context, cfg config.Config) (*db.DB, 
 }
 
 func openReadOnlyDBWithScopedUpgrade(ctx context.Context, cfg config.Config, allowScoped bool) (*db.DB, error) {
-	applyClassifierConfig(cfg)
+	cli.ApplyClassifierConfig(cfg)
 	hosted := cfg.HostedRawMode()
 	if hosted {
 		if err := requireNoPendingCompaction(cfg.DBPath); err != nil {
@@ -2327,7 +2313,7 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 			return fmt.Errorf(
 				"%s; refusing to write directly. Retry through the daemon or "+
 					"run `agentsview daemon stop` first",
-				errLocalDaemonUnreachable.Error(),
+				cli.ErrLocalDaemonUnreachable.Error(),
 			)
 		}
 		return nil
@@ -2345,7 +2331,7 @@ func rejectLiveWritableDaemonBeforeDirectWrite(ctx context.Context, cfg config.C
 			urlFromDaemonRuntime(rt),
 		)
 	}
-	reason := errLocalDaemonUnreachable.Error()
+	reason := cli.ErrLocalDaemonUnreachable.Error()
 	if _, err := FindIncompatibleDaemonRuntime(ctx, dataDir, cfg.AuthToken); err != nil {
 		reason = err.Error()
 	}
@@ -2443,7 +2429,7 @@ func mustOpenWriteDB(
 ) (*db.DB, *writeOwnerLock) {
 	database, lock, err := openWriteDB(ctx, cfg)
 	if err != nil {
-		fatal("opening writable database: %v", err)
+		cli.Fatal("opening writable database: %v", err)
 	}
 	return database, lock
 }
@@ -2468,25 +2454,6 @@ func applyRequiredCursorSecret(database cursorSecretStore, cfg config.Config) er
 		return errors.New("cursor secret is not configured")
 	}
 	return applyCursorSecret(database, cfg)
-}
-
-// fatal prints a formatted error to stderr and exits.
-// Use instead of log.Fatalf after setupLogFile redirects
-// log output to the debug log file.
-func fatal(format string, args ...any) {
-	message := fmt.Sprintf(format, args...)
-	cause := errors.New(message)
-	for _, arg := range args {
-		if err, ok := arg.(error); ok {
-			cause = err
-			break
-		}
-	}
-	err := processCLIError(cause)
-	if diagnostic, ok := errors.AsType[*cliDiagnosticError](err); ok && diagnostic.display == "" {
-		diagnostic.display = message
-	}
-	os.Exit(reportCLIError(withExitCode(err, 1), os.Stderr))
 }
 
 // cleanResyncTemp removes leftover temp database files from
@@ -2614,7 +2581,7 @@ func printSyncSummary(stats sync.SyncStats, t time.Time) {
 	} else if stats.ChangesOnly {
 		summary = "Sync complete: applied the changes the daemon's file watchers collected"
 	}
-	if isTerminalWriter(os.Stdout) {
+	if cli.IsTerminalWriter(os.Stdout) {
 		summary = "\n" + summary
 	}
 	if stats.OrphanedCopied > 0 {
@@ -2651,7 +2618,7 @@ func newResyncProgressPrinter(
 	w io.Writer, now func() time.Time,
 ) *resyncProgressPrinter {
 	return &resyncProgressPrinter{
-		w: w, now: now, terminal: isTerminalWriter(w),
+		w: w, now: now, terminal: cli.IsTerminalWriter(w),
 	}
 }
 
@@ -2883,7 +2850,7 @@ func writeSyncProgress(w io.Writer, terminal bool, p sync.Progress) bool {
 }
 
 func newSyncProgressPrinter(w io.Writer) sync.ProgressFunc {
-	terminal := isTerminalWriter(w)
+	terminal := cli.IsTerminalWriter(w)
 	return func(p sync.Progress) {
 		writeSyncProgress(w, terminal, p)
 	}

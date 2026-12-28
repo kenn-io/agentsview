@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
@@ -46,12 +47,12 @@ func newUsageCursorCommand() *cobra.Command {
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "since", "until"); err != nil {
+			if err := cli.RejectBlankFilters(cmd, "since", "until"); err != nil {
 				return err
 			}
 			for _, f := range []struct{ flag, value string }{{"since", cfg.Since}, {"until", cfg.Until}} {
 				if value := strings.TrimSpace(f.value); value != "" && !timeutil.IsValidDate(value) {
-					return cliValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use a valid calendar date as YYYY-MM-DD")
+					return cli.ValidationError(fmt.Errorf("invalid --%s %q", f.flag, f.value), "use a valid calendar date as YYYY-MM-DD")
 				}
 			}
 			cfg.EmailChanged = cmd.Flags().Changed("email")
@@ -342,7 +343,7 @@ imported:
 		"Fetched %d Cursor usage events into the archive\n",
 		len(rows),
 	)
-	return withCLIHint(attributionErr, "rerun the same command to finish account attribution")
+	return cli.WithHint(attributionErr, "rerun the same command to finish account attribution")
 }
 
 func cursorAccountUnresolved(id string, hour time.Time, memberConversation string, storedCount int, fetched map[string]bool, ambiguous map[db.CursorAccountHour]bool) bool {

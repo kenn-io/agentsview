@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -1532,7 +1533,7 @@ func TestResolveArchiveWriteBackendRequiresDaemon(t *testing.T) {
 			switch tt.state {
 			case "read-only":
 				host, port := testPingServer(t)
-				writeDaemonRuntimeForTest(t, dir, host, port, version, true)
+				writeDaemonRuntimeForTest(t, dir, host, port, buildinfo.Version, true)
 			}
 			_, cleanup, err := resolveArchiveWriteBackend(t.Context(), cfg, transportIntentLongLived)
 			if cleanup != nil {

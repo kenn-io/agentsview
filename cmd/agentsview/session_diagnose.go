@@ -12,6 +12,7 @@ import (
 	"sort"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -91,8 +92,8 @@ func newSessionDiagnoseCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if code == tokenUseExitNotFound {
-				return fmt.Errorf("%w: %s", errSessionNotFound, args[0])
+			if code == cli.TokenUseExitNotFound {
+				return fmt.Errorf("%w: %s", cli.ErrSessionNotFound, args[0])
 			}
 			id := usage.SessionID
 			out := buildSessionDiagnosis(id, &usage.SessionUsageReport)
@@ -119,7 +120,7 @@ func newSessionDiagnoseCommand() *cobra.Command {
 					linked[child.ID] = true
 				}
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout(), jsontext.WithIndent("  ")), out)
 			}
 			return renderSessionDiagnosis(cmd.OutOrStdout(), out)
@@ -250,7 +251,7 @@ func renderSessionDiagnosis(w io.Writer, d *sessionDiagnosis) error {
 		context = context[len(context)-10:]
 	}
 	for _, c := range context {
-		if _, err := fmt.Fprintf(w, "  Context #%d: %d tokens (%s)\n", c.Ordinal, c.ContextTokens, sanitizeTerminal(c.Model)); err != nil {
+		if _, err := fmt.Fprintf(w, "  Context #%d: %d tokens (%s)\n", c.Ordinal, c.ContextTokens, cli.SanitizeTerminal(c.Model)); err != nil {
 			return err
 		}
 	}
@@ -258,21 +259,21 @@ func renderSessionDiagnosis(w io.Writer, d *sessionDiagnosis) error {
 		return err
 	}
 	for _, c := range d.LargeResults {
-		if _, err := fmt.Fprintf(w, "  #%d %s: %d\n", c.Ordinal, sanitizeTerminal(c.Tool), c.ResultLength); err != nil {
+		if _, err := fmt.Fprintf(w, "  #%d %s: %d\n", c.Ordinal, cli.SanitizeTerminal(c.Tool), c.ResultLength); err != nil {
 			return err
 		}
 	}
 	for _, link := range d.ChildLinks {
 		via := ""
 		if link.Ordinal != nil {
-			via = fmt.Sprintf(" via %s (#%d)", sanitizeTerminal(link.Tool), *link.Ordinal)
+			via = fmt.Sprintf(" via %s (#%d)", cli.SanitizeTerminal(link.Tool), *link.Ordinal)
 		}
-		if _, err := fmt.Fprintf(w, "  Child: %s%s\n", sanitizeTerminal(link.SessionID), via); err != nil {
+		if _, err := fmt.Fprintf(w, "  Child: %s%s\n", cli.SanitizeTerminal(link.SessionID), via); err != nil {
 			return err
 		}
 	}
 	for _, r := range d.RetryRuns {
-		if _, err := fmt.Fprintf(w, "  Retry candidate: %s x%d (#%d–#%d; identical recorded arguments)\n", sanitizeTerminal(r.Tool), r.Count, r.FirstOrdinal, r.LastOrdinal); err != nil {
+		if _, err := fmt.Fprintf(w, "  Retry candidate: %s x%d (#%d–#%d; identical recorded arguments)\n", cli.SanitizeTerminal(r.Tool), r.Count, r.FirstOrdinal, r.LastOrdinal); err != nil {
 			return err
 		}
 	}

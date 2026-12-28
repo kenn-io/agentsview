@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/server"
@@ -74,7 +75,7 @@ func TestPrepareServeRuntimeConfigExplicitPortCollision(t *testing.T) {
 		"--host", "127.0.0.1", "--port", strconv.Itoa(port),
 	}))
 	publicURL := fmt.Sprintf("https://viewer.example.test:%d/archive/", port)
-	cfg := mustLoadConfig(cmd)
+	cfg := cli.MustLoadConfig(cmd)
 	cfg.PublicURL = publicURL
 	cfg.PublicOrigins = []string{publicURL}
 

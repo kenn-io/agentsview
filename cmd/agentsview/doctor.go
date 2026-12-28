@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -68,7 +70,7 @@ func newDoctorCommand() *cobra.Command {
 		Long:  "Inspect configuration and archive health when sync or memory behavior is unexpected.",
 		Example: "  agentsview doctor sync\n" +
 			"  agentsview doctor memory --help",
-		GroupID:      groupMeta,
+		GroupID:      cli.GroupMeta,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -324,7 +326,7 @@ func writeDoctorSyncReport(w io.Writer, report doctorSyncReport) {
 
 	fmt.Fprintln(w, "Sync Diagnostics")
 	fmt.Fprintf(w, "Version: %s (commit %s, built %s)\n",
-		version, commit, buildDate)
+		buildinfo.Version, buildinfo.Commit, buildinfo.BuildDate)
 	fmt.Fprintf(w, "Data directory: %s\n", report.Config.DataDir)
 	fmt.Fprintf(w, "Database: %s\n", report.Config.DBPath)
 	fmt.Fprintf(w, "Database exists: %s\n",

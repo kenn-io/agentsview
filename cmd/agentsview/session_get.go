@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -52,9 +53,9 @@ func newSessionGetCommand() *cobra.Command {
 				return err
 			}
 			if detail == nil {
-				return &cliDiagnosticError{err: fmt.Errorf("session %s not found", args[0]), kind: "not_found", hint: sessionLookupHint}
+				return &cli.DiagnosticError{Err: fmt.Errorf("session %s not found", args[0]), Kind: "not_found", Hint: cli.SessionLookupHint}
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), detail)
 			}
 			return printSessionDetailHuman(cmd.OutOrStdout(), detail)
@@ -77,8 +78,6 @@ func newSessionGetCommand() *cobra.Command {
 	)
 	return cmd
 }
-
-var errSessionNotFound = errors.New("session not found")
 
 // resolveServiceSessionID returns the canonical session ID matching id,
 // accommodating bare UUIDs with a raw-suffix lookup, or prefix probes
@@ -119,7 +118,7 @@ func resolveServiceSessionID(
 					return candidate, nil
 				}
 			}
-			return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
+			return "", fmt.Errorf("%w: %s", cli.ErrSessionNotFound, id)
 		}
 	}
 	detail, err := svc.Get(ctx, id)
@@ -131,7 +130,7 @@ func resolveServiceSessionID(
 	}
 	// Canonical agent and host IDs are authoritative; some raw IDs also contain colons.
 	if canonical {
-		return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
+		return "", fmt.Errorf("%w: %s", cli.ErrSessionNotFound, id)
 	}
 	for _, candidate := range candidates[1:] {
 		detail, err := svc.Get(ctx, candidate)
@@ -142,7 +141,7 @@ func resolveServiceSessionID(
 			return candidate, nil
 		}
 	}
-	return "", fmt.Errorf("%w: %s", errSessionNotFound, id)
+	return "", fmt.Errorf("%w: %s", cli.ErrSessionNotFound, id)
 }
 
 // resolveBareCodebuffID maps a bare on-disk Codebuff/Freebuff
@@ -377,7 +376,7 @@ func resolveCodebuffBareID(
 	if remote != "" || pgReadRequested(cmd) {
 		return "", errBareCodebuffRemoteUnsupported(id)
 	}
-	cfg := mustLoadConfig(cmd)
+	cfg := cli.MustLoadConfig(cmd)
 	machineFlag, _ := cmd.Flags().GetString("machine")
 	if machineFlag != "" && machineFlag != "local" && machineFlag != "*" {
 		database, err := openReadOnlyDB(cmd.Context(), cfg)
@@ -447,7 +446,7 @@ func lookupSessionWithPrefixes(
 ) (*service.SessionDetail, error) {
 	resolved, err := resolveServiceSessionID(ctx, svc, id)
 	if err != nil {
-		if errors.Is(err, errSessionNotFound) {
+		if errors.Is(err, cli.ErrSessionNotFound) {
 			return nil, nil
 		}
 		return nil, err
@@ -466,26 +465,26 @@ func printSessionDetailHuman(w io.Writer, s *service.SessionDetail) error {
 	if s.DisplayName != nil && *s.DisplayName != "" {
 		name = *s.DisplayName
 	}
-	fmt.Fprintf(w, "%s %s\n", label("ID"), sanitizeTerminal(s.ID))
-	fmt.Fprintf(w, "%s %s\n", label("Name"), sanitizeTerminal(name))
-	fmt.Fprintf(w, "%s %s\n", label("Project"), sanitizeTerminal(s.Project))
+	fmt.Fprintf(w, "%s %s\n", label("ID"), cli.SanitizeTerminal(s.ID))
+	fmt.Fprintf(w, "%s %s\n", label("Name"), cli.SanitizeTerminal(name))
+	fmt.Fprintf(w, "%s %s\n", label("Project"), cli.SanitizeTerminal(s.Project))
 	if s.GitBranch != "" {
-		fmt.Fprintf(w, "%s %s\n", label("Branch"), sanitizeTerminal(s.GitBranch))
+		fmt.Fprintf(w, "%s %s\n", label("Branch"), cli.SanitizeTerminal(s.GitBranch))
 	}
-	fmt.Fprintf(w, "%s %s\n", label("Agent"), sanitizeTerminal(s.Agent))
-	fmt.Fprintf(w, "%s %s\n", label("Machine"), sanitizeTerminal(s.Machine))
+	fmt.Fprintf(w, "%s %s\n", label("Agent"), cli.SanitizeTerminal(s.Agent))
+	fmt.Fprintf(w, "%s %s\n", label("Machine"), cli.SanitizeTerminal(s.Machine))
 	if s.ParentSessionID != nil && *s.ParentSessionID != "" {
 		fmt.Fprintf(w, "%s %s (%s)\n", label("Parent"),
-			sanitizeTerminal(*s.ParentSessionID),
-			sanitizeTerminal(orEmDash(s.RelationshipType)))
+			cli.SanitizeTerminal(*s.ParentSessionID),
+			cli.SanitizeTerminal(orEmDash(s.RelationshipType)))
 	}
 	if s.ForkedFromSessionID != "" {
 		fmt.Fprintf(w, "%s %s\n", label("Forked From"),
-			sanitizeTerminal(s.ForkedFromSessionID))
+			cli.SanitizeTerminal(s.ForkedFromSessionID))
 	}
 	if len(s.Labels) > 0 {
 		fmt.Fprintf(w, "%s %s\n", label("Labels"),
-			sanitizeTerminal(strings.Join(s.Labels, ", ")))
+			cli.SanitizeTerminal(strings.Join(s.Labels, ", ")))
 	}
 	for i, pr := range s.PRLinks {
 		name := strings.Repeat(" ", 14)
@@ -493,17 +492,17 @@ func printSessionDetailHuman(w io.Writer, s *service.SessionDetail) error {
 			name = label("Pull Requests")
 		}
 		fmt.Fprintf(w, "%s %s#%d %s\n", name,
-			sanitizeTerminal(pr.Repository), pr.Number, sanitizeTerminal(pr.URL))
+			cli.SanitizeTerminal(pr.Repository), pr.Number, cli.SanitizeTerminal(pr.URL))
 	}
 	fmt.Fprintf(w, "%s %s\n",
-		label("Started At"), sanitizeTerminal(derefStringOrDash(s.StartedAt)))
+		label("Started At"), cli.SanitizeTerminal(derefStringOrDash(s.StartedAt)))
 	fmt.Fprintf(w, "%s %s\n",
-		label("Ended At"), sanitizeTerminal(derefStringOrDash(s.EndedAt)))
+		label("Ended At"), cli.SanitizeTerminal(derefStringOrDash(s.EndedAt)))
 	fmt.Fprintf(w, "%s %d/%d\n",
 		label("Messages"), s.UserMessageCount, s.MessageCount)
 	if s.Outcome != "" {
 		fmt.Fprintf(w, "%s %s [%s]\n", label("Outcome"),
-			sanitizeTerminal(s.Outcome), sanitizeTerminal(s.OutcomeConfidence))
+			cli.SanitizeTerminal(s.Outcome), cli.SanitizeTerminal(s.OutcomeConfidence))
 	}
 	if s.HealthScore != nil {
 		grade := "-"
@@ -511,7 +510,7 @@ func printSessionDetailHuman(w io.Writer, s *service.SessionDetail) error {
 			grade = *s.HealthGrade
 		}
 		fmt.Fprintf(w, "%s %d (%s)\n",
-			label("Health"), *s.HealthScore, sanitizeTerminal(grade))
+			label("Health"), *s.HealthScore, cli.SanitizeTerminal(grade))
 	} else {
 		fmt.Fprintf(w, "%s -\n", label("Health"))
 	}

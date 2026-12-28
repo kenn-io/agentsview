@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/recall/extract"
@@ -302,7 +303,7 @@ func newRecallExtractRunCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "session"); err != nil {
+			if err := cli.RejectBlankFilters(cmd, "session"); err != nil {
 				return err
 			}
 			if limit < 0 {
@@ -336,7 +337,7 @@ func newRecallExtractRunCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()),
 					extractRunResult{
 						Sessions:  result.Sessions,
@@ -396,7 +397,7 @@ func newRecallExtractStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), status)
 			}
 			printExtractStatusHuman(cmd.OutOrStdout(), status)
@@ -565,7 +566,7 @@ func newRecallExtractDoctorCommand() *cobra.Command {
 				// The error can embed the endpoint's raw response body;
 				// a malicious server must not reach the terminal with
 				// escape sequences intact.
-				return fmt.Errorf("probe: %s", sanitizeTerminal(err.Error()))
+				return fmt.Errorf("probe: %s", cli.SanitizeTerminal(err.Error()))
 			}
 			fmt.Fprintf(out,
 				"probe: ok (%d entries, %d prompt + %d completion tokens)\n",
@@ -623,7 +624,7 @@ func runRecallExtractPreview(
 		ChunkMaxChars: chunkMaxChars,
 		Chunks:        chunks,
 	}
-	if outputFormat(cmd) == "json" {
+	if cli.OutputFormat(cmd) == "json" {
 		return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), result)
 	}
 	return printRecallExtractDryRunHuman(cmd.OutOrStdout(), result)

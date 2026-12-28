@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/db"
 	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
@@ -82,7 +83,7 @@ func newStartupStateWriter(
 		now:  now,
 	}
 	w.state.PID = os.Getpid()
-	w.state.Version = version
+	w.state.Version = buildinfo.Version
 	w.state.StartedAt = now()
 	if createTime, ok := processCreateTimeMillis(w.state.PID); ok {
 		w.state.CreateTime = strconv.FormatInt(createTime, 10)

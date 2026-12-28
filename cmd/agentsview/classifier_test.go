@@ -13,6 +13,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 )
@@ -46,7 +47,7 @@ func newClassifierFixture(
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	applyClassifierConfig(cfg)
+	cli.ApplyClassifierConfig(cfg)
 
 	t.Cleanup(func() {
 		db.SetUserAutomationPrefixes(nil)

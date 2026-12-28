@@ -19,6 +19,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/chromehost"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/server"
 	"go.kenn.io/agentsview/internal/web"
@@ -29,7 +30,7 @@ import (
 const chromeNativeHost = chromehost.NativeHost
 
 func newChromeCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "chrome", Short: "Set up browser Sync in Chrome", GroupID: groupData}
+	cmd := &cobra.Command{Use: "chrome", Short: "Set up browser Sync in Chrome", GroupID: cli.GroupData}
 	cmd.Long = "Set up the Chrome native-host integration used by browser Sync. " +
 		"Then import conversations with import --type <platform> --sync (" + browserSyncNames() + ")."
 	cmd.AddCommand(&cobra.Command{Use: "setup", Short: "Install the Chrome native host", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/clickhouse"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
@@ -42,7 +43,7 @@ func TestDaemonArchiveNotificationsReconnectToCurrentOwner(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	})
 	port := second.Listener.Addr().(*net.TCPAddr).Port
-	writeDaemonRuntimeForTest(t, cfg.DataDir, "127.0.0.1", port, version, false)
+	writeDaemonRuntimeForTest(t, cfg.DataDir, "127.0.0.1", port, buildinfo.Version, false)
 
 	disconnected := make(chan struct{})
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -141,7 +142,7 @@ func testDaemonArchivePublication(t *testing.T, lifecycle bool) {
 	daemon.Config.Handler = srv.Handler()
 	daemon.Start()
 	t.Cleanup(daemon.Close)
-	writeDaemonRuntimeForTest(t, cfg.DataDir, cfg.Host, cfg.Port, version, false)
+	writeDaemonRuntimeForTest(t, cfg.DataDir, cfg.Host, cfg.Port, buildinfo.Version, false)
 
 	clientCfg := cfg
 	clientCfg.RequireDaemon = true

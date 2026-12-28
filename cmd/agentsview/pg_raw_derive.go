@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/friction"
@@ -102,7 +104,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 	if pg.RawDerivation && app.ToolResultImages == config.ToolResultImagesOffload {
 		return replicaServeStartup{}, errors.New("tool_result_images = offload is not supported for hosted raw derivation; use keep or drop")
 	}
-	applyClassifierConfig(app)
+	cli.ApplyClassifierConfig(app)
 	store, err := postgres.NewHostedServeStore(ctx, pg.URL, pg.Schema, pg.RawTenant, pg.AllowInsecure)
 	if err != nil {
 		return replicaServeStartup{}, err
@@ -240,7 +242,7 @@ func prepareHostedPGServe(ctx context.Context, app config.Config, pg config.PGCo
 		return fail(err)
 	}
 	closeUploads = closeUploadStore
-	opts := []server.Option{server.WithVersion(server.VersionInfo{Version: version, Commit: commit, BuildDate: buildDate, ReadOnly: true, InsightGenerationAvailable: store.InsightGenerationAvailable()}), server.WithDataDir(app.DataDir), server.WithBaseContext(ctx), server.WithPprof(pprof), server.WithRawSyncServices(auth, custody), server.WithRawSyncStatus(metadata), server.WithRawSyncDerivation(pg.RawDerivation), server.WithRawSyncJobHealth(metadata), server.WithRawSyncTenant(pg.RawTenant), uploadOption, pgKataConn(app)}
+	opts := []server.Option{server.WithVersion(server.VersionInfo{Version: buildinfo.Version, Commit: buildinfo.Commit, BuildDate: buildinfo.BuildDate, ReadOnly: true, InsightGenerationAvailable: store.InsightGenerationAvailable()}), server.WithDataDir(app.DataDir), server.WithBaseContext(ctx), server.WithPprof(pprof), server.WithRawSyncServices(auth, custody), server.WithRawSyncStatus(metadata), server.WithRawSyncDerivation(pg.RawDerivation), server.WithRawSyncJobHealth(metadata), server.WithRawSyncTenant(pg.RawTenant), uploadOption, pgKataConn(app)}
 	if basePath != "" {
 		opts = append(opts, server.WithBasePath(basePath))
 	}
@@ -280,7 +282,7 @@ func newPGHostedProvisionCommand() *cobra.Command {
 		if pg.RawTenant == "" {
 			return errors.New("hosted-provision requires raw_tenant in the selected PG target")
 		}
-		applyClassifierConfig(cfg)
+		cli.ApplyClassifierConfig(cfg)
 		database, err := postgres.Open(cmd.Context(), pg.URL, pg.Schema, pg.AllowInsecure)
 		if err != nil {
 			return errors.New("opening hosted owner connection failed")

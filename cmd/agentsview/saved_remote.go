@@ -8,13 +8,12 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/service"
 )
 
 type savedRemoteKey struct{}
-
-const localSelectorConflictText = "--local cannot be combined with --server or --pg"
 
 // addLocalReadFlag registers --local on flags, which must belong to cmd, and
 // asks cobra to refuse it with --server or --pg before RunE runs.
@@ -25,14 +24,6 @@ func addLocalReadFlag(cmd *cobra.Command, flags *pflag.FlagSet) {
 			cmd.MarkFlagsMutuallyExclusive("local", name)
 		}
 	}
-}
-
-// localSelectorConflict reports the flag-group refusal addLocalReadFlag sets up.
-func localSelectorConflict(cmd *cobra.Command) bool {
-	if cmd == nil || cmd.Flags().Lookup("local") == nil || !cmd.Flags().Changed("local") {
-		return false
-	}
-	return cmd.Flags().Changed("server") || cmd.Flags().Changed("pg")
 }
 
 // applySavedRemote fills the existing server flag without marking it changed,
@@ -58,17 +49,17 @@ func applySavedRemote(cmd *cobra.Command) error {
 	}
 	remote, err := config.LoadRemote()
 	if err != nil {
-		return withCLIHint(fmt.Errorf("loading saved remote: %w", err), savedRemoteConfigHint(cmd))
+		return cli.WithHint(fmt.Errorf("loading saved remote: %w", err), savedRemoteConfigHint(cmd))
 	}
 	if tokenFile, _ := flags.GetString("server-token-file"); strings.TrimSpace(tokenFile) != "" {
 		if remote.URL == "" {
 			return nil
 		}
-		return cliUsageError(errors.New("--server-token-file requires --server"),
+		return cli.UsageError(errors.New("--server-token-file requires --server"),
 			savedRemoteTokenFileHint(cmd))
 	}
 	if err := remote.Validate(); err != nil {
-		return withCLIHint(err, savedRemoteConfigHint(cmd))
+		return cli.WithHint(err, savedRemoteConfigHint(cmd))
 	}
 	if remote.URL == "" {
 		return nil

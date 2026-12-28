@@ -1,10 +1,9 @@
-package main
+package cli
 
 import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -12,21 +11,23 @@ import (
 	"go.kenn.io/agentsview/internal/apiclient"
 )
 
-func executeCLIWithLegacyFlagCompat(args []string, stdout, stderr io.Writer) error {
-	cmd := newRootCommand()
+// Execute runs cmd with args. It accepts long flags with a single dash, applies
+// the container image's default command, and returns errors with their recovery
+// advice.
+func Execute(cmd *cobra.Command, args []string, stdout, stderr io.Writer) error {
 	cmd.SetOut(stdout)
 	cmd.SetErr(stderr)
 	cmd.InitDefaultHelpCmd()
 	cmd.InitDefaultCompletionCmd()
 	installCLIDiagnostics(cmd)
 
-	normalized, rewrites := normalizeLegacyLongFlags(args, collectLongFlags(cmd))
+	normalized, rewrites := NormalizeLegacyLongFlags(args, CollectLongFlags(cmd))
 	if len(rewrites) > 0 {
-		fmt.Fprint(stderr, legacyLongFlagWarning(rewrites))
+		fmt.Fprint(stderr, LegacyLongFlagWarning(rewrites))
 	}
-	normalized, err := deploymentArgs(normalized)
+	normalized, err := DeploymentArgs(normalized)
 	if err != nil {
-		return contextualizeCLIError(cmd, err, false)
+		return ContextualizeError(cmd, err, false)
 	}
 	cmd.SetArgs(normalized)
 	ctx, _ := apiclient.TrackArchiveFreshness(context.Background(), func(warning string) {
@@ -39,10 +40,10 @@ func executeCLIWithLegacyFlagCompat(args []string, stdout, stderr io.Writer) err
 	if executed == nil {
 		executed = cmd
 	}
-	return contextualizeCLIError(executed, err, requestedErrorJSON(executed, normalized))
+	return ContextualizeError(executed, err, RequestedErrorJSON(executed, normalized))
 }
 
-func collectLongFlags(root *cobra.Command) map[string]struct{} {
+func CollectLongFlags(root *cobra.Command) map[string]struct{} {
 	flags := make(map[string]struct{})
 	var visit func(cmd *cobra.Command)
 	visit = func(cmd *cobra.Command) {
@@ -64,7 +65,7 @@ func collectLongFlags(root *cobra.Command) map[string]struct{} {
 	return flags
 }
 
-func normalizeLegacyLongFlags(args []string, flags map[string]struct{}) ([]string, []string) {
+func NormalizeLegacyLongFlags(args []string, flags map[string]struct{}) ([]string, []string) {
 	normalized := make([]string, 0, len(args))
 	rewrites := make([]string, 0)
 	seen := make(map[string]struct{})
@@ -106,7 +107,7 @@ func normalizeLegacyLongFlags(args []string, flags map[string]struct{}) ([]strin
 	return normalized, rewrites
 }
 
-func legacyLongFlagWarning(rewrites []string) string {
+func LegacyLongFlagWarning(rewrites []string) string {
 	return "warning: deprecated single-dash long flags detected; use GNU-style long flags instead: " + strings.Join(rewrites, ", ") + "\n"
 }
 
@@ -123,8 +124,4 @@ func isNegativeNumber(arg string) bool {
 		}
 	}
 	return arg != ""
-}
-
-func executeCLI() error {
-	return executeCLIWithLegacyFlagCompat(os.Args[1:], os.Stdout, os.Stderr)
 }

@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/tui/termtext"
@@ -51,7 +52,7 @@ func newDBAdoptMachineCommand() *cobra.Command {
 				return err
 			}
 			database, lock, err := openWriteDBWith(cmd.Context(), cfg, func(ctx context.Context, cfg config.Config) (*db.DB, error) {
-				applyClassifierConfig(cfg)
+				cli.ApplyClassifierConfig(cfg)
 				return db.OpenWithProgress(ctx, cfg.DBPath, cfg.ArchiveContent, nil,
 					db.WithConfiguredWorktreeMappings(cfg.WorktreeMappings),
 					db.WithArchiveOwnership(func(ctx context.Context, database *db.DB) error {

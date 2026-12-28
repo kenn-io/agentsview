@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -337,7 +338,7 @@ func printArtifactSyncSummary(w io.Writer, result artifact.SyncResult) {
 		if omission.SessionID != "" {
 			reason = omission.SessionID + ": " + reason
 		}
-		fmt.Fprintf(w, "  Skipped %s\n", sanitizeTerminal(reason))
+		fmt.Fprintf(w, "  Skipped %s\n", cli.SanitizeTerminal(reason))
 	}
 	if result.More {
 		fmt.Fprintln(

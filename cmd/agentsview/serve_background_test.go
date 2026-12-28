@@ -22,6 +22,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/kit/daemon"
@@ -162,7 +164,7 @@ func TestRunServeBackgroundGeneratesAuthTokenForRemoteSync(t *testing.T) {
 		cfg config.Config, _ []string,
 	) (*exec.Cmd, string, error) {
 		gotCfg = cfg
-		_, err := WriteDaemonRuntime(dir, host, port, version, false)
+		_, err := WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 		require.NoError(t, err)
 		cmd := exec.CommandContext(t.Context(), "sleep", "2")
 		require.NoError(t, cmd.Start())
@@ -743,7 +745,7 @@ func TestServeCommandParsesBackgroundFlag(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, got)
 
-	cfg := mustLoadConfig(cmd)
+	cfg := cli.MustLoadConfig(cmd)
 	assert.Equal(t, 9090, cfg.Port)
 	assert.Equal(t, filepath.Join(dataDir, "sessions.db"), cfg.DBPath)
 }
@@ -902,7 +904,7 @@ func TestEnsureBackgroundServeGeneratesAuthTokenForRemoteSync(t *testing.T) {
 		gotCfg = cfg
 		requireWriteOwnerLockReleased(t, dir,
 			"the probe must release the write lock before spawning")
-		_, err := WriteDaemonRuntime(dir, host, port, version, false)
+		_, err := WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 		if err != nil {
 			return nil, "", err
 		}
@@ -1215,7 +1217,7 @@ func TestWaitForBackgroundServeReadyAttachedObservesProgressWithoutTimeout(
 	}
 
 	host, port := testPingServer(t)
-	_, err = WriteDaemonRuntime(dir, host, port, version, false)
+	_, err = WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 	require.NoError(t, err)
 	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
 	UnmarkDaemonStarting(dir)
@@ -1265,7 +1267,7 @@ func TestWaitForBackgroundServeReadyRenewsTimeoutOnStartupProgress(t *testing.T)
 					}
 					if elapsed == 500*time.Millisecond {
 						assert.Equal(t, "2/2 sessions", st.Detail)
-						_, err := WriteDaemonRuntime(dir, host, port, version, false)
+						_, err := WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 						require.NoError(t, err)
 						t.Cleanup(func() { RemoveDaemonRuntime(dir) })
 						UnmarkDaemonStarting(dir)
@@ -1317,7 +1319,7 @@ func TestWaitForBackgroundServeReadyReprobesRuntimeAtTimeout(t *testing.T) {
 		t.Context(), dir, "", make(chan error), 20*time.Millisecond, //nolint:kennlint // deadlinetest: the deadline triggers the final runtime probe after the observer publishes the record
 		backgroundServeReadyWaitPolicy{
 			Observe: func(*startupState, time.Duration) {
-				_, writeErr := WriteDaemonRuntime(dir, host, port, version, false)
+				_, writeErr := WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 				require.NoError(t, writeErr)
 			},
 		},
@@ -1336,7 +1338,7 @@ func TestWaitForBackgroundServeReadyWaitsForStartLockRelease(t *testing.T) {
 			host, port := testPingServer(t)
 			MarkDaemonStarting(t.Context(), dir)
 			t.Cleanup(func() { UnmarkDaemonStarting(dir) })
-			_, err := WriteDaemonRuntime(dir, host, port, version, false)
+			_, err := WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 			require.NoError(t, err)
 			t.Cleanup(func() { RemoveDaemonRuntime(dir) })
 
@@ -1400,7 +1402,7 @@ func TestWaitForBackgroundServeReadyWaitsForStartLockRelease(t *testing.T) {
 				t.Context(), dir, "", make(chan error), 20*time.Millisecond,
 				backgroundServeReadyWaitPolicy{
 					Observe: func(*startupState, time.Duration) {
-						_, writeErr := WriteDaemonRuntime(dir, host, port, version, false)
+						_, writeErr := WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 						require.NoError(t, writeErr)
 					},
 				},
@@ -1674,7 +1676,7 @@ func TestEnsureBackgroundServeLaunchLoserWaitsThroughReplacementGap(
 			return
 		}
 		published <- publishDaemonRuntimeWhenVisible(
-			t, dir, newHost, newPort, version,
+			t, dir, newHost, newPort, buildinfo.Version,
 		)
 	}()
 
@@ -1713,7 +1715,7 @@ func TestEnsureBackgroundServeWaitsForLaunchOwnerAfterTransientStartupLock(t *te
 					// The start lock clears before the launch owner publishes its daemon.
 					unlockStart()
 				case 3:
-					writeDaemonRuntimeForTest(t, dir, host, port, version, false)
+					writeDaemonRuntimeForTest(t, dir, host, port, buildinfo.Version, false)
 					require.NoError(t, launchLock.Unlock())
 				}
 			}
@@ -1735,7 +1737,7 @@ func TestEnsureBackgroundServeWaitsForLaunchOwnerToRestartIncumbent(t *testing.T
 	require.True(t, ok)
 	t.Cleanup(func() { _ = launchLock.Unlock() })
 	oldHost, oldPort := testPingServer(t)
-	writeDaemonRuntimeForTest(t, dir, oldHost, oldPort, version, false)
+	writeDaemonRuntimeForTest(t, dir, oldHost, oldPort, buildinfo.Version, false)
 	host, port := testPingServer(t)
 
 	probes := 0
@@ -1744,7 +1746,7 @@ func TestEnsureBackgroundServeWaitsForLaunchOwnerToRestartIncumbent(t *testing.T
 		probes++
 		if probes == 2 {
 			// A same-version restart replaces the incumbent while holding the launch lock.
-			writeDaemonRuntimeForTest(t, dir, host, port, version, false)
+			writeDaemonRuntimeForTest(t, dir, host, port, buildinfo.Version, false)
 		}
 	}
 	t.Cleanup(func() { backgroundServeProbeHook = oldProbe })
@@ -1879,7 +1881,7 @@ func TestEnsureBackgroundServeLaunchLoserIgnoresReadOnlyRuntimeDuringReplacement
 
 	readOnlyHost, readOnlyPort := testPingServer(t)
 	_, err := WriteDaemonRuntime(
-		dir, readOnlyHost, readOnlyPort, version, true,
+		dir, readOnlyHost, readOnlyPort, buildinfo.Version, true,
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { RemoveDaemonRuntime(dir) })
@@ -1888,7 +1890,7 @@ func TestEnsureBackgroundServeLaunchLoserIgnoresReadOnlyRuntimeDuringReplacement
 	published := make(chan error, 1)
 	runAfterBackgroundProbe(t, func() {
 		err := publishDaemonRuntimeWhenVisible(
-			t, dir, writableHost, writablePort, version,
+			t, dir, writableHost, writablePort, buildinfo.Version,
 		)
 		UnmarkDaemonStarting(dir)
 		releaseLaunchLock()
@@ -1913,9 +1915,9 @@ func TestEnsureBackgroundServeReplacesIncompatibleDaemonAfterStartupWait(
 	setStartProbeTickForTest(t, 25*time.Millisecond)
 
 	dir := runtimeTestDir(t)
-	oldVersion := version
-	version = "1.1.0"
-	t.Cleanup(func() { version = oldVersion })
+	oldVersion := buildinfo.Version
+	buildinfo.Version = "1.1.0"
+	t.Cleanup(func() { buildinfo.Version = oldVersion })
 
 	oldStop := stopDaemonRuntimeForUpgrade
 	var stopped bool
@@ -2151,9 +2153,9 @@ func testEnsureBackgroundServePreservesLaunchOptions(t *testing.T, persistent bo
 	)
 	require.NoError(t, err)
 
-	oldVersion := version
-	version = "1.1.0"
-	t.Cleanup(func() { version = oldVersion })
+	oldVersion := buildinfo.Version
+	buildinfo.Version = "1.1.0"
+	t.Cleanup(func() { buildinfo.Version = oldVersion })
 
 	oldStop := stopDaemonRuntimeForUpgrade
 	stopDaemonRuntimeForUpgrade = func(ctx context.Context,
@@ -2308,9 +2310,9 @@ func testRunServeBackgroundAdoptsPersistenceWithoutNoSync(t *testing.T, persiste
 			_, err := runtimeStore(dir).Write(rec)
 			require.NoError(t, err)
 
-			oldVersion := version
-			version = "1.1.0"
-			t.Cleanup(func() { version = oldVersion })
+			oldVersion := buildinfo.Version
+			buildinfo.Version = "1.1.0"
+			t.Cleanup(func() { buildinfo.Version = oldVersion })
 
 			oldStop := stopDaemonRuntimeForUpgrade
 			stopDaemonRuntimeForUpgrade = func(ctx context.Context,
@@ -2383,7 +2385,7 @@ func TestRunServeBackgroundConfigOnlyIgnoresNoSync(t *testing.T) {
 		_ config.Config, arguments []string,
 	) (*exec.Cmd, string, error) {
 		gotArgs = append([]string(nil), arguments...)
-		_, err := WriteDaemonRuntime(dir, host, port, version, false)
+		_, err := WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 		if err != nil {
 			return nil, "test.log", err
 		}
@@ -2417,7 +2419,7 @@ func TestRunServeBackgroundConfigOnlyReadOnlyRuntimeStartsWritableChild(
 	dir := runtimeTestDir(t)
 	readOnlyHost, readOnlyPort := testPingServer(t)
 	readOnlyPath, err := WriteDaemonRuntime(
-		dir, readOnlyHost, readOnlyPort, version, true,
+		dir, readOnlyHost, readOnlyPort, buildinfo.Version, true,
 	)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.Remove(readOnlyPath) })
@@ -2438,7 +2440,7 @@ func TestRunServeBackgroundConfigOnlyReadOnlyRuntimeStartsWritableChild(
 				writableEndpoint.Host,
 				writableEndpoint.Port,
 				withRuntimePID(writablePID),
-				withRuntimeVersion(version),
+				withRuntimeVersion(buildinfo.Version),
 			),
 		)
 		if err != nil {
@@ -2491,7 +2493,7 @@ func TestBackgroundStartResultDistinguishesExistingDaemonAndStartedChild(
 	t.Run("existing daemon", func(t *testing.T) {
 		dir := runtimeTestDir(t)
 		host, port := testPingServer(t)
-		_, err := WriteDaemonRuntime(dir, host, port, version, false)
+		_, err := WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 		require.NoError(t, err)
 		t.Cleanup(func() { RemoveDaemonRuntime(dir) })
 
@@ -2528,7 +2530,7 @@ func TestBackgroundStartResultDistinguishesExistingDaemonAndStartedChild(
 			_ config.Config, arguments []string,
 		) (*exec.Cmd, string, error) {
 			assert.Equal(t, []string{"serve"}, arguments)
-			_, err := WriteDaemonRuntime(dir, host, port, version, false)
+			_, err := WriteDaemonRuntime(dir, host, port, buildinfo.Version, false)
 			if err != nil {
 				return nil, "test.log", err
 			}
@@ -3102,7 +3104,7 @@ func TestBackgroundServeSelectsLaunchLifetime(t *testing.T) {
 			startServeBackgroundProcessForRun = func(ctx context.Context, cfg config.Config, args []string) (*exec.Cmd, string, error) {
 				launched = true
 				assert.Equal(t, tc.persistent, cfg.PersistentDaemon)
-				_, err := WriteDaemonRuntimeWithAuthAndNoSync(nil, dir, host, port, version, "", false, false, true, nil)
+				_, err := WriteDaemonRuntimeWithAuthAndNoSync(nil, dir, host, port, buildinfo.Version, "", false, false, true, nil)
 				require.NoError(t, err)
 				child := exec.CommandContext(t.Context(), "sleep", "2")
 				require.NoError(t, child.Start())

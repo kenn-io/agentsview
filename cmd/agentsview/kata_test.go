@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/kata"
@@ -143,7 +144,7 @@ func TestKataStatusCommandUnreachableOwnerDoesNotProbeLocally(t *testing.T) {
 			t.Setenv("AGENTSVIEW_PG_URL", "")
 
 			out, err := runKataCommand(t, "kata", "status")
-			require.ErrorIs(t, err, errLocalDaemonUnreachable)
+			require.ErrorIs(t, err, cli.ErrLocalDaemonUnreachable)
 			assert.Empty(t, out)
 			assert.Empty(t, fake.Requests(), "local config must not replace the owning daemon's status")
 		})

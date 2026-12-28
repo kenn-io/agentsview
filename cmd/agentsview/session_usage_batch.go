@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 )
 
 type sessionUsageBatchResult struct {
@@ -38,7 +39,7 @@ func newSessionUsageBatchCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return renderSessionUsageBatch(cmd.OutOrStdout(), out, outputFormat(cmd))
+			return renderSessionUsageBatch(cmd.OutOrStdout(), out, cli.OutputFormat(cmd))
 		},
 	}
 	cmd.Flags().Bool("no-sync", false,
@@ -60,7 +61,7 @@ func sessionUsageBatchDataForCommand(cmd *cobra.Command, ids []string) (*session
 		result := sessionUsageBatchResult{RequestedID: id, ExitCode: code, Usage: usage}
 		if err != nil {
 			result.Error = err.Error()
-		} else if code == tokenUseExitNotFound {
+		} else if code == cli.TokenUseExitNotFound {
 			result.Error = "session not found: " + id
 		}
 		out.Results = append(out.Results, result)
@@ -77,9 +78,9 @@ func renderSessionUsageBatch(w io.Writer, out *sessionUsageBatchOutput, format s
 		if i > 0 {
 			fmt.Fprintln(&text)
 		}
-		fmt.Fprintf(&text, "%s (exit %d)\n", sanitizeTerminal(result.RequestedID), result.ExitCode)
+		fmt.Fprintf(&text, "%s (exit %d)\n", cli.SanitizeTerminal(result.RequestedID), result.ExitCode)
 		if result.Error != "" {
-			fmt.Fprintln(&text, sanitizeTerminal(result.Error))
+			fmt.Fprintln(&text, cli.SanitizeTerminal(result.Error))
 		} else if result.Usage != nil {
 			_ = renderSessionUsageHuman(&text, result.Usage)
 		}

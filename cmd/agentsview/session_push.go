@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/artifact"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ctxio"
 	"go.kenn.io/agentsview/internal/db"
@@ -28,7 +29,7 @@ import (
 func newPushSessionCommand() *cobra.Command {
 	var target, agent, tokenEnv, tokenFile string
 	cmd := &cobra.Command{
-		Use: "push <session-id>", Short: "Push exactly one archived session to an opted-in remote instance", GroupID: groupData,
+		Use: "push <session-id>", Short: "Push exactly one archived session to an opted-in remote instance", GroupID: cli.GroupData,
 		Long: "Push one exact canonical archive ID, without syncing sources or following parent/child references.\n" +
 			"Codex IDs start with codex:, Pi IDs with pi:, and Claude IDs are unprefixed.\n" +
 			"The first accepted transcript is immutable: matching retries succeed, changed transcripts conflict.\n" +
@@ -37,7 +38,7 @@ func newPushSessionCommand() *cobra.Command {
 			"Use AGENTSVIEW_DATA_DIR to select the local archive.",
 		Args: cobra.ExactArgs(1), SilenceUsage: true, SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectBlankFilters(cmd, "agent"); err != nil {
+			if err := cli.RejectBlankFilters(cmd, "agent"); err != nil {
 				return err
 			}
 			if cmd.Flags().Changed("token-file") && strings.TrimSpace(tokenFile) == "" {
@@ -59,7 +60,7 @@ func newPushSessionCommand() *cobra.Command {
 			if err != nil {
 				return errors.New("push: cannot read local archive configuration")
 			}
-			applyClassifierConfig(cfg)
+			cli.ApplyClassifierConfig(cfg)
 			database, err := db.OpenReadOnly(cmd.Context(), cfg.DBPath)
 			if err != nil {
 				return errors.New("push: cannot open local archive; upgrade and sync it before pushing")
@@ -75,7 +76,7 @@ func newPushSessionCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalWrite(cmd.OutOrStdout(), result)
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Session %s: %s\n", result.SessionID, result.Status)
@@ -86,7 +87,7 @@ func newPushSessionCommand() *cobra.Command {
 	cmd.Flags().StringVar(&agent, "agent", "", "Require this exact stored agent; does not resolve IDs")
 	cmd.Flags().StringVar(&tokenEnv, "token-env", "AGENTSVIEW_PUSH_TOKEN", "Environment variable containing the receiver bearer token")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "", "File containing the receiver bearer token")
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	cmd.MarkFlagsMutuallyExclusive("token-env", "token-file")
 	return cmd
 }

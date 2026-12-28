@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 )
 
 // Isolate direct-exit handlers so the parent can observe whether they pass
@@ -27,7 +28,7 @@ func TestLegacyRecoveryProcess(t *testing.T) {
 			os.Args = append([]string{os.Args[0]}, args...)
 			err := executeCLIWithLegacyFlagCompat(args, os.Stdout, os.Stderr)
 			if err != nil {
-				os.Exit(reportCLIError(err, os.Stderr))
+				os.Exit(cli.ReportError(err, os.Stderr))
 			}
 			os.Exit(0)
 		}

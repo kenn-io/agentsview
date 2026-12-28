@@ -25,6 +25,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -71,7 +73,7 @@ func startFrictionDaemon(t *testing.T, canRestart bool, restartErr ...error) *fr
 	var handler atomic.Value
 	var build func(config.Config)
 	build = func(cfg config.Config) {
-		opts := []server.Option{server.WithVersion(server.VersionInfo{Version: version})}
+		opts := []server.Option{server.WithVersion(server.VersionInfo{Version: buildinfo.Version})}
 		if canRestart {
 			opts = append(opts, server.WithDaemonRestart(func(_ context.Context, saved config.Config) error {
 				fd.restarts.Add(1)
@@ -102,7 +104,7 @@ func startFrictionDaemon(t *testing.T, canRestart bool, restartErr ...error) *fr
 	require.NoError(t, err)
 	port, err := strconv.Atoi(portText)
 	require.NoError(t, err)
-	writeDaemonRuntimeForTest(t, fd.dataDir, host, port, version, false)
+	writeDaemonRuntimeForTest(t, fd.dataDir, host, port, buildinfo.Version, false)
 	return fd
 }
 
@@ -351,9 +353,9 @@ func TestFrictionRunRefusesServerVersionBeforeAsking(t *testing.T) {
 		{"older API", server.FrictionRunDateAPIVersion - 1, func(t *testing.T, err error) {
 			t.Helper()
 			require.EqualError(t, err, "this server is too old to turn on Friction Log for a single date")
-			diagnostic, ok := errors.AsType[*cliDiagnosticError](err)
+			diagnostic, ok := errors.AsType[*cli.DiagnosticError](err)
 			require.True(t, ok)
-			assert.Equal(t, "upgrade AgentsView on the server, then try again", diagnostic.hint)
+			assert.Equal(t, "upgrade AgentsView on the server, then try again", diagnostic.Hint)
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -14,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -92,7 +92,7 @@ func (p *Pruner) Prune(ctx context.Context, cfg PruneConfig) error {
 		msg := fmt.Sprintf(
 			"\nDelete %d session%s from the archive and %s?", len(candidates), pluralSuffix(len(candidates)), files,
 		)
-		if !confirm(p.In, p.Out, msg) {
+		if !cli.Confirm(p.In, p.Out, msg) {
 			fmt.Fprintln(p.Out, "Aborted.")
 			return nil
 		}
@@ -222,17 +222,6 @@ func (p *Pruner) recheckCandidates(ctx context.Context, filter *db.PruneFilter, 
 	return candidates, checkPruneIDs(filter.IDs, candidates)
 }
 
-func confirm(r io.Reader, w io.Writer, msg string) bool {
-	return confirmScanned(bufio.NewScanner(r), w, msg)
-}
-
-func confirmScanned(scanner *bufio.Scanner, w io.Writer, msg string) bool {
-	fmt.Fprintf(w, "%s [y/N] ", msg)
-	scanner.Scan()
-	ans := strings.ToLower(strings.TrimSpace(scanner.Text()))
-	return ans == "y" || ans == "yes"
-}
-
 func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) {
 	var totalSize int64
 	trashed := 0
@@ -271,7 +260,7 @@ func writeSummary(w io.Writer, sessions []db.Session, shared map[string]bool) {
 	fmt.Fprintln(w, "\nBy project:")
 	for _, proj := range projects {
 		count := byProject[proj]
-		fmt.Fprintf(w, "  %s %d\n", padCell(proj, 40), count)
+		fmt.Fprintf(w, "  %s %d\n", cli.PadCell(proj, 40), count)
 	}
 }
 
@@ -447,20 +436,20 @@ func formatBytes(b int64) string {
 
 func runPrune(ctx context.Context, cfg PruneConfig) {
 	if cfg.Filter.MaxMessages != nil && *cfg.Filter.MaxMessages < 0 {
-		fatal("max-messages must be >= 0")
+		cli.Fatal("max-messages must be >= 0")
 	}
 	if !cfg.Filter.HasFilters() {
-		fatal("at least one filter is required\nuse --id, --agent, --project, --max-messages, --before, or --first-message")
+		cli.Fatal("at least one filter is required\nuse --id, --agent, --project, --max-messages, --before, or --first-message")
 	}
 
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
-		fatal("loading config: %v", err)
+		cli.Fatal("loading config: %v", err)
 	}
 
 	database, writeLock, err := openWriteDB(ctx, appCfg)
 	if err != nil {
-		fatal("opening database: %v", err)
+		cli.Fatal("opening database: %v", err)
 	}
 
 	pruner := &Pruner{
@@ -471,6 +460,6 @@ func runPrune(ctx context.Context, cfg PruneConfig) {
 	err = pruner.Prune(ctx, cfg)
 	closeWriteDB(database, writeLock)
 	if err != nil {
-		fatal("prune: %v", err)
+		cli.Fatal("prune: %v", err)
 	}
 }

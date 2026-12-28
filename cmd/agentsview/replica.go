@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -121,7 +123,7 @@ func runReplicaPush(
 		}
 	}
 
-	applyClassifierConfig(appCfg)
+	cli.ApplyClassifierConfig(appCfg)
 	ctx, stop := signal.NotifyContext(
 		ctx, os.Interrupt,
 	)
@@ -458,7 +460,7 @@ func runReplicaStatus(
 		return err
 	}
 
-	applyClassifierConfig(appCfg)
+	cli.ApplyClassifierConfig(appCfg)
 	database, err := openReadOnlyDB(ctx, appCfg)
 	if err != nil {
 		log.Printf(
@@ -662,7 +664,7 @@ func prepareReplicaServeImpl(
 		}
 	}
 
-	applyClassifierConfig(appCfg)
+	cli.ApplyClassifierConfig(appCfg)
 	ctx, stop := signal.NotifyContext(ctx, shutdownSignals()...)
 	store, err := backend.OpenServeStore(ctx, target.Target)
 	if err != nil {
@@ -724,9 +726,9 @@ func prepareReplicaServeImpl(
 
 	opts := []server.Option{
 		server.WithVersion(server.VersionInfo{
-			Version:                    version,
-			Commit:                     commit,
-			BuildDate:                  buildDate,
+			Version:                    buildinfo.Version,
+			Commit:                     buildinfo.Commit,
+			BuildDate:                  buildinfo.BuildDate,
 			ReadOnly:                   true,
 			InsightGenerationAvailable: supportsInsightGeneration(store),
 		}),
@@ -772,16 +774,16 @@ func runReplicaServe(ctx context.Context, backend storage.Replica, appCfg config
 	setupLogFile(appCfg.DataDir)
 	if appCfg.RequireAuth {
 		if err := appCfg.EnsureAuthToken(); err != nil {
-			fatal("%s serve: generating auth token: %v", name, err)
+			cli.Fatal("%s serve: generating auth token: %v", name, err)
 		}
 	}
 
 	startup, err := prepareReplicaServe(ctx, backend, appCfg, basePath, watch, pprof)
 	if err != nil {
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 	if err := runPreparedReplicaServe(name, startup); err != nil {
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 }
 
@@ -830,13 +832,13 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 	if rt.PublicURL == rt.LocalURL {
 		fmt.Printf(
 			"agentsview %s (%s) at %s\n",
-			version, mode,
+			buildinfo.Version, mode,
 			rt.LocalURL,
 		)
 	} else {
 		fmt.Printf(
 			"agentsview %s (%s) listening at %s, browser URL: %s\n",
-			version, mode,
+			buildinfo.Version, mode,
 			rt.LocalURL,
 			rt.PublicURL,
 		)
@@ -853,7 +855,7 @@ func runPreparedReplicaServe(name string, startup replicaServeStartup) error {
 
 func writeReplicaServeRuntimeRecord(name string, rt *serveRuntime) bool {
 	if _, sfErr := writeDaemonRuntimeWithAuth(
-		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, version, rt.PublicURL, true,
+		rt.Cfg.DataDir, rt.Cfg.Host, rt.Cfg.Port, buildinfo.Version, rt.PublicURL, true,
 		rt.Cfg.RequireAuth,
 		rt.Caddy.Pid(),
 	); sfErr != nil {
@@ -888,27 +890,15 @@ func resolvePushProjects(
 		exclude = nil
 	}
 	if cfg.ProjectsFlag != "" {
-		projects = splitProjectList(cfg.ProjectsFlag)
+		projects = cli.SplitProjectList(cfg.ProjectsFlag)
 		exclude = nil
 	}
 	if cfg.ExcludeProjects != "" {
-		exclude = splitProjectList(cfg.ExcludeProjects)
+		exclude = cli.SplitProjectList(cfg.ExcludeProjects)
 		projects = nil
 	}
 	if err := storage.ValidateProjectFilters(projects, exclude); err != nil {
 		return nil, nil, err
 	}
 	return projects, exclude, nil
-}
-
-func splitProjectList(s string) []string {
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }

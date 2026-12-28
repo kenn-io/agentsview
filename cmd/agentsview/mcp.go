@@ -22,6 +22,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/activity"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/managedcaddy"
@@ -74,7 +76,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 		Example: "  agentsview mcp\n" +
 			"  agentsview mcp --profile memory\n" +
 			"  agentsview mcp status",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -100,7 +102,7 @@ Add to your MCP client config (e.g. Claude Desktop):
 
 			opts := mcpserver.ServeOptions{
 				Service: svc,
-				Version: version,
+				Version: buildinfo.Version,
 				Profile: profile,
 			}
 

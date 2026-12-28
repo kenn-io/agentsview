@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/gittrailer"
 )
 
@@ -50,7 +51,7 @@ func newGitTrailerPrepareCommand() *cobra.Command {
 
 func newGitHookCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use: "git-hook", Short: "Manage the optional agent session trailer hook", GroupID: groupMeta,
+		Use: "git-hook", Short: "Manage the optional agent session trailer hook", GroupID: cli.GroupMeta,
 		Long: "Add an Agent-Session trailer that names the current agent session to commits " +
 			"made in a repository. Nothing changes until you install the hook in that repository.",
 		Example: "  agentsview git-hook install",

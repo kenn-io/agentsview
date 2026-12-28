@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -334,7 +335,7 @@ func TestSessionUsageJSONIncludesPlanUsage(t *testing.T) {
 			out, code, err := read()
 			require.NoError(t, err)
 			require.NotNil(t, out)
-			assert.Equal(t, tokenUseExitOK, code, "plan usage figures are data")
+			assert.Equal(t, cli.TokenUseExitOK, code, "plan usage figures are data")
 			assert.False(t, out.HasTokenData)
 			assert.False(t, out.HasCost)
 			assert.Equal(t, wantPlan, out.Plan)

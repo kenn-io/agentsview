@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/config"
@@ -198,7 +199,7 @@ func directReadOnlyArchiveQueryError(
 ) error {
 	reason := tr.DirectReason
 	if reason == "" {
-		reason = errLocalDaemonUnreachable.Error()
+		reason = cli.ErrLocalDaemonUnreachable.Error()
 	}
 	action := policy.DirectReadOnlyAction
 	if action == "" {
@@ -248,7 +249,7 @@ func (b daemonArchiveQueryBackend) ActivityReport(
 	cfg ActivityReportConfig,
 ) (activity.Report, error) {
 	if cfg.Timezone == "" {
-		cfg.Timezone = localTimezone()
+		cfg.Timezone = cli.LocalTimezone()
 	}
 	if cfg.Preset != "custom" && cfg.From == "" && cfg.Date == "" {
 		cfg.Date = todayIn(cfg.Timezone)
@@ -429,16 +430,16 @@ func (b localArchiveQueryBackend) SessionUsage(
 
 	u, err := load()
 	if err != nil {
-		return nil, tokenUseExitErr,
+		return nil, cli.TokenUseExitErr,
 			fmt.Errorf("querying session usage: %w", err)
 	}
 	if u == nil {
 		if stale && known && !b.skipFreshData && !query.NoSync {
-			return nil, tokenUseExitErr, errors.New(
+			return nil, cli.TokenUseExitErr, errors.New(
 				"session usage is not yet available; retry after the archive rebuild finishes",
 			)
 		}
-		return nil, tokenUseExitNotFound, nil
+		return nil, cli.TokenUseExitNotFound, nil
 	}
 	if stale && !b.skipFreshData && !query.NoSync {
 		fmt.Fprintln(os.Stderr, "warning: archive data version changed; showing stored usage until the archive is rebuilt")

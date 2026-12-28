@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -19,28 +20,28 @@ func newSessionCompactionsCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			since, _ := cmd.Flags().GetString("active-since")
 			if (len(args) == 0) == (since == "") {
-				return cliUsageError(errors.New("provide exactly one session ID or --active-since"), "")
+				return cli.UsageError(errors.New("provide exactly one session ID or --active-since"), "")
 			}
 			if err := validateSessionDates("", "", "", since); err != nil {
 				return err
 			}
 			limit, _ := cmd.Flags().GetInt("limit")
 			if limit < 0 {
-				return cliUsageError(errors.New("--limit must be 0 or more"), "")
+				return cli.UsageError(errors.New("--limit must be 0 or more"), "")
 			}
 			cursor, _ := cmd.Flags().GetString("cursor")
 			if len(args) == 1 {
 				if cursor != "" {
-					return cliUsageError(errors.New("--cursor requires --active-since"), "")
+					return cli.UsageError(errors.New("--cursor requires --active-since"), "")
 				}
 				for _, name := range []string{"include-automated", "include-one-shot", "include-children", "exclude-label", "latest-only", "max-bytes"} {
 					if cmd.Flags().Changed(name) {
-						return cliUsageError(fmt.Errorf("--%s requires --active-since", name), "")
+						return cli.UsageError(fmt.Errorf("--%s requires --active-since", name), "")
 					}
 				}
 			}
 			if maxBytes < 0 {
-				return cliUsageError(errors.New("--max-bytes must be 0 or more"), "")
+				return cli.UsageError(errors.New("--max-bytes must be 0 or more"), "")
 			}
 			svc, cleanup, err := resolveSavedReadService(cmd)
 			if err != nil {
@@ -70,14 +71,14 @@ func newSessionCompactionsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), result)
 			}
 			for _, summary := range result.Summaries {
-				fmt.Fprintf(cmd.OutOrStdout(), "--- %s  #%d  %s ---\n%s\n\n", sanitizeTerminal(summary.SessionID), summary.Ordinal, sanitizeTerminal(summary.Timestamp), sanitizeTerminal(summary.Content))
+				fmt.Fprintf(cmd.OutOrStdout(), "--- %s  #%d  %s ---\n%s\n\n", cli.SanitizeTerminal(summary.SessionID), summary.Ordinal, cli.SanitizeTerminal(summary.Timestamp), cli.SanitizeTerminal(summary.Content))
 			}
 			for _, item := range result.Ambiguous {
-				fmt.Fprintf(cmd.OutOrStdout(), "Ambiguous compaction label: %s #%d\n", sanitizeTerminal(item.SessionID), item.Ordinal)
+				fmt.Fprintf(cmd.OutOrStdout(), "Ambiguous compaction label: %s #%d\n", cli.SanitizeTerminal(item.SessionID), item.Ordinal)
 			}
 			if result.Truncated {
 				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "Truncated: compaction summaries exceeded --max-bytes."); err != nil {
@@ -85,12 +86,12 @@ func newSessionCompactionsCommand() *cobra.Command {
 				}
 			}
 			for _, id := range result.OmittedSessions {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Omitted session: %s\n", sanitizeTerminal(id)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Omitted session: %s\n", cli.SanitizeTerminal(id)); err != nil {
 					return err
 				}
 			}
 			if result.NextCursor != "" {
-				fmt.Fprintf(cmd.OutOrStdout(), "More results: --cursor %s\n", sanitizeTerminal(result.NextCursor))
+				fmt.Fprintf(cmd.OutOrStdout(), "More results: --cursor %s\n", cli.SanitizeTerminal(result.NextCursor))
 			}
 			return nil
 		},

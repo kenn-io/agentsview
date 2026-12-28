@@ -20,6 +20,7 @@ import (
 	"github.com/cenkalti/backoff/v7"
 	"github.com/spf13/cobra"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/export"
@@ -58,7 +59,7 @@ func newSessionUsageCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runSessionUsage(cmd, args[0], outputFormat(cmd))
+			return runSessionUsage(cmd, args[0], cli.OutputFormat(cmd))
 		},
 	}
 	cmd.Flags().Bool("wait", false, "Wait for ingestion and refresh; progress extends the 30-second deadline")
@@ -75,18 +76,18 @@ func newSessionUsageCommand() *cobra.Command {
 func runSessionUsage(cmd *cobra.Command, sessionID, format string) error {
 	out, code, err := sessionUsageDataForCommand(cmd, sessionID)
 	if err != nil {
-		return withExitCode(err, tokenUseExitErr)
+		return cli.WithExitCode(err, cli.TokenUseExitErr)
 	}
 	if out != nil {
 		if format == "json" {
 			enc := jsontext.NewEncoder(cmd.OutOrStdout(), jsontext.WithIndent("  "))
 			if encErr := json.MarshalEncode(enc, out); encErr != nil {
-				return withExitCode(encErr, tokenUseExitErr)
+				return cli.WithExitCode(encErr, cli.TokenUseExitErr)
 			}
 		} else if rerr := renderSessionUsageHuman(
 			cmd.OutOrStdout(), out,
 		); rerr != nil {
-			return withExitCode(rerr, tokenUseExitErr)
+			return cli.WithExitCode(rerr, cli.TokenUseExitErr)
 		}
 	}
 	return sessionUsageExitError(sessionID, code)
@@ -94,16 +95,16 @@ func runSessionUsage(cmd *cobra.Command, sessionID, format string) error {
 
 func sessionUsageExitError(sessionID string, code int) error {
 	switch code {
-	case tokenUseExitOK:
+	case cli.TokenUseExitOK:
 		return nil
-	case tokenUseExitNotFound:
-		return withCLIHint(withExitCode(
-			fmt.Errorf("%w: %s", errSessionNotFound, sessionID), code,
+	case cli.TokenUseExitNotFound:
+		return cli.WithHint(cli.WithExitCode(
+			fmt.Errorf("%w: %s", cli.ErrSessionNotFound, sessionID), code,
 		), "Run `agentsview session list --json` to find a session ID, then retry `agentsview session usage <id>`.")
 	default:
 		// A successfully rendered report carries no error diagnostic, even when
 		// it contains no token, cost, or plan figures.
-		return withSilentExitCode(errors.New("session has no usage data"), code)
+		return cli.WithSilentExitCode(errors.New("session has no usage data"), code)
 	}
 }
 
@@ -112,7 +113,7 @@ func sessionUsageDataForCommand(
 ) (*sessionUsageOutput, int, error) {
 	read, cleanup, err := resolveSessionUsageReader(cmd)
 	if err != nil {
-		return nil, tokenUseExitErr, err
+		return nil, cli.TokenUseExitErr, err
 	}
 	defer closeArchiveQueryBackend(cleanup)
 	return read(sessionID)
@@ -315,28 +316,28 @@ func httpSessionUsageData(
 		defer func() { timer.Stop(); cancel(nil) }()
 	}
 	resolvedID, err := resolveServiceSessionID(waitCtx, backend, sessionID)
-	missing := errors.Is(err, errSessionNotFound)
+	missing := errors.Is(err, cli.ErrSessionNotFound)
 	if err != nil && !missing && !query.Wait && waitCtx.Err() == nil {
-		return nil, tokenUseExitErr, err
+		return nil, cli.TokenUseExitErr, err
 	}
 	refresh := !query.OwnOnly && !query.NoSync
 	if missing && !query.Wait && !refresh {
-		return nil, tokenUseExitNotFound, nil
+		return nil, cli.TokenUseExitNotFound, nil
 	}
 	var waitErr error
 	if query.Wait || missing {
 		resolvedID, waitErr = waitSessionUsageReady(waitCtx, baseURL, token, backend, sessionID, resolvedID, query.Wait, !query.NoSync, refresh, extend)
 		if ctx.Err() != nil {
-			return nil, tokenUseExitErr, ctx.Err()
+			return nil, cli.TokenUseExitErr, ctx.Err()
 		}
-		if errors.Is(waitErr, errSessionNotFound) {
-			return nil, tokenUseExitNotFound, nil
+		if errors.Is(waitErr, cli.ErrSessionNotFound) {
+			return nil, cli.TokenUseExitNotFound, nil
 		}
 		if !query.Wait && waitErr != nil {
-			return nil, tokenUseExitErr, waitErr
+			return nil, cli.TokenUseExitErr, waitErr
 		}
 		if waitErr != nil && resolvedID == "" {
-			return nil, tokenUseExitErr, fmt.Errorf("waiting for session usage: %w; wait for syncing or rebuilding to finish, then retry", waitErr)
+			return nil, cli.TokenUseExitErr, fmt.Errorf("waiting for session usage: %w; wait for syncing or rebuilding to finish, then retry", waitErr)
 		}
 	}
 	refreshIncomplete := false
@@ -346,7 +347,7 @@ func httpSessionUsageData(
 			syncErr = refreshSessionUsage(waitCtx, backend, resolvedID, query.Wait)
 		}
 		if ctx.Err() != nil {
-			return nil, tokenUseExitErr, ctx.Err()
+			return nil, cli.TokenUseExitErr, ctx.Err()
 		}
 		if syncErr != nil && !errors.Is(syncErr, db.ErrReadOnly) {
 			refreshIncomplete = true
@@ -369,10 +370,10 @@ func httpSessionUsageData(
 		ID: resolvedID, OwnOnly: query.OwnOnly,
 	})
 	if err != nil {
-		return nil, tokenUseExitErr, fmt.Errorf("usage: %w", err)
+		return nil, cli.TokenUseExitErr, fmt.Errorf("usage: %w", err)
 	}
 	if usage == nil {
-		return nil, tokenUseExitNotFound, nil
+		return nil, cli.TokenUseExitNotFound, nil
 	}
 	out := &sessionUsageOutput{
 		SessionUsageReport: *usage,
@@ -431,13 +432,13 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 			found, lookupErr := resolveServiceSessionID(ctx, backend, sessionID)
 			if lookupErr == nil {
 				resolvedID = found
-			} else if !errors.Is(lookupErr, errSessionNotFound) {
+			} else if !errors.Is(lookupErr, cli.ErrSessionNotFound) {
 				return resolvedID, sessionUsageRetryError(wait, lookupErr)
 			} else if !pending {
 				if !wait {
-					return resolvedID, backoff.Permanent(errSessionNotFound)
+					return resolvedID, backoff.Permanent(cli.ErrSessionNotFound)
 				}
-				return resolvedID, errSessionNotFound
+				return resolvedID, cli.ErrSessionNotFound
 			}
 		}
 		if resolvedID != "" && !startup && !stale && !upgradePending && (!pending || refresh) {
@@ -458,7 +459,7 @@ func waitSessionUsageReady(ctx context.Context, baseURL, token string, backend s
 	}
 	collectStart()
 	err = backoff.AsRetryError(err).LastErr
-	if errors.Is(err, errSessionNotFound) {
+	if errors.Is(err, cli.ErrSessionNotFound) {
 		return id, err
 	}
 	if ctx.Err() != nil {
@@ -523,22 +524,22 @@ func storeSessionUsageData(
 	sessionID := query.SessionID
 	resolvedID, err := resolveStoreSessionID(ctx, store, sessionID)
 	if err != nil {
-		if !errors.Is(err, errSessionNotFound) {
-			return nil, tokenUseExitErr,
+		if !errors.Is(err, cli.ErrSessionNotFound) {
+			return nil, cli.TokenUseExitErr,
 				fmt.Errorf("resolving %s session id: %w", storeName, err)
 		}
-		return nil, tokenUseExitNotFound, nil
+		return nil, cli.TokenUseExitNotFound, nil
 	}
 
 	u, err := service.LoadSessionUsage(ctx, store, service.SessionUsageRequest{
 		ID: resolvedID, OwnOnly: query.OwnOnly,
 	})
 	if err != nil {
-		return nil, tokenUseExitErr,
+		return nil, cli.TokenUseExitErr,
 			fmt.Errorf("querying %s session usage: %w", storeName, err)
 	}
 	if u == nil {
-		return nil, tokenUseExitNotFound, nil
+		return nil, cli.TokenUseExitNotFound, nil
 	}
 	out := &sessionUsageOutput{SessionUsageReport: *u}
 	return out, usageExitCode(out), nil
@@ -586,9 +587,9 @@ func renderSessionUsageHumanAt(w io.Writer, out *sessionUsageOutput, loc *time.L
 		return fmt.Sprintf("%-14s", name+":")
 	}
 	fmt.Fprintf(w, "%s %s\n", label("Session"),
-		sanitizeTerminal(out.SessionID))
+		cli.SanitizeTerminal(out.SessionID))
 	fmt.Fprintf(w, "%s %s\n", label("Agent"),
-		sanitizeTerminal(out.Agent))
+		cli.SanitizeTerminal(out.Agent))
 	// A Codex cloud session that live capture never saw has only plan
 	// usage; zeros would read as a session that used nothing. Plan figures
 	// are shares of the plan's limits, never output or context tokens.
@@ -617,7 +618,7 @@ func renderSessionUsageHumanAt(w io.Writer, out *sessionUsageOutput, loc *time.L
 		}
 		suffix := ""
 		if models != "" {
-			suffix = " (" + sanitizeTerminal(models) + ")"
+			suffix = " (" + cli.SanitizeTerminal(models) + ")"
 		}
 		fmt.Fprintf(w, "%s %s%s%s\n", label("Cost"), prefix,
 			money.FormatUSD(out.Cost, money.DisplayCents), suffix)
@@ -630,7 +631,7 @@ func renderSessionUsageHumanAt(w io.Writer, out *sessionUsageOutput, loc *time.L
 		fmt.Fprintf(w, "%s %s\n", label("Agent cost"), line)
 	}
 	if line := sessionTotalLine(out.SessionTotal); line != "" {
-		fmt.Fprintf(w, "%s %s\n", label("Agent total"), sanitizeTerminal(line))
+		fmt.Fprintf(w, "%s %s\n", label("Agent total"), cli.SanitizeTerminal(line))
 	}
 	if out.AICredits > 0 {
 		fmt.Fprintf(w, "%s %.0f\n", label("AI Credits"), out.AICredits)
@@ -639,10 +640,10 @@ func renderSessionUsageHumanAt(w io.Writer, out *sessionUsageOutput, loc *time.L
 		fmt.Fprintln(w, "Usage refresh is incomplete. Saved totals may be out of date.")
 	}
 	if line := planUsageLine(out.Agent, out.Plan, loc); line != "" {
-		fmt.Fprintf(w, "%s %s\n", label("Plan usage"), sanitizeTerminal(line))
+		fmt.Fprintf(w, "%s %s\n", label("Plan usage"), cli.SanitizeTerminal(line))
 	}
 	if line := captureCoverageLine(out.Coverage, out.Plan, loc); line != "" {
-		fmt.Fprintf(w, "%s %s\n", label("Captured"), sanitizeTerminal(line))
+		fmt.Fprintf(w, "%s %s\n", label("Captured"), cli.SanitizeTerminal(line))
 	}
 	return nil
 }

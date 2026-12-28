@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/skills"
 )
 
@@ -56,7 +57,7 @@ func agentsSkillPath(home string) string {
 
 func freshClaudeSkill(t *testing.T) skills.Rendered {
 	t.Helper()
-	rendered, err := skills.Render(skills.HarnessClaude, version, skills.Remote{})
+	rendered, err := skills.Render(skills.HarnessClaude, buildinfo.Version, skills.Remote{})
 	require.NoError(t, err)
 	return rendered
 }

@@ -13,6 +13,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/postgres"
@@ -27,7 +28,7 @@ func newClassifierCommand() *cobra.Command {
 		// recovery hatch (downgrade-then-upgrade, manual PG state
 		// surgery) that most users never need.
 		Hidden:       true,
-		GroupID:      groupMeta,
+		GroupID:      cli.GroupMeta,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -59,7 +60,7 @@ func newClassifierRebuildCommand() *cobra.Command {
 			if cfg.HostedRawMode() {
 				return config.ErrHostedRawMode
 			}
-			applyClassifierConfig(cfg)
+			cli.ApplyClassifierConfig(cfg)
 			tr, err := detectClientTransportContext(cmd.Context(), &cfg, 0)
 			if err != nil {
 				return err
@@ -182,14 +183,14 @@ func clearSQLiteClassifierHash(ctx context.Context, dbPath string) error {
 }
 
 // clearPGClassifierHash takes the full cfg so the static
-// guardrail (Task 7) sees an applyClassifierConfig call in
+// guardrail (Task 7) sees an ApplyClassifierConfig call in
 // the same enclosing body as the postgres.Open trigger.
 // The helper is silent and idempotent, so calling it again
 // here on top of the RunE-closure call is harmless.
 func clearPGClassifierHash(
 	ctx context.Context, cfg config.Config, pgCfg config.PGConfig,
 ) error {
-	applyClassifierConfig(cfg)
+	cli.ApplyClassifierConfig(cfg)
 	pg, err := postgres.Open(
 		ctx, pgCfg.URL, pgCfg.Schema, pgCfg.AllowInsecure,
 	)

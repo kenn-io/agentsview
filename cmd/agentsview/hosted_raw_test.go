@@ -20,6 +20,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -388,7 +390,7 @@ func TestHostedCLIGuardsAndBoundaries(t *testing.T) {
 	t.Run("shouldReplaceForLookup keeps temporary no-sync hosted daemon", func(t *testing.T) {
 		idle := 5 * time.Minute
 		rt := &DaemonRuntime{
-			Record:      daemon.RuntimeRecord{Version: version},
+			Record:      daemon.RuntimeRecord{Version: buildinfo.Version},
 			NoSync:      true,
 			IdleTimeout: &idle,
 		}
@@ -442,7 +444,7 @@ func TestHostedQueryBackendAppliesNoSyncWarningAndFallbackPricing(t *testing.T) 
 			Wait:      true,
 		})
 		require.NoError(t, err)
-		assert.Equal(t, tokenUseExitNotFound, code)
+		assert.Equal(t, cli.TokenUseExitNotFound, code)
 		assert.Nil(t, out)
 		assert.Zero(t, syncCalls.Load())
 	})

@@ -28,6 +28,7 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/vector"
@@ -74,7 +75,7 @@ func newEmbeddingsCommand() *cobra.Command {
 		Long: "Build and manage the embedding generations used by semantic and hybrid search. " +
 			"Configure an embedding provider and the intended storage backend before building. " +
 			"Activation and retirement control which generation serves queries.",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -406,11 +407,11 @@ func newEmbeddingsListCommand() *cobra.Command {
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runEmbeddingsList(
-				cmd.Context(), cmd.OutOrStdout(), outputFormat(cmd) == "json", store,
+				cmd.Context(), cmd.OutOrStdout(), cli.OutputFormat(cmd) == "json", store,
 			)
 		},
 	}
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	cmd.Flags().StringVar(&store, "store", "",
 		"Embedding store to operate on (default: messages)")
 	return cmd
@@ -867,7 +868,7 @@ func confirmFullRebuild(
 		return false, fmt.Errorf("counting documents: %w", err)
 	}
 	msg := fmt.Sprintf("This re-embeds all %d documents. Continue?", n)
-	return confirmScanned(in, out, msg), nil
+	return cli.ConfirmScanned(in, out, msg), nil
 }
 
 func countEmbeddingStoreUnits(
@@ -1547,7 +1548,7 @@ func setupEmbeddingsBuild(ctx context.Context, out io.Writer, in *bufio.Scanner,
 		return err
 	}
 	ask := setup.Provider == "configured" || (deployment.Endpoint != "" && !config.IsLoopbackOllamaEndpoint(deployment.Endpoint))
-	if ask && !confirmScanned(in, out, question) {
+	if ask && !cli.ConfirmScanned(in, out, question) {
 		return errors.New("search setup declined")
 	}
 	if err := client.startSetup(ctx, approved); err != nil {

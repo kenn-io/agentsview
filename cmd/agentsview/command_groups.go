@@ -5,9 +5,8 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 )
-
-const legacyCommandAnnotation = "agentsview.legacy-command"
 
 type commandMove struct {
 	legacy    string
@@ -59,23 +58,23 @@ func groupCommands(root *cobra.Command) {
 	root.AddCommand(
 		newCommandDomain("source", "Discover and ingest session sources",
 			"List supported agents, sync their sessions, import conversations, or upload\n"+
-				"raw sources. These actions may read source files and write the archive.", groupCore,
+				"raw sources. These actions may read source files and write the archive.", cli.GroupCore,
 			"agentsview source list --json\nagentsview source sync\nagentsview source import --type chatgpt export.json"),
 		newCommandDomain("project", "Browse projects in the archive",
 			"List projects and their recorded session counts, or resolve a directory\n"+
-				"to the project key that session filters accept.", groupCore,
+				"to the project key that session filters accept.", cli.GroupCore,
 			"agentsview project list --json\nagentsview project resolve --json"),
 		newCommandDomain("report", "Report activity, usage, and workspace statistics",
 			"Read activity, costs, and statistics from recorded sessions. Use each\n"+
-				"action's --help for its time window, filters, and output formats.", groupUsage,
+				"action's --help for its time window, filters, and output formats.", cli.GroupUsage,
 			"agentsview report stats --json\nagentsview report activity --preset week\nagentsview report usage daily --no-sync"),
 		newCommandDomain("replica", "Sync and serve database replicas",
 			"Choose pg or clickhouse, then an action such as push, status, or serve.\n"+
-				"Configure a backend before pushing or serving its replica.", groupData,
+				"Configure a backend before pushing or serving its replica.", cli.GroupData,
 			"agentsview replica pg --help\nagentsview replica clickhouse status"),
 		newCommandDomain("index", "Build and manage derived search indexes",
 			"Manage semantic embedding generations. Indexes are derived from the\n"+
-				"archive; building or activating one may update local derived data.", groupData,
+				"archive; building or activating one may update local derived data.", cli.GroupData,
 			"agentsview index embeddings list\nagentsview index embeddings build --help"),
 	)
 	root.AddCommand(newFileCommand())
@@ -117,7 +116,7 @@ func groupCommands(root *cobra.Command) {
 		panic("missing legacy CLI command: token-use")
 	}
 	tokenUse.Hidden = true
-	tokenUse.Annotations = map[string]string{legacyCommandAnnotation: "session usage"}
+	tokenUse.Annotations = map[string]string{cli.LegacyCommandAnnotation: "session usage"}
 	tokenUse.Long = "Deprecated: use 'agentsview session usage ID --json'.\n" +
 		"This spelling retains its JSON-only output and existing exit codes."
 }
@@ -159,7 +158,7 @@ func markLegacyCommand(cmd *cobra.Command, legacy, replacement string) {
 		if cmd.Annotations == nil {
 			cmd.Annotations = make(map[string]string)
 		}
-		cmd.Annotations[legacyCommandAnnotation] = replacement
+		cmd.Annotations[cli.LegacyCommandAnnotation] = replacement
 	}
 	// These old subtrees change shape in the canonical grammar.
 	switch legacy {

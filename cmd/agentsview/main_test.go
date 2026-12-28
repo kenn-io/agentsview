@@ -30,6 +30,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -939,7 +940,7 @@ func TestMustLoadConfig(t *testing.T) {
 			testDataDir(t)
 			cmd := newServeCommand()
 			require.NoError(t, cmd.Flags().Parse(tt.args), "Parse")
-			cfg := mustLoadConfig(cmd)
+			cfg := cli.MustLoadConfig(cmd)
 
 			assert.Equal(t, tt.wantHost, cfg.Host)
 			assert.Equal(t, tt.wantPort, cfg.Port)

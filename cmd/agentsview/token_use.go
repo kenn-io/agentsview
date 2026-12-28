@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -185,12 +186,12 @@ func providerSourcePath(source parser.SourceRef) (string, bool) {
 // return 0 so callers do not discard what is printed.
 func usageExitCode(out *sessionUsageOutput) int {
 	if out == nil {
-		return tokenUseExitNotFound
+		return cli.TokenUseExitNotFound
 	}
 	if out.HasTokenData || out.HasCost || hasPlanFigures(out.Plan) {
-		return tokenUseExitOK
+		return cli.TokenUseExitOK
 	}
-	return tokenUseExitNoTokenData
+	return cli.TokenUseExitNoTokenData
 }
 
 // sessionUsageOutput is the JSON shape emitted by `session usage`
@@ -213,8 +214,8 @@ const startupWaitTimeout = 30 * time.Second
 
 func runTokenUse(cmd *cobra.Command, args []string) error {
 	if len(args) != 1 {
-		return withCLIHint(withExitCode(
-			errors.New("usage: agentsview token-use <session-id>"), tokenUseExitErr,
+		return cli.WithHint(cli.WithExitCode(
+			errors.New("usage: agentsview token-use <session-id>"), cli.TokenUseExitErr,
 		), "Run `agentsview token-use --help` for usage.")
 	}
 	fmt.Fprintln(cmd.ErrOrStderr(),
@@ -222,12 +223,12 @@ func runTokenUse(cmd *cobra.Command, args []string) error {
 
 	out, code, err := sessionUsageData(cmd.Context(), args[0])
 	if err != nil {
-		return withExitCode(err, tokenUseExitErr)
+		return cli.WithExitCode(err, cli.TokenUseExitErr)
 	}
 	if out != nil {
 		enc := jsontext.NewEncoder(cmd.OutOrStdout(), jsontext.WithIndent("  "))
 		if encErr := json.MarshalEncode(enc, out); encErr != nil {
-			return withExitCode(encErr, tokenUseExitErr)
+			return cli.WithExitCode(encErr, cli.TokenUseExitErr)
 		}
 	}
 	return sessionUsageExitError(args[0], code)
@@ -236,11 +237,11 @@ func runTokenUse(cmd *cobra.Command, args []string) error {
 func sessionUsageData(ctx context.Context, sessionID string) (*sessionUsageOutput, int, error) {
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
-		return nil, tokenUseExitErr, fmt.Errorf("loading config: %w", err)
+		return nil, cli.TokenUseExitErr, fmt.Errorf("loading config: %w", err)
 	}
 
 	if err := os.MkdirAll(appCfg.DataDir, 0o755); err != nil {
-		return nil, tokenUseExitErr,
+		return nil, cli.TokenUseExitErr,
 			fmt.Errorf("creating data dir: %w", err)
 	}
 
@@ -255,7 +256,7 @@ func sessionUsageData(ctx context.Context, sessionID string) (*sessionUsageOutpu
 		},
 	)
 	if err != nil {
-		return nil, tokenUseExitErr, err
+		return nil, cli.TokenUseExitErr, err
 	}
 	defer closeArchiveQueryBackend(cleanup)
 	return backend.SessionUsage(ctx, sessionUsageQuery{SessionID: sessionID})

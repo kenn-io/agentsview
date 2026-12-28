@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/mcpdiscovery"
 )
@@ -26,7 +27,7 @@ func newMCPStatusCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(command) == "json" {
+			if cli.OutputFormat(command) == "json" {
 				return json.MarshalWrite(command.OutOrStdout(), endpoints)
 			}
 			if len(endpoints) == 0 {
@@ -41,6 +42,6 @@ func newMCPStatusCommand() *cobra.Command {
 			return nil
 		},
 	}
-	registerFormatFlags(command.Flags())
+	cli.RegisterFormatFlags(command.Flags())
 	return command
 }

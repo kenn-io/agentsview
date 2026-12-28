@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/service"
@@ -143,7 +144,7 @@ func TestShortID(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, shortID(tc.in),
+			assert.Equal(t, tc.want, cli.ShortID(tc.in),
 				"shortID(%q)", tc.in)
 		})
 	}
@@ -535,8 +536,8 @@ func TestResolveSessionIDCollisionBeyondTopFew(t *testing.T) {
 		}), "upsert %q", id)
 	}
 
-	// shortID() truncates the segment after the last "~" to
-	// 8 chars, so any input that can collide via shortID is
+	// ShortID() truncates the segment after the last "~" to
+	// 8 chars, so any input that can collide via ShortID is
 	// at most 8 chars long. Use an 8-char input, the exact
 	// full ID, several distractor substring matches that
 	// crowd the top of the result set, and one collider
@@ -547,13 +548,13 @@ func TestResolveSessionIDCollisionBeyondTopFew(t *testing.T) {
 	for i := range 10 {
 		ts := "2026-04-15T10:00:0" + string(rune('0'+i)) + "Z"
 		// Each distractor contains partial as a substring
-		// but its own shortID starts with "x-" so it won't
+		// but its own ShortID starts with "x-" so it won't
 		// trigger the ambiguity check on its own.
 		upsert(
 			"x-"+partial+"-"+string(rune('a'+i)), ts,
 		)
 	}
-	// Collider: starts with partial, so shortID() == partial.
+	// Collider: starts with partial, so ShortID() == partial.
 	// Old timestamp pushes it to the bottom of the partial
 	// match result set (well beyond the previous limit of 5).
 	upsert(partial+"-collide", "2020-01-01T00:00:00Z")

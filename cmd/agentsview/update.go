@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/managedcaddy"
 	"go.kenn.io/agentsview/internal/update"
@@ -35,19 +37,19 @@ type updateDaemonStopResult struct {
 func runUpdate(ctx context.Context, cfg UpdateConfig, out io.Writer) {
 	dataDir, err := config.ResolveDataDir()
 	if err != nil {
-		fatal("resolving data dir: %v", err)
+		cli.Fatal("resolving data dir: %v", err)
 	}
 
 	info, err := update.CheckForUpdate(ctx,
-		version, cfg.Force, dataDir,
+		buildinfo.Version, cfg.Force, dataDir,
 	)
 	if err != nil {
-		fatal("checking for updates: %v", err)
+		cli.Fatal("checking for updates: %v", err)
 	}
 
 	if info == nil {
 		fmt.Fprintf(out,
-			"agentsview %s is up to date.\n", version,
+			"agentsview %s is up to date.\n", buildinfo.Version,
 		)
 		return
 	}
@@ -59,16 +61,16 @@ func runUpdate(ctx context.Context, cfg UpdateConfig, out io.Writer) {
 			info.CurrentVersion, info.LatestVersion,
 		)
 		if cfg.Check {
-			printPackageUpdateGuidance(out, distribution)
+			printPackageUpdateGuidance(out, buildinfo.Distribution)
 			return
 		}
 		// Cache-only results lack download metadata; re-fetch.
 		if info.NeedsRefetch() {
 			info, err = update.CheckForUpdate(ctx,
-				version, true, dataDir,
+				buildinfo.Version, true, dataDir,
 			)
 			if err != nil {
-				fatal("checking for updates: %v", err)
+				cli.Fatal("checking for updates: %v", err)
 			}
 			if info == nil {
 				fmt.Fprintln(out, "Up to date.")
@@ -87,7 +89,7 @@ func runUpdate(ctx context.Context, cfg UpdateConfig, out io.Writer) {
 		}
 		fmt.Fprintln(out)
 		if cfg.Check {
-			printPackageUpdateGuidance(out, distribution)
+			printPackageUpdateGuidance(out, buildinfo.Distribution)
 			return
 		}
 	}
@@ -124,7 +126,7 @@ func runUpdate(ctx context.Context, cfg UpdateConfig, out io.Writer) {
 		restartDaemonAfterUpdate,
 	); err != nil {
 		fmt.Fprintln(out)
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 }
 

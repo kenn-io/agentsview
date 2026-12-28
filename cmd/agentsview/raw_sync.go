@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -64,7 +65,7 @@ func newRawSyncCommand() *cobra.Command {
 		Use:          "raw-sync",
 		Short:        "Capture and upload provider-owned raw session sources",
 		Long:         "Capture and upload provider-owned source artifacts to the configured raw-sync server, keeping durable local progress.",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		SilenceUsage: true,
 		Args:         cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

@@ -1,4 +1,4 @@
-package main
+package cli
 
 import (
 	"bytes"
@@ -42,9 +42,9 @@ func TestCLIRecoveryJSONPreservesDiagnosticText(t *testing.T) {
 			hint = string(hintBytes)
 		}
 		cause := &diagnosticFixtureError{message: message}
-		err := contextualizeCLIError(&cobra.Command{Use: "fixture"}, withCLIHint(fmt.Errorf("operation: %w", cause), hint), true)
+		err := ContextualizeError(&cobra.Command{Use: "fixture"}, WithHint(fmt.Errorf("operation: %w", cause), hint), true)
 		var out bytes.Buffer
-		reportCLIError(err, &out)
+		ReportError(err, &out)
 		var got struct {
 			Error   string `json:"error"`
 			Message string `json:"message"`
@@ -71,9 +71,9 @@ func TestCLIRecoveryExplicitExitCodesSurvive(t *testing.T) {
 	t.Parallel()
 	hegel.Test(t, func(ht *hegel.T) {
 		code := hegel.Draw(ht, hegel.Integers(1, 255))
-		err := contextualizeCLIError(&cobra.Command{Use: "fixture"}, withSilentExitCode(errors.New("result already written"), code), true)
+		err := ContextualizeError(&cobra.Command{Use: "fixture"}, WithSilentExitCode(errors.New("result already written"), code), true)
 		var out bytes.Buffer
-		assert.Equal(ht, code, reportCLIError(err, &out))
+		assert.Equal(ht, code, ReportError(err, &out))
 		assert.Empty(ht, out.String())
 	}, hegel.WithTestCases(1000))
 }

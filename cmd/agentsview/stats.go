@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/service"
@@ -37,7 +38,7 @@ func newStatsCommand() *cobra.Command {
 		Long: "Summarize sessions, activity, and outcomes within a bounded time window. " +
 			"--since and --until accept Nd, Nh, YYYY-MM-DD, or RFC3339. " +
 			"GitHub outcome enrichment is opt-in and may contact GitHub.",
-		GroupID:      groupData,
+		GroupID:      cli.GroupData,
 		Args:         cobra.NoArgs,
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -65,7 +66,7 @@ func newStatsCommand() *cobra.Command {
 			var ghToken string
 			server, _ := cmd.Flags().GetString("server")
 			if server != "" && timezone == "" {
-				timezone = localTimezone()
+				timezone = cli.LocalTimezone()
 			}
 			if includeGHOutcomes && server == "" {
 				ghToken = resolveGitHubToken(cmd.Context())
@@ -87,14 +88,14 @@ func newStatsCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), stats)
 			}
 			return printStatsHuman(cmd.OutOrStdout(), stats)
 		},
 	}
 
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	registerStatsFlags(cmd,
 		&since, &until, &agent, &timezone,
 		&includeOneShot, &includeAutomated,
@@ -211,7 +212,7 @@ func openStatsService(
 // pipe or short write surfaces from the command instead of silently
 // truncating the output. The first error short-circuits rendering.
 func printStatsHuman(w io.Writer, stats *service.SessionStats) error {
-	ew := &errWriter{w: w}
+	ew := &cli.ErrWriter{W: w}
 	printHeader(ew, stats)
 	if stats.Totals.SessionsAll == 0 {
 		fmt.Fprintln(ew, "Totals")
@@ -219,7 +220,7 @@ func printStatsHuman(w io.Writer, stats *service.SessionStats) error {
 		if stats.CodeAttribution != nil {
 			printCodeAttribution(ew, stats.CodeAttribution)
 		}
-		return ew.err
+		return ew.Err
 	}
 	printTotals(ew, stats)
 	printArchetypes(ew, stats)
@@ -244,27 +245,7 @@ func printStatsHuman(w io.Writer, stats *service.SessionStats) error {
 	if stats.CodeAttribution != nil {
 		printCodeAttribution(ew, stats.CodeAttribution)
 	}
-	return ew.err
-}
-
-// errWriter wraps an io.Writer and remembers the first write error.
-// Subsequent writes become no-ops so the rest of the formatter can run
-// to completion without re-checking err on every Fprintf, and table
-// writes propagate failures the same way.
-type errWriter struct {
-	w   io.Writer
-	err error
-}
-
-func (e *errWriter) Write(p []byte) (int, error) {
-	if e.err != nil {
-		return 0, e.err
-	}
-	n, err := e.w.Write(p)
-	if err != nil {
-		e.err = err
-	}
-	return n, err
+	return ew.Err
 }
 
 func printHeader(w io.Writer, s *service.SessionStats) {
@@ -366,18 +347,18 @@ func printToolMix(w io.Writer, s *service.SessionStats) {
 		return
 	}
 	fmt.Fprintln(w, "Tool mix (top 5 categories)")
-	entries := sortedIntMap(m.ByCategory)
+	entries := cli.SortedIntMap(m.ByCategory)
 	top := entries
 	if len(top) > 5 {
 		top = top[:5]
 	}
 	var rows [][]string
 	for _, e := range top {
-		name := e.key
+		name := e.Key
 		if name == "" {
 			name = "(uncategorized)"
 		}
-		rows = append(rows, []string{"  " + name, fmtInt(e.val)})
+		rows = append(rows, []string{"  " + name, fmtInt(e.Val)})
 	}
 	_ = termtext.WriteTable(w, rows)
 	fmt.Fprintf(w, "  (total tool calls: %s)\n", fmtInt(m.TotalCalls))
@@ -405,11 +386,11 @@ func printAgentPortfolio(w io.Writer, s *service.SessionStats) {
 		return
 	}
 	fmt.Fprintln(w, "Agent portfolio")
-	entries := sortedIntMap(p.BySessions)
+	entries := cli.SortedIntMap(p.BySessions)
 	var rows [][]string
 	for _, e := range entries {
-		agent := e.key
-		sessions := e.val
+		agent := e.Key
+		sessions := e.Val
 		tokens := p.ByTokens[agent]
 		msgs := p.ByMessages[agent]
 		marker := ""
@@ -431,9 +412,9 @@ func printCacheEconomics(w io.Writer, c *db.StatsCacheEconomics) {
 	fmt.Fprintln(w, "Cache economics")
 	fmt.Fprintf(w, "  Overall hit ratio:   %.2f\n",
 		c.CacheHitRatio.Overall)
-	fmt.Fprintf(w, "  $ spent:             %s\n", fmtCost(c.DollarsSpent))
+	fmt.Fprintf(w, "  $ spent:             %s\n", cli.FormatCost(c.DollarsSpent))
 	fmt.Fprintf(w, "  $ saved vs uncached: %s\n",
-		fmtCost(c.DollarsSavedVsUncached))
+		cli.FormatCost(c.DollarsSavedVsUncached))
 	fmt.Fprintln(w)
 }
 
@@ -644,32 +625,10 @@ func fmtFloat(f float64) string {
 	return strconv.FormatFloat(f, 'f', 1, 64)
 }
 
-// kvInt is a sortable (key, int) pair used when ordering maps for
-// deterministic, human-friendly output (largest first, ties broken
-// alphabetically).
-type kvInt struct {
-	key string
-	val int
-}
-
-// kvInt64 is the int64 variant of kvInt.
+// kvInt64 is the int64 variant of KVInt.
 type kvInt64 struct {
 	key string
 	val int64
-}
-
-func sortedIntMap(m map[string]int) []kvInt {
-	out := make([]kvInt, 0, len(m))
-	for k, v := range m {
-		out = append(out, kvInt{k, v})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].val != out[j].val {
-			return out[i].val > out[j].val
-		}
-		return out[i].key < out[j].key
-	})
-	return out
 }
 
 func sortedInt64Map(m map[string]int64) []kvInt64 {
@@ -695,12 +654,12 @@ func validateStatsCLIWindow(since, until, timezone string) error {
 			continue
 		}
 		if _, err := db.ParseWindowPoint(point.value, now); err != nil {
-			return cliValidationError(fmt.Errorf("invalid --%s: %w", point.name, err), "use --"+point.name+" with Nd, Nh, YYYY-MM-DD, or RFC3339")
+			return cli.ValidationError(fmt.Errorf("invalid --%s: %w", point.name, err), "use --"+point.name+" with Nd, Nh, YYYY-MM-DD, or RFC3339")
 		}
 	}
 	if timezone != "" {
 		if _, err := time.LoadLocation(timezone); err != nil {
-			return cliValidationError(fmt.Errorf("invalid --timezone: %w", err), "use an IANA timezone such as America/New_York or UTC")
+			return cli.ValidationError(fmt.Errorf("invalid --timezone: %w", err), "use an IANA timezone such as America/New_York or UTC")
 		}
 	}
 	return nil

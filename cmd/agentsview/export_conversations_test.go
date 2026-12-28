@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -405,7 +406,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", first.Revision, "--database-id", page.DatabaseID)
 	require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
-	assert.Equal(t, 5, exitCodeFromError(err))
+	assert.Equal(t, 5, cli.ExitCode(err))
 	assert.Contains(t, stderr, `"error":"revision_changed"`)
 	assert.Empty(t, stdout, "stale reads must not return newer text under an old revision")
 	stdout, _, err = executeExportSessionsCommand(newRootCommand(),
@@ -420,7 +421,7 @@ func TestExportConversationsPagesBodiesAndCorrections(t *testing.T) {
 		"export", "conversations", "message", first.SessionID, first.MessageID,
 		"--revision", page.Changes[0].Revision, "--database-id", page.DatabaseID)
 	require.ErrorIs(t, err, db.ErrConversationRevisionChanged)
-	assert.Equal(t, 5, exitCodeFromError(err))
+	assert.Equal(t, 5, cli.ExitCode(err))
 	assert.Contains(t, stderr, `"error":"revision_changed"`)
 	assert.Empty(t, stdout)
 

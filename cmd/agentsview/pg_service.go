@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -135,10 +136,10 @@ func newServiceLogsCommand(kind serviceKind) *cobra.Command {
 func loadServiceConfig(kind serviceKind) config.Config {
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
-		fatal("%s service: loading config: %v", kind.Name, err)
+		cli.Fatal("%s service: loading config: %v", kind.Name, err)
 	}
 	if err := os.MkdirAll(appCfg.DataDir, 0o755); err != nil {
-		fatal("%s service: creating data dir: %v", kind.Name, err)
+		cli.Fatal("%s service: creating data dir: %v", kind.Name, err)
 	}
 	return appCfg
 }
@@ -155,17 +156,17 @@ func runServiceInstall(ctx context.Context, kind serviceKind, noStartDaemon bool
 	}
 	spec, err := buildServiceSpec(appCfg, kind)
 	if err != nil {
-		fatal("%s service install: %v", kind.Name, err)
+		cli.Fatal("%s service install: %v", kind.Name, err)
 	}
 	warnUninheritedServiceEnv(
 		os.Stdout, setEnvVarsAffectingService(kind, os.LookupEnv),
 	)
 	mgr, err := newServiceManager(kind)
 	if err != nil {
-		fatal("%s service install: %v", kind.Name, err)
+		cli.Fatal("%s service install: %v", kind.Name, err)
 	}
 	if err := mgr.install(ctx, spec); err != nil {
-		fatal("%s service install: %v", kind.Name, err)
+		cli.Fatal("%s service install: %v", kind.Name, err)
 	}
 	fmt.Printf("Installed service unit at %s\n", mgr.unitPath())
 
@@ -199,7 +200,7 @@ func runServiceInstall(ctx context.Context, kind serviceKind, noStartDaemon bool
 func runServiceStatus(ctx context.Context, kind serviceKind) {
 	mgr, err := newServiceManager(kind)
 	if err != nil {
-		fatal("%s service status: %v", kind.Name, err)
+		cli.Fatal("%s service status: %v", kind.Name, err)
 	}
 	out, _ := mgr.status(ctx)
 	// Show the last successful push time from local sync state.
@@ -255,22 +256,22 @@ func readServiceLastPush(ctx context.Context,
 func runServiceSimple(ctx context.Context, kind serviceKind, action string) {
 	mgr, err := newServiceManager(kind)
 	if err != nil {
-		fatal("%s service %s: %v", kind.Name, action, err)
+		cli.Fatal("%s service %s: %v", kind.Name, action, err)
 	}
 	switch action {
 	case "uninstall":
 		if err := mgr.uninstall(ctx); err != nil {
-			fatal("%s service uninstall: %v", kind.Name, err)
+			cli.Fatal("%s service uninstall: %v", kind.Name, err)
 		}
 		fmt.Println("Service stopped and removed.")
 	case "start":
 		if err := mgr.start(ctx); err != nil {
-			fatal("%s service start: %v", kind.Name, err)
+			cli.Fatal("%s service start: %v", kind.Name, err)
 		}
 		fmt.Println("Service started.")
 	case "stop":
 		if err := mgr.stop(ctx); err != nil {
-			fatal("%s service stop: %v", kind.Name, err)
+			cli.Fatal("%s service stop: %v", kind.Name, err)
 		}
 		fmt.Println("Service stopped.")
 	}
@@ -280,7 +281,7 @@ func runServiceLogs(kind serviceKind, follow bool) {
 	appCfg := loadServiceConfig(kind)
 	logPath := filepath.Join(appCfg.DataDir, kind.LogName)
 	if err := tailFile(os.Stdout, logPath, follow); err != nil {
-		fatal("%s service logs: %v", kind.Name, err)
+		cli.Fatal("%s service logs: %v", kind.Name, err)
 	}
 }
 

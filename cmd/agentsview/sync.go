@@ -18,6 +18,8 @@ import (
 
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivesource"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
@@ -54,21 +56,21 @@ func runSync(ctx context.Context, cfg SyncConfig) {
 // exit code without skipping that cleanup.
 func doSync(ctx context.Context, cfg SyncConfig) bool {
 	if err := validateArtifactSyncConfig(cfg); err != nil {
-		fatal("%v", err)
+		cli.Fatal("%v", err)
 	}
 	appCfg, err := config.LoadMinimalFor(config.ScopeLocal)
 	if err != nil {
-		fatal("loading config: %v", err)
+		cli.Fatal("loading config: %v", err)
 	}
 	if appCfg.HostedRawMode() {
-		fatal("%v", config.ErrHostedRawMode)
+		cli.Fatal("%v", config.ErrHostedRawMode)
 	}
 	archiveOnly, err := archiveModeAfterRecovery(ctx, appCfg)
 	if err != nil {
-		fatal("reading archive mode: %v", err)
+		cli.Fatal("reading archive mode: %v", err)
 	}
 	if archiveOnly {
-		fatal("%v", db.ErrArchiveOnly)
+		cli.Fatal("%v", db.ErrArchiveOnly)
 	}
 
 	remoteHosts := appCfg.RemoteHosts
@@ -82,15 +84,15 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			}
 		}
 		if len(remoteHosts) == 0 {
-			fatal("unknown remote host %q; add an entry in [[remote_hosts]]", cfg.Host)
+			cli.Fatal("unknown remote host %q; add an entry in [[remote_hosts]]", cfg.Host)
 		}
 	}
 	if err := (config.Config{RemoteHosts: remoteHosts}).ValidateRemoteHosts(); err != nil {
-		fatal("invalid remote host: %v", err)
+		cli.Fatal("invalid remote host: %v", err)
 	}
 
 	if err := os.MkdirAll(appCfg.DataDir, 0o755); err != nil {
-		fatal("creating data dir: %v", err)
+		cli.Fatal("creating data dir: %v", err)
 	}
 
 	setupLogFile(appCfg.DataDir)
@@ -98,7 +100,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 	stopProfile := startSyncProfile(cfg)
 	defer stopProfile()
 
-	applyClassifierConfig(appCfg)
+	cli.ApplyClassifierConfig(appCfg)
 
 	if includeLocal || len(remoteHosts) > 0 {
 		operation := "sync"
@@ -114,7 +116,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			ctx, &appCfg, transportIntentArchiveWrite, 0,
 		)
 		if err != nil {
-			fatal("detecting daemon: %v", err)
+			cli.Fatal("detecting daemon: %v", err)
 		}
 		if tr.Mode == transportHTTP {
 			useDaemon := useDaemonForSync(tr)
@@ -135,7 +137,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 				if _, listing := sync.AsListingError(err); listing {
 					fmt.Fprintln(os.Stderr, err)
 				} else if err != nil {
-					fatal("daemon remote sync: %v", err)
+					cli.Fatal("daemon remote sync: %v", err)
 				}
 				if cfg.Target != "" {
 					result, err := runDaemonArtifactExchange(
@@ -146,7 +148,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 						cfg.Full,
 					)
 					if err != nil {
-						fatal("%v", err)
+						cli.Fatal("%v", err)
 					}
 					printArtifactSyncSummary(os.Stdout, result)
 				}
@@ -198,7 +200,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 				if _, listing := sync.AsListingError(err); listing {
 					fmt.Fprintln(os.Stderr, err)
 				} else if err != nil {
-					fatal("daemon sync: %v", err)
+					cli.Fatal("daemon sync: %v", err)
 				} else {
 					printSyncSummary(stats, start)
 				}
@@ -211,12 +213,12 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 						cfg.Full,
 					)
 					if err != nil {
-						fatal("%v", errors.Join(stats.RebuildError(), err))
+						cli.Fatal("%v", errors.Join(stats.RebuildError(), err))
 					}
 					printArtifactSyncSummary(os.Stdout, result)
 				}
 				if err := stats.RebuildError(); err != nil {
-					fatal("%v", err)
+					cli.Fatal("%v", err)
 				}
 				return err != nil
 			}
@@ -226,7 +228,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			// writing imported remote sessions.
 		}
 		if tr.DirectReadOnly {
-			fatal(
+			cli.Fatal(
 				"local daemon owns the SQLite archive but is not " +
 					"responding; refusing to sync directly",
 			)
@@ -235,7 +237,7 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 
 	database, writeLock, err := openWriteDB(ctx, appCfg)
 	if err != nil {
-		fatal("opening database: %v", err)
+		cli.Fatal("opening database: %v", err)
 	}
 	defer closeWriteDB(database, writeLock)
 
@@ -250,16 +252,16 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 	if len(appCfg.RemoteHosts) == 0 {
 		if cfg.Target == "" {
 			if _, err := runLocalSync(ctx, appCfg, database, cfg.Full); err != nil {
-				fatal("local sync: %v", err)
+				cli.Fatal("local sync: %v", err)
 			}
 			return false
 		}
 		_, err := runLocalAndArtifactFolderSync(ctx, appCfg, database, cfg)
 		_, skipped := sync.AsListingError(err)
 		if skipped {
-			fatal("local sync: %v", err)
+			cli.Fatal("local sync: %v", err)
 		} else if err != nil {
-			fatal("%v", err)
+			cli.Fatal("%v", err)
 		}
 		return false
 	}
@@ -280,19 +282,19 @@ func doSync(ctx context.Context, cfg SyncConfig) bool {
 			)
 			return true
 		}
-		fatal("local sync: %v", blocked)
+		cli.Fatal("local sync: %v", blocked)
 	}
 	if cfg.Target != "" {
 		result, err := runArtifactFolderSync(
 			ctx, appCfg, database, cfg,
 		)
 		if err != nil {
-			fatal("%v", err)
+			cli.Fatal("%v", err)
 		}
 		printArtifactSyncSummary(os.Stdout, result)
 	}
 	if skipped {
-		fatal("local sync: %v", listing)
+		cli.Fatal("local sync: %v", listing)
 	}
 	return len(failures) > 0
 }
@@ -323,7 +325,7 @@ func newRemoteProgressPrinter(
 	w io.Writer, now func() time.Time,
 ) *remoteProgressPrinter {
 	return &remoteProgressPrinter{
-		w: w, now: now, terminal: isTerminalWriter(w),
+		w: w, now: now, terminal: cli.IsTerminalWriter(w),
 	}
 }
 
@@ -564,7 +566,7 @@ var runRemoteHostSync = func(
 	progress sync.ProgressFunc,
 ) (remotesync.SyncStats, error) {
 	source, err := remotesource.For(rh, remotesource.Options{
-		Version: version, DataDir: appCfg.DataDir,
+		Version: buildinfo.Version, DataDir: appCfg.DataDir,
 	})
 	if err != nil {
 		return remotesync.SyncStats{}, err
@@ -814,7 +816,7 @@ func prepareConfiguredRemoteHosts(
 	syncs := make([]remotesync.RemoteSync, 0, len(hosts))
 	for _, host := range hosts {
 		source, err := remotesource.For(host, remotesource.Options{
-			Version: version, DataDir: appCfg.DataDir,
+			Version: buildinfo.Version, DataDir: appCfg.DataDir,
 		})
 		if err != nil {
 			return nil, &remotesync.HostError{Host: host.Host, Operation: "configure", Err: err}

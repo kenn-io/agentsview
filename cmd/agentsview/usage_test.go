@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/thlib/go-timezone-local/tzlocal"
 	"go.kenn.io/agentsview/internal/apiclient"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/cursorusage"
 	"go.kenn.io/agentsview/internal/db"
@@ -67,7 +68,7 @@ func TestFmtCost(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, fmtCost(money.MustParseDollars(tc.in)),
+			assert.Equal(t, tc.want, cli.FormatCost(money.MustParseDollars(tc.in)),
 				"fmtCost(%v)", tc.in)
 		})
 	}
@@ -678,7 +679,7 @@ func TestLocalTimezoneWindowsNameProducesServerAcceptedUsageQuery(t *testing.T) 
 
 	head, err := fetchHTTPDailyUsage(t.Context(), transport{URL: ts.URL}, "",
 		dailyUsageQuery{Filter: db.UsageFilter{
-			Timezone: localTimezone(),
+			Timezone: cli.LocalTimezone(),
 		}, NoDefaultRange: true})
 	require.NoError(t, err)
 	require.Len(t, head.Daily, 1)
@@ -1804,7 +1805,7 @@ func TestCursorSyncMatchesMembers(t *testing.T) {
 			if tc.secondFails || tc.rosterFails {
 				require.Error(t, syncErr)
 				var stderr bytes.Buffer
-				reportCLIError(contextualizeCLIError(nil, syncErr, false), &stderr)
+				cli.ReportError(cli.ContextualizeError(nil, syncErr, false), &stderr)
 				assert.Contains(t, stderr.String(), "hint: rerun the same command to finish account attribution")
 				assert.Contains(t, stderr.String(), "saved the events")
 				assert.Contains(t, stdout, "Fetched 1 Cursor usage events")

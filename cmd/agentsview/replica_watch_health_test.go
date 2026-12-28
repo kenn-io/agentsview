@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/storage"
@@ -313,7 +314,7 @@ func TestReplicaWatchRecordsStartupFailures(t *testing.T) {
 					assert.Fail(t, "a watcher that failed to start must not push")
 				})
 				host, port := splitTestServerURL(t, daemon.URL)
-				writeDaemonRuntimeForTest(t, dataDir, host, port, version, false)
+				writeDaemonRuntimeForTest(t, dataDir, host, port, buildinfo.Version, false)
 				require.NoError(t, os.WriteFile(filepath.Join(dataDir, "sessions.db"), []byte("not a database"), 0o600))
 				return "reading archive mode"
 			},

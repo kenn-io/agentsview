@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -247,9 +248,9 @@ func TestRemoteReportPrecedenceFailureAndConflicts(t *testing.T) {
 		for _, report := range [][]string{{"usage", "daily"}, {"activity", "report"}, {"projects"}, {"health"}, {"stats"}} {
 			args := append(append([]string{}, report...), "--local", "--server", hub.URL)
 			stdout, stderr, code := runSavedRemoteCLI(t, args...)
-			assert.Equal(t, cliUsageExitCode, code, args)
+			assert.Equal(t, cli.UsageExitCode, code, args)
 			assert.Empty(t, stdout, args)
-			assert.Contains(t, stderr, localSelectorConflictText, args)
+			assert.Contains(t, stderr, cli.LocalSelectorConflictText, args)
 			assert.NotContains(t, stderr, "config.toml", args)
 		}
 		assert.Zero(t, hits.Load())

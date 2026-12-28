@@ -19,6 +19,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/buildinfo"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/ingest"
 	"go.kenn.io/agentsview/internal/parser"
@@ -102,7 +103,7 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	// Match the default daemon fixtures; replacement tests set their own versions.
-	version = "test"
+	buildinfo.Version = "test"
 	if os.Getenv("AGENTSVIEW_TEST_REAL_CLI") == "1" {
 		startBackgroundServeForTransport = ensureBackgroundServe
 		disableExternalNetworkForRealCLITest()

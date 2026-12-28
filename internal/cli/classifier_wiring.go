@@ -1,6 +1,6 @@
-// ABOUTME: applyClassifierConfig installs user-defined classifier
+// ABOUTME: ApplyClassifierConfig installs user-defined classifier
 // ABOUTME: patterns and pricing aliases into package singletons.
-package main
+package cli
 
 import (
 	"go.kenn.io/agentsview/internal/config"
@@ -8,7 +8,7 @@ import (
 	"go.kenn.io/agentsview/internal/pricing"
 )
 
-// applyClassifierConfig installs user-defined classifier
+// ApplyClassifierConfig installs user-defined classifier
 // patterns into the db package singleton, and custom_model_pricing
 // price_as aliases into the pricing package. Every command that
 // loads config and may open SQLite or PostgreSQL must call
@@ -18,7 +18,7 @@ import (
 // output, etc.); see the db.SetUserAutomation* setters for
 // rationale. The static guardrail test in
 // classifier_wiring_test.go (Task 7) enforces this rule.
-func applyClassifierConfig(cfg config.Config) {
+func ApplyClassifierConfig(cfg config.Config) {
 	db.SetUserAutomationPrefixes(cfg.Automated.Prefixes)
 	db.SetUserAutomationSubstrings(cfg.Automated.Substrings)
 	db.SetUserAutomationExactMatches(cfg.Automated.ExactMatches)

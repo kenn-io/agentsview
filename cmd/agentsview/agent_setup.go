@@ -18,11 +18,12 @@ import (
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/skills"
 )
 
 func newAgentCommand() *cobra.Command {
-	group := &cobra.Command{Use: "agent", Short: "Set up coding agents", Long: "Connect Claude Code and Codex to conversation memory by installing skills, a SessionStart hook, and the agentsview MCP server.", GroupID: groupMeta}
+	group := &cobra.Command{Use: "agent", Short: "Set up coding agents", Long: "Connect Claude Code and Codex to conversation memory by installing skills, a SessionStart hook, and the agentsview MCP server.", GroupID: cli.GroupMeta}
 	var force bool
 	mcp := true
 	cmd := agentsetup.NewCommand(agentsetup.Options{
@@ -33,7 +34,7 @@ func newAgentCommand() *cobra.Command {
 	})
 	run := cmd.RunE
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		if err := rejectBlankFilters(cmd, "agent"); err != nil {
+		if err := cli.RejectBlankFilters(cmd, "agent"); err != nil {
 			return err
 		}
 		if mcp {
@@ -58,7 +59,7 @@ func newAgentCommand() *cobra.Command {
 		cmd.SilenceUsage, cmd.SilenceErrors = setup.SilenceUsage, setup.SilenceErrors
 		return err
 	}
-	format := formatFlag("human")
+	format := cli.FormatFlag("human")
 	cmd.Flags().Var(&format, "format", "Output format: human or json")
 	cmd.PreRunE = func(cmd *cobra.Command, _ []string) error {
 		if format == "json" {

@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 )
 
 // sessionWatchStarted observes successful subscription before consuming events.
@@ -23,7 +24,7 @@ func newSessionWatchCommand() *cobra.Command {
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if err := rejectFormatFlags(
+			if err := cli.RejectFormatFlags(
 				cmd, "session watch", "NDJSON",
 			); err != nil {
 				return err

@@ -10,6 +10,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/tui/termtext"
 
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/service"
 )
 
@@ -45,7 +46,7 @@ func newProjectResolveCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(
 					jsontext.NewEncoder(cmd.OutOrStdout(), jsontext.WithIndent("  ")),
 					resolution,
@@ -54,7 +55,7 @@ func newProjectResolveCommand() *cobra.Command {
 			return printProjectResolution(cmd.OutOrStdout(), resolution)
 		},
 	}
-	registerFormatFlags(cmd.Flags())
+	cli.RegisterFormatFlags(cmd.Flags())
 	registerRemoteReadFlags(cmd, cmd.Flags())
 	return cmd
 }

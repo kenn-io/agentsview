@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/pathutil"
 	"go.kenn.io/agentsview/internal/service"
@@ -44,11 +45,11 @@ func newSessionSyncCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if outputFormat(cmd) == "json" {
+			if cli.OutputFormat(cmd) == "json" {
 				return json.MarshalEncode(jsontext.NewEncoder(cmd.OutOrStdout()), detail)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "synced: %s\n",
-				sanitizeTerminal(detail.ID))
+				cli.SanitizeTerminal(detail.ID))
 			return nil
 		},
 	}

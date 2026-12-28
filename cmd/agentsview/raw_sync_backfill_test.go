@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/crush"
@@ -266,7 +267,7 @@ func TestRunRawSyncBackfillAttemptCancellationWritesDurableJSON(t *testing.T) {
 	}, store, spec, []parser.Provider{provider}, forbiddenRawSyncBackfillTransport{})
 
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
+	assert.True(t, cli.IsSilentExit(err))
 	assert.JSONEq(t, `{"run_id":"run-json-cancel","discovery":"open","captured":0,"acknowledged":0,"pending":0,"watermark":0,"failures":{"cancelled":1},"complete":false}`, output.String())
 }
 
@@ -320,7 +321,7 @@ func (b *testBuffer) Reset()                      { b.data = nil }
 func TestRawSyncBackfillIncompleteErrorIsSilentAfterProgress(t *testing.T) {
 	err := rawSyncBackfillResultError(errors.New("transport exposed private-value"), true)
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
+	assert.True(t, cli.IsSilentExit(err))
 	assert.Equal(t, "raw-sync backfill incomplete", err.Error())
 	assert.NotContains(t, err.Error(), "private-value")
 }
@@ -363,7 +364,7 @@ func TestRawSyncBackfillReturnsIncompleteWithoutWaitingOffline(t *testing.T) {
 		started := time.Now()
 		err := runRawSyncBackfill(t.Context(), &output, cfg, "credential-value")
 		require.Error(t, err)
-		assert.True(t, isSilentExitError(err))
+		assert.True(t, cli.IsSilentExit(err))
 		assert.Less(t, time.Since(started), 15*time.Second,
 			"a finite invocation must not wait for the one-minute upload retry")
 		assert.JSONEq(t, `{"run_id":"offline-a","discovery":"open","captured":1,"acknowledged":0,"pending":1,"watermark":0,"failures":{"upload":1},"complete":false}`, output.String())
@@ -395,7 +396,7 @@ func TestRawSyncBackfillCommandReportsSpoolCapacity(t *testing.T) {
 	)
 
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
+	assert.True(t, cli.IsSilentExit(err))
 	progress := decodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "capacity-a", progress.RunID)
 	assert.Zero(t, progress.Acknowledged)
@@ -449,7 +450,7 @@ func TestRawSyncBackfillCommandReportsUnreadableSelectedRoot(t *testing.T) {
 	)
 
 	require.Error(t, err)
-	assert.True(t, isSilentExitError(err))
+	assert.True(t, cli.IsSilentExit(err))
 	progress := decodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, "unreadable-a", progress.RunID)
 	assert.Zero(t, progress.Acknowledged)
@@ -474,7 +475,7 @@ func TestRawSyncBackfillCommandRefusesToStartWithUnavailableRoot(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Empty(t, output)
-	assert.Equal(t, 1, exitCodeFromError(err), "rerunning cannot start this run")
+	assert.Equal(t, 1, cli.ExitCode(err), "rerunning cannot start this run")
 	assert.Contains(t, err.Error(), "configured claude root is unavailable")
 	assert.NotContains(t, err.Error(), missing)
 
@@ -482,7 +483,7 @@ func TestRawSyncBackfillCommandRefusesToStartWithUnavailableRoot(t *testing.T) {
 	output, err = executeCommand(newRootCommand(), args...)
 
 	require.Error(t, err)
-	assert.Equal(t, rawSyncBackfillExitCode, exitCodeFromError(err))
+	assert.Equal(t, cli.RawSyncBackfillExitCode, cli.ExitCode(err))
 	progress := decodeRawSyncBackfillProgress(t, output)
 	assert.Equal(t, int64(1), progress.Captured,
 		"the refused attempt must not save a run bound to the unavailable root")

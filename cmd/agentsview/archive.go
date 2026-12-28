@@ -9,13 +9,15 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/agentsview/internal/buildinfo"
+	"go.kenn.io/agentsview/internal/cli"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/rawarchive"
 )
 
 func newArchiveCommand() *cobra.Command {
-	command := &cobra.Command{Use: "archive", Short: "Retain original session files, reparse them, and move a complete archive", GroupID: groupData}
+	command := &cobra.Command{Use: "archive", Short: "Retain original session files, reparse them, and move a complete archive", GroupID: cli.GroupData}
 	command.Long = "Retain and verify original provider sources so they can be reparsed or moved with their archive identities."
 	command.Example = "  agentsview archive sources\n" +
 		"  agentsview archive verify --help"
@@ -70,7 +72,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 		}
 		report, err := rawarchive.Capture(cmd.Context(), rawarchive.CaptureOptions{
 			Destination: args[0], DataDir: cfg.DataDir, Roots: roots, IdentityFrom: identityFrom,
-			WritersStopped: writersStopped, ReaderBuild: version, Progress: archiveProgress(cmd),
+			WritersStopped: writersStopped, ReaderBuild: buildinfo.Version, Progress: archiveProgress(cmd),
 			Settings: rawarchive.RecoverySettings{ArchiveContent: cfg.ArchiveContent, ToolResultImages: cfg.ToolResultImages, LocalMachineName: cfg.LocalMachineName, ResultContentBlockedCategories: &cfg.ResultContentBlockedCategories},
 		})
 		if err != nil {
@@ -142,7 +144,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 		if cfg.HostedRawMode() {
 			database, err = openReadOnlyDB(cmd.Context(), cfg)
 		} else {
-			applyClassifierConfig(cfg)
+			cli.ApplyClassifierConfig(cfg)
 			database, err = db.OpenReadOnly(cmd.Context(), cfg.DBPath)
 		}
 		if err != nil {
@@ -175,7 +177,7 @@ The copy stays archive-only, with sync and publication permanently disabled, and
 			report, err := a.Backup(cmd.Context(), args[0], rawarchive.RecoverySettings{
 				ArchiveContent: cfg.ArchiveContent, ToolResultImages: cfg.ToolResultImages, LocalMachineName: cfg.LocalMachineName,
 				ResultContentBlockedCategories: &cfg.ResultContentBlockedCategories,
-			}, version)
+			}, buildinfo.Version)
 			return errors.Join(err, writeArchiveJSON(cmd.OutOrStdout(), report))
 		})
 	}}
