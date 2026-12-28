@@ -8,9 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/antigravity"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 )
 
 func isAntigravitySummariesEventPath(agent parser.AgentType, path string) bool {
@@ -76,14 +78,14 @@ func (e *Engine) classifyAntigravitySummariesPath(
 		log.Printf("%s summaries %s: %v", agent, store, digestErr)
 		return nil, digestErr, nil, nil
 	}
-	if e.pathRewriter != nil && e.storedPathResolver == nil {
+	if e.writer.PathRewriter != nil && e.files.StoredPathResolver == nil {
 		return nil, nil, nil, nil
 	}
 	queryRoot := storeRoot
-	if e.pathRewriter != nil {
-		queryRoot = e.pathRewriter(storeRoot)
+	if e.writer.PathRewriter != nil {
+		queryRoot = e.writer.PathRewriter(storeRoot)
 	}
-	identities, listErr := e.db.ListSessionSummaryIdentitiesUnderPathContext(
+	identities, listErr := e.writer.DB.ListSessionSummaryIdentitiesUnderPathContext(
 		ctx, string(agent), queryRoot,
 	)
 	if listErr != nil {
@@ -100,7 +102,7 @@ func (e *Engine) classifyAntigravitySummariesPath(
 	if agent == parser.AgentAntigravityCLI {
 		sessionRoot = antigravity.AntigravityCLISessionRoot
 	}
-	prefix := e.idPrefix + string(agent) + ":"
+	prefix := e.writer.IDPrefix + string(agent) + ":"
 	for _, stored := range identities {
 		if !strings.HasPrefix(stored.ID, prefix) {
 			continue
@@ -110,7 +112,7 @@ func (e *Engine) classifyAntigravitySummariesPath(
 			continue
 		}
 		owner, ok := sessionRoot(resolved)
-		if !ok || !sameReconciliationSourcePath(owner, storeRoot) {
+		if !ok || !sessionwrite.SameReconciliationSourcePath(owner, storeRoot) {
 			continue
 		}
 		rawID := strings.TrimPrefix(stored.ID, prefix)
@@ -169,7 +171,7 @@ func (e *Engine) queueFailedAntigravitySummaryStoreRetriesLocked(
 	ctx context.Context,
 	failedStores []string,
 ) {
-	retry, hasRetry := ctx.Value(nativeTitleRetryContextKey{}).(*WatchBatch)
+	retry, hasRetry := ctx.Value(nativeTitleRetryContextKey{}).(*filewatch.WatchBatch)
 	for _, store := range failedStores {
 		delete(e.appliedNativeTitles, store)
 		sourceset.InvalidateSQLiteTitles(store)
@@ -195,7 +197,7 @@ func (e *Engine) SnapshotAntigravityTitleStates() map[string]antigravity.Antigra
 	defer e.syncMu.Unlock()
 	states := make(map[string]antigravity.AntigravityTitleState)
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
-		for _, root := range antigravityTitleRoots(agent, e.sources().agentDirs[agent]) {
+		for _, root := range antigravityTitleRoots(agent, e.writer.Sources().AgentDirs[agent]) {
 			path := filepath.Join(root, parser.AntigravitySummariesDBName)
 			if applied, ok := e.appliedNativeTitles[path]; ok {
 				states[path] = antigravity.AntigravityTitleState{
@@ -217,7 +219,7 @@ func (e *Engine) InjectAntigravityTitleStates(states map[string]antigravity.Anti
 	}
 	now := time.Now()
 	for _, agent := range []parser.AgentType{parser.AgentAntigravity, parser.AgentAntigravityCLI} {
-		for _, root := range antigravityTitleRoots(agent, e.sources().agentDirs[agent]) {
+		for _, root := range antigravityTitleRoots(agent, e.writer.Sources().AgentDirs[agent]) {
 			path := filepath.Join(root, parser.AntigravitySummariesDBName)
 			delete(e.appliedNativeTitles, path)
 			if state, ok := states[path]; ok {

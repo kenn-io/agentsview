@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
-	sessionsync "go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/sessionwrite"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -29,7 +29,7 @@ func TestQoderTitleAfterProjectsMoveAndSourceReload(t *testing.T) {
 	require.NoError(t, os.Symlink(moved, root))
 	resolved, _, err := parser.ResolveProviderRoot(parser.AgentQoder, root)
 	require.NoError(t, err)
-	engine.ReconfigureSources(sessionsync.SourceConfig{
+	engine.ReconfigureSources(sessionwrite.SourceConfig{
 		AgentDirs: map[parser.AgentType][]string{parser.AgentQoder: {resolved}},
 	})
 	transcript = testjsonl.WriteQoderTranscript(t, resolved, testjsonl.QoderTitleID, "changed transcript")

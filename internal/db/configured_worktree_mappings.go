@@ -12,7 +12,7 @@ import (
 // configuredWorktreeMappings is an immutable, in-memory view. It is not
 // stored in SQLite or exposed through rule CRUD or publication.
 type configuredWorktreeMappings struct {
-	machine string
+	Machine string
 	rules   []WorktreeProjectMapping
 }
 
@@ -65,7 +65,7 @@ func newConfiguredWorktreeMappings(machine string, rules []worktree.Rule) *confi
 			Enabled: true,
 		})
 	}
-	return &configuredWorktreeMappings{machine: machine, rules: mappings}
+	return &configuredWorktreeMappings{Machine: machine, rules: mappings}
 }
 
 // UseConfiguredWorktreeMappingsFrom gives a scratch rebuild the same in-memory
@@ -74,39 +74,39 @@ func (db *DB) UseConfiguredWorktreeMappingsFrom(source *DB) {
 	db.configuredWorktrees.Store(source.configuredWorktrees.Load())
 }
 
-// installedWorktreeMappings returns the config rules bound to this
+// InstalledWorktreeMappings returns the config rules bound to this
 // installation's machine key, or nil when there are none.
-func (db *DB) installedWorktreeMappings() *configuredWorktreeMappings {
+func (db *DB) InstalledWorktreeMappings() *configuredWorktreeMappings {
 	return db.configuredWorktrees.Load()
 }
 
-// configuredMappingsForMachine returns the config rules that apply to machine,
+// ConfiguredMappingsForMachine returns the config rules that apply to machine,
 // for display beside the archive's stored rules.
-func (db *DB) configuredMappingsForMachine(machine string) []WorktreeProjectMapping {
-	configured := db.installedWorktreeMappings()
-	if configured == nil || machine != configured.machine {
+func (db *DB) ConfiguredMappingsForMachine(machine string) []WorktreeProjectMapping {
+	configured := db.InstalledWorktreeMappings()
+	if configured == nil || machine != configured.Machine {
 		return nil
 	}
 	return slices.Clone(configured.rules)
 }
 
-// mergeConfiguredWorktreeMappings returns the effective rules in resolution
+// MergeConfiguredWorktreeMappings returns the effective rules in resolution
 // order. An enabled archive rule owns its exact prefix; a disabled archive
 // rule is still visible to callers listing stored metadata, but claims no cwd.
 // An empty machine selects rules for all machines for inventory evaluation.
-func (db *DB) mergeConfiguredWorktreeMappings(machine string, stored []WorktreeProjectMapping) []WorktreeProjectMapping {
-	configured := db.installedWorktreeMappings()
-	if configured == nil || (machine != "" && machine != configured.machine) {
+func (db *DB) MergeConfiguredWorktreeMappings(machine string, stored []WorktreeProjectMapping) []WorktreeProjectMapping {
+	configured := db.InstalledWorktreeMappings()
+	if configured == nil || (machine != "" && machine != configured.Machine) {
 		return stored
 	}
-	return configured.mergeForMachine(configured.machine, stored)
+	return configured.mergeForMachine(configured.Machine, stored)
 }
 
 func (configured *configuredWorktreeMappings) mergeForMachine(machine string, stored []WorktreeProjectMapping) []WorktreeProjectMapping {
 	claimed := make(map[string]bool, len(stored))
 	for _, mapping := range stored {
 		if mapping.Enabled && mapping.Machine == machine {
-			claimed[normalizedMappingPath(mapping.PathPrefix)] = true
+			claimed[NormalizedMappingPath(mapping.PathPrefix)] = true
 		}
 	}
 	merged := make([]WorktreeProjectMapping, 0, len(stored)+len(configured.rules))
@@ -117,6 +117,6 @@ func (configured *configuredWorktreeMappings) mergeForMachine(machine string, st
 			merged = append(merged, mapping)
 		}
 	}
-	sortWorktreeProjectMappings(merged)
+	SortWorktreeProjectMappings(merged)
 	return merged
 }

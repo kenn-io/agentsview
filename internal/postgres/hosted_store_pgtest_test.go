@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 	"go.kenn.io/agentsview/internal/rawderive"
 )
 
@@ -57,7 +59,7 @@ func TestDiscardedPromptClearsGroupLabelOnUpsert(t *testing.T) {
 	read(sql.NullString{})
 	_, err = f.runtime.ExecContext(t.Context(), `INSERT INTO usage_events(session_id, source, model, input_tokens, output_tokens, occurred_at) VALUES ($1, 'session', 'gpt-5.4', 10, 2, '2026-01-01T00:00:00Z')`, sess.ID)
 	require.NoError(t, err)
-	rows, err := store.physical.GetTopSessionsByCost(t.Context(), db.UsageFilter{TopSessionsByGroup: true}, 10)
+	rows, err := store.physical.GetTopSessionsByCost(t.Context(), usagedb.UsageFilter{TopSessionsByGroup: true}, 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Empty(t, rows[0].GroupLabel)
@@ -280,7 +282,6 @@ func TestHostedSharedChildTraversesBothParentVariants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, sidebar.Total)
 	require.Len(t, sidebar.Sessions, 2)
-
 }
 
 func TestHostedTreeMarkerTracksChildContent(t *testing.T) {
@@ -591,8 +592,8 @@ func TestHostedTrendsKeptPublication(t *testing.T) {
 	counter := &analyticsReadCounter{storeExecutor: h.physical.pg}
 	h.physical.pg = counter
 	filter := db.AnalyticsFilter{From: "2026-01-01", To: "2026-01-02", Timezone: "UTC"}
-	terms := []db.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
-	read := func(f db.AnalyticsFilter) db.TrendsTermsResponse {
+	terms := []analyticsdb.TrendTermInput{{Term: "alpha", Variants: []string{"alpha"}, Matchers: []string{"alpha"}}}
+	read := func(f db.AnalyticsFilter) analyticsdb.TrendsTermsResponse {
 		result, err := h.GetTrendsTerms(ctx, f, terms, "day")
 		require.NoError(t, err)
 		return result

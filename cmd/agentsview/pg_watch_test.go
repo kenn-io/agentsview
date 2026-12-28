@@ -15,10 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/apiclient"
 	"go.kenn.io/agentsview/internal/archivepush"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/daemonctl"
+	"go.kenn.io/agentsview/internal/cli/daemontest"
+	"go.kenn.io/agentsview/internal/cli/runtimestate"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/dbtest"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/storage"
-	syncpkg "go.kenn.io/agentsview/internal/sync"
 )
 
 func TestResolvePushProjects(t *testing.T) {
@@ -137,14 +142,14 @@ func TestResolveArchiveWriteBackendSkipsReadOnlyDaemon(t *testing.T) {
 		called = true
 		http.Error(w, "unexpected push", http.StatusInternalServerError)
 	})
-	registerTestRuntime(t, dataDir, ts.URL, true)
+	runtimetest.RegisterTestRuntime(t, dataDir, ts.URL, true)
 
 	backend, cleanup, err := resolveArchiveWriteBackend(
 		t.Context(),
 		config.Config{
 			DataDir: dataDir,
 			DBPath:  filepath.Join(dataDir, "sessions.db"),
-		}, transportIntentArchiveWrite,
+		}, daemonctl.IntentArchiveWrite,
 	)
 	require.NoError(t, err)
 	defer cleanup()
@@ -156,8 +161,8 @@ func TestArchiveWriteBackendPGPushWatchReResolvesDaemon(t *testing.T) {
 	dataDir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	setTestVersion(t, "v1.1.0-2-g123456")
-	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error) {
+	clitest.SetTestVersion(t, "v1.1.0-2-g123456")
+	daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 		cancel()
 		return nil, context.Canceled
 	})
@@ -180,8 +185,8 @@ func TestArchiveWriteBackendPGPushWatchReResolvesDaemon(t *testing.T) {
 		}
 		writeTestJSON(t, w, storage.PushResult{SessionsPushed: 1})
 	})
-	host, port := splitTestServerURL(t, resolved.URL)
-	writeDaemonRuntimeForTest(t, dataDir, host, port, "v1.1.0-3-gabcdef", false)
+	host, port := clitest.SplitTestServerURL(t, resolved.URL)
+	runtimetest.WriteDaemonRuntime(t, dataDir, host, port, "v1.1.0-3-gabcdef", false)
 
 	backend := newDaemonArchiveWriteBackendForTest(
 		config.Config{DataDir: dataDir}, startup.URL,
@@ -211,8 +216,8 @@ func TestArchiveWriteBackendPGPushWatchRetriesStartupOnResolvedDaemon(t *testing
 	dataDir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	setTestVersion(t, "v1.1.0-2-g123456")
-	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error) {
+	clitest.SetTestVersion(t, "v1.1.0-2-g123456")
+	daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 		cancel()
 		return nil, context.Canceled
 	})
@@ -233,8 +238,8 @@ func TestArchiveWriteBackendPGPushWatchRetriesStartupOnResolvedDaemon(t *testing
 		cancel()
 		writeTestJSON(t, w, storage.PushResult{SessionsPushed: 1})
 	})
-	host, port := splitTestServerURL(t, resolved.URL)
-	writeDaemonRuntimeForTest(t, dataDir, host, port, "v1.1.0-3-gabcdef", false)
+	host, port := clitest.SplitTestServerURL(t, resolved.URL)
+	runtimetest.WriteDaemonRuntime(t, dataDir, host, port, "v1.1.0-3-gabcdef", false)
 
 	backend := newDaemonArchiveWriteBackendForTest(
 		config.Config{DataDir: dataDir}, launch.URL,
@@ -259,9 +264,9 @@ func TestArchiveWriteBackendPGPushWatchRetriesStartupRequiringDaemon(t *testing.
 	dataDir := t.TempDir()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	setTestVersion(t, "v1.1.0-2-g123456")
+	clitest.SetTestVersion(t, "v1.1.0-2-g123456")
 	var starts int
-	stubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*DaemonRuntime, error) {
+	daemontest.StubStartBackgroundServeForTransport(t, func(context.Context, *config.Config, time.Duration, bool) (*runtimestate.DaemonRuntime, error) {
 		starts++
 		cancel()
 		return nil, context.Canceled
@@ -290,14 +295,14 @@ func TestArchiveWriteBackendPGPushWatchRetriesStartupRequiringDaemon(t *testing.
 	backend.watchHooks = &archivePushWatchHooks{
 		newLoop: func(
 			label string, debounce, interval time.Duration,
-			push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+			push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 		) (*pushLoop, func()) {
-			loop, ticker := newPushLoopWithLabel(label, debounce, interval, func(ctx context.Context, reason pushReason, batch *syncpkg.WatchBatch) error {
+			loop, ticker := newPushLoopWithLabel(label, debounce, interval, func(ctx context.Context, reason pushReason, batch *filewatch.WatchBatch) error {
 				err := push(ctx, reason, batch)
 				if errors.Is(err, errNoWritableDaemon) && !retriedWithoutDaemon {
 					retriedWithoutDaemon = true
-					host, port := splitTestServerURL(t, resolved.URL)
-					writeDaemonRuntimeForTest(t, dataDir, host, port, "v1.1.0-3-gabcdef", false)
+					host, port := clitest.SplitTestServerURL(t, resolved.URL)
+					runtimetest.WriteDaemonRuntime(t, dataDir, host, port, "v1.1.0-3-gabcdef", false)
 				}
 				if err == nil && retriedWithoutDaemon && resolvedPushes > 0 {
 					recovered = true
@@ -561,7 +566,7 @@ func TestPGPusherEnsuresPricingBeforeConnect(t *testing.T) {
 func TestPGPusherPricingFailureWarnsAndContinues(t *testing.T) {
 	wantErr := errors.New("catalog unavailable")
 	target := &fakeTarget{}
-	logs := captureLogOutput(t)
+	logs := clitest.CaptureLogOutput(t)
 	pusher := testReplicaPusher(archivepush.ReplicaSession{
 		EnsurePricing: func(context.Context) error { return wantErr },
 		Connect:       func(context.Context) (storage.Pusher, error) { return target, nil },
@@ -676,7 +681,7 @@ func TestPgPusher_LogsPartialPushErrors(t *testing.T) {
 			Errors:         2,
 		},
 	}
-	logs := captureLogOutput(t)
+	logs := clitest.CaptureLogOutput(t)
 
 	p, _ := newTestReplicaPusher(target)
 	require.Error(t, p.push(t.Context(), reasonChange, false),
@@ -696,7 +701,7 @@ func TestPgPusher_LogsSkippedConflicts(t *testing.T) {
 			SkippedConflicts: 2,
 		},
 	}
-	logs := captureLogOutput(t)
+	logs := clitest.CaptureLogOutput(t)
 
 	p, _ := newTestReplicaPusher(target)
 	require.NoError(t, p.push(t.Context(), reasonChange, false))
@@ -962,7 +967,7 @@ func TestArchiveWriteBackendPGWatchBacksOffAndResets(t *testing.T) {
 			},
 			newLoop: func(
 				label string, debounce, interval time.Duration,
-				push func(context.Context, pushReason, *syncpkg.WatchBatch) error,
+				push func(context.Context, pushReason, *filewatch.WatchBatch) error,
 			) (*pushLoop, func()) {
 				loop, ticker := newPushLoopWithLabel(label, debounce, interval, push)
 				loopRef = loop

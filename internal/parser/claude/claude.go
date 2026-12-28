@@ -1761,7 +1761,7 @@ func extractMessagesFrom(
 			if subtype := classifyClaudeUserMessage(e.line, text); subtype != "" {
 				// Preserve Role=user so analytics that compute
 				// turn-cycle/throughput on role alone (see
-				// internal/db/analytics.go) don't count these as
+				// internal/db/analyticsdb/analytics.go) don't count these as
 				// assistant replies. is_system + source_subtype
 				// let the UI and filters route them correctly.
 				messages = append(messages, parser.ParsedMessage{

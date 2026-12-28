@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
@@ -41,7 +42,7 @@ const (
 	usagePricedCost = 7000
 )
 
-func seedSessionUsageFixture(t *testing.T, d *db.DB) {
+func seedSessionUsageFixture(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	require.NoError(t, d.UpsertModelPricing([]db.ModelPricing{{
 		ModelPattern:         usageModel,
@@ -67,7 +68,7 @@ func seedSessionUsageFixture(t *testing.T, d *db.DB) {
 }
 
 func seedUsageSession(
-	t *testing.T, d *db.DB, id string, parentID *string, output, peak int,
+	t *testing.T, d *archivedb.DB, id string, parentID *string, output, peak int,
 ) {
 	t.Helper()
 	started := "2026-05-20T09:00:00Z"

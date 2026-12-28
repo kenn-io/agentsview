@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
+	"go.kenn.io/agentsview/internal/sync/sourcefile"
 	"go.kenn.io/agentsview/internal/testjsonl"
 )
 
@@ -244,15 +245,15 @@ func TestRestartedDigestGateIgnoresStaleTrashedClaudeMembers(t *testing.T) {
 			})
 			t.Cleanup(restarted.Close)
 			var contentHashCalls atomic.Int64
-			originalComputeFileHashPrefix := computeFileHashPrefix
-			computeFileHashPrefix = func(
+			originalComputeFileHashPrefix := sourcefile.FreshnessHashPrefix
+			sourcefile.FreshnessHashPrefix = func(
 				path string, size int64,
 			) (string, error) {
 				contentHashCalls.Add(1)
 				return originalComputeFileHashPrefix(path, size)
 			}
 			t.Cleanup(func() {
-				computeFileHashPrefix = originalComputeFileHashPrefix
+				sourcefile.FreshnessHashPrefix = originalComputeFileHashPrefix
 			})
 
 			stats := restarted.SyncAll(t.Context(), nil)

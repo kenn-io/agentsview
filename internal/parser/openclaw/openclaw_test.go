@@ -255,7 +255,7 @@ func TestParseOpenClawSession_AssistantUsage(t *testing.T) {
 	assert.Equal(t, 9615, a.ContextTokens, "ContextTokens = %d, want 9615")
 	assert.True(t, a.HasContextTokens, "HasContextTokens = false, want true")
 	// TokenUsage must be normalized to Anthropic-style keys so
-	// downstream usage aggregation (internal/db/usage.go) can
+	// downstream usage aggregation (internal/db/usagedb/usage.go) can
 	// read input_tokens/output_tokens/cache_*_input_tokens.
 	require.NotEmpty(t, a.TokenUsage, "TokenUsage empty, want normalized JSON")
 	tu := string(a.TokenUsage)

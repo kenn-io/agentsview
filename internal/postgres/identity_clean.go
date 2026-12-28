@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -39,25 +39,25 @@ func storablePGIdentities(identities []export.ProjectIdentityObservation) []expo
 	return identities
 }
 
-func preparePGIdentityDeletes(delta *db.ProjectIdentityPublicationDelta) {
+func preparePGIdentityDeletes(delta *projectdb.ProjectIdentityPublicationDelta) {
 	// An identity that can no longer be stored must not leave its old row behind.
 	for _, obs := range delta.Snapshots {
 		if len(storablePGIdentities([]export.ProjectIdentityObservation{obs})) == 0 {
 			delta.SnapshotDeletes = append(delta.SnapshotDeletes,
-				db.SessionProjectIdentitySnapshotKey{SessionID: obs.SessionID, Project: obs.Project})
+				projectdb.SessionProjectIdentitySnapshotKey{SessionID: obs.SessionID, Project: obs.Project})
 		}
 	}
 	for _, obs := range delta.Observations {
 		if len(storablePGIdentities([]export.ProjectIdentityObservation{obs})) == 0 {
-			delta.ObservationDeletes = append(delta.ObservationDeletes, db.ProjectIdentityObservationKey{
+			delta.ObservationDeletes = append(delta.ObservationDeletes, projectdb.ProjectIdentityObservationKey{
 				Project: obs.Project, Machine: obs.Machine, RootPath: obs.RootPath, GitRemote: obs.GitRemote,
 			})
 		}
 	}
-	delta.ObservationDeletes = slices.DeleteFunc(delta.ObservationDeletes, func(key db.ProjectIdentityObservationKey) bool {
+	delta.ObservationDeletes = slices.DeleteFunc(delta.ObservationDeletes, func(key projectdb.ProjectIdentityObservationKey) bool {
 		return !storablePGText(key.Project, key.Machine, key.RootPath, key.GitRemote)
 	})
-	delta.SnapshotDeletes = slices.DeleteFunc(delta.SnapshotDeletes, func(key db.SessionProjectIdentitySnapshotKey) bool {
+	delta.SnapshotDeletes = slices.DeleteFunc(delta.SnapshotDeletes, func(key projectdb.SessionProjectIdentitySnapshotKey) bool {
 		return !storablePGText(key.SessionID, key.Project)
 	})
 }

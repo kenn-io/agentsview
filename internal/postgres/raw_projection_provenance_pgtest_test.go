@@ -10,7 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/rawderive"
 )
@@ -136,6 +136,7 @@ func TestRawProjectionPartialMembersKeepPriorProof(t *testing.T) {
 	require.NoError(t, f.runtime.QueryRowContext(t.Context(), `SELECT state FROM raw_ingest_jobs WHERE id=$1`, lease.ID).Scan(&state))
 	assert.Equal(t, "retrying", state)
 }
+
 func TestRawProjectionRetainsProviderHistoryAndEveryAcceptedContributor(t *testing.T) {
 	t.Parallel()
 	f := newProjectionFixture(t)
@@ -220,7 +221,7 @@ func TestRawProjectionUsageOnlyMemberAndDerivedFindings(t *testing.T) {
 	require.Len(t, messages[1].ToolCalls, 1)
 	require.Len(t, messages[1].ToolCalls[0].ResultEvents, 1)
 	assert.Equal(t, "synthetic result", messages[1].ToolCalls[0].ResultEvents[0].Content)
-	findings, err := store.ListSecretFindings(t.Context(), db.SecretFindingFilter{})
+	findings, err := store.ListSecretFindings(t.Context(), annotationdb.SecretFindingFilter{})
 	require.NoError(t, err)
 	require.NotEmpty(t, findings.Findings)
 	assert.Equal(t, "tool_input", findings.Findings[0].LocationKind)

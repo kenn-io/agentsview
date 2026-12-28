@@ -52,7 +52,7 @@ func (r *usageEventRow) scan(rows *sql.Rows, id *int64, sessionID *string) error
 	)
 }
 
-func (db *DB) ensureUsageEventsSchemaLocked(ctx context.Context, w *writerHandle) error {
+func (db *DB) ensureUsageEventsSchemaLocked(ctx context.Context, w *WriteHandle) error {
 	if _, err := w.Exec(ctx, `
 		CREATE TABLE IF NOT EXISTS usage_events (
 			id INTEGER PRIMARY KEY,
@@ -131,7 +131,7 @@ var usageEventRecordColumns = []string{
 // the text is blank or does not parse. Range filters seek it, because text
 // order is not time order across offsets and fractional seconds. occurred_at
 // stays the record that exports and fingerprints read.
-func addUsageEventMicros(ctx context.Context, w *writerHandle) error {
+func addUsageEventMicros(ctx context.Context, w *WriteHandle) error {
 	var present bool
 	if err := w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info('usage_events')
 		WHERE name = 'occurred_at_us')`).Scan(&present); err != nil {
@@ -181,35 +181,7 @@ func usageEventMicros(occurredAt sql.NullString) sql.NullInt64 {
 	return sql.NullInt64{Int64: timestamp.UTC().UnixMicro(), Valid: true}
 }
 
-// ReplaceSessionUsageEvents replaces all usage events for one session
-// in a single transaction.
-func (db *DB) ReplaceSessionUsageEvents(ctx context.Context,
-	sessionID string, events []UsageEvent,
-) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
-	tx, err := db.getWriter().Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("beginning usage events tx: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := checkSessionPushReservationTx(ctx, tx, sessionID); err != nil {
-		return err
-	}
-
-	if err := replaceSessionUsageEventsTx(tx, sessionID, events, true); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	db.notifyUsageSessions([]string{sessionID})
-	return nil
-}
-
-func replaceSessionUsageEventsTx(
+func ReplaceSessionUsageEventsTx(
 	tx transactionQueries,
 	sessionID string,
 	events []UsageEvent,
@@ -314,31 +286,8 @@ func replaceSessionUsageEventsTx(
 	return nil
 }
 
-// UsageEventFingerprints returns exact ordered fingerprints of
-// stored usage events keyed by session ID.
-func (db *DB) UsageEventFingerprints(
-	ctx context.Context, sessionIDs []string,
-) (map[string]string, error) {
-	return usageEventFingerprintsWithQuerier(
-		ctx, db.getReader(), sessionIDs, nil, false,
-	)
-}
-
-// SortedUsageEventFingerprints returns usage fingerprints keyed by session
-// ID after applying normalizeTimestamp to each occurred_at value. Normalized
-// timestamps no longer follow the stored text order, so the encoded records
-// are sorted and the fingerprint ignores row order.
-func (db *DB) SortedUsageEventFingerprints(
-	ctx context.Context, sessionIDs []string,
-	normalizeTimestamp func(string) string,
-) (map[string]string, error) {
-	return usageEventFingerprintsWithQuerier(
-		ctx, db.getReader(), sessionIDs, normalizeTimestamp, true,
-	)
-}
-
-func usageEventFingerprintsWithQuerier(
-	ctx context.Context, q messageRowsQuerier, sessionIDs []string,
+func UsageEventFingerprintsWithQuerier(
+	ctx context.Context, q MessageRowsQuerier, sessionIDs []string,
 	normalizeTimestamp func(string) string, sorted bool,
 ) (map[string]string, error) {
 	out := make(map[string]string, len(sessionIDs))
@@ -362,7 +311,7 @@ func usageEventFingerprintsWithQuerier(
 }
 
 func appendUsageEventFingerprints(
-	ctx context.Context, q messageRowsQuerier,
+	ctx context.Context, q MessageRowsQuerier,
 	out map[string]string, sessionIDs []string,
 	normalizeTimestamp func(string) string, sorted bool,
 ) error {
@@ -455,15 +404,8 @@ func appendUsageEventFingerprints(
 	return nil
 }
 
-// GetUsageEvents returns usage events for one session in stable order.
-func (db *DB) GetUsageEvents(
-	ctx context.Context, sessionID string,
-) ([]UsageEvent, error) {
-	return usageEventsWithQuerier(ctx, db.getReader(), sessionID, 0)
-}
-
-func usageEventsWithQuerier(
-	ctx context.Context, q messageRowsQuerier, sessionID string, limit int,
+func UsageEventsWithQuerier(
+	ctx context.Context, q MessageRowsQuerier, sessionID string, limit int,
 ) ([]UsageEvent, error) {
 	query := `
 		SELECT id, session_id, message_ordinal, source, model,

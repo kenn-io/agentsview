@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	syncengine "go.kenn.io/agentsview/internal/sync"
@@ -220,7 +220,7 @@ func measureSQLiteScans(ctx context.Context, r *report, sources []source, active
 	})
 }
 
-func syncSQLiteChildEdits(ctx context.Context, r *report, engine *syncengine.Engine, database *db.DB, sources []source) error {
+func syncSQLiteChildEdits(ctx context.Context, r *report, engine *syncengine.Engine, database *archivedb.DB, sources []source) error {
 	before, err := pollSQLiteSessions(ctx, sources)
 	if err != nil {
 		return err

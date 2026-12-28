@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestSimulatorParsesAndAppendsBothProviders(t *testing.T) {
@@ -22,7 +24,7 @@ func TestSimulatorParsesAndAppendsBothProviders(t *testing.T) {
 	assert.Equal(t, 16, result.Initial.MessageCount)
 	assert.Equal(t, 4, result.Final.SessionCount)
 	assert.Equal(t, 24, result.Final.MessageCount)
-	archive, err := db.OpenReadOnly(t.Context(), filepath.Join(data, "sessions.db"))
+	archive, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), filepath.Join(data, "sessions.db")))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, archive.Close()) })
 	empty, err := archive.GetSessionFull(t.Context(), "00000000-0000-4000-8000-000000000005")
@@ -35,7 +37,7 @@ func TestSimulatorParsesAndAppendsBothProviders(t *testing.T) {
 		require.Len(t, messages, 8)
 		assert.Contains(t, messages[6].Content, "module 3.")
 	}
-	usage, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
+	usage, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
 	require.NoError(t, err)
 	assert.Equal(t, 2400, usage.Totals.OutputTokens)
 }
@@ -67,7 +69,7 @@ func TestSimulatorScansSQLiteAndArchivesChildOnlyEdits(t *testing.T) {
 			assert.Equal(t, 4, result.Initial.SessionCount)
 			assert.Equal(t, 20, result.Initial.MessageCount)
 			assert.Equal(t, 28, result.Final.MessageCount)
-			archive, err := db.OpenReadOnly(t.Context(), filepath.Join(data, "sessions.db"))
+			archive, err := archivedb.Wrap(db.OpenReadOnly(t.Context(), filepath.Join(data, "sessions.db")))
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, archive.Close()) })
 			for _, id := range []string{"opencode:ses_000000000001", "opencode:ses_000000000002"} {
@@ -81,7 +83,7 @@ func TestSimulatorScansSQLiteAndArchivesChildOnlyEdits(t *testing.T) {
 				assert.Contains(t, messages[8].Content, "module 4.")
 				assert.Equal(t, "Streaming part finalized after session metadata update.", messages[9].Content)
 			}
-			usage, err := archive.GetDailyUsage(t.Context(), db.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
+			usage, err := archive.GetDailyUsage(t.Context(), usagedb.UsageFilter{From: "2026-06-01", To: "2026-06-30", Timezone: "UTC"})
 			require.NoError(t, err)
 			assert.Equal(t, 2800, usage.Totals.OutputTokens)
 			producer, err := sql.Open("sqlite3", filepath.Join(data, "opencode", "opencode.db"))

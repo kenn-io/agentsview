@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -16,7 +17,7 @@ import (
 // the writer instead of failing the push.
 func TestHandoffSyncStateWaitsForTheWriter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+		local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, local.Close()) })
 		require.NoError(t, local.CloseWriter())
@@ -44,7 +45,7 @@ func TestHandoffSyncStateWaitsForTheWriter(t *testing.T) {
 // at that moment must not fail the push.
 func TestPushMarkerIDWaitsForTheWriter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		local, err := db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db"))
+		local, err := archivedb.Wrap(db.Open(t.Context(), filepath.Join(t.TempDir(), "local.db")))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, local.Close()) })
 		require.NoError(t, local.CloseWriter())

@@ -15,12 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
-	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/sync"
+	"go.kenn.io/agentsview/internal/sync/syncenv"
 )
 
 // writeCodebuffTestFiles creates the three files that make up a Codebuff
@@ -370,7 +371,7 @@ func TestSyncCodebuffPerEventWorkIsCardinalityIndependent(t *testing.T) {
 		// source. Each digest still matches the current stat snapshot,
 		// so providerSourceFreshBeforeFingerprint short-circuits
 		// through the production digest arm (stored == digest plus
-		// providerFreshDigestSourceCurrentInDB) and provider.Fingerprint
+		// ProviderFreshDigestSourceCurrentInDB) and provider.Fingerprint
 		// is not called. A regression that lets the freshness gate
 		// fall through on unchanged sessions surfaces here as a
 		// non-zero call count for either archive — both must remain
@@ -520,7 +521,7 @@ func TestSyncCodebuffMetaOnlySessionKeepsCounts(t *testing.T) {
 
 // TestSyncCodebuffMetaOnlyDriftReparsesSession pins the roborev LOW
 // carryover at internal/parser/codebuff/codebuff_provider.go:194 and the matching
-// freshness gate in processProviderFile (internal/sync/engine_process_file.go): a
+// freshness gate in ProcessProviderFile (internal/sync/sourcefile/process.go): a
 // future regression that drops chat-meta.json from the composite stat would
 // silently orphan rows whose only on-disk change is a meta touch. The
 // stat-only freshness gate must observe the meta-only mtime bump and
@@ -571,7 +572,7 @@ func TestSyncCodebuffMetaOnlyDriftReparsesSession(t *testing.T) {
 
 // TestSyncCodebuffRunStateOnlyDriftReparsesSession pins the run-state.json
 // leg of the freshness composite trio at internal/parser/codebuff/codebuff_provider.go:196
-// and processProviderFile in engine_process_file.go: a future regression that drops
+// and ProcessProviderFile in engine_process_file.go: a future regression that drops
 // run-state.json from the composite stat would silently orphan rows whose
 // only on-disk change is a run-state touch (e.g. when the upstream agent
 // accumulates credits without appending to chat-messages.json). The
@@ -890,7 +891,7 @@ func TestSyncCodebuffProviderStatHashSiblingDriftForcesReparse(t *testing.T) {
 
 // TestSyncCodebuffProviderStatHashRemoteStoresUnderLogicalKey pins Issue 3
 // at end-to-end behavior: a remote-import sync that wires the engine
-// with a pathRewriter mapping the on-disk chat-messages.json to a
+// with a PathRewriter mapping the on-disk chat-messages.json to a
 // canonical "host:/remote/path" key must persist the per-component
 // freshness digest under the logical key, not the physical file. A
 // regression that hashes the rewritten key (Issue 3) would compute a
@@ -1137,7 +1138,7 @@ func TestSyncCodebuffMissingSourceClearsProviderStatHash(t *testing.T) {
 	sess, err := database.GetSession(t.Context(), sessionID)
 	require.NoError(t, err)
 	require.NotNil(t, sess, "a missing source must not hide the archived session")
-	assertSessionMessageCount(t, database, sessionID, 1)
+	syncenv.AssertSessionMessageCount(t, database, sessionID, 1)
 
 	_, hasAfter, err := database.GetProviderStatHash(
 		t.Context(), parser.AgentCodebuff, chatPath,
@@ -1410,7 +1411,7 @@ func TestSyncCodebuffIncrementalCutoffDetectsCtimeDrift(t *testing.T) {
 // TestSyncCodebuffSingleSessionWritesProviderStatHash pins Issue 4b:
 // a single-session sync (SyncSingleSession) that writes through
 // writeSessionFull must also persist the staged
-// res.providerStatHash, mirroring the per-row persist gate in
+// res.ProviderStatHash, mirroring the per-row persist gate in
 // flushPending. Without this, single-session syncs leave
 // provider_freshness empty for Codebuff/Freebuff and the next
 // warm pass short-circuits on a coincidental size/mtime match
@@ -1459,7 +1460,7 @@ func TestSyncCodebuffSingleSessionWritesProviderStatHash(t *testing.T) {
 // forwarding method, so the engine must NOT register a hasher unless the
 // provider explicitly declares the multi-file capability. Without the
 // gate every Claude/Codex/RooCode/KiloLegacy/etc. provider would land in
-// providerStatHashers as a 0-returning stub, store a 0 digest on first
+// ProviderStatHashers as a 0-returning stub, store a 0 digest on first
 // cold sync, then short-circuit every warm pass on a 0==0 match --
 // every non-Codebuff SourceSet agent's parse left stale.
 //
@@ -1479,7 +1480,7 @@ func TestSyncEngineProviderStatHashersRegistrationIsCapabilityGated(t *testing.T
 	engine := sync.NewEngine(t.Context(), database, sync.EngineConfig{
 		// No AgentDirs: the engine is registered with the default
 		// factory map but discovers nothing; that is sufficient to
-		// populate providerStatHashers at construction time.
+		// populate ProviderStatHashers at construction time.
 		Machine: "local",
 	})
 	t.Cleanup(engine.Close)
@@ -1633,7 +1634,7 @@ func TestSourceMtimeCodebuffUsesPerFileHash(t *testing.T) {
 // codebuffAssertSessionMessageCount requires the stored session to exist with
 // the given message count.
 func codebuffAssertSessionMessageCount(
-	t *testing.T, database *db.DB, sessionID string, want int,
+	t *testing.T, database *archivedb.DB, sessionID string, want int,
 ) {
 	t.Helper()
 	sess, err := database.GetSession(t.Context(), sessionID)

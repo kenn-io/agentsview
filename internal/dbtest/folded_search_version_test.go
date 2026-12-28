@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
 )
 
@@ -24,7 +25,7 @@ func TestFoldedSearchUpgradeReparsesOnlyChangedProviders(t *testing.T) {
 	require.NotNil(t, db.ScopedDataVersionProviders(272, db.CurrentDataVersion()),
 		"an upgrade from 272 must not rebuild every provider")
 	path := filepath.Join(t.TempDir(), "archive.db")
-	d, err := db.OpenIsolated(t.Context(), path)
+	d, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	raw, err := sql.Open("agentsview_archive_sqlite3", path)
@@ -33,7 +34,7 @@ func TestFoldedSearchUpgradeReparsesOnlyChangedProviders(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, raw.Close())
 
-	reopened, err := db.OpenIsolated(t.Context(), path)
+	reopened, err := archivedb.Wrap(db.OpenIsolated(t.Context(), path))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, reopened.Close()) })
 	assert.False(t, reopened.NeedsResync())

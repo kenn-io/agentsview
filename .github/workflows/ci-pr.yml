@@ -16,7 +16,8 @@ jobs:
   gate:
     name: CI gate
     needs: run
-    if: always()
+    # A newer push cancels the older run. That run must not report a failure.
+    if: ${{ !cancelled() }}
     runs-on: namespace-profile-linux-1cpu
     steps:
       - name: Require successful CI

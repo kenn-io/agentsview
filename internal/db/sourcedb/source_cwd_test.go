@@ -1,0 +1,96 @@
+package sourcedb
+
+import (
+	"database/sql"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+)
+
+func TestGetCwdByAgentPathScopesIdentityAndPreservesEmptyRows(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	path := "cursor-project/agent-transcripts/session.jsonl"
+	emptyPath := "empty.jsonl"
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
+		ID: "cursor:positive", Agent: "cursor", FilePath: &path, Cwd: "/work/a",
+	}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
+		ID: "codex:same-path", Agent: "codex", FilePath: &path, Cwd: "/work/b",
+	}))
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
+		ID: "cursor:empty", Agent: "cursor", FilePath: &emptyPath, Cwd: "",
+	}))
+
+	cwd, ok := d.GetCwdByAgentPath(t.Context(), path, "cursor")
+	assert.True(t, ok)
+	assert.Equal(t, "/work/a", cwd)
+
+	cwd, ok = d.GetCwdByAgentPath(t.Context(), path, "codex")
+	assert.True(t, ok)
+	assert.Equal(t, "/work/b", cwd)
+
+	cwd, ok = d.GetCwdByAgentPath(t.Context(), "empty.jsonl", "cursor")
+	assert.True(t, ok)
+	assert.Empty(t, cwd)
+
+	cwd, ok = d.GetCwdByAgentPath(t.Context(), "missing.jsonl", "cursor")
+	assert.False(t, ok)
+	assert.Empty(t, cwd)
+
+	require.NoError(t, d.UpdateSessionCwd(t.Context(), "cursor:positive", ""))
+	cwd, ok = d.GetCwdByAgentPath(t.Context(), path, "cursor")
+	assert.True(t, ok)
+	assert.Empty(t, cwd)
+	require.NoError(t, d.UpdateCwdByAgentPath(t.Context(), path, "cursor", "/work/c"))
+	cwd, ok = d.GetCwdByAgentPath(t.Context(), path, "cursor")
+	assert.True(t, ok)
+	assert.Equal(t, "/work/c", cwd)
+}
+
+func TestGetCwdByAgentPathUsesSourceMissingPreservationRow(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	path := "cursor-project/agent-transcripts/revive.jsonl"
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
+		ID: "cursor:revive", Agent: "cursor", FilePath: &path, Cwd: "/work/revive",
+	}))
+	require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(),
+			"UPDATE sessions SET source_missing_at = 'now' WHERE id = ?",
+			"cursor:revive",
+		)
+		return err
+	}))
+
+	cwd, ok := d.GetCwdByAgentPath(t.Context(), path, "cursor")
+	assert.True(t, ok)
+	assert.Equal(t, "/work/revive", cwd)
+}
+
+func TestUpdateCwdByAgentPathDoesNotTouchUnchangedRows(t *testing.T) {
+	t.Parallel()
+	d := testDB(t)
+	path := "cursor-project/agent-transcripts/steady.jsonl"
+	require.NoError(t, d.UpsertSession(t.Context(), db.Session{
+		ID: "cursor:steady", Agent: "cursor", FilePath: &path, Cwd: "/work/a",
+	}))
+
+	_, err := d.Writer().Exec(t.Context(), "UPDATE sessions SET local_modified_at = ? WHERE id = ?", "2000-01-01T00:00:00.000Z", "cursor:steady")
+	require.NoError(t, err)
+	var before sql.NullString
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
+		"SELECT local_modified_at FROM sessions WHERE id = ?",
+		"cursor:steady",
+	).Scan(&before))
+	require.NoError(t, d.UpdateCwdByAgentPath(t.Context(), path, "cursor", "/work/a"))
+
+	var after sql.NullString
+	require.NoError(t, d.Reader().QueryRow(t.Context(),
+		"SELECT local_modified_at FROM sessions WHERE id = ?",
+		"cursor:steady",
+	).Scan(&after))
+	assert.Equal(t, before, after)
+}

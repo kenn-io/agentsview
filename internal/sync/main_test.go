@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser/omnigent"
 )
 
@@ -16,6 +16,6 @@ func TestMain(m *testing.M) {
 	reconciliationPageSize = PageSizeForTest
 	pollScanPageSize = PageSizeForTest
 	omnigent.SetOmnigentChangePageSizeForTest(PageSizeForTest / 2)
-	db.WatchReconcileSourcePageSize = PageSizeForTest
+	sourcedb.WatchReconcileSourcePageSize = PageSizeForTest
 	os.Exit(m.Run())
 }

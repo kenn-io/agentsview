@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
 )
@@ -67,7 +68,7 @@ func (p *PreparedRemote) resolveDirectoryIdentities(ctx context.Context) (int, e
 		for batch := range slices.Chunk(items, directoryIdentityBatch) {
 			err := serialize(ctx, func() error {
 				changed, err := database.ApplyRemoteOriginMetadata(ctx, host,
-					db.RemoteOriginMetadataSnapshot{Available: true, Sessions: batch}, false)
+					rebuilddb.RemoteOriginMetadataSnapshot{Available: true, Sessions: batch}, false)
 				updated += changed
 				return err
 			})
@@ -93,7 +94,7 @@ func (p *PreparedRemote) resolveDirectoryIdentities(ctx context.Context) (int, e
 // directory, keeping what the session itself recorded.
 func directoryIdentityItems(
 	ctx context.Context,
-	sessions []db.RemoteSessionDirectory,
+	sessions []rebuilddb.RemoteSessionDirectory,
 	identities map[string]db.RemoteOriginSessionIdentity,
 ) []db.RemoteOriginSessionIdentity {
 	var items []db.RemoteOriginSessionIdentity
@@ -118,7 +119,7 @@ func directoryIdentityItems(
 // namedAfterFolder reports whether the session's project is what its folder or
 // worktree path alone yields. Parsers differ in which of the two they use, and
 // in whether they strip the branch from it.
-func namedAfterFolder(ctx context.Context, session db.RemoteSessionDirectory, worktree string) bool {
+func namedAfterFolder(ctx context.Context, session rebuilddb.RemoteSessionDirectory, worktree string) bool {
 	ctx = parser.WithoutFilesystemProjectDiscovery(ctx)
 	project := parser.NormalizeName(session.Project)
 	for _, path := range []string{session.Cwd, worktree} {
@@ -157,7 +158,7 @@ func (p *PreparedRemote) applyDirectoryIdentities(ctx context.Context) bool {
 	return updated > 0
 }
 
-func sessionDirectories(sessions []db.RemoteSessionDirectory) []string {
+func sessionDirectories(sessions []rebuilddb.RemoteSessionDirectory) []string {
 	dirs := make([]string, 0, len(sessions))
 	for _, session := range sessions {
 		dirs = append(dirs, session.Cwd)
@@ -170,7 +171,7 @@ func sessionDirectories(sessions []db.RemoteSessionDirectory) []string {
 // remotes too: a folder can stay unresolved only because an older session
 // recorded another repository there, which says nothing about a new session.
 // It is empty for no sessions, like a host never asked.
-func unresolvedKey(sessions []db.RemoteSessionDirectory) string {
+func unresolvedKey(sessions []rebuilddb.RemoteSessionDirectory) string {
 	if len(sessions) == 0 {
 		return ""
 	}

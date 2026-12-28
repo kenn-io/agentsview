@@ -6,11 +6,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/cli/clitest"
+	"go.kenn.io/agentsview/internal/cli/runtimetest"
 )
 
 func TestNoSyncDaemonReadWarnings(t *testing.T) {
-	_, dataDir := isolateServeTestHome(t)
-	seedSessionArchiveRows(t, dataDir, sessionSeed{id: "codex:example", project: "project"})
+	_, dataDir := runtimetest.IsolateServeTestHome(t)
+	clitest.SeedSessionArchiveRows(t, dataDir, clitest.SessionSeed{ID: "codex:example", Project: "project"})
 	startRestartFixture(t, dataDir, "foreground", "--no-sync", "--require-auth=false")
 	waitForRestartRuntime(t, dataDir)
 	warning := "this AgentsView server isn't collecting new sessions; newer sessions may be missing from these results."

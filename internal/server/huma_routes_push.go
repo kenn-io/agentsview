@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/archivepush"
 	"go.kenn.io/agentsview/internal/archivesource"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/filewatch"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 	"go.kenn.io/agentsview/internal/storage"
@@ -160,7 +162,7 @@ type daemonPushRequest struct {
 	// request's fresh pusher can promote to generation-wide when the active
 	// generation id has changed (see storage.PushOptions).
 	LastReconciledVectorGeneration int64                       `json:"last_reconciled_vector_generation,omitzero"`
-	WatchBatch                     *syncpkg.WatchBatch         `json:"watch_batch,omitempty"`
+	WatchBatch                     *filewatch.WatchBatch       `json:"watch_batch,omitempty"`
 	WatchRecovery                  *syncpkg.WatchRecoveryScope `json:"watch_recovery,omitempty"`
 }
 
@@ -202,11 +204,11 @@ func WithReplicas(replicas ...storage.Replica) Option {
 	return func(s *Server) { s.replicas = append(s.replicas, replicas...) }
 }
 
-func (s *Server) localPushTarget(ctx context.Context) (*db.DB, error) {
+func (s *Server) localPushTarget(ctx context.Context) (*archivedb.DB, error) {
 	if err := s.requireSourceSync(ctx); err != nil {
 		return nil, err
 	}
-	local, ok := s.db.(*db.DB)
+	local, ok := s.db.(*archivedb.DB)
 	if !ok {
 		return nil, apiError(
 			http.StatusNotImplemented,
@@ -421,7 +423,7 @@ func (p *pushTurn) take(ctx context.Context, onWait func()) (func(), error) {
 type pushSyncScope struct {
 	full         bool
 	noSourceSync bool
-	batch        *syncpkg.WatchBatch
+	batch        *filewatch.WatchBatch
 	recovery     *syncpkg.WatchRecoveryScope
 }
 
@@ -454,7 +456,7 @@ type pushSyncScope struct {
 func (s *Server) syncThenRunForPush(
 	ctx context.Context,
 	engine *syncpkg.Engine,
-	local *db.DB,
+	local *archivedb.DB,
 	scope pushSyncScope,
 	connect func(context.Context) error,
 	onPhase func(phase string),
@@ -521,7 +523,7 @@ func (e archiveRebuiltError) Unwrap() error { return e.err }
 // markArchiveRebuilt marks err when the archive's database ID changed since
 // startDatabaseID, which a rebuild does.
 func markArchiveRebuilt(
-	ctx context.Context, local *db.DB, startDatabaseID string, err error,
+	ctx context.Context, local *archivedb.DB, startDatabaseID string, err error,
 ) error {
 	if err == nil {
 		return nil
@@ -540,7 +542,7 @@ func markArchiveRebuilt(
 // startDatabaseID, which a rebuild does. It reads the ID after ctx ends too,
 // so a canceled push still learns whether it rebuilt the archive.
 func archiveRebuiltSince(
-	ctx context.Context, local *db.DB, startDatabaseID string,
+	ctx context.Context, local *archivedb.DB, startDatabaseID string,
 ) (bool, error) {
 	id, err := local.GetDatabaseID(context.WithoutCancel(ctx))
 	if err != nil {
@@ -555,7 +557,7 @@ func archiveRebuiltSince(
 func (s *Server) syncForPush(
 	ctx context.Context,
 	engine *syncpkg.Engine,
-	local *db.DB,
+	local *archivedb.DB,
 	scope pushSyncScope,
 ) (forceFull bool, incomplete, err error) {
 	if scope.noSourceSync && !scope.full && !local.NeedsResync() {

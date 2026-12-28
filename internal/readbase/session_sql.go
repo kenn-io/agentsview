@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 )
 
 const MessageColumns = `id, session_id, ordinal, role, content, thinking_text,
@@ -84,7 +85,7 @@ func CountSessionsSQL(countExpr, where string) string {
 	return "SELECT " + countExpr + " FROM sessions WHERE " + where
 }
 
-func SecretFindingsSQL(f db.SecretFindingFilter, dateExpr, dateParam, tieBreakColumn string) (string, []any) {
+func SecretFindingsSQL(f annotationdb.SecretFindingFilter, dateExpr, dateParam, tieBreakColumn string) (string, []any) {
 	var preds []string
 	args := []any{}
 	add := func(pred string, value any) {

@@ -7,13 +7,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
 	gitlog "go.kenn.io/agentsview/internal/db/git"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
-func SeedCommitLinks(t *testing.T, d *db.DB) {
+func SeedCommitLinks(t *testing.T, d *archivedb.DB) {
 	t.Helper()
 	for i, id := range []string{"commit-live", "commit-trash", "commit-delete", "commit-clash"} {
 		sha := "abc1234567890123456789012345678901234567"
@@ -35,7 +37,7 @@ func SeedCommitLinks(t *testing.T, d *db.DB) {
 	require.NoError(t, err)
 }
 
-func AssertCommitLinkParity(t *testing.T, local *db.DB, store db.CommitLinkReader) {
+func AssertCommitLinkParity(t *testing.T, local *archivedb.DB, store annotationdb.CommitLinkReader) {
 	t.Helper()
 	queries := []string{"ABC1234567890123456789012345678901234567", "abc1234", "abc123456", "deadbee", strings.Repeat("b", 40), strings.Repeat("c", 40), strings.Repeat("a", 64)}
 	want, err := local.CommitSessionLinks(t.Context(), queries, "")
@@ -84,7 +86,7 @@ func AssertCommitLinkParity(t *testing.T, local *db.DB, store db.CommitLinkReade
 
 // AssertRetainedCommitLinkScope checks that an archive can reproduce filtered
 // retained links even when the replica has no previous project evidence.
-func AssertRetainedCommitLinkScope(t *testing.T, local *db.DB, reader func() db.CommitLinkReader, push func(projects, exclude []string)) {
+func AssertRetainedCommitLinkScope(t *testing.T, local *archivedb.DB, reader func() annotationdb.CommitLinkReader, push func(projects, exclude []string)) {
 	t.Helper()
 	require.NoError(t, local.DeleteSession(t.Context(), "commit-delete"))
 	for _, step := range []struct {
@@ -123,7 +125,7 @@ func AssertRetainedCommitLinkScope(t *testing.T, local *db.DB, reader func() db.
 }
 
 // AssertTrailerIncrementalPush checks changes without rewriting the transcript.
-func AssertTrailerIncrementalPush(t *testing.T, local *db.DB, reader func() db.CommitLinkReader, push func()) {
+func AssertTrailerIncrementalPush(t *testing.T, local *archivedb.DB, reader func() annotationdb.CommitLinkReader, push func()) {
 	t.Helper()
 	_, err := local.StoreTrailerCommitLinks(t.Context(), "trailer-repo", "https://github.com/example/trailer-repo.git", []gitlog.TrailerCommit{
 		{SHA: strings.Repeat("c", 40), Sessions: []string{"claude:commit-trailer"}, Subject: "Amended editor change", CommittedAt: "2026-01-01T00:01:00Z"},
@@ -138,7 +140,7 @@ func AssertTrailerIncrementalPush(t *testing.T, local *db.DB, reader func() db.C
 }
 
 // AssertRetainedCommitLink checks the deleted fixture's visibility and evidence.
-func AssertRetainedCommitLink(t *testing.T, reader db.CommitLinkReader, want bool) {
+func AssertRetainedCommitLink(t *testing.T, reader annotationdb.CommitLinkReader, want bool) {
 	t.Helper()
 	links, err := reader.SessionCommitLinks(t.Context(), "commit-delete")
 	require.NoError(t, err)
@@ -152,7 +154,7 @@ func AssertRetainedCommitLink(t *testing.T, reader db.CommitLinkReader, want boo
 	assert.Nil(t, links.Commits[0].Turn)
 }
 
-func seedCommitTranscript(t *testing.T, d *db.DB, id, sha string) {
+func seedCommitTranscript(t *testing.T, d *archivedb.DB, id, sha string) {
 	t.Helper()
 	SeedSession(t, d, id, "commit-project")
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, []db.Message{
@@ -173,13 +175,13 @@ func seedCommitTranscript(t *testing.T, d *db.DB, id, sha string) {
 }
 
 // SeedRetainedCommitLink creates trailer evidence for a deleted session.
-func SeedRetainedCommitLink(t *testing.T, d *db.DB, id, sha string) {
+func SeedRetainedCommitLink(t *testing.T, d *archivedb.DB, id, sha string) {
 	t.Helper()
 	seedCommitTranscript(t, d, id, sha)
 	require.NoError(t, d.DeleteSession(t.Context(), id))
 }
 
-func RebuildCommitArchive(t *testing.T, source *db.DB, policy config.ArchiveContent) *db.DB {
+func RebuildCommitArchive(t *testing.T, source *archivedb.DB, policy config.ArchiveContent) *archivedb.DB {
 	t.Helper()
 	rebuilt := OpenTestDB(t)
 	rebuilt.SetArchiveContent(policy)
@@ -195,7 +197,7 @@ func RebuildCommitArchive(t *testing.T, source *db.DB, policy config.ArchiveCont
 	return rebuilt
 }
 
-func AssertSharedCommitLinks(t *testing.T, reader db.CommitLinkReader, shared int, distinct ...string) {
+func AssertSharedCommitLinks(t *testing.T, reader annotationdb.CommitLinkReader, shared int, distinct ...string) {
 	t.Helper()
 	links, err := reader.SessionCommitLinks(t.Context(), "shared")
 	require.NoError(t, err)

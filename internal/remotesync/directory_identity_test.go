@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 )
@@ -163,7 +164,7 @@ func TestDirectoryIdentitiesReplaceEveryFolderName(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			items := directoryIdentityItems(t.Context(),
-				[]db.RemoteSessionDirectory{{SessionID: "s", Cwd: tt.cwd, Project: tt.project, GitBranch: tt.branch}},
+				[]rebuilddb.RemoteSessionDirectory{{SessionID: "s", Cwd: tt.cwd, Project: tt.project, GitBranch: tt.branch}},
 				map[string]db.RemoteOriginSessionIdentity{tt.cwd: linkedCheckout("widgets", "")})
 			require.Len(t, items, 1)
 			assert.Equal(t, tt.want, items[0].Project)

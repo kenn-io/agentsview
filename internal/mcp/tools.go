@@ -20,6 +20,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/secrets"
 	"go.kenn.io/agentsview/internal/service"
@@ -332,10 +334,10 @@ type queryRecallIn struct {
 }
 
 type queryRecallOut struct {
-	Mode        string            `json:"mode"`
-	QueryID     string            `json:"query_id,omitempty"`
-	Entries     []db.RecallResult `json:"entries"`
-	TrustedOnly bool              `json:"trusted_only"`
+	Mode        string                  `json:"mode"`
+	QueryID     string                  `json:"query_id,omitempty"`
+	Entries     []recalldb.RecallResult `json:"entries"`
+	TrustedOnly bool                    `json:"trusted_only"`
 }
 
 func (t *toolset) queryRecall(
@@ -377,9 +379,9 @@ type listRecallIn struct {
 }
 
 type listRecallOut struct {
-	Entries     []db.RecallEntry `json:"entries"`
-	TrustedOnly bool             `json:"trusted_only"`
-	NextCursor  string           `json:"next_cursor,omitempty"`
+	Entries     []recalldb.RecallEntry `json:"entries"`
+	TrustedOnly bool                   `json:"trusted_only"`
+	NextCursor  string                 `json:"next_cursor,omitempty"`
 }
 
 func (t *toolset) listRecall(ctx context.Context, _ *mcp.CallToolRequest, in listRecallIn) (*mcp.CallToolResult, listRecallOut, error) {
@@ -397,7 +399,7 @@ func (t *toolset) listRecall(ctx context.Context, _ *mcp.CallToolRequest, in lis
 	if err != nil {
 		return nil, listRecallOut{}, err
 	}
-	entries := make([]db.RecallEntry, 0, len(result.RecallEntries))
+	entries := make([]recalldb.RecallEntry, 0, len(result.RecallEntries))
 	for _, entry := range result.RecallEntries {
 		entries = append(entries, entry.RecallEntry)
 	}
@@ -612,8 +614,7 @@ func (t *toolset) sessionOverview(
 		filter.From = &next
 	}
 	for i, j := 0, len(out.LastMessages)-1; i < j; i, j = i+1, j-1 {
-		out.LastMessages[i], out.LastMessages[j] =
-			out.LastMessages[j], out.LastMessages[i]
+		out.LastMessages[i], out.LastMessages[j] = out.LastMessages[j], out.LastMessages[i]
 	}
 	exited := false
 	if n := len(out.LastMessages); n > 0 {
@@ -1466,7 +1467,7 @@ func (t *toolset) searchContent(
 		scope = "all"
 	}
 	if in.Scope != "" && !db.ContentSearchModeSupportsScope(mode) {
-		return nil, searchContentOut{}, errors.New(db.ContentSearchScopeUnsupportedMsg)
+		return nil, searchContentOut{}, errors.New(searchdb.ContentSearchScopeUnsupportedMsg)
 	}
 	if err := validateSearchDates(in.DateFrom, in.DateTo); err != nil {
 		return nil, searchContentOut{}, err

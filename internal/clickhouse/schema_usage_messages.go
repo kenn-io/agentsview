@@ -40,7 +40,7 @@ var usageColumns = []struct{ name, typ, expression string }{
 // recorded_cost_microdollars that parsers write beside the token counters.
 // An absent key or a negative value is NULL. A recorded cost is evidence,
 // not a price; Go decides per row whether it prices the row
-// (db.ReportedCostForPricing).
+// (usagedb.ReportedCostForPricing).
 func chRecordedCostSQL(tokenUsage string) string {
 	value := "JSONExtract(" + tokenUsage + ", 'recorded_cost_microdollars', 'Nullable(Int64)')"
 	return "if(" + value + " >= 0, " + value + ", CAST(NULL AS Nullable(Int64)))"

@@ -5,17 +5,18 @@ import (
 	"fmt"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
-func (s *Store) ListArchiveWorktreeCandidates(ctx context.Context, request db.ArchiveWorktreeCandidateRequest) ([]db.WorktreeReclassificationCandidate, error) {
+func (s *Store) ListArchiveWorktreeCandidates(ctx context.Context, request projectdb.ArchiveWorktreeCandidateRequest) ([]projectdb.WorktreeReclassificationCandidate, error) {
 	return s.catalog().ListArchiveWorktreeCandidates(ctx, request)
 }
 
 // Snapshots match the session source database generation.
 func (s *Store) loadWorktreeCandidateSessions(
 	ctx context.Context, ids []string, filter db.SessionFilter,
-) ([]db.WorktreeCandidateSession, error) {
-	byID := make(map[string]db.WorktreeCandidateSession, len(ids))
+) ([]projectdb.WorktreeCandidateSession, error) {
+	byID := make(map[string]projectdb.WorktreeCandidateSession, len(ids))
 	err := pgQueryChunked(ids, func(chunk []string) error {
 		filter.IDs = chunk
 		filter.IDsExact = true
@@ -39,7 +40,7 @@ func (s *Store) loadWorktreeCandidateSessions(
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var session db.WorktreeCandidateSession
+			var session projectdb.WorktreeCandidateSession
 			var snapshotSessionID string
 			if err := rows.Scan(
 				&session.ID, &session.Project, &session.Machine, &session.Cwd,
@@ -57,7 +58,7 @@ func (s *Store) loadWorktreeCandidateSessions(
 	if err != nil {
 		return nil, err
 	}
-	result := make([]db.WorktreeCandidateSession, 0, len(byID))
+	result := make([]projectdb.WorktreeCandidateSession, 0, len(byID))
 	for _, id := range ids {
 		if session, ok := byID[id]; ok {
 			result = append(result, session)

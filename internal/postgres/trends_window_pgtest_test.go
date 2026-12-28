@@ -7,7 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 )
 
@@ -24,7 +24,7 @@ func TestStoreGetTrendsTermsDateWindowEdges(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	dbtest.AssertTrendsWindow(t, store)
 	cacheDir := t.TempDir()
-	dbtest.AssertTrendsPartsReuse(t, func(retained bool) db.Store {
+	dbtest.AssertTrendsPartsReuse(t, func(retained bool) archivedb.Store {
 		opened, err := NewStore(ctx, pgURL, schema, true)
 		require.NoError(t, err)
 		if retained {

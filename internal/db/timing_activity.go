@@ -23,11 +23,11 @@ type TurnActivity struct {
 }
 
 type activityInterval struct {
-	start int64
-	end   int64
+	Start int64
+	End   int64
 }
 
-func timingTimestamp(value string) (int64, bool) {
+func TimingTimestamp(value string) (int64, bool) {
 	t, err := time.Parse(time.RFC3339Nano, value)
 	return t.UnixMilli(), err == nil
 }
@@ -41,7 +41,7 @@ func parseClosedInterval(startValue, endValue string) (activityInterval, bool) {
 	return activityInterval{start.UnixMilli(), end.UnixMilli()}, true
 }
 
-func executionInterval(call CallRow) (activityInterval, bool) {
+func ExecutionInterval(call CallRow) (activityInterval, bool) {
 	return parseClosedInterval(call.ExecutionStart, call.ExecutionEnd)
 }
 
@@ -51,7 +51,7 @@ func measuredCallInterval(call CallRow) (activityInterval, bool) {
 			return interval, true
 		}
 	}
-	return executionInterval(call)
+	return ExecutionInterval(call)
 }
 
 // activityPrompts returns visible user prompts in timestamp order.
@@ -63,7 +63,7 @@ func activityPrompts(turns []TurnRow) ([]TurnActivity, []int64) {
 			row.SourceSubtype == "tool_result" || row.ContentLength <= 0 {
 			continue
 		}
-		start, ok := timingTimestamp(row.Timestamp)
+		start, ok := TimingTimestamp(row.Timestamp)
 		if !ok || (len(starts) > 0 && start < starts[len(starts)-1]) {
 			continue
 		}
@@ -77,8 +77,8 @@ func activityPrompts(turns []TurnRow) ([]TurnActivity, []int64) {
 	return activity, starts
 }
 
-// assembleTurnActivity clips aggregates to the session, retaining raw call evidence.
-func assembleTurnActivity(
+// AssembleTurnActivity clips aggregates to the session, retaining raw call evidence.
+func AssembleTurnActivity(
 	out *SessionTiming, sess *Session, turns []TurnRow, calls []CallRow, now time.Time,
 ) []*activityInterval {
 	var starts []int64
@@ -87,13 +87,13 @@ func assembleTurnActivity(
 	var lower, upper int64
 	var hasLower, hasUpper bool
 	if sess.StartedAt != nil {
-		lower, hasLower = timingTimestamp(*sess.StartedAt)
+		lower, hasLower = TimingTimestamp(*sess.StartedAt)
 	}
 	if !hasLower && len(starts) > 0 {
 		lower, hasLower = starts[0], true
 	}
 	if sess.EndedAt != nil {
-		upper, hasUpper = timingTimestamp(*sess.EndedAt)
+		upper, hasUpper = TimingTimestamp(*sess.EndedAt)
 	}
 	if out.Running {
 		upper, hasUpper = now.UnixMilli(), true
@@ -118,12 +118,12 @@ func assembleTurnActivity(
 		intervals[i] = &interval
 		clipped := interval
 		if hasLower {
-			clipped.start = max(clipped.start, lower)
+			clipped.Start = max(clipped.Start, lower)
 		}
 		if hasUpper {
-			clipped.end = min(clipped.end, upper)
+			clipped.End = min(clipped.End, upper)
 		}
-		if clipped.end < clipped.start {
+		if clipped.End < clipped.Start {
 			continue
 		}
 		measured = append(measured, clipped)
@@ -161,7 +161,7 @@ func assembleTurnActivity(
 		row.Running = out.Running && i == len(starts)-1
 		var clipped []activityInterval
 		for _, interval := range measured {
-			lo, hi := max(interval.start, start), min(interval.end, end)
+			lo, hi := max(interval.Start, start), min(interval.End, end)
 			if hi > lo {
 				clipped = append(clipped, activityInterval{lo, hi})
 			}
@@ -179,16 +179,16 @@ func activityUnionMs(intervals []activityInterval) int64 {
 	if len(intervals) == 0 {
 		return 0
 	}
-	sort.Slice(intervals, func(i, j int) bool { return intervals[i].start < intervals[j].start })
+	sort.Slice(intervals, func(i, j int) bool { return intervals[i].Start < intervals[j].Start })
 	merged := intervals[0]
 	var total int64
 	for _, interval := range intervals[1:] {
-		if interval.start <= merged.end {
-			merged.end = max(merged.end, interval.end)
+		if interval.Start <= merged.End {
+			merged.End = max(merged.End, interval.End)
 		} else {
-			total += merged.end - merged.start
+			total += merged.End - merged.Start
 			merged = interval
 		}
 	}
-	return total + merged.end - merged.start
+	return total + merged.End - merged.Start
 }

@@ -10,7 +10,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/frictiondb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/service"
@@ -29,12 +31,12 @@ func TestFrictionTools(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, res.IsError, "no digests yet is a tool error")
 
-	require.NoError(t, d.SaveFrictionDigest(t.Context(), db.FrictionDigest{
+	require.NoError(t, d.SaveFrictionDigest(t.Context(), frictiondb.FrictionDigest{
 		Date: "2026-09-14", Timezone: "UTC", RulesVersion: "friction-v1",
 		BuiltAt: time.Date(2026, 9, 15, 1, 0, 0, 0, time.UTC), Revision: 1,
 		SnapshotJSON: []byte("{}"), SummaryJSON: []byte("{\n  \"corrections\": 2,\n  \"schema_version\": 3\n}\n"),
 		Markdown: []byte("# Friction Log — 2026-09-14\n"), MarkdownSHA256: "s", RunID: "r",
-	}, nil, []db.FrictionPatternUpdate{
+	}, nil, []frictiondb.FrictionPatternUpdate{
 		{Fingerprint: "fl1:a", Kind: "error", Title: "[friction/error] Bash: boom", Date: "2026-09-14", SubjectID: "claude:s1", Occurrences: 3},
 		{Fingerprint: "fl1:b", Kind: "correction", Title: "[friction/correction] claude:s2: no", Date: "2026-09-14", SubjectID: "claude:s2", Occurrences: 1},
 	}))
@@ -78,14 +80,14 @@ func TestFrictionTools(t *testing.T) {
 		})
 	}
 
-	link := db.FrictionIssueLink{
+	link := frictiondb.FrictionIssueLink{
 		Fingerprint: "fl1:b", KataInstanceUID: "i", KataProjectUID: "p", IssueUID: "01J0ABCDEF0000000000000001",
 		QualifiedID: "agentsview#f001", WebURL: "https://kata.example.test/issues/f001",
-		Source: db.FrictionIssueSourceManual, LinkedAt: time.Date(2026, 9, 15, 8, 0, 0, 0, time.UTC),
+		Source: frictiondb.FrictionIssueSourceManual, LinkedAt: time.Date(2026, 9, 15, 8, 0, 0, 0, time.UTC),
 	}
 	require.NoError(t, d.SaveFrictionIssueLink(t.Context(), link))
-	require.NoError(t, d.SaveFrictionFilingState(t.Context(), db.FrictionFilingState{
-		Fingerprint: "fl1:a", State: db.FrictionFilingNeedsPerson, Attempts: 1,
+	require.NoError(t, d.SaveFrictionFilingState(t.Context(), frictiondb.FrictionFilingState{
+		Fingerprint: "fl1:a", State: frictiondb.FrictionFilingNeedsPerson, Attempts: 1,
 		LastError: "kata: HTTP 422", UpdatedAt: time.Date(2026, 9, 15, 9, 0, 0, 0, time.UTC),
 	}))
 
@@ -128,7 +130,7 @@ func TestFrictionTools(t *testing.T) {
 				if p.Fingerprint != "fl1:b" {
 					assert.Nil(t, p.Issue, p.Fingerprint)
 					require.NotNil(t, p.Filing, "an unlinked pattern says why")
-					assert.Equal(t, db.FrictionFilingNeedsPerson, p.Filing.State)
+					assert.Equal(t, frictiondb.FrictionFilingNeedsPerson, p.Filing.State)
 					continue
 				}
 				assert.Nil(t, p.Filing)
@@ -141,11 +143,11 @@ func TestFrictionTools(t *testing.T) {
 }
 
 type recordingGroupStore struct {
-	*db.DB
+	*archivedb.DB
 	limit int
 }
 
-func (s *recordingGroupStore) FrictionErrorGroups(ctx context.Context, id string, limit int) ([]db.FrictionErrorGroup, error) {
+func (s *recordingGroupStore) FrictionErrorGroups(ctx context.Context, id string, limit int) ([]frictiondb.FrictionErrorGroup, error) {
 	s.limit = limit
 	return s.DB.FrictionErrorGroups(ctx, id, limit)
 }
@@ -175,7 +177,7 @@ func TestListFrictionErrorGroups(t *testing.T) {
 		require.NoError(t, ct.Close())
 		require.NoError(t, st.Wait())
 	})
-	first := db.FrictionErrorGroup{
+	first := frictiondb.FrictionErrorGroup{
 		SessionID: "codex:" + unique, ToolName: "Bash",
 		Title: "failed", MessageOrdinal: 4, OccurrenceCount: 1, SessionCount: 1,
 	}
@@ -185,13 +187,13 @@ func TestListFrictionErrorGroups(t *testing.T) {
 		name  string
 		args  map[string]any
 		limit int
-		want  []db.FrictionErrorGroup
+		want  []frictiondb.FrictionErrorGroup
 	}{
-		{"default", map[string]any{}, 20, []db.FrictionErrorGroup{first, second}},
-		{"scoped_at_max", map[string]any{"session_id": "codex:" + ambiguous, "limit": 100}, 100, []db.FrictionErrorGroup{second}},
-		{"out_of_range", map[string]any{"limit": 101}, 20, []db.FrictionErrorGroup{first, second}},
-		{"missing_session", map[string]any{"session_id": "missing"}, 20, []db.FrictionErrorGroup{}},
-		{"unique_uuid", map[string]any{"session_id": unique}, 20, []db.FrictionErrorGroup{first}},
+		{"default", map[string]any{}, 20, []frictiondb.FrictionErrorGroup{first, second}},
+		{"scoped_at_max", map[string]any{"session_id": "codex:" + ambiguous, "limit": 100}, 100, []frictiondb.FrictionErrorGroup{second}},
+		{"out_of_range", map[string]any{"limit": 101}, 20, []frictiondb.FrictionErrorGroup{first, second}},
+		{"missing_session", map[string]any{"session_id": "missing"}, 20, []frictiondb.FrictionErrorGroup{}},
+		{"unique_uuid", map[string]any{"session_id": unique}, 20, []frictiondb.FrictionErrorGroup{first}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			res, err := ct.CallTool(t.Context(), callParams(ToolListFrictionErrorGroups, tt.args))
