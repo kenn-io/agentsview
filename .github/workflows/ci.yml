@@ -898,7 +898,7 @@ jobs:
           persist-credentials: false
 
       - name: Cache Rust dependencies
-        uses: step-security/rust-cache@v2.9.2
+        uses: step-security/rust-cache@v2.9.3
         with:
           workspaces: desktop/src-tauri -> target
           # Pull requests restore main's build without saving their own copy.
