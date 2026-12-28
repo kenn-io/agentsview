@@ -1019,7 +1019,12 @@ func TestUploadedInto(t *testing.T) {
 	}
 	assert.False(t, uploadedInto(uploads, filepath.Join(root, "moved", "uploads", "project", "s.jsonl"), 60),
 		"the session went on in another folder")
-	assert.False(t, uploadedInto(".", "", 6), "a session without a path did not come from an upload")
+	// The server can be started inside its uploads folder.
+	for _, path := range []string{"", "s3://bucket/uploads/project/s.jsonl"} {
+		assert.False(t, uploadedInto(".", path, 6), "%q is not a file on this computer", path)
+	}
+	moved := filepath.Join("moved", "uploads", "project", "s.jsonl")
+	assert.True(t, uploadedInto(uploads, moved, 6), "a relative data folder was renamed")
 	relative := filepath.Join("archive", "uploads")
 	absolute, err := filepath.Abs(relative)
 	require.NoError(t, err)
