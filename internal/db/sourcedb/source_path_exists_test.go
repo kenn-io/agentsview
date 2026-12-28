@@ -1,4 +1,4 @@
-package db
+package sourcedb
 
 import (
 	"path/filepath"
@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestHasActiveSessionSourceBelow(t *testing.T) {
@@ -29,15 +31,15 @@ func TestHasActiveSessionSourceBelow(t *testing.T) {
 		{id: "other-agent", agent: "claude", path: otherAgentPath},
 	} {
 		path := session.path
-		insertSession(t, database, session.id, "project", func(s *Session) {
+		coretest.InsertSession(t, database.DB, session.id, "project", func(s *db.Session) {
 			s.Agent = session.agent
 			s.FilePath = &path
 		})
 	}
 	require.NoError(t, database.SoftDeleteSession(t.Context(), "deleted"))
-	baselineSessionSource(t, database, defaultMachine, "codex", sourceMissingPath)
+	baselineSessionSource(t, database, coretest.DefaultMachine, "codex", sourceMissingPath)
 	changed, err := database.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "codex", "source-missing", sourceMissingPath,
+		t.Context(), coretest.DefaultMachine, "codex", "source-missing", sourceMissingPath,
 	)
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -70,9 +72,9 @@ func TestHasActiveSessionSourceBelow(t *testing.T) {
 		{name: "negative prefix", path: filepath.Join(base, "absent")},
 	} {
 		t.Run(tc.name+" query shape", func(t *testing.T) {
-			lower, upper := activeSessionSourceBounds(tc.path)
+			lower, upper := db.ActiveSessionSourceBounds(tc.path)
 			rows, err := database.Reader().Query(t.Context(),
-				hasActiveSessionSourceBelowQuery,
+				db.HasActiveSessionSourceBelowQuery,
 				"codex", lower, upper,
 			)
 			require.NoError(t, err)
@@ -88,7 +90,7 @@ func TestHasActiveSessionSourceBelow(t *testing.T) {
 				"the prefix probe must return at most its one sentinel row")
 
 			planRows, err := database.Reader().Query(t.Context(),
-				"EXPLAIN QUERY PLAN "+hasActiveSessionSourceBelowQuery,
+				"EXPLAIN QUERY PLAN "+db.HasActiveSessionSourceBelowQuery,
 				"codex", lower, upper,
 			)
 			require.NoError(t, err)

@@ -7,16 +7,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-func BaselineSessionSource(
-	t *testing.T, d *db.DB, machine string, agent string, path string,
-) {
-	t.Helper()
-	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), machine,
-		[]db.SessionSourcePath{{Agent: agent, FilePath: path}},
-	))
-}
-
 func InsertSessionWithSourcePath(
 	tb testing.TB,
 	d *db.DB,

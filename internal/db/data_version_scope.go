@@ -513,10 +513,10 @@ func (db *DB) CompleteScopedUpgrade(ctx context.Context) error {
 }
 
 func AdvanceDataVersion(ctx context.Context, tx *sql.Tx, target int) error {
-	return advanceDataVersionForArchive(ctx, tx, target, false)
+	return AdvanceDataVersionForArchive(ctx, tx, target, false)
 }
 
-func advanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, usageOnly bool) error {
+func AdvanceDataVersionForArchive(ctx context.Context, tx *sql.Tx, target int, usageOnly bool) error {
 	current, _, err := ReadUserVersion(ctx, tx)
 	if err != nil {
 		return fmt.Errorf("reading data version: %w", err)

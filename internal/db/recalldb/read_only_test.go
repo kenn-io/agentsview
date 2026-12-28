@@ -3,6 +3,8 @@ package recalldb
 import (
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+
 	"go.kenn.io/agentsview/internal/db/usagedb"
 
 	"go.kenn.io/agentsview/internal/db/annotationdb"
@@ -73,10 +75,10 @@ func TestOpenReadOnlyWriteMethodsReturnErrReadOnly(t *testing.T) {
 		}})
 	})
 	coretest.RequireReadOnlyOp(t, "ReplaceSkippedFiles", func() error {
-		return readonly.ReplaceSkippedFiles(t.Context(), map[string]int64{"x": 1})
+		return sourcedb.New(readonly.DB).ReplaceSkippedFiles(t.Context(), map[string]int64{"x": 1})
 	})
 	coretest.RequireReadOnlyOp(t, "ClearRemoteSkippedFiles", func() error {
-		return readonly.ClearRemoteSkippedFiles(t.Context(), "remote-host")
+		return sourcedb.New(readonly.DB).ClearRemoteSkippedFiles(t.Context(), "remote-host")
 	})
 	coretest.RequireReadOnlyOp(t, "UpdateSessionIncremental", func() error {
 		return readonly.UpdateSessionIncremental(t.Context(), "s", db.IncrementalSessionUpdate{})

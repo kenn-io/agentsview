@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/providers"
 )
@@ -790,7 +791,7 @@ func TestReconcileWatchRootsRevokesSourceWideRejectedBaselineOnFinalizationFailu
 	lookupCalls := 0
 	fx.engine.sourceAttributionLookupOverride = func(
 		_ context.Context, requested []db.SessionSourcePath,
-	) ([]db.SessionSourceAttribution, error) {
+	) ([]sourcedb.SessionSourceAttribution, error) {
 		lookupCalls++
 		assert.Equal(t, []db.SessionSourcePath{{
 			Agent: "claude", FilePath: path,

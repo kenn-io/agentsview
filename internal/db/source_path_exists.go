@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const hasActiveSessionSourceBelowQuery = `
+const HasActiveSessionSourceBelowQuery = `
 	SELECT 1
 	FROM sessions
 	WHERE agent = ?
@@ -26,10 +26,10 @@ const hasActiveSessionSourceBelowQuery = `
 // filesystem events and their source-path reconciliation are local-only state,
 // so PostgreSQL/Cockroach read backends cannot observe or service the query.
 func (db *DB) HasActiveSessionSourceBelow(ctx context.Context, agent, path string) (bool, error) {
-	lower, upper := activeSessionSourceBounds(path)
+	lower, upper := ActiveSessionSourceBounds(path)
 	var one int
 	err := db.Reader().QueryRow(ctx,
-		hasActiveSessionSourceBelowQuery, agent, lower, upper,
+		HasActiveSessionSourceBelowQuery, agent, lower, upper,
 	).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -40,7 +40,7 @@ func (db *DB) HasActiveSessionSourceBelow(ctx context.Context, agent, path strin
 	return true, nil
 }
 
-func activeSessionSourceBounds(path string) (lower, upper string) {
+func ActiveSessionSourceBounds(path string) (lower, upper string) {
 	separator := byte(filepath.Separator)
 	lower = filepath.Clean(path)
 	if !strings.HasSuffix(lower, string(filepath.Separator)) {

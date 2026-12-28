@@ -418,11 +418,11 @@ type DB struct {
 	ContentScans ReaderLane
 	ReadAheads   ReaderLane
 
-	// memberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
+	// MemberFreshnessPages counts ListVirtualContainerMemberFreshnessPage
 	// calls so tests can pin how many pages a sync pass reads. Serving readers
 	// reuse prepared statements, so a SQLite authorizer sees one compilation
 	// per query shape rather than one per page.
-	memberFreshnessPages atomic.Int64
+	MemberFreshnessPages atomic.Int64
 }
 
 // BeginReadTx borrows a guarded reader connection for a coherent read.
@@ -5863,7 +5863,7 @@ func (db *DB) setDataVersionWithOptions(ctx context.Context, deferPRLinksBackfil
 		if err := backfillSessionPRLinksTx(ctx, tx); err != nil {
 			return err
 		}
-		return advanceDataVersionForArchive(ctx, tx, DataVersion, db.UsageOnlyStorage())
+		return AdvanceDataVersionForArchive(ctx, tx, DataVersion, db.UsageOnlyStorage())
 	})
 }
 

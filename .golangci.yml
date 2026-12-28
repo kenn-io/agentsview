@@ -145,7 +145,7 @@ linters:
             # Larger packages. Lower a ceiling when a package shrinks; do not raise it.
             ceilings:
               - go.kenn.io/agentsview/cmd/agentsview=163000
-              - go.kenn.io/agentsview/internal/db=91500
+              - go.kenn.io/agentsview/internal/db=86500
               - go.kenn.io/agentsview/internal/sync=153000
   exclusions:
     generated: lax

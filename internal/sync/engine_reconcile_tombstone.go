@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -557,7 +558,7 @@ func (e *Engine) tombstoneMissingWatchSourceScopesLocked(
 						}
 					}
 					cursor = page[len(page)-1].Cursor()
-					if len(page) < db.WatchReconcileSourcePageSize {
+					if len(page) < sourcedb.WatchReconcileSourcePageSize {
 						queryIndex++
 						cursor = db.SessionSourceCursor{}
 					}

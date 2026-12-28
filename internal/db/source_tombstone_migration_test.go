@@ -120,33 +120,6 @@ func assertSourceTombstoneSchema(t *testing.T, d *DB) {
 	)
 }
 
-func TestSessionPushEnumerationKeepsSourceStateLocal(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	insertSessionWithSourcePath(t, d, "session", "claude", path)
-	baselineSessionSource(t, d, defaultMachine, "claude", path)
-	changed, err := d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "session", path,
-	)
-	require.NoError(t, err)
-	require.True(t, changed)
-
-	full, err := d.GetSessionFull(t.Context(), "session")
-	require.NoError(t, err)
-	require.NotNil(t, full)
-	require.NotNil(t, full.SourceMissingAt)
-	assert.Nil(t, full.DeletionCause)
-
-	sessions, err := d.ListSessionsModifiedBetween(
-		t.Context(), "", "", nil, nil,
-	)
-	require.NoError(t, err)
-	require.Len(t, sessions, 1)
-	require.NotNil(t, sessions[0].SourceMissingAt)
-	assert.Nil(t, sessions[0].DeletionCause)
-}
-
 func assertSessionState(
 	t *testing.T, d *DB, id string, wantDeleted, wantSourceMissing bool,
 ) {

@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/dbtest"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/parser"
@@ -2341,7 +2342,7 @@ func TestSyncProviderDBBackedBatchesWarmSourceAttributionLookup(t *testing.T) {
 			lookupCalls := 0
 			engine.sourceAttributionLookupOverride = func(
 				ctx context.Context, requested []db.SessionSourcePath,
-			) ([]db.SessionSourceAttribution, error) {
+			) ([]sourcedb.SessionSourceAttribution, error) {
 				lookupCalls++
 				assert.Len(t, requested, sourceCount)
 				return database.ListActiveSessionSourceAttributions(ctx, requested)
@@ -3754,7 +3755,7 @@ func TestTombstoneMissingWatchSourcesPaginatesLargeArchive(t *testing.T) {
 	t.Parallel()
 	database := openTestDB(t)
 	root := t.TempDir()
-	total := db.WatchReconcileSourcePageSize*2 + 1
+	total := sourcedb.WatchReconcileSourcePageSize*2 + 1
 	sources := make([]db.SessionSourcePath, 0, total)
 	for i := range total {
 		path := filepath.Join(root, fmt.Sprintf("source-%04d.jsonl", i))
@@ -3787,7 +3788,7 @@ func TestTombstoneMissingWatchSourcesPaginatesLargeArchive(t *testing.T) {
 
 func TestTombstoneMissingWatchSourcesDoesNotRediscoverEachOwnership(t *testing.T) {
 	t.Parallel()
-	for _, total := range []int{1, db.WatchReconcileSourcePageSize} {
+	for _, total := range []int{1, sourcedb.WatchReconcileSourcePageSize} {
 		t.Run(fmt.Sprintf("sessions-%d", total), func(t *testing.T) {
 			t.Parallel()
 			database := openTestDB(t)
@@ -3842,9 +3843,9 @@ func TestTombstoneMissingWatchSourcesDoesNotInferUnvalidatedVirtualPaths(t *test
 	database := openTestDB(t)
 	root := t.TempDir()
 	container := filepath.Join(root, "sessions.db")
-	wantPaths := make(map[string]struct{}, db.WatchReconcileSourcePageSize)
-	sources := make([]db.SessionSourcePath, 0, db.WatchReconcileSourcePageSize)
-	for i := range db.WatchReconcileSourcePageSize {
+	wantPaths := make(map[string]struct{}, sourcedb.WatchReconcileSourcePageSize)
+	sources := make([]db.SessionSourcePath, 0, sourcedb.WatchReconcileSourcePageSize)
+	for i := range sourcedb.WatchReconcileSourcePageSize {
 		virtualPath := parser.VirtualSourcePath(
 			container, fmt.Sprintf("session-%03d", i),
 		)
@@ -3880,8 +3881,8 @@ func TestTombstoneMissingWatchSourcesDoesNotInferUnvalidatedVirtualPaths(t *test
 		t.Context(), engine, []string{root},
 	)
 	require.NoError(t, err)
-	assert.Equal(t, db.WatchReconcileSourcePageSize, deleted)
-	assert.Equal(t, int32(db.WatchReconcileSourcePageSize), statCalls.Load())
+	assert.Equal(t, sourcedb.WatchReconcileSourcePageSize, deleted)
+	assert.Equal(t, int32(sourcedb.WatchReconcileSourcePageSize), statCalls.Load())
 	assert.Empty(t, wantPaths,
 		"provider-neutral reconciliation must not reinterpret '#' as virtual syntax")
 }
@@ -12691,7 +12692,7 @@ func TestProviderStoredFreshnessDecision(t *testing.T) {
 			t.Parallel()
 			archive := openTestDB(t)
 			const path = "/data/source"
-			stored := db.VirtualContainerMemberFreshness{Agent: string(tc.agent), Project: "app", MTimeNS: 100, Hash: "digest", DataVersion: db.CurrentDataVersion()}
+			stored := sourcedb.VirtualContainerMemberFreshness{Agent: string(tc.agent), Project: "app", MTimeNS: 100, Hash: "digest", DataVersion: db.CurrentDataVersion()}
 			if tc.project != "" {
 				stored.Project = tc.project
 			}

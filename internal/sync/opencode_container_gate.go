@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/opencode"
 	"go.kenn.io/agentsview/internal/parser/sourceset"
@@ -272,11 +273,11 @@ func openCodeContainerPathForChangedPathEvent(
 // watched sessions also poll the per-session composite for child edits.
 func (e *Engine) storedMemberFreshnessPager(
 	container, idPrefix string,
-	coverage func(db.VirtualContainerMemberFreshness) (int64, bool),
+	coverage func(sourcedb.VirtualContainerMemberFreshness) (int64, bool),
 ) parser.StoredMemberFreshnessPager {
 	if coverage == nil {
 		current := db.CurrentDataVersion()
-		coverage = func(row db.VirtualContainerMemberFreshness) (int64, bool) {
+		coverage = func(row sourcedb.VirtualContainerMemberFreshness) (int64, bool) {
 			return storedSessionRowWatermarkNS(row), row.DataVersion >= current
 		}
 	}
@@ -338,7 +339,7 @@ func (e *Engine) storedMemberFreshnessPager(
 // composite, the conservative pre-digest behavior that self-heals on the
 // row's next reparse.
 func storedSessionRowWatermarkNS(
-	member db.VirtualContainerMemberFreshness,
+	member sourcedb.VirtualContainerMemberFreshness,
 ) int64 {
 	if metadata, ok := opencode.OpenCodeChildDigestMetadataWatermarkNS(
 		member.Hash,
@@ -555,7 +556,7 @@ func (e *Engine) filterQuickSyncFiles(
 		f, dbPath := candidate.file, candidate.container
 		if cursor == nil || container != dbPath || agent != f.Agent {
 			agent, container, pageFailed = f.Agent, dbPath, false
-			cursor = opencode.NewStoredMemberFreshnessCursor(e.storedMemberFreshnessPager(dbPath, e.idPrefix+string(f.Agent)+":", func(row db.VirtualContainerMemberFreshness) (int64, bool) {
+			cursor = opencode.NewStoredMemberFreshnessCursor(e.storedMemberFreshnessPager(dbPath, e.idPrefix+string(f.Agent)+":", func(row sourcedb.VirtualContainerMemberFreshness) (int64, bool) {
 				return row.MTimeNS, row.Agent == string(f.Agent) && providerSourceMetadataFresh(row)
 			}))
 		}

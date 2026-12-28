@@ -1,9 +1,10 @@
-package db
+package sourcedb
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestAgentScopedSourceQueriesSeekByFilePath(t *testing.T) {
@@ -20,8 +21,8 @@ func TestAgentScopedSourceQueriesSeekByFilePath(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			plan := queryPlanOf(
-				t, database, test.query, "/sessions/example.jsonl", "codex",
+			plan := coretest.QueryPlanOf(
+				t, database.DB, test.query, "/sessions/example.jsonl", "codex",
 			)
 
 			assert.Contains(t, plan,
@@ -34,11 +35,4 @@ func TestAgentScopedSourceQueriesSeekByFilePath(t *testing.T) {
 			)
 		})
 	}
-}
-
-func TestSourceFreshnessSnapshotQueryUsesCoveringIndex(t *testing.T) {
-	t.Parallel()
-	database := testDB(t)
-	plan := queryPlanOf(t, database, sourceFreshnessSessionsQuery+"(?) AND file_path IN (SELECT value FROM json_each(?))", "opencode", `["/example"]`)
-	assert.Contains(t, plan, "COVERING INDEX idx_sessions_source_freshness")
 }

@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/agentsview/internal/archivedb"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser"
 )
 
@@ -496,7 +497,7 @@ type archiveRebuildIndex struct {
 	// pathRecords holds the archive's session path records for the agents
 	// sourceCollisionID covers, keyed by base id, so a rebuild sees the same
 	// ownership an ordinary sync reads from the live archive.
-	pathRecords map[string][]db.SessionPathRecord
+	pathRecords map[string][]sourcedb.SessionPathRecord
 }
 
 func loadArchiveRebuildIndex(ctx context.Context,
@@ -514,7 +515,7 @@ func loadArchiveRebuildIndex(ctx context.Context,
 	}
 	index := &archiveRebuildIndex{
 		byPath:      make(map[string][]db.SessionSourceOwnership),
-		pathRecords: make(map[string][]db.SessionPathRecord),
+		pathRecords: make(map[string][]sourcedb.SessionPathRecord),
 	}
 	for _, record := range records {
 		base := parser.BaseSessionID(record.ID)

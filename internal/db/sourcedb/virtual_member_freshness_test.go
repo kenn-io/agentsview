@@ -1,4 +1,4 @@
-package db
+package sourcedb
 
 import (
 	"fmt"
@@ -7,15 +7,17 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func seedVirtualMemberRow(
-	t *testing.T, d *DB, id, path string, mtimeNS int64, version int,
+	t *testing.T, d *Source, id, path string, mtimeNS int64, version int,
 	hash string,
 ) {
 	t.Helper()
-	session := Session{
-		ID: id, Project: "proj", Machine: defaultMachine, Agent: "opencode",
+	session := db.Session{
+		ID: id, Project: "proj", Machine: coretest.DefaultMachine, Agent: "opencode",
 		FilePath: &path, FileMtime: &mtimeNS,
 	}
 	if hash != "" {
@@ -98,7 +100,7 @@ func TestVirtualContainerMemberFreshnessStreamingPlan(t *testing.T) {
 	d := testDB(t)
 	for _, op := range []string{">=", ">"} {
 		t.Run(op, func(t *testing.T) {
-			plan := queryPlanOf(t, d, fmt.Sprintf(virtualContainerMemberFreshnessQuery, op), "/data/opencode.db#", "/data/opencode.db")
+			plan := coretest.QueryPlanOf(t, d.DB, fmt.Sprintf(virtualContainerMemberFreshnessQuery, op), "/data/opencode.db#", "/data/opencode.db")
 			assert.NotContains(t, plan, "TEMP B-TREE", "pages must stream without sorting the container")
 		})
 	}
@@ -121,7 +123,7 @@ func TestVirtualContainerMemberFreshnessPagingUsesIndexSeek(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, op := range []string{">=", ">"} {
-		plan := strings.Join(explainQueryPlan(t, d,
+		plan := strings.Join(coretest.ExplainQueryPlan(t, d.DB,
 			fmt.Sprintf(virtualContainerMemberFreshnessQuery, op),
 			container+"#00016", container,
 		), "\n")

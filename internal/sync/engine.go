@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/export"
 	"go.kenn.io/agentsview/internal/friction"
 	"go.kenn.io/agentsview/internal/ingest"
@@ -568,7 +569,7 @@ type Engine struct {
 	// attribution queries in sync tests.
 	sourceAttributionLookupOverride func(
 		context.Context, []db.SessionSourcePath,
-	) ([]db.SessionSourceAttribution, error)
+	) ([]sourcedb.SessionSourceAttribution, error)
 	// workerCountOverride is a test seam for exercising the production worker
 	// floor and cap independently of the host CPU count.
 	workerCountOverride int
@@ -8324,7 +8325,7 @@ func shelleyDBCompositeMtime(dbPath string) (int64, error) {
 func (e *Engine) listActiveSessionSourceAttributions(
 	ctx context.Context,
 	sources []db.SessionSourcePath,
-) ([]db.SessionSourceAttribution, error) {
+) ([]sourcedb.SessionSourceAttribution, error) {
 	if e.sourceAttributionLookupOverride != nil {
 		return e.sourceAttributionLookupOverride(ctx, sources)
 	}
@@ -11006,7 +11007,7 @@ func (e *Engine) providerSourceUnchangedInDB(
 		return false
 	}
 	project, _ := e.db.GetProjectByAgentPath(ctx, lookupPath, string(agent))
-	stored := db.VirtualContainerMemberFreshness{
+	stored := sourcedb.VirtualContainerMemberFreshness{
 		Project:     project,
 		DataVersion: e.db.GetDataVersionByAgentPath(ctx, lookupPath, string(agent)),
 	}
@@ -11081,7 +11082,7 @@ func (e *Engine) claudeSubagentMetaTitleChanged(
 	return storedName == ""
 }
 
-func providerSourceMetadataFresh(stored db.VirtualContainerMemberFreshness) bool {
+func providerSourceMetadataFresh(stored sourcedb.VirtualContainerMemberFreshness) bool {
 	return stored.DataVersion >= db.CurrentDataVersion() &&
 		!parser.NeedsProjectReparse(stored.Project)
 }

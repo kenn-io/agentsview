@@ -1,14 +1,15 @@
-package db
+package sourcedb
 
 import (
 	"fmt"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // TestListActiveSessionSourceOwnershipScopesPagePagesChildrenOfASeparatorRoot
@@ -33,12 +34,12 @@ func TestListActiveSessionSourceOwnershipScopesPagePagesChildrenOfASeparatorRoot
 	}
 	insertSessionsWithSourcePaths(t, d, seeds)
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine, sourcePathsFromSeeds(seeds),
+		t.Context(), coretest.DefaultMachine, sourcePathsFromSeeds(seeds),
 	))
 
 	page, err := d.ListActiveSessionSourceOwnershipScopesPage(
-		t.Context(), defaultMachine, "claude",
-		[]StoredSourcePathHintScope{{Path: root}}, SessionSourceCursor{},
+		t.Context(), coretest.DefaultMachine, "claude",
+		[]db.StoredSourcePathHintScope{{Path: root}}, db.SessionSourceCursor{},
 	)
 	require.NoError(t, err)
 	require.Len(t, page, 1,
@@ -81,15 +82,15 @@ func TestListActiveSessionSourceOwnershipScopesPageExcludesOutOfScopeRows(
 	}
 	insertSessionsWithSourcePaths(t, d, seeds)
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine, sourcePathsFromSeeds(seeds),
+		t.Context(), coretest.DefaultMachine, sourcePathsFromSeeds(seeds),
 	))
 
-	scopes := []StoredSourcePathHintScope{{Path: inScope}}
-	var paged []SessionSourceOwnership
-	cursor := SessionSourceCursor{}
+	scopes := []db.StoredSourcePathHintScope{{Path: inScope}}
+	var paged []db.SessionSourceOwnership
+	cursor := db.SessionSourceCursor{}
 	for range 8 {
 		page, err := d.ListActiveSessionSourceOwnershipScopesPage(
-			t.Context(), defaultMachine, "claude", scopes, cursor,
+			t.Context(), coretest.DefaultMachine, "claude", scopes, cursor,
 		)
 		require.NoError(t, err)
 		if len(page) == 0 {
@@ -101,67 +102,11 @@ func TestListActiveSessionSourceOwnershipScopesPageExcludesOutOfScopeRows(
 
 	gotIDs := make([]string, 0, len(paged))
 	for _, ownership := range paged {
-		assert.True(t, StoredSourcePathHintScopesContain(ownership.FilePath, scopes),
+		assert.True(t, db.StoredSourcePathHintScopesContain(ownership.FilePath, scopes),
 			"paged row %s at %s is outside the requested scope",
 			ownership.ID, ownership.FilePath)
 		gotIDs = append(gotIDs, ownership.ID)
 	}
 	assert.Equal(t, wantIDs, gotIDs,
 		"every in-scope row pages exactly once and no sibling row joins it")
-}
-
-func TestStoredSourcePathHintScopesContainDirectoryAndMemberBranches(t *testing.T) {
-	t.Parallel()
-	root := filepath.Join(t.TempDir(), "archive")
-	memberScope := []StoredSourcePathHintScope{{
-		Path: filepath.Join(root, "state.db"), IncludeVirtualMembers: true,
-	}}
-	directoryScope := []StoredSourcePathHintScope{{Path: root}}
-
-	assert.True(t, StoredSourcePathHintScopesContain(root, directoryScope))
-	assert.True(t, StoredSourcePathHintScopesContain(
-		filepath.Join(root, "sessions", "a.jsonl"), directoryScope,
-	))
-	assert.False(t, StoredSourcePathHintScopesContain(
-		filepath.Join(filepath.Dir(root), "sibling", "a.jsonl"), directoryScope,
-	))
-	assert.False(t, StoredSourcePathHintScopesContain(root+"suffix", directoryScope),
-		"a sibling sharing the root as a string prefix is outside the scope")
-
-	member := filepath.Join(root, "state.db") + "#session-1"
-	assert.True(t, StoredSourcePathHintScopesContain(member, memberScope))
-	assert.False(t, StoredSourcePathHintScopesContain(
-		member,
-		[]StoredSourcePathHintScope{{Path: filepath.Join(root, "state.db")}},
-	), "virtual members of the scope path itself require the provider's declaration")
-	assert.False(t, StoredSourcePathHintScopesContain(
-		filepath.Join(root, "state.db")+"#nested/session.json", memberScope,
-	), "nested member segments belong to other sources")
-}
-
-func TestStoredSourcePathHintScopesContainMatchesPlatformCase(t *testing.T) {
-	t.Parallel()
-	root := filepath.Join(t.TempDir(), "Archive")
-	variant := strings.ToUpper(root)
-	if variant == root {
-		t.Skip("path has no case variant")
-	}
-	scope := []StoredSourcePathHintScope{{Path: variant}}
-	memberScope := []StoredSourcePathHintScope{{
-		Path:                  strings.ToUpper(filepath.Join(root, "state.db")),
-		IncludeVirtualMembers: true,
-	}}
-	inRoot := filepath.Join(root, "sessions", "a.jsonl")
-	member := filepath.Join(root, "state.db") + "#session-1"
-
-	if runtime.GOOS == "windows" {
-		assert.True(t, StoredSourcePathHintScopesContain(inRoot, scope),
-			"Windows containment folds case like the filesystem")
-		assert.True(t, StoredSourcePathHintScopesContain(member, memberScope),
-			"the member container prefix folds like the directory branch")
-	} else {
-		assert.False(t, StoredSourcePathHintScopesContain(inRoot, scope),
-			"case-sensitive filesystems keep byte-exact containment")
-		assert.False(t, StoredSourcePathHintScopesContain(member, memberScope))
-	}
 }

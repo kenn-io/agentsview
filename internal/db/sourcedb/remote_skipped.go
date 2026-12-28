@@ -1,4 +1,4 @@
-package db
+package sourcedb
 
 import (
 	"context"
@@ -10,10 +10,10 @@ import (
 
 // LoadRemoteSkippedFiles returns persisted skip cache entries
 // for the given remote host as a map from path to file_mtime.
-func (db *DB) LoadRemoteSkippedFiles(ctx context.Context,
+func (store *Source) LoadRemoteSkippedFiles(ctx context.Context,
 	host string,
 ) (map[string]int64, error) {
-	rows, err := db.Reader().Query(ctx,
+	rows, err := store.Reader().Query(ctx,
 		"SELECT path, file_mtime FROM remote_skipped_files"+
 			" WHERE host = ?",
 		host,
@@ -44,7 +44,7 @@ func (db *DB) LoadRemoteSkippedFiles(ctx context.Context,
 // given exact paths or rooted below the given directory paths. Prefix range
 // probes use the (host, path) primary key; the Go-side check removes lexical
 // neighbors admitted by the range.
-func (db *DB) LoadRemoteSkippedFilesForScopes(
+func (store *Source) LoadRemoteSkippedFilesForScopes(
 	ctx context.Context,
 	host string,
 	exactPaths []string,
@@ -78,7 +78,7 @@ func (db *DB) LoadRemoteSkippedFilesForScopes(
 	result := make(map[string]int64)
 	for _, prefix := range prefixes {
 		if err := func() error {
-			rows, err := db.Reader().QueryContext(
+			rows, err := store.Reader().QueryContext(
 				ctx,
 				`SELECT path, file_mtime FROM remote_skipped_files
 			 WHERE host = ? AND path >= ? AND path < ?`,
@@ -143,15 +143,15 @@ func remoteSkippedFileWithinAnyRoot(path string, roots map[string]struct{}) bool
 
 // ClearRemoteSkippedFiles removes all skip cache entries for the given host.
 // Entries for other hosts are not affected.
-func (db *DB) ClearRemoteSkippedFiles(ctx context.Context, host string) error {
-	if err := db.RequireWritable(); err != nil {
+func (store *Source) ClearRemoteSkippedFiles(ctx context.Context, host string) error {
+	if err := store.RequireWritable(); err != nil {
 		return err
 	}
 
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 
-	if _, err := db.Writer().Exec(ctx,
+	if _, err := store.Writer().Exec(ctx,
 		"DELETE FROM remote_skipped_files WHERE host = ?",
 		host,
 	); err != nil {
@@ -166,13 +166,13 @@ func (db *DB) ClearRemoteSkippedFiles(ctx context.Context, host string) error {
 // ReplaceRemoteSkippedFiles replaces all skip cache entries
 // for the given host in a single transaction. Entries for
 // other hosts are not affected.
-func (db *DB) ReplaceRemoteSkippedFiles(ctx context.Context,
+func (store *Source) ReplaceRemoteSkippedFiles(ctx context.Context,
 	host string, entries map[string]int64,
 ) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 
-	tx, err := db.Writer().Begin(ctx)
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
@@ -211,21 +211,21 @@ func (db *DB) ReplaceRemoteSkippedFiles(ctx context.Context,
 
 // ApplyRemoteSkippedFileChanges deletes and upserts selected host cache rows
 // in one transaction. Unmentioned paths and other hosts are left untouched.
-func (db *DB) ApplyRemoteSkippedFileChanges(ctx context.Context,
+func (store *Source) ApplyRemoteSkippedFileChanges(ctx context.Context,
 	host string,
 	deletes []string,
 	upserts map[string]int64,
 ) error {
-	if err := db.RequireWritable(); err != nil {
+	if err := store.RequireWritable(); err != nil {
 		return err
 	}
 	if len(deletes) == 0 && len(upserts) == 0 {
 		return nil
 	}
 
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	tx, err := db.Writer().Begin(ctx)
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin remote skip cache update: %w", err)
 	}

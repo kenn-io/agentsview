@@ -1,16 +1,14 @@
-package db
+package sourcedb
 
 import (
 	"context"
 	"fmt"
 )
 
-const ProviderAgentSkipMarker = "?agent="
-
 // LoadSkippedFiles returns all persisted skip cache entries
 // as a map from file_path to file_mtime.
-func (db *DB) LoadSkippedFiles(ctx context.Context) (map[string]int64, error) {
-	rows, err := db.Reader().Query(ctx,
+func (store *Source) LoadSkippedFiles(ctx context.Context) (map[string]int64, error) {
+	rows, err := store.Reader().Query(ctx,
 		"SELECT file_path, file_mtime FROM skipped_files",
 	)
 	if err != nil {
@@ -37,13 +35,13 @@ func (db *DB) LoadSkippedFiles(ctx context.Context) (map[string]int64, error) {
 // ReplaceSkippedFiles replaces all skip cache entries in a
 // single transaction. This is called after each sync cycle
 // to persist the in-memory skip cache.
-func (db *DB) ReplaceSkippedFiles(ctx context.Context,
+func (store *Source) ReplaceSkippedFiles(ctx context.Context,
 	entries map[string]int64,
 ) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
 
-	tx, err := db.Writer().Begin(ctx)
+	tx, err := store.Writer().Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
@@ -77,10 +75,10 @@ func (db *DB) ReplaceSkippedFiles(ctx context.Context,
 }
 
 // DeleteSkippedFile removes a single skip cache entry.
-func (db *DB) DeleteSkippedFile(ctx context.Context, path string) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	_, err := db.Writer().Exec(ctx,
+func (store *Source) DeleteSkippedFile(ctx context.Context, path string) error {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	_, err := store.Writer().Exec(ctx,
 		"DELETE FROM skipped_files WHERE file_path = ?",
 		path,
 	)
@@ -90,10 +88,10 @@ func (db *DB) DeleteSkippedFile(ctx context.Context, path string) error {
 // DeleteSkippedFileAndPrefix removes one exact cache key and every variant
 // beginning with prefix. Sync uses this for hash-qualified source keys so a
 // tombstone cannot leave a durable sibling that survives process restart.
-func (db *DB) DeleteSkippedFileAndPrefix(ctx context.Context, path, prefix string) error {
-	db.Mu.Lock()
-	defer db.Mu.Unlock()
-	_, err := db.Writer().Exec(ctx,
+func (store *Source) DeleteSkippedFileAndPrefix(ctx context.Context, path, prefix string) error {
+	store.Mu.Lock()
+	defer store.Mu.Unlock()
+	_, err := store.Writer().Exec(ctx,
 		`DELETE FROM skipped_files
 		 WHERE file_path = ? OR (file_path >= ? AND file_path < ?)`,
 		path, prefix, prefix+"\U0010ffff",

@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db/coretest"
@@ -16,8 +18,8 @@ func TestSourceMissingStateSurvivesRebuildOrphanCopy(t *testing.T) {
 	source := coretest.OpenUnmanaged(t, sourcePath, "source archive")
 	physicalPath := filepath.Join(dir, "missing.jsonl")
 	coretest.InsertSessionWithSourcePath(t, source, "session", "claude", physicalPath)
-	coretest.BaselineSessionSource(t, source, coretest.DefaultMachine, "claude", physicalPath)
-	changed, err := source.MarkSessionSourceMissing(
+	baselineSessionSource(t, source, coretest.DefaultMachine, "claude", physicalPath)
+	changed, err := sourcedb.New(source).MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "claude", "session", physicalPath,
 	)
 	require.NoError(t, err)
@@ -42,8 +44,8 @@ func TestRebuildMetadataDoesNotRehideReappearedSource(t *testing.T) {
 	physicalPath := filepath.Join(dir, "session.jsonl")
 	source := coretest.OpenUnmanaged(t, sourcePath, "source archive")
 	coretest.InsertSessionWithSourcePath(t, source, "session", "claude", physicalPath)
-	coretest.BaselineSessionSource(t, source, coretest.DefaultMachine, "claude", physicalPath)
-	changed, err := source.MarkSessionSourceMissing(
+	baselineSessionSource(t, source, coretest.DefaultMachine, "claude", physicalPath)
+	changed, err := sourcedb.New(source).MarkSessionSourceMissing(
 		t.Context(), coretest.DefaultMachine, "claude", "session", physicalPath,
 	)
 	require.NoError(t, err)

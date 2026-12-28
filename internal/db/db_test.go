@@ -1665,25 +1665,6 @@ func TestDeleteSessionsMixedBatchNoGhostExclusion(t *testing.T) {
 		"bogus should not be excluded (never existed)")
 }
 
-func TestSessionFileInfo(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-
-	insertSession(t, d, "s1", "p", func(s *Session) {
-		s.FileSize = new(int64(1024))
-		s.FileMtime = new(int64(1700000000))
-		s.FileHash = new("abc123def456")
-	})
-
-	gotSize, gotMtime, ok := d.GetSessionFileInfo(t.Context(), "s1")
-	require.True(t, ok, "expected ok")
-	assert.Equal(t, int64(1024), gotSize, "got size=")
-	assert.Equal(t, int64(1700000000), gotMtime, "got mtime=")
-
-	_, _, ok = d.GetSessionFileInfo(t.Context(), "nonexistent")
-	assert.False(t, ok, "expected !ok for nonexistent")
-}
-
 func TestGetSessionFull(t *testing.T) {
 	d := testDB(t)
 	ctx := t.Context()
@@ -4343,42 +4324,6 @@ func TestSoftDeleteSessions(t *testing.T) {
 	n, err = d.SoftDeleteSessions(ctx, nil)
 	require.NoError(t, err, "SoftDeleteSessions nil")
 	assert.Equal(t, 0, n, "empty: rows=")
-}
-
-func TestSoftDeleteKeepsSourceMissingStateIndependent(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	paths := map[string]string{
-		"single": filepath.Join(t.TempDir(), "single.jsonl"),
-		"batch":  filepath.Join(t.TempDir(), "batch.jsonl"),
-	}
-	for id, path := range paths {
-		insertSession(t, d, id, "proj", func(s *Session) {
-			s.Agent = "claude"
-			s.FilePath = &path
-		})
-		baselineSessionSource(t, d, defaultMachine, "claude", path)
-		changed, err := d.MarkSessionSourceMissing(
-			ctx, defaultMachine, "claude", id, path,
-		)
-		require.NoError(t, err)
-		require.True(t, changed)
-	}
-
-	require.NoError(t, d.SoftDeleteSession(ctx, "single"))
-	count, err := d.SoftDeleteSessions(ctx, []string{"batch"})
-	require.NoError(t, err)
-	assert.Equal(t, 1, count)
-
-	for id := range paths {
-		full, err := d.GetSessionFull(ctx, id)
-		require.NoError(t, err)
-		require.NotNil(t, full)
-		assert.NotNil(t, full.SourceMissingAt)
-		assert.Nil(t, full.DeletionCause)
-		assert.True(t, d.IsSessionTrashed(ctx, id))
-	}
 }
 
 func TestGetSessionExcludesTrashed(t *testing.T) {

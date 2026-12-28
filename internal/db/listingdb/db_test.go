@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 
+	"go.kenn.io/agentsview/internal/db/sourcedb"
+
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,7 +96,7 @@ func TestOpenDataVersionBump_PreservesData(t *testing.T) {
 	)
 
 	// Add a skipped file entry.
-	err = d.ReplaceSkippedFiles(t.Context(), map[string]int64{
+	err = sourcedb.New(d).ReplaceSkippedFiles(t.Context(), map[string]int64{
 		"/tmp/skip.jsonl": 99999,
 	})
 	coretest.RequireNoError(t, err, "add skipped file")

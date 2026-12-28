@@ -1,4 +1,4 @@
-package db
+package sourcedb
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func TestListStoredSourcePathHintsScopesByAgentAndRoot(t *testing.T) {
@@ -25,13 +27,13 @@ func TestListStoredSourcePathHintsScopesByAgentAndRoot(t *testing.T) {
 	otherAgentPath := filepath.Join(watchRoot, "sessions", "other-agent.jsonl")
 	deletedPath := filepath.Join(watchRoot, "sessions", "deleted.jsonl")
 
-	insertSessionWithSourcePath(t, d, "claude:child", "claude", childPath)
-	insertSessionWithSourcePath(t, d, "claude:child-dup", "claude", childPath)
-	insertSessionWithSourcePath(t, d, "claude:virtual", "claude", virtualPath)
-	insertSessionWithSourcePath(t, d, "claude:unclean", "claude", uncleanPath)
-	insertSessionWithSourcePath(t, d, "claude:sibling", "claude", siblingPath)
-	insertSessionWithSourcePath(t, d, "codex:other-agent", "codex", otherAgentPath)
-	insertSessionWithSourcePath(t, d, "claude:deleted", "claude", deletedPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:child", "claude", childPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:child-dup", "claude", childPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:virtual", "claude", virtualPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:unclean", "claude", uncleanPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:sibling", "claude", siblingPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "codex:other-agent", "codex", otherAgentPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:deleted", "claude", deletedPath)
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "claude:deleted"))
 
 	got, err := d.ListStoredSourcePathHints("claude", storedSourcePathHintScopes(
@@ -54,21 +56,21 @@ func TestListStoredSourcePathHintsHandlesHashPathsAndVirtualSuffixes(t *testing.
 
 	hashRoot := filepath.Join(base, "db#prod")
 	hashChild := filepath.Join(hashRoot, "sessions", "a.jsonl")
-	insertSessionWithSourcePath(t, d, "claude:hash-child", "claude", hashChild)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:hash-child", "claude", hashChild)
 
 	dbRoot := filepath.Join(base, "state.sqlite3")
 	virtualPath := dbRoot + "#session-a"
-	insertSessionWithSourcePath(t, d, "claude:virtual", "claude", virtualPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:virtual", "claude", virtualPath)
 
 	plainRoot := filepath.Join(base, "db")
 	hashSibling := filepath.Join(base, "db#backup", "sessions", "b.jsonl")
 	hashVirtualSibling := plainRoot + "#session-b"
-	insertSessionWithSourcePath(t, d, "claude:hash-sibling", "claude", hashSibling)
-	insertSessionWithSourcePath(
-		t, d, "claude:hash-virtual-sibling", "claude", hashVirtualSibling,
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:hash-sibling", "claude", hashSibling)
+	coretest.InsertSessionWithSourcePath(
+		t, d.DB, "claude:hash-virtual-sibling", "claude", hashVirtualSibling,
 	)
 
-	got, err := d.ListStoredSourcePathHints("claude", []StoredSourcePathHintScope{
+	got, err := d.ListStoredSourcePathHints("claude", []db.StoredSourcePathHintScope{
 		{Path: hashRoot},
 		{Path: dbRoot, IncludeVirtualMembers: true},
 		{Path: plainRoot},
@@ -89,18 +91,18 @@ func TestListStoredSourcePathHintsIncludesDeclaredExtensionlessVirtualMembers(t 
 	member := container + "#conversation-a"
 	sibling := container + "-sibling#conversation-b"
 	child := filepath.Join(container, "child.jsonl")
-	insertSessionWithSourcePath(t, d, "visualstudio-copilot:member", "visualstudio-copilot", member)
-	insertSessionWithSourcePath(t, d, "visualstudio-copilot:sibling", "visualstudio-copilot", sibling)
-	insertSessionWithSourcePath(t, d, "visualstudio-copilot:child", "visualstudio-copilot", child)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "visualstudio-copilot:member", "visualstudio-copilot", member)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "visualstudio-copilot:sibling", "visualstudio-copilot", sibling)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "visualstudio-copilot:child", "visualstudio-copilot", child)
 
-	got, err := d.ListStoredSourcePathHints("visualstudio-copilot", []StoredSourcePathHintScope{{
+	got, err := d.ListStoredSourcePathHints("visualstudio-copilot", []db.StoredSourcePathHintScope{{
 		Path: container, IncludeVirtualMembers: true,
 	}})
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{member, child}, got)
 
-	ordinary, err := d.ListStoredSourcePathHints("visualstudio-copilot", []StoredSourcePathHintScope{{
+	ordinary, err := d.ListStoredSourcePathHints("visualstudio-copilot", []db.StoredSourcePathHintScope{{
 		Path: container,
 	}})
 	require.NoError(t, err)
@@ -120,16 +122,16 @@ func TestListStoredSourcePathHintsLimitVirtualMembersToSingleSegments(t *testing
 	root := t.TempDir()
 	stateDB := filepath.Join(root, "state.db")
 	member := stateDB + "#member1"
-	insertSessionWithSourcePath(t, d, "hermes:member", "hermes", member)
-	insertSessionWithSourcePath(
-		t, d, "hermes:nested-slash", "hermes", stateDB+"#backup/session.json",
+	coretest.InsertSessionWithSourcePath(t, d.DB, "hermes:member", "hermes", member)
+	coretest.InsertSessionWithSourcePath(
+		t, d.DB, "hermes:nested-slash", "hermes", stateDB+"#backup/session.json",
 	)
-	insertSessionWithSourcePath(
-		t, d, "hermes:nested-backslash", "hermes", stateDB+`#a\b`,
+	coretest.InsertSessionWithSourcePath(
+		t, d.DB, "hermes:nested-backslash", "hermes", stateDB+`#a\b`,
 	)
-	insertSessionWithSourcePath(t, d, "hermes:empty-suffix", "hermes", stateDB+"#")
+	coretest.InsertSessionWithSourcePath(t, d.DB, "hermes:empty-suffix", "hermes", stateDB+"#")
 
-	got, err := d.ListStoredSourcePathHints("hermes", []StoredSourcePathHintScope{{
+	got, err := d.ListStoredSourcePathHints("hermes", []db.StoredSourcePathHintScope{{
 		Path: stateDB, IncludeVirtualMembers: true,
 	}})
 
@@ -144,10 +146,10 @@ func TestListStoredSourcePathHintsEscapesLikeWildcards(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "db%!_root")
 	childPath := filepath.Join(root, "session.jsonl")
-	insertSessionWithSourcePath(t, d, "claude:wildcard-child", "claude", childPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:wildcard-child", "claude", childPath)
 
 	siblingPath := filepath.Join(base, "dbX!Yroot", "session.jsonl")
-	insertSessionWithSourcePath(t, d, "claude:wildcard-sibling", "claude", siblingPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:wildcard-sibling", "claude", siblingPath)
 
 	got, err := d.ListStoredSourcePathHints("claude", storedSourcePathHintScopes(root))
 
@@ -215,10 +217,10 @@ func TestStoredSourcePathHintsLookupUsesAgentFilePathRangeSeek(t *testing.T) {
 		"hint lookup must seek affected path ranges, not scan every source for the agent")
 }
 
-func storedSourcePathHintScopes(paths ...string) []StoredSourcePathHintScope {
-	scopes := make([]StoredSourcePathHintScope, 0, len(paths))
+func storedSourcePathHintScopes(paths ...string) []db.StoredSourcePathHintScope {
+	scopes := make([]db.StoredSourcePathHintScope, 0, len(paths))
 	for _, path := range paths {
-		scopes = append(scopes, StoredSourcePathHintScope{Path: path})
+		scopes = append(scopes, db.StoredSourcePathHintScope{Path: path})
 	}
 	return scopes
 }
@@ -227,7 +229,7 @@ func TestStoredSourcePathHintVirtualMemberLookupUsesBoundedRangeSeek(t *testing.
 	t.Parallel()
 	d := testDB(t)
 	root := filepath.Join(t.TempDir(), "conversation")
-	explainSQL, args := storedSourcePathHintQuery("visualstudio-copilot", []StoredSourcePathHintScope{{
+	explainSQL, args := storedSourcePathHintQuery("visualstudio-copilot", []db.StoredSourcePathHintScope{{
 		Path: root, IncludeVirtualMembers: true,
 	}})
 	rows, err := d.Reader().Query(t.Context(), "EXPLAIN QUERY PLAN "+explainSQL, args...)
@@ -249,34 +251,6 @@ func TestStoredSourcePathHintVirtualMemberLookupUsesBoundedRangeSeek(t *testing.
 		"directory children and virtual members must each use bounded seeks")
 }
 
-func TestListSessionSummaryIdentitiesUnderPathUsesFilePathRangeSeek(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	root := filepath.Join(t.TempDir(), "antigravity-acp")
-	lower, upper := sourcePathPrefixBounds(root)
-	rows, err := d.Reader().Query(
-		t.Context(),
-		"EXPLAIN QUERY PLAN "+listSessionSummaryIdentitiesUnderPathQuery,
-		lower, upper, "antigravity-cli",
-	)
-	require.NoError(t, err)
-	defer rows.Close()
-
-	var details []string
-	for rows.Next() {
-		var id, parent, notused int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &notused, &detail))
-		details = append(details, detail)
-	}
-	require.NoError(t, rows.Err())
-
-	plan := strings.Join(details, "\n")
-	assert.Contains(t, plan, "idx_sessions_file_path")
-	assert.Contains(t, plan, "file_path>? AND file_path<?",
-		"summary identity lookup must seek only the affected store root range")
-}
-
 func TestListSessionSummaryIdentitiesUnderPathScopesAndRetainsSessions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
@@ -290,22 +264,22 @@ func TestListSessionSummaryIdentitiesUnderPathScopesAndRetainsSessions(t *testin
 	siblingPath := filepath.Join(siblingRoot, "conversations", "sibling.db")
 	otherAgentPath := filepath.Join(storeRoot, "conversations", "other-agent.db")
 
-	insertSessionWithSourcePath(t, d, "antigravity-cli:active", "antigravity-cli", activePath, func(s *Session) {
+	coretest.InsertSessionWithSourcePath(t, d.DB, "antigravity-cli:active", "antigravity-cli", activePath, func(s *db.Session) {
 		s.FileHash = new("hash-active.digest")
 	})
-	insertSessionWithSourcePath(t, d, "antigravity-cli:trashed", "antigravity-cli", trashedPath, func(s *Session) {
+	coretest.InsertSessionWithSourcePath(t, d.DB, "antigravity-cli:trashed", "antigravity-cli", trashedPath, func(s *db.Session) {
 		s.FileHash = new("hash-trashed.digest")
 	})
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "antigravity-cli:trashed"))
-	insertSessionWithSourcePath(t, d, "antigravity-cli:missing", "antigravity-cli", missingPath, func(s *Session) {
+	coretest.InsertSessionWithSourcePath(t, d.DB, "antigravity-cli:missing", "antigravity-cli", missingPath, func(s *db.Session) {
 		s.FileHash = new("hash-missing.digest")
 	})
-	baselineSessionSource(t, d, defaultMachine, "antigravity-cli", missingPath)
-	marked, err := d.MarkSessionSourceMissing(t.Context(), defaultMachine, "antigravity-cli", "antigravity-cli:missing", missingPath)
+	baselineSessionSource(t, d, coretest.DefaultMachine, "antigravity-cli", missingPath)
+	marked, err := d.MarkSessionSourceMissing(t.Context(), coretest.DefaultMachine, "antigravity-cli", "antigravity-cli:missing", missingPath)
 	require.NoError(t, err)
 	require.True(t, marked)
-	insertSessionWithSourcePath(t, d, "antigravity-cli:sibling", "antigravity-cli", siblingPath)
-	insertSessionWithSourcePath(t, d, "antigravity:other-agent", "antigravity", otherAgentPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "antigravity-cli:sibling", "antigravity-cli", siblingPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "antigravity:other-agent", "antigravity", otherAgentPath)
 
 	// Remote Unix, Windows, and UNC mirrors stored under host-prefixed paths.
 	remoteUnixRoot := "devbox:/home/user/.t3/userdata/providers/antigravity/h1/antigravity-acp"
@@ -315,20 +289,20 @@ func TestListSessionSummaryIdentitiesUnderPathScopesAndRetainsSessions(t *testin
 	remoteWinPath := remoteWinRoot + `\conversations\w1.db`
 	remoteUNCRoot := `winbox:\\server\share\.gemini\antigravity-cli`
 	remoteUNCPath := remoteUNCRoot + `\conversations\unc1.db`
-	insertSessionWithSourcePath(t, d, "devbox~antigravity-cli:u1", "antigravity-cli", remoteUnixPath, func(s *Session) {
+	coretest.InsertSessionWithSourcePath(t, d.DB, "devbox~antigravity-cli:u1", "antigravity-cli", remoteUnixPath, func(s *db.Session) {
 		s.FileHash = new("hash-u1.digest")
 	})
-	insertSessionWithSourcePath(t, d, "otherbox~antigravity-cli:u2", "antigravity-cli", remoteUnixOtherHost)
-	insertSessionWithSourcePath(t, d, "winbox~antigravity-cli:w1", "antigravity-cli", remoteWinPath, func(s *Session) {
+	coretest.InsertSessionWithSourcePath(t, d.DB, "otherbox~antigravity-cli:u2", "antigravity-cli", remoteUnixOtherHost)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "winbox~antigravity-cli:w1", "antigravity-cli", remoteWinPath, func(s *db.Session) {
 		s.FileHash = new("hash-w1.digest")
 	})
-	insertSessionWithSourcePath(t, d, "winbox~antigravity-cli:unc1", "antigravity-cli", remoteUNCPath, func(s *Session) {
+	coretest.InsertSessionWithSourcePath(t, d.DB, "winbox~antigravity-cli:unc1", "antigravity-cli", remoteUNCPath, func(s *db.Session) {
 		s.FileHash = new("hash-unc1.digest")
 	})
 
 	gotLocal, err := d.ListSessionSummaryIdentitiesUnderPathContext(t.Context(), "antigravity-cli", storeRoot)
 	require.NoError(t, err)
-	assert.Equal(t, []SessionSummaryIdentity{
+	assert.Equal(t, []db.SessionSummaryIdentity{
 		{ID: "antigravity-cli:active", FilePath: activePath, FileHash: "hash-active.digest"},
 		{ID: "antigravity-cli:missing", FilePath: missingPath, FileHash: "hash-missing.digest"},
 		{ID: "antigravity-cli:trashed", FilePath: trashedPath, FileHash: "hash-trashed.digest"},
@@ -336,19 +310,19 @@ func TestListSessionSummaryIdentitiesUnderPathScopesAndRetainsSessions(t *testin
 
 	gotUnix, err := d.ListSessionSummaryIdentitiesUnderPathContext(t.Context(), "antigravity-cli", remoteUnixRoot)
 	require.NoError(t, err)
-	assert.Equal(t, []SessionSummaryIdentity{
+	assert.Equal(t, []db.SessionSummaryIdentity{
 		{ID: "devbox~antigravity-cli:u1", FilePath: remoteUnixPath, FileHash: "hash-u1.digest"},
 	}, gotUnix)
 
 	gotWin, err := d.ListSessionSummaryIdentitiesUnderPathContext(t.Context(), "antigravity-cli", remoteWinRoot)
 	require.NoError(t, err)
-	assert.Equal(t, []SessionSummaryIdentity{
+	assert.Equal(t, []db.SessionSummaryIdentity{
 		{ID: "winbox~antigravity-cli:w1", FilePath: remoteWinPath, FileHash: "hash-w1.digest"},
 	}, gotWin)
 
 	gotUNC, err := d.ListSessionSummaryIdentitiesUnderPathContext(t.Context(), "antigravity-cli", remoteUNCRoot)
 	require.NoError(t, err)
-	assert.Equal(t, []SessionSummaryIdentity{
+	assert.Equal(t, []db.SessionSummaryIdentity{
 		{ID: "winbox~antigravity-cli:unc1", FilePath: remoteUNCPath, FileHash: "hash-unc1.digest"},
 	}, gotUNC)
 
@@ -371,23 +345,23 @@ func TestListActiveSessionSourceOwnershipScopesPageUsesStableBoundedKeyset(t *te
 	}
 	insertSessionsWithSourcePaths(t, d, seeds)
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine, sourcePathsFromSeeds(seeds),
+		t.Context(), coretest.DefaultMachine, sourcePathsFromSeeds(seeds),
 	))
 
 	first, err := d.ListActiveSessionSourceOwnershipScopesPage(
-		t.Context(), defaultMachine, "claude",
-		[]StoredSourcePathHintScope{{Path: root}}, SessionSourceCursor{},
+		t.Context(), coretest.DefaultMachine, "claude",
+		[]db.StoredSourcePathHintScope{{Path: root}}, db.SessionSourceCursor{},
 	)
 	require.NoError(t, err)
 	require.Len(t, first, WatchReconcileSourcePageSize)
 	second, err := d.ListActiveSessionSourceOwnershipScopesPage(
-		t.Context(), defaultMachine, "claude",
-		[]StoredSourcePathHintScope{{Path: root}}, first[len(first)-1].Cursor(),
+		t.Context(), coretest.DefaultMachine, "claude",
+		[]db.StoredSourcePathHintScope{{Path: root}}, first[len(first)-1].Cursor(),
 	)
 	require.NoError(t, err)
 	require.Len(t, second, 3)
 
-	got := make([]SessionSourceOwnership, 0, len(first)+len(second))
+	got := make([]db.SessionSourceOwnership, 0, len(first)+len(second))
 	got = append(got, first...)
 	got = append(got, second...)
 	require.Len(t, got, len(seeds))
@@ -423,20 +397,20 @@ func TestListActiveSessionSourceOwnershipScopesPagePagesVirtualMembersOnce(t *te
 	}
 	insertSessionsWithSourcePaths(t, d, append(seeds, unrelated))
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine,
+		t.Context(), coretest.DefaultMachine,
 		sourcePathsFromSeeds(append(seeds, unrelated)),
 	))
 
-	scopes := make([]StoredSourcePathHintScope, 0,
+	scopes := make([]db.StoredSourcePathHintScope, 0,
 		watchReconcileOwnershipScopeBatchSize+2)
 	for i := range watchReconcileOwnershipScopeBatchSize {
-		scopes = append(scopes, StoredSourcePathHintScope{
+		scopes = append(scopes, db.StoredSourcePathHintScope{
 			Path: filepath.Join(root, fmt.Sprintf("a-empty-scope-%02d", i)),
 		})
 	}
 	scopes = append(scopes,
-		StoredSourcePathHintScope{Path: stateDB, IncludeVirtualMembers: true},
-		StoredSourcePathHintScope{Path: sessionsDir},
+		db.StoredSourcePathHintScope{Path: stateDB, IncludeVirtualMembers: true},
+		db.StoredSourcePathHintScope{Path: sessionsDir},
 	)
 	normalizedScopes := normalizeStoredSourcePathHintScopes(scopes)
 	firstMatchingScope := len(normalizedScopes)
@@ -449,12 +423,12 @@ func TestListActiveSessionSourceOwnershipScopesPagePagesVirtualMembersOnce(t *te
 	require.GreaterOrEqual(t, firstMatchingScope,
 		watchReconcileOwnershipScopeBatchSize,
 		"all matching scopes must be outside the first SQL batch")
-	var got []SessionSourceOwnership
-	var cursor SessionSourceCursor
+	var got []db.SessionSourceOwnership
+	var cursor db.SessionSourceCursor
 	pageCount := 0
 	for {
 		page, err := d.ListActiveSessionSourceOwnershipScopesPage(
-			t.Context(), defaultMachine, "hermes", scopes, cursor,
+			t.Context(), coretest.DefaultMachine, "hermes", scopes, cursor,
 		)
 		require.NoError(t, err)
 		pageCount++
@@ -489,22 +463,22 @@ func TestListActiveSessionSourceOwnershipScopesPageBoundsSQLParameters(t *testin
 	}
 	insertSessionsWithSourcePaths(t, d, []storedSourcePathSeed{seed})
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine, sourcePathsFromSeeds([]storedSourcePathSeed{seed}),
+		t.Context(), coretest.DefaultMachine, sourcePathsFromSeeds([]storedSourcePathSeed{seed}),
 	))
 
 	// Lower the reader to SQLite's older 999-variable default: each virtual
 	// member scope binds six parameters, so 200 scopes need more than 1,200 in
 	// one unbatched query, while each batch stays far below the limit.
-	forceReaderVarLimit(t, d, 999)
+	coretest.ForceReaderVarLimit(t, d.DB, 999)
 	const scopeCount = 200
-	scopes := make([]StoredSourcePathHintScope, 0, scopeCount)
+	scopes := make([]db.StoredSourcePathHintScope, 0, scopeCount)
 	for i := range scopeCount - 1 {
-		scopes = append(scopes, StoredSourcePathHintScope{
+		scopes = append(scopes, db.StoredSourcePathHintScope{
 			Path:                  filepath.Join(root, fmt.Sprintf("aa-unrelated-%03d.db", i)),
 			IncludeVirtualMembers: true,
 		})
 	}
-	scopes = append(scopes, StoredSourcePathHintScope{
+	scopes = append(scopes, db.StoredSourcePathHintScope{
 		Path: stateDB, IncludeVirtualMembers: true,
 	})
 	normalizedScopes := normalizeStoredSourcePathHintScopes(scopes)
@@ -512,7 +486,7 @@ func TestListActiveSessionSourceOwnershipScopesPageBoundsSQLParameters(t *testin
 		"the sole matching scope must remain in the final SQL batch")
 
 	page, err := d.ListActiveSessionSourceOwnershipScopesPage(
-		t.Context(), defaultMachine, "hermes", scopes, SessionSourceCursor{},
+		t.Context(), coretest.DefaultMachine, "hermes", scopes, db.SessionSourceCursor{},
 	)
 	require.NoError(t, err)
 	require.Len(t, page, 1)
@@ -535,13 +509,13 @@ func TestListActiveSessionSourceOwnershipScopesPageLimitsVirtualMembersToSingleS
 	}
 	insertSessionsWithSourcePaths(t, d, seeds)
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine, sourcePathsFromSeeds(seeds),
+		t.Context(), coretest.DefaultMachine, sourcePathsFromSeeds(seeds),
 	))
 
 	page, err := d.ListActiveSessionSourceOwnershipScopesPage(
-		t.Context(), defaultMachine, "hermes",
-		[]StoredSourcePathHintScope{{Path: stateDB, IncludeVirtualMembers: true}},
-		SessionSourceCursor{},
+		t.Context(), coretest.DefaultMachine, "hermes",
+		[]db.StoredSourcePathHintScope{{Path: stateDB, IncludeVirtualMembers: true}},
+		db.SessionSourceCursor{},
 	)
 
 	require.NoError(t, err)
@@ -558,39 +532,39 @@ func TestSourceBaselineRequiresObservedExactSameMachineOwnership(t *testing.T) {
 	observed := filepath.Join(root, "observed.jsonl")
 	unobserved := filepath.Join(root, "historical.jsonl")
 	foreign := filepath.Join(root, "foreign.jsonl")
-	insertSessionWithSourcePath(t, d, "observed", "claude", observed)
-	insertSessionWithSourcePath(t, d, "historical", "claude", unobserved)
-	insertSessionWithSourcePath(t, d, "foreign", "claude", foreign, func(s *Session) {
+	coretest.InsertSessionWithSourcePath(t, d.DB, "observed", "claude", observed)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "historical", "claude", unobserved)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "foreign", "claude", foreign, func(s *db.Session) {
 		s.Machine = "other-machine"
 	})
 
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine, []SessionSourcePath{
+		t.Context(), coretest.DefaultMachine, []db.SessionSourcePath{
 			{Agent: "claude", FilePath: observed},
 			{Agent: "claude", FilePath: foreign},
 		},
 	))
 	page, err := d.ListActiveSessionSourceOwnershipScopesPage(
-		t.Context(), defaultMachine, "claude",
-		[]StoredSourcePathHintScope{{Path: root}}, SessionSourceCursor{},
+		t.Context(), coretest.DefaultMachine, "claude",
+		[]db.StoredSourcePathHintScope{{Path: root}}, db.SessionSourceCursor{},
 	)
 	require.NoError(t, err)
 	require.Len(t, page, 1)
 	assert.Equal(t, "observed", page[0].ID)
-	assert.Equal(t, defaultMachine, page[0].Machine)
+	assert.Equal(t, coretest.DefaultMachine, page[0].Machine)
 
 	changed, err := d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "historical", unobserved,
+		t.Context(), coretest.DefaultMachine, "claude", "historical", unobserved,
 	)
 	require.NoError(t, err)
 	assert.False(t, changed, "unobserved historical ownership must remain active")
 	changed, err = d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "foreign", foreign,
+		t.Context(), coretest.DefaultMachine, "claude", "foreign", foreign,
 	)
 	require.NoError(t, err)
 	assert.False(t, changed, "another machine cannot borrow the local baseline")
 	changed, err = d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "observed", observed,
+		t.Context(), coretest.DefaultMachine, "claude", "observed", observed,
 	)
 	require.NoError(t, err)
 	assert.True(t, changed)
@@ -602,24 +576,24 @@ func TestSourceBaselineDoesNotAuthorizeReassignedPath(t *testing.T) {
 	root := t.TempDir()
 	oldPath := filepath.Join(root, "old.jsonl")
 	newPath := filepath.Join(root, "new.jsonl")
-	insertSessionWithSourcePath(t, d, "session", "claude", oldPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "session", "claude", oldPath)
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine,
-		[]SessionSourcePath{{Agent: "claude", FilePath: oldPath}},
+		t.Context(), coretest.DefaultMachine,
+		[]db.SessionSourcePath{{Agent: "claude", FilePath: oldPath}},
 	))
-	insertSessionWithSourcePath(t, d, "session", "claude", newPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "session", "claude", newPath)
 
 	changed, err := d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "session", newPath,
+		t.Context(), coretest.DefaultMachine, "claude", "session", newPath,
 	)
 	require.NoError(t, err)
 	assert.False(t, changed, "the old exact-path baseline must not authorize a new path")
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine,
-		[]SessionSourcePath{{Agent: "claude", FilePath: newPath}},
+		t.Context(), coretest.DefaultMachine,
+		[]db.SessionSourcePath{{Agent: "claude", FilePath: newPath}},
 	))
 	changed, err = d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "session", newPath,
+		t.Context(), coretest.DefaultMachine, "claude", "session", newPath,
 	)
 	require.NoError(t, err)
 	assert.True(t, changed)
@@ -631,10 +605,10 @@ func TestSourceBaselineTreatsVirtualAndLiteralHashPathsAsExact(t *testing.T) {
 	root := t.TempDir()
 	literal := filepath.Join(root, "project#1", "session.jsonl")
 	virtual := filepath.Join(root, "container") + "#member"
-	insertSessionWithSourcePath(t, d, "literal", "claude", literal)
-	insertSessionWithSourcePath(t, d, "virtual", "aider", virtual)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "literal", "claude", literal)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "virtual", "aider", virtual)
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine, []SessionSourcePath{
+		t.Context(), coretest.DefaultMachine, []db.SessionSourcePath{
 			{Agent: "claude", FilePath: literal},
 			{Agent: "aider", FilePath: virtual},
 		},
@@ -656,7 +630,7 @@ func TestSourceBaselineDoesNotRewriteAlreadyObservedOwnership(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	insertSessionWithSourcePath(t, d, "session", "claude", path)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "session", "claude", path)
 	_, err := d.Writer().Exec(t.Context(), `
 		CREATE TABLE source_baseline_update_observer (updates INTEGER NOT NULL);
 		INSERT INTO source_baseline_update_observer VALUES (0);
@@ -671,12 +645,12 @@ func TestSourceBaselineDoesNotRewriteAlreadyObservedOwnership(t *testing.T) {
 			UPDATE source_baseline_update_observer SET updates = updates + 1;
 		END`)
 	require.NoError(t, err)
-	source := []SessionSourcePath{{Agent: "claude", FilePath: path}}
+	source := []db.SessionSourcePath{{Agent: "claude", FilePath: path}}
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine, source,
+		t.Context(), coretest.DefaultMachine, source,
 	))
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine, source,
+		t.Context(), coretest.DefaultMachine, source,
 	))
 
 	var updates int
@@ -691,10 +665,10 @@ func TestRestoreSessionClearsSourceBaseline(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	insertSessionWithSourcePath(t, d, "session", "claude", path)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "session", "claude", path)
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
-		t.Context(), defaultMachine,
-		[]SessionSourcePath{{Agent: "claude", FilePath: path}},
+		t.Context(), coretest.DefaultMachine,
+		[]db.SessionSourcePath{{Agent: "claude", FilePath: path}},
 	))
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "session"))
 	restored, err := d.RestoreSession(t.Context(), "session")
@@ -702,7 +676,7 @@ func TestRestoreSessionClearsSourceBaseline(t *testing.T) {
 	require.EqualValues(t, 1, restored)
 
 	changed, err := d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "session", path,
+		t.Context(), coretest.DefaultMachine, "claude", "session", path,
 	)
 	require.NoError(t, err)
 	assert.False(t, changed,
@@ -715,23 +689,23 @@ func TestMarkSessionSourceMissingRequiresExactCurrentOwner(t *testing.T) {
 	root := t.TempDir()
 	oldPath := filepath.Join(root, "old.jsonl")
 	newPath := filepath.Join(root, "new.jsonl")
-	insertSessionWithSourcePath(t, d, "same-id", "claude", newPath)
-	insertSessionWithSourcePath(t, d, "other-agent", "codex", oldPath)
-	baselineSessionSource(t, d, defaultMachine, "claude", newPath)
-	baselineSessionSource(t, d, defaultMachine, "codex", oldPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "same-id", "claude", newPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "other-agent", "codex", oldPath)
+	baselineSessionSource(t, d, coretest.DefaultMachine, "claude", newPath)
+	baselineSessionSource(t, d, coretest.DefaultMachine, "codex", oldPath)
 
 	deleted, err := d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "same-id", oldPath,
+		t.Context(), coretest.DefaultMachine, "claude", "same-id", oldPath,
 	)
 	require.NoError(t, err)
 	assert.False(t, deleted, "a same-ID replacement at a new path is not the missing owner")
 	deleted, err = d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "other-agent", oldPath,
+		t.Context(), coretest.DefaultMachine, "claude", "other-agent", oldPath,
 	)
 	require.NoError(t, err)
 	assert.False(t, deleted, "another agent cannot be tombstoned through shared path ownership")
 	deleted, err = d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "same-id", newPath,
+		t.Context(), coretest.DefaultMachine, "claude", "same-id", newPath,
 	)
 	require.NoError(t, err)
 	assert.True(t, deleted)
@@ -742,21 +716,21 @@ func TestSourceMissingOwnershipDoesNotSatisfyFreshnessLookups(t *testing.T) {
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	userDeletedPath := filepath.Join(t.TempDir(), "user-deleted.jsonl")
-	insertSessionWithSourcePath(t, d, "session", "claude", path)
-	insertSessionWithSourcePath(t, d, "user-deleted", "claude", userDeletedPath)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "session", "claude", path)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "user-deleted", "claude", userDeletedPath)
 	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE sessions
 		 SET file_size = 4096, file_mtime = 1234,
 		     file_hash = 'unchanged', data_version = ?
 		 WHERE id IN ('session', 'user-deleted')`,
-		CurrentDataVersion(),
+		db.CurrentDataVersion(),
 	)
 	require.NoError(t, err)
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "user-deleted"))
-	baselineSessionSource(t, d, defaultMachine, "claude", path)
+	baselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
 
 	changed, err := d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "session", path,
+		t.Context(), coretest.DefaultMachine, "claude", "session", path,
 	)
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -791,20 +765,20 @@ func TestGetSourceRepairStateByAgentPathDoesNotBorrowAnotherAgent(
 ) {
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "shared.jsonl")
-	insertSessionWithSourcePath(t, d, "codex:shared", "codex", path)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "codex:shared", "codex", path)
 	_, err := d.Writer().Exec(t.Context(),
 		`UPDATE sessions
 		 SET project = 'project', file_size = 64,
 		     file_mtime = 128, data_version = ?
 		 WHERE id = 'codex:shared'`,
-		CurrentDataVersion(),
+		db.CurrentDataVersion(),
 	)
 	require.NoError(t, err)
 
 	project, version, size, mtime, ok := d.GetSourceRepairStateByAgentPath(t.Context(), path, "codex")
 	require.True(t, ok)
 	assert.Equal(t, "project", project)
-	assert.Equal(t, CurrentDataVersion(), version)
+	assert.Equal(t, db.CurrentDataVersion(), version)
 	assert.EqualValues(t, 64, size)
 	assert.EqualValues(t, 128, mtime)
 
@@ -812,7 +786,7 @@ func TestGetSourceRepairStateByAgentPathDoesNotBorrowAnotherAgent(
 	assert.False(t, ok)
 }
 
-func seedSharedPathSourceOwnershipDB(tb testing.TB, count int) (*DB, string) {
+func seedSharedPathSourceOwnershipDB(tb testing.TB, count int) (*Source, string) {
 	tb.Helper()
 	d := testDB(tb)
 	root := tb.TempDir()
@@ -826,7 +800,7 @@ func seedSharedPathSourceOwnershipDB(tb testing.TB, count int) (*DB, string) {
 	}
 	insertSessionsWithSourcePaths(tb, d, seeds)
 	require.NoError(tb, d.BaselineActiveSessionSourcePaths(
-		tb.Context(), defaultMachine, sourcePathsFromSeeds(seeds),
+		tb.Context(), coretest.DefaultMachine, sourcePathsFromSeeds(seeds),
 	))
 	return d, root
 }
@@ -835,16 +809,16 @@ func TestSharedPathSourceOwnershipPageRespectsPageLimit(t *testing.T) {
 	t.Parallel()
 	const extra = 2
 	d, root := seedSharedPathSourceOwnershipDB(t, WatchReconcileSourcePageSize+extra)
-	scopes := []StoredSourcePathHintScope{{Path: root}}
+	scopes := []db.StoredSourcePathHintScope{{Path: root}}
 	first, err := d.ListActiveSessionSourceOwnershipScopesPage(
-		t.Context(), defaultMachine, "claude", scopes, SessionSourceCursor{},
+		t.Context(), coretest.DefaultMachine, "claude", scopes, db.SessionSourceCursor{},
 	)
 	require.NoError(t, err)
 	require.Len(t, first, WatchReconcileSourcePageSize)
 
 	last := first[len(first)-1]
 	second, err := d.ListActiveSessionSourceOwnershipScopesPage(
-		t.Context(), defaultMachine, "claude", scopes, SessionSourceCursor{
+		t.Context(), coretest.DefaultMachine, "claude", scopes, db.SessionSourceCursor{
 			Agent:    last.Agent,
 			FilePath: last.FilePath,
 			ID:       last.ID,
@@ -859,12 +833,12 @@ func BenchmarkListActiveSessionSourceOwnershipScopesPage(b *testing.B) {
 		count := WatchReconcileSourcePageSize * mult
 		b.Run(fmt.Sprintf("rows_%d", count), func(b *testing.B) {
 			d, root := seedSharedPathSourceOwnershipDB(b, count)
-			scopes := []StoredSourcePathHintScope{{Path: root}}
+			scopes := []db.StoredSourcePathHintScope{{Path: root}}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
 				page, err := d.ListActiveSessionSourceOwnershipScopesPage(
-					b.Context(), defaultMachine, "claude", scopes, SessionSourceCursor{},
+					b.Context(), coretest.DefaultMachine, "claude", scopes, db.SessionSourceCursor{},
 				)
 				require.NoError(b, err)
 				require.Len(b, page, WatchReconcileSourcePageSize)
@@ -894,7 +868,7 @@ func TestActiveSessionSourceOwnershipPageUsesOrderedCoveringIndex(t *testing.T) 
 		  AND (b.file_path > ? OR (b.file_path = ? AND b.session_id > ?))
 		ORDER BY b.file_path, b.session_id
 		LIMIT ?`,
-		defaultMachine, "claude", root, likeRoot+string(filepath.Separator)+"%",
+		coretest.DefaultMachine, "claude", root, likeRoot+string(filepath.Separator)+"%",
 		"", "", "", WatchReconcileSourcePageSize,
 	)
 	require.NoError(t, err)
@@ -919,17 +893,17 @@ func TestSessionSourceOwnershipAPIsHonorCanceledContext(t *testing.T) {
 	d := testDB(t)
 	root := t.TempDir()
 	path := filepath.Join(root, "session.jsonl")
-	insertSessionWithSourcePath(t, d, "session", "claude", path)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "session", "claude", path)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 
 	_, err := d.ListActiveSessionSourceOwnershipScopesPage(
-		ctx, defaultMachine, "claude",
-		[]StoredSourcePathHintScope{{Path: root}}, SessionSourceCursor{},
+		ctx, coretest.DefaultMachine, "claude",
+		[]db.StoredSourcePathHintScope{{Path: root}}, db.SessionSourceCursor{},
 	)
 	require.ErrorIs(t, err, context.Canceled)
 	_, err = d.MarkSessionSourceMissing(
-		ctx, defaultMachine, "claude", "session", path,
+		ctx, coretest.DefaultMachine, "claude", "session", path,
 	)
 	require.ErrorIs(t, err, context.Canceled)
 	active, err := d.GetSession(t.Context(), "session")
@@ -940,21 +914,21 @@ func TestSessionSourceOwnershipAPIsHonorCanceledContext(t *testing.T) {
 func TestSourceMissingStateClearsThroughEverySessionUpsert(t *testing.T) {
 	tests := []struct {
 		name   string
-		upsert func(*testing.T, *DB, Session) error
+		upsert func(*testing.T, *Source, db.Session) error
 	}{
 		{
 			name: "single upsert",
-			upsert: func(t *testing.T, d *DB, session Session) error {
+			upsert: func(t *testing.T, d *Source, session db.Session) error {
 				t.Helper()
 				return d.UpsertSession(t.Context(), session)
 			},
 		},
 		{
 			name: "atomic batch upsert",
-			upsert: func(t *testing.T, d *DB, session Session) error {
+			upsert: func(t *testing.T, d *Source, session db.Session) error {
 				t.Helper()
-				result, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
-					Session: session, DataVersion: CurrentDataVersion(),
+				result, err := d.WriteSessionBatchAtomic(t.Context(), []db.SessionBatchWrite{{
+					Session: session, DataVersion: db.CurrentDataVersion(),
 				}})
 				require.Equal(t, 1, result.WrittenSessions)
 				return err
@@ -967,10 +941,10 @@ func TestSourceMissingStateClearsThroughEverySessionUpsert(t *testing.T) {
 			d := testDB(t)
 			root := t.TempDir()
 			path := filepath.Join(root, "session.jsonl")
-			insertSessionWithSourcePath(t, d, "session", "claude", path)
-			baselineSessionSource(t, d, defaultMachine, "claude", path)
+			coretest.InsertSessionWithSourcePath(t, d.DB, "session", "claude", path)
+			baselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
 			changed, err := d.MarkSessionSourceMissing(
-				t.Context(), defaultMachine, "claude", "session", path,
+				t.Context(), coretest.DefaultMachine, "claude", "session", path,
 			)
 			require.NoError(t, err)
 			require.True(t, changed)
@@ -983,8 +957,8 @@ func TestSourceMissingStateClearsThroughEverySessionUpsert(t *testing.T) {
 			assert.Nil(t, deletedAt)
 			require.NotNil(t, sourceMissingAt)
 
-			err = tt.upsert(t, d, Session{
-				ID: "session", Project: "reappeared", Machine: defaultMachine,
+			err = tt.upsert(t, d, db.Session{
+				ID: "session", Project: "reappeared", Machine: coretest.DefaultMachine,
 				Agent: "claude", FilePath: &path,
 			})
 			require.NoError(t, err)
@@ -1007,27 +981,27 @@ func TestWriteSessionBatchSourceMissingRevivalReplacesRetainedMessages(
 ) {
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	session := Session{
-		ID: "session", Project: "project", Machine: defaultMachine,
+	session := db.Session{
+		ID: "session", Project: "project", Machine: coretest.DefaultMachine,
 		Agent: "claude", FilePath: &path, MessageCount: 1,
 	}
 	write := func(content string) {
 		t.Helper()
-		result, err := d.WriteSessionBatch([]SessionBatchWrite{{
+		result, err := d.WriteSessionBatch([]db.SessionBatchWrite{{
 			Session: session,
-			Messages: []Message{{
+			Messages: []db.Message{{
 				SessionID: "session", Ordinal: 0, Role: "user", Content: content,
 			}},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		}})
 		require.NoError(t, err)
 		require.Equal(t, 1, result.WrittenSessions)
 	}
 
 	write("old content")
-	baselineSessionSource(t, d, defaultMachine, "claude", path)
+	baselineSessionSource(t, d, coretest.DefaultMachine, "claude", path)
 	changed, err := d.MarkSessionSourceMissing(
-		t.Context(), defaultMachine, "claude", "session", path,
+		t.Context(), coretest.DefaultMachine, "claude", "session", path,
 	)
 	require.NoError(t, err)
 	require.True(t, changed)
@@ -1040,55 +1014,16 @@ func TestWriteSessionBatchSourceMissingRevivalReplacesRetainedMessages(
 		"source-missing revival must override append-only batch hints")
 }
 
-func TestUserTrashRemainsRejectedByEverySessionUpsert(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	insertSession(t, d, "session", "project")
-	require.NoError(t, d.SoftDeleteSession(t.Context(), "session"))
-
-	err := d.UpsertSession(t.Context(), Session{ID: "session", Project: "changed"})
-	require.ErrorIs(t, err, ErrSessionTrashed)
-	result, err := d.WriteSessionBatchAtomic(t.Context(), []SessionBatchWrite{{
-		Session:     Session{ID: "session", Project: "changed"},
-		DataVersion: CurrentDataVersion(),
-	}})
-	require.ErrorIs(t, err, ErrSessionTrashed)
-	assert.Equal(t, 1, result.ExcludedSessions)
-
-	var cause *string
-	require.NoError(t, d.Reader().QueryRow(t.Context(),
-		"SELECT deletion_cause FROM sessions WHERE id = ?", "session",
-	).Scan(&cause))
-	assert.Nil(t, cause, "legacy and user trash keep the established NULL cause")
-}
-
-func insertSessionWithSourcePath(
-	tb testing.TB,
-	d *DB,
-	id string,
-	agent string,
-	path string,
-	opts ...func(*Session),
-) {
-	tb.Helper()
-	insertSession(tb, d, id, "proj", append([]func(*Session){
-		func(s *Session) {
-			s.Agent = agent
-			s.FilePath = &path
-		},
-	}, opts...)...)
-}
-
 type storedSourcePathSeed struct {
 	id    string
 	agent string
 	path  string
 }
 
-func sourcePathsFromSeeds(seeds []storedSourcePathSeed) []SessionSourcePath {
-	paths := make([]SessionSourcePath, 0, len(seeds))
+func sourcePathsFromSeeds(seeds []storedSourcePathSeed) []db.SessionSourcePath {
+	paths := make([]db.SessionSourcePath, 0, len(seeds))
 	for _, seed := range seeds {
-		paths = append(paths, SessionSourcePath{
+		paths = append(paths, db.SessionSourcePath{
 			Agent: seed.agent, FilePath: seed.path,
 		})
 	}
@@ -1096,19 +1031,19 @@ func sourcePathsFromSeeds(seeds []storedSourcePathSeed) []SessionSourcePath {
 }
 
 func baselineSessionSource(
-	t *testing.T, d *DB, machine string, agent string, path string,
+	t *testing.T, d *Source, machine string, agent string, path string,
 ) {
 	t.Helper()
 	require.NoError(t, d.BaselineActiveSessionSourcePaths(
 		t.Context(), machine,
-		[]SessionSourcePath{{Agent: agent, FilePath: path}},
+		[]db.SessionSourcePath{{Agent: agent, FilePath: path}},
 	))
 }
 
 // totalWriterChanges reads the writer connection's cumulative count of rows
 // inserted, updated, or deleted. The writer pool holds a single connection,
 // so deltas measure exactly the rows a write path touched.
-func totalWriterChanges(t *testing.T, d *DB) int64 {
+func totalWriterChanges(t *testing.T, d *Source) int64 {
 	t.Helper()
 	var n int64
 	require.NoError(t,
@@ -1119,8 +1054,8 @@ func totalWriterChanges(t *testing.T, d *DB) int64 {
 // listBaselineOwnership returns every local_session_source_baselines row as
 // session_id -> (agent, file_path) for the machine.
 func listBaselineOwnership(
-	t *testing.T, d *DB, machine string,
-) map[string]SessionSourcePath {
+	t *testing.T, d *Source, machine string,
+) map[string]db.SessionSourcePath {
 	t.Helper()
 
 	rows, err := d.Reader().Query(t.Context(), `
@@ -1128,10 +1063,10 @@ func listBaselineOwnership(
 		FROM local_session_source_baselines WHERE machine = ?`, machine)
 	require.NoError(t, err)
 	defer rows.Close()
-	ownership := make(map[string]SessionSourcePath)
+	ownership := make(map[string]db.SessionSourcePath)
 	for rows.Next() {
 		var id string
-		var source SessionSourcePath
+		var source db.SessionSourcePath
 		require.NoError(t, rows.Scan(&id, &source.Agent, &source.FilePath))
 		ownership[id] = source
 	}
@@ -1142,18 +1077,19 @@ func listBaselineOwnership(
 func TestBaselineActiveSessionSourcePathsSeeksAdmittedPaths(t *testing.T) {
 	for _, stats := range []string{"missing", "stale", "fresh"} {
 		t.Run(stats, func(t *testing.T) {
-			var d *DB
+			var d *Source
 			if stats == "fresh" {
 				path := filepath.Join(t.TempDir(), "fresh.db")
 				require.NoError(t, os.WriteFile(path, nil, 0o600))
 				var err error
-				d, err = OpenFreshIsolatedContext(t.Context(), path)
+				dReopened1085, err := db.OpenFreshIsolatedContext(t.Context(), path)
 				require.NoError(t, err)
+				d = New(dReopened1085)
 				t.Cleanup(func() { require.NoError(t, d.Close()) })
 			} else {
 				d = testDB(t)
 			}
-			insertSessionWithSourcePath(t, d, "target", "claude", "target.jsonl")
+			coretest.InsertSessionWithSourcePath(t, d.DB, "target", "claude", "target.jsonl")
 			if stats == "stale" {
 				_, err := d.Writer().Exec(t.Context(), "ANALYZE sessions")
 				require.NoError(t, err)
@@ -1164,18 +1100,18 @@ func TestBaselineActiveSessionSourcePathsSeeksAdmittedPaths(t *testing.T) {
 				)
 				INSERT INTO sessions (id, project, machine, agent, file_path)
 				SELECT 'unrelated-' || i, 'project', ?, 'claude', 'file-' || i || '.jsonl'
-				FROM n`, defaultMachine)
+				FROM n`, coretest.DefaultMachine)
 			require.NoError(t, err)
-			sources := []SessionSourcePath{{Agent: "claude", FilePath: "target.jsonl"}, {Agent: "codex", FilePath: "absent.jsonl"}}
+			sources := []db.SessionSourcePath{{Agent: "claude", FilePath: "target.jsonl"}, {Agent: "codex", FilePath: "absent.jsonl"}}
 			filter, args, ok := buildSourcePairFilter(sources)
 			require.True(t, ok)
-			rows, err := d.Writer().Query(t.Context(), "EXPLAIN QUERY PLAN "+baselineActiveSessionSourcePathsQuery(filter), append([]any{defaultMachine}, args...)...)
+			rows, err := d.Writer().Query(t.Context(), "EXPLAIN QUERY PLAN "+baselineActiveSessionSourcePathsQuery(filter), append([]any{coretest.DefaultMachine}, args...)...)
 			require.NoError(t, err)
 			defer rows.Close()
-			plan := strings.Join(explainQueryPlanDetails(t, rows), "\n")
+			plan := strings.Join(coretest.ExplainQueryPlanDetails(t, rows), "\n")
 			assert.Contains(t, plan, "idx_sessions_file_path (file_path=?)", plan)
-			require.NoError(t, d.BaselineActiveSessionSourcePaths(t.Context(), defaultMachine, sources))
-			assert.Equal(t, map[string]SessionSourcePath{"target": sources[0]}, listBaselineOwnership(t, d, defaultMachine))
+			require.NoError(t, d.BaselineActiveSessionSourcePaths(t.Context(), coretest.DefaultMachine, sources))
+			assert.Equal(t, map[string]db.SessionSourcePath{"target": sources[0]}, listBaselineOwnership(t, d, coretest.DefaultMachine))
 		})
 	}
 }
@@ -1202,13 +1138,13 @@ func TestReplaceActiveSessionSourceBaselinesWarmPassWritesBounded(t *testing.T) 
 			insertSessionsWithSourcePaths(t, d, seeds)
 			sources := sourcePathsFromSeeds(seeds)
 			require.NoError(t, d.ReplaceActiveSessionSourceBaselines(
-				t.Context(), defaultMachine, sources, sources,
+				t.Context(), coretest.DefaultMachine, sources, sources,
 			))
-			require.Len(t, listBaselineOwnership(t, d, defaultMachine), total)
+			require.Len(t, listBaselineOwnership(t, d, coretest.DefaultMachine), total)
 
 			before := totalWriterChanges(t, d)
 			require.NoError(t, d.ReplaceActiveSessionSourceBaselines(
-				t.Context(), defaultMachine, sources, sources,
+				t.Context(), coretest.DefaultMachine, sources, sources,
 			))
 			assert.Zero(t, totalWriterChanges(t, d)-before,
 				"a warm no-op pass must not rewrite unchanged baseline rows")
@@ -1218,11 +1154,11 @@ func TestReplaceActiveSessionSourceBaselinesWarmPassWritesBounded(t *testing.T) 
 			require.NoError(t, d.SoftDeleteSession(t.Context(), seeds[1].id))
 			before = totalWriterChanges(t, d)
 			require.NoError(t, d.ReplaceActiveSessionSourceBaselines(
-				t.Context(), defaultMachine, sources, sources[1:],
+				t.Context(), coretest.DefaultMachine, sources, sources[1:],
 			))
 			assert.Equal(t, int64(2), totalWriterChanges(t, d)-before,
 				"proof withdrawal must write only the changed rows")
-			ownership := listBaselineOwnership(t, d, defaultMachine)
+			ownership := listBaselineOwnership(t, d, coretest.DefaultMachine)
 			assert.Len(t, ownership, total-2)
 			assert.NotContains(t, ownership, seeds[0].id,
 				"a rejected candidate must lose its deletion proof")
@@ -1237,8 +1173,8 @@ func TestReplaceActiveSessionSourceBaselinesRollsBackBroadProofWhenExceptionFail
 ) {
 	d := testDB(t)
 	path := filepath.Join(t.TempDir(), "mixed.jsonl")
-	insertSessionWithSourcePath(t, d, "allowed", "claude", path)
-	insertSessionWithSourcePath(t, d, "rejected", "claude", path)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "allowed", "claude", path)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "rejected", "claude", path)
 	_, err := d.Writer().Exec(t.Context(), `
 		CREATE TRIGGER fail_rejected_baseline_removal
 		BEFORE DELETE ON local_session_source_baselines
@@ -1248,19 +1184,19 @@ func TestReplaceActiveSessionSourceBaselinesRollsBackBroadProofWhenExceptionFail
 		END;
 	`)
 	require.NoError(t, err)
-	source := SessionSourcePath{Agent: "claude", FilePath: path}
+	source := db.SessionSourcePath{Agent: "claude", FilePath: path}
 
 	err = d.ReplaceActiveSessionSourceBaselinesWithExceptions(
-		t.Context(), defaultMachine,
-		[]SessionSourcePath{source}, []SessionSourcePath{source}, nil,
-		[]SessionSourceOwnership{{
-			ID: "rejected", Machine: defaultMachine,
+		t.Context(), coretest.DefaultMachine,
+		[]db.SessionSourcePath{source}, []db.SessionSourcePath{source}, nil,
+		[]db.SessionSourceOwnership{{
+			ID: "rejected", Machine: coretest.DefaultMachine,
 			Agent: "claude", FilePath: path,
 		}},
 	)
 
 	require.ErrorContains(t, err, "injected exact baseline failure")
-	assert.Empty(t, listBaselineOwnership(t, d, defaultMachine),
+	assert.Empty(t, listBaselineOwnership(t, d, coretest.DefaultMachine),
 		"a failed exception must roll back the source-wide baseline grant")
 }
 
@@ -1280,14 +1216,14 @@ func TestListActiveSessionSourceAttributionsReturnsEveryMachine(t *testing.T) {
 		{id: "unrelated", machine: "machine-c", path: unrelatedPath},
 	} {
 		path := seed.path
-		require.NoError(t, d.UpsertSession(t.Context(), Session{
+		require.NoError(t, d.UpsertSession(t.Context(), db.Session{
 			ID: seed.id, Project: "project", Machine: seed.machine,
 			Agent: "shared-provider", FilePath: &path,
 		}))
 	}
 
 	got, err := d.ListActiveSessionSourceAttributions(
-		t.Context(), []SessionSourcePath{{
+		t.Context(), []db.SessionSourcePath{{
 			Agent: "shared-provider", FilePath: sharedPath,
 		}},
 	)
@@ -1309,24 +1245,24 @@ func TestReplaceActiveSessionSourceBaselinesReplacesMovedOwnership(t *testing.T)
 	root := t.TempDir()
 	oldPath := filepath.Join(root, "old.jsonl")
 	newPath := filepath.Join(root, "new.jsonl")
-	insertSessionWithSourcePath(t, d, "claude:moved", "claude", oldPath)
-	oldSources := []SessionSourcePath{{Agent: "claude", FilePath: oldPath}}
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:moved", "claude", oldPath)
+	oldSources := []db.SessionSourcePath{{Agent: "claude", FilePath: oldPath}}
 	require.NoError(t, d.ReplaceActiveSessionSourceBaselines(
-		t.Context(), defaultMachine, oldSources, oldSources,
+		t.Context(), coretest.DefaultMachine, oldSources, oldSources,
 	))
 
-	insertSessionWithSourcePath(t, d, "claude:moved", "claude", newPath)
-	both := []SessionSourcePath{
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:moved", "claude", newPath)
+	both := []db.SessionSourcePath{
 		{Agent: "claude", FilePath: oldPath},
 		{Agent: "claude", FilePath: newPath},
 	}
 	require.NoError(t, d.ReplaceActiveSessionSourceBaselines(
-		t.Context(), defaultMachine, both, both,
+		t.Context(), coretest.DefaultMachine, both, both,
 	))
 
-	ownership := listBaselineOwnership(t, d, defaultMachine)
+	ownership := listBaselineOwnership(t, d, coretest.DefaultMachine)
 	require.Len(t, ownership, 1)
-	assert.Equal(t, SessionSourcePath{Agent: "claude", FilePath: newPath},
+	assert.Equal(t, db.SessionSourcePath{Agent: "claude", FilePath: newPath},
 		ownership["claude:moved"],
 		"the baseline must follow the session to its new source")
 
@@ -1334,36 +1270,36 @@ func TestReplaceActiveSessionSourceBaselinesReplacesMovedOwnership(t *testing.T)
 	// the old proof: the row is no longer backed by a session with that
 	// exact ownership.
 	elsewhere := filepath.Join(root, "elsewhere.jsonl")
-	insertSessionWithSourcePath(t, d, "claude:moved", "claude", elsewhere)
+	coretest.InsertSessionWithSourcePath(t, d.DB, "claude:moved", "claude", elsewhere)
 	require.NoError(t, d.ReplaceActiveSessionSourceBaselines(
-		t.Context(), defaultMachine,
-		[]SessionSourcePath{{Agent: "claude", FilePath: newPath}},
-		[]SessionSourcePath{{Agent: "claude", FilePath: newPath}},
+		t.Context(), coretest.DefaultMachine,
+		[]db.SessionSourcePath{{Agent: "claude", FilePath: newPath}},
+		[]db.SessionSourcePath{{Agent: "claude", FilePath: newPath}},
 	))
-	assert.Empty(t, listBaselineOwnership(t, d, defaultMachine),
+	assert.Empty(t, listBaselineOwnership(t, d, coretest.DefaultMachine),
 		"proof for the vacated source must not outlive the move")
 }
 
 func insertSessionsWithSourcePaths(
 	tb testing.TB,
-	d *DB,
+	d *Source,
 	seeds []storedSourcePathSeed,
 ) {
 	tb.Helper()
 
-	writes := make([]SessionBatchWrite, 0, len(seeds))
+	writes := make([]db.SessionBatchWrite, 0, len(seeds))
 	for _, seed := range seeds {
 		path := seed.path
-		writes = append(writes, SessionBatchWrite{
-			Session: Session{
+		writes = append(writes, db.SessionBatchWrite{
+			Session: db.Session{
 				ID:           seed.id,
 				Project:      "proj",
-				Machine:      defaultMachine,
+				Machine:      coretest.DefaultMachine,
 				Agent:        seed.agent,
 				MessageCount: 1,
 				FilePath:     &path,
 			},
-			DataVersion: CurrentDataVersion(),
+			DataVersion: db.CurrentDataVersion(),
 		})
 	}
 	result, err := d.WriteSessionBatchAtomic(tb.Context(), writes)
@@ -1377,31 +1313,31 @@ func TestListStaleForkSessionOwnerships(t *testing.T) {
 	path := "/sessions/project/transcript.jsonl"
 	otherPath := "/sessions/project/other.jsonl"
 	parentID := "primary"
-	fork := func(id, machine, p string, opts ...func(*Session)) {
+	fork := func(id, machine, p string, opts ...func(*db.Session)) {
 		t.Helper()
-		insertSessionWithSourcePath(t, d, id, "claude", p, append([]func(*Session){
-			func(s *Session) {
+		coretest.InsertSessionWithSourcePath(t, d.DB, id, "claude", p, append([]func(*db.Session){
+			func(s *db.Session) {
 				s.Machine = machine
 				s.ParentSessionID = &parentID
 				s.RelationshipType = "fork"
 			},
 		}, opts...)...)
 	}
-	insertSessionWithSourcePath(t, d, parentID, "claude", path)
+	coretest.InsertSessionWithSourcePath(t, d.DB, parentID, "claude", path)
 	fork("stale-a", "local", path)
 	fork("stale-b", "remote", otherPath)
 	fork("stale-deleted", "local", path)
-	fork("stale-codex", "local", path, func(s *Session) { s.Agent = "codex" })
+	fork("stale-codex", "local", path, func(s *db.Session) { s.Agent = "codex" })
 	fork("current", "local", path)
 	for _, id := range []string{"stale-a", "stale-b", "stale-deleted", "stale-codex"} {
 		require.NoError(t, d.SetSessionDataVersion(t.Context(), id, 0))
 	}
 	require.NoError(t, d.SoftDeleteSession(t.Context(), "stale-deleted"))
-	require.NoError(t, d.SetSessionDataVersion(t.Context(), "current", CurrentDataVersion()))
+	require.NoError(t, d.SetSessionDataVersion(t.Context(), "current", db.CurrentDataVersion()))
 
 	got, err := d.ListStaleForkSessionOwnerships(t.Context(), "claude")
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []SessionSourceOwnership{
+	assert.ElementsMatch(t, []db.SessionSourceOwnership{
 		{ID: "stale-a", Machine: "local", Agent: "claude", FilePath: path},
 		{ID: "stale-b", Machine: "remote", Agent: "claude", FilePath: otherPath},
 	}, got, "only active stale fork rows for the agent are listed")

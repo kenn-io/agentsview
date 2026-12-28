@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -389,112 +388,6 @@ func TestAgentDataVersionConditionedScope(t *testing.T) {
 	assert.Equal(t, version, AgentDataVersion(parser.AgentCursorIDE))
 }
 
-func TestAdvanceScopedDataVersion(t *testing.T) {
-	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentCodebuff}}))
-	for _, rollback := range []bool{false, true} {
-		t.Run(strconv.FormatBool(rollback), func(t *testing.T) {
-			d := testDB(t)
-			ctx := t.Context()
-			seedArtifactOrigin(t, d)
-			versions := map[string]int{"codebuff": 130, "freebuff": 130, "claude": 130, "retry": 129}
-			for id, version := range versions {
-				insertSession(t, d, id, "example", func(s *Session) {
-					s.Agent = id
-					if id == "retry" {
-						s.Agent = "claude"
-					}
-				})
-				require.NoError(t, d.SetSessionDataVersion(ctx, id, version))
-			}
-			_, err := d.Writer().ExecContext(ctx, `UPDATE sessions SET created_at='2000-01-01T00:00:00Z', local_modified_at='2000-01-01T00:00:00Z'`)
-			require.NoError(t, err)
-			skips := map[string]int64{"legacy": 1, "p?agent=codebuff": 1, "p?agent=freebuff": 1, "p?agent=claude": 1}
-			require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
-			require.NoError(t, d.ReplaceSourceFailures(ctx, map[string]SourceFailure{"p?agent=freebuff": {MTimeNS: 1}, "p?agent=claude": {MTimeNS: 1}}))
-			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error { return WriteUserVersion(ctx, tx, 130) }))
-			clearArtifactExportQueue(t, d)
-			err = d.Update(ctx, func(tx *sql.Tx) error {
-				if err := AdvanceDataVersion(ctx, tx, 131); err != nil {
-					return err
-				}
-				if rollback {
-					return context.Canceled
-				}
-				return nil
-			})
-			if rollback {
-				require.ErrorIs(t, err, context.Canceled)
-			} else {
-				require.NoError(t, err)
-				versions["claude"] = 131
-			}
-			for id, version := range versions {
-				assert.Equal(t, version, d.GetSessionDataVersion(ctx, id))
-			}
-			got, err := d.LoadSkippedFiles(ctx)
-			require.NoError(t, err)
-			failures, err := d.LoadSourceFailures(ctx)
-			require.NoError(t, err)
-			if rollback {
-				assert.Equal(t, skips, got)
-			} else {
-				var pending int
-				require.NoError(t, d.Reader().QueryRow(ctx, "SELECT value FROM stats WHERE key='scoped_upgrade_pending'").Scan(&pending))
-				assert.Equal(t, 131, pending)
-				assert.Equal(t, map[string]int64{"p?agent=claude": 1}, got)
-				assert.Len(t, failures, 1)
-				assert.Equal(t, []string{"claude"}, artifactExportQueueIDs(t, d))
-				candidates, err := d.ListSessionsForMirrorWindow(ctx, "2001-01-01T00:00:00Z", nil, nil)
-				require.NoError(t, err)
-				assert.Empty(t, candidates, "parser bookkeeping leaves unaffected mirror candidates unchanged")
-			}
-		})
-	}
-}
-
-func TestConditionedUpgradeInvalidatesStaleSourceCaches(t *testing.T) {
-	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentCursorIDE, parser.AgentCodebuff}, 132: {parser.AgentCodex}}))
-	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{131: "id IN ('matched', 'file-matched', 'lookalike')"}))
-	ctx := t.Context()
-	d := testDB(t)
-	for id, path := range map[string]string{"matched": "/a/state.vscdb#match", "unmatched": "/b/state.vscdb#other", "lookalike": "/boundary/state.vscdb2/state.vscdb#x"} {
-		insertSession(t, d, id, "example", func(s *Session) { s.Agent = string(parser.AgentCursorIDE); s.FilePath = &path })
-		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
-	}
-	for id, path := range map[string]string{"file-matched": "/transcript", "file-unmatched": "/other"} {
-		insertSession(t, d, id, "example", func(s *Session) { s.Agent = string(parser.AgentFreebuff); s.FilePath = &path })
-		require.NoError(t, d.SetSessionDataVersion(ctx, id, 130))
-	}
-	skips := map[string]int64{"/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1": 1, "/b/state.vscdb?agent=cursor-ide?source_hash=def&data_version=1": 1, "/transcript?agent=codebuff": 1, "/other?agent=codebuff": 1, "/codex?agent=codex": 1, "/boundary/state.vscdb?agent=cursor-ide": 1}
-	failures := make(map[string]SourceFailure)
-	for key := range skips {
-		failures[key] = SourceFailure{MTimeNS: 1}
-	}
-	failures["/no-session?agent=codebuff"] = SourceFailure{MTimeNS: 1}
-	require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
-	require.NoError(t, d.ReplaceSourceFailures(ctx, failures))
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := WriteUserVersion(ctx, tx, 130); err != nil {
-			return err
-		}
-		return AdvanceDataVersion(ctx, tx, 132)
-	}))
-	delete(skips, "/a/state.vscdb?agent=cursor-ide?source_hash=abc&data_version=1")
-	delete(skips, "/transcript?agent=codebuff")
-	delete(skips, "/codex?agent=codex")
-	for key := range failures {
-		if strings.Contains(key, "?agent=cursor-ide") || strings.Contains(key, "?agent=codebuff") || strings.Contains(key, "?agent=codex") {
-			delete(failures, key)
-		}
-	}
-	got, err := d.LoadSkippedFiles(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, skips, got)
-	gotFailures, err := d.LoadSourceFailures(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, failures, gotFailures)
-}
-
 func TestAdvanceScopedDataVersionSessionConditions(t *testing.T) {
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{131: {parser.AgentClaude}, 132: {parser.AgentCodex}}))
 	t.Cleanup(InstallDataVersionSessionScopesForTest(map[int]string{131: "first_message = 'matched'"}))
@@ -569,49 +462,6 @@ func TestCompleteScopedUpgradeWithoutPending(t *testing.T) {
 	assert.True(t, d.SearchRepairPending())
 }
 
-func TestCodexUsageVersionScope(t *testing.T) {
-	for _, usageOnly := range []bool{false, true} {
-		t.Run(strconv.FormatBool(usageOnly), func(t *testing.T) {
-			d := testDB(t)
-			for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentClaude} {
-				id := string(agent)
-				insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
-				require.NoError(t, d.SetSessionDataVersion(t.Context(), id, 203))
-			}
-			skips := map[string]int64{"path?agent=codex": 1, "path?agent=claude": 1}
-			failures := map[string]SourceFailure{"path?agent=codex": {MTimeNS: 1}, "path?agent=claude": {MTimeNS: 1}}
-			require.NoError(t, d.ReplaceSkippedFiles(t.Context(), skips))
-			require.NoError(t, d.ReplaceSourceFailures(t.Context(), failures))
-			require.NoError(t, d.Update(t.Context(), func(tx *sql.Tx) error {
-				if err := WriteUserVersion(t.Context(), tx, 203); err != nil {
-					return err
-				}
-				return advanceDataVersionForArchive(t.Context(), tx, 204, usageOnly)
-			}))
-			pending, err := d.ScopedUpgradePending(t.Context())
-			require.NoError(t, err)
-			assert.Equal(t, usageOnly, pending)
-			if usageOnly {
-				delete(skips, "path?agent=codex")
-				delete(failures, "path?agent=codex")
-			}
-			gotSkips, err := d.LoadSkippedFiles(t.Context())
-			require.NoError(t, err)
-			assert.Equal(t, skips, gotSkips)
-			gotFailures, err := d.LoadSourceFailures(t.Context())
-			require.NoError(t, err)
-			assert.Equal(t, failures, gotFailures)
-			for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentTraeX, parser.AgentAugureCode, parser.AgentInterpreter, parser.AgentClaude} {
-				want := 204
-				if usageOnly && parser.IsCodexFormatAgent(agent) {
-					want = 203
-				}
-				assert.Equal(t, want, d.GetSessionDataVersion(t.Context(), string(agent)), string(agent))
-			}
-		})
-	}
-}
-
 func TestReplacedCurrentDataVersionScope(t *testing.T) {
 	version := CurrentDataVersion()
 	t.Cleanup(InstallDataVersionScopesForTest(map[int][]parser.AgentType{version: {parser.AgentCodebuff}}))
@@ -625,36 +475,10 @@ func TestReplacedCurrentDataVersionScope(t *testing.T) {
 		if err := WriteUserVersion(t.Context(), tx, version-1); err != nil {
 			return err
 		}
-		return advanceDataVersionForArchive(t.Context(), tx, version, false)
+		return AdvanceDataVersionForArchive(t.Context(), tx, version, false)
 	}))
 	assert.Equal(t, version-1, d.GetSessionDataVersion(t.Context(), string(parser.AgentFreebuff)))
 	assert.Equal(t, version, d.GetSessionDataVersion(t.Context(), string(parser.AgentClaude)))
-}
-
-func TestCodexUsageVersionScopeKeepsEarlierUpgrade(t *testing.T) {
-	t.Parallel()
-	d := testDB(t)
-	ctx := t.Context()
-	for _, agent := range []parser.AgentType{parser.AgentCodex, parser.AgentAntigravity} {
-		id := string(agent)
-		insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
-		require.NoError(t, d.SetSessionDataVersion(ctx, id, 202))
-	}
-	require.NoError(t, d.ReplaceSkippedFiles(ctx, map[string]int64{"path?agent=codex": 1, "path?agent=antigravity": 1}))
-	require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-		if err := WriteUserVersion(ctx, tx, 202); err != nil {
-			return err
-		}
-		return advanceDataVersionForArchive(ctx, tx, 204, false)
-	}))
-	pending, err := d.ScopedUpgradePending(ctx)
-	require.NoError(t, err)
-	assert.True(t, pending)
-	assert.Equal(t, 204, d.GetSessionDataVersion(ctx, string(parser.AgentCodex)))
-	assert.Equal(t, 202, d.GetSessionDataVersion(ctx, string(parser.AgentAntigravity)))
-	skips, err := d.LoadSkippedFiles(ctx)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]int64{"path?agent=codex": 1}, skips)
 }
 
 func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
@@ -686,58 +510,10 @@ func TestAntigravityCLIImplicitPlaceholderUpgradeScope(t *testing.T) {
 		if err := WriteUserVersion(ctx, tx, 211); err != nil {
 			return err
 		}
-		return advanceDataVersionForArchive(ctx, tx, 212, false)
+		return AdvanceDataVersionForArchive(ctx, tx, 212, false)
 	}))
 	for _, row := range rows {
 		assert.Equal(t, row.wantVersion, d.GetSessionDataVersion(ctx, row.id), row.id)
-	}
-}
-
-func TestRepositoryTouchReadOnlyUpgradeScope(t *testing.T) {
-	for _, usageOnly := range []bool{false, true} {
-		t.Run("usageOnly="+strconv.FormatBool(usageOnly), func(t *testing.T) {
-			d := testDB(t)
-			ctx := t.Context()
-			agents := []parser.AgentType{
-				parser.AgentClaude,
-				parser.AgentCodex,
-				parser.AgentAntigravityCLI,
-				parser.AgentCursor,
-			}
-			for _, agent := range agents {
-				id := string(agent)
-				insertSession(t, d, id, "example", func(s *Session) { s.Agent = id })
-				require.NoError(t, d.SetSessionDataVersion(ctx, id, 212))
-			}
-			skips := map[string]int64{
-				"path?agent=claude":          1,
-				"path?agent=codex":           1,
-				"path?agent=antigravity-cli": 1,
-				"path?agent=cursor":          1,
-			}
-			require.NoError(t, d.ReplaceSkippedFiles(ctx, skips))
-			require.NoError(t, d.Update(ctx, func(tx *sql.Tx) error {
-				if err := WriteUserVersion(ctx, tx, 212); err != nil {
-					return err
-				}
-				return advanceDataVersionForArchive(ctx, tx, 213, usageOnly)
-			}))
-			gotSkips, err := d.LoadSkippedFiles(ctx)
-			require.NoError(t, err)
-			assert.NotContains(t, gotSkips, "path?agent=codex")
-			assert.NotContains(t, gotSkips, "path?agent=antigravity-cli")
-			assert.Contains(t, gotSkips, "path?agent=cursor")
-			if usageOnly {
-				assert.NotContains(t, gotSkips, "path?agent=claude")
-				assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
-			} else {
-				assert.Contains(t, gotSkips, "path?agent=claude")
-				assert.Equal(t, 213, d.GetSessionDataVersion(ctx, string(parser.AgentClaude)))
-			}
-			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentCodex)))
-			assert.Equal(t, 212, d.GetSessionDataVersion(ctx, string(parser.AgentAntigravityCLI)))
-			assert.Equal(t, 213, d.GetSessionDataVersion(ctx, string(parser.AgentCursor)))
-		})
 	}
 }
 

@@ -5,7 +5,7 @@ import (
 	"os"
 	"slices"
 
-	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 	"go.kenn.io/agentsview/internal/parser"
 	"go.kenn.io/agentsview/internal/parser/cursor"
 	"go.kenn.io/agentsview/internal/parser/providers"
@@ -37,7 +37,7 @@ func (e *Engine) sourceCollisionID(
 	}
 	var stored, deleted string
 	var hasStored, deletedAnyFile bool
-	var owner db.SessionPathRecord
+	var owner sourcedb.SessionPathRecord
 	for _, r := range records {
 		switch {
 		case r.ID != fullID:
@@ -145,7 +145,7 @@ func (e *Engine) collisionPolicyAgents(contributors []RebuildContributor) []stri
 // sessionPathRecords returns the stored and deleted records for fullID and
 // its derived ids. During a rebuild it adds the original archive's records
 // for ids the new archive has not written yet.
-func (e *Engine) sessionPathRecords(ctx context.Context, fullID string) ([]db.SessionPathRecord, error) {
+func (e *Engine) sessionPathRecords(ctx context.Context, fullID string) ([]sourcedb.SessionPathRecord, error) {
 	records, err := e.db.ListSessionPathRecords(ctx, fullID)
 	if err != nil {
 		return nil, err
@@ -169,7 +169,7 @@ func (e *Engine) sessionPathRecords(ctx context.Context, fullID string) ([]db.Se
 // curation and any deletion carry over. The second result reports a changed
 // source path. It returns "" when no derived id belongs to this file.
 func (e *Engine) existingAltID(
-	ctx context.Context, provider parser.Provider, records []db.SessionPathRecord,
+	ctx context.Context, provider parser.Provider, records []sourcedb.SessionPathRecord,
 	fullID, rawID, lookupPath, idPrefix string,
 ) (string, bool) {
 	minted := applyIDPrefixToID(idPrefix, parser.AltSessionID(rawID, lookupPath))
