@@ -606,7 +606,7 @@ func loadCursorUsageRollupBuild(
 		}
 		if usageRollupGeneralKey(fact) == "" {
 			return build, fmt.Errorf(
-				"Cursor usage fact %d has no dedup identity", fact.FactIndex)
+				"cursor usage fact %d has no dedup identity", fact.FactIndex)
 		}
 		if accounts == nil {
 			facts = append(facts, fact)
