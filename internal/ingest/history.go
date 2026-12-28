@@ -65,17 +65,20 @@ type HistoryResult struct {
 // transcript. Codex forks reconcile their own history after trimming replay.
 func IsEmptiedTranscript(c Candidate) bool {
 	s := c.Parsed.Session
-	if len(c.Messages) != 0 || s.CodexFork != nil {
+	if len(c.Messages) != 0 || s.CodexFork != nil || s.HasOpenClawStrippedNavigation {
 		return false
 	}
 	agent := cmp.Or(s.Agent, parser.AgentType(c.Session.Agent))
-	// Hermes database rows can explicitly roll back all messages.
-	if agent == parser.AgentHermes {
+	switch agent {
+	case parser.AgentHermes:
+		// Hermes database rows can explicitly roll back all messages.
 		_, _, member := parser.ParseVirtualSourcePathForBase(s.File.Path, "state.db")
 		return !member
+	case parser.AgentFactory, parser.AgentCodeBuddy, parser.AgentGrok, parser.AgentJunie, parser.AgentTau:
+		return false
+	default:
+		return true
 	}
-	return agent != parser.AgentFactory && agent != parser.AgentCodeBuddy &&
-		!(agent == parser.AgentGrok && parser.IsGrokAgentHostSourcePath(s.File.Path))
 }
 
 // ReconcileProviderHistory applies provider-specific archive preservation to

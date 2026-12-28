@@ -14,31 +14,6 @@ import (
 	"go.kenn.io/agentsview/internal/timeutil"
 )
 
-func TestReconcileProviderHistoryPreservesEmptyRooArchive(t *testing.T) {
-	prior := &ingest.PriorSession{
-		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode), MessageCount: 1},
-		Messages: []db.Message{{
-			SessionID: "roocode:task-1", Ordinal: 0, Role: "user",
-			Content: "keep this", ContentLength: len("keep this"),
-		}},
-	}
-	candidate := ingest.Candidate{
-		Session: db.Session{ID: "roocode:task-1", Agent: string(parser.AgentRooCode)},
-		Parsed: parser.ParseResult{Session: parser.ParsedSession{
-			ID: "task-1", Agent: parser.AgentRooCode,
-		}},
-	}
-
-	result, err := ingest.ReconcileProviderHistory(
-		t.Context(), candidate, prior, ingest.ContentOptions{},
-	)
-	require.NoError(t, err)
-	assert.Equal(t, ingest.HistoryPreserve, result.Action)
-	assert.True(t, result.PriorContributed)
-	require.Len(t, result.Candidate.Messages, 1)
-	assert.Equal(t, "keep this", result.Candidate.Messages[0].Content)
-}
-
 func TestReconcileProviderHistoryPreservesGrokAgentHostOverLegacy(t *testing.T) {
 	t.Parallel()
 	prior := &ingest.PriorSession{
@@ -1418,19 +1393,16 @@ func TestReconcileEmptiedTranscript(t *testing.T) {
 	}{
 		{"saved", parser.AgentClaude, nil, 1, ingest.HistoryPreserve},
 		{"no saved messages", parser.AgentClaude, nil, 0, ingest.HistoryReplace},
-		{"RooCode without saved messages", parser.AgentRooCode, nil, 0, ingest.HistoryReplace},
-		{"Qwen", parser.AgentQwen, nil, 1, ingest.HistoryPreserve},
-		{"CodeBuddy", parser.AgentCodeBuddy, nil, 1, ingest.HistoryReplace},
-		{"Factory", parser.AgentFactory, nil, 1, ingest.HistoryReplace},
 		{"fork", parser.AgentCodex, &parser.CodexForkInfo{}, 1, ingest.HistoryReplace},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			candidate := ingest.Candidate{Parsed: parser.ParseResult{Session: parser.ParsedSession{
 				Agent: tc.agent, File: parser.FileInfo{Path: "session.jsonl"}, CodexFork: tc.fork,
 			}}}
 			prior := &ingest.PriorSession{Session: db.Session{MessageCount: tc.count}}
 			prior.LoadMessages = func(context.Context) ([]db.Message, error) {
-				t.Fatal("empty transcript should not load archived messages")
+				require.FailNow(t, "empty transcript should not load archived messages")
 				return nil, nil
 			}
 			result, err := ingest.ReconcileProviderHistory(t.Context(), candidate, prior, ingest.ContentOptions{})

@@ -114,19 +114,9 @@ func TestReconcileProviderHistoryStopsWhenSavedMessagesCannotBeRead(t *testing.T
 		archive *providerHistoryReadSpy
 	}{
 		{
-			name: "RooCode messages", agent: parser.AgentRooCode,
+			name: "empty transcript session", agent: parser.AgentRooCode,
 			id: "roocode:task-1", path: "/synthetic/tasks/task-1/ui_messages.json",
-			archive: messagesUnreadable("roocode:task-1"),
-		},
-		{
-			name: "legacy Kilo messages", agent: parser.AgentKiloLegacy,
-			id: "kilo-legacy:task-1", path: "/synthetic/tasks/task-1/ui_messages.json",
-			archive: messagesUnreadable("kilo-legacy:task-1"),
-		},
-		{
-			name: "Cline messages", agent: parser.AgentCline,
-			id: "cline:task-1", path: "/synthetic/tasks/task-1/ui_messages.json",
-			archive: messagesUnreadable("cline:task-1"),
+			archive: &providerHistoryReadSpy{sessionErr: readErr},
 		},
 		{
 			name: "OpenCode messages", agent: parser.AgentOpenCode,

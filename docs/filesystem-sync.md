@@ -215,7 +215,7 @@ the routine audit waits for AC power, while required archive rebuilds still run.
 - Deleting a transported source file does not automatically erase the archived
   session. AgentsView also keeps saved messages, pins, stars, and names when
   a transcript no longer contains messages. Factory and CodeBuddy allow empty
-  replacements. Grok agent-host files and the Hermes database follow their own
+  replacements. Grok, Junie, Tau, and the Hermes database follow their own
   history rules.
   Use pruning tools to remove archived sessions.
 
