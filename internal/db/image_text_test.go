@@ -8,10 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
-
-	"github.com/stretchr/testify/require"
 	"go.kenn.io/docbank/document/ocr"
 )
 

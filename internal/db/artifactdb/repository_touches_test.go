@@ -15,7 +15,7 @@ import (
 func TestArtifactRepositoryTouchesWithholdExactPath(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), testLocalInstallation))
+	require.NoError(t, d.ConfigureArtifactLocalMachine(t.Context(), coretest.TestLocalInstallation))
 	refs := coretest.RepositoryTouchRefs(t, d.DB, export.ProjectIdentityObservation{Project: "app", Machine: "local", RootPath: "/workspace/app", RepositoryPath: "/workspace/app"})
 	refs[0].PathExact = true
 	raw, err := json.Marshal(refs)

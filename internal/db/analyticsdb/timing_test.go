@@ -423,7 +423,7 @@ func TestMakeInputPreview(t *testing.T) {
 // --- helpers -----------------------------------------------------------
 //
 // Names are prefixed with "timing" to avoid colliding with the existing
-// insertSession/insertMessage helpers in db_test.go, which take very
+// coretest InsertSession/InsertMessages helpers, which take very
 // different parameter shapes.
 
 func timingInsertSession(t *testing.T, d *Analytics, id, started, ended string) {

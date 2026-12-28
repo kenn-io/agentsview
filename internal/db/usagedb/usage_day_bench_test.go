@@ -5,10 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db/coretest"
-
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 func seedUncachedDailyBenchDB(b *testing.B, sessions int) *Usage {

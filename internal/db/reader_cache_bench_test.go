@@ -6,10 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
-
-	"github.com/stretchr/testify/require"
 )
 
 func BenchmarkArchiveSessionReads(b *testing.B) {

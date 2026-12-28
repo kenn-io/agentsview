@@ -8,7 +8,6 @@ import (
 	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
-
 	"go.kenn.io/agentsview/internal/db"
 )
 

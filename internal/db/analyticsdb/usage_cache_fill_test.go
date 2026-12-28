@@ -7,19 +7,17 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db/conversationdb"
-	"go.kenn.io/agentsview/internal/db/projectdb"
-	"go.kenn.io/agentsview/internal/db/usagedb"
-
-	"go.kenn.io/agentsview/internal/db/searchdb"
-
-	"go.kenn.io/agentsview/internal/db/recalldb"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/activity"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/recalldb"
+	"go.kenn.io/agentsview/internal/db/searchdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestBulkReadEntryPointsWaitInLane(t *testing.T) {

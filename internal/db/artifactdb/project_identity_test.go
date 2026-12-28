@@ -15,7 +15,7 @@ func TestWriteSessionBatchLeavesCarriedStaleTouchesOnTheirRemote(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 
 	oldObs := export.ProjectIdentityObservation{

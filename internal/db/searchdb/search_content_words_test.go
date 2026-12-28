@@ -2,15 +2,15 @@ package searchdb
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
 	"go.kenn.io/agentsview/internal/searchtext"
-
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
 // seedWordSearch stores one session per entry, newest first, each holding one
@@ -19,7 +19,7 @@ func seedWordSearch(t *testing.T, d *Searcher, project string, entries ...[3]str
 	t.Helper()
 	for i, e := range entries {
 		id, content, result := e[0], e[1], e[2]
-		ended := "2026-05-20T12:00:" + coretest.Itoa(59-i) + "Z"
+		ended := "2026-05-20T12:00:" + strconv.Itoa(59-i) + "Z"
 		coretest.InsertSession(t, d.DB, id, project, func(s *db.Session) {
 			s.Agent = "claude"
 			s.UserMessageCount = 2
@@ -257,7 +257,7 @@ func TestSearchContentWordPagesSkipFilteredMessages(t *testing.T) {
 		{SessionID: "two", Role: "assistant", Content: "alpha beta"},
 		{SessionID: "one", Role: "assistant", Content: "gamma"},
 	} {
-		ended := "2026-05-20T12:00:" + coretest.Itoa(59-i) + "Z"
+		ended := "2026-05-20T12:00:" + strconv.Itoa(59-i) + "Z"
 		coretest.InsertSession(t, d.DB, m.SessionID, "proj", func(s *db.Session) {
 			s.UserMessageCount = 2
 			s.EndedAt = &ended

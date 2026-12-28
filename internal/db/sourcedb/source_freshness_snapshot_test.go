@@ -1,6 +1,7 @@
 package sourcedb
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -52,10 +53,10 @@ func TestSourceFreshnessSnapshotMatchesLiveQueries(t *testing.T) {
 		`UPDATE sessions SET file_size=NULL, file_mtime=100 WHERE id='ns'`,
 		`UPDATE sessions SET file_size=10, file_mtime=NULL WHERE id IN ('nm','neg-null')`,
 		`UPDATE sessions SET project='negative', file_size=10, file_mtime=-1 WHERE id='neg'`,
-		`UPDATE sessions SET project='p', file_size=10, file_mtime=100, data_version=` + coretest.Itoa(db.CurrentDataVersion()) + ` WHERE id IN ('a','d','m','s1','st','fb')`,
-		`UPDATE sessions SET project='old', file_size=10, file_mtime=50,  data_version=` + coretest.Itoa(db.CurrentDataVersion()) + ` WHERE id='t1'`,
+		`UPDATE sessions SET project='p', file_size=10, file_mtime=100, data_version=` + strconv.Itoa(db.CurrentDataVersion()) + ` WHERE id IN ('a','d','m','s1','st','fb')`,
+		`UPDATE sessions SET project='old', file_size=10, file_mtime=50,  data_version=` + strconv.Itoa(db.CurrentDataVersion()) + ` WHERE id='t1'`,
 		`UPDATE sessions SET project='new', file_size=10, file_mtime=200, data_version=1 WHERE id='t2'`,
-		`UPDATE sessions SET project='p', file_size=10, file_mtime=100, data_version=` + coretest.Itoa(db.CurrentDataVersion()) + ` WHERE id='s2'`,
+		`UPDATE sessions SET project='p', file_size=10, file_mtime=100, data_version=` + strconv.Itoa(db.CurrentDataVersion()) + ` WHERE id='s2'`,
 		`UPDATE sessions SET deleted_at='2026-01-01T00:00:00Z' WHERE id='d'`,
 		`UPDATE sessions SET source_missing_at='2026-01-01T00:00:00Z' WHERE id='m'`,
 		`UPDATE sessions SET data_version=1 WHERE id='st'`,

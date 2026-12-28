@@ -5,17 +5,15 @@ import (
 	"strconv"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db/projectdb"
-
-	"go.kenn.io/agentsview/internal/db/annotationdb"
-	"go.kenn.io/agentsview/internal/db/conversationdb"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/conversationdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 func TestCodexPageUpgradeKeepsPageWithBareRolloutFilename(t *testing.T) {

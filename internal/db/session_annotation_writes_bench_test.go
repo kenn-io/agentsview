@@ -4,10 +4,9 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
-
-	"github.com/stretchr/testify/require"
 )
 
 func BenchmarkSessionUpsertTransaction(b *testing.B) {

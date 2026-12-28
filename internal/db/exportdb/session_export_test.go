@@ -17,23 +17,19 @@ import (
 	"testing/synctest"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db/listingdb"
-	"go.kenn.io/agentsview/internal/db/projectdb"
-
-	"go.kenn.io/agentsview/internal/db/artifactdb"
-	"go.kenn.io/agentsview/internal/db/usagedb"
-
-	"go.kenn.io/agentsview/internal/db/rebuilddb"
-
-	"go.kenn.io/agentsview/internal/db/analyticsdb"
-
-	"go.kenn.io/agentsview/internal/db"
-	"go.kenn.io/agentsview/internal/db/coretest"
-	"go.kenn.io/agentsview/internal/export"
-	"go.kenn.io/agentsview/internal/money"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/analyticsdb"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
+	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/projectdb"
+	"go.kenn.io/agentsview/internal/db/rebuilddb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
+	"go.kenn.io/agentsview/internal/export"
+	"go.kenn.io/agentsview/internal/money"
 )
 
 func TestAllSessionExportKeepsTerminationCutoffAcrossPages(t *testing.T) {

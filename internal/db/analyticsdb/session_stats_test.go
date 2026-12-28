@@ -141,7 +141,7 @@ func Test_loadSessionsInWindow_DateIndexWindow(t *testing.T) {
 
 // insertSessionFixture inserts a sessionFixture via the standard
 // UpsertSession path so triggers and defaults stay authoritative.
-// Defaults mirror insertSession in db_test.go (machine=local,
+// Defaults mirror coretest.InsertSession (machine=local,
 // agent=claude) but let tests override agent/project.
 func insertSessionFixture(t *testing.T, d *Analytics, f sessionFixture) {
 	t.Helper()
@@ -316,7 +316,7 @@ func seedModelMessages(
 		// minimal JSON blob so these fixtures qualify; the contents
 		// don't matter to model_mix, which sums output_tokens.
 		m.TokenUsage = jsontext.Value(
-			`{"output_tokens":` + coretest.Itoa(p.tokens) + `}`,
+			`{"output_tokens":` + strconv.Itoa(p.tokens) + `}`,
 		)
 		msgs = append(msgs, m)
 	}

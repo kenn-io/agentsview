@@ -3,10 +3,9 @@ package db_test
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
-
-	"github.com/stretchr/testify/assert"
 )
 
 func TestRegexLiteralFilter(t *testing.T) {

@@ -3,6 +3,7 @@ package recalldb
 import (
 	"bytes"
 	"log"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -1124,7 +1125,7 @@ func shiftedRecallMessages(
 			10+ordinal,
 			"system",
 			"Inserted transcript metadata.",
-			"inserted-"+coretest.OrdinalString(ordinal),
+			"inserted-"+strconv.Itoa(ordinal),
 		))
 	}
 	return append(prefix, messages...)

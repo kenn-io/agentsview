@@ -18,9 +18,14 @@ Read this file before adding or changing tests.
 - Use `assert.X` for independent checks that can continue after failure.
 - Do not add `if got != want { t.Fatalf(...) }` comparisons.
 - Test helpers must use testify for their own assertions.
-- Use the existing `testDB(t)` helper for database tests.
-- Write property tests with Hegel (`hegel.dev/go/hegel`), not `testing/quick`
-  or another library. Hegel has no engine for macOS amd64, so put them in a
+- Open a test archive with `testDB(t)` in the area packages below `internal/db`,
+  and with `coretest.Open(t)` in the tests of `internal/db` itself.
+- Keep a helper that several `internal/db` packages use in
+  `internal/db/coretest`, once. Package `db` cannot import `coretest`, so a
+  core test that needs a helper belongs in package `db_test` and reaches
+  private names through `internal/db/export_test.go`.
+- Write property tests with Hegel (`hegel.dev/go/hegel`), not `testing/quick` or
+  another library. Hegel has no engine for macOS amd64, so put them in a
   `*_property_test.go` file with the build constraint the existing ones use,
   and keep deterministic tests in files that build on every platform.
 - Use `t.TempDir()` for temporary directories.

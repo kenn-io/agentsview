@@ -1,15 +1,10 @@
 package coretest
 
 import (
-	"strconv"
 	"testing"
 
 	"go.kenn.io/agentsview/internal/db"
 )
-
-// Itoa is a thin alias for strconv.Itoa kept short so seedModelMessages'
-// inline JSON construction stays readable.
-func Itoa(n int) string { return strconv.Itoa(n) }
 
 func KeptActivitySession(t *testing.T, d *db.DB, id, project, date string) {
 	t.Helper()

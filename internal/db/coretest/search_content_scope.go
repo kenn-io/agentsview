@@ -1,6 +1,7 @@
 package coretest
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -24,7 +25,7 @@ func SeedSubagentSession(
 	for i, rc := range msgs {
 		out = append(out, db.Message{
 			SessionID: id, Ordinal: i, Role: rc[0],
-			Content: rc[1], Timestamp: "2026-05-20T12:00:0" + Itoa(i) + "Z",
+			Content: rc[1], Timestamp: "2026-05-20T12:00:0" + strconv.Itoa(i) + "Z",
 		})
 	}
 	require.NoError(t, d.ReplaceSessionMessages(t.Context(), id, out), "ReplaceSessionMessages")

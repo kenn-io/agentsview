@@ -2,6 +2,7 @@ package analyticsdb
 
 import (
 	"encoding/json/jsontext"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -20,7 +21,7 @@ func seedChunkedAnalyticsFixture(tb testing.TB, d *db.DB) {
 	const endedAt = "2024-06-01T09:01:00Z"
 	writes := make([]db.SessionBatchWrite, 0, chunkedAnalyticsFixtureSessionCount)
 	for i := range chunkedAnalyticsFixtureSessionCount {
-		id := "chunk-" + coretest.Itoa(i)
+		id := "chunk-" + strconv.Itoa(i)
 		writes = append(writes, db.SessionBatchWrite{
 			Session: db.Session{
 				ID:               id,

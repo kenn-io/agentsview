@@ -3,9 +3,8 @@ package db_test
 import (
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db/coretest"
-
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // BenchmarkPendingSignalSessions checks an archive where few sessions wait for

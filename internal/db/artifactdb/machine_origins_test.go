@@ -8,11 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/conversationdb"
-)
-
-const (
-	testLocalInstallation  = "0123456789abcdef0123456789abcdef"
-	testRemoteInstallation = "fedcba9876543210fedcba9876543210"
+	"go.kenn.io/agentsview/internal/db/coretest"
 )
 
 // The change stream names each session's origin, so recording or changing a
@@ -22,7 +18,7 @@ func TestRemoteMachineOriginRepublishesHostSessions(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	_, err := d.RawWriter().ExecContext(ctx, `
 		INSERT INTO sessions(id,project,machine,agent,message_count,started_at) VALUES
 		('devbox~a','project','devbox','claude',1,'2026-07-28T10:00:00Z'),
@@ -36,12 +32,12 @@ func TestRemoteMachineOriginRepublishesHostSessions(t *testing.T) {
 		return rev
 	}
 
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", testRemoteInstallation))
+	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", coretest.TestRemoteInstallation))
 	first := revision("devbox~a")
 	assert.Positive(t, first)
 	assert.Zero(t, revision("other~b"))
 
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", testRemoteInstallation))
+	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", coretest.TestRemoteInstallation))
 	assert.Equal(t, first, revision("devbox~a"))
 
 	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", "00000000000000000000000000000001"))
@@ -54,7 +50,7 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 	t.Parallel()
 	d := testDB(t)
 	ctx := t.Context()
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	_, err := conversationdb.New(d.DB).EnsureConversationExportInitialized(ctx)
 	require.NoError(t, err)
 	hostSessions := conversationdb.ChangeStreamPageSize + 7
@@ -74,7 +70,7 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 		}
 	}
 
-	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", testRemoteInstallation))
+	require.NoError(t, d.RecordRemoteMachineOrigin(ctx, "devbox", coretest.TestRemoteInstallation))
 
 	delivered := map[string]int{}
 	for {
@@ -83,7 +79,7 @@ func TestRemoteMachineOriginRepublishesAcrossChangeStreamPages(t *testing.T) {
 		for _, session := range batch.Sessions {
 			delivered[session.SessionID]++
 			require.NotNil(t, session.MachineID)
-			assert.Equal(t, testRemoteInstallation, *session.MachineID)
+			assert.Equal(t, coretest.TestRemoteInstallation, *session.MachineID)
 		}
 		cursor = batch.To
 		if !batch.More {

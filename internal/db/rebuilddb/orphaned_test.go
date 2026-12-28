@@ -6,16 +6,15 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db/listingdb"
-	"go.kenn.io/agentsview/internal/db/usagedb"
-
-	"go.kenn.io/agentsview/internal/db/annotationdb"
-	"go.kenn.io/agentsview/internal/db/artifactdb"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/annotationdb"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
+	"go.kenn.io/agentsview/internal/db/usagedb"
 )
 
 func TestCopyOrphanedDataCodexTrashIsNotAReparse(t *testing.T) {

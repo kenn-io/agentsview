@@ -3,11 +3,11 @@ package annotationdb
 import (
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db/listingdb"
-
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/listingdb"
 )
 
 func TestListSessionsHasSecret(t *testing.T) {

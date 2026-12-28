@@ -5,10 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
-
-	"github.com/stretchr/testify/require"
 )
 
 func seedAutomationAuditRows(tb testing.TB, d *db.DB, sessions, promptBytes int) {

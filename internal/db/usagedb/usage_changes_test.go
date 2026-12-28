@@ -7,13 +7,13 @@ import (
 	"database/sql"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db/projectdb"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/docbank/document/ocr"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
-	"go.kenn.io/docbank/document/ocr"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 func TestAnalyticsAndSearchChangesKeepUsageRevision(t *testing.T) {

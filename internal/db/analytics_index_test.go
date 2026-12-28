@@ -29,6 +29,7 @@ func TestStartupStatsKeepFTSSegmentDeletesIndexed(t *testing.T) {
 				require.NoError(t, err)
 				defer func() { require.NoError(t, rows.Close()) }()
 				details := coretest.ExplainQueryPlanDetails(t, rows)
+				require.NoError(t, rows.Err())
 				assert.Contains(t, strings.Join(details, "\n"), "SEARCH "+table+" USING INTEGER PRIMARY KEY")
 			}()
 		}

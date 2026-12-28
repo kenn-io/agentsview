@@ -5,15 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db/projectdb"
-
-	"go.kenn.io/agentsview/internal/db/artifactdb"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/config"
 	"go.kenn.io/agentsview/internal/db"
+	"go.kenn.io/agentsview/internal/db/artifactdb"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 )
 
 func TestCopyRepositoryTouchesMatchesRepeatedAndMissingIDs(t *testing.T) {

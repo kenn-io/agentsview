@@ -7,10 +7,6 @@ import (
 	"go.kenn.io/agentsview/internal/db"
 )
 
-func OrdinalString(ordinal int) string {
-	return strconv.Itoa(ordinal)
-}
-
 func RecallEvidenceMessage(
 	sessionID string,
 	ordinal int,
@@ -33,7 +29,7 @@ func RecallEvidenceSourceUUID(prefix string, ordinal int) string {
 	if prefix == "" {
 		return ""
 	}
-	return prefix + "-" + OrdinalString(ordinal)
+	return prefix + "-" + strconv.Itoa(ordinal)
 }
 
 func SeedRecallEvidenceWindow(

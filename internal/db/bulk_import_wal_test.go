@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,7 +27,7 @@ func TestBulkImportDefersWALCheckpointsOnReplacementOnly(t *testing.T) {
 	t.Cleanup(db.SetBulkImportWALAutocheckpointBytesForTest(16 << 20))
 
 	for _, pageSize := range []int{4096, 8192} {
-		t.Run("page_size="+coretest.Itoa(pageSize), func(t *testing.T) {
+		t.Run("page_size="+strconv.Itoa(pageSize), func(t *testing.T) {
 			live := coretest.Open(t)
 			replacementPath := filepath.Join(t.TempDir(), "replacement.db")
 			createEmptyArchiveWithPageSize(t, replacementPath, pageSize)
@@ -65,7 +66,7 @@ func createEmptyArchiveWithPageSize(t *testing.T, path string, pageSize int) {
 	require.NoError(t, err)
 	defer func() { require.NoError(t, raw.Close()) }()
 	for _, stmt := range []string{
-		"PRAGMA page_size = " + coretest.Itoa(pageSize),
+		"PRAGMA page_size = " + strconv.Itoa(pageSize),
 		"CREATE TABLE page_size_seed(x)",
 		"DROP TABLE page_size_seed",
 	} {

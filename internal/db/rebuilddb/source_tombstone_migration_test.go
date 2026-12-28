@@ -4,11 +4,11 @@ import (
 	"path/filepath"
 	"testing"
 
-	"go.kenn.io/agentsview/internal/db/sourcedb"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/sourcedb"
 )
 
 func TestSourceMissingStateSurvivesRebuildOrphanCopy(t *testing.T) {

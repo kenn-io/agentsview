@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -93,7 +94,7 @@ func TestOpenScopesLegacyDevinSourceUUIDs(t *testing.T) {
 			setUserVersion := func(v int) {
 				conn, err := sql.Open("sqlite3", path)
 				require.NoError(t, err, "raw open")
-				_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = "+coretest.Itoa(v))
+				_, err = conn.ExecContext(t.Context(), "PRAGMA user_version = "+strconv.Itoa(v))
 				require.NoError(t, err, "set version")
 				conn.Close()
 			}

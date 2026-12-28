@@ -4,12 +4,12 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/agentsview/internal/db/projectdb"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/agentsview/internal/db"
 	"go.kenn.io/agentsview/internal/db/coretest"
+	"go.kenn.io/agentsview/internal/db/projectdb"
 	"go.kenn.io/agentsview/internal/export"
 )
 
@@ -17,7 +17,7 @@ func TestReportingLiveSnapshotRemoteChangeLeavesStoredTouches(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	d := testDB(t)
-	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, testLocalInstallation))
+	require.NoError(t, d.ConfigureArtifactLocalMachine(ctx, coretest.TestLocalInstallation))
 	now := time.Date(2026, 7, 28, 12, 0, 0, 0, time.UTC)
 
 	parentObs := export.ProjectIdentityObservation{
